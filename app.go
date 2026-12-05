@@ -518,12 +518,12 @@ func openStore(ctx context.Context, rs []model.Resource, getenv func(string) str
 	case c.pool != nil && kind != "":
 		return nil, nil, wrongSetup(errors.New("WithPool is given and Z0_STORE is set: choose one"))
 	case c.memory:
-		return memstore.New(rs...), func() {}, nil
+		return memory(rs), func() {}, nil
 	case c.pool != nil:
 	case url != "" && kind != "":
 		return nil, nil, wrongSetup(errors.New("DATABASE_URL and Z0_STORE are both set: choose one"))
 	case kind == "memory":
-		return memstore.New(rs...), func() {}, nil
+		return memory(rs), func() {}, nil
 	case kind != "":
 		return nil, nil, wrongSetup(fmt.Errorf("Z0_STORE=%q: only memory is known", kind))
 	case url == "":
@@ -558,6 +558,7 @@ func openStore(ctx context.Context, rs []model.Resource, getenv func(string) str
 		return nil, nil, err
 	}
 	s.ListTimeout = listTimeout.Get // the context of a request carries the settings of the app
+	s.PathDepth = pathDepth.Get
 	return s, closePool, nil
 }
 
@@ -644,4 +645,11 @@ func startOutbox(s model.Store, api http.Handler, c config, carry func(context.C
 			slog.Warn("outbox: the handler did not end in time; its message stays claimed until the lease ends")
 		}
 	}
+}
+
+// memory is a store in memory that reads K of a path as the PostgreSQL store does.
+func memory(rs []model.Resource) model.Store {
+	s := memstore.New(rs...)
+	memstore.PathDepth(s, pathDepth.Get)
+	return s
 }

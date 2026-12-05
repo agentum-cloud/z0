@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/agentum-cloud/z0/internal/migrate"
+	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
 )
 
@@ -58,6 +59,9 @@ func TestThePostgreSQLStoreReadsTheListTimeoutOfTheRequest(t *testing.T) {
 	if got := s.ListTimeout(a.carry(t.Context())); got != 250*time.Millisecond {
 		t.Errorf("the timeout of a request is %v, want the stored 250ms", got)
 	}
+	if s.PathDepth == nil {
+		t.Errorf("the store %T has no hook for the path depth", a.store)
+	}
 	if got := s.ListTimeout(t.Context()); got != postgres.DefaultListTimeout {
 		t.Errorf("with no settings in the context %v, want the default", got)
 	}
@@ -88,5 +92,41 @@ func TestAnAppWithNoSettingsReadsWithTheDefaultTimeout(t *testing.T) {
 	}
 	if got := s.ListTimeout(a.carry(t.Context())); got != 5*time.Second {
 		t.Errorf("a read of an app with no settings has the timeout %v, want 5s", got)
+	}
+}
+
+// K of a path is a setting of core: not Live, high impact, bounded, and what both stores read in every walk.
+func TestThePathDepthIsAHighImpactSettingOfCore(t *testing.T) {
+	_, ts := memoryApp(t, []Interface{Tuned{}}, WithSettings(sMax))
+	_, b := send(t, "GET", ts.URL+"/openapi.json", "", "")
+	var doc struct {
+		S map[string]struct {
+			Default    int                            `json:"default"`
+			Schema     struct{ Minimum, Maximum int } `json:"schema"`
+			Live       bool                           `json:"live"`
+			HighImpact bool                           `json:"high_impact"`
+		} `json:"x-z0-settings"`
+	}
+	if err := json.Unmarshal([]byte(b), &doc); err != nil {
+		t.Fatal(err)
+	}
+	d, ok := doc.S["z0.policy.path_depth"]
+	if !ok || d.Default != 64 || d.Schema.Minimum != 1 || d.Schema.Maximum != 1024 || d.Live || !d.HighImpact {
+		t.Errorf("z0.policy.path_depth: %v %+v", ok, d)
+	}
+}
+
+func TestTheStoresReadThePathDepthOfTheRequest(t *testing.T) {
+	t.Setenv("Z0_STORE", "memory")
+	a, err := New([]Interface{Tuned{}}, WithSettings(sMax), withSource(map[string]string{"z0.policy.path_depth": "3"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
+	if got := pathDepth.Get(a.carry(t.Context())); got != 3 {
+		t.Errorf("K of a request is %d, want the stored 3", got)
+	}
+	if got := pathDepth.Get(t.Context()); got != model.DefaultPathDepth {
+		t.Errorf("with no settings in the context K is %d, want the default", got)
 	}
 }

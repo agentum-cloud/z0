@@ -35,6 +35,17 @@ type Store struct {
 
 	// ListTimeout is the statement_timeout of every read, asked with the context of the request (a Live setting of the app); nil is DefaultListTimeout.
 	ListTimeout func(context.Context) time.Duration
+
+	// PathDepth is K, the most steps a path walks, asked with the context of the request (a setting of the app); nil is model.DefaultPathDepth.
+	PathDepth func(context.Context) int
+}
+
+// depth is K for the reads of ctx.
+func (s *Store) depth(ctx context.Context) int {
+	if s.PathDepth == nil {
+		return model.DefaultPathDepth
+	}
+	return s.PathDepth(ctx)
 }
 
 // DefaultListTimeout is twice the worst bounded list measured (16 indexed laterals over 200,000 records: 2.29 s).

@@ -60,8 +60,15 @@ var listTimeout = &Setting[time.Duration]{
 	Doc: "How long one read may run in the database before it is cancelled; a slow read holds a connection the whole app shares.",
 }
 
+// pathDepth is K, the most steps a path of a condition walks, in both stores. Not Live: a walk over the deepest chain of a table is read at
+// the start, and a lower K makes a list that is computed today not computable (Z0laws Path.pathK).
+var pathDepth = &Setting[int]{
+	Key: "z0.policy.path_depth", Default: model.DefaultPathDepth, Min: 1, Max: 1024, HighImpact: true,
+	Doc: "The most steps a path of a condition walks from its start. A chain longer than this makes the list not computable: a deny row refuses and an allow row grants nothing.",
+}
+
 // coreSettings are the settings of core itself, which an app that registers any has listed and settable with its own.
-var coreSettings = []AnySetting{listTimeout}
+var coreSettings = []AnySetting{listTimeout, pathDepth}
 
 // AnySetting is a [Setting] of any type; only *Setting[T] implements it. [WithSettings] takes it.
 type AnySetting interface{ decl() settingDecl }

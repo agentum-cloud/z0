@@ -4,6 +4,7 @@
 package postgres_test
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"testing"
@@ -61,6 +62,47 @@ func TestAListOfValuesNamingNoRecordIsAnINSubquery(t *testing.T) {
 		if c.cmp == model.In && (len(got) != 100 || slices.ContainsFunc(got, func(id string) bool { return slices.Contains(odd, id) })) ||
 			c.cmp == model.NotIn && !slices.Equal(got, odd) {
 			t.Errorf("%v: the list is %d records, %v", c.cmp, len(got), got)
+		}
+	}
+}
+
+// K of a path is what PathDepth says for the context of the read: a chain of K steps is computed, one of K + 1 is not, up and down, and a
+// cycle within K still is (Path.pathK_exact, pathK_cycle_stops).
+func TestAPathWalksKStepsAndNoMore(t *testing.T) {
+	folder := model.Resource{Name: "folder", Plural: "folders", Fields: []model.Field{{Name: "parent", Type: model.Ref, Target: "folder", Optional: true}}}
+	s := newStore(t, []model.Resource{folder}).(*postgres.Store)
+	var ids []string
+	for i := range 5 {
+		rec := model.NewRecord(model.Record{}, model.Stamp{})
+		if i > 0 {
+			rec["parent"] = ids[i-1]
+		}
+		ids = append(ids, rec["id"].(string))
+		if err := s.Do(t.Context(), func(tx model.Tx) error { return tx.Insert("folder", rec) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	walk := func(from string, down bool, k int) bool {
+		s.PathDepth = func(context.Context) int { return k }
+		var ok bool
+		err := s.View(t.Context(), func(tx model.Tx) (err error) {
+			_, ok, err = tx.Members(&model.Expr{Op: model.ExprPath, Type: model.Ref, Resource: "folder", Field: "parent", Down: down,
+				Args: []*model.Expr{{Op: model.ExprLit, Type: model.Ref, Value: from}}})
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	for _, c := range []struct {
+		from string
+		down bool
+	}{{ids[4], false}, {ids[0], true}} {
+		for k, want := range map[int]bool{4: true, 3: false, 64: true} {
+			if got := walk(c.from, c.down, k); got != want {
+				t.Errorf("down %v, K = %d: computed %v, want %v", c.down, k, got, want)
+			}
 		}
 	}
 }

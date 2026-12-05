@@ -184,7 +184,7 @@ func (tx *pgTx) List(resource string, q model.Query) ([]model.Record, error) {
 	if !q.IncludeDeleted {
 		where = append(where, model.LiveSQL)
 	}
-	n := hoisting(q.Filters)
+	n := hoisting(tx.s.depth(tx.ctx), q.Filters)
 	parts, err := tx.s.conds(t, "", outerRef{root: t}, q.Filters, arg, n, false)
 	if err != nil {
 		return nil, err

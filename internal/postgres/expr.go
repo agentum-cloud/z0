@@ -10,6 +10,7 @@ package postgres
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/agentum-cloud/z0/internal/model"
@@ -18,7 +19,7 @@ import (
 // Aggregate asks the database the same SQL a list inlines. The filters name no record judged: the caller has bound it.
 func (t *pgTx) Aggregate(resource string, g model.Agg, field string, filters []model.Where) (string, bool, error) {
 	var args []any
-	l := hoisting(filters) // the inputs the filters read twice are computed once here too
+	l := hoisting(t.s.depth(t.ctx), filters) // the inputs the filters read twice are computed once here too
 	v, _, err := t.s.aggregate(&model.Expr{Op: model.ExprAgg, Resource: resource, Agg: g, Field: field, Where: filters}, nil, params(&args), l)
 	if err != nil {
 		return "", false, err
@@ -36,7 +37,7 @@ func (t *pgTx) Aggregate(resource string, g model.Agg, field string, filters []m
 // Members asks the database for the list a filter inlines. e names no record judged: the caller has bound it.
 func (t *pgTx) Members(e *model.Expr) ([]any, bool, error) {
 	var args []any
-	l := hoisting([]model.Where{{Value: e}})
+	l := hoisting(t.s.depth(t.ctx), []model.Where{{Value: e}})
 	q, ok, err := t.s.members(e, nil, params(&args), l)
 	if err != nil {
 		return nil, false, err
@@ -190,6 +191,7 @@ func (s *Store) expr(e *model.Expr, root *table, arg func(any) string, n *latera
 
 // laterals is what one statement shares: the number of its last alias, the reads (by Canon) to compute once, and their joins.
 type laterals struct {
+	k     int // K, the most steps a path walks
 	n     int
 	hoist map[string]bool
 	names map[string]string
@@ -206,8 +208,8 @@ func (l *laterals) from() string {
 
 // hoisting is the laterals of a list: every aggregate and list that ws read in two places or more, correlated or not (a copy takes its
 // parameters again, past the bound of a scope). What is inside a read met again is not counted twice: it is compiled with the first.
-func hoisting(ws []model.Where) *laterals {
-	l := &laterals{hoist: map[string]bool{}, names: map[string]string{}}
+func hoisting(k int, ws []model.Where) *laterals {
+	l := &laterals{k: k, hoist: map[string]bool{}, names: map[string]string{}}
 	seen := map[string]bool{}
 	model.WalkExprs(ws, func(e *model.Expr) bool {
 		if !e.Read() {
@@ -387,7 +389,7 @@ func (s *Store) memberQuery(e *model.Expr, root *table, arg func(any) string, n 
 		if e.Key != "" {
 			key, live = e.Key, " AND p."+model.LiveSQL
 		}
-		if !t.cols[key] || !t.cols[e.Field] || len(e.Args) != 1 {
+		if !t.cols[key] || !t.cols[e.Field] || len(e.Args) != 1 || e.Down && e.Key != "" {
 			return "", "", fmt.Errorf("postgres: cannot walk %q of %q", e.Field, e.Resource)
 		}
 		var seeds string
@@ -403,10 +405,18 @@ func (s *Store) memberQuery(e *model.Expr, root *table, arg func(any) string, n 
 		}
 		n.n++
 		up := fmt.Sprintf(`"up %d"`, n.n) // the space: no table is named so, the walked one included
-		// UNION, never UNION ALL: that is what stops a cycle (Path.path_stops)
-		return "WITH RECURSIVE " + up + "(id) AS (SELECT x FROM (" + seeds + ") t(x) WHERE x IS NOT NULL UNION SELECT p.\"" + e.Field +
-			"\" FROM " + t.name + " AS p JOIN " + up + " ON p.\"" + key + "\" = " + up + ".id WHERE p.\"" + e.Field + "\" IS NOT NULL" + live +
-			") SELECT id FROM " + up, ok, nil
+		from, to, k := key, e.Field, strconv.Itoa(n.k)
+		if e.Down {
+			from, to = to, from
+		}
+		// d is the steps from the start, capped at K + 1. UNION, never UNION ALL: with d it stops a cycle at K + 1 rows of an id (Path.path_stops).
+		walk := "WITH RECURSIVE " + up + "(id, d) AS (SELECT x, 0 FROM (" + seeds + ") t(x) WHERE x IS NOT NULL UNION SELECT p.\"" + to + "\", " + up +
+			".d + 1 FROM " + t.name + " AS p JOIN " + up + " ON p.\"" + from + "\" = " + up + ".id WHERE p.\"" + to + "\" IS NOT NULL" + live +
+			" AND " + up + ".d <= " + k + ") "
+		// the members are the ids at most K steps away; the list cannot be computed when some id is K + 1 steps at best, never when a row
+		// of a cycle is (Path.depthCTE_agrees, depthCTE_maxd_breaks)
+		by := " FROM " + up + " GROUP BY id HAVING min(d) "
+		return walk + "SELECT id" + by + "<= " + k, both(ok, "NOT EXISTS ("+walk+"SELECT"+by+"> "+k+")"), nil
 	}
 	return "", "", fmt.Errorf("postgres: %q is not a list", e.Op)
 }
