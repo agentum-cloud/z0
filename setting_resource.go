@@ -109,6 +109,23 @@ func (o resSource) load(ctx context.Context) (map[string]json.RawMessage, error)
 	return out, err
 }
 
+// one is the stored value of key (nil when none is active): the one row of the key, not the table.
+func (o resSource) one(ctx context.Context, key string) (raw json.RawMessage, err error) {
+	err = o.s.View(ctx, func(tx model.Tx) error {
+		raw = nil // View may run fn again
+		rows, err := tx.List(o.r, model.Query{Filters: []model.Where{
+			{Field: "key", Type: model.String, Cmp: model.Eq, Value: key},
+			{Field: "status", Type: model.String, Cmp: model.Eq, Value: "active"},
+		}, SortField: "created_at", SortType: model.Time, Limit: 1})
+		if err == nil && len(rows) == 1 {
+			v, _ := rows[0]["value"].(string)
+			raw = json.RawMessage(v)
+		}
+		return err
+	})
+	return raw, err
+}
+
 // pollSettings reloads the overrides every settingsPoll and swaps the snapshot, until the returned stop is called. A failed read keeps
 // the values in force.
 func pollSettings(src settingSource, snap *settingSnap) (stop func()) {

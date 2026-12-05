@@ -305,9 +305,17 @@ func (s *Setting[T]) Get(ctx context.Context) T {
 }
 
 // Committed is the value stored now, decoded as [Setting.Get] does, read from the stored rows and not from the snapshot, which lags
-// them by the poll (a second) and differs from one instance to another. Inside a Hook it reads in the transaction of the write, so a
-// change of the value committed meanwhile fails the write at its commit and the retry reads the new one; elsewhere it reads the source
-// once, committed. A setting that is not Live, one not registered, and an app with no store answer as Get does.
+// them by the poll (a second) and differs from one instance to another. A setting that is not Live, one not registered, and an app with
+// no store answer as Get does. A stored value that does not decode or is outside the bounds answers Default and no error; a read that
+// fails answers Default and the error.
+//
+// Inside a Hook, with the settings resource ([WithSettingsResource]), it reads the one row of the key through the Hook's reader, in the
+// SERIALIZABLE transaction of the write: the row is in the write's read set, so a transaction that changes it and commits first makes
+// this write fail with 40001 (at a statement or at its commit), z0 retries the whole request, and the retry's Hook reads the new value;
+// one that commits after this write is serialized after it. What the Hook derived from the value is thus never older than the value
+// in force when the write commits. Elsewhere it reads the one row of the key in a read-only transaction of its own (REPEATABLE READ):
+// the value committed at that instant, which another transaction may change right after. A source that is not the settings resource is
+// read whole, once.
 func (s *Setting[T]) Committed(ctx context.Context) (T, error) {
 	snap := settingsFrom(ctx)
 	if snap == nil || snap.src == nil {
@@ -324,7 +332,13 @@ func (s *Setting[T]) Committed(ctx context.Context) (T, error) {
 		if len(rows) == 1 {
 			raw = json.RawMessage(fmt.Sprint(rows[0]["value"]))
 		}
-	case snap.res == "" || errors.Is(err, model.ErrNoReader):
+	case snap.res != "" && errors.Is(err, model.ErrNoReader):
+		if r, ok := snap.src.(resSource); ok {
+			if raw, err = r.one(ctx, s.Key); err != nil {
+				return s.Default, err
+			}
+		}
+	case snap.res == "":
 		m, err := snap.src.load(ctx)
 		if err != nil {
 			return s.Default, err
