@@ -66,7 +66,7 @@ func (w *listWorld) walk(id string, down bool) map[any]bool {
 
 // On a forest, r is below x exactly when x is above r, a deleted middle node included (Path down_reverses).
 func pathDownReverses(w *listWorld) {
-	rng := rand.New(rand.NewPCG(5, 7))
+	rng := rand.New(rand.NewPCG(5, 7)) // #nosec G404 -- a fixed seed: the forests must repeat, nothing here is secret
 	for round := range 3 {
 		var ids []string
 		var recs []model.Record
