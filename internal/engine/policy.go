@@ -157,23 +157,15 @@ func leftOut(ctx context.Context, rd *reader, r model.Resource, rec model.Record
 
 // checkToken is the automatic check of the scopes of the token, run AFTER the rules and only when none denied (a denial stays a
 // denial, so a probe never offers a control to a token whose user the rule refuses). A request with no token, or whose token is not
-// checked, is let through. A token that lacks the scope the request needs is refused with it, which answers 403 insufficient_scope
-// for a record the actor can get; a token that holds only the create of a resource reads only the records its actor created.
+// checked, is let through. A token that lacks the exact scope the request needs is refused with it, which answers 403
+// insufficient_scope for a record the actor can get. The check grants nothing: it only refuses.
 func checkToken(ctx context.Context, r model.Resource, req model.Request, fs []model.Where) ([]model.Where, error) {
 	held, ok := model.ScopeCheckFrom(ctx)
 	if !ok {
 		return fs, nil
 	}
-	need, own := r.CheckScopes(held, req)
-	if len(need) > 0 {
+	if need := r.CheckScopes(held, req); len(need) > 0 {
 		return nil, &model.Refusal{Resource: r.Name, Scopes: need}
-	}
-	if own {
-		mine, err := r.Scope([]model.Cond{model.CondEq("created_by", model.ActorFrom(ctx).ID)})
-		if err != nil {
-			return nil, &model.Refusal{Cause: err, Resource: r.Name}
-		}
-		fs = append(slices.Clone(fs), mine...)
 	}
 	return fs, nil
 }

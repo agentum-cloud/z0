@@ -254,8 +254,6 @@ type Handler struct {
 	Attempts int
 }
 
-func HoldsScope(held []string, want string) bool
-
 type Hook = model.Hook
 
 type Hook func(ctx context.Context, req Request, rec map[string]any) error

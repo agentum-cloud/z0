@@ -88,28 +88,6 @@ func TestTheVocabularyListsVersion(t *testing.T) {
 	}
 }
 
-// TestTheImplicationsAreWhatTheCheckDoes: a scope of a resource gives its read, but a create gives only the read of the records its holder made.
-func TestTheImplicationsAreWhatTheCheckDoes(t *testing.T) {
-	r := catalogueResource()
-	got := map[string]ScopeImplication{}
-	for _, im := range r.Implications() {
-		got[im.Scope] = im
-	}
-	if len(got) != len(r.ScopeNames()) {
-		t.Fatalf("%d implications for %d scope names", len(got), len(r.ScopeNames()))
-	}
-	for _, s := range r.ScopeNames() {
-		im := got[s]
-		wantGives := []string{"orders:read"}
-		if s == "orders:read" || s == "orders:create" {
-			wantGives = []string{}
-		}
-		if !slices.Equal(im.Gives, wantGives) || im.OwnRead != (s == "orders:create") {
-			t.Errorf("%s: %+v, want gives %v, own_read %v", s, im, wantGives, s == "orders:create")
-		}
-	}
-}
-
 // TestTheVocabularyListsEveryComparisonThereIs: a comparison added to Cmps and not to the order of the catalogue fails here.
 func TestTheVocabularyListsEveryComparisonThereIs(t *testing.T) {
 	if len(cmpOrder) != len(Cmps) {

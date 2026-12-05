@@ -168,7 +168,7 @@ func TestHighImpactComputed(t *testing.T) {
 	}
 }
 
-// TestScopesIntersected: the publisher holds only the scope of ship; the allow-list needs ship and pay: the stored scopes are [orders:ship].
+// TestScopesIntersected: the publisher holds only the read and the ship of orders; the allow-list needs ship and pay: the stored scopes are [orders:ship].
 func TestScopesIntersected(t *testing.T) {
 	h := start(t, true)
 	def := `{"schema":1,"nodes":[{"name":"a","kind":"call","target":{"resource":"order","control":"ship"},"compensate":{"resource":"order","control":"pay"}}]}`
@@ -178,7 +178,7 @@ func TestScopesIntersected(t *testing.T) {
 	if got := list(v, "scopes"); !slices.Equal(got, []string{"orders:ship"}) {
 		t.Fatalf("scopes %v", got)
 	}
-	if got := list(v, "published_scopes"); !slices.Equal(got, []string{"orders:ship", "flow_versions:read"}) {
+	if got := list(v, "published_scopes"); !slices.Equal(got, []string{"orders:read", "orders:ship", "flow_versions:read"}) {
 		t.Fatalf("published scopes %v", got)
 	}
 }
@@ -514,7 +514,7 @@ func TestFlowTriggerPrincipalIsNeverFromBody(t *testing.T) {
 func TestRenewNeverWidens(t *testing.T) {
 	h := start(t, true)
 	fid := h.newFlow("f")
-	v := h.publish("narrow", s(h.draft("ann", fid, good), "id")) // published with a token that holds only orders:ship
+	v := h.publish("narrow", s(h.draft("ann", fid, good), "id")) // published with a token that holds only orders:read and orders:ship
 	id := s(v, "id")
 	if got := list(v, "scopes"); !slices.Equal(got, []string{"orders:read", "orders:ship"}) { // the trigger's read and the ship, not orders:pay
 		t.Fatalf("stored scopes %v", got)

@@ -203,7 +203,7 @@ func stampsOf(p *plan, scopes []string) (allow []any, high bool, kept []any) {
 	for _, o := range p.ops {
 		allow = append(allow, o.Resource+"."+o.Name)
 		high = high || o.Effect == z0.EffectHighImpact
-		if o.Scope != "" && z0.HoldsScope(scopes, o.Scope) && !slices.Contains(need, o.Scope) {
+		if o.Scope != "" && slices.Contains(scopes, o.Scope) && !slices.Contains(need, o.Scope) {
 			need = append(need, o.Scope)
 		}
 	}
@@ -299,7 +299,7 @@ func within(stored any, held []string) []any {
 	out := []any{}
 	list, _ := stored.([]any)
 	for _, x := range list {
-		if z0.HoldsScope(held, fmt.Sprint(x)) {
+		if slices.Contains(held, fmt.Sprint(x)) {
 			out = append(out, x)
 		}
 	}

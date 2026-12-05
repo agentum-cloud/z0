@@ -6,12 +6,11 @@ package model
 import (
 	"context"
 	"slices"
-	"strings"
 )
 
 // This file is the scope names of a resource, one per action endpoint, and the automatic check of the scopes of a token against
-// them. The names come from the declaration and nothing else; every scope of a resource implies its read, a "create" only of the
-// records its holder created, and none the read of a Secret (a Secret is cut at every exit, whatever the scope).
+// them. The names come from the declaration and nothing else; a scope admits an operation only by its exact name (round table 56
+// #7): no scope implies another, and none reads a Secret (a Secret is cut at every exit, whatever the scope).
 
 // ScopeNames are the scope names of r: "<plural>:read", ":create", ":update", ":delete", ":restore", one for each declared move
 // (":" and its name) and one for each of its ScopeActions.
@@ -24,19 +23,6 @@ func (r Resource) ScopeNames() []string {
 		out = append(out, r.Plural+":"+a)
 	}
 	return out
-}
-
-// HoldsScope says the scopes held give want: want itself, or, for the read of a resource ("<plural>:read"), any other scope of that
-// resource but its create (which reads only the records its holder created: see [Resource.CheckScopes]).
-func HoldsScope(held []string, want string) bool {
-	if slices.Contains(held, want) {
-		return true
-	}
-	plural, ok := strings.CutSuffix(want, ":read")
-	return ok && slices.ContainsFunc(held, func(h string) bool {
-		verb, ok := strings.CutPrefix(h, plural+":")
-		return ok && verb != "" && verb != "create"
-	})
 }
 
 // scopeOf is the scope a request of r needs (see scopeFor).
@@ -63,20 +49,12 @@ func (r Resource) scopeFor(op Op, move string) string {
 	return p + "read"
 }
 
-// CheckScopes asks the scopes a token holds (only the names of r count: an IdP's own scope says nothing here) what req needs: need
-// is the one scope it lacks, nil when it holds it; own says the token may read only the records its actor created (it holds the
-// create of r and no other scope of it).
-func (r Resource) CheckScopes(held []string, req Request) (need []string, own bool) {
-	names := r.ScopeNames()
-	held = slices.DeleteFunc(slices.Clone(held), func(s string) bool { return !slices.Contains(names, s) })
-	want := r.scopeOf(req)
-	if HoldsScope(held, want) {
-		return nil, false
+// CheckScopes asks the scopes a token holds what req needs, by its exact name: need is the one scope it lacks, nil when it holds it.
+func (r Resource) CheckScopes(held []string, req Request) (need []string) {
+	if want := r.scopeOf(req); !slices.Contains(held, want) {
+		return []string{want}
 	}
-	if want == r.Plural+":read" && slices.Contains(held, r.Plural+":create") {
-		return nil, true
-	}
-	return []string{want}, false
+	return nil
 }
 
 type scopeCheckKey struct{}

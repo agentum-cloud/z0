@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -24,7 +25,7 @@ func (AskedTwice) Policy() Rule {
 		p, _ := PrincipalFrom(ctx)
 		lacks := func(s ...string) (Decision, error) {
 			for _, v := range s {
-				if !HoldsScope(p.Scopes, v) {
+				if !slices.Contains(p.Scopes, v) {
 					return Decision{}, InsufficientScope(s...)
 				}
 			}
@@ -32,7 +33,7 @@ func (AskedTwice) Policy() Rule {
 		}
 		note, _ := req.New["note"].(string)
 		switch {
-		case req.Op == OpList && HoldsScope(p.Scopes, "ask:list"):
+		case req.Op == OpList && slices.Contains(p.Scopes, "ask:list"):
 			return lacks("x:y")
 		case note == "ask-x":
 			return lacks("x:y")
@@ -81,7 +82,7 @@ func TestOneChallengeNamesEveryScope(t *testing.T) {
 		}
 		c, ch, b := patch("u|asked_twices:read", `{"status":"closed","note":"n"}`)
 		want("a move and an edit with neither scope", "asked_twices:close asked_twices:update", c, ch, b)
-		c, ch, b = patch("u|asked_twices:update", `{"status":"closed","note":"ask-r"}`)
+		c, ch, b = patch("u|asked_twices:read asked_twices:update", `{"status":"closed","note":"ask-r"}`)
 		want("the second ask's rule scope comes first", "r asked_twices:close", c, ch, b)
 		c, h, b := f.call("u|asked_twices:read", "POST", "/asked_twices", `{"note":"ask-x"}`)
 		want("a rule's scope and the built-in one", "x:y asked_twices:create", c, h.Get("WWW-Authenticate"), b)

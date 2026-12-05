@@ -104,13 +104,12 @@ func pageSchema(item any) obj {
 	}
 }
 
-// resourceDoc is what the catalogue says of a resource besides its operations: the names of a policy row and of a Where, and what a
-// scope name gives. Every member is read from the code that checks it ([model.Resource.Actions], Vocabulary, Implications).
+// resourceDoc is what the catalogue says of a resource besides its operations: the names of a policy row and of a Where. Every
+// member is read from the code that checks it ([model.Resource.Actions], Vocabulary).
 type resourceDoc struct {
-	Name    string                   `json:"name"`
-	Actions []string                 `json:"actions"` // the names a policy row uses: every operation, and "read" for a get and a list together
-	Fields  []model.FieldVocab       `json:"fields"`  // the fields a Where accepts, with the comparisons each takes
-	Implies []model.ScopeImplication `json:"implies"` // what each scope name gives beyond itself
+	Name    string             `json:"name"`
+	Actions []string           `json:"actions"` // the names a policy row uses: every operation, and "read" for a get and a list together
+	Fields  []model.FieldVocab `json:"fields"`  // the fields a Where accepts, with the comparisons each takes
 }
 
 // CataloguePage serves GET /catalogue.json: ops, the operations of rs in the order given (resourceOf names the resource of one, "" for
@@ -141,7 +140,7 @@ func CataloguePage[T any](rs []model.Resource, ops []T, resourceOf func(T) strin
 		}
 		for _, r := range rs {
 			if _, ok := q["resource"]; !ok || r.Name == name {
-				doc.Resources = append(doc.Resources, resourceDoc{r.Name, r.Actions(), r.Vocabulary(), r.Implications()})
+				doc.Resources = append(doc.Resources, resourceDoc{r.Name, r.Actions(), r.Vocabulary()})
 			}
 		}
 		b, err := json.Marshal(doc)

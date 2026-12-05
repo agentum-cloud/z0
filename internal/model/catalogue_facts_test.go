@@ -25,7 +25,7 @@ func TestTheScopeOfARowIsWhatTheCheckAsksFor(t *testing.T) {
 		if o.Move != nil {
 			req = Request{Op: OpPatch, Move: o.Move.Name}
 		}
-		need, _ := r.CheckScopes(nil, req)
+		need := r.CheckScopes(nil, req)
 		if len(need) != 1 || need[0] != o.Scope {
 			t.Errorf("%s: row says %q, the check asks %v", o.Name, o.Scope, need)
 		}

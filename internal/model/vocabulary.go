@@ -60,26 +60,3 @@ func (r Resource) Vocabulary() []FieldVocab {
 
 // cmpOrder is the order the catalogue lists the comparisons in: every key of [Cmps], once (a test holds it to that).
 var cmpOrder = []Cmp{Eq, In, Gt, Gte, Lt, Lte}
-
-// ScopeImplication is what holding Scope gives beyond itself.
-type ScopeImplication struct {
-	Scope   string   `json:"scope"`
-	Gives   []string `json:"gives"`              // the other scope names it counts as: the read of the resource
-	OwnRead bool     `json:"own_read,omitempty"` // it reads only the records its actor created
-}
-
-// Implications says, for each scope name of r, what it gives beyond itself, by asking [HoldsScope] and [Resource.CheckScopes].
-func (r Resource) Implications() []ScopeImplication {
-	var out []ScopeImplication
-	for _, s := range r.ScopeNames() {
-		im := ScopeImplication{Scope: s, Gives: []string{}}
-		for _, want := range r.ScopeNames() {
-			if want != s && HoldsScope([]string{s}, want) {
-				im.Gives = append(im.Gives, want)
-			}
-		}
-		_, im.OwnRead = r.CheckScopes([]string{s}, Request{Op: OpList})
-		out = append(out, im)
-	}
-	return out
-}

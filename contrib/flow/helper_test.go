@@ -133,7 +133,7 @@ func verify(_ context.Context, tok string) (z0.Principal, error) {
 	case "botself":
 		p.Actor, p.Kind = "bot", z0.KindAgent
 	case "narrow":
-		p.Actor, p.Kind, p.Scopes = "ann", z0.KindPerson, []string{"orders:ship", "flow_versions:read"}
+		p.Actor, p.Kind, p.Scopes = "ann", z0.KindPerson, []string{"orders:read", "orders:ship", "flow_versions:read"}
 	case "svc":
 		p.Actor, p.Kind = "svc", z0.KindService
 	case "unk":

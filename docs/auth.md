@@ -189,7 +189,7 @@ cannot judge is 503. None falls back to the visitor.
 
 ## Scopes: a rule asks, the client steps up
 
-z0 carries `Principal.Scopes` and, unless the verifier sets `Principal.CheckScopes` on a token (see [policy.md](policy.md) "Scopes"), checks nothing: a rule reads them (the identity module's tokens are unchecked by default; [identity.md](identity.md) "Scopes" shows the one-line wrapper that turns the check on, and what `WithScopes` must then list). A rule that finds the token short of a scope returns
+z0 carries `Principal.Scopes` and, unless the verifier sets `Principal.CheckScopes` on a token (see [policy.md](policy.md) "Scopes"), checks nothing: a rule reads them (the identity module's tokens are unchecked by default; [identity.md](identity.md) "Scopes" shows the one-line wrapper that turns the check on, and what `WithScopes` must then list). When z0 checks, a scope admits an operation only by its exact name `<plural>:<op>` (`orders:read` for a get and a list, `orders:create`, `orders:pay`): no scope implies another, so a token that pays and reads holds both, and a create answers 201 with its record but reading it again needs `orders:read`. The check grants nothing; it only refuses. A rule that finds the token short of a scope returns
 `z0.InsufficientScope(scopes...)` as its error:
 
 ```go

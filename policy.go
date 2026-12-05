@@ -212,9 +212,3 @@ func Scopes(schemas []Interface) ([]string, error) {
 	}
 	return out, nil
 }
-
-// HoldsScope says the scopes held give want: want itself or, when want is "<plural>:read", any other scope of that resource but its
-// create (a create reads only the records its actor created). It is the check of ONE token against ONE required scope, as z0 does
-// for a token with CheckScopes. It does not compare two sets of scopes (a key with its minter): the implied read would let a key
-// read what its minter cannot (Experimental).
-func HoldsScope(held []string, want string) bool { return model.HoldsScope(held, want) }

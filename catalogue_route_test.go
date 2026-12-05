@@ -24,9 +24,6 @@ type catalogueDoc struct {
 		Fields  []struct {
 			Name string `json:"name"`
 		} `json:"fields"`
-		Implies []struct {
-			Scope string `json:"scope"`
-		} `json:"implies"`
 	} `json:"resources"`
 }
 
@@ -59,6 +56,9 @@ func TestTheCatalogueRouteServesTheOperationsInOrder(t *testing.T) {
 	}
 	if len(d.Resources) != 2+3 || len(d.Problems) == 0 { // with core's three decision resources
 		t.Errorf("resources %d, problems %d", len(d.Resources), len(d.Problems))
+	}
+	if strings.Contains(body, `"implies"`) { // a scope gives only its exact name (round table 56 #7)
+		t.Errorf("the catalogue lists implications: %.300s", body)
 	}
 
 	_, _, one := hdo(t, "GET", ts.URL+"/catalogue.json?resource=docket", "")

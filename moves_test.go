@@ -401,7 +401,7 @@ func TestAMoveAnyRouteIsTheMoveItMakes(t *testing.T) {
 		orderSeen.Lock()
 		orderSeen.deny = ""
 		orderSeen.Unlock()
-		c, h, b := f.call("u|purchases:reopen", "POST", one+"/reopen", `{"status":"paid"}`, "If-Match", `"1"`)
+		c, h, b := f.call("u|purchases:read purchases:reopen", "POST", one+"/reopen", `{"status":"paid"}`, "If-Match", `"1"`)
 		wantScope(t, "a reopen to paid with only reopen", c, h, b, "purchases:pay")
 		askedSince()
 		if c, _, b := f.call("u|purchases:pay", "POST", one+"/reopen", `{"status":"paid"}`, "If-Match", `"1"`); c != 200 {

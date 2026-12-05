@@ -783,7 +783,7 @@ func TestARuleCanAllowALineOnlyThroughASubmit(t *testing.T) {
 // line alone would be, and nothing is written.
 func TestAnInnerWriteNeedsTheScopeOfItsOwnResource(t *testing.T) {
 	v := func(_ context.Context, tok string) (Principal, error) {
-		scopes := []string{"slips:create", "slips:submit"}
+		scopes := []string{"slips:create", "slips:read", "slips:submit"}
 		if tok == "full" {
 			scopes = append(scopes, "slip_lines:create")
 		}
