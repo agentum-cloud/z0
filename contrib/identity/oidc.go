@@ -152,22 +152,25 @@ type openidReq struct {
 	window        *float64 // seconds: a login older than now minus this is not used (prompt=login and select_account: 0)
 	maxAge        *int64   // max_age in seconds, when it is more than 0 (0 is prompt=login: the window says it)
 	hintSub       string
-	mfa, unmet    bool // acr_values holds acrMFA; acr_values holds only values the module cannot meet (RFC 9470 5)
+	// mfa: acr_values holds acrMFA. Values the module does not know are ignored (OpenID Core 3.1.2.1: acr_values is voluntary), so a request
+	// holding only those is answered as one without acr_values and its token says no acr.
+	mfa bool
 }
 
-// readOpenID reads prompt, max_age, response_mode, acr_values and id_token_hint of a request that holds the scope openid. desc is the reason the
-// request is invalid (invalid_request), empty when it is fine. login_hint, ui_locales, claims_locales, display and claims are read by nobody:
-// Core 3.1.2.1 and 15.1 let a server ignore them, and claims_parameter_supported is false.
-func (m *Module) readOpenID(ctx context.Context, q url.Values, client string) (o openidReq, desc string) {
+// readOpenID reads max_age and acr_values of every request (RFC 9470 4 registers both for OAuth) and, when openid says the request holds the
+// scope openid, prompt, response_mode and id_token_hint too. desc is the reason the request is invalid (invalid_request), empty when it is fine.
+// login_hint, ui_locales, claims_locales, display and claims are read by nobody: Core 3.1.2.1 and 15.1 let a server ignore them, and
+// claims_parameter_supported is false.
+func (m *Module) readOpenID(ctx context.Context, q url.Values, client string, openid bool) (o openidReq, desc string) {
 	for _, k := range []string{"prompt", "max_age", "id_token_hint", "response_mode", "acr_values"} {
 		if len(q[k]) > 1 {
 			return o, k + " is sent twice"
 		}
 	}
-	if rm := q.Get("response_mode"); rm != "" && rm != "query" {
+	if rm := q.Get("response_mode"); openid && rm != "" && rm != "query" {
 		return o, "response_mode is query: the code is answered in the query only"
 	}
-	if p := q.Get("prompt"); p != "" {
+	if p := q.Get("prompt"); openid && p != "" {
 		var login, sel bool
 		fields := strings.Fields(p)
 		for _, f := range fields {
@@ -204,11 +207,8 @@ func (m *Module) readOpenID(ctx context.Context, q url.Values, client string) (o
 			o.maxAge = &n
 		}
 	}
-	if acr := strings.Fields(q.Get("acr_values")); len(acr) > 0 {
-		o.mfa = slices.Contains(acr, acrMFA)
-		o.unmet = !o.mfa
-	}
-	if h := q.Get("id_token_hint"); h != "" {
+	o.mfa = slices.Contains(strings.Fields(q.Get("acr_values")), acrMFA)
+	if h := q.Get("id_token_hint"); openid && h != "" {
 		keys, err := m.Keys(ctx)
 		if err != nil {
 			return o, "the id_token_hint could not be checked now"
@@ -226,23 +226,18 @@ func (m *Module) readOpenID(ctx context.Context, q url.Values, client string) (o
 	return o, ""
 }
 
-// openIDParams reads the OpenID parameters of /authorize for a request that ASKS the scope openid, whether or not this client may be granted it (a
-// request is never quietly turned into a plain OAuth request that ignores prompt, max_age and id_token_hint: the scope rules decide what is
-// granted, these decide how the user is asked). It answers itself and returns false for a request error and for prompt=none with nobody signed in
-// (never a login page for it).
+// openIDParams reads the parameters of /authorize that say how the user is asked: max_age and acr_values for every request, and the OpenID ones
+// for a request that ASKS the scope openid, whether or not this client may be granted it (a request is never quietly turned into a plain OAuth
+// request that ignores prompt and id_token_hint: the scope rules decide what is granted, these decide how the user is asked). It answers itself
+// and returns false for a request error and for prompt=none with nobody signed in (never a login page for it). acrMFA that cannot be met (a user
+// with no factor) is unmet_authentication_requirements once the user is known (RFC 9470 5).
 func (m *Module) openIDParams(w http.ResponseWriter, r *http.Request, q url.Values, c client, live bool) (o openidReq, ok bool) {
-	if slices.Contains(strings.Fields(q.Get("scope")), "openid") {
-		var desc string
-		if o, desc = m.readOpenID(r.Context(), q, c.id); desc != "" {
-			errorPage(w, http.StatusBadRequest, "the application's request is not valid (invalid_request): "+desc)
-			return o, false
-		}
-	}
-	switch {
-	case o.unmet: // a provider always has a key encryption key (New), so the factor that meets acrMFA is always on
-		m.promptError(w, r, areq{redirect: q.Get("redirect_uri"), state: q.Get("state")}, c, "unmet_authentication_requirements", live)
+	o, desc := m.readOpenID(r.Context(), q, c.id, slices.Contains(strings.Fields(q.Get("scope")), "openid"))
+	if desc != "" {
+		errorPage(w, http.StatusBadRequest, "the application's request is not valid (invalid_request): "+desc)
 		return o, false
-	case o.none && !live:
+	}
+	if o.none && !live {
 		m.promptError(w, r, areq{redirect: q.Get("redirect_uri"), state: q.Get("state")}, c, "login_required", false)
 		return o, false
 	}

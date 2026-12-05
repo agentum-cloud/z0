@@ -186,11 +186,21 @@ func TestACRValuesAskTheSecondStep_Spec_RFC9470_5(t *testing.T) {
 	if _, cl := claimsOf(t, out["id_token"].(string)); cl["acr"] != nil {
 		t.Errorf("a password login says acr: %v", cl)
 	}
-	for name, acr := range map[string]string{"no factor": acrMFA, "a value not met": "urn:example:loa:high"} {
-		_, chal := pkce()
-		w := a.do("GET", authz(c, chal, "scope", "openid", "acr_values", acr), nil)
-		if u, _ := url.Parse(w.Header().Get("Location")); u == nil || u.Query().Get("error") != "unmet_authentication_requirements" || u.Query().Get("state") != "st-1" {
-			t.Errorf("%s: %d %v %s", name, w.Code, w.Header(), w.Body)
+	_, chal = pkce()
+	w = a.do("GET", authz(c, chal, "scope", "openid", "acr_values", acrMFA), nil) // a user with no factor cannot meet it
+	if u, _ := url.Parse(w.Header().Get("Location")); u == nil || u.Query().Get("error") != "unmet_authentication_requirements" || u.Query().Get("state") != "st-1" {
+		t.Errorf("no factor: %d %v %s", w.Code, w.Header(), w.Body)
+	}
+	// values the server does not know are voluntary, never an error (OIDC Core 3.1.2.1; the OIDF test OIDCCEnsureRequestWithAcrValuesSucceeds sends "1 2")
+	for _, acr := range []string{"urn:example:loa:high", "1 2"} {
+		v, chal := pkce()
+		code, w := a.code(c, "ann@example.com", chal, "scope", "openid", "acr_values", acr)
+		st, out, _ := a.token(exchange(code, v, c))
+		if st != 200 {
+			t.Fatalf("acr_values %q: token %d %v %d %v", acr, st, out, w.Code, w.Header())
+		}
+		if _, cl := claimsOf(t, out["id_token"].(string)); cl["acr"] != nil {
+			t.Errorf("acr_values %q of a password login says acr: %v", acr, cl)
 		}
 	}
 	secret := factorOf(t, m, pool, uid, true) // the session was made before the factor: its amr is pwd
@@ -201,6 +211,28 @@ func TestACRValuesAskTheSecondStep_Spec_RFC9470_5(t *testing.T) {
 	}
 	if _, cl := claimsOf(t, out["id_token"].(string)); cl["acr"] != acrMFA || !slices.Contains(cl["amr"].([]any), any("mfa")) {
 		t.Errorf("the ID token of the second step: %v", cl)
+	}
+}
+
+// RFC 9470 4: acr_values and max_age are OAuth parameters, read on a request without the scope openid too: the multi-factor URI makes a
+// password session of a user with a factor take the second step, and max_age 0 sends a signed-in user to the login page.
+func TestACRValuesAndMaxAgeWithoutOpenID_Spec_RFC9470_4(t *testing.T) {
+	m, pool, _ := pm(t)
+	uid := signed(t, m, "ann@example.com", goodPassword, true)
+	c := oidcClient(t, pool, nil)
+	a := newAgent(t, m)
+	_, chal := pkce()
+	if code, w := a.code(c, "ann@example.com", chal); code == "" {
+		t.Fatalf("no code: %d %v", w.Code, w.Header())
+	}
+	secret := factorOf(t, m, pool, uid, true) // the session's amr is pwd
+	_, chal = pkce()
+	if code := a.stepped(t, pool, a.do("GET", authz(c, chal, "acr_values", acrMFA), nil), secret); code == "" {
+		t.Fatal("no code after the second step")
+	}
+	_, chal = pkce()
+	if w := a.do("GET", authz(c, chal, "max_age", "0"), nil); !strings.HasPrefix(w.Header().Get("Location"), "/login") {
+		t.Errorf("max_age 0 without openid: %d %v", w.Code, w.Header())
 	}
 }
 
