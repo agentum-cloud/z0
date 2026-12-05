@@ -42,7 +42,7 @@ func checkDepth(ctx context.Context, tx model.Tx, r model.Resource, old, rec mod
 		}
 	}
 	for _, u := range r.Uniques {
-		child, parent, ok := joinPair(r, u)
+		child, parent, ok := r.JoinPair(u)
 		if !ok {
 			continue
 		}
@@ -65,19 +65,6 @@ func checkDepth(ctx context.Context, tx model.Tx, r model.Resource, old, rec mod
 		}
 	}
 	return nil
-}
-
-// joinPair is the child and the parent field of a unique pair u of two edges to one resource.
-func joinPair(r model.Resource, u []string) (child, parent string, ok bool) {
-	if len(u) != 2 {
-		return "", "", false
-	}
-	c, okc := r.Member(u[0])
-	p, okp := r.Member(u[1])
-	if !okc || !okp || c.Type != model.Ref || p.Type != model.Ref || c.Target != p.Target {
-		return "", "", false
-	}
-	return c.Name, p.Name, true
 }
 
 // tooDeep says that making parent the value of the edge of record id would pass K; moved is false for a record that is new, with no subtree.

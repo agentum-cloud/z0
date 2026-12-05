@@ -33,6 +33,8 @@ func TestTheLevelWalkAssumptionsOfPostgreSQL(t *testing.T) {
 			`SELECT count(*) || ' ' || bool_and(a = '{}') FROM (SELECT coalesce(array_agg(DISTINCT x), '{}') FROM (SELECT NULL::uuid) t(x) WHERE x IS NOT NULL) s(a)`, "1 true"},
 		{"array order is irrelevant to = ANY and unnest",
 			`SELECT ((2 = ANY('{3,2,1}'::int[])) = (2 = ANY('{1,2,3}'::int[])) AND (SELECT array_agg(u ORDER BY u) FROM unnest('{3,1,2}'::int[]) u) = '{1,2,3}')::text`, "true"},
+		{"|| appends the right array to the left, the empty one too",
+			`SELECT ('{1,2}'::int[] || '{3,1}'::int[])::text || ' ' || ('{}'::int[] || '{4}'::int[])::text || ' ' || ('{5}'::int[] || '{}'::int[])::text`, "{1,2,3,1} {4} {5}"},
 		{"ORDER BY d DESC LIMIT 1 is the greatest level, one row per level",
 			`WITH RECURSIVE c(d) AS (SELECT 0 UNION ALL SELECT d + 1 FROM c WHERE d < 5) SELECT ((SELECT d FROM c ORDER BY d DESC LIMIT 1) = max(d) AND count(*) = count(DISTINCT d))::text FROM c`, "true"},
 	} {

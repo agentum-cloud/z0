@@ -144,7 +144,30 @@ func (r Resource) Table() Table {
 	for _, p := range r.Plain {
 		index(r.columnsOf(p)...)
 	}
+	// a join resource's walk and its depth check at write read the live links by either edge of a unique pair of two edges to one
+	// resource; the unique index leads with one only (15.B sec D1)
+	for _, u := range r.Uniques {
+		child, parent, ok := r.JoinPair(u)
+		for _, col := range []string{child, parent} {
+			if ok && !slices.ContainsFunc(t.Indexes, func(i Index) bool { return i.Columns[0] == col }) {
+				index(col)
+			}
+		}
+	}
 	return t
+}
+
+// JoinPair is the child and the parent field of a unique pair u of two edges to one resource: a join resource.
+func (r Resource) JoinPair(u []string) (child, parent string, ok bool) {
+	if len(u) != 2 {
+		return "", "", false
+	}
+	c, okc := r.Member(u[0])
+	p, okp := r.Member(u[1])
+	if !okc || !okp || c.Type != Ref || p.Type != Ref || c.Target != p.Target {
+		return "", "", false
+	}
+	return c.Name, p.Name, true
 }
 
 // Values converts rec to one value per column of Columns, nil for NULL.
