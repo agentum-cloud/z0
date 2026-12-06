@@ -58,6 +58,10 @@ func (j *Judge) decisionHook(ctx context.Context, req model.Request, rec map[str
 	if err := j.spec().GuardPointer(req, rec); err != nil {
 		return err
 	}
+	// a flow names a table by its name or its id, and a value of the shape of an id is an id only: no table is named so
+	if n, _ := rec["name"].(string); versionlife.IDShaped(n) && (req.Old == nil || req.Old["name"] != rec["name"]) {
+		return model.FieldError{Field: "/name", Code: "bad_name", Detail: "a name is never shaped like an id (a UUID)"}
+	}
 	if r, ok := rec["resource"].(string); ok && req.Old == nil {
 		if _, found := j.cat.Resources[r]; !found {
 			return fmt.Errorf("resource: the app has no resource %q", r)

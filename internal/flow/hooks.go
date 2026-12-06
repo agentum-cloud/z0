@@ -16,7 +16,7 @@ import (
 // judge), asked first of a create so a caller with no right is told nothing about the flows there are.
 func Spec(rs []model.Resource, allowed func(context.Context, model.Request) error) versionlife.Spec {
 	return versionlife.Spec{
-		Check:  newCatalogue(rs).check,
+		Check:  newCatalogue(rs, allowed).check,
 		Parent: ResFlow, Version: ResVersion, ParentKey: "flow_id", Pointer: "active_version_id",
 		Frozen: []string{"definition", "flow_id"}, Server: []string{"trigger_type"},
 		MayCreate: func(ctx context.Context, req model.Request, rec map[string]any) error {

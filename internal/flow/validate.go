@@ -43,7 +43,6 @@ var (
 	nodeName  = regexp.MustCompile(`^[a-z][a-z0-9_]{0,39}$`)
 	reference = regexp.MustCompile(`^\$(input|steps\.([a-z][a-z0-9_]*))\.([a-z][a-z0-9_]*)$`)
 	outputRef = regexp.MustCompile(`^\$response\.body#/([a-z][a-z0-9_]*)$`)
-	uuidText  = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 	// callMembers are what a step that calls an operation has; a delay and a wait have none of them.
 	callMembers = []string{"operationId", "parameters", "requestBody", "outputs", "compensate", "expect"}
 	// Expectable are the refusals of a state that a step may list in expect: never a 401, a 403 or a 404.
@@ -51,14 +50,14 @@ var (
 )
 
 type checker struct {
-	c     *catalogue
-	rd    model.Reader
-	errs  []model.FieldError
-	slots map[string][]condition.Field // what a condition and a reference may read: "input", and "steps.<id>" of the steps before
-	steps map[string]bool
-	event string         // the trigger's type
-	on    model.Resource // its resource
-	hasOn bool
+	c        *catalogue
+	decision func(name string) (id string, ok bool) // the table a name or an id says, when the caller may read it
+	errs     []model.FieldError
+	slots    map[string][]condition.Field // what a condition and a reference may read: "input", and "steps.<id>" of the steps before
+	steps    map[string]bool
+	event    string         // the trigger's type
+	on       model.Resource // its resource
+	hasOn    bool
 }
 
 func (v *checker) fail(at, code, detail string) {
@@ -78,8 +77,8 @@ func keys[V any](m map[string]V) []string {
 
 // validate reads a definition against the catalogue: the definition as it is stored (the names of decision tables replaced by their ids), the
 // type of its trigger, and every fault.
-func validate(def []byte, c *catalogue, rd model.Reader) (root any, trigger string, errs []model.FieldError) {
-	v := &checker{c: c, rd: rd, slots: map[string][]condition.Field{}, steps: map[string]bool{}}
+func validate(def []byte, c *catalogue, decision func(string) (string, bool)) (root any, trigger string, errs []model.FieldError) {
+	v := &checker{c: c, decision: decision, slots: map[string][]condition.Field{}, steps: map[string]bool{}}
 	switch {
 	case len(def) > maxBytes:
 		v.fail(base, faultTooLarge, "at most 262144 bytes")
@@ -227,7 +226,7 @@ func (v *checker) trigger(at string, x any) {
 		v.fail(at+"/type", "module_resource", "a flow is never started by the engine's own resources")
 	default:
 		v.event, v.on, v.hasOn = typ, ev.resource, true
-		v.slots["input"] = v.c.fields[ev.resource.Name]
+		v.slots["input"] = v.c.fieldsOf(ev.resource.Name)
 	}
 	if c, has := o["criteria"]; has {
 		decl := map[string][]condition.Field{}
@@ -288,7 +287,7 @@ func (v *checker) decl(subject string) map[string][]condition.Field {
 		d[k] = f
 	}
 	if subject != "" {
-		d[condition.Subject] = v.c.fields[subject]
+		d[condition.Subject] = v.c.fieldsOf(subject)
 	}
 	return d
 }
@@ -428,22 +427,16 @@ func (v *checker) parameters(at string, x any, op operation) {
 }
 
 // decisionID replaces the name of a decision table by its id, which the version keeps: a table renamed later is still the one called. An id of a
-// table that is there stays (the check of an activation reads what a save wrote).
+// table that is there stays (the check of an activation reads what a save wrote). Only a table the saving caller may read is found.
 func (v *checker) decisionID(at string, p map[string]any) {
 	name, _ := p["id"].(string)
 	if name == "" {
 		v.fail(at, faultSchema, "allowed: the name of a decision table")
 		return
 	}
-	rows, err := v.rd.List(ResDecision, 1, model.CondEq("name", name))
-	if err == nil && len(rows) == 1 {
-		p["id"], _ = rows[0]["id"].(string)
+	if id, ok := v.decision(name); ok {
+		p["id"] = id
 		return
-	}
-	if err == nil && uuidText.MatchString(name) {
-		if _, found, gerr := v.rd.Get(ResDecision, name); gerr == nil && found {
-			return
-		}
 	}
 	v.fail(at, "unknown_decision", "allowed: the name of a decision table of the app")
 }
@@ -507,7 +500,7 @@ func (v *checker) value(at string, val any, r model.Resource, field string) {
 		return
 	}
 	d := v.decl("")
-	d[condition.Subject] = v.c.fields[r.Name]
+	d[condition.Subject] = v.c.fieldsOf(r.Name)
 	b, _ := json.Marshal(map[string]any{"field": field, "eq": val})
 	n, err := condition.ParseNode(b)
 	if err == nil {
@@ -538,14 +531,15 @@ func (v *checker) outputs(at string, x any, op operation) []condition.Field {
 		case op.ID == EvaluateID: // the outputs of a table are its own: the answer is read when the step runs
 			out = append(out, condition.Field{Name: name, Kind: model.Types[model.String].Name})
 		default:
-			i := slices.IndexFunc(v.c.fields[op.resource.Name], func(f condition.Field) bool { return f.Name == ref[1] })
-			switch f := v.c.fields[op.resource.Name]; {
+			f := v.c.fieldsOf(op.resource.Name)
+			i := slices.IndexFunc(f, func(f condition.Field) bool { return f.Name == ref[1] })
+			switch {
 			case i < 0:
 				v.fail(p, "unknown_path", "no "+ref[1]+" in the answer of "+op.ID)
 			case f[i].Secret:
 				v.fail(p, "secret_field", "a flow never holds a secret")
 			default:
-				f[i].Name = name
+				f[i].Name = name // the copy's
 				out = append(out, f[i])
 			}
 		}
@@ -588,7 +582,7 @@ func (v *checker) wait(at string, x any) {
 	case !has:
 		v.fail(at+"/until", faultSchema, "allowed: a condition on the fields of the record waited for (required)")
 	case known:
-		if n, ok := v.cond(at+"/until", u, map[string][]condition.Field{condition.Subject: v.c.fields[waitedOn.Name]}); ok {
+		if n, ok := v.cond(at+"/until", u, map[string][]condition.Field{condition.Subject: v.c.fieldsOf(waitedOn.Name)}); ok {
 			n.EachValue(func(val *condition.Value) {
 				if val.Kind == condition.Now {
 					v.fail(at+"/until", "now_in_until", "an until is judged when its record is written: it reads no instant")

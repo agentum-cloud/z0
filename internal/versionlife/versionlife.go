@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 
 	"github.com/agentum-cloud/z0/internal/model"
@@ -172,6 +173,12 @@ func SameJSON(a, b any) bool {
 	y, _ := json.Marshal(b)
 	return string(x) == string(y)
 }
+
+var idShape = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+// IDShaped says s has the shape of a record id (a UUID in lower case). A parent is named by its name or by its id and a value of this shape
+// is an id only, so the name of a parent never has it: the two spaces do not overlap.
+func IDShaped(s string) bool { return idShape.MatchString(s) }
 
 // Str is the string at k of m, "" when it is none.
 func Str(m map[string]any, k string) string { s, _ := m[k].(string); return s }

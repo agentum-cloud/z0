@@ -226,3 +226,83 @@ func TestSaveLocksTableID(t *testing.T) {
 		t.Errorf("activate: %d %s", code, b)
 	}
 }
+
+// TestSavesShareNoState: a save that names an output after a field (an output "pin" that is the channel) renames only its own copy of the
+// catalogue: a later save still reads the field by its own name and still finds the Secret pin a Secret.
+func TestSavesShareNoState(t *testing.T) {
+	_, save := definitionApp(t)
+	for i := range 2 { // twice: the second save meets what the first left, if it left anything
+		if code, body := save(`{` + onCreate + `"steps":[{"stepId":"a","operationId":"get_refund_request","parameters":{"id":"$input.id"},"outputs":{"pin":"$response.body#/channel"}}]}`); code != 201 {
+			t.Fatalf("save %d: %d %s", i, code, body)
+		}
+	}
+	code, body := save(`{` + onCreate + `"steps":[{"stepId":"a","operationId":"create_payout","requestBody":{"amount":"$input.pin"}}]}`)
+	refusedAt(t, code, body, "secret_field", "/definition/steps/0/requestBody/amount")
+	if code, body := save(`{` + onCreate + `"steps":[{"stepId":"a","operationId":"get_refund_request","parameters":{"id":"$input.id"},"outputs":{"c":"$response.body#/channel"}}]}`); code != 201 {
+		t.Errorf("the field channel is still read by its name: %d %s", code, body)
+	}
+}
+
+// onlyCreateDecisions is the option that lets a caller create decision tables and nothing else of them: it may save, it may not read.
+func onlyCreateDecisions(c *config) {
+	var ts []map[string]any
+	_ = json.Unmarshal(c.decisions.Seed, &ts)
+	ts = append(ts, map[string]any{"name": "create-decision", "resource": "decision",
+		"table": tableOf(`[{"key":"c","when":{"field":"$request.action","eq":"create"},"then":{"effect":"allow"}}]`)})
+	b, _ := json.Marshal(ts)
+	WithSeed(b)(c)
+}
+
+// TestSaveFindsOnlyTheTablesTheCallerMayRead: a caller who may save flow versions but not read decisions is told "unknown_decision" of a table
+// that is there, by its name and by its id, exactly as of one that is not.
+func TestSaveFindsOnlyTheTablesTheCallerMayRead(t *testing.T) {
+	_, ts := memoryApp(t, []Interface{RefundRequest{}, Payout{}}, withOpenRules(), withOpenFlowRules(), asAnn)
+	_, tsClosed := memoryApp(t, []Interface{RefundRequest{}, Payout{}}, withOpenFlowRules(), onlyCreateDecisions, asAnn)
+	made := func(url string) (flowID, tableID string) {
+		var f, d struct{ ID string }
+		_, _, b := hdo(t, "POST", url+"/flows", `{"name":"refunds"}`)
+		_ = json.Unmarshal([]byte(b), &f)
+		code, _, b := hdo(t, "POST", url+"/decisions", `{"name":"secret-limits"}`)
+		if err := json.Unmarshal([]byte(b), &d); code != 201 || err != nil {
+			t.Fatalf("decision: %d %s", code, b)
+		}
+		return f.ID, d.ID
+	}
+	saveWith := func(url, flowID, ref string) (int, string) {
+		code, _, b := hdo(t, "POST", url+"/flow_versions", `{"flow_id":"`+flowID+`","definition":{"steps":[{"stepId":"a","operationId":"evaluate_decision","parameters":{"id":"`+ref+`"},"requestBody":{"action":"get"}}]}}`)
+		return code, b
+	}
+	flowID, tableID := made(ts.URL)
+	for _, ref := range []string{"secret-limits", tableID} {
+		if code, body := saveWith(ts.URL, flowID, ref); code != 201 {
+			t.Fatalf("a caller who may read finds %q: %d %s", ref, code, body)
+		}
+	}
+	flowID, tableID = made(tsClosed.URL)
+	for _, ref := range []string{"secret-limits", tableID, "no-such-table", "5b7c0f0e-3a0e-4f35-9d1a-0d6a3a4f9a11"} {
+		code, body := saveWith(tsClosed.URL, flowID, ref)
+		refusedAt(t, code, body, "unknown_decision", "/definition/steps/0/parameters/id")
+		if strings.Contains(body, "secret-limits") || strings.Contains(body, tableID) {
+			t.Errorf("the refusal of %q names the table: %s", ref, body)
+		}
+	}
+}
+
+// TestNoTableIsNamedLikeAnID: a value of the shape of an id is an id only, so a table is never named so: the Hook of decisions refuses such a
+// name at the create and at a rename, and a reference of that shape finds the table of that id, never one of that name.
+func TestNoTableIsNamedLikeAnID(t *testing.T) {
+	ts, save := definitionApp(t)
+	const shaped = "5b7c0f0e-3a0e-4f35-9d1a-0d6a3a4f9a11"
+	code, _, body := hdo(t, "POST", ts.URL+"/decisions", `{"name":"`+shaped+`"}`)
+	refusedAt(t, code, body, "bad_name", "/name")
+	var d struct{ ID string }
+	code, _, body = hdo(t, "POST", ts.URL+"/decisions", `{"name":"limits"}`)
+	if err := json.Unmarshal([]byte(body), &d); code != 201 || err != nil {
+		t.Fatalf("decision: %d %s", code, body)
+	}
+	_, h, _ := hdo(t, "GET", ts.URL+"/decisions/"+d.ID, "")
+	code, _, body = hdo(t, "PATCH", ts.URL+"/decisions/"+d.ID, `{"name":"`+shaped+`"}`, "If-Match", h.Get("ETag"), "Content-Type", "application/merge-patch+json")
+	refusedAt(t, code, body, "bad_name", "/name")
+	code, body = save(`{"steps":[{"stepId":"a","operationId":"evaluate_decision","parameters":{"id":"` + shaped + `"}}]}`)
+	refusedAt(t, code, body, "unknown_decision", "/definition/steps/0/parameters/id")
+}

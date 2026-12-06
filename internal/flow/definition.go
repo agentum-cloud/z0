@@ -11,6 +11,7 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/condition"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/versionlife"
 )
 
 // EvaluateID is the operationId of a step that computes a decision table: POST /decisions/{id}/evaluate, which core keeps outside the
@@ -24,8 +25,36 @@ const ResDecision = "decision"
 type catalogue struct {
 	res    map[string]model.Resource
 	ops    map[string]operation
-	events map[string]operation // the writes a trigger may name, "refund_request.create"
-	fields map[string][]condition.Field
+	events map[string]operation         // the writes a trigger may name, "refund_request.create"
+	fields map[string][]condition.Field // read only: fieldsOf hands out copies
+	// allowed is the question of core's rules, asked of a read of a decision table by the caller who saves.
+	allowed func(context.Context, model.Request) error
+}
+
+// fieldsOf is a copy of the fields of a resource: a save that renames one (an output) changes its copy and never what a later save reads.
+func (c *catalogue) fieldsOf(name string) []condition.Field { return slices.Clone(c.fields[name]) }
+
+// decision is the id of the decision table a step names, by its name or by its id, when the caller may read it; a table that is there and
+// cannot be read answers as one that is not there. A value of the shape of an id is an id only (a table is never named so).
+func (c *catalogue) decision(ctx context.Context, name string) (string, bool) {
+	rd := model.ReaderFrom(ctx)
+	var row map[string]any
+	if versionlife.IDShaped(name) {
+		r, found, err := rd.Get(ResDecision, name)
+		if err != nil || !found {
+			return "", false
+		}
+		row = r
+	} else {
+		rows, err := rd.List(ResDecision, 1, model.CondEq("name", name))
+		if err != nil || len(rows) != 1 {
+			return "", false
+		}
+		row = rows[0]
+	}
+	id := versionlife.Str(row, "id")
+	a := model.ActorFrom(ctx)
+	return id, c.allowed(ctx, model.Request{Resource: ResDecision, Op: model.OpGet, ID: id, Old: row, Actor: a.ID, Kind: a.Kind}) == nil
 }
 
 // operation is one row of the catalogue of a resource, with the resource it is of.
@@ -34,8 +63,8 @@ type operation struct {
 	resource model.Resource
 }
 
-func newCatalogue(rs []model.Resource) *catalogue {
-	c := &catalogue{res: map[string]model.Resource{}, ops: map[string]operation{}, events: map[string]operation{}, fields: map[string][]condition.Field{}}
+func newCatalogue(rs []model.Resource, allowed func(context.Context, model.Request) error) *catalogue {
+	c := &catalogue{res: map[string]model.Resource{}, ops: map[string]operation{}, events: map[string]operation{}, fields: map[string][]condition.Field{}, allowed: allowed}
 	for _, r := range rs {
 		c.res[r.Name] = r
 		c.fields[r.Name] = condition.FieldsOf(r)
@@ -63,7 +92,7 @@ func (c *catalogue) check(ctx context.Context, _, rec map[string]any) (map[strin
 	if err != nil {
 		return nil, err
 	}
-	root, trigger, errs := validate(raw, c, model.ReaderFrom(ctx))
+	root, trigger, errs := validate(raw, c, func(name string) (string, bool) { return c.decision(ctx, name) })
 	if len(errs) > 0 {
 		out := make([]error, len(errs))
 		for i, e := range errs {

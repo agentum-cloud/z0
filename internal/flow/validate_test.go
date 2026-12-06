@@ -9,18 +9,15 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// noRows is a reader of an app with no decision table.
-type noRows struct{}
-
-func (noRows) Get(string, string) (map[string]any, bool, error)          { return nil, false, nil }
-func (noRows) List(string, int, ...model.Cond) ([]map[string]any, error) { return nil, nil }
+// none is the lookup of an app with no decision table.
+func none(string) (string, bool) { return "", false }
 
 func testCatalogue() *catalogue {
 	return newCatalogue([]model.Resource{
 		{Name: "refund_request", Plural: "refund_requests", Fields: []model.Field{{Name: "amount", Type: model.Int}, {Name: "status", Type: model.String}, {Name: "pin", Type: model.String, Secret: true}}},
 		{Name: "payout", Plural: "payouts", Fields: []model.Field{{Name: "amount", Type: model.Int}}},
 		{Name: ResDecision, Plural: "decisions", Fields: []model.Field{{Name: "name", Type: model.String}}},
-	})
+	}, nil)
 }
 
 // FuzzValidate: whatever the bytes, the check answers and never panics, and a definition it accepts is accepted again as it stands (the check of
@@ -40,7 +37,7 @@ func FuzzValidate(f *testing.F) {
 	}
 	c := testCatalogue()
 	f.Fuzz(func(t *testing.T, def []byte) {
-		root, _, errs := validate(def, c, noRows{})
+		root, _, errs := validate(def, c, none)
 		if len(errs) > 0 {
 			for _, e := range errs {
 				if e.Field == "" || e.Code == "" {
@@ -49,7 +46,7 @@ func FuzzValidate(f *testing.F) {
 			}
 			return
 		}
-		if _, _, again := validate(def, c, noRows{}); len(again) > 0 {
+		if _, _, again := validate(def, c, none); len(again) > 0 {
 			t.Fatalf("a valid definition is refused when it is checked again: %v (%v)", again, root)
 		}
 	})
