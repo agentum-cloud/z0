@@ -20,13 +20,13 @@ import (
 // and the pages at /account, /account/revoke and /account/end (the browser session). Both take the person's own sign-in and nothing else: a token
 // issued to a client never reaches them. What a person may do with their own grants is a row of the policy (for oauth_grant), asked as every action is.
 const (
-	appsPath       = "/apps"
-	accountPath    = "/account"
-	accountRevoke  = "/account/revoke"
-	accountEnd     = "/account/end"
-	freshBrowser   = `SELECT EXISTS (SELECT 1 FROM identity.token WHERE digest = $1 AND kind = 'browser' AND revoked_at IS NULL AND auth_time > now() - $2::float8 * interval '1 second')` // #nosec G101 -- a SQL query
-	maxApps        = 100                                                                                                                                                                   // ponytail: no paging; a person with 100 connected applications is the case to page
-	withdrawGrant  = `UPDATE oauth_grants SET revoked_at = now(), version = version + 1, updated_at = now(), updated_by = $1 WHERE actor = $1 AND revoked_at IS NULL AND deleted_at IS NULL AND client_id = COALESCE(NULLIF($2::text, ''), client_id) AND id = COALESCE(NULLIF($3::text, '')::uuid, id)`
+	appsPath      = "/apps"
+	accountPath   = "/account"
+	accountRevoke = "/account/revoke"
+	accountEnd    = "/account/end"
+	freshBrowser  = `SELECT EXISTS (SELECT 1 FROM identity.token WHERE digest = $1 AND kind = 'browser' AND revoked_at IS NULL AND auth_time > now() - $2::float8 * interval '1 second')` // #nosec G101 -- a SQL query
+	maxApps       = 100                                                                                                                                                                   // ponytail: no paging; a person with 100 connected applications is the case to page
+	withdrawGrant = `UPDATE oauth_grants SET revoked_at = now(), version = version + 1, updated_at = now(), updated_by = $1 WHERE actor = $1 AND revoked_at IS NULL AND deleted_at IS NULL AND client_id = COALESCE(NULLIF($2::text, ''), client_id) AND id = COALESCE(NULLIF($3::text, '')::uuid, id)`
 )
 
 // app is one connected application of a person: their grant to a client, as a row of the list.

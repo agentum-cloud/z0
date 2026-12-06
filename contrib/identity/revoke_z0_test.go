@@ -86,7 +86,10 @@ func (l *leaving) grant(t *testing.T, user string) (gid, access, refresh string)
 		t.Fatal(err)
 	}
 	b := make([]byte, 32)
-	token := func(prefix string) string { _, _ = rand.Read(b); return prefix + base64.RawURLEncoding.EncodeToString(b) }
+	token := func(prefix string) string {
+		_, _ = rand.Read(b)
+		return prefix + base64.RawURLEncoding.EncodeToString(b)
+	}
 	access, refresh = token("z0at_"), token("z0rt_")
 	for _, tk := range [][2]string{{access, "access"}, {refresh, "refresh"}} { // the family of the pair is the grant's id
 		l.r.exec(t, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind, via, client_id, grant_id)
