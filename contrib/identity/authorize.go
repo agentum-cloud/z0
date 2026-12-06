@@ -367,9 +367,15 @@ func (m *Module) proceed(w http.ResponseWriter, r *http.Request, id string, bs b
 // rows of session asked (enrol), the enrolment page, whose answer makes the session (enrolSubmit).
 func (m *Module) stepUp(w http.ResponseWriter, r *http.Request, id string, a areq, c client, bs bsession, none string, enrol bool) {
 	var challenge, enrolment string
+	var stale bool
 	err := m.serializable(r.Context(), false, func(tx pgx.Tx) (e error) {
-		enrolment = ""
+		enrolment, stale = "", false
 		if challenge, e = m.pendingStep(r.Context(), tx, bs.actor, bs.amr); e != nil || challenge != "" || !enrol {
+			return e
+		}
+		// Enrolling a factor is a credential change, as a new password is: it needs a login of the last reauthWindow, not an old session's say-so.
+		// The database clock, as issueCode judges max_age.
+		if e = tx.QueryRow(r.Context(), `SELECT $1::timestamptz <= now() - $2::float8 * interval '1 second'`, bs.authTime, reauthWindow.Seconds()).Scan(&stale); e != nil || stale {
 			return e
 		}
 		enrolment, e = m.enrolStep(r.Context(), tx, bs.actor, bs.amr, errSessionRefused) // askCode said a factor lifts the refusal
@@ -382,6 +388,8 @@ func (m *Module) stepUp(w http.ResponseWriter, r *http.Request, id string, a are
 		mfaUnavailablePage(w, bs.actor)
 	case err != nil:
 		busyPage(w, err)
+	case stale: // the person logs in again; that login, being fresh, enrols
+		m.reask(w, r, id, a, c)
 	case challenge != "":
 		m.page(w, r, Page{Name: "mfa", Status: http.StatusOK, Request: id, Challenge: challenge, CSRF: csrf(w)})
 	case enrolment != "":

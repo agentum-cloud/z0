@@ -166,6 +166,29 @@ func TestAuthorizeReuseEnrol(t *testing.T) {
 	}
 }
 
+// Enrolling a factor is a credential change: a browser session older than reauthWindow (10 minutes) is no ground for it. The person with no
+// factor is sent to log in again (no enrol row, no page); the login that follows, being fresh, shows the enrolment page.
+func TestAuthorizeReuseEnrolNeedsFreshLogin(t *testing.T) {
+	m, p, through, first, second := reuseApp(t, needMFAFor)
+	signed(t, m, "y@example.com", goodPassword, true)
+	a := loggedIn(t, m, through, first, "y@example.com")
+	exec(t, p, `UPDATE identity.token SET auth_time = now() - interval '11 minutes' WHERE kind = 'browser'`)
+	_, chal := pkce()
+	w := a.do("GET", authz(second, chal), nil)
+	loc, _ := url.Parse(w.Header().Get("Location"))
+	if w.Code != http.StatusSeeOther || loc == nil || loc.Path != loginPath || strings.Contains(w.Body.String(), `id="totp_secret"`) {
+		t.Fatalf("a stale session with no factor: want the login page, got %d %s %s", w.Code, w.Header().Get("Location"), w.Body.String())
+	}
+	if n := countWhere(t, p, "identity.token", `kind = 'enrol'`); n != 0 {
+		t.Errorf("%d enrol rows made on a stale session", n)
+	}
+	// the password is no refusal at the login (the rows name the client), so the login goes on to the consent route, which finds the session fresh
+	w = a.login(loc.Query().Get("request"), "y@example.com", goodPassword)
+	if w = a.do("GET", w.Header().Get("Location"), nil); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `id="totp_secret"`) {
+		t.Errorf("the fresh login did not show the enrolment page: %d %s", w.Code, w.Body.String())
+	}
+}
+
 // The form is CSRF-checked before anything is read, and the challenge of the enrolment is no second step: neither spends or counts it.
 func TestPageEnrolCSRF(t *testing.T) {
 	m, p, through, _, _ := reuseApp(t, func(cfx) string { return personsNeedMFA })
