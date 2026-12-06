@@ -5,13 +5,11 @@ package z0
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/agentum-cloud/z0/internal/engine"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -358,9 +356,18 @@ func TestWroteNoHandlers(t *testing.T) {
 	}
 }
 
-// A Match that panics fails Wrote (as it fails a write of core) and leaves no row; it is not the panic of the caller.
+// A Match that panics, or answers a tag that cannot be stored, gets no row from Wrote and does not fail it: the module's own write is not
+// refused for a handler's fault (a signup would then answer 500 for a new address only, which tells a new address from a taken one), and the
+// other handlers still get theirs. A write of core is unchanged: its Match that panics fails the write, logged once (internal/rest TestAFailingMatchIsLoggedOnceWithoutAppData).
 func TestWroteMatchPanics(t *testing.T) {
-	a, pool, _ := wroteApp(t, WithHandler(Handler{Name: "bad", Func: (&sink{}).handle, Match: func(r Request) []string { _ = r.Old["title"].(string); return nil }}))
+	bad := func(name string, m func(Request) []string) Option {
+		return WithHandler(Handler{Name: name, Func: (&sink{}).handle, Resources: []string{"beacon"}, Match: m})
+	}
+	good := &sink{}
+	a, pool, _ := wroteApp(t,
+		bad("bad", func(r Request) []string { _ = r.Old["title"].(string); return nil }),
+		bad("badtag", func(Request) []string { return []string{"a\x00b"} }),
+		WithHandler(Handler{Name: "good", Func: good.handle, Resources: []string{"beacon"}, Match: func(Request) []string { return []string{"ok"} }}))
 	ctx := a.carry(t.Context())
 	id := model.NewID()
 	err := inTx(t, pool, true, func(tx pgx.Tx) error {
@@ -369,12 +376,13 @@ func TestWroteMatchPanics(t *testing.T) {
 		}
 		return Wrote(ctx, tx, Request{Resource: "beacon", Op: OpCreate, New: map[string]any{"id": id}})
 	})
-	if _, failed := errors.AsType[*engine.MatchFailed](err); !failed {
-		t.Errorf("error %v, want a *MatchFailed", err)
+	if err != nil {
+		t.Fatalf("Wrote: %v, want nil: the handlers' Match does not fail the module's write", err)
 	}
-	if n := outboxRows(t, pool); n != 0 {
-		t.Errorf("%d rows, want none", n)
+	if n := outboxRows(t, pool); n != 1 {
+		t.Errorf("%d rows, want the one of the handler that answered", n)
 	}
+	good.ops(t, "create")
 }
 
 // What Wrote costs does not say how many handlers selected the write: the statements it issues and nothing else of its time depend on the

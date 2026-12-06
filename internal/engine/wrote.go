@@ -25,7 +25,9 @@ type batcher interface {
 // actor (ctx's, else req.Actor as a person), Via, Kind, Internal and Handler, Move (derived as core does), At (the row's updated_at,
 // deleted_at for a delete), and no Outer, Writers or IncludeDeleted. Old keeps only the declared and system fields, and a version that is
 // not New's minus one (a create has no Old) is an error. When r has no handler it returns nil before it reads anything. Otherwise it
-// issues one statement whatever the Matches answer, so that the time a write takes tells nothing of them.
+// issues one statement whatever the Matches answer, so that the time a write takes tells nothing of them. A handler whose Match panics (or
+// answers a tag that cannot be kept) gets no row, is logged once as a core write logs it, and does not fail Wrote: the write is the module's, and
+// a signup that failed for a new address only would tell it from a taken one. The other handlers keep their rows.
 func Wrote(ctx context.Context, tx model.Tx, r model.Resource, req model.Request) error {
 	switch req.Op {
 	case model.OpCreate, model.OpUpdate, model.OpPatch, model.OpDelete, model.OpRestore:
@@ -78,7 +80,7 @@ func Wrote(ctx context.Context, tx model.Tx, r model.Resource, req model.Request
 	ctx = model.WithActor(ctx, who)
 	q := request(ctx, r, req.Op)
 	q.At, q.Outer = at, nil
-	ms, err := messages(ctx, r, req.Op, derived(ctx, r, old, rec), old, rec, model.Stamp{At: at, By: who.ID}, q)
+	ms, err := messages(ctx, r, req.Op, derived(ctx, r, old, rec), old, rec, model.Stamp{At: at, By: who.ID}, q, true)
 	if err != nil {
 		return err
 	}

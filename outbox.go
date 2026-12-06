@@ -51,7 +51,8 @@ type appKey struct{}
 // a record), and the Actor when ctx has none (then it is a person: a signup). Core takes everything else itself: New is read from tx by id,
 // whatever req.New holds; Old keeps the declared and system fields only; the request id, the actor of ctx, Via, Kind, Internal, Handler, Move
 // and At (the row's updated_at, its deleted_at for a delete) are core's, and Outer, Writers and IncludeDeleted are empty. Match is
-// handed the request as for a write of core (docs/outbox.md).
+// handed the request as for a write of core (docs/outbox.md). A handler whose Match panics (or answers a tag that cannot be kept) gets no row,
+// is logged once as for core, and does not fail Wrote; the other handlers keep theirs.
 func Wrote(ctx context.Context, tx pgx.Tx, req Request) error {
 	a, _ := ctx.Value(appKey{}).(*App)
 	if a == nil || model.IsQuestion(ctx) {
