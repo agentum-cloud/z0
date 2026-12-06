@@ -64,8 +64,8 @@ func init() {
 		{Poster{}, posterRows}, // anonymous_test (S25 ruling 2)
 		{Leaflet{}, leafletRows},
 		{Chest{}, chestRows},
-		{Rack{}, strictVisitorRows},
-		{Plate{}, strictVisitorRows},
+		{Rack{}, visitorReadsOnly("list")},
+		{Plate{}, visitorReadsOnly("get")},
 		{Page{}, pageRows}, // policy_test
 		{Remark{}, ownRows("author")},
 		{Ledger2{}, `[{"key":"new-out-of-tree","when":{"all":[{"field":"$new.status","ne":null},{"field":"$new.status","eq":"approved"}]},"then":{"effect":"deny"}},` + // part_test

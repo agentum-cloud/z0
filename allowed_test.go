@@ -641,7 +641,7 @@ func TestTheContextOfAQuestionReachesNoMiddleware(t *testing.T) {
 		"auth, no anonymous": {WithAuth(authRes, verdictVerifier, "https://idp.example.com"), WithMiddleware(probe), WithPublic(public, "/pub")},
 	} {
 		t.Run(name, func(t *testing.T) {
-			// the tables of Verdict and Portal; Article (its Public() lets WithAnonymous start) has none, so it is closed
+			// the tables of Verdict and Portal; Article has none, so it is closed
 			a, err := New([]Interface{Verdict{}, Portal{}, Article{}}, append(allowAllSeed([]Interface{Verdict{}, Portal{}}), append([]Option{InMemory()}, opts...)...)...)
 			if err != nil {
 				t.Fatal(err)

@@ -19,7 +19,6 @@ type Article struct{ Schema }
 func (Article) Fields() []Field {
 	return []Field{String("title").MaxLen(50), String("status").MaxLen(20), String("author").MaxLen(20)}
 }
-func (Article) Public() []Op { return []Op{OpGet, OpList} }
 
 // articleRows: a visitor reads the published articles; an actor reads those and their own, and writes.
 const articleRows = `[{"key":"visitor-published","when":{"all":[{"field":"$request.anonymous","eq":true},{"field":"$request.action","in":["get","list"]},` +
@@ -29,7 +28,7 @@ const articleRows = `[{"key":"visitor-published","when":{"all":[{"field":"$reque
 	`{"key":"writer","when":{"all":[{"field":"$actor.present","eq":true},{"field":"$request.action","in":["create","update","patch","delete","restore"]}]},` +
 	`"then":{"effect":"allow"}}]`
 
-// Memoir allows everyone (the allow-all row) and declares no Public: a visitor must not reach it.
+// Memoir allows everyone (the allow-all row) and no row of it names a visitor: a visitor must not reach it.
 type Memoir struct{ Schema }
 
 func (Memoir) Fields() []Field { return []Field{String("text").MaxLen(50)} }
@@ -62,7 +61,7 @@ func (f *authFixture) newArticle(t *testing.T, status string) string {
 	return rec.ID
 }
 
-func TestAVisitorReadsOnlyWhatTheRuleAndPublicAllow(t *testing.T) {
+func TestAVisitorReadsOnlyWhatTheRowsAllow(t *testing.T) {
 	f := anonBlog(t)
 	draft, pub := f.newArticle(t, "draft"), f.newArticle(t, "published")
 	f.calls.Store(0)
@@ -90,11 +89,10 @@ func TestAVisitorReadsOnlyWhatTheRuleAndPublicAllow(t *testing.T) {
 	}
 }
 
-// Flyer is Public to read, and its table is the allow-all row, written for any caller: no row of it reads $request.anonymous.
+// Flyer's table is the allow-all row, written for any caller: no row of it reads $request.anonymous.
 type Flyer struct{ Schema }
 
 func (Flyer) Fields() []Field { return []Field{String("a").MaxLen(5)} }
-func (Flyer) Public() []Op    { return []Op{OpGet, OpList} }
 
 // Poster is Flyer with one row that names the visitor.
 type Poster struct{ Flyer }
@@ -193,54 +191,22 @@ func TestAnAnswerToATokenIsPrivateWhateverAMiddlewareSaid(t *testing.T) {
 	}
 }
 
-func TestAnonymousIsRefusedAtStartWhenItDoesNothing(t *testing.T) {
-	for name, c := range map[string]struct {
-		schemas []Interface
-		auth    bool
-	}{
-		"no Public":   {[]Interface{Memoir{}}, true},
-		"no WithAuth": {[]Interface{Article{}}, false},
-	} {
-		opts := []Option{InMemory(), WithAnonymous()}
-		if c.auth {
-			opts = append(opts, WithAuth(authRes, verifier(nil), "https://idp.example.com"))
-		}
-		a, err := newApp(context.Background(), resourcesOf(t, c.schemas...), envOf(), io.Discard, newConfig(opts))
-		if err == nil {
-			a.Close()
-			t.Errorf("%s: started", name)
-		}
-	}
-	for name, s := range map[string]Interface{"Public names a write": PublicWrite{}, "Public names nothing": PublicEmpty{}, "Public of the wrong type": PublicWrong{}, "Public names a get and a delete": PublicMixed{}} {
-		if _, err := resources([]Interface{s}); err == nil {
-			t.Errorf("%s: accepted", name)
-		}
+// WithAnonymous with no WithAuth is a start fault: a visitor is a request with no token, in an app that asks for one. (An app whose
+// tables name no visitor starts: the table is the opt-in, S25; TestAVisitorReadsOnlyThroughARowThatNamesVisitors holds the 401.)
+func TestAnonymousIsRefusedAtStartWithoutAuth(t *testing.T) {
+	a, err := newApp(context.Background(), resourcesOf(t, Article{}), envOf(), io.Discard, newConfig([]Option{InMemory(), WithAnonymous()}))
+	if err == nil {
+		a.Close()
+		t.Error("started")
 	}
 }
 
-type PublicWrite struct{ Memoir }
-
-func (PublicWrite) Public() []Op { return []Op{OpCreate} }
-
-// Sealed is Public but its table refuses a visitor: the answer is the 401 of a request without a token, not a 403.
+// Sealed's table refuses a visitor: the answer is the 401 of a request without a token, not a 403.
 type Sealed struct{ Schema }
 
 func (Sealed) Fields() []Field { return []Field{String("a").MaxLen(5)} }
-func (Sealed) Public() []Op    { return []Op{OpList} }
 
 const sealedRows = `[{"key":"no-visitor","when":{"field":"$request.anonymous","eq":false},"then":{"effect":"allow"}}]`
-
-type PublicEmpty struct{ Memoir }
-
-func (PublicEmpty) Public() []Op { return nil }
-
-type PublicWrong struct{ Memoir }
-
-func (PublicWrong) Public() []string { return []string{"get"} }
-
-type PublicMixed struct{ Memoir }
-
-func (PublicMixed) Public() []Op { return []Op{OpGet, OpDelete} }
 
 func TestTheCacheWriterAddsVaryOnFlushAndKeepsNoStore(t *testing.T) {
 	rec := httptest.NewRecorder()
@@ -259,7 +225,6 @@ func TestTheCacheWriterAddsVaryOnFlushAndKeepsNoStore(t *testing.T) {
 type Chest struct{ Schema }
 
 func (Chest) Fields() []Field { return []Field{String("name").MaxLen(20), String("pin").Secret()} }
-func (Chest) Public() []Op    { return []Op{OpGet, OpList} }
 
 const chestRows = `[{"key":"visitor-or-actor","when":{"any":[{"field":"$request.anonymous","eq":true},{"field":"$actor.present","eq":true}]},"then":{"effect":"allow"}}]`
 
@@ -332,14 +297,13 @@ func TestAVisitorAnswerOfAnErrorHasVaryToo(t *testing.T) {
 	}
 }
 
-// Leaflet is Public and has an edge to Memoir, which allows everyone and declares no Public: a visitor's expand must not embed it.
+// Leaflet is read by a visitor and has an edge to Memoir, which allows everyone and names no visitor: a visitor's expand must not embed it.
 type Leaflet struct{ Schema }
 
 func (Leaflet) Fields() []Field { return []Field{String("title").MaxLen(20)} }
 func (Leaflet) Edges() []Edge   { return []Edge{To("memoir", Memoir{})} }
-func (Leaflet) Public() []Op    { return []Op{OpGet, OpList} }
 
-func TestAVisitorsExpandChecksTheTargetsOwnPublic(t *testing.T) {
+func TestAVisitorsExpandChecksTheTargetsOwnTable(t *testing.T) {
 	f := anonBlog(t)
 	mem := f.send(t, "/memoirs", `{"text":"top-secret-memoir"}`, bearerOf("rest")...)
 	var m struct{ ID string }
@@ -477,18 +441,21 @@ const visitorReadRow = `{"key":"visitor-reads","when":{"all":[{"field":"$request
 
 const leafletRows = `[` + visitorReadRow + `,` + allowRow + `]`
 
-// Rack is Public for list only, Plate for get only: the two are told apart by a visitor.
+// Rack's visitor row names list only, Plate's get only: the two are told apart by a visitor.
 type Rack struct{ Schema }
 
 func (Rack) Fields() []Field { return []Field{String("a").MaxLen(5)} }
-func (Rack) Public() []Op    { return []Op{OpList} }
 
 type Plate struct{ Schema }
 
 func (Plate) Fields() []Field { return []Field{String("a").MaxLen(5)} }
-func (Plate) Public() []Op    { return []Op{OpGet} }
 
-func TestAVisitorGetsOnlyTheOperationThatPublicNames(t *testing.T) {
+// visitorReadsOnly is strictVisitorRows with a visitor-reads row that names the one action.
+func visitorReadsOnly(action string) string {
+	return strings.Replace(strictVisitorRows, visitorReadRow, strings.Replace(visitorReadRow, `["get","list"]`, `["`+action+`"]`, 1), 1)
+}
+
+func TestAVisitorGetsOnlyTheOperationTheRowNames(t *testing.T) {
 	f := newAuth(t, nil, []Interface{Rack{}, Plate{}}, WithAnonymous())
 	id := func(path string) string {
 		w := f.send(t, path, `{"a":"x"}`, bearerOf("rest")...)
@@ -506,26 +473,6 @@ func TestAVisitorGetsOnlyTheOperationThatPublicNames(t *testing.T) {
 	} {
 		if w := f.do("GET", path); w.Code != want {
 			t.Errorf("visitor GET %s: %d, want %d: %s", path, w.Code, want, w.Body)
-		}
-	}
-}
-
-type PublicUpdate struct{ Memoir }
-
-func (PublicUpdate) Public() []Op { return []Op{OpUpdate} }
-
-type PublicPatch struct{ Memoir }
-
-func (PublicPatch) Public() []Op { return []Op{OpPatch} }
-
-type PublicRestore struct{ Memoir }
-
-func (PublicRestore) Public() []Op { return []Op{OpRestore} }
-
-func TestPublicNamesNoWriteAtAll(t *testing.T) {
-	for name, s := range map[string]Interface{"update": PublicUpdate{}, "patch": PublicPatch{}, "restore": PublicRestore{}} {
-		if _, err := resources([]Interface{s}); err == nil {
-			t.Errorf("Public names %s: accepted", name)
 		}
 	}
 }

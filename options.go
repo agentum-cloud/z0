@@ -330,10 +330,10 @@ func WithAuth(resource string, verify Verifier, issuers ...string) Option {
 	}
 }
 
-// WithAnonymous lets a request with no Authorization header reach the reads that a resource names in its method Public() []z0.Op
-// (OpGet, OpList): the visitor. Both keys are needed, this option and the method; the rule of the resource still decides which
-// records, and sees Request.Anonymous true, Actor "" and no [Principal]. It needs [WithAuth]. Everything else answers 401 with the
-// challenge of WithAuth: a write, /batch, /mcp, a read of a resource with no Public, include_deleted (400) and Idempotency-Key
+// WithAnonymous lets a request with no Authorization header reach what the permission table of a resource allows a visitor: a row
+// that reads $request.anonymous (a row that does not admits a signed-in user, never a visitor). The table decides which records,
+// and sees anonymous true, no actor and no [Principal]. It needs [WithAuth]. Everything else answers 401 with the
+// challenge of WithAuth: /mcp, a request of a resource whose table has no row for a visitor, include_deleted (400) and Idempotency-Key
 // (400). A request WITH an Authorization header is never a visitor: a refused token is 401, a verifier that cannot judge is 503.
 // An answer to a request with a header is Cache-Control private, no-cache and Vary: Authorization. Experimental.
 func WithAnonymous() Option { return func(c *config) { c.anon = true } }

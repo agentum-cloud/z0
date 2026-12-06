@@ -6,7 +6,6 @@
 package main
 
 import (
-	"context"
 	"os"
 
 	"github.com/agentum-cloud/z0"
@@ -26,9 +25,10 @@ func (Ticket) Fields() []z0.Field {
 	}
 }
 
-// Policy lets every request through: the app is about the MCP transport, not about authorization.
-func (Ticket) Policy() z0.Rule {
-	return func(context.Context, z0.Reader, z0.Request) (z0.Decision, error) { return z0.Allow(), nil }
-}
+// seed is the table of ticket: one row that lets every request through, as the app is about the MCP transport, not about authorization.
+const seed = `[{"name":"allow-ticket","resource":"ticket","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],` +
+	`"default":{"effect":"deny"},"rows":[{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}]}}]`
 
-func main() { z0.Run([]z0.Interface{Ticket{}}, z0.WithBasePath(os.Getenv("E2E_BASE_PATH"))) }
+func main() {
+	z0.Run([]z0.Interface{Ticket{}}, z0.WithSeed([]byte(seed)), z0.WithBasePath(os.Getenv("E2E_BASE_PATH")))
+}
