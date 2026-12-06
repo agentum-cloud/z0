@@ -313,13 +313,13 @@ func (m *Module) tell(r *http.Request, email, purpose string) {
 	}
 }
 
-// matchFactor reads the factor of the user that satisfies where (a constant) and compares code with the codes of its OWN secret at the
-// database's step and the one before. opened says the code was compared: without a factor, without the key encryption key, or when the
-// sealed secret does not open (another key, a moved row), no code is.
-func (m *Module) matchFactor(ctx context.Context, tx pgx.Tx, userID, code, where string) (step int64, ok, opened bool, err error) {
+// matchFactor reads the factor of the user that satisfies where (a constant; $2 and on are args) and compares code with the codes of its OWN
+// secret at the database's step and the one before. opened says the code was compared: without a factor, without the key encryption key, or
+// when the sealed secret does not open (another key, a moved row), no code is.
+func (m *Module) matchFactor(ctx context.Context, tx pgx.Tx, userID, code, where string, args ...any) (step int64, ok, opened bool, err error) {
 	var sealed string
 	var now int64
-	err = tx.QueryRow(ctx, `SELECT sealed, `+totpStepSQL+` FROM identity.mfa WHERE user_id = $1 AND `+where, userID).Scan(&sealed, &now) // #nosec G202 -- constants only
+	err = tx.QueryRow(ctx, `SELECT sealed, `+totpStepSQL+` FROM identity.mfa WHERE user_id = $1 AND `+where, append([]any{userID}, args...)...).Scan(&sealed, &now) // #nosec G202 -- constants only
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return 0, false, false, nil

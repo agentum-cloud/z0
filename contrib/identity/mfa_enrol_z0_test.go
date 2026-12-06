@@ -252,6 +252,39 @@ func TestPasswordChangeEndsEnrol(t *testing.T) {
 	r.call(t, "POST", "/auth/login/mfa/enrol", "", `{"challenge":"`+ch+`"}`, 401, "invalid_code")
 }
 
+// A challenge confirms only the factor made for it: the code of the secret of another challenge of the user, or of one made by POST /mfa/totp, is
+// a wrong code (a try on the challenge), the factor stays unconfirmed, and no token is issued.
+func TestEnrolConfirmsOnlyItsOwnFactor(t *testing.T) {
+	t.Parallel()
+	r := forcedRig(t, true)
+	r.midStep(t)
+	first := r.forced(t, enrolPW)
+	r.secretOf(t, first)
+	r.midStep(t)
+	second := r.forced(t, enrolPW)
+	secret2 := r.secretOf(t, second) // the factor now held is the second challenge's
+	before := r.count(t, issuedSQL)
+	r.confirmWith(t, first, r.code(t, secret2, 0), 401, "invalid_code")
+	if n := r.count(t, `SELECT count(*) FROM identity.mfa WHERE confirmed_at IS NOT NULL`); n != 0 || r.count(t, issuedSQL) != before {
+		t.Fatalf("the first challenge confirmed the second's factor: %d confirmed, %d issued", n, r.count(t, issuedSQL)-before)
+	}
+	// a factor made by POST /mfa/totp (no challenge) is not this challenge's either
+	made := r.call(t, "POST", "/auth/mfa/totp", r.login, `{}`, 201, "")
+	apiSecret, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(s(made, "secret"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.confirmWith(t, second, r.code(t, apiSecret, 0), 401, "invalid_code")
+	if n := r.count(t, `SELECT count(*) FROM identity.mfa WHERE confirmed_at IS NOT NULL`); n != 0 || r.count(t, issuedSQL) != before {
+		t.Fatalf("a challenge confirmed the factor of POST /mfa/totp: %d confirmed, %d issued", n, r.count(t, issuedSQL)-before)
+	}
+	// its own factor works: a new challenge, its own secret
+	r.midStep(t)
+	third := r.forced(t, enrolPW)
+	own := r.secretOf(t, third)
+	r.confirmWith(t, third, r.code(t, own, 0), 200, "")
+}
+
 // A table that decides nothing about the login, and one that refuses it with a factor too, make no challenge: only a refusal a factor lifts does.
 func TestEnrolUndeterminedNoChallenge(t *testing.T) {
 	t.Parallel()

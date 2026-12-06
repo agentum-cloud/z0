@@ -223,7 +223,8 @@ func (m *Module) confirmEnrol(r *http.Request, challenge, code string, issue fun
 		if e != nil {
 			return e
 		}
-		step, right, _, e := m.matchFactor(ctx, tx, userID, code, `confirmed_at IS NULL AND created_at > now() - interval '1 second' * `+strconv.Itoa(int(m.acct.confirmTTL.Get(ctx).Seconds())))
+		// only the factor made for THIS challenge: not another challenge's, not one of POST /mfa/totp (its challenge is NULL)
+		step, right, _, e := m.matchFactor(ctx, tx, userID, code, `confirmed_at IS NULL AND challenge = $2 AND created_at > now() - interval '1 second' * `+strconv.Itoa(int(m.acct.confirmTTL.Get(ctx).Seconds())), d)
 		if e != nil {
 			return e
 		}
