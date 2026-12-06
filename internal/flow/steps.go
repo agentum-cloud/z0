@@ -105,8 +105,9 @@ func stepHook(mayCreate hook) hook {
 		}
 		switch req.Op {
 		case model.OpCreate:
-			if rec["status"] != StepActive || rec["outcome"] != nil {
-				return model.FieldError{Field: "/status", Code: "bad_step", Detail: "a step starts active with no answer"}
+			skipped := rec["status"] == StepSkipped && versionlife.SameJSON(rec["outcome"], map[string]any{"skipped": map[string]any{}}) // one write: no crash between the row and its answer
+			if !skipped && (rec["status"] != StepActive || rec["outcome"] != nil) {
+				return model.FieldError{Field: "/status", Code: "bad_step", Detail: "a step starts active with no answer, or skipped"}
 			}
 		case model.OpUpdate, model.OpPatch:
 			for _, k := range []string{"flow_run_id", "node", "try"} {

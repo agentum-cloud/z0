@@ -306,8 +306,8 @@ func stepKept(s fl.Step, row map[string]any) (map[string]any, bool) {
 }
 
 // advance does the next step of the run; it answers whether the rows changed so that they are read again. The steps go in order, each decided
-// once: a step that is over is read back (and its `end` judged again, as it gives the same answer), a step with no answer is judged on `when`,
-// then called or waited for.
+// once: a step that is over is read back (and its `end` judged again, as it gives the same answer), a step with no row is judged on `when` (a
+// row that exists is never judged again), then called or waited for.
 func (r *flowRunner) advance(run map[string]any, tag string, def any, steps []fl.Step, rows map[string]map[string]any) (bool, error) {
 	in, _ := run["input"].(map[string]any)
 	rd := fl.Reading{Input: in, Done: map[string]map[string]any{}}
@@ -332,12 +332,12 @@ func (r *flowRunner) advance(run map[string]any, tag string, def any, steps []fl
 		if flowStr(row, "status") == fl.StepFailed { // a refusal the step kept and did not list: the run stops, the steps stay
 			return false, r.incident(tag, fl.WhyCall, s.ID)
 		}
-		if s.When != nil {
+		if s.When != nil && row == nil { // a row that is there decides: it was made when `when` was TRUE, and is never judged again
 			switch t, err := fl.Judge(s.When, flowNow(), r.e.ops.Slots(def, steps, rd)); {
 			case err != nil || t == model.TriUnknown:
 				return false, r.incident(tag, fl.WhyWhen, s.ID)
 			case t == model.TriFalse:
-				return r.skip(s, row)
+				return r.skip(s)
 			}
 		}
 		if s.Operation == "" {
@@ -348,13 +348,13 @@ func (r *flowRunner) advance(run map[string]any, tag string, def any, steps []fl
 	return false, r.settle(tag, fl.RunDone)
 }
 
-// skip makes the row of a step whose `when` is FALSE, and ends it skipped.
-func (r *flowRunner) skip(s fl.Step, row map[string]any) (bool, error) {
-	if row == nil {
-		code, _, _ := r.do(r.ctx, "POST", "/flow_steps", stepBody(r.id, s, 1, ""))
-		return bookkeeping(code)
-	}
-	return r.answer(row, fl.StepSkipped, map[string]any{"skipped": map[string]any{}}, time.Time{})
+// skip makes the row of a step whose `when` is FALSE, already skipped: one write, so that no crash leaves an active row for a step that was
+// skipped (the replay would find the row and send).
+func (r *flowRunner) skip(s fl.Step) (bool, error) {
+	b := stepBody(r.id, s, 1, "")
+	b["status"], b["outcome"] = fl.StepSkipped, map[string]any{"skipped": map[string]any{}}
+	code, _, _ := r.do(r.ctx, "POST", "/flow_steps", b)
+	return bookkeeping(code)
 }
 
 // bookkeeping says what an answer of the api to a write of a row means for the delivery: the rows changed (201, or 409 and 412 where another
@@ -497,8 +497,12 @@ func (r *flowRunner) send(as context.Context, op model.Operation, res model.Reso
 		for name, field := range s.Outputs {
 			out[name] = m[field]
 		}
-		if s.Operation == fl.EvaluateID { // the table and the row that answered, for whoever reads the run afterwards
-			out["row"], out["version_id"] = m["row"], m["version_id"]
+		if s.Operation == fl.EvaluateID { // which row of which version answered, as ids: a reader of the steps may not read the tables
+			for _, k := range []string{"row", "version_id"} {
+				if id, ok := m[k].(string); ok {
+					out[k] = id
+				}
+			}
 		}
 		return r.answer(row, fl.StepCompleted, map[string]any{"ok": out}, time.Time{})
 	case code >= 400 && code < 500 && code != 408 && code != 425 && code != 429 && (code != 409 || m["code"] != "contention"):

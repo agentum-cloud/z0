@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -216,6 +217,87 @@ func TestEvaluateStoresRowAndVersion(t *testing.T) {
 		ok, _ := out["ok"].(map[string]any)
 		if ok["effect"] != "deny" || ok["row"] != "short" || ok["version_id"] == nil || ok["version_id"] == "" {
 			t.Errorf("the outcome keeps %v", out)
+		}
+	})
+}
+
+// TestEvaluateKeepsIdsOnly: the row of an evaluate step keeps the key of the row that answered and the id of the version, as strings, and nothing the
+// answer says of the table: a reader of flow_steps may not read the decisions.
+func TestEvaluateKeepsIdsOnly(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
+			if r.Method != "POST" || !strings.HasSuffix(r.URL.Path, "/evaluate") {
+				next.ServeHTTP(w, r)
+				return
+			}
+			rec := httptest.NewRecorder()
+			next.ServeHTTP(rec, r)
+			var m map[string]any
+			_ = json.Unmarshal(rec.Body.Bytes(), &m)
+			m["row"] = map[string]any{"key": "short", "then": map[string]any{"effect": "deny"}, "note": "table-content"} // the content of a row
+			m["table"] = "table-content"
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(rec.Code)
+			_ = json.NewEncoder(w).Encode(m)
+		})
+		w, fid, vid := evalWorld(t, mk)
+		run := w.startIn(map[string]any{"amount": 40}, fid, vid, "bob", "", "k40")
+		if s := w.ends(run); s != fl.RunDone {
+			t.Fatalf("%s: %v", s, w.steps(run))
+		}
+		out, _ := w.steps(run)["check"]["outcome"].(map[string]any)
+		ok, _ := out["ok"].(map[string]any)
+		b, _ := json.Marshal(out)
+		if strings.Contains(string(b), "table-content") {
+			t.Errorf("the step keeps what the table says: %s", b)
+		}
+		if _, isMap := ok["row"].(map[string]any); isMap || ok["effect"] != "deny" || ok["version_id"] == nil {
+			t.Errorf("the outcome keeps %s", b)
+		}
+	})
+}
+
+// TestSkipIsOneWrite: a step whose `when` is FALSE is written once, already skipped: where the second write of a skip never lands, the run still
+// goes on and the step is skipped.
+func TestSkipIsOneWrite(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
+			if r.Method == "PATCH" && strings.HasPrefix(r.URL.Path, "/flow_steps/") {
+				w.WriteHeader(http.StatusServiceUnavailable) // the crash after the first write
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+		w := newFlowWorld(t, mk)
+		fid, vid := w.flow("refund", defT(stepHold))
+		w.rows(fid)
+		run := w.startIn(map[string]any{"amount": 50}, fid, vid, "bob", "", "k1")
+		if s := w.ends(run); s != fl.RunDone || statusOf(w, run, "hold") != fl.StepSkipped {
+			t.Fatalf("%s: %v", s, w.steps(run))
+		}
+	})
+}
+
+// TestARowThatExistsDecides: `when` is judged only for a step with no row; a row that is there (made when `when` was TRUE) is never judged again,
+// whatever `when` says now: the step is sent, not skipped.
+func TestARowThatExistsDecides(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		fid, vid := w.flow("refund", defT(stepHold))
+		w.rows(fid)
+		flowDrives = false
+		t.Cleanup(func() { flowDrives = true })
+		run := w.startIn(map[string]any{"amount": 50}, fid, vid, "bob", "", "k1") // `when` (amount above 100) is FALSE
+		ctx := w.app.carry(t.Context())
+		if code, _, b := apiReq(ctx, w.app.engineAPI, "POST", "/flow_steps", `{"flow_run_id":"`+run+`","node":"hold","try":1,"status":"active"}`); code != 201 {
+			t.Fatalf("the row: %d %s", code, b)
+		}
+		flowDrives = true
+		if err := (&flowRunner{e: w.app.flow, ctx: ctx, api: w.app.engineAPI, id: run}).drive(); err != nil {
+			t.Fatal(err)
+		}
+		if statusOf(w, run, "hold") != fl.StepCompleted || len(w.refunds()) != 1 {
+			t.Errorf("rows %v refunds %v", w.steps(run), w.refunds())
 		}
 	})
 }
