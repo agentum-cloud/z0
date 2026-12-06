@@ -14,6 +14,7 @@ CREATE TABLE "flows" (
   "title" text NULL,
   "description" text NULL,
   "active_version_id" text NULL,
+  "one_run_per_record" boolean NULL,
   PRIMARY KEY ("id")
 );
 -- Create index "flows_name_key" to table: "flows"
@@ -22,6 +23,30 @@ CREATE UNIQUE INDEX "flows_name_key" ON "flows" ("name") WHERE (deleted_at IS NU
 CREATE INDEX "flows_created_at_id_idx" ON "flows" ("created_at", "id") WHERE (deleted_at IS NULL);
 -- Create index "flows_updated_at_id_idx" to table: "flows"
 CREATE INDEX "flows_updated_at_id_idx" ON "flows" ("updated_at", "id") WHERE (deleted_at IS NULL);
+-- Create "z0_outbox" table
+CREATE TABLE "z0_outbox" (
+  "id" uuid NOT NULL,
+  "handler" text NOT NULL,
+  "resource" text NOT NULL,
+  "record_id" uuid NOT NULL,
+  "op" text NOT NULL,
+  "version" bigint NOT NULL,
+  "actor" text NULL,
+  "created_at" timestamptz NOT NULL,
+  "status" text NOT NULL,
+  "attempts" integer NOT NULL,
+  "due_at" timestamptz NOT NULL,
+  "claimed_by" text NULL,
+  "claimed_until" timestamptz NULL,
+  "last_error" text NULL,
+  "action" text NULL,
+  "request_id" text NULL,
+  "tags" text[] NULL,
+  "internal_by" text NULL,
+  PRIMARY KEY ("id", "handler")
+);
+-- Create index "z0_outbox_due_idx" to table: "z0_outbox"
+CREATE INDEX "z0_outbox_due_idx" ON "z0_outbox" ("handler", "due_at", "id") WHERE (status = ANY (ARRAY['pending'::text, 'claimed'::text]));
 -- Create "flow_versions" table
 CREATE TABLE "flow_versions" (
   "id" uuid NOT NULL,
@@ -109,6 +134,7 @@ CREATE TABLE "flow_steps" (
   "try" bigint NOT NULL,
   "status" text NOT NULL,
   "outcome" jsonb NULL,
+  "if_match" text NULL,
   "flow_run_id" uuid NOT NULL,
   PRIMARY KEY ("id"),
   CONSTRAINT "flow_steps_flow_run_id_fkey" FOREIGN KEY ("flow_run_id") REFERENCES "flow_runs" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
