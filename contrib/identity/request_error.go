@@ -15,7 +15,7 @@ import (
 // promptError, whose condition is "signed in OR static or trusted" (a prompt=none that finds nobody signed in). No error_description: the page
 // keeps the words. The state is echoed when the request sent exactly one.
 func (m *Module) requestError(w http.ResponseWriter, r *http.Request, c client, live bool, q url.Values, code, desc string) {
-	if !live || !(c.trusted || c.source == sourceStatic) {
+	if !live || (!c.trusted && c.source != sourceStatic) {
 		msg := "the application's request is not valid (" + code + ")"
 		if desc != "" {
 			msg += ": " + desc
