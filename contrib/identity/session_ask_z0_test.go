@@ -218,19 +218,7 @@ func TestSessionAskedInsideTheIssuingTx(t *testing.T) {
 			<-hold
 		})
 	})
-	done := make(chan int)
-	go func() {
-		req, _ := http.NewRequest("POST", r.srv.URL+"/auth/login", strings.NewReader(`{"email":"ann@example.com","password":"correct horse battery"}`))
-		req.Host = "localhost"
-		req.Header.Set("Content-Type", "application/json")
-		res, err := http.DefaultClient.Do(req)
-		if err != nil {
-			done <- -1
-			return
-		}
-		_ = res.Body.Close()
-		done <- res.StatusCode
-	}()
+	done := r.loginAsync()
 	select {
 	case open := <-inside:
 		if open < 1 {
@@ -245,5 +233,79 @@ func TestSessionAskedInsideTheIssuingTx(t *testing.T) {
 	close(hold)
 	if c := <-done; c != 403 {
 		t.Errorf("a table activated before the question was not the one that answered: %d", c)
+	}
+}
+
+// loginAsync is the password login of ann@example.com in the background: the channel gets the status (-1 when the request failed).
+func (r *tokRig) loginAsync() chan int {
+	done := make(chan int, 1)
+	go func() {
+		req, _ := http.NewRequest("POST", r.srv.URL+"/auth/login", strings.NewReader(`{"email":"ann@example.com","password":"correct horse battery"}`))
+		req.Host = "localhost"
+		req.Header.Set("Content-Type", "application/json")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			done <- -1
+			return
+		}
+		_ = res.Body.Close()
+		done <- res.StatusCode
+	}()
+	return done
+}
+
+// The question is put again on every run of the issuing transaction: the first run is made to fail with 40001 (a trigger on the token rows
+// raises it once), the table in force is replaced before the retry asks, and the retry is refused. An answer kept from the first run would let
+// the login in, and would put one question only.
+func TestSessionAskedAgainOnEachRetry(t *testing.T) {
+	t.Parallel()
+	r := newTokRig(t)
+	r.user(t, "ann@example.com")
+	r.sql(t, `DELETE FROM identity.attempt`)
+	r.sql(t, `CREATE SEQUENCE force_40001`)
+	r.sql(t, `CREATE FUNCTION force_40001() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+		IF nextval('force_40001') = 1 THEN RAISE EXCEPTION 'forced' USING ERRCODE = '40001'; END IF; RETURN NEW; END $$`)
+	r.sql(t, `CREATE TRIGGER force_40001 BEFORE INSERT ON identity.token FOR EACH ROW EXECUTE FUNCTION force_40001()`)
+	before := r.tokens(t)
+	var mu sync.Mutex
+	asks := 0
+	retry, hold := make(chan struct{}), make(chan struct{})
+	r.m.Spy(func(q z0.Request, _ z0.Principal) {
+		if q.Resource != "session" {
+			return
+		}
+		mu.Lock()
+		asks++
+		n := asks
+		mu.Unlock()
+		if n == 2 { // the retry has begun and is about to ask: the table is replaced now, as if it had been committed between the tries
+			close(retry)
+			<-hold
+		}
+	})
+	done := r.loginAsync()
+	select {
+	case <-retry:
+	case c := <-done:
+		t.Fatalf("the login ended (%d) with one question: the first run failed with 40001, the question was not put again", c)
+	case <-time.After(20 * time.Second):
+		t.Fatal("no second question")
+	}
+	r.setSession(t, denyAllRow)
+	close(hold)
+	if c := <-done; c != 403 {
+		t.Errorf("the retry was answered %d, want 403: the question was not put again against the table now in force", c)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if asks != 3 { // one per run, and the refused retry asks the question the enrolment would lift (a user with no factor)
+		t.Errorf("%d questions, want 3: one per run (2) and the one that decides whether to offer the enrolment", asks)
+	}
+	if n := r.tokens(t); n != before {
+		t.Errorf("%d token rows after the refused retry, were %d", n, before)
+	}
+	var fired int64
+	if err := r.pool.QueryRow(context.Background(), `SELECT last_value FROM force_40001`).Scan(&fired); err != nil || fired < 1 {
+		t.Errorf("the 40001 was never raised: %d %v", fired, err)
 	}
 }
