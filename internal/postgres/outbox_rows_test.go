@@ -195,9 +195,13 @@ func TestAMatchFailedRowIsNeverDeliverable(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// claim asks an hour ahead: the now() of the database in the requeue may be ahead of this clock
 	claim := func() (m model.Message, ok bool) {
 		t.Helper()
-		if err := s.Do(t.Context(), func(tx model.Tx) (err error) { m, ok, err = tx.Claim("r1", "h", time.Now(), time.Minute); return err }); err != nil {
+		if err := s.Do(t.Context(), func(tx model.Tx) (err error) {
+			m, ok, err = tx.Claim("r1", "h", time.Now().Add(time.Hour), time.Minute)
+			return err
+		}); err != nil {
 			t.Fatal(err)
 		}
 		return m, ok
@@ -219,20 +223,11 @@ func TestAMatchFailedRowIsNeverDeliverable(t *testing.T) {
 	if m, ok := claim(); ok {
 		t.Fatalf("a dead row was claimed: %+v", m)
 	}
-	page, err := os.ReadFile("../../docs/outbox.md")
+	all, err := os.ReadFile("testdata/requeue-dead.sql") // the line of docs/outbox.md that runs every dead row again (internal/repo checks it is there)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var all string // the page's line that runs every dead row again
-	for _, l := range strings.Split(string(page), "\n") {
-		if strings.HasPrefix(l, "UPDATE z0_outbox SET status = 'pending'") && strings.Contains(l, "WHERE status = 'dead'") {
-			all = l
-		}
-	}
-	if all == "" {
-		t.Fatal("docs/outbox.md lost the SQL that runs every dead row again")
-	}
-	err = s.RunForTest(t.Context(), func(tx pgx.Tx) error { _, err := tx.Exec(t.Context(), all); return err })
+	err = s.RunForTest(t.Context(), func(tx pgx.Tx) error { _, err := tx.Exec(t.Context(), string(all)); return err })
 	if err != nil {
 		t.Fatal(err)
 	}

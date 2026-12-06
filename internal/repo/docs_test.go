@@ -178,6 +178,14 @@ func TestTheUpgradeSQLOfTheOutboxPageIsTheOneTheStoreTestRuns(t *testing.T) {
 	}
 }
 
+// TestTheRequeueSQLOfTheOutboxPageIsTheOneTheStoreTestRuns: the page's statement that runs every dead row again leaves a match_failed row dead
+// (an alarm, never a message); internal/postgres runs the same line.
+func TestTheRequeueSQLOfTheOutboxPageIsTheOneTheStoreTestRuns(t *testing.T) {
+	if line := read(t, "internal/postgres/testdata/requeue-dead.sql"); !strings.Contains(read(t, "docs/outbox.md"), "\n"+line) {
+		t.Errorf("docs/outbox.md has no line that is internal/postgres/testdata/requeue-dead.sql:\n%s", line)
+	}
+}
+
 // Every Go block of docs/who-is-who.md is a file of examples/memberships byte for byte (nothing on the page is typed by hand), both files are
 // on the page, and the page stays under 1,200 words.
 func TestWhoIsWhoDocIsTheExample(t *testing.T) {
