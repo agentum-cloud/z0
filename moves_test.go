@@ -378,7 +378,7 @@ func TestAMoveAnyRouteIsTheMoveItMakes(t *testing.T) {
 		}
 		one := fresh()
 		activate(t, f.app, ownerBearer, Purchase{}, denyAction("pay"))
-		if c, _, b := f.call("admin|purchases:read", "POST", one+"/reopen", `{"status":"paid"}`, "If-Match", `"1"`); c != 403 {
+		if c, _, b := f.call("admin|purchases:pay", "POST", one+"/reopen", `{"status":"paid"}`, "If-Match", `"1"`); c != 403 {
 			t.Errorf("a reopen to paid past a rule that denies pay: %d %s", c, b)
 		}
 		activate(t, f.app, ownerBearer, Purchase{}, "["+allowRow+"]")
