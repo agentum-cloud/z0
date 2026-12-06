@@ -48,9 +48,9 @@ func (m *Module) pendingStep(ctx context.Context, tx pgx.Tx, userID string, amr 
 // joinedAMR is what a login of two steps did (RFC 8176): the first factor and otp (a recovery code is a one-time password too), and mfa
 // when the first factor was the password. A code of a mail is not an authenticator (SP 800-63B 5.1.3.1), so it makes no mfa.
 func joinedAMR(first []string) []string {
-	amr := append(slices.Clone(first), "otp")
-	if slices.Contains(first, "pwd") {
-		amr = append(amr, "mfa")
+	amr := append(slices.Clone(first), amrOTP)
+	if slices.Contains(first, amrPassword) {
+		amr = append(amr, amrMFA)
 	}
 	return amr
 }

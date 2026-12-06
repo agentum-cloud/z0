@@ -617,7 +617,7 @@ func (m *Module) loginSubmit(w http.ResponseWriter, r *http.Request) {
 	case loginOK:
 		var step pendingLogin
 		var enrol enrolRequired
-		switch err := m.startBrowser(w, r, user, "pwd"); {
+		switch err := m.startBrowser(w, r, user, amrPassword); {
 		case errors.As(err, &step):
 			m.page(w, r, Page{Name: "mfa", Status: http.StatusOK, Request: id, Challenge: step.challenge, CSRF: csrf(w)})
 		case errors.As(err, &enrol): // the rows want a second factor of a user who has none: no session until one is enrolled

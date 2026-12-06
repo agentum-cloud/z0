@@ -490,6 +490,8 @@ func WithDocs(fragment []byte) Option
 
 func WithHandler(h Handler) Option
 
+func WithLoginMethods(names ...string) Option
+
 func WithMiddleware(mw func(http.Handler) http.Handler) Option
 
 func WithOwnerLookup(f func(ctx context.Context, arg string) (id string, created bool, err error)) Option

@@ -194,7 +194,7 @@ func (m *Module) options() []z0.Option {
 	if m.provider() {
 		clientAuth = append(clientAuth, tokenPath, revokePath, introspectPath)
 	}
-	return []z0.Option{z0.WithOwnerLookup(m.ownerLookup), z0.WithCrossOrigin(cross...), z0.WithPublic(m.Public(), m.PublicPaths()...), z0.WithPublicAuthorization(clientAuth...), z0.WithDocs(m.docs()), z0.WithMiddleware(m.bearerRoutes), z0.WithSettings(slices.Concat(m.life.all(), []z0.AnySetting{m.keys.maxAge, m.keys.retired}, m.thrSet.all(), m.acct.all(), m.prov.all(), m.reg.all())...)}
+	return []z0.Option{z0.WithOwnerLookup(m.ownerLookup), z0.WithCrossOrigin(cross...), z0.WithPublic(m.Public(), m.PublicPaths()...), z0.WithPublicAuthorization(clientAuth...), z0.WithLoginMethods(loginMethods...), z0.WithDocs(m.docs()), z0.WithMiddleware(m.bearerRoutes), z0.WithSettings(slices.Concat(m.life.all(), []z0.AnySetting{m.keys.maxAge, m.keys.retired}, m.thrSet.all(), m.acct.all(), m.prov.all(), m.reg.all())...)}
 }
 
 // PublicPaths are the exact paths of the routes of the module that need no token.
@@ -311,6 +311,17 @@ func (m *Module) once(ctx context.Context, mode pgx.TxAccessMode, fn func(pgx.Tx
 	}
 	return err
 }
+
+// The methods of a login the module writes into the amr of its tokens (RFC 8176): the ONE list. The writers use these names and options() declares
+// them to core (z0.WithLoginMethods), so a row of a permission table that names another method is refused at save.
+const (
+	amrPassword = "pwd"   // the password
+	amrEmail    = "email" // a code mailed to the address
+	amrOTP      = "otp"   // a one-time code of an authenticator, or a recovery code: the second factor
+	amrMFA      = "mfa"   // a login of two factors: a password and an authenticator
+)
+
+var loginMethods = []string{amrPassword, amrEmail, amrOTP, amrMFA}
 
 // oidcScopes are the scopes of OpenID Connect the provider knows without the application declaring them.
 var oidcScopes = []string{"openid", "email", "profile", "offline_access"}

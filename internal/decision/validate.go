@@ -338,8 +338,8 @@ func checkAtom(f *faults, cat App, res model.Resource, a condition.Node, ptr str
 		domain = TokenKinds
 	case "$request.scopes":
 		domain = cat.ScopeNames()
-	case "$request.amr": // an open string: core names no method of a login (docs/deferred.md)
-		return
+	case "$request.amr": // the methods a module declared (WithLoginMethods); with none an open string: core names no method of a login
+		domain = cat.LoginMethods
 	default:
 		fl, _ := res.Field(strings.TrimPrefix(strings.TrimPrefix(field, "$old."), "$new."))
 		domain = fl.Enum

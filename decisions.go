@@ -5,6 +5,7 @@ package z0
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"unicode"
@@ -103,6 +104,23 @@ func WithDecisionTables(owners []string, scopes ...string) Option {
 				c.decisionsErr = fmt.Errorf("WithDecisionTables: %q is not a scope name (one word of at most 255 bytes)", sc)
 			}
 			c.decisions.Scopes = append(c.decisions.Scopes, sc)
+		}
+	}
+}
+
+// WithLoginMethods declares the methods of a login that a module writes into the amr of its tokens (Experimental): the values a
+// `$request.amr` cell of a permission table may name. A table whose cell names another (`$request.amr has "mfa "`, a typo) is refused at
+// save, as one that names a scope no operation names is, and a version in force that names one closes its resource at the next start.
+// Given more than once (by several modules) the names are the union. While no module declares any, the cell is an open string: an app
+// whose tokens come from an outside issuer alone (contrib/oidc) has methods of that issuer's own. A name is one word of at most 255 bytes.
+func WithLoginMethods(names ...string) Option {
+	return func(c *config) {
+		for _, n := range names {
+			if n == "" || len(n) > 255 || strings.ContainsFunc(n, unicode.IsSpace) {
+				c.decisionsErr = errors.Join(c.decisionsErr, fmt.Errorf("WithLoginMethods: %q is not a method name (one word of at most 255 bytes)", n))
+				continue
+			}
+			c.decisions.LoginMethods = append(c.decisions.LoginMethods, n)
 		}
 	}
 }

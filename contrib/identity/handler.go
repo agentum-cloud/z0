@@ -241,7 +241,7 @@ func (m *Module) login(w http.ResponseWriter, r *http.Request) {
 	id, st, wait := m.checkLogin(r, c.Email, c.Password)
 	switch st {
 	case loginOK:
-		m.session(w, r, id, "pwd")
+		m.session(w, r, id, amrPassword)
 	case loginThrottled:
 		problem(w, http.StatusTooManyRequests, "too_many_attempts", "too many attempts: try again later", wait)
 	case loginBusy:

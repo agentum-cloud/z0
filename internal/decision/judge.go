@@ -24,10 +24,11 @@ var Kinds = []string{"person", "agent", "service", "unknown"}
 var TokenKinds = []string{"session", "access", "key", "oauth", "delegation", "run"}
 
 // App is what a table is checked against: the resources of the app that runs, by name, and the scopes a module declares that no
-// operation names. It is read from core's resources, never kept per process.
+// operation names, and the methods of a login a module declares. It is read from core's resources, never kept per process.
 type App struct {
-	Resources map[string]model.Resource
-	Scopes    []string
+	Resources    map[string]model.Resource
+	Scopes       []string
+	LoginMethods []string // the closed domain of $request.amr; none declared: an open string (core names no method of a login)
 }
 
 // AppOf is the App of the resources rs and the module's scopes.
@@ -57,12 +58,13 @@ type Core struct {
 }
 
 // Options are what the app gives the judge beyond its resources: whether it wires the decision tables, the ids the first tables let
-// manage them, the app's own first tables (the form of seeds/decisions.json), and the scopes no operation names.
+// manage them, the app's own first tables (the form of seeds/decisions.json), the scopes no operation names and the methods of a login.
 type Options struct {
-	Tables bool
-	Owners []string
-	Seed   [][]byte // the documents of WithSeed, in the order given
-	Scopes []string
+	Tables       bool
+	Owners       []string
+	Seed         [][]byte // the documents of WithSeed, in the order given
+	Scopes       []string
+	LoginMethods []string
 }
 
 // judge is core's judge of every resource: the version in force of the permission table of a resource, read in the transaction of the
@@ -83,7 +85,9 @@ type Judge struct {
 
 // New is the judge of the resources rs of an app.
 func New(rs []model.Resource, core Core, o Options) *Judge {
-	return &Judge{cat: AppOf(rs, o.Scopes...), core: core, owners: o.Owners, seed: o.Seed}
+	cat := AppOf(rs, o.Scopes...)
+	cat.LoginMethods = o.LoginMethods
+	return &Judge{cat: cat, core: core, owners: o.Owners, seed: o.Seed}
 }
 
 // Assembled, when not nil, is given the judge of every app the root assembles: how a test package above the root reaches the resources
