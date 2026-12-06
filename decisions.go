@@ -61,8 +61,11 @@ func (decisionVersion) Moves() []Move {
 }
 
 // decisionApproval is one actor's approval of the content of a version: record_version is the version of the record the approver read.
-// It is never changed; deleting it withdraws it. Who may approve is a row of its permission table.
+// Who may approve is a row of its permission table.
 type decisionApproval struct{ Schema }
+
+// AppendOnly: an approval is never changed, withdrawn or restored; a later version is approved by a new one.
+func (decisionApproval) AppendOnly() bool { return true }
 
 // Fields lists the approval.
 func (decisionApproval) Fields() []Field {

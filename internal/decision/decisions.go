@@ -173,15 +173,11 @@ func sameJSON(a, b any) bool {
 }
 
 // approvalHook compares record_version with the version of the record approved, in the transaction of the approval: an approval of
-// anything else is refused as stale (409). An approval is append-only; one actor approves one content once by the unique index of the
-// resource (a count of approvals counts actors).
+// anything else is refused as stale (409). The resource is AppendOnly, so a create is the one write it sees; one actor approves one content
+// once by the unique index of the resource (a count of approvals counts actors).
 func (j *Judge) approvalHook(ctx context.Context, req model.Request, rec map[string]any) error {
-	switch req.Op {
-	case model.OpDelete:
+	if req.Op != model.OpCreate {
 		return nil
-	case model.OpCreate:
-	default:
-		return errors.New("an approval never changes and a withdrawn one is not restored: approve again")
 	}
 	if err := j.mayCreate(ctx, req, rec); err != nil {
 		return err

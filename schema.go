@@ -22,8 +22,9 @@ import (
 // Edges() []Edge, unique constraints over several fields with Indexes() []Index, and a policy with Policy() Rule. A method
 // Writers() bool that returns true makes the table keep the set of actors that wrote each record (Request.Writers), a method
 // Unstored() bool that returns true declares a resource with no table, no route, no OpenAPI path and no /mcp reach, asked only through
-// [Allowed] and judged by its permission table (none in force: closed), and a method Moves() []Move names the steps of its Enum
-// fields (see [Move]).
+// [Allowed] and judged by its permission table (none in force: closed), a method AppendOnly() bool that returns true declares a
+// resource whose records are never changed, deleted or restored (no such route, OpenAPI path or /mcp reach: a request answers 405), and
+// a method Moves() []Move names the steps of its Enum fields (see [Move]).
 //
 //	type Order struct{ z0.Schema }
 //
@@ -261,13 +262,16 @@ func resourceOf(s Interface) (model.Resource, where, error) {
 	return r, w, errors.Join(errs...)
 }
 
-// marks reads the optional bool methods of a schema (v, a pointer to it) into r: Writers and Unstored.
+// marks reads the optional bool methods of a schema (v, a pointer to it) into r: Writers, Unstored and AppendOnly.
 func marks(v any, r *model.Resource) {
 	if k, ok := v.(interface{ Writers() bool }); ok {
 		r.Writers = k.Writers()
 	}
 	if u, ok := v.(interface{ Unstored() bool }); ok {
 		r.Unstored = u.Unstored()
+	}
+	if a, ok := v.(interface{ AppendOnly() bool }); ok {
+		r.AppendOnly = a.AppendOnly()
 	}
 }
 
@@ -297,6 +301,7 @@ var optionalMethods = []struct {
 	{"HighImpact", "HighImpact() []z0.Op", hasMethod[interface{ HighImpact() []Op }]},
 	{"Writers", "Writers() bool", hasMethod[interface{ Writers() bool }]},
 	{"Unstored", "Unstored() bool", hasMethod[interface{ Unstored() bool }]},
+	{"AppendOnly", "AppendOnly() bool", hasMethod[interface{ AppendOnly() bool }]},
 	{"Comment", "Comment() string", hasMethod[interface{ Comment() string }]},
 	{"Moves", "Moves() []z0.Move", hasMethod[interface{ Moves() []Move }]},
 	{"Hook", "Hook() z0.Hook", hasMethod[interface{ Hook() Hook }]},

@@ -3,16 +3,11 @@
 
 package settings
 
-import (
-	"context"
-	"errors"
-
-	"github.com/agentum-cloud/z0"
-)
+import "github.com/agentum-cloud/z0"
 
 // SettingApproval is one approval of a setting at the version the approver read: a row of the policy counts the approvals of the version a
 // confirm applies, so a write of the setting after the approval leaves it counting nothing. Which record_version may be approved, who may
-// approve and withdraw, and how many approvals a confirm needs are rows too. An app adds it beside Setting.
+// approve, and how many approvals a confirm needs are rows too. An app adds it beside Setting.
 type SettingApproval struct{ z0.Schema }
 
 // Fields lists the approval.
@@ -33,13 +28,5 @@ func (SettingApproval) Indexes() []z0.Index {
 	return []z0.Index{z0.Unique("setting", "record_version", "created_by")}
 }
 
-// Hook keeps an approval append-only: a delete withdraws it, nothing changes or restores it.
-func (SettingApproval) Hook() z0.Hook {
-	return func(_ context.Context, req z0.Request, _ map[string]any) error {
-		switch req.Op {
-		case z0.OpDelete, z0.OpCreate:
-			return nil
-		}
-		return errors.New("an approval never changes and a withdrawn one is not restored: approve again")
-	}
-}
+// AppendOnly: an approval is never changed, withdrawn or restored; a later version is approved by a new one.
+func (SettingApproval) AppendOnly() bool { return true }

@@ -268,7 +268,7 @@ func table(r Resource) []Operation {
 		return o
 	}
 	notFound := Outcome{404, TextNotFound, Always, "not_found"}
-	return []Operation{
+	rows := []Operation{
 		op("list", "list_"+r.Plural, "GET", "", Operation{
 			Result: ResultPage, Success: 200, SuccessMsg: "a page of " + r.Plural,
 			Outcomes: []Outcome{{400, "invalid parameter", Always, "invalid_query"}},
@@ -301,6 +301,10 @@ func table(r Resource) []Operation {
 			Outcomes: []Outcome{{400, TextBadHeader, Always, "invalid_header"}, notFound, {409, TextClash, IfUnique, "unique_conflict"}},
 		}),
 	}
+	if r.AppendOnly { // list, create and get: a record is never changed, deleted or restored
+		return rows[:3]
+	}
+	return rows
 }
 
 // BatchOperation is the one write that belongs to no resource: POST /batch, with every resource's operations in its body. rs are the
