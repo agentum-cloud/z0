@@ -379,19 +379,7 @@ func boundsFault(cat App, res model.Resource, t Table) string {
 // FieldsOf lists the fields of r as a condition reads them: its vocabulary (the system columns, then the declared fields and the edges;
 // a JSON field with its kind and no comparison), and last the Secrets, each marked Secret, so a condition that names one is refused as
 // secret_field and not as an unknown field.
-func FieldsOf(r model.Resource) []condition.Field {
-	var out []condition.Field
-	for _, v := range r.Vocabulary() {
-		f, _ := r.Field(v.Name) // the zero Field for a system column, which has no scale
-		out = append(out, condition.Field{Name: v.Name, Kind: v.Kind, Enum: len(v.Enum) > 0, Scale: f.Scale, Target: f.Target})
-	}
-	for _, f := range r.Fields {
-		if f.Secret {
-			out = append(out, condition.Field{Name: f.Name, Kind: model.Types[f.Type].Name, Secret: true})
-		}
-	}
-	return out
-}
+func FieldsOf(r model.Resource) []condition.Field { return condition.FieldsOf(r) }
 
 // kindOf is the kind of the field name of r as a condition reads it, "" for none.
 func kindOf(r model.Resource, name string) string {

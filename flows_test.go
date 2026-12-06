@@ -88,7 +88,7 @@ var versionLifeCases = []struct {
 	{"decision", "/decisions", "/decision_versions", "decision_id", `{"name":"d1"}`, "table",
 		`{"hit":"FIRST","outputs":[{"name":"n","type":"int"}],"default":{"n":7},"rows":[]}`, `{"hit":"FIRST","outputs":[{"name":"n","type":"int"}],"default":{"n":8},"rows":[]}`,
 		`{"hit":"FIRST","outputs":[{"name":"n","type":"int"}],"default":{"n":9},"rows":[]}`},
-	{"flow", "/flows", "/flow_versions", "flow_id", `{"name":"f1"}`, "definition", `{"steps":[]}`, `{"steps":["b"]}`, `{"steps":["e"]}`},
+	{"flow", "/flows", "/flow_versions", "flow_id", `{"name":"f1"}`, "definition", `{"steps":[{"stepId":"d","delay":"1h"}]}`, `{"steps":[{"stepId":"b","delay":"2h"}]}`, `{"steps":[{"stepId":"e","delay":"3h"}]}`},
 }
 
 // TestVersionLifeShared: decision_versions and flow_versions follow the one frame: only a draft is edited; an activation (from a draft or a
@@ -244,7 +244,7 @@ func flowFixture(t *testing.T, base, name string) (flow, version string) {
 		return r.ID
 	}
 	flow = made("/flows", `{"name":"`+name+`"}`)
-	return flow, made("/flow_versions", `{"flow_id":"`+flow+`","definition":{"steps":[]}}`)
+	return flow, made("/flow_versions", `{"flow_id":"`+flow+`","definition":{"steps":[{"stepId":"d","delay":"1h"}]}}`)
 }
 
 // engineApp serves an App with the five flow resources open to every request, calls setup with its address, and runs one handler of each

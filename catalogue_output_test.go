@@ -39,7 +39,7 @@ func answersItsOutputSchema(t *testing.T, schema Interface, batch string) {
 		"create_purchase": `{"status":"new","note":"n"}`, "update_purchase": `{"status":"new","note":"m"}`, "patch_purchase": `{"note":"p"}`,
 		"cancel_purchase": `{"cancel_reason":"late"}`, "reopen_purchase": `{"status":"paid"}`,
 		"create_docket": `{"state":"open","title":"t"}`, "update_docket": `{"state":"open","title":"u"}`, "patch_docket": `{"title":"p"}`,
-		"patch_decision": `{"title":"p"}`, "patch_decision_version": `{"reason":"p"}`, "patch_flow": `{"title":"p"}`, "patch_flow_version": `{"definition":{"steps":[]}}`,
+		"patch_decision": `{"title":"p"}`, "patch_decision_version": `{"reason":"p"}`, "patch_flow": `{"title":"p"}`, "patch_flow_version": `{"definition":{"steps":[{"stepId":"d","delay":"1h"}]}}`,
 	}
 	// the hooks of core's decision rows refuse these whatever the rule says: an approval never changes and a withdrawn one is not
 	// restored, a version is retired only by the activation of another
@@ -85,7 +85,7 @@ func answersItsOutputSchema(t *testing.T, schema Interface, batch string) {
 				case "flow":
 					return fmt.Sprintf(`{"name":"f%d"}`, made)
 				case "flow_version":
-					return `{"flow_id":"` + post("/flows", creating("flow")) + `","status":"draft","definition":{"steps":[]}}`
+					return `{"flow_id":"` + post("/flows", creating("flow")) + `","status":"draft","definition":{"steps":[{"stepId":"d","delay":"1h"}]}}`
 				}
 				return bodies["create_"+res]
 			}

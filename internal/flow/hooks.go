@@ -14,8 +14,9 @@ import (
 
 // Spec is the version life of a flow: the frame the decision tables use too. allowed is the question of core's rules (the Allowed of the
 // judge), asked first of a create so a caller with no right is told nothing about the flows there are.
-func Spec(allowed func(context.Context, model.Request) error) versionlife.Spec {
+func Spec(rs []model.Resource, allowed func(context.Context, model.Request) error) versionlife.Spec {
 	return versionlife.Spec{
+		Check:  newCatalogue(rs).check,
 		Parent: ResFlow, Version: ResVersion, ParentKey: "flow_id", Pointer: "active_version_id",
 		Frozen: []string{"definition", "flow_id"}, Server: []string{"trigger_type"},
 		MayCreate: func(ctx context.Context, req model.Request, rec map[string]any) error {
@@ -26,7 +27,7 @@ func Spec(allowed func(context.Context, model.Request) error) versionlife.Spec {
 
 // Hooks is rs with the hooks of the five flow resources; every other resource is left as it is.
 func Hooks(rs []model.Resource, allowed func(context.Context, model.Request) error) []model.Resource {
-	spec := Spec(allowed)
+	spec := Spec(rs, allowed)
 	out := make([]model.Resource, len(rs))
 	for i, r := range rs {
 		switch r.Name {

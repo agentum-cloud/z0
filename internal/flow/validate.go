@@ -1,0 +1,628 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package flow
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/agentum-cloud/z0/internal/condition"
+	"github.com/agentum-cloud/z0/internal/model"
+)
+
+// The codes of the save check. Every fault is a model.FieldError whose Field is the JSON Pointer into the record ("/definition/steps/1/wait/until");
+// one answer holds every fault, not the first.
+const (
+	faultSyntax        = "syntax"
+	faultDuplicateKey  = "duplicate_key"
+	faultUnknownMember = "unknown_member"
+	faultSchema        = "schema"
+	faultTooLarge      = "too_large"
+	faultBadName       = "bad_name"
+	faultDuplicateName = "duplicate_name"
+	faultBadDuration   = "bad_duration"
+	faultNotSupported  = "not_supported"
+)
+
+const (
+	maxBytes = 256 << 10
+	maxSteps = 100
+	// MaxWait is the longest a wait lasts.
+	MaxWait = 90 * 24 * time.Hour
+	base    = "/definition"
+)
+
+var (
+	nodeName  = regexp.MustCompile(`^[a-z][a-z0-9_]{0,39}$`)
+	reference = regexp.MustCompile(`^\$(input|steps\.([a-z][a-z0-9_]*))\.([a-z][a-z0-9_]*)$`)
+	outputRef = regexp.MustCompile(`^\$response\.body#/([a-z][a-z0-9_]*)$`)
+	uuidText  = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	// callMembers are what a step that calls an operation has; a delay and a wait have none of them.
+	callMembers = []string{"operationId", "parameters", "requestBody", "outputs", "compensate", "expect"}
+	// Expectable are the refusals of a state that a step may list in expect: never a 401, a 403 or a 404.
+	Expectable = []string{"move_refused", "unique_conflict", "stale_record", "precondition_failed"}
+)
+
+type checker struct {
+	c     *catalogue
+	rd    model.Reader
+	errs  []model.FieldError
+	slots map[string][]condition.Field // what a condition and a reference may read: "input", and "steps.<id>" of the steps before
+	steps map[string]bool
+	event string         // the trigger's type
+	on    model.Resource // its resource
+	hasOn bool
+}
+
+func (v *checker) fail(at, code, detail string) {
+	v.errs = append(v.errs, model.FieldError{Field: at, Code: code, Detail: detail})
+}
+
+func esc(s string) string { return strings.NewReplacer("~", "~0", "/", "~1").Replace(s) }
+
+func keys[V any](m map[string]V) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// validate reads a definition against the catalogue: the definition as it is stored (the names of decision tables replaced by their ids), the
+// type of its trigger, and every fault.
+func validate(def []byte, c *catalogue, rd model.Reader) (root any, trigger string, errs []model.FieldError) {
+	v := &checker{c: c, rd: rd, slots: map[string][]condition.Field{}, steps: map[string]bool{}}
+	switch {
+	case len(def) > maxBytes:
+		v.fail(base, faultTooLarge, "at most 262144 bytes")
+	case !json.Valid(def):
+		v.fail(base, faultSyntax, "not one JSON value")
+	default:
+		dec := json.NewDecoder(bytes.NewReader(def))
+		dec.UseNumber()
+		if err := dec.Decode(&root); err != nil {
+			v.fail(base, faultSyntax, "not one JSON value")
+			break
+		}
+		if dups(json.NewDecoder(bytes.NewReader(def)), base, func(at string) { v.fail(at, faultDuplicateKey, "a member name appears once in an object") }) != nil {
+			v.fail(base, faultSyntax, "not one JSON value")
+			break
+		}
+		v.top(root)
+	}
+	for i := range v.errs { // a pointer names a member that is there: a member that is missing is told at the object that lacks it
+		for v.errs[i].Field != base && !resolves(root, strings.TrimPrefix(v.errs[i].Field, base)) {
+			v.errs[i].Field = v.errs[i].Field[:strings.LastIndex(v.errs[i].Field, "/")]
+		}
+	}
+	return root, v.event, v.errs
+}
+
+// resolves says the JSON Pointer p ("" or "/a/0/b") names a member of x.
+func resolves(x any, p string) bool {
+	if p == "" {
+		return true
+	}
+	seg, rest, _ := strings.Cut(p[1:], "/")
+	if rest != "" {
+		rest = "/" + rest
+	}
+	seg = strings.NewReplacer("~1", "/", "~0", "~").Replace(seg)
+	switch t := x.(type) {
+	case map[string]any:
+		c, ok := t[seg]
+		return ok && resolves(c, rest)
+	case []any:
+		i, err := strconv.Atoi(seg)
+		return err == nil && i >= 0 && i < len(t) && resolves(t[i], rest)
+	}
+	return false
+}
+
+// dups reports every member name that an object of the document holds twice, at the pointer of its second appearance.
+func dups(dec *json.Decoder, at string, out func(string)) error {
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	d, ok := tok.(json.Delim)
+	if !ok {
+		return nil
+	}
+	if d == '{' {
+		seen := map[string]bool{}
+		for dec.More() {
+			kt, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			k, _ := kt.(string)
+			child := at + "/" + esc(k)
+			if seen[k] {
+				out(child)
+			}
+			seen[k] = true
+			if err := dups(dec, child, out); err != nil {
+				return err
+			}
+		}
+	} else {
+		for i := 0; dec.More(); i++ {
+			if err := dups(dec, at+"/"+strconv.Itoa(i), out); err != nil {
+				return err
+			}
+		}
+	}
+	_, err = dec.Token()
+	return err
+}
+
+// object is a member that must be an object with the allowed members only.
+func (v *checker) object(at string, x any, allowed ...string) (map[string]any, bool) {
+	o, ok := x.(map[string]any)
+	if !ok {
+		v.fail(at, faultSchema, "allowed: an object of "+strings.Join(allowed, " "))
+		return nil, false
+	}
+	for _, k := range keys(o) {
+		if !slices.Contains(allowed, k) {
+			v.fail(at+"/"+esc(k), faultUnknownMember, "allowed: "+strings.Join(allowed, " "))
+		}
+	}
+	return o, true
+}
+
+// list is a member that must be a list of 1 to max entries.
+func (v *checker) list(at string, x any, limit int) []any {
+	l, ok := x.([]any)
+	switch {
+	case !ok || len(l) == 0:
+		v.fail(at, faultSchema, "allowed: a list of 1 to "+strconv.Itoa(limit))
+	case len(l) > limit:
+		v.fail(at, faultTooLarge, "allowed: at most "+strconv.Itoa(limit))
+		return l[:limit]
+	}
+	return l
+}
+
+func (v *checker) top(root any) {
+	o, ok := v.object(base, root, "trigger", "steps")
+	if !ok {
+		return
+	}
+	if t, has := o["trigger"]; has {
+		v.trigger(base+"/trigger", t)
+	}
+	for i, s := range v.list(base+"/steps", o["steps"], maxSteps) {
+		v.step(i, s)
+	}
+}
+
+func (v *checker) trigger(at string, x any) {
+	o, ok := v.object(at, x, "type", "criteria", "fields", "schedule", "at")
+	if !ok {
+		return
+	}
+	for _, k := range []string{"schedule", "at"} {
+		if _, has := o[k]; has {
+			v.fail(at+"/"+k, faultNotSupported, "not in this release")
+		}
+	}
+	typ, _ := o["type"].(string)
+	ev, found := v.c.events[typ]
+	switch {
+	case !found && strings.Split(typ, ".")[0] != "" && ownResource(strings.Split(typ, ".")[0]):
+		v.fail(at+"/type", "module_resource", "a flow is never started by the engine's own resources")
+	case !found:
+		v.fail(at+"/type", "unknown_event", "allowed: <resource>.<create|update|patch|delete|restore|move> of the app")
+	case ownResource(ev.resource.Name):
+		v.fail(at+"/type", "module_resource", "a flow is never started by the engine's own resources")
+	default:
+		v.event, v.on, v.hasOn = typ, ev.resource, true
+		v.slots["input"] = v.c.fields[ev.resource.Name]
+	}
+	if c, has := o["criteria"]; has {
+		decl := map[string][]condition.Field{}
+		if v.hasOn {
+			decl["input"] = v.slots["input"]
+		}
+		v.cond(at+"/criteria", c, decl)
+	}
+	if f, has := o["fields"]; has {
+		if !v.hasOn || ev.Move != nil || ev.Op != model.OpUpdate && ev.Op != model.OpPatch {
+			v.fail(at+"/fields", faultSchema, "allowed: only with an update or a patch")
+			return
+		}
+		for i, n := range v.list(at+"/fields", f, 64) {
+			name, _ := n.(string)
+			if fd, known := v.on.Field(name); !known || fd.Secret {
+				v.fail(at+"/fields/"+strconv.Itoa(i), "unknown_path", "allowed: a field of "+v.on.Name+" that is no Secret")
+			}
+		}
+	}
+}
+
+// cond reads and checks a condition at its pointer against what decl declares; every fault is the condition's own, moved under at.
+func (v *checker) cond(at string, x any, decl map[string][]condition.Field) (condition.Node, bool) {
+	b, err := json.Marshal(x)
+	var n condition.Node
+	if err == nil {
+		if n, err = condition.ParseNode(b); err == nil {
+			err = n.Check(decl)
+		}
+	}
+	v.condFaults(at, err, false)
+	return n, err == nil
+}
+
+// condFaults moves the faults of a condition error under at; flat puts every one at at itself (the condition was made up from a value).
+func (v *checker) condFaults(at string, err error, flat bool) {
+	var ce *condition.Error
+	if !errors.As(err, &ce) {
+		if err != nil {
+			v.fail(at, faultSchema, "allowed: a condition")
+		}
+		return
+	}
+	for _, f := range ce.Faults {
+		if flat {
+			v.fail(at, f.Code, f.Detail)
+		} else {
+			v.fail(at+f.Field, f.Code, f.Detail)
+		}
+	}
+}
+
+// decl is what a condition at this point may read: the slots, and the record of the resource when subject names one.
+func (v *checker) decl(subject string) map[string][]condition.Field {
+	d := make(map[string][]condition.Field, len(v.slots)+1)
+	for k, f := range v.slots {
+		d[k] = f
+	}
+	if subject != "" {
+		d[condition.Subject] = v.c.fields[subject]
+	}
+	return d
+}
+
+func (v *checker) step(i int, x any) {
+	at := base + "/steps/" + strconv.Itoa(i)
+	o, ok := v.object(at, x, append([]string{"stepId", "when", "end", "delay", "wait"}, callMembers...)...)
+	if !ok {
+		return
+	}
+	id, _ := o["stepId"].(string)
+	switch {
+	case !nodeName.MatchString(id):
+		v.fail(at+"/stepId", faultBadName, "allowed: [a-z][a-z0-9_]{0,39}")
+	case v.steps[id]:
+		v.fail(at+"/stepId", faultDuplicateName, "a stepId appears once")
+	}
+	if w, has := o["when"]; has {
+		v.cond(at+"/when", w, v.decl(""))
+	}
+	_, delay := o["delay"]
+	_, wait := o["wait"]
+	_, call := o["operationId"]
+	var out []condition.Field
+	switch {
+	case btoi(delay)+btoi(wait)+btoi(call) != 1:
+		v.fail(at, "one_action", "allowed: exactly one of operationId, delay and wait")
+	case call:
+		out = v.call(at, o, true)
+	default:
+		for _, k := range callMembers {
+			if _, has := o[k]; has {
+				code := "one_action"
+				if k == "compensate" && wait {
+					code = "no_compensate"
+				}
+				v.fail(at+"/"+k, code, "a delay and a wait have no call member")
+			}
+		}
+		if delay {
+			v.dur(at+"/delay", o["delay"], 0)
+		} else {
+			v.wait(at+"/wait", o["wait"])
+		}
+	}
+	if nodeName.MatchString(id) && !v.steps[id] {
+		v.steps[id] = true
+		v.slots["steps."+id] = out
+	}
+	if e, has := o["end"]; has {
+		v.cond(at+"/end", e, v.decl(""))
+	}
+	if c, has := o["compensate"]; has && call {
+		if co, ok := v.object(at+"/compensate", c, "operationId", "parameters", "requestBody"); ok {
+			v.call(at+"/compensate", co, false)
+		}
+	}
+}
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// call checks a call: the operation, its parameters and body, and what the step keeps of the answer (outputs, expect). It returns the
+// fields of the slot of the step.
+func (v *checker) call(at string, o map[string]any, own bool) []condition.Field {
+	op, ok := v.operation(at+"/operationId", o["operationId"])
+	if !ok {
+		return nil
+	}
+	v.parameters(at, o["parameters"], op)
+	v.body(at+"/requestBody", o["requestBody"], op)
+	if !own {
+		return nil
+	}
+	var out []condition.Field
+	if x, has := o["outputs"]; has {
+		out = v.outputs(at+"/outputs", x, op)
+	}
+	if e, has := o["expect"]; has {
+		for i, c := range v.list(at+"/expect", e, len(Expectable)) {
+			if s, _ := c.(string); !slices.Contains(Expectable, s) {
+				v.fail(at+"/expect/"+strconv.Itoa(i), "bad_code", "allowed: "+strings.Join(Expectable, " "))
+			}
+		}
+		out = append(out, condition.Field{Name: "code", Kind: model.Types[model.String].Name})
+	}
+	return out
+}
+
+// operation is the operation of an id a step may call.
+func (v *checker) operation(at string, x any) (operation, bool) {
+	id, _ := x.(string)
+	op, ok := v.c.ops[id]
+	switch {
+	case !ok:
+		v.fail(at, "unknown_operation", "allowed: an operationId of the app")
+	case ownResource(op.resource.Name):
+		v.fail(at, "module_resource", "the engine's own resources cannot be called by a flow")
+	case op.Op == "" || op.Result == model.ResultPage || op.Result == model.ResultFile || op.Result == model.ResultBatch:
+		v.fail(at, faultNotSupported, "a step calls no list, upload or download")
+	case op.Effect != model.EffectRead && !op.Idempotent:
+		v.fail(at, faultNotSupported, "a step that writes calls an operation that takes an Idempotency-Key: a lost answer is sent again under it")
+	case v.event != "" && v.event == op.Key(op.resource):
+		v.fail(at, "self_trigger", "the call would make the event that starts this flow")
+	default:
+		return op, true
+	}
+	return operation{}, false
+}
+
+func (v *checker) parameters(at string, x any, op operation) {
+	need := strings.Contains(op.Path, "{id}")
+	p, has := x.(map[string]any)
+	if x != nil && !has {
+		v.fail(at+"/parameters", faultSchema, "allowed: an object of the path parameters")
+		return
+	}
+	for _, k := range keys(p) {
+		if k != "id" || !need {
+			v.fail(at+"/parameters/"+esc(k), "unknown_parameter", "allowed: the path parameters of "+op.ID)
+		}
+	}
+	val, given := p["id"]
+	switch {
+	case need && !given:
+		v.fail(at+"/parameters", "missing_parameter", op.ID+" needs the path parameter id")
+	case !given || !need:
+	case op.ID == EvaluateID:
+		v.decisionID(at+"/parameters/id", p)
+	default:
+		v.value(at+"/parameters/id", val, op.resource, "id")
+	}
+}
+
+// decisionID replaces the name of a decision table by its id, which the version keeps: a table renamed later is still the one called. An id of a
+// table that is there stays (the check of an activation reads what a save wrote).
+func (v *checker) decisionID(at string, p map[string]any) {
+	name, _ := p["id"].(string)
+	if name == "" {
+		v.fail(at, faultSchema, "allowed: the name of a decision table")
+		return
+	}
+	rows, err := v.rd.List(ResDecision, 1, model.CondEq("name", name))
+	if err == nil && len(rows) == 1 {
+		p["id"], _ = rows[0]["id"].(string)
+		return
+	}
+	if err == nil && uuidText.MatchString(name) {
+		if _, found, gerr := v.rd.Get(ResDecision, name); gerr == nil && found {
+			return
+		}
+	}
+	v.fail(at, "unknown_decision", "allowed: the name of a decision table of the app")
+}
+
+// body checks the requestBody of a call: its members are fields the operation may write, or the inputs of an evaluate.
+func (v *checker) body(at string, x any, op operation) {
+	if x == nil {
+		return
+	}
+	switch op.Body {
+	case model.BodyCreate, model.BodyRecord, model.BodyPatch, model.BodyMove:
+	default:
+		if op.ID != EvaluateID {
+			v.fail(at, faultUnknownMember, op.ID+" takes no body")
+			return
+		}
+	}
+	allowed := []string{"record_id", "action", "inputs"}
+	b, ok := x.(map[string]any)
+	if !ok {
+		v.fail(at, faultSchema, "allowed: an object of field: value")
+		return
+	}
+	for _, k := range keys(b) {
+		p := at + "/" + esc(k)
+		if op.ID == EvaluateID {
+			if !slices.Contains(allowed, k) {
+				v.fail(p, "unknown_path", "allowed: "+strings.Join(allowed, " "))
+			}
+			continue
+		}
+		f, known := op.resource.Field(k)
+		switch {
+		case !known || op.Move != nil && !slices.Contains(op.Move.Input, k) && !(op.Move.Any && op.Move.Field == k):
+			v.fail(p, "unknown_path", "no "+k+" in "+op.ID)
+		case f.Secret:
+			v.fail(p, "secret_field", "a flow never holds a secret")
+		case f.Strict && op.Move == nil:
+			v.fail(p, "strict_field", "only a move changes it")
+		default:
+			v.value(p, b[k], op.resource, k)
+		}
+	}
+}
+
+// value checks what a step gives to a field of a resource as the condition "the field is equal to the value" is checked: a literal that fits
+// the field's kind, or a reference that names what the step can read, of the same kind.
+func (v *checker) value(at string, val any, r model.Resource, field string) {
+	switch t := val.(type) {
+	case string:
+		if strings.HasPrefix(t, "$") {
+			if !reference.MatchString(t) {
+				v.fail(at, "bad_expression", "allowed: $input.<field> or $steps.<step>.<output>")
+				return
+			}
+			val = map[string]any{"ref": t}
+		}
+	case bool, json.Number:
+	default:
+		v.fail(at, faultSchema, "allowed: a string, a number, a boolean or a reference")
+		return
+	}
+	d := v.decl("")
+	d[condition.Subject] = v.c.fields[r.Name]
+	b, _ := json.Marshal(map[string]any{"field": field, "eq": val})
+	n, err := condition.ParseNode(b)
+	if err == nil {
+		err = n.Check(d)
+	}
+	v.condFaults(at, err, true)
+}
+
+// outputs checks what a step keeps of the answer: each name takes a field the operation answers, never a Secret.
+func (v *checker) outputs(at string, x any, op operation) []condition.Field {
+	m, ok := x.(map[string]any)
+	if !ok {
+		v.fail(at, faultSchema, "allowed: an object of name: $response.body#/field")
+		return nil
+	}
+	var out []condition.Field
+	for _, name := range keys(m) {
+		p := at + "/" + esc(name)
+		src, _ := m[name].(string)
+		ref := outputRef.FindStringSubmatch(src)
+		switch {
+		case !nodeName.MatchString(name):
+			v.fail(p, faultBadName, "allowed: [a-z][a-z0-9_]{0,39}")
+		case op.Result != model.ResultRecord:
+			v.fail(p, "outputs_need_record", op.ID+" answers no record")
+		case ref == nil:
+			v.fail(p, "bad_expression", "allowed: $response.body#/<field>")
+		case op.ID == EvaluateID: // the outputs of a table are its own: the answer is read when the step runs
+			out = append(out, condition.Field{Name: name, Kind: model.Types[model.String].Name})
+		default:
+			i := slices.IndexFunc(v.c.fields[op.resource.Name], func(f condition.Field) bool { return f.Name == ref[1] })
+			switch f := v.c.fields[op.resource.Name]; {
+			case i < 0:
+				v.fail(p, "unknown_path", "no "+ref[1]+" in the answer of "+op.ID)
+			case f[i].Secret:
+				v.fail(p, "secret_field", "a flow never holds a secret")
+			default:
+				f[i].Name = name
+				out = append(out, f[i])
+			}
+		}
+	}
+	return out
+}
+
+// wait checks a wait for a record: the record is one of the app and its id a reference of an id's kind, the condition reads fields of it and no
+// instant, and the wait ends by a timeout of at most 90 days.
+func (v *checker) wait(at string, x any) {
+	o, ok := v.object(at, x, "record", "until", "timeout", "deadline")
+	if !ok {
+		return
+	}
+	if _, has := o["deadline"]; has {
+		v.fail(at+"/deadline", faultNotSupported, "not in this release: use timeout")
+	}
+	var waitedOn model.Resource
+	var known bool
+	if rec, ok := v.object(at+"/record", o["record"], "resource", "id"); ok {
+		name, _ := rec["resource"].(string)
+		waitedOn, known = v.c.res[name]
+		switch {
+		case !known:
+			v.fail(at+"/record/resource", "unknown_resource", "allowed: a resource of the app")
+		case ownResource(name):
+			v.fail(at+"/record/resource", "module_resource", "a flow never waits for the engine's own resources")
+			known = false
+		}
+		id, isString := rec["id"].(string)
+		switch {
+		case !isString || !reference.MatchString(id):
+			v.fail(at+"/record/id", "bad_expression", "allowed: a reference, $input.<field> or $steps.<step>.<output>")
+		case known:
+			v.value(at+"/record/id", id, waitedOn, "id")
+			v.sameTarget(at+"/record/id", id, name)
+		}
+	}
+	switch u, has := o["until"]; {
+	case !has:
+		v.fail(at+"/until", faultSchema, "allowed: a condition on the fields of the record waited for (required)")
+	case known:
+		if n, ok := v.cond(at+"/until", u, map[string][]condition.Field{condition.Subject: v.c.fields[waitedOn.Name]}); ok {
+			n.EachValue(func(val *condition.Value) {
+				if val.Kind == condition.Now {
+					v.fail(at+"/until", "now_in_until", "an until is judged when its record is written: it reads no instant")
+				}
+			})
+		}
+	}
+	if t, has := o["timeout"]; has {
+		v.dur(at+"/timeout", t, MaxWait)
+	}
+}
+
+// sameTarget refuses the id of a reference that names a record of another resource than the one waited for.
+func (v *checker) sameTarget(at, ref, resource string) {
+	m := reference.FindStringSubmatch(ref)
+	slot := m[1]
+	i := slices.IndexFunc(v.slots[slot], func(f condition.Field) bool { return f.Name == m[3] })
+	if i >= 0 {
+		if t := v.slots[slot][i].Target; t != "" && t != resource {
+			v.fail(at, "wrong_target", "the reference names a "+t+", not a "+resource)
+		}
+	}
+}
+
+// dur reads a duration: a Go duration more than zero and, when limit is set, at most limit.
+func (v *checker) dur(at string, x any, limit time.Duration) {
+	if s, ok := x.(string); ok {
+		if d, err := time.ParseDuration(s); err == nil && d > 0 && (limit == 0 || d <= limit) {
+			return
+		}
+	}
+	detail := "allowed: a Go duration (72h, 90m) of more than zero"
+	if limit > 0 {
+		detail += " and at most " + limit.String()
+	}
+	v.fail(at, faultBadDuration, detail)
+}
