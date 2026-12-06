@@ -850,7 +850,7 @@ func TestARefreshIsJudgedAgainByTheClientAndTheGrant_Spec_RFC6749_6_RFC9700_4_14
 		rt, gid := seedFamily(t, m, pool, uid, c)
 		tc.change(c, gid)
 		if name == "client deleted" { // below the endpoint: the rotation itself refuses, and ends the family
-			if _, refused, err := m.rotate(ctx, rt, "", c.id, nil); err != nil || refused != "invalid_grant" || countWhere(t, pool, "identity.token", "client_id = $1 AND revoked_at IS NULL", c.id) != 0 {
+			if _, refused, err := m.rotate(ctx, rt, "", c.id, nil, false); err != nil || refused != "invalid_grant" || countWhere(t, pool, "identity.token", "client_id = $1 AND revoked_at IS NULL", c.id) != 0 {
 				t.Errorf("client deleted, rotate: %q %v", refused, err)
 			}
 		}
@@ -904,7 +904,7 @@ func TestARevokeRacingARefreshLeavesNothingLive(t *testing.T) {
 		}()
 		go func() {
 			defer wg.Done()
-			if _, _, err := m.rotate(ctx, rt, "", c.id, nil); err != nil {
+			if _, _, err := m.rotate(ctx, rt, "", c.id, nil, false); err != nil {
 				t.Error(err)
 			}
 		}()

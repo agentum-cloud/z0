@@ -48,8 +48,10 @@ func TestAPasswordIsNeverAnArgumentAndNothingSecretIsPrinted(t *testing.T) {
 	}
 }
 
-// TestTheCommandsRunOnADatabase makes a database of its own (skipped when none answers), runs user add and the two key commands on it.
-func TestTheCommandsRunOnADatabase(t *testing.T) {
+// cmdDB makes a database of its own for a test (skipped when no PostgreSQL answers), with the schema and the migrations of the module,
+// and returns a connection to it and its address.
+func cmdDB(t *testing.T) (db *pgx.Conn, url string) {
+	t.Helper()
 	ctx := context.Background()
 	base := os.Getenv("Z0_TEST_PG")
 	if base == "" {
@@ -59,19 +61,19 @@ func TestTheCommandsRunOnADatabase(t *testing.T) {
 	if err != nil {
 		t.Skipf("no PostgreSQL: %v", err)
 	}
-	defer func() { _ = admin.Close(ctx) }()
+	t.Cleanup(func() { _ = admin.Close(ctx) })
 	name := fmt.Sprintf("z0_identity_cmd_%d", time.Now().UnixNano())
 	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _, _ = admin.Exec(ctx, "DROP DATABASE "+name+" WITH (FORCE)") }()
+	t.Cleanup(func() { _, _ = admin.Exec(ctx, "DROP DATABASE "+name+" WITH (FORCE)") })
 	cfg, _ := pgx.ParseConfig(base)
 	cfg.Database = name
-	db, err := pgx.ConnectConfig(ctx, cfg)
+	db, err = pgx.ConnectConfig(ctx, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = db.Close(ctx) }()
+	t.Cleanup(func() { _ = db.Close(ctx) })
 	schema, err := os.ReadFile("../../testdata/schema.sql")
 	if err != nil {
 		t.Fatal(err)
@@ -86,7 +88,13 @@ func TestTheCommandsRunOnADatabase(t *testing.T) {
 			t.Fatalf("%s: %v", f, err)
 		}
 	}
-	url := strings.Replace(base, "/postgres?", "/"+name+"?", 1)
+	return db, strings.Replace(base, "/postgres?", "/"+name+"?", 1)
+}
+
+// TestTheCommandsRunOnADatabase makes a database of its own (skipped when none answers), runs user add and the two key commands on it.
+func TestTheCommandsRunOnADatabase(t *testing.T) {
+	ctx := context.Background()
+	db, url := cmdDB(t)
 	env := map[string]string{"DATABASE_URL": url, "Z0_IDENTITY_KEK": strings.Repeat("ab", 32), "Z0_IDENTITY_ISSUER": "https://id.example.com"}
 	step := func(args []string, stdin string, want int) string {
 		t.Helper()
@@ -126,7 +134,7 @@ func TestTheCommandsRunOnADatabase(t *testing.T) {
 		t.Errorf("after session end: %d live %v", left, err)
 	}
 	step([]string{"session", "end", "--email", "nobody@example.com"}, "", 1)
-	out := step([]string{"client", "add", "--name", "Console", "--redirect", "https://app.example.com/cb", "--scope", "notes:read notes:write", "--ceiling", "person", "--auth", "client_secret_basic", "--trusted", "--no-pkce"}, "", 0)
+	out := step([]string{"client", "add", "--name", "Console", "--redirect", "https://app.example.com/cb", "--scope", "notes:read notes:write", "--ceiling", "person", "--auth", "client_secret_basic", "--trusted", "--no-pkce", "--reason", "conformance client"}, "", 0)
 	f := strings.Fields(out)
 	if len(f) < 5 || f[0] != "created" || f[2] == "" || f[3] != "secret" || len(f[4]) < 32 {
 		t.Fatalf("client add printed %q", out)

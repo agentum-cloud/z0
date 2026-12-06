@@ -41,7 +41,8 @@ type ClientSpec struct {
 	Ceiling                string   // person, agent or service; empty is agent
 	Method                 string   // none, client_secret_basic or client_secret_post; empty is none
 	Trusted                bool     // skips the consent page, never the consent question
-	NoPKCE                 bool     // a conformance client that does not send a challenge
+	NoPKCE                 bool     // a conformance client that does not send a challenge: it needs NoPKCEReason (ASVS 5.0 V10.4.6 L2 does not allow it)
+	NoPKCEReason           string   // why PKCE is off: one row of z0_operator_log is written with the client, in one transaction, no secret in it
 	Resource               string   // the https address of the resource server the client is (it needs a secret), "" for none
 	// Actor is the id of the user a machine acts as: the client then signs in as itself (client_credentials). It needs a secret, an agent or
 	// service ceiling, no redirect address and neither openid nor offline_access among its scopes. It never changes.
@@ -59,6 +60,9 @@ func AddClient(ctx context.Context, pool *pgxpool.Pool, s ClientSpec) (id, secre
 	}
 	if s.Name == "" || len(s.Name) > 100 {
 		return "", "", errors.New("identity: a client needs a name of at most 100 characters, plain text")
+	}
+	if s.NoPKCE && strings.TrimSpace(s.NoPKCEReason) == "" {
+		return "", "", errNoPKCEReason
 	}
 	if k := z0.ParseKind(s.Ceiling); k != z0.KindPerson && k != z0.KindAgent && k != z0.KindService {
 		return "", "", errors.New("identity: the ceiling is person, agent or service")
@@ -95,7 +99,11 @@ func AddClient(ctx context.Context, pool *pgxpool.Pool, s ClientSpec) (id, secre
 		d := secretDigestP + hex.EncodeToString(digestOf(secret))
 		digest = &d
 	}
-	_, err = operatorWrite(ctx, pool, `INSERT INTO oauth_clients (id, version, created_at, updated_at, created_by, updated_by, client_id, name, redirect_uris, allowed_scopes,
+	why := ""
+	if s.NoPKCE {
+		why = s.NoPKCEReason
+	}
+	_, err = pkceWrite(ctx, pool, id, why, `INSERT INTO oauth_clients (id, version, created_at, updated_at, created_by, updated_by, client_id, name, redirect_uris, allowed_scopes,
 		kind_ceiling, token_endpoint_auth_method, pkce_required, trusted, source, secret,
 		ceiling_set_by_kind, ceiling_set_by_actor, trusted_set_by_kind, trusted_set_by_actor, pkce_set_by_kind, pkce_set_by_actor, post_logout_redirect_uris, resource, actor)
 		VALUES (gen_random_uuid(), 1, now(), now(), $1, $1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, 'static', $10, $11, $1, $11, $1, $11, $1, $12::jsonb, NULLIF($13, ''), NULLIF($14, ''))`,
@@ -107,9 +115,25 @@ func AddClient(ctx context.Context, pool *pgxpool.Pool, s ClientSpec) (id, secre
 }
 
 // operatorWrite runs one write of the operator at SERIALIZABLE, as every write of the module runs.
-func operatorWrite(ctx context.Context, pool *pgxpool.Pool, sql string, args ...any) (tag pgconn.CommandTag, err error) {
+func operatorWrite(ctx context.Context, pool *pgxpool.Pool, sql string, args ...any) (pgconn.CommandTag, error) {
+	return pkceWrite(ctx, pool, "", "", sql, args...)
+}
+
+var errNoPKCEReason = errors.New("identity: turning PKCE off for a client needs a reason (--reason TEXT; a client with pkce_required false does not meet ASVS 5.0 V10.4.6 L2: use it for a conformance client only)")
+
+// pkceWrite is operatorWrite, and with a reason it also appends one row of z0_operator_log (the client and the reason, no secret) in the
+// same transaction, when the statement changed a row. The table belongs to an app with a settings resource; without it PKCE would go off
+// with no trace, so the write is refused and nothing is written.
+func pkceWrite(ctx context.Context, pool *pgxpool.Pool, clientID, reason, sql string, args ...any) (tag pgconn.CommandTag, err error) {
 	err = (&Module{pool: pool}).serializable(ctx, false, func(tx pgx.Tx) (e error) {
-		tag, e = tx.Exec(ctx, sql, args...)
+		if tag, e = tx.Exec(ctx, sql, args...); e != nil || reason == "" || tag.RowsAffected() == 0 {
+			return e
+		}
+		_, e = tx.Exec(ctx, `INSERT INTO z0_operator_log (id, at, actor, kind, action, key, reason) VALUES (gen_random_uuid(), now(), 'operator', 'system', 'identity.client.no_pkce', $1, $2)`, clientID, reason)
+		var pg *pgconn.PgError
+		if errors.As(e, &pg) && pg.Code == "42P01" {
+			return errors.New("identity: the table z0_operator_log does not exist (the application has no settings resource): PKCE is not turned off, since it would leave no trace")
+		}
 		return e
 	})
 	return tag, err
@@ -162,14 +186,17 @@ func RotateClientSecret(ctx context.Context, pool *pgxpool.Pool, id string, over
 // ClientChange is what [SetClient] changes: a nil field is left alone.
 type ClientChange struct {
 	Trusted *bool
-	NoPKCE  *bool
-	Ceiling *string
+	// NoPKCE changes a static client only. Turning PKCE off (true) needs NoPKCEReason, written to z0_operator_log in the same transaction.
+	NoPKCE       *bool
+	NoPKCEReason string
+	Ceiling      *string
 	// Resource is the resource server a confidential static client is.
 	Resource *string
 }
 
 // SetClient sets trusted, pkce_required, the ceiling or the resource of a client of the operator (static) or one made through the API (api) as the operator, and
-// records operator as who set each. A client that is dynamic never carries these values, so it is not found here.
+// records operator as who set each. A client that is dynamic never carries these values, so it is not found here; PKCE is changed on a
+// static client only.
 func SetClient(ctx context.Context, pool *pgxpool.Pool, id string, c ClientChange) error {
 	if c.Ceiling != nil {
 		if k := z0.ParseKind(*c.Ceiling); k != z0.KindPerson && k != z0.KindAgent && k != z0.KindService {
@@ -193,25 +220,35 @@ func SetClient(ctx context.Context, pool *pgxpool.Pool, id string, c ClientChang
 		}
 	}
 	var pkce *bool
+	why := ""
 	if c.NoPKCE != nil {
 		v := !*c.NoPKCE
 		pkce = &v
+		if *c.NoPKCE {
+			if why = strings.TrimSpace(c.NoPKCEReason); why == "" {
+				return errNoPKCEReason
+			}
+		}
 	}
 	// a field that is nil keeps its column and its ghosts (CASE on the parameter), the others take the operator
-	tag, err := operatorWrite(ctx, pool, `UPDATE oauth_clients SET version = version + 1, updated_at = now(), updated_by = $1,
+	tag, err := pkceWrite(ctx, pool, id, why, `UPDATE oauth_clients SET version = version + 1, updated_at = now(), updated_by = $1,
 		trusted = coalesce($3, trusted), pkce_required = coalesce($4, pkce_required), kind_ceiling = coalesce($5, kind_ceiling),
 		trusted_set_by_kind = CASE WHEN $3::boolean IS NULL THEN trusted_set_by_kind ELSE $6 END, trusted_set_by_actor = CASE WHEN $3::boolean IS NULL THEN trusted_set_by_actor ELSE $1 END,
 		pkce_set_by_kind = CASE WHEN $4::boolean IS NULL THEN pkce_set_by_kind ELSE $6 END, pkce_set_by_actor = CASE WHEN $4::boolean IS NULL THEN pkce_set_by_actor ELSE $1 END,
 		ceiling_set_by_kind = CASE WHEN $5::text IS NULL THEN ceiling_set_by_kind ELSE $6 END, ceiling_set_by_actor = CASE WHEN $5::text IS NULL THEN ceiling_set_by_actor ELSE $1 END,
 		resource = coalesce($7, resource)
 		WHERE client_id = $2 AND source IN ('static', 'api') AND deleted_at IS NULL
-		  AND ($7::text IS NULL OR source = 'static' AND token_endpoint_auth_method <> 'none')`, operatorActor, id, c.Trusted, pkce, c.Ceiling, operatorKind, c.Resource)
+		  AND ($7::text IS NULL OR source = 'static' AND token_endpoint_auth_method <> 'none')
+		  AND ($4::boolean IS NULL OR source = 'static')`, operatorActor, id, c.Trusted, pkce, c.Ceiling, operatorKind, c.Resource)
 	if err != nil {
 		return err
 	}
 	if tag.RowsAffected() == 0 {
 		if c.Resource != nil {
 			return fmt.Errorf("%w that has a secret (%s)", ErrNoClient, resourceRule)
+		}
+		if pkce != nil {
+			return fmt.Errorf("%w (PKCE is changed on a static client only)", ErrNoClient)
 		}
 		return ErrNoClient
 	}

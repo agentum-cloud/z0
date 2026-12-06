@@ -96,7 +96,9 @@ func (o OAuthClient) Hook() z0.Hook {
 			return nil
 		}
 		create := req.Op == z0.OpCreate
-		for _, f := range []string{"client_id", "owner"} {
+		// the way a client authenticates never flips (confidential or public): PKCE may be off only for a confidential client, so a client that
+		// turned public would take a code issued with no challenge
+		for _, f := range []string{"client_id", "owner", "token_endpoint_auth_method"} {
 			if !create && !same(req.Old[f], rec[f]) {
 				return errors.New("the member " + f + " of a client does not change")
 			}

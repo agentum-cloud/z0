@@ -40,7 +40,7 @@ func newLifetimes(o options) lifetimes {
 		publicAccess:   dur("identity.token.public_access_ttl", "The most an access token of a public client (no secret: it cannot prove who it is) lives; the shorter of this and identity.token.access_ttl.", 5*time.Minute, time.Minute, day),
 		publicIdle:     dur("identity.token.public_idle_ttl", "The most a refresh token of a public client lives unused; the shorter of this and identity.token.idle_ttl.", 7*day, time.Hour, 365*day),
 		publicAbsolute: dur("identity.token.public_absolute_ttl", "The most a family of refresh tokens of a public client lives, counted from the login; the shorter of this and identity.token.absolute_ttl.", 30*day, time.Hour, 3*365*day),
-		grace:          dur("identity.token.reuse_grace", "How long after its use a refresh token is only refused; presented later, its family is revoked.", o.grace, 0, maxGrace),
+		grace:          dur("identity.token.reuse_grace", "How long after its use a refresh token is only refused when an authenticated confidential client presents it; presented later, its family is revoked. A public client's and a login's family have no grace.", o.grace, 0, maxGrace),
 	}
 }
 

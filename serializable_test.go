@@ -1,0 +1,178 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package z0
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+func serializablePool(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	pool, err := pgxpool.New(context.Background(), scratch(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	return pool
+}
+
+// Serializable is the retry rule of core's own writes (internal/postgres, Run), for a module that writes with its own SQL.
+func TestSerializableKeepsTheStoreRules(t *testing.T) {
+	pool := serializablePool(t)
+	ctx := context.Background()
+	failWith := func(code string, succeedOn int, opts ...TxOption) (runs int, err error) {
+		err = Serializable(ctx, pool, func(pgx.Tx) error {
+			if runs++; runs == succeedOn {
+				return nil
+			}
+			return &pgconn.PgError{Code: code}
+		}, opts...)
+		return runs, err
+	}
+	for _, c := range []struct {
+		code      string
+		succeedOn int
+		wantRuns  int
+		wantErr   bool
+	}{
+		{"40001", 3, 3, false}, // fails twice, then goes through
+		{"40P01", 2, 2, false}, // a deadlock is run again too
+		{"23505", 2, 2, false}, // a unique violation once
+		{"23P01", 2, 2, false},
+		{"23505", 0, 2, true}, // a second violation is the answer: PostgreSQL's own error
+		{"23P01", 0, 2, true},
+		{"22021", 2, 1, true}, // any other error is final
+	} {
+		runs, err := failWith(c.code, c.succeedOn)
+		if runs != c.wantRuns || (err != nil) != c.wantErr {
+			t.Errorf("%s succeeding on run %d: %d runs, err %v; want %d runs, error %v", c.code, c.succeedOn, runs, err, c.wantRuns, c.wantErr)
+		}
+		var pe *pgconn.PgError
+		if c.wantErr && (!errors.As(err, &pe) || pe.Code != c.code || errors.Is(err, ErrContention)) {
+			t.Errorf("%s: %v is not PostgreSQL's own error", c.code, err)
+		}
+	}
+
+	// more than ten runs, as long as the budget lasts; a transaction that never serializes ends in ErrContention with PostgreSQL's error inside
+	if runs, err := failWith("40001", 26); err != nil || runs != 26 {
+		t.Errorf("%d runs, err %v; want 26 runs and no error", runs, err)
+	}
+	runs := 0
+	start := time.Now()
+	err := Serializable(ctx, pool, func(pgx.Tx) error { runs++; return &pgconn.PgError{Code: "40001"} }, RetryFor(400*time.Millisecond))
+	var pe *pgconn.PgError
+	if !errors.Is(err, ErrContention) || !errors.As(err, &pe) || pe.Code != "40001" || time.Since(start) < 350*time.Millisecond || runs < 5 {
+		t.Errorf("a budget of 400ms: %d runs after %v, err %v", runs, time.Since(start), err)
+	}
+
+	// the deadline of the request cuts the budget, put inside the transaction so the answer does not depend on timing
+	runs = 0
+	dctx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+	defer cancel()
+	err = Serializable(dctx, pool, func(pgx.Tx) error {
+		if runs++; runs == 3 {
+			<-dctx.Done()
+		}
+		return &pgconn.PgError{Code: "40001"}
+	})
+	if !errors.Is(err, ErrContention) || errors.Is(err, context.DeadlineExceeded) || runs != 3 {
+		t.Errorf("at the deadline: %d runs, err %v; want 3 runs and ErrContention", runs, err)
+	}
+
+	// PostgreSQL reports a deadlock only after deadlock_timeout (1 s): two of them outlast the default 2 s, not RetryFor(15s)
+	slow := func(runs *int) func(pgx.Tx) error {
+		return func(pgx.Tx) error {
+			if *runs++; *runs <= 2 {
+				time.Sleep(1100 * time.Millisecond)
+				return &pgconn.PgError{Code: "40P01"}
+			}
+			return nil
+		}
+	}
+	runs = 0
+	if err := Serializable(ctx, pool, slow(&runs)); !errors.Is(err, ErrContention) || runs != 2 {
+		t.Errorf("the default budget: %d runs, err %v; want 2 runs and ErrContention", runs, err)
+	}
+	runs = 0
+	if err := Serializable(ctx, pool, slow(&runs), RetryFor(15*time.Second)); err != nil || runs != 3 {
+		t.Errorf("RetryFor(15s): %d runs, err %v; want 3 runs and no error", runs, err)
+	}
+}
+
+// A COMMIT whose answer was lost may have written: it is ErrOutcomeUnknown and fn is never run again.
+func TestSerializableLostCommitIsOutcomeUnknownOfZ0(t *testing.T) {
+	pool := serializablePool(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	runs := 0
+	err := Serializable(ctx, pool, func(tx pgx.Tx) error {
+		runs++
+		var pid int
+		if err := tx.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&pid); err != nil {
+			return err
+		}
+		if _, err := pool.Exec(ctx, "SELECT pg_terminate_backend($1)", pid); err != nil {
+			return err
+		}
+		for { // the signal is asynchronous: wait until the backend is gone
+			var n int
+			if err := pool.QueryRow(ctx, "SELECT count(*) FROM pg_stat_activity WHERE pid = $1", pid).Scan(&n); err != nil {
+				return err
+			}
+			if n == 0 {
+				return nil
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	})
+	if !errors.Is(err, ErrOutcomeUnknown) || errors.Is(err, ErrContention) || runs != 1 {
+		t.Fatalf("a backend killed before COMMIT: %v after %d runs, want ErrOutcomeUnknown and one run", err, runs)
+	}
+}
+
+// ReadOnlyTx is one snapshot that cannot write; the default is SERIALIZABLE; both carry the actor of the context as z0.actor.
+func TestSerializableLevelsAndActor(t *testing.T) {
+	pool := serializablePool(t)
+	ctx := WithActor(context.Background(), "user-7")
+	state := func(opts ...TxOption) (level, readOnly, actor string) {
+		t.Helper()
+		err := Serializable(ctx, pool, func(tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT current_setting('transaction_isolation'), current_setting('transaction_read_only'), coalesce(current_setting('z0.actor', true), '')`).Scan(&level, &readOnly, &actor)
+		}, opts...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return level, readOnly, actor
+	}
+	if l, ro, a := state(); l != "serializable" || ro != "off" || a != "user-7" {
+		t.Errorf("a write: %s %s actor %q", l, ro, a)
+	}
+	if l, ro, a := state(ReadOnlyTx()); l != "repeatable read" || ro != "on" || a != "user-7" {
+		t.Errorf("a read: %s %s actor %q", l, ro, a)
+	}
+	err := Serializable(ctx, pool, func(tx pgx.Tx) error {
+		_, e := tx.Exec(ctx, `CREATE TABLE zz (x int)`)
+		return e
+	}, ReadOnlyTx())
+	if pe := (*pgconn.PgError)(nil); !errors.As(err, &pe) || pe.Code != "25006" {
+		t.Errorf("a write in a read: %v, want 25006", err)
+	}
+	// no actor in the context, none in the transaction (a pooled connection that held one reads '', never the old value)
+	if err := Serializable(context.Background(), pool, func(tx pgx.Tx) error {
+		var a string
+		if err := tx.QueryRow(ctx, `SELECT coalesce(current_setting('z0.actor', true), '')`).Scan(&a); err != nil || a != "" {
+			t.Errorf("no actor: %q %v", a, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
