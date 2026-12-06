@@ -22,17 +22,19 @@ var (
 	ErrOutcomeUnknown = model.ErrOutcomeUnknown
 )
 
-// A TxOption changes how [Serializable] runs its function (Experimental).
-type TxOption func(*postgres.RunOptions)
+// A TxOption changes how [Serializable] runs its function (Experimental). It is opaque: only [ReadOnlyTx] and [RetryFor] make one.
+type TxOption struct{ apply func(*postgres.RunOptions) }
 
 // ReadOnlyTx runs the function as REPEATABLE READ READ ONLY: one snapshot for every read of it, no predicate locks, no abort, and a write in
 // it fails in the database. Without it the transaction is SERIALIZABLE.
-func ReadOnlyTx() TxOption { return func(o *postgres.RunOptions) { o.ReadOnly = true } }
+func ReadOnlyTx() TxOption { return TxOption{func(o *postgres.RunOptions) { o.ReadOnly = true }} }
 
 // RetryFor is how long a transaction PostgreSQL cannot serialize (40001, 40P01) is run again, counted from its first run (default 2 s, the
 // time a write of core gets; a deadlock is reported only after deadlock_timeout, 1 s, so a start-up write that must outlast several uses
 // more). The deadline of the context cuts it. A time of zero or less is the default.
-func RetryFor(d time.Duration) TxOption { return func(o *postgres.RunOptions) { o.Budget = d } }
+func RetryFor(d time.Duration) TxOption {
+	return TxOption{func(o *postgres.RunOptions) { o.Budget = d }}
+}
 
 // Serializable runs fn in one transaction of pool the way z0 runs every write of its own (Experimental, PostgreSQL only): at SERIALIZABLE,
 // again from the start after a serialization failure or a deadlock (SQLSTATE 40001, 40P01) with a short random pause while [RetryFor] lasts,
@@ -46,7 +48,9 @@ func RetryFor(d time.Duration) TxOption { return func(o *postgres.RunOptions) { 
 func Serializable(ctx context.Context, pool *pgxpool.Pool, fn func(tx pgx.Tx) error, opts ...TxOption) error {
 	var o postgres.RunOptions
 	for _, opt := range opts {
-		opt(&o)
+		if opt.apply != nil { // the zero TxOption changes nothing
+			opt.apply(&o)
+		}
 	}
 	return postgres.Run(ctx, pool, o, fn)
 }

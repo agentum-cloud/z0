@@ -9,7 +9,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// lease is unique per seat while it is not released; desk per room while it is open or held; shift per crew, checked at the commit.
+// tenancy is unique per seat while it is not released; desk per room while it is open or held; shift per crew, checked at the commit.
 var (
 	tenancy = model.Resource{Name: "tenancy", Plural: "tenancies", Uniques: []model.Unique{{Names: []string{"seat"}, Field: "released_at"}}, Fields: []model.Field{
 		{Name: "seat", Type: model.String, MaxLength: 20},
@@ -30,7 +30,7 @@ func put(s model.Store, resource string, i int, rec model.Record) (model.Record,
 }
 
 // uniqueWhereNullHoldsNoValueOutsideIt: a tenancy is unique per seat only while it has no released_at; any number of released ones share
-// a seat, releasing frees the seat and taking a released lease back needs it free.
+// a seat, releasing frees the seat and taking a released tenancy back needs it free.
 func uniqueWhereNullHoldsNoValueOutsideIt(t *testing.T, s model.Store) {
 	const released = "2026-11-27T09:00:00Z"
 	a, err := put(s, "tenancy", 0, model.Record{"seat": "A"})
@@ -38,11 +38,11 @@ func uniqueWhereNullHoldsNoValueOutsideIt(t *testing.T, s model.Store) {
 		t.Fatal(err)
 	}
 	if _, err := put(s, "tenancy", 1, model.Record{"seat": "A"}); !conflicts(err, "seat") {
-		t.Errorf("a second unreleased lease of one seat: %v, want a conflict", err)
+		t.Errorf("a second unreleased tenancy of one seat: %v, want a conflict", err)
 	}
 	for i := range 2 { // outside the predicate: no value
 		if _, err := put(s, "tenancy", 2+i, model.Record{"seat": "A", "released_at": released}); err != nil {
-			t.Errorf("a released lease of a held seat (%d): %v", i, err)
+			t.Errorf("a released tenancy of a held seat (%d): %v", i, err)
 		}
 	}
 	free := copyRec(a)
@@ -52,10 +52,10 @@ func uniqueWhereNullHoldsNoValueOutsideIt(t *testing.T, s model.Store) {
 	}
 	b, err := put(s, "tenancy", 4, model.Record{"seat": "A"})
 	if err != nil {
-		t.Fatalf("the seat after its lease was released: %v", err)
+		t.Fatalf("the seat after its tenancy was released: %v", err)
 	}
 	if err := update(s, "tenancy", a); !conflicts(err, "seat") { // a is unreleased again: the seat is b's
-		t.Errorf("taking a released lease back while the seat is held: %v, want a conflict", err)
+		t.Errorf("taking a released tenancy back while the seat is held: %v, want a conflict", err)
 	}
 	if _, err := put(s, "tenancy", 5, model.Record{"seat": "B"}); err != nil {
 		t.Errorf("another seat: %v", err)
@@ -64,7 +64,7 @@ func uniqueWhereNullHoldsNoValueOutsideIt(t *testing.T, s model.Store) {
 		t.Fatal(err)
 	}
 	if err := update(s, "tenancy", a); err != nil {
-		t.Errorf("taking the lease back once the seat is free: %v", err)
+		t.Errorf("taking the tenancy back once the seat is free: %v", err)
 	}
 }
 

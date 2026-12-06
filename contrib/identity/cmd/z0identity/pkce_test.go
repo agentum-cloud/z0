@@ -110,7 +110,14 @@ func TestSetNoPKCEStaticOnly(t *testing.T) {
 	if n := countOf(t, db, `SELECT count(*) FROM z0_operator_log`); n != 0 {
 		t.Errorf("%d log rows for a change that was refused", n)
 	}
-	// the other fields of an api client are still the operator's to set
+	// a command that names --no-pkce, either value, is refused WHOLE for an api client: its other values change nothing either
+	if code, _, _ := runCmd([]string{"client", "set", "--id", id, "--trusted=true", "--no-pkce=false"}, "", env); code != 1 {
+		t.Errorf("--trusted with --no-pkce=false on an api client: %d", code)
+	}
+	if n := countOf(t, db, `SELECT count(*) FROM oauth_clients WHERE client_id = $1 AND NOT trusted`, id); n != 1 {
+		t.Error("the refused command still set trusted")
+	}
+	// the other fields of an api client are still the operator's to set, in a command that does not name --no-pkce
 	if code, _, errs := runCmd([]string{"client", "set", "--id", id, "--trusted=true"}, "", env); code != 0 {
 		t.Errorf("trusted on an api client: %d %q", code, errs)
 	}

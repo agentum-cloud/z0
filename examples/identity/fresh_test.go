@@ -112,7 +112,7 @@ func runZ0(t *testing.T, dev string, args ...string) string {
 func TestAFreshAppKeepsOneKeyConstraintAndStarts(t *testing.T) {
 	dev := pgURL(t, "z0_idfresh_dev_")
 	dir := filepath.Join(t.TempDir(), "migrations")
-	if got := runZ0(t, dev, "migrate", "diff", "-dir", dir, "init");!strings.HasSuffix(got, "_init.sql") {
+	if got := runZ0(t, dev, "migrate", "diff", "-dir", dir, "init"); !strings.HasSuffix(got, "_init.sql") {
 		t.Fatalf("the first diff: %q", got)
 	}
 	first, _ := filepath.Glob(filepath.Join(dir, "*_init.sql"))

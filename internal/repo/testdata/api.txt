@@ -486,7 +486,9 @@ func Time(name string) *FieldBuilder
 
 func To(name string, target Interface) *EdgeBuilder
 
-type TxOption func(*postgres.RunOptions)
+type TxOption struct {
+	// contains filtered or unexported fields
+}
 
 func URL(name string) *FieldBuilder
 
