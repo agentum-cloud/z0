@@ -4,12 +4,16 @@
 package flow
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/agentum-cloud/z0/internal/condition"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/versionlife"
 )
 
 // The reasons a run is an incident that its steps do not show (FlowSteps `Why`): a `when` that cannot be computed, a value that reads a step
@@ -104,4 +108,74 @@ func Value(v any, rd Reading) (value any, ok bool) {
 	}
 	rec, ran := rd.Done[m[2]]
 	return rec[m[3]], ran
+}
+
+// Trigger is what starts a version: the event type, the criteria on the record written, and for an update or a patch the fields one of which
+// must change.
+type Trigger struct {
+	Type     string
+	Criteria *condition.Node
+	Fields   []string
+}
+
+// TriggerOf reads the trigger of a stored definition; the zero Trigger is a flow that only a person starts.
+func TriggerOf(def any) (Trigger, error) {
+	d, _ := def.(map[string]any)
+	t, _ := d["trigger"].(map[string]any)
+	out := Trigger{Type: versionlifeStr(t, "type")}
+	for _, f := range anyList(t["fields"]) {
+		out.Fields = append(out.Fields, fmt.Sprint(f))
+	}
+	if c, has := t["criteria"]; has {
+		b, err := json.Marshal(c)
+		if err != nil {
+			return Trigger{}, err
+		}
+		n, err := condition.ParseNode(b)
+		if err != nil {
+			return Trigger{}, fmt.Errorf("criteria: %w", err)
+		}
+		out.Criteria = &n
+	}
+	return out, nil
+}
+
+func versionlifeStr(m map[string]any, k string) string { s, _ := m[k].(string); return s }
+
+// Resource is the resource of the app a name says.
+func (o Ops) Resource(name string) (model.Resource, bool) {
+	if o.c == nil {
+		return model.Resource{}, false
+	}
+	r, ok := o.c.res[name]
+	return r, ok
+}
+
+// Fires says whether a write that left the record new (and had old) starts the version of def: its criteria are TRUE on the record, and when it
+// lists fields, one of them differs between old and new.
+func (o Ops) Fires(def any, at time.Time, old, new map[string]any) bool {
+	t, err := TriggerOf(def)
+	if err != nil || t.Type == "" {
+		return false
+	}
+	if len(t.Fields) > 0 && !slices.ContainsFunc(t.Fields, func(f string) bool { return !versionlife.SameJSON(old[f], new[f]) }) {
+		return false
+	}
+	if t.Criteria == nil {
+		return true
+	}
+	v, err := Judge(t.Criteria, at, o.Slots(def, nil, Reading{Input: new}))
+	return err == nil && v == model.TriTrue
+}
+
+// Input is the record a run starts from, as its steps read it: the record without its Secret fields.
+func (o Ops) Input(resource string, rec map[string]any) map[string]any {
+	r, _ := o.Resource(resource)
+	out := make(map[string]any, len(rec))
+	for k, v := range rec {
+		if f, ok := r.Field(k); !ok || !f.Secret {
+			out[k] = v
+		}
+	}
+	return out
 }

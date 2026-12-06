@@ -1,0 +1,284 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package z0
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	fl "github.com/agentum-cloud/z0/internal/flow"
+)
+
+// F2-S08: a committed write starts the runs of the versions in force whose trigger it matches, once for each event and version; a person starts a
+// run by hand; a flow has at most one live run for a record.
+
+func trigDef(trigger string, delay string) string {
+	return `{"trigger":` + trigger + `,"steps":[{"stepId":"hold","delay":"` + delay + `"}]}`
+}
+
+// logged keeps the messages the engine writes to the log, for the test.
+func logged(t *testing.T) func(substr string) int {
+	t.Helper()
+	var mu sync.Mutex
+	var msgs []string
+	was := slog.Default()
+	slog.SetDefault(slog.New(recorder{func(r slog.Record) { mu.Lock(); msgs = append(msgs, r.Message); mu.Unlock() }}))
+	t.Cleanup(func() { slog.SetDefault(was) })
+	return func(substr string) (n int) {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, m := range msgs {
+			if strings.Contains(m, substr) {
+				n++
+			}
+		}
+		return n
+	}
+}
+
+func (w *flowWorld) activateVersion(v string) {
+	w.t.Helper()
+	_, h, _ := hdo(w.t, "GET", w.base+"/flow_versions/"+v, "")
+	if code, _, b := hdo(w.t, "POST", w.base+"/flow_versions/"+v+"/activate", "", "If-Match", h.Get("ETag")); code != 200 {
+		w.t.Fatalf("activate: %d %s", code, b)
+	}
+}
+
+// edit writes the refund by PATCH or PUT as ann and answers the status.
+func (w *flowWorld) edit(method, id, body string) int {
+	w.t.Helper()
+	_, h, _ := hdo(w.t, "GET", w.base+"/refunds/"+id, "")
+	hs := []string{"If-Match", h.Get("ETag"), "Content-Type", "application/json"}
+	if method == "PATCH" {
+		hs[3] = "application/merge-patch+json"
+	}
+	code, _, b := hdo(w.t, method, w.base+"/refunds/"+id, body, hs...)
+	if code != 200 {
+		w.t.Logf("%s %s: %d %s", method, id, code, b)
+	}
+	return code
+}
+
+// runsOf are the runs of a flow, after the outbox had a moment to deliver.
+func (w *flowWorld) runsOf(flowID string, wait time.Duration) []map[string]any {
+	time.Sleep(wait)
+	_, page := w.call("GET", "/flow_runs?flow_id="+flowID, "")
+	var out []map[string]any
+	items, _ := page["items"].([]any)
+	for _, x := range items {
+		out = append(out, x.(map[string]any))
+	}
+	return out
+}
+
+func (w *flowWorld) waitRuns(flowID string, n int) []map[string]any {
+	w.t.Helper()
+	var got []map[string]any
+	for range 100 {
+		if got = w.runsOf(flowID, 50*time.Millisecond); len(got) >= n {
+			return got
+		}
+	}
+	w.t.Fatalf("flow %s has %d runs, want %d", flowID, len(got), n)
+	return nil
+}
+
+const idle = 1500 * time.Millisecond // how long a test waits before it says that nothing was made
+
+// TestOneEventOneRun: an event delivered twice makes one run (trigger_key event:version); the run knows the record and holds it as its input.
+func TestOneEventOneRun(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		fid := w.make("/flows", `{"name":"created","one_run_per_record":false}`) // the record may have several runs: the key alone makes one of an event
+		vid := w.make("/flow_versions", `{"flow_id":"`+fid+`","definition":`+trigDef(`{"type":"refund.create"}`, "1h")+`}`)
+		w.rows(fid)
+		w.activateVersion(vid)
+		rec := w.make("/refunds", `{"amount":7}`)
+		runs := w.waitRuns(fid, 1)
+		if runs[0]["record_id"] != rec || runs[0]["started_by"] != "ann" || runs[0]["flow_version_id"] != vid {
+			t.Fatalf("the run: %v", runs[0])
+		}
+		if in, _ := runs[0]["input"].(map[string]any); in["id"] != rec || in["amount"] != json.Number("7") && in["amount"] != float64(7) {
+			t.Errorf("input %v", runs[0]["input"])
+		}
+		ev := Event{ID: "evt-1", Resource: "refund", RecordID: rec, Op: OpCreate, Actor: "ann"}
+		r := &flowRunner{e: w.app.flow, ctx: w.app.carry(t.Context()), api: w.app.engineAPI}
+		for range 2 {
+			if err := r.trigger(ev, vid); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := w.runsOf(fid, 100*time.Millisecond); len(got) != 2 { // the real event's run and the one of evt-1
+			t.Errorf("%d runs after two deliveries of one event, want 2 in all", len(got))
+		}
+	})
+}
+
+// TestRetiredVersionDoesNotFire: only the version in force fires: a draft never, and one an activation retired no more.
+func TestRetiredVersionDoesNotFire(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		fid, v1 := w.flow("created", trigDef(`{"type":"refund.create"}`, "1h"))
+		w.rows(fid)
+		v2 := w.make("/flow_versions", `{"flow_id":"`+fid+`","definition":`+trigDef(`{"type":"refund.create"}`, "2h")+`}`)
+		_ = w.make("/flow_versions", `{"flow_id":"`+fid+`","definition":`+trigDef(`{"type":"refund.create"}`, "3h")+`}`) // a draft
+		w.activateVersion(v1)
+		w.activateVersion(v2) // v1 is retired
+		w.make("/refunds", `{"amount":7}`)
+		runs := w.waitRuns(fid, 1)
+		time.Sleep(idle)
+		if runs = w.runsOf(fid, 0); len(runs) != 1 || runs[0]["flow_version_id"] != v2 {
+			t.Errorf("runs %v", runs)
+		}
+	})
+}
+
+// TestFieldsFilter: with fields, a run starts when one of them changed between the old and the new record.
+func TestFieldsFilter(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		fid, vid := w.flow("changed", trigDef(`{"type":"refund.patch","fields":["amount"]}`, "1s"))
+		w.rows(fid)
+		w.activateVersion(vid)
+		rec := w.make("/refunds", `{"amount":7}`)
+		w.edit("PATCH", rec, `{"amount":8}`)
+		w.waitRuns(fid, 1)
+		time.Sleep(1500 * time.Millisecond)        // the first run is done
+		w.edit("PATCH", rec, `{"amount":8}`)       // the same value
+		w.edit("PATCH", rec, `{"note":"another"}`) // another field
+		if runs := w.runsOf(fid, idle); len(runs) != 1 {
+			t.Errorf("%d runs, want 1", len(runs))
+		}
+	})
+}
+
+// TestUpdateAndPatchAreTwoEvents: a PUT is refund.update, a PATCH is refund.patch.
+func TestUpdateAndPatchAreTwoEvents(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		upd, uv := w.flow("upd", trigDef(`{"type":"refund.update"}`, "1h"))
+		pat, pv := w.flow("pat", trigDef(`{"type":"refund.patch"}`, "1h"))
+		w.rows(upd)
+		activate(t, w.app, "", Refund{}, `[{"key":"people","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"allow"}},`+
+			`{"key":"flows","when":{"field":"$actor.id","in":["`+upd+`","`+pat+`"]},"then":{"effect":"allow"}}]`)
+		w.activateVersion(uv)
+		w.activateVersion(pv)
+		rec := w.make("/refunds", `{"amount":7}`)
+		w.edit("PATCH", rec, `{"amount":8}`)
+		w.waitRuns(pat, 1)
+		if runs := w.runsOf(upd, idle); len(runs) != 0 {
+			t.Fatalf("a patch started the update flow: %v", runs)
+		}
+		w.edit("PUT", rec, `{"amount":9}`)
+		w.waitRuns(upd, 1)
+		if runs := w.runsOf(pat, idle); len(runs) != 1 {
+			t.Errorf("a put started the patch flow: %v", runs)
+		}
+	})
+}
+
+// TestOneLiveRunPerRecord: while a run of the flow lives for a record a second event makes no run and logs one line; after it is done a run is
+// made; two flows of one record have a run each.
+func TestOneLiveRunPerRecord(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		lines := logged(t)
+		w := newFlowWorld(t, mk)
+		a, av := w.flow("a", trigDef(`{"type":"refund.patch"}`, "2s"))
+		b, bv := w.flow("b", trigDef(`{"type":"refund.patch"}`, "2s"))
+		activate(t, w.app, "", Refund{}, `[{"key":"people","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"allow"}},`+
+			`{"key":"flows","when":{"field":"$actor.id","in":["`+a+`","`+b+`"]},"then":{"effect":"allow"}}]`)
+		w.activateVersion(av)
+		w.activateVersion(bv)
+		rec := w.make("/refunds", `{"amount":7}`)
+		w.edit("PATCH", rec, `{"amount":8}`)
+		w.waitRuns(a, 1)
+		w.waitRuns(b, 1)
+		w.edit("PATCH", rec, `{"amount":9}`) // while both live
+		if runs := w.runsOf(a, idle); len(runs) != 1 || len(w.runsOf(b, 0)) != 1 {
+			t.Fatalf("a second event made a run: %v", runs)
+		}
+		if n := lines("a run of the flow is live"); n != 2 { // one for each flow
+			t.Errorf("%d log lines, want 2 (one for each flow)", n)
+		}
+		for range 100 { // both done
+			if runs := w.runsOf(a, 100*time.Millisecond); len(runs) == 1 && runs[0]["status"] == fl.RunDone {
+				break
+			}
+		}
+		w.edit("PATCH", rec, `{"amount":10}`)
+		w.waitRuns(a, 2)
+	})
+}
+
+// TestManualStartRefusals: a person's POST /flow_runs is refused 404 for a record they cannot read, 422 for a version not in force and for a
+// record that fails the criteria, 403 with no create row; a good one makes a run of the record.
+func TestManualStartRefusals(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		fid, vid := w.flow("hand", trigDef(`{"type":"refund.update","criteria":{"field":"$input.amount","gt":100}}`, "1s"))
+		w.rows(fid)
+		rec := w.make("/refunds", `{"amount":7}`)
+		big := w.make("/refunds", `{"amount":700}`)
+		start := func(version, record string) (int, map[string]any) {
+			return w.call("POST", "/flow_runs", `{"flow_id":"`+fid+`","flow_version_id":"`+version+`","record_id":"`+record+`"}`)
+		}
+		if code, m := start(vid, big); code != 422 || !strings.Contains(m["detail"].(string)+toJSON(m["errors"]), "not_active") { // still a draft
+			t.Errorf("a draft version: %d %v", code, m)
+		}
+		w.activateVersion(vid)
+		if code, m := start(vid, rec); code != 422 || !strings.Contains(toJSON(m["errors"]), "criteria_not_met") {
+			t.Errorf("criteria: %d %v", code, m)
+		}
+		if code, m := start(vid, "7c9e6679-7425-40de-944b-e07fc1f90ae7"); code != 404 {
+			t.Errorf("a record that is not there: %d %v", code, m)
+		}
+		code, m := start(vid, big)
+		if code != 201 || m["record_id"] != big || m["started_by"] != "ann" {
+			t.Fatalf("a good start: %d %v", code, m)
+		}
+		if got := w.ends(m["id"].(string)); got != fl.RunDone {
+			t.Errorf("the run is %s", got)
+		}
+		activate(t, w.app, "", flowRun{}, `[{"key":"read","when":{"field":"$request.action","in":["get","list"]},"then":{"effect":"allow"}}]`)
+		if code, m := start(vid, big); code != 403 {
+			t.Errorf("no create row: %d %v", code, m)
+		}
+	})
+}
+
+func toJSON(x any) string { b, _ := json.Marshal(x); return string(b) }
+
+// TestSelfTriggerNeverFires: a flow whose steps would make its own event is refused at the save; a flow that writes the record its trigger is
+// about, as another event, makes no run of itself.
+func TestSelfTriggerNeverFires(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		fid := w.make("/flows", `{"name":"self"}`)
+		code, _ := w.call("POST", "/flow_versions", `{"flow_id":"`+fid+`","definition":`+
+			`{"trigger":{"type":"refund.create"},"steps":[`+stepMk+`]}}`)
+		if code != 422 {
+			t.Fatalf("a flow that creates what starts it: %d", code)
+		}
+		pid, pv := w.flow("payer", `{"trigger":{"type":"refund.update"},"steps":[{"stepId":"pay","operationId":"pay_refund","parameters":{"id":"$input.id"}}]}`)
+		w.rows(pid)
+		w.activateVersion(pv)
+		rec := w.make("/refunds", `{"amount":7}`)
+		w.edit("PUT", rec, `{"amount":8}`)
+		w.waitRuns(pid, 1)
+		time.Sleep(idle)
+		if runs := w.runsOf(pid, 0); len(runs) != 1 {
+			t.Errorf("%d runs", len(runs))
+		}
+		if paid, _ := paidRefunds(w); paid != 1 {
+			t.Errorf("paid %d", paid)
+		}
+	})
+}
+
+var _ = context.Background

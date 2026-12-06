@@ -28,6 +28,7 @@ func Spec(rs []model.Resource, allowed func(context.Context, model.Request) erro
 // Hooks is rs with the hooks of the five flow resources; every other resource is left as it is.
 func Hooks(rs []model.Resource, allowed func(context.Context, model.Request) error) []model.Resource {
 	spec := Spec(rs, allowed)
+	ops := NewOps(rs)
 	out := make([]model.Resource, len(rs))
 	for i, r := range rs {
 		switch r.Name {
@@ -47,7 +48,7 @@ func Hooks(rs []model.Resource, allowed func(context.Context, model.Request) err
 		case ResVersion:
 			r.Hook = spec.VersionHook
 		case ResRun:
-			r.Hook = runHook(spec.MayCreate)
+			r.Hook = runHook(spec.MayCreate, ops, allowed)
 		case ResStep:
 			r.Hook = stepHook(spec.MayCreate)
 		case ResWait:
@@ -105,11 +106,14 @@ var runServer = []string{"flow_id", "flow_version_id", "input", "started_by", "t
 
 // runHook lets the engine write a run, and a client only a move of one that already exists (retry, pause, resume, compensate, terminate:
 // who may is a row of the permission table of flow_runs), which changes its status and nothing else.
-func runHook(mayCreate hook) hook {
+func runHook(mayCreate hook, ops Ops, allowed func(context.Context, model.Request) error) hook {
 	refuse := engineOnly(mayCreate)
 	return func(ctx context.Context, req model.Request, rec map[string]any) error {
 		if isEngine(req) {
 			return nil
+		}
+		if req.Op == model.OpCreate { // a person starts a run by hand
+			return startByHand(ctx, req, rec, mayCreate, ops, allowed)
 		}
 		if req.Old == nil || req.Move == "" || req.Op != model.OpUpdate && req.Op != model.OpPatch {
 			return refuse(ctx, req, rec)

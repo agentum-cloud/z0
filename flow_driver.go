@@ -50,20 +50,108 @@ type flowEngine struct{ ops fl.Ops }
 // handler is the one outbox handler of the engine: a run is driven from the event of its creation.
 func (e *flowEngine) handler() Handler {
 	return Handler{
-		Name: fl.HandlerName, Resources: []string{fl.ResRun},
-		Match: func(_ context.Context, r Request) []string {
-			if r.Op == OpCreate {
+		Name: fl.HandlerName,
+		Match: func(ctx context.Context, r Request) []string {
+			switch {
+			case r.Resource == fl.ResRun && r.Op == OpCreate:
 				return []string{"run"}
+			case r.Resource == fl.ResRun || strings.HasPrefix(r.Resource, "flow_") || r.Resource == fl.ResFlow:
+				return nil // the engine's own resources start nothing
+			}
+			return e.matchTriggers(ctx, r)
+		},
+		Func: func(ctx context.Context, api http.Handler, ev Event) error {
+			if !flowDrives {
+				return nil
+			}
+			run := &flowRunner{e: e, ctx: ctx, api: flowTap(api), id: ev.RecordID}
+			if ev.Resource == fl.ResRun {
+				if ev.Op != OpCreate {
+					return nil
+				}
+				return run.drive()
+			}
+			for _, tag := range ev.Tags {
+				if vid, ok := strings.CutPrefix(tag, flowStartTag); ok {
+					if err := run.trigger(ev, vid); err != nil {
+						return err
+					}
+				}
 			}
 			return nil
 		},
-		Func: func(ctx context.Context, api http.Handler, ev Event) error {
-			if !flowDrives || ev.Op != OpCreate || ev.Resource != fl.ResRun {
-				return nil
-			}
-			return (&flowRunner{e: e, ctx: ctx, api: flowTap(api), id: ev.RecordID}).drive()
-		},
 	}
+}
+
+// flowStartTag marks the tag of a write that starts a version: flowStartTag + the id of the version.
+const flowStartTag = "start:"
+
+// matchTriggers tags a write with each version in force whose trigger it is: the type is <resource>.<move, else op>, the criteria hold on the
+// record the write left and, with fields, one of them changed. It reads the versions through the write's own transaction, so a version
+// activated before the write is seen and one activated after it never is.
+func (e *flowEngine) matchTriggers(ctx context.Context, r Request) []string {
+	if r.Op == OpGet || r.Op == OpList || r.New == nil && r.Op != OpDelete {
+		return nil
+	}
+	typ := r.Resource + "." + string(r.Op)
+	if r.Move != "" {
+		typ = r.Resource + "." + r.Move
+	}
+	vs, err := ReaderFrom(ctx).List(fl.ResVersion, 200, Eq("status", "active"), Eq("trigger_type", typ))
+	if err != nil {
+		slog.Error("flow: the triggers of a write could not be read", "resource", r.Resource, "error", err.Error())
+		panic(err) // the database's error: the write is run again
+	}
+	var tags []string
+	for _, v := range vs {
+		if e.ops.Fires(v["definition"], r.At, r.Old, r.New) {
+			tags = append(tags, flowStartTag+flowStr(v, "id"))
+		}
+	}
+	return tags
+}
+
+// trigger makes the run of version vid for the event: as the account of its flow reads the record, and through the engine's api makes the run
+// with trigger_key event:version. A second delivery meets the unique key and is done. A run of the flow that is live for the record is no run:
+// one line in the log, and the delivery is done.
+func (r *flowRunner) trigger(ev Event, vid string) error {
+	ver, _, ok := r.get("/flow_versions/" + vid)
+	if !ok {
+		return later()
+	}
+	fid := flowStr(ver, "flow_id")
+	flow, _, ok := r.get("/flows/" + fid)
+	if !ok {
+		return later()
+	}
+	res, found := r.e.ops.Resource(ev.Resource)
+	if !found {
+		return nil
+	}
+	as := WithoutInternal(WithPrincipal(context.WithoutCancel(r.ctx), Principal{Actor: fid, Via: ev.Actor, Kind: KindService}))
+	code, rec, _ := r.do(as, "GET", "/"+res.Plural+"/"+url.PathEscape(ev.RecordID), nil)
+	switch {
+	case code == 200:
+	case code >= 400 && code < 500 && code != 408 && code != 429: // the flow may not read it, or it is gone: no run
+		slog.Warn("flow: a trigger made no run", "event", ev.ID, "version", vid, "status", code)
+		return nil
+	default:
+		return later()
+	}
+	body := map[string]any{"flow_id": fid, "flow_version_id": vid, "started_by": ev.Actor, "record_id": ev.RecordID, "trigger_key": ev.ID + ":" + vid,
+		"one_per_record": flow[fl.OneRunKey] != false, "input": r.e.ops.Input(ev.Resource, rec)}
+	switch code, m, _ := r.do(r.ctx, "POST", "/flow_runs", body); {
+	case code == 201:
+		return nil
+	case code == 409:
+		if !strings.Contains(fmt.Sprint(m["errors"]), "trigger_key") {
+			slog.Info("flow: a trigger made no run, a run of the flow is live for the record", "flow", fid, "version", vid, "record", ev.RecordID, "event", ev.ID)
+		}
+		return nil
+	case code >= 400 && code < 500 && code != 408 && code != 429:
+		return fmt.Errorf("flow: the run of version %s was refused: %d", vid, code)
+	}
+	return later()
 }
 
 // runPrincipal is the account of a flow as one of its runs acts: the actor is the flow's id (a rename keeps its grants, a flow made again under

@@ -23,7 +23,7 @@ import (
 type Refund struct{ Schema }
 
 func (Refund) Fields() []Field {
-	return []Field{Int("amount").Min(0).Optional(), Enum("status").Values("open", "paid").Default("open")}
+	return []Field{Int("amount").Min(0).Optional(), String("note").MaxLen(20).Optional(), Enum("status").Values("open", "paid").Default("open")}
 }
 func (Refund) Moves() []Move { return []Move{MoveTo("pay", "status", "paid").From("open")} }
 
