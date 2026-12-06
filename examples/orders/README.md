@@ -2,10 +2,10 @@
 
 Customers, products and orders, served by `z0.Run`. Who may do what is data: `policy/seed.json` holds owner-only decision tables
 (a signed-in caller reads and changes only the records they created). The first start puts them in force, beside the tables of the decisions
-themselves, which `alice` and `bob` manage (`policy.Decisions`); after that a table is changed through the API (`contrib/policy`), never by
-editing the file again. The resources carry no rule of their own.
+themselves, which `alice` and `bob` manage (`z0.WithDecisionTables`, `z0.WithSeed`); after that a table is changed through the API, never by
+editing the file again. The resources declare no rule of their own.
 
-This example is a module of its own (it imports `contrib/policy`). The engine reads its seed from PostgreSQL: with `Z0_STORE=memory` the app refuses to start and says why.
+This example is a module of its own. The engine reads its seed from PostgreSQL: with `Z0_STORE=memory` the app refuses to start and says why.
 
 ```
 createdb orders

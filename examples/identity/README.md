@@ -3,8 +3,8 @@
 A z0 app with users, through `contrib/identity` ([docs/identity.md](../../docs/identity.md)). `main.go` is the whole app, about 100 lines:
 
 - `User`: the module's user with one more column (`display_name`), by embedding `identity.User` next to `z0.Schema`.
-- `Note`: a resource whose `Policy` reads `Principal.Scopes` (`notes:read` for a get and a list, `notes:write` for the rest) and the actor
-  (you see and change your own notes only: `e2e_test.go` checks that a second user sees none). z0 never checks a scope for you: the rule does.
+- `Note`: a resource whose rows (`seed.json`) read `$request.scopes` (`notes:read` for a get and a list, `notes:write` for the rest) and the actor
+  (you see and change your own notes only: `e2e_test.go` checks that a second user sees none). z0 never checks a scope for you: the rows do.
 - `identity.New`, then `z0.Run` with the module's `Options()` and `z0.WithAuth(resource, id.Verify, id.Issuer())`. `/auth/signup`, `/auth/login`,
   `/auth/otp`, `/auth/otp/verify`, `/auth/token`, `/auth/revoke`, `/auth/keys`, `/auth/password` and `/auth/email` are the module's routes.
 - A `Sender` that sends the mail with `net/smtp` to a local Mailpit, so you read the codes in a web inbox with no account anywhere (`Z0_SMTP_ADDR=print` prints them to the terminal instead). A real server needs `smtp.PlainAuth` and TLS from your own configuration: the comment above `sender` says so.
@@ -87,6 +87,6 @@ This is a demo. Before real users: a real `Sender`; `Z0_RESOURCE` and `Z0_ALLOWE
 `Config.TrustedProxies` behind a proxy, or every client shares one address; a timer that calls `id.Prune`; the roles of the database as in
 [docs/identity.md](../../docs/identity.md), "Operations".
 
-## The provider through the policy engine
+## The provider through the permission tables
 
-`provider_policy_test.go` starts this example's resources with the decision tables of `contrib/policy` in force (`testdata/seed.json`) and walks `/authorize`, `/login`, `/consent` and `/token` against it: who may register a client and who may consent are rows, never code. It needs PostgreSQL (`Z0_TEST_PG`, default `127.0.0.1:5464`) and is skipped when none answers.
+`provider_policy_test.go` starts this example's resources with its decision tables in force (`testdata/seed.json`) and walks `/authorize`, `/login`, `/consent` and `/token` against it: who may register a client and who may consent are rows, never code. It needs PostgreSQL (`Z0_TEST_PG`, default `127.0.0.1:5464`) and is skipped when none answers.
