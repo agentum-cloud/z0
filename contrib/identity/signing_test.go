@@ -41,6 +41,7 @@ func provider(t *testing.T, pool *pgxpool.Pool, issuer string, opts ...Option) *
 		t.Fatal(err)
 	}
 	t.Cleanup(m.Close)
+	t.Cleanup(func() { closeServed(m) }) // before m.Close and the pool's cleanup
 	allowIssues(m)
 	return m
 }

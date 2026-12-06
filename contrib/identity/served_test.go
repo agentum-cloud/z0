@@ -18,31 +18,46 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-var servedApps sync.Map // *Module to its http.Handler
+var servedApps sync.Map // *Module to its servedApp
+
+type servedApp struct {
+	h   http.Handler
+	app *z0.App
+}
+
+// closeServed ends the app served made for m, if it made one: its outbox runner (every app with decision tables has the flow engine's) must
+// not poll the pool of the test after the test has closed it. The helpers that make a module register it, after the pool's own cleanup.
+func closeServed(m *Module) {
+	if s, ok := servedApps.LoadAndDelete(m); ok {
+		s.(servedApp).app.Close()
+	}
+}
 
 // served is m in an assembled app, as a deployment has it: the routes that authenticate a client are tested through it, since what the
-// app does to a request before the module (the Authorization header of a public path) is part of the answer.
-// ponytail: the apps live to the end of the test binary; close them if a test ever counts goroutines.
+// app does to a request before the module (the Authorization header of a public path) is part of the answer. The app lives until closeServed.
 func served(m *Module) http.Handler { return servedWith(m) }
 
 // servedWith is served with the options opts given to the app, when it is the first to make it (a seed is taken at the first start of a
 // database only: the app that carries a table is the first one made over it).
 func servedWith(m *Module, opts ...z0.Option) http.Handler {
-	if h, ok := servedApps.Load(m); ok {
-		return h.(http.Handler)
+	if s, ok := servedApps.Load(m); ok {
+		return s.(servedApp).h
 	}
 	verify := func(context.Context, string) (z0.Principal, error) { return z0.Principal{}, z0.ErrInvalidToken }
 	app, err := z0.New(m.Resources(), append(m.Options(), append(opts, z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"))...)...)
 	if err != nil {
 		panic(err)
 	}
-	h, _ := servedApps.LoadOrStore(m, http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	s, loaded := servedApps.LoadOrStore(m, servedApp{app: app, h: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Host == "example.com" { // the default of httptest.NewRequest; the app takes localhost
 			r.Host = "localhost"
 		}
 		app.ServeHTTP(w, r)
-	})))
-	return h.(http.Handler)
+	})})
+	if loaded { // another goroutine made one first
+		app.Close()
+	}
+	return s.(servedApp).h
 }
 
 // formThrough posts a form to path of the assembled app with each of authorization as an Authorization header.
