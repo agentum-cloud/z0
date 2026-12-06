@@ -103,11 +103,11 @@ func TestSeedOneOwnerRunsTheApp(t *testing.T) {
 	if !strings.Contains(logs.String(), "managed by: ann") {
 		t.Errorf("no operator line: %s", logs)
 	}
-	if got := a.count("decisions") + " " + a.count("decision_versions"); got != "3 3" {
-		t.Fatalf("seeded %s, want 3 3", got)
+	if got := a.count("decisions") + " " + a.count("decision_versions"); got != "8 8" { // the three decision tables and the five of the flows
+		t.Fatalf("seeded %s, want 8 8", got)
 	}
 	a.start("ann") // a second start seeds nothing
-	if got := a.count("decisions") + " " + a.count("decision_versions"); got != "3 3" {
+	if got := a.count("decisions") + " " + a.count("decision_versions"); got != "8 8" {
 		t.Fatalf("after a restart: %s", got)
 	}
 	a.by("bob", 403, "GET", "/decisions", "")
@@ -378,8 +378,8 @@ func TestDecisionsForceActivate(t *testing.T) {
 		t.Fatalf("force: %+v %v", e, err)
 	}
 	a.want(201, "POST", "/decision_versions", versionOf(versions, permTable("", anyRow)))
-	if got := a.text(`SELECT count(*) FILTER (WHERE status = 'active') || ' ' || count(*) FILTER (WHERE status = 'retired') FROM decision_versions`); got != "3 4" {
-		t.Errorf("active and retired: %s, want 3 4", got)
+	if got := a.text(`SELECT count(*) FILTER (WHERE status = 'active') || ' ' || count(*) FILTER (WHERE status = 'retired') FROM decision_versions`); got != "8 9" {
+		t.Errorf("active and retired: %s, want 8 9", got)
 	}
 }
 
@@ -517,8 +517,8 @@ func TestSeedOnePath(t *testing.T) {
 			t.Errorf("%s: force-activate left %s (was %s), logged %d", name, now, was, logged)
 		}
 	}
-	if got := a.text(`SELECT count(*) FILTER (WHERE status = 'active') || ' ' || count(*) FILTER (WHERE status = 'retired') FROM decision_versions`); got != "4 4" {
-		t.Errorf("postgres: active and retired after the force: %s, want 4 4", got)
+	if got := a.text(`SELECT count(*) FILTER (WHERE status = 'active') || ' ' || count(*) FILTER (WHERE status = 'retired') FROM decision_versions`); got != "9 9" {
+		t.Errorf("postgres: active and retired after the force: %s, want 9 9", got)
 	}
 }
 
