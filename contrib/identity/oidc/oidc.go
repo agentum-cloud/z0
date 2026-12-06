@@ -32,6 +32,7 @@ type config struct {
 	algs     []string
 	skew     time.Duration
 	refresh  time.Duration
+	maxAge   time.Duration
 	client   *http.Client
 	audience string
 	prefix   string
@@ -57,6 +58,13 @@ func WithClockSkew(d time.Duration) Option { return func(c *config) { c.skew = d
 // that is not in the set makes one request, and a client that sends random key ids must not make one per request; a key that
 // rotates in is found at the first token after this time.
 func WithKeyRefresh(d time.Duration) Option { return func(c *config) { c.refresh = d } }
+
+// WithKeyMaxAge is how long a key set that was read is trusted without being read again (default 1 hour; zero or less is refused). A
+// token a cached key verifies is accepted at once, so a key the provider removed would be accepted until a token with an unknown key id
+// came; when the set is older than this the next token makes the request first (under the limit of [WithKeyRefresh]). A request that
+// fails leaves the old set in use and is tried again at the refresh interval: the window of a removed key is the max age, and an
+// outage of the provider does not refuse tokens.
+func WithKeyMaxAge(d time.Duration) Option { return func(c *config) { c.maxAge = d } }
 
 // WithHTTPClient is the client that fetches the discovery document and the key set (default: a timeout of 10 s). It is
 // copied, never changed; a response over 1 MiB is an error.
@@ -100,7 +108,7 @@ func WithClaims(f func(claims map[string]any, p z0.Principal) (z0.Principal, err
 // never holds the token or a claim. A key set that cannot be fetched is an error that does not, so that z0 answers 503, not 401.
 // An opaque access token is not a JWT and is refused: it needs introspection (RFC 7662), which this package does not do.
 func New(ctx context.Context, issuer string, opts ...Option) (z0.Verifier, error) {
-	c := config{algs: []string{"RS256", "ES256", "EdDSA"}, skew: 30 * time.Second, refresh: 10 * time.Second, now: time.Now}
+	c := config{algs: []string{"RS256", "ES256", "EdDSA"}, skew: 30 * time.Second, refresh: 10 * time.Second, maxAge: time.Hour, now: time.Now}
 	for _, o := range opts {
 		o(&c)
 	}
@@ -109,6 +117,8 @@ func New(ctx context.Context, issuer string, opts ...Option) (z0.Verifier, error
 		return nil, errors.New("oidc: the clock skew is from 0 to 5 minutes")
 	case c.refresh < 0:
 		return nil, errors.New("oidc: the key refresh time is not negative")
+	case c.maxAge <= 0:
+		return nil, errors.New("oidc: the key max age is positive")
 	case c.typSet && strings.TrimSpace(c.typ) == "":
 		return nil, errors.New("oidc: WithRequireTokenType needs a type, such as at+jwt")
 	case len(c.algs) == 0:
@@ -144,7 +154,7 @@ func New(ctx context.Context, issuer string, opts ...Option) (z0.Verifier, error
 	if err := secure(jwks); err != nil {
 		return nil, fmt.Errorf("oidc: key set address: %w", clipped{err})
 	}
-	v := &verifier{c: c, issuer: issuer, keys: &remote{url: jwks, client: &keys, algs: c.algs, every: c.refresh, now: c.now}}
+	v := &verifier{c: c, issuer: issuer, keys: &remote{url: jwks, client: &keys, algs: c.algs, every: c.refresh, maxAge: c.maxAge, now: c.now}}
 	return v.verify, nil
 }
 

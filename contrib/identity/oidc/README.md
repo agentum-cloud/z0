@@ -49,7 +49,11 @@ authentik leaves PyJWT's `JWT` ([source](https://github.com/goauthentik/authenti
 
 The key set is cached and asked for again when a token has a key the cache does not hold (a rotation), **at most once per 10 s**
 (`WithKeyRefresh`): a client that sends random `kid`s makes one request per interval, not one per request. The price is that a key that
-rotates in is found at the first token after the interval. The discovery document and the key set are read up to 1 MiB, never through a redirect (a redirect is an outage), with a client
+rotates in is found at the first token after the interval. A cache hit alone would accept a key the provider removed until a token with an
+unknown `kid` came, so a key set read longer ago than the max age (`WithKeyMaxAge`, default 1 hour, zero or less refused) is read again
+by the next token, under the same interval and single flight, and then the token is verified with what is known. A request that fails
+leaves the old set in use (an outage of the provider does not refuse tokens) and is tried again at the interval: the window in which a
+removed key still verifies is the max age, plus the outage if the provider is down then. `Cache-Control` of the answer is not read. The discovery document and the key set are read up to 1 MiB, never through a redirect (a redirect is an outage), with a client
 that has a timeout of 10 s (`WithHTTPClient` gives another; it is copied, never changed). `issuer` and the key set are `https`,
 or `http` on `localhost`, `127.0.0.1` or `::1`.
 

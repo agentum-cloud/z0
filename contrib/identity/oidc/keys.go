@@ -24,20 +24,23 @@ var errNoMatch = errors.New("oidc: no key verifies")
 // remote is the key set of a provider, cached. A token no cached key verifies asks for the set again: one request is in flight at a
 // time and the others wait for it, and there is at most one per interval, so that a client that sends random key ids does not make one
 // each. Within the interval the answer is the last outcome: after a failure the same failure, so that an outage stays an outage
-// (503) and does not turn into refused tokens.
+// (503) and does not turn into refused tokens. A set read longer ago than maxAge is asked for before it verifies anything, so that a key
+// the provider removed does not verify for ever; if that request fails the old set stays.
 // ponytail: one request per interval; a token bucket if a provider rotates keys more than once an interval.
 type remote struct {
 	url    string
 	client *http.Client
 	algs   []string
 	every  time.Duration
+	maxAge time.Duration // a set read longer ago is read again before it verifies a token; 0 never
 	now    func() time.Time
 
-	mu     sync.Mutex
-	keys   jose.Keys     // of the last key set that was read
-	err    error         // of the last request that ended; nil when it gave a key set with a key to use
-	last   time.Time     // when the last request began
-	flight chan struct{} // closed when the request in flight ends; nil when there is none
+	mu      sync.Mutex
+	keys    jose.Keys     // of the last key set that was read
+	err     error         // of the last request that ended; nil when it gave a key set with a key to use
+	last    time.Time     // when the last request began
+	fetched time.Time     // when the request began that gave the key set in keys; zero before the first
+	flight  chan struct{} // closed when the request in flight ends; nil when there is none
 }
 
 // verify returns the payload of a token a key of the provider signed. errNoMatch refuses the token; any other error says that the keys
@@ -45,9 +48,14 @@ type remote struct {
 func (r *remote) verify(ctx context.Context, token string) ([]byte, error) {
 	r.mu.Lock()
 	keys := r.keys
+	// A set older than the max age is read again first, so that a key the provider removed stops verifying; if that request fails
+	// or is held back by the interval, refresh returns the old set and it verifies as before.
+	stale := r.maxAge > 0 && !r.fetched.IsZero() && r.now().Sub(r.fetched) > r.maxAge
 	r.mu.Unlock()
-	if _, payload, err := keys.Verify(token, r.algs); err == nil {
-		return payload, nil
+	if !stale {
+		if _, payload, err := keys.Verify(token, r.algs); err == nil {
+			return payload, nil
+		}
 	}
 	keys, err := r.refresh(ctx)
 	if _, payload, e := keys.Verify(token, r.algs); e == nil {
@@ -94,7 +102,7 @@ func (r *remote) fetch(ctx context.Context, done chan struct{}) {
 	r.mu.Lock()
 	// A set that was read and holds no key replaces the cache (the provider took its keys away); a request that failed leaves it.
 	if err == nil || errors.Is(err, jose.ErrNoKeys) {
-		r.keys = keys
+		r.keys, r.fetched = keys, r.last
 	}
 	r.err, r.flight = err, nil
 	r.mu.Unlock()
