@@ -614,11 +614,6 @@ func (Ledger2) Fields() []Field {
 	return []Field{String("title").MaxLen(20), Enum("status").Values("draft", "submitted", "approved").Default("draft")}
 }
 func (Ledger2) Writers() bool { return true }
-func (Ledger2) Policy() Rule {
-	return func(context.Context, Reader, Request) (Decision, error) {
-		return Allow(Any(Eq("status", "draft"), Eq("status", "submitted"))), nil
-	}
-}
 
 func TestAScopeTreeOnAResourceThatKeepsWritersHoldsOnOldAndNew(t *testing.T) {
 	onEachStoreAs(t, []Interface{Ledger2{}}, func(t *testing.T, u string, store model.Store, _ string) {

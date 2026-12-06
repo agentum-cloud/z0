@@ -48,6 +48,9 @@ func secretApp(t *testing.T, backend string, schemas ...Interface) (url string, 
 // appOver is secretApp with a handler around the API, which a test uses to say who acts.
 func appOver(t *testing.T, backend string, wrap func(http.Handler) http.Handler, schemas ...Interface) (url string, store model.Store) {
 	t.Helper()
+	if seed := allowAllSeed(schemas); seed != nil { // ported rules (S24 to S26): the app New makes, its tables in force
+		return seededOver(t, backend, wrap, schemas, seed)
+	}
 	rs, err := resources(schemas)
 	if err != nil {
 		t.Fatal(err)
@@ -81,6 +84,35 @@ func appOver(t *testing.T, backend string, wrap func(http.Handler) http.Handler,
 	ts := httptest.NewServer(h)
 	t.Cleanup(ts.Close)
 	return ts.URL, store
+}
+
+// seededOver is appOver for schemas whose tables are seeded: New serves them, so the judge answers with the rows of seed.
+func seededOver(t *testing.T, backend string, wrap func(http.Handler) http.Handler, schemas []Interface, seed []Option) (string, model.Store) {
+	t.Helper()
+	opts := append(seed, InMemory())
+	if backend == "postgres" {
+		pool, err := pgxpool.New(t.Context(), scratch(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		if _, err := pool.Exec(t.Context(), seededDDL(t, schemas)); err != nil {
+			t.Fatal(err)
+		}
+		opts = append(seed, WithPool(pool))
+	}
+	a, err := New(schemas, opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
+	var h http.Handler = a
+	if wrap != nil {
+		h = wrap(h)
+	}
+	ts := httptest.NewServer(h)
+	t.Cleanup(ts.Close)
+	return ts.URL, a.store
 }
 
 // onEachStore runs f on the memory store and on PostgreSQL: what the stores keep, give back to a rule and cut by size is the
