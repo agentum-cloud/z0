@@ -10,23 +10,14 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/internal/decision"
+	fl "github.com/agentum-cloud/z0/internal/flow"
 )
 
-// FlowRun and FlowStep are fixtures of the resources of contrib/flow of the same names (a module of contrib/ may not import another).
-type FlowRun struct{ z0.Schema }
-
-func (FlowRun) Fields() []z0.Field {
-	return []z0.Field{z0.String("status").MaxLen(20).Default("pending")}
-}
-
-type FlowStep struct{ z0.Schema }
-
-func (FlowStep) Fields() []z0.Field { return []z0.Field{z0.String("node").MaxLen(40).Default("n")} }
-
-// The flow-approval example lets the module's own handler write the runs, the steps and the tasks through its api (a row on
+// The flow-approval example lets the engine's own handler write the runs, the steps and the waits through its api (a row on
 // $request.internal and $request.handler, for the actions of reading, creating and updating: no delete and no restore), so closed by default
-// does not bury its bookkeeping, and lets nobody else write them: not another handler, not the engine's request of no handler, not a client of any kind. The evaluator and the compiled decision say the same.
-func TestTheShippedFlowTemplateLetsTheModulesHandlerWriteItsOwnRows(t *testing.T) {
+// does not bury its bookkeeping, and lets nobody else write them: not another handler, not the engine's request of no handler, not a client of
+// any kind. The evaluator and the compiled decision say the same. The resources are core's.
+func TestTheShippedFlowTemplateLetsTheEnginesHandlerWriteItsOwnRows(t *testing.T) {
 	b, err := os.ReadFile("testdata/tables/flow-approval.json")
 	if err != nil {
 		t.Fatal(err)
@@ -38,14 +29,17 @@ func TestTheShippedFlowTemplateLetsTheModulesHandlerWriteItsOwnRows(t *testing.T
 	if err := json.Unmarshal(b, &entries); err != nil {
 		t.Fatal(err)
 	}
-	cat, err := appOf([]z0.Interface{FlowRun{}, FlowStep{}, FlowTask{}})
+	cat, err := appOf([]z0.Interface{Refund{}})
 	if err != nil {
 		t.Fatal(err)
 	}
+	engine := []string{fl.ResRun, fl.ResStep, fl.ResWait}
 	tables := map[string]decision.Table{}
 	for _, e := range entries {
-		if r := e.Resource; r == "flow_run" || r == "flow_step" || r == "flow_task" {
-			tables[r] = Checked(t, cat, r, string(e.Table))
+		for _, r := range engine {
+			if e.Resource == r {
+				tables[r] = Checked(t, cat, r, string(e.Table))
+			}
 		}
 	}
 	via := func(res string, op z0.Op, handler string) z0.Request {
@@ -54,18 +48,18 @@ func TestTheShippedFlowTemplateLetsTheModulesHandlerWriteItsOwnRows(t *testing.T
 	person := func(res string, op z0.Op) z0.Request {
 		return z0.Request{Resource: res, Op: op, Actor: "ann", Kind: z0.KindPerson}
 	}
-	for _, res := range []string{"flow_run", "flow_step", "flow_task"} {
+	for _, res := range engine {
 		for name, c := range map[string]struct {
 			req  z0.Request
 			want bool
 		}{
-			"the module's handler creates":    {via(res, z0.OpCreate, "flow"), true},
-			"the module's handler updates":    {via(res, z0.OpUpdate, "flow"), true},
-			"the module's handler reads":      {via(res, z0.OpGet, "flow"), true},
-			"the module's handler lists":      {via(res, z0.OpList, "flow"), true},
-			"the module's handler patches":    {via(res, z0.OpPatch, "flow"), true},
-			"the module's handler deletes":    {via(res, z0.OpDelete, "flow"), false},
-			"the module's handler restores":   {via(res, z0.OpRestore, "flow"), false},
+			"the engine's handler creates":    {via(res, z0.OpCreate, fl.HandlerName), true},
+			"the engine's handler updates":    {via(res, z0.OpUpdate, fl.HandlerName), true},
+			"the engine's handler reads":      {via(res, z0.OpGet, fl.HandlerName), true},
+			"the engine's handler lists":      {via(res, z0.OpList, fl.HandlerName), true},
+			"the engine's handler patches":    {via(res, z0.OpPatch, fl.HandlerName), true},
+			"the engine's handler deletes":    {via(res, z0.OpDelete, fl.HandlerName), false},
+			"the engine's handler restores":   {via(res, z0.OpRestore, fl.HandlerName), false},
 			"another handler creates":         {via(res, z0.OpCreate, "other"), false},
 			"the system outside a handler":    {via(res, z0.OpCreate, ""), false},
 			"a person creates":                {person(res, z0.OpCreate), false},

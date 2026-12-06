@@ -31,13 +31,12 @@
                   "get",
                   "list",
                   "create",
+                  "update",
+                  "patch",
                   "delete",
-                  "publish",
+                  "restore",
                   "activate",
-                  "retire",
-                  "discard",
-                  "renew",
-                  "adopt"
+                  "discard"
                 ]
               },
               {
@@ -51,23 +50,15 @@
           }
         },
         {
-          "key": "high-impact-person",
+          "key": "activate-person",
           "then": {
             "effect": "deny"
           },
           "when": {
             "all": [
               {
-                "field": "$request.action",
-                "in": [
-                  "activate",
-                  "adopt",
-                  "renew"
-                ]
-              },
-              {
-                "field": "high_impact",
-                "eq": true
+                "eq": "activate",
+                "field": "$request.action"
               },
               {
                 "field": "$request.kind",
@@ -77,27 +68,19 @@
           }
         },
         {
-          "key": "high-impact-direct",
+          "key": "activate-direct",
           "then": {
             "effect": "deny"
           },
           "when": {
             "all": [
               {
-                "field": "$request.action",
-                "in": [
-                  "activate",
-                  "adopt",
-                  "renew"
-                ]
+                "eq": "activate",
+                "field": "$request.action"
               },
               {
                 "field": "$actor.direct",
                 "ne": true
-              },
-              {
-                "field": "high_impact",
-                "eq": true
               }
             ]
           }
@@ -120,76 +103,6 @@
         }
       ],
       "resource": "flow",
-      "rows": [
-        {
-          "key": "read",
-          "then": {
-            "effect": "allow"
-          },
-          "when": {
-            "all": [
-              {
-                "field": "$request.action",
-                "in": [
-                  "get",
-                  "list"
-                ]
-              },
-              {
-                "field": "$request.kind",
-                "in": [
-                  "person",
-                  "agent"
-                ]
-              }
-            ]
-          }
-        },
-        {
-          "key": "write",
-          "then": {
-            "effect": "allow"
-          },
-          "when": {
-            "all": [
-              {
-                "field": "$request.action",
-                "in": [
-                  "create",
-                  "update",
-                  "patch",
-                  "delete",
-                  "restore"
-                ]
-              },
-              {
-                "field": "$request.kind",
-                "in": [
-                  "person",
-                  "agent"
-                ]
-              }
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "default": {
-        "effect": "deny"
-      },
-      "hit": "PRIORITY",
-      "key": "flow-connections-flow_connection",
-      "outputs": [
-        {
-          "name": "effect",
-          "values": [
-            "deny",
-            "allow"
-          ]
-        }
-      ],
-      "resource": "flow_connection",
       "rows": [
         {
           "key": "read",
@@ -286,6 +199,78 @@
           }
         },
         {
+          "key": "person-moves",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.action",
+                "in": [
+                  "retry",
+                  "pause",
+                  "resume",
+                  "compensate",
+                  "terminate"
+                ]
+              },
+              {
+                "eq": "person",
+                "field": "$request.kind"
+              }
+            ]
+          }
+        },
+        {
+          "key": "not-a-person-moves",
+          "then": {
+            "effect": "deny"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.action",
+                "in": [
+                  "retry",
+                  "pause",
+                  "resume",
+                  "compensate",
+                  "terminate"
+                ]
+              },
+              {
+                "field": "$request.kind",
+                "ne": "person"
+              }
+            ]
+          }
+        },
+        {
+          "key": "not-direct-moves",
+          "then": {
+            "effect": "deny"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.action",
+                "in": [
+                  "retry",
+                  "pause",
+                  "resume",
+                  "compensate",
+                  "terminate"
+                ]
+              },
+              {
+                "field": "$actor.direct",
+                "ne": true
+              }
+            ]
+          }
+        },
+        {
           "key": "engine",
           "then": {
             "effect": "allow"
@@ -303,12 +288,12 @@
                 ]
               },
               {
-                "field": "$request.handler",
-                "eq": "flow"
+                "eq": "z0_flow",
+                "field": "$request.handler"
               },
               {
-                "field": "$request.internal",
-                "eq": true
+                "eq": true,
+                "field": "$request.internal"
               }
             ]
           }
@@ -374,12 +359,12 @@
                 ]
               },
               {
-                "field": "$request.handler",
-                "eq": "flow"
+                "eq": "z0_flow",
+                "field": "$request.handler"
               },
               {
-                "field": "$request.internal",
-                "eq": true
+                "eq": true,
+                "field": "$request.internal"
               }
             ]
           }
@@ -391,7 +376,7 @@
         "effect": "deny"
       },
       "hit": "PRIORITY",
-      "key": "flow-triggers-flow_trigger",
+      "key": "flow-waits-flow_wait",
       "outputs": [
         {
           "name": "effect",
@@ -401,7 +386,7 @@
           ]
         }
       ],
-      "resource": "flow_trigger",
+      "resource": "flow_wait",
       "rows": [
         {
           "key": "read",
@@ -423,85 +408,6 @@
                   "person",
                   "agent"
                 ]
-              }
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "default": {
-        "effect": "deny"
-      },
-      "hit": "PRIORITY",
-      "key": "flow-tasks-flow_task",
-      "outputs": [
-        {
-          "name": "effect",
-          "values": [
-            "deny",
-            "allow"
-          ]
-        }
-      ],
-      "resource": "flow_task",
-      "rows": [
-        {
-          "key": "read",
-          "then": {
-            "effect": "allow"
-          },
-          "when": {
-            "all": [
-              {
-                "field": "$request.action",
-                "in": [
-                  "get",
-                  "list"
-                ]
-              },
-              {
-                "field": "$request.kind",
-                "in": [
-                  "person",
-                  "agent"
-                ]
-              }
-            ]
-          }
-        },
-        {
-          "key": "not-a-person-resolves",
-          "then": {
-            "effect": "deny"
-          },
-          "when": {
-            "all": [
-              {
-                "field": "$request.action",
-                "eq": "resolve"
-              },
-              {
-                "field": "$request.kind",
-                "ne": "person"
-              }
-            ]
-          }
-        },
-        {
-          "key": "not-direct-resolves",
-          "then": {
-            "effect": "deny"
-          },
-          "when": {
-            "all": [
-              {
-                "field": "$request.action",
-                "eq": "resolve"
-              },
-              {
-                "field": "$actor.direct",
-                "ne": true
               }
             ]
           }
@@ -524,12 +430,12 @@
                 ]
               },
               {
-                "field": "$request.handler",
-                "eq": "flow"
+                "eq": "z0_flow",
+                "field": "$request.handler"
               },
               {
-                "field": "$request.internal",
-                "eq": true
+                "eq": true,
+                "field": "$request.internal"
               }
             ]
           }

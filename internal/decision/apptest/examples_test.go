@@ -25,8 +25,6 @@ func fieldOf(name string, t model.Type) model.Field { return model.Field{Name: n
 
 // exampleCatalogue is a catalogue the examples are checked against: hand built, with the resources of each example's own words.
 func exampleCatalogue(extra ...string) decision.App {
-	flowVersion := resourceOf("flow_version", []string{"publish", "activate", "retire", "discard", "renew", "adopt"}, fieldOf("high_impact", model.Bool))
-	flowVersion.Writers = true // the module keeps who wrote a version: the row apart-from-writers reads them
 	rs := []model.Resource{
 		resourceOf("item", nil),
 		resourceOf("note", nil),
@@ -34,13 +32,11 @@ func exampleCatalogue(extra ...string) decision.App {
 		resourceOf("project_member", nil, fieldOf("person", model.String), fieldOf("team_id", model.String), fieldOf("active", model.Bool), fieldOf("role", model.String)),
 		resourceOf("setting", []string{"confirm", "reject"}, fieldOf("redacted", model.Bool)),
 		resourceOf("api_key", nil, fieldOf("name", model.String), fieldOf("actor", model.String), fieldOf("kind", model.String)),
-		flowVersion,
 		resourceOf("flow", nil),
-		resourceOf("flow_connection", nil),
-		resourceOf("flow_run", nil),
+		resourceOf("flow_version", []string{"activate", "retire", "discard"}),
+		resourceOf("flow_run", []string{"retry", "pause", "resume", "compensate", "terminate"}),
 		resourceOf("flow_step", nil),
-		resourceOf("flow_task", []string{"resolve"}),
-		resourceOf("flow_trigger", nil),
+		resourceOf("flow_wait", nil),
 	}
 	for _, n := range extra {
 		rs = append(rs, resourceOf(n, nil))

@@ -13,76 +13,10 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/agentum-cloud/z0"
-	"github.com/agentum-cloud/z0/internal/decision"
 )
 
-// FlowVersion and FlowTask are fixtures of the resources of contrib/flow (a module of contrib/ may not import another, tests included): the fields
-// the engine's rows read and the moves the meta rows judge. The module's own checks are tested in the module; the policy under test is the engine's.
-type FlowVersion struct{ z0.Schema }
-
-func (FlowVersion) Fields() []z0.Field {
-	return []z0.Field{
-		z0.String("definition").MaxLen(200).Optional(),
-		z0.String("digest").MaxLen(64).Optional(),
-		z0.Enum("status").Values("draft", "published", "active", "retired", "discarded").Default("draft").Strict().Filter(),
-		z0.Enum("renewal").Values("none", "a", "b").Default("none").Strict(),
-		z0.Enum("adoption").Values("none", "a", "b").Default("none").Strict(),
-		z0.String("published_by").MaxLen(255).Optional(),
-		z0.JSON("allow_list").Optional(),
-		z0.JSON("scopes").Optional(),
-		z0.JSON("adopted_from_authors").Optional(), // who wrote the content before an adopter copied it: the module's, here set by the body
-		z0.Time("authority_expires_at").Optional(),
-		z0.Bool("high_impact").Optional().Filter(),
-	}
-}
-
-func (FlowVersion) Moves() []z0.Move {
-	return []z0.Move{
-		z0.MoveTo("publish", "status", "published").From("draft"),
-		z0.MoveTo("activate", "status", "active").From("published", "retired").HighImpact(),
-		z0.MoveTo("retire", "status", "retired").From("active"),
-		z0.MoveTo("discard", "status", "discarded").From("draft"),
-		z0.MoveAny("renew", "renewal"),
-		z0.MoveAny("adopt", "adoption"),
-	}
-}
-
-// Writers keeps everyone who wrote the version, as the module's does.
-func (FlowVersion) Writers() bool { return true }
-
-// Hook is the part of the module's the engine meets: an activation retires the version that was active through the Writer (its own write of the request, which the engine judges as the move retire).
-func (FlowVersion) Hook() z0.Hook {
-	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
-		if req.Move == "activate" && req.Outer == nil {
-			rows, err := z0.ReaderFrom(ctx).List("flow_version", 10, z0.Eq("status", "active"))
-			if err != nil {
-				return err
-			}
-			for _, r := range rows {
-				if err := z0.WriterFrom(ctx).Patch("flow_version", decision.Str(r, "id"), map[string]any{"status": "retired"}); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
-	}
-}
-
-type FlowTask struct{ z0.Schema }
-
-func (FlowTask) Fields() []z0.Field {
-	return []z0.Field{
-		z0.Enum("status").Values("open", "resolved").Default("open").Strict().Filter(),
-		z0.Enum("kind").Values("stuck", "parked", "expired").Filter(),
-		z0.JSON("detail").Optional(),
-		z0.String("resolved_by").MaxLen(255).Optional(),
-		z0.Time("resolved_at").Optional(),
-	}
-}
-
-func (FlowTask) Moves() []z0.Move {
-	return []z0.Move{z0.MoveTo("resolve", "status", "resolved").From("open")}
-}
+// The flow resources are core's (flow, flow_version, flow_run, flow_step, flow_wait): nothing to declare here, only the principals and the
+// helpers that call them over HTTP and put a record in a state the moves under test start from.
 
 func verifyFlow(_ context.Context, tok string) (z0.Principal, error) {
 	p := z0.Principal{Actor: tok, Kind: z0.KindPerson, Audience: []string{aud, aud + "/mcp"}}
@@ -90,8 +24,6 @@ func verifyFlow(_ context.Context, tok string) (z0.Principal, error) {
 	case "ann", "bob", "cat", "dan":
 	case "viaann":
 		p.Actor, p.Via = "ann", "bot"
-	case "dviabot": // dan, tied to the authors only through the agent
-		p.Actor, p.Via = "dan", "bot"
 	case "viabob":
 		p.Actor, p.Via = "bob", "bot"
 	case "bot":
@@ -106,10 +38,14 @@ func verifyFlow(_ context.Context, tok string) (z0.Principal, error) {
 	return p, nil
 }
 
+// aDefinition is a definition the save accepts: one delay step.
+const aDefinition = `{"steps":[{"stepId":"d","delay":"1h"}]}`
+
 type fwApp struct {
 	t   *testing.T
 	url string
 	db  *pgx.Conn
+	seq int
 }
 
 // call is one request as tok; a write to a record, and a move, send the ETag the record has in the store (read there, so a principal that may
@@ -118,13 +54,9 @@ func (a *fwApp) call(tok, method, path, body string) (int, map[string]any) {
 	a.t.Helper()
 	var hdr []string
 	if method == "PATCH" || (method == "POST" && strings.Count(path, "/") == 3) {
-		id := strings.Split(path, "/")[2]
-		table := "flow_versions"
-		if strings.HasPrefix(path, "/flow_tasks") {
-			table = "flow_tasks"
-		}
+		parts := strings.Split(path, "/")
 		var v int64
-		if err := a.db.QueryRow(context.Background(), `SELECT version FROM `+table+` WHERE id = $1`, id).Scan(&v); err != nil {
+		if err := a.db.QueryRow(context.Background(), `SELECT version FROM `+parts[1]+` WHERE id = $1`, parts[2]).Scan(&v); err != nil {
 			a.t.Fatal(err)
 		}
 		hdr = []string{"If-Match", fmt.Sprintf(`"%d"`, v)}
@@ -135,34 +67,45 @@ func (a *fwApp) call(tok, method, path, body string) (int, map[string]any) {
 	return code, m
 }
 
-// draft has ann write a draft (high is "true", "false" or "" for NULL) and answers its path.
-func (a *fwApp) draft(high string) string {
+// flow has ann write a flow and answers its id.
+func (a *fwApp) flow() string {
 	a.t.Helper()
-	body := `{"definition":"d","scopes":["a","b"]`
-	if high != "" {
-		body += `,"high_impact":` + high
+	a.seq++
+	code, m := a.call("ann", "POST", "/flows", fmt.Sprintf(`{"name":"f%d"}`, a.seq))
+	if code != 201 {
+		a.t.Fatalf("flow: %d %v", code, m)
 	}
-	code, m := a.call("ann", "POST", "/flow_versions", body+`}`)
+	return m["id"].(string)
+}
+
+// draft has ann write a draft of the flow and answers its path.
+func (a *fwApp) draft(flowID string) string {
+	a.t.Helper()
+	code, m := a.call("ann", "POST", "/flow_versions", `{"flow_id":"`+flowID+`","definition":`+aDefinition+`}`)
 	if code != 201 {
 		a.t.Fatalf("draft: %d %v", code, m)
 	}
 	return "/flow_versions/" + m["id"].(string)
 }
 
-// at is a draft in this status (set in the store: the moves under test are the ones sent over HTTP).
-func (a *fwApp) at(high, status string) string {
+// head puts the draft in force in the store, as the activation would have: the version is active and its flow names it. The moves under test
+// are the ones sent over HTTP.
+func (a *fwApp) head(flowID, path string) {
 	a.t.Helper()
-	path := a.draft(high)
-	if _, err := a.db.Exec(context.Background(), `UPDATE flow_versions SET status = $2 WHERE id = $1`, strings.TrimPrefix(path, "/flow_versions/"), status); err != nil {
+	id := strings.TrimPrefix(path, "/flow_versions/")
+	if _, err := a.db.Exec(context.Background(), `UPDATE flow_versions SET status = 'active' WHERE id = $1`, id); err != nil {
 		a.t.Fatal(err)
 	}
-	return path
+	if _, err := a.db.Exec(context.Background(), `UPDATE flows SET active_version_id = $2 WHERE id = $1`, flowID, id); err != nil {
+		a.t.Fatal(err)
+	}
 }
 
 func (a *fwApp) status(path string) string {
 	a.t.Helper()
 	var s string
-	if err := a.db.QueryRow(context.Background(), `SELECT status FROM flow_versions WHERE id = $1`, strings.TrimPrefix(path, "/flow_versions/")).Scan(&s); err != nil {
+	parts := strings.Split(path, "/")
+	if err := a.db.QueryRow(context.Background(), `SELECT status FROM `+parts[1]+` WHERE id = $1`, parts[2]).Scan(&s); err != nil {
 		a.t.Fatal(err)
 	}
 	return s
@@ -174,14 +117,13 @@ func (a *fwApp) move(tok, path, move, body string) int {
 	return code
 }
 
-func (a *fwApp) task() string {
+// run is a running run of the version, written in the store (the engine writes runs; the moves of a person are what is under test).
+func (a *fwApp) run(flowID, version string) string {
 	a.t.Helper()
 	var id string
-	if err := a.db.QueryRow(context.Background(), `INSERT INTO flow_tasks (id, version, created_at, updated_at, status, kind) VALUES (gen_random_uuid(), 1, now(), now(), 'open', 'stuck') RETURNING id::text`).Scan(&id); err != nil {
+	if err := a.db.QueryRow(context.Background(), `INSERT INTO flow_runs (id, version, created_at, updated_at, one_per_record, status, flow_id, flow_version_id)
+		VALUES (gen_random_uuid(), 1, now(), now(), false, 'running', $1, $2) RETURNING id::text`, flowID, strings.TrimPrefix(version, "/flow_versions/")).Scan(&id); err != nil {
 		a.t.Fatal(err)
 	}
-	return "/flow_tasks/" + id
+	return "/flow_runs/" + id
 }
-
-// The adopted-copy journey (authorship follows an adoption) is not ported: contrib/flow's adopt move is deleted in story 15.8 (tools/briefs/plan-158.md);
-// if adopt returns, the source's authors become data the rows read (docs/deferred.md).

@@ -18,7 +18,7 @@ import (
 type tableRecord struct{ z0.Schema }
 
 func (tableRecord) Fields() []z0.Field {
-	return []z0.Field{z0.Bool("redacted"), z0.Bool("high_impact")}
+	return []z0.Field{z0.Bool("redacted")}
 }
 
 // A tableCase is one question to an example table. "kind" is "" for a visitor; "move" is the operation or the move; a record is needed only
@@ -31,13 +31,12 @@ type tableCase struct {
 	scopes, amr          string
 	age                  time.Duration // since the login
 	record               map[string]any
-	writers              []z0.Author // who wrote the record; a row on them needs it known
 }
 
 func (c tableCase) answer(t *testing.T, p *decision.Plan) bool {
 	t.Helper()
 	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	req := z0.Request{Resource: c.resource, At: at, Kind: z0.Kind(c.kind), Actor: "ann", Via: c.via, Handler: c.handler, Internal: c.internal, Writers: c.writers}
+	req := z0.Request{Resource: c.resource, At: at, Kind: z0.Kind(c.kind), Actor: "ann", Via: c.via, Handler: c.handler, Internal: c.internal}
 	if c.kind == "" {
 		req.Actor, req.Anonymous = "", true
 	}
@@ -72,8 +71,6 @@ func TestExampleTables(t *testing.T) {
 	cat.Resources["invoice"] = resourceOf("invoice", []string{"pay"})
 
 	mine, theirs := map[string]any{"created_by": "ann"}, map[string]any{"created_by": "bob"}
-	high, low := map[string]any{"high_impact": true}, map[string]any{"high_impact": false}
-	bob := []z0.Author{{Actor: "bob"}}
 	hidden, shown := map[string]any{"redacted": true}, map[string]any{"redacted": false}
 	const rw, rwr = "settings:read settings:update", "settings:read settings:update settings:reveal"
 	for name, cases := range map[string][]tableCase{
@@ -102,35 +99,28 @@ func TestExampleTables(t *testing.T) {
 			{resource: "invoice", move: "pay", kind: "person", via: "bot", amr: "mfa"},
 		},
 		"flow-approval": {
-			{resource: "flow_version", move: "publish", kind: "agent", allow: true},
-			{resource: "flow_version", move: "update", kind: "person"},
+			{resource: "flow_version", move: "discard", kind: "agent", allow: true},
+			{resource: "flow_version", move: "update", kind: "person", allow: true},
 			{resource: "flow_version", move: "get", kind: "service"},
-			{resource: "flow_version", move: "activate", kind: "agent", record: low, writers: bob, allow: true},
-			{resource: "flow_version", move: "activate", kind: "agent", record: high, writers: bob},
-			{resource: "flow_version", move: "activate", kind: "person", record: low, writers: []z0.Author{{Actor: "ann"}}},                         // the actor wrote it
-			{resource: "flow_version", move: "activate", kind: "person", via: "bot", record: low, writers: []z0.Author{{Actor: "bob", Via: "bot"}}}, // the agent they act through wrote it
-			{resource: "flow_version", move: "activate", kind: "person", record: low},                                                               // no writer is known: not decided, so refused
-			{resource: "flow_version", move: "adopt", kind: "person", record: high, allow: true},
-			{resource: "flow_version", move: "renew", kind: "person", via: "bot", record: high},
+			{resource: "flow_version", move: "activate", kind: "person", allow: true},
+			{resource: "flow_version", move: "activate", kind: "agent"},
+			{resource: "flow_version", move: "activate", kind: "person", via: "bot"}, // the agent behind the token: not acting for themselves
 			{resource: "flow", move: "create", kind: "agent", allow: true},
 			{resource: "flow", move: "get", kind: "service"},
-			{resource: "flow_connection", move: "delete", kind: "person", allow: true},
-			{resource: "flow_connection", move: "create", kind: "service"},
 			{resource: "flow_run", move: "get", kind: "person", allow: true},
 			{resource: "flow_run", move: "create", kind: "person"},
-			{resource: "flow_run", move: "create", kind: "service", handler: "flow", internal: true, allow: true},
-			{resource: "flow_run", move: "create", kind: "service", handler: "flow"},
+			{resource: "flow_run", move: "create", kind: "service", handler: "z0_flow", internal: true, allow: true},
+			{resource: "flow_run", move: "create", kind: "service", handler: "z0_flow"},
 			{resource: "flow_run", move: "create", kind: "service", handler: "other", internal: true},
-			{resource: "flow_run", move: "delete", kind: "service", handler: "flow", internal: true},
-			{resource: "flow_step", move: "patch", kind: "service", handler: "flow", internal: true, allow: true},
+			{resource: "flow_run", move: "delete", kind: "service", handler: "z0_flow", internal: true},
+			{resource: "flow_run", move: "terminate", kind: "person", allow: true},
+			{resource: "flow_run", move: "terminate", kind: "agent"},
+			{resource: "flow_run", move: "retry", kind: "person", via: "bot"},
+			{resource: "flow_step", move: "patch", kind: "service", handler: "z0_flow", internal: true, allow: true},
 			{resource: "flow_step", move: "patch", kind: "person"},
-			{resource: "flow_trigger", move: "list", kind: "person", allow: true},
-			{resource: "flow_trigger", move: "create", kind: "person"},
-			{resource: "flow_task", move: "get", kind: "agent", allow: true},
-			{resource: "flow_task", move: "update", kind: "service", handler: "flow", internal: true, allow: true},
-			{resource: "flow_task", move: "resolve", kind: "agent"},
-			{resource: "flow_task", move: "resolve", kind: "person", via: "bot"},
-			{resource: "flow_task", move: "resolve", kind: "person", allow: true}, // the row person-resolves, which the meta rows of the old engine were
+			{resource: "flow_wait", move: "list", kind: "person", allow: true},
+			{resource: "flow_wait", move: "create", kind: "person"},
+			{resource: "flow_wait", move: "update", kind: "service", handler: "z0_flow", internal: true, allow: true},
 		},
 		"settings-approval": {
 			{resource: "setting", move: "confirm", kind: "person", scopes: rw, record: shown, allow: true},

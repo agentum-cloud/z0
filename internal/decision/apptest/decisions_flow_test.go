@@ -4,47 +4,23 @@
 package apptest
 
 import (
-	"context"
-	"encoding/json"
 	"net/http/httptest"
 	"os"
-	"slices"
 	"testing"
 
 	"github.com/agentum-cloud/z0"
 )
 
-// newFlowTables starts an app with the fixtures of the flow module (FlowVersion, FlowTask) and, as its first tables, the rows of the flow-approval
-// example for them, but the rows named in without (the old tests that let the writer activate: the row apart-from-writers is theirs to drop).
-// The fixtures and their helpers are those of engine_flow_test.go.
-func newFlowTables(t *testing.T, without ...string) *fwApp {
+// newFlowTables starts an app of core's flow resources and, as its first tables, the rows of the flow-approval example.
+func newFlowTables(t *testing.T) *fwApp {
 	t.Helper()
 	db := emptyPG(t, "testdata/schema_decisions.sql")
-	ddl, err := os.ReadFile("testdata/schema_flow.sql")
+	seed, err := os.ReadFile("testdata/tables/flow-approval.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(context.Background(), string(ddl)); err != nil {
-		t.Fatal(err)
-	}
-	raw, err := os.ReadFile("testdata/tables/flow-approval.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var all, mine []map[string]any
-	if err := json.Unmarshal(raw, &all); err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range all {
-		if r := e["resource"]; r == "flow_version" || r == "flow_task" {
-			rows := e["table"].(map[string]any)["rows"].([]any)
-			e["table"].(map[string]any)["rows"] = slices.DeleteFunc(rows, func(r any) bool { return slices.Contains(without, r.(map[string]any)["key"].(string)) })
-			mine = append(mine, e)
-		}
-	}
-	seed, _ := json.Marshal(mine)
 	t.Setenv("Z0_SCHEMA_CHECK", "warn")
-	schemas, opts, err := decisions([]z0.Interface{FlowVersion{}, FlowTask{}}, withOwners("ann"), withSeed(seed))
+	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}}, withOwners("ann"), withSeed(seed))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,84 +34,72 @@ func newFlowTables(t *testing.T, without ...string) *fwApp {
 	return &fwApp{t: t, url: ts.URL, db: db}
 }
 
-// Ported from TestEngineFlowHighImpactActivationNeedsAPersonWhoActsForThemselves, the assertions as they were.
-func TestFlowRowsHighImpactActivationNeedsAPersonWhoActsForThemselves(t *testing.T) {
-	a := newFlowTables(t, "apart-from-writers")
+// Ported from TestEngineFlowHighImpactActivationNeedsAPersonWhoActsForThemselves. A flow version has no high_impact field now: the row of the
+// example says an activation, which puts a flow in force, is always a person's, acting for themselves; the other moves of a version are not.
+func TestFlowRowsActivationNeedsAPersonWhoActsForThemselves(t *testing.T) {
+	a := newFlowTables(t)
+	f := a.flow()
 	for _, c := range []struct {
-		high, tok string
-		want      int
-	}{
-		{"true", "bot", 403}, {"true", "viaann", 403}, {"true", "viabob", 403}, {"true", "ann", 200},
-		{"false", "bot", 200}, {"false", "viaann", 200}, {"false", "ann", 200},
-		{"", "bot", 403}, {"", "viaann", 403}, {"", "ann", 200},
-	} {
-		path := a.at(c.high, "published")
+		tok  string
+		want int
+	}{{"bot", 403}, {"viaann", 403}, {"viabob", 403}, {"ann", 200}} {
+		path := a.draft(f)
 		if got := a.move(c.tok, path, "activate", `{}`); got != c.want {
-			t.Errorf("high_impact %q: %s activates: %d, want %d", c.high, c.tok, got, c.want)
+			t.Errorf("%s activates: %d, want %d", c.tok, got, c.want)
 		}
-		if want := map[int]string{200: "active", 403: "published"}[c.want]; a.status(path) != want {
-			t.Errorf("high_impact %q: %s activates: the version is %s, want %s", c.high, c.tok, a.status(path), want)
+		if want := map[int]string{200: "active", 403: "draft"}[c.want]; a.status(path) != want {
+			t.Errorf("%s activates: the version is %s, want %s", c.tok, a.status(path), want)
 		}
 	}
-	for _, c := range []struct{ move, body string }{{"adopt", `{"adoption":"a"}`}, {"renew", `{"renewal":"a"}`}} {
-		high := a.at("true", "active")
-		for _, tok := range []string{"bot", "viaann", "ann"} {
-			want := map[string]int{"bot": 403, "viaann": 403, "ann": 200}[tok]
-			if got := a.move(tok, high, c.move, c.body); got != want {
-				t.Errorf("a high-impact version: %s makes %s: %d, want %d", tok, c.move, got, want)
-			}
+	for _, tok := range []string{"bot", "viaann", "ann"} { // a discard is no high-impact move: the rows leave it to a person or an agent
+		if got := a.move(tok, a.draft(a.flow()), "discard", `{}`); got != 200 {
+			t.Errorf("%s discards: %d, want 200", tok, got)
 		}
 	}
 }
 
 // Ported from TestEngineFlowTheFloorRefusesUnknownSystemAndNoPrincipal: the rows allow a person or an agent only, so no row names these callers.
 func TestFlowRowsRefuseUnknownSystemAndNoPrincipal(t *testing.T) {
-	a := newFlowTables(t, "apart-from-writers")
-	draft, published := a.at("false", "draft"), a.at("false", "published")
+	a := newFlowTables(t)
+	f := a.flow()
+	draft := a.draft(f)
 	for _, tok := range []string{"unk", "sys", ""} {
-		if c := a.move(tok, draft, "publish", `{}`); c != 401 && c != 403 && c != 404 {
-			t.Errorf("%q publishes: %d", tok, c)
-		}
-		if c := a.move(tok, published, "activate", `{}`); c != 401 && c != 403 && c != 404 {
-			t.Errorf("%q activates: %d", tok, c)
+		for _, m := range []string{"discard", "activate"} {
+			if c := a.move(tok, draft, m, `{}`); c != 401 && c != 403 && c != 404 {
+				t.Errorf("%q makes %s: %d", tok, m, c)
+			}
 		}
 	}
-	if a.status(draft) != "draft" || a.status(published) != "published" {
-		t.Fatalf("a version moved: %s %s", a.status(draft), a.status(published))
+	if a.status(draft) != "draft" {
+		t.Fatalf("a version moved: %s", a.status(draft))
 	}
 }
 
-// Ported from TestEngineFlowTheWriterOfAVersionCannotActivateItWhenTheRowsSayApart: the row apart-from-writers.
-func TestFlowRowsTheWriterOfAVersionCannotActivateIt(t *testing.T) {
+// Ported from TestEngineFlowATaskIsResolvedByAPersonWhoActsForThemselves: an incident has no task now, a person moves the run (retry,
+// terminate, ...), and the example's rows hold the move to a person acting for themselves.
+func TestFlowRowsARunIsMovedByAPersonWhoActsForThemselves(t *testing.T) {
 	a := newFlowTables(t)
-	path := a.draft("false")
-	if c := a.move("ann", path, "publish", `{}`); c != 200 {
-		t.Fatalf("the writer publishes: %d", c)
-	}
-	for _, c := range []struct {
-		tok  string
-		want int
-	}{{"ann", 403}, {"viaann", 403}, {"bob", 200}} {
-		if got := a.move(c.tok, path, "activate", `{}`); got != c.want {
-			t.Errorf("%s activates a version ann wrote: %d, want %d", c.tok, got, c.want)
+	f := a.flow()
+	v := a.draft(f)
+	for _, tok := range []string{"bot", "viaann", "ann"} {
+		run := a.run(f, v)
+		want := map[string]int{"bot": 403, "viaann": 403, "ann": 200}[tok]
+		if got := a.move(tok, run, "terminate", `{}`); got != want {
+			t.Errorf("%s terminates a run: %d, want %d", tok, got, want)
+		}
+		if want := map[int]string{200: "terminated", 403: "running"}[want]; a.status(run) != want {
+			t.Errorf("%s terminates a run: the run is %s, want %s", tok, a.status(run), want)
 		}
 	}
 }
 
-// Ported from TestEngineFlowATaskIsResolvedByAPersonWhoActsForThemselves.
-func TestFlowRowsATaskIsResolvedByAPersonWhoActsForThemselves(t *testing.T) {
-	a := newFlowTables(t)
-	for tok, want := range map[string]int{"bot": 403, "viaann": 403, "ann": 200} {
-		if got := a.move(tok, a.task(), "resolve", `{}`); got != want {
-			t.Errorf("%s resolves a task: %d, want %d", tok, got, want)
-		}
-	}
-}
-
-// Ported from TestEngineFlowAnActivationRetiresThePreviousVersionUnderTheMoveRetire: the write of the Hook is judged as the move retire, and a row allows it.
+// Ported from TestEngineFlowAnActivationRetiresThePreviousVersionUnderTheMoveRetire: the table of the example has no row for retire, and the
+// activation retires the version in force all the same: the steps of an activation are not judged again, the move was.
 func TestFlowRowsAnActivationRetiresThePreviousVersion(t *testing.T) {
-	a := newFlowTables(t, "apart-from-writers")
-	old, next := a.at("false", "active"), a.at("false", "published")
+	a := newFlowTables(t)
+	f := a.flow()
+	old, next := a.draft(f), a.draft(f)
+	a.head(f, old)
 	if got := a.move("ann", next, "activate", `{}`); got != 200 || a.status(old) != "retired" || a.status(next) != "active" {
 		t.Errorf("an activation over a head: %d, old %s, next %s", got, a.status(old), a.status(next))
 	}
