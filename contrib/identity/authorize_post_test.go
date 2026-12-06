@@ -76,6 +76,25 @@ func TestAuthorizePostCrossSite(t *testing.T) {
 	}
 }
 
+// WithCrossOrigin lifts the refusal of a cross-site write for these two paths, never a read: a GET of either, which reads the cookie, answers a
+// script of another origin no CORS header whatever its Origin says (a program sends any Origin it likes, but a browser shows the script nothing).
+func TestACrossSiteGetOfAuthorizeAndEndSessionGetsNoCORSHeader(t *testing.T) {
+	m, pool, _ := pm(t)
+	signed(t, m, "ann@example.com", goodPassword, true)
+	c := newClient(t, pool, nil)
+	a := signedIn(t, m, c, "ann@example.com")
+	for _, target := range []string{authorizePath + "?" + postForm(c).Encode(), endSessionPath} {
+		w := a.do("GET", target, nil, "Origin", "https://app.example.com", "Sec-Fetch-Site", "cross-site")
+		if h := corsHeaders(w); len(h) != 0 || w.Code == 0 {
+			t.Errorf("GET %s: %d with %v", target, w.Code, h)
+		}
+		w = a.do("GET", target, nil, "Origin", foreign, "Sec-Fetch-Site", "cross-site")
+		if h := corsHeaders(w); len(h) != 0 {
+			t.Errorf("GET %s from another origin: %v", target, h)
+		}
+	}
+}
+
 func TestAuthorizePostLimits(t *testing.T) {
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
