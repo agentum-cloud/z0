@@ -87,8 +87,8 @@ func TestOwnClaimsAreNotCopied(t *testing.T) {
 	k := newKey(t, "k", "RS256")
 	p := newProvider(t, k)
 	v, _ := verifierOf(t, p)
-	got := accept(t, v, k.sign(t, p.claims("token_kind", "access", "token_id", "x", "team", "a")))
-	for _, n := range ownClaims {
+	got := accept(t, v, k.sign(t, p.claims("token_kind", "run", "token_id", "x", "run_id", "r1", "key", "r1:pay:1", "node", "pay", "trigger_key", "e:v", "team", "a")))
+	for _, n := range append([]string{"token_kind", "token_id", "run_id", "key", "node", "trigger_key"}, ownClaims...) { // the claims of a flow's run are z0's own
 		if _, has := got.Claims[n]; has {
 			t.Errorf("claim %q was copied: %v", n, got.Claims)
 		}

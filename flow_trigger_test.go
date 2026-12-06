@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -441,3 +442,48 @@ func TestSelfTriggerNeverFires(t *testing.T) {
 }
 
 var _ = context.Background
+
+// TestOnePerRecordOfAnEngineRunIsTheFlows: the option of a run the engine makes is read from the flow in the transaction of the insert, whatever
+// the body of the engine says: the owner may turn it on between the engine's read of the flow and the insert, and a run that did not ask for it
+// must not go live then.
+func TestOnePerRecordOfAnEngineRunIsTheFlows(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		for _, c := range []struct {
+			name           string
+			flowOn, bodyOn bool
+		}{{"on", true, false}, {"off", false, true}} {
+			fid := w.make("/flows", `{"name":"`+c.name+`","one_run_per_record":`+strconv.FormatBool(c.flowOn)+`}`)
+			vid := w.make("/flow_versions", `{"flow_id":"`+fid+`","definition":`+trigDef(`{"type":"refund.update"}`, "1h")+`}`)
+			body := `{"flow_id":"` + fid + `","flow_version_id":"` + vid + `","started_by":"bob","trigger_key":"k-` + c.name + `","one_per_record":` + strconv.FormatBool(c.bodyOn) + `}`
+			code, _, b := apiReq(w.app.carry(t.Context()), w.app.engineAPI, "POST", "/flow_runs", body)
+			var run struct {
+				One bool `json:"one_per_record"`
+			}
+			if err := json.Unmarshal([]byte(b), &run); code != 201 || err != nil || run.One != c.flowOn {
+				t.Errorf("a flow with the option %v and a body that says %v: %d %s", c.flowOn, c.bodyOn, code, b)
+			}
+		}
+	})
+}
+
+// TestMoreThan200VersionsOfAnEventTypeAreAllRead: the versions in force of one event type are read page by page, never cut at one page: with 201 of
+// them, the newest still makes its run.
+func TestMoreThan200VersionsOfAnEventTypeAreAllRead(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		activate(t, w.app, "", Refund{}, `[{"key":"people","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"allow"}},`+
+			`{"key":"flows","when":{"field":"$request.kind","eq":"service"},"then":{"effect":"allow"}}]`)
+		never := trigDef(`{"type":"refund.create","criteria":{"field":"$input.amount","gt":1000000}}`, "1h")
+		for i := range 200 {
+			_, v := w.flow("never"+strconv.Itoa(i), never)
+			w.activateVersion(v)
+		}
+		last, v := w.flow("last", trigDef(`{"type":"refund.create"}`, "1h")) // the 201st, the newest
+		w.activateVersion(v)
+		w.make("/refunds", `{"amount":7}`)
+		if runs := w.waitRuns(last, 1); len(runs) != 1 {
+			t.Errorf("the newest of 201 versions made %d runs", len(runs))
+		}
+	})
+}

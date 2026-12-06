@@ -62,7 +62,7 @@ none). `POST /flow_runs` with `{"flow_id" or "flow_version_id", "record_id"}` st
 must be able to read the record, and the run's input holds only the fields that both the starter's get and the get of the flow's own account show
 (a field hidden from either is absent from the input, from the answer and from every later read, and a criterion on it is undetermined, so its
 value tells nothing); a record the starter cannot read answers as one that is not there.
-While `one_run_per_record` is set, a flow has one live run (`running`, `paused`, `incident`, `compensating`) for a record, and a second
+A run copies the flow's `one_run_per_record` in the transaction that makes it, whatever the engine's request says. While it is set, a flow has one live run (`running`, `paused`, `incident`, `compensating`) for a record, and a second
 trigger makes none. A run keeps the version it started with, though another is activated or its own is retired.
 
 Each call is one request with the key `Idempotency-Key` = run, step, try: an answer that is lost is sent again under the same key, so the

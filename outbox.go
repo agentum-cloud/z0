@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/agentum-cloud/z0/internal/engine"
+	fl "github.com/agentum-cloud/z0/internal/flow"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/outbox"
 	"github.com/agentum-cloud/z0/internal/postgres"
@@ -150,6 +151,8 @@ func (c config) handlerFault() error {
 			return fmt.Errorf("WithHandler: the Name of handler %d is required", i+1)
 		case !handlerName.MatchString(h.Name):
 			return fmt.Errorf("WithHandler: the Name %q of handler %d must match [a-z][a-z0-9_]* and have at most 40 characters", h.Name, i+1)
+		case h.Name == fl.HandlerName && !(c.flow != nil && i == len(c.handlers)-1): // the engine's handler is the last, made by newConfig
+			return fmt.Errorf("WithHandler: the Name %q is the flow engine's own: take another", h.Name)
 		case seen[h.Name]:
 			return fmt.Errorf("WithHandler: the Name %q is given to two handlers", h.Name)
 		case h.Runners < 0 || h.Runners > maxRunners:

@@ -114,6 +114,22 @@ func runHook(mayCreate hook, ops Ops, read ReadAs) hook {
 	refuse := engineOnly(mayCreate)
 	return func(ctx context.Context, req model.Request, rec map[string]any) error {
 		if isEngine(req) {
+			if req.Op != model.OpCreate {
+				return nil
+			}
+			// the option is the flow's as this transaction reads it, never what the engine's body says: the owner may turn it on between the
+			// engine's read of the flow and this insert, and a run that did not ask for it must not go live while the option is on
+			if _, ok := rec["flow_id"]; !ok {
+				rec["flow_id"] = nil // so that the pointer of a fault names a member
+			}
+			f, found, err := model.ReaderFrom(ctx).Get(ResFlow, versionlife.Str(rec, "flow_id"))
+			switch {
+			case err != nil:
+				return err
+			case !found:
+				return model.FieldError{Field: "/flow_id", Code: "not_found", Detail: "no such flow"}
+			}
+			rec["one_per_record"] = f[OneRunKey] != false
 			return nil
 		}
 		if req.Op == model.OpCreate { // a person starts a run by hand

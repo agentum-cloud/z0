@@ -387,8 +387,22 @@ func TestOneLiveRunIndex(t *testing.T) {
 	onBothStores(t, func(t *testing.T, mk appMaker) {
 		const rec1, rec2 = "7c9e6679-7425-40de-944b-e07fc1f90ae7", "9f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f"
 		got := map[string]string{}
-		var fa, va, fb, vb string
-		engineApp(t, mk, []string{fl.HandlerName}, func(base string) { fa, va = flowFixture(t, base, "one"); fb, vb = flowFixture(t, base, "two") }, map[string]func(context.Context, http.Handler){
+		var fa, va, fb, vb, fc, vc string
+		engineApp(t, mk, []string{fl.HandlerName}, func(base string) {
+			fa, va = flowFixture(t, base, "one")
+			fb, vb = flowFixture(t, base, "two")
+			code, _, b := hdo(t, "POST", base+"/flows", `{"name":"three","one_run_per_record":false}`) // the option is the flow's: the body of a run cannot turn it off
+			var f struct{ ID string }
+			if err := json.Unmarshal([]byte(b), &f); code != 201 || err != nil {
+				t.Fatalf("POST /flows: %d %s", code, b)
+			}
+			fc = f.ID
+			code, _, b = hdo(t, "POST", base+"/flow_versions", `{"flow_id":"`+fc+`","definition":{"steps":[{"stepId":"d","delay":"1h"}]}}`)
+			if err := json.Unmarshal([]byte(b), &f); code != 201 || err != nil {
+				t.Fatalf("POST /flow_versions: %d %s", code, b)
+			}
+			vc = f.ID
+		}, map[string]func(context.Context, http.Handler){
 			fl.HandlerName: func(ctx context.Context, api http.Handler) {
 				create := func(key, flow, version, rec string, one bool) (string, string) {
 					flag := "false"
@@ -416,8 +430,8 @@ func TestOneLiveRunIndex(t *testing.T) {
 				first, _ := create("a1", fa, va, rec1, true)
 				create("a2", fa, va, rec1, true)  // the second live run of one (flow, record): 409
 				create("b1", fb, vb, rec1, true)  // another flow, the same record
-				create("c1", fa, va, rec2, false) // the flag is off:
-				create("c2", fa, va, rec2, false) // no limit
+				create("c1", fc, vc, rec2, false) // the flow's option is off:
+				create("c2", fc, vc, rec2, false) // no limit
 				setStatus(first, fl.RunPaused)
 				create("a3", fa, va, rec1, true) // a paused run is live
 				setStatus(first, fl.RunIncident)
@@ -482,4 +496,16 @@ func TestOnePerRecordDefault(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestTheEnginesHandlerNameIsReserved: an app's handler named z0_flow is refused for what it is, the engine's own name, with the tables wired
+// (where the engine's handler exists) and without them (where it would be accepted and shadow the name a later start takes).
+func TestTheEnginesHandlerNameIsReserved(t *testing.T) {
+	nop := func(context.Context, http.Handler, Event) error { return nil }
+	for name, opts := range map[string][]Option{"with tables": {owned}, "without tables": nil} {
+		_, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), append([]Option{InMemory(), WithHandler(Handler{Name: fl.HandlerName, Func: nop})}, opts...)...)...)
+		if err == nil || !strings.Contains(err.Error(), "flow engine's own") || exitCode(err) != 2 {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
 }

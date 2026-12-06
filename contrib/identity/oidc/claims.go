@@ -21,8 +21,9 @@ const maxSub = 255 // bytes, OpenID Connect Core section 2
 // tokens; core reads the first as the token kind). An outside issuer's claim of one of these names is never copied: a token kind or
 // id from the IdP would pass for z0's own. A [WithClaims] mapper may still set them on purpose. List every such name here. amr and auth_time
 // are not listed: they are the issuer's own claims too, and core reads them only in the Go types contrib/identity sets, never in the
-// types of decoded JSON.
-var ownClaims = []string{"token_kind", "token_id"}
+// types of decoded JSON. run_id, key and node are the claims of a flow's run (core reads them to fence a run's token: its run, the key of its
+// call and its step), trigger_key those of the read that starts a run.
+var ownClaims = []string{"token_kind", "token_id", "run_id", "key", "node", "trigger_key"}
 
 // principal checks the claims of a token whose signature is good and makes the Principal of it.
 func (v *verifier) principal(payload []byte) (z0.Principal, error) {

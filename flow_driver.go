@@ -148,18 +148,31 @@ func (e *flowEngine) matchTriggers(ctx context.Context, r Request) []string {
 	if r.Move != "" {
 		typ = r.Resource + "." + r.Move
 	}
-	vs, err := ReaderFrom(ctx).List(fl.ResVersion, 200, Eq("status", "active"), Eq("trigger_type", typ))
-	if err != nil {
-		slog.Error("flow: the triggers of a write could not be read", "resource", r.Resource, "error", err.Error())
-		panic(err) // the database's error: the write is run again
-	}
 	var tags []string
-	for _, v := range vs {
-		if e.ops.Fires(v["definition"], r.At, r.Old, r.New) {
-			tags = append(tags, flowStartTag+flowStr(v, "id"))
+	const page = model.MaxLimit
+	conds := []Filter{Eq("status", "active"), Eq("trigger_type", typ)}
+	seen := map[string]bool{}
+	for { // every version in force of the type, a page at a time, oldest first (by created_at; an id has no order, so the next page starts AT the last time)
+		vs, err := ReaderFrom(ctx).List(fl.ResVersion, page, conds...)
+		if err != nil {
+			slog.Error("flow: the triggers of a write could not be read", "resource", r.Resource, "error", err.Error())
+			panic(err) // the database's error: the write is run again
 		}
+		fresh := 0
+		for _, v := range vs {
+			if id := flowStr(v, "id"); !seen[id] {
+				seen[id], fresh = true, fresh+1
+				if e.ops.Fires(v["definition"], r.At, r.Old, r.New) {
+					tags = append(tags, flowStartTag+id)
+				}
+			}
+		}
+		// ponytail: a whole page of versions made in the same microsecond ends the paging (fresh is 0); it cannot happen to versions saved one by one
+		if len(vs) < page || fresh == 0 {
+			return tags
+		}
+		conds = append(conds[:2:2], Gte("created_at", vs[len(vs)-1]["created_at"]))
 	}
-	return tags
 }
 
 // trigger makes the run of version vid for the event: as the account of its flow reads the record, and through the engine's api makes the run
@@ -180,7 +193,12 @@ func (r *flowRunner) trigger(ev Event, vid, via string) error {
 	if !found {
 		return nil
 	}
-	as := WithoutInternal(WithPrincipal(context.WithoutCancel(r.ctx), Principal{Actor: fid, Via: model.Chain(via, ev.Actor), Kind: KindService}))
+	// The read is the flow's account as a run reads (runPrincipal): the flow's id, a service, the chain the run will have as its Via. The run has no
+	// id yet, so it has no run_id and no token_kind=run (a run's token is one of a run that exists, and the fence of S13 asks for that run): it names
+	// the trigger_key the run will have instead.
+	key := ev.ID + ":" + vid
+	as := WithoutInternal(WithPrincipal(context.WithoutCancel(r.ctx), Principal{Actor: fid, Via: model.Chain(via, ev.Actor), Kind: KindService,
+		Claims: map[string]any{"trigger_key": key}}))
 	code, rec, _ := r.do(as, "GET", "/"+res.Plural+"/"+url.PathEscape(ev.RecordID), nil)
 	switch {
 	case code == 200:
@@ -190,7 +208,7 @@ func (r *flowRunner) trigger(ev Event, vid, via string) error {
 	default:
 		return later()
 	}
-	body := map[string]any{"flow_id": fid, "flow_version_id": vid, "started_by": ev.Actor, "record_id": ev.RecordID, "trigger_key": ev.ID + ":" + vid,
+	body := map[string]any{"flow_id": fid, "flow_version_id": vid, "started_by": ev.Actor, "record_id": ev.RecordID, "trigger_key": key,
 		"one_per_record": flow[fl.OneRunKey] != false, "input": r.e.ops.Input(ev.Resource, rec)}
 	if via != "" {
 		body["started_via"] = fl.ViaList(via)
