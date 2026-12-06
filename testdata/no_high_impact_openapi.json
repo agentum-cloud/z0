@@ -721,6 +721,11 @@
             "minLength": 1,
             "type": "string"
           },
+          "one_run_per_record": {
+            "default": true,
+            "description": "One live run of the flow for a record; copied to each run. Changed only while no run of the flow is live.",
+            "type": "boolean"
+          },
           "title": {
             "maxLength": 120,
             "type": "string"
@@ -796,6 +801,11 @@
             "minLength": 1,
             "type": "string"
           },
+          "one_run_per_record": {
+            "default": true,
+            "description": "One live run of the flow for a record; copied to each run. Changed only while no run of the flow is live.",
+            "type": "boolean"
+          },
           "title": {
             "maxLength": 120,
             "type": "string"
@@ -845,6 +855,13 @@
             "minLength": 1,
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "one_run_per_record": {
+            "description": "One live run of the flow for a record; copied to each run. Changed only while no run of the flow is live.",
+            "type": [
+              "boolean",
               "null"
             ]
           },

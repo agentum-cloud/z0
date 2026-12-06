@@ -59,6 +59,9 @@ func Hooks(rs []model.Resource, allowed func(context.Context, model.Request) err
 // guardOneRun refuses a change of one_run_per_record while a run of the flow is live: the option never turns on while a run that did not ask
 // for it is live, and never off under one that did.
 func guardOneRun(ctx context.Context, req model.Request, rec map[string]any) error {
+	if rec[OneRunKey] == nil { // optional in the schema so a create may leave it out; never stored empty
+		rec[OneRunKey] = true
+	}
 	if req.Old == nil || versionlife.SameJSON(req.Old[OneRunKey], rec[OneRunKey]) {
 		return nil
 	}

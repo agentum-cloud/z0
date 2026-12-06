@@ -23,7 +23,7 @@ func (flow) Fields() []Field {
 		String("title").MaxLen(120).Optional(),
 		String("description").MaxLen(2000).Optional(),
 		String("active_version_id").MaxLen(36).Optional().Comment("The version in force; only an activation writes it."),
-		Bool(fl.OneRunKey).Default(true).Comment("One live run of the flow for a record; copied to each run. Changed only while no run of the flow is live."),
+		Bool(fl.OneRunKey).Optional().Default(true).Comment("One live run of the flow for a record; copied to each run. Changed only while no run of the flow is live."),
 	}
 }
 

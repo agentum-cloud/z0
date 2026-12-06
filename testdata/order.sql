@@ -143,6 +143,7 @@ CREATE TABLE "flows" (
   "title" text NULL,
   "description" text NULL,
   "active_version_id" text NULL,
+  "one_run_per_record" boolean NULL,
   PRIMARY KEY ("id")
 );
 
