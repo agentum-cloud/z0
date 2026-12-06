@@ -4,6 +4,8 @@
 package flow
 
 import (
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/agentum-cloud/z0/internal/model"
@@ -18,6 +20,42 @@ func testCatalogue() *catalogue {
 		{Name: "payout", Plural: "payouts", Fields: []model.Field{{Name: "amount", Type: model.Int}}},
 		{Name: ResDecision, Plural: "decisions", Fields: []model.Field{{Name: "name", Type: model.String}}},
 	}, nil)
+}
+
+// TestEvaluateInputsAreBoundAndChecked: the inputs a flow gives a value table are an object of values: a reference in it is checked when the
+// version is saved (it must name what the step can read) and is read when the step runs, as a parameter's is.
+func TestEvaluateInputsAreBoundAndChecked(t *testing.T) {
+	c := testCatalogue()
+	found := func(string) (string, bool) { return "table-id", true }
+	for name, c2 := range map[string]struct {
+		inputs string
+		fault  string // "" for a definition that is accepted
+	}{
+		"a reference":          {`{"amount":"$input.amount"}`, ""},
+		"a literal":            {`{"amount":5}`, ""},
+		"a field that is none": {`{"amount":"$input.nope"}`, "/requestBody/inputs/amount"},
+		"a step that is none":  {`{"amount":"$steps.zz.q"}`, "/requestBody/inputs/amount"},
+		"not an expression":    {`{"amount":"$input"}`, "/requestBody/inputs/amount"},
+		"not an object":        {`5`, "/requestBody/inputs"},
+	} {
+		def := `{"trigger":{"type":"refund_request.create"},"steps":[{"stepId":"e","operationId":"evaluate_decision","parameters":{"id":"x"},"requestBody":{"inputs":` + c2.inputs + `}}]}`
+		_, _, errs := validate([]byte(def), c, found)
+		got := ""
+		for _, e := range errs {
+			got += e.Field + " "
+		}
+		if (c2.fault == "") != (len(errs) == 0) || c2.fault != "" && !strings.Contains(got, c2.fault) {
+			t.Errorf("%s: faults %q, want %q", name, got, c2.fault)
+		}
+	}
+	rd := Reading{Input: map[string]any{"amount": 7}, Done: map[string]map[string]any{"a": {"k": "v"}}}
+	got, ok := Value(map[string]any{"x": "$input.amount", "y": map[string]any{"z": "$steps.a.k"}, "w": 3}, rd)
+	if want := map[string]any{"x": 7, "y": map[string]any{"z": "v"}, "w": 3}; !ok || !reflect.DeepEqual(got, want) {
+		t.Errorf("Value of an object: %v %v", got, ok)
+	}
+	if _, ok := Value(map[string]any{"x": "$steps.later.k"}, rd); ok {
+		t.Error("an object that reads a step that did not run is a value")
+	}
 }
 
 // FuzzValidate: whatever the bytes, the check answers and never panics, and a definition it accepts is accepted again as it stands (the check of

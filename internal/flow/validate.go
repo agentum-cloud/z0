@@ -465,6 +465,8 @@ func (v *checker) body(at string, x any, op operation) {
 		if op.ID == EvaluateID {
 			if !slices.Contains(allowed, k) {
 				v.fail(p, "unknown_path", "allowed: "+strings.Join(allowed, " "))
+			} else if k == "inputs" {
+				v.inputs(p, b[k])
 			}
 			continue
 		}
@@ -479,6 +481,33 @@ func (v *checker) body(at string, x any, op operation) {
 		default:
 			v.value(p, b[k], op.resource, k)
 		}
+	}
+}
+
+// inputs checks what an evaluate is given as the inputs of a table: an object whose members are literals (the table checks their type) or
+// references that name what the step can read.
+func (v *checker) inputs(at string, x any) {
+	m, ok := x.(map[string]any)
+	if !ok {
+		v.fail(at, faultSchema, "allowed: an object of name: value")
+		return
+	}
+	for _, k := range keys(m) {
+		s, isRef := m[k].(string)
+		if !isRef || !strings.HasPrefix(s, "$") {
+			continue
+		}
+		p := at + "/" + esc(k)
+		if !reference.MatchString(s) {
+			v.fail(p, "bad_expression", "allowed: $input.<field> or $steps.<step>.<output>")
+			continue
+		}
+		b, _ := json.Marshal(map[string]any{"field": s, "ne": nil})
+		n, err := condition.ParseNode(b)
+		if err == nil {
+			err = n.Check(v.decl(""))
+		}
+		v.condFaults(p, err, true)
 	}
 }
 

@@ -105,6 +105,15 @@ func (o Ops) Until(n *condition.Node, resource string, rec map[string]any, at ti
 // Value is what a value of a step (a parameter, a member of the requestBody) is: a literal as it is, a reference as it reads; ok is false for a
 // reference to a step that did not complete, which cannot be sent.
 func Value(v any, rd Reading) (value any, ok bool) {
+	if obj, isObject := v.(map[string]any); isObject { // the inputs of an evaluate: an object of values, each read as a value is
+		out := make(map[string]any, len(obj))
+		for k, x := range obj {
+			if out[k], ok = Value(x, rd); !ok {
+				return nil, false
+			}
+		}
+		return out, true
+	}
 	s, isString := v.(string)
 	if !isString || !strings.HasPrefix(s, "$") {
 		return v, true
