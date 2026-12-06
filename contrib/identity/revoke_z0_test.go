@@ -1,0 +1,333 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity_test
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/agentum-cloud/z0/contrib/identity"
+)
+
+// When someone leaves (docs/identity.md): an admin ends the person's keys and consents with the DELETE that exists, judged by the rows of
+// api_key and oauth_grant; the old credential stops at once. The people: ann leaves, bob is the admin the rows name.
+const (
+	rsAddr    = "https://a.rs.example/api"
+	ownGrants = `{"key":"own-grants","when":{"all":[{"field":"$request.action","in":["get","list","delete"]},{"field":"actor","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
+)
+
+// adminRow lets the user id do the actions (a list of JSON strings) on every record of the resource.
+func adminRow(key, id, actions string) string {
+	return `{"key":"` + key + `","when":{"all":[{"field":"$request.action","in":[` + actions + `]},{"field":"$request.kind","eq":"person"},{"field":"$actor.id","eq":"` + id + `"}]},"then":{"effect":"allow"}}`
+}
+
+type leaving struct {
+	r              *tokRig
+	ann, bob       string // the ids
+	annTok, bobTok string // the access tokens of their logins
+	client         string // a public client both consented to
+	rs, rsSecret   string // the resource server's client id and its secret
+}
+
+func newLeaving(t *testing.T) *leaving {
+	t.Helper()
+	kek := make([]byte, 32)
+	_, _ = rand.Read(kek)
+	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, ownSeed(noteTable, tableOf("oauth_grant", "", ownGrants)), identity.WithKeyEncryptionKey(kek))
+	l := &leaving{r: r}
+	var tk map[string]any
+	l.ann, tk = r.user(t, "ann@example.com")
+	l.annTok = s(tk, "access_token")
+	l.bob, tk = r.user(t, "bob@example.com")
+	l.bobTok = s(tk, "access_token")
+	var err error
+	if l.client, _, err = identity.AddClient(context.Background(), r.pool, identity.ClientSpec{Name: "Tool", RedirectURIs: []string{"http://127.0.0.1:8765/cb"},
+		Scopes: []string{"notes:read", "offline_access"}, Ceiling: "person"}); err != nil {
+		t.Fatal(err)
+	}
+	if l.rs, l.rsSecret, err = identity.AddClient(context.Background(), r.pool, identity.ClientSpec{Name: "RS", RedirectURIs: []string{"https://rs.example/cb"}, Scopes: []string{"notes:read"},
+		Method: "client_secret_basic", Resource: rsAddr}); err != nil {
+		t.Fatal(err)
+	}
+	return l
+}
+
+// rows puts the tables of api_key and oauth_grant in force: the owner's reads and writes, the admin reads everything and does adminActions.
+func (l *leaving) rows(t *testing.T, adminKeys, adminGrants string) {
+	t.Helper()
+	keys := []string{ownKeyReads, ownKeyWrites, personMints, loginRequiredRow, adminRow("admin-reads", l.bob, `"get","list"`)}
+	grants := []string{ownGrants, adminRow("admin-reads", l.bob, `"get","list"`)}
+	if adminKeys != "" {
+		keys = append(keys, adminRow("admin-ends", l.bob, adminKeys))
+	}
+	if adminGrants != "" {
+		grants = append(grants, adminRow("admin-ends", l.bob, adminGrants))
+	}
+	setTable(t, l.r.srv.URL, "api_key", rowsTable("", keys...))
+	setTable(t, l.r.srv.URL, "oauth_grant", rowsTable("", grants...))
+}
+
+// grant writes a grant of user to the client and a live access and refresh token on it (the rows the provider writes), as the flow of the
+// consent page leaves them.
+func (l *leaving) grant(t *testing.T, user string) (gid, access, refresh string) {
+	t.Helper()
+	ctx := context.Background()
+	if err := l.r.pool.QueryRow(ctx, `INSERT INTO oauth_grants (id, version, created_at, updated_at, actor, client_id, scopes, audience, consent_kind)
+		VALUES (gen_random_uuid(), 1, now(), now(), $1, $2, 'notes:read offline_access', $3, 'person') RETURNING id::text`, user, l.client, resource+" "+rsAddr).Scan(&gid); err != nil {
+		t.Fatal(err)
+	}
+	b := make([]byte, 32)
+	token := func(prefix string) string { _, _ = rand.Read(b); return prefix + base64.RawURLEncoding.EncodeToString(b) }
+	access, refresh = token("z0at_"), token("z0rt_")
+	for _, tk := range [][2]string{{access, "access"}, {refresh, "refresh"}} { // the family of the pair is the grant's id
+		l.r.exec(t, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind, via, client_id, grant_id)
+			VALUES (sha256(convert_to($1, 'UTF8')), gen_random_uuid(), $2, $7::uuid, $3::uuid, '{notes:read,offline_access}', ARRAY[$4, $5], now(), '{pwd}', now() + interval '30 days',
+			'person', $6, $6, $7::uuid)`, tk[0], tk[1], user, resource, rsAddr, l.client, gid)
+	}
+	return gid, access, refresh
+}
+
+// live counts the tokens of the grant that are not revoked.
+func (l *leaving) live(t *testing.T, gid string) int {
+	t.Helper()
+	return l.r.count(t, `SELECT count(*) FROM identity.token WHERE grant_id = '`+gid+`' AND revoked_at IS NULL`)
+}
+
+// form sends a form to the app, with Basic credentials when user is not empty.
+func (l *leaving) form(t *testing.T, path string, f url.Values, user, pass string) (int, map[string]any) {
+	t.Helper()
+	req, _ := http.NewRequest("POST", l.r.srv.URL+path, strings.NewReader(f.Encode()))
+	req.Host = "localhost"
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if user != "" {
+		req.SetBasicAuth(url.QueryEscape(user), url.QueryEscape(pass))
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	b, _ := io.ReadAll(res.Body)
+	var out map[string]any
+	_ = json.Unmarshal(b, &out)
+	return res.StatusCode, out
+}
+
+func (l *leaving) refresh(t *testing.T, rt string) (int, map[string]any) {
+	return l.form(t, "/auth/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {rt}, "client_id": {l.client}}, "", "")
+}
+
+// active is what the resource server's introspection says of the token.
+func (l *leaving) active(t *testing.T, token string) bool {
+	t.Helper()
+	c, out := l.form(t, "/introspect", url.Values{"token": {token}}, l.rs, l.rsSecret)
+	if c != 200 {
+		t.Fatalf("introspect: %d %v", c, out)
+	}
+	return out["active"] == true
+}
+
+// del is the DELETE of a record by token, with the ETag the token reads.
+func (l *leaving) del(t *testing.T, token, path string) int {
+	t.Helper()
+	_, _, h := l.r.do(t, "GET", path, token, "")
+	c, _, _ := l.r.do(t, "DELETE", path, token, "", "If-Match", h.Get("ETag"))
+	return c
+}
+
+func (l *leaving) apps(t *testing.T, token string) int {
+	t.Helper()
+	c, out, _ := l.r.do(t, "GET", "/auth/apps", token, "")
+	if c != 200 {
+		t.Fatalf("apps: %d %v", c, out)
+	}
+	return len(out["apps"].([]any))
+}
+
+// An admin whose row allows the delete ends another person's key: the key's next request is 401. With no such row the delete is 403 and the key
+// works.
+func TestAdminRevokesKey(t *testing.T) {
+	t.Parallel()
+	l := newLeaving(t)
+	made := l.r.mint(t, l.annTok, keyBody("agent"), 201)
+	key, path := s(made, "key"), "/api_keys/"+s(made, "id")
+	l.rows(t, "", "")
+	if c := l.del(t, l.bobTok, path); c != 403 {
+		t.Fatalf("an admin with no row to delete: %d", c)
+	}
+	if c, _, _ := l.r.do(t, "GET", "/notes", key, ""); c != 200 {
+		t.Fatalf("the key after the refused delete: %d", c)
+	}
+	l.rows(t, `"delete"`, "")
+	if c := l.del(t, l.bobTok, path); c != 204 {
+		t.Fatalf("an admin's delete: %d", c)
+	}
+	if c, _, _ := l.r.do(t, "GET", "/notes", key, ""); c != 401 {
+		t.Errorf("the deleted key: %d, want 401 at once", c)
+	}
+	if c, _, _ := l.r.do(t, "GET", "/notes", l.annTok, ""); c != 200 {
+		t.Errorf("the person's own login is not the key: %d", c)
+	}
+}
+
+// An admin ends a person's consent: the grant's access token stops at the API and at /introspect, its refresh token is invalid_grant, and the
+// application is no longer listed. Another person's grant of the same client is untouched.
+func TestAdminRevokesGrant(t *testing.T) {
+	t.Parallel()
+	l := newLeaving(t)
+	l.rows(t, "", `"delete"`)
+	gid, access, refresh := l.grant(t, l.ann)
+	_, bobAccess, bobRefresh := l.grant(t, l.bob)
+	if c, _, _ := l.r.do(t, "GET", "/notes", access, ""); c != 200 || !l.active(t, access) || l.apps(t, l.annTok) != 1 {
+		t.Fatalf("the grant's token before: %d", c)
+	}
+	if c, out := l.refresh(t, bobRefresh); c != 200 {
+		t.Fatalf("a refresh of the rows written by the test: %d %v", c, out) // else the refusal below proves nothing
+	}
+	if c := l.del(t, l.bobTok, "/oauth_grants/"+gid); c != 204 {
+		t.Fatalf("an admin's delete of a grant: %d", c)
+	}
+	if c, _, _ := l.r.do(t, "GET", "/notes", access, ""); c != 401 {
+		t.Errorf("the access token of the deleted grant: %d", c)
+	}
+	if l.active(t, access) {
+		t.Error("the access token is active at /introspect")
+	}
+	if c, out := l.refresh(t, refresh); c != 400 || out["error"] != "invalid_grant" {
+		t.Errorf("the refresh token: %d %v", c, out)
+	}
+	if n := l.apps(t, l.annTok); n != 0 {
+		t.Errorf("the application is still listed: %d", n)
+	}
+	if n := l.live(t, gid); n != 0 {
+		t.Errorf("%d live tokens of the grant", n)
+	}
+	if n := l.r.count(t, `SELECT count(*) FROM oauth_grants WHERE id = '`+gid+`' AND revoked_at IS NOT NULL AND deleted_at IS NOT NULL`); n != 1 {
+		t.Errorf("the grant is not both revoked and deleted: %d", n)
+	}
+	if c, _, _ := l.r.do(t, "GET", "/notes", bobAccess, ""); c != 200 {
+		t.Errorf("another person's grant: %d", c)
+	}
+}
+
+// The delete of a grant through the API is the rows' to allow: an admin with no row is 403 and the grant stands; the person's own row lets them.
+func TestGrantDeleteNeedsRow(t *testing.T) {
+	t.Parallel()
+	l := newLeaving(t)
+	l.rows(t, "", "")
+	gid, access, _ := l.grant(t, l.ann)
+	if c := l.del(t, l.bobTok, "/oauth_grants/"+gid); c != 403 {
+		t.Fatalf("an admin with no row: %d", c)
+	}
+	if c, _, _ := l.r.do(t, "GET", "/notes", access, ""); c != 200 || l.live(t, gid) != 2 {
+		t.Fatalf("the grant after the refusal: %d, %d live", c, l.live(t, gid))
+	}
+	if c := l.del(t, l.annTok, "/oauth_grants/"+gid); c != 204 || l.live(t, gid) != 0 {
+		t.Errorf("the person's own delete: %d, %d live", c, l.live(t, gid))
+	}
+}
+
+// A restore is refused whoever the rows let: a withdrawn consent is made again by the consent page.
+func TestGrantRestoreRefused(t *testing.T) {
+	t.Parallel()
+	l := newLeaving(t)
+	l.rows(t, "", `"delete","restore"`)
+	gid, access, _ := l.grant(t, l.ann)
+	path := "/oauth_grants/" + gid
+	if c := l.del(t, l.bobTok, path); c != 204 {
+		t.Fatalf("delete: %d", c)
+	}
+	_, _, h := l.r.do(t, "GET", path, l.bobTok, "", "Accept", "application/vnd.z0+json")
+	if c, out, _ := l.r.do(t, "POST", path+"/restore", l.bobTok, "", "If-Match", h.Get("ETag")); c != 422 {
+		t.Errorf("restore: %d %v", c, out)
+	}
+	if n := l.r.count(t, `SELECT count(*) FROM oauth_grants WHERE id = '`+gid+`' AND (deleted_at IS NULL OR revoked_at IS NULL)`); n != 0 {
+		t.Error("the grant is live again")
+	}
+	if c, _, _ := l.r.do(t, "GET", "/notes", access, ""); c != 401 {
+		t.Errorf("the token after a refused restore: %d", c)
+	}
+}
+
+// Every other write of the API stays refused, whoever the rows let: a grant is made and changed by the consent page.
+func TestGrantPatchStillRefused(t *testing.T) {
+	t.Parallel()
+	l := newLeaving(t)
+	l.rows(t, "", `"create","update","patch","delete"`)
+	gid, access, _ := l.grant(t, l.ann)
+	path := "/oauth_grants/" + gid
+	_, _, h := l.r.do(t, "GET", path, l.bobTok, "")
+	for name, c := range map[string][3]string{
+		"patch":  {"PATCH", path, `{"scopes":"notes:read notes:write"}`},
+		"put":    {"PUT", path, `{"actor":"` + l.ann + `","client_id":"` + l.client + `","scopes":"notes:write","audience":"` + resource + `","consent_kind":"person"}`},
+		"create": {"POST", "/oauth_grants", `{"actor":"` + l.bob + `","client_id":"x","scopes":"notes:read","audience":"` + resource + `","consent_kind":"person"}`},
+		"clear":  {"PATCH", path, `{"revoked_at":null}`},
+	} {
+		if got, out, _ := l.r.do(t, c[0], c[1], l.bobTok, c[2], "If-Match", h.Get("ETag")); got != 422 {
+			t.Errorf("%s: %d %v", name, got, out)
+		}
+	}
+	if c, _, _ := l.r.do(t, "GET", "/notes", access, ""); c != 200 || l.live(t, gid) != 2 {
+		t.Errorf("the grant after the refused writes: %d, %d live", c, l.live(t, gid))
+	}
+}
+
+// A delete and a refresh of the same grant at once (SERIALIZABLE, each retried): whichever commits first, no token of the grant is live after
+// both.
+func TestRevokeRacesRefresh(t *testing.T) {
+	t.Parallel()
+	l := newLeaving(t)
+	l.rows(t, "", `"delete"`)
+	for i := range 12 {
+		gid, _, refresh := l.grant(t, l.ann)
+		var wg sync.WaitGroup
+		var deleted, refreshed int
+		wg.Go(func() { deleted = l.del(t, l.bobTok, "/oauth_grants/"+gid) })
+		wg.Go(func() { refreshed, _ = l.refresh(t, refresh) })
+		wg.Wait()
+		if deleted != 204 || refreshed != 200 && refreshed != 400 {
+			t.Fatalf("round %d: delete %d, refresh %d", i, deleted, refreshed)
+		}
+		if n := l.live(t, gid); n != 0 {
+			t.Fatalf("round %d: delete %d, refresh %d: %d live tokens of the deleted grant", i, deleted, refreshed, n)
+		}
+	}
+}
+
+// The tokens of a grant end by the trigger on oauth_grants alone: DELETE /apps/{id} ends the grant and the families through it, and with the
+// triggers gone it ends the grant and nothing else.
+func TestEndGrantsOneSource(t *testing.T) {
+	t.Parallel()
+	l := newLeaving(t)
+	l.rows(t, "", "")
+	gid, access, refresh := l.grant(t, l.ann)
+	if c, _, _ := l.r.do(t, "DELETE", "/auth/apps/"+gid, l.annTok, ""); c != 204 {
+		t.Fatalf("DELETE /apps: %d", c)
+	}
+	if c, _, _ := l.r.do(t, "GET", "/notes", access, ""); c != 401 || l.live(t, gid) != 0 {
+		t.Errorf("after DELETE /apps: %d, %d live", c, l.live(t, gid))
+	}
+	if c, out := l.refresh(t, refresh); c != 400 || out["error"] != "invalid_grant" {
+		t.Errorf("the refresh token: %d %v", c, out)
+	}
+	for _, trg := range []string{"oauth_grants_revoked", "oauth_grants_deleted"} {
+		l.r.exec(t, `DROP TRIGGER `+trg+` ON public.oauth_grants`)
+	}
+	gid, access, _ = l.grant(t, l.ann)
+	if c, _, _ := l.r.do(t, "DELETE", "/auth/apps/"+gid, l.annTok, ""); c != 204 {
+		t.Fatalf("DELETE /apps: %d", c)
+	}
+	if n := l.r.count(t, `SELECT count(*) FROM oauth_grants WHERE id = '`+gid+`' AND revoked_at IS NOT NULL`); n != 1 || l.live(t, gid) != 2 {
+		t.Errorf("with no trigger: grant ended %d, %d live tokens (Go must not end them itself)", n, l.live(t, gid))
+	}
+	_ = access
+}

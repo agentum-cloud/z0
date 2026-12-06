@@ -26,8 +26,7 @@ const (
 	accountEnd     = "/account/end"
 	freshBrowser   = `SELECT EXISTS (SELECT 1 FROM identity.token WHERE digest = $1 AND kind = 'browser' AND revoked_at IS NULL AND auth_time > now() - $2::float8 * interval '1 second')` // #nosec G101 -- a SQL query
 	maxApps        = 100                                                                                                                                                                   // ponytail: no paging; a person with 100 connected applications is the case to page
-	withdrawGrant  = `UPDATE oauth_grants SET revoked_at = now(), version = version + 1, updated_at = now(), updated_by = $1 WHERE actor = $1 AND revoked_at IS NULL AND deleted_at IS NULL AND client_id = COALESCE(NULLIF($2::text, ''), client_id) AND id = COALESCE(NULLIF($3::text, '')::uuid, id) RETURNING id::text, client_id`
-	endGrantTokens = `UPDATE identity.token SET revoked_at = now() WHERE revoked_at IS NULL AND (grant_id = $1::uuid OR (actor = $2 AND client_id = $3))`
+	withdrawGrant  = `UPDATE oauth_grants SET revoked_at = now(), version = version + 1, updated_at = now(), updated_by = $1 WHERE actor = $1 AND revoked_at IS NULL AND deleted_at IS NULL AND client_id = COALESCE(NULLIF($2::text, ''), client_id) AND id = COALESCE(NULLIF($3::text, '')::uuid, id)`
 )
 
 // app is one connected application of a person: their grant to a client, as a row of the list.
@@ -76,34 +75,13 @@ func appsOf(ctx context.Context, tx pgx.Tx, actor string) ([]app, error) {
 	return out, rows.Err()
 }
 
-// endGrants ends, in tx, every live grant of actor that the keys match, and every token hanging on each of them (the codes included: a code in
-// flight is refused at its redemption by the grant it reads). The keys are the client (clientID) or the grant (grantID); with neither it matches every
-// grant of the person, so a caller takes care of that (withdrawIf does). It returns how many grants it ended.
+// endGrants ends, in tx, every live grant of actor that the keys match; the trigger identity.grant_ended revokes every token hanging on each of
+// them in the same statement (the codes included: a code in flight is refused at its redemption by the grant it reads), the one place that does.
+// The keys are the client (clientID) or the grant (grantID); with neither it matches every grant of the person, so a caller takes care of that
+// (withdrawIf does). It returns how many grants it ended.
 func endGrants(ctx context.Context, tx pgx.Tx, actor, clientID, grantID string) (int, error) {
-	rows, err := tx.Query(ctx, withdrawGrant, actor, clientID, grantID)
-	if err != nil {
-		return 0, err
-	}
-	type ended struct{ id, client string }
-	var gs []ended
-	for rows.Next() {
-		var g ended
-		if err = rows.Scan(&g.id, &g.client); err != nil {
-			rows.Close()
-			return 0, err
-		}
-		gs = append(gs, g)
-	}
-	rows.Close() // the connection of tx is free for the next statement only now
-	if err = rows.Err(); err != nil {
-		return 0, err
-	}
-	for _, g := range gs {
-		if _, err = tx.Exec(ctx, endGrantTokens, g.id, actor, g.client); err != nil {
-			return 0, err
-		}
-	}
-	return len(gs), nil
+	tag, err := tx.Exec(ctx, withdrawGrant, actor, clientID, grantID)
+	return int(tag.RowsAffected()), err
 }
 
 // withdraw ends one grant of a person, found by its client (clientID) or by its id (grantID: the connected applications), with every token hanging

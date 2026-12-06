@@ -284,9 +284,10 @@ func trunc(s string) string {
 }
 
 // OAuthGrant is the resource of a user's consent to a client, the table oauth_grants: the scopes and the audience the user agreed to. The
-// module writes it (the consent page, a trusted client, a revoke) and no write comes through the API: its Hook refuses all of them. Before it
-// writes one the module asks the rules of the application with [z0.Allowed]: a create by the session's user (the rows of oauth_grant). Reads
-// are for the rows of the policy.
+// module writes it (the consent page, a trusted client, a revoke) and the API writes only a delete: its Hook refuses every other write, a
+// restore included. Before it writes one the module asks the rules of the application with [z0.Allowed]: a create by the session's user (the
+// rows of oauth_grant). Reads and the delete are for the rows of the policy: a delete ends the grant and a trigger (identity.grant_ended)
+// revokes every token of it in the same transaction, so an admin whose row allows it ends another person's consent.
 type OAuthGrant struct{ z0.Schema }
 
 // Fields of a grant.
@@ -301,9 +302,15 @@ func (OAuthGrant) Fields() []z0.Field {
 	}
 }
 
-// Hook refuses every write of the API.
+// Hook lets a delete through (the rows say who may) and refuses every other write of the API.
 func (OAuthGrant) Hook() z0.Hook {
-	return func(context.Context, z0.Request, map[string]any) error {
+	return func(_ context.Context, req z0.Request, _ map[string]any) error {
+		switch req.Op {
+		case z0.OpDelete:
+			return nil
+		case z0.OpRestore:
+			return errors.New("a grant that was ended is not restored: the consent page makes a new one")
+		}
 		return errors.New("a grant is made by the consent page of the provider, not here")
 	}
 }
