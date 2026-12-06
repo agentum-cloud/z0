@@ -512,35 +512,6 @@ func TestAMovePlusAnEditIsHeldToThePatchScope(t *testing.T) {
 	})
 }
 
-// Shaped denies the move pay unless the rule is asked a patch whose New holds the value the move ends in.
-type Shaped struct{ Schema }
-
-func (Shaped) Fields() []Field {
-	return []Field{Enum("status").Values("new", "paid").Default("new")}
-}
-func (Shaped) Moves() []Move { return []Move{MoveTo("pay", "status", "paid").From("new")} }
-func (Shaped) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		if req.Move == "pay" && (req.Op != OpPatch || req.New["status"] != "paid") {
-			return Deny(), nil
-		}
-		return Allow(), nil
-	}
-}
-
-// TestTheProbeAsksAMoveAsItsPatch: the control of a move is asked with the write it would make: a patch, New = Old plus the move's To.
-func TestTheProbeAsksAMoveAsItsPatch(t *testing.T) {
-	_, ts := memoryApp(t, []Interface{Shaped{}})
-	_, _, b := hdo(t, "POST", ts.URL+"/shapeds", `{}`)
-	one := ts.URL + "/shapeds/" + idOf(t, b)
-	if got := strings.Join(controlNamesOf(t, one), " "); !strings.Contains(got, "pay") {
-		t.Errorf("the controls of a new record: %s", got)
-	}
-	if c, _, b := hdo(t, "POST", one+"/pay", "", "If-Match", `"1"`); c != http.StatusOK {
-		t.Errorf("pay: %d %s", c, b)
-	}
-}
-
 // Two resources whose moves make one operationId, and a move whose id is the list operation of a resource.
 type (
 	FooBarBaz struct{ Schema }

@@ -4,7 +4,6 @@
 package z0
 
 import (
-	"context"
 	"strings"
 	"testing"
 )
@@ -14,24 +13,18 @@ type Ticket struct{ Schema }
 
 func (Ticket) Fields() []Field { return []Field{Int("amount")} }
 
-func (Ticket) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		switch req.Actor {
-		case "lt":
-			return Allow(Lt("amount", 10)), nil
-		case "lte":
-			return Allow(Lte("amount", 10)), nil
-		case "gt":
-			return Allow(Gt("amount", 10)), nil
-		case "gte":
-			return Allow(Gte("amount", 10)), nil
-		case "owner":
-			return Allow(Eq("created_by", "owner")), nil
-		case "all":
-			return Allow(), nil
-		}
-		return Deny(), nil
+// ticketRows: each actor named by a range gets the tickets in it, "owner" the tickets it created (and may create), "all" every ticket, any
+// other actor nothing.
+func ticketRows() string {
+	of := func(actor, scope string) string {
+		return `{"key":"` + actor + `","when":{"all":[{"field":"$actor.id","eq":"` + actor + `"},` + scope + `]},"then":{"effect":"allow"}}`
 	}
+	rng := func(op string) string { return `{"field":"amount","` + op + `":10}` }
+	return "[" + strings.Join([]string{
+		of("lt", rng("lt")), of("lte", rng("lte")), of("gt", rng("gt")), of("gte", rng("gte")),
+		of("owner", `{"any":[{"field":"$request.action","eq":"create"},{"field":"created_by","eq":"owner"}]}`),
+		of("all", `{"field":"$request.action","ne":null}`),
+	}, ",") + "]"
 }
 
 func TestRangesAndTheOwnerInAScope(t *testing.T) {

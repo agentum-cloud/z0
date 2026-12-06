@@ -4,7 +4,6 @@
 package z0
 
 import (
-	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -19,17 +18,11 @@ func (Slipnote) Fields() []Field {
 	return []Field{String("title").MaxLen(30), String("approver").MaxLen(20).Optional().Filter()}
 }
 
-func (Slipnote) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		switch {
-		case req.Actor == "":
-			return Deny(), nil
-		case req.Op == OpGet || req.Op == OpList:
-			return Allow(Unless(All(), Any(Eq("created_by", req.Actor), Eq("approver", req.Actor)))), nil
-		}
-		return Allow(), nil
-	}
-}
+// slipnoteRows: a reader is denied the record they created or approve (an OR of two atoms, NULL where the approver is empty), a signed-in
+// actor does the rest.
+const slipnoteRows = `[{"key":"not-mine","when":{"all":[{"field":"$request.action","in":["get","list"]},` +
+	`{"any":[{"field":"created_by","eq":{"ref":"$actor.id"}},{"field":"approver","eq":{"ref":"$actor.id"}}]}]},"then":{"effect":"deny"}},` +
+	`{"key":"signed-in","when":{"field":"$actor.present","eq":true},"then":{"effect":"allow"}}]`
 
 // A get and a list give the same answer for every record: a deny that is an OR of two atoms keeps what is definitely not denied, and a
 // record whose deny field is empty is denied.

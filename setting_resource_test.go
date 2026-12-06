@@ -136,9 +136,6 @@ type HidOvr struct{ Schema }
 func (HidOvr) Fields() []Field {
 	return []Field{String("key").MaxLen(100).Unique(), String("value").MaxLen(100), Enum("status").Values("active", "off").Default("active"), Bool("redacted").Default(true)}
 }
-func (HidOvr) Policy() Rule {
-	return func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
-}
 
 // At New, core stamps each row's redacted from the declaration of its key now (a qualified row by its base key): a row stored while the
 // key was open is redacted once a release marks the key Redacted or no longer declares it, and open again under a release that declares
@@ -149,7 +146,7 @@ func TestNewStampsRedactedFromTheDeclarationNow(t *testing.T) {
 	hidden := &Setting[string]{Key: "t.net.hosts", Default: "a", OneOf: []string{"a"}, Live: true, Redacted: true}
 	schemas := []Interface{HidOvr{}}
 	var out, errs syncBuffer
-	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &out, &errs, schemas, WithSettingsResource("hid_ovrs")); code != 0 {
+	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &out, &errs, schemas, append(allowAllSeed(schemas), WithSettingsResource("hid_ovrs"))...); code != 0 {
 		t.Fatalf("ddl: %d %s", code, errs.String())
 	}
 	exec(t, u, out.String())
@@ -159,7 +156,7 @@ func TestNewStampsRedactedFromTheDeclarationNow(t *testing.T) {
 	}
 	t.Cleanup(pool.Close)
 	release := func(decls ...AnySetting) *httptest.Server {
-		opts := []Option{WithPool(pool), WithSettingsResource("hid_ovrs")}
+		opts := append(allowAllSeed(schemas), WithPool(pool), WithSettingsResource("hid_ovrs"))
 		if len(decls) > 0 {
 			opts = append(opts, WithSettings(decls...))
 		}
@@ -193,7 +190,7 @@ func TestNewStampsRedactedFromTheDeclarationNow(t *testing.T) {
 func TestAStaleOpenStampOfARedactedKeyHidesTheValue(t *testing.T) {
 	hidden := &Setting[string]{Key: "t.net.hosts", Default: "a", OneOf: []string{"a", "b"}, Live: true, Redacted: true}
 	open := &Setting[string]{Key: "t.net.port", Default: "a", OneOf: []string{"a", "b"}, Live: true}
-	a, err := New([]Interface{HidOvr{}}, InMemory(), WithSettingsResource("hid_ovrs"), WithSettings(hidden, open))
+	a, err := New([]Interface{HidOvr{}}, append(allowAllSeed([]Interface{HidOvr{}}), InMemory(), WithSettingsResource("hid_ovrs"), WithSettings(hidden, open))...)
 	if err != nil {
 		t.Fatal(err)
 	}
