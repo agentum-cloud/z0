@@ -520,7 +520,7 @@ func (m *Module) issueCode(ctx context.Context, id string, bs bsession) (loc str
 // new ones, at the kind of the consent) at the transaction's now(). No answer, or a no, writes nothing (errNotAllowed).
 func (m *Module) writeGrant(ctx context.Context, bs bsession, c client, scopes, aud []string) error {
 	actor, clientID, audience := bs.actor, c.id, strings.Join(aud, " ")
-	kind := z0.NarrowKind(z0.ParseKind(c.ceiling), bs.kind)
+	kind := consentKind(c, bs)
 	return m.serializable(ctx, false, func(tx pgx.Tx) error {
 		var gs string
 		switch err := tx.QueryRow(ctx, `SELECT scopes FROM oauth_grants WHERE actor = $1 AND client_id = $2 AND audience = $3 AND revoked_at IS NULL AND deleted_at IS NULL`,
@@ -545,6 +545,11 @@ func (m *Module) writeGrant(ctx context.Context, bs bsession, c client, scopes, 
 			actor, clientID, strings.Join(written, " "), audience, string(kind))
 		return e
 	})
+}
+
+// consentKind is the kind a consent is given at: what the client may act as, narrowed to what the session is.
+func consentKind(c client, bs bsession) z0.Kind {
+	return z0.NarrowKind(z0.ParseKind(c.ceiling), bs.kind)
 }
 
 // recordScopes is the scopes of the record a consent writes for a resource: the scopes the live grant of it holds that the client may still
@@ -706,7 +711,7 @@ func (m *Module) showConsent(w http.ResponseWriter, r *http.Request, id string, 
 		busyPage(w, err)
 		return
 	}
-	m.page(w, r, Page{Name: "consent", Status: http.StatusOK, Request: id, CSRF: csrf(w), Client: c.name, Acts: kindWords(c.ceiling), Scopes: words(scopes), Audience: a.audience, Lifetime: m.lifetimeWords(r.Context(), c, scopes),
+	m.page(w, r, Page{Name: "consent", Status: http.StatusOK, Request: id, CSRF: csrf(w), Client: c.name, Acts: kindWords(c.ceiling), Scopes: words(scopes), Audience: a.audience, Lifetime: m.lifetimeWords(r.Context(), c, scopes), Kind: string(consentKind(c, bs)),
 		Host: clientHost(c), RedirectHost: redirectHost(a.redirect), SelfRegistered: c.source != sourceStatic, LocalOnly: c.source != sourceStatic && localOnly(c.redirects)})
 }
 
@@ -799,6 +804,12 @@ func (m *Module) consentSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	case r.PostFormValue("decision") != "approve":
 		errorPage(w, http.StatusBadRequest, "the form is not valid: go back and try again")
+		return
+	}
+	// the page named the scopes at the kind it showed (askedScopes): at another kind the person has not seen what the grant would hold, so
+	// they see the page again and nothing is written (a form with no kind is an application's own page that does not carry it)
+	if shown := r.PostFormValue("kind"); shown != "" && shown != string(consentKind(c, bs)) {
+		m.showConsent(w, r, id, bs)
 		return
 	}
 	switch err := m.writeGrant(r.Context(), bs, c, a.scopes, a.audience); {
