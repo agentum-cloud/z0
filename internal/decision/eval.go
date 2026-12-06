@@ -98,7 +98,7 @@ func FactsOf(req model.Request, cr Credential) Facts {
 		}
 	}
 	for _, a := range req.Writers {
-		for _, id := range []string{a.Actor, a.Via} {
+		for _, id := range append([]string{a.Actor}, model.ViaIDs(a.Via)...) { // a run's Via is a chain: every id of it wrote
 			if id != "" {
 				f.writers = append(f.writers, id)
 			}

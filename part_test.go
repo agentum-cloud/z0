@@ -67,7 +67,7 @@ func (DraftLine) Edges() []Edge   { return []Edge{To("draft", Draft{}).Part()} }
 func asActor(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if a := r.Header.Get("X-Actor"); a != "" {
-			r = r.WithContext(model.WithActor(r.Context(), model.Actor{ID: a, Via: r.Header.Get("X-Via")}))
+			r = r.WithContext(model.WithActor(r.Context(), model.Actor{ID: a, Via: strings.ReplaceAll(r.Header.Get("X-Via"), ",", model.ViaSep)})) // a comma is the separator of a chain: a header cannot hold it
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -631,6 +631,18 @@ func TestTheStrictRuleOfTheExample(t *testing.T) {
 		patchNow(t, u, "carol", "/folios/"+f, `{"status":"submitted"}`, 200)
 		patchNow(t, u, "ana", "/folios/"+f, `{"status":"approved"}`, 403)
 		patchNow(t, u, "dan", "/folios/"+f, `{"status":"approved"}`, 200)
+	})
+}
+
+// A run acts through a chain (the agent and the person it acted for): its write makes every id of the chain a writer, so the person who had the
+// agent start the flow may not approve what the flow wrote (the set holds `bot` and `ana`, never the one string "bot\x1eana").
+func TestTheChainOfARunIsInTheWriters(t *testing.T) {
+	onEachStoreAs(t, folioSchemas, func(t *testing.T, u string, _ model.Store, _ string) {
+		chain := []string{"X-Via", "bot,ana"}
+		f := partID(t, as(t, u, "flow", "POST", "/folios", `{"title":"t"}`, 201, chain...))
+		as(t, u, "flow", "PATCH", "/folios/"+f, `{"status":"submitted"}`, 200, append(chain, "If-Match", etag(1))...)
+		patchNow(t, u, "ana", "/folios/"+f, `{"status":"approved"}`, 403) // she is in the chain of the flow that wrote it
+		patchNow(t, u, "carol", "/folios/"+f, `{"status":"approved"}`, 200)
 	})
 }
 

@@ -190,11 +190,12 @@ func TestCompileTheWritersCellIsJudgedInGoOnWritesOnly(t *testing.T) {
 		return z0.Request{Resource: "order", Op: z0.OpUpdate, Move: "pay", Actor: actor, Via: via, Kind: z0.KindPerson, Writers: writers}
 	}
 	for name, r := range map[string]z0.Request{
-		"the requester wrote it":       pay("mona", "", z0.Author{Actor: "mona"}),
-		"the agent behind wrote it":    pay("bob", "mona", z0.Author{Actor: "mona"}),
-		"a writer made it through bob": pay("mona", "", z0.Author{Actor: "clara", Via: "mona"}),
-		"no recorded writer":           pay("mona", ""),
-		"no requester":                 {Resource: "order", Op: z0.OpUpdate, Move: "pay", Writers: []z0.Author{{Actor: "clara"}}},
+		"the requester wrote it":        pay("mona", "", z0.Author{Actor: "mona"}),
+		"the agent behind wrote it":     pay("bob", "mona", z0.Author{Actor: "mona"}),
+		"a writer made it through bob":  pay("mona", "", z0.Author{Actor: "clara", Via: "mona"}),
+		"a run's write through a chain": pay("mona", "", z0.Author{Actor: "flow", Via: "bot\x1emona"}), // the chain of a run: the agent and the person it acted for
+		"no recorded writer":            pay("mona", ""),
+		"no requester":                  {Resource: "order", Op: z0.OpUpdate, Move: "pay", Writers: []z0.Author{{Actor: "clara"}}},
 	} {
 		a, err := d.Eval(cat, nil, r, decision.Credential{}, nil)
 		_, tr, err2 := c.Decide(r, decision.Credential{})
