@@ -497,7 +497,7 @@ func TestPadWroteIssuesWhatWroteIssues(t *testing.T) {
 // the request names as it is. Counted, never timed.
 func TestPadWroteGivesEveryDeclaredField(t *testing.T) {
 	var seen matchSeen
-	titled :=WithHandler(Handler{Name: "titled", Func: (&sink{}).handle, Resources: []string{"beacon"}, Match: func(ctx context.Context, r Request) []string {
+	titled := WithHandler(Handler{Name: "titled", Func: (&sink{}).handle, Resources: []string{"beacon"}, Match: func(ctx context.Context, r Request) []string {
 		seen.add(r)
 		if _, ok := r.New["title"]; ok { // one statement more only when the key is present
 			if _, err := ReaderFrom(ctx).List("beacon", 1); err != nil {
