@@ -39,11 +39,13 @@ func answersItsOutputSchema(t *testing.T, schema Interface, batch string) {
 		"create_purchase": `{"status":"new","note":"n"}`, "update_purchase": `{"status":"new","note":"m"}`, "patch_purchase": `{"note":"p"}`,
 		"cancel_purchase": `{"cancel_reason":"late"}`, "reopen_purchase": `{"status":"paid"}`,
 		"create_docket": `{"state":"open","title":"t"}`, "update_docket": `{"state":"open","title":"u"}`, "patch_docket": `{"title":"p"}`,
-		"patch_decision": `{"title":"p"}`, "patch_decision_version": `{"reason":"p"}`,
+		"patch_decision": `{"title":"p"}`, "patch_decision_version": `{"reason":"p"}`, "patch_flow": `{"title":"p"}`, "patch_flow_version": `{"definition":{"steps":[]}}`,
 	}
 	// the hooks of core's decision rows refuse these whatever the rule says: an approval never changes and a withdrawn one is not
 	// restored, a version is retired only by the activation of another
-	refused := []string{"update_decision_approval", "patch_decision_approval", "restore_decision_approval", "retire_decision_version"}
+	refused := []string{"update_decision_approval", "patch_decision_approval", "restore_decision_approval", "retire_decision_version", "retire_flow_version"}
+	// the runs, steps and waits are written by the flow engine alone: no client makes the record an operation starts from
+	engineWritten := []string{"flow_run", "flow_step", "flow_wait"}
 	table := `{"hit":"FIRST","outputs":[{"name":"n","type":"int"}],"default":{"n":7},"rows":[]}`
 	open := WithDecisionTables([]string{"ann"})                  // core's decision rows are the owner's, who is the actor of every request (ann, below); the schema's rows for the rest
 	ann := WithMiddleware(func(next http.Handler) http.Handler { // the hooks of the decision rows ask the rule for an actor; a person (core's table refuses an approval of any other kind)
@@ -53,7 +55,7 @@ func answersItsOutputSchema(t *testing.T, schema Interface, batch string) {
 	})
 	onBothStores(t, func(t *testing.T, mk appMaker) {
 		{
-			_, ts := mk(t, schemas, open, ann)
+			_, ts := mk(t, schemas, open, ann, withOpenFlowRules("flow", "flow_version"))
 			base := ts.URL
 			call := func(method, path, body string, h ...string) (int, http.Header, string) {
 				t.Helper()
@@ -80,6 +82,10 @@ func answersItsOutputSchema(t *testing.T, schema Interface, batch string) {
 					return `{"decision_id":"` + post("/decisions", creating("decision")) + `","status":"draft","table":` + table + `}`
 				case "decision_approval":
 					return `{"decision_version_id":"` + post("/decision_versions", creating("decision_version")) + `","record_version":1}`
+				case "flow":
+					return fmt.Sprintf(`{"name":"f%d"}`, made)
+				case "flow_version":
+					return `{"flow_id":"` + post("/flows", creating("flow")) + `","status":"draft","definition":{"steps":[]}}`
 				}
 				return bodies["create_"+res]
 			}
@@ -90,7 +96,7 @@ func answersItsOutputSchema(t *testing.T, schema Interface, batch string) {
 				return []string{"If-Match", h.Get("ETag")}
 			}
 			for _, op := range ops {
-				if slices.Contains(refused, op.ID) {
+				if slices.Contains(refused, op.ID) || slices.Contains(engineWritten, op.Resource) {
 					continue
 				}
 				// a fresh record of the resource, brought to the state the operation starts from
@@ -123,9 +129,9 @@ func answersItsOutputSchema(t *testing.T, schema Interface, batch string) {
 				switch op.ID {
 				case "batch":
 					body = batch
-				case "create_decision", "create_decision_version", "create_decision_approval":
+				case "create_decision", "create_decision_version", "create_decision_approval", "create_flow", "create_flow_version":
 					body = creating(op.Resource)
-				case "update_decision", "update_decision_version": // a PUT of what it was made with
+				case "update_decision", "update_decision_version", "update_flow", "update_flow_version": // a PUT of what it was made with
 					body = setup
 				case "evaluate_decision": // a version of the decision, on what the body gives
 					body = `{"version_id":"` + post("/decision_versions", `{"decision_id":"`+id+`","status":"draft","table":`+table+`}`) + `"}`

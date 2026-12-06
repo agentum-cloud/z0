@@ -51,17 +51,17 @@ request (403 `forbidden`), over REST, the batch, MCP and the named moves alike, 
 every start says so with lines on stderr naming the closed resources; a test of z0 produces them:
 
 ```text
-z0: closed, no rule: invoices, decisions, decision_versions, decision_approvals
+z0: closed, no rule: invoices, decisions, decision_versions, decision_approvals, flows, flow_versions, flow_runs, flow_steps, flow_waits
   every request to them is refused; to open them write a permission table for each (docs/policy.md, "Closed by default"; `<app> init --owner OWNER` puts the first tables in force)
 ```
 
-Core's three decision resources are named too: they are closed until a table of theirs is in force. `ddl`, `migrate` and `generate` serve
+Core's own resources (the three decision resources and the five flow resources) are named too: they are closed until a table of theirs is in force. `ddl`, `migrate` and `generate` serve
 nothing and print nothing. A table that denies refuses as well: an application opts in resource by resource, and a forgotten one is
 closed, not open. There is no switch that opens a resource with no table (`WithUnsafeOpenAccess` is removed, CHANGELOG). An app with a
 table on some resources prints the same lines for the ones with none, for example:
 
 ```text
-z0: closed, no rule: customers, decisions, decision_versions, decision_approvals
+z0: closed, no rule: customers, decisions, decision_versions, decision_approvals, flows, flow_versions, flow_runs, flow_steps, flow_waits
   every request to them is refused; to open them write a permission table for each (docs/policy.md, "Closed by default"; `<app> init --owner OWNER` puts the first tables in force)
 ```
 

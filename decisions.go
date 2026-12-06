@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	dec "github.com/agentum-cloud/z0/internal/decision"
+	fl "github.com/agentum-cloud/z0/internal/flow"
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
@@ -86,7 +87,7 @@ func (decisionApproval) Indexes() []Index {
 }
 
 // coreSchemas are the schema types core declares for every app, after the app's own.
-var coreSchemas = []Interface{decision{}, decisionVersion{}, decisionApproval{}}
+var coreSchemas = []Interface{decision{}, decisionVersion{}, decisionApproval{}, flow{}, flowVersion{}, flowRun{}, flowStep{}, flowWait{}}
 
 // WithDecisionTables wires what core does not yet do itself of the decision tables (Experimental): at start,
 // while the app has never had a decision, the first tables of the three decision resources for the actor ids owners (empty ids are
@@ -151,7 +152,7 @@ func WithOwnerLookup(f func(ctx context.Context, arg string) (id string, created
 // judged is rs with core's judge: the hooks of the three decision resources and the evaluate row of decision, and the judge as the one rule of every resource: with no table in
 // force a resource is closed.
 func (c *config) judged(rs []model.Resource) []model.Resource {
-	j := dec.New(rs, dec.Core{
+	core := dec.Core{
 		Credential: func(ctx context.Context) (dec.Credential, bool) {
 			p, ok := PrincipalFrom(ctx)
 			if !ok {
@@ -167,12 +168,13 @@ func (c *config) judged(rs []model.Resource) []model.Resource {
 			req.Actor, req.Kind = "", ""
 			return Allowed(ctx, req, p)
 		},
-	}, c.decisions)
+	}
+	j := dec.New(rs, core, c.decisions)
 	c.judge = j
 	if dec.Assembled != nil {
 		dec.Assembled(j)
 	}
-	out := j.Hooks(rs)
+	out := fl.Hooks(j.Hooks(rs), core.Allowed)
 	for i := range out {
 		out[i].Policy = j.Rules(out[i].Name)
 	}

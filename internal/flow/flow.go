@@ -1,0 +1,84 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+// Package flow is the flow engine of core: the five resources a flow is kept in (docs/flow-engine-draft.md §2), their hooks, and the
+// definition a version is saved with. The resources are declared in the root package, closed until a permission table opens them.
+package flow
+
+import (
+	"slices"
+
+	"github.com/agentum-cloud/z0/internal/model"
+)
+
+// The five resources of the flow engine.
+const (
+	ResFlow    = "flow"
+	ResVersion = "flow_version"
+	ResRun     = "flow_run"
+	ResStep    = "flow_step"
+	ResWait    = "flow_wait"
+)
+
+// HandlerName is the Name of the outbox handler of the engine: the one writer of the runs, the steps and the waits. A write is the engine's own
+// bookkeeping when it comes through the api of that handler (Request.Internal set and Request.Handler this name).
+const HandlerName = "z0_flow"
+
+// The statuses of a run. A run is live while it is running, paused, incident or compensating.
+const (
+	RunRunning      = "running"
+	RunPaused       = "paused"
+	RunIncident     = "incident"
+	RunCompensating = "compensating"
+	RunDone         = "done"
+	RunCompensated  = "compensated"
+	RunTerminated   = "terminated"
+)
+
+// LiveRun are the statuses of a run that still counts against the one live run of a flow and a record.
+var LiveRun = []string{RunRunning, RunPaused, RunIncident, RunCompensating}
+
+// The statuses of a step.
+const (
+	StepActive      = "active"
+	StepCompleted   = "completed"
+	StepSkipped     = "skipped"
+	StepFailed      = "failed"
+	StepCompensated = "compensated"
+)
+
+// The statuses of a wait, and the two kinds of its deadline.
+const (
+	WaitWaiting   = "waiting"
+	WaitMatched   = "matched"
+	WaitTimeout   = "timeout"
+	WaitCancelled = "cancelled"
+	WaitGone      = "gone"
+
+	DeadlineDuration = "duration"
+	DeadlineInstant  = "instant"
+)
+
+// OneLiveRun is the unique index of the runs: one live run of a flow for a record, among the runs that ask for it (one_per_record).
+func OneLiveRun() model.Partial {
+	return model.Partial{
+		Name:    "flow_runs_one_live_key",
+		Columns: []string{"flow_id", "record_id"},
+		Unique:  true,
+		Where:   "((" + model.LiveSQL + ") AND one_per_record AND (status = ANY (ARRAY['running'::text, 'paused'::text, 'incident'::text, 'compensating'::text])))",
+		Holds: func(r model.Record) bool {
+			s, _ := r["status"].(string)
+			return r["one_per_record"] == true && slices.Contains(LiveRun, s)
+		},
+	}
+}
+
+// WaitingOn is the index that answers "which runs wait for this record": the rows still waiting, by resource and target.
+func WaitingOn() model.Partial {
+	return model.Partial{
+		Name:    "flow_waits_waiting_idx",
+		Columns: []string{"resource", "target_id"},
+		Where:   "(status = 'waiting'::text)",
+		Holds:   func(r model.Record) bool { return r["status"] == WaitWaiting },
+	}
+}

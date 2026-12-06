@@ -16,8 +16,8 @@ func TestOperationsListsTheCatalogueOfPurchase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ops) != 12+22 || ops[0].ID != "batch" || ops[0].Scope != "" || ops[0].Effect != EffectWrite || !ops[0].Idempotent { // with core's 22
-		t.Fatalf("want batch first among 12+22 operations, got %d: %+v", len(ops), ops[0])
+	if len(ops) != 12+22+43 || ops[0].ID != "batch" || ops[0].Scope != "" || ops[0].Effect != EffectWrite || !ops[0].Idempotent { // with core's 22 of the decisions and 43 of the flows
+		t.Fatalf("want batch first among 12+22+43 operations, got %d: %+v", len(ops), ops[0])
 	}
 	if !slices.IsSortedFunc(ops, func(a, b Operation) int { return strings.Compare(a.Path+" "+a.Method, b.Path+" "+b.Method) }) {
 		t.Errorf("the operations are not in the order of the OpenAPI paths")
@@ -80,9 +80,9 @@ func TestOperationsListsTheCatalogueOfPurchase(t *testing.T) {
 	}
 }
 
-// coreResource says whether name is one of core's three decision resources, which every app has.
+// coreResource says whether name is one of core's eight resources, the decision tables and the flows, which every app has.
 func coreResource(name string) bool {
-	return slices.Contains([]string{"decision", "decision_version", "decision_approval"}, name)
+	return slices.Contains([]string{"decision", "decision_version", "decision_approval", "flow", "flow_version", "flow_run", "flow_step", "flow_wait"}, name)
 }
 
 func mustOp(t *testing.T, ops []Operation, id string) Operation {
@@ -161,6 +161,22 @@ func TestTheRowSaysItsOpAndResult(t *testing.T) {
 		"retire_decision_version": {OpPatch, ResultRecord, "decision_versions:retire"},
 		"list_decision_approvals": {OpList, ResultPage, "decision_approvals:read"}, "get_decision_approval": {OpGet, ResultRecord, "decision_approvals:read"},
 		"create_decision_approval": {OpCreate, ResultRecord, "decision_approvals:create"}, "delete_decision_approval": {OpDelete, ResultNone, "decision_approvals:delete"},
+	}
+	// core's five flow resources, in every app: the seven rows of a resource, and the moves of a version and of a run
+	for _, r := range []struct {
+		name, plural string
+		moves        []string
+	}{
+		{"flow", "flows", nil}, {"flow_version", "flow_versions", []string{"activate", "discard", "retire"}},
+		{"flow_run", "flow_runs", []string{"retry", "pause", "resume", "compensate", "terminate"}}, {"flow_step", "flow_steps", nil}, {"flow_wait", "flow_waits", nil},
+	} {
+		want["list_"+r.plural], want["get_"+r.name] = row{OpList, ResultPage, r.plural + ":read"}, row{OpGet, ResultRecord, r.plural + ":read"}
+		want["create_"+r.name], want["update_"+r.name] = row{OpCreate, ResultRecord, r.plural + ":create"}, row{OpUpdate, ResultRecord, r.plural + ":update"}
+		want["patch_"+r.name], want["delete_"+r.name] = row{OpPatch, ResultRecord, r.plural + ":update"}, row{OpDelete, ResultNone, r.plural + ":delete"}
+		want["restore_"+r.name] = row{OpRestore, ResultRecord, r.plural + ":restore"}
+		for _, m := range r.moves {
+			want[m+"_"+r.name] = row{OpPatch, ResultRecord, r.plural + ":" + m}
+		}
 	}
 	if len(ops) != len(want) {
 		t.Errorf("%d rows, want %d", len(ops), len(want))

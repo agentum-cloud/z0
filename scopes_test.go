@@ -91,6 +91,14 @@ func TestTheScopeNamesComeFromTheSchema(t *testing.T) {
 		"decision_versions:read", "decision_versions:create", "decision_versions:update", "decision_versions:delete", "decision_versions:restore",
 		"decision_versions:activate", "decision_versions:discard", "decision_versions:retire",
 		"decision_approvals:read", "decision_approvals:create", "decision_approvals:update", "decision_approvals:delete", "decision_approvals:restore",
+		// core's five flow resources
+		"flows:read", "flows:create", "flows:update", "flows:delete", "flows:restore",
+		"flow_versions:read", "flow_versions:create", "flow_versions:update", "flow_versions:delete", "flow_versions:restore",
+		"flow_versions:activate", "flow_versions:discard", "flow_versions:retire",
+		"flow_runs:read", "flow_runs:create", "flow_runs:update", "flow_runs:delete", "flow_runs:restore",
+		"flow_runs:retry", "flow_runs:pause", "flow_runs:resume", "flow_runs:compensate", "flow_runs:terminate",
+		"flow_steps:read", "flow_steps:create", "flow_steps:update", "flow_steps:delete", "flow_steps:restore",
+		"flow_waits:read", "flow_waits:create", "flow_waits:update", "flow_waits:delete", "flow_waits:restore",
 	}
 	if err != nil || !slices.Equal(got, want) {
 		t.Errorf("the scopes: %v, %v; want %v", got, err, want)

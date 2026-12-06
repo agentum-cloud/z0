@@ -1,0 +1,95 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package flow
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/versionlife"
+)
+
+// Spec is the version life of a flow: the frame the decision tables use too. allowed is the question of core's rules (the Allowed of the
+// judge), asked first of a create so a caller with no right is told nothing about the flows there are.
+func Spec(allowed func(context.Context, model.Request) error) versionlife.Spec {
+	return versionlife.Spec{
+		Parent: ResFlow, Version: ResVersion, ParentKey: "flow_id", Pointer: "active_version_id",
+		Frozen: []string{"definition", "flow_id"}, Server: []string{"trigger_type"},
+		MayCreate: func(ctx context.Context, req model.Request, rec map[string]any) error {
+			return versionlife.MayCreate(ctx, allowed, req, rec)
+		},
+	}
+}
+
+// Hooks is rs with the hooks of the five flow resources; every other resource is left as it is.
+func Hooks(rs []model.Resource, allowed func(context.Context, model.Request) error) []model.Resource {
+	spec := Spec(allowed)
+	out := make([]model.Resource, len(rs))
+	for i, r := range rs {
+		switch r.Name {
+		case ResFlow:
+			r.Hook = func(ctx context.Context, req model.Request, rec map[string]any) error {
+				if req.Op == model.OpDelete || req.Op == model.OpRestore {
+					return nil
+				}
+				if err := spec.MayCreate(ctx, req, rec); err != nil {
+					return err
+				}
+				return spec.GuardPointer(req, rec)
+			}
+		case ResVersion:
+			r.Hook = spec.VersionHook
+		case ResRun:
+			r.Hook = runHook(spec.MayCreate)
+		case ResStep, ResWait:
+			r.Hook = engineOnly(spec.MayCreate)
+		}
+		out[i] = r
+	}
+	return out
+}
+
+// isEngine says req is the engine's own bookkeeping: made through the api of its handler, which only core hands out.
+func isEngine(req model.Request) bool { return req.Internal && req.Handler == HandlerName }
+
+// hook is a Hook of a resource only the engine writes. A create is first asked of the rules (mayCreate), as core's other create hooks do, so a
+// caller with no right is told by the rule, not by this refusal, that the resource is there.
+type hook = func(context.Context, model.Request, map[string]any) error
+
+func engineOnly(mayCreate hook) hook {
+	return func(ctx context.Context, req model.Request, rec map[string]any) error {
+		if isEngine(req) {
+			return nil
+		}
+		if err := mayCreate(ctx, req, rec); err != nil {
+			return err
+		}
+		return fmt.Errorf("%s is written by the flow engine alone: a client reads it", req.Resource)
+	}
+}
+
+// runServer are the fields of a run that no client writes, not even with a move: the move changes the status and nothing else.
+var runServer = []string{"flow_id", "flow_version_id", "input", "started_by", "trigger_key", "record_id", "one_per_record", "node", "paused_at"}
+
+// runHook lets the engine write a run, and a client only a move of one that already exists (retry, pause, resume, compensate, terminate:
+// who may is a row of the permission table of flow_runs), which changes its status and nothing else.
+func runHook(mayCreate hook) hook {
+	refuse := engineOnly(mayCreate)
+	return func(ctx context.Context, req model.Request, rec map[string]any) error {
+		if isEngine(req) {
+			return nil
+		}
+		if req.Old == nil || req.Move == "" || req.Op != model.OpUpdate && req.Op != model.OpPatch {
+			return refuse(ctx, req, rec)
+		}
+		for _, k := range runServer {
+			if !versionlife.SameJSON(req.Old[k], rec[k]) {
+				return errors.New(k + ": a move changes the status of a run and nothing else")
+			}
+		}
+		return nil
+	}
+}

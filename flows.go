@@ -1,0 +1,130 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package z0
+
+import (
+	fl "github.com/agentum-cloud/z0/internal/flow"
+	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/versionlife"
+)
+
+// The flow engine's five resources are core's, as the decision tables are: a flow, the versions of its definition, the runs of a version, the
+// steps of a run and the waits of a run (docs/flow-engine-draft.md §2). The permission table in force of a resource judges it; one with none is
+// closed. The hooks are in internal/flow and are set at assembly with the judge's.
+
+// flow is the name of a flow and the version in force.
+type flow struct{ Schema }
+
+// Fields lists the flow.
+func (flow) Fields() []Field {
+	return []Field{
+		String("name").MinLen(1).MaxLen(63).Unique().Filter(),
+		String("title").MaxLen(120).Optional(),
+		String("description").MaxLen(2000).Optional(),
+		String("active_version_id").MaxLen(36).Optional().Comment("The version in force; only an activation writes it."),
+	}
+}
+
+// flowVersion is one version of the definition of a flow.
+type flowVersion struct{ Schema }
+
+// Fields lists the version.
+func (flowVersion) Fields() []Field {
+	return []Field{
+		JSON("definition").Comment("The flow as data: trigger, steps."),
+		String("trigger_type").MaxLen(100).Optional().Filter().Comment("The operation event the definition is triggered by, <resource>.<op|move>; written by the save, never by a client."),
+		Enum("status").Values(versionlife.StatusDraft, versionlife.StatusActive, versionlife.StatusRetired, versionlife.StatusDiscarded).Default(versionlife.StatusDraft).Strict().Filter(),
+	}
+}
+
+// Edges: the flow the version is of.
+func (flowVersion) Edges() []Edge { return []Edge{To("flow", flow{}).Immutable()} }
+
+// Moves are activate, discard and retire; retire is only a step of an activation.
+func (flowVersion) Moves() []Move {
+	return []Move{
+		MoveTo("activate", "status", versionlife.StatusActive).From(versionlife.StatusDraft, versionlife.StatusRetired),
+		MoveTo("discard", "status", versionlife.StatusDiscarded).From(versionlife.StatusDraft),
+		MoveTo("retire", "status", versionlife.StatusRetired).From(versionlife.StatusActive),
+	}
+}
+
+// flowRun is one run of a version. A client reads it and asks the moves; the engine writes it.
+type flowRun struct{ Schema }
+
+// Fields lists the run.
+func (flowRun) Fields() []Field {
+	return []Field{
+		JSON("input").Optional().Comment("The record that started the run, or the body of a manual start."),
+		String("started_by").MaxLen(255).Optional().Comment("Who started the run; written by the engine."),
+		String("trigger_key").MaxLen(255).Optional().Unique().Comment("One run for each event, each due instant; written by the engine."),
+		String("record_id").MaxLen(36).Optional().Filter().Comment("The record that started the run, empty for a schedule; written by the engine."),
+		Bool("one_per_record").Default(false).Comment("Copied from the version at the start: one live run of the flow for the record."),
+		Enum("status").Values(fl.RunRunning, fl.RunPaused, fl.RunIncident, fl.RunCompensating, fl.RunDone, fl.RunCompensated, fl.RunTerminated).Default(fl.RunRunning).Filter(),
+		String("node").MaxLen(100).Optional().Comment("The stepId the run is at."),
+		Time("paused_at").Optional().Comment("The database time of the pause; empty when the run is not paused."),
+	}
+}
+
+// Edges: the flow and the version the run is of.
+func (flowRun) Edges() []Edge {
+	return []Edge{To("flow", flow{}).Immutable(), To("flow_version", flowVersion{}).Immutable()}
+}
+
+// Moves are the ones a person makes of a run; done, compensated and the moves of the engine itself are its own writes.
+func (flowRun) Moves() []Move {
+	return []Move{
+		MoveTo("retry", "status", fl.RunRunning).From(fl.RunIncident),
+		MoveTo("pause", "status", fl.RunPaused).From(fl.RunRunning),
+		MoveTo("resume", "status", fl.RunRunning).From(fl.RunPaused),
+		MoveTo("compensate", "status", fl.RunCompensating).From(fl.RunRunning, fl.RunIncident, fl.RunPaused),
+		MoveTo("terminate", "status", fl.RunTerminated).From(fl.RunRunning, fl.RunIncident, fl.RunPaused),
+	}
+}
+
+// partials: one live run of a flow for a record, where the run asks for it.
+func (flowRun) partials() []model.Partial { return []model.Partial{fl.OneLiveRun()} }
+
+// flowStep is one try of one step of a run; the engine writes it.
+type flowStep struct{ Schema }
+
+// Fields lists the step.
+func (flowStep) Fields() []Field {
+	return []Field{
+		String("node").MaxLen(100),
+		Int("try").Min(1),
+		Enum("status").Values(fl.StepActive, fl.StepCompleted, fl.StepSkipped, fl.StepFailed, fl.StepCompensated).Default(fl.StepActive).Filter(),
+		JSON("outcome").Optional().Comment("The answer the step keeps, the refusal code a declared expect turned into a result included."),
+	}
+}
+
+// Edges: the run.
+func (flowStep) Edges() []Edge { return []Edge{To("flow_run", flowRun{}).Immutable()} }
+
+// Indexes: one row for each try of a node of a run.
+func (flowStep) Indexes() []Index { return []Index{Unique("flow_run", "node", "try")} }
+
+// flowWait is the wait of a run for a record to satisfy a condition; the engine writes it.
+type flowWait struct{ Schema }
+
+// Fields lists the wait.
+func (flowWait) Fields() []Field {
+	return []Field{
+		String("node").MaxLen(100),
+		Int("try").Min(1),
+		String("resource").MaxLen(40).Comment("The resource of the record waited for."),
+		String("target_id").MaxLen(36).Comment("The record waited for."),
+		JSON("until").Comment("A copy of the condition, on the fields of the record."),
+		Time("deadline").Comment("The instant the wait ends, absolute whichever way the step declared it."),
+		Enum("deadline_kind").Values(fl.DeadlineDuration, fl.DeadlineInstant),
+		Enum("status").Values(fl.WaitWaiting, fl.WaitMatched, fl.WaitTimeout, fl.WaitCancelled, fl.WaitGone).Default(fl.WaitWaiting).Filter(),
+		String("woken_by").MaxLen(36).Optional().Comment("The event that woke the run, for the operator."),
+	}
+}
+
+// Edges: the run.
+func (flowWait) Edges() []Edge { return []Edge{To("flow_run", flowRun{}).Immutable()} }
+
+// partials: the rows still waiting, by the record waited for.
+func (flowWait) partials() []model.Partial { return []model.Partial{fl.WaitingOn()} }
