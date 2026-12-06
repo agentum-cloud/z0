@@ -4,9 +4,9 @@
 package z0
 
 import (
+	"flag"
 	"fmt"
 	"math/rand/v2"
-	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -14,15 +14,17 @@ import (
 	"time"
 )
 
+var benchWake = flag.Bool("bench-wake", false, "run TestWakeRouteBench, a measurement and no gate")
+
 // TestWakeRouteBench measures what the wake costs the writes (docs/flow-engine-draft.md §5 item 8, QUESTIONS L1): 8 writers patch random refunds of
 // 1,000 for 15 s while 2 registrars start runs that wait for random ones of the same, once with the wake off (the baseline) and once with it on.
 // It prints the writes per second and the window of each run; the 40001 and 40P01 that z0 ran again are the "could not serialize" and "deadlock
 // detected" lines of the server's log in that window (docker logs --since --until on the hub's PostgreSQL), counted by the one who runs it
 // (xact_rollback is no measure: every refused settle is a rollback too). Not a gate: run it with
-// Z0_BENCH_WAKE=1 go test . -run TestWakeRouteBench -v -count=1
+// go test . -run TestWakeRouteBench -bench-wake -v -count=1
 func TestWakeRouteBench(t *testing.T) {
-	if os.Getenv("Z0_BENCH_WAKE") == "" {
-		t.Skip("a measurement: set Z0_BENCH_WAKE=1")
+	if !*benchWake {
+		t.Skip("a measurement: go test . -run TestWakeRouteBench -bench-wake")
 	}
 	onBothStores(t, func(t *testing.T, mk appMaker) {
 		if strings.HasSuffix(t.Name(), "/memory") {

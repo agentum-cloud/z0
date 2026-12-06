@@ -6,6 +6,7 @@ package z0
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,7 @@ import (
 	"testing"
 
 	fl "github.com/agentum-cloud/z0/internal/flow"
+	"github.com/agentum-cloud/z0/internal/outbox"
 )
 
 // F2-S07: `when`, `end`, the values, the evaluate step and `expect`, as docs/flow-engine-draft.md §4 says them (laws: FlowSteps v3).
@@ -293,10 +295,14 @@ func TestARowThatExistsDecides(t *testing.T) {
 			t.Fatalf("the row: %d %s", code, b)
 		}
 		flowDrives = true
-		if err := (&flowRunner{e: w.app.flow, ctx: ctx, api: w.app.engineAPI, id: run}).drive(); err != nil {
+		// the run's own delivery may land after flowDrives is true and drive it too (a send under one key meets itself and asks to come again): the
+		// drive may then be told to wait, and the state it leaves is the same
+		var wait *outbox.WaitError
+		if err := (&flowRunner{e: w.app.flow, ctx: ctx, api: w.app.engineAPI, id: run}).drive(); err != nil && !errors.As(err, &wait) {
 			t.Fatal(err)
 		}
-		if statusOf(w, run, "hold") != fl.StepCompleted || len(w.refunds()) != 1 {
+		eventually(t, "the step is sent once", func() bool { return statusOf(w, run, "hold") == fl.StepCompleted })
+		if len(w.refunds()) != 1 {
 			t.Errorf("rows %v refunds %v", w.steps(run), w.refunds())
 		}
 	})
