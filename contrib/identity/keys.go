@@ -172,7 +172,7 @@ func (m *Module) mint(w http.ResponseWriter, r *http.Request, next http.Handler)
 	case err != nil:
 		busy(w, "a key could not be made", err)
 		return
-	case ref != nil && ref.code == codeStaleLogin:
+	case ref != nil && ref.code == staleLoginMark:
 		staleLogin(w, r)
 		return
 	case ref != nil:
@@ -235,8 +235,8 @@ func create(r *http.Request, next http.Handler, rec map[string]any, mk minting) 
 // minterGone is the refusal of the trigger api_keys_digest_move (migration 20261217000000) when the minter's token is no longer live.
 const minterGone = "identity: the minter's token is no longer valid"
 
-// codeStaleLogin marks the refusal of a login older than reauthWindow, which the mint answers with the 401 step-up.
-const codeStaleLogin = "login_required"
+// staleLoginMark marks the refusal of a login older than reauthWindow, which the mint answers with the 401 step-up.
+const staleLoginMark = "login_required"
 
 // refusal is an answer that is not an error of the server.
 type refusal struct {
@@ -261,7 +261,7 @@ func (m *Module) minter(ctx context.Context, tokenID, caller string, b mintBody)
 			return nil
 		}
 		if !tok.fresh { // a refresh copies auth_time and never makes it fresh: a stolen session cannot mint a key that outlives it; a row may be stricter, none looser
-			ref = &refusal{code: codeStaleLogin}
+			ref = &refusal{code: staleLoginMark}
 			return nil
 		}
 		for _, a := range b.Audience {
