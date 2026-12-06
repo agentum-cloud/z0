@@ -45,10 +45,14 @@ func (j *Judge) Hooks(rs []model.Resource) []model.Resource {
 	return out
 }
 
-// decisionHook refuses a resource the app has not, and a client's write of active_version_id.
-func (j *Judge) decisionHook(_ context.Context, req model.Request, rec map[string]any) error {
+// decisionHook refuses a resource the app has not, and a client's write of active_version_id. A create is first asked of the rules
+// ([Judge.mayCreate]), so a caller with no right is not told which resources the app has.
+func (j *Judge) decisionHook(ctx context.Context, req model.Request, rec map[string]any) error {
 	if req.Op == model.OpDelete || req.Op == model.OpRestore {
 		return nil
+	}
+	if err := j.mayCreate(ctx, req, rec); err != nil {
+		return err
 	}
 	if rec["active_version_id"] != req.Old["active_version_id"] && !activationStep(req) {
 		return errors.New("active_version_id is written only by the activation of a version")
