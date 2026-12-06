@@ -300,11 +300,11 @@ func TestTheTokenEndpointRefusesWhatItDoesNotOffer_Spec_RFC6749_3_2_4_3_4_4_2_3_
 	if st, out, _ := a.token(f); st != 200 {
 		t.Errorf("the right request after the refused ones: %d %v", st, out)
 	}
-	// the methods: the token endpoint is read by POST, the authorization endpoint by GET (the request is carried by its address)
+	// the methods: the token endpoint is read by POST only; the authorization endpoint takes GET and POST (OIDC Core 3.1.2.1), and the POST goes on as the GET
 	if w := a.do("GET", "/token?grant_type=refresh_token", nil); w.Code != 405 {
 		t.Errorf("GET /token: %d", w.Code)
 	}
-	if w := a.do("POST", "/authorize", url.Values{"response_type": {"code"}}); w.Code != 405 {
-		t.Errorf("POST /authorize: %d", w.Code)
+	if w := a.do("POST", "/authorize", url.Values{"response_type": {"code"}}); w.Code != 303 || w.Header().Get("Location") != "/authorize?response_type=code" {
+		t.Errorf("POST /authorize: %d %v", w.Code, w.Header())
 	}
 }

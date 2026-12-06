@@ -253,8 +253,7 @@ func TestALogoutRequestThatFailsACheckEndsNothing_Spec_OIDC_RPI_3_2_4(t *testing
 // Row OIDC-RPI-2-1: POST. A relying party posts from its own site, where the browser holds the Lax cookie back: the request goes on as a GET
 // and nothing changes before that.
 func TestAPostedLogoutGoesOnAsTheGet_Spec_OIDC_RPI_2_1(t *testing.T) {
-	m, pool, _, a, idt := logoutRig(t, nil)
-	a.through = m.Public() // the module's own handler: through the app the cross-site POST is 403 (a fault found by the harness change of IDR S01, fixed by S02)
+	_, pool, _, a, idt := logoutRig(t, nil)
 	form := url.Values{"id_token_hint": {idt}, "post_logout_redirect_uri": {out}, "state": {"s"}}
 	w := a.do("POST", endSessionPath, form, "Sec-Fetch-Site", "cross-site", "Origin", "https://app.example.com")
 	loc := w.Header().Get("Location")

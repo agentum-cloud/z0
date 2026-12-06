@@ -187,7 +187,7 @@ func (m *Module) Options() []z0.Option {
 func (m *Module) options() []z0.Option {
 	var cross []string // what a script of another origin may call; each of these judges the origin itself (cors.go)
 	if m.provider() {
-		cross = []string{tokenPath, revokePath, userinfoPath}
+		cross = []string{tokenPath, revokePath, userinfoPath, authorizePath, endSessionPath} // the last two answer a POST with a 303 to their own GET and read no cookie
 	}
 	// the routes that authenticate a client themselves, by the Basic header too (tokenendpoint.go); no other route sees an Authorization
 	clientAuth := []string{m.cfg.Prefix + "/token", m.cfg.Prefix + "/revoke"}

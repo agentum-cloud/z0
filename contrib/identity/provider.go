@@ -66,6 +66,7 @@ func (m *Module) providerRoutes(mux router) {
 	post := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, secure(cop.Handler(h))) }
 	get := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, secure(h)) }
 	get("GET "+authorizePath, m.authorize)
+	get("POST "+authorizePath, m.authorizePost) // not behind cop: a client posts it from its own site (OIDC Core 3.1.2.1)
 	get("GET "+loginPath, m.loginPage)
 	post("POST "+loginPath, m.loginSubmit)
 	post("POST "+mfaPath, m.mfaSubmit)
