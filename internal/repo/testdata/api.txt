@@ -535,3 +535,5 @@ type Writer interface {
 }
 
 func WriterFrom(ctx context.Context) Writer
+
+func Wrote(ctx context.Context, tx pgx.Tx, req Request) error
