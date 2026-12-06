@@ -65,7 +65,7 @@ func (tx *memTx) Claim(runner, handler string, now time.Time, lease time.Duratio
 	var best *model.Message
 	for _, k := range tx.s.outbox.order {
 		m := tx.s.outbox.rows[k]
-		if m.Handler != handler {
+		if m.Handler != handler || m.LastError == model.MatchFailedError {
 			continue
 		}
 		if m.Status == model.MsgPending && !m.Due.After(now) || m.Status == model.MsgClaimed && !m.ClaimedUntil.After(now) {

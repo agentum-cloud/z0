@@ -84,7 +84,7 @@ func messages(ctx context.Context, r model.Resource, op model.Op, move string, o
 			tags, err := match(ctx, r, h, req)
 			if _, failed := errors.AsType[*MatchFailed](err); failed && skipFailed {
 				// match has logged it, the type of the panic only. The handler's row is born dead, so it is in the operator's dead list and never runs
-				out = append(out, model.Message{Event: e, Handler: h.Name, Status: model.MsgDead, LastError: MatchFailedError})
+				out = append(out, model.Message{Event: e, Handler: h.Name, Status: model.MsgDead, LastError: model.MatchFailedError})
 				continue
 			}
 			if err != nil {
@@ -99,9 +99,6 @@ func messages(ctx context.Context, r model.Resource, op model.Op, move string, o
 	}
 	return out, nil
 }
-
-// MatchFailedError is the last_error of the row Wrote leaves, born dead, for a handler whose Match failed.
-const MatchFailedError = "match_failed"
 
 // MatchFailed is the failure of a handler's Match: it panicked or answered a tag the store cannot keep. match has logged it once, with
 // the handler's name and no value of the app, so the layer that answers 500 does not log it again.

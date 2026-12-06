@@ -133,6 +133,7 @@ func (tx *pgTx) EnqueueAll(ms []model.Message) error {
 var claimSQL = `UPDATE ` + outboxName + ` SET status = 'claimed', claimed_by = $1, claimed_until = $2, attempts = attempts + 1
 	WHERE (id, handler) = (SELECT id, handler FROM ` + outboxName + `
 		WHERE handler = $4 AND ((status = 'pending' AND due_at <= $3) OR (status = 'claimed' AND claimed_until <= $3))
+			AND last_error IS DISTINCT FROM '` + model.MatchFailedError + `'
 		ORDER BY due_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
 	RETURNING ` + outboxSel
 

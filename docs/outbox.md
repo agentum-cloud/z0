@@ -188,8 +188,10 @@ To run a dead message again, by hand, or all of them at once. A row is one handl
 
 ```text
 UPDATE z0_outbox SET status = 'pending', attempts = 0, due_at = now(), claimed_by = NULL, claimed_until = NULL WHERE id = '...' AND handler = '...';
-UPDATE z0_outbox SET status = 'pending', attempts = 0, due_at = now(), claimed_by = NULL, claimed_until = NULL WHERE status = 'dead';
+UPDATE z0_outbox SET status = 'pending', attempts = 0, due_at = now(), claimed_by = NULL, claimed_until = NULL WHERE status = 'dead' AND last_error IS DISTINCT FROM 'match_failed';
 ```
+
+A row with `last_error` `match_failed` is an alarm for the operator, not a message: `Wrote` leaves it, born dead, for a handler whose `Match` failed, and the `Match` is that handler's filter, so delivering the row would deliver an event the filter never approved. Read it, fix the `Match`. The second statement above leaves it dead, and no claim ever takes a row with that `last_error`, whatever its status.
 
 The second sets one `due_at` on every dead row, and the claim of a handler takes its rows in `(due_at, id)` order: with the index each claim
 costs a fraction of a millisecond whatever the number of rows (measured: 100,000 rows due at one instant, 32 ms per claim with

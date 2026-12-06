@@ -179,6 +179,82 @@ func TestRowsOfTheFirstReleaseBehaveAsDocumented(t *testing.T) {
 	}
 }
 
+// A row born dead with last_error match_failed (z0.Wrote: the Match of its handler failed) is an alarm for the operator, never a message: the
+// Match is the handler's filter, so delivering the row would deliver an event the filter never approved. The "run all the dead rows again" SQL of
+// docs/outbox.md (the line is read from the page and run) leaves it dead, and a claim never takes it even when something else (a hand-made UPDATE
+// of that one row) has set it pending. An ordinary dead row runs again as before.
+func TestAMatchFailedRowIsNeverDeliverable(t *testing.T) {
+	s := newStore(t, storetest.Resources()).(*postgres.Store)
+	at := time.Now().UTC().Add(-time.Hour)
+	row := func(status, lastError string) model.Message {
+		return model.Message{Handler: "h", Status: status, LastError: lastError, Event: model.Event{ID: model.NewID(), Resource: "order", RecordID: model.NewID(), Op: model.OpCreate, Version: 1, At: at}}
+	}
+	failed, boom := row(model.MsgDead, "match_failed"), row(model.MsgDead, "boom")
+	if err := s.Do(t.Context(), func(tx model.Tx) error {
+		return tx.(interface{ EnqueueAll([]model.Message) error }).EnqueueAll([]model.Message{failed, boom})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	claim := func() (m model.Message, ok bool) {
+		t.Helper()
+		if err := s.Do(t.Context(), func(tx model.Tx) (err error) { m, ok, err = tx.Claim("r1", "h", time.Now(), time.Minute); return err }); err != nil {
+			t.Fatal(err)
+		}
+		return m, ok
+	}
+	status := func(id string) (st string) {
+		t.Helper()
+		if err := s.View(t.Context(), func(tx model.Tx) error {
+			m, ok, err := tx.Message(id, "h")
+			st = m.Status
+			if !ok {
+				t.Fatalf("no row %s: %v", id, err)
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	if m, ok := claim(); ok {
+		t.Fatalf("a dead row was claimed: %+v", m)
+	}
+	page, err := os.ReadFile("../../docs/outbox.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var all string // the page's line that runs every dead row again
+	for _, l := range strings.Split(string(page), "\n") {
+		if strings.HasPrefix(l, "UPDATE z0_outbox SET status = 'pending'") && strings.Contains(l, "WHERE status = 'dead'") {
+			all = l
+		}
+	}
+	if all == "" {
+		t.Fatal("docs/outbox.md lost the SQL that runs every dead row again")
+	}
+	err = s.RunForTest(t.Context(), func(tx pgx.Tx) error { _, err := tx.Exec(t.Context(), all); return err })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m, ok := claim(); !ok || m.ID != boom.ID {
+		t.Fatalf("the claim after the requeue took %v %+v, want the ordinary dead row", ok, m)
+	}
+	if st := status(failed.ID); st != model.MsgDead {
+		t.Errorf("the page's requeue of every dead row made the match_failed row %s", st)
+	}
+	// whatever sets it pending (a hand-made UPDATE of that row), the claim leaves it
+	err = s.RunForTest(t.Context(), func(tx pgx.Tx) error {
+		_, err := tx.Exec(t.Context(), `UPDATE z0_outbox SET status = 'pending', attempts = 0, due_at = now() WHERE id = $1`, failed.ID)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m, ok := claim(); ok {
+		t.Fatalf("a pending match_failed row was claimed: %+v", m)
+	}
+}
+
 // An empty list of tags is stored as NULL, as docs/outbox.md says: a read cannot tell, so the column is asked.
 func TestAnEmptyListOfTagsIsStoredAsNULL(t *testing.T) {
 	s := newStore(t, storetest.Resources()).(*postgres.Store)

@@ -21,6 +21,10 @@ const (
 	MsgDead      = "dead"
 )
 
+// MatchFailedError is the last_error of a row z0.Wrote leaves born dead for a handler whose Match failed. The row is an alarm for the operator, never
+// a message: the Match is the handler's filter, so every Store's Claim leaves a row with this last_error, whatever its status.
+const MatchFailedError = "match_failed"
+
 // OutboxTable is the table of the outbox. It exists only in an app that registered a handler: Realm, DDL, Drift and
 // the PostgreSQL Store take it as an extra table.
 var OutboxTable = Table{
