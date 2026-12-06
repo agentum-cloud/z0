@@ -487,7 +487,9 @@ func TestReadAsRunAsksAsAllowedDoes(t *testing.T) {
 		{"person", func() context.Context { return model.WithActor(t.Context(), model.Actor{ID: "ann"}) }, true, model.Actor{ID: "ann"}},
 		{"no actor, no visitor", func() context.Context { return t.Context() }, false, model.Actor{}},
 		{"an agent without a person", func() context.Context { return model.WithActor(t.Context(), model.Actor{Via: "bot"}) }, false, model.Actor{}},
-		{"inside a question", func() context.Context { return model.WithQuestion(model.WithActor(t.Context(), model.Actor{ID: "ann"})) }, false, model.Actor{}},
+		{"inside a question", func() context.Context {
+			return model.WithQuestion(model.WithActor(t.Context(), model.Actor{ID: "ann"}))
+		}, false, model.Actor{}},
 	} {
 		var got model.Actor
 		called := false
