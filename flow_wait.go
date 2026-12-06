@@ -50,12 +50,18 @@ func readAsRun(ctx context.Context, resource, id string, run map[string]any) (ma
 		p = principalOf(run)
 	case ok:
 		p = pr
-	default: // an app without WithAuth
-		a := model.ActorFrom(ctx)
-		p = Principal{Actor: a.ID, Via: a.Via, Kind: a.Kind}
+	default: // an app without WithAuth: a visitor keeps its mark; an actor that is none and no visitor reads nothing
+		if a := model.ActorFrom(ctx); !a.Anonymous && a.ID != "" {
+			p = Principal{Actor: a.ID, Via: a.Via, Kind: a.Kind}
+		} else if !a.Anonymous {
+			return nil, false, nil
+		}
 	}
-	ctx = model.WithHookWriter(model.WithReader(model.WithQuestion(model.WithoutScopeCheck(ctx)), nil), nil)
-	return get(authConfig{}.into(ctx, p), resource, id)
+	qctx, ok := questionAs(ctx, p) // as z0.Allowed asks, so a question inside a question reads nothing
+	if !ok {
+		return nil, false, nil
+	}
+	return get(qctx, resource, id)
 }
 
 // pollEvery is P.

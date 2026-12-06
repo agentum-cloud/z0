@@ -4,6 +4,7 @@
 package z0
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	fl "github.com/agentum-cloud/z0/internal/flow"
+	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/outbox"
 )
 
@@ -470,6 +472,34 @@ func TestRegistrationReadRefused(t *testing.T) {
 			t.Errorf("waits %v, steps %v, %d refunds", w.waits(run), st, len(w.refunds()))
 		}
 	})
+}
+
+// TestReadAsRunAsksAsAllowedDoes: the read of a wait's registration (an app without WithAuth: the actor of the context) takes the principal as
+// z0.Allowed does: a visitor keeps its mark, an empty actor that is no visitor reads nothing, and so does a read inside a question.
+func TestReadAsRunAsksAsAllowedDoes(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		ctx    func() context.Context
+		called bool
+		actor  model.Actor
+	}{
+		{"visitor", func() context.Context { return model.WithActor(t.Context(), model.Actor{Anonymous: true}) }, true, model.Actor{Anonymous: true}},
+		{"person", func() context.Context { return model.WithActor(t.Context(), model.Actor{ID: "ann"}) }, true, model.Actor{ID: "ann"}},
+		{"no actor, no visitor", func() context.Context { return t.Context() }, false, model.Actor{}},
+		{"an agent without a person", func() context.Context { return model.WithActor(t.Context(), model.Actor{Via: "bot"}) }, false, model.Actor{}},
+		{"inside a question", func() context.Context { return model.WithQuestion(model.WithActor(t.Context(), model.Actor{ID: "ann"})) }, false, model.Actor{}},
+	} {
+		var got model.Actor
+		called := false
+		ctx := model.WithGetter(c.ctx(), func(ctx context.Context, _, _ string) (map[string]any, bool, error) {
+			called, got = true, model.ActorFrom(ctx)
+			return map[string]any{"id": "r"}, true, nil
+		})
+		_, found, err := readAsRun(ctx, "refund", "r", nil)
+		if err != nil || called != c.called || found != c.called || got.ID != c.actor.ID || got.Anonymous != c.actor.Anonymous {
+			t.Errorf("%s: read %v found %v actor %+v err %v, want read %v actor %+v", c.name, called, found, got, err, c.called, c.actor)
+		}
+	}
 }
 
 // TestWaitRecordGone: a record that is deleted while a run waits for it ends the wait gone and the run in an incident (wait_record_gone).

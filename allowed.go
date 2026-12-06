@@ -55,17 +55,27 @@ var ErrUndetermined = model.ErrUndetermined
 //	}
 func Allowed(ctx context.Context, req Request, p Principal) error {
 	ask := model.AskerFrom(ctx)
-	visitor := p.Actor == "" && p.Via == "" && p.Kind == "" && p.Scopes == nil && p.Audience == nil && p.Claims == nil && !p.CheckScopes
-	if ask == nil || model.IsQuestion(ctx) || p.Actor == "" && !visitor || !utf8.ValidString(p.Actor) || strings.ContainsRune(p.Actor, 0) ||
-		!utf8.ValidString(p.Via) || strings.ContainsRune(p.Via, 0) {
+	qctx, ok := questionAs(ctx, p)
+	if ask == nil || !ok {
 		return &model.Refusal{Resource: req.Resource}
 	}
-	// the rule meets p in a context of its own: marked, so no request runs from it as p, and with no Reader and no Writer of a hook
-	ctx = model.WithHookWriter(model.WithReader(model.WithQuestion(model.WithoutScopeCheck(ctx)), nil), nil)
-	if visitor { // a visitor: no actor, no token, $request.anonymous true
-		return ask(model.WithActor(noPrincipal(ctx), model.Actor{Anonymous: true}), req)
+	return ask(qctx, req)
+}
+
+// questionAs is the context a rule meets p in (and the one a masked read of p is made in: [readAsRun]): marked, so no request runs from it as
+// p, and with no Reader and no Writer of a hook. A visitor (the zero Principal) is no actor, no token, $request.anonymous true. It is false when
+// the question cannot be asked: one inside a question, an empty Actor with anything else set, an Actor or Via that is not text.
+func questionAs(ctx context.Context, p Principal) (context.Context, bool) {
+	visitor := p.Actor == "" && p.Via == "" && p.Kind == "" && p.Scopes == nil && p.Audience == nil && p.Claims == nil && !p.CheckScopes
+	if model.IsQuestion(ctx) || p.Actor == "" && !visitor || !utf8.ValidString(p.Actor) || strings.ContainsRune(p.Actor, 0) ||
+		!utf8.ValidString(p.Via) || strings.ContainsRune(p.Via, 0) {
+		return nil, false
 	}
-	return ask(authConfig{}.into(ctx, p), req)
+	ctx = model.WithHookWriter(model.WithReader(model.WithQuestion(model.WithoutScopeCheck(ctx)), nil), nil)
+	if visitor {
+		return model.WithActor(noPrincipal(ctx), model.Actor{Anonymous: true}), true
+	}
+	return authConfig{}.into(ctx, p), true
 }
 
 // WriteInsufficientScope answers r when err, an error of [Allowed], refuses for scopes the token lacks: the 403 insufficient_scope the
