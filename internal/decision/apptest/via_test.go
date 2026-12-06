@@ -23,8 +23,8 @@ func viaVerify(ctx context.Context, tok string) (z0.Principal, error) {
 
 // viaTrial is the table of Z0laws.Cond3 via_trial: every get and list allowed, denied where the owner is an agent the request came
 // through.
-var viaTrial = tableJSON("", rowJSON("read", "allow", `{"field":"$request.action","in":["get","list"]}`),
-	rowJSON("not-through-the-owner", "deny", `{"field":"owner","in":{"ref":"$actor.via"}}`))
+var viaTrial = TableJSON("", RowJSON("read", "allow", `{"field":"$request.action","in":["get","list"]}`),
+	RowJSON("not-through-the-owner", "deny", `{"field":"owner","in":{"ref":"$actor.via"}}`))
 
 // The goldens of via_trial, get and list, on both stores: ai's record is refused through ai and admitted directly or through another
 // agent; a record with no owner is admitted directly (in [] is FALSE: [] is never bound as NULL) and refused through any agent (a NULL
@@ -33,13 +33,13 @@ func TestViaInTheTrialRow(t *testing.T) {
 	for _, store := range []string{"memory", "postgres"} {
 		t.Run(store, func(t *testing.T) {
 			w := newWorldWith(t, store, viaVerify)
-			w.seed([]string{"sam", "sam", "sam"}, []string{`{"label":"ai","owner":"ai"}`, `{"label":"sam","owner":"sam"}`, `{"label":"none"}`})
-			checked(t, w.cat, "item", viaTrial)
-			if p := w.install(viaTrial); p.Closed != "" {
+			w.Seed([]string{"sam", "sam", "sam"}, []string{`{"label":"ai","owner":"ai"}`, `{"label":"sam","owner":"sam"}`, `{"label":"none"}`})
+			Checked(t, w.Cat, "item", viaTrial)
+			if p := w.Install(viaTrial); p.Closed != "" {
 				t.Fatal(p.Closed)
 			}
 			ids := map[string]string{}
-			for _, r := range w.recs {
+			for _, r := range w.Recs {
 				l, _ := r["label"].(string)
 				ids[l] = r["id"].(string)
 			}
@@ -53,7 +53,7 @@ func TestViaInTheTrialRow(t *testing.T) {
 					t.Errorf("%q lists %v, want %v", tok, got, want)
 				}
 				for label, id := range ids {
-					code, _ := w.call(tok, "GET", "/items/"+id, "")
+					code, _ := w.Call(tok, "GET", "/items/"+id, "")
 					if got := code == 200; got != slices.Contains(want, label) {
 						t.Errorf("%q gets %s: %d", tok, label, code)
 					}
@@ -65,11 +65,11 @@ func TestViaInTheTrialRow(t *testing.T) {
 
 // not_in is the Kleene not of in: a NULL owner is admitted directly (not_in [] is TRUE) and refused through an agent.
 func TestViaNotIn(t *testing.T) {
-	doc := tableJSON("", rowJSON("only-through-another", "allow", `{"all":[{"field":"$request.action","in":["get","list"]},{"field":"owner","not_in":{"ref":"$actor.via"}}]}`))
+	doc := TableJSON("", RowJSON("only-through-another", "allow", `{"all":[{"field":"$request.action","in":["get","list"]},{"field":"owner","not_in":{"ref":"$actor.via"}}]}`))
 	w := newWorldWith(t, "memory", viaVerify)
-	w.seed([]string{"sam", "sam"}, []string{`{"label":"ai","owner":"ai"}`, `{"label":"none"}`})
-	checked(t, w.cat, "item", doc)
-	w.install(doc)
+	w.Seed([]string{"sam", "sam"}, []string{`{"label":"ai","owner":"ai"}`, `{"label":"none"}`})
+	Checked(t, w.Cat, "item", doc)
+	w.Install(doc)
 	for tok, want := range map[string][]string{"sam": {"ai", "none"}, "sam-ai": {}, "sam-other": {"ai"}} {
 		if got := w.visible(tok); !slices.Equal(got, want) {
 			t.Errorf("%q lists %v, want %v", tok, got, want)
@@ -86,8 +86,8 @@ func TestViaWorstCountsTheList(t *testing.T) {
 		}
 		return n
 	}
-	one := tableJSON("", rowJSON("read", "allow", `{"field":"$request.action","in":["get","list"]}`),
-		rowJSON("not-x", "deny", `{"field":"owner","in":["x"]}`))
+	one := TableJSON("", RowJSON("read", "allow", `{"field":"$request.action","in":["get","list"]}`),
+		RowJSON("not-x", "deny", `{"field":"owner","in":["x"]}`))
 	if got, want := count(viaTrial), count(one); got != want || want == 0 {
 		t.Errorf("the count of a get is %d nodes, want %d: the via atom folded away", got, want)
 	}
