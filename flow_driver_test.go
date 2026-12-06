@@ -416,6 +416,146 @@ func TestOneRunPerRecordIsCopiedAndASecondTriggerIsSkipped(t *testing.T) {
 	})
 }
 
+// A Bill is paid by a move whose Hook writes a Stub: the write of the Hook is made as whoever made the move.
+type Bill struct{ Schema }
+
+func (Bill) Fields() []Field {
+	return []Field{Enum("status").Values("open", "paid").Default("open")}
+}
+func (Bill) Moves() []Move { return []Move{MoveTo("pay", "status", "paid").From("open")} }
+func (Bill) Hook() Hook {
+	return func(ctx context.Context, req Request, _ map[string]any) error {
+		if req.Move != "pay" {
+			return nil
+		}
+		_, err := WriterFrom(ctx).Create("stub", map[string]any{"note": "paid"})
+		return err
+	}
+}
+
+type Stub struct{ Schema }
+
+func (Stub) Fields() []Field { return []Field{String("note").MaxLen(20).Default("")} }
+
+func init() {
+	rowsOf[reflect.TypeOf(Bill{})] = "[" + allowRow + "]"
+	rowsOf[reflect.TypeOf(Stub{})] = "[" + allowRow + "]"
+}
+
+// stubReads let anyone read the stubs and nothing else.
+const stubReads = `{"key":"read","when":{"field":"$request.action","in":["get","list"]},"then":{"effect":"allow"}}`
+
+// TA5 (old TestAHooksWriteInAStepIsJudgedAsTheFlow): the write a Hook makes while a step's call runs is judged as the flow, not as a person and not
+// as the core: its rows ask the flow's id and its Outer is the request of the move that hook belongs to. Where the rows of the stub name the flow the
+// run pays; where they do not, the hook's write is refused, the move is rolled back and the step keeps the refusal.
+func TestAHooksWriteInAStepIsJudgedAsTheFlow(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		var mu sync.Mutex
+		var seen []Request
+		a, ts := mk(t, []Interface{Bill{}, Stub{}}, owned, withOpenFlowRules(), asAnnUnlessOwner, withSpy("stub", func(_ context.Context, req Request) {
+			mu.Lock()
+			defer mu.Unlock()
+			seen = append(seen, req)
+		}))
+		w := &flowWorld{t: t, app: a, base: ts.URL}
+		fid, vid := w.flow("bills", defOf(`{"stepId":"pay","operationId":"pay_bill","parameters":{"id":"`+w.make("/bills", `{}`)+`"}}`))
+		activate(t, a, "", Bill{}, refundRows(fid))
+		activate(t, a, "", Stub{}, `[{"key":"flow","when":{"field":"$actor.id","eq":"`+fid+`"},"then":{"effect":"allow"}},`+stubReads+`]`)
+		if code, _ := w.call("POST", "/stubs", `{}`); code != 403 {
+			t.Fatalf("ann may make a stub herself: %d", code)
+		}
+		mu.Lock()
+		seen = nil
+		mu.Unlock()
+		run := w.start(fid, vid, "bob", "", "k1")
+		if got := w.ends(run); got != fl.RunDone {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		mu.Lock()
+		if len(seen) != 1 {
+			t.Fatalf("the rows of the stub were asked %d times: %v", len(seen), seen)
+		}
+		got := seen[0]
+		mu.Unlock()
+		if got.Actor != fid || got.Via != "bob" || got.Kind != KindService || got.Op != OpCreate || got.Outer == nil || got.Outer.Resource != "bill" ||
+			got.Outer.Move != "pay" || got.Outer.Actor != fid || got.Outer.Outer != nil {
+			t.Fatalf("the hook's write was judged as %+v (outer %+v)", got, got.Outer)
+		}
+		if _, page := w.call("GET", "/stubs", ""); len(page["items"].([]any)) != 1 {
+			t.Fatalf("stubs: %v", page)
+		}
+
+		// the rows of the stub no longer name the flow: the hook's write is refused, so the move is too
+		activate(t, a, "", Stub{}, `[`+stubReads+`]`)
+		bill2 := w.make("/bills", `{}`)
+		fid2, v2 := w.flow("bills2", defOf(`{"stepId":"pay","operationId":"pay_bill","parameters":{"id":"`+bill2+`"}}`))
+		activate(t, a, "", Bill{}, refundRows(fid2))
+		run2 := w.start(fid2, v2, "bob", "", "k2")
+		if got := w.ends(run2); got != fl.RunIncident {
+			t.Fatalf("%s: %v", got, w.steps(run2))
+		}
+		if st := w.steps(run2)["pay"]; st["status"] != fl.StepFailed {
+			t.Fatalf("the step: %v", st)
+		}
+		if _, m := w.call("GET", "/bills/"+bill2, ""); m["status"] != "open" {
+			t.Fatalf("the bill is %v: the refused hook write did not roll the move back", m["status"])
+		}
+		if _, page := w.call("GET", "/stubs", ""); len(page["items"].([]any)) != 1 {
+			t.Fatalf("stubs: %v", page)
+		}
+	})
+}
+
+// TestTheKeyWindowEndsInOutcomeUnknown: a send whose answer never comes is sent again under the same key only inside the window the receiving app
+// remembers the key (flowKeyWindow, shortened here); past it the step is failed `outcome_unknown` and the run is an incident: a person decides.
+func TestTheKeyWindowEndsInOutcomeUnknown(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		var mu sync.Mutex
+		var keys []string
+		flowPoll, flowKeyWindow = 40*time.Millisecond, 2500*time.Millisecond
+		t.Cleanup(func() { flowPoll, flowKeyWindow = 10*time.Second, 23*time.Hour })
+		tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
+			if r.Method != "POST" || r.URL.Path != "/refunds" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			mu.Lock()
+			keys = append(keys, r.Header.Get("Idempotency-Key"))
+			mu.Unlock()
+			w.WriteHeader(http.StatusServiceUnavailable) // never lands, never answers
+		})
+		w := newFlowWorld(t, mk)
+		fid, vid := w.flow("refund", defOf(mkStep))
+		w.rows(fid)
+		t0 := time.Now()
+		run := w.start(fid, vid, "bob", "", "k1")
+		if got := w.ends(run); got != fl.RunIncident {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		if time.Since(t0) < 2500*time.Millisecond {
+			t.Errorf("the run ended inside the key window: %v", time.Since(t0))
+		}
+		st := w.steps(run)["mk"]
+		b, _ := json.Marshal(st["outcome"])
+		if st["status"] != fl.StepFailed || !strings.Contains(string(b), `"code":"outcome_unknown"`) {
+			t.Fatalf("the step: %v", st)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if len(keys) < 2 {
+			t.Errorf("the send was not repeated inside the window: %v", keys)
+		}
+		for _, k := range keys {
+			if k != run+":mk:1" {
+				t.Errorf("key %q", k)
+			}
+		}
+		if n := len(w.refunds()); n != 0 {
+			t.Errorf("%d refunds", n)
+		}
+	})
+}
+
 // TestRetiredVersionFinishes: a run keeps the version it started with, though a newer one is active (and it retired its own) meanwhile.
 func TestRetiredVersionFinishes(t *testing.T) {
 	onBothStores(t, func(t *testing.T, mk appMaker) {
