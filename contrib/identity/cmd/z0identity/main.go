@@ -10,13 +10,15 @@
 //	z0identity key add-next --jwks-max-age 0s --reason TEXT   (a conformance run: clears the horizon, see docs/identity.md; one row of z0_operator_log)
 //	z0identity key rotate [--alg RS256|ES256]
 //	z0identity kek rewrap    (needs Z0_IDENTITY_KEK, the new key encryption key; Z0_IDENTITY_KEK_PREVIOUS, the old ones, comma-separated)
-//	z0identity client add --name NAME --redirect URI [--redirect URI ...] --scope "a b" [--ceiling person|agent|service] [--confidential] [--auth none|client_secret_basic|client_secret_post] [--trusted] [--no-pkce] [--resource URI]
-//	z0identity client set --id CLIENT_ID [--trusted=BOOL] [--no-pkce=BOOL] [--ceiling person|agent|service] [--resource URI]
+//	z0identity client add --name NAME --redirect URI [--redirect URI ...] --scope "a b" [--ceiling person|agent|service] [--confidential] [--auth none|client_secret_basic|client_secret_post] [--trusted] [--no-pkce --reason TEXT] [--resource URI]
+//	z0identity client set --id CLIENT_ID [--trusted=BOOL] [--no-pkce=BOOL (true needs --reason TEXT, static client)] [--ceiling person|agent|service] [--resource URI]
 //	z0identity client add --name NAME --actor USER_ID --confidential --scope "a b" [--ceiling agent|service]
 //	z0identity client secret --id CLIENT_ID [--overlap 24h]
 //
 // client add and client set give the three values the API never gives anyone (trusted, no PKCE, a person ceiling) and record operator as who
-// did. --resource makes a confidential client a resource server: tokens may be issued for the https address, and the client may ask at
+// did. --no-pkce (a client with pkce_required false does not meet ASVS 5.0 V10.4.6, L2: use it for a conformance client only) needs --reason
+// TEXT, which goes with the client into one row of z0_operator_log in the same transaction; without that table the command refuses and writes
+// nothing. --resource makes a confidential client a resource server: tokens may be issued for the https address, and the client may ask at
 // /introspect about them. client add prints the id and, for a client that authenticates, its secret: shown this once.
 //
 // kek rewrap seals every sealed row again with Z0_IDENTITY_KEK and prints how many it did and the rows that open with no key given; it
@@ -47,7 +49,7 @@ import (
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
-const usage = "usage: z0identity user add --email ADDRESS --password-stdin\n       z0identity mfa reset --email ADDRESS\n       z0identity session end --email ADDRESS\n       z0identity key add-next|rotate [--alg RS256|ES256] [--jwks-max-age DURATION (add-next; 0s needs --reason TEXT)]\n       z0identity kek rewrap\n       z0identity client add --name NAME --redirect URI --scope SCOPES [--ceiling KIND] [--confidential] [--auth METHOD] [--trusted] [--no-pkce] [--post-logout-redirect URI] [--resource URI] [--actor USER_ID]\n       z0identity client secret --id CLIENT_ID [--overlap DURATION]\n       z0identity client set --id CLIENT_ID [--trusted=BOOL] [--no-pkce=BOOL] [--ceiling KIND] [--resource URI]"
+const usage = "usage: z0identity user add --email ADDRESS --password-stdin\n       z0identity mfa reset --email ADDRESS\n       z0identity session end --email ADDRESS\n       z0identity key add-next|rotate [--alg RS256|ES256] [--jwks-max-age DURATION (add-next; 0s needs --reason TEXT)]\n       z0identity kek rewrap\n       z0identity client add --name NAME --redirect URI --scope SCOPES [--ceiling KIND] [--confidential] [--auth METHOD] [--trusted] [--no-pkce --reason TEXT] [--post-logout-redirect URI] [--resource URI] [--actor USER_ID]\n       z0identity client secret --id CLIENT_ID [--overlap DURATION]\n       z0identity client set --id CLIENT_ID [--trusted=BOOL] [--no-pkce=BOOL (true needs --reason TEXT)] [--ceiling KIND] [--resource URI]"
 
 func main() {
 	os.Exit(run(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr, os.Getenv))
@@ -69,14 +71,14 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	var postLogout stringList
 	fs.Var(&postLogout, "post-logout-redirect", "a post logout redirect address of the client (repeat for more)")
 	jwksAge := fs.Duration("jwks-max-age", 10*time.Minute, "add-next: how long the new key is published before rotate may use it. Default: identity.keys.jwks_max_age as the table settings stores it, else 10m; give the application's own value when its code sets another. 0s is for a conformance run only: it clears the horizon of the signing keys and needs --reason")
-	reason := fs.String("reason", "", "add-next with --jwks-max-age 0s: why the horizon is cleared (written to z0_operator_log)")
+	reason := fs.String("reason", "", "why the horizon is cleared (key add-next with --jwks-max-age 0s) or PKCE is turned off (client add or set with --no-pkce): written to z0_operator_log")
 	name := fs.String("name", "", "the name of the client")
 	scope := fs.String("scope", "", "the scopes of the client, separated by spaces")
 	ceiling := fs.String("ceiling", "", "the kind ceiling of the client: person, agent or service")
 	auth := fs.String("auth", "", "the token endpoint auth method of the client")
 	confidential := fs.Bool("confidential", false, "the client has a secret the tool makes (client_secret_basic unless --auth says another)")
 	trusted := fs.Bool("trusted", false, "the client skips the consent page")
-	noPKCE := fs.Bool("no-pkce", false, "the client does not send a PKCE challenge")
+	noPKCE := fs.Bool("no-pkce", false, "the client does not send a PKCE challenge; =true needs --reason and a static client, and does not meet ASVS V10.4.6 (L2): a conformance client only")
 	cid := fs.String("id", "", "the id of the client")
 	resource := fs.String("resource", "", "the https address of the resource server the confidential client is")
 	actor := fs.String("actor", "", "the id of the user a machine client acts as (client_credentials)")
@@ -110,7 +112,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	}
 	defer pool.Close()
 	if cmd == "client add" {
-		if err := addClient(ctx, pool, *confidential, identity.ClientSpec{Name: *name, RedirectURIs: redirects, PostLogoutRedirectURIs: postLogout, Scopes: strings.Fields(*scope), Ceiling: *ceiling, Method: *auth, Trusted: *trusted, NoPKCE: *noPKCE, Resource: *resource, Actor: *actor}, stdout); err != nil {
+		if err := addClient(ctx, pool, *confidential, identity.ClientSpec{Name: *name, RedirectURIs: redirects, PostLogoutRedirectURIs: postLogout, Scopes: strings.Fields(*scope), Ceiling: *ceiling, Method: *auth, Trusted: *trusted, NoPKCE: *noPKCE, NoPKCEReason: *reason, Resource: *resource, Actor: *actor}, stdout); err != nil {
 			return fail(err)
 		}
 		return 0
@@ -120,7 +122,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		if cmd == "client secret" {
 			err = rotateSecret(ctx, pool, *cid, *overlap, stdout)
 		} else {
-			err = setClient(ctx, pool, *cid, clientChange(fs, trusted, noPKCE, ceiling, resource), stdout)
+			err = setClient(ctx, pool, *cid, clientChange(fs, trusted, noPKCE, ceiling, resource, *reason), stdout)
 		}
 		if err != nil {
 			return fail(err)
@@ -257,13 +259,13 @@ func addClient(ctx context.Context, pool *pgxpool.Pool, confidential bool, spec 
 }
 
 // clientChange is the values client set was given: a flag that is absent is left alone.
-func clientChange(fs *flag.FlagSet, trusted, noPKCE *bool, ceiling, resource *string) (c identity.ClientChange) {
+func clientChange(fs *flag.FlagSet, trusted, noPKCE *bool, ceiling, resource *string, reason string) (c identity.ClientChange) {
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case "trusted":
 			c.Trusted = trusted
 		case "no-pkce":
-			c.NoPKCE = noPKCE
+			c.NoPKCE, c.NoPKCEReason = noPKCE, reason
 		case "ceiling":
 			c.Ceiling = ceiling
 		case "resource":

@@ -54,7 +54,7 @@ func TestNoCallerOfTheAPISetsAnElevatingValue(t *testing.T) {
 func TestTheOperatorSetsTheElevatingValuesAndTheGhostsSayOperator(t *testing.T) {
 	pool := newDB(t, nil)
 	ctx := context.Background()
-	id, secret, err := AddClient(ctx, pool, ClientSpec{Name: "First party", RedirectURIs: []string{cb}, Scopes: []string{"notes:read"}, Ceiling: "person", Method: authBasic, Trusted: true, NoPKCE: true})
+	id, secret, err := AddClient(ctx, pool, ClientSpec{Name: "First party", RedirectURIs: []string{cb}, Scopes: []string{"notes:read"}, Ceiling: "person", Method: authBasic, Trusted: true, NoPKCE: true, NoPKCEReason: "conformance"})
 	if err != nil || secret == "" || len(secret) < 43 {
 		t.Fatalf("AddClient: %v %q", err, secret)
 	}
