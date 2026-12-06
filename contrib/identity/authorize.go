@@ -314,10 +314,26 @@ func (m *Module) proceed(w http.ResponseWriter, r *http.Request, id string, bs b
 	lax.mfa = false
 	switch {
 	case a.weak(bs) && !lax.unfit(bs) && !a.none && slices.Contains(bs.amr, "pwd"): // only the second factor is missing (a mail code never makes mfa)
-		m.stepUp(w, r, id, a, c, bs)
+		m.stepUp(w, r, id, a, c, bs, "unmet_authentication_requirements")
 		return
 	case a.unfit(bs): // the login is older than max_age or prompt=login allows, not the user of the id_token_hint, or not multi-factor as acr_values asks
 		m.reask(w, r, id, a, c)
+		return
+	}
+	// The rows of session judge a code made from a session that was made before them (RFC 6749 4.1.2.1: access_denied; ASVS 6.3.4). A refusal
+	// that a second step lifts sends the user to it, one that nothing lifts is the end of the request; prompt=none cannot ask for the step.
+	switch v, err := m.askCode(ctx, c, bs); {
+	case err != nil:
+		busyPage(w, err)
+		return
+	case v == issueStepUp && a.none:
+		m.promptError(w, r, a, c, "interaction_required", true)
+		return
+	case v == issueStepUp:
+		m.stepUp(w, r, id, a, c, bs, "access_denied") // a user with no factor: nothing to step up with (S08 puts the enrolment page here)
+		return
+	case v == issueDenied:
+		m.promptError(w, r, a, c, "access_denied", true)
 		return
 	}
 	ok, err := covers(ctx, m.pool, bs.actor, c.id, a.scopes, a.audience, z0.NarrowKind(z0.ParseKind(c.ceiling), bs.kind))
@@ -347,8 +363,9 @@ func (m *Module) proceed(w http.ResponseWriter, r *http.Request, id string, bs b
 }
 
 // stepUp answers a request that asks a multi-factor login (RFC 9470 5) of a password session: the second-step page, whose answer makes a new
-// session (mfaSubmit), or unmet_authentication_requirements for a user with no factor.
-func (m *Module) stepUp(w http.ResponseWriter, r *http.Request, id string, a areq, c client, bs bsession) {
+// session (mfaSubmit), or the error none for a user with no factor (unmet_authentication_requirements when acr_values asked, access_denied
+// when the rows of session did).
+func (m *Module) stepUp(w http.ResponseWriter, r *http.Request, id string, a areq, c client, bs bsession, none string) {
 	var challenge string
 	err := m.serializable(r.Context(), false, func(tx pgx.Tx) (e error) {
 		challenge, e = m.pendingStep(r.Context(), tx, bs.actor, bs.amr)
@@ -358,7 +375,7 @@ func (m *Module) stepUp(w http.ResponseWriter, r *http.Request, id string, a are
 	case err != nil:
 		busyPage(w, err)
 	case challenge == "":
-		m.promptError(w, r, a, c, "unmet_authentication_requirements", true)
+		m.promptError(w, r, a, c, none, true)
 	default:
 		m.page(w, r, Page{Name: "mfa", Status: http.StatusOK, Request: id, Challenge: challenge, CSRF: csrf(w)})
 	}
@@ -380,7 +397,7 @@ func (m *Module) finish(w http.ResponseWriter, r *http.Request, id string, bs bs
 	switch {
 	case errors.Is(err, errNoGrant):
 		ask()
-	case errors.Is(err, errReauth): // the request was not consumed: it is read again for the answer
+	case errors.Is(err, errReauth), errors.Is(err, errSessionRefused): // the request was not consumed: it is read again for the answer
 		a, found, e := m.peekRequest(r.Context(), id)
 		c, cfound := client{}, false
 		if e == nil && found {
@@ -391,6 +408,8 @@ func (m *Module) finish(w http.ResponseWriter, r *http.Request, id string, bs bs
 			busyPage(w, e)
 		case !found || !cfound || !redirectMatch(c.redirects, a.redirect):
 			errorPage(w, http.StatusBadRequest, "this request has expired or is not valid: start again from the application")
+		case errors.Is(err, errSessionRefused): // the rows changed since proceed asked
+			m.promptError(w, r, a, c, "access_denied", true)
 		default:
 			m.reask(w, r, id, a, c)
 		}
@@ -462,6 +481,10 @@ func (m *Module) issueCode(ctx context.Context, id string, bs bsession) (loc str
 		kind := z0.NarrowKind(z0.ParseKind(c.ceiling), bs.kind)
 		if len(scopes) == 0 || len(aud) == 0 || z0.NarrowKind(kind, z0.ParseKind(gk)) != kind { // a ceiling raised since the consent asks the question again
 			return errNoGrant
+		}
+		// the rows of session, in this transaction, at its now(); a refusal rolls the consumption back
+		if e = m.askSession(ctx, tx, browserAsk(c, bs, kind)); e != nil {
+			return e
 		}
 		if _, e = tx.Exec(ctx, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind, client_id, grant_id,
 				redirect_uri, code_challenge, nonce)

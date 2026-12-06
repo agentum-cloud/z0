@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -88,6 +89,48 @@ func (m *Module) askSession(ctx context.Context, tx pgx.Tx, a sessionAsk) error 
 	default:
 		return err
 	}
+}
+
+// issueVerdict is what the rows of session say of a code about to be made from a browser session.
+type issueVerdict int
+
+const (
+	issueAllowed issueVerdict = iota
+	issueStepUp               // refused, and a second step and a fresh login would make the rows allow it
+	issueDenied               // refused (or decided by no row), and nothing the user can do lifts it
+)
+
+// askCode puts the question of a code of client c made from the browser session bs, in a transaction of its own: the verdict that
+// routes the user before the consent page. The authoritative question is asked again by issueCode in the transaction that issues. A refusal
+// is lifted by a second step only when the rows refused (never when none decided: StepUp.lean undetermined_never_challenges), the
+// session was a password login (a mail code never makes mfa) and the same question with the methods `pwd otp mfa` at age 0 is allowed.
+func (m *Module) askCode(ctx context.Context, c client, bs bsession) (v issueVerdict, err error) {
+	a := browserAsk(c, bs, z0.NarrowKind(z0.ParseKind(c.ceiling), bs.kind))
+	err = m.serializable(ctx, true, func(tx pgx.Tx) error {
+		v = issueAllowed
+		e := m.askSession(ctx, tx, a)
+		if e == nil || !errors.Is(e, errSessionRefused) {
+			return e
+		}
+		if v = issueDenied; errors.Is(e, z0.ErrUndetermined) || !slices.Contains(bs.amr, "pwd") {
+			return nil
+		}
+		up := a
+		up.amr, up.authTime = []string{"pwd", "otp", "mfa"}, nil
+		switch e = m.askSession(ctx, tx, up); {
+		case e == nil:
+			v = issueStepUp
+		case errors.Is(e, errSessionRefused):
+			return nil
+		}
+		return e
+	})
+	return v, err
+}
+
+// browserAsk is the ask of a code made for client c from the session bs: the session's own methods and login time.
+func browserAsk(c client, bs bsession, kind z0.Kind) sessionAsk {
+	return sessionAsk{actor: bs.actor, user: bs.actor, client: c.id, kind: kind, amr: bs.amr, authTime: &bs.authTime}
 }
 
 // personAsk is the ask of a login of a user.
