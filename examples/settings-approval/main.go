@@ -8,7 +8,6 @@ import (
 	"os"
 
 	"github.com/agentum-cloud/z0"
-	"github.com/agentum-cloud/z0/contrib/policy"
 	"github.com/agentum-cloud/z0/contrib/settings"
 )
 
@@ -30,8 +29,12 @@ func engine() ([]z0.Interface, []z0.Option, error) { return engineFrom("policy/s
 
 // engineFrom is the engine with the tables of the file seed: the test of a variation of the rows puts its own.
 func engineFrom(seed string) ([]z0.Interface, []z0.Option, error) {
-	return policy.Decisions([]z0.Interface{settings.Setting{}, settings.SettingApproval{}}, policy.WithScopes(scopes...),
-		policy.WithOwners("alice", "bob"), policy.WithSeedFile(seed))
+	tables, err := os.ReadFile(seed)
+	if err != nil {
+		return nil, nil, err
+	}
+	return []z0.Interface{settings.Setting{}, settings.SettingApproval{}},
+		[]z0.Option{z0.WithDecisionTables([]string{"alice", "bob"}, scopes...), z0.WithSeed(tables)}, nil
 }
 
 func main() {

@@ -14,7 +14,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
-	"github.com/agentum-cloud/z0/contrib/policy"
 	"github.com/agentum-cloud/z0/examples/relations"
 )
 
@@ -25,7 +24,11 @@ func all() []z0.Interface {
 
 // engine is the example with its policy: the tables of policy/seed.json, and ann and bob who manage the decisions.
 func engine() ([]z0.Interface, []z0.Option, error) {
-	return policy.Decisions(all(), policy.WithOwners("ann", "bob"), policy.WithSeedFile("policy/seed.json"))
+	seed, err := os.ReadFile("policy/seed.json")
+	if err != nil {
+		return nil, nil, err
+	}
+	return all(), []z0.Option{z0.WithDecisionTables([]string{"ann", "bob"}), z0.WithSeed(seed)}, nil
 }
 
 // TestMain lets the test binary print the DDL of the example: the database of a test is made from it, as a team makes theirs.

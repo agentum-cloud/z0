@@ -26,7 +26,7 @@ exit 0
 `
 
 // gateModules are the nested modules of the tree that bin/check vets, lints or tests.
-const gateModules = "contrib/identity contrib/settings contrib/storage-s3 contrib/policy contrib/flow examples/identity examples/oidc-keycloak examples/orders examples/outbox examples/flow examples/memberships examples/relations examples/settings-approval"
+const gateModules = "contrib/identity contrib/settings contrib/storage-s3 contrib/flow examples/identity examples/oidc-keycloak examples/orders examples/outbox examples/flow examples/memberships examples/relations examples/settings-approval"
 
 // stubLog is every tool of bin/check in the full-gate test: it logs "<tool> <directory relative to the tree, . for the root> <arguments>".
 const stubLog = `#!/bin/sh

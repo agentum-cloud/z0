@@ -5,7 +5,6 @@ import (
 	"os"
 
 	"github.com/agentum-cloud/z0"
-	"github.com/agentum-cloud/z0/contrib/policy"
 )
 
 // Schemas are Task and the resources of the policy engine.
@@ -28,5 +27,9 @@ func Options() []z0.Option {
 }
 
 func engine() ([]z0.Interface, []z0.Option, error) {
-	return policy.Decisions([]z0.Interface{Task{}}, policy.WithOwners("ann", "bob"), policy.WithSeedFile("policy/seed.json"))
+	seed, err := os.ReadFile("policy/seed.json")
+	if err != nil {
+		return nil, nil, err
+	}
+	return []z0.Interface{Task{}}, []z0.Option{z0.WithDecisionTables([]string{"ann", "bob"}), z0.WithSeed(seed)}, nil
 }

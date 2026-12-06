@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0"
-	"github.com/agentum-cloud/z0/contrib/policy"
 	"github.com/agentum-cloud/z0/examples/flow"
 )
 
@@ -141,10 +140,11 @@ func scenario(t *testing.T, base string) []string {
 // newApp is the app the golden runs against.
 func newApp(t *testing.T) string {
 	t.Helper()
-	schemas, eng, err := policy.Decisions(flow.All, policy.WithOwners(flow.Admin), policy.WithSeedFile("policy/seed.json"))
+	seed, err := os.ReadFile("policy/seed.json")
 	if err != nil {
 		t.Fatal(err)
 	}
+	schemas, eng := flow.All, []z0.Option{z0.WithDecisionTables([]string{flow.Admin}), z0.WithSeed(seed)}
 	opts := append(eng, z0.WithAuth(flow.API, verify, "https://idp.example.com"), z0.WithAnonymous(), postgres(t))
 	app, err := z0.New(schemas, opts...)
 	if err != nil {

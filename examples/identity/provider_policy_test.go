@@ -1,4 +1,4 @@
-// The provider asked THROUGH the real policy engine: a z0 app with identity and contrib/policy, whose consent and client registration are rows of data
+// The provider asked THROUGH the real policy engine: a z0 app with identity and core's decision tables, whose consent and client registration are rows of data
 // (testdata/seed.json, decision tables), never Go. Needs PostgreSQL (Z0_TEST_PG, default
 // 127.0.0.1:5464); the test is skipped when none answers, and fails when Z0_REQUIRE_PG is set.
 package main
@@ -26,7 +26,6 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
-	"github.com/agentum-cloud/z0/contrib/policy"
 )
 
 const (
@@ -53,9 +52,12 @@ func TestMain(m *testing.M) {
 // engine is the example's resources and those of the decision tables, with the options of the engine: the first start puts the tables of the
 // file seed in force.
 func engine(seed string) ([]z0.Interface, []z0.Option, error) {
-	all, opts, err := policy.Decisions([]z0.Interface{User{}, identity.OAuthClient{}, identity.OAuthGrant{}},
-		policy.WithOwners("ann"), policy.WithSeedFile(seed))
-	return append(all, identity.APIKey{}, identity.SigningKey{}), opts, err // the module's two tables with no resource route are not in the catalogue
+	tables, err := os.ReadFile(seed)
+	if err != nil {
+		return nil, nil, err
+	}
+	return []z0.Interface{User{}, identity.OAuthClient{}, identity.OAuthGrant{}, identity.APIKey{}, identity.SigningKey{}}, // the module's two tables with no resource route are not in the catalogue
+		[]z0.Option{z0.WithDecisionTables([]string{"ann"}), z0.WithSeed(tables)}, nil
 }
 
 // newDatabase makes a database of its own with the tables of the app (the example's, the decision tables) and the identity module's SQL, and returns a pool on it.

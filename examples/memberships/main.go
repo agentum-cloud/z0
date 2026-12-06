@@ -8,7 +8,6 @@ import (
 	"os"
 
 	"github.com/agentum-cloud/z0"
-	"github.com/agentum-cloud/z0/contrib/policy"
 	"github.com/agentum-cloud/z0/examples/memberships/z0/schema"
 )
 
@@ -30,7 +29,11 @@ func main() {
 // engine is the resources and the options of the policy: the first start puts the tables of policy/seed.json in force, beside those of the
 // decisions themselves, which the owners manage.
 func engine() ([]z0.Interface, []z0.Option, error) {
-	return policy.Decisions(schema.All, policy.WithOwners("admin"), policy.WithSeedFile("policy/seed.json"))
+	seed, err := os.ReadFile("policy/seed.json")
+	if err != nil {
+		return nil, nil, err
+	}
+	return schema.All, []z0.Option{z0.WithDecisionTables([]string{"admin"}), z0.WithSeed(seed)}, nil
 }
 
 // options is the engine (the first start puts policy/seed.json in force) and, only when MEMBERSHIPS_DEV_LOGIN is set, the trial login of dev.go.

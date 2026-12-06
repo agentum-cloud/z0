@@ -20,7 +20,6 @@ import (
 	"sync/atomic"
 
 	"github.com/agentum-cloud/z0"
-	"github.com/agentum-cloud/z0/contrib/policy"
 )
 
 // The actors. A token is its actor's id, to keep the example short: a real Verifier checks a signature.
@@ -99,7 +98,11 @@ var All = []z0.Interface{Order{}, Ledger{}}
 // engine is the resources and the options of the policy: the first start puts the tables of policy/seed.json in force, beside those of the
 // decisions themselves, which the owners manage.
 func engine() ([]z0.Interface, []z0.Option, error) {
-	return policy.Decisions(All, policy.WithOwners(Manager, Admin), policy.WithSeedFile("policy/seed.json"))
+	seed, err := os.ReadFile("policy/seed.json")
+	if err != nil {
+		return nil, nil, err
+	}
+	return All, []z0.Option{z0.WithDecisionTables([]string{Manager, Admin}), z0.WithSeed(seed)}, nil
 }
 
 // Schemas are All and the resources of the policy engine.

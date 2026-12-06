@@ -4,7 +4,6 @@ go 1.27.4
 
 require (
 	github.com/agentum-cloud/z0 v0.4.0
-	github.com/agentum-cloud/z0/contrib/policy v0.4.0
 	github.com/jackc/pgx/v5 v5.13.0
 )
 
@@ -39,5 +38,3 @@ require (
 
 // z0 is not published yet: the example builds against this checkout. Drop the line when z0 has a tagged version.
 replace github.com/agentum-cloud/z0 => ../..
-
-replace github.com/agentum-cloud/z0/contrib/policy => ../../contrib/policy
