@@ -253,6 +253,7 @@ CREATE TABLE "flows" (
   "title" text NULL,
   "description" text NULL,
   "active_version_id" text NULL,
+  "one_run_per_record" boolean NULL,
   PRIMARY KEY ("id")
 );
 
@@ -348,6 +349,7 @@ CREATE TABLE "flow_steps" (
   "try" bigint NOT NULL,
   "status" text NOT NULL,
   "outcome" jsonb NULL,
+  "if_match" text NULL,
   "flow_run_id" uuid NOT NULL,
   PRIMARY KEY ("id"),
   CONSTRAINT "flow_steps_flow_run_id_fkey" FOREIGN KEY ("flow_run_id") REFERENCES "flow_runs" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
@@ -397,3 +399,27 @@ CREATE INDEX "flow_waits_updated_at_id_idx" ON "flow_waits" ("updated_at", "id")
 CREATE INDEX "flow_waits_status_created_at_id_idx" ON "flow_waits" ("status", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "flow_waits_flow_run_id_created_at_id_idx" ON "flow_waits" ("flow_run_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "z0_outbox" (
+  "id" uuid NOT NULL,
+  "handler" text NOT NULL,
+  "resource" text NOT NULL,
+  "record_id" uuid NOT NULL,
+  "op" text NOT NULL,
+  "version" bigint NOT NULL,
+  "actor" text NULL,
+  "created_at" timestamptz NOT NULL,
+  "status" text NOT NULL,
+  "attempts" integer NOT NULL,
+  "due_at" timestamptz NOT NULL,
+  "claimed_by" text NULL,
+  "claimed_until" timestamptz NULL,
+  "last_error" text NULL,
+  "action" text NULL,
+  "request_id" text NULL,
+  "tags" text[] NULL,
+  "internal_by" text NULL,
+  PRIMARY KEY ("id", "handler")
+);
+
+CREATE INDEX "z0_outbox_due_idx" ON "z0_outbox" ("handler", "due_at", "id") WHERE (status = ANY (ARRAY['pending'::text, 'claimed'::text]));
