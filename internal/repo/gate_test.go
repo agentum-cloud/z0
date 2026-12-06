@@ -26,7 +26,7 @@ exit 0
 `
 
 // gateModules are the nested modules of the tree that bin/check vets, lints or tests.
-const gateModules = "contrib/identity contrib/settings contrib/storage-s3 contrib/flow examples/identity examples/oidc-keycloak examples/orders examples/outbox examples/flow examples/memberships examples/relations examples/settings-approval"
+const gateModules = "contrib/identity contrib/settings contrib/storage-s3 examples/identity examples/oidc-keycloak examples/orders examples/outbox examples/memberships examples/relations examples/settings-approval"
 
 // stubLog is every tool of bin/check in the full-gate test: it logs "<tool> <directory relative to the tree, . for the root> <arguments>".
 const stubLog = `#!/bin/sh
@@ -166,11 +166,11 @@ func TestFastRunsTheTestOfEveryPlannedModule(t *testing.T) {
 		name, planned, broken string
 		fails                 bool
 	}{
-		{"one planned, broken", "contrib/flow", "contrib/flow", true},
-		{"three planned, the first broken", "contrib/flow contrib/identity examples/identity", "contrib/flow", true},
-		{"three planned, the middle broken", "contrib/flow contrib/identity examples/identity", "contrib/identity", true},
-		{"three planned, the last broken", "contrib/flow contrib/identity examples/identity", "examples/identity", true},
-		{"three planned, a module that is not planned broken", "contrib/flow contrib/identity examples/identity", "contrib/settings", false},
+		{"one planned, broken", "contrib/storage-s3", "contrib/storage-s3", true},
+		{"three planned, the first broken", "contrib/storage-s3 contrib/identity examples/identity", "contrib/storage-s3", true},
+		{"three planned, the middle broken", "contrib/storage-s3 contrib/identity examples/identity", "contrib/identity", true},
+		{"three planned, the last broken", "contrib/storage-s3 contrib/identity examples/identity", "examples/identity", true},
+		{"three planned, a module that is not planned broken", "contrib/storage-s3 contrib/identity examples/identity", "contrib/settings", false},
 		{"none planned, one broken", "", "contrib/identity", false},
 	} {
 		for _, jobs := range []string{"1", "3"} { // Z0_FAST_JOBS: the tests one after the other, or three at a time

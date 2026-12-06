@@ -1,2 +1,0 @@
-go test fuzz v1
-[]byte("{\"schema\":1,\"on\":\"order\",\"nodes\":[{\"name\":\"s\",\"kind\":\"switch\",\"cases\":[{\"when\":{\"field\":\"amount\",\"gt\":5},\"then\":\"z\"}],\"default\":\"z\"},{\"name\":\"z\",\"kind\":\"wait\",\"delay\":\"1h\"}]}")

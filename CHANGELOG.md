@@ -59,6 +59,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Removed
 
+- Breaking (Experimental): the module `contrib/flow` and the example `examples/flow` are removed (the module never had a published tag, so there is no deprecation release): flows live in core, and `docs/flow.md` says so until it is rewritten with the engine. The resources `flow`, `flow_version`, `flow_run`, `flow_step`, `flow_connection`, `flow_task` and `flow_trigger`, `flow.Schemas`, `flow.Options` and `flow.Validate` go with it.
 - Breaking (Experimental): the module `contrib/oidc` is gone: import `contrib/identity/oidc`, the same API (see Added).
 - Breaking (Experimental): the module `contrib/policy` is gone, with `policy.Decisions`, `policy.WithOwners`, `policy.WithScopes`, `policy.WithSeedFile` and `policy.CatalogueOption`: core declares the three decision resources in every app, and an app passes its owners and scopes to `z0.WithDecisionTables(owners, scopes...)` and its first tables, read from its own file, to `z0.WithSeed(data)` (every example does). No migration: z0 has no deployment.
 - Breaking (Experimental): `z0 init` has no `-owner` flag and reads no `Z0_OWNER`, and the generated app neither: `z0 init [dir]` no longer needs `contrib/policy` in `go.mod`, and its `main.go` is `z0.Run(schema.All, z0.WithDecisionTables(nil))`, with no owner, so its first start puts no table in force and every resource is closed. An app made by an earlier `z0 init` keeps working while `contrib/policy` is there. No migration: z0 has no deployment.

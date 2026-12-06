@@ -149,9 +149,6 @@ uses the answer if the row is there; else it calls the provider with the key, th
 - **The provider forgets.** "The provider replays its first answer" holds only inside its key window (often 24 hours). A dead
   message you run again by hand after it may charge again: keep your own record of the answer, and read it first.
 
-`examples/flow` runs these cases on PostgreSQL (its policy is read from a seed, which the memory store does not run): the provider that fails twice, the handler that stops after
-the provider answered, and two handlers of which one fails.
-
 ## Choosing the writes: Match
 
 A handler that waits for one kind of write ("an invoice over 500 EUR becomes sent") would get a row for every write of its resources. `Handler.Match` (Experimental) lets it say, when the write is made, which writes it wants: `z0.Handler{Name: "big", Func: f, Resources: []string{"invoice"}, Match: func(_ context.Context, r z0.Request) []string { if r.New != nil && r.Old != nil && r.New["status"] == "sent" && r.Old["status"] != "sent" { return []string{"sent"} }; return nil }}`.

@@ -45,7 +45,7 @@ go test -run '^$' -fuzz '^FuzzParseNode$' -fuzztime 1m
 ```
 
 Targets: `FuzzParseNode`, `FuzzParseAtom` and `FuzzParseDuration` (`internal/condition`), `FuzzPointerRoundTrip` and
-`FuzzResolvePointer` (`internal/model`), `FuzzPublicFault` (the root package), `FuzzValidate` (`contrib/flow`), `FuzzVerifyMutated`,
+`FuzzResolvePointer` (`internal/model`), `FuzzPublicFault` (the root package), `FuzzVerifyMutated`,
 `FuzzVerifyForged` and `FuzzParseJWKS` (`contrib/identity/internal/jose`).
 
 When the fuzzer finds a failure it writes the input to `testdata/fuzz/FuzzXxx/<hash>` and prints it. Fix the code (or the invariant,

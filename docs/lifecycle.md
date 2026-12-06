@@ -95,5 +95,3 @@ scope and the moves of the record they touch, as the same actor, and one refusal
 | two modules to react to one write | `WithHandler` twice | [outbox.md](outbox.md) |
 | a second record written in the same commit | `z0.WriterFrom(ctx)` in a Hook | [schema.md](schema.md) |
 | to write back the answer of the provider | `api` with the actor and the step's key | [outbox.md](outbox.md) |
-
-A runnable order with all of it (moves, a policy as data in `policy/seed.json`, controls by actor, a visitor, two handlers with a key for each step) is `examples/flow`, a module of its own.

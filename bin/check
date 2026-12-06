@@ -74,7 +74,7 @@ if [ "$fast" = 1 ]; then
 fi
 # the nested modules whose tests run (each is a module of its own: ./... of the root does not reach them, and z0 must not depend on a JOSE
 # library); examples/oidc-keycloak is built and vetted, never run (e2e.sh needs docker); examples/identity has its own steps below
-tmods="contrib/identity contrib/settings contrib/storage-s3 contrib/flow examples/orders examples/outbox examples/flow examples/settings-approval examples/memberships examples/relations"
+tmods="contrib/identity contrib/settings contrib/storage-s3 examples/orders examples/outbox examples/settings-approval examples/memberships examples/relations"
 # the full gate runs every module; --fast the planned ones, for vet, lint and tests alike
 wanted() { [ "$fast" = 0 ] && return 0; echo "$plan" | grep -qx "run mod $1"; }
 
