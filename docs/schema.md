@@ -335,8 +335,9 @@ outbox events, and extra fields of the pair (a quantity, a note) are its fields.
 ### Indexes
 
 A resource declares a unique constraint over several fields in an optional `Indexes` method:
-`func (OrderTag) Indexes() []z0.Index { return []z0.Index{z0.Unique("order", "tag")} }`. A name is a field's, or an edge's (the
-edge `tag` stands for its field `tag_id`). The single `Unique()` of a field is the constraint of one name.
+`func (OrderTag) Indexes() []z0.Index { return []z0.Index{z0.Unique("order", "tag")} }`. A name is a field's, an edge's (the
+edge `tag` stands for its field `tag_id`), or the system column `created_by`: one record per author, as an approval of one version
+by one actor (`z0.Unique("setting", "record_version", "created_by")`). The single `Unique()` of a field is the constraint of one name.
 
 - At most one live record holds a given value of all the names together. A write that would make a second answers 409
   `unique_conflict`, and its `detail` names the fields (`post_id and topic_id`). It checks a create, an update, a patch and a restore;

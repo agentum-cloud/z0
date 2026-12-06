@@ -235,7 +235,7 @@ func TestApprovalFutureVersion409(t *testing.T) {
 	}
 	a.want(409, "POST", "/decision_approvals", approval("2"), "stale_record", "read it again")
 	first := "/decision_approvals/" + a.want(201, "POST", "/decision_approvals", approval("1"))["id"].(string)
-	a.want(422, "POST", "/decision_approvals", approval("1"), "already approved")
+	a.want(409, "POST", "/decision_approvals", approval("1"), "unique_conflict")
 	if code, body, _ := send(t, "bot", "POST", a.url+"/decision_approvals", approval("1")); code != 201 {
 		t.Fatalf("another actor approves the same content: %d %s", code, body)
 	}

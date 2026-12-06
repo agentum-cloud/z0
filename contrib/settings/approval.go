@@ -6,7 +6,6 @@ package settings
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"github.com/agentum-cloud/z0"
 )
@@ -29,26 +28,18 @@ func (SettingApproval) Edges() []z0.Edge {
 	return []z0.Edge{z0.To("setting", Setting{}).Immutable()}
 }
 
-// Hook keeps an approval append-only (a delete withdraws it, nothing changes or restores it) and one for each actor, setting and
-// version, so a count of approvals counts actors.
+// Indexes: one approval for each setting, version and actor, so a count of approvals counts actors; a second is the 409 of the index.
+func (SettingApproval) Indexes() []z0.Index {
+	return []z0.Index{z0.Unique("setting", "record_version", "created_by")}
+}
+
+// Hook keeps an approval append-only: a delete withdraws it, nothing changes or restores it.
 func (SettingApproval) Hook() z0.Hook {
-	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
+	return func(_ context.Context, req z0.Request, _ map[string]any) error {
 		switch req.Op {
-		case z0.OpDelete:
+		case z0.OpDelete, z0.OpCreate:
 			return nil
-		case z0.OpCreate:
-		default:
-			return errors.New("an approval never changes and a withdrawn one is not restored: approve again")
 		}
-		// ponytail: a read, not a unique index (Indexes takes no system column): SERIALIZABLE keeps two of them from both passing.
-		mine, err := z0.ReaderFrom(ctx).List("setting_approval", 1, z0.Eq("setting_id", rec["setting_id"]),
-			z0.Eq("record_version", rec["record_version"]), z0.Eq("created_by", req.Actor))
-		if err != nil {
-			return err
-		}
-		if len(mine) > 0 {
-			return fmt.Errorf("you already approved this version of the setting: %w", z0.ErrStale)
-		}
-		return nil
+		return errors.New("an approval never changes and a withdrawn one is not restored: approve again")
 	}
 }

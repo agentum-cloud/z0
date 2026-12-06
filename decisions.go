@@ -77,6 +77,11 @@ func (decisionApproval) Edges() []Edge {
 	return []Edge{To("decision_version", decisionVersion{}).Immutable()}
 }
 
+// Indexes: one approval for each version, content and actor, so a count of approvals counts actors; a second is the 409 of the index.
+func (decisionApproval) Indexes() []Index {
+	return []Index{Unique("decision_version", "record_version", "created_by")}
+}
+
 // coreSchemas are the schema types core declares for every app, after the app's own.
 var coreSchemas = []Interface{decision{}, decisionVersion{}, decisionApproval{}}
 

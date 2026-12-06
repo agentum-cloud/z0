@@ -319,10 +319,13 @@ func (r Resource) checkUniques() (ps []*Problem) {
 }
 
 // Member is the field that a name of a unique tuple stands for: the field of that name, or else the edge of that name, which is its
-// field <name>_id.
+// field <name>_id, or the system column created_by (one record per author: an approval once per actor).
 func (r Resource) Member(n string) (Field, bool) {
 	if f, ok := r.Field(n); ok {
 		return f, true
+	}
+	if n == "created_by" {
+		return Field{Name: n, Type: String, Optional: true}, true
 	}
 	if f, ok := r.Field(n + "_id"); ok && f.Type == Ref {
 		return f, true

@@ -182,13 +182,41 @@ func TestApprovalsConcurrent(t *testing.T) {
 		for _, c := range codes {
 			if c == 201 {
 				ok++
-			} else if c != 422 && c != 409 {
+			} else if c != 409 {
 				t.Errorf("round %d: %d", round, c)
 			}
 		}
 		if made != "2 2" || ok != 2 {
 			t.Fatalf("round %d: %s approvals, %d accepted: %v", round, made, ok, codes)
 		}
+	}
+}
+
+// One actor approves one content once, by the unique index (decision_version, record_version, created_by), with no read of the Hook: a
+// second approval is the 409 of any unique index, and eight sent at once by one actor leave one. A withdrawn one holds nothing.
+func TestApprovalOncePerActor(t *testing.T) {
+	a := newSeeded(t, "ann", "bob")
+	d := a.decision("level", "")
+	v := a.version("ann", d, levelTable)
+	body := `{"decision_version_id":"` + v + `","record_version":1}`
+	first := a.by("bob", 201, "POST", "/decision_approvals", body)["id"].(string)
+	a.by("bob", 409, "POST", "/decision_approvals", body, "unique_conflict")
+	a.by("bob", 204, "DELETE", "/decision_approvals/"+first, "")
+	a.by("bob", 201, "POST", "/decision_approvals", body)
+
+	v = a.version("ann", d, levelTable)
+	body = `{"decision_version_id":"` + v + `","record_version":1}`
+	codes := make([]int, 8)
+	var wg sync.WaitGroup
+	for i := range codes {
+		wg.Go(func() { codes[i], _, _ = send(t, "bob", "POST", a.url+"/decision_approvals", body) })
+	}
+	wg.Wait()
+	if slices.Sort(codes); codes[0] != 201 || codes[1] != 409 || codes[len(codes)-1] != 409 {
+		t.Errorf("eight approvals of one content by one actor at once: %v", codes)
+	}
+	if n := a.text(`SELECT count(*)::text FROM decision_approvals WHERE decision_version_id::text = $1`, v); n != "1" {
+		t.Errorf("%s approvals stored, want 1", n)
 	}
 }
 
@@ -228,7 +256,7 @@ func TestSeedNoSelfApproval(t *testing.T) {
 	activate("ann", 403, refused)
 	a.approve("ann", 201, v) // the creator's own approval counts for nothing
 	activate("ann", 403, refused)
-	a.approve("viaann", 422, v, "already approved") // their agent is the same actor
+	a.approve("viaann", 409, v, "unique_conflict") // their agent is the same actor
 	activate("viaann", 403, refused)
 	a.approve("svc", 403, v) // the account of a flow cannot approve
 	a.edit("bob", v, 403, `"row":"only-its-creator-edits"`)

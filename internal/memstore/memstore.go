@@ -58,7 +58,7 @@ func New(rs ...model.Resource) model.Store {
 		for _, u := range r.UniqueIndexes() {
 			x := uniq{cols: u.Columns}
 			for _, c := range u.Columns {
-				f, _ := r.Field(c)
+				f, _ := r.Member(c) // a declared column, or created_by
 				x.types = append(x.types, f.Type)
 			}
 			s.unique[r.Name] = append(s.unique[r.Name], x)

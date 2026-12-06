@@ -5,10 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -140,6 +143,41 @@ func TestApprovalAppendOnly(t *testing.T) {
 	}
 	if c := g.confirm("bob", id, "30"); c != 403 {
 		t.Errorf("confirm on a withdrawn approval: %d", c)
+	}
+}
+
+// One actor approves one version once, by the unique index (setting, record_version, created_by), with no read of the Hook: a second
+// approval is the 409 of any unique index, and eight sent at once by one actor leave one.
+func TestApprovalOncePerActor(t *testing.T) {
+	g := newRig(t)
+	_, m := g.propose("alice", "shop.api.page", "30")
+	id := m["id"].(string)
+	g.mustApprove("bob", id)
+	if c, b := g.approve("bob", id, g.version(id)); c != 409 || !strings.Contains(b, "unique_conflict") {
+		t.Errorf("a second approval of one version by one actor: %d %s", c, b)
+	}
+	_, m = g.propose("alice", "shop.api.burst", "9")
+	id = m["id"].(string)
+	v := g.version(id)
+	codes := make([]int, 8)
+	var wg sync.WaitGroup
+	for i := range codes {
+		wg.Go(func() {
+			r, _ := http.NewRequest("POST", g.url+"/setting_approvals", strings.NewReader(fmt.Sprintf(`{"setting_id":%q,"record_version":%d}`, id, v)))
+			r.Header.Set("Content-Type", "application/json")
+			r.Header.Set("Authorization", "Bearer bob")
+			if resp, err := http.DefaultClient.Do(r); err == nil {
+				codes[i] = resp.StatusCode
+				_ = resp.Body.Close()
+			}
+		})
+	}
+	wg.Wait()
+	if slices.Sort(codes); codes[0] != 201 || codes[1] != 409 || codes[len(codes)-1] != 409 {
+		t.Errorf("eight approvals of one version by one actor at once: %v", codes)
+	}
+	if n := g.scalar(`SELECT count(*)::text FROM setting_approvals WHERE setting_id = $1`, id); n != "1" {
+		t.Errorf("%s approvals stored, want 1", n)
 	}
 }
 

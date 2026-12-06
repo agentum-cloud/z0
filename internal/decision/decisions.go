@@ -173,8 +173,8 @@ func sameJSON(a, b any) bool {
 }
 
 // approvalHook compares record_version with the version of the record approved, in the transaction of the approval: an approval of
-// anything else is refused as stale (409). One actor approves one content once (a count of approvals counts actors), and an approval is
-// append-only.
+// anything else is refused as stale (409). An approval is append-only; one actor approves one content once by the unique index of the
+// resource (a count of approvals counts actors).
 func (j *Judge) approvalHook(ctx context.Context, req model.Request, rec map[string]any) error {
 	switch req.Op {
 	case model.OpDelete:
@@ -196,15 +196,6 @@ func (j *Judge) approvalHook(ctx context.Context, req model.Request, rec map[str
 	}
 	if fmt.Sprint(rec["record_version"]) != fmt.Sprint(v["version"]) {
 		return fmt.Errorf("record_version %v is not the version of the record: read it again before approving: %w", rec["record_version"], model.ErrStale)
-	}
-	// ponytail: a read, not a unique index (Indexes takes no system column): SERIALIZABLE keeps two of them from both passing.
-	mine, err := model.ReaderFrom(ctx).List(ResApproval, 1, model.CondEq("decision_version_id", id), model.CondEq("record_version", rec["record_version"]),
-		model.CondEq("created_by", req.Actor))
-	if err != nil {
-		return err
-	}
-	if len(mine) > 0 {
-		return errors.New("you already approved this content")
 	}
 	return nil
 }

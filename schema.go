@@ -313,7 +313,8 @@ type Index struct {
 }
 
 // Unique is a constraint: at most one live record of the resource holds a given value of all the named fields and edges together.
-// A name is a field's, or an edge's (the edge "tag" is the field tag_id). A record that leaves one of them null holds no value
+// A name is a field's, an edge's (the edge "tag" is the field tag_id), or the system column created_by (one record per author: an
+// approval once per actor, Unique("setting", "record_version", "created_by")). A record that leaves one of them null holds no value
 // and never clashes. A deleted record holds none. A resource that declares Unique("order", "tag") over two edges is a many-to-many
 // join: the same pair twice is 409.
 //
