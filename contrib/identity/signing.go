@@ -55,7 +55,8 @@ func (SigningKey) Fields() []z0.Field {
 
 // Indexes: one active and one next key for each algorithm, checked at the commit, so that a rotate retires the active key and
 // activates the next one in a transaction that passes through two active keys. The migrations make it by hand, as the constraint
-// signing_keys_one_live (a hand file is matched by what it enforces, not by its name).
+// signing_keys_one_live; the start of the module and `migrate check` find it by what it enforces, not by its name. A database that
+// `migrate diff` made holds the declared one, signing_keys_alg_status_key, and 20261219000003 drops the hand one there.
 func (SigningKey) Indexes() []z0.Index {
 	return []z0.Index{z0.Unique("alg", "status").WhereIn("status", "active", "next").Deferred()}
 }
@@ -124,7 +125,7 @@ func (s SigningKey) addNext(ctx context.Context, req z0.Request, rec map[string]
 	if err != nil {
 		return err
 	}
-	// One next key at a time is the deferred exclusion constraint signing_keys_one_live: a second create fails at its commit and core
+	// One next key at a time is the deferred exclusion constraint of SigningKey.Indexes: a second create fails at its commit and core
 	// answers 409, as for any unique clash.
 	row, err := s.m.newRow(alg, "next")
 	if err != nil {

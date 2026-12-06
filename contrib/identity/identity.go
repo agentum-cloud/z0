@@ -110,7 +110,8 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	if cfg.Issuer != "" {
 		var keys, prov bool
 		if err := pool.QueryRow(ctx, `SELECT
-			EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('public.signing_keys_one_live') AND indisvalid) AND to_regclass('identity.signing_horizon') IS NOT NULL,
+			EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conrelid = to_regclass('public.signing_keys') AND c.contype = 'x' AND c.condeferrable AND c.condeferred AND c.convalidated
+			  AND pg_get_constraintdef(c.oid) LIKE 'EXCLUDE USING btree (alg WITH =, status WITH =) WHERE (%''active''%''next''%deleted_at IS NULL%') AND to_regclass('identity.signing_horizon') IS NOT NULL,
 			to_regclass('identity.auth_request') IS NOT NULL AND to_regclass('identity.client_metadata') IS NOT NULL AND to_regclass('public.oauth_clients') IS NOT NULL AND to_regproc('identity.client_deleted') IS NOT NULL
 			  AND EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('identity.token_grant') AND indisvalid)
 			  AND EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('public.oauth_grants_actor_client_id_audience_key') AND indisvalid)
