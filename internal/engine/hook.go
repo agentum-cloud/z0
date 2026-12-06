@@ -160,7 +160,7 @@ func callHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Requ
 			hw.close()
 		}
 		if p := recover(); p != nil {
-			slog.ErrorContext(ctx, "z0: the hook panicked", "resource", r.Name, "op", req.Op, "panic", p)
+			slog.ErrorContext(ctx, "z0: the hook panicked", "resource", r.Name, "op", req.Op, "panic_type", fmt.Sprintf("%T", p)) // the type, never the value, which may hold the app's data
 			err = &HookRefusal{Msg: "the hook failed"}
 		}
 		if hr.rd.dbErr != nil {

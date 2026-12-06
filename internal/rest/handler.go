@@ -117,8 +117,9 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 		reads[r.Plural] = true
 	}
 	return RequestID(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		// The one recovery of a request: a panic of the judge (core's own rule), a hook's reader or the store is a 500 problem and one log
-		// line, never a reset connection. The transaction it was in has been rolled back by then. The type of the panic is logged, never
+		// The one recovery of a request: a panic of the judge (core's own rule) or the store is a 500 problem and one log line, never a
+		// reset connection. A panic inside a hook (its Reader and the judge it asks included) is recovered by the engine first: logged by
+		// type, and the write is refused with a 422 hook_refused. The transaction it was in has been rolled back by then. The type of the panic is logged, never
 		// its value, which may hold the app's data.
 		defer func() {
 			if p := recover(); p != nil {
