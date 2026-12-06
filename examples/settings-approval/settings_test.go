@@ -208,8 +208,9 @@ func TestAnAgentProposesAndAPersonConfirms(t *testing.T) {
 // tool open), and carol, who holds the scope, reads it.
 func TestARedactedValueIsInvisibleWithoutTheRevealScope(t *testing.T) { redactedIsInvisible(t, false) }
 
-// The same when the row says redacted=false for a key the release now declares Redacted (a row written by an older release): the module's
-// own filter, which reads the declaration of now, stays in force under the engine, so the stamped column is not the only guard.
+// The same when the row says redacted=false for a key the release now declares Redacted (a row written by an older release in a rolling
+// deploy): the reveal row reads the stamp, so the row is seen, but core hides its value from every caller, carol too, by this release's
+// declaration (it can only hide more), and the value is no filter or sort key.
 func TestAStaleRedactedFlagHidesNothingLess(t *testing.T) { redactedIsInvisible(t, true) }
 
 // A caller who may not read a setting cannot tell by an approval whether it exists: the approval of a Redacted setting's current version, by a
@@ -247,22 +248,33 @@ func redactedIsInvisible(t *testing.T, stale bool) {
 		g.sql(`UPDATE settings SET redacted = false WHERE id = $1`, id)
 	}
 	g.set("alice", "shop.api.max", "100")
-	if code, body, _ := g.do("carol", "GET", "/settings/"+id, ""); code != 200 || !strings.Contains(body, secret) {
-		t.Fatalf("carol reads it: %d %s", code, body)
+	if stale { // S27 lead (sweep c9): a row stamped open whose key this release declares Redacted shows its value to no caller
+		if code, body, _ := g.do("carol", "GET", "/settings/"+id, ""); code != 200 || strings.Contains(body, secret) {
+			t.Fatalf("carol reads the stale row: %d %s", code, body)
+		}
+		if b := g.mcpOpen("carol", "/settings/"+id); strings.Contains(b, secret) {
+			t.Fatalf("carol opens the stale row through MCP and gets the value: %s", b)
+		}
+	} else {
+		if code, body, _ := g.do("carol", "GET", "/settings/"+id, ""); code != 200 || !strings.Contains(body, secret) {
+			t.Fatalf("carol reads it: %d %s", code, body)
+		}
+		if b := g.mcpOpen("carol", "/settings/"+id); !strings.Contains(b, secret) {
+			t.Fatalf("carol, who holds the reveal scope, opens it through MCP and gets no value: %s", b)
+		}
 	}
-	if b := g.mcpOpen("carol", "/settings/"+id); !strings.Contains(b, secret) {
-		t.Fatalf("carol, who holds the reveal scope, opens it through MCP and gets no value: %s", b)
-	}
+	seen := func(body string) bool { return !stale && strings.Contains(body, "shop.net.hosts") } // the stale row's key is seen, not its value
 	for _, tok := range []string{"alice", "viewer", "bot"} {
-		if code, body, _ := g.do(tok, "GET", "/settings/"+id, ""); code != 404 || strings.Contains(body, secret) {
+		if code, body, _ := g.do(tok, "GET", "/settings/"+id, ""); !stale && code != 404 || strings.Contains(body, secret) {
 			t.Errorf("%s gets the redacted row: %d %s", tok, code, body)
 		}
 		code, body, _ := g.do(tok, "GET", "/settings", "")
-		if code != 200 || strings.Contains(body, secret) || strings.Contains(body, "shop.net.hosts") || !strings.Contains(body, "shop.api.max") {
+		if code != 200 || strings.Contains(body, secret) || seen(body) || !strings.Contains(body, "shop.api.max") {
 			t.Errorf("%s lists: %d %s", tok, code, body)
 		}
 		for _, q := range []string{"?key=shop.net.hosts", "?base=shop.net.hosts", "?redacted=true", "?value=" + secret, "?sort=value", "?expand=value"} {
-			if code, body, _ := g.do(tok, "GET", "/settings"+q, ""); strings.Contains(body, secret) || code == 200 && strings.Contains(body, `"shop.net.hosts"`) {
+			valueKey := q == "?value="+secret || q == "?sort=value" // the value is no filter or sort key, stale or not
+			if code, body, _ := g.do(tok, "GET", "/settings"+q, ""); strings.Contains(body, secret) || code == 200 && (valueKey || !stale) && strings.Contains(body, `"shop.net.hosts"`) {
 				t.Errorf("%s filters %s: %d %s", tok, q, code, body)
 			}
 		}
@@ -279,7 +291,7 @@ func redactedIsInvisible(t *testing.T, stale bool) {
 			t.Errorf("%s: MCP open of the list answers no setting: %s", tok, b)
 		}
 		for _, href := range []string{"/settings", "/settings/" + id, "/settings?key=shop.net.hosts"} {
-			if b := g.mcpOpen(tok, href); strings.Contains(b, secret) || strings.Contains(b, `"key\":\"shop.net.hosts`) {
+			if b := g.mcpOpen(tok, href); strings.Contains(b, secret) || !stale && strings.Contains(b, `"key\":\"shop.net.hosts`) {
 				t.Errorf("%s: MCP open %s answers the redacted setting: %s", tok, href, b)
 			}
 		}
