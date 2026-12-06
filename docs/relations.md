@@ -121,7 +121,7 @@ order's If-Match would pass after a line went from 900 to 1. `z0.To("order", Ord
   and the same write path, so a stale If-Match of the order is 412 once any of its lines changed;
 - the bump is once for each write, not for each request: a `/batch` of three lines of one order raises the order's version by three, and
   a line that moves to another order bumps both;
-- it is a write of the order and nothing more: no hook and no rule of the order is run (the rule of the line decided), and no outbox message
+- it is a write of the order and nothing more: no hook and no table of the order is run (the table of the line decided), and no outbox message
   of the order is enqueued (the line's message says what was written; a consumer that wants the order reads it);
 - a write that is refused, or rolled back with its batch, bumps nothing;
 - there is no cascade: the order is not deleted with its lines (the key stays `ON DELETE NO ACTION`, and a delete of an order that live
@@ -132,7 +132,7 @@ The order is a hot row: every writer of one of its lines updates it, and under S
 conflict and one is run again. The retry of the store absorbs it (a write fails with 503 only after its time budget). When lines of one order are
 written by many clients at once, measure it with `go test -run TestConcurrentLineWritersOfOneFolio -v`.
 
-A part is a resource with its own rule, and a client who may write lines but only read the order can bump the order without limit (every If-Match of the order goes stale) and enters its writers: the rule of the part should ask for the right to write the whole too.
+A part is a resource with its own table, and a client who may write lines but only read the order can bump the order without limit (every If-Match of the order goes stale) and enters its writers: the table of the part should ask for the right to write the whole too.
 
 An order that also keeps its writers (`Writers() bool`, [schema.md](schema.md#writers)) records the actor of each line write in the same UPDATE.
 
@@ -178,8 +178,8 @@ ann moves the client of acme to beta: 400 invalid_record
 ```
 
 The `Enum` keeps the example short, but each new tenant is then a code change and a migration. When tenants are data, make the company a
-resource, give each record an edge `z0.To("company", Company{}).Immutable()` and scope on `company_id` with `z0.In("company_id", ids...)`.
-An `In` takes at most 200 ids: a user of more than 200 companies does not fit one scope, so let your middleware set one company for each request.
+resource, give each record an edge `z0.To("company", Company{}).Immutable()` and give its table a row on `company_id` (`in` a list of ids).
+An `in` takes at most 200 values: a user of more than 200 companies does not fit one row, so let your middleware set one company for each request.
 
 ## What z0 does not do, on purpose
 

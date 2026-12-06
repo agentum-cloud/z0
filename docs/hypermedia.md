@@ -121,7 +121,7 @@ edge (§3.2) in the document of each record returned, under `_embedded`, named f
 ```
 
 The embedded record is an entry of the list of its own resource (§3.3, with no `_embedded`: one hop). The link stays. It
-is there only when the actor can **get** the target: the rule of the target's resource is asked once for each edge, as
+is there only when the actor can **get** the target: the table of the target's resource is asked once for each edge, as
 for a get. For a record whose edge is empty, or whose target is deleted or hidden from the actor, or for all of them when
 that rule refuses, the member is left out and the answer is the one without `expand`, never an error. At most 4 edges,
 each once; a name that is no edge, a path (`customer.name`), a repeated name and `expand` in plain JSON (which has no
@@ -195,7 +195,7 @@ In a query string a value is its JSON form as text, as above.
 | `search` | GET | collection | lists records | none; the values are the query string | 200, a collection |
 | `batch` | POST | the entry | makes up to 100 changes to any resources in one transaction (§6.2) | `{"operations": [...]}` | 200, `{"results": [...]}` |
 
-A write control is left out when the rule would deny it now; a rule that fails or asks for a step-up leaves it in, and an offered control may still be refused. `high_impact` changes no permission. A client that rejects unknown control members must accept it; one that ignores them needs no change, and a resource with no high-impact operation answers the same bytes as before.
+A write control is left out when the table would deny it now; a table that fails or asks for a step-up leaves it in, and an offered control may still be refused. `high_impact` changes no permission. A client that rejects unknown control members must accept it; one that ignores them needs no change, and a resource with no high-impact operation answers the same bytes as before.
 
 `headers` of a control on a record holds `If-Match` with the entity-tag of that record, so a write made on a record
 that changed is refused with 412 and the client reads the record again, from its `self`, and runs the control of what it reads. A write (`PUT`, `PATCH`, `DELETE`, restore) sent without `If-Match`, or with `*`, is refused with 428
