@@ -172,6 +172,9 @@ func (m *Module) mint(w http.ResponseWriter, r *http.Request, next http.Handler)
 	case err != nil:
 		busy(w, "a key could not be made", err)
 		return
+	case ref != nil && ref.code == codeStaleLogin:
+		staleLogin(w, r)
+		return
 	case ref != nil:
 		problem(w, ref.status, ref.code, ref.detail, 0)
 		return
@@ -232,6 +235,9 @@ func create(r *http.Request, next http.Handler, rec map[string]any, mk minting) 
 // minterGone is the refusal of the trigger api_keys_digest_move (migration 20261217000000) when the minter's token is no longer live.
 const minterGone = "identity: the minter's token is no longer valid"
 
+// codeStaleLogin marks the refusal of a login older than reauthWindow, which the mint answers with the 401 step-up.
+const codeStaleLogin = "login_required"
+
 // refusal is an answer that is not an error of the server.
 type refusal struct {
 	status       int
@@ -240,7 +246,7 @@ type refusal struct {
 
 // minter reads, in one transaction, the minter (the access token with id tokenID, which must be the caller's own: a claim of a Principal
 // another verifier made is trusted only when the row it names has the same actor). The create that follows is another transaction: the
-// table's rows judge it there (the key limit and the fresh login are rows of api_key).
+// table's rows judge it there (the key limit is a row of api_key; the fresh login is checked here, a row may only tighten it).
 func (m *Module) minter(ctx context.Context, tokenID, caller string, b mintBody) (tok tokenRow, ref *refusal, err error) {
 	err = m.serializable(ctx, true, func(tx pgx.Tx) error {
 		ref = nil
@@ -252,6 +258,10 @@ func (m *Module) minter(ctx context.Context, tokenID, caller string, b mintBody)
 		}
 		if !found {
 			ref = &refusal{status: http.StatusUnauthorized, code: "invalid_token", detail: "the token is no longer valid"}
+			return nil
+		}
+		if !tok.fresh { // a refresh copies auth_time and never makes it fresh: a stolen session cannot mint a key that outlives it; a row may be stricter, none looser
+			ref = &refusal{code: codeStaleLogin}
 			return nil
 		}
 		for _, a := range b.Audience {

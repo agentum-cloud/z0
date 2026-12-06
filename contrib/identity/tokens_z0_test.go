@@ -415,8 +415,8 @@ func TestStoppedPoolAnd503AndDocs(t *testing.T) {
 	}
 }
 
-// A key needs a login within 10 minutes (the row login-required): an old session, even one refreshed (a refresh copies auth_time), gets
-// the 401 step-up.
+// A key needs a login within 10 minutes (the module's, before the rows): an old session, even one refreshed (a refresh copies
+// auth_time), gets the 401 step-up.
 func TestKeyNeedsAFreshLogin(t *testing.T) {
 	t.Parallel()
 	r := newTokRig(t)
@@ -427,7 +427,7 @@ func TestKeyNeedsAFreshLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 	c, out, hdr := r.do(t, "POST", "/auth/keys", s(tk, "access_token"), body)
-	if c != 401 || out["row"] != "login-required" || !strings.Contains(hdr.Get("WWW-Authenticate"), "insufficient_user_authentication") {
+	if c != 401 || s(out, "code") != "insufficient_user_authentication" || !strings.Contains(hdr.Get("WWW-Authenticate"), `max_age="600"`) {
 		t.Fatalf("an old login: %d %v %v", c, out, hdr)
 	}
 	_, tk2, _ := r.do(t, "POST", "/auth/token", "", "grant_type=refresh_token&refresh_token="+url.QueryEscape(s(tk, "refresh_token")))
