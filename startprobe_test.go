@@ -345,6 +345,26 @@ func TestStartProbeFailsOnAnErrorOfTheDatabase(t *testing.T) {
 	}
 }
 
+// A panic of the judge during the probe (15.7 sec L3) is a refusal to start, which serve answers with exit 1, not a crash.
+func TestStartProbeTurnsAPanicIntoARefusalToStart(t *testing.T) {
+	rs := resourcesOf(t, ProbeReads{})
+	a, err := newApp(context.Background(), rs, envOf("Z0_STORE", "memory"), os.Stderr, newConfig(append(probeReadsSeed(), InMemory())))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	for name, p := range a.peers {
+		p.Policy = func(context.Context, model.Reader, model.Request) (model.Decision, error) {
+			panic("a secret of the app")
+		}
+		a.peers[name] = p
+	}
+	open, err := a.openResources(context.Background(), rs, newConfig(nil))
+	if err == nil || !strings.Contains(err.Error(), "panicked") || strings.Contains(err.Error(), "a secret of the app") || open != nil {
+		t.Errorf("a judge that panics: %d open, %v", len(open), err)
+	}
+}
+
 // The probe asks with no record, so a row on the record reads as the scope it is: ProbeRecord's create narrowed to the name "pub" is let
 // in (an allow counts even when it narrows), and the row for a signed-in user is not.
 func TestStartProbeSeesARowOnTheRecordAsAScope(t *testing.T) {

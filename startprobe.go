@@ -27,15 +27,19 @@ type openResource struct {
 // openResources asks the table of every resource, once, in one read-only transaction of the store, whether a request with no user may do
 // anything (engine.NoUserOps). Under WithAuth it asks nothing: the verifier must name an actor (an empty one is a 500, never let in), so
 // a rule never sees such a request, and a visitor (WithAnonymous) is the gate of its own.
-func (a *App) openResources(ctx context.Context, rs []model.Resource, c config) ([]openResource, error) {
+func (a *App) openResources(ctx context.Context, rs []model.Resource, c config) (open []openResource, err error) {
 	if c.auth != nil {
 		return nil, nil
 	}
-	var open []openResource
+	defer func() { // a panic of the judge on a table at start is a refusal to start, not a crash (the type only: never a value of the app)
+		if p := recover(); p != nil {
+			open, err = nil, fmt.Errorf("the start probe: a table panicked the judge (%T): the start cannot say whether a request with no user is let in", p)
+		}
+	}()
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
 	now := time.Now()
-	err := a.store.View(ctx, func(tx model.Tx) error {
+	err = a.store.View(ctx, func(tx model.Tx) error {
 		memo := engine.NewMemo()
 		for _, r := range rs {
 			p := a.peers[r.Name] // the resource as the engine serves it: the judge is its one rule, and it reads its peers
