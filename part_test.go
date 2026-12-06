@@ -83,17 +83,6 @@ func onEachStoreAs(t *testing.T, schemas []Interface, f func(t *testing.T, u str
 	}
 }
 
-// onEachStoreRuled is onEachStoreAs with the Go rules of rules (a WithRules) and no table: for the tests of the Go Rule API, which S32
-// deletes with it.
-func onEachStoreRuled(t *testing.T, schemas []Interface, rules Option, f func(t *testing.T, u string, store model.Store, backend string)) {
-	for _, backend := range []string{"memory", "postgres"} {
-		t.Run(backend, func(t *testing.T) {
-			u, store := seededOver(t, backend, asActor, schemas, []Option{rules})
-			f(t, u, store, backend)
-		})
-	}
-}
-
 var folioSchemas = []Interface{Folio{}, FolioLine{}}
 
 // as sends a request of actor; it fails the test when the answer is not want, and returns the body.

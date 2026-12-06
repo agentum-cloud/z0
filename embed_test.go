@@ -17,14 +17,14 @@ func (ownerRule) Policy() func() { return nil }
 // Mine embeds the rule; MineOwn embeds it and declares its own.
 type Mine struct {
 	Schema
-	ownerRule
+	ownerRule //nolint:unused // embedded for the Policy method it promotes
 }
 
 func (Mine) Fields() []Field { return []Field{String("n").MaxLen(10)} }
 
 type MineOwn struct {
 	Schema
-	ownerRule
+	ownerRule //nolint:unused // embedded for the Policy method it promotes
 }
 
 func (MineOwn) Fields() []Field { return []Field{String("n").MaxLen(10)} }
