@@ -79,6 +79,12 @@ What is specific to a provider is one function, `WithClaims(func(claims map[stri
 `Principal` made above and returns the one to use; an error refuses the token. `Example` in `example_test.go` builds the scopes from
 Keycloak's `realm_access.roles`.
 
+**`$actor.direct`.** A row on `$actor.direct` (a high-impact setting confirmed by the person who is logged in, a consent a person gives for themselves) is true only
+when the principal's `token_kind` is a login kind (`session`, `access`, `key`, `oauth`) and no agent or flow acts for them. The verifier strips every issuer's
+`token_kind` (above) and sets none, so with no more than this a person who logs in through an outside provider is never direct and such a row never matches
+(it fails closed). To use one, have `WithClaims` set `p.Claims["token_kind"] = "access"` for the token of a person's own login (and not for the token of a
+client acting for them, which the provider tells by its own claims, for example `azp` or `client_id`).
+
 - Keycloak: the default client scope `roles` has mappers that add the realm roles and the client roles to the token ([Server Administration Guide](https://www.keycloak.org/docs/latest/server_admin/index.html)); in a default realm they are `realm_access.roles` and `resource_access.<client>.roles`, but the claim names are the mappers' own: check yours (and see the `Example`).
 - Keycloak: a realm import that lists its own `clientScopes` gets none of the built-in ones, `basic` included, so the tokens carry no `sub` and are refused (401): keep a `basic` scope with the `oidc-sub-mapper` (see `examples/oidc-keycloak/realm.json`).
 - Entra ID: `scp` is a space separated string of delegated scopes and `roles` an array of application permissions, and in a v2.0 token `aud` is always the client ID of the API, not an address ([access token claims reference](https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference)): map `Audience` as for Google. A token is v2.0 only when the app manifest sets `requestedAccessTokenVersion` to 2 (null and 1 give v1.0 tokens, whose `iss` is `https://sts.windows.net/<tenant id>/`; [access tokens](https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens)). The `common` discovery document says the issuer `https://login.microsoftonline.com/{tenantid}/v2.0`, a template: `New` refuses it, because its `issuer` is not the address asked for; use the tenant's own address.

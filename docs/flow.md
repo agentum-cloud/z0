@@ -66,8 +66,11 @@ none). `POST /flow_runs` with `{"flow_id" or "flow_version_id", "record_id"}` st
 422 `one_of`), `flow_id` meaning the version in force of that flow, and the run made has both. The starter
 must be able to read the record, and the run's input holds only the fields that both the starter's get and the get of the flow's own account show
 (a field hidden from either is absent from the input, from the answer and from every later read, and a criterion on it is undetermined, so its
-value tells nothing); a record the starter cannot read answers as one that is not there.
-A run copies the flow's `one_run_per_record` in the transaction that makes it, whatever the engine's request says. While it is set, a flow has one live run (`running`, `paused`, `incident`, `compensating`) for a record, and a second
+value tells nothing); a record the starter cannot read answers as one that is not there, and one the flow's own account may not read is 422
+`flow_not_allowed` (an answer of its own: the starter may read it, the flow may not).
+When a write triggers a run, the engine first reads the record as the flow's account with the chain the run will have. That run does not exist yet, so
+the read has no token kind (`$request.token` is empty, and `$actor.direct` is false) and carries the claim `trigger_key`: a table that admits the flow's
+reads only on `$request.token eq run` refuses it, and the trigger then makes no run (one line in the log). A run copies the flow's `one_run_per_record` in the transaction that makes it, whatever the engine's request says. While it is set, a flow has one live run (`running`, `paused`, `incident`, `compensating`) for a record, and a second
 trigger makes none. A run keeps the version it started with, though another is activated or its own is retired.
 
 Each call is one request with the key `Idempotency-Key` = run, step, try: an answer that is lost is sent again under the same key, so the
