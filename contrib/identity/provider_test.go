@@ -93,9 +93,12 @@ type agent struct {
 	t       *testing.T
 	m       *Module
 	cookies map[string]string
+	through http.Handler // an assembled app that the browser goes through instead of the module's own handler (nil: the module's)
 }
 
-func newAgent(t *testing.T, m *Module) *agent { return &agent{t, m, map[string]string{}} }
+func newAgent(t *testing.T, m *Module) *agent {
+	return &agent{t: t, m: m, cookies: map[string]string{}}
+}
 
 func (a *agent) do(method, target string, form url.Values, hdr ...string) *httptest.ResponseRecorder {
 	var body io.Reader
@@ -114,6 +117,9 @@ func (a *agent) do(method, target string, form url.Values, hdr ...string) *httpt
 	}
 	w := httptest.NewRecorder()
 	h := a.m.Public()
+	if a.through != nil {
+		h = a.through
+	}
 	if target == tokenPath || target == revokePath { // they authenticate the client: through the assembled app
 		h = served(a.m)
 	}

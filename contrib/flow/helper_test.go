@@ -175,13 +175,16 @@ type harness struct {
 func start(t *testing.T) harness { return startWith(t) }
 
 // startWith is start with more options of the app (a handler of the test, a seed of its own).
-func startWith(t *testing.T, more ...z0.Option) harness {
+func startWith(t *testing.T, more ...z0.Option) harness { return startSeeded(t, seedOf(nil), more...) }
+
+// startSeeded is startWith with the seed of the test given (WithSeed concatenates: a second seed of a resource would stop the start).
+func startSeeded(t *testing.T, seed []byte, more ...z0.Option) harness {
 	t.Helper()
 	all, err := flow.Schemas(app)
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts := append(flow.Options(), z0.InMemory(), z0.WithAuth(aud, verify, "https://idp.test"), z0.WithHandler(engineHandler), z0.WithSeed(seedOf(nil)))
+	opts := append(flow.Options(), z0.InMemory(), z0.WithAuth(aud, verify, "https://idp.test"), z0.WithHandler(engineHandler), z0.WithSeed(seed))
 	opts = append(opts, more...)
 	app, err := z0.New(all, opts...)
 	if err != nil {

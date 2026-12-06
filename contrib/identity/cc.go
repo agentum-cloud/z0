@@ -4,6 +4,7 @@
 package identity
 
 import (
+	"errors"
 	"net/http"
 	"net/url"
 	"slices"
@@ -46,6 +47,14 @@ func (m *Module) clientGrant(w http.ResponseWriter, r *http.Request, c client, f
 		if !live {
 			refused = "unauthorized_client"
 			return nil
+		}
+		// the last issuing path: asked as the client's actor, with no user and the methods [] (never NULL: a row on amr sees a known empty set)
+		if e = m.askSession(ctx, tx, sessionAsk{actor: cur.actor, client: cur.id, kind: kind, amr: []string{}}); e != nil {
+			if errors.Is(e, errSessionRefused) {
+				refused = "unauthorized_client"
+				return nil
+			}
+			return e
 		}
 		// there is no user at the other end to identify or to be away from: never openid nor offline_access, whatever the row says now
 		scopes := slices.DeleteFunc(m.grantable(cur, strings.Fields(f.Get("scope"))), func(s string) bool { return s == "openid" || s == "offline_access" })

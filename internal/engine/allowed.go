@@ -55,7 +55,8 @@ func allowed(ctx context.Context, rd *reader, peers map[string]model.Resource, r
 	}
 	in, err := admits(ctx, rd, r, asked, old, req.New)
 	if ref, isRef := errors.AsType[*model.Refusal](err); isRef {
-		return &model.Refusal{Resource: r.Name, Scopes: ref.Scopes}
+		// no rule text and no row; only whether no row decided (ErrUndetermined) is told
+		return &model.Refusal{Resource: r.Name, Scopes: ref.Scopes, Undecided: ref.Undecided || ref.Why != nil && ref.Why.Undecided}
 	}
 	if err == nil && !in {
 		err = &model.Refusal{Resource: r.Name}

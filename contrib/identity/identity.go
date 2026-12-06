@@ -64,8 +64,9 @@ type Module struct {
 	spy       atomic.Pointer[func(z0.Request, z0.Principal)] // a test's double (export_test.go) told of each question the module puts to the rows; nil in an app
 	opened    sync.Map                                       // kid -> *jose.Private: the private keys opened with the key encryption key
 	live      atomic.Bool
-	bg        context.Context // ends at Close: the context of a Sender call
-	slots     chan struct{}   // the Sender calls in flight
+	allowed   func(context.Context, z0.Request, z0.Principal) error // z0.Allowed: the question of an issue to the table of session; a unit test with no app sets a double
+	bg        context.Context                                       // ends at Close: the context of a Sender call
+	slots     chan struct{}                                         // the Sender calls in flight
 }
 
 // New checks that the tables exist in the database of pool (the table users and the schema identity: see [Migrations]) and
@@ -127,7 +128,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 			return nil, errors.New("identity: the provider's tables are missing or old: add identity.OAuthClient and identity.OAuthGrant to the schemas, run z0 migrate diff, then apply 20261204000000_identity_provider.sql, 20261204000001_identity_token_grant_index.sql, 20261204000002_identity_oauth_grants_index.sql and 20261205000000_identity_client_metadata.sql, 20261206000000_identity_oidc.sql and 20261207000000_identity_logout.sql of identity.Migrations(), and the members id_token_alg and post_logout_redirect_uris of OAuthClient (z0 migrate diff)")
 		}
 	}
-	m := &Module{pool: pool, cfg: cfg, opt: opt, life: newLifetimes(opt), keys: newKeySettings(opt), thrSet: newThrottleSettings(), acct: newAccountSettings(cfg, opt), prov: newProviderSettings(), reg: newRegistrationSettings(), fetch: newFetcher(), cimdSlots: make(chan struct{}, 8), consent: allowedConsent{}, hash: newHasher(), slots: make(chan struct{}, mailSlots)}
+	m := &Module{pool: pool, cfg: cfg, opt: opt, life: newLifetimes(opt), keys: newKeySettings(opt), thrSet: newThrottleSettings(), acct: newAccountSettings(cfg, opt), prov: newProviderSettings(), reg: newRegistrationSettings(), fetch: newFetcher(), cimdSlots: make(chan struct{}, 8), consent: allowedConsent{}, allowed: z0.Allowed, hash: newHasher(), slots: make(chan struct{}, mailSlots)}
 	m.thr = &throttle{m: m}
 	dummy, err := m.hash.make(ctx, "dummy password never matched")
 	if err != nil {
@@ -166,9 +167,9 @@ func (m *Module) Close() {
 // that embeds [User] instead.
 func (m *Module) Resources() []z0.Interface {
 	if m.provider() {
-		return []z0.Interface{User{}, APIKey{}, SigningKey{m: m}, OAuthClient{declared: m.declaredScopes(), algs: m.algs()}, OAuthGrant{}}
+		return []z0.Interface{User{}, APIKey{}, Session{}, SigningKey{m: m}, OAuthClient{declared: m.declaredScopes(), algs: m.algs()}, OAuthGrant{}}
 	}
-	return []z0.Interface{User{}, APIKey{}}
+	return []z0.Interface{User{}, APIKey{}, Session{}}
 }
 
 // Options are what the application passes to z0.New or z0.Run for the routes (and the settings of the token lifetimes, and the lookup of `init --owner`: an address
@@ -176,6 +177,11 @@ func (m *Module) Resources() []z0.Interface {
 // no token, and z0.WithMiddleware for POST {Prefix}/keys, /password and /email, GET {Prefix}/sessions and DELETE {Prefix}/sessions/{id} and the routes of {Prefix}/mfa, which need one (so they are not in the OpenAPI document, which
 // describes public routes only).
 func (m *Module) Options() []z0.Option {
+	return append(m.options(), z0.WithSeed([]byte(sessionSeed))) // the first table of session (session_ask.go); an app's own seed may not name that resource
+}
+
+// options is Options without the seed of session (a test that runs an app with no table of it).
+func (m *Module) options() []z0.Option {
 	var cross []string // what a script of another origin may call; each of these judges the origin itself (cors.go)
 	if m.provider() {
 		cross = []string{tokenPath, revokePath, userinfoPath}
@@ -191,7 +197,7 @@ func (m *Module) Options() []z0.Option {
 // PublicPaths are the exact paths of the routes of the module that need no token.
 func (m *Module) PublicPaths() []string {
 	p := m.cfg.Prefix
-	paths := append([]string{p + "/signup", p + "/login", p + "/login/mfa", p + "/token", p + "/revoke", p + "/otp", p + "/otp/verify"}, m.providerPaths()...)
+	paths := append([]string{p + "/signup", p + "/login", p + "/login/mfa", p + "/login/mfa/enrol", p + "/login/mfa/enrol/confirm", p + "/token", p + "/revoke", p + "/otp", p + "/otp/verify"}, m.providerPaths()...)
 	if m.provider() {
 		paths = append(paths, authorizePath, loginPath, mfaPath, consentPath, tokenPath, revokePath, registerPath, introspectPath, endSessionPath, accountPath, accountRevoke, accountEnd)
 	}
@@ -204,6 +210,8 @@ func (m *Module) Public() http.Handler {
 	mux.HandleFunc("POST "+m.cfg.Prefix+"/signup", m.signup)
 	mux.HandleFunc("POST "+m.cfg.Prefix+"/login", m.login)
 	mux.HandleFunc("POST "+m.cfg.Prefix+"/login/mfa", m.loginMFA)
+	mux.HandleFunc("POST "+m.cfg.Prefix+"/login/mfa/enrol", m.loginEnrol)
+	mux.HandleFunc("POST "+m.cfg.Prefix+"/login/mfa/enrol/confirm", m.loginEnrolConfirm)
 	mux.HandleFunc("POST "+m.cfg.Prefix+"/token", m.logged("token", true, m.token))
 	mux.HandleFunc("POST "+m.cfg.Prefix+"/revoke", m.logged("revoke", false, m.revoke))
 	mux.HandleFunc("POST "+m.cfg.Prefix+"/otp", m.otp)

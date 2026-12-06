@@ -1,0 +1,249 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity_test
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/contrib/identity"
+)
+
+// SET2 S03: the rows of the resource session decide who gets a login, asked on every path that issues one, in the transaction that issues.
+
+const (
+	issueRow    = `{"key":"issue","when":{"field":"$request.action","eq":"create"},"then":{"effect":"allow"}}`
+	denyAllRow  = `{"key":"none","when":{"field":"$request.action","eq":"create"},"then":{"effect":"deny"}}`
+	needsMFARow = `{"key":"persons-need-mfa","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","eq":"person"},{"field":"$request.amr","lacks":"mfa"}]},"then":{"effect":"deny"}}`
+)
+
+func denyActorRow(id string) string {
+	return `{"key":"no-` + id + `","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$actor.id","eq":"` + id + `"}]},"then":{"effect":"deny"}}`
+}
+
+// setSession puts a new table of session in force through the API, as the owner of the tables does.
+func (r *tokRig) setSession(t *testing.T, rows ...string) {
+	t.Helper()
+	setTable(t, r.srv.URL, "session", rowsTable("", rows...))
+}
+
+func (r *tokRig) tokens(t *testing.T) int { return r.count(t, `SELECT count(*) FROM identity.token`) }
+
+// With no table of session in force the resource is closed: nobody logs in, and nothing is written.
+func TestSessionNoTableRefusesLogin(t *testing.T) {
+	t.Parallel()
+	pool := identity.NewDB(t, nil)
+	m, err := identity.New(context.Background(), pool, identity.Config{Prefix: "/auth", Resource: resource, SignupOpen: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Close)
+	app, err := z0.New(m.Resources(), append(m.OptionsWithoutSeed(), z0.WithPool(pool), z0.WithDecisionTables(nil), z0.WithAuth(resource, verify, "https://idp.example"))...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+	srv := httptest.NewServer(app)
+	t.Cleanup(srv.Close)
+	r := &tokRig{pool: pool, m: m, srv: srv}
+	if c, b, _ := r.do(t, "POST", "/auth/signup", "", `{"email":"ann@example.com","password":"correct horse battery"}`); c != 202 {
+		t.Fatal(c, b)
+	}
+	r.sql(t, `UPDATE users SET email_verified_at = now()`)
+	if c, out := r.login(t, "ann@example.com", "correct horse battery"); c != 403 || s(out, "code") != "access_denied" || out["access_token"] != nil {
+		t.Errorf("a login with no table of session: %d %v", c, out)
+	}
+	if n := r.tokens(t); n != 0 {
+		t.Errorf("%d token rows after a refused login", n)
+	}
+}
+
+// A row that denies one actor refuses them on /login and /otp/verify and nobody else; a row on the kind and the amr is the example of the docs.
+func TestSessionDenyRowRefusesLogin(t *testing.T) {
+	t.Parallel()
+	mails := make(inbox, 20)
+	r := newMailRig(t, mails.send)
+	x, _ := r.user(t, "x@example.com")
+	<-mails
+	r.user(t, "y@example.com")
+	<-mails
+	r.sql(t, `DELETE FROM identity.token`)
+	r.setSession(t, denyActorRow(x), issueRow)
+	body := func(e string) string { return `{"email":"` + e + `","password":"correct horse battery"}` }
+	r.sql(t, `DELETE FROM identity.attempt`)
+	r.call(t, "POST", "/auth/login", "", body("x@example.com"), 403, "access_denied")
+	if n := r.tokens(t); n != 0 {
+		t.Fatalf("a refused login left %d token rows", n)
+	}
+	r.call(t, "POST", "/auth/login", "", body("y@example.com"), 200, "")
+	// a code of a mail (a reset): the password is changed, the login is refused all the same for x and given to y
+	reset := func(email string) int {
+		t.Helper()
+		r.sql(t, `DELETE FROM identity.attempt`)
+		c, out, _ := r.do(t, "POST", "/auth/otp", "", `{"email":"`+email+`","purpose":"reset"}`)
+		if c != 202 {
+			t.Fatal(c, out)
+		}
+		var code string
+		for code == "" {
+			code = mails.next(t).Code
+		}
+		c, _, _ = r.do(t, "POST", "/auth/otp/verify", "", `{"challenge":"`+s(out, "challenge")+`","email":"`+email+`","purpose":"reset","code":"`+code+`","password":"a brand new password"}`)
+		return c
+	}
+	before := r.tokens(t)
+	if c := reset("x@example.com"); c != 403 {
+		t.Errorf("x at /otp/verify: %d", c)
+	}
+	if n := r.tokens(t); n != before {
+		t.Errorf("a refused /otp/verify left %d token rows, were %d", n, before)
+	}
+	if c := reset("y@example.com"); c != 200 {
+		t.Errorf("y at /otp/verify: %d", c)
+	}
+	// "every person needs MFA": a person with no factor gets no token; this rig has no key encryption key, so no factor can be enrolled (S07: 503)
+	r.setSession(t, needsMFARow, issueRow)
+	r.sql(t, `DELETE FROM identity.attempt`)
+	r.call(t, "POST", "/auth/login", "", `{"email":"y@example.com","password":"a brand new password"}`, 503, "mfa_unavailable")
+}
+
+// A user with a confirmed factor gets the second step first, under an allow-all table; the question is put after it and sees the joined amr.
+func TestSessionEnrolledAsksSecondStepFirst(t *testing.T) {
+	t.Parallel()
+	r := enrolledUser(t)
+	var mu sync.Mutex
+	var asked []z0.Principal
+	r.m.Spy(func(req z0.Request, p z0.Principal) {
+		if req.Resource == "session" {
+			mu.Lock()
+			asked = append(asked, p)
+			mu.Unlock()
+		}
+	})
+	r.midStep(t)
+	ch := r.password(t)
+	mu.Lock()
+	n := len(asked)
+	mu.Unlock()
+	if n != 0 {
+		t.Fatalf("the first factor alone put %d questions", n)
+	}
+	r.second(t, ch, "code", r.code(t, r.secret, 0), 200)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(asked) != 1 {
+		t.Fatalf("the second step put %d questions", len(asked))
+	}
+	if amr, _ := asked[0].Claims["amr"].([]string); !slices.Equal(amr, []string{"pwd", "otp", "mfa"}) || asked[0].Kind != z0.KindPerson || asked[0].Actor != r.id {
+		t.Errorf("the question: %+v", asked[0])
+	}
+}
+
+// A second step the rows refuse leaves the challenge, the code and the recovery code as they were: the same challenge works once the rows allow.
+func TestSessionRefusedKeepsPendingRow(t *testing.T) {
+	t.Parallel()
+	r := enrolledUser(t)
+	r.midStep(t)
+	ch := r.password(t)
+	r.setSession(t, denyAllRow)
+	before := r.pairs(t)
+	r.call(t, "POST", "/auth/login/mfa", "", `{"challenge":"`+ch+`","code":"`+r.code(t, r.secret, 0)+`"}`, 403, "access_denied")
+	r.call(t, "POST", "/auth/login/mfa", "", `{"challenge":"`+ch+`","recovery_code":"`+r.codes[0]+`"}`, 403, "access_denied")
+	if n := r.pairs(t); n != before {
+		t.Errorf("a refused second step left %d token rows, were %d", n, before)
+	}
+	if n := r.count(t, `SELECT count(*) FROM identity.token WHERE kind = 'mfa' AND used_at IS NULL AND attempts = 0`); n != 1 {
+		t.Errorf("the pending row was changed: %d unspent with no attempt", n)
+	}
+	if n := r.count(t, `SELECT count(*) FROM identity.recovery WHERE used_at IS NOT NULL`); n != 0 {
+		t.Errorf("%d recovery codes spent by a refused login", n)
+	}
+	r.setSession(t, issueRow)
+	r.second(t, ch, "code", r.code(t, r.secret, 0), 200)
+}
+
+// The question's instant is the transaction's now(): the instant the token is stamped with, and the login's age is 0 at it.
+func TestSessionAtIsTxNow(t *testing.T) {
+	t.Parallel()
+	r := newTokRig(t)
+	r.user(t, "ann@example.com")
+	var mu sync.Mutex
+	var req z0.Request
+	var who z0.Principal
+	r.m.Spy(func(q z0.Request, p z0.Principal) {
+		if q.Resource == "session" {
+			mu.Lock()
+			req, who = q, p
+			mu.Unlock()
+		}
+	})
+	r.sql(t, `DELETE FROM identity.attempt`)
+	out := r.call(t, "POST", "/auth/login", "", `{"email":"ann@example.com","password":"correct horse battery"}`, 200, "")
+	mu.Lock()
+	defer mu.Unlock()
+	var same bool
+	if err := r.pool.QueryRow(context.Background(), `SELECT auth_time = $2 FROM identity.token WHERE digest = sha256(convert_to($1, 'UTF8'))`, s(out, "access_token"), req.At).Scan(&same); err != nil || !same {
+		t.Errorf("At %v is not the auth_time of the token: %v %v", req.At, same, err)
+	}
+	if got, _ := who.Claims["auth_time"].(int64); got != req.At.Unix() {
+		t.Errorf("auth_time %v, At %v", who.Claims["auth_time"], req.At)
+	}
+}
+
+// The ask is put inside the issuing transaction and reads the rows as of then: a table activated after the BEGIN, before the question, is the
+// one that answers (a View opened before the BEGIN would still say yes).
+func TestSessionAskedInsideTheIssuingTx(t *testing.T) {
+	t.Parallel()
+	r := newTokRig(t)
+	r.user(t, "ann@example.com")
+	r.sql(t, `DELETE FROM identity.attempt`)
+	var once sync.Once
+	inside, hold := make(chan int), make(chan struct{})
+	r.m.Spy(func(q z0.Request, _ z0.Principal) {
+		if q.Resource != "session" {
+			return
+		}
+		once.Do(func() {
+			var open int
+			_ = r.pool.QueryRow(context.Background(), `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND state = 'idle in transaction'`).Scan(&open)
+			inside <- open
+			<-hold
+		})
+	})
+	done := make(chan int)
+	go func() {
+		req, _ := http.NewRequest("POST", r.srv.URL+"/auth/login", strings.NewReader(`{"email":"ann@example.com","password":"correct horse battery"}`))
+		req.Host = "localhost"
+		req.Header.Set("Content-Type", "application/json")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			done <- -1
+			return
+		}
+		_ = res.Body.Close()
+		done <- res.StatusCode
+	}()
+	select {
+	case open := <-inside:
+		if open < 1 {
+			t.Errorf("the question was put with no issuing transaction open (%d)", open)
+		}
+	case c := <-done:
+		t.Fatalf("the login ended (%d) without a question", c)
+	case <-time.After(20 * time.Second):
+		t.Fatal("no question was put")
+	}
+	r.setSession(t, denyAllRow) // commits while the transaction of the login is open
+	close(hold)
+	if c := <-done; c != 403 {
+		t.Errorf("a table activated before the question was not the one that answered: %d", c)
+	}
+}

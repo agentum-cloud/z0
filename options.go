@@ -369,6 +369,7 @@ func (c config) check(rs []model.Resource) error {
 		c.authErr,
 		c.scopesErr,
 		func() error { return c.decisionsErr },
+		func() error { return dec.CheckSeeds(c.decisions.Seed) },
 		func() error {
 			if c.ownerLookups > 1 {
 				return errors.New("WithOwnerLookup is given more than once: one module turns the owner of init into an id")

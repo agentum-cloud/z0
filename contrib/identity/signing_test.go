@@ -41,6 +41,7 @@ func provider(t *testing.T, pool *pgxpool.Pool, issuer string, opts ...Option) *
 		t.Fatal(err)
 	}
 	t.Cleanup(m.Close)
+	allowIssues(m)
 	return m
 }
 
@@ -74,7 +75,7 @@ func TestProviderRefusesToStartWithoutAKeyEncryptionKey(t *testing.T) {
 	}
 	// without an issuer there is no provider: no key is made, and the module starts as before
 	m := newModule(t, pool, nil)
-	if n := keysWhere(t, pool, "true"); n != 0 || len(m.PublicPaths()) != 7 {
+	if n := keysWhere(t, pool, "true"); n != 0 || len(m.PublicPaths()) != 9 {
 		t.Errorf("provider off: %d keys, %d paths", n, len(m.PublicPaths()))
 	}
 }
@@ -424,7 +425,7 @@ func TestProviderRefusesToStartOnADatabaseWithoutTheKeyTable(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "20261203000004_identity_signing_keys_index.sql") {
 		t.Errorf("%v", err)
 	}
-	if m := newModule(t, pool, nil); len(m.Resources()) != 2 {
+	if m := newModule(t, pool, nil); len(m.Resources()) != 3 {
 		t.Error("a module without the provider lists the key resource")
 	}
 }

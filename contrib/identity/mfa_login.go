@@ -22,7 +22,9 @@ import (
 // browser session.
 const (
 	prefixPending = "z0mf_"
-	livePending   = ` kind = 'mfa' AND used_at IS NULL AND revoked_at IS NULL AND expires_at > now() AND attempts < $2` // $2: identity.mfa.pending_attempts
+	liveRow       = ` used_at IS NULL AND revoked_at IS NULL AND expires_at > now() AND attempts < $2` // $2: identity.mfa.pending_attempts
+	livePending   = ` kind = 'mfa' AND` + liveRow                                                      // the second step of a login
+	liveEnrol     = ` kind = 'enrol' AND` + liveRow                                                    // the forced enrolment (mfa_enrol.go): never read as the one above
 )
 
 // pendingLogin is what an issuing path returns instead of tokens or a session: the first factor passed and the second is asked.
@@ -121,6 +123,8 @@ func (m *Module) secondStep(r *http.Request, challenge, code, recovery string, i
 		m.tell(r, j.used, PurposeRecoveryCodeUsed)
 	}
 	switch {
+	case errors.Is(err, errSessionRefused): // rolled back: the challenge, the code and the recovery code are as they were
+		return "", loginForbidden, 0, nil
 	case err == nil && j.locked:
 		return "", loginLocked, 0, nil
 	case errors.Is(err, errSpent), err == nil && !done:
@@ -134,11 +138,16 @@ func (m *Module) secondStep(r *http.Request, challenge, code, recovery string, i
 
 // mfaRequired is the answer of an API login whose first factor passed and whose user has a second one.
 func mfaRequired(w http.ResponseWriter, challenge string, ttl time.Duration) {
+	challenged(w, "mfa_required", "send a code of the second factor or a recovery code with the challenge", challenge, ttl)
+}
+
+// challenged is a 401 that carries a challenge to answer, and no token.
+func challenged(w http.ResponseWriter, code, detail, challenge string, ttl time.Duration) {
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusUnauthorized)
-	_ = json.NewEncoder(w).Encode(map[string]any{"status": http.StatusUnauthorized, "title": http.StatusText(http.StatusUnauthorized), "code": "mfa_required",
-		"detail": "send a code of the second factor or a recovery code with the challenge", "challenge": challenge, "expires_in": int(ttl / time.Second)})
+	_ = json.NewEncoder(w).Encode(map[string]any{"status": http.StatusUnauthorized, "title": http.StatusText(http.StatusUnauthorized), "code": code,
+		"detail": detail, "challenge": challenge, "expires_in": int(ttl / time.Second)})
 }
 
 // loginMFA is POST {Prefix}/login/mfa: {challenge, code} or {challenge, recovery_code}, answered with the tokens of a login.
@@ -159,6 +168,9 @@ func (m *Module) loginMFA(w http.ResponseWriter, r *http.Request) {
 	var p pair
 	_, st, wait, err := m.secondStep(r, b.Challenge, b.Code, b.Recovery, func(tx pgx.Tx, userID string, amr []string) (e error) {
 		g := grant{family: fam, actor: userID, scopes: m.opt.scopes, aud: m.audiences(), amr: amr, kind: string(z0.KindPerson)}
+		if e = m.askSession(r.Context(), tx, personAsk(userID, amr)); e != nil {
+			return e
+		}
 		p, e = m.insertPair(r.Context(), tx, g, g.aud)
 		return e
 	})
@@ -171,6 +183,8 @@ func (m *Module) loginMFA(w http.ResponseWriter, r *http.Request) {
 		busy(w, "the second step could not be decided", err)
 	case loginLocked:
 		problem(w, http.StatusUnauthorized, factorLocked.code, factorLocked.detail, 0)
+	case loginForbidden:
+		problem(w, http.StatusForbidden, "access_denied", "the rules of this application do not let this login in", 0)
 	default:
 		badCode(w)
 	}
@@ -202,6 +216,8 @@ func (m *Module) mfaSubmit(w http.ResponseWriter, r *http.Request) {
 		errorPage(w, http.StatusTooManyRequests, "too many attempts: try again later")
 	case loginBusy:
 		busyPage(w, err)
+	case loginForbidden:
+		errorPage(w, http.StatusForbidden, "this application does not let you sign in")
 	default:
 		m.page(w, r, Page{Name: "mfa", Status: http.StatusUnauthorized, Request: id, Challenge: challenge, CSRF: csrf(w), Failed: true, Locked: st == loginLocked})
 	}

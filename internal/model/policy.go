@@ -157,7 +157,18 @@ type Decision struct {
 	why   *Why // of a Refuse
 	told  Explainer
 	mask  map[string]Cond // by field: the records the field is shown on; a field not in it is shown wherever the scope is
+	none  bool            // a denial because no row decided (or no table is in force), not because a row refused
 }
+
+// Undecided is the denial d marked as no row decided: the refusal it makes matches [ErrUndetermined] as well as [ErrForbidden]. The
+// marking does not show on the wire.
+func Undecided(d Decision) Decision {
+	d.none = true
+	return d
+}
+
+// IsUndecided says d is a denial that no row decided.
+func IsUndecided(d Decision) bool { return d.none }
 
 // Mask is d with the fields of mask shown only on a record that meets its condition (the field mask of a read, draft §6).
 func Mask(d Decision, mask map[string]Cond) Decision {
@@ -176,6 +187,7 @@ type Why struct {
 	StepUp                       bool
 	AcrValues                    string
 	MaxAge                       int
+	Undecided                    bool // no row decided: the table is silent on the request, or a row could not be computed (not on the wire)
 }
 
 // Explainer is asked when core refuses a record the scope of a decision leaves out: holds says whether that record meets a condition,
@@ -233,13 +245,18 @@ type Hook func(ctx context.Context, req Request, rec map[string]any) error
 // ErrForbidden matches the error of a request a policy refused; the error itself is a *Refusal.
 var ErrForbidden = errors.New("z0: forbidden")
 
+// ErrUndetermined matches the refusal of a request that no row of the table in force decided, or whose resource has no table in force;
+// such a refusal matches [ErrForbidden] too. A refusal by a deny row matches only [ErrForbidden].
+var ErrUndetermined = errors.New("z0: undetermined")
+
 // Refusal is a refusal by policy. Cause is the error the rule returned or the fault of its answer, nil when it said no.
 // Resource is the name of the resource whose rule refused.
 type Refusal struct {
-	Cause    error
-	Resource string
-	Scopes   []string // the scopes a rule asked for with z0.InsufficientScope (valid ones only): the 403 is a step-up challenge
-	Why      *Why     // of a denial made by z0.Refuse: the 403 shows it
+	Cause     error
+	Resource  string
+	Scopes    []string // the scopes a rule asked for with z0.InsufficientScope (valid ones only): the 403 is a step-up challenge
+	Why       *Why     // of a denial made by z0.Refuse: the 403 shows it
+	Undecided bool     // no row decided and none refused (no table in force): Why holds the same fact for a refusal of a table
 }
 
 func (e *Refusal) Error() string {
@@ -248,8 +265,13 @@ func (e *Refusal) Error() string {
 	}
 	return "z0: forbidden"
 }
-func (e *Refusal) Is(target error) bool { return target == ErrForbidden }
-func (e *Refusal) Unwrap() error        { return e.Cause }
+func (e *Refusal) Is(target error) bool {
+	return target == ErrForbidden || target == ErrUndetermined && e.undecided()
+}
+func (e *Refusal) Unwrap() error { return e.Cause }
+
+// undecided says no row decided: a table that was silent, a row that could not be computed, or no table in force.
+func (e *Refusal) undecided() bool { return e.Undecided || e.Why != nil && e.Why.Undecided }
 
 // ScopeError is the error z0.InsufficientScope returns: the token lacks Scopes. It refuses like a denial; only the shape of the
 // 403 of a record the actor can get differs.

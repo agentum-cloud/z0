@@ -110,6 +110,8 @@ var ErrNoWriter = model.ErrNoWriter
 
 var ErrStale = model.ErrStale
 
+var ErrUndetermined = model.ErrUndetermined
+
 type Event = model.Event
 
 type Event struct {

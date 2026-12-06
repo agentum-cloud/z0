@@ -31,8 +31,8 @@ func policyRig(t *testing.T, say *atomic.Bool, kind *atomic.Value) *tokRig {
 	return r
 }
 
-// Ending a browser session at DELETE {Prefix}/sessions/{id} is asked of the rules like ending a grant, and the kind of the caller is what the
-// rules are asked with, never a refusal of the code; ending an API login (not a browser session) is not asked, as before.
+// Ending a browser session at DELETE {Prefix}/sessions/{id} is asked of the rows of `session` (a delete), with the kind of the caller, never a
+// refusal of the code; ending an API login (not a browser session) is not asked, as before.
 func TestEndingABrowserSessionByTheAPIIsAskedOfThePolicy(t *testing.T) {
 	var say atomic.Bool
 	var kind atomic.Value
@@ -50,19 +50,27 @@ func TestEndingABrowserSessionByTheAPIIsAskedOfThePolicy(t *testing.T) {
 		_ = r.pool.QueryRow(ctx, `SELECT count(*) FROM identity.token WHERE family = $1::uuid AND revoked_at IS NULL`, fam).Scan(&n)
 		return n
 	}
+	// the rows of session: a login is issued; a delete is allowed (for a person only) or not
+	issue := `{"key":"issue","when":{"field":"$request.action","eq":"create"},"then":{"effect":"allow"}}`
+	endPerson := `{"key":"end-person","when":{"all":[{"field":"$request.action","eq":"delete"},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}`
+	sessionSays := func(yes bool) {
+		if yes {
+			setTable(t, r.srv.URL, "session", rowsTable("", issue, endPerson))
+		} else {
+			setTable(t, r.srv.URL, "session", rowsTable("", issue))
+		}
+	}
+	sessionSays(false)
 	if c, out, _ := r.do(t, "DELETE", "/auth/sessions/"+fam, acc, ""); c != 403 || liveOf() != 1 {
 		t.Fatalf("a no from the rules: %d %v, live %d", c, out, liveOf())
 	}
-	if kind.Load() != z0.KindPerson {
-		t.Errorf("the rules were asked for %v", kind.Load())
-	}
-	r.say(true)
+	sessionSays(true)
 	if c, out, _ := r.do(t, "DELETE", "/auth/sessions/"+fam, acc, ""); c != 204 || liveOf() != 0 {
-		t.Errorf("a yes from the rules: %d %v, live %d", c, out, liveOf())
+		t.Errorf("a yes from the rules, for a person: %d %v, live %d", c, out, liveOf())
 	}
 
 	// an API login is not a browser session: no question, whatever the rules say
-	r.say(false)
+	sessionSays(false)
 	_, second := r.do2(t, "ann@example.com")
 	var other string
 	for _, x := range r.sessions(t, second) {

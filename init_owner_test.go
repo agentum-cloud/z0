@@ -29,7 +29,7 @@ func initDB(t *testing.T) string {
 // initRun runs `init args` over the database u, with the app's own table (Alpha) as its seed.
 func initRun(t *testing.T, u string, lookup func(context.Context, string) (string, bool, error), args ...string) (code int, out, errs string) {
 	t.Helper()
-	opts := allowAllSeed(initSchemas)
+	var opts []Option // do2 gives the app's own table (Alpha) as the seed; WithSeed concatenates, so it is not given twice
 	if lookup != nil {
 		opts = append(opts, WithOwnerLookup(lookup))
 	}

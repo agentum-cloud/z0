@@ -107,11 +107,18 @@ func WithDecisionTables(owners []string, scopes ...string) Option {
 	}
 }
 
-// WithSeed gives the app's own first permission tables (Experimental), put in force beside core's by the seed of [WithDecisionTables],
-// which it implies: data is a JSON array of {"name", "resource", "table"}, each table checked against the app's resources. A table that
-// does not check stops the start.
+// WithSeed gives first permission tables (Experimental), put in force beside core's by the seed of [WithDecisionTables], which it
+// implies: data is a JSON array of {"name", "resource", "table"}, each table checked against the app's resources. A table that does
+// not check stops the start. It may be given more than once, by the app and by each module that keeps a resource of its own (identity
+// seeds its `session`): the entries are taken in the order given. A resource or a name given twice is refused (exit 2) with both
+// entries named. A seed is a first table only: a table in force is changed later as a new version.
 func WithSeed(data []byte) Option {
-	return func(c *config) { c.decisions.Seed, c.decisions.Tables = data, true }
+	return func(c *config) {
+		if len(data) > 0 {
+			c.decisions.Seed = append(c.decisions.Seed, data)
+		}
+		c.decisions.Tables = true
+	}
 }
 
 // WithOwnerLookup gives `<app> init --owner ARG` (Experimental) the function that turns ARG into the id of the owner, the actor id the

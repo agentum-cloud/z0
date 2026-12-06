@@ -19,7 +19,7 @@ func (m *Module) event(r *http.Request, name, outcome string, attrs ...any) {
 }
 
 // outcomes names how a login or a second step ended; a database that could not answer is no outcome of it and is logged as an error.
-var outcomes = map[loginStatus]string{loginOK: "ok", loginRefused: "refused", loginThrottled: "throttled", loginLocked: "locked"}
+var outcomes = map[loginStatus]string{loginOK: "ok", loginRefused: "refused", loginThrottled: "throttled", loginLocked: "locked", loginForbidden: "denied"}
 
 func factorName(recovery string) string {
 	if recovery != "" {

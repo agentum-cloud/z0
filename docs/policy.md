@@ -10,7 +10,7 @@ authenticate anyone (with `WithAuth`, [auth.md](auth.md), the actor is the token
 ## The table
 
 An app gives its first tables as a JSON list of `{"name", "resource", "table"}` to `z0.WithSeed(data)` (the examples keep it in
-`policy/seed.json`); a table that does not check against the app stops the start. This one lets anyone signed in read the published posts,
+`policy/seed.json`); a table that does not check against the app stops the start. `WithSeed` may be given more than once (the app's own tables and those of a module that keeps a resource of its own, as `contrib/identity` does for `session`): the entries are taken in the order given, and a resource or a name given twice stops the start (exit 2), naming both entries. A seed is the first table of a resource only; a later change is a new version. This one lets anyone signed in read the published posts,
 and an author read and change their own:
 
 ```json
@@ -42,7 +42,7 @@ A schema that still declares `Policy()`, `ReadGuard()` or `Public()` does not st
 permission table. A table is the one judge, and nothing in Go ranks above it.
 
 A check no table can say stays a [Hook](schema.md#hooks): its error is the 422 `hook_refused`, `z0.InsufficientScope` asks for a
-scope, `z0.ErrAsRule` refuses a create as the table does. A module asks the table a question with `z0.Allowed` and gets yes or no.
+scope, `z0.ErrAsRule` refuses a create as the table does. A module asks the table a question with `z0.Allowed` and gets yes or no; a no that `errors.Is` `z0.ErrUndetermined` says no row decided (the rows are silent on the request, or the resource has no table in force) and one that is only `z0.ErrForbidden` says a deny row refused. The 403 of the API is the same either way.
 
 ## Closed by default
 

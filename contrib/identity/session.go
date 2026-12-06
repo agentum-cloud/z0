@@ -91,20 +91,31 @@ func (m *Module) insertPair(ctx context.Context, tx pgx.Tx, g grant, aud []strin
 func (m *Module) audiences() []string { return []string{m.cfg.Resource, m.cfg.Resource + "/mcp"} }
 
 // loginPair issues the first pair of a family: every scope the module has, both audiences, amr ("pwd" or "email") as the way in. amr is a
-// first factor: for a user with a second one it issues nothing and returns [pendingLogin].
+// first factor: for a user with a second one it issues nothing and returns [pendingLogin]; for a user with none whom the rows of session
+// refuse and would let in with one, it issues nothing and returns [enrolRequired] (the password), [errPasswordLogin] (any other first
+// factor) or [errNoMFA] (no key encryption key).
 func (m *Module) loginPair(ctx context.Context, actor, amr string) (p pair, err error) {
 	g := grant{family: newUUID(), actor: actor, scopes: m.opt.scopes, aud: m.audiences(), amr: []string{amr}, kind: string(z0.KindPerson)}
-	var challenge string
+	var challenge, enrol string
 	err = m.serializable(ctx, false, func(tx pgx.Tx) (e error) {
-		p = pair{}
+		p, enrol = pair{}, ""
 		if challenge, e = m.pendingStep(ctx, tx, actor, g.amr); e != nil || challenge != "" {
+			return e
+		}
+		if e = m.askSession(ctx, tx, personAsk(actor, g.amr)); e != nil { // after the second step is asked of a user that has one, never before
+			if errors.Is(e, errSessionRefused) {
+				enrol, e = m.enrolStep(ctx, tx, actor, g.amr, e)
+			}
 			return e
 		}
 		p, e = m.insertPair(ctx, tx, g, g.aud)
 		return e
 	})
-	if err == nil && challenge != "" {
+	switch {
+	case err == nil && challenge != "":
 		err = pendingLogin{challenge}
+	case err == nil && enrol != "":
+		err = enrolRequired{enrol}
 	}
 	return p, err
 }
@@ -118,8 +129,9 @@ func newUUID() string {
 }
 
 var (
-	errTarget = errors.New("identity: the resource is not an audience of the token")
-	errScope  = errors.New("identity: the scope is not one the token has")
+	errUndecided = errors.New("identity: no row of session decided the refresh") // rolls the use of the token back: nothing is revoked
+	errTarget    = errors.New("identity: the resource is not an audience of the token")
+	errScope     = errors.New("identity: the scope is not one the token has")
 )
 
 // rotate turns a refresh token into a new pair of its family. It is ONE transaction that reads and writes: of several rotations of one token
@@ -146,6 +158,18 @@ func (m *Module) rotate(ctx context.Context, refresh, resource, clientID string,
 					_, e = tx.Exec(ctx, revokeFamily, g.family)
 					return e
 				}
+			}
+			// A refresh is an issue and is asked again, with the login's own age and methods (never rewritten): a session made before a row
+			// that requires more is cut here, within one access TTL. A refusal ends the family and commits; "no row decided" ends nothing.
+			if e = m.askSession(ctx, tx, sessionAsk{actor: g.actor, user: g.actor, client: g.client, kind: z0.ParseKind(g.kind), amr: g.amr, authTime: g.authTime}); e != nil {
+				switch {
+				case errors.Is(e, z0.ErrUndetermined):
+					return errUndecided
+				case errors.Is(e, errSessionRefused):
+					refused = "invalid_grant"
+					_, e = tx.Exec(ctx, revokeFamily, g.family)
+				}
+				return e
 			}
 			if len(narrow) > 0 { // RFC 6749 6: a scope may only narrow what the token has
 				if slices.ContainsFunc(narrow, func(sc string) bool { return !slices.Contains(g.scopes, sc) }) {
@@ -180,6 +204,9 @@ func (m *Module) rotate(ctx context.Context, refresh, resource, clientID string,
 	})
 	if err == nil && reused != "" {
 		slog.Warn("identity: a spent refresh token was presented again: its family is ended", "event", "refresh_reuse", "family", reused, "client_id", clientID)
+	}
+	if errors.Is(err, errUndecided) {
+		return pair{}, "invalid_grant", nil
 	}
 	if errors.Is(err, errTarget) {
 		return pair{}, "invalid_target", nil
@@ -344,7 +371,8 @@ func (m *Module) revokeToken(ctx context.Context, token, clientID string) (ended
 	return ended, err
 }
 
-// revokeAllOf revokes every token of a user, access, refresh and keys, in tx: a password reset (the lost password may have been used).
+// revokeAllOf revokes every token of a user, access, refresh and keys, in tx: a password reset (the lost password may have been used). The
+// pending rows of the user (a second step, an enrolment) are tokens of the actor and go with them.
 func revokeAllOf(ctx context.Context, tx pgx.Tx, userID string) error {
 	if _, err := tx.Exec(ctx, `UPDATE identity.token SET revoked_at = now() WHERE actor = $1 AND revoked_at IS NULL`, userID); err != nil {
 		return err
@@ -359,7 +387,8 @@ const softDeleteKeys = `UPDATE api_keys SET deleted_at = now(), deleted_by = act
 
 // revokeOthers revokes the access and refresh tokens of a user's other sessions and keeps the keys and the caller's family (familyID): a password
 // change. The families of the applications the user consented to are kept, unless clients is set (identity.password_change.revoke_clients): a
-// grant is withdrawn by its own revoke, so their consents stay either way.
+// grant is withdrawn by its own revoke, so their consents stay either way. The pending rows of the user (a second step, an enrolment) are other
+// families and go too: a password change ends the challenges made with the old password (SET2 S07).
 func revokeOthers(ctx context.Context, tx pgx.Tx, userID, familyID string, clients bool) error {
 	_, err := tx.Exec(ctx, `UPDATE identity.token SET revoked_at = now() WHERE actor = $1 AND family <> $2 AND (client_id IS NULL OR $3) AND revoked_at IS NULL`, userID, familyID, clients)
 	return err

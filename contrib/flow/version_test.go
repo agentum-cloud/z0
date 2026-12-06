@@ -366,8 +366,8 @@ func TestFlowOwnResourcesAreNotTargets(t *testing.T) {
 // publish, activate, renew and adopt are refused (default deny): closed, never open. ann's full token has a row for everything; the
 // narrow token (ann too, the publisher, so no hook refuses first) only for what is not one of the four moves.
 func TestFlowMoveWithNoRowRefused(t *testing.T) {
-	h := startWith(t, z0.WithSeed(seedOf(map[string]string{"flow_version": `{"key":"full-token","then":{"effect":"allow"},"when":{"field":"$request.scopes","has":"flow_versions:create"}},` +
-		`{"key":"not-these-moves","then":{"effect":"allow"},"when":{"field":"$request.action","not_in":["publish","activate","renew","adopt"]}}`})))
+	h := startSeeded(t, seedOf(map[string]string{"flow_version": `{"key":"full-token","then":{"effect":"allow"},"when":{"field":"$request.scopes","has":"flow_versions:create"}},` +
+		`{"key":"not-these-moves","then":{"effect":"allow"},"when":{"field":"$request.action","not_in":["publish","activate","renew","adopt"]}}`}))
 	fid := h.newFlow("f")
 	draft := s(h.draft("ann", fid, good), "id")
 	pub := h.publish("ann", s(h.draft("ann", fid, good), "id"))

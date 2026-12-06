@@ -79,6 +79,9 @@ func (m *Module) newBrowser(r *http.Request) (write func(tx pgx.Tx, actor string
 	abs := m.prov.browserAbsolute.Get(ctx)
 	old, _ := r.Cookie(cookieSession)
 	write = func(tx pgx.Tx, actor string, amr []string) error {
+		if e := m.askSession(ctx, tx, personAsk(actor, amr)); e != nil { // the rows of session, in the transaction that issues the session
+			return e
+		}
 		if old != nil && shaped(old.Value, prefixBrowser) {
 			if _, e := tx.Exec(ctx, `UPDATE identity.token SET revoked_at = now() WHERE digest = $1 AND kind = 'browser' AND revoked_at IS NULL`, digestOf(old.Value)); e != nil {
 				return e
