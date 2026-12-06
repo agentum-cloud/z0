@@ -539,7 +539,7 @@ func (r *flowRunner) send(as context.Context, op model.Operation, res model.Reso
 	case code >= 200 && code < 300:
 		out := map[string]any{} // the rows of a step are read by people who may not read what the call made
 		for name, field := range s.Outputs {
-			out[name] = m[field]
+			out[name] = answerAt(m, field)
 		}
 		if s.Operation == fl.EvaluateID { // which row of which version answered, as ids: a reader of the steps may not read the tables
 			for _, k := range []string{"row", "version_id"} {
@@ -557,6 +557,16 @@ func (r *flowRunner) send(as context.Context, op model.Operation, res model.Reso
 		return r.answer(row, fl.StepFailed, map[string]any{"no": no}, time.Time{}) // the next read sees it: a listed code goes on, any other ends the run
 	}
 	return false, later() // unknown: the key is still ours, the same request goes again
+}
+
+// answerAt is a field of the answer of a call, or "outputs/<name>", one of the outputs a table computed.
+func answerAt(m map[string]any, path string) any {
+	head, rest, nested := strings.Cut(path, "/")
+	if !nested {
+		return m[path]
+	}
+	sub, _ := m[head].(map[string]any)
+	return sub[rest]
 }
 
 // expected is the code of a refusal that the step lists in its `expect`, or "" when it lists none of its codes: the code of the problem, or the

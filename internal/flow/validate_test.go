@@ -4,6 +4,7 @@
 package flow
 
 import (
+	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -55,6 +56,32 @@ func TestEvaluateInputsAreBoundAndChecked(t *testing.T) {
 	}
 	if _, ok := Value(map[string]any{"x": "$steps.later.k"}, rd); ok {
 		t.Error("an object that reads a step that did not run is a value")
+	}
+}
+
+// TestOutputOfATable: a step that asks a table keeps one of the outputs it computed, `$response.body#/outputs/<name>`; a call of a record has no such
+// path.
+func TestOutputOfATable(t *testing.T) {
+	c := testCatalogue()
+	found := func(string) (string, bool) { return "table-id", true }
+	def := func(step string) []byte {
+		return []byte(`{"trigger":{"type":"refund_request.create"},"steps":[` + step + `]}`)
+	}
+	evaluate := def(`{"stepId":"e","operationId":"evaluate_decision","parameters":{"id":"x"},"outputs":{"level":"$response.body#/outputs/level"}}`)
+	if _, _, errs := validate(evaluate, c, found); len(errs) > 0 {
+		t.Fatalf("an output of a table is refused: %v", errs)
+	}
+	var doc any
+	if err := json.Unmarshal(evaluate, &doc); err != nil {
+		t.Fatal(err)
+	}
+	steps, err := StepsOf(doc)
+	if err != nil || len(steps) != 1 || steps[0].Outputs["level"] != "outputs/level" {
+		t.Errorf("the steps %+v (%v)", steps, err)
+	}
+	get := def(`{"stepId":"g","operationId":"get_refund_request","parameters":{"id":"$input.id"},"outputs":{"level":"$response.body#/outputs/level"}}`)
+	if _, _, errs := validate(get, c, found); len(errs) == 0 {
+		t.Error("a record has an outputs/level in its answer")
 	}
 }
 
