@@ -13,6 +13,7 @@ import (
 	"time"
 
 	fl "github.com/agentum-cloud/z0/internal/flow"
+	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/outbox"
 )
 
@@ -25,7 +26,33 @@ var flowWaitPollTest time.Duration
 
 // allowedAsRun asks the rules as the account a run acts as: the Hook of a wait reads its record so.
 func allowedAsRun(ctx context.Context, req Request, run map[string]any) error {
-	return Allowed(ctx, req, runPrincipal(flowStr(run, "flow_id"), flowStr(run, "id"), flowStr(run, "started_by")))
+	return Allowed(ctx, req, principalOf(run))
+}
+
+// principalOf is the account the run (its record, or what a start knows of it) acts as.
+func principalOf(run map[string]any) Principal {
+	return runPrincipal(flowStr(run, "flow_id"), flowStr(run, "id"), flowStr(run, "started_by"))
+}
+
+// readAsRun reads a record as a client's get shows it to the caller of the hook it is called in (run is nil), or to the account the run acts as:
+// masked by the `fields` of the rows, and not found when the rows refuse it. The context is the one z0.Allowed asks in.
+func readAsRun(ctx context.Context, resource, id string, run map[string]any) (map[string]any, bool, error) {
+	get := model.GetterFrom(ctx)
+	if get == nil {
+		return nil, false, errors.New("flow: a masked read is asked outside a hook")
+	}
+	var p Principal
+	switch pr, ok := PrincipalFrom(ctx); {
+	case run != nil:
+		p = principalOf(run)
+	case ok:
+		p = pr
+	default: // an app without WithAuth
+		a := model.ActorFrom(ctx)
+		p = Principal{Actor: a.ID, Via: a.Via, Kind: a.Kind}
+	}
+	ctx = model.WithHookWriter(model.WithReader(model.WithQuestion(model.WithoutScopeCheck(ctx)), nil), nil)
+	return get(authConfig{}.into(ctx, p), resource, id)
 }
 
 // pollEvery is P.

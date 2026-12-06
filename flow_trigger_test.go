@@ -303,6 +303,71 @@ func TestManualStartInputIsASnapshot(t *testing.T) {
 	})
 }
 
+// maskedRefundRows: a person reads a refund as the `fields` of starter show it and may do everything else; the flows of fids read it as those of
+// flowSees show it.
+func maskedRefundRows(fids []string, starter, flowSees string) string {
+	get := func(key, who, fields string) string {
+		return `{"key":"get-` + key + `","when":{"all":[` + who + `,{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow","fields":` + fields + `}}`
+	}
+	person := `{"field":"$request.kind","eq":"person"}`
+	flow := `{"field":"$actor.id","in":["` + strings.Join(fids, `","`) + `"]}`
+	return "[" + get("person", person, starter) + "," + get("flow", flow, flowSees) + `,{"key":"people","when":{"all":[` + person +
+		`,{"field":"$request.action","in":["create","list","update","patch","pay"]}]},"then":{"effect":"allow"}}]`
+}
+
+// TestManualStartInputIsMasked: the input of a manual start holds the fields that BOTH the starter's get and the flow account's get show: a field
+// hidden from either is absent from the stored input, from the answer of the start and from every later read, and the criteria are judged on that
+// input, so a hidden field is undetermined and its value is no oracle.
+func TestManualStartInputIsMasked(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		fid, vid := w.flow("hand", trigDef(`{"type":"refund.update"}`, "1h"))
+		cid, cv := w.flow("gated", trigDef(`{"type":"refund.update","criteria":{"field":"$input.amount","gt":100}}`, "1h"))
+		w.activateVersion(vid)
+		w.activateVersion(cv)
+		grant := func(starter, flowSees string) {
+			doc := tableOf(maskedRefundRows([]string{fid, cid}, starter, flowSees))
+			doc["outputs"] = []any{map[string]any{"name": "effect", "values": []string{"deny", "allow"}}, map[string]any{"name": "fields", "type": "list"}}
+			activateTable(t, w.app, "", Refund{}, doc)
+		}
+		start := func(flow, version, record string) (int, map[string]any) {
+			return w.call("POST", "/flow_runs", `{"flow_id":"`+flow+`","flow_version_id":"`+version+`","record_id":"`+record+`"}`)
+		}
+		has := func(m map[string]any, k string) bool { _, ok := m[k]; return ok }
+
+		grant(`["note","status"]`, `["amount","status"]`) // the starter's get hides the amount, the flow's hides the note
+		rec := w.make("/refunds", `{"amount":700,"note":"n1"}`)
+		if _, m := w.call("GET", "/refunds/"+rec, ""); has(m, "amount") || !has(m, "note") {
+			t.Fatalf("the starter's get: %v", m)
+		}
+		code, m := start(fid, vid, rec)
+		in, _ := m["input"].(map[string]any)
+		if code != 201 || has(in, "amount") || has(in, "note") || !has(in, "status") {
+			t.Fatalf("a start with a field hidden from each side: %d %v", code, m)
+		}
+		if in, _ := w.run(m["id"].(string))["input"].(map[string]any); has(in, "amount") || has(in, "note") {
+			t.Errorf("a later read of the run shows %v", in)
+		}
+
+		for _, seen := range [][2]string{{`["note","status"]`, `["amount","status"]`}, {`["amount","status"]`, `["note","status"]`}} { // the oracle, from either side
+			grant(seen[0], seen[1])
+			for _, amount := range []int{7, 700} {
+				id := w.make("/refunds", `{"amount":`+itoa(amount)+`}`)
+				if code, m := start(cid, cv, id); code != 422 || !strings.Contains(toJSON(m["errors"]), "criteria_not_met") {
+					t.Errorf("amount %d hidden (%v): %d %v, want 422 criteria_not_met whatever the value", amount, seen, code, m)
+				}
+			}
+		}
+		grant(`["amount","status"]`, `["amount","status"]`) // the control: neither side hides it, so the criteria read it
+		if code, m := start(cid, cv, w.make("/refunds", `{"amount":700}`)); code != 201 {
+			t.Errorf("the amount shown to both: %d %v", code, m)
+		}
+		if code, m := start(cid, cv, w.make("/refunds", `{"amount":7}`)); code != 422 || !strings.Contains(toJSON(m["errors"]), "criteria_not_met") {
+			t.Errorf("a small amount shown to both: %d %v", code, m)
+		}
+	})
+}
+
 // TestManualStartBody: the body names the flow, the version and the record (the run's own columns); a version of another flow than the one named is
 // 422. A body with only one of the two ids is answered 400 `required` by core before the Hook: see the handoff.
 func TestManualStartBody(t *testing.T) {

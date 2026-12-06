@@ -56,6 +56,33 @@ func get(ctx context.Context, tx model.Tx, r model.Resource, id string, withDele
 	return rec, ok, err
 }
 
+// getAs is the get of a client of the principal ctx carries, asked inside a hook (model.Getter): the record as that client's get shows it, masked
+// and with no Secret. A record the rule refuses is not found, as for a client. An error of the database is the transaction's, for it to run again.
+func getAs(ctx context.Context, rd *reader, resource, id string) (map[string]any, bool, error) {
+	r, ok := rd.peers[resource]
+	if !ok || r.Policy == nil {
+		return nil, false, nil
+	}
+	r.Peers = rd.peers
+	rec, ok, shown, err := getMask(withoutChain(ctx), rd.tx, r, id, false)
+	if _, refused := errors.AsType[*model.Refusal](err); refused {
+		return nil, false, nil
+	}
+	if err != nil || !ok {
+		rd.fail(err)
+		return nil, false, err
+	}
+	one := []model.Record{rec}
+	if err = mask(rd.tx, r, one, shown); err == nil {
+		rec, err = answer(rd.tx, r, one[0])
+	}
+	if err != nil {
+		rd.fail(err)
+		return nil, false, err
+	}
+	return rec, true, nil
+}
+
 // getMask is get and the field mask of the decision that let the record be read.
 func getMask(ctx context.Context, tx model.Tx, r model.Resource, id string, withDeleted bool) (rec model.Record, ok bool, shown map[string]model.Cond, err error) {
 	req := request(ctx, r, model.OpGet)

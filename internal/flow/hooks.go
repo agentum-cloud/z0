@@ -28,8 +28,9 @@ func Spec(rs []model.Resource, allowed func(context.Context, model.Request) erro
 
 // Hooks is rs with the hooks of the five flow resources; every other resource is left as it is.
 //
-// as asks the rules as the account of a run (the wait's read of its record), and timeout is the setting z0.flow.wait_timeout in force.
-func Hooks(rs []model.Resource, allowed func(context.Context, model.Request) error, as AllowedAs, timeout func(context.Context) time.Duration) []model.Resource {
+// as asks the rules as the account of a run (the wait's read of its record), read reads a record as a get of the starter or of that account shows
+// it (the input of a manual start), and timeout is the setting z0.flow.wait_timeout in force.
+func Hooks(rs []model.Resource, allowed func(context.Context, model.Request) error, as AllowedAs, read ReadAs, timeout func(context.Context) time.Duration) []model.Resource {
 	spec := Spec(rs, allowed)
 	ops := NewOps(rs)
 	out := make([]model.Resource, len(rs))
@@ -51,7 +52,7 @@ func Hooks(rs []model.Resource, allowed func(context.Context, model.Request) err
 		case ResVersion:
 			r.Hook = spec.VersionHook
 		case ResRun:
-			r.Hook = runHook(spec.MayCreate, ops, allowed)
+			r.Hook = runHook(spec.MayCreate, ops, read)
 		case ResStep:
 			r.Hook = stepHook(spec.MayCreate)
 		case ResWait:
@@ -109,14 +110,14 @@ var runServer = []string{"flow_id", "flow_version_id", "input", "started_by", "t
 
 // runHook lets the engine write a run, and a client only a move of one that already exists (retry, pause, resume, compensate, terminate:
 // who may is a row of the permission table of flow_runs), which changes its status and nothing else.
-func runHook(mayCreate hook, ops Ops, allowed func(context.Context, model.Request) error) hook {
+func runHook(mayCreate hook, ops Ops, read ReadAs) hook {
 	refuse := engineOnly(mayCreate)
 	return func(ctx context.Context, req model.Request, rec map[string]any) error {
 		if isEngine(req) {
 			return nil
 		}
 		if req.Op == model.OpCreate { // a person starts a run by hand
-			return startByHand(ctx, req, rec, mayCreate, ops, allowed)
+			return startByHand(ctx, req, rec, mayCreate, ops, read)
 		}
 		if req.Old == nil || req.Move == "" || req.Op != model.OpUpdate && req.Op != model.OpPatch {
 			return refuse(ctx, req, rec)

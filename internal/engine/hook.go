@@ -148,6 +148,14 @@ func callHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Requ
 		defer hr.mu.Unlock()
 		return allowed(c, hr.rd, r.Peers, q)
 	})
+	hctx = model.WithGetter(hctx, func(c context.Context, resource, id string) (map[string]any, bool, error) { // a client's get, in the same transaction
+		if hr.done.Load() {
+			return nil, false, errReaderClosed
+		}
+		hr.mu.Lock()
+		defer hr.mu.Unlock()
+		return getAs(c, hr.rd, resource, id)
+	})
 	var hw *hookWriter
 	if q, _ := ctx.Value(queueKey{}).(*queue); q != nil {
 		hw = &hookWriter{ctx: ctx, q: q, peers: r.Peers}

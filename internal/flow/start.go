@@ -5,7 +5,6 @@ package flow
 
 import (
 	"context"
-	"errors"
 	"strings"
 
 	"github.com/agentum-cloud/z0/internal/model"
@@ -16,11 +15,16 @@ import (
 // apart. A Hook does not choose its status.
 var noRecord = model.FieldError{Field: "/record_id", Code: "not_found", Detail: "no such record"}
 
+// ReadAs reads a record as a client's get of an account shows it (masked): the caller's when run is nil, else the account the run described by
+// run (its flow_id, started_by) acts as. found is false for a record that is not there or that the account may not read.
+type ReadAs = func(ctx context.Context, resource, id string, run map[string]any) (rec map[string]any, found bool, err error)
+
 // startByHand is the create of a run by a person: POST /flow_runs with a flow_version_id and the record_id of the record to start from. The
 // version must be the one in force (422 not_active), the starter must be allowed to read the record (404 as for any record they may not read) and
 // the criteria of the trigger must hold on it now (422 criteria_not_met); who may make a run at all is the create row of flow_runs, asked first by
-// mayCreate (403). The server fields are the engine's, written here: the client gives the version and the record and nothing else.
-func startByHand(ctx context.Context, req model.Request, rec map[string]any, mayCreate hook, ops Ops, allowed func(context.Context, model.Request) error) error {
+// mayCreate (403). The server fields are the engine's, written here: the client gives the version and the record and nothing else. The record the
+// run is judged on and keeps is the starter's masked get cut to what the flow account's masked get shows too.
+func startByHand(ctx context.Context, req model.Request, rec map[string]any, mayCreate hook, ops Ops, read ReadAs) error {
 	if err := mayCreate(ctx, req, rec); err != nil {
 		return err
 	}
@@ -51,7 +55,8 @@ func startByHand(ctx context.Context, req model.Request, rec map[string]any, may
 	delete(rec, "input")
 	if trig.Type != "" {
 		resource, _, _ := strings.Cut(trig.Type, ".")
-		row, found, err := rd.Get(resource, record)
+		// the input is what BOTH the starter's get and the flow account's get show of the record: a field hidden from either is not in it
+		mine, found, err := read(ctx, resource, record, nil)
 		if err != nil {
 			return err
 		}
@@ -59,13 +64,19 @@ func startByHand(ctx context.Context, req model.Request, rec map[string]any, may
 			return noRecord
 		}
 		a := model.ActorFrom(ctx)
-		if err := allowed(ctx, model.Request{Resource: resource, Op: model.OpGet, ID: record, Old: row, Actor: a.ID, Kind: a.Kind}); err != nil {
-			if errors.Is(err, model.ErrForbidden) {
-				return noRecord
-			}
+		theirs, found, err := read(ctx, resource, record, map[string]any{"flow_id": versionlife.Str(ver, "flow_id"), "started_by": a.ID})
+		if err != nil {
 			return err
 		}
-		in := ops.Input(resource, row)
+		if !found {
+			return model.FieldError{Field: "/record_id", Code: "flow_not_allowed", Detail: "the account of the flow may not read the record"}
+		}
+		for k := range mine {
+			if _, shown := theirs[k]; !shown {
+				delete(mine, k)
+			}
+		}
+		in := ops.Input(resource, mine)
 		if trig.Criteria != nil {
 			if t, err := Judge(trig.Criteria, req.At, ops.Slots(ver["definition"], nil, Reading{Input: in})); err != nil || t != model.TriTrue {
 				return model.FieldError{Field: "/record_id", Code: "criteria_not_met", Detail: "the record does not meet the criteria of the trigger"}

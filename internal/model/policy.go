@@ -758,6 +758,24 @@ func AskerFrom(ctx context.Context) Asker {
 	return a
 }
 
+type getterKey struct{}
+
+// A Getter reads a record as a client's get of the principal ctx carries shows it: the rule of the resource decides whether the record is
+// there for that principal (false when it is not, or may not be read) and its `fields` mask it. It reads through the transaction of the hook it
+// was given to and writes nothing.
+type Getter func(ctx context.Context, resource, id string) (rec map[string]any, found bool, err error)
+
+// WithGetter returns a context that carries g, a hook's masked get through its transaction.
+func WithGetter(ctx context.Context, g Getter) context.Context {
+	return context.WithValue(ctx, getterKey{}, g)
+}
+
+// GetterFrom returns the Getter ctx carries, nil for a context that carries none.
+func GetterFrom(ctx context.Context) Getter {
+	g, _ := ctx.Value(getterKey{}).(Getter)
+	return g
+}
+
 // ErrNoReader is what the Reader of a context that carries none answers: ReaderFrom was called outside a hook.
 var ErrNoReader = errors.New("z0: ReaderFrom is valid only inside a hook call")
 

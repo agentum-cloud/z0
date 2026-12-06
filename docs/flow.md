@@ -58,7 +58,9 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
 
 A write that matches the trigger of a version in force makes one run of it (the key is the event and the version, so a second delivery makes
 none). `POST /flow_runs` with `{"flow_id" or "flow_version_id", "record_id"}` (exactly one of the first two) starts one by hand: the starter
-must be able to read the record, which is stored as the run's input; a record the starter cannot read answers as one that is not there.
+must be able to read the record, and the run's input holds only the fields that both the starter's get and the get of the flow's own account show
+(a field hidden from either is absent from the input, from the answer and from every later read, and a criterion on it is undetermined, so its
+value tells nothing); a record the starter cannot read answers as one that is not there.
 While `one_run_per_record` is set, a flow has one live run (`running`, `paused`, `incident`, `compensating`) for a record, and a second
 trigger makes none. A run keeps the version it started with, though another is activated or its own is retired.
 
