@@ -87,7 +87,7 @@ func (decisionApproval) Indexes() []Index {
 // coreSchemas are the schema types core declares for every app, after the app's own.
 var coreSchemas = []Interface{decision{}, decisionVersion{}, decisionApproval{}}
 
-// WithDecisionTables wires what core does not yet do itself of the decision tables (Experimental, until contrib/policy is gone): at start,
+// WithDecisionTables wires what core does not yet do itself of the decision tables (Experimental): at start,
 // while the app has never had a decision, the first tables of the three decision resources for the actor ids owners (empty ids are
 // dropped) and those of [WithSeed]; `policy force-activate -reason TEXT seed`, which puts the same tables back; and scopes no operation names, which a $request.scopes cell may then test (one word of at most 255 bytes).
 func WithDecisionTables(owners []string, scopes ...string) Option {

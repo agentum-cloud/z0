@@ -49,7 +49,7 @@ func (FlowVersion) Fields() []z0.Field {
 		z0.String("published_request").MaxLen(128).Optional().Comment("The id of the request that published. Kept by the module."),
 		z0.Time("authority_expires_at").Optional().Comment("When the publisher's authority ends: a run is refused after it. Kept by the module."),
 		z0.JSON("allow_list").Optional().Comment("Every resource.control the definition calls or reads (a wait reads the list of its resource, the trigger one get), sorted. Kept by the module."),
-		z0.JSON("adopted_from_authors").Optional().Immutable().Comment("Every writer of the version this one was adopted from, its moves included (publisher, activator, earlier adopters), and its own list, as {actor, via}: the policy engine counts them as writers of this copy. Kept by the module; the name and the shape are read by contrib/policy (flowWriters)."),
+		z0.JSON("adopted_from_authors").Optional().Immutable().Comment("Every writer of the version this one was adopted from, its moves included (publisher, activator, earlier adopters), and its own list, as {actor, via}. Kept by the module, which hands it on to the next copy."),
 		z0.JSON("connections").Optional().Comment("The connections the definition names, each as name, id and a hash of its adapter and non-secret config at publish: a change refuses the activation and the renewal. Kept by the module."),
 		z0.JSON("scopes").Optional().Comment("The scopes a run may use: the publisher's, cut down to what the allow-list needs. Kept by the module."),
 		z0.Bool("high_impact").Optional().Filter().Comment("Whether a target of the allow-list is high impact. Computed by the module."),

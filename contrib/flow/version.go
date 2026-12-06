@@ -418,8 +418,8 @@ func adopt(ctx context.Context, req z0.Request, rec map[string]any) error {
 
 // authorsOf are every writer of the version an adopt takes, its moves included (publisher, activator, earlier adopters), as the core recorded them,
 // and the list it carries itself when it is a copy, so the chain of adoptions keeps everyone. It fails closed: someone who approved the source cannot
-// approve its copy. The field name and the {actor, via} shape are a contract with contrib/policy (flowWriters), which reads them; change both together. The copy's own writers are the adopter alone; the policy engine reads this
-// list as well, so the activation of the copy is apart from the authors of its source too. Sorted and without repeats: the same each time.
+// approve its copy. The copy's own writers are the adopter alone; the next adoption reads this
+// list as well, so the activation of a copy is apart from the authors of its source too. Sorted and without repeats: the same each time.
 func authorsOf(req z0.Request) []any {
 	set := map[[2]string]bool{}
 	for _, w := range req.Writers {

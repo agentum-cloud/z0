@@ -429,7 +429,8 @@ so a change after the approval needs a new one. The deny row's key is what the c
 rows add up). A `Grant` that has the edge `To("doc", Doc{})` is a resource of your own; its records are the data of the grants, counted by an input of the table:
 
 ```json
-{"inputs": [{"name": "grants", "value": {"count": {"resource": "grant", "where": {"all": [
+{"hit": "PRIORITY", "outputs": [{"name": "effect", "values": ["deny", "allow"]}], "default": {"effect": "deny"},
+ "inputs": [{"name": "grants", "value": {"count": {"resource": "grant", "where": {"all": [
   {"field": "doc_id", "eq": {"ref": "$record.id"}}, {"field": "grantee", "eq": {"ref": "$actor.id"}}]}}}}],
  "rows": [
   {"key": "own", "when": {"field": "owner", "eq": {"ref": "$actor.id"}}, "then": {"effect": "allow"}},

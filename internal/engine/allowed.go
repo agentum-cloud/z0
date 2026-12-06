@@ -21,10 +21,7 @@ func AllowedIn(ctx context.Context, tx model.Tx, peers map[string]model.Resource
 // actor, the agent, the kind, the instant and the id of ctx; the instant and the id of req when it sets them), the move, the records
 // and the writers are req's, and admits, the test of every write, decides. nil is yes. A refusal carries the scopes a step-up asks for and
 // nothing else (no rule text, no row); an error of the database is returned as it is, for the transaction to run again. It never executes anything.
-// A resource with no rule, one that is not there and a rule that cannot answer all refuse. The request-site scan of contrib/policy does not list
-// this function: it writes no Request of its own (the actor, the agent, the kind and the id come from the one builder `request`, and the rest
-// is overlaid), and `shaped` lets through only the questions a real request of the operation can be, so what that scan's `possible()` says z0
-// sends stays true of what a question sends.
+// A resource with no rule, one that is not there and a rule that cannot answer all refuse.
 func allowed(ctx context.Context, rd *reader, peers map[string]model.Resource, req model.Request) error {
 	ctx = withoutChain(ctx)
 	r, ok := peers[req.Resource]

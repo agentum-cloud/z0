@@ -20,7 +20,7 @@ import (
 )
 
 // The scopes the Hook asks of a write: the scope its declaration names (updateScope when it names none) and, for a Redacted key, revealScope.
-// Who may read, and who may confirm or reject, is the rows of the policy (contrib/policy): with no rule the resource is closed.
+// Who may read, and who may confirm or reject, is the rows of the permission table of `setting`: with none the resource is closed.
 const (
 	revealScope = "settings:reveal"
 	updateScope = "settings:update"

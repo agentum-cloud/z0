@@ -4,8 +4,8 @@
 // Package flow holds a workflow as data: a flow is a name, a version is one immutable JSON definition of nodes, and the module checks every
 // definition with one validator that answers every fault at its JSON pointer. A version carries, written by the server and never changed,
 // who published it, what it may call (the allow-list of literal targets), whether it is high impact and the scopes of the publisher cut down
-// to what the allow-list needs. Who may publish and activate is the policy engine's to say (contrib/policy judges the moves flow.publish and
-// flow.activate); the module imports no policy code and has no SQL. Nothing runs here: the interpreter is a later part of the module.
+// to what the allow-list needs. Who may publish and activate is the permission table's to say (core judges the moves flow.publish and
+// flow.activate like any other); the module imports no policy code and has no SQL. Nothing runs here: the interpreter is a later part of the module.
 package flow
 
 import (
@@ -43,7 +43,7 @@ func WithAuthorityTTL(d time.Duration) Option { return func(c *config) { c.ttl =
 
 // held is the catalogue of the app and the module's options, as a definition is checked against it when a version is saved. A Hook is built from the type,
 // not from a value an app holds, so the module holds one per process and Schemas refuses a second, different one.
-// ponytail: one catalogue per process, as contrib/policy; a catalogue core hands to a Hook replaces it.
+// ponytail: one catalogue per process; a catalogue core hands to a Hook replaces it.
 var (
 	mu   sync.Mutex
 	cat  *catalogue

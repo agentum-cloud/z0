@@ -37,7 +37,7 @@ func (j *Judge) Start(ctx context.Context, tx model.Tx) ([]string, error) {
 	}
 	if len(ever) == 0 {
 		if len(j.owners) == 0 {
-			slog.Warn("policy: no owner (policy.WithOwners, z0.WithDecisionTables): nobody may change the decision tables, and a resource with none is closed")
+			slog.Warn("policy: no owner (z0.WithDecisionTables, <app> init --owner): nobody may change the decision tables, and a resource with none is closed")
 		}
 		if _, err := j.Seed(ctx, tx, "policy.seed", "the first tables"); err != nil {
 			return nil, err

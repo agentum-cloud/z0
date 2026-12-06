@@ -136,7 +136,7 @@ func TestSeedWithoutAnOwnerStaysClosed(t *testing.T) {
 	a := newSeeded(t, "")
 	a.want(403, "GET", "/decisions", "")
 	a.by("", 401, "GET", "/decisions", "")
-	if a.count("decisions") != "0" || !strings.Contains(logs.String(), "policy.WithOwners") {
+	if a.count("decisions") != "0" || !strings.Contains(logs.String(), "z0.WithDecisionTables") {
 		t.Errorf("seeded %s: %s", a.count("decisions"), logs)
 	}
 }
