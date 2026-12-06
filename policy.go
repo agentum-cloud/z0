@@ -39,27 +39,18 @@ const (
 	OpRestore = model.OpRestore
 )
 
-// Filter is a condition of a scope, made by [Eq], [In], [Lt], [Lte], [Gt], [Gte], [Any] or [All].
+// Filter is a condition of the read of a [Reader], made by [Eq], [Gt], [Gte], [Any] or [All].
 type Filter = model.Cond
 
 // Eq is the filter field = v.
 func Eq(field string, v any) Filter { return model.CondEq(field, v) }
 
-// In is the filter that field (id, a Ref or an Enum) is one of vs (1 to 200 values).
-func In(field string, vs ...any) Filter { return model.CondIn(field, vs...) }
-
-// Lt is the filter field < v; Lte, Gt and Gte are field <= v, > v and >= v. The field must have an order: an Int, a Time (also
-// created_at and updated_at), a Date or a Decimal; a scope that asks it of another type is an error, and refuses the request.
-// A record that has no value for the field is outside the scope. On a list, a range on a field without an index scans.
-func Lt(field string, v any) Filter { return model.CondCmp(field, model.Lt, v) }
-
-// Lte is the filter field <= v; see [Lt].
-func Lte(field string, v any) Filter { return model.CondCmp(field, model.Lte, v) }
-
-// Gt is the filter field > v; see [Lt].
+// Gt is the filter field > v; Gte is field >= v. The field must have an order: an Int, a Time (also created_at and updated_at), a Date
+// or a Decimal; a scope that asks it of another type is an error. A record that has no value for the field is outside the scope. On a
+// list, a range on a field without an index scans.
 func Gt(field string, v any) Filter { return model.CondCmp(field, model.Gt, v) }
 
-// Gte is the filter field >= v; see [Lt].
+// Gte is the filter field >= v; see [Gt].
 func Gte(field string, v any) Filter { return model.CondCmp(field, model.Gte, v) }
 
 // Any is the filter that at least one of fs holds (an OR); with none it holds for no record. It nests with [All]:
@@ -70,11 +61,6 @@ func Any(fs ...Filter) Filter { return model.CondAny(fs...) }
 // All is the filter that every one of fs holds (an AND); with none it holds for every record. It is the AND inside an [Any]: a
 // scope's own filters are already ANDed.
 func All(fs ...Filter) Filter { return model.CondAll(fs...) }
-
-// Unless is the filter of the records that satisfy allow and are definitely not denied by deny: "the orders I may see, unless I
-// created them" is Unless(allow, Eq("created_by", me)). A record whose deny field is empty (NULL) is denied, so a deny can never
-// let a record through for want of a value. The deny side may hold [Any], [All] and conditions on the fields, never another Unless; the allow side is any filter. Both sides count in the bounds of the tree. It may stand wherever a filter may.
-func Unless(allow, deny Filter) Filter { return model.CondUnless(allow, deny) }
 
 // Reader reads, in the transaction of the request, the live records of any resource as they are: no policy applies to it, so a
 // rule can read memberships and grants as resources of their own. List returns up to limit (1 to 200) records that satisfy every
