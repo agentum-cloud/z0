@@ -13,7 +13,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,64 +21,37 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Folio is a whole with parts: it keeps its writers, and a rule refuses to approve it to anyone who wrote it or a line of it.
+// Folio is a whole with parts: it keeps its writers, and its table refuses to approve it to anyone who wrote it or a line of it.
 type Folio struct{ Schema }
 
 func (Folio) Fields() []Field {
 	return []Field{String("title").MaxLen(50), Enum("status").Values("draft", "submitted", "approved").Default("draft")}
 }
 func (Folio) Writers() bool { return true }
-func (Folio) Policy() Rule  { return folioRule }
 
 // FolioLine is a part of a folio.
 type FolioLine struct{ Schema }
 
 func (FolioLine) Fields() []Field { return []Field{Int("price")} }
 func (FolioLine) Edges() []Edge   { return []Edge{To("folio", Folio{}).Part()} }
-func (FolioLine) Policy() Rule {
-	return func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
-}
 
 var (
 	folioSeenMu sync.Mutex
 	folioSeen   []Request
 )
 
-// folioSolo makes folioRule the relaxation of docs/policy.md; by default it is the strict rule, the default of the docs.
-var folioSolo atomic.Bool
-
-// folioRule is the examples of docs/policy.md, word for word: the strict rule (an approval by one of the writers is refused, an
-// agent's write counting as its person's) and, when folioSolo is set, the relaxation (unless every writer is an agent of the approver).
-// It also keeps what it was asked.
-func folioRule(ctx context.Context, _ Reader, req Request) (Decision, error) {
+// folioSpy keeps what the table of Folio was asked (spyOf).
+func folioSpy(_ context.Context, req Request) {
 	folioSeenMu.Lock()
 	folioSeen = append(folioSeen, req)
 	folioSeenMu.Unlock()
-	if req.Op != OpPatch || req.New["status"] != "approved" || req.Old["status"] == "approved" {
-		return Allow(), nil
-	}
-	me := []string{req.Actor} // the approver, and the agent they act through
-	if p, ok := PrincipalFrom(ctx); ok {
-		if p.Via != "" {
-			me = append(me, p.Via)
-		}
-	}
-	wrote := func(w Author) bool {
-		return slices.Contains(me, w.Actor) || (w.Via != "" && slices.Contains(me, w.Via))
-	}
-	if !folioSolo.Load() {
-		if slices.ContainsFunc(req.Writers, wrote) {
-			return Deny(), nil
-		}
-		return Allow(), nil
-	}
-	// solo: the approver is a person and every write was made by an agent of theirs
-	solo := len(me) == 1 && !slices.ContainsFunc(req.Writers, func(w Author) bool { return w.Actor != req.Actor || w.Via == "" })
-	if slices.ContainsFunc(req.Writers, wrote) && !solo {
-		return Deny(), nil
-	}
-	return Allow(), nil
 }
+
+// folioRows is the strict rule of docs/policy.md: an approval by one of the writers is refused, an agent's write counting as its person's
+// (the actor and the agent behind them are each asked of the set of writers); the rest is allowed.
+const folioRows = `[{"key":"four-eyes","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"$new.status","eq":"approved"},` +
+	`{"field":"$old.status","ne":"approved"},{"any":[{"field":"$request.writers","has":{"ref":"$actor.writer"}},` +
+	`{"field":"$request.writers","has":{"ref":"$actor.writer_via"}}]}]},"then":{"effect":"deny"}},` + allowRow + `]`
 
 // Draft is a whole that keeps no writers; DraftLine is a part of it.
 type Draft struct{ Schema }
@@ -485,9 +457,6 @@ type Variant struct{ Schema }
 
 func (Variant) Fields() []Field { return []Field{String("name").MaxLen(20)} }
 func (Variant) Edges() []Edge   { return []Edge{To("folio_line", FolioLine{}).Part()} }
-func (Variant) Policy() Rule {
-	return func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
-}
 
 // A write of a part of a part reaches the whole at the top: the line and the folio are bumped, once, and the actor is among the
 // writers of both when both keep them. A line that keeps them too is checked below.
@@ -637,57 +606,6 @@ func TestAScopeTreeOnAResourceThatKeepsWritersHoldsOnOldAndNew(t *testing.T) {
 	})
 }
 
-// The four cases of the oversight rule (docs/policy.md): Ana is exempt from her agent's writes only when every writer is an agent of
-// hers. The agent that wrote cannot approve either, and the approver's own agent counts.
-func TestTheOversightRuleOfTheExample(t *testing.T) {
-	folioSolo.Store(true)
-	t.Cleanup(func() { folioSolo.Store(false) })
-	onEachStoreAs(t, folioSchemas, func(t *testing.T, u string, _ model.Store, _ string) {
-		approve := func(who string, f string, want int) {
-			t.Helper()
-			patchNow(t, u, who, "/folios/"+f, `{"status":"approved"}`, want)
-		}
-		agent := func(h ...string) []string { return append([]string{"X-Via", "bot"}, h...) }
-		// 1. Ana's agent drafts and submits; Ana confirms: accepted
-		f := partID(t, as(t, u, "ana", "POST", "/folios", `{"title":"t"}`, 201, agent()...))
-		as(t, u, "ana", "PATCH", "/folios/"+f, `{"status":"submitted"}`, 200, agent("If-Match", etag(1))...)
-		approve("ana", f, 200)
-
-		// 2. the edit door: Carol creates, Ana's agent raises a line, Carol submits, Ana approves: refused
-		f = partID(t, as(t, u, "carol", "POST", "/folios", `{"title":"t"}`, 201))
-		as(t, u, "ana", "POST", "/folio_lines", `{"folio_id":"`+f+`","price":9}`, 201, agent()...)
-		patchNow(t, u, "carol", "/folios/"+f, `{"status":"submitted"}`, 200)
-		approve("ana", f, 403)
-		approve("dan", f, 200)
-
-		// 3. Ana edits herself: refused
-		f = partID(t, as(t, u, "ana", "POST", "/folios", `{"title":"t"}`, 201, agent()...))
-		as(t, u, "ana", "POST", "/folio_lines", `{"folio_id":"`+f+`","price":9}`, 201)
-		patchNow(t, u, "ana", "/folios/"+f, `{"status":"submitted"}`, 200)
-		approve("ana", f, 403)
-
-		// 4. Ana's agent drafts, Carol submits, Ana approves: refused
-		f = partID(t, as(t, u, "ana", "POST", "/folios", `{"title":"t"}`, 201, agent()...))
-		patchNow(t, u, "carol", "/folios/"+f, `{"status":"submitted"}`, 200)
-		approve("ana", f, 403)
-
-		// 5. two people's agents: Dan's agent creates, Ana's agent adds a line, then Carol submits (or an agent of Dan's does): refused
-		f = partID(t, as(t, u, "dan", "POST", "/folios", `{"title":"t"}`, 201, agent()...))
-		as(t, u, "ana", "POST", "/folio_lines", `{"folio_id":"`+f+`","price":9}`, 201, agent()...)
-		patchNow(t, u, "carol", "/folios/"+f, `{"status":"submitted"}`, 200)
-		approve("ana", f, 403)
-		f = partID(t, as(t, u, "dan", "POST", "/folios", `{"title":"t"}`, 201, agent()...))
-		as(t, u, "ana", "POST", "/folio_lines", `{"folio_id":"`+f+`","price":9}`, 201, agent()...)
-		as(t, u, "dan", "PATCH", "/folios/"+f, `{"status":"submitted"}`, 200, agent("If-Match", etag(getVersion(t, u, "/folios/"+f)))...)
-		approve("ana", f, 403) // every write is an agent's, none is Ana's own, and Dan's is not hers
-
-		// the agent that wrote does not approve, for Ana or for Dan
-		f = partID(t, as(t, u, "dan", "POST", "/folios", `{"title":"t"}`, 201, agent()...))
-		patchNow(t, u, "carol", "/folios/"+f, `{"status":"submitted"}`, 200)
-		approve("bot", f, 403)
-	})
-}
-
 // The agent an approver acts through is in the check: dan's agent drafts, and ana, through the same agent, may not approve.
 func TestTheApproversOwnAgentIsCountedByTheExample(t *testing.T) {
 	verify := func(_ context.Context, token string) (Principal, error) {
@@ -714,41 +632,6 @@ func TestTheApproversOwnAgentIsCountedByTheExample(t *testing.T) {
 	patch("carol", "/folios/"+f, `{"status":"submitted"}`, 1, 200)
 	patch("ana-bot", "/folios/"+f, `{"status":"approved"}`, 2, 403) // the writer {dan, bot}: ana's agent is bot
 	patch("ana", "/folios/"+f, `{"status":"approved"}`, 2, 200)
-}
-
-// The relaxation does not reach an approver who acts through an agent: ana-bot drafts, Carol submits, ana-bot approves.
-func TestAnApproverActingThroughAnAgentIsNotExempt(t *testing.T) {
-	folioSolo.Store(true)
-	t.Cleanup(func() { folioSolo.Store(false) })
-	verify := func(_ context.Context, token string) (Principal, error) {
-		actor, via, _ := strings.Cut(token, "-")
-		p := Principal{Actor: actor, Audience: []string{"http://127.0.0.1"}}
-		if via != "" {
-			p.Via = via
-		}
-		return p, nil
-	}
-	_, ts := memoryApp(t, folioSchemas, WithAuth("http://127.0.0.1", verify, "https://idp.example.com"))
-	call := func(token, method, path, body string, want int, h ...string) string {
-		t.Helper()
-		c, b := send(t, method, ts.URL+path, body, "", append([]string{"Authorization", "Bearer " + token}, h...)...)
-		if c != want {
-			t.Fatalf("%s %s by %s: %d, want %d: %s", method, path, token, c, want, b)
-		}
-		return b
-	}
-	patch := func(token, path, body string, v, want int) {
-		call(token, "PATCH", path, body, want, "If-Match", etag(v), "Content-Type", "application/merge-patch+json")
-	}
-	// ana-bot drafts and submits, ana-bot approves: every writer is her agent, but the approver acts through one: refused (and Ana herself is not)
-	f := partID(t, call("ana-bot", "POST", "/folios", `{"title":"t"}`, 201))
-	patch("ana-bot", "/folios/"+f, `{"status":"submitted"}`, 1, 200)
-	patch("ana-bot", "/folios/"+f, `{"status":"approved"}`, 2, 403)
-	patch("ana", "/folios/"+f, `{"status":"approved"}`, 2, 200)
-	// ana-bot drafts, Carol submits, ana-bot approves: refused
-	f = partID(t, call("ana-bot", "POST", "/folios", `{"title":"t"}`, 201))
-	patch("carol", "/folios/"+f, `{"status":"submitted"}`, 1, 200)
-	patch("ana-bot", "/folios/"+f, `{"status":"approved"}`, 2, 403)
 }
 
 // The default of the docs is the strict rule: an agent's write is its person's, so the person who had the agent write is a writer and

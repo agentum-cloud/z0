@@ -4,24 +4,12 @@
 package z0
 
 import (
-	"context"
 	"io"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"github.com/agentum-cloud/z0/internal/model"
 )
-
-// existsOf is the filter that a live record of resource, whose ref field holds the id of the record judged, satisfies every fs: the
-// count of them is at least 1.
-func existsOf(resource, ref string, fs ...Filter) Filter {
-	where := append([]model.Cond{model.CondExpr(ref, nil, model.Eq, &model.Expr{Op: model.ExprOuter, Field: "id"})}, fs...)
-	n := &model.Expr{Op: model.ExprAgg, Agg: model.AggCount, Resource: resource, Conds: where}
-	return model.CondExpr("", n, model.Gte, &model.Expr{Op: model.ExprLit, Type: model.Decimal, Value: "1"})
-}
 
 // A Folder is read by its owner, by anyone when it is public, and by whoever holds a Share of it; a Share with write also changes it.
 type Folder struct{ Schema }
@@ -30,39 +18,35 @@ func (Folder) Fields() []Field {
 	return []Field{String("name").MaxLen(30), String("owner").MaxLen(20).Filter(), Bool("public").Default(false).Filter()}
 }
 
-func (Folder) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		me := req.Actor
-		switch {
-		case me == "":
-			return Deny(), nil
-		case req.Op == OpCreate:
-			return Allow(Eq("owner", me)), nil
-		case req.Op == OpUpdate || req.Op == OpPatch || req.Op == OpDelete:
-			return Allow(Any(Eq("owner", me), existsOf("share", "folder_id", Eq("user", me), Eq("write", true)))), nil
-		}
-		return Allow(Any(Eq("owner", me), Eq("public", true), existsOf("share", "folder_id", Eq("user", me)))), nil
-	}
-}
-
 type Share struct{ Schema }
 
 func (Share) Fields() []Field {
 	return []Field{String("user").MaxLen(20).Filter(), Bool("write").Default(false).Filter()}
 }
 func (Share) Edges() []Edge { return []Edge{To("folder", Folder{})} }
-func (Share) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		if req.Actor == "" || req.Op == OpGet || req.Op == OpList { // written and never read: an Exists reads it raw
-			return Deny(), nil
-		}
-		return Allow(), nil
-	}
-}
+
+// folderInputs count the shares of the folder judged that the actor holds, and those that let them write.
+const folderInputs = `[{"name":"shared","value":{"count":{"resource":"share","where":{"all":[{"field":"folder_id","eq":{"ref":"$record.id"}},` +
+	`{"field":"user","eq":{"ref":"$actor.id"}}]}}}},` +
+	`{"name":"writable","value":{"count":{"resource":"share","where":{"all":[{"field":"folder_id","eq":{"ref":"$record.id"}},` +
+	`{"field":"user","eq":{"ref":"$actor.id"}},{"field":"write","eq":true}]}}}}]`
+
+// folderRows: a person creates a folder of their own, changes one that is theirs or write-shared with them, and reads one that is theirs,
+// public or shared with them (a restore reads).
+const folderRows = `[{"key":"creates","when":{"all":[{"field":"$actor.present","eq":true},{"field":"$request.action","eq":"create"},` +
+	`{"field":"owner","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}},` +
+	`{"key":"changes","when":{"all":[{"field":"$actor.present","eq":true},{"field":"$request.action","in":["update","patch","delete"]},` +
+	`{"any":[{"field":"owner","eq":{"ref":"$actor.id"}},{"field":"$input.writable","gte":1}]}]},"then":{"effect":"allow"}},` +
+	`{"key":"reads","when":{"all":[{"field":"$actor.present","eq":true},{"field":"$request.action","in":["get","list","restore"]},` +
+	`{"any":[{"field":"owner","eq":{"ref":"$actor.id"}},{"field":"public","eq":true},{"field":"$input.shared","gte":1}]}]},"then":{"effect":"allow"}}]`
+
+// shareRows: a share is written by a person and never read (an aggregate reads it raw).
+const shareRows = `[{"key":"written","when":{"all":[{"field":"$actor.present","eq":true},` +
+	`{"field":"$request.action","in":["create","update","patch","delete","restore"]}]},"then":{"effect":"allow"}}]`
 
 func treeServer(t *testing.T) (do func(user, method, path, body string, hdr ...string) (int, string), url string) {
 	t.Helper()
-	a, err := New([]Interface{Folder{}, Share{}}, append(allowAllSeed([]Interface{Folder{}, Share{}}), InMemory(), WithMiddleware(stampUser(&trail{}, "auth")))...)
+	a, err := New([]Interface{Folder{}, Share{}}, append(seedInputsTables(inputsTable{Folder{}, folderInputs, folderRows}, inputsTable{Share{}, "[]", shareRows}), InMemory(), WithMiddleware(stampUser(&trail{}, "auth")))...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,108 +116,5 @@ func TestAnyAndExistsScopeEverySurface(t *testing.T) {
 	}
 	if text, isErr := tool(t, cs, "open", map[string]any{"href": folders + "/" + priv}); !isErr && strings.Contains(text, `"priv"`) {
 		t.Errorf("mcp open of a private folder: %s", text)
-	}
-}
-
-// Bad is a resource whose rule returns a scope that does not fit: each case refuses the request, never a 500, and logs once.
-type Bad struct{ Schema }
-
-func (Bad) Fields() []Field { return []Field{String("name").MaxLen(30)} }
-func (Bad) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		deep := Eq("name", "x")
-		for range 5 {
-			deep = Any(deep)
-		}
-		switch req.Actor {
-		case "deep":
-			return Allow(deep), nil
-		case "nowhere":
-			return Allow(existsOf("nope", "bad_id")), nil
-		case "notaref":
-			return Allow(existsOf("bad", "name")), nil
-		}
-		return Allow(Any(Eq("name", "x"), All())), nil
-	}
-}
-
-func TestAScopeBeyondTheBoundOrOffTheAppIsADenialThatLogsOnce(t *testing.T) {
-	sink := &logSink{}
-	old := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(sink, nil)))
-	t.Cleanup(func() { slog.SetDefault(old) })
-	a, err := New([]Interface{Bad{}}, append(allowAllSeed([]Interface{Bad{}}), InMemory(), WithMiddleware(stampUser(&trail{}, "auth")))...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ts := httptest.NewServer(a)
-	t.Cleanup(func() { ts.Close(); a.Close() })
-	get := func(user string) int {
-		req, _ := http.NewRequest("GET", ts.URL+"/bads", nil)
-		req.Header.Set("X-User", user)
-		res, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_ = res.Body.Close()
-		return res.StatusCode
-	}
-	if c := get("fine"); c != 200 {
-		t.Fatalf("a scope in the bound: %d", c)
-	}
-	for _, user := range []string{"deep", "nowhere", "notaref"} {
-		before := strings.Count(sink.String(), "level=ERROR")
-		if c := get(user); c != 403 {
-			t.Errorf("%s: %d, want 403", user, c)
-		}
-		if n := strings.Count(sink.String(), "level=ERROR") - before; n != 1 {
-			t.Errorf("%s: %d errors logged, want 1: %s", user, n, sink.String())
-		}
-	}
-}
-
-// Lister is a resource whose rule reads folders through the Reader with a scope that holds an Exists.
-type Lister struct{ Schema }
-
-func (Lister) Fields() []Field { return []Field{String("name").MaxLen(30)} }
-func (Lister) Policy() Rule {
-	return func(_ context.Context, rd Reader, req Request) (Decision, error) {
-		fs, err := rd.List("folder", 5, Any(Eq("owner", "bob"), existsOf("share", "folder_id", Eq("user", req.Actor)), In("id")))
-		if err != nil {
-			return Deny(), err
-		}
-		return Allow(Eq("name", string(rune('a'+len(fs))))), nil
-	}
-}
-
-func TestAnExistsInAReaderListWorks(t *testing.T) {
-	a, err := New([]Interface{Folder{}, Share{}, Lister{}}, append(allowAllSeed([]Interface{Folder{}, Share{}, Lister{}}), InMemory(), WithMiddleware(stampUser(&trail{}, "auth")))...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ts := httptest.NewServer(a)
-	t.Cleanup(func() { ts.Close(); a.Close() })
-	post := func(user, path, body string) (int, string) {
-		req, _ := http.NewRequest("POST", ts.URL+path, strings.NewReader(body))
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("X-User", user)
-		res, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = res.Body.Close() }()
-		b, _ := io.ReadAll(res.Body)
-		return res.StatusCode, string(b)
-	}
-	c, b := post("bob", "/folders", `{"name":"f","owner":"bob"}`)
-	if c != 201 {
-		t.Fatalf("folder: %d %s", c, b)
-	}
-	// the rule counts bob's folders (one, an empty In inside the Any being false) and allows the name of that count: "b"
-	if c, b := post("carol", "/listers", `{"name":"b"}`); c != 201 {
-		t.Errorf("a rule that lists with an Exists: %d %s, want 201", c, b)
-	}
-	if c, b := post("carol", "/listers", `{"name":"a"}`); c != 403 {
-		t.Errorf("the name of another count: %d %s, want 403", c, b)
 	}
 }
