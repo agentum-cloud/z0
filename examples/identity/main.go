@@ -43,7 +43,7 @@ func (Note) Fields() []z0.Field { return []z0.Field{z0.String("text").MaxLen(100
 var seed []byte
 
 func main() {
-	schemas := []z0.Interface{User{}, Note{}, identity.APIKey{}, identity.SigningKey{}, identity.OAuthClient{}, identity.OAuthGrant{}}
+	schemas := []z0.Interface{User{}, Note{}, identity.APIKey{}, identity.SigningKey{}, identity.OAuthClient{}, identity.OAuthGrant{}, identity.Session{}}
 	tables := []z0.Option{
 		z0.WithDecisionTables(nil, "notes:write", "identity:keys"), // scopes no operation names, so a row may test them
 		z0.WithSeed(seed),
