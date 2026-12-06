@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // TestAnOutputSchemaIsWhatTheRouteAnswers: for every row of two resources and the batch, on the memory store and on PostgreSQL, a request
@@ -44,9 +46,9 @@ func answersItsOutputSchema(t *testing.T, schema Interface, batch string) {
 	refused := []string{"update_decision_approval", "patch_decision_approval", "restore_decision_approval", "retire_decision_version"}
 	table := `{"hit":"FIRST","outputs":[{"name":"n","type":"int"}],"default":{"n":7},"rows":[]}`
 	open := WithDecisionTables([]string{"ann"})                  // core's decision rows are the owner's, who is the actor of every request (ann, below); the schema's rows for the rest
-	ann := WithMiddleware(func(next http.Handler) http.Handler { // the hooks of the decision rows ask the rule for an actor
+	ann := WithMiddleware(func(next http.Handler) http.Handler { // the hooks of the decision rows ask the rule for an actor; a person (core's table refuses an approval of any other kind)
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			next.ServeHTTP(w, r.WithContext(WithActor(r.Context(), "ann")))
+			next.ServeHTTP(w, r.WithContext(model.WithActor(r.Context(), model.Actor{ID: "ann", Kind: KindPerson})))
 		})
 	})
 	onBothStores(t, func(t *testing.T, mk appMaker) {

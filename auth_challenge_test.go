@@ -13,7 +13,7 @@ import (
 )
 
 // AskedTwice's hook asks by the note of the record: "ask-r" on a plain edit asks for the scope r (until the token holds it), "ask-x" on a
-// create asks for x:y, "many" asks for 32 scopes (the hook's InsufficientScope, S32: a rule no longer asks); its rows (askedRows) deny the
+// create asks for x:y, "many" asks for 33 scopes (the hook's InsufficientScope, S32: a rule no longer asks); its rows (askedRows) deny the
 // plain edit of the note "deny".
 type AskedTwice struct{ Schema }
 
@@ -43,19 +43,20 @@ func (AskedTwice) Hook() Hook {
 			return lacks("x:y", note)
 		case note == "many":
 			var s []string
-			for i := range 32 {
+			for i := range 33 { // more than a challenge may name
 				s = append(s, fmt.Sprintf("s:%d", i))
 			}
 			return lacks(s...)
-		case req.Move == "" && (req.Op == OpPatch || req.Op == OpUpdate) && note == "ask-r":
+		case (req.Op == OpPatch || req.Op == OpUpdate) && note == "ask-r":
 			return lacks("r")
 		}
 		return nil
 	}
 }
 
-// TestOneChallengeNamesEveryScope: MCP authorization, index-38 (law L116). Every rule of the write is asked before any token check,
-// and one 403 names the rules' scopes and then every built-in scope the token lacks; over 32 it is a plain 403, never cut short.
+// TestOneChallengeNamesEveryScope: MCP authorization, index-38. One 403 names every built-in scope the token lacks for the write (a move
+// and an edit: both); a hook that asks for scopes is asked first and its refusal names its own (it must name them all); over 32 it is a
+// plain 403, never cut short.
 func TestOneChallengeNamesEveryScope(t *testing.T) {
 	onBothStores(t, func(t *testing.T, mk appMaker) {
 		f := newScoped(t, mk, []Interface{AskedTwice{}})
@@ -79,10 +80,16 @@ func TestOneChallengeNamesEveryScope(t *testing.T) {
 		}
 		c, ch, b := patch("u|asked_twices:read", `{"status":"closed","note":"n"}`)
 		want("a move and an edit with neither scope", "asked_twices:close asked_twices:update", c, ch, b)
+		// the hook runs before the check of the token (S32: no rule is asked in Go any more): its refusal names its own scopes, and the
+		// built-in ones are asked once it passes, so the step-up of a hook that asks takes two rounds
 		c, ch, b = patch("u|asked_twices:read asked_twices:update", `{"status":"closed","note":"ask-r"}`)
-		want("the second ask's rule scope comes first", "r asked_twices:close", c, ch, b)
+		want("the hook's scope comes first", "r", c, ch, b)
+		c, ch, b = patch("u|asked_twices:read asked_twices:update r", `{"status":"closed","note":"ask-r"}`)
+		want("then the built-in one", "asked_twices:close", c, ch, b)
 		c, h, b := f.call("u|asked_twices:read", "POST", "/asked_twices", `{"note":"ask-x"}`)
-		want("a rule's scope and the built-in one", "x:y asked_twices:create", c, h.Get("WWW-Authenticate"), b)
+		want("a hook's scope", "x:y", c, h.Get("WWW-Authenticate"), b)
+		c, h, b = f.call("u|asked_twices:read x:y", "POST", "/asked_twices", `{"note":"ask-x"}`)
+		want("then the built-in one on a create", "asked_twices:create", c, h.Get("WWW-Authenticate"), b)
 		c, h, b = f.call("u|asked_twices:read", "POST", "/asked_twices", `{"note":"many"}`)
 		plain("33 scopes", c, h.Get("WWW-Authenticate"), b)
 		for _, note := range []string{"offline", "openid"} { // index-34: never in a challenge, alone or beside others

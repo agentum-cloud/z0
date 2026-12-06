@@ -38,7 +38,7 @@ func init() {
 		Quote{}, QuoteLine{}, Note{}, Strongbox{}, Sale{}, Invoice{}, Hooked{}, Ovr{}, Spy{}, Pinned{}, Pairing{}, Counted{}, Contract{}, Cart{},
 		CartLine{}, Bundle{}, Wrong{}, StrictWrong{}, Customer{}, Strongroom{}, Relay{}, RelayLeg{}, Swallow{}, Claim{}, Peek{},
 		Plain{}, Stamped{}, Forgetful{}, Dept{}, DeptLink{}, Transfer{}, StaleSeal{}, Journal{}, Deal{}, Filer{}, Purchase{}, Steered{}, Cellar{}, Deed{}, Jotting{},
-		Memoir{}, Leaflet{}, Mint{}, Seal{}, Flyer{}} {
+		Memoir{}, Leaflet{}, Mint{}, Seal{}, Flyer{}, Turnstile{}, TurnLog{}, Sheet{}} {
 		rowsOf[reflect.TypeOf(s)] = "[" + allowRow + "]"
 	}
 	spyOf[reflect.TypeOf(Journal{})] = journalSpy   // actions_test

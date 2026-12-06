@@ -15,10 +15,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/agentum-cloud/z0/internal/migrate"
 	"github.com/agentum-cloud/z0/internal/model"
-	"github.com/agentum-cloud/z0/internal/postgres"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // A Voucher is submitted by a move whose hook writes two ledger lines through the Writer.
@@ -64,29 +61,17 @@ func writerServer(t *testing.T, pg bool, schemas ...Interface) string {
 	t.Helper()
 	var h http.Handler
 	if pg {
-		rs, err := resources(schemas)
+		// the assembly, as an app runs it (its tables seeded: the rule of a resource is its table, S32), over a scratch database
+		url := scratch(t)
+		exec(t, url, seededDDL(t, schemas))
+		t.Setenv("Z0_STORE", "")
+		t.Setenv("DATABASE_URL", url)
+		a, err := New(schemas, allowAllSeed(schemas)...)
 		if err != nil {
 			t.Fatal(err)
 		}
-		pool, err := pgxpool.New(t.Context(), scratch(t))
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(pool.Close)
-		ddl, err := migrate.DDL(rs)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := pool.Exec(t.Context(), ddl); err != nil {
-			t.Fatal(err)
-		}
-		store, err := postgres.New(t.Context(), pool, rs)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if h, err = newHandler(rs, store, newConfig(nil)); err != nil {
-			t.Fatal(err)
-		}
+		t.Cleanup(func() { a.Close() })
+		h = a
 	} else {
 		a, err := New(schemas, append(allowAllSeed(schemas), InMemory())...)
 		if err != nil {
