@@ -398,9 +398,6 @@ type Mint struct{ Schema }
 
 func (Mint) Fields() []Field { return []Field{String("memo").MaxLen(5).Default("")} }
 func (Mint) Writers() bool   { return true }
-func (Mint) Policy() Rule {
-	return func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
-}
 func (Mint) Hook() Hook {
 	return func(ctx context.Context, req Request, _ map[string]any) error {
 		if req.Op != OpPatch {
@@ -419,9 +416,6 @@ func (Mint) Hook() Hook {
 type Seal struct{ Schema }
 
 func (Seal) Fields() []Field { return []Field{String("memo").MaxLen(5).Default("")} }
-func (Seal) Policy() Rule {
-	return func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
-}
 func (Seal) Hook() Hook {
 	return func(_ context.Context, req Request, _ map[string]any) error {
 		if o := req.Outer; o != nil && len(o.Writers) > 0 {
@@ -731,9 +725,6 @@ func (Slip) Fields() []Field {
 	return []Field{Enum("status").Values("draft", "submitted").Default("draft")}
 }
 func (Slip) Moves() []Move { return []Move{MoveTo("submit", "status", "submitted").From("draft")} }
-func (Slip) Policy() Rule {
-	return func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
-}
 func (Slip) Hook() Hook {
 	return func(ctx context.Context, req Request, rec map[string]any) error {
 		if req.Move != "submit" {
@@ -748,7 +739,13 @@ type SlipLine struct{ Schema }
 
 func (SlipLine) Fields() []Field { return []Field{String("memo").MaxLen(10).Default("")} }
 func (SlipLine) Edges() []Edge   { return []Edge{To("slip", Slip{})} }
-func (SlipLine) Policy() Rule {
+
+// onSlipRule serves Slip by a rule that allows all, and SlipLine by one that allows a write only through a submit: Request.Outer, which
+// no row field says, so the test goes with S32 and the Go Rule API.
+var onSlipRule = WithRules(func(resource string) Rule {
+	if resource == "slip" {
+		return func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
+	}
 	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
 		if req.Op == OpGet || req.Op == OpList {
 			return Allow(), nil
@@ -758,11 +755,11 @@ func (SlipLine) Policy() Rule {
 		}
 		return Deny(), nil
 	}
-}
+})
 
 // A ledger Rule that allows a line only through a submit refuses a direct POST and accepts the submit; the Rule sees the outer write.
 func TestARuleCanAllowALineOnlyThroughASubmit(t *testing.T) {
-	onEachStoreAs(t, []Interface{Slip{}, SlipLine{}}, func(t *testing.T, u string, _ model.Store, _ string) {
+	onEachStoreRuled(t, []Interface{Slip{}, SlipLine{}}, onSlipRule, func(t *testing.T, u string, _ model.Store, _ string) {
 		id := partID(t, as(t, u, "ann", "POST", "/slips", `{}`, 201))
 		as(t, u, "ann", "POST", "/slip_lines", `{"slip_id":"`+id+`"}`, 403)
 		as(t, u, "ann", "POST", "/slips/"+id+"/submit", "", 200, "If-Match", `"1"`)
@@ -789,7 +786,7 @@ func TestAnInnerWriteNeedsTheScopeOfItsOwnResource(t *testing.T) {
 		}
 		return Principal{Actor: tok, Scopes: scopes, Audience: bothAud, CheckScopes: true}, nil
 	}
-	f := newAuth(t, v, []Interface{Slip{}, SlipLine{}})
+	f := newAuth(t, v, []Interface{Slip{}, SlipLine{}}, allowTables(Slip{}, SlipLine{})...)
 	do := func(tok, method, path, body string, h ...string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
 		req.Host = "localhost"
@@ -960,9 +957,6 @@ func (Rim) Fields() []Field {
 	return []Field{String("mode").MaxLen(10).Default(""), String("tag").MaxLen(10).Default("")}
 }
 func (Rim) Writers() bool { return true }
-func (Rim) Policy() Rule {
-	return func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
-}
 func (Rim) Hook() Hook {
 	return func(ctx context.Context, _ Request, rec map[string]any) error {
 		w := WriterFrom(ctx)
@@ -981,11 +975,16 @@ func (Rim) Hook() Hook {
 	}
 }
 
-// RimEntry: its Rule notes the two writes above it as it sees them, then changes them.
+// RimEntry: its Rule notes the two writes above it as it sees them, then changes them (Request.Outer and Writers: the Go Rule API,
+// which S32 deletes with this test). Rim's rule allows all.
 type RimEntry struct{ Schema }
 
 func (RimEntry) Fields() []Field { return []Field{String("x").MaxLen(10).Default("")} }
-func (RimEntry) Policy() Rule {
+
+var onRimRule = WithRules(func(resource string) Rule {
+	if resource == "rim" {
+		return func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
+	}
 	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
 		if req.Op != OpCreate || req.Outer == nil || req.Outer.Outer == nil {
 			return Allow(), nil
@@ -998,12 +997,12 @@ func (RimEntry) Policy() Rule {
 		o.New["tag"], oo.New["tag"] = "X", "Y"
 		return Allow(), nil
 	}
-}
+})
 
 // A Rule sees the writes above it as their own Rules saw them (the writers set apart, in Writers), and what it changes in them is
 // not seen by the next Rule.
 func TestARuleSeesTheOuterWritesAsTheirRulesDidAndCannotChangeThem(t *testing.T) {
-	onEachStoreAs(t, []Interface{Rim{}, RimEntry{}}, func(t *testing.T, u string, _ model.Store, _ string) {
+	onEachStoreRuled(t, []Interface{Rim{}, RimEntry{}}, onRimRule, func(t *testing.T, u string, _ model.Store, _ string) {
 		note(func() { noted.seen = nil })
 		id := partID(t, as(t, u, "ann", "POST", "/rims", `{}`, 201))
 		as(t, u, "ann", "PATCH", "/rims/"+id, `{"mode":"a","tag":"t1"}`, 200, "If-Match", `"1"`)
