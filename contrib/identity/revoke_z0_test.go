@@ -11,10 +11,12 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
@@ -40,9 +42,15 @@ type leaving struct {
 
 func newLeaving(t *testing.T) *leaving {
 	t.Helper()
+	return newLeavingOn(t, ownSeed(noteTable, tableOf("oauth_grant", "", ownGrants)))
+}
+
+// newLeavingOn is newLeaving with the app's own options (its tables).
+func newLeavingOn(t *testing.T, opts []z0.Option) *leaving {
+	t.Helper()
 	kek := make([]byte, 32)
 	_, _ = rand.Read(kek)
-	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, ownSeed(noteTable, tableOf("oauth_grant", "", ownGrants)), identity.WithKeyEncryptionKey(kek))
+	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, opts, identity.WithKeyEncryptionKey(kek))
 	l := &leaving{r: r}
 	var tk map[string]any
 	l.ann, tk = r.user(t, "ann@example.com")
@@ -316,6 +324,38 @@ func TestRevokeRacesRefresh(t *testing.T) {
 		if n := l.live(t, gid); n != 0 {
 			t.Fatalf("round %d: delete %d, refresh %d: %d live tokens of the deleted grant", i, deleted, refreshed, n)
 		}
+	}
+}
+
+// Under the shipped rows (testdata/tables.json) a person ends their own consent with their login or through the connected applications, and a
+// token issued to an OAuth client does not, even the person's own and whatever its scopes (the same gate as own-change of the keys); it reads.
+func TestShippedRowsGateTheGrantDelete(t *testing.T) {
+	t.Parallel()
+	tables, err := os.ReadFile("testdata/tables.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := newLeavingOn(t, []z0.Option{z0.WithDecisionTables(nil, "notes:read", "notes:write", "identity:keys"), z0.WithSeed(tables)})
+	gid, access, _ := l.grant(t, l.ann) // a token of the grant: issued to the client, so Via is the client
+	path := "/oauth_grants/" + gid
+	// an app that declares these scopes lets a client be consented to them: the scope check of core passes, so the rows alone must refuse
+	l.r.exec(t, `UPDATE identity.token SET scopes = '{oauth_grants:read,oauth_grants:delete}' WHERE grant_id = $1::uuid`, gid)
+	if c, out, _ := l.r.do(t, "GET", path, access, ""); c != 200 {
+		t.Fatalf("the client token reads its person's grant: %d %v", c, out)
+	}
+	_, _, h := l.r.do(t, "GET", path, l.annTok, "")
+	if c, out, _ := l.r.do(t, "DELETE", path, access, "", "If-Match", h.Get("ETag")); c != 403 {
+		t.Errorf("the client token deletes the grant: %d %v", c, out)
+	}
+	if l.live(t, gid) != 2 {
+		t.Errorf("%d live tokens after a refused delete", l.live(t, gid))
+	}
+	if c := l.del(t, l.annTok, path); c != 204 || l.live(t, gid) != 0 {
+		t.Errorf("the person's login deletes: %d, %d live", c, l.live(t, gid))
+	}
+	gid2, _, _ := l.grant(t, l.ann)
+	if c, _, _ := l.r.do(t, "DELETE", "/auth/apps/"+gid2, l.annTok, ""); c != 204 {
+		t.Errorf("DELETE /apps with the login: %d", c)
 	}
 }
 

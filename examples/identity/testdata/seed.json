@@ -256,6 +256,10 @@
                 "eq": "delete"
               },
               {
+                "field": "$actor.direct",
+                "eq": true
+              },
+              {
                 "field": "actor",
                 "eq": {
                   "ref": "$actor.id"
