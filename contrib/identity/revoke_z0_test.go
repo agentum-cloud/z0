@@ -29,7 +29,7 @@ const (
 
 // adminRow lets the user id do the actions (a list of JSON strings) on every record of the resource.
 func adminRow(key, id, actions string) string {
-	return `{"key":"` + key + `","when":{"all":[{"field":"$request.action","in":[` + actions + `]},{"field":"$request.kind","eq":"person"},{"field":"$actor.id","eq":"` + id + `"}]},"then":{"effect":"allow"}}`
+	return `{"key":"` + key + `","when":{"all":[{"field":"$request.action","in":[` + actions + `]},{"field":"$request.kind","eq":"person"},{"field":"$actor.direct","eq":true},{"field":"$actor.id","eq":"` + id + `"}]},"then":{"effect":"allow"}}`
 }
 
 type leaving struct {
@@ -356,6 +356,67 @@ func TestShippedRowsGateTheGrantDelete(t *testing.T) {
 	gid2, _, _ := l.grant(t, l.ann)
 	if c, _, _ := l.r.do(t, "DELETE", "/auth/apps/"+gid2, l.annTok, ""); c != 204 {
 		t.Errorf("DELETE /apps with the login: %d", c)
+	}
+}
+
+// The admin rows of the shipped tables (admin-ends-keys, admin-ends-grants) are the admin's own login's: a token issued to an OAuth client
+// for the admin (kind person after the ceiling, the resource scopes consented) lists and deletes nobody's keys and grants, as it ends no
+// consent of its own (own-grants-end). The admin's id of the file is replaced by the test's bob.
+func TestShippedAdminRowsNeedADirectLogin(t *testing.T) {
+	t.Parallel()
+	tables, err := os.ReadFile("testdata/tables.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := newLeavingOn(t, []z0.Option{z0.WithDecisionTables([]string{ownerID}, "notes:read", "notes:write", "identity:keys"), z0.WithSeed(tables)})
+	var shipped []struct {
+		Name  string
+		Table json.RawMessage
+	}
+	if err := json.Unmarshal([]byte(strings.ReplaceAll(string(tables), "00000000-0000-4000-8000-0000000000ad", l.bob)), &shipped); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range shipped {
+		if e.Name == "api_key" || e.Name == "oauth_grant" {
+			setTable(t, l.r.srv.URL, e.Name, string(e.Table))
+		}
+	}
+	made := l.r.mint(t, l.annTok, keyBody("agent"), 201)
+	key, keyPath := s(made, "key"), "/api_keys/"+s(made, "id")
+	gid, access, _ := l.grant(t, l.ann)
+	grantPath := "/oauth_grants/" + gid
+	// the admin's token issued to a client, with the scopes of the four resources consented
+	_, adminClient, _ := l.grant(t, l.bob)
+	l.r.exec(t, `UPDATE identity.token SET scopes = '{api_keys:read,api_keys:delete,oauth_grants:read,oauth_grants:delete}' WHERE actor = $1::uuid AND client_id = $2`, l.bob, l.client)
+	for _, path := range []string{keyPath, grantPath} {
+		if c := l.del(t, adminClient, path); c < 400 {
+			t.Errorf("the admin's client token deletes %s: %d", path, c)
+		}
+	}
+	for _, list := range []string{"/api_keys", "/oauth_grants"} {
+		if c, out, _ := l.r.do(t, "GET", list, adminClient, ""); c == 200 {
+			for _, it := range out["items"].([]any) {
+				if a, _ := it.(map[string]any)["actor"].(string); a == l.ann {
+					t.Errorf("the admin's client token lists the record of another person at %s", list)
+				}
+			}
+		}
+	}
+	// the shipped tables have no row of notes: a live credential is known (403: refused by the table), an ended one is not (401)
+	if c, _, _ := l.r.do(t, "GET", "/notes", key, ""); c != 403 || l.live(t, gid) != 2 {
+		t.Fatalf("after the refused deletes: the key %d, %d live tokens of the grant", c, l.live(t, gid))
+	}
+	if c, _, _ := l.r.do(t, "GET", "/notes", access, ""); c != 403 {
+		t.Fatalf("the grant's token: %d", c)
+	}
+	// the admin's own login does end them
+	for _, path := range []string{keyPath, grantPath} {
+		if c := l.del(t, l.bobTok, path); c != 204 {
+			t.Errorf("the admin's login deletes %s: %d", path, c)
+		}
+	}
+	if c, _, _ := l.r.do(t, "GET", "/notes", key, ""); c != 401 || l.live(t, gid) != 0 {
+		t.Errorf("after the admin's login: the key %d, %d live tokens of the grant", c, l.live(t, gid))
 	}
 }
 
