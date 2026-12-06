@@ -10,7 +10,7 @@ import (
 )
 
 // The flow engine's five resources are core's, as the decision tables are: a flow, the versions of its definition, the runs of a version, the
-// steps of a run and the waits of a run (docs/flow-engine-draft.md §2). The permission table in force of a resource judges it; one with none is
+// steps of a run and the waits of a run (docs/flow.md, "The five resources"). The permission table in force of a resource judges it; one with none is
 // closed. The hooks are in internal/flow and are set at assembly with the judge's.
 
 // flow is the name of a flow and the version in force.
@@ -62,7 +62,7 @@ func (flowRun) Fields() []Field {
 		JSON("started_via").Optional().Comment("The ids of the accounts the starter acted through (its Via: an agent for a person, the chain of the flow that started this one); written by the engine."),
 		String("trigger_key").MaxLen(255).Optional().Unique().Comment("One run for each event, each due instant; written by the engine."),
 		String("record_id").MaxLen(36).Optional().Filter().Comment("The record that started the run, empty for a schedule; written by the engine."),
-		Bool("one_per_record").Default(false).Comment("Copied from the version at the start: one live run of the flow for the record."),
+		Bool("one_per_record").Default(false).Comment("Copied from the flow in the transaction that makes the run: one live run of the flow for the record."),
 		Enum("status").Values(fl.RunRunning, fl.RunPaused, fl.RunIncident, fl.RunCompensating, fl.RunDone, fl.RunCompensated, fl.RunTerminated).Default(fl.RunRunning).Filter(),
 		String("node").MaxLen(100).Optional().Comment("The stepId the run is at."),
 		Time("paused_at").Optional().Comment("The database time of the pause; empty when the run is not paused."),

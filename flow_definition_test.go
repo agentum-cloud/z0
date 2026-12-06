@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-// RefundRequest and Payout are the two resources of the refund flow of docs/flow-engine-draft.md §4.
+// RefundRequest and Payout are the two resources of the refund flow of docs/flow.md, "The definition".
 type RefundRequest struct{ Schema }
 
 // Fields lists the request: its status is a move's, its pin a Secret.

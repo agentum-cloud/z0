@@ -23,7 +23,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// The driver of the flow runs (docs/flow-engine-draft.md §5): the handler z0_flow reads a run, does its next step as the account of its flow,
+// The driver of the flow runs (docs/flow.md, "A run"): the handler z0_flow reads a run, does its next step as the account of its flow,
 // and writes what it did into the rows, one write at a time through its api. It keeps nothing in memory between deliveries: the rows say
 // where the run is, so a runner that dies or two that meet do no step twice (a send is made again under the same Idempotency-Key).
 const (

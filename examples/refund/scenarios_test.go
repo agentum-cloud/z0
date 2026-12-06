@@ -90,12 +90,13 @@ func TestScenario2PurchaseOrderAndMatch(t *testing.T) {
 }
 
 // TestScenario13AccessThatExpires: an approved access request gives a membership, and the same run revokes it after the time; a revoke by hand
-// meanwhile is not an incident: the step lists move_refused, so the run is done.
+// meanwhile is not an incident: the step lists move_refused, so the run is done. The hand revoke waits for the delay step of the run to be made,
+// and the delay is longer than a loaded gate needs to get there, so it always lands inside the time.
 func TestScenario13AccessThatExpires(t *testing.T) {
 	w := newWorld(t)
 	fid := w.start("access", `{"trigger":{"type":"access_request.approve"},"steps":[
 	  {"stepId":"grant","operationId":"create_membership","requestBody":{"team":"$input.team","member":"$input.member"},"outputs":{"mid":"$response.body#/id"}},
-	  {"stepId":"term","delay":"1s"},
+	  {"stepId":"term","delay":"4s"},
 	  {"stepId":"revoke","operationId":"revoke_membership","parameters":{"id":"$steps.grant.mid"},"expect":["move_refused"]}]}`, "access_request", "membership")
 	one := w.make("clerk", "/access_requests", `{"team":"ops","member":"ann"}`)
 	if c := w.move("manager", "/access_requests/"+one, "approve"); c != 200 {
@@ -115,6 +116,7 @@ func TestScenario13AccessThatExpires(t *testing.T) {
 	}
 	run2 := w.theRun(fid, 2)
 	w.eventually("the second membership is made", func() bool { return len(w.items("admin", "/memberships")) == 2 })
+	w.eventually("the second run is in its delay", func() bool { return w.steps(run2)["term"]["status"] == "active" })
 	for _, m := range w.items("admin", "/memberships") {
 		if m["member"] == "bob" {
 			if c := w.move("carol", "/memberships/"+m["id"].(string), "revoke"); c != 200 {

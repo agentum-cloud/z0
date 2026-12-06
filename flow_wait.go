@@ -18,7 +18,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/outbox"
 )
 
-// The wait step of the driver (docs/flow-engine-draft.md §5 items 6 to 11). A wait has no row in flow_steps while it waits: its row in
+// The wait step of the driver (docs/flow.md, "Waiting"). A wait has no row in flow_steps while it waits: its row in
 // flow_waits is its state, made and settled by the Hook of flow_waits (internal/flow/wait.go), which reads the record and the database's clock.
 // The row of the step is made once, when the wait has ended: completed as matched, or failed with the code of the incident.
 

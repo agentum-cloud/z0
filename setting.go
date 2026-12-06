@@ -67,7 +67,7 @@ var pathDepth = &Setting[int]{
 	Doc: "The most steps a path of a condition walks from its start. A chain longer than this makes the list not computable: a deny row refuses and an allow row grants nothing.",
 }
 
-// flowWaitTimeout is how long a wait step lasts when it declares no timeout (docs/flow-engine-draft.md §5 item 10): at the end the run is an
+// flowWaitTimeout is how long a wait step lasts when it declares no timeout (docs/flow.md, "Waiting"): at the end the run is an
 // incident. Live: a wait registered later takes the new value, one that is waiting keeps its stored deadline.
 var flowWaitTimeout = &Setting[time.Duration]{
 	Key: "z0.flow.wait_timeout", Default: 7 * 24 * time.Hour, Min: time.Minute, Max: 90 * 24 * time.Hour, Live: true,

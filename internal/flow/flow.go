@@ -1,7 +1,7 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// Package flow is the flow engine of core: the five resources a flow is kept in (docs/flow-engine-draft.md §2), their hooks, and the
+// Package flow is the flow engine of core: the five resources a flow is kept in (docs/flow.md, "The five resources"), their hooks, and the
 // definition a version is saved with. The resources are declared in the root package, closed until a permission table opens them.
 package flow
 

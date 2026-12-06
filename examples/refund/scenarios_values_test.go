@@ -98,8 +98,9 @@ func TestScenario1DiscountApproval(t *testing.T) {
 	}
 }
 
-// TestScenario3ReorderOnce: every issue of stock below the level starts a run; two runs that both ask for the same product meet the unique index, and
-// the second's refusal is a result the step listed, not an incident.
+// TestScenario3ReorderOnce: every issue of stock below the level starts a run; the second run, made after the first is done, asks for the same
+// product and meets the unique index, and its refusal is a result the step listed, not an incident. The two runs go one after the other, so the
+// index is met in order and not by a concurrent pair (that race is the index's own test, TestOneLiveRunIndex in the root package).
 func TestScenario3ReorderOnce(t *testing.T) {
 	w := newWorld(t)
 	w.valueTable("reorder", `{"hit":"FIRST","inputs":[{"name":"product","type":"string"},

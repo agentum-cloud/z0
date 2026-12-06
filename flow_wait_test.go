@@ -17,7 +17,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/outbox"
 )
 
-// The tests of the wait step (docs/flow-engine-draft.md §5 items 6 to 11). The record waited for is a refund: `paidUntil` is TRUE once it is paid
+// The tests of the wait step (docs/flow.md, "Waiting"). The record waited for is a refund: `paidUntil` is TRUE once it is paid
 // (a move, which never goes back), `noteOK` while its note says ok (which goes back and forth, for the tests of the level).
 const (
 	paidUntil = `{"field":"status","eq":"paid"}`

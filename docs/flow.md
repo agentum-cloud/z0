@@ -50,6 +50,8 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
 - **a table**: `evaluate_decision` with the name of a table (its id is fixed when the version is saved). A permission table is asked for
   `record_id` and `action`; a value table for `inputs`, an object whose references are read like parameters. Its outputs are kept as
   `$response.body#/outputs/<name>` and read as text; the step keeps the id of the row that answered and of the version, never the table.
+- **`wait`** has no output: `$steps.<wait step>.<anything>` is refused at the save, since a wait that times out ends the run and one that
+  matched has nothing to give but that it did.
 - **`delay`**: a duration written as in Go (`72h`). **`when`**: false skips the step, not computable is an incident. **`end`**: true ends
   the run, done.
 - **`expect`**: the refusals by state that a step treats as a result: `move_refused`, `unique_conflict`, `stale_record`,
