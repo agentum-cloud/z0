@@ -10,14 +10,15 @@ import (
 	"fmt"
 
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/versionlife"
 )
 
 // The statuses of a version: it is drafted, then active; a later activation retires it; a draft may be discarded.
 const (
-	StatusDraft     = "draft"
-	StatusActive    = "active"
-	StatusRetired   = "retired"
-	StatusDiscarded = "discarded"
+	StatusDraft     = versionlife.StatusDraft
+	StatusActive    = versionlife.StatusActive
+	StatusRetired   = versionlife.StatusRetired
+	StatusDiscarded = versionlife.StatusDiscarded
 )
 
 // The three resources core declares for the decision tables: a decision, its versions, and the approvals of a version.
@@ -36,7 +37,7 @@ func (j *Judge) Hooks(rs []model.Resource) []model.Resource {
 		case ResDecision:
 			r.Hook, r.Reads = j.decisionHook, []model.ReadOp{j.Read()}
 		case ResVersion:
-			r.Hook = j.versionHook
+			r.Hook = j.spec().VersionHook
 		case ResApproval:
 			r.Hook = j.approvalHook
 		}
@@ -54,8 +55,8 @@ func (j *Judge) decisionHook(ctx context.Context, req model.Request, rec map[str
 	if err := j.mayCreate(ctx, req, rec); err != nil {
 		return err
 	}
-	if rec["active_version_id"] != req.Old["active_version_id"] && !activationStep(req) {
-		return errors.New("active_version_id is written only by the activation of a version")
+	if err := j.spec().GuardPointer(req, rec); err != nil {
+		return err
 	}
 	if r, ok := rec["resource"].(string); ok && req.Old == nil {
 		if _, found := j.cat.Resources[r]; !found {
@@ -65,116 +66,47 @@ func (j *Judge) decisionHook(ctx context.Context, req model.Request, rec map[str
 	return nil
 }
 
-// versionHook checks the table of a draft as it is saved, keeps the content of every other version, and the version in force undeleted.
-func (j *Judge) versionHook(ctx context.Context, req model.Request, rec map[string]any) error {
-	switch req.Op {
-	case model.OpRestore:
-		return nil
-	case model.OpDelete:
-		if req.Old["status"] == StatusActive {
-			return errors.New("the version in force is not deleted: activate another first")
-		}
-		return nil
-	}
-	if req.Old != nil {
-		rec["warnings"] = req.Old["warnings"] // a client never writes them: the save below writes them anew
-		moved := rec["status"] != req.Old["status"]
-		if moved && rec["status"] == StatusRetired && !activationStep(req) {
-			return errors.New("a version is retired by the activation of another, never by itself")
-		}
-		if moved || req.Old["status"] != StatusDraft { // what is judged for a move is what was stored: no move carries content
-			for _, k := range []string{"table", "reason", "decision_id"} {
-				if !sameJSON(req.Old[k], rec[k]) {
-					return fmt.Errorf("%s: only a draft is edited, and never by the request that moves it", k)
+// spec is the version life of the decision tables: the frame core shares with the flows.
+func (j *Judge) spec() versionlife.Spec {
+	return versionlife.Spec{
+		Parent: ResDecision, Version: ResVersion, ParentKey: "decision_id", Pointer: "active_version_id",
+		Frozen: []string{"table", "reason", "decision_id"}, Server: []string{"warnings"},
+		MayCreate: j.mayCreate,
+		Check: func(_ context.Context, parent, rec map[string]any) (map[string]any, error) {
+			t, err := checkVersionTable(j.cat, parent, rec)
+			if err != nil {
+				return nil, err
+			}
+			var ws any // nil: no warning
+			if len(t.Warnings) > 0 {
+				l := make([]any, len(t.Warnings))
+				for i, w := range t.Warnings {
+					l[i] = map[string]any{"code": w.Code, "pointer": w.Pointer, "detail": w.Detail}
 				}
+				ws = l
 			}
-			if moved && rec["status"] == StatusActive {
-				return j.activateSteps(ctx, req, rec)
-			}
-			return nil
-		}
+			return map[string]any{"warnings": ws}, nil
+		},
 	}
-	if err := j.mayCreate(ctx, req, rec); err != nil {
-		return err
-	}
-	_, t, err := j.checkVersion(ctx, rec)
-	if err != nil {
-		return err
-	}
-	rec["warnings"] = nil
-	if len(t.Warnings) > 0 {
-		ws := make([]any, len(t.Warnings))
-		for i, w := range t.Warnings {
-			ws[i] = map[string]any{"code": w.Code, "pointer": w.Pointer, "detail": w.Detail}
-		}
-		rec["warnings"] = ws
-	}
-	return nil
 }
 
 // mayCreate asks the rules whether the caller may create rec, for a Hook to call before it reads: a no is model.ErrAsRule, which core
 // answers as the rule does, so the hook tells a caller with no right nothing about other records.
 func (j *Judge) mayCreate(ctx context.Context, req model.Request, rec map[string]any) error {
-	if req.Op != model.OpCreate {
-		return nil
-	}
-	err := j.core.Allowed(ctx, model.Request{Resource: req.Resource, Op: model.OpCreate, New: rec, Actor: req.Actor, Kind: req.Kind})
-	if errors.Is(err, model.ErrForbidden) {
-		return model.ErrAsRule
-	}
-	return err
+	return versionlife.MayCreate(ctx, j.core.Allowed, req, rec)
 }
 
-// checkVersion checks the table of the version rec against the resources of the app, as the table of its decision, which it returns
-// with the table read.
-func (j *Judge) checkVersion(ctx context.Context, rec map[string]any) (map[string]any, DecisionTable, error) {
-	id, _ := rec["decision_id"].(string)
-	dec, found, err := model.ReaderFrom(ctx).Get(ResDecision, id)
-	if err != nil {
-		return nil, DecisionTable{}, err
-	}
-	if !found {
-		return nil, DecisionTable{}, errors.New("decision_id: no such decision")
-	}
+// checkVersionTable checks the table of the version rec against the resources of the app, as the table of its decision parent.
+func checkVersionTable(cat App, parent, rec map[string]any) (DecisionTable, error) {
 	raw, err := json.Marshal(rec["table"])
 	if err != nil {
-		return nil, DecisionTable{}, err
+		return DecisionTable{}, err
 	}
-	resource, _ := dec["resource"].(string)
-	t, err := CheckDecisionTable(j.cat, resource, raw)
-	return dec, t, err
+	return CheckDecisionTable(cat, Str(parent, "resource"), raw)
 }
 
-// activateSteps is the activation: a table the app no longer reads is refused; else the version in force is retired and the decision
-// names this one. The two writes are queued: they run after the move is judged (by the table in force before it) and stored.
-func (j *Judge) activateSteps(ctx context.Context, req model.Request, rec map[string]any) error {
-	dec, _, err := j.checkVersion(ctx, rec)
-	if err != nil {
-		return err
-	}
-	w := model.WriterFrom(ctx)
-	id := Str(req.Old, "id")
-	if old := Str(dec, "active_version_id"); old != "" && old != id {
-		if err := w.Patch(ResVersion, old, map[string]any{"status": StatusRetired}); err != nil {
-			return err
-		}
-	}
-	return w.Patch(ResDecision, Str(dec, "id"), map[string]any{"active_version_id": id})
-}
-
-// activationStep says whether req is a write an activation makes of itself (the pointer of its decision, the retirement of the version
-// it replaces), known by the move it is written under: its Outer is the activate of a version asked by a client, which only the Hook of
-// that move ([Judge.activateSteps]) writes under. The move was judged by the version in force; its steps are not judged again.
-func activationStep(req model.Request) bool {
-	o := req.Outer
-	return o != nil && o.Outer == nil && o.Resource == ResVersion && o.Move == "activate"
-}
-
-func sameJSON(a, b any) bool {
-	x, _ := json.Marshal(a) // values of a decoded record marshal
-	y, _ := json.Marshal(b)
-	return string(x) == string(y)
-}
+// activationStep says whether req is a write the activation of a version makes of itself ([versionlife.ActivationStep]).
+func activationStep(req model.Request) bool { return versionlife.ActivationStep(req) }
 
 // approvalHook compares record_version with the version of the record approved, in the transaction of the approval: an approval of
 // anything else is refused as stale (409). The resource is Immutable, so a create and a delete (the withdrawal,
@@ -201,4 +133,4 @@ func (j *Judge) approvalHook(ctx context.Context, req model.Request, rec map[str
 	return nil
 }
 
-func Str(m map[string]any, k string) string { s, _ := m[k].(string); return s }
+func Str(m map[string]any, k string) string { return versionlife.Str(m, k) }
