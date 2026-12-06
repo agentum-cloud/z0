@@ -18,6 +18,7 @@ func TestCreateHooksTellAnOutsiderNothing(t *testing.T) {
 	a := newJudged(t)
 	ann := `{"all":[{"field":"$actor.id","eq":"ann"},` + actionIn(versionActions) + `]}`
 	decisions, tables := a.engineTables(permTable("", row("ann", "allow", ann)))
+	a.put(decisions, "ann only", permTable("", row("ann", "allow", `{"all":[{"field":"$actor.id","eq":"ann"},`+actionIn(crud)+`]}`))) // cal may not create a decision
 	var d, version string
 	a.opened(func() {
 		approvals := a.decision("approvals-access", "decision_approval")
