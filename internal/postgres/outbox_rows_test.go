@@ -4,8 +4,6 @@
 package postgres_test
 
 import (
-	"context"
-	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -14,7 +12,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/agentum-cloud/z0/internal/model"
-	"github.com/agentum-cloud/z0/internal/outbox"
 	"github.com/agentum-cloud/z0/internal/postgres"
 	"github.com/agentum-cloud/z0/internal/storetest"
 )
@@ -262,8 +259,22 @@ func TestAHandlerErrorNamedMatchFailedIsNotTheSentinel(t *testing.T) {
 	if err := s.Do(t.Context(), func(tx model.Tx) error { return tx.Enqueue(m) }); err != nil {
 		t.Fatal(err)
 	}
-	r := outbox.New(s, "h", func(context.Context, model.Message) error { return errors.New(model.MatchFailedError) })
-	r.Max, r.Now = 2, func() time.Time { return now }
+	// what the runner does with a handler that fails (internal/outbox may not be imported here: it is a higher layer): claim, then Retry or Bury with the error text
+	step := func(end func(tx model.Tx) (bool, error)) {
+		t.Helper()
+		if err := s.Do(t.Context(), func(tx model.Tx) error {
+			if _, ok, err := tx.Claim("r1", "h", now, time.Minute); !ok || err != nil {
+				t.Fatalf("claim: %v %v", ok, err)
+			}
+			held, err := end(tx)
+			if !held {
+				t.Fatal("the runner does not hold the row")
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	last := func() (got model.Message) {
 		t.Helper()
 		if err := s.View(t.Context(), func(tx model.Tx) (err error) { got, _, err = tx.Message(m.ID, "h"); return err }); err != nil {
@@ -272,16 +283,12 @@ func TestAHandlerErrorNamedMatchFailedIsNotTheSentinel(t *testing.T) {
 		return got
 	}
 	const want = "handler: " + model.MatchFailedError
-	if worked, err := r.Step(t.Context()); !worked || err != nil {
-		t.Fatalf("first step: %v %v", worked, err)
-	}
+	step(func(tx model.Tx) (bool, error) { return tx.Retry(m.ID, "h", "r1", now.Add(time.Second), model.MatchFailedError) })
 	if got := last(); got.Status != model.MsgPending || got.LastError != want {
 		t.Fatalf("after the retry: %+v, want pending with last_error %q", got, want)
 	}
-	now = now.Add(time.Hour) // past the retry's due time: the row is claimed again, so it is claimable
-	if worked, err := r.Step(t.Context()); !worked || err != nil {
-		t.Fatalf("second step: %v %v", worked, err)
-	}
+	now = now.Add(time.Hour) // past the retry's due time: the claim of step takes the row again, so it is claimable
+	step(func(tx model.Tx) (bool, error) { return tx.Bury(m.ID, "h", "r1", model.MatchFailedError) })
 	if got := last(); got.Status != model.MsgDead || got.LastError != want {
 		t.Fatalf("after the burial: %+v, want dead with last_error %q", got, want)
 	}
