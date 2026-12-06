@@ -14,9 +14,10 @@ import (
 )
 
 // claims are what a rule may read of how and when the person of the browser session signed in, named and typed as [Module.Verify] sets them
-// on an access token.
+// on an access token, and the token kind session: the module knows the request is the person's own browser (they signed in at its page), so a row on
+// $actor.direct matches them there.
 func (bs bsession) claims() map[string]any {
-	return map[string]any{"amr": bs.amr, "auth_time": bs.authTime.Unix()}
+	return map[string]any{"amr": bs.amr, "auth_time": bs.authTime.Unix(), "token_kind": "session"}
 }
 
 // consentAsker is the ONE question the provider puts to the policy engine about a consent: may the user of this browser session, with the
