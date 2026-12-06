@@ -91,23 +91,31 @@ func (m *Module) insertPair(ctx context.Context, tx pgx.Tx, g grant, aud []strin
 func (m *Module) audiences() []string { return []string{m.cfg.Resource, m.cfg.Resource + "/mcp"} }
 
 // loginPair issues the first pair of a family: every scope the module has, both audiences, amr ("pwd" or "email") as the way in. amr is a
-// first factor: for a user with a second one it issues nothing and returns [pendingLogin].
+// first factor: for a user with a second one it issues nothing and returns [pendingLogin]; for a user with none whom the rows of session
+// refuse and would let in with one, it issues nothing and returns [enrolRequired] (the password), [errPasswordLogin] (any other first
+// factor) or [errNoMFA] (no key encryption key).
 func (m *Module) loginPair(ctx context.Context, actor, amr string) (p pair, err error) {
 	g := grant{family: newUUID(), actor: actor, scopes: m.opt.scopes, aud: m.audiences(), amr: []string{amr}, kind: string(z0.KindPerson)}
-	var challenge string
+	var challenge, enrol string
 	err = m.serializable(ctx, false, func(tx pgx.Tx) (e error) {
-		p = pair{}
+		p, enrol = pair{}, ""
 		if challenge, e = m.pendingStep(ctx, tx, actor, g.amr); e != nil || challenge != "" {
 			return e
 		}
 		if e = m.askSession(ctx, tx, personAsk(actor, g.amr)); e != nil { // after the second step is asked of a user that has one, never before
+			if errors.Is(e, errSessionRefused) {
+				enrol, e = m.enrolStep(ctx, tx, actor, g.amr, e)
+			}
 			return e
 		}
 		p, e = m.insertPair(ctx, tx, g, g.aud)
 		return e
 	})
-	if err == nil && challenge != "" {
+	switch {
+	case err == nil && challenge != "":
 		err = pendingLogin{challenge}
+	case err == nil && enrol != "":
+		err = enrolRequired{enrol}
 	}
 	return p, err
 }
@@ -363,7 +371,8 @@ func (m *Module) revokeToken(ctx context.Context, token, clientID string) (ended
 	return ended, err
 }
 
-// revokeAllOf revokes every token of a user, access, refresh and keys, in tx: a password reset (the lost password may have been used).
+// revokeAllOf revokes every token of a user, access, refresh and keys, in tx: a password reset (the lost password may have been used). The
+// pending rows of the user (a second step, an enrolment) are tokens of the actor and go with them.
 func revokeAllOf(ctx context.Context, tx pgx.Tx, userID string) error {
 	if _, err := tx.Exec(ctx, `UPDATE identity.token SET revoked_at = now() WHERE actor = $1 AND revoked_at IS NULL`, userID); err != nil {
 		return err
@@ -378,7 +387,8 @@ const softDeleteKeys = `UPDATE api_keys SET deleted_at = now(), deleted_by = act
 
 // revokeOthers revokes the access and refresh tokens of a user's other sessions and keeps the keys and the caller's family (familyID): a password
 // change. The families of the applications the user consented to are kept, unless clients is set (identity.password_change.revoke_clients): a
-// grant is withdrawn by its own revoke, so their consents stay either way.
+// grant is withdrawn by its own revoke, so their consents stay either way. The pending rows of the user (a second step, an enrolment) are other
+// families and go too: a password change ends the challenges made with the old password (SET2 S07).
 func revokeOthers(ctx context.Context, tx pgx.Tx, userID, familyID string, clients bool) error {
 	_, err := tx.Exec(ctx, `UPDATE identity.token SET revoked_at = now() WHERE actor = $1 AND family <> $2 AND (client_id IS NULL OR $3) AND revoked_at IS NULL`, userID, familyID, clients)
 	return err

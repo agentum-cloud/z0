@@ -1,4 +1,4 @@
-h1:7qOUDTsIC62114PPDm+Ph49O6mMHotbu363aua21i8A=
+h1:nloIneLEOCdxYw9r+J9ApI/d5hQN5mJpKRgcTd0GyqE=
 20261130020426_init.sql h1:g6n3x0fG0vvccMoBEU4qxtjpFpqyfOO6gy+YgqBCFUA=
 20261130100000_identity.sql h1:O10oQjq73mS5eGQ7mSIQxRMdl+eJu/Ahq2sjyn2DnWQ=
 20261130100001_identity_tokens.sql h1:Yvl4ZNoPR/VKz8ciz7CbAPsIabPLq0Yct36UovTUgbk=
@@ -39,3 +39,5 @@ h1:7qOUDTsIC62114PPDm+Ph49O6mMHotbu363aua21i8A=
 20261223000000_operator_log.sql h1:gzqIZuaMEGTwGy3phP+TH0nWmuAQqvduUHPv144OAjU=
 20261224000000_api_keys_digest.sql h1:B2GDVUSiNCIASlb2spSmJM75OHRyIDC7OiL+Jfvw7ic=
 20261224000001_identity_key_digest_move.sql h1:GadunxTtkZ9UvaPCuF+itUS+Tflunc+g7TIUrs+A0Is=
+20261225000000_identity_enrol_kind.sql h1:dsWYp2ohRFKAZNhydLiQx8fUHvWadx4Y0bDsqBboJ8k=
+20261225000001_identity_enrol_kind_validate.sql h1:4jfahXt7B/JJPuFM5ZX0t66N6Nd6N+TX19JkGK0EIfM=

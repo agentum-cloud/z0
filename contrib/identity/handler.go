@@ -253,9 +253,22 @@ func (m *Module) login(w http.ResponseWriter, r *http.Request) {
 func (m *Module) session(w http.ResponseWriter, r *http.Request, userID, amr string) {
 	p, err := m.loginPair(r.Context(), userID, amr)
 	var step pendingLogin
+	var enrol enrolRequired
 	switch {
 	case errors.As(err, &step):
 		mfaRequired(w, step.challenge, m.acct.pendingTTL.Get(r.Context()))
+		return
+	case errors.As(err, &enrol): // the rows want a second factor of a user who has none: no token until one is enrolled
+		m.event(r, "login", "enrol_required", "user", userID, "amr", amr)
+		challenged(w, "mfa_enrollment_required", "set up a second factor: POST "+m.cfg.Prefix+"/login/mfa/enrol, then "+m.cfg.Prefix+"/login/mfa/enrol/confirm, with this challenge",
+			enrol.challenge, m.acct.pendingTTL.Get(r.Context()))
+		return
+	case errors.Is(err, errPasswordLogin): // a code of a mail never makes a second factor
+		m.event(r, "login", "denied", "user", userID, "amr", amr)
+		problem(w, http.StatusForbidden, "password_login_required", "the rules of this application need a second factor: log in with the password", 0)
+		return
+	case errors.Is(err, errNoMFA):
+		mfaUnavailable(w, userID)
 		return
 	case errors.Is(err, errSessionRefused): // the rows of session: no token was made
 		m.event(r, "login", "denied", "user", userID, "amr", amr)
@@ -309,6 +322,10 @@ func (m *Module) docs() []byte {
 			m.cfg.Prefix + "/login":      op("Log in with an email and a password; a user with a second factor is answered 401 mfa_required with a challenge", 200, "The access token", "identity_token", 400, 401, 413, 429, 503),
 			m.cfg.Prefix + "/login/mfa": opOf("The second step of a login: the challenge with a code of the authenticator or with a recovery code", "application/json",
 				"identity_mfa_request", "application/problem+json", "identity_error", 200, "The pair of the login", "identity_token", 400, 401, 409, 413, 429, 503),
+			m.cfg.Prefix + "/login/mfa/enrol": opOf("Set up the second factor a login is refused for (the challenge of a 401 mfa_enrollment_required): the secret of a new authenticator and its otpauth link", "application/json",
+				"identity_enrol_request", "application/problem+json", "identity_error", 201, "The secret and the link", "identity_enrol", 400, 401, 409, 413, 503),
+			m.cfg.Prefix + "/login/mfa/enrol/confirm": opOf("Confirm the new authenticator with its first code: the pair of the login (with the second factor in its methods) and the recovery codes, shown once", "application/json",
+				"identity_enrol_confirm_request", "application/problem+json", "identity_error", 200, "The pair of the login and the recovery codes", "identity_token", 400, 401, 403, 413, 429, 503),
 			m.cfg.Prefix + "/token": formOp("Exchange a refresh token for a new access token and a new refresh token (the old one is used up)", 200, "The new pair", "identity_token",
 				"identity_token_request", 400, 503),
 			m.cfg.Prefix + "/revoke": formOp("Revoke a token (RFC 7009): a refresh token ends its family, an access token of a client only itself, a login's access token its family, or a key; a client authenticates as at /token; the answer is 200 for a token that is none or unknown, 400 for an empty one or one issued to another party", 200, "Done", "identity_empty",
@@ -330,6 +347,10 @@ func (m *Module) docs() []byte {
 					"refresh_token": str, "scope": map[string]any{"type": "string", "description": "The scopes, separated by spaces."}}},
 			"identity_mfa_request": map[string]any{"type": "object", "required": []string{"challenge"}, "additionalProperties": false,
 				"properties": map[string]any{"challenge": str, "code": map[string]any{"type": "string", "pattern": "^[0-9]{6}$"}, "recovery_code": str}},
+			"identity_enrol_request": map[string]any{"type": "object", "required": []string{"challenge"}, "additionalProperties": false, "properties": map[string]any{"challenge": str}},
+			"identity_enrol":         map[string]any{"type": "object", "required": []string{"secret", "uri"}, "properties": map[string]any{"secret": str, "uri": str}},
+			"identity_enrol_confirm_request": map[string]any{"type": "object", "required": []string{"challenge", "code"}, "additionalProperties": false,
+				"properties": map[string]any{"challenge": str, "code": map[string]any{"type": "string", "pattern": "^[0-9]{6}$"}}},
 			"identity_token_request": map[string]any{"type": "object", "required": []string{"grant_type", "refresh_token"}, "properties": map[string]any{
 				"grant_type": map[string]any{"type": "string", "enum": []string{"refresh_token"}}, "refresh_token": str,
 				"resource": map[string]any{"type": "string", "description": "One of the audiences of the token (RFC 8707): the new access token names only it."}}},

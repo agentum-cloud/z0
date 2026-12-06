@@ -22,7 +22,9 @@ import (
 // browser session.
 const (
 	prefixPending = "z0mf_"
-	livePending   = ` kind = 'mfa' AND used_at IS NULL AND revoked_at IS NULL AND expires_at > now() AND attempts < $2` // $2: identity.mfa.pending_attempts
+	liveRow       = ` used_at IS NULL AND revoked_at IS NULL AND expires_at > now() AND attempts < $2` // $2: identity.mfa.pending_attempts
+	livePending   = ` kind = 'mfa' AND` + liveRow                                                      // the second step of a login
+	liveEnrol     = ` kind = 'enrol' AND` + liveRow                                                    // the forced enrolment (mfa_enrol.go): never read as the one above
 )
 
 // pendingLogin is what an issuing path returns instead of tokens or a session: the first factor passed and the second is asked.
@@ -136,11 +138,16 @@ func (m *Module) secondStep(r *http.Request, challenge, code, recovery string, i
 
 // mfaRequired is the answer of an API login whose first factor passed and whose user has a second one.
 func mfaRequired(w http.ResponseWriter, challenge string, ttl time.Duration) {
+	challenged(w, "mfa_required", "send a code of the second factor or a recovery code with the challenge", challenge, ttl)
+}
+
+// challenged is a 401 that carries a challenge to answer, and no token.
+func challenged(w http.ResponseWriter, code, detail, challenge string, ttl time.Duration) {
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusUnauthorized)
-	_ = json.NewEncoder(w).Encode(map[string]any{"status": http.StatusUnauthorized, "title": http.StatusText(http.StatusUnauthorized), "code": "mfa_required",
-		"detail": "send a code of the second factor or a recovery code with the challenge", "challenge": challenge, "expires_in": int(ttl / time.Second)})
+	_ = json.NewEncoder(w).Encode(map[string]any{"status": http.StatusUnauthorized, "title": http.StatusText(http.StatusUnauthorized), "code": code,
+		"detail": detail, "challenge": challenge, "expires_in": int(ttl / time.Second)})
 }
 
 // loginMFA is POST {Prefix}/login/mfa: {challenge, code} or {challenge, recovery_code}, answered with the tokens of a login.

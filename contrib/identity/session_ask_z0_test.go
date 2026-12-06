@@ -109,10 +109,10 @@ func TestSessionDenyRowRefusesLogin(t *testing.T) {
 	if c := reset("y@example.com"); c != 200 {
 		t.Errorf("y at /otp/verify: %d", c)
 	}
-	// "every person needs MFA": a person with no factor is refused
+	// "every person needs MFA": a person with no factor gets no token; this rig has no key encryption key, so no factor can be enrolled (S07: 503)
 	r.setSession(t, needsMFARow, issueRow)
 	r.sql(t, `DELETE FROM identity.attempt`)
-	r.call(t, "POST", "/auth/login", "", `{"email":"y@example.com","password":"a brand new password"}`, 403, "access_denied")
+	r.call(t, "POST", "/auth/login", "", `{"email":"y@example.com","password":"a brand new password"}`, 503, "mfa_unavailable")
 }
 
 // A user with a confirmed factor gets the second step first, under an allow-all table; the question is put after it and sees the joined amr.
