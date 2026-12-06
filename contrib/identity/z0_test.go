@@ -65,7 +65,7 @@ func newRig(t *testing.T, schemas []z0.Interface, ddl string, edit func(*identit
 		t.Fatal(err)
 	}
 	t.Cleanup(m.Close)
-	app, err := z0.New(append(schemas, Probe{}), append(append(m.Options(), z0.WithPool(pool), z0.WithAuth(resource, verify, "https://idp.example")), seedOf(userTable, tableOf("probe", "", allowAllRow))...)...)
+	app, err := z0.New(append(schemas, Probe{}, identity.Session{}), append(append(m.Options(), z0.WithPool(pool), z0.WithAuth(resource, verify, "https://idp.example")), seedOf(userTable, tableOf("probe", "", allowAllRow))...)...)
 	if err != nil {
 		t.Fatal(err)
 	}

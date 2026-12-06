@@ -117,6 +117,16 @@ Written deviations:
 - The TOTP parameters are constants, not settings (RFC 6238 interop).
 - Recovery codes come as a set of 10, each used once, and a new set at `POST /mfa/recovery`; not a new code after each use (NIST SP 800-63B-4).
 
+### Who may get a login: the resource `session`
+
+Every path that issues a login asks the permission table of the resource `session` first, in the transaction that issues, at its `now()`: `POST /login` and `/otp/verify`, the second step (`/login/mfa` and the page's `POST /mfa`) and the login page. The question is a create whose `$new` is `{user, client}` (`client` is empty at a login of the user's own), asked as the person: `$request.kind` is `person`, `$request.amr` is the methods of this login (the joined ones after a second step) and `$request.auth_age` is 0. `session` has no table (`identity.Session`, Unstored): add it to the resources beside `User` (`m.Resources()` lists it). `m.Options()` seeds its first table: every create allowed, and a delete of a session whose `user` is the actor. An app tightens it as a new version of that table (a seed is a first table only, and `WithSeed` may not name `session` a second time). To require MFA of every person, deny `kind eq person` and `amr lacks mfa`:
+
+```json
+{"key": "persons-need-mfa", "when": {"all": [{"field": "$request.action", "eq": "create"}, {"field": "$request.kind", "eq": "person"}, {"field": "$request.amr", "lacks": "mfa"}]}, "then": {"effect": "deny"}}
+```
+
+A user with a confirmed factor always gets the second step first; the table can only add to it. A refusal is `403 access_denied` (the error page for the pages) and issues nothing: no token, no browser session, and a refused second step leaves the challenge, the code and the recovery code unspent. With no table in force, or one that decides nothing, nobody logs in. The question is read in a snapshot of core's store taken inside the issuing transaction, so an issuing request holds two connections (one of identity's pool, one of core's): size the pool for it. An activation whose own transaction began before identity's BEGIN and commits a few milliseconds after the question is not seen by it.
+
 A login needs a verified email (set by `/otp/verify`), unless `Config.AllowUnverifiedLogin`. A user your code makes with `id.CreateUser(ctx, email, verified)` (`verified` true: the address is known to be theirs) has no password until one of the flows sets it. The module's own inserts say who made the user: a sign-up sets `created_by` to the new user's id and `created_kind` to `person`; `CreateUser` sets `created_by`, `created_kind` and `created_via` from the `Principal` of its context (the request of a person, an agent or a service), and leaves them NULL when the context has none; `AddUser` and `z0identity user add` leave them NULL (the operator is no principal). A row on `created_kind` therefore matches a signed-up user.
 
 ## The Sender

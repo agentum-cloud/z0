@@ -121,6 +121,8 @@ func (m *Module) secondStep(r *http.Request, challenge, code, recovery string, i
 		m.tell(r, j.used, PurposeRecoveryCodeUsed)
 	}
 	switch {
+	case errors.Is(err, errSessionRefused): // rolled back: the challenge, the code and the recovery code are as they were
+		return "", loginForbidden, 0, nil
 	case err == nil && j.locked:
 		return "", loginLocked, 0, nil
 	case errors.Is(err, errSpent), err == nil && !done:
@@ -159,6 +161,9 @@ func (m *Module) loginMFA(w http.ResponseWriter, r *http.Request) {
 	var p pair
 	_, st, wait, err := m.secondStep(r, b.Challenge, b.Code, b.Recovery, func(tx pgx.Tx, userID string, amr []string) (e error) {
 		g := grant{family: fam, actor: userID, scopes: m.opt.scopes, aud: m.audiences(), amr: amr, kind: string(z0.KindPerson)}
+		if e = m.askSession(r.Context(), tx, personAsk(userID, amr)); e != nil {
+			return e
+		}
 		p, e = m.insertPair(r.Context(), tx, g, g.aud)
 		return e
 	})
@@ -171,6 +176,8 @@ func (m *Module) loginMFA(w http.ResponseWriter, r *http.Request) {
 		busy(w, "the second step could not be decided", err)
 	case loginLocked:
 		problem(w, http.StatusUnauthorized, factorLocked.code, factorLocked.detail, 0)
+	case loginForbidden:
+		problem(w, http.StatusForbidden, "access_denied", "the rules of this application do not let this login in", 0)
 	default:
 		badCode(w)
 	}
@@ -202,6 +209,8 @@ func (m *Module) mfaSubmit(w http.ResponseWriter, r *http.Request) {
 		errorPage(w, http.StatusTooManyRequests, "too many attempts: try again later")
 	case loginBusy:
 		busyPage(w, err)
+	case loginForbidden:
+		errorPage(w, http.StatusForbidden, "this application does not let you sign in")
 	default:
 		m.page(w, r, Page{Name: "mfa", Status: http.StatusUnauthorized, Request: id, Challenge: challenge, CSRF: csrf(w), Failed: true, Locked: st == loginLocked})
 	}

@@ -100,6 +100,9 @@ func (m *Module) loginPair(ctx context.Context, actor, amr string) (p pair, err 
 		if challenge, e = m.pendingStep(ctx, tx, actor, g.amr); e != nil || challenge != "" {
 			return e
 		}
+		if e = m.askSession(ctx, tx, personAsk(actor, g.amr)); e != nil { // after the second step is asked of a user that has one, never before
+			return e
+		}
 		p, e = m.insertPair(ctx, tx, g, g.aud)
 		return e
 	})

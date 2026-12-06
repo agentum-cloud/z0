@@ -578,6 +578,9 @@ func (m *Module) loginSubmit(w http.ResponseWriter, r *http.Request) {
 		switch err := m.startBrowser(w, r, user, "pwd"); {
 		case errors.As(err, &step):
 			m.page(w, r, Page{Name: "mfa", Status: http.StatusOK, Request: id, Challenge: step.challenge, CSRF: csrf(w)})
+		case errors.Is(err, errSessionRefused):
+			m.event(r, "login", "denied", "user", user, "amr", "pwd")
+			errorPage(w, http.StatusForbidden, "this application does not let you sign in")
 		case err != nil:
 			busyPage(w, err)
 		default:

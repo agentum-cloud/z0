@@ -169,6 +169,7 @@ const (
 	loginThrottled             // 429, the answer is written with its Retry-After
 	loginBusy                  // the throttle, the database or the hash could not decide: 503
 	loginLocked                // the second step only: the authenticator is locked, a recovery code is the way back
+	loginForbidden             // the second step only: the code was right and the rows of session do not let the login issue (nothing was spent)
 )
 
 // checkLogin is the check of a login and nothing of HTTP but the request's address and language: the throttle (counted before the hash,
@@ -255,6 +256,10 @@ func (m *Module) session(w http.ResponseWriter, r *http.Request, userID, amr str
 	switch {
 	case errors.As(err, &step):
 		mfaRequired(w, step.challenge, m.acct.pendingTTL.Get(r.Context()))
+		return
+	case errors.Is(err, errSessionRefused): // the rows of session: no token was made
+		m.event(r, "login", "denied", "user", userID, "amr", amr)
+		problem(w, http.StatusForbidden, "access_denied", "the rules of this application do not let this login in", 0)
 		return
 	case err != nil:
 		busy(w, "issuing a token failed", err)

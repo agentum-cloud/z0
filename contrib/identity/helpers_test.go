@@ -124,6 +124,7 @@ func newModule(t *testing.T, pool *pgxpool.Pool, edit func(*Config)) *Module {
 		t.Fatal(err)
 	}
 	t.Cleanup(m.Close)
+	allowIssues(m)
 	return m
 }
 

@@ -20,6 +20,14 @@ var NewDB = newDB
 // create of oauth_client, with who asks. A test double that counts or watches; the rows alone answer.
 func (m *Module) Spy(f func(z0.Request, z0.Principal)) { m.spy.Store(&f) }
 
+// OptionsWithoutSeed is Options with no first table of session: an app built on it has none in force, so it is closed.
+func (m *Module) OptionsWithoutSeed() []z0.Option { return m.options() }
+
+// allowIssues is the double of the question of an issue to the table of session, for a module a unit test calls with no app: it says yes.
+func allowIssues(m *Module) {
+	m.allowed = func(context.Context, z0.Request, z0.Principal) error { return nil }
+}
+
 // SpyConsent tells f of who asks each question about the grants (the connected applications), then asks the rows as the module does.
 func (m *Module) SpyConsent(f func(z0.Principal)) { m.consent = spyConsent{f} }
 
