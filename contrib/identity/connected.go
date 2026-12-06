@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -156,12 +157,17 @@ func (m *Module) mayManage(ctx context.Context, who z0.Principal, op z0.Op, gran
 	return ok
 }
 
-// mayEnd is the question about ending a session of the person (the same rows as for their grants, the record being the session): the answer of the
-// rules for this person and this kind of sign-in, no for a refusal and for an error. The record has no client; "session" says what it is, and it
-// has no id: the id is the caller's pick, and a rule that judges a record by an id says whether it exists (z0.Allowed), so the question is the
-// same for every id.
+// mayEnd is the question about ending a session of the person: a delete of `session` (the rows of that resource, which also say who may log
+// in) with the person's own methods and login time in who, so a row may judge by the kind, the methods or the age of this sign-in; no for a
+// refusal and for an error. The record is {user}: it has no id, because the id is the caller's pick and a rule that judges a record by an id
+// says whether it exists (z0.Allowed), so the question is the same for every id. The 10-minute fresh login of another session is no row:
+// it stays in the caller, as the key mint's does.
 func (m *Module) mayEnd(ctx context.Context, who z0.Principal) bool {
-	return m.mayManage(ctx, who, z0.OpDelete, map[string]any{"actor": who.Actor, "client_id": "", "session": true})
+	err := m.allowed(ctx, z0.Request{Resource: "session", Op: z0.OpDelete, Old: map[string]any{"user": who.Actor}}, who)
+	if err != nil && !errors.Is(err, z0.ErrForbidden) {
+		slog.Warn("identity: the question about ending a session failed, so the answer is no", "error", err)
+	}
+	return err == nil
 }
 
 // appRoute serves GET {Prefix}/apps and DELETE {Prefix}/apps/{id}; it reports whether path is one of them.

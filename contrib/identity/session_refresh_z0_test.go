@@ -98,7 +98,7 @@ func TestRefreshKeepsAuthTime(t *testing.T) {
 	_, tk := r.user(t, "ann@example.com")
 	r.sql(t, `UPDATE identity.token SET auth_time = now() - interval '100 seconds'`)
 	var want int64
-	if err := r.pool.QueryRow(t.Context(), `SELECT extract(epoch FROM auth_time)::bigint FROM identity.token LIMIT 1`).Scan(&want); err != nil {
+	if err := r.pool.QueryRow(t.Context(), `SELECT floor(extract(epoch FROM auth_time))::bigint FROM identity.token LIMIT 1`).Scan(&want); err != nil { // floor: Unix() truncates, ::bigint alone rounds
 		t.Fatal(err)
 	}
 	var mu sync.Mutex

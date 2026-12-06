@@ -205,7 +205,7 @@ func TestTheRowsOfZ0ConsentDecideWhoMayListAndEndTheirGrants(t *testing.T) {
 		if !canEnd && r.count(`SELECT count(*) FROM oauth_grants WHERE id = ANY($1::uuid[]) AND revoked_at IS NULL`, []string{id, idB}) != 2 {
 			t.Errorf("cut %v: a refused end changed a grant", cut)
 		}
-		// ending a browser session of the person is the same row, from the pages and from the API
+		// ending a browser session of the person is a delete of `session` (SET2 S06), not a row of oauth_grant: the cut rows change nothing here
 		bb := r.browser()
 		r.connect(bb, annMail, r.operatorClient("App C", "person", false))
 		var fams []string
@@ -222,10 +222,10 @@ func TestTheRowsOfZ0ConsentDecideWhoMayListAndEndTheirGrants(t *testing.T) {
 		if len(fams) != 2 {
 			t.Fatalf("cut %v: two browser sessions expected: %v", cut, fams)
 		}
-		if st, _ := r.api(ann, "DELETE", "/auth/sessions/"+fams[0], ""); st != map[bool]int{true: 204, false: 403}[canEnd] {
+		if st, _ := r.api(ann, "DELETE", "/auth/sessions/"+fams[0], ""); st != 204 {
 			t.Errorf("cut %v: the API ends a browser session: %d", cut, st)
 		}
-		if w := bb.post("/account/end", url.Values{"id": {fams[1]}, "csrf": {bb.cookies[csrfCookie]}}); (w.Code == 200) != canEnd {
+		if w := bb.post("/account/end", url.Values{"id": {fams[1]}, "csrf": {bb.cookies[csrfCookie]}}); w.Code != 200 {
 			t.Errorf("cut %v: the page ends a browser session: %d", cut, w.Code)
 		}
 	}

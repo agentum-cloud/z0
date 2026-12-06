@@ -629,35 +629,6 @@ func browserFamily(t *testing.T, pool *pgxpool.Pool) (family, user string) {
 	return family, user
 }
 
-// Ending a session of the pages is asked of the rows of the policy as ending a grant is: a "no" ends nothing, a "yes" ends it, and the question names
-// the person, the kind of their sign-in and that it is a session (never which: the answer is the same for every id).
-func TestEndingABrowserSessionIsAskedOfThePolicy(t *testing.T) {
-	m, pool, a, _, _ := twoClients(t)
-	rec := &recording{asker: m.consent.(*asker)}
-	m.consent = rec
-	ag := signedIn(t, m, a, "ann@example.com")
-	fam, ann := browserFamily(t, pool)
-	end := func() *httptest.ResponseRecorder {
-		ag.cookies[cookieCSRF] = strings.Repeat("c", bodyLen+8) // the page itself is refused with a no, and sets none
-		return ag.do("POST", "/account/end", url.Values{"id": {fam}, "csrf": {ag.cookies[cookieCSRF]}})
-	}
-	if w := end(); w.Code != 403 || countWhere(t, pool, "identity.token", "family = $1::uuid AND revoked_at IS NULL", fam) == 0 {
-		t.Fatalf("a no from the policy: %d", w.Code)
-	}
-	got, _ := rec.grant.Load().(map[string]any)
-	who, _ := rec.who.Load().(z0.Principal)
-	if _, named := got["id"]; named { // the id the caller picked would make the answer an oracle for whether a session exists
-		t.Errorf("the policy was asked about the id %v of the session: the question is the same for every id", got["id"])
-	}
-	if rec.op.Load() != z0.OpDelete || got["actor"] != ann || got["session"] != true || who.Actor != ann || who.Kind != z0.KindPerson {
-		t.Errorf("the policy was asked %v about %v for %v", rec.op.Load(), got, who)
-	}
-	rec.say = true
-	if w := end(); w.Code != 200 || countWhere(t, pool, "identity.token", "family = $1::uuid AND revoked_at IS NULL", fam) != 0 {
-		t.Errorf("a yes: %d", w.Code)
-	}
-}
-
 // Who has an account page is the rows of the policy, not the code: the kind of the browser session is what the rows are asked with, and an agent
 // whose rows allow it lists and ends what is theirs.
 func TestTheKindOfABrowserSessionIsLeftToThePolicy(t *testing.T) {
