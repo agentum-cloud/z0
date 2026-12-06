@@ -469,7 +469,9 @@ A resource whose schema has `Writers() bool` returning true keeps the distinct w
 (an edge with `Part()`: the lines of an order, the options of a line), and a row reads them as `$request.writers` on an update, a patch, a delete and a restore (NULL on a
 create, a get and a list; the hook gets them as `Request.Writers`). When an AI agent acts for a person, the write is recorded as `{Actor: person, Via: agent}`, apart from the
 person's own writes (`{Actor: person}`): the person is responsible and the agent is the instrument. `$request.writers` is the set of the ids of the writers and of the agents they acted through;
-`$actor.writer` is the id of the requester and `$actor.writer_via` the agent they act through (the requester again when none).
+`$actor.writer` is the id of the requester and `$actor.writer_via` the last id of the chain they act through: the agent, for an agent's own request; for a flow run, the run's
+starter (a person or an agent, the flow being the requester); the requester again when none. These two name only the first and the last id of a chain: the ids between them (an agent
+behind a person who started a flow) are in `$actor.via` and the writers' set but this example does not test them: no source yet sets the whole chain against the writers.
 
 **The default, strict.** An AI write counts as the write of the person it acts for. The approver is none of the writers: the person who had an agent
 write is a writer, and another person approves. The agent that wrote is a writer too, and so is the agent the approver acts through:
