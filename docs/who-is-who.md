@@ -1,20 +1,20 @@
 # Who is who
 
 Mona manages team 7. Where does z0 keep that? It does not: z0 has no users, teams or roles. Who belongs where is data of your
-application, and your rule reads it. The code below is `examples/memberships`, and its test runs every case this page names.
+application, and your table reads it. The code below is `examples/memberships`, and its test runs every case this page names.
 
 ## The words
 
-- **Actor**: the id of whoever acts. A write stamps it in `created_by`, and a rule reads it as `req.Actor`.
+- **Actor**: the id of whoever acts. A write stamps it in `created_by`, and a row reads it as `$actor.id`.
 - **Principal**: what a verified token says about the caller, the actor and more (`z0.PrincipalFrom`).
 - **Kind** of a principal: `person` (signed in with their own login), `agent` (an AI acting for a person, with a key that person made),
   `service` (a script or a job) or `unknown` (never a person). The issuer of the token sets it, not the caller
   ([auth.md](auth.md), "Who is calling").
 - **Key**: a token a person mints for a script or an agent. It has the kind agent or service ([identity.md](identity.md)).
-- **Chain**: when an agent acts for a person, `Actor` is the person and `Via` is the agent (`req.Via`). The agent has the rights of
+- **Chain**: when an agent acts for a person, `Actor` is the person and `Via` is the agent (`$actor.via`). The agent has the rights of
   the person, no more.
-- **Empty actor**: a request with no sign-in, or a handler's write-back without `WithPrincipal` (kind `z0.KindService`, told by `$request.handler`). Write `if req.Actor == "" { return z0.Deny(), nil }` first in every rule.
-  `serve` refuses to listen outside loopback while a rule lets it in ([auth.md](auth.md), "A rule that lets a request with no user in").
+- **Empty actor**: a request with no sign-in, or a handler's write-back without `WithPrincipal` (kind `z0.KindService`, told by `$request.handler`). A row that allows needs `$actor.present` true, so that no request with no user is let in by it.
+  `serve` refuses to listen outside loopback while a table lets it in ([auth.md](auth.md), "A table that lets a request with no user in").
 
 ## Roles are not in the core
 
@@ -92,8 +92,8 @@ ann in teams A and B, bob in A, mona managing A:
 
 | Use this | When |
 |---|---|
-| A membership resource, read by the rule | The app decides who belongs where, and it changes at runtime. The default. |
-| A token claim (`PrincipalFrom`, `Claims`) | Your identity provider already holds a coarse role or group (`groups`, `org_id`) and you trust its token ([auth.md](auth.md)). |
+| A membership resource, read by the table | The app decides who belongs where, and it changes at runtime. The default. |
+| A token claim (`PrincipalFrom`, `Claims`), read by a hook or a middleware | Your identity provider already holds a coarse role or group (`groups`, `org_id`) and you trust its token ([auth.md](auth.md)); a row reads the kind, the scopes and `amr` of the token, not a claim of your own. |
 | Token scopes | A token is limited to some actions whoever carries it: a key for a script, an agent ([policy.md](policy.md), "Scopes"). |
 
 ## The leaver

@@ -7,11 +7,11 @@ flows; nothing runs them yet. Experimental.
 
 ```go
 schemas, err := flow.Schemas(schema.All) // the app's schemas and the module's; the catalogue of the app is what a definition is checked against
-z0.Run(schemas, flow.Options()...) // with the decision tables of contrib/policy: see examples/flow
+z0.Run(schemas, flow.Options()...) // with the decision tables of its resources (z0.WithSeed): see examples/flow
 ```
 
-The module has no SQL of its own and no rule: its resources are closed until a policy engine (`contrib/policy`) rules them, and the moves
-`publish`, `activate`, `renew` and `adopt` are closed (403, never open) while no rule judges `flow_version`. Who may do each is the rows of the policy in force.
+The module has no SQL of its own and no rule: its resources are closed until a permission table rules them (`z0.WithSeed`), and the moves
+`publish`, `activate`, `renew` and `adopt` are closed (403, never open) while no table judges `flow_version`. Who may do each is the rows of the policy in force.
 `flow.Schemas` refuses an app schema that has one of the module's names, and one catalogue is held per process.
 
 ## The resources
