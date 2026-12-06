@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"time"
 
@@ -90,6 +91,64 @@ func stampRedacted(ctx context.Context, c config, st model.Store, rs []model.Res
 	return st.Do(sctx, func(tx model.Tx) error {
 		return engine.StampRedacted(sctx, tx, r, redacted, model.Stamp{At: model.AtFrom(sctx)})
 	})
+}
+
+// hideStale is rs with the resource of the overrides, when it has a Bool redacted (contrib/settings), showing no value and no proposed_value
+// on a row stamped open whose key this release declares Redacted, to every caller, on top of the mask of the rule's decision. The stamp is
+// what a reveal row reads; in a rolling deploy an older release may write a row stamped open after this one stamped them all at New, and
+// this release's declaration can only hide more.
+func (c config) hideStale(rs []model.Resource) []model.Resource {
+	r, ok := c.settingsResource(rs)
+	if f, has := r.Field("redacted"); !ok || !has || f.Type != model.Bool || r.Policy == nil {
+		return rs
+	}
+	var keys []any
+	for _, s := range c.settings {
+		if d := s.decl(); d.redacted {
+			keys = append(keys, d.key)
+		}
+	}
+	if len(keys) == 0 {
+		return rs
+	}
+	// ponytail: a resource without base is matched on key alone, so its qualified rows ("k@q") are not hidden here; contrib/settings has base
+	by := "key"
+	if _, has := r.Field("base"); has {
+		by = "base"
+	}
+	var open []model.Cond // the key is none of the Redacted ones (a NULL key is not open: hidden)
+	for chunk := range slices.Chunk(keys, model.MaxLimit) {
+		open = append(open, model.CondNotIn(by, chunk...))
+	}
+	shown := model.CondAny(model.CondEq("redacted", true), model.CondAll(open...))
+	var fields []string
+	for _, f := range []string{"value", "proposed_value"} {
+		if _, has := r.Field(f); has {
+			fields = append(fields, f)
+		}
+	}
+	out := slices.Clone(rs)
+	i := slices.IndexFunc(out, func(x model.Resource) bool { return x.Name == r.Name })
+	rule := r.Policy
+	out[i].Policy = func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
+		d, err := rule(ctx, rd, req)
+		if allowed, _ := model.ScopeOf(d); err != nil || !allowed {
+			return d, err
+		}
+		m := maps.Clone(model.MaskOf(d))
+		if m == nil {
+			m = map[string]model.Cond{}
+		}
+		for _, f := range fields {
+			if had, has := m[f]; has {
+				m[f] = model.CondAll(had, shown)
+			} else {
+				m[f] = shown
+			}
+		}
+		return model.Mask(d, m), nil
+	}
+	return out
 }
 
 // resSource reads the overrides from the resource of the store, as the system: no rule, live rows with status active.

@@ -188,6 +188,48 @@ func TestNewStampsRedactedFromTheDeclarationNow(t *testing.T) {
 	}
 }
 
+// A row stamped open (by an older release, in a rolling deploy) whose key this release declares Redacted shows no value on a get or a
+// list, to every caller: the release's own declaration can only hide more. A row of an open key still shows its value.
+func TestAStaleOpenStampOfARedactedKeyHidesTheValue(t *testing.T) {
+	hidden := &Setting[string]{Key: "t.net.hosts", Default: "a", OneOf: []string{"a", "b"}, Live: true, Redacted: true}
+	open := &Setting[string]{Key: "t.net.port", Default: "a", OneOf: []string{"a", "b"}, Live: true}
+	a, err := New([]Interface{HidOvr{}}, InMemory(), WithSettingsResource("hid_ovrs"), WithSettings(hidden, open))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(a)
+	t.Cleanup(func() { ts.Close(); a.Close() })
+	ids := map[string]string{}
+	for _, key := range []string{"t.net.hosts", "t.net.port"} {
+		c, b := send(t, "POST", ts.URL+"/hid_ovrs", `{"key":"`+key+`","value":"\"b\"","redacted":false}`, "")
+		var rec struct{ ID string }
+		if err := json.Unmarshal([]byte(b), &rec); c != 201 || err != nil {
+			t.Fatalf("create %s: %d %s", key, c, b)
+		}
+		ids[key] = rec.ID
+	}
+	for key, want := range map[string]bool{"t.net.hosts": false, "t.net.port": true} {
+		c, b := send(t, "GET", ts.URL+"/hid_ovrs/"+ids[key], "", "")
+		var got map[string]any
+		if err := json.Unmarshal([]byte(b), &got); c != 200 || err != nil {
+			t.Fatalf("get %s: %d %s", key, c, b)
+		}
+		if _, has := got["value"]; has != want {
+			t.Errorf("get %s: value shown %v, want %v: %s", key, has, want, b)
+		}
+	}
+	c, b := send(t, "GET", ts.URL+"/hid_ovrs", "", "")
+	var list struct{ Items []map[string]any }
+	if err := json.Unmarshal([]byte(b), &list); c != 200 || err != nil || len(list.Items) != 2 {
+		t.Fatalf("list: %d %s", c, b)
+	}
+	for _, it := range list.Items {
+		if _, has := it["value"]; has != (it["key"] == "t.net.port") {
+			t.Errorf("list: %v", it)
+		}
+	}
+}
+
 // flaky answers the first read with 9, then fails reads until ok is closed, then answers 11.
 type flaky struct {
 	calls atomic.Int32
