@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -416,6 +417,54 @@ func TestOneLiveRunIndex(t *testing.T) {
 		for k, w := range want {
 			if got[k] != w {
 				t.Errorf("run %s: %q, want %q", k, got[k], w)
+			}
+		}
+	})
+}
+
+// TestOnePerRecordDefault: a flow asks for one live run per record unless it says otherwise (the column is TRUE at its creation), and the option
+// changes only while no run of the flow is live (running, paused, incident or compensating); a run that is done frees it.
+func TestOnePerRecordDefault(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		var fid, vid string
+		got := map[string]string{}
+		engineApp(t, mk, []string{fl.HandlerName}, func(base string) { fid, vid = flowFixture(t, base, "opt") }, map[string]func(context.Context, http.Handler){
+			fl.HandlerName: func(ctx context.Context, api http.Handler) {
+				_, _, b := apiReq(ctx, api, "GET", "/flows/"+fid, "")
+				var f struct {
+					One bool `json:"one_run_per_record"`
+				}
+				_ = json.Unmarshal([]byte(b), &f)
+				got["default"] = strconv.FormatBool(f.One)
+				set := func(key string, on bool) {
+					_, h, _ := apiReq(ctx, api, "GET", "/flows/"+fid, "")
+					c, _, b := apiReq(ctx, api, "PATCH", "/flows/"+fid, `{"one_run_per_record":`+strconv.FormatBool(on)+`}`, "If-Match", h.Get("ETag"), "Content-Type", "application/merge-patch+json")
+					got[key] = strconv.Itoa(c)
+					if c == 422 && strings.Contains(b, "run_live") {
+						got[key] = "run_live"
+					}
+				}
+				set("off, no run", false)
+				set("on again", true)
+				_, _, b = apiReq(ctx, api, "POST", "/flow_runs", `{"flow_id":"`+fid+`","flow_version_id":"`+vid+`","record_id":"7c9e6679-7425-40de-944b-e07fc1f90ae7","one_per_record":true,"trigger_key":"r1"}`)
+				var r struct{ ID string }
+				_ = json.Unmarshal([]byte(b), &r)
+				for _, s := range []string{"", fl.RunPaused, fl.RunIncident} {
+					if s != "" {
+						_, h, _ := apiReq(ctx, api, "GET", "/flow_runs/"+r.ID, "")
+						apiReq(ctx, api, "PATCH", "/flow_runs/"+r.ID, `{"status":"`+s+`"}`, "If-Match", h.Get("ETag"), "Content-Type", "application/merge-patch+json")
+					}
+					set("off while "+s, false)
+				}
+				_, h, _ := apiReq(ctx, api, "GET", "/flow_runs/"+r.ID, "")
+				apiReq(ctx, api, "PATCH", "/flow_runs/"+r.ID, `{"status":"done"}`, "If-Match", h.Get("ETag"), "Content-Type", "application/merge-patch+json")
+				set("off after done", false)
+			},
+		})
+		want := map[string]string{"default": "true", "off, no run": "200", "on again": "200", "off while ": "run_live", "off while paused": "run_live", "off while incident": "run_live", "off after done": "200"}
+		for k, w := range want {
+			if got[k] != w {
+				t.Errorf("%s: %q, want %q", k, got[k], w)
 			}
 		}
 	})

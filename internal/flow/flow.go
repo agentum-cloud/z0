@@ -24,6 +24,9 @@ const (
 // bookkeeping when it comes through the api of that handler (Request.Internal set and Request.Handler this name).
 const HandlerName = "z0_flow"
 
+// OneRunKey is the field of a flow that says one live run of it for a record; each run copies it (one_per_record) when it is made.
+const OneRunKey = "one_run_per_record"
+
 // The statuses of a run. A run is live while it is running, paused, incident or compensating.
 const (
 	RunRunning      = "running"

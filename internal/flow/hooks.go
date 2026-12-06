@@ -39,7 +39,10 @@ func Hooks(rs []model.Resource, allowed func(context.Context, model.Request) err
 				if err := spec.MayCreate(ctx, req, rec); err != nil {
 					return err
 				}
-				return spec.GuardPointer(req, rec)
+				if err := spec.GuardPointer(req, rec); err != nil {
+					return err
+				}
+				return guardOneRun(ctx, req, rec)
 			}
 		case ResVersion:
 			r.Hook = spec.VersionHook
@@ -51,6 +54,26 @@ func Hooks(rs []model.Resource, allowed func(context.Context, model.Request) err
 		out[i] = r
 	}
 	return out
+}
+
+// guardOneRun refuses a change of one_run_per_record while a run of the flow is live: the option never turns on while a run that did not ask
+// for it is live, and never off under one that did.
+func guardOneRun(ctx context.Context, req model.Request, rec map[string]any) error {
+	if req.Old == nil || versionlife.SameJSON(req.Old[OneRunKey], rec[OneRunKey]) {
+		return nil
+	}
+	live := make([]any, len(LiveRun))
+	for i, s := range LiveRun {
+		live[i] = s
+	}
+	runs, err := model.ReaderFrom(ctx).List(ResRun, 1, model.CondEq("flow_id", versionlife.Str(req.Old, "id")), model.CondIn("status", live...))
+	if err != nil {
+		return err
+	}
+	if len(runs) > 0 {
+		return model.FieldError{Field: "/" + OneRunKey, Code: "run_live", Detail: "a flow's option changes only while none of its runs is live"}
+	}
+	return nil
 }
 
 // isEngine says req is the engine's own bookkeeping: made through the api of its handler, which only core hands out.
