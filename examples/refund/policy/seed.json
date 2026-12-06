@@ -1,0 +1,30 @@
+[
+  {
+    "name": "refund-requests-access",
+    "resource": "refund_request",
+    "table": {
+      "hit": "PRIORITY",
+      "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
+      "default": {"effect": "deny"},
+      "rows": [
+        {"key": "clerks", "then": {"effect": "allow"},
+         "when": {"all": [{"field": "$request.kind", "eq": "person"}, {"field": "$request.action", "in": ["create", "get", "list", "patch"]}]}},
+        {"key": "managers-approve", "then": {"effect": "allow"},
+         "when": {"all": [{"field": "$request.action", "eq": "approve"}, {"field": "$actor.id", "in": ["manager"]}, {"field": "created_by", "ne": {"ref": "$actor.id"}}]}}
+      ]
+    }
+  },
+  {
+    "name": "payouts-access",
+    "resource": "payout",
+    "table": {
+      "hit": "PRIORITY",
+      "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
+      "default": {"effect": "deny"},
+      "rows": [
+        {"key": "people-read", "then": {"effect": "allow"},
+         "when": {"all": [{"field": "$request.kind", "eq": "person"}, {"field": "$request.action", "in": ["get", "list"]}]}}
+      ]
+    }
+  }
+]
