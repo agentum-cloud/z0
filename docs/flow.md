@@ -19,12 +19,15 @@ Flows are part of core (Experimental, [stability.md](stability.md)). This page i
 
 Like every resource they are **closed** until a permission table opens them. The first tables of an app that has owners
 ([policy.md](policy.md), "The first policy") open them: an owner reads, authors and activates flows and versions, starts a run by hand and reads
-runs, steps and waits; nobody writes a step or a wait, and the moves of a run are rows an app adds when it wants them. The same tables let
+runs, steps and waits; nobody writes a step or a wait, and no row opens a move of a run (`retry`, `pause`, `resume`, `compensate`,
+`terminate`: they change the status and nothing acts on it until 15.9, so an app does not add them). The same tables let
 the engine's own requests through (`$request.internal` with `$request.handler` `z0_flow`), which are its bookkeeping. An app that was started
 before these tables existed has the five closed until it writes them.
 
 **A flow holds nothing until a row names it.** What a flow may do is rows of the tables of the resources it touches, naming its id
-(`$actor.id`). Make the flow, then write the rows; a flow made again under the same name has none.
+(`$actor.id`). Make the flow, then write the rows; a flow made again under the same name has none. A run acts as the flow's account, whoever
+published the version it runs, so **whoever may create and activate a version of a flow wields every grant that names that flow's id**. With the
+first tables only owners can; a table that opens `flow_versions` to more people opens those grants to them.
 
 ## The definition
 
