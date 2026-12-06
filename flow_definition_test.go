@@ -245,10 +245,8 @@ func TestSavesShareNoState(t *testing.T) {
 
 // onlyCreateDecisions is the option that lets a caller create decision tables and nothing else of them: it may save, it may not read.
 func onlyCreateDecisions(c *config) {
-	var ts []map[string]any
-	_ = json.Unmarshal(c.decisions.Seed, &ts)
-	ts = append(ts, map[string]any{"name": "create-decision", "resource": "decision",
-		"table": tableOf(`[{"key":"c","when":{"field":"$request.action","eq":"create"},"then":{"effect":"allow"}}]`)})
+	ts := []map[string]any{{"name": "create-decision", "resource": "decision",
+		"table": tableOf(`[{"key":"c","when":{"field":"$request.action","eq":"create"},"then":{"effect":"allow"}}]`)}}
 	b, _ := json.Marshal(ts)
 	WithSeed(b)(c)
 }

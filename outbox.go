@@ -67,6 +67,7 @@ func Wrote(ctx context.Context, tx pgx.Tx, req Request) error {
 	if !ok {
 		return errors.New("z0.Wrote: the app does not run on PostgreSQL")
 	}
+	r.Peers = a.peers // the Reader a Match gets (the flow engine's reads of versions and waits) names every resource of the app
 	return engine.Wrote(ctx, st.Wrap(ctx, tx), r, req)
 }
 

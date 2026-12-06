@@ -29,7 +29,7 @@ type userEvents struct {
 func (u *userEvents) option() z0.Option {
 	return z0.WithHandler(z0.Handler{Name: "people", Resources: []string{"user"},
 		Func: func(context.Context, http.Handler, z0.Event) error { return nil },
-		Match: func(r z0.Request) []string {
+		Match: func(_ context.Context, r z0.Request) []string {
 			u.mu.Lock()
 			defer u.mu.Unlock()
 			u.reqs = append(u.reqs, r)
@@ -55,7 +55,7 @@ func (u *userEvents) last(t *testing.T, op z0.Op) z0.Request {
 func panicking() z0.Option {
 	return z0.WithHandler(z0.Handler{Name: "boom", Resources: []string{"user"},
 		Func:  func(context.Context, http.Handler, z0.Event) error { return nil },
-		Match: func(r z0.Request) []string { return []string{r.Old["nothing"].(string)} }})
+		Match: func(_ context.Context, r z0.Request) []string { return []string{r.Old["nothing"].(string)} }})
 }
 
 // outRow is a row of z0_outbox about a user.

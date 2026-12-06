@@ -103,15 +103,15 @@ func outboxRows(t *testing.T, pool *pgxpool.Pool) int {
 
 // recording is a handler of the beacon that selects every write and keeps the request its Match was given.
 func recording(seen *matchSeen, s *sink) Option {
-	return WithHandler(Handler{Name: "rec", Func: s.handle, Resources: []string{"beacon"}, Match: func(r Request) []string { seen.add(r); return []string{"seen"} }})
+	return WithHandler(Handler{Name: "rec", Func: s.handle, Resources: []string{"beacon"}, Match: func(_ context.Context, r Request) []string { seen.add(r); return []string{"seen"} }})
 }
 
 // Two handlers of the beacon, one that selects the write: one row, and the handler gets an Event of the resource, the op and the record.
 func TestWroteOneRowPerHandler(t *testing.T) {
 	hit, miss := &sink{}, &sink{}
 	a, pool, _ := wroteApp(t,
-		WithHandler(Handler{Name: "hit", Func: hit.handle, Resources: []string{"beacon"}, Match: func(Request) []string { return []string{"yes"} }}),
-		WithHandler(Handler{Name: "miss", Func: miss.handle, Match: func(Request) []string { return nil }}))
+		WithHandler(Handler{Name: "hit", Func: hit.handle, Resources: []string{"beacon"}, Match: func(context.Context, Request) []string { return []string{"yes"} }}),
+		WithHandler(Handler{Name: "miss", Func: miss.handle, Match: func(context.Context, Request) []string { return nil }}))
 	id := model.NewID()
 	ctx := a.carry(model.WithRequestID(t.Context(), "req-1"))
 	err := inTx(t, pool, true, func(tx pgx.Tx) error {
@@ -363,14 +363,14 @@ func TestWroteNoHandlers(t *testing.T) {
 // handlers get theirs. A write of core is unchanged: its Match that panics fails the write, logged once (internal/rest TestAFailingMatchIsLoggedOnceWithoutAppData).
 func TestWroteMatchPanics(t *testing.T) {
 	var ran atomic.Int32 // how many times a handler of a failed Match was run
-	bad := func(name string, m func(Request) []string) Option {
+	bad := func(name string, m func(context.Context, Request) []string) Option {
 		return WithHandler(Handler{Name: name, Func: func(context.Context, http.Handler, Event) error { ran.Add(1); return nil }, Resources: []string{"beacon"}, Match: m})
 	}
 	good := &sink{}
 	a, pool, count := wroteApp(t,
-		bad("bad", func(r Request) []string { _ = r.Old["title"].(string); return nil }),
-		bad("badtag", func(Request) []string { return []string{"a\x00b"} }),
-		WithHandler(Handler{Name: "good", Func: good.handle, Resources: []string{"beacon"}, Match: func(Request) []string { return []string{"ok"} }}))
+		bad("bad", func(_ context.Context, r Request) []string { _ = r.Old["title"].(string); return nil }),
+		bad("badtag", func(context.Context, Request) []string { return []string{"a\x00b"} }),
+		WithHandler(Handler{Name: "good", Func: good.handle, Resources: []string{"beacon"}, Match: func(context.Context, Request) []string { return []string{"ok"} }}))
 	ctx := a.carry(t.Context())
 	id := model.NewID()
 	var statements int64
@@ -433,7 +433,7 @@ func TestWroteMatchPanics(t *testing.T) {
 func TestWroteStatementsDoNotTellTheMatches(t *testing.T) {
 	var matching atomic.Int32 // how many of the three handlers select the write
 	h := func(name string, rank int32) Option {
-		return WithHandler(Handler{Name: name, Func: (&sink{}).handle, Resources: []string{"beacon"}, Match: func(Request) []string {
+		return WithHandler(Handler{Name: name, Func: (&sink{}).handle, Resources: []string{"beacon"}, Match: func(context.Context, Request) []string {
 			if matching.Load() > rank {
 				return []string{"t"}
 			}

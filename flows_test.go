@@ -30,7 +30,6 @@ func withOpenFlowRules(names ...string) Option {
 	}
 	return func(c *config) {
 		var ts []map[string]any
-		_ = json.Unmarshal(c.decisions.Seed, &ts)
 		for _, r := range names {
 			ts = append(ts, map[string]any{"name": "allow-" + r, "resource": r, "table": tableOf("[" + allowRow + "]")})
 		}
