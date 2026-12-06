@@ -321,7 +321,7 @@ func (r *flowRunner) send(as context.Context, op model.Operation, res model.Reso
 	var body any
 	if op.Body != model.BodyNone {
 		body = s.Body
-		if body == nil || len(s.Body) == 0 {
+		if len(s.Body) == 0 {
 			body = map[string]any{}
 		}
 	}
