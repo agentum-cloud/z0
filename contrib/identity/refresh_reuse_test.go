@@ -58,7 +58,9 @@ func TestPublicReuseRevokesAtOnce(t *testing.T) {
 	m, pool, _ := pm(t)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)
-	for name, ago := range map[string]string{"1 s later": "1 second", "the same instant": "0 seconds", "an hour later": "1 hour"} {
+	// "not yet past": used_at is ahead of the database clock, so that any time test (used_at + 0 < now(), whatever the grace) misses the token;
+	// only a rule with no time test revokes it (Lean strict_zero_misses_same_instant)
+	for name, ago := range map[string]string{"1 s later": "1 second", "not yet past": "-1 second", "an hour later": "1 hour"} {
 		r1, _ := seedFamily(t, m, pool, uid, c)
 		st, out := refreshAs(t, m, &c, r1)
 		if st != 200 {
