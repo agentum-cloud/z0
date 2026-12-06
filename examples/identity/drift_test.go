@@ -10,15 +10,14 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
-	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
 )
 
-// TestIdentitySigningKeysHaveNoDrift: the migrations of the example, which hold the module's hand constraint signing_keys_one_live, reach
-// what SigningKey declares (a deferred exclusion over alg and status): `migrate check` names no change of signing_keys. Needs PostgreSQL
-// like provider_policy_test.go.
+// TestIdentitySigningKeysHaveNoDrift: the migrations of the example, which hold the module's hand constraint signing_keys_one_live and the
+// grants' index, reach what SigningKey (a deferred exclusion over alg and status) and OAuthGrant (one live grant for a person, a client and
+// a resource) declare: `migrate check` finds nothing to add or drop. Needs PostgreSQL like provider_policy_test.go.
 func TestIdentitySigningKeysHaveNoDrift(t *testing.T) {
 	ctx := context.Background()
 	dsn := os.Getenv("Z0_TEST_PG")
@@ -49,11 +48,7 @@ func TestIdentitySigningKeysHaveNoDrift(t *testing.T) {
 	u.Path = "/" + name
 	cmd := exec.Command("go", "run", ".", "migrate", "check", "-dir", "z0/migrations")
 	cmd.Env = append(os.Environ(), "Z0_DEV_DATABASE_URL="+u.String())
-	out, _ := cmd.CombinedOutput() // it exits 1 while another table of the module (the grants) is still said to differ
-	if !strings.Contains(string(out), "the migrations do not reach the declarations") && len(out) > 0 && !strings.Contains(string(out), "oauth_grants") {
-		t.Fatalf("migrate check said something else:\n%s", out)
-	}
-	if strings.Contains(string(out), "signing_keys") {
-		t.Errorf("migrate check names signing_keys:\n%s", out)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Errorf("migrate check: %v\n%s", err, out) // the signing keys and the grants are declared: nothing is left to say
 	}
 }

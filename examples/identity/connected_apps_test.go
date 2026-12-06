@@ -93,7 +93,7 @@ func TestAPersonListsAndDisconnectsTheirOwnApplications_Spec_ASVS_V10_4_9_V10_7_
 		t.Fatalf("ann's list: %d %v", st, list)
 	}
 	for _, a := range list {
-		if len(a) != 10 || a["host"] != "app.example.com" || a["source"] != "static" || a["consent_kind"] != "person" || a["granted_at"] == nil || a["last_used_at"] == nil || a["first_used_at"] == nil {
+		if len(a) != 11 || a["resource"] != apiAudience || a["host"] != "app.example.com" || a["source"] != "static" || a["consent_kind"] != "person" || a["granted_at"] == nil || a["last_used_at"] == nil || a["first_used_at"] == nil {
 			t.Errorf("an app of the list: %v", a)
 		}
 		if s, _ := a["scopes"].([]any); len(s) != 1 || s[0] != "notes:read" {

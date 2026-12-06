@@ -34,9 +34,10 @@ const (
 type app struct {
 	ID          string     `json:"id"` // the id of the grant
 	ClientID    string     `json:"client_id"`
-	Name        string     `json:"name"`   // what the client calls itself: anyone who registered it chose it
-	Host        string     `json:"host"`   // where it is: the host of its identifier when that is an address, else of its first redirect address
-	Source      string     `json:"source"` // static (the operator's), api, dynamic or cimd: who made the client
+	Resource    string     `json:"resource"` // what the grant is for: a person consents to a client for one resource at a time
+	Name        string     `json:"name"`     // what the client calls itself: anyone who registered it chose it
+	Host        string     `json:"host"`     // where it is: the host of its identifier when that is an address, else of its first redirect address
+	Source      string     `json:"source"`   // static (the operator's), api, dynamic or cimd: who made the client
 	Scopes      []string   `json:"scopes"`
 	ConsentKind string     `json:"consent_kind"`
 	GrantedAt   time.Time  `json:"granted_at"`
@@ -44,14 +45,15 @@ type app struct {
 	LastUsedAt  *time.Time `json:"last_used_at"`  // the last time a token was issued or refreshed
 }
 
-const appsSQL = `SELECT g.id::text, g.client_id, coalesce(c.name, ''), coalesce(c.source, ''), coalesce(c.redirect_uris, '[]'::jsonb), g.scopes, g.consent_kind, g.created_at,
+const appsSQL = `SELECT g.id::text, g.client_id, g.audience, coalesce(c.name, ''), coalesce(c.source, ''), coalesce(c.redirect_uris, '[]'::jsonb), g.scopes, g.consent_kind, g.created_at,
 		min(t.created_at), max(greatest(t.created_at, t.used_at))
 	FROM oauth_grants g LEFT JOIN oauth_clients c ON c.client_id = g.client_id AND c.deleted_at IS NULL
 	LEFT JOIN identity.token t ON t.grant_id = g.id AND t.kind IN ('access', 'refresh')
 	WHERE g.actor = $1 AND g.revoked_at IS NULL AND g.deleted_at IS NULL
 	GROUP BY g.id, c.name, c.source, c.redirect_uris ORDER BY g.created_at DESC LIMIT $2`
 
-// appsOf reads, in tx, the live grants of actor, newest first, one row for each client (a unique index allows one live grant for each).
+// appsOf reads, in tx, the live grants of actor, newest first, one row for each client and resource (a unique index allows one live grant
+// for each pair).
 func appsOf(ctx context.Context, tx pgx.Tx, actor string) ([]app, error) {
 	rows, err := tx.Query(ctx, appsSQL, actor, maxApps)
 	if err != nil {
@@ -63,7 +65,7 @@ func appsOf(ctx context.Context, tx pgx.Tx, actor string) ([]app, error) {
 		var a app
 		var redirects []string
 		var scopes string
-		if err = rows.Scan(&a.ID, &a.ClientID, &a.Name, &a.Source, &redirects, &scopes, &a.ConsentKind, &a.GrantedAt, &a.FirstUsedAt, &a.LastUsedAt); err != nil {
+		if err = rows.Scan(&a.ID, &a.ClientID, &a.Resource, &a.Name, &a.Source, &redirects, &scopes, &a.ConsentKind, &a.GrantedAt, &a.FirstUsedAt, &a.LastUsedAt); err != nil {
 			return nil, err
 		}
 		a.Scopes = strings.Fields(scopes)

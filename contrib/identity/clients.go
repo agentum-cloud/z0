@@ -290,13 +290,19 @@ func trunc(s string) string {
 // revokes every token of it in the same transaction, so an admin whose row allows it ends another person's consent.
 type OAuthGrant struct{ z0.Schema }
 
+// Indexes: one live grant for a person, a client and a resource (the audience, one address: a consent is for one resource, as a request
+// is). The migrations make it by hand, as the index oauth_grants_actor_client_id_audience_key.
+func (OAuthGrant) Indexes() []z0.Index {
+	return []z0.Index{z0.Unique("actor", "client_id", "audience").WhereNull("revoked_at")}
+}
+
 // Fields of a grant.
 func (OAuthGrant) Fields() []z0.Field {
 	return []z0.Field{
 		z0.String("actor").MaxLen(255).Filter().Comment("The id of the user who consented."),
 		z0.String("client_id").MaxLen(255).Filter().Comment("The client the user consented to: its random id, or its Client Identifier URL."),
 		z0.String("scopes").MaxLen(2000).Comment("The scopes, separated by spaces."),
-		z0.String("audience").MaxLen(2000).Comment("The addresses a token of the grant is for, separated by spaces."),
+		z0.String("audience").MaxLen(2000).Comment("The address of the resource the grant is for: a person consents to a client for one resource at a time."),
 		z0.Enum("consent_kind").Values("person", "agent", "service").Comment("The kind the user consented at (the lower of the session's kind and the client's ceiling then): a token of the grant is never higher, whatever the ceiling becomes."),
 		z0.Time("revoked_at").Optional().Comment("Set: the grant is withdrawn and every token hung on it is revoked; nothing clears it."),
 	}
