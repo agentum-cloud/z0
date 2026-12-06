@@ -48,14 +48,25 @@ func receivers(t model.Table, by map[string]any) []any {
 // insertStmt is the INSERT of one row of t: vals gives the SQL of the value of a column by its name ("$1", "'pending'"), and a
 // column it does not name is NULL.
 func insertStmt(t model.Table, vals map[string]string) string {
-	names, vs := make([]string, len(t.Columns)), make([]string, len(t.Columns))
+	names, vs := insertParts(t, vals)
+	return `INSERT INTO "` + t.Name + `" (` + names + `) VALUES (` + vs + `)`
+}
+
+// insertSelect is insertStmt for the rows of a query: vals name the SQL over its columns, from is what follows FROM.
+func insertSelect(t model.Table, vals map[string]string, from string) string {
+	names, vs := insertParts(t, vals)
+	return `INSERT INTO "` + t.Name + `" (` + names + `) SELECT ` + vs + ` FROM ` + from
+}
+
+func insertParts(t model.Table, vals map[string]string) (names, values string) {
+	ns, vs := make([]string, len(t.Columns)), make([]string, len(t.Columns))
 	for i, c := range t.Columns {
-		names[i], vs[i] = `"`+c.Name+`"`, "NULL"
+		ns[i], vs[i] = `"`+c.Name+`"`, "NULL"
 		if v, ok := vals[c.Name]; ok {
 			vs[i] = v
 		}
 	}
-	return `INSERT INTO "` + t.Name + `" (` + strings.Join(names, ", ") + `) VALUES (` + strings.Join(vs, ", ") + `)`
+	return strings.Join(ns, ", "), strings.Join(vs, ", ")
 }
 
 func (tx *pgTx) LoadKey(actor, key string, since time.Time) (model.KeyRecord, bool, error) {

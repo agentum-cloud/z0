@@ -53,30 +53,43 @@ func emit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, move 
 	if len(r.Outbox) == 0 {
 		return nil
 	}
+	ms, err := messages(ctx, r, op, move, old, rec, by, request(ctx, r, op))
+	if err != nil {
+		return err
+	}
+	for _, m := range ms {
+		if err := tx.Enqueue(m); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// messages are the rows of a write: one per handler of r that selects it, all of the one event, a handler's fate being its own. req is the
+// request of the write (Move, Old and New are set here); a Match that panics is a *MatchFailed. emit enqueues them one by one, Wrote at once.
+func messages(ctx context.Context, r model.Resource, op model.Op, move string, old, rec model.Record, by model.Stamp, req model.Request) ([]model.Message, error) {
 	id, _ := rec["id"].(string)
 	e := model.Event{ID: model.NewID(), Resource: r.Name, RecordID: id, Op: op, Move: move, RequestID: model.RequestIDFrom(ctx), InternalBy: model.InternalFrom(ctx), Version: model.Version(rec), Actor: by.By, At: by.At}
-	req := request(ctx, r, op)
 	req.Move, req.Old, req.New = move, old, rec
 	if op == model.OpDelete {
 		req.New = nil
 	}
-	for _, h := range r.Outbox { // one row per selected handler, all of the one event: a handler's fate is its own
+	var out []model.Message
+	for _, h := range r.Outbox {
 		m := model.Message{Event: e, Handler: h.Name}
 		if h.Match != nil {
 			tags, err := match(ctx, r, h, req)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			if len(tags) == 0 {
 				continue
 			}
 			m.Tags = tags
 		}
-		if err := tx.Enqueue(m); err != nil {
-			return err
-		}
+		out = append(out, m)
 	}
-	return nil
+	return out, nil
 }
 
 // MatchFailed is the failure of a handler's Match: it panicked or answered a tag the store cannot keep. match has logged it once, with
