@@ -12,9 +12,12 @@ import (
 	"testing"
 )
 
-// Vestibule's hook refuses a titled "no" with ErrAsRule before it would read anything; the rule refuses cal, and shows a create only
-// to a scope of the owner.
+// Vestibule's hook refuses a titled "no" with ErrAsRule before it would read anything; its rows (vestibuleRows) refuse cal, and show a
+// create only to a scope of the owner.
 type Vestibule struct{ Schema }
+
+// vestibuleRows: cal is refused (the row "no-cal"); an actor does anything to the records that name them as owner.
+const vestibuleRows = `[{"key":"no-cal","when":{"field":"$actor.id","eq":"cal"},"then":{"effect":"deny"}},` + `{"key":"own","when":{"field":"owner","eq":{"ref":"$actor.id"}},"then":{"effect":"allow"}}]`
 
 func (Vestibule) Fields() []Field { return []Field{String("title"), String("owner")} }
 func (Vestibule) Hook() Hook {
@@ -23,15 +26,6 @@ func (Vestibule) Hook() Hook {
 			return fmt.Errorf("no: %w", ErrAsRule)
 		}
 		return nil
-	}
-}
-
-func (Vestibule) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		if req.Actor == "cal" {
-			return Refuse("vestibules-access", "no-cal", "forbidden", "v1"), nil
-		}
-		return Allow(Eq("owner", req.Actor)), nil
 	}
 }
 

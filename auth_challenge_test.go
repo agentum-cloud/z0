@@ -12,29 +12,28 @@ import (
 	"testing"
 )
 
-// AskedTwice's rule asks by Old/New note: "ask-r" on a plain edit asks for the scope r (until the token holds it), "ask-x" on a create
-// asks for x:y, "many" asks for 32 scopes, "deny" denies the plain edit.
+// AskedTwice's hook asks by the note of the record: "ask-r" on a plain edit asks for the scope r (until the token holds it), "ask-x" on a
+// create asks for x:y, "many" asks for 32 scopes (the hook's InsufficientScope, S32: a rule no longer asks); its rows (askedRows) deny the
+// plain edit of the note "deny".
 type AskedTwice struct{ Schema }
 
 func (AskedTwice) Fields() []Field {
 	return []Field{Enum("status").Values("open", "closed").Default("open"), String("note").MaxLen(50).Optional()}
 }
 func (AskedTwice) Moves() []Move { return []Move{MoveTo("close", "status", "closed").From("open")} }
-func (AskedTwice) Policy() Rule {
-	return func(ctx context.Context, _ Reader, req Request) (Decision, error) {
+func (AskedTwice) Hook() Hook {
+	return func(ctx context.Context, req Request, rec map[string]any) error {
 		p, _ := PrincipalFrom(ctx)
-		lacks := func(s ...string) (Decision, error) {
+		lacks := func(s ...string) error {
 			for _, v := range s {
 				if !slices.Contains(p.Scopes, v) {
-					return Decision{}, InsufficientScope(s...)
+					return InsufficientScope(s...)
 				}
 			}
-			return Allow(), nil
+			return nil
 		}
-		note, _ := req.New["note"].(string)
+		note, _ := rec["note"].(string)
 		switch {
-		case req.Op == OpList && slices.Contains(p.Scopes, "ask:list"):
-			return lacks("x:y")
 		case note == "ask-x":
 			return lacks("x:y")
 		case note == "offline" || note == "openid": // index-34
@@ -50,10 +49,8 @@ func (AskedTwice) Policy() Rule {
 			return lacks(s...)
 		case req.Move == "" && (req.Op == OpPatch || req.Op == OpUpdate) && note == "ask-r":
 			return lacks("r")
-		case req.Move == "" && (req.Op == OpPatch || req.Op == OpUpdate) && note == "deny":
-			return Deny(), nil
 		}
-		return Allow(), nil
+		return nil
 	}
 }
 
@@ -86,8 +83,6 @@ func TestOneChallengeNamesEveryScope(t *testing.T) {
 		want("the second ask's rule scope comes first", "r asked_twices:close", c, ch, b)
 		c, h, b := f.call("u|asked_twices:read", "POST", "/asked_twices", `{"note":"ask-x"}`)
 		want("a rule's scope and the built-in one", "x:y asked_twices:create", c, h.Get("WWW-Authenticate"), b)
-		c, h, b = f.call("u|ask:list", "GET", "/asked_twices", "")
-		want("a read", "x:y asked_twices:read", c, h.Get("WWW-Authenticate"), b)
 		c, h, b = f.call("u|asked_twices:read", "POST", "/asked_twices", `{"note":"many"}`)
 		plain("33 scopes", c, h.Get("WWW-Authenticate"), b)
 		for _, note := range []string{"offline", "openid"} { // index-34: never in a challenge, alone or beside others

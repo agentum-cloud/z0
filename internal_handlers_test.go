@@ -16,26 +16,18 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// A Bond is written only by the handler named "owner": its rule names the handler as well as the mark. A Keeper keeps the context of its hook.
+// A Bond is written only by the handler named "owner": its rows (bondRows) name the handler as well as the mark. A Keeper keeps the
+// context of its hook.
 type Bond struct{ Schema }
 
 func (Bond) Fields() []Field { return []Field{String("title").MaxLen(20).Default("")} }
-func (Bond) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		noteAsk("bond", req)
-		if req.Internal && req.Handler == "owner" {
-			return Allow(), nil
-		}
-		return Deny(), nil
-	}
-}
+
+// bondRows allow a request only when it is Internal and through the handler "owner".
+const bondRows = `[{"key":"owner-handler","when":{"all":[{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"owner"}]},"then":{"effect":"allow"}}]`
 
 type Keeper struct{ Schema }
 
 func (Keeper) Fields() []Field { return []Field{String("title").MaxLen(20).Default("")} }
-func (Keeper) Policy() Rule {
-	return func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
-}
 
 var keptCtx struct {
 	sync.Mutex

@@ -13,7 +13,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -36,23 +35,10 @@ var (
 	bothAud = []string{authRes, authRes + "/mcp"}
 )
 
-// Memo has a rule that reads the principal: read to see, write to change, and nobody without a principal.
+// Memo has rows (memoRows) that read the principal: read to see (memos:read), write to change (memos:create), and nobody without one.
 type Memo struct{ Schema }
 
 func (Memo) Fields() []Field { return []Field{String("text").MaxLen(50)} }
-func (Memo) Policy() Rule {
-	return func(ctx context.Context, _ Reader, req Request) (Decision, error) {
-		p, ok := PrincipalFrom(ctx)
-		need := "write"
-		if req.Op == OpGet || req.Op == OpList {
-			need = "read"
-		}
-		if !ok || !slices.Contains(p.Scopes, need) || p.Actor != req.Actor {
-			return Deny(), nil
-		}
-		return Allow(), nil
-	}
-}
 
 // verifier is the verifier of the tests: the token names what it answers. calls counts its calls.
 func verifier(calls *atomic.Int32) Verifier {
@@ -60,13 +46,13 @@ func verifier(calls *atomic.Int32) Verifier {
 		calls.Add(1)
 		switch tok {
 		case "rest":
-			return Principal{Actor: "ann", Scopes: []string{"read", "write"}, Audience: restAud}, nil
+			return Principal{Actor: "ann", Scopes: memoScopes, Audience: restAud}, nil
 		case "mcp":
-			return Principal{Actor: "ann", Scopes: []string{"read", "write"}, Audience: mcpAud}, nil
+			return Principal{Actor: "ann", Scopes: memoScopes, Audience: mcpAud}, nil
 		case "both":
-			return Principal{Actor: "ann", Scopes: []string{"read", "write"}, Audience: bothAud}, nil
+			return Principal{Actor: "ann", Scopes: memoScopes, Audience: bothAud}, nil
 		case "readonly":
-			return Principal{Actor: "rob", Scopes: []string{"read"}, Audience: bothAud}, nil
+			return Principal{Actor: "rob", Scopes: []string{"memos:read"}, Audience: bothAud}, nil
 		case "slash":
 			return Principal{Actor: "ann", Audience: []string{authRes + "/", authRes + "/mcp/"}}, nil
 		case "prefix":
@@ -532,7 +518,8 @@ func TestAuthNewRefusesWhatIsNotRight(t *testing.T) {
 func TestAuthWithAPolicyWarnsNothing(t *testing.T) {
 	var e syncBuffer
 	ok := func(context.Context, string) (Principal, error) { return Principal{}, nil }
-	a, err := newApp(context.Background(), resourcesOf(t, Memo{}), envOf("Z0_STORE", "memory"), &e, newConfig([]Option{InMemory(), WithAuth(authRes, ok, "https://idp.example.com")}))
+	a, err := newApp(context.Background(), resourcesOf(t, Memo{}), envOf("Z0_STORE", "memory"), &e,
+		newConfig(append([]Option{InMemory(), WithAuth(authRes, ok, "https://idp.example.com")}, allowAllSeed([]Interface{Memo{}})...)))
 	if err != nil {
 		t.Fatal(err)
 	}

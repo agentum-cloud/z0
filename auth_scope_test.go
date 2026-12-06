@@ -21,20 +21,18 @@ import (
 	"golang.org/x/oauth2"
 )
 
-// Ledger is the example rule of docs/auth.md ("Scopes: a rule asks, the client steps up").
+// Ledger is the example of docs/auth.md ("Scopes: a hook asks, the client steps up"): its hook asks for ledgers:write on a write of a
+// principal, and its rows (actorRows) let an actor in and nobody without one (stdio has no principal: deny, never allow because no
+// scope was found to check).
 type Ledger struct{ Schema }
 
 func (Ledger) Fields() []Field { return []Field{String("text").MaxLen(50)} }
-func (Ledger) Policy() Rule {
-	return func(ctx context.Context, _ Reader, req Request) (Decision, error) {
-		p, ok := PrincipalFrom(ctx)
-		if !ok { // stdio has no principal: deny, never allow because no scope was found to check
-			return Deny(), nil
+func (Ledger) Hook() Hook {
+	return func(ctx context.Context, _ Request, _ map[string]any) error {
+		if p, ok := PrincipalFrom(ctx); ok && !slices.Contains(p.Scopes, "ledgers:write") {
+			return InsufficientScope("ledgers:write")
 		}
-		if req.Op != OpGet && req.Op != OpList && !slices.Contains(p.Scopes, "ledgers:write") {
-			return Decision{}, InsufficientScope("ledgers:write")
-		}
-		return Allow(), nil
+		return nil
 	}
 }
 
@@ -65,8 +63,8 @@ func TestInsufficientScopeIsAChallengeOnTheAPI(t *testing.T) {
 	if w := f.do("GET", "/ledgers", bearerOf("reader")...); w.Code != 200 {
 		t.Errorf("a reader lists: %d %s", w.Code, w.Body)
 	}
-	// without WithAuth there is no principal: the rule denies, 403 forbidden, no challenge
-	a, err := newApp(context.Background(), resourcesOf(t, Ledger{}), envOf(), io.Discard, newConfig([]Option{InMemory()}))
+	// without WithAuth there is no principal: the rows deny, 403 forbidden, no challenge
+	a, err := newApp(context.Background(), resourcesOf(t, Ledger{}), envOf(), io.Discard, newConfig(append([]Option{InMemory()}, allowAllSeed([]Interface{Ledger{}})...)))
 	if err != nil {
 		t.Fatal(err)
 	}

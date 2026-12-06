@@ -16,7 +16,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentum-cloud/z0/internal/migrate"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -75,56 +74,6 @@ func verdictSpy(ctx context.Context, req Request) {
 		kept.Lock()
 		kept.writerErr, kept.readErr = werr, rerr
 		kept.Unlock()
-	}
-}
-
-// onVerdictRule serves Verdict by the Go rule verdictRule, and Portal by one that lets any actor in, for the tests of the Go Rule API (a
-// rule's error, panic, InsufficientScope, a rule that reads and asks, Outer), which S32 deletes with it.
-var onVerdictRule = WithRules(func(resource string) Rule {
-	switch resource {
-	case "verdict":
-		return verdictRule()
-	case "portal":
-		return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-			if req.Actor == "" {
-				return Deny(), nil
-			}
-			return Allow(), nil
-		}
-	}
-	return nil
-})
-
-func verdictRule() Rule {
-	return func(ctx context.Context, rd Reader, req Request) (Decision, error) {
-		switch body, _ := req.New["body"].(string); {
-		case body == "outer": // a rule that refuses a question made inside the chain of another write
-			if req.Outer != nil {
-				return Deny(), nil
-			}
-		case body == "reask": // a rule that reads and then asks, as a policy that judges a second principal does
-			if _, err := rd.List("verdict", 1); err != nil {
-				return Deny(), err
-			}
-			if Allowed(ctx, Request{Resource: "verdict", Op: OpCreate, New: map[string]any{"body": "x"}}, Principal{Actor: "ann", Kind: KindPerson}) != nil {
-				return Deny(), nil
-			}
-		case body == "read": // a rule that reads through its Reader, as a rule of a policy does
-			if _, err := rd.List("verdict", 1); err != nil {
-				return Deny(), err
-			}
-		case body == "boom":
-			return Deny(), errors.New("SECRET-RULE-TEXT row 42")
-		case body == "panic":
-			panic("SECRET-PANIC-TEXT")
-		case body == "step-up":
-			return Deny(), InsufficientScope("verdicts:more")
-		case req.Actor == "" || req.Kind != KindPerson && req.Kind != KindAgent && req.Kind != KindService:
-			return Deny(), nil
-		case req.Op == OpDelete && req.Kind == KindAgent:
-			return Deny(), nil
-		}
-		return Allow(), nil
 	}
 }
 
@@ -319,23 +268,6 @@ func TestAllowedKeepsTheFloorAndNeverWidens(t *testing.T) {
 	// the context the caller holds carries no principal after the call, and the answer is all it returns
 	if _, ok := PrincipalFrom(ctx); ok {
 		t.Error("the caller's context carries a principal")
-	}
-}
-
-// A refusal says no more than the real request's: no rule text, no panic text, no row; a scope step-up keeps its scopes.
-func TestAllowedRefusalHoldsNoRuleText(t *testing.T) {
-	f := newAuth(t, verdictVerifier, []Interface{Verdict{}, Portal{}}, onVerdictRule)
-	ctx := f.app.carry(t.Context())
-	p := Principal{Actor: "a", Kind: KindPerson}
-	for _, body := range []string{"boom", "panic"} {
-		err := Allowed(ctx, Request{Resource: "verdict", Op: OpCreate, New: map[string]any{"body": body}}, p)
-		if !errors.Is(err, ErrForbidden) || strings.Contains(err.Error(), "SECRET") || errors.Unwrap(err) != nil {
-			t.Errorf("%s: %q", body, err)
-		}
-	}
-	err := Allowed(ctx, Request{Resource: "verdict", Op: OpCreate, New: map[string]any{"body": "step-up"}}, p)
-	if ref, ok := errors.AsType[*model.Refusal](err); !ok || !reflect.DeepEqual(ref.Scopes, []string{"verdicts:more"}) {
-		t.Errorf("step-up: %v", err)
 	}
 }
 
@@ -642,35 +574,11 @@ func TestAllowedRefusesWhatNoRealRequestIs(t *testing.T) {
 	}
 }
 
-// A question asked inside the chain of another write (the hook of a write a hook made) is the question of p alone: the rule sees no Outer,
-// as it would outside any request.
-func TestAllowedInsideAChainHasNoOuter(t *testing.T) {
+// A hook of a real request that asks takes no second connection: with a pool smaller than the callers every request is answered (a View of
+// its own would wait for a connection the request holds).
+func TestAllowedFromAHookTakesNoSecondConnection(t *testing.T) {
 	portalAnswers.got = map[string]error{}
-	f := newAuth(t, verdictVerifier, []Interface{Verdict{}, Portal{}}, onVerdictRule)
-	req := httptest.NewRequest("POST", "/portals", strings.NewReader(`{"title":"nest"}`))
-	req.Host, req.Header = "localhost", http.Header{"Authorization": {"Bearer person"}, "Content-Type": {"application/json"}}
-	w := httptest.NewRecorder()
-	f.app.ServeHTTP(w, req)
-	if w.Code != 201 {
-		t.Fatalf("%d %s", w.Code, w.Body)
-	}
-	portalAnswers.Lock()
-	defer portalAnswers.Unlock()
-	if err, ran := portalAnswers.got["inner"]; !ran || err != nil {
-		t.Errorf("the question inside the chain: ran %v, answer %v, want yes (no Outer)", ran, err)
-	}
-	if err := Allowed(f.app.carry(t.Context()), Request{Resource: "verdict", Op: OpCreate, New: map[string]any{"body": "outer"}}, Principal{Actor: "ann", Kind: KindPerson}); err != nil {
-		t.Errorf("the same question outside any request: %v", err)
-	}
-}
-
-// A rule of a real request that reads and then asks, and a rule of a question, take no second connection: with a pool smaller than the
-// callers every request is answered (a View of its own would wait for a connection the request holds).
-func TestAllowedFromARuleTakesNoSecondConnection(t *testing.T) {
-	rs, err := resources([]Interface{Verdict{}, Portal{}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	schemas := []Interface{Verdict{}, Portal{}}
 	cfg, err := pgxpool.ParseConfig(scratch(t))
 	if err != nil {
 		t.Fatal(err)
@@ -681,14 +589,10 @@ func TestAllowedFromARuleTakesNoSecondConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	ddl, err := migrate.DDL(rs)
-	if err != nil {
+	if _, err := pool.Exec(t.Context(), seededDDL(t, schemas)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(t.Context(), ddl); err != nil {
-		t.Fatal(err)
-	}
-	a, err := New([]Interface{Verdict{}, Portal{}}, WithPool(pool), onVerdictRule) // reask: a rule that reads, then asks (S32)
+	a, err := New(schemas, append(allowAllSeed(schemas), WithPool(pool))...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -699,7 +603,7 @@ func TestAllowedFromARuleTakesNoSecondConnection(t *testing.T) {
 		wg.Go(func() {
 			ctx, cancel := context.WithTimeout(model.WithActor(t.Context(), model.Actor{ID: "u", Kind: KindPerson}), 10*time.Second)
 			defer cancel()
-			req := httptest.NewRequestWithContext(ctx, "POST", "/verdicts", strings.NewReader(`{"body":"reask"}`))
+			req := httptest.NewRequestWithContext(ctx, "POST", "/portals", strings.NewReader(`{"title":"read"}`))
 			req.Host, req.Header = "localhost", http.Header{"Content-Type": {"application/json"}}
 			w := httptest.NewRecorder()
 			a.ServeHTTP(w, req)
@@ -710,7 +614,7 @@ func TestAllowedFromARuleTakesNoSecondConnection(t *testing.T) {
 	}
 	wg.Wait()
 	if bad.Load() != 0 {
-		t.Errorf("%d of 16 requests that ask from their rule were not answered 201 (pool of 4)", bad.Load())
+		t.Errorf("%d of 16 requests whose hook asks were not answered 201 (pool of 4)", bad.Load())
 	}
 }
 
@@ -780,14 +684,6 @@ func TestTheContextOfAQuestionReachesNoMiddleware(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-// A question asked from the rule of a question is refused, whatever the rule does with the answer.
-func TestAQuestionInsideAQuestionIsRefused(t *testing.T) {
-	f := newAuth(t, verdictVerifier, []Interface{Verdict{}, Portal{}}, onVerdictRule)
-	if err := Allowed(f.app.carry(t.Context()), Request{Resource: "verdict", Op: OpCreate, New: map[string]any{"body": "reask"}}, Principal{Actor: "a", Kind: KindPerson}); err == nil {
-		t.Error("a question whose rule asks again was answered yes")
 	}
 }
 

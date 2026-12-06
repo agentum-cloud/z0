@@ -6,7 +6,6 @@ package z0
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -188,25 +187,6 @@ func TestAVisitorWriteNeedsARowOnVisitors(t *testing.T) {
 			t.Errorf("%s: a visitor's create: %v, want allowed %v", c.row, err, c.anyone)
 		}
 		a.Close()
-	}
-}
-
-// A Go rule that allows everyone admits no visitor's write (only a row of a table on $request.anonymous does); a signed-in actor's is admitted.
-func TestAGoRuleAdmitsNoVisitorWrite(t *testing.T) {
-	everyone := func(string) Rule {
-		return func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
-	}
-	a, err := New([]Interface{Filer{}, Deal{}}, InMemory(), WithRules(everyone))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer a.Close()
-	ask := Request{Resource: "filer", Op: OpCreate, New: map[string]any{"title": "x"}}
-	if err := Allowed(a.carry(t.Context()), ask, Principal{}); !errors.Is(err, ErrForbidden) {
-		t.Errorf("a visitor's create under a Go rule that allows everyone: %v", err)
-	}
-	if err := Allowed(a.carry(t.Context()), ask, Principal{Actor: "ann", Kind: KindPerson}); err != nil {
-		t.Errorf("a person's create: %v", err)
 	}
 }
 

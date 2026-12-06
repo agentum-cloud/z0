@@ -4,7 +4,6 @@
 package z0
 
 import (
-	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -15,18 +14,10 @@ import (
 	"testing"
 )
 
-// Dryling refuses every delete: a dry run of a batch that deletes it is refused like the real one.
+// Dryling refuses every delete (its rows are noDeleteRows): a dry run of a batch that deletes it is refused like the real one.
 type Dryling struct{ Schema }
 
 func (Dryling) Fields() []Field { return []Field{String("name").MaxLen(20).Default("")} }
-func (Dryling) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		if req.Op == OpDelete {
-			return Deny(), nil
-		}
-		return Allow(), nil
-	}
-}
 
 // A dry run answers what the batch would: the Writer's lines are made inside it and the move answers the record as it left; the
 // rule, the hook and the unique-free checks answer as they do for a real batch; and no record, no line is there after it, on both stores.
