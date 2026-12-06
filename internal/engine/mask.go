@@ -48,7 +48,7 @@ func mask(tx model.Tx, r model.Resource, recs []model.Record, shown map[string]m
 			}
 		}
 		if out != nil {
-			recs[i] = out
+			recs[i] = out // #nosec G602 -- i ranges over recs
 		}
 	}
 	return nil

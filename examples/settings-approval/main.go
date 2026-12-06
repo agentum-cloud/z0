@@ -29,7 +29,7 @@ func engine() ([]z0.Interface, []z0.Option, error) { return engineFrom("policy/s
 
 // engineFrom is the engine with the tables of the file seed: the test of a variation of the rows puts its own.
 func engineFrom(seed string) ([]z0.Interface, []z0.Option, error) {
-	tables, err := os.ReadFile(seed)
+	tables, err := os.ReadFile(seed) // #nosec G304 -- "policy/seed.json" of the example, or the seed file its own test writes
 	if err != nil {
 		return nil, nil, err
 	}

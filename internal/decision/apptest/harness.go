@@ -381,7 +381,7 @@ func itemDB(t *testing.T) { t.Helper(); itemDBOf(t, fixtureSQL) }
 // itemDBWith is itemDB with the DDL of another set of tables.
 func itemDBWith(t *testing.T, ddlFile string) {
 	t.Helper()
-	ddl, err := os.ReadFile(ddlFile)
+	ddl, err := os.ReadFile(ddlFile) // #nosec G304 -- a DDL file the calling test names, never user input
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -391,7 +391,7 @@ func itemDBWith(t *testing.T, ddlFile string) {
 // itemDBOf is itemDB with the DDL ddl.
 func itemDBOf(t *testing.T, ddl string) {
 	t.Helper()
-	admin := "postgres://z0:z0@127.0.0.1:5464/postgres?sslmode=disable"
+	admin := "postgres://z0:z0@127.0.0.1:5464/postgres?sslmode=disable" // #nosec G101 -- the throwaway test PostgreSQL of tools/gate-pg.compose.yaml, no secret
 	if u := os.Getenv("Z0_TEST_PG"); u != "" {
 		admin = u
 	}
