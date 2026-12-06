@@ -193,7 +193,10 @@ func TestAVisitorWriteNeedsARowOnVisitors(t *testing.T) {
 
 // A Go rule that allows everyone admits no visitor's write (only a row of a table on $request.anonymous does); a signed-in actor's is admitted.
 func TestAGoRuleAdmitsNoVisitorWrite(t *testing.T) {
-	a, err := New([]Interface{Filer{}, Deal{}}, InMemory())
+	everyone := func(string) Rule {
+		return func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
+	}
+	a, err := New([]Interface{Filer{}, Deal{}}, InMemory(), WithRules(everyone))
 	if err != nil {
 		t.Fatal(err)
 	}
