@@ -206,7 +206,7 @@ func (m *Module) refreshGrant(w http.ResponseWriter, r *http.Request, c *client,
 	if c != nil {
 		clientID = c.id
 	}
-	p, refused, err := m.rotate(r.Context(), rt, normalResource(f.Get("resource")), clientID, strings.Fields(f.Get("scope")))
+	p, refused, err := m.rotate(r.Context(), rt, normalResource(f.Get("resource")), clientID, strings.Fields(f.Get("scope")), c != nil && c.method != authNone)
 	switch {
 	case err != nil:
 		unavailable(w, err)

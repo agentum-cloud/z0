@@ -57,9 +57,11 @@ const (
 		  AND EXISTS (SELECT 1 FROM users u WHERE u.id = t.actor AND u.disabled_at IS NULL AND u.deleted_at IS NULL)
 		RETURNING t.family::text, t.actor::text, t.scopes, t.audience, t.auth_time, t.amr,
 		  t.principal_kind, coalesce(t.via, ''), coalesce(t.client_id, ''), coalesce(t.grant_id::text, '')`
-	// A token that is used, still live and used longer ago than the grace was presented again: its family is stolen.
+	// A token that is used and still live was presented again: its family is stolen, or a client raced itself (RFC 9700 4.14.2, ASVS 5.0
+	// V10.4.5). $2 is the grace in seconds, NULL for none: only an authenticated confidential client has one (a request may be a lost answer
+	// it retries), and where there is none there is no time comparison at all, so a reuse in the same instant revokes too.
 	reuseSQL = `SELECT family::text FROM identity.token
-		WHERE digest = $1 AND kind = 'refresh' AND used_at IS NOT NULL AND used_at + $2::float8 * interval '1 second' < now()
+		WHERE digest = $1 AND kind = 'refresh' AND used_at IS NOT NULL AND ($2::float8 IS NULL OR used_at + $2::float8 * interval '1 second' < now())
 		  AND revoked_at IS NULL AND expires_at > now() AND client_id IS NOT DISTINCT FROM NULLIF($3::text, '')`
 	revokeFamily = `UPDATE identity.token SET revoked_at = now() WHERE family = $1 AND revoked_at IS NULL`
 )
@@ -135,9 +137,16 @@ var (
 )
 
 // rotate turns a refresh token into a new pair of its family. It is ONE transaction that reads and writes: of several rotations of one token
-// one wins, and one after a revoke of its family writes nothing. refused is "" for a rotation, "invalid_grant" or "invalid_target".
-func (m *Module) rotate(ctx context.Context, refresh, resource, clientID string, narrow []string) (p pair, refused string, err error) {
+// one wins, and one after a revoke of its family writes nothing. refused is "" for a rotation, "invalid_grant" or "invalid_target". graced is
+// whether the presenter authenticated as a confidential client: only then the reuse grace applies; for a public client and a login's family
+// (nobody was authenticated) a used token presented again ends its family at once, a race of two refreshes included (the one that loses
+// runs again after the 40001, finds the token used and revokes).
+func (m *Module) rotate(ctx context.Context, refresh, resource, clientID string, narrow []string, graced bool) (p pair, refused string, err error) {
 	d := digestOf(refresh)
+	var grace *float64 // seconds; nil: none
+	if s := m.reuseGrace(ctx).Seconds(); graced && s > 0 {
+		grace = &s
+	}
 	var reused string // the family a spent token's second use ended
 	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
 		p, refused, reused = pair{}, "", ""
@@ -192,7 +201,7 @@ func (m *Module) rotate(ctx context.Context, refresh, resource, clientID string,
 		}
 		refused = "invalid_grant"
 		var fam string
-		switch e = tx.QueryRow(ctx, reuseSQL, d, m.reuseGrace(ctx).Seconds(), clientID).Scan(&fam); {
+		switch e = tx.QueryRow(ctx, reuseSQL, d, grace, clientID).Scan(&fam); {
 		case e == nil: // the revoke commits although the answer is a refusal
 			reused = fam
 			_, e = tx.Exec(ctx, revokeFamily, fam)

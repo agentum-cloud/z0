@@ -123,9 +123,12 @@ func WithRefreshTTL(idle, absolute time.Duration) Option {
 	return func(o *options) { o.idle, o.absolute = idle, absolute }
 }
 
-// WithReuseGrace is how long after its use a refresh token is only refused; presented after it, the whole family is revoked (default
-// 10 seconds, at most 60). The grace is for two refreshes that race: the second is refused and the family lives. It does not give a
-// lost answer back: a retry inside it is invalid_grant too, so a client refreshes one at a time and logs in again when it lost one.
+// WithReuseGrace is how long after its use a refresh token is only refused when it is presented by an authenticated confidential client;
+// presented after it, the whole family is revoked (default 10 seconds, at most 60; 0 is no grace). The grace is for two refreshes of such a
+// client that race: the second is refused and the family lives. For a public client and for a login's family (nobody was authenticated, so a
+// thief and the owner look alike) there is none: a used token presented again revokes its family at once, a race included (RFC 9700 4.14.2,
+// ASVS 5.0 V10.4.5), and the person whose two tabs refresh together signs in again. The grace does not give a lost answer back either: a
+// retry inside it is invalid_grant too, so a client refreshes one at a time and logs in again when it lost one.
 func WithReuseGrace(d time.Duration) Option { return func(o *options) { o.grace = d } }
 
 // WithMaxKeyTTL is the default of the setting identity.api_key.max_ttl (90 days, 0 to 3650 days): the longest life of a key. A POST /keys

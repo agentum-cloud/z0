@@ -128,9 +128,6 @@ func TestLifecycle(t *testing.T) {
 	if acc2 == acc || ref2 == ref || tk2["scope"] != tk["scope"] || tk2["expires_in"] != float64(3600) || tk2["token_type"] != "Bearer" {
 		t.Errorf("refresh answer: %v", tk2)
 	}
-	if code, body, _ := formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", ref); code != 400 || body["error"] != "invalid_grant" {
-		t.Errorf("the used token again: %d %v", code, body)
-	}
 	if _, err := m.Verify(ctx, acc2); err != nil {
 		t.Errorf("the new access token: %v", err)
 	}
@@ -147,6 +144,10 @@ func TestLifecycle(t *testing.T) {
 	}
 	if code, body, _ := formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", ref2); code != 400 || body["error"] != "invalid_grant" {
 		t.Errorf("refresh after the revoke: %d %v", code, body)
+	}
+	// The used token again is refused (a login's family has no grace: TestLoginFamilyReuseRevokes says what it ends).
+	if code, body, _ := formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", ref); code != 400 || body["error"] != "invalid_grant" {
+		t.Errorf("the used token again: %d %v", code, body)
 	}
 	if n := count(t, pool, `SELECT count(*) FROM identity.token`); n != 4 {
 		t.Errorf("a refusal wrote rows: %d", n)
@@ -230,7 +231,8 @@ func (m *Module) mintKey(ctx context.Context, tokenID, caller string, b mintBody
 	return k, ref, err
 }
 
-// Reuse of a used refresh token: refused inside the grace, the family revoked after it.
+// Reuse of a used refresh token by an authenticated confidential client (the one party that has a grace; owner decision 2): refused inside
+// the grace, the family revoked after it. A login's family and a public client's have none (refresh_reuse_test.go).
 func TestReuseAfterTheGrace(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
@@ -238,26 +240,23 @@ func TestReuseAfterTheGrace(t *testing.T) {
 		revoked bool
 	}{"grace-1s": {"9 seconds", false}, "inside": {"9.9 seconds", false}, "grace+1s": {"11 seconds", true}, "long after": {"1 hour", true}} {
 		t.Run(name, func(t *testing.T) {
-			pool := newDB(t, nil)
-			m := tokModule(t, pool)
-			_, tk := loginAs(t, m, "ann@example.com")
-			ref := str(tk, "refresh_token")
-			_, tk2, _ := formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", ref)
-			if _, err := pool.Exec(context.Background(), `UPDATE identity.token SET used_at = now() - $1::interval WHERE used_at IS NOT NULL`, c.age); err != nil {
-				t.Fatal(err)
-			}
-			if code, body, _ := formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", ref); code != 400 || body["error"] != "invalid_grant" {
-				t.Fatalf("%d %v", code, body)
-			}
+			m, pool, _ := pm(t)
+			uid := signed(t, m, "ann@example.com", goodPassword, true)
+			cl := confidential(t, pool)
+			ref, _ := seedFamily(t, m, pool, uid, cl)
+			_, tk2 := refreshAs(t, m, &cl, ref)
+			spentAgo(t, pool, ref, c.age)
+			st, body := refreshAs(t, m, &cl, ref)
+			wantRefused(t, "the spent token again", st, body)
 			_, err := m.Verify(context.Background(), str(tk2, "access_token"))
 			if c.revoked {
 				refused(t, err, "the access token of a stolen family")
-				if code, _, _ := formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", str(tk2, "refresh_token")); code != 400 {
+				if code, _ := refreshAs(t, m, &cl, str(tk2, "refresh_token")); code != 400 {
 					t.Errorf("the successor still refreshes: %d", code)
 				}
 			} else if err != nil {
 				t.Errorf("a retry inside the grace revoked the family: %v", err)
-			} else if code, _, _ := formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", str(tk2, "refresh_token")); code != 200 {
+			} else if code, _ := refreshAs(t, m, &cl, str(tk2, "refresh_token")); code != 200 {
 				t.Errorf("the successor does not refresh: %d", code)
 			}
 		})
@@ -267,18 +266,20 @@ func TestReuseAfterTheGrace(t *testing.T) {
 // With the longest grace, a reuse half a minute later only fails.
 func TestReuseGraceOption(t *testing.T) {
 	pool := newDB(t, nil)
-	m := tokModule(t, pool, WithReuseGrace(time.Minute))
-	_, tk := loginAs(t, m, "ann@example.com")
-	ref := str(tk, "refresh_token")
-	_, tk2, _ := formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", ref)
-	_, _ = pool.Exec(context.Background(), `UPDATE identity.token SET used_at = now() - interval '30 seconds' WHERE used_at IS NOT NULL`)
-	formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", ref)
+	m := provider(t, pool, "https://id.example.com", WithScopes("notes:read", "notes:write"), WithReuseGrace(time.Minute))
+	m.consent = &asker{kinds: map[z0.Kind]bool{z0.KindPerson: true}}
+	uid := signed(t, m, "ann@example.com", goodPassword, true)
+	cl := confidential(t, pool)
+	ref, _ := seedFamily(t, m, pool, uid, cl)
+	_, tk2 := refreshAs(t, m, &cl, ref)
+	spentAgo(t, pool, ref, "30 seconds")
+	refreshAs(t, m, &cl, ref)
 	if _, err := m.Verify(context.Background(), str(tk2, "access_token")); err != nil {
 		t.Errorf("revoked inside a long grace: %v", err)
 	}
 }
 
-// Eight refreshes of one token at once: exactly one rotates, the others are refused inside the grace and the family lives.
+// Eight refreshes of one token at once: exactly one rotates, the others are refused, and (a login's family has no grace) the family is ended.
 func TestConcurrentRefresh(t *testing.T) {
 	pool := newDB(t, nil)
 	m := tokModule(t, pool)
@@ -310,11 +311,11 @@ func TestConcurrentRefresh(t *testing.T) {
 	if n := count(t, pool, `SELECT count(*) FROM identity.token WHERE kind = 'refresh'`); n != 2 {
 		t.Errorf("%d refresh rows", n)
 	}
-	if n := count(t, pool, `SELECT count(*) FROM identity.token WHERE revoked_at IS NOT NULL`); n != 0 {
-		t.Errorf("%d revoked rows", n)
+	if n := count(t, pool, `SELECT count(*) FROM identity.token WHERE revoked_at IS NULL`); n != 0 {
+		t.Errorf("%d rows of the family are live", n)
 	}
-	if _, err := m.Verify(context.Background(), str(win.Load().(map[string]any), "access_token")); err != nil {
-		t.Error(err)
+	if _, err := m.Verify(context.Background(), str(win.Load().(map[string]any), "access_token")); err == nil {
+		t.Error("the winner's access token still verifies")
 	}
 }
 

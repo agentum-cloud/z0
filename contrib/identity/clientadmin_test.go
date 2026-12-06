@@ -50,6 +50,31 @@ func TestNoCallerOfTheAPISetsAnElevatingValue(t *testing.T) {
 	}
 }
 
+// A client's way of authenticating (and so whether it is confidential) never changes through the API: a code that /authorize issued to a
+// confidential client without a challenge (PKCE off, which only a confidential client may have) must not be redeemable by whoever holds a
+// public client's id after an edit, and a client id is never reused.
+func TestAClientAuthMethodDoesNotFlip(t *testing.T) {
+	hook := OAuthClient{}.Hook()
+	ctx := context.Background()
+	rec := func(method string) map[string]any {
+		return map[string]any{"redirect_uris": []any{cb}, "kind_ceiling": "agent", "token_endpoint_auth_method": method, "pkce_required": true, "trusted": false, "source": sourceStatic}
+	}
+	for _, kind := range []z0.Kind{z0.KindPerson, z0.KindAgent, z0.KindService} {
+		for _, flip := range [][2]string{{authBasic, authNone}, {authPost, authNone}, {authNone, authBasic}, {authBasic, authPost}} {
+			err := hook(ctx, z0.Request{Op: z0.OpUpdate, Kind: kind, Actor: "x", Old: rec(flip[0])}, rec(flip[1]))
+			if err == nil {
+				t.Errorf("%s: %s to %s was allowed", kind, flip[0], flip[1])
+			}
+		}
+		// an edit that leaves the method alone is not a flip
+		old, n := rec(authBasic), rec(authBasic)
+		n["name"] = "renamed"
+		if err := hook(ctx, z0.Request{Op: z0.OpUpdate, Kind: kind, Actor: "x", Old: old}, n); err != nil {
+			t.Errorf("%s: an edit that keeps the method: %v", kind, err)
+		}
+	}
+}
+
 // TestTheOperatorSetsTheElevatingValuesAndTheGhostsSayOperator uses AddClient and SetClient, the code of z0identity client.
 func TestTheOperatorSetsTheElevatingValuesAndTheGhostsSayOperator(t *testing.T) {
 	pool := newDB(t, nil)

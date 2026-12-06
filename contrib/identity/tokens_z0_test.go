@@ -5,6 +5,9 @@ package identity_test
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -608,8 +611,21 @@ func TestStoredReuseGraceAboveTheCap(t *testing.T) {
 			t.Cleanup(app.Close)
 			r.srv = httptest.NewServer(app)
 			t.Cleanup(r.srv.Close)
-			_, tk := r.user(t, "ann@example.com")
-			form := "grant_type=refresh_token&refresh_token=" + s(tk, "refresh_token")
+			// the grace is an authenticated confidential client's: a family of a client of the operator, made by hand (no code flow here)
+			uid, _ := r.user(t, "ann@example.com")
+			cid, secret, err := identity.AddClient(ctx, r.pool, identity.ClientSpec{Name: "conf", RedirectURIs: []string{"https://app.example.com/cb"}, Scopes: []string{"notes:read", "offline_access"}, Ceiling: "person", Method: "client_secret_post"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var raw [32]byte
+			_, _ = rand.Read(raw[:])
+			rt := "z0rt_" + base64.RawURLEncoding.EncodeToString(raw[:])
+			digest := sha256.Sum256([]byte(rt))
+			if _, err := r.pool.Exec(ctx, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind, client_id)
+				VALUES ($1, gen_random_uuid(), 'refresh', gen_random_uuid(), $2, '{notes:read,offline_access}', ARRAY[$3::text], now(), '{pwd}', now() + interval '1 day', 'person', $4)`, digest[:], uid, resource, cid); err != nil {
+				t.Fatal(err)
+			}
+			form := "grant_type=refresh_token&refresh_token=" + rt + "&client_id=" + cid + "&client_secret=" + secret
 			c, next, _ := r.do(t, "POST", "/auth/token", "", form)
 			if c != 200 {
 				t.Fatalf("refresh: %d %v", c, next)
