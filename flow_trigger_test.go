@@ -264,6 +264,69 @@ func TestManualStartRefusals(t *testing.T) {
 	})
 }
 
+// TestManualStartInputIsASnapshot: the input of a manual start is the starter's read of the record when the run is made; the record edited before
+// the driver gets to the run changes nothing: the steps read the old value.
+func TestManualStartInputIsASnapshot(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		mk1 := `{"stepId":"mk","operationId":"create_refund","requestBody":{"amount":"$input.amount"}}`
+		fid, vid := w.flow("hand", `{"trigger":{"type":"refund.update"},"steps":[`+mk1+`]}`)
+		w.rows(fid)
+		w.activateVersion(vid)
+		rec := w.make("/refunds", `{"amount":7}`)
+		flowDrives = false
+		t.Cleanup(func() { flowDrives = true })
+		code, m := w.call("POST", "/flow_runs", `{"flow_id":"`+fid+`","flow_version_id":"`+vid+`","record_id":"`+rec+`"}`)
+		if code != 201 {
+			t.Fatalf("start: %d %v", code, m)
+		}
+		if w.edit("PATCH", rec, `{"amount":8}`) != 200 { // between the POST and the delivery
+			t.Fatal("edit")
+		}
+		flowDrives = true
+		run := m["id"].(string)
+		if err := (&flowRunner{e: w.app.flow, ctx: w.app.carry(t.Context()), api: w.app.engineAPI, id: run}).drive(); err != nil {
+			t.Fatal(err)
+		}
+		if in, _ := w.run(run)["input"].(map[string]any); in["amount"] != float64(7) {
+			t.Errorf("the input of the run is %v, want the amount the starter read, 7", in)
+		}
+		var made []any
+		for _, r := range w.refunds() {
+			if r["id"] != rec {
+				made = append(made, r["amount"])
+			}
+		}
+		if len(made) != 1 || made[0] != float64(7) {
+			t.Errorf("the step made refunds of %v, want one of 7", made)
+		}
+	})
+}
+
+// TestManualStartBody: the body names the flow, the version and the record (the run's own columns); a version of another flow than the one named is
+// 422. A body with only one of the two ids is answered 400 `required` by core before the Hook: see the handoff.
+func TestManualStartBody(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		fid, vid := w.flow("hand", trigDef(`{"type":"refund.update"}`, "1h"))
+		other, ov := w.flow("other", trigDef(`{"type":"refund.update"}`, "1h"))
+		w.rows(fid)
+		w.activateVersion(vid)
+		w.activateVersion(ov)
+		rec := w.make("/refunds", `{"amount":7}`)
+		start := func(body string) (int, map[string]any) { return w.call("POST", "/flow_runs", body) }
+		if code, m := start(`{"flow_id":"` + fid + `","flow_version_id":"` + ov + `","record_id":"` + rec + `"}`); code != 422 || !strings.Contains(toJSON(m["errors"]), "wrong_flow") {
+			t.Errorf("a version of another flow: %d %v", code, m)
+		}
+		if runs := w.runsOf(fid, 0); len(runs) != 0 || len(w.runsOf(other, 0)) != 0 {
+			t.Errorf("a refused start made a run: %v", runs)
+		}
+		if code, m := start(`{"flow_id":"` + fid + `","flow_version_id":"` + vid + `","record_id":"` + rec + `"}`); code != 201 || m["flow_id"] != fid || m["flow_version_id"] != vid {
+			t.Errorf("both of one flow: %d %v", code, m)
+		}
+	})
+}
+
 func toJSON(x any) string { b, _ := json.Marshal(x); return string(b) }
 
 // TestSelfTriggerNeverFires: a flow whose steps would make its own event is refused at the save; a flow that writes the record its trigger is
