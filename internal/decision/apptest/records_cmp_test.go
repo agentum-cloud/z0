@@ -13,6 +13,7 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/internal/decision"
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // mine is the exists of the actor's own seat in the record's team that satisfies more.
@@ -22,11 +23,12 @@ func mine(more string) string {
 
 func (w *World) rows(res string, rows ...string) {
 	w.T.Helper()
-	c := decision.PlanOf(w.Cat, res, []byte(TableJSON("", rows...)))
-	if len(HealthOf(c)) != 0 {
+	doc := TableJSON("", rows...)
+	if c := decision.PlanOf(w.Cat, res, []byte(doc)); len(HealthOf(c)) != 0 {
 		w.T.Fatalf("health: %v", HealthOf(c))
 	}
-	recRules.Store(res, RuleOf(c))
+	w.Spy(res, nil)
+	w.Put(res, doc)
 }
 
 // sorted is what tok lists, by title in order of title.
@@ -67,18 +69,20 @@ func TestRecordsAnOrderedReferenceIsAnApprovalLimit(t *testing.T) {
 			see := RowJSON("see", "allow", `{"field":"$request.action","in":["get","list","publish"]},{"field":"$actor.direct","eq":true},`+limit)
 			d := Checked(t, w.Cat, "note", TableJSON("", see))
 			evals := map[string]bool{}
-			recRules.Store("note", z0.Rule(func(_ context.Context, rd z0.Reader, req z0.Request) (z0.Decision, error) {
-				if req.Op == z0.OpPatch {
-					r := req
-					r.Op = z0.OpGet
-					a, err := d.Eval(w.Cat, rd, r, decision.Credential{}, req.Old)
-					if err != nil {
-						return z0.Deny(), fmt.Errorf("eval: %v", err)
+			w.Spy("note", func(model.Rule) model.Rule { // the spy answers in place of the table: a patch is allowed after the evaluator is asked
+				return func(_ context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
+					if req.Op == z0.OpPatch {
+						r := req
+						r.Op = z0.OpGet
+						a, err := d.Eval(w.Cat, rd, r, decision.Credential{}, req.Old)
+						if err != nil {
+							return model.Deny(), fmt.Errorf("eval: %v", err)
+						}
+						evals[req.Old["title"].(string)] = a.Allow
 					}
-					evals[req.Old["title"].(string)] = a.Allow
+					return model.Allow(), nil
 				}
-				return z0.Allow(), nil
-			}))
+			})
 			for title, want := range map[string]bool{"a500": true, "a500c": true, "a750": true, "a750c": false, "a1000": false, "anull": false, "b1": false} {
 				if code := w.write("mona", "PATCH", "/notes/"+ids[title], `{"title":"`+title+`"}`); code != 200 {
 					t.Fatalf("patch %s: %d", title, code)
@@ -205,7 +209,7 @@ func TestRecordsTheIDOfARecordIsTheActor(t *testing.T) {
 				t.Fatalf("mona lists %v", got)
 			}
 			// a deny row on an optional reference: a NULL one is denied, whoever the actor is
-			recRules.Store("seat", z0.Rule(recAllow)) // a patch checks the owner it keeps as the actor sees it
+			w.Put("seat", allowAllTable) // a patch checks the owner it keeps as the actor sees it
 			tags := map[string]string{none: w.tag("ann", "/notes/"+none), own: w.tag("ann", "/notes/"+own), other: w.tag("ann", "/notes/"+other)}
 			w.rows("note", RowJSON("all", "allow", `{"field":"$request.action","in":["get","list","patch"]}`),
 				RowJSON("mine", "deny", `{"field":"$request.action","in":["get","list","patch"]},{"field":"owner_id","eq":{"ref":"$actor.id"}}`))

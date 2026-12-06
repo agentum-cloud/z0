@@ -72,6 +72,11 @@ type Options struct {
 // judge is core's judge of every resource: the version in force of the permission table of a resource, read in the transaction of the
 // request, decides; with none, [ErrUngoverned].
 type Judge struct {
+	// Around, when not nil, wraps the rule the judge gives each resource. It is a seam of the tests above the root (set from the callback of
+	// [Assembled], before the root asks for the rules): a test asks the reference evaluator inside the transaction of a request, or lets
+	// requests through while it sets a state up. Production leaves it nil.
+	Around func(resource string, rule model.Rule) model.Rule
+
 	cat    App
 	core   Core
 	tables bool
@@ -126,7 +131,7 @@ type compiledTable struct {
 
 // Rules is the rule of resource: the table in force judges; with none, [ErrUngoverned].
 func (j *Judge) Rules(resource string) model.Rule {
-	return func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
+	rule := func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
 		if activationStep(req) { // judged as the move it is a step of, which the table in force before it allowed
 			return model.Allow(), nil
 		}
@@ -143,6 +148,10 @@ func (j *Judge) Rules(resource string) model.Rule {
 		}
 		return p.answer(rd, in, req, j.CredentialFrom(ctx))
 	}
+	if j.Around != nil {
+		return j.Around(resource, rule)
+	}
+	return rule
 }
 
 // source is the decision table that judges a resource: its name and the id of its version in force.

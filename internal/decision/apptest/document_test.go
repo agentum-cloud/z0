@@ -4,7 +4,6 @@
 package apptest
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -31,11 +30,6 @@ func (Order) Moves() []z0.Move { return []z0.Move{z0.MoveTo("pay", "status", "pa
 
 // Tag keeps no writers.
 type Tag struct{ z0.Schema }
-
-// Policy is the Go rule of an app that has not moved Tag to data: everyone may do everything.
-func (Tag) Policy() z0.Rule {
-	return func(context.Context, z0.Reader, z0.Request) (z0.Decision, error) { return z0.Allow(), nil }
-}
 
 func (Tag) Fields() []z0.Field { return []z0.Field{z0.String("label").MaxLen(20)} }
 

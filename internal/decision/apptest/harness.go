@@ -20,6 +20,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -28,12 +29,18 @@ import (
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/internal/decision"
 	"github.com/agentum-cloud/z0/internal/decision/fixture"
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // assemble is z0.New of schemas and opts, with the judge the root built for the app (nil when it failed before).
 func assemble(schemas []z0.Interface, opts ...z0.Option) (*z0.App, *decision.Judge, error) {
+	return assembleAround(nil, schemas, opts...)
+}
+
+// assembleAround is assemble with around (nil for none) wrapped around the rule the judge gives each resource ([decision.Judge.Around]).
+func assembleAround(around func(string, model.Rule) model.Rule, schemas []z0.Interface, opts ...z0.Option) (*z0.App, *decision.Judge, error) {
 	var j *decision.Judge
-	decision.Assembled = func(built *decision.Judge) { j = built }
+	decision.Assembled = func(built *decision.Judge) { j, built.Around = built, around }
 	defer func() { decision.Assembled = nil }()
 	app, err := z0.New(schemas, opts...)
 	return app, j, err
@@ -270,7 +277,7 @@ func itemVerify(_ context.Context, tok string) (z0.Principal, error) {
 	p := z0.Principal{Actor: tok, Kind: z0.KindPerson, Scopes: []string{"items:read", "items:create", "items:update", "items:delete", "items:submit"}, Audience: []string{itemAud}}
 	switch tok {
 	case worldOwner:
-		p.Scopes = append(p.Scopes, "decisions:read", "decision_versions:read", "decision_versions:create", "decision_versions:activate")
+		p.Scopes = append(p.Scopes, ownerScopes...)
 	case "bob", "cat":
 	case "bot":
 		p.Kind = z0.KindAgent
@@ -290,10 +297,55 @@ type World struct {
 	Recs []map[string]any // the records as the store holds them (Record form)
 
 	decisions map[string]string // the id of the decision of each resource a table was put for
+	spies     *Spies
+}
+
+// Spies wrap the rule the judge gives a resource: a test asks the reference evaluator inside the transaction of each request, beside the
+// compiled table (the judge's own rule, which the spy calls and answers with).
+type Spies struct{ m sync.Map } // resource -> func(next model.Rule) model.Rule
+
+// Around is the [decision.Judge.Around] of an app whose resources the spies wrap.
+func (s *Spies) Around(resource string, rule model.Rule) model.Rule {
+	return func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
+		if w, ok := s.m.Load(resource); ok {
+			return w.(func(model.Rule) model.Rule)(rule)(ctx, rd, req)
+		}
+		return rule(ctx, rd, req)
+	}
+}
+
+// Spy has wrap asked beside the rule of res from now on (nil: no more); wrap gets the judge's rule and returns the one that answers.
+func (w *World) Spy(res string, wrap func(next model.Rule) model.Rule) {
+	if wrap == nil {
+		w.spies.m.Delete(res)
+		return
+	}
+	w.spies.m.Store(res, wrap)
+}
+
+// serve is z0.New of schemas and opts served by httptest, with the spies of the world it returns; the catalogue is the app's.
+func serve(t *testing.T, schemas []z0.Interface, opts ...z0.Option) *World {
+	t.Helper()
+	w := &World{T: t, spies: &Spies{}}
+	app, _, err := assembleAround(w.spies.Around, schemas, opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+	ts := httptest.NewServer(app)
+	t.Cleanup(ts.Close)
+	if w.Cat, err = appOf(schemas); err != nil {
+		t.Fatal(err)
+	}
+	w.url = ts.URL
+	return w
 }
 
 // worldOwner owns the tables of a world: the token "ann" holds the scopes of the decision resources besides those of items.
 const worldOwner = "ann"
+
+// ownerScopes are the scopes the owner of a world's tables holds to put one in force: read the decision, create a version, activate it.
+var ownerScopes = []string{"decisions:read", "decision_versions:read", "decision_versions:create", "decision_versions:activate"}
 
 // seedAllow is the option that has every request of the resources res allowed when a world starts, and a decision for each, which Put finds.
 func seedAllow(res ...string) z0.Option {
@@ -317,18 +369,7 @@ func newWorldWith(t *testing.T, store string, verify z0.Verifier) *World {
 	} else {
 		itemDB(t)
 	}
-	app, err := z0.New([]z0.Interface{fixture.Item{}}, opts...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(app.Close)
-	ts := httptest.NewServer(app)
-	t.Cleanup(ts.Close)
-	cat, err := appOf([]z0.Interface{fixture.Item{}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return &World{T: t, url: ts.URL, Cat: cat}
+	return serve(t, []z0.Interface{fixture.Item{}}, opts...)
 }
 
 //go:embed testdata/fixture.sql

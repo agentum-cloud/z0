@@ -19,6 +19,7 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/internal/decision"
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // ruledApp is an app of the decision tables under the real judge. While open is set every request is let through: the only way to put the first
@@ -49,16 +50,14 @@ func newJudgedBy(t *testing.T, tokens func(context.Context, string) (z0.Principa
 			next.ServeHTTP(w, r)
 		})
 	}
-	var j *decision.Judge
-	app, j, err := assemble(schemas, append(opts, z0.InMemory(), z0.WithAuth(aud, tokens, "https://idp.test"), z0.WithMiddleware(asking),
-		z0.WithRules(func(resource string) z0.Rule {
-			return func(ctx context.Context, rd z0.Reader, req z0.Request) (z0.Decision, error) {
-				if open.Load() {
-					return z0.Allow(), nil
-				}
-				return j.Rules(resource)(ctx, rd, req)
+	app, j, err := assembleAround(func(_ string, rule model.Rule) model.Rule {
+		return func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
+			if open.Load() {
+				return model.Allow(), nil
 			}
-		}))...)
+			return rule(ctx, rd, req)
+		}
+	}, schemas, append(opts, z0.InMemory(), z0.WithAuth(aud, tokens, "https://idp.test"), z0.WithMiddleware(asking))...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,7 +263,7 @@ func TestAllowedOfARecordNotStored(t *testing.T) {
 	a.want(403, "DELETE", "/refunds/"+big, "", `"row":"default"`)
 }
 
-// no table, no operation: reads too; a resource with a Go Policy and no table is judged by its Policy (the bridge).
+// no table, no operation: reads too.
 func TestNoTableClosed(t *testing.T) {
 	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}, openToAll{}})
 	if err != nil {
@@ -282,28 +281,11 @@ func TestNoTableClosed(t *testing.T) {
 		a.want(403, "GET", r, "")
 		a.want(403, "POST", r, body)
 	}
-	// an app that wires decision tables: a resource with no table in force is closed, whatever its Go Policy says
+	// a resource with no table in force is closed
 	a.want(403, "GET", "/open_to_alls", "")
 	a.want(403, "POST", "/open_to_alls", `{}`)
 	a.want(403, "GET", "/decision_versions", "")
 	a.want(403, "GET", "/decision_approvals", "")
-}
-
-// the bridge until the Go rules are gone (S32): in an app that wires no decision tables, a resource is judged by its own Policy, and
-// one with none is closed.
-func TestNoTablesWiredBridge(t *testing.T) {
-	app, err := z0.New([]z0.Interface{Refund{}, openToAll{}}, z0.InMemory(), z0.WithAuth(aud, verify, "https://idp.test"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(app.Close)
-	ts := httptest.NewServer(app)
-	t.Cleanup(ts.Close)
-	a := decisionsAPI{t, ts.URL}
-	a.want(200, "GET", "/open_to_alls", "")
-	a.want(201, "POST", "/open_to_alls", `{}`)
-	a.want(403, "GET", "/refunds", "")
-	a.want(403, "POST", "/decisions", `{"name":"x"}`)
 }
 
 // a decision whose version is in force is not deleted (409): its version names it and is never deleted while in force, so a delete
@@ -321,10 +303,6 @@ func TestActiveDecisionNotDeleted(t *testing.T) {
 type openToAll struct{ z0.Schema }
 
 func (openToAll) Fields() []z0.Field { return []z0.Field{z0.String("note").Optional()} }
-
-func (openToAll) Policy() z0.Rule {
-	return func(context.Context, z0.Reader, z0.Request) (z0.Decision, error) { return z0.Allow(), nil }
-}
 
 // deploy takes a field out of the running catalogue, as a deploy that drops it would, and forgets what was compiled.
 func (a ruledApp) deploy(resource, field string) {

@@ -44,15 +44,23 @@ func Compile(cat App, res model.Resource, t Table) *Plan {
 
 // Decide answers one request: the scope the request leaves open. What reads the request alone ($request, $actor, the writers) is judged
 // here, once; what reads the record is the filter of the scope, joined by z0.Unless so that a NULL on a deny cell denies.
-func (p *Plan) Decide(req model.Request, cr Credential) (model.Decision, Trace, error) {
+func (p *Plan) Decide(req model.Request, cr Credential) (Answer, Trace, error) {
 	f, all, ok, tr, err := p.Scope(req, cr)
 	switch {
 	case err != nil || !ok:
-		return model.Deny(), tr, err
+		return Answer{}, tr, err
 	case all:
-		return model.Allow(), tr, nil
+		return Answer{Allowed: true, All: true}, tr, nil
 	}
-	return model.Allow(f), tr, nil
+	return Answer{Allowed: true, Scope: f}, tr, nil
+}
+
+// An Answer is what a plan says of a request before any record is read: Allowed is false for a refusal; All says every record passes; else
+// Scope is what a record must satisfy (the zero Cond for a refusal and for All). It is the engine's own answer type, which Plan.Decide
+// and the tests of the plan share.
+type Answer struct {
+	Allowed, All bool
+	Scope        model.Cond
 }
 
 // Mask is the field mask the judge gives req when its scope allows ([Plan.mask]).

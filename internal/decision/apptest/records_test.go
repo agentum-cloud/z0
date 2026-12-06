@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
@@ -46,7 +45,9 @@ func (Seat) Indexes() []z0.Index { return []z0.Index{z0.Fields("team_id")} } // 
 func recVerify(_ context.Context, tok string) (z0.Principal, error) {
 	p := z0.Principal{Actor: tok, Kind: z0.KindPerson, Audience: []string{itemAud, itemAud + "/mcp"}}
 	switch tok {
-	case "mona", "ann", "bob":
+	case worldOwner:
+		p.Scopes = ownerScopes
+	case "mona", "bob":
 	case "viabot": // mona, through an agent
 		p.Actor, p.Via = "mona", "bot"
 	default:
@@ -65,18 +66,7 @@ func newRecWorld(t *testing.T, store string) *World {
 	} else {
 		itemDBWith(t, "testdata/records.sql")
 	}
-	app, err := z0.New([]z0.Interface{Note{}, Seat{}}, opts...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(app.Close)
-	ts := httptest.NewServer(app)
-	t.Cleanup(ts.Close)
-	cat, err := appOf([]z0.Interface{Note{}, Seat{}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return &World{T: t, url: ts.URL, Cat: cat}
+	return serve(t, []z0.Interface{Note{}, Seat{}}, opts...)
 }
 
 // teamRow lets an active seat of the record's own team do the actions.
@@ -319,7 +309,7 @@ func TestRecordsADirectActorIsOneWhoseChainIsEmpty(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return reflect.DeepEqual(d, z0.Allow()) // no record cell: the answer is all or nothing
+		return d.Allowed && d.All // no record cell: the answer is all or nothing
 	}
 	direct := build("allow", `{"field":"$actor.direct","eq":true}`)
 	indirect := build("allow", `{"field":"$actor.direct","eq":false}`)
@@ -342,7 +332,7 @@ func TestRecordsADirectActorIsOneWhoseChainIsEmpty(t *testing.T) {
 	// a deny row on "not direct" fires on no actor too (NULL fires a deny)
 	deny := build("deny", `{"field":"$actor.direct","eq":false}`)
 	d, _, _ := deny.Decide(z0.Request{Resource: "note", Op: z0.OpGet}, decision.Credential{})
-	if reflect.DeepEqual(d, z0.Allow()) {
+	if d.Allowed && d.All {
 		t.Error("a deny row on direct eq false lets the request with no actor through")
 	}
 }

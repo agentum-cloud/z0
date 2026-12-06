@@ -4,7 +4,6 @@
 package apptest
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -21,7 +20,6 @@ type Locker struct{ z0.Schema }
 func (Locker) Fields() []z0.Field {
 	return []z0.Field{z0.String("team_id").MaxLen(20).Optional(), z0.String("pin").MaxLen(20).Optional().Secret()}
 }
-func (Locker) Policy() z0.Rule { return recAllow }
 
 // nestedMember is the world of a nested exists: an active seat of the actor, and inside it a second exists whose reference names a team.
 func nestedMember(inner string) string {
@@ -74,16 +72,12 @@ func TestRecordsANestedReferenceCannotGrantAccessToARecordOfAnotherTeam(t *testi
 				RowJSON("members", "allow", nestedMember(`{"field":"team_id","eq":{"ref":"$record.team_id"}},{"field":"user","eq":"boss"}`)))); err == nil {
 				t.Fatal("the document is accepted")
 			}
-			recRules.Store("note", z0.Rule(recDeny))
+			w.Put("note", closedTable)
 			if code, out := w.Call("mona", "GET", "/notes/"+n1, ""); code == 200 {
 				t.Fatalf("mona reads a note of team Z: %s", out)
 			}
 		})
 	}
-}
-
-func recDeny(_ context.Context, _ z0.Reader, _ z0.Request) (z0.Decision, error) {
-	return z0.Deny(), nil
 }
 
 func TestRecordsAReferenceToASecretFieldIsToldItIsSecret(t *testing.T) {
@@ -124,7 +118,7 @@ func TestRecordsTheActorIdMayBeInAListOfConstantIds(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return fmt.Sprint(d) == fmt.Sprint(z0.Allow())
+		return d.Allowed && d.All
 	}
 	in := build("allow", `{"field":"$actor.id","in":["mona","ann"]}`)
 	for actor, want := range map[string]bool{"mona": true, "ann": true, "bob": false, "": false} { // no actor: NULL, folded
@@ -173,7 +167,7 @@ func TestRecordsTheSystemPrincipalHasNoActorForDirect(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if fmt.Sprint(got) == fmt.Sprint(z0.Allow()) {
+		if got.Allowed && got.All {
 			t.Errorf("a system request, which has no actor, meets direct eq %s", eq)
 		}
 	}

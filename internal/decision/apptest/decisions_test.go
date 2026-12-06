@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 type Refund struct{ z0.Schema }
@@ -41,9 +42,10 @@ func newDecisions(t *testing.T, more ...z0.Interface) decisionsAPI {
 	if err != nil {
 		t.Fatal(err)
 	}
-	all := func(context.Context, z0.Reader, z0.Request) (z0.Decision, error) { return z0.Allow(), nil }
-	app, err := z0.New(schemas, z0.InMemory(), z0.WithAuth(aud, verify, "https://idp.test"),
-		z0.WithRules(func(string) z0.Rule { return all }))
+	all := func(string, model.Rule) model.Rule {
+		return func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Allow(), nil }
+	}
+	app, _, err := assembleAround(all, schemas, z0.InMemory(), z0.WithAuth(aud, verify, "https://idp.test"))
 	if err != nil {
 		t.Fatal(err)
 	}
