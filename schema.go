@@ -198,11 +198,8 @@ func resourceOf(s Interface) (model.Resource, where, error) {
 	}
 	if p, ok := v.(interface{ Public() []Op }); ok {
 		r.Public = slices.Clone(p.Public())
-		switch {
-		case len(r.Public) == 0:
+		if len(r.Public) == 0 {
 			errs = append(errs, w.at("", fmt.Sprintf("resource %q: Public() names no operation: drop the method, or name OpGet, OpList or both", r.Name)))
-		case r.Policy == nil:
-			errs = append(errs, w.at("", fmt.Sprintf("resource %q: Public() needs a Policy(): the rule says which records a visitor sees", r.Name)))
 		}
 		for _, op := range r.Public {
 			if op != OpGet && op != OpList {

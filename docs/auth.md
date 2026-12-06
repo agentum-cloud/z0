@@ -144,10 +144,11 @@ A public blog or catalog has readers with no token. `z0.WithAnonymous()` lets a 
 resource has made public, and nothing else. A request gets there only when both keys say yes:
 
 1. The app's key: `z0.WithAnonymous()`. It needs `WithAuth`.
-2. The resource's key: a method `Public() []z0.Op` that names `z0.OpGet`, `z0.OpList` or both, and a `Policy()`.
+2. The resource's key: a method `Public() []z0.Op` that names `z0.OpGet`, `z0.OpList` or both; the resource's table then says which records a visitor reads, by rows on
+   `$request.anonymous` (a resource with no table is closed to a visitor, as to everyone).
 
 `New` and `Run` (exit 2) refuse `WithAnonymous` without `WithAuth`, an app with `WithAnonymous` and no resource that declares `Public()`, and a
-`Public()` that is empty, names any operation but `OpGet` and `OpList`, or sits on a resource with no `Policy()`.
+`Public()` that is empty or names any operation but `OpGet` and `OpList`.
 
 The visitor is a marker a rule can see: `Request.Anonymous` is true, `Request.Actor` is `""` and there is no `Principal`. The empty actor alone
 cannot tell a visitor from an app that has no middleware, so a rule reads `Anonymous`. The rule decides which records a visitor sees, as for any

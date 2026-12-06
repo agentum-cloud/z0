@@ -20,28 +20,19 @@ func (Article) Fields() []Field {
 	return []Field{String("title").MaxLen(50), String("status").MaxLen(20), String("author").MaxLen(20)}
 }
 func (Article) Public() []Op { return []Op{OpGet, OpList} }
-func (Article) Policy() Rule {
-	return func(ctx context.Context, _ Reader, req Request) (Decision, error) {
-		if req.Anonymous {
-			return Allow(Eq("status", "published")), nil
-		}
-		if _, ok := PrincipalFrom(ctx); !ok {
-			return Deny(), nil
-		}
-		if req.Op == OpGet || req.Op == OpList {
-			return Allow(Any(Eq("status", "published"), Eq("author", req.Actor))), nil
-		}
-		return Allow(), nil
-	}
-}
 
-// Memoir allows everyone and declares no Public: a visitor must not reach it.
+// articleRows: a visitor reads the published articles; an actor reads those and their own, and writes.
+const articleRows = `[{"key":"visitor-published","when":{"all":[{"field":"$request.anonymous","eq":true},{"field":"$request.action","in":["get","list"]},` +
+	`{"field":"status","eq":"published"}]},"then":{"effect":"allow"}},` +
+	`{"key":"reader","when":{"all":[{"field":"$actor.present","eq":true},{"field":"$request.action","in":["get","list"]},` +
+	`{"any":[{"field":"status","eq":"published"},{"field":"author","eq":{"ref":"$actor.id"}}]}]},"then":{"effect":"allow"}},` +
+	`{"key":"writer","when":{"all":[{"field":"$actor.present","eq":true},{"field":"$request.action","in":["create","update","patch","delete","restore"]}]},` +
+	`"then":{"effect":"allow"}}]`
+
+// Memoir allows everyone (the allow-all row) and declares no Public: a visitor must not reach it.
 type Memoir struct{ Schema }
 
 func (Memoir) Fields() []Field { return []Field{String("text").MaxLen(50)} }
-func (Memoir) Policy() Rule {
-	return func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
-}
 
 func anonBlog(t *testing.T, opts ...Option) *authFixture {
 	t.Helper()
@@ -176,35 +167,24 @@ func TestAnonymousIsRefusedAtStartWhenItDoesNothing(t *testing.T) {
 			t.Errorf("%s: started", name)
 		}
 	}
-	for name, s := range map[string]Interface{"Public with no rule": PublicNoRule{}, "Public names a write": PublicWrite{}, "Public names nothing": PublicEmpty{}, "Public of the wrong type": PublicWrong{}, "Public names a get and a delete": PublicMixed{}} {
+	for name, s := range map[string]Interface{"Public names a write": PublicWrite{}, "Public names nothing": PublicEmpty{}, "Public of the wrong type": PublicWrong{}, "Public names a get and a delete": PublicMixed{}} {
 		if _, err := resources([]Interface{s}); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
 }
 
-type PublicNoRule struct{ Schema }
-
-func (PublicNoRule) Fields() []Field { return []Field{String("a").MaxLen(5)} }
-func (PublicNoRule) Public() []Op    { return []Op{OpGet} }
-
 type PublicWrite struct{ Memoir }
 
 func (PublicWrite) Public() []Op { return []Op{OpCreate} }
 
-// Sealed is Public but its rule refuses a visitor: the answer is the 401 of a request without a token, not a 403.
+// Sealed is Public but its table refuses a visitor: the answer is the 401 of a request without a token, not a 403.
 type Sealed struct{ Schema }
 
 func (Sealed) Fields() []Field { return []Field{String("a").MaxLen(5)} }
 func (Sealed) Public() []Op    { return []Op{OpList} }
-func (Sealed) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		if req.Anonymous {
-			return Deny(), nil
-		}
-		return Allow(), nil
-	}
-}
+
+const sealedRows = `[{"key":"no-visitor","when":{"field":"$request.anonymous","eq":false},"then":{"effect":"allow"}}]`
 
 type PublicEmpty struct{ Memoir }
 
@@ -236,14 +216,8 @@ type Chest struct{ Schema }
 
 func (Chest) Fields() []Field { return []Field{String("name").MaxLen(20), String("pin").Secret()} }
 func (Chest) Public() []Op    { return []Op{OpGet, OpList} }
-func (Chest) Policy() Rule {
-	return func(ctx context.Context, _ Reader, req Request) (Decision, error) {
-		if _, ok := PrincipalFrom(ctx); req.Anonymous || ok {
-			return Allow(), nil
-		}
-		return Deny(), nil
-	}
-}
+
+const chestRows = `[{"key":"visitor-or-actor","when":{"any":[{"field":"$request.anonymous","eq":true},{"field":"$actor.present","eq":true}]},"then":{"effect":"allow"}}]`
 
 func TestAVisitorCannotReadOrProbeASecret(t *testing.T) {
 	f := newAuth(t, nil, []Interface{Chest{}}, WithAnonymous())
@@ -320,9 +294,6 @@ type Leaflet struct{ Schema }
 func (Leaflet) Fields() []Field { return []Field{String("title").MaxLen(20)} }
 func (Leaflet) Edges() []Edge   { return []Edge{To("memoir", Memoir{})} }
 func (Leaflet) Public() []Op    { return []Op{OpGet, OpList} }
-func (Leaflet) Policy() Rule {
-	return func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
-}
 
 func TestAVisitorsExpandChecksTheTargetsOwnPublic(t *testing.T) {
 	f := anonBlog(t)
@@ -452,26 +423,21 @@ func TestAWriteWithNoWriteHeaderIsFixedToo(t *testing.T) {
 	}
 }
 
-// strictVisitor allows everything and refuses a visitor that is not what the docs promise: Request.Actor "" and no Principal.
-func strictVisitor(ctx context.Context, _ Reader, req Request) (Decision, error) {
-	if _, ok := PrincipalFrom(ctx); req.Anonymous && (ok || req.Actor != "") {
-		return Deny(), nil
-	}
-	return Allow(), nil
-}
+// strictVisitorRows allow everything and refuse a visitor that is not what the docs promise: no actor (the "no Principal" half
+// tested the Go Rule API and goes with S32).
+const strictVisitorRows = `[{"key":"visitor-has-no-actor","when":{"all":[{"field":"$request.anonymous","eq":true},{"field":"$actor.id","ne":null}]},` +
+	`"then":{"effect":"deny"}},` + allowRow + `]`
 
 // Rack is Public for list only, Plate for get only: the two are told apart by a visitor.
 type Rack struct{ Schema }
 
 func (Rack) Fields() []Field { return []Field{String("a").MaxLen(5)} }
 func (Rack) Public() []Op    { return []Op{OpList} }
-func (Rack) Policy() Rule    { return strictVisitor }
 
 type Plate struct{ Schema }
 
 func (Plate) Fields() []Field { return []Field{String("a").MaxLen(5)} }
 func (Plate) Public() []Op    { return []Op{OpGet} }
-func (Plate) Policy() Rule    { return strictVisitor }
 
 func TestAVisitorGetsOnlyTheOperationThatPublicNames(t *testing.T) {
 	f := newAuth(t, nil, []Interface{Rack{}, Plate{}}, WithAnonymous())
@@ -484,7 +450,7 @@ func TestAVisitorGetsOnlyTheOperationThatPublicNames(t *testing.T) {
 		return rec.ID
 	}
 	rack, plate := id("/racks"), id("/plates")
-	// the visitor's Request.Actor is "" and it has no Principal: strictVisitor refuses it otherwise, so a 200 proves both
+	// the visitor has no actor: strictVisitorRows refuse it otherwise, so a 200 proves it
 	for path, want := range map[string]int{
 		"/racks": 200, "/racks/" + rack: 401,
 		"/plates/" + plate: 200, "/plates": 401,

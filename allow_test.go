@@ -37,7 +37,8 @@ func init() {
 	for _, s := range []Interface{Order{}, Voucher{}, VoucherLine{}, Tuned{}, Gauge{}, Driver{}, Counter{}, Chit{}, Berth{}, Sku{}, Shipment{},
 		Quote{}, QuoteLine{}, Note{}, Strongbox{}, Sale{}, Invoice{}, Hooked{}, Ovr{}, Spy{}, Pinned{}, Pairing{}, Counted{}, Contract{}, Cart{},
 		CartLine{}, Bundle{}, Wrong{}, StrictWrong{}, Customer{}, Strongroom{}, Relay{}, RelayLeg{}, Swallow{}, Claim{}, Peek{},
-		Plain{}, Stamped{}, Forgetful{}, Dept{}, DeptLink{}, Transfer{}, StaleSeal{}, Journal{}, Deal{}, Filer{}, Purchase{}, Steered{}, Cellar{}, Deed{}, Jotting{}} {
+		Plain{}, Stamped{}, Forgetful{}, Dept{}, DeptLink{}, Transfer{}, StaleSeal{}, Journal{}, Deal{}, Filer{}, Purchase{}, Steered{}, Cellar{}, Deed{}, Jotting{},
+		Memoir{}, Leaflet{}} {
 		rowsOf[reflect.TypeOf(s)] = "[" + allowRow + "]"
 	}
 	spyOf[reflect.TypeOf(Journal{})] = journalSpy   // actions_test
@@ -58,6 +59,11 @@ func init() {
 			`{"field":"$request.action","in":["create","update","patch","delete","restore"]}]},"then":{"effect":"deny"}},` + allowRow + `]`},
 		{Verdict{}, verdictRows}, // allowed_test
 		{Portal{}, portalRows},   // allowed_test
+		{Article{}, articleRows}, // anonymous_test, the visitor's read a row on $request.anonymous (S25)
+		{Sealed{}, sealedRows},
+		{Chest{}, chestRows},
+		{Rack{}, strictVisitorRows},
+		{Plate{}, strictVisitorRows},
 		{Ledger2{}, `[{"key":"new-out-of-tree","when":{"all":[{"field":"$new.status","ne":null},{"field":"$new.status","eq":"approved"}]},"then":{"effect":"deny"}},` + // part_test
 			allowRow + `]`}} {
 		rowsOf[reflect.TypeOf(t.of)] = t.rows
