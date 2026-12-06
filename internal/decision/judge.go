@@ -135,7 +135,7 @@ func (j *Judge) Rules(resource string) model.Rule {
 		case err != nil:
 			return model.Deny(), err
 		case p == nil || p.Closed != "": // no table in force: closed
-			return model.Deny(), nil
+			return model.Undecided(model.Deny()), nil
 		}
 		return p.answer(rd, in, req, j.CredentialFrom(ctx))
 	}
@@ -267,11 +267,12 @@ var stepped = []string{"pwd", "otp", "mfa"}
 // with one fact changed at a time: amr `pwd otp mfa`, then a login of age 0, then both. The first that allows makes the refusal the 401
 // challenge that asks for it; none: the plain 403. The re-ask only reads.
 func (p *Plan) refuse(in source, req model.Request, cr Credential, holds func(model.Cond) (bool, error)) (model.Decision, error) {
-	row, code, err := p.refusal(req, cr, holds)
+	row, code, undecided, err := p.refusal(req, cr, holds)
 	if err != nil {
 		return model.Deny(), err
 	}
 	d := in.refuse(row, code)
+	model.WhyOf(d).Undecided = undecided
 	if code != model.CodeRefused || len(cr.AMR) == 0 {
 		return d, nil
 	}
@@ -374,10 +375,11 @@ func givers(as []match, name string) []match {
 
 // refusal names the row that refused, in the order of the table: a deny row that is true; else one that cannot be judged; else, when no
 // allow row is true, one of them that cannot be judged; else the default. A row on the record is judged by holds (nil: no record).
-func (p *Plan) refusal(req model.Request, cr Credential, holds func(model.Cond) (bool, error)) (row, code string, err error) {
+// undecided says no row decided: a row could not be judged, or no allow row is true and no deny row is (the default).
+func (p *Plan) refusal(req model.Request, cr Credential, holds func(model.Cond) (bool, error)) (row, code string, undecided bool, err error) {
 	as, ds, _, _, err := p.Gather(req, cr)
 	if err != nil {
-		return "", "", err
+		return "", "", false, err
 	}
 	judged := func(m match) (model.Tri, error) {
 		if m.row.when == nil {
@@ -395,28 +397,28 @@ func (p *Plan) refusal(req model.Request, cr Credential, holds func(model.Cond) 
 	for _, m := range ds {
 		v, err := judged(m)
 		if err != nil || v == model.TriTrue {
-			return m.row.key, model.CodeRefused, err
+			return m.row.key, model.CodeRefused, false, err
 		}
 		if v == model.TriUnknown && unknown == "" {
 			unknown = m.row.key
 		}
 	}
 	if unknown != "" {
-		return unknown, model.CodeUndetermined, nil
+		return unknown, model.CodeUndetermined, true, nil
 	}
 	for _, m := range as {
 		v, err := judged(m)
 		if err != nil || v == model.TriTrue { // an allow row is true: what refuses is the fields it gives, or the new record
-			return rowDefault, model.CodeRefused, err
+			return rowDefault, model.CodeRefused, false, err
 		}
 		if v == model.TriUnknown && unknown == "" {
 			unknown = m.row.key
 		}
 	}
 	if unknown != "" {
-		return unknown, model.CodeUndetermined, nil
+		return unknown, model.CodeUndetermined, true, nil
 	}
-	return rowDefault, model.CodeRefused, nil
+	return rowDefault, model.CodeRefused, true, nil
 }
 
 // untabled are the resources of the app that no table in force rules, sorted: what a start that wires the tables names as closed. It

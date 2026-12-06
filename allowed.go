@@ -18,6 +18,11 @@ import (
 // ErrForbidden matches the error of a question [Allowed] answers no to: errors.Is(err, z0.ErrForbidden) (Experimental).
 var ErrForbidden = model.ErrForbidden
 
+// ErrUndetermined matches the error of a question [Allowed] answers no to because no row of the table in force decided it (the rows say
+// nothing of the request, or one could not be computed), or because the resource has no table in force: errors.Is(err, z0.ErrUndetermined).
+// Such an error matches [ErrForbidden] too; one that a deny row caused matches [ErrForbidden] only (Experimental).
+var ErrUndetermined = model.ErrUndetermined
+
 // Allowed asks whether the rules of the app allow req by p, as they would judge a real request of p, and answers only that: nil for yes,
 // an error that matches [ErrForbidden] for no, and any other error (the database's, a context of a hook that has returned) for "could not
 // ask", which is never a yes (Experimental). It executes nothing and returns no context, so p never becomes the actor
@@ -41,7 +46,7 @@ var ErrForbidden = model.ErrForbidden
 // asks so). An empty Actor with anything else set, an invalid Actor, a resource that does not exist or has no rule, a context that is not one of an app, and a rule that fails all refuse:
 // the answer is never yes by default: the errors are an error that matches [ErrForbidden] (the rules say no, or the question cannot be asked
 // as a real request), the database's error (the transaction may be run again by the Store) and the error of a Hook's context that has
-// returned; only nil is a yes, and the caller treats every other error as "not allowed", ErrForbidden being the only one that says the rules refused. The rule meets p in a context made for the question: marked, so that no request, handler api or
+// returned; only nil is a yes, and the caller treats every other error as "not allowed", ErrForbidden being the only one that says the rules refused ([ErrUndetermined] says, besides, that no row decided: a deny row's refusal does not match it). The rule meets p in a context made for the question: marked, so that no request, handler api or
 // mcp command runs from it as p, and with no Reader and no Writer of a hook. A refusal holds no rule text and no row. Inside a [Hook] it reads through the transaction of the
 // write (a rule's Exists sees the rows the write sees) and writes nothing; anywhere else it reads in a snapshot of its own.
 //
