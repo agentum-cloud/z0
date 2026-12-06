@@ -117,7 +117,7 @@ func (tx *memTx) Retry(id, handler, runner string, due time.Time, lastErr string
 	if !ok {
 		return false, err
 	}
-	m.Status, m.Due, m.ClaimedBy, m.ClaimedUntil, m.LastError = model.MsgPending, due, "", time.Time{}, lastErr
+	m.Status, m.Due, m.ClaimedBy, m.ClaimedUntil, m.LastError = model.MsgPending, due, "", time.Time{}, model.HandlerError(lastErr)
 	tx.put(m)
 	return true, nil
 }
@@ -138,7 +138,7 @@ func (tx *memTx) Bury(id, handler, runner, lastErr string) (bool, error) {
 	if !ok {
 		return false, err
 	}
-	m.Status, m.ClaimedBy, m.ClaimedUntil, m.LastError = model.MsgDead, "", time.Time{}, lastErr
+	m.Status, m.ClaimedBy, m.ClaimedUntil, m.LastError = model.MsgDead, "", time.Time{}, model.HandlerError(lastErr)
 	tx.put(m)
 	return true, nil
 }

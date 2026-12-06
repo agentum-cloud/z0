@@ -174,7 +174,7 @@ func (tx *pgTx) Done(id, handler, _ string) (bool, error) {
 }
 
 func (tx *pgTx) Retry(id, handler, runner string, due time.Time, lastErr string) (bool, error) {
-	return tx.finish(`status = 'pending', due_at = $1, last_error = $2`, id, handler, runner, due, lastErr)
+	return tx.finish(`status = 'pending', due_at = $1, last_error = $2`, id, handler, runner, due, model.HandlerError(lastErr))
 }
 
 // Wait gives the attempt of the claim back: the handler asked to be called again at due, which is no failure.
@@ -183,7 +183,7 @@ func (tx *pgTx) Wait(id, handler, runner string, due time.Time) (bool, error) {
 }
 
 func (tx *pgTx) Bury(id, handler, runner, lastErr string) (bool, error) {
-	return tx.finish(`status = 'dead', last_error = $1`, id, handler, runner, lastErr)
+	return tx.finish(`status = 'dead', last_error = $1`, id, handler, runner, model.HandlerError(lastErr))
 }
 
 func (tx *pgTx) Message(id, handler string) (model.Message, bool, error) {

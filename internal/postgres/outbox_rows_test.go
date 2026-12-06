@@ -4,6 +4,8 @@
 package postgres_test
 
 import (
+	"context"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -12,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/outbox"
 	"github.com/agentum-cloud/z0/internal/postgres"
 	"github.com/agentum-cloud/z0/internal/storetest"
 )
@@ -247,6 +250,50 @@ func TestAMatchFailedRowIsNeverDeliverable(t *testing.T) {
 	}
 	if m, ok := claim(); ok {
 		t.Fatalf("a pending match_failed row was claimed: %+v", m)
+	}
+}
+
+// A handler whose error reads exactly match_failed must not make its own row undeliverable: Retry and Bury keep the text with a prefix, so only
+// z0.Wrote writes the sentinel. The row stays claimable after the retry, and the page's requeue of dead rows runs it again after the burial.
+func TestAHandlerErrorNamedMatchFailedIsNotTheSentinel(t *testing.T) {
+	s := newStore(t, storetest.Resources()).(*postgres.Store)
+	now := time.Now().UTC().Add(time.Hour) // ahead of the clock of the database, as in the test above
+	m := model.Message{Handler: "h", Event: model.Event{ID: model.NewID(), Resource: "order", RecordID: model.NewID(), Op: model.OpCreate, Version: 1, At: now.Add(-2 * time.Hour)}}
+	if err := s.Do(t.Context(), func(tx model.Tx) error { return tx.Enqueue(m) }); err != nil {
+		t.Fatal(err)
+	}
+	r := outbox.New(s, "h", func(context.Context, model.Message) error { return errors.New(model.MatchFailedError) })
+	r.Max, r.Now = 2, func() time.Time { return now }
+	last := func() (got model.Message) {
+		t.Helper()
+		if err := s.View(t.Context(), func(tx model.Tx) (err error) { got, _, err = tx.Message(m.ID, "h"); return err }); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	const want = "handler: " + model.MatchFailedError
+	if worked, err := r.Step(t.Context()); !worked || err != nil {
+		t.Fatalf("first step: %v %v", worked, err)
+	}
+	if got := last(); got.Status != model.MsgPending || got.LastError != want {
+		t.Fatalf("after the retry: %+v, want pending with last_error %q", got, want)
+	}
+	now = now.Add(time.Hour) // past the retry's due time: the row is claimed again, so it is claimable
+	if worked, err := r.Step(t.Context()); !worked || err != nil {
+		t.Fatalf("second step: %v %v", worked, err)
+	}
+	if got := last(); got.Status != model.MsgDead || got.LastError != want {
+		t.Fatalf("after the burial: %+v, want dead with last_error %q", got, want)
+	}
+	all, err := os.ReadFile("testdata/requeue-dead.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RunForTest(t.Context(), func(tx pgx.Tx) error { _, err := tx.Exec(t.Context(), string(all)); return err }); err != nil {
+		t.Fatal(err)
+	}
+	if got := last(); got.Status != model.MsgPending {
+		t.Errorf("the page's requeue left the buried row %s: a handler error must not be the sentinel", got.Status)
 	}
 }
 

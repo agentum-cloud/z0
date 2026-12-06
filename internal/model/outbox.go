@@ -25,6 +25,15 @@ const (
 // a message: the Match is the handler's filter, so every Store's Claim leaves a row with this last_error, whatever its status.
 const MatchFailedError = "match_failed"
 
+// HandlerError is the last_error a Store keeps for the failure a handler reported (Retry, Bury): the text of the failure, except that the
+// exact sentinel is prefixed, so that only z0.Wrote can write MatchFailedError and a handler cannot make its own row undeliverable.
+func HandlerError(s string) string {
+	if s == MatchFailedError {
+		return "handler: " + s
+	}
+	return s
+}
+
 // OutboxTable is the table of the outbox. It exists only in an app that registered a handler: Realm, DDL, Drift and
 // the PostgreSQL Store take it as an extra table.
 var OutboxTable = Table{
