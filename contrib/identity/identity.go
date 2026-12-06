@@ -64,6 +64,7 @@ type Module struct {
 	live      atomic.Bool
 	allowed   func(context.Context, z0.Request, z0.Principal) error // z0.Allowed: the question of an issue to the table of session; a unit test with no app sets a double
 	wrote     func(context.Context, pgx.Tx, z0.Request) error       // z0.Wrote: the outbox rows of a write of users (users_events.go); nil leaves none (AddUser, a unit test with no app)
+	pad       func(context.Context, pgx.Tx, z0.Request) error       // z0.PadWrote: what a sign-up of a taken address does in place of the write (used only when wrote is not nil)
 	bg        context.Context                                       // ends at Close: the context of a Sender call
 	slots     chan struct{}                                         // the Sender calls in flight
 }
@@ -130,7 +131,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 			return nil, errors.New("identity: the provider's tables are missing or old: add identity.OAuthClient and identity.OAuthGrant to the schemas, run z0 migrate diff, then apply 20261204000000_identity_provider.sql, 20261204000001_identity_token_grant_index.sql, 20261204000002_identity_oauth_grants_index.sql and 20261205000000_identity_client_metadata.sql, 20261206000000_identity_oidc.sql, 20261207000000_identity_logout.sql and 20261219000000 to 20261219000002 (a grant for each resource) of identity.Migrations(), and the members id_token_alg and post_logout_redirect_uris of OAuthClient (z0 migrate diff)")
 		}
 	}
-	m := &Module{pool: pool, cfg: cfg, opt: opt, life: newLifetimes(opt), keys: newKeySettings(opt), thrSet: newThrottleSettings(), acct: newAccountSettings(cfg, opt), prov: newProviderSettings(), reg: newRegistrationSettings(), fetch: newFetcher(), cimdSlots: make(chan struct{}, 8), consent: allowedConsent{}, allowed: z0.Allowed, wrote: z0.Wrote, hash: newHasher(), slots: make(chan struct{}, mailSlots)}
+	m := &Module{pool: pool, cfg: cfg, opt: opt, life: newLifetimes(opt), keys: newKeySettings(opt), thrSet: newThrottleSettings(), acct: newAccountSettings(cfg, opt), prov: newProviderSettings(), reg: newRegistrationSettings(), fetch: newFetcher(), cimdSlots: make(chan struct{}, 8), consent: allowedConsent{}, allowed: z0.Allowed, wrote: z0.Wrote, pad: z0.PadWrote, hash: newHasher(), slots: make(chan struct{}, mailSlots)}
 	m.thr = &throttle{m: m}
 	dummy, err := m.hash.make(ctx, "dummy password never matched")
 	if err != nil {

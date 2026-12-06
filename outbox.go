@@ -5,7 +5,6 @@ package z0
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -55,20 +54,43 @@ type appKey struct{}
 // handed the request as for a write of core (docs/outbox.md). A handler whose Match panics (or answers a tag that cannot be kept) gets no row,
 // is logged once as for core, and does not fail Wrote; the other handlers keep theirs.
 func Wrote(ctx context.Context, tx pgx.Tx, req Request) error {
+	r, wtx, err := wroteOf(ctx, tx, req, "Wrote")
+	if err != nil {
+		return err
+	}
+	return engine.Wrote(ctx, wtx, r, req)
+}
+
+// PadWrote is Wrote for a write that is not made, so that a module can answer the same, to the statement, whether it wrote or not
+// (Experimental, PostgreSQL only): a sign-up of a taken address calls it with the request it gives Wrote for a new one. It reads the record of
+// a made-up id, runs the Match of each handler of req.Resource on a record made of req.New (a new id, version 1, the instant of the request)
+// exactly as Wrote does, so what a Match reads it reads here too, and issues the statement of the rows with none: nothing is written, nothing
+// is left in the outbox. A handler whose Match panics is logged once, as for Wrote. The errors of Wrote are its errors too, and only a create
+// (OpCreate) is padded.
+func PadWrote(ctx context.Context, tx pgx.Tx, req Request) error {
+	r, wtx, err := wroteOf(ctx, tx, req, "PadWrote")
+	if err != nil {
+		return err
+	}
+	return engine.PadWrote(ctx, wtx, r, req)
+}
+
+// wroteOf is what Wrote and PadWrote share: the resource of req and tx as the store's, or the error of the call named who.
+func wroteOf(ctx context.Context, tx pgx.Tx, req Request, who string) (model.Resource, model.Tx, error) {
 	a, _ := ctx.Value(appKey{}).(*App)
 	if a == nil || model.IsQuestion(ctx) {
-		return errors.New("z0.Wrote: the context is not one of a request of an app (a module's own write needs the context its handler was given)")
+		return model.Resource{}, nil, fmt.Errorf("z0.%s: the context is not one of a request of an app (a module's own write needs the context its handler was given)", who)
 	}
 	r, ok := a.peers[req.Resource]
 	if !ok {
-		return fmt.Errorf("z0.Wrote: the app has no resource %q", req.Resource)
+		return model.Resource{}, nil, fmt.Errorf("z0.%s: the app has no resource %q", who, req.Resource)
 	}
 	st, ok := a.store.(*postgres.Store)
 	if !ok {
-		return errors.New("z0.Wrote: the app does not run on PostgreSQL")
+		return model.Resource{}, nil, fmt.Errorf("z0.%s: the app does not run on PostgreSQL", who)
 	}
 	r.Peers = a.peers // the Reader a Match gets (the flow engine's reads of versions and waits) names every resource of the app
-	return engine.Wrote(ctx, st.Wrap(ctx, tx), r, req)
+	return r, st.Wrap(ctx, tx), nil
 }
 
 // callHandler calls h; a panic is its error, so a handler that panics does not keep the next ones from running.

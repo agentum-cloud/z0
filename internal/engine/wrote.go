@@ -70,6 +70,48 @@ func Wrote(ctx context.Context, tx model.Tx, r model.Resource, req model.Request
 	if err != nil {
 		return fmt.Errorf("z0.Wrote: the %s of the %s record is not a time: %q", col, r.Name, text)
 	}
+	ms, err := wroteMessages(ctx, tx, r, req, old, rec, at)
+	if err != nil {
+		return err
+	}
+	return b.EnqueueAll(ms)
+}
+
+// PadWrote does for a made-up create what Wrote does for a real one, and writes nothing: the same read of the record (of an id nothing holds),
+// the same Matches of the same handlers on a record made of req.New with a new id, version 1 and the instant of the request (so whatever a
+// Match reads, it reads here as it reads for the real write), and the one statement of the rows, issued with none. A module whose write is
+// not made (a taken address of a sign-up) calls it with the request it would have given Wrote, so the two cases ask the database the same
+// by construction, not by a count of padding reads. Only a create is padded.
+func PadWrote(ctx context.Context, tx model.Tx, r model.Resource, req model.Request) error {
+	if req.Op != model.OpCreate {
+		return fmt.Errorf("z0.PadWrote: the Op %q is not a create", req.Op)
+	}
+	if len(r.Outbox) == 0 {
+		return nil
+	}
+	b, ok := tx.(batcher)
+	if !ok {
+		return errors.New("z0.PadWrote: the transaction is not one of the PostgreSQL store")
+	}
+	id := model.NewID() // no record has it: the read finds none, as the real one reads the row just written
+	if _, _, err := tx.Get(r.Name, id); err != nil {
+		return err
+	}
+	at := model.AtFrom(ctx)
+	stamp := at.UTC().Format(time.RFC3339Nano)
+	rec := model.Record{}
+	for k, v := range req.New {
+		rec[k] = v
+	}
+	rec["id"], rec["version"], rec["created_at"], rec["updated_at"] = id, json.Number("1"), stamp, stamp
+	if _, err := wroteMessages(ctx, tx, r, req, nil, rec, at); err != nil {
+		return err
+	}
+	return b.EnqueueAll(nil)
+}
+
+// wroteMessages are the rows of a module's write at the instant at, for the Matches of r's handlers: the actor is ctx's, else req.Actor as a person.
+func wroteMessages(ctx context.Context, tx model.Tx, r model.Resource, req model.Request, old, rec model.Record, at time.Time) ([]model.Message, error) {
 	who := model.ActorFrom(ctx)
 	if who.ID == "" { // no principal in ctx (a signup): the module says who, and it is a person
 		who = model.Actor{ID: req.Actor}
@@ -80,11 +122,7 @@ func Wrote(ctx context.Context, tx model.Tx, r model.Resource, req model.Request
 	ctx = model.WithActor(ctx, who)
 	q := request(ctx, r, req.Op)
 	q.At, q.Outer = at, nil
-	ms, err := messages(ctx, tx, r, req.Op, derived(ctx, r, old, rec), old, rec, model.Stamp{At: at, By: who.ID}, q, true)
-	if err != nil {
-		return err
-	}
-	return b.EnqueueAll(ms)
+	return messages(ctx, tx, r, req.Op, derived(ctx, r, old, rec), old, rec, model.Stamp{At: at, By: who.ID}, q, true)
 }
 
 // oldOf is the record before a write as Match gets it: nil for a create (which has no Old), else what the module gave, cut to the declared and

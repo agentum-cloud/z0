@@ -5,6 +5,7 @@ package z0
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -425,6 +426,69 @@ func TestWroteMatchPanics(t *testing.T) {
 	time.Sleep(300 * time.Millisecond) // the runners poll quickly in a test: a dead row must stay unclaimed
 	if n := ran.Load(); n != 0 {
 		t.Errorf("a handler ran %d times on a row born dead", n)
+	}
+}
+
+// PadWrote runs the Matches of a create that was not made as Wrote runs those of one that was, so a Match that reads from the transaction
+// reads here as it does there: the statements are equal for 0, 1 and 3 reads of a Match, the Match is given a made-up record (a new id, version
+// 1, the fields of New), and nothing is left in the outbox. Counted, never timed.
+func TestPadWroteIssuesWhatWroteIssues(t *testing.T) {
+	var reads atomic.Int32 // how many times a Match reads from the transaction
+	var seen matchSeen
+	reader := WithHandler(Handler{Name: "reader", Func: (&sink{}).handle, Resources: []string{"beacon"}, Match: func(ctx context.Context, r Request) []string {
+		seen.add(r)
+		for range reads.Load() {
+			if _, err := ReaderFrom(ctx).List("beacon", 1); err != nil {
+				panic(err)
+			}
+		}
+		return []string{"read"}
+	}})
+	a, pool, count := wroteApp(t, reader)
+	ctx := a.carry(t.Context())
+	statements := func(call func(tx pgx.Tx) error) (n int64, rows int) {
+		before := outboxRows(t, pool)
+		err := inTx(t, pool, true, func(tx pgx.Tx) error {
+			count.pid.Store(tx.Conn().PgConn().PID())
+			count.n.Store(0)
+			defer func() { n = count.n.Load(); count.pid.Store(0) }()
+			return call(tx)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n, outboxRows(t, pool) - before
+	}
+	for _, n := range []int32{0, 1, 3} {
+		reads.Store(n)
+		id := model.NewID()
+		real, rows := statements(func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, putBeacon, id, "a"); err != nil {
+				return err
+			}
+			count.n.Store(0) // the module's own INSERT is not Wrote's
+			return Wrote(ctx, tx, Request{Resource: "beacon", Op: OpCreate, New: map[string]any{"id": id}})
+		})
+		if rows != 1 {
+			t.Fatalf("%d reads: Wrote left %d rows, want 1", n, rows)
+		}
+		padded, rows := statements(func(tx pgx.Tx) error {
+			return PadWrote(ctx, tx, Request{Resource: "beacon", Op: OpCreate, New: map[string]any{"id": id, "title": "a"}})
+		})
+		if rows != 0 {
+			t.Errorf("%d reads: PadWrote left %d rows, want none", n, rows)
+		}
+		if padded != real {
+			t.Errorf("%d reads in a Match: Wrote issued %d statements, PadWrote %d", n, real, padded)
+		}
+	}
+	got := seen.all()[len(seen.all())-1]
+	if got.Op != OpCreate || got.Old != nil || got.New["title"] != "a" || got.New["id"] == nil || got.New["id"] == "" || fmt.Sprint(got.New["version"]) != "1" {
+		t.Errorf("the Match of the padded create was given %+v", got)
+	}
+	err := inTx(t, pool, false, func(tx pgx.Tx) error { return PadWrote(ctx, tx, Request{Resource: "beacon", Op: OpUpdate}) })
+	if err == nil || !strings.Contains(err.Error(), "PadWrote") {
+		t.Errorf("PadWrote of an update: %v, want an error", err)
 	}
 }
 

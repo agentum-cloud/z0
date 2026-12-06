@@ -383,6 +383,54 @@ func TestSignupMatchPanicSameAnswer(t *testing.T) {
 	}
 }
 
+// A handler whose Match reads from the write's transaction (as the flow engine's does) makes a new address ask the database more than a bare
+// padding would give a taken one: the taken address runs the same Matches (z0.PadWrote), so the statements are equal whatever a Match reads,
+// by construction. The more a Match reads, the more both cases run, and the taken one leaves no row.
+func TestSignupMatchReadsSameStatements(t *testing.T) {
+	t.Parallel()
+	for _, reads := range []int{0, 1, 3} {
+		ev := &userEvents{}
+		log := &stmtLog{}
+		r := eventRig(t, ev, log, reading(reads))
+		body := `{"email":"ann@example.com","password":"my own password 1"}`
+
+		log.reset()
+		if c, out, _ := r.do(t, "POST", "/auth/signup", "", body); c != 202 {
+			t.Fatalf("%d reads: a new address answered %d %v", reads, c, out)
+		}
+		newTx := log.txOf(t, "INSERT INTO users")
+		rowsNew := len(r.userRows(t))
+		log.reset()
+		if c, out, _ := r.do(t, "POST", "/auth/signup", "", body); c != 202 {
+			t.Fatalf("%d reads: a taken address answered %d %v", reads, c, out)
+		}
+		takenTx := log.txOf(t, "INSERT INTO users")
+		if len(newTx) != len(takenTx) {
+			t.Errorf("%d reads in a Match: the transaction of a new address ran %d statements, of a taken one %d", reads, len(newTx), len(takenTx))
+		}
+		if n := len(r.userRows(t)); n != rowsNew {
+			t.Errorf("%d reads: the taken address left %d rows more", reads, n-rowsNew)
+		}
+		if rowsNew != 2 {
+			t.Errorf("%d reads: %d rows after the new address, want 2 (people, reader)", reads, rowsNew)
+		}
+	}
+}
+
+// reading is a handler of user whose Match reads n times from the transaction of the write and selects the write.
+func reading(n int) z0.Option {
+	return z0.WithHandler(z0.Handler{Name: "reader", Resources: []string{"user"},
+		Func: func(context.Context, http.Handler, z0.Event) error { return nil },
+		Match: func(ctx context.Context, _ z0.Request) []string {
+			for range n {
+				if _, err := z0.ReaderFrom(ctx).List("user", 1); err != nil {
+					panic(err)
+				}
+			}
+			return []string{"read"}
+		}})
+}
+
 // CreateUser, called with the context of a request of the app, leaves the row of a create by the principal of that context.
 func TestCreateUserEvent(t *testing.T) {
 	t.Parallel()
