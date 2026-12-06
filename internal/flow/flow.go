@@ -62,6 +62,20 @@ const (
 	DeadlineInstant  = "instant"
 )
 
+// The codes of a wait that ends a run in an incident: the `failed` row of the wait's node keeps one as outcome.no.code (a registration the Hook
+// refuses carries it as the code of the fault).
+const (
+	IncidentWaitTimeout     = "wait_timeout"
+	IncidentWaitReadRefused = "wait_read_refused"
+	IncidentWaitRecordGone  = "wait_record_gone"
+)
+
+// WaitIncidents are the codes above.
+var WaitIncidents = []string{IncidentWaitTimeout, IncidentWaitReadRefused, IncidentWaitRecordGone}
+
+// WaitNotDue is the code of the refusal of a settle that has nothing to settle yet: the record does not meet `until` and the deadline has not come.
+const WaitNotDue = "not_due"
+
 // OneLiveRun is the unique index of the runs: one live run of a flow for a record, among the runs that ask for it (one_per_record).
 func OneLiveRun() model.Partial {
 	return model.Partial{

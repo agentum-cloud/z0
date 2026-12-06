@@ -322,6 +322,8 @@ CREATE INDEX "flow_waits_created_at_id_idx" ON "flow_waits" ("created_at", "id")
 
 CREATE INDEX "flow_waits_updated_at_id_idx" ON "flow_waits" ("updated_at", "id") WHERE (deleted_at IS NULL);
 
+CREATE INDEX "flow_waits_target_id_created_at_id_idx" ON "flow_waits" ("target_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
 CREATE INDEX "flow_waits_status_created_at_id_idx" ON "flow_waits" ("status", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "flow_waits_flow_run_id_created_at_id_idx" ON "flow_waits" ("flow_run_id", "created_at", "id") WHERE (deleted_at IS NULL);

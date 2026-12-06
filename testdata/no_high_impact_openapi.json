@@ -12730,6 +12730,14 @@
             }
           },
           {
+            "description": "target_id equal to the value",
+            "in": "query",
+            "name": "target_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "status equal to the value",
             "in": "query",
             "name": "status",
@@ -16100,6 +16108,32 @@
     }
   ],
   "x-z0-settings": {
+    "z0.flow.wait_poll": {
+      "default": 300000,
+      "description": "How often a flow run that waits for a record looks at it again when no write of the record woke the run: the longest a missed wake delays it.",
+      "live": true,
+      "redacted": false,
+      "schema": {
+        "maximum": 3600000,
+        "minimum": 10000,
+        "type": "integer",
+        "x-z0-unit": "ms"
+      },
+      "scope": "settings:update"
+    },
+    "z0.flow.wait_timeout": {
+      "default": 604800000,
+      "description": "How long a wait step of a flow waits for its record when the step names no timeout; at the end the run is an incident. A wait never lasts more than 90 days.",
+      "live": true,
+      "redacted": false,
+      "schema": {
+        "maximum": 7776000000,
+        "minimum": 60000,
+        "type": "integer",
+        "x-z0-unit": "ms"
+      },
+      "scope": "settings:update"
+    },
     "z0.policy.path_depth": {
       "default": 64,
       "description": "The most steps a path of a condition walks from its start. A chain longer than this makes the list not computable: a deny row refuses and an allow row grants nothing.",

@@ -92,6 +92,16 @@ func Judge(n *condition.Node, at time.Time, slots map[string]condition.Slot) (mo
 	return t, nil
 }
 
+// Until is the condition of a wait judged, three-valued, on the record waited for as it is stored now: a field that is NULL makes an atom
+// undetermined, which is not TRUE (the wait goes on).
+func (o Ops) Until(n *condition.Node, resource string, rec map[string]any, at time.Time) (model.Tri, error) {
+	if o.c == nil {
+		return model.TriUnknown, errors.New("flow: no catalogue to judge a wait on")
+	}
+	slot := condition.Slot{Fields: o.c.fieldsOf(resource), Rec: rec}
+	return Judge(n, at, map[string]condition.Slot{condition.Subject: slot, condition.RecordSlot: slot})
+}
+
 // Value is what a value of a step (a parameter, a member of the requestBody) is: a literal as it is, a reference as it reads; ok is false for a
 // reference to a step that did not complete, which cannot be sent.
 func Value(v any, rd Reading) (value any, ok bool) {

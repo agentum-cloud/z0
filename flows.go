@@ -116,7 +116,7 @@ func (flowWait) Fields() []Field {
 		String("node").MaxLen(100),
 		Int("try").Min(1),
 		String("resource").MaxLen(40).Comment("The resource of the record waited for."),
-		String("target_id").MaxLen(36).Comment("The record waited for."),
+		String("target_id").MaxLen(36).Filter().Comment("The record waited for."),
 		JSON("until").Comment("A copy of the condition, on the fields of the record."),
 		Time("deadline").Comment("The instant the wait ends, absolute whichever way the step declared it."),
 		Enum("deadline_kind").Values(fl.DeadlineDuration, fl.DeadlineInstant),

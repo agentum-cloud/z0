@@ -56,9 +56,13 @@ func (e *flowEngine) handler() Handler {
 			case r.Resource == fl.ResRun && r.Op == OpCreate:
 				return []string{"run"}
 			case r.Resource == fl.ResRun || strings.HasPrefix(r.Resource, "flow_") || r.Resource == fl.ResFlow:
-				return nil // the engine's own resources start nothing
+				return nil // the engine's own resources start nothing and wake nothing
 			}
-			return e.matchTriggers(ctx, r)
+			tags := e.matchTriggers(ctx, r)
+			if e.waitedFor(ctx, r) {
+				tags = append(tags, flowWakeTag)
+			}
+			return tags
 		},
 		Func: func(ctx context.Context, api http.Handler, ev Event) error {
 			if !flowDrives {
@@ -71,20 +75,51 @@ func (e *flowEngine) handler() Handler {
 				}
 				return run.drive()
 			}
+			var first error
 			for _, tag := range ev.Tags {
+				var err error
 				if vid, ok := strings.CutPrefix(tag, flowStartTag); ok {
-					if err := run.trigger(ev, vid); err != nil {
-						return err
-					}
+					err = run.trigger(ev, vid)
+				} else if tag == flowWakeTag {
+					err = run.wake(ev)
+				}
+				if first == nil {
+					first = err
 				}
 			}
-			return nil
+			return first
 		},
 	}
 }
 
 // flowStartTag marks the tag of a write that starts a version: flowStartTag + the id of the version.
 const flowStartTag = "start:"
+
+// flowWakeTag marks a write of a record that a run waits for.
+const flowWakeTag = "wake"
+
+// waitedFor says a run waits for the record the write touched: one indexed read of flow_waits through the write's own transaction, so a
+// registration that commits alongside the write makes the database abort one of them and the retry sees the other (the wake cannot be lost, and
+// the write that lands before the registration is seen by the registration).
+func (e *flowEngine) waitedFor(ctx context.Context, r Request) bool {
+	if r.Op == OpGet || r.Op == OpList {
+		return false
+	}
+	rec := r.New
+	if rec == nil {
+		rec = r.Old
+	}
+	id, _ := rec["id"].(string)
+	if id == "" {
+		return false
+	}
+	ws, err := ReaderFrom(ctx).List(fl.ResWait, 1, Eq("resource", r.Resource), Eq("target_id", id), Eq("status", fl.WaitWaiting))
+	if err != nil {
+		slog.Error("flow: the waits for a write could not be read", "resource", r.Resource, "error", err.Error())
+		panic(err) // the database's error: the write is run again
+	}
+	return len(ws) > 0
+}
 
 // matchTriggers tags a write with each version in force whose trigger it is: the type is <resource>.<move, else op>, the criteria hold on the
 // record the write left and, with fields, one of them changed. It reads the versions through the write's own transaction, so a version
@@ -329,8 +364,12 @@ func (r *flowRunner) advance(run map[string]any, tag string, def any, steps []fl
 			}
 			continue
 		}
-		if flowStr(row, "status") == fl.StepFailed { // a refusal the step kept and did not list: the run stops, the steps stay
-			return false, r.incident(tag, fl.WhyCall, s.ID)
+		if flowStr(row, "status") == fl.StepFailed { // a refusal the step kept and did not list, or the end of a wait: the run stops, the steps stay
+			why := fl.WhyCall
+			if s.Wait != nil {
+				why = flowStr(outcomeOf(row, "no"), "code")
+			}
+			return false, r.incident(tag, why, s.ID)
 		}
 		if s.When != nil && row == nil { // a row that is there decides: it was made when `when` was TRUE, and is never judged again
 			switch t, err := fl.Judge(s.When, flowNow(), r.e.ops.Slots(def, steps, rd)); {
@@ -339,6 +378,9 @@ func (r *flowRunner) advance(run map[string]any, tag string, def any, steps []fl
 			case t == model.TriFalse:
 				return r.skip(s)
 			}
+		}
+		if s.Wait != nil {
+			return r.wait(tag, s, rd)
 		}
 		if s.Operation == "" {
 			return r.delay(s, row)

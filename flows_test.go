@@ -335,10 +335,15 @@ func TestFlowRunsEngineOnly(t *testing.T) {
 				note("unmarked", c)
 			},
 		})
-		for _, k := range []string{"engine flow_runs", "engine flow_steps", "engine flow_waits"} {
+		for _, k := range []string{"engine flow_runs", "engine flow_steps"} {
 			if got[k] != 201 {
 				t.Errorf("%s: %d, want 201", k, got[k])
 			}
+		}
+		// the engine's wait is judged by the Hook of the wait (S09): the node of this fixture is no wait step of its version, so the create is refused as one
+		// of a wait that is not there; the waits the engine does make are in flow_wait_test.go
+		if got["engine flow_waits"] != 422 {
+			t.Errorf("engine flow_waits: %d, want 422 (not_a_wait)", got["engine flow_waits"])
 		}
 		for _, k := range []string{"other flow_runs", "other flow_steps", "other flow_waits", "unmarked"} {
 			if got[k] < 400 || got[k] >= 500 {

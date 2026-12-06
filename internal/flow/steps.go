@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/agentum-cloud/z0/internal/condition"
@@ -26,10 +27,43 @@ type Step struct {
 	Outputs    map[string]string // name to the field of the answer it keeps
 	When, End  *condition.Node   // judged three-valued on the input and the steps completed before (End: with the step's own outputs too)
 	Expect     []string          // the codes of a refusal that is a normal outcome of the step
+	Wait       *WaitFor          // set for a wait step
 }
 
-// StepsOf reads the steps of a definition in the order they run. A member the driver does not run (a wait) is an error that names the step: the
-// run is an incident, never a step run half.
+// WaitFor is the wait of a step: the resource of the record waited for, the reference to its id, the condition on its fields (as parsed and as
+// stored, to be copied into the wait row) and the timeout, zero for the setting's default.
+type WaitFor struct {
+	Resource string
+	ID       string
+	Until    *condition.Node
+	UntilRaw any
+	Timeout  time.Duration
+}
+
+// waitOf reads the wait member of a step; a save has checked it.
+func waitOf(i int, id string, x any) (*WaitFor, error) {
+	o, _ := x.(map[string]any)
+	rec, _ := o["record"].(map[string]any)
+	w := &WaitFor{Resource: versionlife.Str(rec, "resource"), ID: versionlife.Str(rec, "id"), UntilRaw: o["until"]}
+	b, err := json.Marshal(o["until"])
+	if err != nil {
+		return nil, fmt.Errorf("step %d (%s): until: %w", i, id, err)
+	}
+	n, err := condition.ParseNode(b)
+	if err != nil {
+		return nil, fmt.Errorf("step %d (%s): until: %w", i, id, err)
+	}
+	w.Until = &n
+	if t, ok := o["timeout"].(string); ok {
+		if w.Timeout, err = time.ParseDuration(t); err != nil || w.Timeout <= 0 {
+			return nil, fmt.Errorf("step %d (%s): timeout %q", i, id, t)
+		}
+	}
+	return w, nil
+}
+
+// StepsOf reads the steps of a definition in the order they run. A member the driver does not run is an error that names the step: the run is an
+// incident, never a step run half.
 func StepsOf(def any) ([]Step, error) {
 	m, _ := def.(map[string]any)
 	list, _ := m["steps"].([]any)
@@ -37,8 +71,12 @@ func StepsOf(def any) ([]Step, error) {
 	for i, x := range list {
 		o, _ := x.(map[string]any)
 		s := Step{ID: versionlife.Str(o, "stepId"), Operation: versionlife.Str(o, "operationId")}
-		if _, has := o["wait"]; has {
-			return nil, fmt.Errorf("step %d (%s): wait is not run yet", i, s.ID)
+		if x, has := o["wait"]; has {
+			w, err := waitOf(i, s.ID, x)
+			if err != nil {
+				return nil, err
+			}
+			s.Wait = w
 		}
 		for k, at := range map[string]**condition.Node{"when": &s.When, "end": &s.End} {
 			c, has := o[k]
@@ -106,8 +144,8 @@ func stepHook(mayCreate hook) hook {
 		switch req.Op {
 		case model.OpCreate:
 			skipped := rec["status"] == StepSkipped && versionlife.SameJSON(rec["outcome"], map[string]any{"skipped": map[string]any{}}) // one write: no crash between the row and its answer
-			if !skipped && (rec["status"] != StepActive || rec["outcome"] != nil) {
-				return model.FieldError{Field: "/status", Code: "bad_step", Detail: "a step starts active with no answer, or skipped"}
+			if !skipped && !waitEnded(rec) && (rec["status"] != StepActive || rec["outcome"] != nil) {
+				return model.FieldError{Field: "/status", Code: "bad_step", Detail: "a step starts active with no answer, skipped, or the end of a wait"}
 			}
 		case model.OpUpdate, model.OpPatch:
 			for _, k := range []string{"flow_run_id", "node", "try"} {
@@ -127,6 +165,21 @@ func stepHook(mayCreate hook) hook {
 		}
 		return nil
 	}
+}
+
+// waitEnded says rec is the row of a wait step made already over, in one write: completed as matched, or failed with a code of a wait. The wait
+// step has no row while it waits (its flow_waits row is its state), and the row it ends in is made by the driver once the wait has ended.
+func waitEnded(rec map[string]any) bool {
+	switch rec["status"] {
+	case StepCompleted:
+		return versionlife.SameJSON(rec["outcome"], map[string]any{"ok": map[string]any{"outcome": WaitMatched}})
+	case StepFailed:
+		o, _ := rec["outcome"].(map[string]any)
+		no, _ := o["no"].(map[string]any)
+		code, _ := no["code"].(string)
+		return len(o) == 1 && len(no) == 1 && slices.Contains(WaitIncidents, code)
+	}
+	return false
 }
 
 // delayOver refuses the end of a delay step before its time by the database's clock: the instant the step was made, plus the delay.

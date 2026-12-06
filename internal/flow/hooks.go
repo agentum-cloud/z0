@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/versionlife"
@@ -26,7 +27,9 @@ func Spec(rs []model.Resource, allowed func(context.Context, model.Request) erro
 }
 
 // Hooks is rs with the hooks of the five flow resources; every other resource is left as it is.
-func Hooks(rs []model.Resource, allowed func(context.Context, model.Request) error) []model.Resource {
+//
+// as asks the rules as the account of a run (the wait's read of its record), and timeout is the setting z0.flow.wait_timeout in force.
+func Hooks(rs []model.Resource, allowed func(context.Context, model.Request) error, as AllowedAs, timeout func(context.Context) time.Duration) []model.Resource {
 	spec := Spec(rs, allowed)
 	ops := NewOps(rs)
 	out := make([]model.Resource, len(rs))
@@ -52,7 +55,7 @@ func Hooks(rs []model.Resource, allowed func(context.Context, model.Request) err
 		case ResStep:
 			r.Hook = stepHook(spec.MayCreate)
 		case ResWait:
-			r.Hook = engineOnly(spec.MayCreate)
+			r.Hook = waitHook(spec.MayCreate, ops, as, timeout)
 		}
 		out[i] = r
 	}

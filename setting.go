@@ -67,6 +67,19 @@ var pathDepth = &Setting[int]{
 	Doc: "The most steps a path of a condition walks from its start. A chain longer than this makes the list not computable: a deny row refuses and an allow row grants nothing.",
 }
 
+// flowWaitTimeout is how long a wait step lasts when it declares no timeout (docs/flow-engine-draft.md §5 item 10): at the end the run is an
+// incident. Live: a wait registered later takes the new value, one that is waiting keeps its stored deadline.
+var flowWaitTimeout = &Setting[time.Duration]{
+	Key: "z0.flow.wait_timeout", Default: 7 * 24 * time.Hour, Min: time.Minute, Max: 90 * 24 * time.Hour, Live: true,
+	Doc: "How long a wait step of a flow waits for its record when the step names no timeout; at the end the run is an incident. A wait never lasts more than 90 days.",
+}
+
+// flowWaitPoll is P: how often a run that waits looks at its record again when no write woke it, so a lost wake delays a run by at most P.
+var flowWaitPoll = &Setting[time.Duration]{
+	Key: "z0.flow.wait_poll", Default: 5 * time.Minute, Min: 10 * time.Second, Max: time.Hour, Live: true,
+	Doc: "How often a flow run that waits for a record looks at it again when no write of the record woke the run: the longest a missed wake delays it.",
+}
+
 // withPathDepth is rs with K of the setting asked by every resource, for the check of a write that sets a self edge.
 func withPathDepth(rs []model.Resource) []model.Resource {
 	out := slices.Clone(rs)
@@ -77,7 +90,7 @@ func withPathDepth(rs []model.Resource) []model.Resource {
 }
 
 // coreSettings are the settings of core itself, which an app that registers any has listed and settable with its own.
-var coreSettings = []AnySetting{listTimeout, pathDepth}
+var coreSettings = []AnySetting{listTimeout, pathDepth, flowWaitTimeout, flowWaitPoll}
 
 // AnySetting is a [Setting] of any type; only *Setting[T] implements it. [WithSettings] takes it.
 type AnySetting interface{ decl() settingDecl }
