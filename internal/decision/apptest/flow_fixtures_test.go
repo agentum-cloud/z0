@@ -19,7 +19,7 @@ import (
 // helpers that call them over HTTP and put a record in a state the moves under test start from.
 
 func verifyFlow(_ context.Context, tok string) (z0.Principal, error) {
-	p := z0.Principal{Actor: tok, Kind: z0.KindPerson, Audience: []string{aud, aud + "/mcp"}}
+	p := z0.Principal{Actor: tok, Kind: z0.KindPerson, Audience: []string{aud, aud + "/mcp"}, Claims: map[string]any{"token_kind": "access"}} // a login: only a login's kind is direct
 	switch tok {
 	case "ann", "bob", "cat", "dan":
 	case "viaann":

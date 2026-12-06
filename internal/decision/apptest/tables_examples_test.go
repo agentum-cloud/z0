@@ -46,7 +46,7 @@ func (c tableCase) answer(t *testing.T, p *decision.Plan) bool {
 	default:
 		req.Move = c.move
 	}
-	cr := decision.Credential{Held: c.kind != "", Scopes: strings.Fields(c.scopes), AMR: strings.Fields(c.amr), AuthTime: at.Add(-c.age)}
+	cr := decision.Credential{Held: c.kind != "", Kind: "access", Scopes: strings.Fields(c.scopes), AMR: strings.Fields(c.amr), AuthTime: at.Add(-c.age)}
 	f, all, ok, _, err := p.Scope(req, cr)
 	if err != nil {
 		t.Fatal(err)

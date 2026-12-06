@@ -23,6 +23,10 @@ var Kinds = []string{"person", "agent", "service", "unknown"}
 // of these (or none is claimed) has no kind to test.
 var TokenKinds = []string{"session", "access", "key", "oauth", "delegation", "run"}
 
+// loginKinds are the token kinds a person's own login makes: a browser session, an access token, an API key, an OAuth login. $actor.direct is
+// true only for one of them with an empty chain; a run, a delegation, a kind outside TokenKinds and a request with no kind are never direct.
+var loginKinds = []string{"session", "access", "key", "oauth"}
+
 // App is what a table is checked against: the resources of the app that runs, by name, and the scopes a module declares that no
 // operation names, and the methods of a login a module declares. It is read from core's resources, never kept per process.
 type App struct {

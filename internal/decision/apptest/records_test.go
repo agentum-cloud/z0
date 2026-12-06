@@ -43,13 +43,21 @@ func (Seat) Fields() []z0.Field {
 func (Seat) Indexes() []z0.Index { return []z0.Index{z0.Fields("team_id")} } // the seats of the record's team, read by the tables
 
 func recVerify(_ context.Context, tok string) (z0.Principal, error) {
-	p := z0.Principal{Actor: tok, Kind: z0.KindPerson, Audience: []string{itemAud, itemAud + "/mcp"}}
+	p := z0.Principal{Actor: tok, Kind: z0.KindPerson, Audience: []string{itemAud, itemAud + "/mcp"}, Claims: map[string]any{"token_kind": "access"}} // a login: only a login's kind is direct
 	switch tok {
 	case worldOwner:
 		p.Scopes = ownerScopes
 	case "mona", "bob":
 	case "viabot": // mona, through an agent
 		p.Actor, p.Via = "mona", "bot"
+	case "keymona": // mona's API key
+		p.Actor, p.Claims = "mona", map[string]any{"token_kind": "key"}
+	case "nokind": // mona, a principal whose verifier sets no token kind
+		p.Actor, p.Claims = "mona", nil
+	case "triggermona": // mona, as the trigger's pre-read of a record is made: claims with no token_kind
+		p.Actor, p.Claims = "mona", map[string]any{"trigger_key": "ev:v"}
+	case "runmona": // mona, as a run's call is made
+		p.Actor, p.Claims = "mona", map[string]any{"token_kind": "run", "run_id": "r"}
 	default:
 		if len(tok) != 36 { // a UUID is an actor whose id names a record
 			return z0.Principal{}, z0.ErrInvalidToken
@@ -305,7 +313,7 @@ func TestRecordsADirectActorIsOneWhoseChainIsEmpty(t *testing.T) {
 		return c
 	}
 	allow := func(c *decision.Plan, req z0.Request) bool {
-		d, _, err := c.Decide(req, decision.Credential{})
+		d, _, err := c.Decide(req, decision.Credential{Held: true, Kind: "access"}) // a login: only a login's kind is direct
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -370,6 +378,74 @@ func TestRecordsARunIsNeverDirect(t *testing.T) {
 	}
 	if !decide("deny", `{"field":"$actor.direct","eq":false}`, login) {
 		t.Error("a deny row on not-direct fires on a direct login")
+	}
+}
+
+// Direct is an allow list: only a token kind that a person's login makes (session, access, key, oauth), with an empty chain, is direct. A run's call,
+// the trigger's pre-read of the record (a principal with claims but no token_kind), a request with no token at all, a kind outside TokenKinds and
+// the engine-side kind delegation are never direct, whatever the chain; a deny row on not-direct fires on each, an allow row on direct never matches.
+func TestRecordsOnlyALoginKindIsDirect(t *testing.T) {
+	cat, err := appOf([]z0.Interface{Note{}, Seat{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	decide := func(effect, when string, cr decision.Credential) bool {
+		t.Helper()
+		rows := []string{RowJSON("r", effect, when)}
+		if effect == "deny" {
+			rows = append(rows, RowJSON("all", "allow", `{"field":"$request.action","eq":"get"}`))
+		}
+		c := decision.PlanOf(cat, "note", []byte(TableJSON("", rows...)))
+		d, _, err := c.Decide(z0.Request{Resource: "note", Op: z0.OpGet, Actor: "flow", Kind: z0.KindService}, cr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d.Allowed && d.All
+	}
+	kind := func(k string) decision.Credential { return decision.CredentialOf(nil, map[string]any{"token_kind": k}) }
+	for name, c := range map[string]struct {
+		cr     decision.Credential
+		direct bool
+	}{
+		"a run's call":            {kind("run"), false},
+		"the trigger's pre-read":  {decision.CredentialOf(nil, map[string]any{"trigger_key": "ev:v"}), false},
+		"a token with no kind":    {decision.CredentialOf(nil, map[string]any{}), false},
+		"no token at all":         {decision.Credential{}, false},
+		"a kind outside the list": {kind("magic"), false},
+		"a delegation":            {kind("delegation"), false},
+		"a login (access)":        {kind("access"), true},
+		"an API key of a person":  {kind("key"), true},
+		"a session":               {kind("session"), true},
+		"an OAuth login":          {kind("oauth"), true},
+	} {
+		if got := decide("allow", `{"field":"$actor.direct","eq":true}`, c.cr); got != c.direct {
+			t.Errorf("%s: a row that demands a direct login admits it: %v, want %v", name, got, c.direct)
+		}
+		if got := decide("deny", `{"field":"$actor.direct","eq":false}`, c.cr); got != c.direct {
+			t.Errorf("%s: a deny row on not-direct lets it through: %v, want %v", name, got, c.direct)
+		}
+	}
+}
+
+// The same over HTTP on both stores: a row on direct reads a person's login and API key as direct, and a principal with no token kind, the trigger's
+// pre-read and a run's call as not direct, by an allow row and by a deny row on not-direct.
+func TestRecordsOnlyALoginKindIsDirectOverHTTP(t *testing.T) {
+	for _, store := range stores() {
+		t.Run(store, func(t *testing.T) {
+			w := newRecWorld(t, store)
+			get := `{"field":"$request.action","in":["get","list"]}`
+			for name, rows := range map[string][]string{
+				"allow": {RowJSON("see", "allow", get+`,{"field":"$actor.direct","eq":true}`)},
+				"deny":  {RowJSON("see", "allow", get), RowJSON("indirect", "deny", `{"field":"$actor.direct","eq":false}`)},
+			} {
+				w.rows("note", rows...)
+				for tok, want := range map[string]int{"mona": 200, "keymona": 200, "viabot": 403, "nokind": 403, "triggermona": 403, "runmona": 403} {
+					if code, _ := w.Call(tok, "GET", "/notes", ""); code != want {
+						t.Errorf("%s row, list as %s: %d, want %d", name, tok, code, want)
+					}
+				}
+			}
+		})
 	}
 }
 

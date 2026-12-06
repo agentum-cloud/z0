@@ -154,8 +154,8 @@ func (f Facts) env(res model.Resource) condition.Env {
 		}
 	}
 	set(actor, "id", f.actor)
-	if f.present { // the chain of a present actor is known, empty when direct; a run is never direct: with no starter its chain is empty too
-		actor["direct"], actor["via"] = len(f.via) == 0 && f.token != "run", f.via
+	if f.present { // the chain of a present actor is known; direct is an allow list: an empty chain AND the token of a person's login (a run, the trigger's pre-read and a request with no kind have an empty chain too and are not direct)
+		actor["direct"], actor["via"] = len(f.via) == 0 && slices.Contains(loginKinds, f.token), f.via
 	}
 	if len(f.ids) > 0 { // the requester and the agent behind them
 		actor["writer"], actor["writer_via"] = f.ids[0], f.ids[len(f.ids)-1]

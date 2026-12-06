@@ -13,7 +13,7 @@ const audience = "http://localhost:8080"
 // also reveal a Redacted value; viewer is a person who only reads; bot is an AI agent that reads and proposes.
 func trialVerify(_ context.Context, token string) (z0.Principal, error) {
 	p := z0.Principal{Actor: token, Kind: z0.KindPerson, Audience: []string{audience, audience + "/mcp"},
-		Scopes: []string{"settings:read", "settings:update"}}
+		Scopes: []string{"settings:read", "settings:update"}, Claims: map[string]any{"token_kind": "access"}} // the kind of a person's login: the rows of the policy count only such a token as acting for themselves ($actor.direct)
 	switch token {
 	case "alice", "bob":
 	case "carol":
