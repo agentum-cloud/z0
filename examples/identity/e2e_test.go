@@ -327,6 +327,15 @@ func TestE2E(t *testing.T) {
 	is("a key for the API only", c, 201, b)
 	c, b, _ = do("POST", "/mcp", str(b, "key"), "", `{}`)
 	is("a key whose audience lacks /mcp is refused there", c, 401, b)
+	// the key-limit row of the seed: 100 live keys for one holder (three above are live); the 101st is refused
+	for i := 4; i <= 100; i++ {
+		c, b, _ = do("POST", "/auth/keys", acc, "", fmt.Sprintf(`{"name":"k%d","kind":"agent","scopes":["notes:read"],"audience":[%q]}`, i, base))
+		if c != 201 {
+			t.Fatalf("FAIL  key %d is under the limit: status %d: %s", i, c, b)
+		}
+	}
+	c, b, _ = do("POST", "/auth/keys", acc, "", fmt.Sprintf(`{"name":"k101","kind":"agent","scopes":["notes:read"],"audience":[%q]}`, base))
+	is("the 101st live key is refused by the key-limit row: 403", c, 403, b)
 
 	// refresh rotation, revoke
 	c, b, _ = do("POST", "/auth/token", "", "application/x-www-form-urlencoded", form("grant_type", "refresh_token", "refresh_token", ref))

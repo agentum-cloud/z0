@@ -63,7 +63,16 @@
       "hit": "PRIORITY",
       "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
       "default": {"effect": "deny"},
+      "inputs": [{"name": "keys", "value": {"count": {"resource": "api_key", "where": {"field": "actor", "eq": {"ref": "$record.actor"}}}}}],
       "rows": [
+        {
+          "key": "key-limit",
+          "then": {"effect": "deny"},
+          "when": {"all": [
+            {"field": "$request.action", "eq": "create"},
+            {"field": "$input.keys", "gte": 100}
+          ]}
+        },
         {
           "key": "own-read",
           "then": {"effect": "allow"},
