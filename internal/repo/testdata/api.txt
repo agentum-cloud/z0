@@ -2,8 +2,6 @@
 
 func All(fs ...Filter) Filter
 
-func Allow(filters ...Filter) Decision
-
 func Allowed(ctx context.Context, req Request, p Principal) error
 
 func Any(fs ...Filter) Filter
@@ -55,17 +53,9 @@ func Date(name string) *FieldBuilder
 
 func Decimal(name string, precision, scale int) *FieldBuilder
 
-type Decision = model.Decision
-
-type Decision struct {
-	// contains filtered or unexported fields
-}
-
 type Decl map[string][]FieldInfo
 
 func DeclaredSettings(ctx context.Context) []SettingInfo
-
-func Deny() Decision
 
 func Domain(name string) *FieldBuilder
 
@@ -120,8 +110,6 @@ var ErrNoWriter = model.ErrNoWriter
 
 var ErrStale = model.ErrStale
 
-var ErrUngoverned = dec.ErrUngoverned
-
 type Event = model.Event
 
 type Event struct {
@@ -147,8 +135,6 @@ func (e Event) Type() string
 func (*Event) UnmarshalJSON([]byte) error
 
 func ExistsSlot(resource string) string
-
-func Explain(d Decision, why func(holds func(Filter) (bool, error)) (Decision, error)) Decision
 
 type Field interface {
 	Info() FieldInfo
@@ -260,8 +246,6 @@ type Hook func(ctx context.Context, req Request, rec map[string]any) error
 
 func IP(name string) *FieldBuilder
 
-func In(field string, vs ...any) Filter
-
 func InMemory() Option
 
 type Index struct {
@@ -295,10 +279,6 @@ const (
 )
 
 func LookupSetting(ctx context.Context, key string) (SettingInfo, bool)
-
-func Lt(field string, v any) Filter
-
-func Lte(field string, v any) Filter
 
 func Match(s Interface, f Filter, rec map[string]any) (bool, error)
 
@@ -397,8 +377,6 @@ type Reader interface {
 
 func ReaderFrom(ctx context.Context) Reader
 
-func Refuse(decision, row, code, versionID string) Decision
-
 type Request = model.Request
 
 type Request struct {
@@ -435,10 +413,6 @@ const (
 )
 
 func RetryAt(t time.Time) error
-
-type Rule = model.Rule
-
-type Rule func(ctx context.Context, r Reader, req Request) (Decision, error)
 
 func Run(schemas []Interface, opts ...Option)
 
@@ -496,8 +470,6 @@ func URL(name string) *FieldBuilder
 
 func Unique(names ...string) Index
 
-func Unless(allow, deny Filter) Filter
-
 type Verifier func(ctx context.Context, token string) (Principal, error)
 
 func WithActor(ctx context.Context, id string) context.Context
@@ -529,8 +501,6 @@ func WithPublicAuthorization(paths ...string) Option
 func WithRequestIDHeader() Option
 
 func WithResourceScopes(scopes ...string) Option
-
-func WithRules(rules func(resource string) Rule) Option
 
 func WithSeed(data []byte) Option
 
