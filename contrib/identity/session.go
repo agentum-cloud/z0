@@ -64,6 +64,14 @@ const (
 	revokeFamily = `UPDATE identity.token SET revoked_at = now() WHERE family = $1 AND revoked_at IS NULL`
 )
 
+// offlineConsented says the grant of a client's tokens holds offline_access: the ONE condition of a refresh token for a client. A grant holds it
+// only (a) when a consent page that named it (the words "stay connected", with the refresh lifetimes) was approved, or (b) for a client the
+// operator marked trusted, whose grant is written with no page (OpenID Connect Core 11: "unless other conditions for processing the request
+// permitting offline access to the requested resources are in place"). In both the policy was asked with the scope (mayConsent), so a row may
+// refuse it. A request that asks for no scope gets every scope the client may have, offline_access included, and is not an OpenID request
+// (no openid); prompt=consent shows the page again for every client.
+func offlineConsented(g grant) bool { return slices.Contains(g.scopes, "offline_access") }
+
 // insertPair writes the two rows in tx. aud is what the access token names.
 func (m *Module) insertPair(ctx context.Context, tx pgx.Tx, g grant, aud []string) (pair, error) {
 	ttl := m.capped(ctx, m.accessTTL(ctx), g.public, m.life.publicAccess) // read once: the row and expires_in agree
@@ -75,8 +83,8 @@ func (m *Module) insertPair(ctx context.Context, tx pgx.Tx, g grant, aud []strin
 	if _, err := tx.Exec(ctx, insAccess, accD, g.family, g.actor, accScopes, aud, g.authTime, g.amr, ttl.Seconds(), g.kind, g.via, g.client, g.grantID); err != nil {
 		return pair{}, err
 	}
-	// A client's token comes with a refresh token only when the user consented to offline_access (RFC 9700 4.14.2, OIDC Core 11); a login's always does.
-	if g.client != "" && !slices.Contains(g.scopes, "offline_access") {
+	// A client's token comes with a refresh token only when the grant holds offline_access (RFC 9700 4.14.2, OIDC Core 11); a login's always does.
+	if g.client != "" && !offlineConsented(g) {
 		return pair{acc, "", ttl, accScopes}, nil
 	}
 	ref, refD := newToken(prefixRefresh)
