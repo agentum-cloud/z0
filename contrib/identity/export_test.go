@@ -6,6 +6,7 @@ package identity
 import (
 	"context"
 	"sync/atomic"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -37,8 +38,8 @@ func (m *Module) SpyConsent(f func(z0.Principal)) { m.consent = spyConsent{f} }
 
 type spyConsent struct{ f func(z0.Principal) }
 
-func (s spyConsent) MayConsent(ctx context.Context, bs bsession, c client, scopes, audience []string) (bool, error) {
-	return allowedConsent{}.MayConsent(ctx, bs, c, scopes, audience)
+func (s spyConsent) MayConsent(ctx context.Context, bs bsession, c client, scopes, audience []string, at time.Time) (bool, error) {
+	return allowedConsent{}.MayConsent(ctx, bs, c, scopes, audience, at)
 }
 
 func (s spyConsent) MayManage(ctx context.Context, who z0.Principal, op z0.Op, grant map[string]any) (bool, error) {

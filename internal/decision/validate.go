@@ -262,8 +262,8 @@ func nullable(r model.Resource, name string) bool {
 // joinPair says r declares the unique pair of the edges key and field, in either order: the pair whose links a write checks for depth
 // (engine checkDepth), so the walk of a path with that key stays within K.
 func joinPair(r model.Resource, key, field string) bool {
-	return slices.ContainsFunc(r.Uniques, func(u []string) bool {
-		c, p, ok := r.JoinPair(u)
+	return slices.ContainsFunc(r.Uniques, func(u model.Unique) bool {
+		c, p, ok := r.JoinPair(u.Names)
 		return ok && (c == key && p == field || c == field && p == key)
 	})
 }

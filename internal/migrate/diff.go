@@ -133,6 +133,7 @@ type concurrent struct {
 
 func (d concurrent) SchemaDiff(from, to *schema.Schema, opts ...schema.DiffOption) ([]schema.Change, error) {
 	matchGenerated(from, to, d.gen)
+	matchUniques(from, to) // an index or constraint written by hand that enforces the declared tuple is it, whatever its name
 	changes, err := d.Driver.SchemaDiff(from, to, opts...)
 	if err != nil {
 		return nil, err
@@ -140,7 +141,9 @@ func (d concurrent) SchemaDiff(from, to *schema.Schema, opts ...schema.DiffOptio
 	for _, c := range changes {
 		if m, ok := c.(*schema.ModifyTable); ok {
 			for _, mc := range m.Changes {
-				if a, ok := mc.(*schema.AddIndex); ok {
+				// ponytail: an exclusion is a constraint, added by ALTER TABLE: PostgreSQL has no CONCURRENTLY for it, so the table is
+				// locked while it is built (a module's small table; a big one would add the unique index and drop the constraint by hand).
+				if a, ok := mc.(*schema.AddIndex); ok && !isExclude(a.I) {
 					a.Extra = append(a.Extra, &postgres.Concurrently{})
 				}
 			}
@@ -150,6 +153,7 @@ func (d concurrent) SchemaDiff(from, to *schema.Schema, opts ...schema.DiffOptio
 }
 
 func (d concurrent) PlanChanges(ctx context.Context, name string, changes []schema.Change, opts ...migrate.PlanOption) (*migrate.Plan, error) {
+	deferExclusions(changes)
 	p, err := d.Driver.PlanChanges(ctx, name, changes, opts...)
 	if err != nil {
 		return nil, err

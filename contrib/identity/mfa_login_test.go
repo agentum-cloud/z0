@@ -140,9 +140,9 @@ func consentSees(t *testing.T, m *Module, a *agent, form url.Values) *httptest.R
 // seeingConsent is the module's asker that keeps the claims each question is put with.
 type seeingConsent struct{ seen *map[string]any }
 
-func (s seeingConsent) MayConsent(ctx context.Context, bs bsession, c client, scopes, audience []string) (bool, error) {
+func (s seeingConsent) MayConsent(ctx context.Context, bs bsession, c client, scopes, audience []string, at time.Time) (bool, error) {
 	*s.seen = bs.claims()
-	return allowedConsent{}.MayConsent(ctx, bs, c, scopes, audience)
+	return allowedConsent{}.MayConsent(ctx, bs, c, scopes, audience, at)
 }
 
 func (s seeingConsent) MayManage(ctx context.Context, who z0.Principal, op z0.Op, grant map[string]any) (bool, error) {

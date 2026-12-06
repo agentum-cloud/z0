@@ -238,7 +238,11 @@ func resourceOf(s Interface) (model.Resource, where, error) {
 		errs = append(errs, w.at("", fmt.Sprintf("resource %q: Fields() returned no field and Edges() no edge", r.Name)))
 	}
 	if ix, ok := v.(interface{ Indexes() []Index }); ok {
-		r.Uniques, r.Plain = splitIndexes(ix.Indexes())
+		var faults []string
+		r.Uniques, r.Plain, faults = splitIndexes(ix.Indexes())
+		for _, f := range faults {
+			errs = append(errs, w.at("", fmt.Sprintf("resource %q: %s", r.Name, f)))
+		}
 	}
 	return r, w, errors.Join(errs...)
 }
@@ -256,16 +260,26 @@ func marks(v any, r *model.Resource) {
 	}
 }
 
-// splitIndexes is the names of the unique tuples and of the plain ones of xs.
-func splitIndexes(xs []Index) (uniques, plain [][]string) {
+// splitIndexes is the unique tuples and the names of the plain ones of xs, and the faults of how they were built: a limit or a
+// deferral on a plain index, two limits on one tuple, a WhereIn with no value.
+func splitIndexes(xs []Index) (uniques []model.Unique, plain [][]string, faults []string) {
 	for _, x := range xs {
+		what := "Unique(" + strings.Join(x.names, ", ") + ")"
+		switch {
+		case x.plain && (len(x.calls) > 0 || x.deferred):
+			faults = append(faults, "Fields("+strings.Join(x.names, ", ")+") is a plain index: WhereNull, WhereIn and Deferred are for Unique")
+		case len(x.calls) > 1:
+			faults = append(faults, what+": at most one of WhereNull and WhereIn")
+		case slices.Contains(x.calls, "WhereIn") && len(x.in) == 0:
+			faults = append(faults, what+": WhereIn needs at least one value")
+		}
 		if x.plain {
 			plain = append(plain, x.names)
 		} else {
-			uniques = append(uniques, x.names)
+			uniques = append(uniques, model.Unique{Names: x.names, Field: x.field, In: x.in, Deferred: x.deferred})
 		}
 	}
-	return uniques, plain
+	return uniques, plain, faults
 }
 
 // optionalMethods lists the optional methods of a schema with the signature each must have: one with another signature,
@@ -291,9 +305,35 @@ func hasMethod[T any](v any) bool { _, ok := v.(T); return ok }
 // Index is a unique constraint over several fields, made by [Unique], or a plain index, made by [Fields]. A schema declares its
 // indexes with a method Indexes() []Index.
 type Index struct {
-	names []string
-	plain bool
+	names    []string
+	plain    bool
+	calls    []string // WhereNull and WhereIn, as called
+	field    string
+	in       []string
+	deferred bool
 }
+
+// WhereNull limits the constraint to the records whose field is null: while it is not, the record holds no value and never clashes
+// (a grant is unique per person and client while it is not revoked: Unique("actor", "client_id").WhereNull("revoked_at")). The field
+// must be Optional. A deleted record holds none either; the limit is added to that. At most one of WhereNull and WhereIn.
+func (x Index) WhereNull(field string) Index {
+	x.calls, x.field, x.in = append(slices.Clone(x.calls), "WhereNull"), field, nil
+	return x
+}
+
+// WhereIn limits the constraint to the records whose field is one of values, all of them values of its Enum: a record with another
+// value holds none (one active and one next key for each algorithm: Unique("alg", "status").WhereIn("status", "active", "next")). A
+// deleted record holds none either; the limit is added to that. At most one of WhereNull and WhereIn.
+func (x Index) WhereIn(field string, values ...string) Index {
+	x.calls, x.field, x.in = append(slices.Clone(x.calls), "WhereIn"), field, slices.Clone(values)
+	return x
+}
+
+// Deferred has the database check the constraint when the transaction commits, not at each write, so one transaction may pass through
+// a clash (retire the active key, then activate the next) and end clean; a clash left at the commit is 409, as any other. It is a
+// PostgreSQL exclusion constraint, not an index, which `z0 migrate diff` adds with ALTER TABLE (it cannot be built CONCURRENTLY, so
+// the table is locked while it is: for a small table of a module).
+func (x Index) Deferred() Index { x.deferred = true; return x }
 
 // Unique is a constraint: at most one live record of the resource holds a given value of all the named fields and edges together.
 // A name is a field's, an edge's (the edge "tag" is the field tag_id), or the system column created_by (one record per author: an

@@ -33,6 +33,9 @@ type Index struct {
 	Unique  bool
 	Live    bool
 	Where   string // a predicate as PostgreSQL prints it, for a partial index that is not Live
+	// Exclude says the index is a constraint, EXCLUDE USING btree with = on each column, DEFERRABLE INITIALLY DEFERRED: a unique tuple
+	// checked at COMMIT (an index cannot be deferred). It holds the same rows as a unique index of these columns and predicate.
+	Exclude bool
 }
 
 // Table is the one description of a table z0 needs: Realm in internal/migrate
@@ -124,7 +127,11 @@ func columnType(f Field) string {
 func (r Resource) Table() Table {
 	t := Table{Name: r.Plural, Columns: r.Columns(), PrimaryKey: []string{"id"}}
 	for _, u := range r.UniqueIndexes() {
-		t.Indexes = append(t.Indexes, Index{Name: u.Name, Columns: u.Columns, Unique: true, Live: true})
+		ix := Index{Name: u.Name, Columns: u.Columns, Unique: true, Live: true, Exclude: u.Deferred}
+		if u.Where != "" { // the predicate of the tuple, then the live one, as PostgreSQL prints the two
+			ix.Live, ix.Where = false, "("+u.Where+" AND ("+LiveSQL+"))"
+		}
+		t.Indexes = append(t.Indexes, ix)
 	}
 	index := func(cols ...string) {
 		t.Indexes = append(t.Indexes, Index{Name: indexName(r.Plural + "_" + strings.Join(cols, "_") + "_idx"), Columns: cols, Live: true})
@@ -148,7 +155,7 @@ func (r Resource) Table() Table {
 	// a join resource's walk and its depth check at write read the live links by either edge of a unique pair of two edges to one
 	// resource; the unique index leads with one only (15.B sec D1)
 	for _, u := range r.Uniques {
-		child, parent, ok := r.JoinPair(u)
+		child, parent, ok := r.JoinPair(u.Names)
 		for _, col := range []string{child, parent} {
 			if ok && !slices.ContainsFunc(t.Indexes, func(i Index) bool { return i.Columns[0] == col }) {
 				index(col)
@@ -254,6 +261,32 @@ func FromColumn(t Type, col any) any { return Types[t].codec.dec(col) }
 type UniqueIndex struct {
 	Name    string
 	Columns []string
+	// Field, In and Where: the tuple holds a value only while the column Field is null (In empty) or one of In ("" Field: always);
+	// Where says it as PostgreSQL prints it, "" for none (the live predicate is added to it, not part of it).
+	Field    string
+	In       []string
+	Where    string
+	Deferred bool // checked at COMMIT
+}
+
+// predicate is the condition of u as PostgreSQL prints it in pg_get_expr: IS NULL, = 'v'::text for one value, = ANY (ARRAY[...]) for more.
+func (r Resource) predicate(u Unique) (field, where string) {
+	if u.Field == "" {
+		return "", ""
+	}
+	col := r.columnsOf([]string{u.Field})[0]
+	lit := func(v string) string { return "'" + strings.ReplaceAll(v, "'", "''") + "'::text" }
+	switch len(u.In) {
+	case 0:
+		return col, "(" + col + " IS NULL)"
+	case 1:
+		return col, "(" + col + " = " + lit(u.In[0]) + ")"
+	}
+	vs := make([]string, len(u.In))
+	for i, v := range u.In {
+		vs[i] = lit(v)
+	}
+	return col, "(" + col + " = ANY (ARRAY[" + strings.Join(vs, ", ") + "]))"
 }
 
 // columnsOf is the columns of the names of a tuple: a field's name, or an edge's field.
@@ -270,21 +303,23 @@ func (r Resource) columnsOf(names []string) []string {
 
 func (r Resource) UniqueIndexes() []UniqueIndex {
 	var out []UniqueIndex
-	add := func(cols ...string) {
+	add := func(u UniqueIndex) {
 		same := func(o UniqueIndex) bool { // the same constraint in another order of its members
-			return slices.Equal(slices.Sorted(slices.Values(o.Columns)), slices.Sorted(slices.Values(cols)))
+			return slices.Equal(slices.Sorted(slices.Values(o.Columns)), slices.Sorted(slices.Values(u.Columns))) && o.Where == u.Where && o.Deferred == u.Deferred
 		}
 		if !slices.ContainsFunc(out, same) {
-			out = append(out, UniqueIndex{indexName(r.Plural + "_" + strings.Join(cols, "_") + "_key"), cols})
+			u.Name = indexName(r.Plural + "_" + strings.Join(u.Columns, "_") + "_key")
+			out = append(out, u)
 		}
 	}
 	for _, f := range r.Fields {
 		if f.Unique {
-			add(f.Name)
+			add(UniqueIndex{Columns: []string{f.Name}})
 		}
 	}
 	for _, t := range r.Uniques {
-		add(r.columnsOf(t)...)
+		field, where := r.predicate(t)
+		add(UniqueIndex{Columns: r.columnsOf(t.Names), Field: field, In: t.In, Where: where, Deferred: t.Deferred})
 	}
 	return out
 }

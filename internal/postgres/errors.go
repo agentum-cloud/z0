@@ -22,6 +22,17 @@ func (t *table) fail(err error) error {
 	return refusal(err)
 }
 
+// refuse is refusal for the error of a whole transaction: a unique index or an exclusion constraint of the store that the database
+// checked at COMMIT (a deferred tuple, 23P01; or 23505) is the ConflictError of its columns, as fail makes it of a statement's.
+func (s *Store) refuse(err error) error {
+	if pe, ok := errors.AsType[*pgconn.PgError](err); ok && (pe.Code == "23505" || pe.Code == "23P01") {
+		if cols, ok := s.unique[pe.ConstraintName]; ok {
+			return model.Conflict(cols, err)
+		}
+	}
+	return refusal(err)
+}
+
 // refusal turns a RAISE EXCEPTION (P0001) of the app's trigger or function, or a CHECK (23514), into a DatabaseRefusal, and an exclusion
 // violation (23P01) into the ConflictError of its constraint; any other error is returned as it is, so the retry classes (40001, 40P01,
 // 23505) are never mapped here, and a 23P01 only when run has retried it (the error keeps the database's, so run still sees it). run calls it on the error of a whole

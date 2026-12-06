@@ -74,7 +74,7 @@ var (
 )
 
 // link holds a customer and a parcel and is unique over the pair; a link with no parcel holds no pair.
-var link = model.Resource{Name: "link", Plural: "links", Uniques: [][]string{{"customer_id", "parcel_id"}, {"parcel_id", "customer_id"}}, Fields: []model.Field{
+var link = model.Resource{Name: "link", Plural: "links", Uniques: []model.Unique{{Names: []string{"customer_id", "parcel_id"}}, {Names: []string{"parcel_id", "customer_id"}}}, Fields: []model.Field{
 	{Name: "customer_id", Type: model.Ref, Target: "customer", Filter: true},
 	{Name: "parcel_id", Type: model.Ref, Target: "parcel", Optional: true, Filter: true},
 	{Name: "kind", Type: model.String, MaxLength: 20, Optional: true},
@@ -82,7 +82,7 @@ var link = model.Resource{Name: "link", Plural: "links", Uniques: [][]string{{"c
 
 // Resources are the resources the tests use, linked; the Store under test must have their tables.
 func Resources() []model.Resource {
-	return model.Link([]model.Resource{order, product, ledger, specimen, edge, customer, parcel, node, link})
+	return model.Link([]model.Resource{order, product, ledger, specimen, edge, customer, parcel, node, link, tenancy, desk, shift})
 }
 
 var (
@@ -213,6 +213,9 @@ func Run(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
 		"UnknownOp":           unknownOp,
 		"Unique":              unique,
 		"UniqueTuple":         uniqueTuple,
+		"UniqueWhereNull":     uniqueWhereNullHoldsNoValueOutsideIt,
+		"UniqueWhereIn":       uniqueWhereInHoldsNoValueOutsideIt,
+		"DeferredUnique":      deferredUniqueIsCheckedAtCommit,
 		"Transactions":        transactions,
 		"ReadOnlyView":        readOnlyView,
 		"LostUpdates":         lostUpdates,

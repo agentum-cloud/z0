@@ -19,7 +19,7 @@ func TestAUniqueIndexIsFoundByItsColumnsAndPredicateNotItsName(t *testing.T) {
 		{Name: "code", Type: model.String, MaxLength: 20, Unique: true},
 		{Name: "a", Type: model.String, MaxLength: 20},
 		{Name: "b", Type: model.String, MaxLength: 20},
-	}, Uniques: [][]string{{"a", "b"}}}}
+	}, Uniques: []model.Unique{{Names: []string{"a", "b"}}}}}
 	for _, c := range []struct {
 		name, index string // a declared unique index, the single one and the tuple (6.4)
 		cols        string
@@ -100,7 +100,7 @@ func TestAnInvalidUniqueIndexIsAMissingOne(t *testing.T) {
 func TestATupleIndexInAnotherOrderPassesAndACopyIsNotDeclared(t *testing.T) {
 	rs := []model.Resource{{Name: "pair", Plural: "pairs", Fields: []model.Field{
 		{Name: "a", Type: model.String, MaxLength: 20}, {Name: "b", Type: model.String, MaxLength: 20},
-	}, Uniques: [][]string{{"a", "b"}}}}
+	}, Uniques: []model.Unique{{Names: []string{"a", "b"}}}}}
 	db, u := scratch(t)
 	ddl, err := migrate.DDL(rs)
 	if err != nil {

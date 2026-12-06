@@ -17,6 +17,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -36,7 +37,7 @@ type asker struct {
 	last  atomic.Value // the scopes of the last question, space separated
 }
 
-func (a *asker) MayConsent(_ context.Context, bs bsession, _ client, scopes, _ []string) (bool, error) {
+func (a *asker) MayConsent(_ context.Context, bs bsession, _ client, scopes, _ []string, _ time.Time) (bool, error) {
 	a.n.Add(1)
 	a.last.Store(strings.Join(scopes, " "))
 	return a.kinds[bs.kind], nil
@@ -637,7 +638,7 @@ func TestATrustedClientSkipsThePageNeverTheQuestion(t *testing.T) {
 
 type failing struct{}
 
-func (failing) MayConsent(context.Context, bsession, client, []string, []string) (bool, error) {
+func (failing) MayConsent(context.Context, bsession, client, []string, []string, time.Time) (bool, error) {
 	return true, context.DeadlineExceeded
 }
 
