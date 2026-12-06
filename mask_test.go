@@ -11,18 +11,13 @@ import (
 	"testing"
 )
 
-// The permission tables of maskSeed judge Notice and Mailing, the target of its edge. Its Go rule is closed: Public needs one, and it is
-// asked only where no table is in force.
+// The permission tables of maskSeed judge Notice and Mailing, the target of its edge.
 type Notice struct{ Schema }
 
 func (Notice) Fields() []Field {
 	return []Field{String("title").MaxLen(20), String("note").MaxLen(20).Default("")}
 }
 func (Notice) Edges() []Edge { return []Edge{To("mailing", Mailing{}).Optional()} }
-func (Notice) Public() []Op  { return []Op{OpGet, OpList} }
-func (Notice) Policy() Rule {
-	return func(context.Context, Reader, Request) (Decision, error) { return Deny(), nil }
-}
 
 const (
 	personCreates = `{"key":"person-creates","when":{"all":[{"field":"$request.kind","eq":"person"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`

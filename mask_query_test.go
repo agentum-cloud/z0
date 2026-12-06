@@ -20,10 +20,6 @@ type Pouch struct{ Schema }
 func (Pouch) Fields() []Field {
 	return []Field{String("title").MaxLen(20).Filter(), Int("rank").Filter().Sort()}
 }
-func (Pouch) Public() []Op { return []Op{OpGet, OpList} }
-func (Pouch) Policy() Rule {
-	return func(context.Context, Reader, Request) (Decision, error) { return Deny(), nil }
-}
 
 const (
 	lockerReaders = `{"key":"readers","when":{"all":[{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow","fields":["title"]}}`
@@ -132,10 +128,6 @@ func TestMaskFilterSortCursor(t *testing.T) {
 type Satchel struct{ Schema }
 
 func (Satchel) Fields() []Field { return []Field{String("title").MaxLen(20), Text("body")} }
-func (Satchel) Public() []Op    { return []Op{OpGet, OpList} }
-func (Satchel) Policy() Rule {
-	return func(context.Context, Reader, Request) (Decision, error) { return Deny(), nil }
-}
 
 // The page bound weighs a record after its mask, so a page's length never tells of a hidden value: twelve satchels whose hidden
 // bodies weigh about 1 MiB each (over the 8 MiB bound in all) come in one page, as twelve whose bodies weigh one byte do.

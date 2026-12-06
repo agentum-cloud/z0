@@ -428,21 +428,6 @@ func TestSecretRefusals(t *testing.T) {
 	}
 }
 
-// Cabinet's rule scopes on its Secret: refused (a refusal, never a list filtered by the secret, whose value the cursor would bind).
-type Cabinet struct{ Schema }
-
-func (Cabinet) Fields() []Field { return []Field{String("pin").Secret()} }
-func (Cabinet) Policy() Rule {
-	return func(context.Context, Reader, Request) (Decision, error) { return Allow(Eq("pin", pin)), nil }
-}
-
-func TestSecretScopeIsRefused(t *testing.T) {
-	h := handlerFor(t, []Interface{Cabinet{}})
-	if w := call(h, "GET", "/cabinets", ""); w.Code != 403 {
-		t.Errorf("a list scoped on a Secret: %d %s, want 403", w.Code, w.Body)
-	}
-}
-
 // Crate holds a large public memo and a large Secret; a Dock names a Crate.
 type Crate struct{ Schema }
 
