@@ -78,7 +78,7 @@ Three kinds, told apart by the prefix: `z0at_` access (1 hour), `z0rt_` refresh 
 token a user makes for a script or an MCP client), each followed by 32 random bytes in base64url. Only `sha256` of the whole token is stored.
 `POST /login` answers `{"access_token","token_type":"Bearer","expires_in","refresh_token","scope"}`; the token names `Config.Resource`
 and `Config.Resource/mcp` in its audience, and carries every scope of the module: `identity:keys` and the ones of `WithScopes(...)`. They
-become `Principal.Scopes` as they are, so a `Rule` reads them with `z0.PrincipalFrom` and z0 never checks them for you. The row also keeps
+become `Principal.Scopes` as they are, so a row reads them as `$request.scopes` and z0 never checks them for you. The row also keeps
 `auth_time` (the login) and `amr` (how it was proven: `["pwd"]`, `["email"]`, `["pwd","otp","mfa"]`, `["email","otp"]`), in `Claims["auth_time"]` (Unix seconds) and `Claims["amr"]`.
 
 The lifetimes (`WithAccessTTL`, `WithRefreshTTL`, `WithReuseGrace`) are the defaults of the settings `identity.token.access_ttl`, `identity.token.idle_ttl`,
@@ -266,7 +266,7 @@ can rotate its /64s past the address key (the pair and account keys still hold).
   `created_by` and `updated_by` of a user as they were (a user the module makes has them empty; a later z0 write sets them).
 - It knows the columns of its own `User`. An app that adds a **required** field to its embedded `User` (a column that is NOT NULL and has no default) makes every
   sign-up and every `CreateUser` fail, as a 503, until the field has a default: give the column a `DEFAULT` in the migration, or make the field optional. `TestARequiredFieldOfTheAppBreaksSignupUntilItHasADefault` measures it.
-- Routing the module through the write path, so that these writes emit events, run Hooks and are seen by later rules on a write, is planned.
+- Routing the module through the write path, so that these writes emit events, run Hooks and are seen by later tables on a write, is planned.
 
 ## Tests
 

@@ -4,8 +4,6 @@
 package repo
 
 import (
-	"go/parser"
-	"go/token"
 	"os"
 	"regexp"
 	"slices"
@@ -103,22 +101,16 @@ func TestTheDeclarationErrorOfTheDocIsReal(t *testing.T) {
 	}
 }
 
-// The first Go block of docs/policy.md is the owner rule as the Go escape hatch (a Go file that declares Owned); the second is examples/policy/policy.go byte for byte, and its text block is the output of the example
+// The one Go block of docs/policy.md is examples/policy/policy.go byte for byte, and its text block is the output of the example
 // that runs it (examples/policy/example_test.go), so what the document shows is what compiles and what happens.
 func TestPolicyDocIsTheExample(t *testing.T) {
 	doc := read(t, "docs/policy.md")
 	blocks := goBlock.FindAllStringSubmatch(doc, -1)
-	if len(blocks) != 2 {
-		t.Fatalf("docs/policy.md has %d Go blocks, want 2", len(blocks))
+	if len(blocks) != 1 {
+		t.Fatalf("docs/policy.md has %d Go blocks, want 1", len(blocks))
 	}
-	// z0 init no longer writes this rule (it writes policy/seed.json); the block is the escape hatch an app copies, so it must at least be
-	// the Go file it says: package schema, the type Owned and its Policy method (the answers are pinned by the golden of the owner-only template).
-	f, err := parser.ParseFile(token.NewFileSet(), "owned.go", blocks[0][1], 0)
-	if err != nil || f.Name.Name != "schema" || !strings.Contains(blocks[0][1], "type Owned struct{}") || !strings.Contains(blocks[0][1], "func (Owned) Policy() z0.Rule") {
-		t.Errorf("the first Go block of docs/policy.md is not the owner rule as a Go file: %v", err)
-	}
-	if blocks[1][1] != read(t, "examples/policy/policy.go") {
-		t.Error("the second Go block of docs/policy.md is not the bytes of examples/policy/policy.go")
+	if blocks[0][1] != read(t, "examples/policy/policy.go") {
+		t.Error("the Go block of docs/policy.md is not the bytes of examples/policy/policy.go")
 	}
 	out := regexp.MustCompile("(?s)// Output:\n(.*?)\n}\n").FindStringSubmatch(read(t, "examples/policy/example_test.go"))
 	if out == nil {

@@ -1,7 +1,7 @@
-# examples/settings-approval: the settings module under the policy engine
+# examples/settings-approval: the settings module under permission tables
 
 An application of `contrib/settings` whose policy is data: who writes, proposes, approves, confirms and reads a setting is `policy/seed.json`,
-the decision tables put in force at the first start (`policy.WithSeedFile`). A module of its own, like `examples/orders`.
+the decision tables put in force at the first start (`z0.WithSeed`). A module of its own, like `examples/orders`.
 
 - A client writes a setting directly, or proposes (`proposal: set` with `proposed_value`, or `proposal: reset`). A confirm applies the stored
   proposal, never a value of its body. The rows decide which keys may be written directly.

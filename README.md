@@ -46,10 +46,9 @@ func (Order) Fields() []z0.Field {
 func (Order) Edges() []z0.Edge { return []z0.Edge{z0.To("customer", Customer{})} }
 ```
 
-A resource with no rule is closed: z0 does not know who may read or change what. `go tool z0 init` writes
-`policy/seed.json` too (the same rows as data); the Go rule `Owned` of `docs/policy.md` is the escape hatch. The policy of this example is data: the file
+A resource with no permission table is closed: z0 does not know who may read or change what. The policy of this example is data: the file
 `policy/seed.json` holds owner-only decision tables (a signed-in user reads and changes only the records they
-created), and the first start puts them in force (`contrib/policy/README.md`, "Decisions"). The resources carry no
+created), and the first start puts them in force (`docs/policy.md`, "The first policy"). The resources declare no
 rule of their own.
 
 The `go:generate` directive in `main.go` (below) writes the list.
@@ -129,7 +128,7 @@ func options() ([]z0.Option, error) {
 
 Run it on a PostgreSQL whose tables you made from `go run . ddl`:
 `DATABASE_URL=postgres://... go run .` (in a clone of z0, the same example is `cd examples/orders && go run .`, a module of its own). The memory store does not run the seed, so with it every
-resource is closed. With no login set up, every request of the example is refused (`examples/orders/README.md` has a trial login). It listens on `localhost:8080`; `PORT` changes the port and `Z0_LISTEN=host:port` the address, and refuses to listen outside loopback while some rule lets a request with no user in (docs/auth.md, "A rule that lets a request with no user in"). A `Host` that is an IP address or `localhost` is accepted on every address; a deployment behind a proxy that forwards its public name (`api.example.com`) needs that name in `Z0_ALLOWED_HOSTS` (comma list, exact names), else z0 answers 403 `invalid_host`. To serve z0 from a program of your own, `z0.New(schema.All)` returns an `http.Handler`; `z0.WithMiddleware(mw)` puts your authentication in front of every path, and `Z0_ACTOR` names the actor of the `mcp` command. A middleware that wraps the `ResponseWriter` should give it an `Unwrap() http.ResponseWriter` method, so `http.NewResponseController` reaches `Flush` and the answer of `/mcp` is not held back, and one that authenticates must let `/healthz` through. See `docs/schema.md`, section 3.
+resource is closed. With no login set up, every request of the example is refused (`examples/orders/README.md` has a trial login). It listens on `localhost:8080`; `PORT` changes the port and `Z0_LISTEN=host:port` the address, and refuses to listen outside loopback while some table lets a request with no user in (docs/auth.md, "A table that lets a request with no user in"). A `Host` that is an IP address or `localhost` is accepted on every address; a deployment behind a proxy that forwards its public name (`api.example.com`) needs that name in `Z0_ALLOWED_HOSTS` (comma list, exact names), else z0 answers 403 `invalid_host`. To serve z0 from a program of your own, `z0.New(schema.All)` returns an `http.Handler`; `z0.WithMiddleware(mw)` puts your authentication in front of every path, and `Z0_ACTOR` names the actor of the `mcp` command. A middleware that wraps the `ResponseWriter` should give it an `Unwrap() http.ResponseWriter` method, so `http.NewResponseController` reaches `Flush` and the answer of `/mcp` is not held back, and one that authenticates must let `/healthz` through. See `docs/schema.md`, section 3.
 
 ### Behind a pooler
 
