@@ -21,7 +21,7 @@ func TestCreateHooksTellAnOutsiderNothing(t *testing.T) {
 	var d, version string
 	a.opened(func() {
 		approvals := a.decision("approvals-access", "decision_approval")
-		a.want(200, "POST", a.draft(approvals, "seed", permTable("", row("ann", "allow", `{"all":[{"field":"$actor.id","eq":"ann"},`+actionIn(crud)+`]}`)))+"/activate", "")
+		a.want(200, "POST", a.draft(approvals, "seed", permTable("", row("ann", "allow", `{"all":[{"field":"$actor.id","eq":"ann"},`+actionIn(approvalActions)+`]}`)))+"/activate", "")
 		d = a.decision("level", "")
 		version = strings.TrimPrefix(a.draft(d, "d", levelTable), "/decision_versions/")
 	})

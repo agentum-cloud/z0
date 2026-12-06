@@ -16,8 +16,8 @@ func TestOperationsListsTheCatalogueOfPurchase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ops) != 12+25 || ops[0].ID != "batch" || ops[0].Scope != "" || ops[0].Effect != EffectWrite || !ops[0].Idempotent { // with core's 25
-		t.Fatalf("want batch first among 12+25 operations, got %d: %+v", len(ops), ops[0])
+	if len(ops) != 12+22 || ops[0].ID != "batch" || ops[0].Scope != "" || ops[0].Effect != EffectWrite || !ops[0].Idempotent { // with core's 22
+		t.Fatalf("want batch first among 12+22 operations, got %d: %+v", len(ops), ops[0])
 	}
 	if !slices.IsSortedFunc(ops, func(a, b Operation) int { return strings.Compare(a.Path+" "+a.Method, b.Path+" "+b.Method) }) {
 		t.Errorf("the operations are not in the order of the OpenAPI paths")
@@ -160,9 +160,7 @@ func TestTheRowSaysItsOpAndResult(t *testing.T) {
 		"activate_decision_version": {OpPatch, ResultRecord, "decision_versions:activate"}, "discard_decision_version": {OpPatch, ResultRecord, "decision_versions:discard"},
 		"retire_decision_version": {OpPatch, ResultRecord, "decision_versions:retire"},
 		"list_decision_approvals": {OpList, ResultPage, "decision_approvals:read"}, "get_decision_approval": {OpGet, ResultRecord, "decision_approvals:read"},
-		"create_decision_approval": {OpCreate, ResultRecord, "decision_approvals:create"}, "update_decision_approval": {OpUpdate, ResultRecord, "decision_approvals:update"},
-		"patch_decision_approval": {OpPatch, ResultRecord, "decision_approvals:update"}, "delete_decision_approval": {OpDelete, ResultNone, "decision_approvals:delete"},
-		"restore_decision_approval": {OpRestore, ResultRecord, "decision_approvals:restore"},
+		"create_decision_approval": {OpCreate, ResultRecord, "decision_approvals:create"}, "delete_decision_approval": {OpDelete, ResultNone, "decision_approvals:delete"},
 	}
 	if len(ops) != len(want) {
 		t.Errorf("%d rows, want %d", len(ops), len(want))

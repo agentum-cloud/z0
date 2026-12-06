@@ -60,9 +60,9 @@ type Resource struct {
 	// Unstored says the resource has no table, no route, no OpenAPI path and so no /mcp reach: only a question (z0.Allowed) and the
 	// permission tables (its vocabulary) see it. With no table in force it is closed, as any resource.
 	Unstored bool
-	// AppendOnly says a record of the resource is never changed once created: the catalogue has no update, patch, delete or restore row,
-	// so no route (a request answers 405), no OpenAPI path, no control and no /mcp reach for them.
-	AppendOnly bool
+	// Immutable says a record of the resource is never changed once created: it may be deleted, but the catalogue has no update,
+	// patch or restore row, so no route (a request answers 405), no OpenAPI path, no control and no /mcp reach for them.
+	Immutable bool
 }
 
 // Inbound is a Ref field of another resource that names this one: the record of From, in its field Field, holds this record's id.

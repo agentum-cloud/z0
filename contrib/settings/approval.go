@@ -7,7 +7,7 @@ import "github.com/agentum-cloud/z0"
 
 // SettingApproval is one approval of a setting at the version the approver read: a row of the policy counts the approvals of the version a
 // confirm applies, so a write of the setting after the approval leaves it counting nothing. Which record_version may be approved, who may
-// approve, and how many approvals a confirm needs are rows too. An app adds it beside Setting.
+// approve and withdraw, and how many approvals a confirm needs are rows too. An app adds it beside Setting.
 type SettingApproval struct{ z0.Schema }
 
 // Fields lists the approval.
@@ -28,5 +28,5 @@ func (SettingApproval) Indexes() []z0.Index {
 	return []z0.Index{z0.Unique("setting", "record_version", "created_by")}
 }
 
-// AppendOnly: an approval is never changed, withdrawn or restored; a later version is approved by a new one.
-func (SettingApproval) AppendOnly() bool { return true }
+// Immutable: an approval is never changed and a withdrawn (deleted) one never comes back; a later version is approved by a new one.
+func (SettingApproval) Immutable() bool { return true }

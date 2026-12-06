@@ -314,6 +314,12 @@ link of the entry (so `/mcp` cannot reach it): a module asks about it through `z
 none in force it is closed). The catalogue's vocabulary names it, so a row can be written for it. It needs no table or route: `New`
 refuses one that is the target of an edge or declares an edge, a `File`, `Writers`, `Public` or `Moves`, with one fault naming them.
 
+A method `Immutable() bool` (Experimental) that returns true declares a resource whose records never change once created: a record
+may be deleted, never updated, patched or restored. The catalogue has no update, patch or restore row for it, so there is no such
+route (a PUT or PATCH of a record answers 405, its restore path does not exist), no OpenAPI path, no control, no batch operation and
+no `/mcp` tool. Core's `decision_approval` and contrib/settings' `setting_approval` declare it: an approval is withdrawn by its delete
+and never comes back.
+
 How to declare and use relations, with runnable examples (reading across, `expand`, a parent with its children, tenancy): [relations.md](relations.md).
 
 A resource may have edges and no field: its `Fields()` returns nothing. A resource with neither is refused.

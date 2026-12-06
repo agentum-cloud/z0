@@ -301,8 +301,10 @@ func table(r Resource) []Operation {
 			Outcomes: []Outcome{{400, TextBadHeader, Always, "invalid_header"}, notFound, {409, TextClash, IfUnique, "unique_conflict"}},
 		}),
 	}
-	if r.AppendOnly { // list, create and get: a record is never changed, deleted or restored
-		return rows[:3]
+	if r.Immutable { // list, create, get and delete: a record never changes and a deleted one never comes back
+		del := rows[5]
+		del.Summary = "hide the record for good"
+		return []Operation{rows[0], rows[1], rows[2], del}
 	}
 	return rows
 }

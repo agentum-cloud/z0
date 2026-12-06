@@ -156,7 +156,7 @@ func TestSeedApprovalRows(t *testing.T) {
 	a.approve("bob", 201, v)
 	id := a.text(`SELECT id::text FROM decision_approvals WHERE created_by = 'bob'`)
 	a.by("ann", 403, "DELETE", "/decision_approvals/"+id, "", `"row":"only-its-creator-withdraws"`)
-	a.by("bob", 422, "PATCH", "/decision_approvals/"+id, `{"reason":"changed"}`, "an approval never changes")
+	a.by("bob", 405, "PATCH", "/decision_approvals/"+id, `{"reason":"changed"}`, "method_not_allowed") // Immutable
 	a.by("bob", 204, "DELETE", "/decision_approvals/"+id, "")
 }
 

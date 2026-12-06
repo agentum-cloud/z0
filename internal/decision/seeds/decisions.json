@@ -6,6 +6,7 @@
     {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list","create","update","patch","delete","restore","discard","activate"]},{"field":"$actor.id","in":["@owners"]}]},"then":{"effect":"allow"}},
     {"key":"only-its-creator-edits","when":{"all":[{"field":"$request.action","in":["update","patch","delete","restore"]},{"field":"created_by","ne":{"ref":"$actor.id"}}]},"then":{"effect":"deny"}}]}},
  {"name":"decision-approvals-access","resource":"decision_approval","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[
-    {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list","create"]},{"field":"$actor.id","in":["@owners"]}]},"then":{"effect":"allow"}},
-    {"key":"people-and-agents-approve","when":{"all":[{"field":"$request.action","in":["create"]},{"field":"$request.kind","not_in":["person","agent"]}]},"then":{"effect":"deny"}}]}}
+    {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list","create","delete"]},{"field":"$actor.id","in":["@owners"]}]},"then":{"effect":"allow"}},
+    {"key":"people-and-agents-approve","when":{"all":[{"field":"$request.action","in":["create"]},{"field":"$request.kind","not_in":["person","agent"]}]},"then":{"effect":"deny"}},
+    {"key":"only-its-creator-withdraws","when":{"all":[{"field":"$request.action","in":["delete"]},{"field":"created_by","ne":{"ref":"$actor.id"}}]},"then":{"effect":"deny"}}]}}
 ]

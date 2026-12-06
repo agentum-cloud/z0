@@ -76,8 +76,9 @@ func actionIn(actions string) string { return `{"field":"$request.action","in":[
 
 // The actions of every resource, and those of a version, which has moves besides.
 const (
-	crud           = `"get","list","create","update","patch","delete","restore"`
-	versionActions = crud + `,"discard","activate"`
+	crud            = `"get","list","create","update","patch","delete","restore"`
+	versionActions  = crud + `,"discard","activate"`
+	approvalActions = `"get","list","create","delete"` // an approval is Immutable: no update, patch or restore
 )
 
 // draft creates a version of the table and returns its path.
@@ -110,9 +111,9 @@ func (a ruledApp) govern(versions string) string {
 	a.t.Helper()
 	a.open.Store(true)
 	defer a.open.Store(false)
-	all := permTable("", row("all", "allow", actionIn(crud)))
-	for _, r := range []string{"decision", "decision_approval"} {
-		a.want(200, "POST", a.draft(a.decision(r+"-access", r), "seed", all)+"/activate", "")
+	for _, r := range []struct{ name, actions string }{{"decision", crud}, {"decision_approval", approvalActions}} {
+		all := permTable("", row("all", "allow", actionIn(r.actions)))
+		a.want(200, "POST", a.draft(a.decision(r.name+"-access", r.name), "seed", all)+"/activate", "")
 	}
 	d := a.decision("tables-access", "decision_version")
 	a.want(200, "POST", a.draft(d, "seed", versions)+"/activate", "")

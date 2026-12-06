@@ -243,9 +243,9 @@ func TestApprovalFutureVersion409(t *testing.T) {
 	a.want(409, "POST", "/decision_approvals", approval("1"), "stale_record")
 	a.want(201, "POST", "/decision_approvals", approval("2"))
 	a.want(409, "POST", "/batch", `{"operations":[{"resource":"decision_approvals","op":"create","body":`+approval("7")+`}]}`, "stale_record")
-	a.want(422, "PATCH", first, `{"reason":"changed"}`, "never changes")
+	a.want(405, "PATCH", first, `{"reason":"changed"}`, "method_not_allowed") // Immutable: no update, patch or restore
 	a.want(204, "DELETE", first, "")
-	if code, body, _ := send(t, "ann", "POST", a.url+first+"/restore", "", "If-Match", `"2"`); code != 422 || !strings.Contains(body, "not restored") {
+	if code, body, _ := send(t, "ann", "POST", a.url+first+"/restore", "", "If-Match", `"2"`); code != 404 || !strings.Contains(body, "no_such_path") {
 		t.Fatalf("a withdrawn approval came back: %d %s", code, body)
 	}
 }
