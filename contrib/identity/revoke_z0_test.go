@@ -99,6 +99,19 @@ func (l *leaving) grant(t *testing.T, user string) (gid, access, refresh string)
 	return gid, access, refresh
 }
 
+// orphan writes a live access token of user issued to client with grant_id NULL, as a path that sets no grant leaves it (the client_credentials
+// grant of a machine whose actor is the person: cc.go).
+func (l *leaving) orphan(t *testing.T, user, client string) (access string) {
+	t.Helper()
+	b := make([]byte, 32)
+	_, _ = rand.Read(b)
+	access = "z0at_" + base64.RawURLEncoding.EncodeToString(b)
+	l.r.exec(t, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind, via, client_id)
+		VALUES (sha256(convert_to($1, 'UTF8')), gen_random_uuid(), 'access', gen_random_uuid(), $2::uuid, '{notes:read}', ARRAY[$3, $4], now(), '{}', now() + interval '1 hour',
+		'person', $5, $5)`, access, user, resource, rsAddr, client)
+	return access
+}
+
 // live counts the tokens of the grant that are not revoked.
 func (l *leaving) live(t *testing.T, gid string) int {
 	t.Helper()
@@ -302,6 +315,32 @@ func TestRevokeRacesRefresh(t *testing.T) {
 		}
 		if n := l.live(t, gid); n != 0 {
 			t.Fatalf("round %d: delete %d, refresh %d: %d live tokens of the deleted grant", i, deleted, refreshed, n)
+		}
+	}
+}
+
+// A token of the person and the client that names no grant (grant_id NULL: a path that did not set it) is ended with the grant, as the Go
+// statement the trigger replaced ended it by (actor, client_id); another client's, and another person's, stay.
+func TestGrantEndsTokensWithNoGrantID(t *testing.T) {
+	t.Parallel()
+	l := newLeaving(t)
+	l.rows(t, "", `"delete"`)
+	gid, _, _ := l.grant(t, l.ann)
+	mine, otherClient, otherPerson := l.orphan(t, l.ann, l.client), l.orphan(t, l.ann, l.rs), l.orphan(t, l.bob, l.client)
+	for _, tk := range []string{mine, otherClient, otherPerson} {
+		if c, _, _ := l.r.do(t, "GET", "/notes", tk, ""); c != 200 {
+			t.Fatalf("an orphan token before: %d", c)
+		}
+	}
+	if c := l.del(t, l.bobTok, "/oauth_grants/"+gid); c != 204 {
+		t.Fatalf("delete: %d", c)
+	}
+	if c, _, _ := l.r.do(t, "GET", "/notes", mine, ""); c != 401 {
+		t.Errorf("the token with no grant_id of the ended grant: %d, want 401", c)
+	}
+	for name, tk := range map[string]string{"another client's": otherClient, "another person's": otherPerson} {
+		if c, _, _ := l.r.do(t, "GET", "/notes", tk, ""); c != 200 {
+			t.Errorf("%s token: %d, want 200", name, c)
 		}
 	}
 }
