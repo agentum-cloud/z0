@@ -1,0 +1,423 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package z0
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/agentum-cloud/z0/internal/engine"
+	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// SET2 S10: z0.Wrote leaves the outbox rows of a write a module made with its own SQL, in that module's transaction.
+
+// A Beacon is a resource a module writes by its own SQL in these tests. Its pin is a Secret.
+type Beacon struct{ Schema }
+
+func (Beacon) Fields() []Field {
+	return []Field{String("title").Optional(), String("pin").Secret().Optional()}
+}
+
+// stmtCount counts the statements one connection (the one of the transaction under test) starts.
+type stmtCount struct {
+	pid atomic.Uint32
+	n   atomic.Int64
+}
+
+func (c *stmtCount) TraceQueryStart(ctx context.Context, conn *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
+	if p := c.pid.Load(); p != 0 && conn.PgConn().PID() == p {
+		c.n.Add(1)
+	}
+	return ctx
+}
+
+func (*stmtCount) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// wroteApp is an App of the Beacon resource on a scratch PostgreSQL database, with the outbox when opts hold a handler, and the pool it runs on.
+func wroteApp(t *testing.T, opts ...Option) (*App, *pgxpool.Pool, *stmtCount) {
+	t.Helper()
+	u := scratch(t)
+	schemas := []Interface{Beacon{}}
+	var out, errs syncBuffer
+	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &out, &errs, schemas, append(allowAllSeed(schemas), opts...)...); code != 0 {
+		t.Fatalf("ddl: %d %s", code, errs.String())
+	}
+	exec(t, u, out.String())
+	cfg, err := pgxpool.ParseConfig(u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := &stmtCount{}
+	cfg.ConnConfig.Tracer = count
+	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	a, err := New(schemas, append(allowAllSeed(schemas), append([]Option{WithPool(pool), quick}, opts...)...)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
+	return a, pool, count
+}
+
+// inTx runs fn in a transaction of pool, which it commits, or rolls back when commit is false; it returns what fn returned.
+func inTx(t *testing.T, pool *pgxpool.Pool, commit bool, fn func(tx pgx.Tx) error) error {
+	t.Helper()
+	tx, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = fn(tx)
+	if commit && err == nil {
+		if cerr := tx.Commit(t.Context()); cerr != nil {
+			t.Fatal(cerr)
+		}
+		return nil
+	}
+	_ = tx.Rollback(t.Context())
+	return err
+}
+
+const (
+	putBeacon  = `INSERT INTO beacons (id, version, created_at, updated_at, title, pin) VALUES ($1, 1, now(), now(), $2, 'p1')`
+	editBeacon = `UPDATE beacons SET version = version + 1, updated_at = now(), title = $2 WHERE id = $1`
+)
+
+func outboxRows(t *testing.T, pool *pgxpool.Pool) int {
+	t.Helper()
+	var n int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM z0_outbox`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// recording is a handler of the beacon that selects every write and keeps the request its Match was given.
+func recording(seen *matchSeen, s *sink) Option {
+	return WithHandler(Handler{Name: "rec", Func: s.handle, Resources: []string{"beacon"}, Match: func(r Request) []string { seen.add(r); return []string{"seen"} }})
+}
+
+// Two handlers of the beacon, one that selects the write: one row, and the handler gets an Event of the resource, the op and the record.
+func TestWroteOneRowPerHandler(t *testing.T) {
+	hit, miss := &sink{}, &sink{}
+	a, pool, _ := wroteApp(t,
+		WithHandler(Handler{Name: "hit", Func: hit.handle, Resources: []string{"beacon"}, Match: func(Request) []string { return []string{"yes"} }}),
+		WithHandler(Handler{Name: "miss", Func: miss.handle, Match: func(Request) []string { return nil }}))
+	id := model.NewID()
+	ctx := a.carry(model.WithRequestID(t.Context(), "req-1"))
+	err := inTx(t, pool, true, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, putBeacon, id, "a"); err != nil {
+			return err
+		}
+		return Wrote(ctx, tx, Request{Resource: "beacon", Op: OpCreate, New: map[string]any{"id": id}, Actor: "ann"})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	es := hit.ops(t, "create")
+	if e := es[0]; e.Resource != "beacon" || e.RecordID != id || e.Version != 1 || e.Actor != "ann" || e.RequestID != "req-1" || len(e.Tags) != 1 || e.Tags[0] != "yes" || e.At.IsZero() {
+		t.Errorf("event %+v", e)
+	}
+	if n := outboxRows(t, pool); n != 1 {
+		t.Errorf("%d rows, want 1", n)
+	}
+	miss.ops(t)
+}
+
+// A transaction rolled back leaves no row and calls no handler.
+func TestWroteRolledBack(t *testing.T) {
+	hit := &sink{}
+	a, pool, _ := wroteApp(t, WithHandler(Handler{Name: "hit", Func: hit.handle, Resources: []string{"beacon"}}))
+	ctx := a.carry(t.Context())
+	lost, kept := model.NewID(), model.NewID()
+	for id, commit := range map[string]bool{lost: false, kept: true} {
+		if err := inTx(t, pool, commit, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, putBeacon, id, "a"); err != nil {
+				return err
+			}
+			return Wrote(ctx, tx, Request{Resource: "beacon", Op: OpCreate, New: map[string]any{"id": id}})
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if es := hit.ops(t, "create"); es[0].RecordID != kept {
+		t.Errorf("the handler heard %s, want only %s", es[0].RecordID, kept)
+	}
+	if n := outboxRows(t, pool); n != 1 {
+		t.Errorf("%d rows, want 1", n)
+	}
+}
+
+// Match is given the record before and after as core gives them, without the Secret and without a key the module added.
+func TestWroteMatchSeesOldNew(t *testing.T) {
+	var seen matchSeen
+	a, pool, _ := wroteApp(t, recording(&seen, &sink{}))
+	ctx := a.carry(t.Context())
+	id := model.NewID()
+	if err := inTx(t, pool, true, func(tx pgx.Tx) error { _, err := tx.Exec(ctx, putBeacon, id, "a"); return err }); err != nil {
+		t.Fatal(err)
+	}
+	var updated time.Time
+	err := inTx(t, pool, true, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, editBeacon, id, "b"); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `SELECT updated_at FROM beacons WHERE id = $1`, id).Scan(&updated); err != nil {
+			return err
+		}
+		old := map[string]any{"id": id, "version": int64(1), "title": "a", "pin": "p1", "hash": "H", "z0_writers": []any{}}
+		return Wrote(ctx, tx, Request{Resource: "beacon", Op: OpPatch, Old: old, Actor: "ann"})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rs := seen.all()
+	if len(rs) != 1 {
+		t.Fatalf("%d requests", len(rs))
+	}
+	r := rs[0]
+	if r.Resource != "beacon" || r.Op != OpPatch || r.Actor != "ann" || r.Kind != KindPerson {
+		t.Errorf("request %+v", r)
+	}
+	if r.Old["title"] != "a" || r.Old["id"] != id || model.Version(r.Old) != 1 || r.New["title"] != "b" || model.Version(r.New) != 2 {
+		t.Errorf("old %v, new %v", r.Old, r.New)
+	}
+	for _, rec := range []map[string]any{r.Old, r.New} {
+		for _, k := range []string{"pin", "hash", "z0_writers"} {
+			if _, has := rec[k]; has {
+				t.Errorf("Match sees %q in %v", k, rec)
+			}
+		}
+	}
+	if !r.At.Equal(updated.Truncate(time.Microsecond)) {
+		t.Errorf("At %v, want the row's updated_at %v", r.At, updated)
+	}
+}
+
+// What a module gives as New is not read: Match sees the stored record.
+func TestWroteReadsNew(t *testing.T) {
+	var seen matchSeen
+	a, pool, _ := wroteApp(t, recording(&seen, &sink{}))
+	ctx := a.carry(t.Context())
+	id := model.NewID()
+	err := inTx(t, pool, true, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, putBeacon, id, "real"); err != nil {
+			return err
+		}
+		return Wrote(ctx, tx, Request{Resource: "beacon", Op: OpCreate, New: map[string]any{"id": id, "title": "lie", "version": int64(99), "hash": "H"}})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := seen.all()[0]
+	if r.New["title"] != "real" || model.Version(r.New) != 1 || r.New["hash"] != nil {
+		t.Errorf("Match sees %v, want the stored record", r.New)
+	}
+}
+
+// An Old that is not the record before the write is an error and leaves nothing: another version, none, another record, a create with an Old.
+func TestWroteOldVersion(t *testing.T) {
+	var seen matchSeen
+	a, pool, _ := wroteApp(t, recording(&seen, &sink{}))
+	ctx := a.carry(t.Context())
+	other := model.NewID()
+	for name, c := range map[string]struct {
+		edited bool // the record is at version 2 (an update was made), else at 1
+		req    func(id string) Request
+	}{
+		"the version of New": {true, func(id string) Request {
+			return Request{Op: OpPatch, Old: map[string]any{"id": id, "version": int64(2)}}
+		}},
+		"a version after New": {true, func(id string) Request {
+			return Request{Op: OpPatch, Old: map[string]any{"id": id, "version": int64(3)}}
+		}},
+		"no version":     {true, func(id string) Request { return Request{Op: OpPatch, Old: map[string]any{"id": id}} }},
+		"a text version": {true, func(id string) Request { return Request{Op: OpPatch, Old: map[string]any{"id": id, "version": "1"}} }},
+		"another record": {true, func(id string) Request {
+			return Request{Op: OpPatch, Old: map[string]any{"id": other, "version": int64(1)}, New: map[string]any{"id": id}}
+		}},
+		"no Old": {true, func(id string) Request { return Request{Op: OpDelete, New: map[string]any{"id": id}} }},
+		"a create with an Old": {false, func(id string) Request {
+			return Request{Op: OpCreate, Old: map[string]any{"id": id, "version": int64(1)}}
+		}},
+		"a create at version 2": {true, func(id string) Request { return Request{Op: OpCreate, New: map[string]any{"id": id}} }},
+	} {
+		id := model.NewID()
+		err := inTx(t, pool, true, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, putBeacon, id, "a"); err != nil {
+				return err
+			}
+			if c.edited {
+				if _, err := tx.Exec(ctx, editBeacon, id, "b"); err != nil {
+					return err
+				}
+			}
+			req := c.req(id)
+			req.Resource = "beacon"
+			return Wrote(ctx, tx, req)
+		})
+		if err == nil || !strings.Contains(err.Error(), "z0.Wrote") {
+			t.Errorf("%s: %v, want a z0.Wrote error", name, err)
+		}
+	}
+	// the one right Old: the record before, at version 1, of a record now at 2
+	id := model.NewID()
+	if err := inTx(t, pool, true, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, putBeacon, id, "a"); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, editBeacon, id, "b"); err != nil {
+			return err
+		}
+		return Wrote(ctx, tx, Request{Resource: "beacon", Op: OpPatch, Old: map[string]any{"id": id, "version": int64(1)}})
+	}); err != nil {
+		t.Errorf("the right Old: %v", err)
+	}
+	if n, got := outboxRows(t, pool), len(seen.all()); n != 1 || got != 1 {
+		t.Errorf("%d rows, %d Match calls, want the one of the right Old", n, got)
+	}
+}
+
+// Core's own fields are not the module's to set: the request id, the actor of ctx, Internal, Handler, Outer, Move and At.
+func TestWroteOverridesWhatCoreKnows(t *testing.T) {
+	var seen matchSeen
+	a, pool, _ := wroteApp(t, recording(&seen, &sink{}))
+	ctx := model.WithActor(a.carry(model.WithRequestID(t.Context(), "req-1")), model.Actor{ID: "bob", Via: "agent-7", Kind: KindAgent})
+	id := model.NewID()
+	forged := time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
+	err := inTx(t, pool, true, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, putBeacon, id, "a"); err != nil {
+			return err
+		}
+		return Wrote(ctx, tx, Request{Resource: "beacon", Op: OpCreate, New: map[string]any{"id": id}, Actor: "mallory", Anonymous: true, Via: "x", Kind: KindPerson,
+			ID: "forged", Internal: true, Handler: "x", IncludeDeleted: true, Outer: &Request{Resource: "beacon"}, Writers: []model.Author{{Actor: "m"}}, Move: "forged", At: forged})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := seen.all()[0]
+	if r.Actor != "bob" || r.Via != "agent-7" || r.Kind != KindAgent || r.Anonymous || r.ID != "req-1" || r.Internal || r.Handler != "" || r.IncludeDeleted || r.Outer != nil || len(r.Writers) != 0 || r.Move != "" || r.At.Equal(forged) {
+		t.Errorf("Match is given %+v", r)
+	}
+	var actor *string
+	if err := pool.QueryRow(t.Context(), `SELECT actor FROM z0_outbox`).Scan(&actor); err != nil || actor == nil || *actor != "bob" {
+		t.Errorf("the row's actor %v (%v), want bob", actor, err)
+	}
+}
+
+// A resource the app does not have, an Op that is no write, a context that is no app's, a record that is not in tx: an error, nothing written.
+func TestWroteRefusesUnknownResource(t *testing.T) {
+	var seen matchSeen
+	a, pool, _ := wroteApp(t, recording(&seen, &sink{}))
+	ctx := a.carry(t.Context())
+	id := model.NewID()
+	for name, c := range map[string]struct {
+		ctx context.Context
+		req Request
+	}{
+		"a resource the app has not": {ctx, Request{Resource: "nobody", Op: OpCreate, New: map[string]any{"id": id}}},
+		"a get":                      {ctx, Request{Resource: "beacon", Op: OpGet, New: map[string]any{"id": id}}},
+		"a list":                     {ctx, Request{Resource: "beacon", Op: OpList}},
+		"no id":                      {ctx, Request{Resource: "beacon", Op: OpCreate}},
+		"an id that is no uuid":      {ctx, Request{Resource: "beacon", Op: OpCreate, New: map[string]any{"id": "7"}}},
+		"a record that is not there": {ctx, Request{Resource: "beacon", Op: OpCreate, New: map[string]any{"id": id}}},
+		"a context of no app":        {t.Context(), Request{Resource: "beacon", Op: OpCreate, New: map[string]any{"id": id}}},
+	} {
+		if err := inTx(t, pool, true, func(tx pgx.Tx) error { return Wrote(c.ctx, tx, c.req) }); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+	if n, got := outboxRows(t, pool), len(seen.all()); n != 0 || got != 0 {
+		t.Errorf("%d rows, %d Match calls, want none", n, got)
+	}
+}
+
+// An app with no handler: nil, nothing written, not even a table for it.
+func TestWroteNoHandlers(t *testing.T) {
+	a, pool, _ := wroteApp(t)
+	ctx := a.carry(t.Context())
+	id := model.NewID()
+	if err := inTx(t, pool, true, func(tx pgx.Tx) error {
+		return Wrote(ctx, tx, Request{Resource: "beacon", Op: OpCreate, New: map[string]any{"id": id}})
+	}); err != nil {
+		t.Errorf("no handler: %v", err)
+	}
+	var has bool
+	if err := pool.QueryRow(t.Context(), `SELECT to_regclass('z0_outbox') IS NOT NULL`).Scan(&has); err != nil || has {
+		t.Errorf("the outbox table exists: %v (%v)", has, err)
+	}
+}
+
+// A Match that panics fails Wrote (as it fails a write of core) and leaves no row; it is not the panic of the caller.
+func TestWroteMatchPanics(t *testing.T) {
+	a, pool, _ := wroteApp(t, WithHandler(Handler{Name: "bad", Func: (&sink{}).handle, Match: func(r Request) []string { _ = r.Old["title"].(string); return nil }}))
+	ctx := a.carry(t.Context())
+	id := model.NewID()
+	err := inTx(t, pool, true, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, putBeacon, id, "a"); err != nil {
+			return err
+		}
+		return Wrote(ctx, tx, Request{Resource: "beacon", Op: OpCreate, New: map[string]any{"id": id}})
+	})
+	if _, failed := errors.AsType[*engine.MatchFailed](err); !failed {
+		t.Errorf("error %v, want a *MatchFailed", err)
+	}
+	if n := outboxRows(t, pool); n != 0 {
+		t.Errorf("%d rows, want none", n)
+	}
+}
+
+// What Wrote costs does not say how many handlers selected the write: the statements it issues and nothing else of its time depend on the
+// rows (one statement for 0, 1 or 3 rows), so a signup of a new address cannot be told from its handlers. Counted, never timed.
+func TestWroteStatementsDoNotTellTheMatches(t *testing.T) {
+	var matching atomic.Int32 // how many of the three handlers select the write
+	h := func(name string, rank int32) Option {
+		return WithHandler(Handler{Name: name, Func: (&sink{}).handle, Resources: []string{"beacon"}, Match: func(Request) []string {
+			if matching.Load() > rank {
+				return []string{"t"}
+			}
+			return nil
+		}})
+	}
+	a, pool, count := wroteApp(t, h("h0", 0), h("h1", 1), h("h2", 2))
+	ctx := a.carry(t.Context())
+	var statements []int64
+	for _, rows := range []int32{0, 1, 3, 2} {
+		matching.Store(rows)
+		id := model.NewID()
+		before := outboxRows(t, pool)
+		err := inTx(t, pool, true, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, putBeacon, id, "a"); err != nil {
+				return err
+			}
+			count.pid.Store(tx.Conn().PgConn().PID())
+			count.n.Store(0)
+			err := Wrote(ctx, tx, Request{Resource: "beacon", Op: OpCreate, New: map[string]any{"id": id}})
+			statements = append(statements, count.n.Load())
+			count.pid.Store(0)
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := outboxRows(t, pool) - before; got != int(rows) {
+			t.Errorf("%d handlers select: %d rows written", rows, got)
+		}
+	}
+	for _, n := range statements {
+		if n != statements[0] || n != 2 { // the read of the record and the one insert
+			t.Errorf("statements of Wrote by case: %v, want 2 each", statements)
+			break
+		}
+	}
+}

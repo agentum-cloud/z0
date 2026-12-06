@@ -4,6 +4,7 @@
 package postgres
 
 import (
+	"encoding/json"
 	"errors"
 	"strconv"
 	"time"
@@ -21,6 +22,14 @@ var (
 	outboxIns = insertStmt(model.OutboxTable, map[string]string{"id": "$1", "handler": "$2", "resource": "$3", "record_id": "$4", "op": "$5",
 		"version": "$6", "actor": "$7", "created_at": "$8", "status": "'pending'", "attempts": "0", "due_at": "$8", "action": "$9", "request_id": "$10", "tags": "$11", "internal_by": "$12"})
 )
+
+// outboxInsAll writes all the rows of one write with one statement, the same rows outboxIns writes one by one: the arrays are the columns
+// of the rows in order, a tag list is a JSON array of text (NULL for none).
+var outboxInsAll = insertSelect(model.OutboxTable, map[string]string{"id": "m.id::uuid", "handler": "m.handler", "resource": "m.resource", "record_id": "m.record_id::uuid",
+	"op": "m.op", "version": "m.version", "actor": "m.actor", "created_at": "m.at", "status": "'pending'", "attempts": "0", "due_at": "m.at", "action": "m.action",
+	"request_id": "m.request_id", "tags": "CASE WHEN m.tags IS NULL THEN NULL ELSE ARRAY(SELECT jsonb_array_elements_text(m.tags::jsonb)) END", "internal_by": "m.internal_by"},
+	`unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::bigint[], $7::text[], $8::timestamptz[], $9::text[], $10::text[], $11::text[], $12::text[])
+	AS m(id, handler, resource, record_id, op, version, actor, at, action, request_id, tags, internal_by)`)
 
 func scanMessage(row pgx.Row) (model.Message, error) {
 	var (
@@ -79,6 +88,37 @@ func (tx *pgTx) Enqueue(m model.Message) error {
 	}
 	_, err := tx.q.Exec(tx.ctx, outboxIns,
 		m.ID, m.Handler, m.Resource, m.RecordID, m.Op, m.Version, nullable(m.Actor), m.At, nullable(m.Move), nullable(m.RequestID), tags, nullable(m.InternalBy))
+	return err
+}
+
+// EnqueueAll is Enqueue of every row of ms in one statement, which is issued for none as well (z0.Wrote: what a write costs does not tell
+// how many handlers it selected).
+func (tx *pgTx) EnqueueAll(ms []model.Message) error {
+	if !tx.write {
+		return model.ErrReadOnly
+	}
+	n := len(ms)
+	var (
+		ids, handlers, resources, recs, ops = make([]string, n), make([]string, n), make([]string, n), make([]string, n), make([]string, n)
+		versions                            = make([]int64, n)
+		ats                                 = make([]time.Time, n)
+		actors, actions, rids, tags, ibs    = make([]*string, n), make([]*string, n), make([]*string, n), make([]*string, n), make([]*string, n)
+	)
+	for i, m := range ms {
+		if err := model.CheckTags(m.Tags); err != nil {
+			return err
+		}
+		ids[i], handlers[i], resources[i], recs[i], ops[i], versions[i], ats[i] = m.ID, m.Handler, m.Resource, m.RecordID, string(m.Op), m.Version, m.At
+		actors[i], actions[i], rids[i], ibs[i] = nullable(m.Actor), nullable(m.Move), nullable(m.RequestID), nullable(m.InternalBy)
+		if len(m.Tags) > 0 {
+			b, err := json.Marshal(m.Tags)
+			if err != nil {
+				return err
+			}
+			tags[i] = nullable(string(b))
+		}
+	}
+	_, err := tx.q.Exec(tx.ctx, outboxInsAll, ids, handlers, resources, recs, ops, versions, actors, ats, actions, rids, tags, ibs)
 	return err
 }
 

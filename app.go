@@ -53,7 +53,7 @@ type App struct {
 // carry is ctx with the settings of the app: every path that runs code of the app (the token verifier, the middleware, a public handler,
 // the API and what it calls, the explorer, MCP over HTTP) starts from a context made here, from App.ServeHTTP or the stdio server.
 func (a *App) carry(ctx context.Context) context.Context {
-	ctx = model.WithAsker(ctx, a.ask)
+	ctx = context.WithValue(model.WithAsker(ctx, a.ask), appKey{}, a)
 	if a.snap == nil {
 		return ctx
 	}

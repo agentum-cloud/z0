@@ -5,13 +5,17 @@ package z0
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
 	"time"
 
+	"github.com/agentum-cloud/z0/internal/engine"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/outbox"
+	"github.com/agentum-cloud/z0/internal/postgres"
+	"github.com/jackc/pgx/v5"
 )
 
 // Event is what a write did, handed to the handler of [WithHandler]. It holds ids and metadata, never the record's data: the
@@ -29,6 +33,40 @@ import (
 // json.Marshal writes an Event in the JSON format of CloudEvents 1.0, and its method Type is the type attribute,
 // <Resource>.<Move, else Op> (both Experimental; docs/outbox.md). z0 does not read it back: json.Unmarshal into an Event is an error.
 type Event = model.Event
+
+type appKey struct{}
+
+// Wrote leaves the outbox rows of a write that a module made with its own SQL on a resource's table, in tx, the transaction of that write, so
+// that the handlers of the app hear it as they hear a write of core (Experimental, PostgreSQL only). It does for tx what core does after the
+// row of its own write: it runs the Match of each handler of req.Resource and inserts the rows of the ones that select the write, with one
+// statement, which is issued whatever the Matches answer (so the time a write takes tells nothing of them) and is the only one. The rows are
+// seen after tx commits and are gone when it rolls back; a module that retries tx (a 40001) calls Wrote again inside the retried function.
+//
+// ctx is the context of a request of the app, or one derived from it (a handler's, a public path's): any other is an error, and so is a
+// resource the app does not have, an Op that is not a write (OpCreate, OpUpdate, OpPatch, OpDelete, OpRestore), a record that tx does not
+// hold, and an Old whose id or version is not that of the record before the write (the version of New, less one; a create has no Old). An
+// app with no handler for the resource gets nil and nothing is written.
+//
+// The module names the Resource, the Op, the record (the id in Old, or in New for a create) and Old (the record before, as the store returns
+// a record), and the Actor when ctx has none (then it is a person: a signup). Core takes everything else itself: New is read from tx by id,
+// whatever req.New holds; Old keeps the declared and system fields only; the request id, the actor of ctx, Via, Kind, Internal, Handler, Move
+// and At (the row's updated_at, its deleted_at for a delete) are core's, and Outer, Writers and IncludeDeleted are empty. Match is
+// handed the request as for a write of core (docs/outbox.md).
+func Wrote(ctx context.Context, tx pgx.Tx, req Request) error {
+	a, _ := ctx.Value(appKey{}).(*App)
+	if a == nil || model.IsQuestion(ctx) {
+		return errors.New("z0.Wrote: the context is not one of a request of an app (a module's own write needs the context its handler was given)")
+	}
+	r, ok := a.peers[req.Resource]
+	if !ok {
+		return fmt.Errorf("z0.Wrote: the app has no resource %q", req.Resource)
+	}
+	st, ok := a.store.(*postgres.Store)
+	if !ok {
+		return errors.New("z0.Wrote: the app does not run on PostgreSQL")
+	}
+	return engine.Wrote(ctx, st.Wrap(ctx, tx), r, req)
+}
 
 // callHandler calls h; a panic is its error, so a handler that panics does not keep the next ones from running.
 func callHandler(ctx context.Context, h Handler, api http.Handler, e Event) (err error) {
