@@ -25,8 +25,23 @@ type memTable struct {
 
 // uniq is a unique index: its columns, and the type of each, which compares their values.
 type uniq struct {
-	cols  []string
-	types []model.Type
+	cols     []string
+	types    []model.Type
+	field    string   // the column that limits the tuple, "" for none
+	in       []string // with field: the values it holds a value for, none for null
+	deferred bool     // checked at the end of the write
+}
+
+// holds says rec holds a value of the tuple: it is inside the limit of the index (the live check is the caller's).
+func (u uniq) holds(rec model.Record) bool {
+	if u.field == "" {
+		return true
+	}
+	v, ok := rec[u.field].(string)
+	if len(u.in) == 0 {
+		return rec[u.field] == nil
+	}
+	return ok && slices.Contains(u.in, v)
 }
 
 type memStore struct {
@@ -56,7 +71,7 @@ func New(rs ...model.Resource) model.Store {
 	for _, r := range rs {
 		s.tables[r.Name] = &memTable{rows: map[string]model.Record{}}
 		for _, u := range r.UniqueIndexes() {
-			x := uniq{cols: u.Columns}
+			x := uniq{cols: u.Columns, field: u.Field, in: u.In, deferred: u.Deferred}
 			for _, c := range u.Columns {
 				f, _ := r.Member(c) // a declared column, or created_by
 				x.types = append(x.types, f.Type)
@@ -93,7 +108,10 @@ func (s *memStore) Do(ctx context.Context, fn func(tx model.Tx) error) (err erro
 			panic(r)
 		}
 	}()
-	if err = fn(tx); err != nil {
+	if err = fn(tx); err == nil {
+		err = tx.commitCheck()
+	}
+	if err != nil {
 		tx.rollback()
 	}
 	return err
@@ -115,16 +133,42 @@ func (tx *memTx) rollback() {
 // clash returns the ConflictError of rec against the other live records of t, or
 // nil. A deleted record clashes with nothing.
 func (tx *memTx) clash(resource string, t *memTable, rec model.Record) error {
+	return tx.clashWith(resource, t, rec, false)
+}
+
+// commitCheck is the clash of the deferred tuples, asked of every record of their resources when the write ends, as the database asks
+// it at COMMIT.
+// ponytail: it scans each such table for every record; index it when a test with thousands of rows of one is slow.
+func (tx *memTx) commitCheck() error {
+	for resource, us := range tx.s.unique {
+		if !slices.ContainsFunc(us, func(u uniq) bool { return u.deferred }) {
+			continue
+		}
+		t := tx.s.tables[resource]
+		for _, rec := range t.rows {
+			if err := tx.clashWith(resource, t, rec, true); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// clashWith is clash for the deferred tuples (deferred) or the others.
+func (tx *memTx) clashWith(resource string, t *memTable, rec model.Record, deferred bool) error {
 	if !model.IsLive(rec) {
 		return nil
 	}
 	id := rec["id"]
 	for _, u := range tx.s.unique[resource] {
+		if u.deferred != deferred || !u.holds(rec) { // outside the limit of the index it holds no value
+			continue
+		}
 		if slices.ContainsFunc(u.cols, func(c string) bool { return rec[c] == nil }) { // a tuple with a null member holds nothing
 			continue
 		}
 		for other, row := range t.rows {
-			if other == id || !model.IsLive(row) {
+			if other == id || !model.IsLive(row) || !u.holds(row) {
 				continue
 			}
 			same := true

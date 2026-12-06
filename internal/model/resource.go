@@ -21,7 +21,7 @@ type Resource struct {
 	// Uniques are the unique constraints over several fields: each is the names of one tuple, a field's or an edge's (the edge
 	// "tag" is the field tag_id), of which at most one live record holds a given value; a tuple with a null member holds
 	// nothing. A Unique field is a tuple of one and is not repeated here.
-	Uniques [][]string
+	Uniques []Unique
 	// Plain are the plain indexes over several fields (z0.Fields): each is the names of one tuple, as in Uniques, in the order of the
 	// index; it constrains nothing and opens no filter.
 	Plain [][]string
@@ -57,6 +57,16 @@ type Resource struct {
 	// Immutable says a record of the resource is never changed once created: it may be deleted, but the catalogue has no update,
 	// patch or restore row, so no route (a request answers 405), no OpenAPI path, no control and no /mcp reach for them.
 	Immutable bool
+}
+
+// Unique is one unique tuple of a resource: Names are its members (see Resource.Uniques). Field limits it to the records where that
+// field, a member name as in Names, is null (In empty) or holds one of In: a record outside holds no value and never clashes; "" is no
+// limit besides the live one. Deferred says the tuple is checked at COMMIT, so a transaction may pass through a clash and end clean.
+type Unique struct {
+	Names    []string
+	Field    string
+	In       []string
+	Deferred bool
 }
 
 // Inbound is a Ref field of another resource that names this one: the record of From, in its field Field, holds this record's id.
@@ -293,7 +303,12 @@ func (r Resource) checkUniques() (ps []*Problem) {
 			}
 		}
 	}
-	tuples("Unique", "a unique constraint", r.Uniques)
+	var unique [][]string
+	for _, u := range r.Uniques {
+		unique = append(unique, u.Names)
+		ps = append(ps, r.checkPredicate(u)...)
+	}
+	tuples("Unique", "a unique constraint", unique)
 	tuples("Fields", "an index", r.Plain)
 	var names []string
 	for _, u := range r.UniqueIndexes() {
@@ -311,6 +326,33 @@ func (r Resource) checkUniques() (ps []*Problem) {
 			ps = append(ps, bad(r.Name, "", "resource %q: two indexes would both be %q (Fields twice, or the columns of an index z0 makes already): drop one", r.Name, ix.Name))
 		}
 		names = append(names, ix.Name)
+	}
+	return ps
+}
+
+// checkPredicate is the faults of the field a unique tuple is limited by: no such member, WhereNull on a field that is never null, and
+// WhereIn on one with no Enum or with a value outside it.
+func (r Resource) checkPredicate(u Unique) (ps []*Problem) {
+	if u.Field == "" {
+		return nil
+	}
+	fault := func(format string, args ...any) {
+		ps = append(ps, bad(r.Name, "", "resource %q: Unique(%s): "+format, append([]any{r.Name, strings.Join(u.Names, ", ")}, args...)...))
+	}
+	f, ok := r.Member(u.Field)
+	switch {
+	case !ok:
+		fault("%q is neither a field nor an edge of the resource", u.Field)
+	case len(u.In) == 0 && !f.Optional:
+		fault("WhereNull(%q): the field is required, so it is never null", u.Field)
+	case len(u.In) > 0 && f.Enum == nil:
+		fault("WhereIn(%q): the field has no Enum", u.Field)
+	default:
+		for _, v := range u.In {
+			if !slices.Contains(f.Enum, v) {
+				fault("WhereIn(%q): %q is not one of its Enum", u.Field, v)
+			}
+		}
 	}
 	return ps
 }

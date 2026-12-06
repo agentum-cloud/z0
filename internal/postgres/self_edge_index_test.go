@@ -16,7 +16,7 @@ import (
 // the live links by either edge, and the unique index leads with the first only (15.B sec D1).
 func TestAWalkOverEitherEdgeOfAJoinPairReadsAnIndex(t *testing.T) {
 	node := model.Resource{Name: "node", Plural: "nodes"}
-	link := model.Resource{Name: "link", Plural: "links", Uniques: [][]string{{"child", "parent"}}, Fields: []model.Field{
+	link := model.Resource{Name: "link", Plural: "links", Uniques: []model.Unique{{Names: []string{"child", "parent"}}}, Fields: []model.Field{
 		{Name: "child", Type: model.Ref, Target: "node", Inverse: "ups"}, {Name: "parent", Type: model.Ref, Target: "node", Inverse: "downs"}}}
 	s := newStore(t, []model.Resource{node, link}).(*postgres.Store)
 	ids := make([]string, 1000)

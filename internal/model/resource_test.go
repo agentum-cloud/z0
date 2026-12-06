@@ -87,7 +87,7 @@ func TestAPluralOfZ0ItselfIsRefused(t *testing.T) {
 // index name are refused.
 func TestOneIndexForOneSetOfColumns(t *testing.T) {
 	str := func(n string) Field { return Field{Name: n, Type: String, MaxLength: 10} }
-	r := Resource{Name: "pair", Plural: "pairs", Fields: []Field{str("a"), str("b")}, Uniques: [][]string{{"a", "b"}, {"b", "a"}}}
+	r := Resource{Name: "pair", Plural: "pairs", Fields: []Field{str("a"), str("b")}, Uniques: []Unique{{Names: []string{"a", "b"}}, {Names: []string{"b", "a"}}}}
 	if us := r.UniqueIndexes(); len(us) != 1 || us[0].Name != "pairs_a_b_key" {
 		t.Errorf("the indexes of (a, b) and (b, a): %v", us)
 	}
@@ -95,7 +95,7 @@ func TestOneIndexForOneSetOfColumns(t *testing.T) {
 		t.Error(err)
 	}
 	r.Fields = append(r.Fields, Field{Name: "a_b", Type: String, MaxLength: 10, Unique: true})
-	r.Uniques = [][]string{{"a", "b"}}
+	r.Uniques = []Unique{{Names: []string{"a", "b"}}}
 	if err := r.Validate(); err == nil || !strings.Contains(err.Error(), `the index "pairs_a_b_key"`) {
 		t.Errorf("a field a_b and the tuple (a, b): %v", err)
 	}

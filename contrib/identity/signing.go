@@ -53,6 +53,13 @@ func (SigningKey) Fields() []z0.Field {
 	}
 }
 
+// Indexes: one active and one next key for each algorithm, checked at the commit, so that a rotate retires the active key and
+// activates the next one in a transaction that passes through two active keys. The migrations make it by hand, as the constraint
+// signing_keys_one_live (a hand file is matched by what it enforces, not by its name).
+func (SigningKey) Indexes() []z0.Index {
+	return []z0.Index{z0.Unique("alg", "status").WhereIn("status", "active", "next").Deferred()}
+}
+
 // Moves: rotate makes the next key the signing one; retire is the step rotate queues for the active key, and no request makes it alone.
 func (SigningKey) Moves() []z0.Move {
 	return []z0.Move{

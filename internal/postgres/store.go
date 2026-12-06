@@ -31,7 +31,8 @@ const retryBudget = 2 * time.Second
 // Store keeps the records of the resources it was built with.
 type Store struct {
 	pool   *pgxpool.Pool
-	tables map[string]*table // by resource name
+	tables map[string]*table   // by resource name
+	unique map[string][]string // the columns of each unique index or exclusion of every table, by name: a constraint checked at COMMIT is told here
 
 	// ListTimeout is the statement_timeout of every read, asked with the context of the request (a Live setting of the app); nil is DefaultListTimeout.
 	ListTimeout func(context.Context) time.Duration
@@ -70,7 +71,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, rs []model.Resource, extra ...
 	if err := model.ValidateAll(rs); err != nil {
 		return nil, err
 	}
-	s := &Store{pool: pool, tables: map[string]*table{}}
+	s := &Store{pool: pool, tables: map[string]*table{}, unique: map[string][]string{}}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if err := s.needTable(ctx, keysTable, "Idempotency-Keys"); err != nil {
@@ -91,6 +92,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, rs []model.Resource, extra ...
 		t := &table{r: r, name: `"` + r.Plural + `"`, cols: map[string]bool{}, unique: map[string][]string{}}
 		for _, u := range r.UniqueIndexes() {
 			t.unique[u.Name] = u.Columns
+			s.unique[u.Name] = u.Columns
 		}
 		t.unique[r.Plural+"_pkey"] = []string{"id"} // a client-chosen id that is taken, even by a deleted record
 		var cols, all, marks, sets []string
@@ -264,7 +266,7 @@ func (s *Store) run(ctx context.Context, fn func(tx pgx.Tx) error) error {
 				continue
 			}
 		}
-		return refusal(err)
+		return s.refuse(err)
 	}
 }
 

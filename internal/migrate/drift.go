@@ -94,6 +94,9 @@ func Drift(ctx context.Context, db *sql.DB, rs []model.Resource, extra ...model.
 	if err := dropInvalid(ctx, db, have); err != nil {
 		return nil, err
 	}
+	if err := dropNotDeferred(ctx, db, have, want); err != nil {
+		return nil, err
+	}
 	matchUniques(have, want)
 	matchGenerated(have, want, generatedColumns(rs))
 	changes, err := drv.SchemaDiff(have, want)
@@ -217,7 +220,7 @@ func matchUniques(have, want *schema.Schema) {
 			continue
 		}
 		for _, wi := range wt.Indexes {
-			if !wi.Unique {
+			if !wi.Unique && !isExclude(wi) {
 				continue
 			}
 			ht.Indexes = slices.DeleteFunc(ht.Indexes, func(hi *schema.Index) bool { return hi.Name == wi.Name && !sameUnique(hi, wi) })
@@ -256,7 +259,38 @@ func sameUnique(a, b *schema.Index) bool {
 		return out
 	}
 	ca, cb := cols(a), cols(b)
-	return a.Unique && b.Unique && pred(a) == pred(b) && ca != nil && slices.Equal(ca, cb)
+	// an exclusion constraint (a deferred tuple) enforces the same rows as a unique index, and is another thing: it is found only by one
+	return (a.Unique && b.Unique || isExclude(a) && isExclude(b)) && pred(a) == pred(b) && ca != nil && slices.Equal(ca, cb)
+}
+
+// dropNotDeferred takes from have an exclusion constraint that is not DEFERRABLE INITIALLY DEFERRED when the declaration has a deferred
+// tuple over its columns and predicate: Atlas does not read the deferral, and a constraint that checks at each write is not the one
+// declared (a rotate that passes through a clash would fail), so the declared one shows as missing, which blocks.
+func dropNotDeferred(ctx context.Context, db *sql.DB, have, want *schema.Schema) error {
+	rows, err := db.QueryContext(ctx, `SELECT conname FROM pg_constraint WHERE contype = 'x' AND connamespace = 'public'::regnamespace
+		AND NOT (condeferrable AND condeferred)`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	not := map[string]bool{}
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			return err
+		}
+		not[n] = true
+	}
+	for _, wt := range want.Tables {
+		ht, ok := have.Table(wt.Name)
+		if !ok {
+			continue
+		}
+		ht.Indexes = slices.DeleteFunc(ht.Indexes, func(hi *schema.Index) bool {
+			return not[hi.Name] && slices.ContainsFunc(wt.Indexes, func(wi *schema.Index) bool { return isExclude(wi) && sameUnique(hi, wi) })
+		})
+	}
+	return rows.Err()
 }
 
 // fillsItself reports a column whose value the database supplies: serial (Atlas shows the sequence
@@ -310,7 +344,7 @@ func driftOf(table string, c schema.Change, domains map[string]bool) []Differenc
 		}
 		return out
 	case *schema.AddIndex:
-		if c.I.Unique {
+		if c.I.Unique || isExclude(c.I) {
 			return []Difference{d(c.I.Name, UniqueMissing, "unique index %q of table %q is missing", c.I.Name, table)}
 		}
 		return []Difference{d(c.I.Name, IndexMissing, "index %q of table %q is missing", c.I.Name, table)}

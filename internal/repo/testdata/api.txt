@@ -254,6 +254,12 @@ type Index struct {
 	// contains filtered or unexported fields
 }
 
+func (x Index) Deferred() Index
+
+func (x Index) WhereIn(field string, values ...string) Index
+
+func (x Index) WhereNull(field string) Index
+
 type Input = condition.Input
 
 func InsufficientScope(scopes ...string) error

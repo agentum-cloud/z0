@@ -10,7 +10,7 @@ import (
 )
 
 // shareRes has an edge (indexed by Filter), a Unique code, a Sort level, a plain status, and a tuple whose first name is `team`.
-var shareRes = Resource{Name: "share", Plural: "shares", Uniques: [][]string{{"team", "doc_id"}}, Fields: []Field{
+var shareRes = Resource{Name: "share", Plural: "shares", Uniques: []Unique{{Names: []string{"team", "doc_id"}}}, Fields: []Field{
 	{Name: "doc_id", Type: Ref, Target: "doc", Filter: true},
 	{Name: "code", Type: String, MaxLength: 20, Unique: true},
 	{Name: "level", Type: Int, Sort: true},
@@ -28,7 +28,7 @@ func TestWhatIsIndexedIsTheLeadingColumnOfAnIndexZ0Declares(t *testing.T) {
 		}
 	}
 	// the second column of a tuple does not lead an index
-	two := Resource{Name: "pair", Plural: "pairs", Uniques: [][]string{{"a", "b"}}, Fields: []Field{{Name: "a", Type: String, MaxLength: 5}, {Name: "b", Type: String, MaxLength: 5}}}
+	two := Resource{Name: "pair", Plural: "pairs", Uniques: []Unique{{Names: []string{"a", "b"}}}, Fields: []Field{{Name: "a", Type: String, MaxLength: 5}, {Name: "b", Type: String, MaxLength: 5}}}
 	if !two.Indexed("a") || two.Indexed("b") {
 		t.Fatalf("a tuple (a, b) answers a, not b: a %v, b %v", two.Indexed("a"), two.Indexed("b"))
 	}

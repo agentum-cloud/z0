@@ -72,9 +72,15 @@ func table(mt model.Table) (*schema.Table, error) {
 	}
 	t.SetPrimaryKey(pk)
 	for _, ix := range mt.Indexes {
-		i := schema.NewIndex(ix.Name).SetUnique(ix.Unique)
+		i := schema.NewIndex(ix.Name).SetUnique(ix.Unique && !ix.Exclude)
 		for _, name := range ix.Columns {
 			i.AddColumns(cols[name])
+		}
+		if ix.Exclude { // EXCLUDE USING btree (a WITH =, b WITH =): the constraint that can be deferred
+			i.AddAttrs(postgres.ExcludeConstraint(ix.Name))
+			for _, p := range i.Parts {
+				p.AddAttrs(&postgres.Operator{Name: "="})
+			}
 		}
 		if ix.Live {
 			i.AddAttrs(&postgres.IndexPredicate{P: "(" + model.LiveSQL + ")"})
@@ -88,6 +94,48 @@ func table(mt model.Table) (*schema.Table, error) {
 		t.AddChecks(schema.NewCheck().SetName(mt.Name + "_check").SetExpr(c))
 	}
 	return t, nil
+}
+
+// isExclude says the index is an exclusion constraint (what a deferred unique tuple is).
+func isExclude(i *schema.Index) bool {
+	for _, a := range i.Attrs {
+		if c, ok := a.(*postgres.Constraint); ok && c.IsExclude() {
+			return true
+		}
+	}
+	return false
+}
+
+// deferred is what Atlas does not write: it plans EXCLUDE ... WHERE (...) with no DEFERRABLE (package mode has no field for it), and
+// the predicate is the last thing of the clause, so the words follow it. Every exclusion z0 builds is a deferred unique tuple. Only the
+// plan has it: the realm that a drift or a diff compares is the declaration, where the database's own text has none.
+const deferred = " DEFERRABLE INITIALLY DEFERRED"
+
+func deferExclusions(changes []schema.Change) {
+	fix := func(i *schema.Index) {
+		if !isExclude(i) {
+			return
+		}
+		for _, a := range i.Attrs {
+			if p, ok := a.(*postgres.IndexPredicate); ok && !strings.HasSuffix(p.P, deferred) {
+				p.P += deferred
+			}
+		}
+	}
+	for _, c := range changes {
+		switch c := c.(type) {
+		case *schema.AddTable:
+			for _, i := range c.T.Indexes {
+				fix(i)
+			}
+		case *schema.ModifyTable:
+			for _, m := range c.Changes {
+				if a, ok := m.(*schema.AddIndex); ok {
+					fix(a.I)
+				}
+			}
+		}
+	}
 }
 
 // DDL returns the statements that create the tables of rs in an empty
@@ -106,6 +154,7 @@ func DDL(rs []model.Resource, extra ...model.Table) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	deferExclusions(changes)
 	plan, err := postgres.DefaultPlan.PlanChanges(context.Background(), "", changes, func(o *migrate.PlanOptions) { // no "public". prefix, tables indented
 		no := ""
 		o.SchemaQualifier, o.Indent = &no, "  "

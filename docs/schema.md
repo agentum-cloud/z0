@@ -355,6 +355,22 @@ by one actor (`z0.Unique("setting", "record_version", "created_by")`). The singl
 - Adding a tuple to a resource that has rows: `go run . migrate diff` writes `CREATE UNIQUE INDEX CONCURRENTLY`, `migrate lint`
   flags it (MF101) and the file fails with 23505 while two live rows hold the same values. Remove the duplicates first.
 
+A tuple may be limited to some records, and checked at the commit; the three methods are Experimental:
+
+- `z0.Unique(...).WhereNull("revoked_at")`: the tuple holds a value only while that field is null (a grant is one per person and client
+  while it is not revoked). The field must be `Optional`.
+- `z0.Unique(...).WhereIn("status", "active", "next")`: the tuple holds a value only while the field is one of the values, all of its `Enum`
+  (one active and one next key for each algorithm).
+- `z0.Unique(...).Deferred()`: the database checks the tuple when the transaction commits, not at each write, so one transaction may pass
+  through a clash (retire the active key, then activate the next) and end clean; a clash left at the commit is 409 as any other (the
+  write is run again once first). It is a PostgreSQL exclusion constraint (`EXCLUDE (a WITH =, b WITH =) ... DEFERRABLE INITIALLY
+  DEFERRED`), which an index cannot be, so `migrate diff` adds it with `ALTER TABLE` (no `CONCURRENTLY` exists for a constraint: the table is locked
+  while it is built) and `migrate check` and the start check tell a constraint that checks at each write.
+
+At most one of `WhereNull` and `WhereIn` for a tuple; the limit is added to the live one (a deleted record holds nothing), and a
+`z0.Fields` index has none of these. `migrate diff` and `check` find a unique index or constraint written by hand by its columns and its
+predicate, never its name, so a hand index of the same tuple is the declared one.
+
 `z0.Fields(names...)` in the same method declares a plain index (not unique) over the names, in that order, partial over live records
 like the index of `Filter()`: `func (Order) Indexes() []z0.Index { return []z0.Index{z0.Fields("owner", "status")} }`. It
 constrains nothing and opens no filter or sort of the API (`?owner=` stays 400); it serves a policy that reads the table by its first

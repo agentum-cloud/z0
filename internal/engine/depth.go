@@ -46,7 +46,7 @@ func checkDepth(ctx context.Context, tx model.Tx, r model.Resource, old, rec mod
 		}
 	}
 	for _, u := range r.Uniques {
-		child, parent, ok := r.JoinPair(u)
+		child, parent, ok := r.JoinPair(u.Names)
 		if !ok {
 			continue
 		}

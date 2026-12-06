@@ -24,7 +24,7 @@ func TestATupleAddedToATableWithRows(t *testing.T) {
 		{Name: "kind", Type: model.String, MaxLength: 20, Optional: true},
 	}}
 	before := model.Link([]model.Resource{customers, link})
-	link.Uniques = [][]string{{"customer_id", "kind"}}
+	link.Uniques = []model.Unique{{Names: []string{"customer_id", "kind"}}}
 	after := model.Link([]model.Resource{customers, link})
 	ctx := context.Background()
 
