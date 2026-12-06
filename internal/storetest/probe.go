@@ -4,10 +4,8 @@
 package storetest
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"log/slog"
 	"maps"
 	"net/http"
 	"slices"
@@ -70,8 +68,6 @@ func runProbeAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.
 			return model.Deny(), nil
 		case "boom":
 			return model.Decision{}, errors.New("the rule is broken")
-		case "pan":
-			panic("the rule panics")
 		case "scoped": // the scope leaves out a record of another owner
 			return model.Allow(model.CondEq("owner", "own")), nil
 		case "stamp":
@@ -156,16 +152,6 @@ func runProbeAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.
 		r := call(as(h, "ledger"), "PATCH", "/docs/"+d1, `{"title":"z"}`, "If-Match", `"1"`)
 		if r.code != 403 || r.rec["code"] != "insufficient_scope" {
 			t.Errorf("ledger patch: %d %s", r.code, r.body)
-		}
-	})
-
-	t.Run("PanicIsLoggedOnce", func(t *testing.T) {
-		var logs bytes.Buffer
-		prev := slog.Default()
-		slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-		defer slog.SetDefault(prev)
-		if r := hy("pan", "/docs"); r.code != 200 || strings.Count(logs.String(), "the rule panicked") != 1 {
-			t.Errorf("a list of two records: %d, %d panic lines:\n%s", r.code, strings.Count(logs.String(), "the rule panicked"), logs.String())
 		}
 	})
 

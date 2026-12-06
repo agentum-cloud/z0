@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentum-cloud/z0/internal/migrate"
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
@@ -80,11 +79,7 @@ func probeEnv(t *testing.T, pg bool, schemas []Interface, kv ...string) func(str
 		return envOf(append([]string{"Z0_STORE", "memory"}, kv...)...)
 	}
 	url := scratch(t)
-	ddl, err := migrate.DDL(resourcesOf(t, schemas...))
-	if err != nil {
-		t.Fatal(err)
-	}
-	exec(t, url, ddl)
+	exec(t, url, seededDDL(t, schemas))
 	return envOf(append([]string{"DATABASE_URL", url}, kv...)...)
 }
 
@@ -350,12 +345,13 @@ func TestStartProbeFailsOnAnErrorOfTheDatabase(t *testing.T) {
 	}
 }
 
-// The limit of the probe: it asks with no record. A table that lets a request with no user in only for some record is not seen when it
-// compares (ProbeRecord starts anywhere, and a create with the name "pub" is let in).
-func TestStartProbeAsksWithNoRecord(t *testing.T) {
+// The probe asks with no record, so a row on the record reads as the scope it is: ProbeRecord's create narrowed to the name "pub" is let
+// in (an allow counts even when it narrows), and the row for a signed-in user is not.
+func TestStartProbeSeesARowOnTheRecordAsAScope(t *testing.T) {
 	off := "0.0.0.0:" + freePort(t)
 	schemas := []Interface{ProbeRecord{}}
-	if code, out, errs := serveOf(t, envOf("Z0_STORE", "memory", "Z0_LISTEN", off), schemas); code != 0 || !strings.Contains(out, "serving on") || errs != "" {
-		t.Errorf("a table that compares the record: %d %q %q", code, out, errs)
+	code, out, errs := serveOf(t, envOf("Z0_STORE", "memory", "Z0_LISTEN", off), schemas)
+	if code != 2 || out != "" || !strings.Contains(errs, "(rule of probe_record: create)") {
+		t.Errorf("a table that allows a create by the record: %d %q %q", code, out, errs)
 	}
 }

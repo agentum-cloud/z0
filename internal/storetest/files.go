@@ -67,8 +67,6 @@ func RunFiles(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Sto
 			return model.Deny(), nil
 		case "narrow":
 			return model.Allow(model.CondEq("title", "mine")), nil
-		case "panics":
-			panic("the rule panics")
 		case "errs":
 			return model.Decision{}, errors.New("the rule errs")
 		case "updates": // may update, not create: any Allow passes
@@ -176,7 +174,6 @@ func RunFiles(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Sto
 		refused(t, "no actor", up(model.Actor{}, nil, "image/jpeg", jpeg), 403, "forbidden")
 		refused(t, "token without create or update", up(ann, []string{"photos:read"}, "image/jpeg", jpeg), 403, "insufficient_scope")
 		refused(t, "rule denies", up(model.Actor{ID: "denied"}, nil, "image/jpeg", jpeg), 403, "forbidden")
-		refused(t, "rule panics", up(model.Actor{ID: "panics"}, nil, "image/jpeg", jpeg), 403, "forbidden")
 		refused(t, "rule errs", up(model.Actor{ID: "errs"}, nil, "image/jpeg", jpeg), 403, "forbidden")
 		// the scope and the rule must agree on one operation: a token with only :create does not upload where the rule allows only an update
 		refused(t, "create scope, rule allows only update", up(model.Actor{ID: "updates"}, []string{"photos:create"}, "image/jpeg", jpeg), 403, "forbidden")

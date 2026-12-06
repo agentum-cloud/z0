@@ -198,34 +198,21 @@ func ruleScope(ctx context.Context, rd *reader, r model.Resource, req model.Requ
 	return fs, nil
 }
 
-// ask calls the rule of r. A rule that panics is a rule that refuses (the panic is logged, never shown): the answer to a
-// request must not depend on a panic, which would tell a record the actor cannot see from an absent id.
-func ask(ctx context.Context, r model.Resource, rd *reader, req model.Request) (d model.Decision, err error) {
+// ask calls the rule of r: the judge, a function of core.
+func ask(ctx context.Context, r model.Resource, rd *reader, req model.Request) (model.Decision, error) {
 	// a question (z0.Allowed) from the rule reads through the transaction the rule is asked in, never a second one: a request that holds a
 	// connection and waits for another would block a pool smaller than its callers
 	ctx = model.WithAsker(ctx, func(c context.Context, q model.Request) error { return allowed(c, rd, rd.peers, q) })
-	defer func() {
-		if p := recover(); p != nil {
-			if rd.panicked == nil || !*rd.panicked { // a probe asks a rule once for each control of each record: it logs the first panic only
-				slog.ErrorContext(ctx, "z0: the rule panicked", "resource", r.Name, "op", req.Op, "panic", p)
-			}
-			if rd.panicked != nil {
-				*rd.panicked = true
-			}
-			d, err = model.Decision{}, fmt.Errorf("the rule panicked: %v", p)
-		}
-	}()
 	return r.Policy(ctx, rd, req)
 }
 
 // reader is the model.Reader of a rule: it reads the transaction of the request, raw.
 type reader struct {
-	tx       model.Tx
-	peers    map[string]model.Resource
-	dbErr    error                 // the first error of the transaction
-	memo     *memo                 // the reads of a probe, shared by its rule calls; nil for a request that writes, whose reads must see its own writes
-	panicked *bool                 // set by a probe: whether a rule of the call has panicked (and been logged) already
-	mask     map[string]model.Cond // the field mask of the last decision that allowed (model.MaskOf): what the answer of the request shows
+	tx    model.Tx
+	peers map[string]model.Resource
+	dbErr error                 // the first error of the transaction
+	memo  *memo                 // the reads of a probe, shared by its rule calls; nil for a request that writes, whose reads must see its own writes
+	mask  map[string]model.Cond // the field mask of the last decision that allowed (model.MaskOf): what the answer of the request shows
 }
 
 // memo holds what the rules of one probe read, in the read-only snapshot of its View: that snapshot cannot change under it.
@@ -445,12 +432,6 @@ func whyOut(ctx context.Context, rd *reader, r model.Resource, rec model.Record,
 	if r.Policy == nil {
 		return nil, nil
 	}
-	defer func() { // an explainer that panics says nothing, as a rule that panics refuses
-		if p := recover(); p != nil {
-			slog.ErrorContext(ctx, "z0: the rule panicked", "resource", r.Name, "panic", p)
-			why, err = nil, nil
-		}
-	}()
 	var readErr error
 	holds := func(c model.Cond) (bool, error) {
 		fs, err := r.Scope([]model.Cond{c})

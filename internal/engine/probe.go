@@ -30,14 +30,13 @@ type Denied map[deniedKey]map[model.Op]bool
 // Has says whether op of record id of resource (id "": the collection) is left out of the document.
 func (d Denied) Has(resource, id string, op model.Op) bool { return d[deniedKey{resource, id}][op] }
 
-// prober is the probe of one read: its memo and its single panic log live as long as the read's View, never longer, and never
-// in a write (a /batch item must see the writes before it).
+// prober is the probe of one read: its memo lives as long as the read's View, never longer, and never in a write (a /batch item must
+// see the writes before it).
 type prober struct {
-	tx       model.Tx
-	offers   Offers
-	memo     *memo
-	panicked bool
-	denied   Denied
+	tx     model.Tx
+	offers Offers
+	memo   *memo
+	denied Denied
 }
 
 // newProber returns the probe of a read, nil when offers is nil. Every method of a nil *prober does nothing.
@@ -120,7 +119,7 @@ func (p *prober) ops(ctx context.Context, r model.Resource, id string, old model
 
 // denies asks the rule of r about op as the write would, with these shapes: an update and a patch with New equal to Old (the
 // write that changes nothing: a real record, never nil), a create with New nil, a delete and a restore as the rule sees them. Only
-// a Deny, or a scope that leaves the record out, says yes. An error of the rule, a panic, an InsufficientScope, a token that lacks the scope (the check of `Principal.CheckScopes`) and a refusal a stronger login lifts (Why.StepUp) say no: the
+// a Deny, or a scope that leaves the record out, says yes. An error of the rule, an InsufficientScope, a token that lacks the scope (the check of `Principal.CheckScopes`) and a refusal a stronger login lifts (Why.StepUp) say no: the
 // control stays, so that a client that sends the request gets the 403 or the 401 that carries the step-up. An error of the database is the
 // read's error.
 func (p *prober) denies(ctx context.Context, r model.Resource, op model.Op, old model.Record) (bool, error) {
@@ -128,7 +127,7 @@ func (p *prober) denies(ctx context.Context, r model.Resource, op model.Op, old 
 	if op == model.OpUpdate || op == model.OpPatch {
 		rec = old
 	}
-	rd := &reader{tx: p.tx, peers: r.Peers, memo: p.memo, panicked: &p.panicked}
+	rd := &reader{tx: p.tx, peers: r.Peers, memo: p.memo}
 	// ponytail: an Exists of the scope is one read of the transaction for each record of a page, shared by its controls (memoTx);
 	// judge a page as one SQL (id IN (page) AND scope) when a measure shows it.
 	req := request(ctx, r, op)

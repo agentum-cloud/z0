@@ -20,7 +20,7 @@ import (
 
 func teamOf(actor string) string {
 	switch actor {
-	case "alice", "carol", "dave":
+	case "alice", "carol":
 		return "a"
 	case "bob":
 		return "b"
@@ -30,7 +30,7 @@ func teamOf(actor string) string {
 
 // expandApp: an order names a customer and optionally a billing customer (two edges onto one resource); a customer's get
 // scope is its team's records, its list scope every record (so a target read with the list scope is embedded wrongly); carol's
-// rule errors on a get of a customer and dave's panics; an employee names its manager (an edge onto itself, optional).
+// rule errors on a get of a customer; an employee names its manager (an edge onto itself, optional).
 func expandApp(withBio bool) []model.Resource {
 	customerFields := []model.Field{{Name: "name", Type: model.String, MaxLength: 50, Optional: true}, {Name: "team", Type: model.String, Enum: []string{"a", "b"}, Filter: true}}
 	if withBio {
@@ -43,8 +43,6 @@ func expandApp(withBio bool) []model.Resource {
 				return model.Allow(), nil
 			case req.Actor == "carol":
 				return model.Decision{}, errors.New("the rule of customer is broken")
-			case req.Actor == "dave":
-				panic("the rule of customer panics")
 			case teamOf(req.Actor) == "":
 				return model.Deny(), nil
 			}
@@ -172,8 +170,8 @@ func expandTargets(t *testing.T, mk func(t *testing.T, rs []model.Resource) mode
 		}
 	}
 
-	// a rule that errors or panics on the target: the read answers, the target is left out
-	for _, actor := range []string{"carol", "dave"} {
+	// a rule that errors on the target: the read answers, the target is left out
+	for _, actor := range []string{"carol"} {
 		r := get(actor, "/orders?expand=customer,billing")
 		if raw, _ := r.rec["_items"].([]any); r.code != 200 || len(raw) != 3 || strings.Contains(r.body, "_embedded") {
 			t.Errorf("%s: %d %s", actor, r.code, r.body)

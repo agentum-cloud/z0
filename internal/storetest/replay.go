@@ -15,20 +15,17 @@ import (
 )
 
 // runReplayAPI: an idempotent replay sends the kept answer only if a GET of the kept record by the same actor would be answered
-// now: 403 where the rule refuses (a denial, an error, a panic), 404, the body of a GET of an absent id, where the snapshot is
+// now: 403 where the rule refuses (a denial, an error), 404, the body of a GET of an absent id, where the snapshot is
 // outside the scope; asked once, the key kept by a refusal, the fingerprint tested first, a record deleted since still replays.
 func runReplayAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
-	var noteGets atomic.Int64                                         // the get questions asked of the rule of note
-	var denyNoteGet, panicNoteGet, errNoteGet, denyDocGet atomic.Bool // a rule that allows every write and refuses a get
+	var noteGets atomic.Int64                           // the get questions asked of the rule of note
+	var denyNoteGet, errNoteGet, denyDocGet atomic.Bool // a rule that allows every write and refuses a get
 	note := model.Resource{Name: "note", Plural: "notes", Fields: []model.Field{
 		{Name: "title", Type: model.String, MaxLength: 50, Optional: true},
 		{Name: "team", Type: model.String, MaxLength: 20, Filter: true},
 	}, Policy: func(_ context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
 		if req.Op == model.OpGet {
 			noteGets.Add(1)
-			if panicNoteGet.Load() {
-				panic("boom")
-			}
 			if errNoteGet.Load() {
 				return model.Decision{}, errors.New("secret cause")
 			}
@@ -126,13 +123,6 @@ func runReplayAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 	if r := call(alice, "POST", "/notes", `{"title":"w","team":"a"}`, "Idempotency-Key", "w1"); r.code != 201 || r.body != w1.body {
 		t.Errorf("the replay after the refusal: %d %s, want the kept answer", r.code, r.body)
 	}
-
-	// a rule that panics on the replay refuses; it is not a 500
-	panicNoteGet.Store(true)
-	if r := call(alice, "POST", "/notes", `{"title":"t","team":"a"}`, "Idempotency-Key", "k1"); r.code != 403 || strings.Contains(r.body, "boom") {
-		t.Errorf("a rule that panics on a replay: %d %s, want 403", r.code, r.body)
-	}
-	panicNoteGet.Store(false)
 
 	// a rule that returns an error on the replay refuses too, with the generic text: the cause is not shown
 	errNoteGet.Store(true)

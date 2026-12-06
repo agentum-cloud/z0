@@ -221,28 +221,6 @@ func TestLockedDocumentAndItsComments(t *testing.T) {
 	}
 }
 
-// A rule that panics refuses, and the answer is the one of any refusal: an id the actor cannot get answers as an absent id.
-func TestAPanickingRuleDoesNotTellARecordFromAnAbsentId(t *testing.T) {
-	a := newApp(t, true)
-	inner := a.doc.Policy
-	a.doc.Policy = func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
-		if req.Op == model.OpPatch {
-			var m map[string]any
-			_ = m["x"].(string) // a type assertion on a value that is not there
-		}
-		return inner(ctx, rd, req)
-	}
-	ctx := as(t, "alice") // team a
-	if ok, err := a.patchDoc(ctx, a.id["da"], model.Record{"title": "x"}); ok || !isRefusal(err) {
-		t.Errorf("a panic on a record alice can get: %v %v, want a refusal", ok, err)
-	}
-	for label, id := range map[string]string{"a record of another team": a.id["db"], "an absent id": "11111111-2222-4333-8444-555555555555"} {
-		if ok, err := a.patchDoc(ctx, id, model.Record{"title": "x"}); ok || err != nil {
-			t.Errorf("a panic on %s: %v %v, want not found", label, ok, err)
-		}
-	}
-}
-
 // A write to a deleted id is refused as a GET of it is answered: when the actor can never read deleted records (the rule
 // refuses any request that includes them) a deleted record is as an absent id, for a restore as well; when the get scope
 // with the deleted shows it, a refused restore is a 403, and a restore the rule allows works.

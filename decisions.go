@@ -5,7 +5,6 @@ package z0
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"unicode"
@@ -141,14 +140,7 @@ func (c *config) judged(rs []model.Resource) []model.Resource {
 	}
 	out := j.Hooks(rs)
 	for i := range out {
-		rule := j.Rules(out[i].Name)
-		out[i].Policy = func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
-			d, err := rule(ctx, rd, req)
-			if errors.Is(err, dec.ErrUngoverned) { // no table in force: the resource is closed
-				return model.Deny(), nil
-			}
-			return d, err
-		}
+		out[i].Policy = j.Rules(out[i].Name)
 	}
 	return out
 }

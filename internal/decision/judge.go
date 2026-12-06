@@ -6,7 +6,6 @@ package decision
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"slices"
 	"sync"
@@ -16,9 +15,6 @@ import (
 
 // rowDefault is the row a refusal names when no row of the table refused.
 const rowDefault = "default"
-
-// ErrUngoverned is what a Rule of the judge returns when no table is in force for its resource: the resource's own Policy then decides.
-var ErrUngoverned = errors.New("z0: no rule in force governs this resource")
 
 // Kinds are the kinds of a caller a row may test; "unknown" is never issued to a token but a row may name it. No request is z0 itself.
 var Kinds = []string{"person", "agent", "service", "unknown"}
@@ -70,7 +66,7 @@ type Options struct {
 }
 
 // judge is core's judge of every resource: the version in force of the permission table of a resource, read in the transaction of the
-// request, decides; with none, [ErrUngoverned].
+// request, decides; with none the resource is closed.
 type Judge struct {
 	// Around, when not nil, wraps the rule the judge gives each resource. It is a seam of the tests above the root (set from the callback of
 	// [Assembled], before the root asks for the rules): a test asks the reference evaluator inside the transaction of a request, or lets
@@ -79,7 +75,6 @@ type Judge struct {
 
 	cat    App
 	core   Core
-	tables bool
 	owners []string
 	seed   []byte
 	mu     sync.Mutex
@@ -88,7 +83,7 @@ type Judge struct {
 
 // New is the judge of the resources rs of an app.
 func New(rs []model.Resource, core Core, o Options) *Judge {
-	return &Judge{cat: AppOf(rs, o.Scopes...), core: core, tables: o.Tables, owners: o.Owners, seed: o.Seed}
+	return &Judge{cat: AppOf(rs, o.Scopes...), core: core, owners: o.Owners, seed: o.Seed}
 }
 
 // Assembled, when not nil, is given the judge of every app the root assembles: how a test package above the root reaches the resources
@@ -129,7 +124,7 @@ type compiledTable struct {
 	plan *Plan
 }
 
-// Rules is the rule of resource: the table in force judges; with none, [ErrUngoverned].
+// Rules is the rule of resource: the table in force judges; with none the resource is closed, always.
 func (j *Judge) Rules(resource string) model.Rule {
 	rule := func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
 		if activationStep(req) { // judged as the move it is a step of, which the table in force before it allowed
@@ -139,11 +134,7 @@ func (j *Judge) Rules(resource string) model.Rule {
 		switch {
 		case err != nil:
 			return model.Deny(), err
-		case p == nil && (j.tables || in.decision != ""): // no table in force where tables are wired, or a decision names it: closed
-			return model.Deny(), nil
-		case p == nil: // an app that wires no decision tables: the resource's own Policy (the bridge, until the Go rules are gone, S32)
-			return model.Deny(), ErrUngoverned
-		case p.Closed != "":
+		case p == nil || p.Closed != "": // no table in force: closed
 			return model.Deny(), nil
 		}
 		return p.answer(rd, in, req, j.CredentialFrom(ctx))

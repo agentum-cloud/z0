@@ -236,11 +236,10 @@ func TestExpandOfASourceTheActorCannotGet(t *testing.T) {
 	}
 }
 
-// A rule of the target that errors or panics leaves the target out, the read answers 200, and the error is logged, never shown.
+// A rule of the target that errors leaves the target out, the read answers 200, and the error is logged, never shown.
 func TestExpandARuleThatFailsLeavesTheTargetOut(t *testing.T) {
 	for name, rule := range map[string]func(model.Request) (model.Decision, error){
 		"error": func(model.Request) (model.Decision, error) { return model.Decision{}, errors.New("secret reason") },
-		"panic": func(model.Request) (model.Decision, error) { panic("secret panic") },
 		"deny":  func(model.Request) (model.Decision, error) { return model.Deny(), nil },
 	} {
 		t.Run(name, func(t *testing.T) {

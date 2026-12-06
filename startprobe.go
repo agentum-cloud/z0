@@ -18,14 +18,10 @@ import (
 // in a container. It is the deployment's decision, so it is not an option of the code.
 const allowNoSignIn = "Z0_ALLOW_NO_SIGN_IN"
 
-// unshownText is what a start message says of a rule that failed or panicked for the request with no user.
-const unshownText = "the rule could not be shown to deny a request with no user"
-
 // openResource is a resource some rule lets a request with no user do something on, with the operations (and moves) it names.
 type openResource struct {
 	plural, name string
 	ops          []string
-	unshown      bool // a rule failed or panicked for a request with no user: it could not be shown to deny it
 }
 
 // openResources asks the table of every resource, once, in one read-only transaction of the store, whether a request with no user may do
@@ -42,13 +38,15 @@ func (a *App) openResources(ctx context.Context, rs []model.Resource, c config) 
 	err := a.store.View(ctx, func(tx model.Tx) error {
 		memo := engine.NewMemo()
 		for _, r := range rs {
-			r = a.peers[r.Name] // the resource as the engine serves it: the judge is its one rule
-			ops, unshown, err := engine.NoUserOps(ctx, tx, r, now, memo)
+			p := a.peers[r.Name] // the resource as the engine serves it: the judge is its one rule, and it reads its peers
+			p.Peers = a.peers
+			r = p
+			ops, err := engine.NoUserOps(ctx, tx, r, now, memo)
 			if err != nil {
 				return err // the database or the clock, not a rule: the start cannot say, so it fails
 			}
 			if len(ops) > 0 {
-				open = append(open, openResource{plural: r.Plural, name: r.Name, ops: ops, unshown: unshown})
+				open = append(open, openResource{plural: r.Plural, name: r.Name, ops: ops})
 			}
 		}
 		return nil
@@ -61,11 +59,7 @@ func described(open []openResource) (plurals, rules string) {
 	var ps, rs []string
 	for _, o := range open {
 		ps = append(ps, o.plural)
-		r := fmt.Sprintf("rule of %s: %s", o.name, strings.Join(o.ops, ", "))
-		if o.unshown {
-			r += " (" + unshownText + ")"
-		}
-		rs = append(rs, r)
+		rs = append(rs, fmt.Sprintf("rule of %s: %s", o.name, strings.Join(o.ops, ", ")))
 	}
 	return strings.Join(ps, ", "), strings.Join(rs, "; ")
 }
