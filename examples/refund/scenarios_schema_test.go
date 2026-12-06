@@ -176,7 +176,7 @@ func (PaymentProposal) Moves() []z0.Move {
 type Payment struct{ z0.Schema }
 
 func (Payment) Fields() []z0.Field {
-	return []z0.Field{z0.String("vendor").MaxLen(50), z0.Int("amount")}
+	return []z0.Field{z0.String("vendor").MaxLen(50).Filter(), z0.Int("amount")} // the vendor is indexed: a row counts the payments to it
 }
 func (Payment) Edges() []z0.Edge {
 	return []z0.Edge{z0.To("payment_proposal", PaymentProposal{}).Optional()}
