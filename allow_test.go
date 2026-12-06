@@ -38,7 +38,7 @@ func init() {
 		Quote{}, QuoteLine{}, Note{}, Strongbox{}, Sale{}, Invoice{}, Hooked{}, Ovr{}, Spy{}, Pinned{}, Pairing{}, Counted{}, Contract{}, Cart{},
 		CartLine{}, Bundle{}, Wrong{}, StrictWrong{}, Customer{}, Strongroom{}, Relay{}, RelayLeg{}, Swallow{}, Claim{}, Peek{},
 		Plain{}, Stamped{}, Forgetful{}, Dept{}, DeptLink{}, Transfer{}, StaleSeal{}, Journal{}, Deal{}, Filer{}, Purchase{}, Steered{}, Cellar{}, Deed{}, Jotting{},
-		Memoir{}, Leaflet{}, Mint{}, Seal{}} {
+		Memoir{}, Leaflet{}, Mint{}, Seal{}, Flyer{}} {
 		rowsOf[reflect.TypeOf(s)] = "[" + allowRow + "]"
 	}
 	spyOf[reflect.TypeOf(Journal{})] = journalSpy   // actions_test
@@ -61,6 +61,8 @@ func init() {
 		{Portal{}, portalRows},   // allowed_test
 		{Article{}, articleRows}, // anonymous_test, the visitor's read a row on $request.anonymous (S25)
 		{Sealed{}, sealedRows},
+		{Poster{}, posterRows}, // anonymous_test (S25 ruling 2)
+		{Leaflet{}, leafletRows},
 		{Chest{}, chestRows},
 		{Rack{}, strictVisitorRows},
 		{Plate{}, strictVisitorRows},

@@ -249,11 +249,9 @@ func (t Table) Eval(cat App, rd model.Reader, req model.Request, cr Credential, 
 	return a, nil
 }
 
-// visitorWrite says req is a visitor's write: only an allow row whose condition reads $request.anonymous may admit it, so the opt-in is
-// in the data and a row written for any signed-in caller never opens writes to everyone (S15, lead ruling 2).
-func visitorWrite(req model.Request) bool {
-	return req.Anonymous && req.Op != model.OpGet && req.Op != model.OpList
-}
+// fromVisitor says req is a visitor's, a read or a write: only an allow row whose condition reads $request.anonymous may admit it, so the
+// opt-in is in the data and a row written for any signed-in caller never opens anything to everyone (S15, S25 lead ruling 2).
+func fromVisitor(req model.Request) bool { return req.Anonymous }
 
 // readsVisitor says the condition n (nil: none) reads $request.anonymous, as the field of an atom or a reference of a value.
 func readsVisitor(n *condition.Node) bool {
@@ -270,7 +268,7 @@ func readsVisitor(n *condition.Node) bool {
 // forRequest are the rows of a table that may judge req: on a visitor's write, no allow row that does not read $request.anonymous (a
 // condition core cannot parse reads nothing).
 func forRequest(rows []Row, req model.Request) []Row {
-	if !visitorWrite(req) {
+	if !fromVisitor(req) {
 		return rows
 	}
 	return slices.DeleteFunc(slices.Clone(rows), func(r Row) bool {

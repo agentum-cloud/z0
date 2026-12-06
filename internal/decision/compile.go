@@ -100,8 +100,8 @@ func scopeOf(as, ds []match, changed []string) (f model.Cond, all, ok, given boo
 // at least the nodes a TRUE or a FALSE leaves, as they fold away, and Env.Worst keeps a group of NULLs a group), every row not FALSE kept.
 // An update or a patch is counted for the three shapes permitted gives a write: one that changes nothing (every allow row), one that changes
 // every field the kept allow rows list (one copy of a row per distinct group), and one that changes a field no row lists too (the rows
-// without a list); the most of each. A write is counted for a visitor too, whom only the allow rows that read $request.anonymous admit
-// ([visitorWrite]). get counts the field mask as well ([Plan.mask]: what a get shows, whatever the action asks): for each field, the
+// without a list); the most of each. A request is counted for a visitor too, whom only the allow rows that read $request.anonymous admit
+// ([fromVisitor]). get counts the field mask as well ([Plan.mask]: what a get shows, whatever the action asks): for each field, the
 // scope of the get's allow rows that give it. err is why core refuses a tree.
 func (p *Plan) Worst(action string) (nodes, aggs int, err error) {
 	as, ds, err := p.worstRows(action)
@@ -120,10 +120,7 @@ func (p *Plan) Worst(action string) (nodes, aggs int, err error) {
 		nodes, aggs = max(nodes, n), max(aggs, a)
 		return err
 	}
-	sets := [][]match{as}
-	if action != string(model.OpGet) && action != string(model.OpList) {
-		sets = append(sets, slices.DeleteFunc(slices.Clone(as), func(m match) bool { return !readsVisitor(m.row.when) }))
-	}
+	sets := [][]match{as, slices.DeleteFunc(slices.Clone(as), func(m match) bool { return !readsVisitor(m.row.when) })}
 	for _, as := range sets {
 		writes := [][]string{nil}
 		if action == string(model.OpUpdate) || action == string(model.OpPatch) {
@@ -283,7 +280,7 @@ func (p *Plan) Gather(req model.Request, cr Credential) (as, ds []match, changed
 	if req.At.IsZero() { // the handler sets it on every request; the binder needs an instant of its own
 		req.At = time.Now()
 	}
-	fa, visitor := FactsOf(req, cr), visitorWrite(req)
+	fa, visitor := FactsOf(req, cr), fromVisitor(req)
 	for i := range p.rows {
 		r := &p.rows[i]
 		if visitor && r.then.Effect == allow && !readsVisitor(r.when) {

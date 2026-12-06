@@ -65,15 +65,16 @@ func TestSourcesTheTrialRowAdmitsOnlyNoSignIn(t *testing.T) {
 	}
 }
 
-// The kind is never NULL: "" is unknown for the visitor and the request with no sign-in alike, a row on unknown admits both, and
-// $request.anonymous tells them apart.
-func TestSourcesAnUnknownKindRowAdmitsTheVisitor(t *testing.T) {
+// The kind is never NULL: "" is unknown for the visitor and the request with no sign-in alike, a row on unknown admits the request with no
+// sign-in, and a visitor only when the row reads $request.anonymous (S25, lead ruling 2), which tells them apart.
+func TestSourcesAnUnknownKindRowAdmitsAVisitorOnlyIfItNamesVisitors(t *testing.T) {
 	for name, c := range map[string]struct {
 		doc  string
 		want [3]bool // visitor, no sign-in, a person
 	}{
-		"kind eq unknown":         {srcDoc(RowJSON("a", "allow", `{"field":"$request.kind","eq":"unknown"}`)), [3]bool{true, true, false}},
-		"kind in every kind":      {srcDoc(RowJSON("a", "allow", `{"field":"$request.kind","in":["person","agent","service","unknown"]}`)), [3]bool{true, true, true}},
+		"kind eq unknown":         {srcDoc(RowJSON("a", "allow", `{"field":"$request.kind","eq":"unknown"}`)), [3]bool{false, true, false}},
+		"unknown, naming guests":  {srcDoc(RowJSON("a", "allow", `{"field":"$request.kind","eq":"unknown"},{"field":"$request.anonymous","eq":true}`)), [3]bool{true, false, false}},
+		"kind in every kind":      {srcDoc(RowJSON("a", "allow", `{"field":"$request.kind","in":["person","agent","service","unknown"]}`)), [3]bool{false, true, true}},
 		"kind not person, signed": {srcDoc(RowJSON("a", "allow", `{"field":"$request.kind","ne":"person"},{"field":"$actor.present","eq":true}`)), [3]bool{false, false, false}},
 		"unknown but not a guest": {srcDoc(RowJSON("a", "allow", `{"field":"$request.kind","eq":"unknown"},{"field":"$request.anonymous","eq":false}`)), [3]bool{false, true, false}},
 		"a deny on unknown":       {srcDoc(RowJSON("a", "allow", `{"field":"$request.kind","in":["person","agent","service","unknown"]}`), RowJSON("d", "deny", `{"field":"$request.kind","eq":"unknown"}`)), [3]bool{false, false, true}},
@@ -173,7 +174,7 @@ func TestSourcesADirectActorsChainIsTheKnownEmptyChain(t *testing.T) {
 		"has, no actor (NULL)":       {has, guest, false},
 		"deny lacks, direct fires":   {denyLacks, mona, false},
 		"deny lacks, agent passes":   {denyLacks, viaBot, true},
-		"deny lacks, no actor fires": {denyLacks, guest, false},
+		"deny lacks, no actor fires": {denyLacks, noSign, false},
 	} {
 		if got := srcAllow(t, c.doc, c.req, access); got != c.want {
 			t.Errorf("%s: %v, want %v", name, got, c.want)
@@ -191,13 +192,14 @@ func TestSourcesPresentIsNeverNull(t *testing.T) {
 		req  z0.Request
 		want bool
 	}{
-		"absent, no sign-in":  {absent, noSign, true},
-		"absent, a visitor":   {absent, guest, true},
-		"absent, a person":    {absent, mona, false},
-		"present, a person":   {present, mona, true},
-		"present, no sign-in": {present, noSign, false},
-		"deny absent fires":   {notPresent, noSign, false},
-		"deny absent passes":  {notPresent, mona, true},
+		"absent, no sign-in":      {absent, noSign, true},
+		"absent, a visitor":       {absent, guest, false}, // the row does not name visitors
+		"absent, a named visitor": {srcDoc(RowJSON("a", "allow", `{"field":"$actor.present","eq":false},{"field":"$request.anonymous","eq":true}`)), guest, true},
+		"absent, a person":        {absent, mona, false},
+		"present, a person":       {present, mona, true},
+		"present, no sign-in":     {present, noSign, false},
+		"deny absent fires":       {notPresent, noSign, false},
+		"deny absent passes":      {notPresent, mona, true},
 	} {
 		if got := srcAllow(t, c.doc, c.req, decision.Credential{}); got != c.want {
 			t.Errorf("%s: %v, want %v", name, got, c.want)
@@ -267,7 +269,7 @@ func TestSourcesNeverReachTheStore(t *testing.T) {
 				eff, rows := "allow", []string{RowJSON("a", "allow", cell+","+status)}
 				if deny {
 					eff = "deny"
-					rows = []string{RowJSON("ok", "allow", `{"field":"$request.kind","in":["person","agent","service","unknown"]}`), RowJSON("d", eff, cell+","+status)}
+					rows = []string{RowJSON("ok", "allow", `{"field":"$request.kind","in":["person","agent","service","unknown"]},{"field":"$request.anonymous","eq":true}`), RowJSON("d", eff, cell+","+status)}
 				}
 				d := Checked(t, itemCatalogue(t), "item", srcDoc(rows...))
 				a, err := d.Eval(itemCatalogue(t), nil, guest, decision.Credential{}, map[string]any{"status": rec})

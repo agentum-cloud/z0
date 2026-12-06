@@ -148,7 +148,8 @@ func sPasses(rows []sRow, p sPrin, action string) bool {
 			allTrue = allTrue && v != nil && *v
 			anyFalse = anyFalse || (v != nil && !*v)
 		}
-		if r.allow && allTrue {
+		// a visitor is admitted only by an allow row that reads $request.anonymous (S25, lead ruling 2)
+		if r.allow && allTrue && (!p.anonymous || slices.ContainsFunc(r.cells, func(c sCell) bool { return c.col == "anon" })) {
 			allowed = true
 		}
 		if !r.allow && !anyFalse {

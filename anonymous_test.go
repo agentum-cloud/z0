@@ -90,6 +90,50 @@ func TestAVisitorReadsOnlyWhatTheRuleAndPublicAllow(t *testing.T) {
 	}
 }
 
+// Flyer is Public to read, and its table is the allow-all row, written for any caller: no row of it reads $request.anonymous.
+type Flyer struct{ Schema }
+
+func (Flyer) Fields() []Field { return []Field{String("a").MaxLen(5)} }
+func (Flyer) Public() []Op    { return []Op{OpGet, OpList} }
+
+// Poster is Flyer with one row that names the visitor.
+type Poster struct{ Flyer }
+
+const posterRows = `[{"key":"visitors","when":{"field":"$request.anonymous","eq":true},"then":{"effect":"allow"}},` + allowRow + `]`
+
+// TestAVisitorReadsOnlyThroughARowThatNamesVisitors: the opt-in of S15 holds for reads as for writes (S25, lead ruling 2): an allow row
+// that does not read $request.anonymous admits a signed-in user, never a visitor.
+func TestAVisitorReadsOnlyThroughARowThatNamesVisitors(t *testing.T) {
+	f := newAuth(t, nil, []Interface{Flyer{}, Poster{}}, WithAnonymous())
+	id := map[string]string{}
+	for _, p := range []string{"/flyers", "/posters"} {
+		w := f.send(t, p, `{"a":"x"}`, bearerOf("rest")...)
+		var rec struct{ ID string }
+		if err := json.Unmarshal(w.Body.Bytes(), &rec); w.Code != 201 || err != nil {
+			t.Fatalf("create %s: %d %s", p, w.Code, w.Body)
+		}
+		id[p] = rec.ID
+	}
+	for _, c := range []struct {
+		path string
+		want int
+	}{{"/flyers", 401}, {"/flyers/" + id["/flyers"], 401}, {"/posters", 200}, {"/posters/" + id["/posters"], 200}} {
+		if w := f.do("GET", c.path); w.Code != c.want {
+			t.Errorf("visitor %s: %d, want %d: %s", c.path, w.Code, c.want, w.Body)
+		}
+	}
+	for _, p := range []string{"/flyers", "/flyers/" + id["/flyers"]} {
+		if w := f.do("GET", p, bearerOf("rest")...); w.Code != 200 {
+			t.Errorf("signed-in %s: %d", p, w.Code)
+		}
+	}
+	for _, p := range []string{"/decisions", "/decision_versions", "/decision_approvals"} {
+		if w := f.do("GET", p); w.Code != 401 {
+			t.Errorf("visitor %s: %d, want 401", p, w.Code)
+		}
+	}
+}
+
 func TestAVisitorIsNeverMoreThanTheTwoKeysSay(t *testing.T) {
 	f := anonBlog(t)
 	id := f.newArticle(t, "published")
@@ -426,7 +470,12 @@ func TestAWriteWithNoWriteHeaderIsFixedToo(t *testing.T) {
 // strictVisitorRows allow everything and refuse a visitor that is not what the docs promise: no actor (the "no Principal" half
 // tested the Go Rule API and goes with S32).
 const strictVisitorRows = `[{"key":"visitor-has-no-actor","when":{"all":[{"field":"$request.anonymous","eq":true},{"field":"$actor.id","ne":null}]},` +
-	`"then":{"effect":"deny"}},` + allowRow + `]`
+	`"then":{"effect":"deny"}},` + visitorReadRow + `,` + allowRow + `]`
+
+// visitorReadRow is the opt-in of a visitor's reads: an allow row that reads $request.anonymous (S25, lead ruling 2).
+const visitorReadRow = `{"key":"visitor-reads","when":{"all":[{"field":"$request.anonymous","eq":true},{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow"}}`
+
+const leafletRows = `[` + visitorReadRow + `,` + allowRow + `]`
 
 // Rack is Public for list only, Plate for get only: the two are told apart by a visitor.
 type Rack struct{ Schema }

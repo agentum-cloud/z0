@@ -23,10 +23,26 @@
             "effect": "allow"
           },
           "when": {
-            "field": "$request.action",
-            "in": [
-              "get",
-              "list"
+            "all": [
+              {
+                "field": "$request.action",
+                "in": [
+                  "get",
+                  "list"
+                ]
+              },
+              {
+                "any": [
+                  {
+                    "field": "$request.anonymous",
+                    "eq": true
+                  },
+                  {
+                    "field": "$actor.present",
+                    "eq": true
+                  }
+                ]
+              }
             ]
           }
         }

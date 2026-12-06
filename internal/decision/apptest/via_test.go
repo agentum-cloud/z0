@@ -28,7 +28,7 @@ var viaTrial = TableJSON("", RowJSON("read", "allow", `{"field":"$request.action
 
 // The goldens of via_trial, get and list, on both stores: ai's record is refused through ai and admitted directly or through another
 // agent; a record with no owner is admitted directly (in [] is FALSE: [] is never bound as NULL) and refused through any agent (a NULL
-// owner in a non-empty list is NULL, not FALSE). A visitor has no actor: its list is [].
+// owner in a non-empty list is NULL, not FALSE). A visitor has no actor and the row read does not name visitors: it reads nothing (S25).
 func TestViaInTheTrialRow(t *testing.T) {
 	for _, store := range []string{"memory", "postgres"} {
 		t.Run(store, func(t *testing.T) {
@@ -47,7 +47,6 @@ func TestViaInTheTrialRow(t *testing.T) {
 				"sam":       {"ai", "none", "sam"},
 				"sam-ai":    {"sam"},
 				"sam-other": {"ai", "sam"},
-				"":          {"ai", "none", "sam"},
 			} {
 				if got := w.visible(tok); !slices.Equal(got, want) {
 					t.Errorf("%q lists %v, want %v", tok, got, want)
@@ -57,6 +56,12 @@ func TestViaInTheTrialRow(t *testing.T) {
 					if got := code == 200; got != slices.Contains(want, label) {
 						t.Errorf("%q gets %s: %d", tok, label, code)
 					}
+				}
+			}
+			// a visitor has no actor and the row `read` does not name visitors: it admits none (S25, lead ruling 2)
+			for label, id := range ids {
+				if code, _ := w.Call("", "GET", "/items/"+id, ""); code == 200 {
+					t.Errorf("a visitor gets %s: %d", label, code)
 				}
 			}
 		})

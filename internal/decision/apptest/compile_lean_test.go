@@ -204,7 +204,8 @@ func lAdmits(ts []lTable, q lReq, chg []string, rec map[string]any) bool {
 				for _, c := range r.cells {
 					all = all && lColHolds(q, rec, c)
 				}
-				allow = allow || all
+				// a visitor is admitted only by an allow row that reads $request.anonymous (S25, lead ruling 2)
+				allow = allow || all && (!q.anon || slices.ContainsFunc(r.cells, func(c lCell) bool { return c.col == "anon" }))
 				continue
 			}
 			all := true
