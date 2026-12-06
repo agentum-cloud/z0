@@ -56,6 +56,8 @@ func totpNow(t *testing.T, pool *pgxpool.Pool, secret []byte) string {
 // token then say what was done.
 func TestMFALoginPageAsksTheSecondStep(t *testing.T) {
 	m, pool, _ := pm(t)
+	servedWith(m, z0.WithSeed([]byte(`[{"name":"oauth_grant","resource":"oauth_grant","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],`+
+		`"default":{"effect":"deny"},"rows":[{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}]}}]`))) // first app: it carries the table the consent question meets
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	recovery := strings.Repeat("B", recoveryChars)
 	secret := factorOf(t, m, pool, uid, true, recovery)
@@ -96,7 +98,7 @@ func TestMFALoginPageAsksTheSecondStep(t *testing.T) {
 		u, _ := url.Parse(w.Header().Get("Location"))
 		st, out, _ := a.token(exchange(u.Query().Get("code"), v, c))
 		if st != 200 {
-			t.Fatalf("token: %d %v", st, out)
+			t.Fatalf("token: %d %v (the last answer before it: %d %v %s)", st, out, w.Code, w.Header(), w.Body)
 		}
 		_, cl := claimsOf(t, out["id_token"].(string))
 		if got, _ := cl["amr"].([]any); !slices.Equal(got, []any{"pwd", "otp", "mfa"}) {
@@ -105,19 +107,11 @@ func TestMFALoginPageAsksTheSecondStep(t *testing.T) {
 	}
 }
 
-// consentSees posts the consent through an assembled app. T17's last part: the question it puts to the rules meets the amr and the instant of
+// consentSees posts the consent through served(m), which carries the table of oauth_grant. T17's last part: the question it puts to the rules meets the amr and the instant of
 // the browser session, with the types [Module.Verify] gives them (contrib/policy reads no other).
 func consentSees(t *testing.T, m *Module, a *agent, form url.Values) *httptest.ResponseRecorder {
 	t.Helper()
 	var seen map[string]any
-	grants := z0.WithSeed([]byte(`[{"name":"oauth_grant","resource":"oauth_grant","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],` +
-		`"default":{"effect":"deny"},"rows":[{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}]}}]`))
-	verify := func(context.Context, string) (z0.Principal, error) { return z0.Principal{}, z0.ErrInvalidToken }
-	app, err := z0.New(m.Resources(), append(m.Options(), z0.WithPool(m.pool), grants, z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"))...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer app.Close()
 	double := m.consent
 	m.consent = seeingConsent{&seen}
 	defer func() { m.consent = double }()
@@ -130,7 +124,7 @@ func consentSees(t *testing.T, m *Module, a *agent, form url.Values) *httptest.R
 			req.AddCookie(&http.Cookie{Name: k, Value: v})
 		}
 		w := httptest.NewRecorder()
-		app.ServeHTTP(w, req)
+		served(m).ServeHTTP(w, req)
 		amr, _ := seen["amr"].([]string)
 		at, ok := seen["auth_time"].(int64)
 		if !slices.Equal(amr, []string{"pwd", "otp", "mfa"}) || !ok || time.Since(time.Unix(at, 0)).Abs() > time.Minute {

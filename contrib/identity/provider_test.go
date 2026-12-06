@@ -93,7 +93,7 @@ type agent struct {
 	t       *testing.T
 	m       *Module
 	cookies map[string]string
-	through http.Handler // an assembled app that the browser goes through instead of the module's own handler (nil: the module's)
+	through http.Handler // another assembled app that the browser goes through instead of served(m) (nil: served(m))
 }
 
 func newAgent(t *testing.T, m *Module) *agent {
@@ -116,12 +116,9 @@ func (a *agent) do(method, target string, form url.Values, hdr ...string) *httpt
 		req.AddCookie(&http.Cookie{Name: k, Value: v})
 	}
 	w := httptest.NewRecorder()
-	h := a.m.Public()
+	h := served(a.m) // every page test runs as deployed: what the app does to a request before the module is part of the answer
 	if a.through != nil {
 		h = a.through
-	}
-	if target == tokenPath || target == revokePath { // they authenticate the client: through the assembled app
-		h = served(a.m)
 	}
 	h.ServeHTTP(w, req)
 	for _, c := range w.Result().Cookies() {

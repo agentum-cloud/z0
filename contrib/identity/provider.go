@@ -54,9 +54,14 @@ func (p providerSettings) all() []z0.AnySetting {
 	return []z0.AnySetting{p.code, p.request, p.browserIdle, p.browserAbsolute, p.idToken, p.rate, p.revokeClients}
 }
 
+// router is what providerRoutes needs of a mux (a test hands it a recorder, to see every pattern that is mounted).
+type router interface {
+	Handle(pattern string, h http.Handler)
+}
+
 // providerRoutes mounts the provider on mux. The state-changing routes sit behind net/http's CrossOriginProtection; every answer carries the
 // headers of secure.
-func (m *Module) providerRoutes(mux *http.ServeMux) {
+func (m *Module) providerRoutes(mux router) {
 	cop := http.NewCrossOriginProtection()
 	post := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, secure(cop.Handler(h))) }
 	get := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, secure(h)) }

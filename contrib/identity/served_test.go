@@ -23,12 +23,16 @@ var servedApps sync.Map // *Module to its http.Handler
 // served is m in an assembled app, as a deployment has it: the routes that authenticate a client are tested through it, since what the
 // app does to a request before the module (the Authorization header of a public path) is part of the answer.
 // ponytail: the apps live to the end of the test binary; close them if a test ever counts goroutines.
-func served(m *Module) http.Handler {
+func served(m *Module) http.Handler { return servedWith(m) }
+
+// servedWith is served with the options opts given to the app, when it is the first to make it (a seed is taken at the first start of a
+// database only: the app that carries a table is the first one made over it).
+func servedWith(m *Module, opts ...z0.Option) http.Handler {
 	if h, ok := servedApps.Load(m); ok {
 		return h.(http.Handler)
 	}
 	verify := func(context.Context, string) (z0.Principal, error) { return z0.Principal{}, z0.ErrInvalidToken }
-	app, err := z0.New(m.Resources(), append(m.Options(), z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"))...)
+	app, err := z0.New(m.Resources(), append(m.Options(), append(opts, z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"))...)...)
 	if err != nil {
 		panic(err)
 	}
