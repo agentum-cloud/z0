@@ -124,6 +124,36 @@ func TestTwentyReplicasStartingTogetherMakeOneActiveKey(t *testing.T) {
 	}
 }
 
+// PostgreSQL reports a deadlock only after deadlock_timeout (1 s by default), so replicas that start together and deadlock on the unique index
+// of the first key spend one second for each victim try: the start-up write is retried for several of them, as the owner's rule says (40001 and
+// 40P01). Two tries that each end in a deadlock after 1.1 s do not fail the start (a budget of 2 s did, TestTwentyReplicas... under load).
+func TestFirstKeyStartSurvivesSlowDeadlocks(t *testing.T) {
+	pool := newDB(t, nil)
+	ctx := context.Background()
+	for _, q := range []string{
+		`CREATE SEQUENCE slow_deadlocks`,
+		`CREATE FUNCTION slow_deadlock() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+			IF nextval('slow_deadlocks') <= 2 THEN PERFORM pg_sleep(1.1); RAISE EXCEPTION 'deadlock detected' USING ERRCODE = '40P01'; END IF; RETURN NEW; END $$`,
+		`CREATE TRIGGER slow_deadlock BEFORE INSERT ON signing_keys FOR EACH ROW EXECUTE FUNCTION slow_deadlock()`,
+	} {
+		if _, err := pool.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m, err := New(ctx, pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"}, WithKeyEncryptionKey(kek(t)))
+	if err != nil {
+		t.Fatalf("the start after two deadlocks of 1.1 s each: %v", err)
+	}
+	m.Close()
+	if n := keysWhere(t, pool, "status = 'active' AND alg = 'RS256'"); n != 1 {
+		t.Errorf("%d active keys", n)
+	}
+	var tries int64
+	if err := pool.QueryRow(ctx, `SELECT last_value FROM slow_deadlocks`).Scan(&tries); err != nil || tries != 3 {
+		t.Errorf("the insert was tried %d times (%v), want 3: two deadlocks and the one that wrote", tries, err)
+	}
+}
+
 func TestThePrivateKeyIsSealedAndBoundToItsKidAndKey(t *testing.T) {
 	pool := newDB(t, nil)
 	m := provider(t, pool, "https://id.example.com")

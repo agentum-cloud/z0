@@ -298,7 +298,12 @@ func (m *Module) ensureActive(ctx context.Context, alg string) error {
 	if err != nil {
 		return err
 	}
-	return m.serializable(ctx, false, func(tx pgx.Tx) error {
+	return m.serializableWithin(ctx, startupBudget, false, func(tx pgx.Tx) error { // a deadlock is reported after deadlock_timeout: see startupBudget
+		// The writers of this key queue on the transaction-scoped advisory lock of its constraint (one active key for each algorithm), taken before
+		// any other lock, so they cannot form a deadlock cycle on the unique index; the later ones find the key on their one run again.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "identity.signing_keys.active:"+alg); err != nil {
+			return err
+		}
 		if ok, err := has(tx); err != nil || ok {
 			return err
 		}

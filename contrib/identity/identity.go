@@ -244,11 +244,21 @@ const retryBudget = 2 * time.Second
 // request's deadline is spent the error is errContention (with PostgreSQL's error inside); a COMMIT whose answer was lost is
 // errOutcomeUnknown and is never run again.
 func (m *Module) serializable(ctx context.Context, readOnly bool, fn func(pgx.Tx) error) error {
+	return m.serializableWithin(ctx, retryBudget, readOnly, fn)
+}
+
+// startupBudget is the budget of the writes of the start (the first signing key): PostgreSQL reports a deadlock only after deadlock_timeout
+// (1 s by default), so a budget of 2 s holds one try after the first report. Replicas that start together deadlock on the unique index and each
+// try that is a victim costs that timeout; the owner's rule is that 40001 and 40P01 are retried, so the window is several timeouts long.
+const startupBudget = 15 * time.Second
+
+// serializableWithin is serializable with the time budget of its retries given.
+func (m *Module) serializableWithin(ctx context.Context, budget time.Duration, readOnly bool, fn func(pgx.Tx) error) error {
 	mode := pgx.ReadWrite
 	if readOnly {
 		mode = pgx.ReadOnly
 	}
-	deadline := time.Now().Add(retryBudget)
+	deadline := time.Now().Add(budget)
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
 		deadline = d
 	}
