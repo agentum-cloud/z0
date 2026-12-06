@@ -541,7 +541,7 @@ func TestManualStartKeepsTheStartersChain(t *testing.T) {
 		activate(t, w.app, "", flowRun{}, `[{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}]`)
 		rec := w.chargeback("ann:person", 5)
 		w.activateVersion(vid)
-		code, _, b := w.as("ann:agent:bot", "POST", "/flow_runs", `{"flow_id":"`+fid+`","flow_version_id":"`+vid+`","record_id":"`+rec+`"}`)
+		code, _, b := w.as("ann:agent:bot", "POST", "/flow_runs", `{"flow_version_id":"`+vid+`","record_id":"`+rec+`"}`)
 		var m map[string]any
 		_ = json.Unmarshal([]byte(b), &m)
 		if code != 201 || m["started_by"] != "ann" || toJSON(m["started_via"]) != `["bot"]` {

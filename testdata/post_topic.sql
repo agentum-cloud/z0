@@ -166,8 +166,8 @@ CREATE TABLE "flow_runs" (
   "status" text NOT NULL,
   "node" text NULL,
   "paused_at" timestamptz NULL,
-  "flow_id" uuid NOT NULL,
-  "flow_version_id" uuid NOT NULL,
+  "flow_id" uuid NULL,
+  "flow_version_id" uuid NULL,
   PRIMARY KEY ("id"),
   CONSTRAINT "flow_runs_flow_id_fkey" FOREIGN KEY ("flow_id") REFERENCES "flows" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION,
   CONSTRAINT "flow_runs_flow_version_id_fkey" FOREIGN KEY ("flow_version_id") REFERENCES "flow_versions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION

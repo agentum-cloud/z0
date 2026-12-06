@@ -28,8 +28,8 @@ func ViaList(via string) []any {
 // run (its flow_id, started_by) acts as. found is false for a record that is not there or that the account may not read.
 type ReadAs = func(ctx context.Context, resource, id string, run map[string]any) (rec map[string]any, found bool, err error)
 
-// startByHand is the create of a run by a person: POST /flow_runs with a flow_version_id and the record_id of the record to start from. The
-// version must be the one in force (422 not_active), the starter must be allowed to read the record (404 as for any record they may not read) and
+// startByHand is the create of a run by a person: POST /flow_runs with exactly one of flow_id (the version in force of that flow) and
+// flow_version_id (422 one_of for neither or both), and the record_id of the record to start from. The version must be the one in force (422 not_active), the starter must be allowed to read the record (404 as for any record they may not read) and
 // the criteria of the trigger must hold on it now (422 criteria_not_met); who may make a run at all is the create row of flow_runs, asked first by
 // mayCreate (403). The server fields are the engine's, written here: the client gives the version and the record and nothing else. The record the
 // run is judged on and keeps is the starter's masked get cut to what the flow account's masked get shows too.
@@ -38,20 +38,40 @@ func startByHand(ctx context.Context, req model.Request, rec map[string]any, may
 		return err
 	}
 	rd := model.ReaderFrom(ctx)
-	ver, found, err := rd.Get(ResVersion, versionlife.Str(rec, "flow_version_id"))
-	if err != nil {
-		return err
+	fid, vid := versionlife.Str(rec, "flow_id"), versionlife.Str(rec, "flow_version_id")
+	if (fid == "") == (vid == "") { // both edges are optional in the schema: the Hook asks for exactly one
+		if _, ok := rec["flow_id"]; !ok {
+			rec["flow_id"] = nil // so that the pointer of the fault names a member of the record
+		}
+		return model.FieldError{Field: "/flow_id", Code: "one_of", Detail: "give exactly one of flow_id (its version in force) and flow_version_id"}
+	}
+	given := "/flow_version_id" // the member the faults below name
+	if vid == "" {
+		given = "/flow_id"
+		f, found, err := rd.Get(ResFlow, fid)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return model.FieldError{Field: given, Code: "not_found", Detail: "no such flow"}
+		}
+		vid = versionlife.Str(f, "active_version_id")
+	}
+	var ver map[string]any
+	found := false
+	if vid != "" {
+		var err error
+		if ver, found, err = rd.Get(ResVersion, vid); err != nil {
+			return err
+		}
 	}
 	if !found || versionlife.Str(ver, "status") != versionlife.StatusActive {
-		return model.FieldError{Field: "/flow_version_id", Code: "not_active", Detail: "a run is started from the version in force"}
+		return model.FieldError{Field: given, Code: "not_active", Detail: "a run is started from the version in force"}
 	}
 	for _, k := range []string{"input", "started_by", "started_via", "trigger_key", "node", "paused_at"} {
 		if rec[k] != nil {
 			return model.FieldError{Field: "/" + k, Code: "server_field", Detail: "written by the engine"}
 		}
-	}
-	if versionlife.Str(rec, "flow_id") != versionlife.Str(ver, "flow_id") { // the edge is required of any create, so the client names the flow: the version's
-		return model.FieldError{Field: "/flow_id", Code: "wrong_flow", Detail: "the version is of another flow"}
 	}
 	if s := versionlife.Str(rec, "status"); s != "" && s != RunRunning {
 		return model.FieldError{Field: "/status", Code: "server_field", Detail: "a run starts running"}
@@ -99,7 +119,7 @@ func startByHand(ctx context.Context, req model.Request, rec map[string]any, may
 	if err != nil || !found {
 		return err
 	}
-	rec["flow_id"], rec["started_by"], rec["trigger_key"] = fl["id"], model.ActorFrom(ctx).ID, "manual:"+model.NewID()
+	rec["flow_id"], rec["flow_version_id"], rec["started_by"], rec["trigger_key"] = fl["id"], ver["id"], model.ActorFrom(ctx).ID, "manual:"+model.NewID()
 	if via := model.ActorFrom(ctx).Via; via != "" { // the chain the starter acts through is the run's, before the starter
 		rec["started_via"] = ViaList(via)
 	}

@@ -226,7 +226,7 @@ func TestManualStartRefusals(t *testing.T) {
 		rec := w.make("/refunds", `{"amount":7}`)
 		big := w.make("/refunds", `{"amount":700}`)
 		start := func(version, record string) (int, map[string]any) {
-			return w.call("POST", "/flow_runs", `{"flow_id":"`+fid+`","flow_version_id":"`+version+`","record_id":"`+record+`"}`)
+			return w.call("POST", "/flow_runs", `{"flow_version_id":"`+version+`","record_id":"`+record+`"}`)
 		}
 		if code, m := start(vid, big); code != 422 || !strings.Contains(m["detail"].(string)+toJSON(m["errors"]), "not_active") { // still a draft
 			t.Errorf("a draft version: %d %v", code, m)
@@ -276,7 +276,7 @@ func TestManualStartInputIsASnapshot(t *testing.T) {
 		rec := w.make("/refunds", `{"amount":7}`)
 		flowStopped.Store(true)
 		t.Cleanup(func() { flowStopped.Store(false) })
-		code, m := w.call("POST", "/flow_runs", `{"flow_id":"`+fid+`","flow_version_id":"`+vid+`","record_id":"`+rec+`"}`)
+		code, m := w.call("POST", "/flow_runs", `{"flow_id":"`+fid+`","record_id":"`+rec+`"}`)
 		if code != 201 {
 			t.Fatalf("start: %d %v", code, m)
 		}
@@ -330,8 +330,8 @@ func TestManualStartInputIsMasked(t *testing.T) {
 			doc["outputs"] = []any{map[string]any{"name": "effect", "values": []string{"deny", "allow"}}, map[string]any{"name": "fields", "type": "list"}}
 			activateTable(t, w.app, "", Refund{}, doc)
 		}
-		start := func(flow, version, record string) (int, map[string]any) {
-			return w.call("POST", "/flow_runs", `{"flow_id":"`+flow+`","flow_version_id":"`+version+`","record_id":"`+record+`"}`)
+		start := func(version, record string) (int, map[string]any) {
+			return w.call("POST", "/flow_runs", `{"flow_version_id":"`+version+`","record_id":"`+record+`"}`)
 		}
 		has := func(m map[string]any, k string) bool { _, ok := m[k]; return ok }
 
@@ -340,7 +340,7 @@ func TestManualStartInputIsMasked(t *testing.T) {
 		if _, m := w.call("GET", "/refunds/"+rec, ""); has(m, "amount") || !has(m, "note") {
 			t.Fatalf("the starter's get: %v", m)
 		}
-		code, m := start(fid, vid, rec)
+		code, m := start(vid, rec)
 		in, _ := m["input"].(map[string]any)
 		if code != 201 || has(in, "amount") || has(in, "note") || !has(in, "status") {
 			t.Fatalf("a start with a field hidden from each side: %d %v", code, m)
@@ -353,41 +353,60 @@ func TestManualStartInputIsMasked(t *testing.T) {
 			grant(seen[0], seen[1])
 			for _, amount := range []int{7, 700} {
 				id := w.make("/refunds", `{"amount":`+itoa(amount)+`}`)
-				if code, m := start(cid, cv, id); code != 422 || !strings.Contains(toJSON(m["errors"]), "criteria_not_met") {
+				if code, m := start(cv, id); code != 422 || !strings.Contains(toJSON(m["errors"]), "criteria_not_met") {
 					t.Errorf("amount %d hidden (%v): %d %v, want 422 criteria_not_met whatever the value", amount, seen, code, m)
 				}
 			}
 		}
 		grant(`["amount","status"]`, `["amount","status"]`) // the control: neither side hides it, so the criteria read it
-		if code, m := start(cid, cv, w.make("/refunds", `{"amount":700}`)); code != 201 {
+		if code, m := start(cv, w.make("/refunds", `{"amount":700}`)); code != 201 {
 			t.Errorf("the amount shown to both: %d %v", code, m)
 		}
-		if code, m := start(cid, cv, w.make("/refunds", `{"amount":7}`)); code != 422 || !strings.Contains(toJSON(m["errors"]), "criteria_not_met") {
+		if code, m := start(cv, w.make("/refunds", `{"amount":7}`)); code != 422 || !strings.Contains(toJSON(m["errors"]), "criteria_not_met") {
 			t.Errorf("a small amount shown to both: %d %v", code, m)
 		}
 	})
 }
 
-// TestManualStartBody: the body names the flow, the version and the record (the run's own columns); a version of another flow than the one named is
-// 422. A body with only one of the two ids is answered 400 `required` by core before the Hook: see the handoff.
+// TestManualStartBody: the body names exactly one of flow_id (the version in force of that flow) and flow_version_id, and the record: neither and
+// both are 422 one_of, and the run made has both ids whichever was given.
 func TestManualStartBody(t *testing.T) {
 	onBothStores(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		fid, vid := w.flow("hand", trigDef(`{"type":"refund.update"}`, "1h"))
 		other, ov := w.flow("other", trigDef(`{"type":"refund.update"}`, "1h"))
-		w.rows(fid)
+		draft, _ := w.flow("draft", trigDef(`{"type":"refund.update"}`, "1h")) // no version in force
+		activate(t, w.app, "", Refund{}, `[{"key":"people","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"allow"}},`+
+			`{"key":"flows","when":{"field":"$actor.id","in":["`+fid+`","`+other+`"]},"then":{"effect":"allow"}}]`)
 		w.activateVersion(vid)
 		w.activateVersion(ov)
-		rec := w.make("/refunds", `{"amount":7}`)
-		start := func(body string) (int, map[string]any) { return w.call("POST", "/flow_runs", body) }
-		if code, m := start(`{"flow_id":"` + fid + `","flow_version_id":"` + ov + `","record_id":"` + rec + `"}`); code != 422 || !strings.Contains(toJSON(m["errors"]), "wrong_flow") {
-			t.Errorf("a version of another flow: %d %v", code, m)
+		a := make([]string, 3)
+		for i := range a {
+			a[i] = w.make("/refunds", `{"amount":7}`)
 		}
-		if runs := w.runsOf(fid, 0); len(runs) != 0 || len(w.runsOf(other, 0)) != 0 {
+		start := func(body string) (int, map[string]any) { return w.call("POST", "/flow_runs", body) }
+		for name, body := range map[string]string{
+			"neither": `{"record_id":"` + a[0] + `"}`,
+			"both":    `{"flow_id":"` + fid + `","flow_version_id":"` + vid + `","record_id":"` + a[0] + `"}`,
+		} {
+			if code, m := start(body); code != 422 || !strings.Contains(toJSON(m["errors"]), "one_of") {
+				t.Errorf("%s: %d %v", name, code, m)
+			}
+		}
+		if code, m := start(`{"flow_id":"` + draft + `","record_id":"` + a[0] + `"}`); code != 422 || !strings.Contains(toJSON(m["errors"]), "not_active") {
+			t.Errorf("a flow with no version in force: %d %v", code, m)
+		}
+		if code, m := start(`{"flow_id":"7c9e6679-7425-40de-944b-e07fc1f90ae7","record_id":"` + a[0] + `"}`); code != 422 || !strings.Contains(toJSON(m["errors"]), "not_found") {
+			t.Errorf("a flow that is not there: %d %v", code, m)
+		}
+		if runs := append(w.runsOf(fid, 0), append(w.runsOf(other, 0), w.runsOf(draft, 0)...)...); len(runs) != 0 {
 			t.Errorf("a refused start made a run: %v", runs)
 		}
-		if code, m := start(`{"flow_id":"` + fid + `","flow_version_id":"` + vid + `","record_id":"` + rec + `"}`); code != 201 || m["flow_id"] != fid || m["flow_version_id"] != vid {
-			t.Errorf("both of one flow: %d %v", code, m)
+		if code, m := start(`{"flow_id":"` + fid + `","record_id":"` + a[0] + `"}`); code != 201 || m["flow_id"] != fid || m["flow_version_id"] != vid {
+			t.Errorf("the flow's version in force: %d %v", code, m)
+		}
+		if code, m := start(`{"flow_version_id":"` + ov + `","record_id":"` + a[1] + `"}`); code != 201 || m["flow_id"] != other || m["flow_version_id"] != ov {
+			t.Errorf("a version: %d %v", code, m)
 		}
 	})
 }

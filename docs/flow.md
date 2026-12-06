@@ -57,7 +57,8 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
 ## A run
 
 A write that matches the trigger of a version in force makes one run of it (the key is the event and the version, so a second delivery makes
-none). `POST /flow_runs` with `{"flow_id" or "flow_version_id", "record_id"}` (exactly one of the first two) starts one by hand: the starter
+none). `POST /flow_runs` with `{"flow_id" or "flow_version_id", "record_id"}` starts one by hand: exactly one of the first two (neither or both is a
+422 `one_of`), `flow_id` meaning the version in force of that flow, and the run made has both. The starter
 must be able to read the record, and the run's input holds only the fields that both the starter's get and the get of the flow's own account show
 (a field hidden from either is absent from the input, from the answer and from every later read, and a criterion on it is undetermined, so its
 value tells nothing); a record the starter cannot read answers as one that is not there.

@@ -39,7 +39,7 @@ func TestFlowSeedOpens(t *testing.T) {
 		if code, b := as(owner, "POST", "/flow_versions/"+vid+"/activate", "", "If-Match", h.Get("ETag")); code != 200 {
 			t.Fatalf("the owner activates: %d %s", code, b)
 		}
-		run := made("/flow_runs", `{"flow_id":"`+fid+`","flow_version_id":"`+vid+`"}`)
+		run := made("/flow_runs", `{"flow_id":"`+fid+`"}`)
 		for _, p := range []string{"/flows", "/flow_versions", "/flow_runs/" + run, "/flow_steps", "/flow_waits"} {
 			if code, b := as(owner, "GET", p, ""); code != 200 {
 				t.Errorf("the owner reads %s: %d %s", p, code, b)

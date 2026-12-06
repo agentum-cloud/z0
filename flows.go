@@ -71,7 +71,7 @@ func (flowRun) Fields() []Field {
 
 // Edges: the flow and the version the run is of.
 func (flowRun) Edges() []Edge {
-	return []Edge{To("flow", flow{}).Immutable(), To("flow_version", flowVersion{}).Immutable()}
+	return []Edge{To("flow", flow{}).Immutable().Optional(), To("flow_version", flowVersion{}).Immutable().Optional()} // a manual start gives one of them, the Hook both
 }
 
 // Moves are the ones a person makes of a run; done, compensated and the moves of the engine itself are its own writes.
