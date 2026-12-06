@@ -251,8 +251,8 @@ func TestWakerNotPrincipal(t *testing.T) {
 		var asFlow, paid int
 		var byCarol []Request
 		for _, s := range got {
-			switch {
-			case s.req.Actor == fid:
+			switch s.req.Actor {
+			case fid:
 				asFlow++
 				if s.p.Actor != fid || s.p.Via != "bob" || s.p.Kind != KindService || s.req.Via != "bob" {
 					t.Errorf("a request of the run: actor %q via %q kind %q (the request says via %q)", s.p.Actor, s.p.Via, s.p.Kind, s.req.Via)
@@ -260,7 +260,7 @@ func TestWakerNotPrincipal(t *testing.T) {
 				if s.req.Resource == "remittance" && s.req.Op == OpCreate {
 					paid++
 				}
-			case s.req.Actor == "carol":
+			case "carol":
 				byCarol = append(byCarol, s.req)
 			}
 			if s.p.Via == "carol" || s.req.Via == "carol" {
