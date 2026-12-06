@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	fl "github.com/agentum-cloud/z0/internal/flow"
@@ -40,8 +41,9 @@ var (
 	flowKeyWindow = 23 * time.Hour
 	// flowNow is the clock of the waits of the driver; a test moves it. The database's clock still ends a delay (the Hook of a step).
 	flowNow = time.Now
-	// flowDrives is false only in a test that writes the rows of a run itself.
-	flowDrives = true
+	// flowStopped is true only in a test that writes the rows of a run itself: the handler drives nothing. Atomic, since the test turns it on and off
+	// while the runner of the app goes on.
+	flowStopped atomic.Bool
 	// flowNoWake is true only in the measurement of what the wake costs a write: no write is tagged for the waits.
 	flowNoWake = false
 )
@@ -67,7 +69,7 @@ func (e *flowEngine) handler() Handler {
 			return tags
 		},
 		Func: func(ctx context.Context, api http.Handler, ev Event) error {
-			if !flowDrives {
+			if flowStopped.Load() {
 				return nil
 			}
 			run := &flowRunner{e: e, ctx: ctx, api: flowTap(api), id: ev.RecordID}

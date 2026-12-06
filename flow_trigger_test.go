@@ -274,8 +274,8 @@ func TestManualStartInputIsASnapshot(t *testing.T) {
 		w.rows(fid)
 		w.activateVersion(vid)
 		rec := w.make("/refunds", `{"amount":7}`)
-		flowDrives = false
-		t.Cleanup(func() { flowDrives = true })
+		flowStopped.Store(true)
+		t.Cleanup(func() { flowStopped.Store(false) })
 		code, m := w.call("POST", "/flow_runs", `{"flow_id":"`+fid+`","flow_version_id":"`+vid+`","record_id":"`+rec+`"}`)
 		if code != 201 {
 			t.Fatalf("start: %d %v", code, m)
@@ -283,7 +283,7 @@ func TestManualStartInputIsASnapshot(t *testing.T) {
 		if w.edit("PATCH", rec, `{"amount":8}`) != 200 { // between the POST and the delivery
 			t.Fatal("edit")
 		}
-		flowDrives = true
+		flowStopped.Store(false)
 		run := m["id"].(string)
 		if err := (&flowRunner{e: w.app.flow, ctx: w.app.carry(t.Context()), api: w.app.engineAPI, id: run}).drive(); err != nil {
 			t.Fatal(err)

@@ -59,11 +59,11 @@ func TestInitOwnerSub(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "owner: idp|alice-7") || strings.Contains(out, "(created)") {
 		t.Fatalf("init: %d %q %q", code, out, errs)
 	}
-	if n := countOf(t, u, `SELECT count(*) FROM decision_versions WHERE status = 'active'`); n != 4 {
-		t.Errorf("active versions: %d, want 3 of core and the app's own", n)
+	if n := countOf(t, u, `SELECT count(*) FROM decision_versions WHERE status = 'active'`); n != 9 {
+		t.Errorf("active versions: %d, want 8 of core (3 decisions, 5 flows) and the app's own", n)
 	}
-	if n := countOf(t, u, `SELECT count(*) FROM decision_versions WHERE status = 'active' AND "table"::text LIKE '%idp|alice-7%'`); n != 3 {
-		t.Errorf("tables that name the owner: %d, want core's three", n)
+	if n := countOf(t, u, `SELECT count(*) FROM decision_versions WHERE status = 'active' AND "table"::text LIKE '%idp|alice-7%'`); n != 8 {
+		t.Errorf("tables that name the owner: %d, want core's eight", n)
 	}
 	if n := countOf(t, u, `SELECT count(*) FROM decisions WHERE resource = 'session'`); n != 0 {
 		t.Errorf("a table of session: %d", n)
@@ -84,8 +84,8 @@ func TestInitOwnerCreates(t *testing.T) {
 	if code != 0 || got != "alice@example.com" || !strings.Contains(out, "owner: 3f2c0000-0000-4000-8000-000000000001 (created)") {
 		t.Fatalf("init: %d, lookup of %q, %q %q", code, got, out, errs)
 	}
-	if n := countOf(t, u, `SELECT count(*) FROM decision_versions WHERE status = 'active' AND "table"::text LIKE '%3f2c0000-0000-4000-8000-000000000001%'`); n != 3 {
-		t.Errorf("tables that name the owner: %d, want 3", n)
+	if n := countOf(t, u, `SELECT count(*) FROM decision_versions WHERE status = 'active' AND "table"::text LIKE '%3f2c0000-0000-4000-8000-000000000001%'`); n != 8 {
+		t.Errorf("tables that name the owner: %d, want 8", n)
 	}
 }
 
@@ -114,8 +114,8 @@ func TestInitTwiceRefused(t *testing.T) {
 	if code != 1 || out != "" || asked || !strings.Contains(errs, "in force") {
 		t.Fatalf("second init: %d %q %q, lookup asked %v", code, out, errs, asked)
 	}
-	if n := countOf(t, u, `SELECT count(*) FROM decision_versions`); n != 4 || logCount(t, u) != 1 {
-		t.Errorf("versions %d (want 4), log rows %d (want 1)", n, logCount(t, u))
+	if n := countOf(t, u, `SELECT count(*) FROM decision_versions`); n != 9 || logCount(t, u) != 1 {
+		t.Errorf("versions %d (want 9), log rows %d (want 1)", n, logCount(t, u))
 	}
 }
 
@@ -150,8 +150,8 @@ func TestInitAfterTheStartKeepsTheAppsTables(t *testing.T) {
 	if code, out, errs := initRun(t, u, nil, "--owner", "ann"); code != 0 {
 		t.Fatalf("init: %d %q %q", code, out, errs)
 	}
-	if n := countOf(t, u, `SELECT count(*) FROM decision_versions`); n != 4 {
-		t.Errorf("versions: %d, want the app's one and core's three", n)
+	if n := countOf(t, u, `SELECT count(*) FROM decision_versions`); n != 9 {
+		t.Errorf("versions: %d, want the app's one and core's eight", n)
 	}
 	if n := countOf(t, u, `SELECT count(*) FROM decision_versions v JOIN decisions d ON d.id = v.decision_id WHERE d.resource = 'alpha'`); n != 1 {
 		t.Errorf("versions of the app's own table: %d, want 1", n)

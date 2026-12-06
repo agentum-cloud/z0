@@ -256,8 +256,8 @@ func engineApp(t *testing.T, mk appMaker, names []string, setup func(base string
 	var opts []Option
 	var wg sync.WaitGroup
 	var prev chan struct{}
-	flowDrives = false // these tests write the rows of a run themselves; core's own handler z0_flow would drive them
-	t.Cleanup(func() { flowDrives = true })
+	flowStopped.Store(true) // these tests write the rows of a run themselves; core's own handler z0_flow would drive them
+	t.Cleanup(func() { flowStopped.Store(false) })
 	for _, n := range names {
 		if n == fl.HandlerName { // core's handler is registered by the app: its api is the one that runs below, last
 			continue
