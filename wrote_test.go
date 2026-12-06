@@ -5,6 +5,7 @@ package z0
 
 import (
 	"context"
+	"net/http"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -356,33 +357,75 @@ func TestWroteNoHandlers(t *testing.T) {
 	}
 }
 
-// A Match that panics, or answers a tag that cannot be stored, gets no row from Wrote and does not fail it: the module's own write is not
-// refused for a handler's fault (a signup would then answer 500 for a new address only, which tells a new address from a taken one), and the
-// other handlers still get theirs. A write of core is unchanged: its Match that panics fails the write, logged once (internal/rest TestAFailingMatchIsLoggedOnceWithoutAppData).
+// A Match that panics, or answers a tag that cannot be stored, does not fail Wrote: the module's own write is not refused for a handler's fault
+// (a signup would then answer 500 for a new address only, which tells a new address from a taken one). The handler gets ONE row, born dead
+// ("match_failed", no tags, in the same single INSERT, so an operator sees it in the dead list and the handler never runs on it); the other
+// handlers get theirs. A write of core is unchanged: its Match that panics fails the write, logged once (internal/rest TestAFailingMatchIsLoggedOnceWithoutAppData).
 func TestWroteMatchPanics(t *testing.T) {
+	var ran atomic.Int32 // how many times a handler of a failed Match was run
 	bad := func(name string, m func(Request) []string) Option {
-		return WithHandler(Handler{Name: name, Func: (&sink{}).handle, Resources: []string{"beacon"}, Match: m})
+		return WithHandler(Handler{Name: name, Func: func(context.Context, http.Handler, Event) error { ran.Add(1); return nil }, Resources: []string{"beacon"}, Match: m})
 	}
 	good := &sink{}
-	a, pool, _ := wroteApp(t,
+	a, pool, count := wroteApp(t,
 		bad("bad", func(r Request) []string { _ = r.Old["title"].(string); return nil }),
 		bad("badtag", func(Request) []string { return []string{"a\x00b"} }),
 		WithHandler(Handler{Name: "good", Func: good.handle, Resources: []string{"beacon"}, Match: func(Request) []string { return []string{"ok"} }}))
 	ctx := a.carry(t.Context())
 	id := model.NewID()
+	var statements int64
 	err := inTx(t, pool, true, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, putBeacon, id, "a"); err != nil {
 			return err
 		}
+		count.pid.Store(tx.Conn().PgConn().PID())
+		count.n.Store(0)
+		defer func() { statements = count.n.Load(); count.pid.Store(0) }()
 		return Wrote(ctx, tx, Request{Resource: "beacon", Op: OpCreate, New: map[string]any{"id": id}})
 	})
 	if err != nil {
 		t.Fatalf("Wrote: %v, want nil: the handlers' Match does not fail the module's write", err)
 	}
-	if n := outboxRows(t, pool); n != 1 {
-		t.Errorf("%d rows, want the one of the handler that answered", n)
+	if statements != 2 {
+		t.Errorf("%d statements, want 2 (the read and the one insert) as for a Match that does not fail", statements)
 	}
 	good.ops(t, "create")
+	rows, err := pool.Query(t.Context(), `SELECT handler, status, last_error, tags, attempts FROM z0_outbox ORDER BY handler`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type row struct {
+		handler, status string
+		lerr            *string
+		tags            []string
+		attempts        int
+	}
+	var got []row
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.handler, &r.status, &r.lerr, &r.tags, &r.attempts); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, r)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 {
+		t.Fatalf("%d rows %+v, want one per handler", len(got), got)
+	}
+	for _, r := range got[:2] { // bad, badtag
+		if r.status != model.MsgDead || r.lerr == nil || *r.lerr != "match_failed" || len(r.tags) != 0 || r.attempts != 0 {
+			t.Errorf("the row of %s is %+v, want dead, match_failed, no tags, no attempt", r.handler, r)
+		}
+	}
+	if g := got[2]; g.handler != "good" || len(g.tags) != 1 || g.tags[0] != "ok" || g.lerr != nil {
+		t.Errorf("the row of good is %+v", g)
+	}
+	time.Sleep(300 * time.Millisecond) // the runners poll quickly in a test: a dead row must stay unclaimed
+	if n := ran.Load(); n != 0 {
+		t.Errorf("a handler ran %d times on a row born dead", n)
+	}
 }
 
 // What Wrote costs does not say how many handlers selected the write: the statements it issues and nothing else of its time depend on the

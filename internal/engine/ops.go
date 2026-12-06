@@ -67,8 +67,9 @@ func emit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, move 
 
 // messages are the rows of a write: one per handler of r that selects it, all of the one event, a handler's fate being its own. req is the
 // request of the write (Move, Old and New are set here); a Match that panics is a *MatchFailed. emit enqueues them one by one, Wrote at once.
-// skipFailed (Wrote's) leaves a handler whose Match failed without a row, the others keep theirs, and the error is nil: the write is a module's
-// own, already made, and refusing it for a handler's fault would show in the answer of a signup for a new address only.
+// skipFailed (Wrote's) gives a handler whose Match failed one row born dead (last_error MatchFailedError, no tags), the others keep theirs, and the
+// error is nil: the write is a module's own, already made, and refusing it for a handler's fault would show in the answer of a signup for a new
+// address only.
 func messages(ctx context.Context, r model.Resource, op model.Op, move string, old, rec model.Record, by model.Stamp, req model.Request, skipFailed bool) ([]model.Message, error) {
 	id, _ := rec["id"].(string)
 	e := model.Event{ID: model.NewID(), Resource: r.Name, RecordID: id, Op: op, Move: move, RequestID: model.RequestIDFrom(ctx), InternalBy: model.InternalFrom(ctx), Version: model.Version(rec), Actor: by.By, At: by.At}
@@ -82,7 +83,9 @@ func messages(ctx context.Context, r model.Resource, op model.Op, move string, o
 		if h.Match != nil {
 			tags, err := match(ctx, r, h, req)
 			if _, failed := errors.AsType[*MatchFailed](err); failed && skipFailed {
-				continue // match has logged it, the type of the panic only
+				// match has logged it, the type of the panic only. The handler's row is born dead, so it is in the operator's dead list and never runs
+				out = append(out, model.Message{Event: e, Handler: h.Name, Status: model.MsgDead, LastError: MatchFailedError})
+				continue
 			}
 			if err != nil {
 				return nil, err
@@ -96,6 +99,9 @@ func messages(ctx context.Context, r model.Resource, op model.Op, move string, o
 	}
 	return out, nil
 }
+
+// MatchFailedError is the last_error of the row Wrote leaves, born dead, for a handler whose Match failed.
+const MatchFailedError = "match_failed"
 
 // MatchFailed is the failure of a handler's Match: it panicked or answered a tag the store cannot keep. match has logged it once, with
 // the handler's name and no value of the app, so the layer that answers 500 does not log it again.

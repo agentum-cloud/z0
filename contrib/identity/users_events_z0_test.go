@@ -371,13 +371,16 @@ func TestSignupMatchPanicSameAnswer(t *testing.T) {
 	if len(newTx) != len(takenTx) || len(newTx) < 2 {
 		t.Errorf("the transaction of a new address ran %d statements, of a taken one %d", len(newTx), len(takenTx))
 	}
-	if rowsNew != 1 || rowsTaken != 1 {
-		t.Errorf("rows of users in the outbox: %d after the new address, %d after the taken one, want the one handler's row and none more", rowsNew, rowsTaken)
+	if rowsNew != 2 || rowsTaken != 2 {
+		t.Errorf("rows of users in the outbox: %d after the new address, %d after the taken one, want two (the working handler's, and the one born dead) and none more", rowsNew, rowsTaken)
 	}
-	if n := r.count(t, `SELECT count(*) FROM z0_outbox WHERE handler = 'boom'`); n != 0 {
-		t.Errorf("the panicking handler has %d rows", n)
+	// the panicking handler left ONE row, born dead and marked, with no tags and no attempt, in the same single INSERT; the other handler's is pending and tagged
+	if n := r.count(t, `SELECT count(*) FROM z0_outbox WHERE handler = 'boom' AND status = 'dead' AND last_error = 'match_failed' AND tags IS NULL AND attempts = 0`); n != 1 {
+		t.Errorf("%d dead match_failed rows of the panicking handler, want 1", n)
 	}
-	r.newest(t, 0, "create", r.userID(t, "ann@example.com"), 1, r.userID(t, "ann@example.com"))
+	if n := r.count(t, `SELECT count(*) FROM z0_outbox WHERE handler = 'people' AND status IN ('pending', 'claimed', 'delivered') AND tags = ARRAY['heard']`); n != 1 {
+		t.Errorf("%d rows of the working handler, want 1", n)
+	}
 }
 
 // CreateUser, called with the context of a request of the app, leaves the row of a create by the principal of that context.

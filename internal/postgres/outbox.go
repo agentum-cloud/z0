@@ -26,10 +26,11 @@ var (
 // outboxInsAll writes all the rows of one write with one statement, the same rows outboxIns writes one by one: the arrays are the columns
 // of the rows in order, a tag list is a JSON array of text (NULL for none).
 var outboxInsAll = insertSelect(model.OutboxTable, map[string]string{"id": "m.id::uuid", "handler": "m.handler", "resource": "m.resource", "record_id": "m.record_id::uuid",
-	"op": "m.op", "version": "m.version", "actor": "m.actor", "created_at": "m.at", "status": "'pending'", "attempts": "0", "due_at": "m.at", "action": "m.action",
-	"request_id": "m.request_id", "tags": "CASE WHEN m.tags IS NULL THEN NULL ELSE ARRAY(SELECT jsonb_array_elements_text(m.tags::jsonb)) END", "internal_by": "m.internal_by"},
-	`unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::bigint[], $7::text[], $8::timestamptz[], $9::text[], $10::text[], $11::text[], $12::text[])
-	AS m(id, handler, resource, record_id, op, version, actor, at, action, request_id, tags, internal_by)`)
+	"op": "m.op", "version": "m.version", "actor": "m.actor", "created_at": "m.at", "status": "m.status", "attempts": "0", "due_at": "m.at", "action": "m.action",
+	"request_id": "m.request_id", "tags": "CASE WHEN m.tags IS NULL THEN NULL ELSE ARRAY(SELECT jsonb_array_elements_text(m.tags::jsonb)) END", "internal_by": "m.internal_by",
+	"last_error": "m.last_error"},
+	`unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::bigint[], $7::text[], $8::timestamptz[], $9::text[], $10::text[], $11::text[], $12::text[], $13::text[], $14::text[])
+	AS m(id, handler, resource, record_id, op, version, actor, at, action, request_id, tags, internal_by, status, last_error)`)
 
 func scanMessage(row pgx.Row) (model.Message, error) {
 	var (
@@ -103,8 +104,13 @@ func (tx *pgTx) EnqueueAll(ms []model.Message) error {
 		versions                            = make([]int64, n)
 		ats                                 = make([]time.Time, n)
 		actors, actions, rids, tags, ibs    = make([]*string, n), make([]*string, n), make([]*string, n), make([]*string, n), make([]*string, n)
+		statuses, lerrs                     = make([]string, n), make([]*string, n)
 	)
 	for i, m := range ms {
+		statuses[i], lerrs[i] = model.MsgPending, nullable(m.LastError)
+		if m.Status == model.MsgDead { // a row born dead (z0.Wrote: the Match of its handler failed); every other row is written pending
+			statuses[i] = model.MsgDead
+		}
 		if err := model.CheckTags(m.Tags); err != nil {
 			return err
 		}
@@ -118,7 +124,7 @@ func (tx *pgTx) EnqueueAll(ms []model.Message) error {
 			tags[i] = nullable(string(b))
 		}
 	}
-	_, err := tx.q.Exec(tx.ctx, outboxInsAll, ids, handlers, resources, recs, ops, versions, actors, ats, actions, rids, tags, ibs)
+	_, err := tx.q.Exec(tx.ctx, outboxInsAll, ids, handlers, resources, recs, ops, versions, actors, ats, actions, rids, tags, ibs, statuses, lerrs)
 	return err
 }
 
