@@ -25,7 +25,7 @@ import (
 // retryBudget is how long a write that PostgreSQL could not serialize (40001, 40P01) is run again, counted from its first run and never
 // past the deadline of the request. It is a time and not a number of runs: on a small table SERIALIZABLE's index read locks cover a page,
 // so writers of different records abort each other, and ten runs left 7 to 15% of 20 such writers in contention where 30 left none. The
-// value is tuning; contrib/identity has the same number (serializable).
+// value is tuning.
 const retryBudget = 2 * time.Second
 
 // Store keeps the records of the resources it was built with.
@@ -217,17 +217,48 @@ func quoteLiteral(s string) string {
 	return "convert_from(decode('" + hex.EncodeToString([]byte(s)) + "', 'hex'), 'UTF8')"
 }
 
-// run is the one SERIALIZABLE retry rule of the core. contrib/identity writes it again (serializable, in identity.go), because a module does not
-// import internal/: change one, change the other.
+// run is Run with the refusals of the app's own rules mapped (refusal): a write of a resource.
 func (s *Store) run(ctx context.Context, fn func(tx pgx.Tx) error) error {
+	err := Run(ctx, s.pool, RunOptions{}, fn)
+	if errors.Is(err, model.ErrContention) || errors.Is(err, model.ErrOutcomeUnknown) {
+		return err
+	}
+	if _, ok := errors.AsType[*pgconn.PgError](err); ok {
+		return refusal(err)
+	}
+	return err
+}
+
+// RunOptions are the two things a caller of [Run] may change.
+type RunOptions struct {
+	// ReadOnly runs fn as REPEATABLE READ READ ONLY, which cannot abort and waits for nothing: a read of one snapshot that still carries z0.actor.
+	ReadOnly bool
+	// Budget is how long a failed serialization is run again; 0 is retryBudget. The request's deadline cuts it.
+	Budget time.Duration
+}
+
+// Run is the one SERIALIZABLE retry rule of z0, for the Store and for a module that writes with its own SQL (z0.Serializable): it runs fn in a
+// transaction at SERIALIZABLE, again after 40001 or 40P01 with a short random pause while the budget lasts (then model.ErrContention, with
+// PostgreSQL's error inside), once after 23505 or 23P01 (the second one is returned as PostgreSQL's own error), and never again when the
+// answer to COMMIT was lost (model.ErrOutcomeUnknown). Every BEGIN sets z0.actor from the context's actor. fn can run many times: it must not
+// hash, sleep or call out.
+func Run(ctx context.Context, pool *pgxpool.Pool, o RunOptions, fn func(tx pgx.Tx) error) error {
 	serial, unique := 0, 0
-	deadline := time.Now().Add(retryBudget)
+	budget := retryBudget
+	if o.Budget > 0 {
+		budget = o.Budget
+	}
+	deadline := time.Now().Add(budget)
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
 		deadline = d
 	}
+	opts := pgx.TxOptions{IsoLevel: pgx.Serializable, BeginQuery: withActor(ctx, "BEGIN ISOLATION LEVEL SERIALIZABLE")}
+	if o.ReadOnly {
+		opts = pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly, BeginQuery: withActor(ctx, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")}
+	}
 	for {
 		committing := false // fn is done: what fails next is COMMIT
-		err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.Serializable, BeginQuery: withActor(ctx, "BEGIN ISOLATION LEVEL SERIALIZABLE")}, func(tx pgx.Tx) error {
+		err := pgx.BeginTxFunc(ctx, pool, opts, func(tx pgx.Tx) error {
 			if err := fn(tx); err != nil {
 				return err
 			}
@@ -236,7 +267,7 @@ func (s *Store) run(ctx context.Context, fn func(tx pgx.Tx) error) error {
 		})
 		var pe *pgconn.PgError
 		isPg := errors.As(err, &pe)
-		if err != nil && committing && !errors.Is(err, pgx.ErrTxCommitRollback) && !pgconn.SafeToRetry(err) && (!isPg || lostConn(pe)) {
+		if err != nil && committing && !o.ReadOnly && !errors.Is(err, pgx.ErrTxCommitRollback) && !pgconn.SafeToRetry(err) && (!isPg || lostConn(pe)) {
 			// No answer to COMMIT (the connection dropped, or the request ended), or the server or the pooler said the
 			// connection is gone (a FATAL, or class 08): the transaction may be written. Any other answer (a PgError,
 			// a COMMIT the server turned into a rollback, or a context that was done before COMMIT was sent) is final. Never run again: that could write twice.
@@ -264,7 +295,7 @@ func (s *Store) run(ctx context.Context, fn func(tx pgx.Tx) error) error {
 				continue
 			}
 		}
-		return refusal(err)
+		return err
 	}
 }
 

@@ -1,0 +1,52 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package z0
+
+import (
+	"context"
+	"time"
+
+	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/postgres"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+var (
+	// ErrContention is what [Serializable] returns when PostgreSQL kept refusing to serialize the transaction for the whole time it may be
+	// run again (Experimental). PostgreSQL's own error is inside it.
+	ErrContention = model.ErrContention
+	// ErrOutcomeUnknown is what [Serializable] returns when the answer to COMMIT was lost, so the transaction may or may not have been
+	// written (Experimental). It is never run again: that could write twice.
+	ErrOutcomeUnknown = model.ErrOutcomeUnknown
+)
+
+// A TxOption changes how [Serializable] runs its function (Experimental).
+type TxOption func(*postgres.RunOptions)
+
+// ReadOnlyTx runs the function as REPEATABLE READ READ ONLY: one snapshot for every read of it, no predicate locks, no abort, and a write in
+// it fails in the database. Without it the transaction is SERIALIZABLE.
+func ReadOnlyTx() TxOption { return func(o *postgres.RunOptions) { o.ReadOnly = true } }
+
+// RetryFor is how long a transaction PostgreSQL cannot serialize (40001, 40P01) is run again, counted from its first run (default 2 s, the
+// time a write of core gets; a deadlock is reported only after deadlock_timeout, 1 s, so a start-up write that must outlast several uses
+// more). The deadline of the context cuts it. A time of zero or less is the default.
+func RetryFor(d time.Duration) TxOption { return func(o *postgres.RunOptions) { o.Budget = d } }
+
+// Serializable runs fn in one transaction of pool the way z0 runs every write of its own (Experimental, PostgreSQL only): at SERIALIZABLE,
+// again from the start after a serialization failure or a deadlock (SQLSTATE 40001, 40P01) with a short random pause while [RetryFor] lasts,
+// then [ErrContention]; once after a unique or exclusion violation (23505, 23P01), so that the run sees the row the other writer made, and
+// then PostgreSQL's own error; and never again when the answer to COMMIT was lost ([ErrOutcomeUnknown]). Whatever fn writes is in the
+// transaction. When ctx carries an actor (a request of the app that was authenticated), the transaction sets the setting z0.actor to its id,
+// local to the transaction, as core's writes do, for a trigger or a row-level security policy of the app; a context with no actor sets none.
+//
+// fn can run many times: it must not hash, sleep, send a message or keep a result outside itself that a run again would not reset. For a
+// module that writes with its own SQL; [Wrote] is called inside fn, so that a run again leaves the outbox rows once.
+func Serializable(ctx context.Context, pool *pgxpool.Pool, fn func(tx pgx.Tx) error, opts ...TxOption) error {
+	var o postgres.RunOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
+	return postgres.Run(ctx, pool, o, fn)
+}

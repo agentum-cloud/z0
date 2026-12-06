@@ -14,7 +14,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"math/rand/v2"
 	"net/http"
 	"slices"
 	"sync"
@@ -22,7 +21,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
@@ -233,18 +231,16 @@ func (m *Module) Public() http.Handler {
 	return mux
 }
 
-// retryBudget is how long serializable runs fn again after a serialization failure or a deadlock, counted from its first run and never
-// past the deadline of the request: the time budget of internal/postgres (Store.run), written again because a module does not import
-// internal/: change one, change the other.
-const retryBudget = 2 * time.Second
-
-// serializable runs fn in a transaction at SERIALIZABLE, again after a serialization failure or a deadlock (while retryBudget lasts, with
-// a short random wait) and once after a unique or exclusion violation (23505, 23P01: the other writer that made it abort has
-// committed, so the run sees it), and commits it. fn must not hash, sleep or call out: it can run many times. When the budget or the
-// request's deadline is spent the error is errContention (with PostgreSQL's error inside); a COMMIT whose answer was lost is
-// errOutcomeUnknown and is never run again.
+// serializable runs fn by [z0.Serializable]: in a transaction at SERIALIZABLE (a read, with readOnly, at REPEATABLE READ READ ONLY: one
+// snapshot, no predicate locks, it cannot abort and waits for nothing: the throttle law needs only that the count's snapshot is taken after
+// the insert's COMMIT returned, and it is; SERIALIZABLE would fill PostgreSQL's SSI conflict pool under a flood, SQLSTATE 53200, and DEFERRABLE
+// would wait for every open serializable write of the server), again after a serialization failure or a deadlock and once after a unique or
+// exclusion violation, with the budget of core's own writes. fn must not hash, sleep or call out: it can run many times. The errors are
+// z0's: ErrContention when the budget or the request's deadline is spent (PostgreSQL's error inside), ErrOutcomeUnknown for a COMMIT whose
+// answer was lost. The writes of a request that was authenticated carry its actor as z0.actor; the public routes have none (nobody is signed
+// in yet).
 func (m *Module) serializable(ctx context.Context, readOnly bool, fn func(pgx.Tx) error) error {
-	return m.serializableWithin(ctx, retryBudget, readOnly, fn)
+	return m.serializableWithin(ctx, 0, readOnly, fn)
 }
 
 // startupBudget is the budget of the writes of the start (the first signing key): PostgreSQL reports a deadlock only after deadlock_timeout
@@ -252,64 +248,13 @@ func (m *Module) serializable(ctx context.Context, readOnly bool, fn func(pgx.Tx
 // try that is a victim costs that timeout; the owner's rule is that 40001 and 40P01 are retried, so the window is several timeouts long.
 const startupBudget = 15 * time.Second
 
-// serializableWithin is serializable with the time budget of its retries given.
+// serializableWithin is serializable with the time budget of its retries given (0 is core's).
 func (m *Module) serializableWithin(ctx context.Context, budget time.Duration, readOnly bool, fn func(pgx.Tx) error) error {
-	mode := pgx.ReadWrite
+	opts := []z0.TxOption{z0.RetryFor(budget)}
 	if readOnly {
-		mode = pgx.ReadOnly
+		opts = append(opts, z0.ReadOnlyTx())
 	}
-	deadline := time.Now().Add(budget)
-	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
-		deadline = d
-	}
-	conflicted := false
-	for serial := 1; ; serial++ {
-		err := m.once(ctx, mode, fn)
-		if !retryable(err) {
-			if conflicted || !conflict(err) {
-				return err
-			}
-			conflicted, serial = true, serial-1 // the one run again after a unique violation is not a serialization failure
-			continue
-		}
-		pause := time.Duration(rand.IntN(1<<min(serial, 6))+1) * time.Millisecond // #nosec G404 -- retry jitter, not a secret
-		if !time.Now().Add(pause).Before(deadline) {
-			return fmt.Errorf("%w: %w", errContention, err)
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(pause):
-		}
-	}
-}
-
-func (m *Module) once(ctx context.Context, mode pgx.TxAccessMode, fn func(pgx.Tx) error) error {
-	opts := pgx.TxOptions{IsoLevel: pgx.Serializable, AccessMode: mode}
-	if mode == pgx.ReadOnly {
-		// A read here is REPEATABLE READ READ ONLY: one snapshot, no predicate locks, it cannot abort, and it waits for nothing. The
-		// throttle law needs only that the count's snapshot is taken after the insert's COMMIT returned, and it is: the count's
-		// transaction begins after. SERIALIZABLE would fill PostgreSQL's SSI conflict pool under a flood (SQLSTATE 53200), and
-		// DEFERRABLE would wait for every open serializable write of the whole server. Every write stays SERIALIZABLE.
-		opts.IsoLevel = pgx.RepeatableRead
-	}
-	tx, err := m.pool.BeginTx(ctx, opts)
-	if err != nil {
-		return err
-	}
-	if err := fn(tx); err != nil {
-		_ = tx.Rollback(context.WithoutCancel(ctx))
-		return err
-	}
-	err = tx.Commit(ctx)
-	var pe *pgconn.PgError
-	isPg := errors.As(err, &pe)
-	if err != nil && mode == pgx.ReadWrite && !errors.Is(err, pgx.ErrTxCommitRollback) && !pgconn.SafeToRetry(err) && (!isPg || lostConn(pe)) {
-		// No answer to COMMIT (the connection dropped, or the request ended), or the server or the pooler said the connection is
-		// gone: the transaction may be written, so it is never run again. Any other answer is final.
-		return fmt.Errorf("%w: %w", errOutcomeUnknown, err)
-	}
-	return err
+	return z0.Serializable(ctx, m.pool, fn, opts...)
 }
 
 // oidcScopes are the scopes of OpenID Connect the provider knows without the application declaring them.

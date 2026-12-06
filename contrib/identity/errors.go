@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"strconv"
 	"time"
+
+	"github.com/agentum-cloud/z0"
 )
 
 var (
@@ -19,9 +21,9 @@ var (
 	ErrInvalidEmail = errors.New("identity: the email is not accepted")
 	// errBusy is a hash that found no free slot in a second.
 	errBusy = errors.New("identity: too many hashes at once")
-	// errContention and errOutcomeUnknown are the two ends of serializable, as model.ErrContention and model.ErrOutcomeUnknown are of the core's write.
-	errContention     = errors.New("identity: too many concurrent writes; try again")
-	errOutcomeUnknown = errors.New("identity: the outcome of the write is unknown")
+	// errContention and errOutcomeUnknown are the two ends of serializable: z0's, as core's own writes end.
+	errContention     = z0.ErrContention
+	errOutcomeUnknown = z0.ErrOutcomeUnknown
 )
 
 // problem answers with application/problem+json, the shape z0 uses: status, title, code, detail.

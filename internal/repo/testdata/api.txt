@@ -108,6 +108,12 @@ var ErrInvalidToken = errors.New("invalid token")
 
 var ErrNoWriter = model.ErrNoWriter
 
+var (
+	ErrContention = model.ErrContention
+
+	ErrOutcomeUnknown = model.ErrOutcomeUnknown
+)
+
 var ErrStale = model.ErrStale
 
 var ErrUndetermined = model.ErrUndetermined
@@ -370,6 +376,8 @@ type Principal struct {
 
 func PrincipalFrom(ctx context.Context) (Principal, bool)
 
+func ReadOnlyTx() TxOption
+
 type Reader = model.Reader
 
 type Reader interface {
@@ -416,11 +424,15 @@ const (
 
 func RetryAt(t time.Time) error
 
+func RetryFor(d time.Duration) TxOption
+
 func Run(schemas []Interface, opts ...Option)
 
 type Schema struct{}
 
 func Scopes(schemas []Interface) ([]string, error)
+
+func Serializable(ctx context.Context, pool *pgxpool.Pool, fn func(tx pgx.Tx) error, opts ...TxOption) error
 
 type Setting[T ~int | ~int64 | ~bool | ~string] struct {
 	Key      string
@@ -467,6 +479,8 @@ func Text(name string) *FieldBuilder
 func Time(name string) *FieldBuilder
 
 func To(name string, target Interface) *EdgeBuilder
+
+type TxOption func(*postgres.RunOptions)
 
 func URL(name string) *FieldBuilder
 
