@@ -64,6 +64,8 @@ func init() {
 		{Chest{}, chestRows},
 		{Rack{}, strictVisitorRows},
 		{Plate{}, strictVisitorRows},
+		{Page{}, pageRows}, // policy_test
+		{Remark{}, ownRows("author")},
 		{Ledger2{}, `[{"key":"new-out-of-tree","when":{"all":[{"field":"$new.status","ne":null},{"field":"$new.status","eq":"approved"}]},"then":{"effect":"deny"}},` + // part_test
 			allowRow + `]`}} {
 		rowsOf[reflect.TypeOf(t.of)] = t.rows

@@ -17,7 +17,20 @@ type Bin struct{ Schema }
 
 func (Bin) Fields() []Field { return []Field{String("title").MaxLen(50)} }
 
-func (Bin) Policy() Rule {
+// onTrashRule serves Bin and Vault by their Go rules: both read Request.IncludeDeleted, which no row field says, so their tests go with
+// S32 and the Go Rule API.
+var onTrashRule = WithRules(func(resource string) Rule {
+	if resource == "vault" {
+		return func(_ context.Context, _ Reader, req Request) (Decision, error) {
+			switch {
+			case req.Op != OpGet && req.Op != OpList:
+				return Allow(), nil
+			case req.Actor == "alice" && req.IncludeDeleted:
+				return Allow(Eq("owner", "alice")), nil
+			}
+			return Deny(), nil
+		}
+	}
 	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
 		if req.Actor == "viewer" {
 			if req.IncludeDeleted {
@@ -30,7 +43,7 @@ func (Bin) Policy() Rule {
 		}
 		return Allow(), nil
 	}
-}
+})
 
 // A list that includes deleted records and a get that asks for them agree (the law list_iff_get): the viewer reads a deleted bin
 // by its id when the list shows it, though a live get refuses it; a live bin stays refused (403), as a missing one.
@@ -47,7 +60,7 @@ func TestAGetOfADeletedRecordAgreesWithTheListOfDeletedOnes(t *testing.T) {
 	defer pool.Close()
 	for name, opt := range map[string]Option{"memory": InMemory(), "postgres": WithPool(pool)} {
 		t.Run(name, func(t *testing.T) {
-			a, err := New([]Interface{Bin{}}, append(allowAllSeed([]Interface{Bin{}}), opt)...)
+			a, err := New([]Interface{Bin{}}, opt, onTrashRule)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -83,18 +96,6 @@ type Vault struct{ Schema }
 
 func (Vault) Fields() []Field { return []Field{String("owner").MaxLen(20).Filter()} }
 
-func (Vault) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		switch {
-		case req.Op != OpGet && req.Op != OpList:
-			return Allow(), nil
-		case req.Actor == "alice" && req.IncludeDeleted:
-			return Allow(Eq("owner", "alice")), nil
-		}
-		return Deny(), nil
-	}
-}
-
 // A get that refuses the live record answers the same for every id: a deleted record is not told from a live or an absent one
 // unless the deleted scope lets the actor have it, so the refusal does not say whether a record exists.
 func TestARefusedGetOfADeletedRecordSaysNothingAboutIt(t *testing.T) {
@@ -114,7 +115,7 @@ func TestARefusedGetOfADeletedRecordSaysNothingAboutIt(t *testing.T) {
 }
 
 func refusedGetSaysNothing(t *testing.T, opt Option) {
-	a, err := New([]Interface{Vault{}}, append(allowAllSeed([]Interface{Vault{}}), opt)...)
+	a, err := New([]Interface{Vault{}}, opt, onTrashRule)
 	if err != nil {
 		t.Fatal(err)
 	}

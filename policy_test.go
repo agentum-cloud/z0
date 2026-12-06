@@ -159,7 +159,18 @@ func (Page) Fields() []Field {
 	return []Field{String("title").MaxLen(50), String("owner").MaxLen(20).Filter()}
 }
 
-func (Page) Policy() Rule {
+// pageRows: the auditor may do anything, an actor what is their own.
+const pageRows = `[{"key":"auditor","when":{"field":"$actor.id","eq":"auditor"},"then":{"effect":"allow"}},` +
+	`{"key":"own","when":{"field":"owner","eq":{"ref":"$actor.id"}},"then":{"effect":"allow"}}]`
+
+// onPageRule serves Page and Remark by their Go rules, for the test of Request.IncludeDeleted (no row field says it), which S32 deletes
+// with the Go Rule API.
+var onPageRule = WithRules(func(resource string) Rule {
+	if resource == "remark" {
+		return func(_ context.Context, _ Reader, req Request) (Decision, error) {
+			return Allow(Eq("author", req.Actor)), nil
+		}
+	}
 	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
 		switch {
 		case req.Actor == "auditor":
@@ -169,18 +180,13 @@ func (Page) Policy() Rule {
 		}
 		return Allow(Eq("owner", req.Actor)), nil
 	}
-}
+})
 
-// A Remark names a page and is its author's alone, whatever page it names.
+// A Remark names a page and is its author's alone (ownRows("author")), whatever page it names.
 type Remark struct{ Schema }
 
 func (Remark) Fields() []Field { return []Field{String("author").MaxLen(20).Filter()} }
 func (Remark) Edges() []Edge   { return []Edge{To("page", Page{})} }
-func (Remark) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		return Allow(Eq("author", req.Actor)), nil
-	}
-}
 
 func idOf(t *testing.T, body string) string {
 	t.Helper()
@@ -238,7 +244,11 @@ func TestAReferenceNamesOnlyWhatTheActorCanGet(t *testing.T) {
 // include_deleted reaches the rule: a rule that refuses it answers 403, one that allows it lists the deleted records under the
 // same scope that a get uses.
 func TestIncludeDeletedReachesTheRule(t *testing.T) {
-	a := newPageApp(t)
+	a, err := New([]Interface{Page{}, Remark{}}, InMemory(), onPageRule)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
 	_, b := asUser(a, "alice", "POST", "/pages", `{"title":"gone","owner":"alice"}`)
 	id := idOf(t, b)
 	if c, b := asUser(a, "alice", "DELETE", "/pages/"+id, "", "If-Match", `"1.z0"`); c != 204 && c != 200 {
