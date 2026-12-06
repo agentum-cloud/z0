@@ -324,11 +324,10 @@ func (Cellar) Hook() Hook {
 		return nil
 	}
 }
-func (Cellar) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		seenByRule = append(seenByRule, string(req.Op)+":"+str(req.New["pin"])+":"+str(req.Old["pin"]))
-		return Allow(), nil
-	}
+
+// cellarSpy records what Cellar's allow-all table is asked (S24 ruling 1).
+func cellarSpy(_ context.Context, req Request) {
+	seenByRule = append(seenByRule, string(req.Op)+":"+str(req.New["pin"])+":"+str(req.Old["pin"]))
 }
 
 func str(v any) string { s, _ := v.(string); return s }

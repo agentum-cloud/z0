@@ -37,25 +37,14 @@ func (Purchase) Moves() []Move {
 var orderSeen struct {
 	sync.Mutex
 	asked []string // "op/move" of every write the rule was asked about
-	deny  string   // the move the rule refuses
-	// denyReason makes the rule refuse a cancel whose new record holds a cancel_reason: what the probe, which leaves the input out, cannot see
-	denyReason bool
 }
 
-func (Purchase) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		orderSeen.Lock()
-		defer orderSeen.Unlock()
-		if req.Op != OpGet && req.Op != OpList {
-			orderSeen.asked = append(orderSeen.asked, string(req.Op)+"/"+req.Move)
-		}
-		if orderSeen.denyReason && req.Move == "cancel" && req.New["cancel_reason"] != nil {
-			return Deny(), nil
-		}
-		if orderSeen.deny != "" && req.Move == orderSeen.deny {
-			return Deny(), nil
-		}
-		return Allow(), nil
+// purchaseSpy records what Purchase's table is asked (S24 ruling 1); its rows, allow-all unless a test activates others, answer.
+func purchaseSpy(_ context.Context, req Request) {
+	orderSeen.Lock()
+	defer orderSeen.Unlock()
+	if req.Op != OpGet && req.Op != OpList {
+		orderSeen.asked = append(orderSeen.asked, string(req.Op)+"/"+req.Move)
 	}
 }
 
@@ -194,15 +183,12 @@ func send2(t *testing.T, url, body string) (int, http.Header, string) {
 
 // TestARuleThatDeniesAMoveRefusesItAndHidesItsControl: the control and the write ask the rule the same Move.
 func TestARuleThatDeniesAMoveRefusesItAndHidesItsControl(t *testing.T) {
-	_, ts := memoryApp(t, []Interface{Purchase{}})
+	a, ts := memoryApp(t, []Interface{Purchase{}}, owned)
 	_, _, b := hdo(t, "POST", ts.URL+"/purchases", `{}`)
 	var o struct{ ID string }
 	_ = json.Unmarshal([]byte(b), &o)
 	one := ts.URL + "/purchases/" + o.ID
-	orderSeen.Lock()
-	orderSeen.deny = "cancel"
-	orderSeen.Unlock()
-	t.Cleanup(func() { orderSeen.Lock(); orderSeen.deny = ""; orderSeen.Unlock() })
+	activate(t, a, "", Purchase{}, denyAction("cancel"))
 	if got := strings.Join(controlNamesOf(t, one), " "); strings.Contains(got, "cancel") || !strings.Contains(got, "pay") {
 		t.Errorf("the controls with cancel denied: %s", got)
 	}
@@ -385,22 +371,17 @@ func TestAWriteThatMakesTwoMovesIsRefused(t *testing.T) {
 func TestAMoveAnyRouteIsTheMoveItMakes(t *testing.T) {
 	onBothStores(t, func(t *testing.T, mk appMaker) {
 		s := &sink{}
-		f := newScoped(t, mk, []Interface{Purchase{}}, WithHandler(th("h1", s.handle)), quick)
+		f := newScoped(t, mk, []Interface{Purchase{}}, WithHandler(th("h1", s.handle, "purchase")), quick, owned) // not the tables' events
 		fresh := func() string {
 			_, _, b := f.call("admin|purchases:create", "POST", "/purchases", `{}`)
 			return "/purchases/" + idOf(t, b)
 		}
 		one := fresh()
-		orderSeen.Lock()
-		orderSeen.deny = "pay"
-		orderSeen.Unlock()
-		t.Cleanup(func() { orderSeen.Lock(); orderSeen.deny = ""; orderSeen.Unlock() })
+		activate(t, f.app, ownerBearer, Purchase{}, denyAction("pay"))
 		if c, _, b := f.call("admin|purchases:read", "POST", one+"/reopen", `{"status":"paid"}`, "If-Match", `"1"`); c != 403 {
 			t.Errorf("a reopen to paid past a rule that denies pay: %d %s", c, b)
 		}
-		orderSeen.Lock()
-		orderSeen.deny = ""
-		orderSeen.Unlock()
+		activate(t, f.app, ownerBearer, Purchase{}, "["+allowRow+"]")
 		c, h, b := f.call("u|purchases:read purchases:reopen", "POST", one+"/reopen", `{"status":"paid"}`, "If-Match", `"1"`)
 		wantScope(t, "a reopen to paid with only reopen", c, h, b, "purchases:pay")
 		askedSince()
@@ -457,14 +438,12 @@ var steeredSeen struct {
 	asked []string
 }
 
-func (Steered) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		if req.Op != OpGet && req.Op != OpList {
-			steeredSeen.Lock()
-			steeredSeen.asked = append(steeredSeen.asked, string(req.Op)+"/"+req.Move)
-			steeredSeen.Unlock()
-		}
-		return Allow(), nil
+// steeredSpy records what Steered's allow-all table is asked (S24 ruling 1).
+func steeredSpy(_ context.Context, req Request) {
+	if req.Op != OpGet && req.Op != OpList {
+		steeredSeen.Lock()
+		steeredSeen.asked = append(steeredSeen.asked, string(req.Op)+"/"+req.Move)
+		steeredSeen.Unlock()
 	}
 }
 

@@ -76,15 +76,14 @@ func TestAMoveControlNamesItsInputFieldsOnly(t *testing.T) {
 // TestTheProbeLeavesTheInputOut: the control of a move is judged on the record without the move's input (it has none yet), and only a
 // Deny of that hides it; a rule that denies once the input is there refuses the write and keeps the control.
 func TestTheProbeLeavesTheInputOut(t *testing.T) {
-	_, ts := memoryApp(t, []Interface{Purchase{}})
+	a, ts := memoryApp(t, []Interface{Purchase{}}, owned)
 	_, _, b := hdo(t, "POST", ts.URL+"/purchases", `{"cancel_reason":"old"}`)
 	var o struct{ ID string }
 	_ = json.Unmarshal([]byte(b), &o)
 	one := ts.URL + "/purchases/" + o.ID
-	orderSeen.Lock()
-	orderSeen.denyReason = true
-	orderSeen.Unlock()
-	t.Cleanup(func() { orderSeen.Lock(); orderSeen.denyReason = false; orderSeen.Unlock() })
+	// a cancel whose new record holds a cancel_reason is refused: what the probe, which leaves the input out, cannot see
+	activate(t, a, "", Purchase{}, `[{"key":"no-reason","when":{"all":[{"field":"$request.action","eq":"cancel"},{"field":"$new.cancel_reason","ne":null}]},`+
+		`"then":{"effect":"deny"}},`+allowRow+`]`)
 	if got := strings.Join(controlNamesOf(t, one), " "); !strings.Contains(got, "cancel") {
 		t.Errorf("the controls of a record whose old reason the rule dislikes: %s", got)
 	}

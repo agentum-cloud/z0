@@ -30,12 +30,15 @@ func scopeToken(_ context.Context, tok string) (Principal, error) {
 }
 
 // scoped is an App with the verifier of these tests, served over HTTP.
-type scoped struct{ url string }
+type scoped struct {
+	url string
+	app *App
+}
 
 func newScoped(t *testing.T, mk appMaker, schemas []Interface, opts ...Option) *scoped {
 	t.Helper()
-	_, ts := mk(t, schemas, append([]Option{WithAuth(authRes, scopeToken, "https://idp.example.com")}, opts...)...)
-	return &scoped{ts.URL}
+	a, ts := mk(t, schemas, append([]Option{WithAuth(authRes, scopeToken, "https://idp.example.com")}, opts...)...)
+	return &scoped{ts.URL, a}
 }
 
 // call is one request of a token with a JSON body; it returns the status, the answer headers and the body.
@@ -230,7 +233,7 @@ func TestAWriteNeedsTheScopeOfItsMove(t *testing.T) {
 // refuse it anyway; and the control of a move the token lacks the scope for is kept, unless the rule denies it.
 func TestTheRuleIsAskedBeforeTheScope(t *testing.T) {
 	onBothStores(t, func(t *testing.T, mk appMaker) {
-		f := newScoped(t, mk, []Interface{Purchase{}})
+		f := newScoped(t, mk, []Interface{Purchase{}}, owned)
 		_, _, b := f.call("admin|purchases:create", "POST", "/purchases", `{}`)
 		one := "/purchases/" + idOf(t, b)
 		controls := func(tok string) string {
@@ -252,10 +255,7 @@ func TestTheRuleIsAskedBeforeTheScope(t *testing.T) {
 		if got := controls("u|purchases:read purchases:update"); !strings.Contains(got, "pay") {
 			t.Errorf("a token without pay: the control is kept: %s", got)
 		}
-		orderSeen.Lock()
-		orderSeen.deny = "pay"
-		orderSeen.Unlock()
-		t.Cleanup(func() { orderSeen.Lock(); orderSeen.deny = ""; orderSeen.Unlock() })
+		activate(t, f.app, ownerBearer, Purchase{}, denyAction("pay"))
 		c, _, b := f.call("u|purchases:read purchases:update", "POST", one+"/pay", "", "If-Match", `"1"`)
 		if code, _ := problemOf(b); c != 403 || code != "forbidden" {
 			t.Errorf("a denied move of a token without the scope: %d %s", c, b)

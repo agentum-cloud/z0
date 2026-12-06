@@ -4,7 +4,6 @@
 package z0
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -21,18 +20,10 @@ func (Deed) Fields() []Field {
 func (Deed) Moves() []Move    { return []Move{MoveTo("file", "state", "filed").From("draft")} }
 func (Deed) HighImpact() []Op { return []Op{OpDelete} }
 
-func (Deed) Policy() Rule {
-	return func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
-}
-
 // Jotting declares nothing high impact.
 type Jotting struct{ Schema }
 
 func (Jotting) Fields() []Field { return []Field{String("note").Optional()} }
-
-func (Jotting) Policy() Rule {
-	return func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
-}
 
 type patchHigh struct{ Schema }
 

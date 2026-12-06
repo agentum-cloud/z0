@@ -44,8 +44,8 @@ func answersItsOutputSchema(t *testing.T, schema Interface, batch string) {
 	// restored, a version is retired only by the activation of another
 	refused := []string{"update_decision_approval", "patch_decision_approval", "restore_decision_approval", "retire_decision_version"}
 	table := `{"hit":"FIRST","outputs":[{"name":"n","type":"int"}],"default":{"n":7},"rows":[]}`
-	open := WithRules(func(resource string) Rule { // core's decision rows open; the schema's own rule for the rest
-		if !coreResource(resource) {
+	open := WithRules(func(resource string) Rule { // core's decision rows open, and Purchase, whose rule became rows WithRules does not read (S24); the schema's own rule for the rest
+		if !coreResource(resource) && resource != "purchase" {
 			return nil
 		}
 		return func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }

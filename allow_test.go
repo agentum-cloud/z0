@@ -5,9 +5,15 @@ package z0
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
+
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // rowsOf are the rows of the table of each test resource. The resources about a feature, not about authorization, have the allow-all
@@ -31,12 +37,15 @@ func init() {
 	for _, s := range []Interface{Order{}, Voucher{}, VoucherLine{}, Tuned{}, Gauge{}, Driver{}, Counter{}, Chit{}, Berth{}, Sku{}, Shipment{},
 		Quote{}, QuoteLine{}, Note{}, Strongbox{}, Sale{}, Invoice{}, Hooked{}, Ovr{}, Spy{}, Pinned{}, Pairing{}, Counted{}, Contract{}, Cart{},
 		CartLine{}, Bundle{}, Wrong{}, StrictWrong{}, Customer{}, Strongroom{}, Relay{}, RelayLeg{}, Swallow{}, Claim{}, Peek{},
-		Plain{}, Stamped{}, Forgetful{}, Dept{}, DeptLink{}, Transfer{}, StaleSeal{}, Journal{}, Deal{}, Filer{}} {
+		Plain{}, Stamped{}, Forgetful{}, Dept{}, DeptLink{}, Transfer{}, StaleSeal{}, Journal{}, Deal{}, Filer{}, Purchase{}, Steered{}, Cellar{}, Deed{}, Jotting{}} {
 		rowsOf[reflect.TypeOf(s)] = "[" + allowRow + "]"
 	}
-	spyOf[reflect.TypeOf(Journal{})] = journalSpy // actions_test
-	spyOf[reflect.TypeOf(Deal{})] = dealSpy       // kind_test
-	for _, t := range []table{                    // the ported rules, each with the file of its test
+	spyOf[reflect.TypeOf(Journal{})] = journalSpy   // actions_test
+	spyOf[reflect.TypeOf(Deal{})] = dealSpy         // kind_test
+	spyOf[reflect.TypeOf(Purchase{})] = purchaseSpy // moves_test, moves_surface_test (rows switched by activate)
+	spyOf[reflect.TypeOf(Steered{})] = steeredSpy   // moves_test
+	spyOf[reflect.TypeOf(Cellar{})] = cellarSpy     // secret_test
+	for _, t := range []table{                      // the ported rules, each with the file of its test
 		{Job{}, ownRows("owner")},         // hook_test
 		{Parcel{}, ownRows("owner")},      // moves_surface_test
 		{StaleParcel{}, ownRows("owner")}, // refusal_test
@@ -111,10 +120,68 @@ func seedTables(ts ...table) []Option {
 		if err != nil {
 			return nil
 		}
-		tables = append(tables, map[string]any{"name": "allow-" + r.Name, "resource": r.Name, "table": map[string]any{
-			"hit": "PRIORITY", "outputs": []any{map[string]any{"name": "effect", "values": []string{"deny", "allow"}}}, "default": map[string]any{"effect": "deny"},
-			"rows": json.RawMessage(t.rows)}})
+		tables = append(tables, map[string]any{"name": "allow-" + r.Name, "resource": r.Name, "table": tableOf(t.rows)})
 	}
 	b, _ := json.Marshal(tables)
 	return []Option{WithSeed(b)} // no owner: the decision resources stay closed, as in an app with no table
+}
+
+// tableOf is the permission table of rows: the first allow or deny by priority (deny first), deny by default.
+func tableOf(rows string) map[string]any {
+	return map[string]any{"hit": "PRIORITY", "outputs": []any{map[string]any{"name": "effect", "values": []string{"deny", "allow"}}},
+		"default": map[string]any{"effect": "deny"}, "rows": json.RawMessage(rows)}
+}
+
+// tableOwner owns the tables of a test that changes its rows while it runs (owned is the option that says so); ownerBearer is its token
+// for the verifier of scopes_test (an "n-" actor, whose scopes are not checked).
+const tableOwner = "n-owner"
+
+var (
+	owned       = WithDecisionTables([]string{tableOwner})
+	ownerBearer = base64.RawURLEncoding.EncodeToString([]byte(tableOwner + "|"))
+)
+
+// activate puts rows in force as a new version of the table of of, through the API of h, as the tables' owner does: how an app changes
+// its rules while it runs (S24, lead 2026-12-06). bearer is the owner's token on an app with WithAuth; with none, the owner is the actor
+// of the request's context.
+func activate(t *testing.T, h http.Handler, bearer string, of Interface, rows string) {
+	t.Helper()
+	call := func(method, path, body, match string) map[string]any {
+		t.Helper()
+		ctx := model.WithActor(t.Context(), model.Actor{ID: tableOwner, Kind: KindPerson})
+		req := httptest.NewRequestWithContext(ctx, method, path, strings.NewReader(body))
+		req.Host = "localhost"
+		req.Header.Set("Content-Type", "application/json")
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		if match != "" {
+			req.Header.Set("If-Match", match)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code/100 != 2 {
+			t.Fatalf("activate: %s %s: %d %s", method, path, w.Code, w.Body)
+		}
+		var out map[string]any
+		_ = json.Unmarshal(w.Body.Bytes(), &out)
+		return out
+	}
+	r, _, err := resourceOf(of)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ds, _ := call("GET", "/decisions?resource="+r.Name, "", "")["items"].([]any)
+	if len(ds) != 1 {
+		t.Fatalf("the decision of %s: %v", r.Name, ds)
+	}
+	d, _ := ds[0].(map[string]any)["id"].(string)
+	table, _ := json.Marshal(tableOf(rows))
+	v, _ := call("POST", "/decision_versions", `{"decision_id":"`+d+`","table":`+string(table)+`}`, "")["id"].(string)
+	call("POST", "/decision_versions/"+v+"/activate", "", `"1"`)
+}
+
+// denyAction refuses the action (an operation or a move) and allows the rest.
+func denyAction(action string) string {
+	return `[{"key":"deny-` + action + `","when":{"field":"$request.action","eq":"` + action + `"},"then":{"effect":"deny"}},` + allowRow + `]`
 }
