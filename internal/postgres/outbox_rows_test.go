@@ -283,7 +283,9 @@ func TestAHandlerErrorNamedMatchFailedIsNotTheSentinel(t *testing.T) {
 		return got
 	}
 	const want = "handler: " + model.MatchFailedError
-	step(func(tx model.Tx) (bool, error) { return tx.Retry(m.ID, "h", "r1", now.Add(time.Second), model.MatchFailedError) })
+	step(func(tx model.Tx) (bool, error) {
+		return tx.Retry(m.ID, "h", "r1", now.Add(time.Second), model.MatchFailedError)
+	})
 	if got := last(); got.Status != model.MsgPending || got.LastError != want {
 		t.Fatalf("after the retry: %+v, want pending with last_error %q", got, want)
 	}
