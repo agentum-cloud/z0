@@ -12,8 +12,9 @@ import (
 	"github.com/agentum-cloud/z0/internal/versionlife"
 )
 
-// noRecord is the 404 of a record the starter may not read, or that is not there: the two are not told apart.
-var noRecord = &model.Answer{Status: 404, Code: "not_found", Detail: "no such record"}
+// noRecord is the refusal (422 hook_refused, fault not_found) of a record the starter may not read, or that is not there: the two are not told
+// apart. A Hook does not choose its status.
+var noRecord = model.FieldError{Field: "/record_id", Code: "not_found", Detail: "no such record"}
 
 // startByHand is the create of a run by a person: POST /flow_runs with a flow_version_id and the record_id of the record to start from. The
 // version must be the one in force (422 not_active), the starter must be allowed to read the record (404 as for any record they may not read) and

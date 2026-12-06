@@ -216,8 +216,8 @@ func TestOneLiveRunPerRecord(t *testing.T) {
 	})
 }
 
-// TestManualStartRefusals: a person's POST /flow_runs is refused 404 for a record they cannot read, 422 for a version not in force and for a
-// record that fails the criteria, 403 with no create row; a good one makes a run of the record.
+// TestManualStartRefusals: a person's POST /flow_runs is refused 422 not_found for a record they cannot read, the same answer as for a record
+// that is not there; 422 for a version not in force and for a record that fails the criteria, 403 with no create row; a good one makes a run.
 func TestManualStartRefusals(t *testing.T) {
 	onBothStores(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
@@ -235,9 +235,21 @@ func TestManualStartRefusals(t *testing.T) {
 		if code, m := start(vid, rec); code != 422 || !strings.Contains(toJSON(m["errors"]), "criteria_not_met") {
 			t.Errorf("criteria: %d %v", code, m)
 		}
-		if code, m := start(vid, "7c9e6679-7425-40de-944b-e07fc1f90ae7"); code != 404 {
-			t.Errorf("a record that is not there: %d %v", code, m)
+		hidden := w.make("/refunds", `{"amount":9000}`)
+		activate(t, w.app, "", Refund{}, `[{"key":"hide","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"amount","gt":8000}]},"then":{"effect":"deny"}},`+refundRows(fid)[1:])
+		gone, nowhere := start(vid, hidden)
+		code, absent := start(vid, "7c9e6679-7425-40de-944b-e07fc1f90ae7")
+		if gone != 422 || code != 422 || !strings.Contains(toJSON(absent["errors"]), "not_found") || absent["code"] != "hook_refused" {
+			t.Errorf("a record that is not there: %d %v; unreadable: %d %v", code, absent, gone, nowhere)
 		}
+		for _, m := range []map[string]any{absent, nowhere} { // what differs by request only
+			delete(m, "instance")
+			delete(m, "request_id")
+		}
+		if toJSON(absent) != toJSON(nowhere) {
+			t.Errorf("a record that may not be read is told from one that is not there:\n%v\n%v", nowhere, absent)
+		}
+		activate(t, w.app, "", Refund{}, refundRows(fid))
 		code, m := start(vid, big)
 		if code != 201 || m["record_id"] != big || m["started_by"] != "ann" {
 			t.Fatalf("a good start: %d %v", code, m)
