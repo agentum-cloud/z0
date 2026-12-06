@@ -117,6 +117,10 @@ var pages = template.Must(template.New("").Funcs(template.FuncMap{"otpauth": otp
 <form method="post" action="/mfa/enrol"><input type="hidden" name="request" value="{{.Request}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="challenge" value="{{.Challenge}}">
 <label>Code of your authenticator <input id="totp_code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" required></label>
 <button id="enroll_button" type="submit">Turn it on and continue</button></form></body></html>{{end}}
+{{define "recovery_codes"}}<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Recovery codes</title></head><body><h1>Keep your recovery codes</h1>
+<p>Your second factor is on. If you lose your phone, each of these codes lets you sign in once. They are shown now and never again: write them down or save them somewhere safe.</p>
+<ul id="recovery_codes">{{range .Codes}}<li><code>{{.}}</code></li>{{end}}</ul>
+<form method="get" action="/consent"><input type="hidden" name="request" value="{{.Request}}"><button id="continue_button" type="submit">I have saved them, continue</button></form></body></html>{{end}}
 {{define "consent"}}<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Allow access</title></head><body><h1>Allow access?</h1>
 {{if .SelfRegistered}}<p id="client_host">{{if .Host}}The application at <b>{{.Host}}</b>{{else}}An application{{end}} asks to {{.Acts}}.</p>
 <p id="self_registered">This application registered itself with this service: nobody has checked who made it.</p>{{if .LocalOnly}}
@@ -181,8 +185,13 @@ func render(w http.ResponseWriter, status int, name string, data any) {
 // secret as letters (the id totp_secret), a link that an authenticator app on the same device opens (totp_link; URI is its otpauth address) and a
 // field of the first code (totp_code, name code) with the button enroll_button. It draws no QR code: an application that wants one writes this
 // page itself and draws URI with any library; the form still posts request, csrf, challenge and code to /mfa/enrol.
+//
+// The page "recovery_codes" is the answer of the first right code of that form: the person's session is made, and Codes are the recovery codes,
+// shown now and never again (the module's page lists them in the element recovery_codes, and its form, a GET with the field request, goes on to /consent). A
+// handler that writes it shows the codes and goes on to /consent?request=<Request>; one that does not leaves the person with codes they never saw.
 type Page struct {
-	Name             string // "login", "mfa", "mfa_enroll" or "consent"
+	Name             string   // "login", "mfa", "mfa_enroll", "recovery_codes" or "consent"
+	Codes            []string // recovery_codes: the recovery codes, shown once
 	Status           int
 	Request, CSRF    string
 	Failed           bool

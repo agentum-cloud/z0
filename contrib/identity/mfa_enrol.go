@@ -308,10 +308,10 @@ func (m *Module) loginEnrolConfirm(w http.ResponseWriter, r *http.Request) {
 }
 
 // enrolSubmit is POST /mfa/enrol of the provider: the first code of the new authenticator, from the page mfa_enroll. A right code confirms
-// the factor, makes the browser session (the methods pwd otp mfa; the session of the request, if any, ends) and goes on with the request. A
-// wrong one shows the page again with the same secret.
+// the factor, makes the browser session (the methods pwd otp mfa; the session of the request, if any, ends) and answers the page recovery_codes,
+// the one time the codes are shown, whose form goes on with the request. A wrong code shows the page again with the same secret.
 func (m *Module) enrolSubmit(w http.ResponseWriter, r *http.Request) {
-	id, areqd, ok := m.postedRequest(w, r)
+	id, _, ok := m.postedRequest(w, r)
 	if !ok {
 		return
 	}
@@ -323,9 +323,9 @@ func (m *Module) enrolSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	out, st, wait, err := m.confirmEnrol(r, challenge, strings.TrimSpace(r.PostFormValue("code")), write)
 	switch st {
-	case loginOK:
+	case loginOK: // the recovery codes are shown now and never again: the page's form goes on to /consent, which judges the request (hint, max_age) as it does for any session
 		set(w)
-		m.signedIn(w, r, areqd, id, out.user)
+		m.page(w, r, Page{Name: "recovery_codes", Status: http.StatusOK, Request: id, Codes: out.recovery})
 	case loginThrottled:
 		w.Header().Set("Retry-After", retryAfter(wait))
 		errorPage(w, http.StatusTooManyRequests, "too many attempts: try again later")

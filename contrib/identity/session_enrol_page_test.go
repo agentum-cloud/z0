@@ -45,6 +45,29 @@ func (a *agent) enrol(id, challenge, code, csrf string) *httptest.ResponseRecord
 	return a.do("POST", "/mfa/enrol", url.Values{"request": {id}, "csrf": {csrf}, "challenge": {challenge}, "code": {code}})
 }
 
+var (
+	recoveryIn  = regexp.MustCompile(`<li><code>([^<]+)</code></li>`)
+	mfaChalIn   = regexp.MustCompile(`name="challenge" value="([^"]+)"`)
+	recoveryIDs = `id="recovery_codes"`
+)
+
+// recoveryPage checks w, the answer of the first right code, is the page of the recovery codes (the session is made, and the page offers the way on)
+// and goes on by its form: it returns the codes shown and the answer of the consent route.
+func recoveryPage(t *testing.T, a *agent, w *httptest.ResponseRecorder, id string) (codes []string, next *httptest.ResponseRecorder) {
+	t.Helper()
+	body := w.Body.String()
+	if w.Code != http.StatusOK || !strings.Contains(body, recoveryIDs) || !strings.Contains(body, `id="continue_button"`) || a.cookies[cookieSession] == "" {
+		t.Fatalf("not the page of the recovery codes: %d %s", w.Code, body)
+	}
+	for _, m := range recoveryIn.FindAllStringSubmatch(body, -1) {
+		codes = append(codes, m[1])
+	}
+	if len(codes) != recoveryCodes {
+		t.Fatalf("%d recovery codes on the page, want %d: %s", len(codes), recoveryCodes, body)
+	}
+	return codes, a.do("GET", "/consent?request="+url.QueryEscape(id), nil)
+}
+
 // The password at the login page is refused by the rows, and the person has no factor: the enrolment page, no browser session; the first
 // right code makes the factor and the session (pwd otp mfa) and the request goes on to a code, whose ID token says so.
 func TestPageForcedEnrol(t *testing.T) {
@@ -66,10 +89,7 @@ func TestPageForcedEnrol(t *testing.T) {
 	if n := countWhere(t, p, "identity.token", `kind = 'enrol' AND actor = $1 AND used_at IS NULL`, uid); n != 1 {
 		t.Errorf("%d live enrol rows", n)
 	}
-	w = a.enrol(id, ch, totpNow(t, p, secret), a.cookies[cookieCSRF])
-	if w.Code != http.StatusSeeOther || a.cookies[cookieSession] == "" {
-		t.Fatalf("the first code: %d %s", w.Code, w.Body.String())
-	}
+	_, next := recoveryPage(t, a, a.enrol(id, ch, totpNow(t, p, secret), a.cookies[cookieCSRF]), id)
 	var amr []string
 	if err := p.QueryRow(t.Context(), `SELECT amr FROM identity.token WHERE digest = $1 AND kind = 'browser'`, digestOf(a.cookies[cookieSession])).Scan(&amr); err != nil || strings.Join(amr, " ") != "pwd otp mfa" {
 		t.Fatalf("the session's amr: %v %v", amr, err)
@@ -80,7 +100,7 @@ func TestPageForcedEnrol(t *testing.T) {
 	if n := countWhere(t, p, "identity.token", `kind = 'enrol' AND used_at IS NULL`); n != 0 {
 		t.Errorf("%d live enrol rows after the code", n)
 	}
-	if w = a.do("GET", w.Header().Get("Location"), nil); w.Code != http.StatusOK {
+	if w = next; w.Code != http.StatusOK {
 		t.Fatalf("the consent page: %d %s", w.Code, w.Body.String())
 	}
 	w = a.do("POST", "/consent", url.Values{"request": {id}, "csrf": {a.cookies[cookieCSRF]}, "decision": {"approve"}})
@@ -95,6 +115,51 @@ func TestPageForcedEnrol(t *testing.T) {
 	_, cl := claimsOf(t, out["id_token"].(string))
 	if got, _ := cl["amr"].([]any); !slices.Equal(got, []any{"pwd", "otp", "mfa"}) || cl["acr"] != acrMFA {
 		t.Errorf("the ID token: amr %v acr %v", cl["amr"], cl["acr"])
+	}
+}
+
+// The answer that confirms the factor shows the recovery codes, once: a reload (the same form again) shows none, no later page shows them, and one
+// of them logs in at the second step (and only once).
+func TestPageEnrolShowsRecoveryCodesOnce(t *testing.T) {
+	m, p, through, _, _ := reuseApp(t, func(cfx) string { return personsNeedMFA })
+	c := oidcClient(t, p, nil)
+	signed(t, m, "ann@example.com", goodPassword, true)
+	a := newAgent(t, m)
+	a.through = through
+	_, chal := pkce()
+	id := reqID(a.do("GET", authz(c, chal), nil))
+	_, ch, secret := enrolPageOf(t, a.login(id, "ann@example.com", goodPassword), http.StatusOK)
+	code := totpNow(t, p, secret)
+	codes, consent := recoveryPage(t, a, a.enrol(id, ch, code, a.cookies[cookieCSRF]), id)
+	if len(slices.Compact(slices.Sorted(slices.Values(codes)))) != len(codes) {
+		t.Errorf("the codes are not distinct: %v", codes)
+	}
+	if n := countWhere(t, p, "identity.recovery", `used_at IS NULL`); n != len(codes) {
+		t.Errorf("%d stored codes for %d shown", n, len(codes))
+	}
+	shows := func(w *httptest.ResponseRecorder) bool {
+		return strings.Contains(w.Body.String(), recoveryIDs) || strings.Contains(w.Body.String(), codes[0])
+	}
+	if shows(consent) || shows(a.do("GET", "/account", nil)) {
+		t.Error("a page after the confirm shows the recovery codes again")
+	}
+	if w := a.enrol(id, ch, code, a.cookies[cookieCSRF]); shows(w) || w.Code == http.StatusOK {
+		t.Errorf("a reload of the confirm: %d %s", w.Code, w.Body.String())
+	}
+	var logins [2]*httptest.ResponseRecorder
+	for i := range logins {
+		b := newAgent(t, m)
+		b.through = through
+		_, chal := pkce()
+		id2 := reqID(b.do("GET", authz(c, chal), nil))
+		mfa := mfaChalIn.FindStringSubmatch(b.login(id2, "ann@example.com", goodPassword).Body.String())
+		if mfa == nil {
+			t.Fatal("no second step for a person with a factor")
+		}
+		logins[i] = b.do("POST", "/mfa", url.Values{"request": {id2}, "csrf": {b.cookies[cookieCSRF]}, "challenge": {mfa[1]}, "code": {codes[0]}})
+		if (logins[i].Code == http.StatusSeeOther) != (i == 0) {
+			t.Errorf("recovery code used %d times: %d", i+1, logins[i].Code)
+		}
 	}
 }
 
@@ -119,9 +184,7 @@ func TestPageEnrolWrongCode(t *testing.T) {
 			t.Errorf("after %d wrong codes: %d rows with that many tries", i, n)
 		}
 	}
-	if w := a.enrol(id, ch, totpNow(t, p, secret), a.cookies[cookieCSRF]); w.Code != http.StatusSeeOther || a.cookies[cookieSession] == "" {
-		t.Errorf("the right code after wrong ones: %d %s", w.Code, w.Body.String())
-	}
+	recoveryPage(t, a, a.enrol(id, ch, totpNow(t, p, secret), a.cookies[cookieCSRF]), id) // the right code after wrong ones
 }
 
 // The secret of the page belongs to its challenge: two challenges of one user get two secrets (the second replaces the first, a secret is never
@@ -180,13 +243,14 @@ func TestAuthorizeReuseEnrol(t *testing.T) {
 	_, chal := pkce()
 	w := a.do("GET", authz(second, chal), nil)
 	id, ch, secret := enrolPageOf(t, w, http.StatusOK)
-	if w = a.enrol(id, ch, totpNow(t, p, secret), a.cookies[cookieCSRF]); w.Code != http.StatusSeeOther || a.cookies[cookieSession] == old {
-		t.Fatalf("the first code: %d %s", w.Code, w.Body.String())
+	_, next := recoveryPage(t, a, a.enrol(id, ch, totpNow(t, p, secret), a.cookies[cookieCSRF]), id)
+	if a.cookies[cookieSession] == old {
+		t.Fatal("the first code did not replace the session")
 	}
 	if n := countWhere(t, p, "identity.token", `kind = 'browser' AND actor = $1 AND revoked_at IS NULL AND 'mfa' = ANY (amr)`, uid); n != 1 {
 		t.Errorf("%d live browser sessions with mfa", n)
 	}
-	if w = a.do("GET", w.Header().Get("Location"), nil); w.Code != http.StatusOK {
+	if w = next; w.Code != http.StatusOK {
 		t.Fatalf("the consent page: %d %s", w.Code, w.Body.String())
 	}
 	w = a.do("POST", "/consent", url.Values{"request": {id}, "csrf": {a.cookies[cookieCSRF]}, "decision": {"approve"}})
