@@ -308,6 +308,14 @@ func (m *Module) codeGrant(w http.ResponseWriter, r *http.Request, c client, f u
 			return errRefused
 		}
 		g.authTime, g.via, g.client, g.public = &at, c.id, c.id, cur.method == authNone
+		// A code is an issue: asked at the redemption, with the amr and the auth_time it carries, whatever was asked at /authorize. Refused or
+		// undecided: nothing is issued and the code stays spent (RFC 6749 4.1.2).
+		if e = m.askSession(ctx, tx, sessionAsk{actor: g.actor, user: g.actor, client: c.id, kind: z0.ParseKind(g.kind), amr: g.amr, authTime: &at}); e != nil {
+			if errors.Is(e, errSessionRefused) {
+				return nil
+			}
+			return e
+		}
 		p, e = m.insertPair(ctx, tx, g, g.aud)
 		won = e == nil
 		if won && slices.Contains(g.scopes, "openid") { // OpenID Core 3.1.3.3: an ID token answers a request that held openid

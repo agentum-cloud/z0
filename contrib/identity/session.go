@@ -121,8 +121,9 @@ func newUUID() string {
 }
 
 var (
-	errTarget = errors.New("identity: the resource is not an audience of the token")
-	errScope  = errors.New("identity: the scope is not one the token has")
+	errUndecided = errors.New("identity: no row of session decided the refresh") // rolls the use of the token back: nothing is revoked
+	errTarget    = errors.New("identity: the resource is not an audience of the token")
+	errScope     = errors.New("identity: the scope is not one the token has")
 )
 
 // rotate turns a refresh token into a new pair of its family. It is ONE transaction that reads and writes: of several rotations of one token
@@ -149,6 +150,18 @@ func (m *Module) rotate(ctx context.Context, refresh, resource, clientID string,
 					_, e = tx.Exec(ctx, revokeFamily, g.family)
 					return e
 				}
+			}
+			// A refresh is an issue and is asked again, with the login's own age and methods (never rewritten): a session made before a row
+			// that requires more is cut here, within one access TTL. A refusal ends the family and commits; "no row decided" ends nothing.
+			if e = m.askSession(ctx, tx, sessionAsk{actor: g.actor, user: g.actor, client: g.client, kind: z0.ParseKind(g.kind), amr: g.amr, authTime: g.authTime}); e != nil {
+				switch {
+				case errors.Is(e, z0.ErrUndetermined):
+					return errUndecided
+				case errors.Is(e, errSessionRefused):
+					refused = "invalid_grant"
+					_, e = tx.Exec(ctx, revokeFamily, g.family)
+				}
+				return e
 			}
 			if len(narrow) > 0 { // RFC 6749 6: a scope may only narrow what the token has
 				if slices.ContainsFunc(narrow, func(sc string) bool { return !slices.Contains(g.scopes, sc) }) {
@@ -183,6 +196,9 @@ func (m *Module) rotate(ctx context.Context, refresh, resource, clientID string,
 	})
 	if err == nil && reused != "" {
 		slog.Warn("identity: a spent refresh token was presented again: its family is ended", "event", "refresh_reuse", "family", reused, "client_id", clientID)
+	}
+	if errors.Is(err, errUndecided) {
+		return pair{}, "invalid_grant", nil
 	}
 	if errors.Is(err, errTarget) {
 		return pair{}, "invalid_target", nil

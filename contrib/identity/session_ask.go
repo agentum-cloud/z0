@@ -61,7 +61,7 @@ func (m *Module) askSession(ctx context.Context, tx pgx.Tx, a sessionAsk) error 
 		return err
 	}
 	auth := now
-	if a.authTime != nil {
+	if a.authTime != nil && a.authTime.Before(now) { // a login of the future has the age 0, never a negative one
 		auth = *a.authTime
 	}
 	amr := a.amr
