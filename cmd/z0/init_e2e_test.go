@@ -23,7 +23,7 @@ import (
 // quickstart is the steps of the first application of docs/schema.md after `go get`: this file runs each of them (init through z0's own run,
 // the two piped ones as `go run`, the last as the built binary), and TestTheQuickstartIsWhatTheEndToEndRuns keeps the document to it.
 var quickstart = []string{
-	"go tool z0 init -owner ann",
+	"go tool z0 init",
 	"go generate ./...",
 	`go run . ddl | psql "$DATABASE_URL"`,
 	"go run .",
@@ -69,8 +69,8 @@ func authOption() z0.Option {
 }
 `
 
-// newShop makes the module of a new app in dir that uses this checkout of z0 and of contrib/policy. Its go.mod gets the dependencies of
-// the policy module (a file that imports the offline command lets tidy add them, and goes before init). It returns a go runner for dir.
+// newShop makes the module of a new app in dir that uses this checkout of z0. Its go.mod gets the dependencies of z0 (a file that imports
+// it lets tidy add them, and goes before init). It returns a go runner for dir.
 func newShop(t *testing.T, dir string) (gocmd func(args ...string)) {
 	t.Helper()
 	if _, err := exec.LookPath("go"); err != nil {
@@ -80,18 +80,14 @@ func newShop(t *testing.T, dir string) (gocmd func(args ...string)) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var sum []byte
-	for _, p := range []string{"go.sum", "contrib/policy/go.sum"} {
-		b, err := os.ReadFile(filepath.Join(root, p))
-		if err != nil {
-			t.Fatal(err)
-		}
-		sum = append(sum, b...)
+	sum, err := os.ReadFile(filepath.Join(root, "go.sum"))
+	if err != nil {
+		t.Fatal(err)
 	}
 	const pkg = "github.com/agentum-cloud/z0"
-	gomod := fmt.Sprintf("module example.com/shop\n\ngo 1.27\n\nrequire (\n\t%s v0.0.0\n\t%s/contrib/policy v0.0.0\n)\n\nreplace %s => %s\n\nreplace %s/contrib/policy => %s/contrib/policy\n", pkg, pkg, pkg, root, pkg, root)
-	// the built app needs the dependencies of the policy module in go.mod: a file that imports it lets tidy add them, and goes before init.
-	stub := "package main\n\nimport _ \"" + pkg + "/contrib/policy\"\n\nfunc main() {}\n"
+	gomod := fmt.Sprintf("module example.com/shop\n\ngo 1.27\n\nrequire %s v0.0.0\n\nreplace %s => %s\n", pkg, pkg, root)
+	// the built app needs the dependencies of z0 in go.mod: a file that imports it lets tidy add them, and goes before init.
+	stub := "package main\n\nimport _ \"" + pkg + "\"\n\nfunc main() {}\n"
 	for name, content := range map[string]string{"go.mod": gomod, "go.sum": string(sum), "stub.go": stub} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
 			t.Fatal(err)
@@ -115,36 +111,39 @@ func newShop(t *testing.T, dir string) (gocmd func(args ...string)) {
 	return gocmd
 }
 
-// builtInit runs the real z0 init in a new module that uses this checkout of z0 and of contrib/policy, gives the app a sign-in, builds it and
-// returns its directory and executable.
+// builtInit runs the real z0 init in a new module that uses this checkout of z0, gives the app a sign-in, builds it and returns its
+// directory and executable.
 func builtInit(t *testing.T) (dir, exe string) {
 	t.Helper()
 	dir = t.TempDir()
 	gocmd := newShop(t, dir)
 	var out bytes.Buffer
-	if code := run([]string{"init", "-owner", "ann", dir}, &out, os.Stderr); code != 0 {
+	if code := run([]string{"init", dir}, &out, os.Stderr); code != 0 {
 		t.Fatalf("init: exit %d", code)
 	}
 	main, err := os.ReadFile(filepath.Join(dir, "main.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	const wire = "z0.Run(schemas, opts...)"
+	const wire = "z0.Run(schema.All, z0.WithDecisionTables(nil))"
 	if !bytes.Contains(main, []byte(wire)) {
 		t.Fatalf("main.go does not wire the engine:\n%s", main)
 	}
-	main = bytes.Replace(main, []byte(wire), []byte("z0.Run(schemas, append(opts, authOption())...)"), 1)
+	main = bytes.Replace(main, []byte(wire), []byte("z0.Run(schema.All, z0.WithDecisionTables(nil), authOption())"), 1)
 	for name, content := range map[string][]byte{"main.go": main, "auth.go": []byte(authGo)} {
 		if err := os.WriteFile(filepath.Join(dir, name), content, 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
 	gocmd("mod", "tidy")
+	if gomod, err := os.ReadFile(filepath.Join(dir, "go.mod")); err != nil || bytes.Contains(gomod, []byte("contrib/policy")) {
+		t.Fatalf("the generated app requires contrib/policy (%v):\n%s", err, gomod)
+	}
 	gocmd("build", "-o", "app", ".")
 	return dir, filepath.Join(dir, "app")
 }
 
-// pgFor makes a new database with the tables of the app and of the policy module, and returns its URL, or skips when no PostgreSQL answers.
+// pgFor makes a new database with the tables of the app, and returns its URL, or skips when no PostgreSQL answers.
 func pgFor(t *testing.T, dir string) string {
 	t.Helper()
 	admin := "postgres://z0:z0@127.0.0.1:5464/postgres?sslmode=disable"
@@ -219,21 +218,16 @@ func (a api) want(code int, tok, method, path, body string, hdr ...string) strin
 	return out
 }
 
-// TestInitThenStartSeedsTheDecisions: z0 init writes no policy document, the first start puts the first decision tables in force for the
-// owner (no Go rule), the owner reads them and another person does not, and the app's own resource is closed until a table names it. It
-// runs the real init and the built app, so it needs the module cache and a PostgreSQL.
-func TestInitThenStartSeedsTheDecisions(t *testing.T) {
+// TestInitThenStartIsClosed: z0 init writes no policy document and names no owner, so the first start puts no table in force and says
+// so (no Go rule); nobody reads the decision tables (an owner comes with init --owner), and the app's own resource is closed until a table
+// names it. It runs the real init and the built app, so it needs the module cache and a PostgreSQL.
+func TestInitThenStartIsClosed(t *testing.T) {
 	dir, exe := builtInit(t)
 	if _, err := os.Stat(filepath.Join(dir, "policy")); err == nil {
 		t.Fatal("init wrote a policy directory")
 	}
-	bad := exec.Command(exe)
-	bad.Dir, bad.Env = dir, append(os.Environ(), "Z0_STORE=memory", "Z0_OWNER=ann smith")
-	if out, err := bad.CombinedOutput(); err == nil || !strings.Contains(string(out), "Z0_OWNER must be an actor id") {
-		t.Fatalf("a Z0_OWNER with a space: %v %s", err, out)
-	}
 	dsn := pgFor(t, dir)
-	url, stop := startBinary(t, dir, exe, "DATABASE_URL="+dsn, "Z0_OWNER=ann", "Z0_SCHEMA_CHECK=warn")
+	url, stop := startBinary(t, dir, exe, "DATABASE_URL="+dsn, "Z0_SCHEMA_CHECK=warn")
 	defer stop()
 	ctx := context.Background()
 	db, err := pgx.Connect(ctx, dsn)
@@ -242,18 +236,22 @@ func TestInitThenStartSeedsTheDecisions(t *testing.T) {
 	}
 	defer func() { _ = db.Close(ctx) }()
 	var seeded int
-	if err := db.QueryRow(ctx, `SELECT count(*) FROM decision_versions`).Scan(&seeded); err != nil || seeded == 0 {
-		t.Fatalf("seeded versions: %d, %v", seeded, err)
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM decision_versions`).Scan(&seeded); err != nil || seeded != 0 {
+		t.Fatalf("seeded versions with no owner: %d, %v", seeded, err)
 	}
 	a := api{t, url}
-	a.want(200, "ann", "GET", "/decision_versions", "")
-	if code, _, _ := a.do("bob", "GET", "/decision_versions", ""); code == 200 {
-		t.Errorf("bob reads the decision tables")
+	for _, who := range []string{"ann", "bob"} {
+		if code, _, _ := a.do(who, "GET", "/decision_versions", ""); code == 200 {
+			t.Errorf("%s reads the decision tables, which have no owner", who)
+		}
 	}
 	a.want(401, "", "GET", "/decision_versions", "")
 	// no table names the invoice: it is closed, to its owner as well
 	if code, _, _ := a.do("ann", "POST", "/invoices", `{"number":"A-1","issued":"2026-01-02","amount":"10.00"}`); code != 403 {
 		t.Errorf("a create of an invoice with no table: %d, want 403", code)
+	}
+	if out := stop(); !strings.Contains(out, "no owner") {
+		t.Errorf("the start does not say that the tables have no owner:\n%s", out)
 	}
 }
 

@@ -8,12 +8,11 @@ Quickstart, in an empty directory (the five steps of [docs/schema.md](docs/schem
 ```
 go mod init example.com/shop
 go get -tool github.com/agentum-cloud/z0/cmd/z0
-go get github.com/agentum-cloud/z0/contrib/policy
-go tool z0 init -owner ann   # or Z0_OWNER=ann: the one person who may change the policy
+go tool z0 init
 go generate ./...
-# then PostgreSQL, DATABASE_URL, Z0_OWNER and a sign-in: the five steps of docs/schema.md
+# then PostgreSQL, DATABASE_URL and a sign-in: the five steps of docs/schema.md
 ```
-`go tool z0 init` writes `main.go` and one resource, and no policy document: the first start seeds the decision tables for the owner. The files of `examples/orders` below show what a larger application
+`go tool z0 init` writes `main.go` and one resource, and no policy document: the first start seeds the decision tables. The files of `examples/orders` below show what a larger application
 looks like (in `main.go` the schema package is imported under the name of your own module).
 
 A resource embeds `z0.Schema` (`z0/schema/order.go`):

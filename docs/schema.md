@@ -10,11 +10,10 @@ migration files.
 mkdir shop && cd shop
 go mod init example.com/shop
 go get -tool github.com/agentum-cloud/z0/cmd/z0
-go get github.com/agentum-cloud/z0/contrib/policy
-go tool z0 init -owner ann   # the person who owns the decision tables
+go tool z0 init
 go generate ./...
 createdb shop  # PostgreSQL 18 or later
-export DATABASE_URL=postgres://localhost/shop Z0_OWNER=ann  # Z0_OWNER: the actor id of the owner of the first decision tables
+export DATABASE_URL=postgres://localhost/shop
 go run . ddl | psql "$DATABASE_URL"
 go run .  # the first start puts the first decision tables in force
 ```
@@ -22,10 +21,10 @@ go run .  # the first start puts the first decision tables in force
 The first policy is data, and it needs PostgreSQL: over the memory store (`Z0_STORE=memory`) no seed is put in force and the start warns that every resource is refused. A new app also has no sign-in:
 until you wire one (`z0.WithAuth`, `docs/auth.md`) every request is refused, by design; `examples/orders` shows a trial login for a local try.
 
-`z0 init -owner ID [-owner ID ...]` (the owner is `-owner` or `Z0_OWNER`, required: exit 2 and nothing written without one; repeat `-owner` to name more owners) refuses a directory without a `go.mod` (exit 2) and one that already holds `main.go` or `z0/` (exit 2, nothing
-written). It writes `main.go` (the `go:generate` directive, `policy.Decisions(schema.All, policy.WithOwners(...))` and `z0.Run`), `z0/schema/invoice.go` (one resource of
-four fields, no rule), `z0/schema/schemas_gen.go` and `z0/migrations/` (a `.gitkeep`). It writes no policy document. It needs `contrib/policy` in `go.mod` (`go get github.com/agentum-cloud/z0/contrib/policy`), runs and downloads nothing, and prints that a trial with no sign-in is not available until a later release.
-The first start needs PostgreSQL (`DATABASE_URL`, the tables of `<app> ddl`, the step above) and `Z0_OWNER`, the actor id of the owner (1 to 128 characters, letters, digits and `. _ : @ | + -`; anything else stops the start). It puts the first decision tables in force for the owners (`docs/policy.md`): they manage the decision tables, and every other resource, the invoice too, is closed until a table names it. The generated code never executes anything from a table; add a sign-in (`docs/auth.md`).
+`z0 init [dir]` refuses a directory without a `go.mod` (exit 2) and one that already holds `main.go` or `z0/` (exit 2, nothing
+written). It writes `main.go` (the `go:generate` directive and `z0.Run(schema.All, z0.WithDecisionTables(nil))`), `z0/schema/invoice.go` (one resource of
+four fields, no rule), `z0/schema/schemas_gen.go` and `z0/migrations/` (a `.gitkeep`). It writes no policy document, runs and downloads nothing, and prints that a trial with no sign-in is not available until a later release.
+The first start needs PostgreSQL (`DATABASE_URL`, the tables of `<app> ddl`, the step above). It puts the first decision tables in force (`docs/policy.md`) with no owner: nobody manages them yet, and every other resource, the invoice too, is closed until a table names it. The generated code never executes anything from a table; add a sign-in (`docs/auth.md`).
 
 ## 1. A resource
 

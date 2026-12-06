@@ -737,7 +737,7 @@ version of the API. Plain example tables are the `policy/seed.json` files of `ex
 `contrib/policy/testdata/tables`. Copy one and change the resources and the ids.
 
 A new app gets its first tables at the first start, not from Go rules: `policy.Decisions(schema.All, policy.WithOwners(...))` puts three
-first tables in force while the app has no decision, for the owners (`Z0_OWNER`, and `-owner` of `z0 init`): they manage the decisions and
+first tables in force while the app has no decision, for the owners: they manage the decisions and
 nothing else, and no approval is asked of them. `policy.WithSeedFile(path)` adds the app's own first tables, a JSON list of
 `{"name","resource","table"}`, read only while the app has no decision. After that a table changes through the API like any record: a draft
 is edited, approved and activated, and the activation is judged by the table in force before it. With no version in force every resource is
