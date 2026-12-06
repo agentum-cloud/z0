@@ -490,6 +490,8 @@ func WithHandler(h Handler) Option
 
 func WithMiddleware(mw func(http.Handler) http.Handler) Option
 
+func WithOwnerLookup(f func(ctx context.Context, arg string) (id string, created bool, err error)) Option
+
 func WithPool(pool *pgxpool.Pool) Option
 
 func WithPrincipal(ctx context.Context, p Principal) context.Context
