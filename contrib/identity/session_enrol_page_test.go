@@ -124,6 +124,35 @@ func TestPageEnrolWrongCode(t *testing.T) {
 	}
 }
 
+// The secret of the page belongs to its challenge: two challenges of one user get two secrets (the second replaces the first, a secret is never
+// shown to the holder of another challenge), and a reload of the same challenge shows the same secret again.
+func TestPageEnrolSecretIsPerChallenge(t *testing.T) {
+	m, p, through, _, _ := reuseApp(t, func(cfx) string { return personsNeedMFA })
+	c := oidcClient(t, p, nil)
+	signed(t, m, "ann@example.com", goodPassword, true)
+	var as [2]*agent
+	var id, ch [2]string
+	var secret [2][]byte
+	for i := range as {
+		as[i] = newAgent(t, m)
+		as[i].through = through
+		_, chal := pkce()
+		rid := reqID(as[i].do("GET", authz(c, chal), nil))
+		id[i], ch[i], secret[i] = enrolPageOf(t, as[i].login(rid, "ann@example.com", goodPassword), http.StatusOK)
+	}
+	if ch[0] == ch[1] || slices.Equal(secret[0], secret[1]) {
+		t.Fatalf("two challenges, one secret: %q %q", secret[0], secret[1])
+	}
+	_, _, again := enrolPageOf(t, as[1].enrol(id[1], ch[1], "000000", as[1].cookies[cookieCSRF]), http.StatusUnauthorized)
+	if !slices.Equal(again, secret[1]) {
+		t.Errorf("a reload of the same challenge changed the secret")
+	}
+	_, _, other := enrolPageOf(t, as[0].enrol(id[0], ch[0], "000000", as[0].cookies[cookieCSRF]), http.StatusUnauthorized)
+	if slices.Equal(other, secret[1]) {
+		t.Errorf("the page of the first challenge showed the secret of the second")
+	}
+}
+
 // With no key encryption key nobody enrols: the error page 503 at the login, no challenge, no session.
 func TestPageEnrolNoKEK(t *testing.T) {
 	m, p, through, _, _ := reuseApp(t, func(cfx) string { return personsNeedMFA })

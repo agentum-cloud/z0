@@ -199,7 +199,7 @@ func (m *Module) mfaEnroll(w http.ResponseWriter, r *http.Request) {
 	}
 	if !m.factorTx(w, r, c, true, func(tx pgx.Tx) (*factorNo, error) {
 		tag, err := tx.Exec(r.Context(), `INSERT INTO identity.mfa AS f (user_id, sealed) VALUES ($1, $2)
-			ON CONFLICT (user_id) DO UPDATE SET sealed = excluded.sealed, last_step = 0, created_at = now() WHERE f.confirmed_at IS NULL`, c.id, sealed)
+			ON CONFLICT (user_id) DO UPDATE SET sealed = excluded.sealed, last_step = 0, created_at = now(), challenge = NULL WHERE f.confirmed_at IS NULL`, c.id, sealed)
 		if err == nil && tag.RowsAffected() == 0 {
 			return factorEnabled, nil
 		}

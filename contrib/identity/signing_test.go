@@ -442,7 +442,7 @@ func TestTheStartRefusesADatabaseWithoutTheNotBeforeTrigger(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = New(context.Background(), pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"}, WithKeyEncryptionKey(kek(t)))
-	if err == nil || !strings.Contains(err.Error(), "20261218000003_identity_mfa_confirmed_at.sql") {
+	if err == nil || !strings.Contains(err.Error(), "20261218000004_identity_mfa_challenge.sql") {
 		t.Errorf("%v", err)
 	}
 }

@@ -153,16 +153,16 @@ func TestNewNeedsTheNewestMigration(t *testing.T) {
 	pool := identity.NewDB(t, nil)
 	previousRelease(t, pool)
 	_, err := identity.New(context.Background(), pool, identity.Config{Prefix: "/auth", Resource: resource})
-	if err == nil || !strings.Contains(err.Error(), "20261218000003_identity_mfa_confirmed_at.sql") {
+	if err == nil || !strings.Contains(err.Error(), "20261218000004_identity_mfa_challenge.sql") {
 		t.Fatalf("New: %v", err)
 	}
 	// the second factor's files alone missing, or its validate, or the acr column: refused too
-	for _, q := range []string{`ALTER TABLE identity.auth_request DROP COLUMN acr_mfa`, `DROP TABLE identity.recovery`, `ALTER TABLE identity.mfa DROP COLUMN failures`, `ALTER TABLE identity.token DROP CONSTRAINT token_kind_check, ADD CONSTRAINT token_kind_check CHECK (kind <> '') NOT VALID`, `ALTER TABLE users DROP COLUMN mfa_confirmed_at`} {
+	for _, q := range []string{`ALTER TABLE identity.auth_request DROP COLUMN acr_mfa`, `DROP TABLE identity.recovery`, `ALTER TABLE identity.mfa DROP COLUMN failures`, `ALTER TABLE identity.token DROP CONSTRAINT token_kind_check, ADD CONSTRAINT token_kind_check CHECK (kind <> '') NOT VALID`, `ALTER TABLE users DROP COLUMN mfa_confirmed_at`, `ALTER TABLE identity.mfa DROP COLUMN challenge`} {
 		pool := identity.NewDB(t, nil)
 		if _, err := pool.Exec(context.Background(), q); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := identity.New(context.Background(), pool, identity.Config{Prefix: "/auth", Resource: resource}); err == nil || !strings.Contains(err.Error(), "identity_mfa_confirmed_at.sql") {
+		if _, err := identity.New(context.Background(), pool, identity.Config{Prefix: "/auth", Resource: resource}); err == nil || !strings.Contains(err.Error(), "identity_mfa_challenge.sql") {
 			t.Fatalf("New after %s: %v", q, err)
 		}
 	}

@@ -128,7 +128,8 @@ func (m *Module) enrolSecret(ctx context.Context, challenge string, reuse bool) 
 		}
 		if reuse {
 			var old string
-			switch e := tx.QueryRow(ctx, `SELECT sealed FROM identity.mfa WHERE user_id = $1 AND confirmed_at IS NULL AND created_at > now() - $2::float8 * interval '1 second'`, userID, window).Scan(&old); {
+			// only the secret made for THIS challenge: another challenge of the user never sees it
+			switch e := tx.QueryRow(ctx, `SELECT sealed FROM identity.mfa WHERE user_id = $1 AND confirmed_at IS NULL AND challenge = $3 AND created_at > now() - $2::float8 * interval '1 second'`, userID, window, d).Scan(&old); {
 			case errors.Is(e, pgx.ErrNoRows):
 			case e != nil:
 				return e
@@ -139,8 +140,8 @@ func (m *Module) enrolSecret(ctx context.Context, challenge string, reuse bool) 
 				}
 			}
 		}
-		tag, e := tx.Exec(ctx, `INSERT INTO identity.mfa AS f (user_id, sealed) VALUES ($1, $2)
-			ON CONFLICT (user_id) DO UPDATE SET sealed = excluded.sealed, last_step = 0, created_at = now() WHERE f.confirmed_at IS NULL`, userID, sealed)
+		tag, e := tx.Exec(ctx, `INSERT INTO identity.mfa AS f (user_id, sealed, challenge) VALUES ($1, $2, $3)
+			ON CONFLICT (user_id) DO UPDATE SET sealed = excluded.sealed, last_step = 0, created_at = now(), challenge = excluded.challenge WHERE f.confirmed_at IS NULL`, userID, sealed, d)
 		enabled = e == nil && tag.RowsAffected() == 0
 		return e
 	})
