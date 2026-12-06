@@ -4,6 +4,7 @@
 package storetest
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"slices"
@@ -42,8 +43,8 @@ func rowsOfHandler(t *testing.T, s model.Store, handler string) (out []model.Mes
 }
 
 // totalOver is a Match that says "big" for a write whose new record has a total over n.
-func totalOver(n int64, tags ...string) func(model.Request) []string {
-	return func(req model.Request) []string {
+func totalOver(n int64, tags ...string) func(context.Context, model.Request) []string {
+	return func(_ context.Context, req model.Request) []string {
 		if v, _ := strconv.ParseInt(fmt.Sprint(req.New["total"]), 10, 64); v > n { // the Store's own type of an Int, whichever it is
 			return tags
 		}
@@ -58,7 +59,7 @@ func matchChoosesRows(t *testing.T, s model.Store) {
 		model.OutboxHandler{Name: "big", Match: totalOver(500, "big")},
 		model.OutboxHandler{Name: "all"},
 		model.OutboxHandler{Name: "dup", Match: totalOver(0, "c", "a", "b", "a", "a")},
-		model.OutboxHandler{Name: "empty", Match: func(model.Request) []string { return []string{} }})
+		model.OutboxHandler{Name: "empty", Match: func(context.Context, model.Request) []string { return []string{} }})
 	small := mustCreate(t, h, "orders", `{"number":"A","total":400}`).rec["id"].(string)
 	large := mustCreate(t, h, "orders", `{"number":"B","total":900}`).rec["id"].(string)
 	if rows := rowsOfHandler(t, s, "big"); len(rows) != 1 || rows[0].RecordID != large || !slices.Equal(rows[0].Tags, []string{"big"}) {
@@ -127,7 +128,7 @@ func matchTagsAreCopies(t *testing.T, s model.Store) {
 // for an update and for a restore (New is the restored record); the request is the write's own (resource, op, actor).
 func matchSides(t *testing.T, s model.Store) {
 	var seen []model.Request
-	h := apiMatch(t, s, model.OutboxHandler{Name: "spy", Match: func(req model.Request) []string {
+	h := apiMatch(t, s, model.OutboxHandler{Name: "spy", Match: func(_ context.Context, req model.Request) []string {
 		seen = append(seen, req)
 		return []string{string(req.Op)}
 	}})
@@ -164,11 +165,11 @@ func matchSides(t *testing.T, s model.Store) {
 // matchFailsTheWrite: a Match that panics, and one whose tag is not text, fail the write: the record is not there and no handler
 // has a row, though the handler before it had already been given its row in the same transaction.
 func matchFailsTheWrite(t *testing.T, s model.Store) {
-	for name, bad := range map[string]func(model.Request) []string{
-		"panic": func(model.Request) []string { panic("boom") },
-		"nul":   func(model.Request) []string { return []string{"a\x00b"} },
-		"nul0":  func(model.Request) []string { return []string{"\x00a"} },
-		"utf8":  func(model.Request) []string { return []string{"a\xffb"} },
+	for name, bad := range map[string]func(context.Context, model.Request) []string{
+		"panic": func(context.Context, model.Request) []string { panic("boom") },
+		"nul":   func(context.Context, model.Request) []string { return []string{"a\x00b"} },
+		"nul0":  func(context.Context, model.Request) []string { return []string{"\x00a"} },
+		"utf8":  func(context.Context, model.Request) []string { return []string{"a\xffb"} },
 	} {
 		h := apiMatch(t, s, model.OutboxHandler{Name: "first"}, model.OutboxHandler{Name: "bad", Match: bad})
 		if r := call(h, "POST", "/orders", `{"number":"`+name+`","total":1}`); r.code != 500 {
@@ -199,7 +200,7 @@ func matchFailsTheWrite(t *testing.T, s model.Store) {
 // record written draft, sent, paid gives the rows draft, sent, paid, and one more write does not change a row already made.
 func matchIsWriteTime(t *testing.T, s model.Store) {
 	var latest string // what a Match that looked at the state of the day would say: the number the record has now
-	h := apiMatch(t, s, model.OutboxHandler{Name: "state", Match: func(req model.Request) []string {
+	h := apiMatch(t, s, model.OutboxHandler{Name: "state", Match: func(_ context.Context, req model.Request) []string {
 		return []string{fmt.Sprint(req.Old["number"]) + ">" + fmt.Sprint(req.New["number"])}
 	}})
 	id := mustCreate(t, h, "orders", `{"number":"draft"}`).rec["id"].(string)
@@ -228,7 +229,7 @@ func matchIsWriteTime(t *testing.T, s model.Store) {
 // records of the second run, and leaves one row, with the tags of the second call.
 func matchRerun(t *testing.T, s model.Store) {
 	calls := 0
-	h := apiMatch(t, Rerun(s), model.OutboxHandler{Name: "n", Match: func(model.Request) []string {
+	h := apiMatch(t, Rerun(s), model.OutboxHandler{Name: "n", Match: func(context.Context, model.Request) []string {
 		calls++
 		return []string{"call-" + strconv.Itoa(calls)}
 	}})

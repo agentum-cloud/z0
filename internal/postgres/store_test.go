@@ -155,6 +155,11 @@ func TestStoreRunner(t *testing.T)    { storetest.RunRunner(t, newStore) }
 func TestStoreAPI(t *testing.T)       { storetest.RunAPI(t, newStore) }
 func TestStorePolicyAPI(t *testing.T) { storetest.RunPolicyAPI(t, newStore) }
 func TestCreatedKindVia(t *testing.T) { storetest.RunCreatedKindVia(t, newStore) }
+func TestMatchReadsInTx(t *testing.T) { storetest.MatchReadsInTx(t, newStore) }
+func TestMatchReaderIsReadOnly(t *testing.T) {
+	storetest.MatchReaderIsReadOnly(t, newStore)
+}
+func TestMatchRerunsOnRetry(t *testing.T) { storetest.MatchRerunsOnRetry(t, newStore) }
 
 // TestWritesRunAtSerializable pins the project rule: every write transaction is SERIALIZABLE.
 func TestWritesRunAtSerializable(t *testing.T) {

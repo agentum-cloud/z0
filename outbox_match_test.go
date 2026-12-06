@@ -86,8 +86,8 @@ func TestAMatchSeesTheMoveTheOuterWriteAndNoSecret(t *testing.T) {
 		}
 		_, ts := mk(t, []Interface{Quote{}, QuoteLine{}},
 			WithAuth("http://127.0.0.1", verify, "https://idp.example.com"),
-			WithHandler(Handler{Name: "q", Func: qs.handle, Resources: []string{"quote"}, Match: func(r Request) []string { quotes.add(r); return tagOf(r) }}),
-			WithHandler(Handler{Name: "lines", Func: ls.handle, Resources: []string{"quote_line"}, Match: func(r Request) []string {
+			WithHandler(Handler{Name: "q", Func: qs.handle, Resources: []string{"quote"}, Match: func(_ context.Context, r Request) []string { quotes.add(r); return tagOf(r) }}),
+			WithHandler(Handler{Name: "lines", Func: ls.handle, Resources: []string{"quote_line"}, Match: func(_ context.Context, r Request) []string {
 				lines.add(r)
 				if r.Outer != nil { // a Match that changes what it was given...
 					r.Outer.Old["status"], r.Outer.Move = "mangled", "mangled"
@@ -95,7 +95,7 @@ func TestAMatchSeesTheMoveTheOuterWriteAndNoSecret(t *testing.T) {
 				r.New["memo"] = "mangled" // ...its own record too
 				return []string{"line"}
 			}}),
-			WithHandler(Handler{Name: "after", Func: ls.handle, Resources: []string{"quote_line"}, Match: func(r Request) []string { // ...changes nothing for the next
+			WithHandler(Handler{Name: "after", Func: ls.handle, Resources: []string{"quote_line"}, Match: func(_ context.Context, r Request) []string { // ...changes nothing for the next
 				after.add(r)
 				return []string{"x"}
 			}}),
@@ -184,7 +184,7 @@ func TestAHandlerWithAMatchAndOneWithoutAreEachDeliveredOnce(t *testing.T) {
 		all, sent := &sink{}, &sink{}
 		_, ts := mk(t, []Interface{Quote{}, QuoteLine{}},
 			WithHandler(Handler{Name: "all", Func: all.handle, Resources: []string{"quote"}}),
-			WithHandler(Handler{Name: "sent", Func: sent.handle, Resources: []string{"quote"}, Match: func(r Request) []string {
+			WithHandler(Handler{Name: "sent", Func: sent.handle, Resources: []string{"quote"}, Match: func(_ context.Context, r Request) []string {
 				if r.New["status"] == "sent" {
 					return []string{"sent"}
 				}

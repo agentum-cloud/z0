@@ -53,7 +53,7 @@ func emit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, move 
 	if len(r.Outbox) == 0 {
 		return nil
 	}
-	ms, err := messages(ctx, r, op, move, old, rec, by, request(ctx, r, op), false)
+	ms, err := messages(ctx, tx, r, op, move, old, rec, by, request(ctx, r, op), false)
 	if err != nil {
 		return err
 	}
@@ -70,7 +70,7 @@ func emit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, move 
 // skipFailed (Wrote's) gives a handler whose Match failed one row born dead (last_error MatchFailedError, no tags), the others keep theirs, and the
 // error is nil: the write is a module's own, already made, and refusing it for a handler's fault would show in the answer of a signup for a new
 // address only.
-func messages(ctx context.Context, r model.Resource, op model.Op, move string, old, rec model.Record, by model.Stamp, req model.Request, skipFailed bool) ([]model.Message, error) {
+func messages(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, move string, old, rec model.Record, by model.Stamp, req model.Request, skipFailed bool) ([]model.Message, error) {
 	id, _ := rec["id"].(string)
 	e := model.Event{ID: model.NewID(), Resource: r.Name, RecordID: id, Op: op, Move: move, RequestID: model.RequestIDFrom(ctx), InternalBy: model.InternalFrom(ctx), Version: model.Version(rec), Actor: by.By, At: by.At}
 	req.Move, req.Old, req.New = move, old, rec
@@ -81,7 +81,7 @@ func messages(ctx context.Context, r model.Resource, op model.Op, move string, o
 	for _, h := range r.Outbox {
 		m := model.Message{Event: e, Handler: h.Name}
 		if h.Match != nil {
-			tags, err := match(ctx, r, h, req)
+			tags, err := match(ctx, tx, r, h, req)
 			if _, failed := errors.AsType[*MatchFailed](err); failed && skipFailed {
 				// match has logged it, the type of the panic only. The handler's row is born dead, so it is in the operator's dead list and never runs
 				out = append(out, model.Message{Event: e, Handler: h.Name, Status: model.MsgDead, LastError: model.MatchFailedError})
@@ -110,12 +110,19 @@ func (e *MatchFailed) Error() string {
 
 // match is the tags h.Match says of req: the request as a rule gets it (copies, with the writers cut out), its Old and New without
 // their Secret fields, so no handler sees what another changed and no tag is made of a Secret. A panic, or a tag that cannot be
-// kept, is a *MatchFailed, logged here once: the type of the panic and never its value, never a tag.
-func match(ctx context.Context, r model.Resource, h model.OutboxHandler, req model.Request) (tags []string, err error) {
+// kept, is a *MatchFailed, logged here once: the type of the panic and never its value, never a tag. The context h.Match gets carries
+// the Reader of the write's transaction, as a hook's does (raw, read-only, valid until it returns); an error of that Reader is the
+// database's and is returned as it is, so that the Store may run the write again.
+func match(ctx context.Context, tx model.Tx, r model.Resource, h model.OutboxHandler, req model.Request) (tags []string, err error) {
+	hr := &hookReader{rd: &reader{tx: tx, peers: r.Peers}}
+	defer hr.done.Store(true)
 	defer func() {
 		if p := recover(); p != nil {
 			slog.ErrorContext(ctx, "z0: the Match of a handler panicked", "handler", h.Name, "resource", r.Name, "op", req.Op, "panic_type", fmt.Sprintf("%T", p))
 			tags, err = nil, &MatchFailed{h.Name}
+		}
+		if hr.rd.dbErr != nil {
+			tags, err = nil, hr.rd.dbErr
 		}
 	}()
 	req = asked(req)
@@ -124,7 +131,7 @@ func match(ctx context.Context, r model.Resource, h model.OutboxHandler, req mod
 		or := r.Peers[o.Resource]
 		o.Old, o.New = model.Hide(or, o.Old), model.Hide(or, o.New)
 	}
-	tags = h.Match(req)
+	tags = h.Match(model.WithReader(ctx, hr), req)
 	if model.CheckTags(tags) != nil {
 		slog.ErrorContext(ctx, "z0: the Match of a handler answered a tag that cannot be stored (UTF-8 text without a NUL byte)", "handler", h.Name, "resource", r.Name, "op", req.Op)
 		return nil, &MatchFailed{h.Name}

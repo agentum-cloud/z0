@@ -21,6 +21,11 @@ func TestMemoryRunner(t *testing.T)         { storetest.RunRunner(t, newMemory) 
 func TestMemoryStoreAPI(t *testing.T)       { storetest.RunAPI(t, newMemory) }
 func TestMemoryStorePolicyAPI(t *testing.T) { storetest.RunPolicyAPI(t, newMemory) }
 func TestCreatedKindVia(t *testing.T)       { storetest.RunCreatedKindVia(t, newMemory) }
+func TestMatchReadsInTx(t *testing.T)       { storetest.MatchReadsInTx(t, newMemory) }
+func TestMatchReaderIsReadOnly(t *testing.T) {
+	storetest.MatchReaderIsReadOnly(t, newMemory)
+}
+func TestMatchRerunsOnRetry(t *testing.T) { storetest.MatchRerunsOnRetry(t, newMemory) }
 
 // TestMemoryStoreRunsAgain: the API holds when every write runs twice, as a retried PostgreSQL transaction does.
 func TestMemoryStoreRunsAgain(t *testing.T) {

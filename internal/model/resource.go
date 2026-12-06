@@ -104,11 +104,12 @@ func Link(rs []Resource) []Resource {
 
 // OutboxHandler is a handler as the outbox knows it: its name, the resources it is for (every resource when none) and its Match,
 // nil for none: the handler then gets a row, with no tags, for every write of its resources. A Match gets the request of the write
-// and says its tags; none, and the write leaves no row for this handler.
+// and says its tags; none, and the write leaves no row for this handler. Its context carries the Reader of the write's transaction
+// (ReaderFrom), read-only and valid until the Match returns.
 type OutboxHandler struct {
 	Name      string
 	Resources []string
-	Match     func(Request) []string
+	Match     func(context.Context, Request) []string
 }
 
 // EnableOutbox returns rs, linked, with the outbox on for the resources the handlers are registered for: the Outbox of a

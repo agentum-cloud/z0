@@ -4,6 +4,7 @@
 package storetest
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"testing"
@@ -24,7 +25,7 @@ func dryRun(t *testing.T, s model.Store) {
 		dryA := st.id
 		t.Run(st.name, func(t *testing.T) {
 			hit := 0
-			h := apiMatch(t, st.s, model.OutboxHandler{Name: "n", Match: func(model.Request) []string { hit++; return []string{"t"} }})
+			h := apiMatch(t, st.s, model.OutboxHandler{Name: "n", Match: func(context.Context, model.Request) []string { hit++; return []string{"t"} }})
 			ops := `{"resource":"orders","op":"create","body":{"id":"` + dryA + `","number":"D-` + st.name + `"}},
 				{"resource":"orders","op":"patch","id":"` + dryA + `","if_match":1,"body":{"number":"E-` + st.name + `"}}`
 			before := len(rowsOfHandler(t, s, "n"))

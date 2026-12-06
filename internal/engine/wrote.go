@@ -80,7 +80,7 @@ func Wrote(ctx context.Context, tx model.Tx, r model.Resource, req model.Request
 	ctx = model.WithActor(ctx, who)
 	q := request(ctx, r, req.Op)
 	q.At, q.Outer = at, nil
-	ms, err := messages(ctx, r, req.Op, derived(ctx, r, old, rec), old, rec, model.Stamp{At: at, By: who.ID}, q, true)
+	ms, err := messages(ctx, tx, r, req.Op, derived(ctx, r, old, rec), old, rec, model.Stamp{At: at, By: who.ID}, q, true)
 	if err != nil {
 		return err
 	}
