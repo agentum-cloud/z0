@@ -26,6 +26,7 @@ var quickstart = []string{
 	"go tool z0 init",
 	"go generate ./...",
 	`go run . ddl | psql "$DATABASE_URL"`,
+	"go run . init --owner ann",
 	"go run .",
 }
 
@@ -252,6 +253,30 @@ func TestInitThenStartIsClosed(t *testing.T) {
 	}
 	if out := stop(); !strings.Contains(out, "no owner") {
 		t.Errorf("the start does not say that the tables have no owner:\n%s", out)
+	}
+}
+
+// TestInitOwnerThenStartServes: the app's own `init --owner ann` (the sub of ann's token, as given: the generated app has no user module)
+// puts the first tables in force, so ann manages the decision tables and bob does not, and the start says nothing of a missing owner; the
+// invoice stays closed until a table names it. It runs the built app, so it needs the module cache and a PostgreSQL.
+func TestInitOwnerThenStartServes(t *testing.T) {
+	dir, exe := builtInit(t)
+	dsn := pgFor(t, dir)
+	initApp := exec.Command(exe, "init", "--owner", "ann")
+	initApp.Dir, initApp.Env = dir, append(os.Environ(), "DATABASE_URL="+dsn, "Z0_SCHEMA_CHECK=warn")
+	if out, err := initApp.CombinedOutput(); err != nil || !strings.Contains(string(out), "owner: ann") {
+		t.Fatalf("init --owner ann: %v\n%s", err, out)
+	}
+	url, stop := startBinary(t, dir, exe, "DATABASE_URL="+dsn, "Z0_SCHEMA_CHECK=warn")
+	defer stop()
+	a := api{t, url}
+	a.want(200, "ann", "GET", "/decision_versions", "")
+	a.want(403, "bob", "GET", "/decision_versions", "")
+	if code, _, _ := a.do("ann", "POST", "/invoices", `{"number":"A-1","issued":"2026-01-02","amount":"10.00"}`); code != 403 {
+		t.Errorf("a create of an invoice with no table: %d, want 403", code)
+	}
+	if out := stop(); strings.Contains(out, "no owner") {
+		t.Errorf("the start says the tables have no owner after init --owner:\n%s", out)
 	}
 }
 

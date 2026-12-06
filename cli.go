@@ -34,7 +34,8 @@ import (
 // two variables in conflict).
 //
 // The commands are serve (the default; it answers until SIGINT or SIGTERM), ddl, mcp (MCP on stdin and stdout against
-// the same service, with the same environment), migrate diff NAME, migrate down NAME, migrate lint, migrate check, migrate hash, settings force KEY VALUE and policy force-activate VERSION.
+// the same service, with the same environment), migrate diff NAME, migrate down NAME, migrate lint, migrate check, migrate hash, settings force KEY VALUE, policy force-activate VERSION and init --owner OWNER
+// (the first decision tables for OWNER, an id or what [WithOwnerLookup] turns into one, before anyone has a table in force).
 //
 // The environment says where the records are kept: DATABASE_URL is a PostgreSQL whose tables the team made from the
 // output of ddl, Z0_STORE=memory keeps them in memory (never because DATABASE_URL is missing; both set is refused).
@@ -65,6 +66,9 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 	}
 	if cmd == "policy" {
 		return policyCommand(ctx, rest, getenv, stdout, stderr, schemas, newConfig(opts))
+	}
+	if cmd == "init" {
+		return initCommand(ctx, rest, getenv, stdout, stderr, schemas, newConfig(opts))
 	}
 	if !known(cmd) {
 		_, _ = fmt.Fprintf(stderr, "z0: unknown command %q\n", cmd)
@@ -270,6 +274,7 @@ var commands = []struct{ use, does string }{
 	{"migrate hash", "write atlas.sum for the migration files, after one was added by hand"},
 	{"settings force KEY VALUE", "set one setting as the operator, audited (-reason TEXT is required; VALUE - reads stdin)"},
 	{"policy force-activate VERSION", "put a checked or retired policy version in force as the operator, audited (-reason TEXT is required)"},
+	{"init --owner OWNER", "put the first decision tables in force for the owner, an email address or an id, audited; refused when one is in force"},
 }
 
 // words are the words that name the command of a table row, without its arguments (NAME) and the brackets of the default.
@@ -411,6 +416,82 @@ func migrateCommand(ctx context.Context, args []string, getenv func(string) stri
 	default: // a row of the table that this switch does not dispatch
 		return usageError(stderr)
 	}
+	return 0
+}
+
+// maxOwner is the longest OWNER of init, in bytes.
+const maxOwner = 255
+
+// initCommand runs `init --owner OWNER`: the first decision tables for the owner, put in force as the operator, outside the API (no token,
+// rule or hook applies; whoever runs the binary with the database credentials is the operator), through the seed path of the start
+// (the judge's Init), with one row of z0_operator_log. OWNER is an id as given, or what [WithOwnerLookup] makes of it (an email address:
+// the verified user, made when there is none). The refusal comes first: a table of the three decision resources in force exits 1 before the
+// lookup runs, so no user is made for a refused command. Nothing is written for a wrong setup (exit 2).
+func initCommand(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer, schemas []Interface, c config) int {
+	if len(args) > 0 && isHelp(args[0]) {
+		_, _ = io.WriteString(stdout, usage())
+		return 0
+	}
+	if !known("init", "--owner") {
+		return usageError(stderr)
+	}
+	f := flagSet("init", stderr)
+	owner := f.String("owner", "", "")
+	if code, done := parseFlags(f, args, 0, stdout, stderr); done {
+		return code
+	}
+	fail := func(code int, a ...any) int {
+		_, _ = fmt.Fprintln(stderr, append([]any{"z0: init:"}, a...)...)
+		return code
+	}
+	who := strings.TrimSpace(*owner)
+	rs, err := resources(schemas)
+	if err == nil {
+		err = c.check(rs)
+	}
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, "z0:", err)
+		return exitCode(err)
+	}
+	rs = c.judged(rs)
+	switch {
+	case who == "" || len(who) > maxOwner || !utf8.ValidString(who) || strings.ContainsRune(who, 0):
+		return fail(2, fmt.Sprintf("--owner is required: an email address or an id of 1 to %d bytes of text", maxOwner))
+	case !c.decisions.Tables:
+		return fail(2, "the app wires no decision tables (z0.WithDecisionTables)")
+	case c.memory || getenv("Z0_STORE") != "":
+		return fail(2, "a memory store ends with its process: set DATABASE_URL")
+	}
+	store, closeStore, err := openStore(ctx, rs, getenv, stderr, c)
+	if err != nil {
+		return fail(exitCode(err), err)
+	}
+	defer closeStore()
+	wctx := model.WithRequestID(model.WithAt(ctx), model.NewID())
+	if err := store.Do(wctx, c.judge.CanInit); err != nil {
+		return fail(1, err)
+	}
+	id, created := who, false
+	if c.ownerLookup != nil {
+		lctx, cancel := context.WithTimeout(ctx, requestTimeout)
+		id, created, err = c.ownerLookup(lctx, who)
+		cancel()
+		if err == nil && id == "" {
+			err = errors.New("the lookup of the owner answered no id")
+		}
+		if err != nil {
+			return fail(1, err)
+		}
+	}
+	var digest string
+	if err := store.Do(wctx, func(tx model.Tx) (err error) { digest, err = c.judge.Init(wctx, tx, id); return err }); err != nil {
+		return fail(1, err)
+	}
+	made := ""
+	if created {
+		made = " (created)"
+	}
+	_, _ = fmt.Fprintf(stdout, "z0: init: owner: %s%s, the first decision tables are in force (now %s), logged in %s\n", id, made, short(digest), databaseOf(getenv("DATABASE_URL")))
 	return 0
 }
 

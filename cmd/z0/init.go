@@ -26,7 +26,7 @@ import (
 //go:generate go tool z0 generate ./z0/schema
 
 func main() {
-	// The first start puts the first decision tables in force; after that they are changed through the API (docs/policy.md).
+	// "go run . init --owner ID" puts the first decision tables in force once; after that they are changed through the API (docs/policy.md).
 	z0.Run(schema.All, z0.WithDecisionTables(nil))
 }
 `
@@ -58,7 +58,7 @@ type refusal string
 func (r refusal) Error() string { return string(r) }
 
 // initApp writes main.go, z0/schema/invoice.go and z0/migrations/ into dir, then the list of the schema types. It writes no policy document:
-// the app's first decision tables are put in force at its first start (z0.WithDecisionTables). It writes nothing when dir has no go.mod or
+// the app's first decision tables are put in force by `<app> init --owner ID` (z0.WithDecisionTables). It writes nothing when dir has no go.mod or
 // already holds main.go or z0.
 func initApp(dir string, stdout io.Writer) error {
 	mod, err := modulePath(filepath.Join(dir, "go.mod"))
@@ -92,7 +92,7 @@ func initApp(dir string, stdout io.Writer) error {
 		return err
 	}
 	say(stdout, "z0 init: wrote main.go, z0/schema/invoice.go, z0/schema/"+generate.File+", z0/migrations/")
-	say(stdout, "z0 init: no policy document is written: the first start puts the first decision tables in force; every other resource is closed until a table names it (docs/policy.md)")
+	say(stdout, "z0 init: no policy document is written: once the tables exist, `go run . init --owner ID` puts the first decision tables in force; every other resource is closed until a table names it (docs/policy.md)")
 	say(stdout, "z0 init: a trial with no sign-in is not available until a later release")
 	return nil
 }

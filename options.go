@@ -51,6 +51,10 @@ type config struct {
 	judge          *dec.Judge              // core's judge, set at assembly
 	decisionsErr   error                   // a scope name WithDecisionTables refuses
 
+	// ownerLookup is what WithOwnerLookup gives `init --owner`, and ownerLookups how many were given (a second is refused)
+	ownerLookup  func(ctx context.Context, arg string) (id string, created bool, err error)
+	ownerLookups int
+
 	// spy is told of each request a rule is asked, before it answers: set only by the tests (withSpy, export_test.go)
 	spy func(context.Context, model.Request)
 }
@@ -365,6 +369,12 @@ func (c config) check(rs []model.Resource) error {
 		c.authErr,
 		c.scopesErr,
 		func() error { return c.decisionsErr },
+		func() error {
+			if c.ownerLookups > 1 {
+				return errors.New("WithOwnerLookup is given more than once: one module turns the owner of init into an id")
+			}
+			return nil
+		},
 		func() error { return c.anonErr(rs) },
 		func() error { return c.publicFault(rs) },
 		func() error { return c.docsFault(rs) },
