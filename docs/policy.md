@@ -70,9 +70,13 @@ the MCP `initialize` and `tools/list`.
 
 ## The first policy
 
-z0 ships no policy templates. The first tables of an app are put in force at its first start, while it has had no decision, from two
-places: `z0.WithDecisionTables(owners, scopes...)` and `z0.WithSeed(data)`. `owners` are actor ids: they may manage the three decision
-resources and nothing else, and no approval is asked of them (`z0 init` passes none, so nobody manages them yet and every resource is closed).
+z0 ships no policy templates. The first tables of an app are put in force once, while it has had no decision, from two
+places: `z0.WithDecisionTables(owners, scopes...)` and `z0.WithSeed(data)`; the first start does it for the owners the code names, and
+`<app> init --owner OWNER` (after `<app> ddl`, needs `DATABASE_URL`) does it for OWNER, with one row of `z0_operator_log`; it is refused
+(exit 1) when a table of the three decision resources is already in force, and OWNER is the actor id as given unless a module turns it into
+one (`z0.WithOwnerLookup`: `contrib/identity` finds or makes the verified user of an email address). `owners` are actor ids: they may manage
+the three decision resources and nothing else, and no approval is asked of them (`z0 init` writes `z0.WithDecisionTables(nil)`, so until
+`init --owner` has run nobody manages them and every resource is closed).
 `scopes` are the words no operation names that a `$request.scopes` atom may test. Plain example tables are the `policy/seed.json` files of `examples/` and the files of `internal/decision/apptest/testdata/examples`; copy one and change the resources and the ids.
 
 | Resource | What it is |
