@@ -13,12 +13,14 @@ import (
 
 // SET2 S10 (round table 61, A1): a write of the users table by this module's own SQL leaves no outbox row unless the module says so with
 // z0.Wrote, so every such statement is listed here with the test that shows its event. A statement that is not listed fails this test: add
-// the call of z0.Wrote and its event test, then the line. A line whose test is "" is a statement S11 has not yet given its call and its test.
+// the call of z0.Wrote and its event test, then the line. A line whose test is "" is a statement with no event test (the sweep logs it).
 var usersWrites = map[string]string{
-	"users.go INSERT":  "", // insertUser: CreateUser
-	"users.go UPDATE":  "", // markVerified: verify and reset
-	"otp.go INSERT":    "", // signupSQL: signup
-	"verify.go UPDATE": "", // the change of address
+	"users.go INSERT":        "TestCreateUserEvent",                 // insertUser: CreateUser (signupSQL in otp.go is the sign-up's)
+	"users.go UPDATE":        "TestVerifyEvent",                     // markVerified: verify and reset
+	"otp.go INSERT":          "TestSignupEvent",                     // signupSQL: signup; TestSignupMatchPanicSameAnswer compares a new and a taken address
+	"verify.go UPDATE":       "TestEmailChangeEvent",                // the change of address
+	"users_events.go UPDATE": "TestMFAConfirmEvent",                 // markFactor: a factor confirmed (/mfa and the forced enrolment: TestForcedEnrolEvent) and removed (TestMFARemoveEvent)
+	"mfa.go UPDATE":          "TestResetSecondFactorClearsTheField", // ResetSecondFactor: no app, no event
 }
 
 var usersWrite = regexp.MustCompile(`(?is)\b(INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+(?:public\.)?"?users\b`)

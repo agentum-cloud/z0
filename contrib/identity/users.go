@@ -32,25 +32,27 @@ func (User) Fields() []z0.Field {
 		z0.Time("email_verified_at").Optional(),
 		z0.Time("disabled_at").Optional().Comment("Set: the user cannot log in."),
 		z0.String("external_id").MaxLen(255).Unique().Optional().Comment("The id of this user in another system."),
+		z0.Time("mfa_confirmed_at").Optional().Comment("Set when a second factor is confirmed, empty when it is removed or reset: the module's, read-only. A row of session reads it with count(user ...)."),
 	}
 }
 
-// Hook keeps the members of an account to the module: no write through the API changes email, email_key, email_verified_at or disabled_at
-// (the address changes at POST {Prefix}/email, an address is verified by a code, an account is disabled by the application's own SQL), and
-// none restores a deleted user, whoever rules the users: the module writes these through its own pool, which runs no Hook. A create must
-// carry the key of its address and no verification. Members an application adds are open to the rows.
+// Hook keeps the members of an account to the module: no write through the API changes email, email_key, email_verified_at, disabled_at or
+// mfa_confirmed_at (the address changes at POST {Prefix}/email, an address is verified by a code, an account is disabled by the application's own
+// SQL, a second factor is confirmed and removed at {Prefix}/mfa), and none restores a deleted user, whoever rules the users: the module writes
+// these through its own pool, which runs no Hook. A create must carry the key of its address, no verification and no second factor. Members an
+// application adds are open to the rows.
 func (User) Hook() z0.Hook {
 	return func(_ context.Context, req z0.Request, rec map[string]any) error {
 		switch req.Op {
 		case z0.OpCreate:
 			email, _ := rec["email"].(string)
-			if key, err := EmailKey(email); err != nil || rec["email_key"] != key || rec["email_verified_at"] != nil {
+			if key, err := EmailKey(email); err != nil || rec["email_key"] != key || rec["email_verified_at"] != nil || rec["mfa_confirmed_at"] != nil {
 				return errors.New("a user is made by the identity module")
 			}
 		case z0.OpRestore:
 			return errors.New("a user that was deleted is not restored")
 		case z0.OpUpdate, z0.OpPatch:
-			for _, f := range []string{"email", "email_key", "email_verified_at", "disabled_at"} {
+			for _, f := range []string{"email", "email_key", "email_verified_at", "disabled_at", "mfa_confirmed_at"} {
 				if !same(req.Old[f], rec[f]) {
 					return errors.New("the member " + f + " of a user does not change")
 				}
@@ -140,9 +142,18 @@ SELECT id FROM u`
 // that already knows it belongs to them (it sent the invitation, an administrator typed it). With false the user is unverified and
 // cannot log in with a password (see [Config.AllowUnverifiedLogin]) until the address is verified. A user the application
 // makes has no way to log in with a password until the reset flow sets one, which also verifies the address. It fills the system columns of the resource itself (a
-// UUID v4 id, version 1, created_at and updated_at): the API reads such a row like any other. The write fires no outbox event.
+// UUID v4 id, version 1, created_at and updated_at): the API reads such a row like any other. The write leaves the outbox rows of a create of
+// the resource user, by [z0.Wrote], in its transaction, with the principal of ctx as the actor: ctx must be the context of a request of the
+// app (a handler's, a Hook's, a public path's), else the user is not made and the error is that of z0.Wrote. A script with no app makes users
+// with [AddUser] and `init --owner`, which leave no event.
 // ErrInvalidEmail is returned for an address [EmailKey] refuses, ErrEmailTaken for one a live user has.
 func (m *Module) CreateUser(ctx context.Context, email string, verified bool) (Account, error) {
+	return m.createUser(ctx, email, verified, true)
+}
+
+// createUser is CreateUser; event false leaves no outbox row (`init --owner`: the first owner is made before any handler can match, and there is
+// no app in its context).
+func (m *Module) createUser(ctx context.Context, email string, verified, event bool) (Account, error) {
 	key, err := EmailKey(email)
 	if err != nil {
 		return Account{}, err
@@ -151,7 +162,7 @@ func (m *Module) CreateUser(ctx context.Context, email string, verified bool) (A
 	if p, ok := z0.PrincipalFrom(ctx); ok {
 		by = &p
 	}
-	id, made, err := m.insertUser(ctx, email, key, "", verified, by)
+	id, made, err := m.insertUser(ctx, email, key, "", verified, by, event)
 	if err != nil {
 		return Account{}, err
 	}
@@ -166,8 +177,8 @@ func (m *Module) CreateUser(ctx context.Context, email string, verified bool) (A
 	return a, nil
 }
 
-// insertUser's by is the principal that made the user, nil for none.
-func (m *Module) insertUser(ctx context.Context, email, key, hash string, verified bool, by *z0.Principal) (id string, made bool, err error) {
+// insertUser's by is the principal that made the user, nil for none; event says the create leaves its outbox rows (an m with no wrote leaves none).
+func (m *Module) insertUser(ctx context.Context, email, key, hash string, verified bool, by *z0.Principal, event bool) (id string, made bool, err error) {
 	var who, kind, via *string // NULL: unknown
 	if by != nil {
 		who, kind, via = nullable(by.Actor), nullable(string(by.Kind)), nullable(by.Via)
@@ -179,6 +190,9 @@ func (m *Module) insertUser(ctx context.Context, email, key, hash string, verifi
 			return nil
 		}
 		made = e == nil
+		if e == nil && event {
+			e = m.wroteUser(ctx, tx, z0.OpCreate, id, nil, "")
+		}
 		return e
 	})
 	return id, made, err
@@ -230,11 +244,20 @@ func conflict(err error) bool {
 // that was set before the address was verified may be a stranger's (an account pre-hijack: signing up with another person's address), so
 // it is deleted and every token and key of the user revoked in the same transaction: the owner who proved the address sets a password of
 // their own. The one exception is signup: the proof made through the challenge the sign-up answered comes from the one who holds that
-// challenge, who set the password. The open challenges of the user go too, as for a reset. It reports whether it changed a row; for a verified user it does nothing.
-func markVerified(ctx context.Context, tx pgx.Tx, userID string, signup bool) (changed bool, err error) {
-	tag, err := tx.Exec(ctx, `UPDATE users SET email_verified_at = now(), version = version + 1, updated_at = now()
-		WHERE id = $1 AND email_verified_at IS NULL AND deleted_at IS NULL`, userID)
-	if err != nil || tag.RowsAffected() != 1 {
+// challenge, who set the password. The open challenges of the user go too, as for a reset. It reports whether it changed a row (and then leaves
+// the outbox rows of a patch of the user); for a verified user it does nothing.
+func (m *Module) markVerified(ctx context.Context, tx pgx.Tx, userID string, signup bool) (changed bool, err error) {
+	var old []byte
+	err = tx.QueryRow(ctx, `WITH o AS (SELECT to_jsonb(u) AS j FROM users u WHERE id = $1)
+		UPDATE users SET email_verified_at = now(), version = version + 1, updated_at = now()
+		WHERE id = $1 AND email_verified_at IS NULL AND deleted_at IS NULL RETURNING (SELECT j FROM o)`, userID).Scan(&old)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if err = m.wroteUser(ctx, tx, z0.OpPatch, userID, old, userID); err != nil {
 		return false, err
 	}
 	if signup {

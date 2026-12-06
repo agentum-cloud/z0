@@ -29,7 +29,7 @@ import (
 )
 
 // newestMigration is the newest file of Migrations() whose columns New looks for (a later file changes data only).
-const newestMigration = "20261216000000_identity_signing_key_not_before.sql"
+const newestMigration = "20261218000003_identity_mfa_confirmed_at.sql"
 
 //go:embed migrations/*.sql
 var migrations embed.FS
@@ -65,6 +65,7 @@ type Module struct {
 	opened    sync.Map                                       // kid -> *jose.Private: the private keys opened with the key encryption key
 	live      atomic.Bool
 	allowed   func(context.Context, z0.Request, z0.Principal) error // z0.Allowed: the question of an issue to the table of session; a unit test with no app sets a double
+	wrote     func(context.Context, pgx.Tx, z0.Request) error       // z0.Wrote: the outbox rows of a write of users (users_events.go); nil leaves none (AddUser, a unit test with no app)
 	bg        context.Context                                       // ends at Close: the context of a Sender call
 	slots     chan struct{}                                         // the Sender calls in flight
 }
@@ -90,6 +91,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 		  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'identity' AND table_name = 'mfa' AND column_name = 'failures')
 		  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'identity' AND table_name = 'auth_request' AND column_name = 'acr_mfa')
 		  AND EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass('identity.token') AND conname = 'token_kind_check' AND convalidated)
+		  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'mfa_confirmed_at')
 		  AND (to_regproc('signing_key_life') IS NULL OR EXISTS (SELECT 1 FROM pg_proc WHERE oid = to_regproc('signing_key_life') AND prosrc LIKE '%max_age_ms%')),
 		EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'api_keys' AND column_name = 'kind')`).Scan(&migrated, &keyKind); err != nil {
 		return nil, fmt.Errorf("identity: %w", err)
@@ -128,7 +130,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 			return nil, errors.New("identity: the provider's tables are missing or old: add identity.OAuthClient and identity.OAuthGrant to the schemas, run z0 migrate diff, then apply 20261204000000_identity_provider.sql, 20261204000001_identity_token_grant_index.sql, 20261204000002_identity_oauth_grants_index.sql and 20261205000000_identity_client_metadata.sql, 20261206000000_identity_oidc.sql and 20261207000000_identity_logout.sql of identity.Migrations(), and the members id_token_alg and post_logout_redirect_uris of OAuthClient (z0 migrate diff)")
 		}
 	}
-	m := &Module{pool: pool, cfg: cfg, opt: opt, life: newLifetimes(opt), keys: newKeySettings(opt), thrSet: newThrottleSettings(), acct: newAccountSettings(cfg, opt), prov: newProviderSettings(), reg: newRegistrationSettings(), fetch: newFetcher(), cimdSlots: make(chan struct{}, 8), consent: allowedConsent{}, allowed: z0.Allowed, hash: newHasher(), slots: make(chan struct{}, mailSlots)}
+	m := &Module{pool: pool, cfg: cfg, opt: opt, life: newLifetimes(opt), keys: newKeySettings(opt), thrSet: newThrottleSettings(), acct: newAccountSettings(cfg, opt), prov: newProviderSettings(), reg: newRegistrationSettings(), fetch: newFetcher(), cimdSlots: make(chan struct{}, 8), consent: allowedConsent{}, allowed: z0.Allowed, wrote: z0.Wrote, hash: newHasher(), slots: make(chan struct{}, mailSlots)}
 	m.thr = &throttle{m: m}
 	dummy, err := m.hash.make(ctx, "dummy password never matched")
 	if err != nil {

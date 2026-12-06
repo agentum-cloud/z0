@@ -60,6 +60,7 @@ func TestAccountCreateRecord(t *testing.T) {
 	is(t, "CreateUser with a principal: created_kind", kind, "person")
 	isNull(t, "CreateUser with a principal: created_via", via)
 
+	r.m.NoEvents() // a context that is no app's cannot leave the event of the create (TestCreateUserEvent)
 	if _, err := r.m.CreateUser(context.Background(), "cy@example.com", false); err != nil {
 		t.Fatal(err)
 	}

@@ -26,7 +26,11 @@ func (m *Module) OptionsWithoutSeed() []z0.Option { return m.options() }
 // allowIssues is the double of the question of an issue to the table of session, for a module a unit test calls with no app: it says yes.
 func allowIssues(m *Module) {
 	m.allowed = func(context.Context, z0.Request, z0.Principal) error { return nil }
+	m.wrote = nil // no app: no event
 }
+
+// NoEvents makes the writes of users leave no outbox row: for a test that makes users with a context that is no app's.
+func (m *Module) NoEvents() { m.wrote = nil }
 
 // SpyConsent tells f of who asks each question about the grants (the connected applications), then asks the rows as the module does.
 func (m *Module) SpyConsent(f func(z0.Principal)) { m.consent = spyConsent{f} }
@@ -75,7 +79,7 @@ func CountKeyDraws(t interface{ Cleanup(func()) }) *atomic.Int64 {
 
 // MarkVerified runs markVerified in a transaction of its own.
 func (m *Module) MarkVerified(ctx context.Context, id string, signup bool) (changed bool, err error) {
-	err = m.serializable(ctx, false, func(tx pgx.Tx) (e error) { changed, e = markVerified(ctx, tx, id, signup); return e })
+	err = m.serializable(ctx, false, func(tx pgx.Tx) (e error) { changed, e = m.markVerified(ctx, tx, id, signup); return e })
 	return changed, err
 }
 

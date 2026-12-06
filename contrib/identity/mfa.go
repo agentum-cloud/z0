@@ -371,7 +371,10 @@ func (m *Module) mfaConfirm(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return nil, err
 		}
-		return nil, replaceRecovery(ctx, tx, p.Actor, digests)
+		if err = replaceRecovery(ctx, tx, p.Actor, digests); err != nil {
+			return nil, err
+		}
+		return nil, m.markFactor(ctx, tx, p.Actor, true)
 	}) {
 		return
 	}
@@ -457,8 +460,10 @@ func (m *Module) mfaRemove(w http.ResponseWriter, r *http.Request) {
 		if _, err := tx.Exec(ctx, `DELETE FROM identity.recovery WHERE user_id = $1`, c.id); err != nil {
 			return nil, err
 		}
-		_, err = tx.Exec(ctx, `DELETE FROM identity.mfa WHERE user_id = $1`, c.id)
-		return nil, err
+		if _, err = tx.Exec(ctx, `DELETE FROM identity.mfa WHERE user_id = $1`, c.id); err != nil {
+			return nil, err
+		}
+		return nil, m.markFactor(ctx, tx, c.id, false)
 	})
 	if judgment != nil && (removed || !judgment.ok) { // an accepted code whose transaction did not commit is no event
 		o := "refused"
@@ -485,7 +490,8 @@ var ErrNoSecondFactor = errors.New("identity: no user of this address has a seco
 
 // ResetSecondFactor deletes the factor and the recovery codes of the user of an address, for a person who lost both: the next login needs
 // no second step. It returns the user's id. It writes through pool, as [AddUser] does: whoever holds the database credentials may call it
-// (the command z0identity mfa reset, which logs who did).
+// (the command z0identity mfa reset, which logs who did). It clears mfa_confirmed_at of the user (a write of the resource user) and leaves no
+// outbox row: it runs with no app, where no handler is.
 func ResetSecondFactor(ctx context.Context, pool *pgxpool.Pool, email string) (userID string, err error) {
 	key, err := EmailKey(email)
 	if err != nil {
@@ -501,6 +507,10 @@ func ResetSecondFactor(ctx context.Context, pool *pgxpool.Pool, email string) (u
 		if errors.Is(e, pgx.ErrNoRows) {
 			return ErrNoSecondFactor
 		}
+		if e != nil {
+			return e
+		}
+		_, e = tx.Exec(ctx, `UPDATE users SET mfa_confirmed_at = NULL, version = version + 1, updated_at = now() WHERE id = $1 AND mfa_confirmed_at IS NOT NULL`, userID) // no event: no app
 		return e
 	})
 	return userID, err

@@ -210,6 +210,9 @@ func (m *Module) loginEnrolConfirm(w http.ResponseWriter, r *http.Request) {
 		if e = replaceRecovery(ctx, tx, userID, digests); e != nil {
 			return e
 		}
+		if e = m.markFactor(ctx, tx, userID, true); e != nil {
+			return e
+		}
 		login := joinedAMR(amr)
 		if e = m.askSession(ctx, tx, personAsk(userID, login)); e != nil { // the rows may have changed since the challenge: nothing above is kept
 			return e

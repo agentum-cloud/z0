@@ -47,7 +47,7 @@ of those migrations before the module's files.
 ## Users
 
 The resource `users` (declared by the module, in `public`): `email` (as typed, `Filter`), `email_key` (the match key, unique),
-`email_verified_at`, `disabled_at`, `external_id` (unique, optional). The resource is closed with no table: an app that wants a user to `GET /users/{id}` of **their own** record says it with a row on `id`
+`email_verified_at`, `disabled_at`, `external_id` (unique, optional), `mfa_confirmed_at` (the module's, read-only: set when a second factor is confirmed). Each of the module's writes of the table leaves its outbox event ([docs/identity.md](../../docs/identity.md), "Events of the user"); `CreateUser` needs the context of a request of the app for it. The resource is closed with no table: an app that wants a user to `GET /users/{id}` of **their own** record says it with a row on `id`
 (`{"field": "id", "eq": {"ref": "$actor.id"}}`; an owner-only row on `created_by` misses a user the module made), as `examples/identity/seed.json` does; the API never lists, creates, changes or deletes users, in REST, batch or MCP. The module writes
 the table through its own pool; `id.CreateUser(ctx, email, true)` (the last argument: the address is verified) makes a user the way the API would have
 (UUID v4, version 1, timestamps), so the API reads it like any other row. The password hash is **not** a column of any resource.

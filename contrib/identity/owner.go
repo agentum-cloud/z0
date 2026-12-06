@@ -29,7 +29,7 @@ func (m *Module) ownerLookup(ctx context.Context, arg string) (id string, create
 			return "", false, err
 		}
 		if !ok {
-			u, err := m.CreateUser(ctx, arg, true)
+			u, err := m.createUser(ctx, arg, true, false) // no event: the first owner is made before any handler can match, and ctx is no app's
 			return u.ID, err == nil, err
 		}
 		id, verified, disabled = a.ID, a.EmailVerifiedAt, a.DisabledAt

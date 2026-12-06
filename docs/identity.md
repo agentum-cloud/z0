@@ -140,6 +140,29 @@ Ending a session is a `delete` of `session` too: who may end a browser session (
 
 A login needs a verified email (set by `/otp/verify`), unless `Config.AllowUnverifiedLogin`. A user your code makes with `id.CreateUser(ctx, email, verified)` (`verified` true: the address is known to be theirs) has no password until one of the flows sets it. The module's own inserts say who made the user: a sign-up sets `created_by` to the new user's id and `created_kind` to `person`; `CreateUser` sets `created_by`, `created_kind` and `created_via` from the `Principal` of its context (the request of a person, an agent or a service), and leaves them NULL when the context has none; `AddUser` and `z0identity user add` leave them NULL (the operator is no principal). A row on `created_kind` therefore matches a signed-up user.
 
+## Events of the user: a flow or a handler after a sign-up
+
+The module writes `users` by its own SQL, which core does not see, so each of its writes calls [`z0.Wrote`](outbox.md) in its own transaction: a handler (`z0.WithHandler`) that selects the resource `user` hears it like a write of core, and a rolled-back write leaves no row. The writes, by `Op` of the event (its `Type` is `user.<op>`):
+
+| When | `Op` | What `Match` sees (`Old` / `New`) |
+|---|---|---|
+| a sign-up of a new address (a taken address leaves none) and `CreateUser` | `create` | no `Old`; the new record, unverified |
+| the address is verified (`/otp/verify`, `verify`; a `reset` verifies too) | `patch` | `email_verified_at` empty, then set |
+| the address is changed (`/otp/verify`, `change`) | `patch` | `email` and `email_key` differ |
+| a second factor is confirmed (`POST /mfa/totp/confirm`, and the confirm of a forced enrolment) | `patch` | `mfa_confirmed_at` empty, then set |
+| a second factor is removed (`DELETE /mfa`) | `patch` | `mfa_confirmed_at` set, then empty |
+
+```go
+z0.WithHandler(z0.Handler{Name: "welcome", Resources: []string{"user"}, Func: welcome, Match: func(r z0.Request) []string {
+	if r.Op == z0.OpPatch && r.Old["email_verified_at"] == nil && r.New["email_verified_at"] != nil {
+		return []string{"verified"} // after the email is verified: one row for the handler "welcome", tagged "verified"
+	}
+	return nil
+}})
+```
+
+`mfa_confirmed_at` is a field of `User` the module keeps (set when a factor is confirmed, cleared when it is removed or reset; the API cannot write it, as it cannot write `email_verified_at`), so a row of `session` reads it with `count(user ...)`, and a migration (`20261218000003_identity_mfa_confirmed_at.sql`) adds the column and fills it from `identity.mfa`. The actor of an event is the principal of the context, else the user the write is for (a sign-up, a verify, the user's own factor). `ResetSecondFactor`, `AddUser` and `init --owner` run with no app in their context, where no handler is: they leave no event (`ResetSecondFactor` still clears the field), and `CreateUser` needs the context of a request of the app (a handler's or a hook's), else it makes no user and returns the error of `z0.Wrote`. A `Match` that panics gets no row and does not fail the sign-up, which answers the same for a new and a taken address, to the statement. Login and refresh are not writes of a resource: they have no event.
+
 ## The Sender
 
 The module renders and sends no mail. It calls `Config.Sender`, `func(ctx, identity.Message) error`, with `To`, `Purpose`, `Code`, `ExpiresIn` and `Locale` (the `Accept-Language` of the request).

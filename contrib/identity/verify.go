@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/agentum-cloud/z0"
 )
 
 // judgeable is a challenge o that a guess may be judged against ($1 its id, $2 the address, $3 the purpose): it exists, is not used, not
@@ -163,12 +165,12 @@ func (m *Module) win(ctx context.Context, tx pgx.Tx, purpose, key, userID string
 		if v != nil || emailKey != key { // a code never logs a verified user in; and the address of the code is the user's own
 			return refusedCode, "", nil
 		}
-		_, err = markVerified(ctx, tx, userID, signup)
+		_, err = m.markVerified(ctx, tx, userID, signup)
 	case PurposeReset:
 		if emailKey != key {
 			return refusedCode, "", nil
 		}
-		if _, err = markVerified(ctx, tx, userID, false); err != nil {
+		if _, err = m.markVerified(ctx, tx, userID, false); err != nil {
 			return refusedCode, "", err
 		}
 		if _, err = tx.Exec(ctx, `INSERT INTO identity.password (user_id, hash, changed_at) VALUES ($1, $2, now())
@@ -188,7 +190,17 @@ func (m *Module) win(ctx context.Context, tx pgx.Tx, purpose, key, userID string
 		if err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE email_key = $1 AND deleted_at IS NULL)`, key).Scan(&exists); err != nil || exists {
 			return taken, "", err
 		}
-		if _, err = tx.Exec(ctx, `UPDATE users SET email = $3, email_key = $2, email_verified_at = now(), version = version + 1, updated_at = now() WHERE id = $1`, userID, key, address); err != nil {
+		var before []byte
+		err = tx.QueryRow(ctx, `WITH o AS (SELECT to_jsonb(u) AS j FROM users u WHERE id = $1)
+			UPDATE users SET email = $3, email_key = $2, email_verified_at = now(), version = version + 1, updated_at = now() WHERE id = $1 RETURNING (SELECT j FROM o)`,
+			userID, key, address).Scan(&before)
+		if errors.Is(err, pgx.ErrNoRows) { // the user was read live in this transaction: not reached
+			return refusedCode, "", nil
+		}
+		if err == nil {
+			err = m.wroteUser(ctx, tx, z0.OpPatch, userID, before, userID)
+		}
+		if err != nil {
 			return refusedCode, "", err
 		}
 		err = deleteOpenCodes(ctx, tx, userID)

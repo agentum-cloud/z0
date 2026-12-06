@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -73,7 +74,13 @@ func newCfgRig(t *testing.T, edit func(*identity.Config), send identity.Sender, 
 // newAppRig is newCfgRig with options of the app too (a WithRules source of a test); nil gets the rows of ownRules.
 func newAppRig(t *testing.T, edit func(*identity.Config), send identity.Sender, appOpts []z0.Option, opts ...identity.Option) *tokRig {
 	t.Helper()
-	pool := identity.NewDB(t, nil)
+	return newTracedRig(t, nil, edit, send, appOpts, opts...)
+}
+
+// newTracedRig is newAppRig on a pool whose statements tr sees (nil: none).
+func newTracedRig(t *testing.T, tr pgx.QueryTracer, edit func(*identity.Config), send identity.Sender, appOpts []z0.Option, opts ...identity.Option) *tokRig {
+	t.Helper()
+	pool := identity.NewDB(t, tr)
 	if _, err := pool.Exec(context.Background(), `CREATE TABLE notes (id uuid PRIMARY KEY, version bigint NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL,
 		created_by text, created_kind text, created_via text, updated_by text, deleted_at timestamptz, deleted_by text, name text NOT NULL)`); err != nil {
 		t.Fatal(err)
