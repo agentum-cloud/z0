@@ -68,7 +68,7 @@ func Allowed(ctx context.Context, req Request, p Principal) error {
 func questionAs(ctx context.Context, p Principal) (context.Context, bool) {
 	visitor := p.Actor == "" && p.Via == "" && p.Kind == "" && p.Scopes == nil && p.Audience == nil && p.Claims == nil && !p.CheckScopes
 	if model.IsQuestion(ctx) || p.Actor == "" && !visitor || !utf8.ValidString(p.Actor) || strings.ContainsRune(p.Actor, 0) ||
-		!utf8.ValidString(p.Via) || strings.ContainsRune(p.Via, 0) {
+		!utf8.ValidString(p.Via) || strings.ContainsRune(p.Via, 0) || strings.Contains(p.Actor, model.ViaSep) {
 		return nil, false
 	}
 	ctx = model.WithHookWriter(model.WithReader(model.WithQuestion(model.WithoutScopeCheck(ctx)), nil), nil)

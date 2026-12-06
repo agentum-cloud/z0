@@ -244,6 +244,7 @@ func TestAllowedKeepsTheFloorAndNeverWidens(t *testing.T) {
 		"nul in actor":  {Actor: "a\x00", Kind: KindPerson},
 		"bad utf8":      {Actor: "a\xff", Kind: KindPerson},
 		"bad via":       {Actor: "a", Via: "b\x00", Kind: KindPerson},
+		"chain mark":    {Actor: "a" + model.ViaSep + "b", Kind: KindPerson}, // an actor id is one id: its mark would split it into two of a run's chain
 	} {
 		if err := Allowed(ctx, ask, p); !errors.Is(err, ErrForbidden) {
 			t.Errorf("%s: %v, want a refusal", name, err)

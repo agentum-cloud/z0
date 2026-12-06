@@ -131,10 +131,11 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 			}
 		}()
 		// The one check of the actor, before any rule or store: a NUL byte or invalid UTF-8 would fail every statement of
-		// PostgreSQL (and pass the memory store), and the id is never altered to make it fit.
+		// PostgreSQL (and pass the memory store), and the id is never altered to make it fit. The id is one id: the mark between the ids of a chain
+		// would split it into two when it starts a run; a Via holds the mark on purpose, so only the id is checked for it.
 		a := model.ActorFrom(req.Context())
-		if bad := func(s string) bool { return !utf8.ValidString(s) || strings.ContainsRune(s, 0) }; bad(a.ID) || bad(a.Via) {
-			problem(w, http.StatusBadRequest, codeInvalidHeader, "the actor of the request is not valid text (it holds a NUL byte or invalid UTF-8)")
+		if bad := func(s string) bool { return !utf8.ValidString(s) || strings.ContainsRune(s, 0) }; bad(a.ID) || bad(a.Via) || strings.Contains(a.ID, model.ViaSep) {
+			problem(w, http.StatusBadRequest, codeInvalidHeader, "the actor of the request is not valid text (it holds a NUL byte, invalid UTF-8 or the mark of a chain)")
 			return
 		}
 		if a.Anonymous && !visitorMay(w, req, reads) {

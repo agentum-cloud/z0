@@ -10,8 +10,35 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+// An actor id that holds the mark between the ids of a chain is refused as the other invalid ids are, on every store, and nothing is made: once it
+// started a run, the chain of the run would split it into two ids and the second would read as an account the run acts through.
+func TestAnActorHoldingTheChainMarkIsRefusedOnEveryStore(t *testing.T) {
+	pool, err := pgxpool.New(context.Background(), applied(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	for name, opt := range map[string]Option{"memory": InMemory(), "postgres": WithPool(pool)} {
+		t.Run(name, func(t *testing.T) {
+			a, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), opt)...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer a.Close()
+			bad := "m" + model.ViaSep + "boss"
+			if c, b := asUser(a, bad, "POST", "/orders", `{"number":"M1"}`); c != 400 || !strings.Contains(b, "invalid_header") {
+				t.Errorf("create: %d %s", c, b)
+			}
+			if c, b := asUser(a, "ann", "GET", "/orders", ""); c != 200 || strings.Contains(b, "M1") {
+				t.Errorf("the refused create made a record: %d %s", c, b)
+			}
+		})
+	}
+}
 
 // An actor id with a NUL byte or invalid UTF-8 is refused before any rule or statement, with the same answer on every store; one
 // that is valid text, a quote, a backslash or a letter outside ASCII included, is kept as it is.
