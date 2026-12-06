@@ -23,14 +23,19 @@ func TestEngineForceActivateCommand(t *testing.T) {
 	for name, c := range map[string]struct {
 		opts []Option
 		args []string
+		bare bool // no seed: the app wires no tables
 	}{
-		"no module":         {nil, []string{"-reason", "ops", "seed"}},
-		"no reason":         {[]Option{stub}, []string{"seed"}},
-		"a blank reason":    {[]Option{stub}, []string{"-reason", "  ", "seed"}},
-		"a memory store":    {[]Option{stub, InMemory()}, []string{"-reason", "ops", "seed"}},
-		"no version at all": {[]Option{stub}, []string{"-reason", "ops"}},
+		"no module":         {nil, []string{"-reason", "ops", "seed"}, true},
+		"no reason":         {[]Option{stub}, []string{"seed"}, false},
+		"a blank reason":    {[]Option{stub}, []string{"-reason", "  ", "seed"}, false},
+		"a memory store":    {[]Option{stub, InMemory()}, []string{"-reason", "ops", "seed"}, false},
+		"no version at all": {[]Option{stub}, []string{"-reason", "ops"}, false},
 	} {
-		if code := run(context.Background(), append([]string{"policy", "force-activate"}, c.args...), envOf("DATABASE_URL", "postgres://nobody@127.0.0.1:1/x"), nil, &o, &e, schemas, append(allowAllSeed(schemas), c.opts...)...); code != 2 {
+		opts := c.opts
+		if !c.bare {
+			opts = append(allowAllSeed(schemas), opts...)
+		}
+		if code := run(context.Background(), append([]string{"policy", "force-activate"}, c.args...), envOf("DATABASE_URL", "postgres://nobody@127.0.0.1:1/x"), nil, &o, &e, schemas, opts...); code != 2 {
 			t.Errorf("%s: exit %d, want 2 (%s)", name, code, e.String())
 		}
 	}

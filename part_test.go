@@ -373,21 +373,13 @@ func (Odd) Writers() string { return "yes" }
 // the database's own and holds every serialization failure, the lines' inserts included, not the parent's alone: it is higher when the
 // writers are spread over many folios, so it cannot say what the bump costs; the time can.
 func TestConcurrentLineWritersOfOneFolio(t *testing.T) {
-	rs, err := resources(folioSchemas)
-	if err != nil {
-		t.Fatal(err)
-	}
 	dsn := scratch(t)
 	pool, err := pgxpool.New(t.Context(), dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	ddl, err := migrate.DDL(rs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := pool.Exec(t.Context(), ddl); err != nil {
+	if _, err := pool.Exec(t.Context(), seededDDL(t, folioSchemas)); err != nil {
 		t.Fatal(err)
 	}
 	a, err := New(folioSchemas, append(allowAllSeed(folioSchemas), WithPool(pool))...)
@@ -663,17 +655,12 @@ func TestTheBackfillOfTheDocsSeedsTheWritersOfOldRows(t *testing.T) {
 	_, rest, _ := strings.Cut(string(doc), "```sql\n")
 	stmt, _, _ := strings.Cut(rest, "```")
 	stmt = strings.ReplaceAll(stmt, "orders", "folios")
-	rs, err := resources(folioSchemas)
-	if err != nil {
-		t.Fatal(err)
-	}
 	pool, err := pgxpool.New(t.Context(), scratch(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	ddl, _ := migrate.DDL(rs)
-	if _, err := pool.Exec(t.Context(), ddl); err != nil {
+	if _, err := pool.Exec(t.Context(), seededDDL(t, folioSchemas)); err != nil {
 		t.Fatal(err)
 	}
 	a, err := New(folioSchemas, append(allowAllSeed(folioSchemas), WithPool(pool))...)
