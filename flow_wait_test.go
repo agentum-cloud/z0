@@ -14,6 +14,7 @@ import (
 	"time"
 
 	fl "github.com/agentum-cloud/z0/internal/flow"
+	"github.com/agentum-cloud/z0/internal/outbox"
 )
 
 // The tests of the wait step (docs/flow-engine-draft.md §5 items 6 to 11). The record waited for is a refund: `paidUntil` is TRUE once it is paid
@@ -459,6 +460,403 @@ func TestWaitRecordGone(t *testing.T) {
 		}
 		if w.waitStatus(run) != fl.WaitGone || codeOf(w.steps(run)["approval"]) != fl.IncidentWaitRecordGone {
 			t.Errorf("the wait %v, the steps %v", w.waits(run), w.steps(run))
+		}
+	})
+}
+
+// The tests of the wake (S10): a write of the record a run waits for wakes that run, whatever version is in force, through one row of the write's
+// own; the poll of the run's own row is the net under it, and the tests that name the wake keep P at its default of five minutes, so that only
+// the wake can end a wait inside them.
+
+// rowsFor lets a person do everything and each of the flows do what the refund table says of them: all of it.
+func (w *flowWorld) rowsFor(flows ...string) {
+	rows := `{"key":"people","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"allow"}}`
+	for i, f := range flows {
+		rows += `,{"key":"flow` + string(rune('a'+i)) + `","when":{"field":"$actor.id","eq":"` + f + `"},"then":{"effect":"allow"}}`
+	}
+	activate(w.t, w.app, "", Refund{}, "["+rows+"]")
+}
+
+// runsOfVersion are the runs of the version.
+func (w *flowWorld) runsOfVersion(version string) []map[string]any {
+	_, page := w.call("GET", "/flow_runs?flow_version_id="+version, "")
+	items, _ := page["items"].([]any)
+	var out []map[string]any
+	for _, x := range items {
+		out = append(out, x.(map[string]any))
+	}
+	return out
+}
+
+// payQuiet is pay for a goroutine of a test: it answers the status and never stops the test.
+func (w *flowWorld) payQuiet(id string) int {
+	_, h, _ := hdo(w.t, "GET", w.base+"/refunds/"+id, "")
+	req, _ := http.NewRequest("POST", w.base+"/refunds/"+id+"/pay", nil)
+	req.Header.Set("If-Match", h.Get("ETag"))
+	r, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return 0
+	}
+	_ = r.Body.Close()
+	return r.StatusCode
+}
+
+// countLookups counts the waits lookups the wake makes for each record (GET /flow_waits with a target_id).
+func countLookups(t *testing.T, mu *sync.Mutex, got map[string]int, then func(next http.Handler, wr http.ResponseWriter, r *http.Request)) {
+	t.Helper()
+	tap(t, func(next http.Handler, wr http.ResponseWriter, r *http.Request) {
+		if id := r.URL.Query().Get("target_id"); r.Method == "GET" && r.URL.Path == "/flow_waits" && id != "" {
+			mu.Lock()
+			got[id]++
+			mu.Unlock()
+		}
+		if then != nil {
+			then(next, wr, r)
+			return
+		}
+		next.ServeHTTP(wr, r)
+	})
+}
+
+// TestNoLostWake: the record is written before, during and after the registration of the wait, by a writer and a run that start together (the
+// order shifted at random), and every wait is matched, though P is five minutes: the registration reads the record and the write's Match reads
+// the waits, each in its own SERIALIZABLE transaction, so one of them sees the other or the database aborts one and the retry does.
+func TestNoLostWake(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		fid, vid := w.flow("approve", waitDef(paidUntil, "1h"))
+		w.rows(fid)
+		const n = 24
+		recs, runs := make([]string, n), make([]string, n)
+		var wg sync.WaitGroup
+		for i := range n {
+			recs[i] = w.refund(`{"amount":100}`)
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if i%2 == 0 {
+					time.Sleep(time.Duration(i%6) * time.Millisecond)
+				}
+				if code := w.payQuiet(recs[i]); code != 200 {
+					t.Errorf("pay %d: %d", i, code)
+				}
+			}()
+			if i%2 == 1 {
+				time.Sleep(time.Duration(i%6) * time.Millisecond)
+			}
+			runs[i] = w.startIn(map[string]any{"id": recs[i]}, fid, vid, "bob", recs[i], "k-"+recs[i])
+		}
+		wg.Wait()
+		for i, run := range runs {
+			if got := w.ends(run); got != fl.RunDone {
+				t.Fatalf("run %d is %s: %v %v", i, got, w.steps(run), w.waits(run))
+			}
+			if s := w.waitStatus(run); s != fl.WaitMatched {
+				t.Errorf("run %d: the wait is %q", i, s)
+			}
+		}
+		if got := len(w.refunds()); got != 2*n {
+			t.Errorf("%d refunds, want %d", got, 2*n)
+		}
+	})
+}
+
+// TestSettleOnce: the timer (the poll), the wake and the approval together, and the wake delivered again, end the wait once: one settle, one step row,
+// one effect.
+func TestSettleOnce(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		quickPoll(t)
+		w := newFlowWorld(t, mk)
+		rec := w.refund(`{"amount":100}`)
+		_, run := w.waitOn(waitDef(paidUntil, "1h"), rec)
+		eventually(t, "the wait is made", func() bool { return w.waitStatus(run) == fl.WaitWaiting })
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				r := &flowRunner{e: w.app.flow, ctx: w.app.carry(t.Context()), api: w.app.engineAPI, id: run}
+				for range 5 {
+					_ = r.wake(Event{ID: "redelivered", Resource: "refund", RecordID: rec})
+					_ = r.drive()
+					time.Sleep(10 * time.Millisecond)
+				}
+			}()
+		}
+		w.pay(rec)
+		wg.Wait()
+		if got := w.ends(run); got != fl.RunDone {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		ws := w.waits(run)
+		if len(ws) != 1 || ws[0]["status"] != fl.WaitMatched || ws[0]["version"] != float64(2) || len(w.steps(run)) != 2 || len(w.refunds()) != 2 {
+			t.Errorf("the wait %v, the steps %v, %d refunds", ws, w.steps(run), len(w.refunds()))
+		}
+		(&flowRunner{e: w.app.flow, ctx: w.app.carry(t.Context()), api: w.app.engineAPI, id: run}).wake(Event{ID: "again", Resource: "refund", RecordID: rec}) //nolint:errcheck // nothing waits
+		if n := len(w.refunds()); n != 2 {
+			t.Errorf("a wake delivered after the end made %d refunds", n)
+		}
+	})
+}
+
+// TestCrashAfterSettle: the delivery that settled the wait dies before it does the next step (the requests after the settle fail): the run's own row
+// finds the wait matched and does the next step, once.
+func TestCrashAfterSettle(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		quickPoll(t)
+		flowPoll = 50 * time.Millisecond
+		t.Cleanup(func() { flowPoll = 10 * time.Second })
+		var mu sync.Mutex
+		settled, dead := false, 0
+		tap(t, func(next http.Handler, wr http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			fail := settled && dead < 4
+			if fail {
+				dead++
+			}
+			mu.Unlock()
+			if fail {
+				wr.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			next.ServeHTTP(wr, r)
+			if r.Method == "PATCH" && strings.HasPrefix(r.URL.Path, "/flow_waits/") {
+				if rec, ok := wr.(*httptest.ResponseRecorder); ok && rec.Code == 200 {
+					mu.Lock()
+					settled = true
+					mu.Unlock()
+				}
+			}
+		})
+		w := newFlowWorld(t, mk)
+		rec := w.refund(`{"amount":100}`)
+		_, run := w.waitOn(waitDef(paidUntil, "1h"), rec)
+		eventually(t, "the wait is made", func() bool { return w.waitStatus(run) == fl.WaitWaiting })
+		w.pay(rec)
+		if got := w.ends(run); got != fl.RunDone || len(w.refunds()) != 2 || w.steps(run)["mk"]["status"] != fl.StepCompleted {
+			t.Fatalf("%s: %v, %d refunds", got, w.steps(run), len(w.refunds()))
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if dead == 0 {
+			t.Error("no request was made to fail: the crash was not made")
+		}
+	})
+}
+
+// TestStaleWakeOnLaterWait: a run waits twice for the same record in a row; a wake of the first delivered again while it waits the second settles
+// the second by what the record is now: not yet, so it waits on, and the real write then ends it once.
+func TestStaleWakeOnLaterWait(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		def := `{"trigger":{"type":"refund.patch"},"steps":[` +
+			`{"stepId":"first","wait":{"record":{"resource":"refund","id":"$input.id"},"until":` + paidUntil + `,"timeout":"1h"}},` +
+			`{"stepId":"second","wait":{"record":{"resource":"refund","id":"$input.id"},"until":{"field":"note","eq":"two"},"timeout":"1h"}},` + mkStep + `]}`
+		w := newFlowWorld(t, mk)
+		rec := w.refund(`{"amount":100}`)
+		_, run := w.waitOn(def, rec)
+		eventually(t, "the first wait is made", func() bool { return len(w.waits(run)) == 1 })
+		w.pay(rec)
+		eventually(t, "the second wait is made", func() bool { return len(w.waits(run)) == 2 })
+		stale := &flowRunner{e: w.app.flow, ctx: w.app.carry(t.Context()), api: w.app.engineAPI, id: run}
+		_ = stale.wake(Event{ID: "of-the-first", Resource: "refund", RecordID: rec})
+		for _, x := range w.waits(run) {
+			if x["node"] == "second" && (x["status"] != fl.WaitWaiting || x["version"] != float64(1)) {
+				t.Fatalf("the stale wake changed the second wait: %v", x)
+			}
+		}
+		w.patch(rec, `{"note":"two"}`)
+		if got := w.ends(run); got != fl.RunDone || len(w.refunds()) != 2 || len(w.steps(run)) != 3 {
+			t.Fatalf("%s: %v, %d refunds", got, w.steps(run), len(w.refunds()))
+		}
+	})
+}
+
+// TestWakeRetiredVersion: the wake does not look at which version is in force: a run of a version that was retired meanwhile wakes and ends, and the
+// write that woke it starts the runs of the version in force only.
+func TestWakeRetiredVersion(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		fid := w.make("/flows", `{"name":"versions","one_run_per_record":false}`)
+		v1 := w.make("/flow_versions", `{"flow_id":"`+fid+`","definition":`+waitDef(paidUntil, "1h")+`}`)
+		v2 := w.make("/flow_versions", `{"flow_id":"`+fid+`","definition":{"trigger":{"type":"refund.pay"},"steps":[{"stepId":"d","delay":"1h"}]}}`)
+		w.rows(fid)
+		rec := w.refund(`{"amount":100}`)
+		w.activateVersion(v1)
+		run := w.startIn(map[string]any{"id": rec}, fid, v1, "bob", rec, "k1")
+		eventually(t, "the wait is made", func() bool { return w.waitStatus(run) == fl.WaitWaiting })
+		w.activateVersion(v2) // v1 is retired
+		w.pay(rec)
+		if got := w.ends(run); got != fl.RunDone || len(w.refunds()) != 2 {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		eventually(t, "the run of v2", func() bool { return len(w.runsOfVersion(v2)) == 1 })
+		if n := len(w.runsOfVersion(v1)); n != 1 {
+			t.Errorf("%d runs of the retired version", n)
+		}
+	})
+}
+
+// TestWakeByAnotherFlow: the write that ends the wait is made by a run of another flow: the wake does not ask who wrote.
+func TestWakeByAnotherFlow(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		rec := w.refund(`{"amount":100}`)
+		f1, v1 := w.flow("waits", waitDef(paidUntil, "1h"))
+		f2, v2 := w.flow("pays", defOf(payStep(rec)))
+		w.rowsFor(f1, f2)
+		run := w.startIn(map[string]any{"id": rec}, f1, v1, "bob", rec, "k1")
+		eventually(t, "the wait is made", func() bool { return w.waitStatus(run) == fl.WaitWaiting })
+		payer := w.startIn(nil, f2, v2, "bob", "", "k2")
+		if got := w.ends(payer); got != fl.RunDone {
+			t.Fatalf("the payer is %s: %v", got, w.steps(payer))
+		}
+		if got := w.ends(run); got != fl.RunDone || len(w.refunds()) != 2 {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+	})
+}
+
+// TestOtherRecordNoWake: a write of a record nobody waits for leaves no wake row (no delivery looks at the waits); a write of the one waited for does.
+func TestOtherRecordNoWake(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		var mu sync.Mutex
+		got := map[string]int{}
+		countLookups(t, &mu, got, nil)
+		w := newFlowWorld(t, mk)
+		rec := w.refund(`{"amount":100}`)
+		other := w.refund(`{"amount":5}`)
+		_, run := w.waitOn(waitDef(noteOK, "1h"), rec)
+		eventually(t, "the wait is made", func() bool { return w.waitStatus(run) == fl.WaitWaiting })
+		w.patch(other, `{"note":"ok"}`)
+		w.patch(rec, `{"note":"x"}`)
+		eventually(t, "the wake of the waited record", func() bool { mu.Lock(); defer mu.Unlock(); return got[rec] == 1 })
+		time.Sleep(300 * time.Millisecond)
+		mu.Lock()
+		defer mu.Unlock()
+		if got[other] != 0 || got[rec] != 1 {
+			t.Errorf("lookups of the other record %d, of the waited one %d", got[other], got[rec])
+		}
+		if s, _ := w.run(run)["status"].(string); s != fl.RunRunning {
+			t.Errorf("the run is %s", s)
+		}
+	})
+}
+
+// TestWakeRowNeverWaits: a wake that settles nothing (the record is still not what the wait wants) is delivered once and ends: it does not ask to be
+// delivered again, though the retry delay is shortened to 50 ms.
+func TestWakeRowNeverWaits(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		flowPoll = 50 * time.Millisecond
+		old := tuneOutbox
+		tuneOutbox = func(r *outbox.Runner) { r.Poll = 20 * time.Millisecond } // a row asked for again is delivered again within 70 ms
+		t.Cleanup(func() { flowPoll, tuneOutbox = 10*time.Second, old })
+		var mu sync.Mutex
+		got := map[string]int{}
+		countLookups(t, &mu, got, nil)
+		w := newFlowWorld(t, mk)
+		rec := w.refund(`{"amount":100,"note":"a"}`)
+		_, run := w.waitOn(waitDef(noteOK, "1h"), rec)
+		eventually(t, "the wait is made", func() bool { return w.waitStatus(run) == fl.WaitWaiting })
+		w.patch(rec, `{"note":"b"}`)
+		time.Sleep(1500 * time.Millisecond)
+		mu.Lock()
+		defer mu.Unlock()
+		if got[rec] != 1 {
+			t.Errorf("the wake row was delivered %d times", got[rec])
+		}
+		if w.waitStatus(run) != fl.WaitWaiting {
+			t.Errorf("the wait: %v", w.waits(run))
+		}
+	})
+}
+
+// TestTriggerAndWakeOnce: a write that starts a run of one flow and wakes a run of another does both, each once.
+func TestTriggerAndWakeOnce(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		rec := w.refund(`{"amount":100}`)
+		f1, v1 := w.flow("waits", waitDef(noteOK, "1h"))
+		f2, v2 := w.flow("starts", `{"trigger":{"type":"refund.patch","criteria":{"field":"$input.note","eq":"ok"}},"steps":[`+mkStep+`]}`)
+		w.rowsFor(f1, f2)
+		w.activateVersion(v2)
+		run := w.startIn(map[string]any{"id": rec}, f1, v1, "bob", rec, "k1")
+		eventually(t, "the wait is made", func() bool { return w.waitStatus(run) == fl.WaitWaiting })
+		w.patch(rec, `{"note":"ok"}`)
+		if got := w.ends(run); got != fl.RunDone {
+			t.Fatalf("the woken run is %s: %v", got, w.steps(run))
+		}
+		eventually(t, "the started run", func() bool { return len(w.runsOfVersion(v2)) == 1 && len(w.refunds()) == 3 })
+		time.Sleep(500 * time.Millisecond)
+		if n, r := len(w.runsOfVersion(v2)), len(w.refunds()); n != 1 || r != 3 {
+			t.Errorf("%d started runs, %d refunds: want 1 and 3", n, r)
+		}
+	})
+}
+
+// TestEveryWriteLeavesWakeRow: three writes of the record, the first wake row still pending (the deliveries are held), leave three rows: an
+// approval, its withdrawal and a second approval each have their own, none is dropped for the pending one.
+func TestEveryWriteLeavesWakeRow(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		var mu sync.Mutex
+		got := map[string]int{}
+		var held atomic.Bool
+		open := make(chan struct{})
+		countLookups(t, &mu, got, func(next http.Handler, wr http.ResponseWriter, r *http.Request) {
+			if held.Load() && strings.HasPrefix(r.URL.Path, "/flow_waits") {
+				<-open
+			}
+			next.ServeHTTP(wr, r)
+		})
+		w := newFlowWorld(t, mk)
+		rec := w.refund(`{"amount":100,"note":"x"}`)
+		_, run := w.waitOn(waitDef(noteOK, "1h"), rec)
+		eventually(t, "the wait is made", func() bool { return w.waitStatus(run) == fl.WaitWaiting })
+		held.Store(true)
+		w.patch(rec, `{"note":"ok"}`)
+		w.patch(rec, `{"note":"x"}`)
+		w.patch(rec, `{"note":"ok"}`)
+		close(open)
+		if got := w.ends(run); got != fl.RunDone {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		eventually(t, "three wake rows are delivered", func() bool { mu.Lock(); defer mu.Unlock(); return got[rec] == 3 }) // one for each write; a delivery that finds the wait over looks once and ends
+		time.Sleep(300 * time.Millisecond)
+		mu.Lock()
+		defer mu.Unlock()
+		if got[rec] != 3 {
+			t.Errorf("%d wake rows delivered for three writes", got[rec])
+		}
+	})
+}
+
+// TestWakeSettleKeepsPollDeadline: a wake that settles nothing near the deadline writes nothing, and the run's own row, which never moved, still ends
+// the wait at the deadline.
+func TestWakeSettleKeepsPollDeadline(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		flowWaitPollTest = 5 * time.Second // so the next look of the run's row is the deadline
+		old := tuneOutbox
+		tuneOutbox = func(r *outbox.Runner) { r.Poll = 20 * time.Millisecond }
+		t.Cleanup(func() { flowWaitPollTest, tuneOutbox = 0, old })
+		var mu sync.Mutex
+		got := map[string]int{}
+		countLookups(t, &mu, got, nil)
+		w := newFlowWorld(t, mk)
+		rec := w.refund(`{"amount":100,"note":"x"}`)
+		_, run := w.waitOn(waitDef(noteOK, "2s"), rec)
+		eventually(t, "the wait is made", func() bool { return w.waitStatus(run) == fl.WaitWaiting })
+		t0 := time.Now()
+		time.Sleep(1500 * time.Millisecond)
+		w.patch(rec, `{"note":"y"}`) // a wake, near the deadline, that settles nothing
+		eventually(t, "the wake is delivered", func() bool { mu.Lock(); defer mu.Unlock(); return got[rec] >= 1 })
+		time.Sleep(150 * time.Millisecond) // its settle has been asked and refused
+		if ws := w.waits(run); len(ws) != 1 || ws[0]["status"] != fl.WaitWaiting || ws[0]["version"] != float64(1) {
+			t.Fatalf("the wake wrote to the wait: %v", ws)
+		}
+		if got := w.ends(run); got != fl.RunIncident || w.waitStatus(run) != fl.WaitTimeout {
+			t.Fatalf("%s: %v", got, w.waits(run))
+		}
+		if d := time.Since(t0); d > 4*time.Second {
+			t.Errorf("the wait ended %v after the wake, the deadline was 2s from its registration", d)
 		}
 	})
 }

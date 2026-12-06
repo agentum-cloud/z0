@@ -102,8 +102,9 @@ type Handler struct {
 	// create) and New (the record after, nil for a delete; on a restore the restored record, where a Rule gets no New), both without
 	// their Secret fields. It returns the tags this write carries for the handler, in [Event.Tags]; no tag, and the
 	// write leaves no row for this handler. A nil Match gives the handler every
-	// write of its Resources, with no tags. Match must be a pure function of its argument, cheap (it runs on every retry of the
-	// write) and free of I/O; it must not read a database, a cache or the clock. A panic in it fails the write. Tags are stored as
+	// write of its Resources, with no tags. Match must be a pure function of its argument and of what it reads through
+	// [ReaderFrom](ctx), the read-only raw reader of the write's own transaction (docs/outbox.md); it is cheap (it runs on every retry of the
+	// write) and does no other I/O: no other database, no cache, no clock. A panic in it fails the write. Tags are stored as
 	// plain text: never put a Secret in one.
 	Match func(ctx context.Context, r Request) []string
 	// Runners is how many deliveries of this handler may run at once: 0 means 1, at most maxRunners (Experimental). Each runner claims

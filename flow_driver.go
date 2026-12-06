@@ -42,6 +42,8 @@ var (
 	flowNow = time.Now
 	// flowDrives is false only in a test that writes the rows of a run itself.
 	flowDrives = true
+	// flowNoWake is true only in the measurement of what the wake costs a write: no write is tagged for the waits.
+	flowNoWake = false
 )
 
 // flowEngine is the driver as the app holds it: the catalogue of its operations, set at assembly.
@@ -59,7 +61,7 @@ func (e *flowEngine) handler() Handler {
 				return nil // the engine's own resources start nothing and wake nothing
 			}
 			tags := e.matchTriggers(ctx, r)
-			if e.waitedFor(ctx, r) {
+			if !flowNoWake && e.waitedFor(ctx, r) {
 				tags = append(tags, flowWakeTag)
 			}
 			return tags
