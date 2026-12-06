@@ -325,7 +325,7 @@ func (l *stmtLog) txOf(t *testing.T, marker string) (stmts []string) {
 	}
 	pid := l.seq[at].pid
 	start := at
-	for start >= 0 && !(l.seq[start].pid == pid && strings.HasPrefix(strings.ToLower(l.seq[start].sql), "begin")) {
+	for start >= 0 && (l.seq[start].pid != pid || !strings.HasPrefix(strings.ToLower(l.seq[start].sql), "begin")) {
 		start--
 	}
 	if start < 0 {
