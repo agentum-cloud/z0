@@ -61,7 +61,7 @@ type Core struct {
 type Options struct {
 	Tables bool
 	Owners []string
-	Seed   []byte
+	Seed   [][]byte // the documents of WithSeed, in the order given
 	Scopes []string
 }
 
@@ -76,7 +76,7 @@ type Judge struct {
 	cat    App
 	core   Core
 	owners []string
-	seed   []byte
+	seed   [][]byte
 	mu     sync.Mutex
 	seen   map[string]compiledTable // by resource
 }

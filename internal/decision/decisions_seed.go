@@ -111,8 +111,11 @@ func (j *Judge) seedFor(ctx context.Context, tx model.Tx, action, reason string,
 		}
 		wrote = true
 	}
-	if app && len(j.seed) > 0 {
-		if err := j.putTables(tx, j.seed, reason, by, h); err != nil {
+	for _, doc := range j.seed {
+		if !app {
+			break
+		}
+		if err := j.putTables(tx, doc, reason, by, h); err != nil {
 			return "", err
 		}
 		wrote = true
@@ -125,17 +128,58 @@ func (j *Judge) seedFor(ctx context.Context, tx model.Tx, action, reason string,
 		Key: SeedVersion, NewDigest: digest, Reason: reason, RequestID: model.RequestIDFrom(ctx)})
 }
 
-// putTables puts the tables of doc (the form of seeds/decisions.json) in force as new versions, and adds doc to h.
-func (j *Judge) putTables(tx model.Tx, doc []byte, reason string, by model.Stamp, h hash.Hash) error {
-	var tables []struct {
-		Name     string          `json:"name"`
-		Resource string          `json:"resource"`
-		Table    json.RawMessage `json:"table"`
-	}
+// seedTable is one entry of a seed document.
+type seedTable struct {
+	Name     string          `json:"name"`
+	Resource string          `json:"resource"`
+	Table    json.RawMessage `json:"table"`
+}
+
+// parseSeed is the entries of doc, a JSON array in the form of seeds/decisions.json.
+func parseSeed(doc []byte) ([]seedTable, error) {
+	var tables []seedTable
 	dec := json.NewDecoder(bytes.NewReader(doc))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&tables); err != nil {
-		return fmt.Errorf("policy: the seed tables: %w", err)
+		return nil, fmt.Errorf("policy: the seed tables: %w", err)
+	}
+	return tables, nil
+}
+
+// CheckSeeds refuses the documents of [z0.WithSeed], in the order given, when one resource, or one name, is seeded twice: the error names
+// both entries. A document that does not parse is left to the start, which says so.
+func CheckSeeds(docs [][]byte) error {
+	type entry struct{ name, at string }
+	byResource, byName := map[string]entry{}, map[string]entry{}
+	for i, doc := range docs {
+		tables, err := parseSeed(doc)
+		if err != nil {
+			continue
+		}
+		for k, t := range tables {
+			e := entry{t.Name, fmt.Sprintf("WithSeed %d, entry %d", i+1, k+1)}
+			if t.Resource != "" {
+				if first, ok := byResource[t.Resource]; ok {
+					return fmt.Errorf("WithSeed: the resource %q is seeded twice, by %q (%s) and by %q (%s): a resource has one first table", t.Resource, first.name, first.at, e.name, e.at)
+				}
+				byResource[t.Resource] = e
+			}
+			if t.Name != "" {
+				if first, ok := byName[t.Name]; ok {
+					return fmt.Errorf("WithSeed: the name %q is given twice, by the entry of resource %q (%s) and by that of %q (%s)", t.Name, first.name, first.at, t.Resource, e.at)
+				}
+				byName[t.Name] = entry{t.Resource, e.at}
+			}
+		}
+	}
+	return nil
+}
+
+// putTables puts the tables of doc (the form of seeds/decisions.json) in force as new versions, and adds doc to h.
+func (j *Judge) putTables(tx model.Tx, doc []byte, reason string, by model.Stamp, h hash.Hash) error {
+	tables, err := parseSeed(doc)
+	if err != nil {
+		return err
 	}
 	seen := map[string]bool{}
 	for _, t := range tables {

@@ -20,12 +20,11 @@ func (Unruled) Fields() []Field {
 }
 func (Unruled) Moves() []Move { return []Move{MoveTo("finish", "status", "done").From("new")} }
 
-// withOpenRules opens core's three decision resources to every request: an allow-all table each, put beside the seed the options before it
-// gave (S32: it was a Go rule that allowed every request of every resource; the app's own resources are opened by allowAllSeed).
+// withOpenRules opens core's three decision resources to every request: an allow-all table each, put beside the seeds the options before it
+// gave (WithSeed concatenates) (S32: it was a Go rule that allowed every request of every resource; the app's own resources are opened by allowAllSeed).
 func withOpenRules() Option {
 	return func(c *config) {
 		var ts []map[string]any
-		_ = json.Unmarshal(c.decisions.Seed, &ts)
 		for _, r := range []string{"decision", "decision_version", "decision_approval"} {
 			ts = append(ts, map[string]any{"name": "allow-" + r, "resource": r, "table": tableOf("[" + allowRow + "]")})
 		}
