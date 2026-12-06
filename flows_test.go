@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -254,9 +255,14 @@ func engineApp(t *testing.T, mk appMaker, names []string, setup func(base string
 	t.Helper()
 	var opts []Option
 	var wg sync.WaitGroup
-	wg.Add(len(names))
 	var prev chan struct{}
+	flowDrives = false // these tests write the rows of a run themselves; core's own handler z0_flow would drive them
+	t.Cleanup(func() { flowDrives = true })
 	for _, n := range names {
+		if n == fl.HandlerName { // core's handler is registered by the app: its api is the one that runs below, last
+			continue
+		}
+		wg.Add(1)
 		var once sync.Once
 		wait, done := prev, make(chan struct{})
 		prev = done
@@ -272,7 +278,7 @@ func engineApp(t *testing.T, mk appMaker, names []string, setup func(base string
 			return nil
 		}}))
 	}
-	_, ts := mk(t, []Interface{Wicket{}}, append(opts, withOpenFlowRules(), asAnn)...)
+	app, ts := mk(t, []Interface{Wicket{}}, append(opts, withOpenFlowRules(), asAnn)...)
 	setup(ts.URL)
 	if c, b := send(t, "POST", ts.URL+"/wickets", `{"title":"wake"}`, ""); c != 201 {
 		t.Fatalf("%d %s", c, b)
@@ -283,6 +289,9 @@ func engineApp(t *testing.T, mk appMaker, names []string, setup func(base string
 	case <-ok:
 	case <-time.After(20 * time.Second):
 		t.Fatal("the handlers did not run")
+	}
+	if f := handlers[fl.HandlerName]; slices.Contains(names, fl.HandlerName) {
+		f(app.carry(t.Context()), app.engineAPI)
 	}
 	return ts
 }

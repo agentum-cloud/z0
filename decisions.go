@@ -174,6 +174,9 @@ func (c *config) judged(rs []model.Resource) []model.Resource {
 	if dec.Assembled != nil {
 		dec.Assembled(j)
 	}
+	if c.flow != nil {
+		c.flow.ops = fl.NewOps(rs)
+	}
 	out := fl.Hooks(j.Hooks(rs), core.Allowed)
 	for i := range out {
 		out[i].Policy = j.Rules(out[i].Name)

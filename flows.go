@@ -97,6 +97,7 @@ func (flowStep) Fields() []Field {
 		Int("try").Min(1),
 		Enum("status").Values(fl.StepActive, fl.StepCompleted, fl.StepSkipped, fl.StepFailed, fl.StepCompensated).Default(fl.StepActive).Filter(),
 		JSON("outcome").Optional().Comment("The answer the step keeps, the refusal code a declared expect turned into a result included."),
+		String("if_match").MaxLen(255).Optional().Comment("The version of the record the call acts on, read before the send and written once with the step, so a resend is the same request."),
 	}
 }
 

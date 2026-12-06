@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/agentum-cloud/z0/internal/explorer"
+	fl "github.com/agentum-cloud/z0/internal/flow"
 	"github.com/agentum-cloud/z0/internal/mcp"
 	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/migrate"
@@ -48,6 +49,8 @@ type App struct {
 	timeout      time.Duration             // the deadline of the context of a request
 	snap         *settingSnap              // the settings of the app, nil when it registers none
 	peers        map[string]model.Resource // the resources as the engine serves them, for Allowed
+	flow         *flowEngine               // the driver of the flow runs, nil where no permission table is wired
+	engineAPI    http.Handler              // the api of its handler: what starts a run
 }
 
 // carry is ctx with the settings of the app: every path that runs code of the app (the token verifier, the middleware, a public handler,
@@ -209,6 +212,9 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 		go func() { defer close(a.swept); sweepFiles(pctx, rows, st, model.MaxFileField(rs), purgeEvery, stderr) }()
 	} else {
 		close(a.swept)
+	}
+	if c.flow != nil {
+		a.flow, a.engineAPI = c.flow, handlerAPI(api, fl.HandlerName)
 	}
 	a.stopOutbox = startOutbox(store, api, c, a.carry)
 	a.stopSettings = func() {}

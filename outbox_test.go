@@ -139,6 +139,7 @@ func TestServeOnADatabaseWithoutTheOutboxTableRefusesWhenAHandlerIsRegistered(t 
 	u := applied(t)
 	h := WithHandler(th("h4", func(context.Context, http.Handler, Event) error { return nil }))
 	var o, e syncBuffer
+	exec(t, u, "DROP TABLE z0_outbox") // the seeded DDL has it: core's own handler of the flow runs needs it where tables are wired
 	code := run(context.Background(), nil, envOf("DATABASE_URL", u), nil, &o, &e, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), h)...)
 	if code != 1 || !strings.Contains(e.String(), `table "z0_outbox" is missing`) || !strings.Contains(e.String(), "ddl") {
 		t.Fatalf("%d %s", code, e.String())
@@ -264,8 +265,9 @@ func TestMigrateDiffAndCheckKnowTheOutboxOnlyWithAHandler(t *testing.T) {
 	if code, out := mig([]Option{h}, "check", "-dir", dir); code != 0 {
 		t.Errorf("check with the handler: %d %s", code, out)
 	}
-	if code, out := mig(nil, "check", "-dir", dir); code != 1 || !strings.Contains(out, "z0_outbox") {
-		t.Errorf("check without the handler: %d %s", code, out)
+	var o, e syncBuffer // an app with no table wired has no handler of core's: the outbox is not its
+	if code := run(context.Background(), []string{"migrate", "check", "-dir", dir}, g, nil, &o, &e, []Interface{Order{}}); code != 1 || !strings.Contains(o.String()+e.String(), "z0_outbox") {
+		t.Errorf("check without the handler: %d %s %s", code, o.String(), e.String())
 	}
 	if code, out := mig([]Option{h}, "lint", "-dir", dir); code != 0 {
 		t.Errorf("lint: %d %s", code, out)

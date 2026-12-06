@@ -1,0 +1,439 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package z0
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	fl "github.com/agentum-cloud/z0/internal/flow"
+	"github.com/agentum-cloud/z0/internal/model"
+)
+
+// Refund is the resource the runs of these tests act on: it is made, and it is paid by a move.
+type Refund struct{ Schema }
+
+func (Refund) Fields() []Field {
+	return []Field{Int("amount").Min(0).Optional(), Enum("status").Values("open", "paid").Default("open")}
+}
+func (Refund) Moves() []Move { return []Move{MoveTo("pay", "status", "paid").From("open")} }
+
+func init() { rowsOf[reflect.TypeOf(Refund{})] = "[" + allowRow + "]" }
+
+// refundRows are the rows of the refunds: a person may do everything, and the flow of id grant only what those rows say.
+func refundRows(grant string) string {
+	rows := `{"key":"people","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"allow"}}`
+	if grant != "" {
+		rows += `,{"key":"flow","when":{"field":"$actor.id","eq":"` + grant + `"},"then":{"effect":"allow"}}`
+	}
+	return "[" + rows + "]"
+}
+
+// asAnnUnlessOwner makes the requests of the test clients ann's, and leaves the actor a request already has (the owner of the tables, who activate acts as).
+var asAnnUnlessOwner = WithMiddleware(func(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if model.ActorFrom(r.Context()).ID == "" {
+			r = r.WithContext(model.WithActor(r.Context(), model.Actor{ID: "ann", Kind: KindPerson}))
+		}
+		next.ServeHTTP(w, r)
+	})
+})
+
+// flowWorld is an App with the refunds, the five flow resources open to everyone and the refund table the test changes; every request is ann's.
+type flowWorld struct {
+	t    *testing.T
+	app  *App
+	base string
+}
+
+func newFlowWorld(t *testing.T, mk appMaker, extra ...Option) *flowWorld {
+	t.Helper()
+	a, ts := mk(t, []Interface{Refund{}}, append([]Option{owned, withOpenFlowRules(), asAnnUnlessOwner}, extra...)...)
+	return &flowWorld{t: t, app: a, base: ts.URL}
+}
+
+// call makes a request as ann and answers the status and the decoded body.
+func (w *flowWorld) call(method, path, body string, h ...string) (int, map[string]any) {
+	w.t.Helper()
+	code, _, b := hdo(w.t, method, w.base+path, body, h...)
+	var m map[string]any
+	_ = json.Unmarshal([]byte(b), &m)
+	return code, m
+}
+
+func (w *flowWorld) make(path, body string) string {
+	w.t.Helper()
+	code, m := w.call("POST", path, body)
+	if code != 201 {
+		w.t.Fatalf("POST %s %s: %d %v", path, body, code, m)
+	}
+	return m["id"].(string)
+}
+
+// flow makes a flow and a version of the definition.
+func (w *flowWorld) flow(name, def string) (flowID, version string) {
+	w.t.Helper()
+	flowID = w.make("/flows", `{"name":"`+name+`"}`)
+	return flowID, w.make("/flow_versions", `{"flow_id":"`+flowID+`","definition":`+def+`}`)
+}
+
+func (w *flowWorld) rows(grant string) { activate(w.t, w.app, "", Refund{}, refundRows(grant)) }
+
+// start makes a run of the version, as a trigger does (S08): through the api of the engine's handler. It answers the run, or "" when the run is skipped
+// (a live run of the flow already holds the record).
+func (w *flowWorld) start(flowID, version, starter, record, key string) string {
+	w.t.Helper()
+	ctx := w.app.carry(w.t.Context())
+	code, _, b := apiReq(ctx, w.app.engineAPI, "GET", "/flows/"+flowID, "")
+	var f struct {
+		One bool `json:"one_run_per_record"`
+	}
+	if err := json.Unmarshal([]byte(b), &f); code != 200 || err != nil {
+		w.t.Fatalf("flow %s: %d %s", flowID, code, b)
+	}
+	body, _ := json.Marshal(map[string]any{"flow_id": flowID, "flow_version_id": version, "started_by": starter, "record_id": record, "trigger_key": key, "one_per_record": f.One})
+	code, _, b = apiReq(ctx, w.app.engineAPI, "POST", "/flow_runs", string(body))
+	switch code {
+	case 201:
+		var r struct{ ID string }
+		_ = json.Unmarshal([]byte(b), &r)
+		return r.ID
+	case 409:
+		return ""
+	}
+	w.t.Fatalf("start: %d %s", code, b)
+	return ""
+}
+
+func (w *flowWorld) run(id string) map[string]any {
+	_, m := w.call("GET", "/flow_runs/"+id, "")
+	return m
+}
+
+// steps are the rows of the run by node.
+func (w *flowWorld) steps(run string) map[string]map[string]any {
+	_, page := w.call("GET", "/flow_steps?flow_run_id="+run, "")
+	out := map[string]map[string]any{}
+	items, _ := page["items"].([]any)
+	for _, x := range items {
+		m, _ := x.(map[string]any)
+		out[m["node"].(string)] = m
+	}
+	return out
+}
+
+// ends waits for the run to leave running, and answers its status.
+func (w *flowWorld) ends(run string) string {
+	w.t.Helper()
+	for range 600 {
+		if s, _ := w.run(run)["status"].(string); s != fl.RunRunning {
+			return s
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	w.t.Fatalf("the run did not end: %v %v", w.run(run), w.steps(run))
+	return ""
+}
+
+func (w *flowWorld) refunds() []map[string]any {
+	_, page := w.call("GET", "/refunds", "")
+	items, _ := page["items"].([]any)
+	var out []map[string]any
+	for _, x := range items {
+		out = append(out, x.(map[string]any))
+	}
+	return out
+}
+
+const (
+	mkStep  = `{"stepId":"mk","operationId":"create_refund","requestBody":{"amount":40}}`
+	delayed = `{"stepId":"wait","delay":"1s"}`
+)
+
+func payStep(id string) string {
+	return `{"stepId":"pay","operationId":"pay_refund","parameters":{"id":"` + id + `"}}`
+}
+func defOf(steps ...string) string { return `{"steps":[` + strings.Join(steps, ",") + `]}` }
+
+// TA1 (old TestARunActsAsItsFlowForItsStarter): the account of a run is its flow's id, a service with the token kind run and no scopes; the
+// starter is its Via. old -> new: p.Via != run -> p.Via != "bob"; p.OnBehalfOf != "bob" is gone (no such field); len(p.Claims) != 2 -> the claims are
+// token_kind and run_id.
+func TestARunActsAsItsFlowForItsStarter(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		var mu sync.Mutex
+		var seen []Request
+		var principals []Principal
+		w := newFlowWorld(t, mk, withSpy("refund", func(ctx context.Context, req Request) {
+			p, _ := PrincipalFrom(ctx)
+			mu.Lock()
+			defer mu.Unlock()
+			seen, principals = append(seen, req), append(principals, p)
+		}))
+		pay := w.make("/refunds", `{"amount":40}`)
+		fid, vid := w.flow("refund", defOf(mkStep, payStep(pay)))
+		w.rows(fid)
+		run := w.start(fid, vid, "bob", "", "k1")
+		if got := w.ends(run); got != fl.RunDone {
+			t.Fatalf("%s: %v %v", got, w.run(run), w.steps(run))
+		}
+		mu.Lock()
+		seen, principals = slices.Clone(seen), slices.Clone(principals) // the spy takes mu again for the read below
+		mu.Unlock()
+		var asked int
+		for i, req := range seen {
+			p := principals[i]
+			if p.Actor != fid { // the people's requests of this test are ann's
+				continue
+			}
+			asked++
+			if p.Via != "bob" || p.Kind != KindService || len(p.Scopes) != 0 || p.CheckScopes || len(p.Claims) != 2 || p.Claims["token_kind"] != "run" || p.Claims["run_id"] != run ||
+				req.Internal || req.Handler != "" || req.At.IsZero() {
+				t.Fatalf("%+v internal %v handler %q", p, req.Internal, req.Handler)
+			}
+		}
+		if asked < 2 {
+			t.Fatalf("the rules were asked %d times for the flow: %v", asked, seen)
+		}
+		if _, m := w.call("GET", "/refunds/"+pay, ""); m["status"] != "paid" {
+			t.Fatalf("the refund is %v", m["status"])
+		}
+	})
+}
+
+// TA2 (old TestAFlowHoldsOnlyWhatARowNamesItFor) and TestNoRowIs403ThenIncident: a flow holds nothing until a row names its id; the call the rules
+// refuse has no step row, the run is an incident and nothing was made.
+func TestAFlowHoldsOnlyWhatARowNamesItFor(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		w.rows("")
+		fid, vid := w.flow("refund", defOf(mkStep))
+		run := w.start(fid, vid, "bob", "", "k1")
+		if got := w.ends(run); got != fl.RunIncident {
+			t.Fatalf("%s", got)
+		}
+		if st := w.steps(run); len(st) != 0 {
+			t.Errorf("a step the rules refuse has a row: %v", st)
+		}
+		if n := len(w.refunds()); n != 0 {
+			t.Errorf("%d refunds were made", n)
+		}
+	})
+}
+
+// TA3 (old TestThePublisherPlaysNoPart): what the run may do is what the rows name its flow for, whoever published its version.
+func TestThePublisherPlaysNoPart(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		fid, vid := w.flow("refund", defOf(mkStep))
+		activate(w.t, w.app, "", Refund{}, `[{"key":"flow","when":{"field":"$actor.id","eq":"`+fid+`"},"then":{"effect":"allow"}},`+
+			`{"key":"read","when":{"field":"$request.action","in":["get","list"]},"then":{"effect":"allow"}}]`) // not even ann may make a refund
+		if code, _ := w.call("POST", "/refunds", `{"amount":1}`); code != 403 {
+			t.Fatalf("ann (the publisher): %d", code)
+		}
+		run := w.start(fid, vid, "ann", "", "k1")
+		if got := w.ends(run); got != fl.RunDone || len(w.refunds()) != 1 {
+			t.Fatalf("%s %v", got, w.refunds())
+		}
+	})
+}
+
+// TA4 (old TestTheGrantFollowsTheIdNotTheName): a renamed flow keeps its rows; a flow made again under the name has none.
+func TestTheGrantFollowsTheIdNotTheName(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		fid, vid := w.flow("refund", defOf(mkStep))
+		w.rows(fid)
+		_, h, _ := hdo(t, "GET", w.base+"/flows/"+fid, "")
+		if code, _, b := hdo(t, "PATCH", w.base+"/flows/"+fid, `{"name":"renamed"}`, "If-Match", h.Get("ETag"), "Content-Type", "application/merge-patch+json"); code != 200 {
+			t.Fatalf("rename: %d %s", code, b)
+		}
+		if run := w.start(fid, vid, "ann", "", "k1"); w.ends(run) != fl.RunDone {
+			t.Fatalf("renamed: %v", w.steps(run))
+		}
+		again, v2 := w.flow("refund", defOf(mkStep))
+		if run := w.start(again, v2, "ann", "", "k2"); w.ends(run) != fl.RunIncident {
+			t.Fatalf("a flow made again under the name holds the rows of the old one")
+		}
+	})
+}
+
+// TestRefusalIsIncidentStepsKept: a call the api refuses (the refund is paid already) is kept on its step as status, code and field codes, never
+// the sentence; the run is an incident and the steps before it stay.
+func TestRefusalIsIncidentStepsKept(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		paid := w.make("/refunds", `{"amount":40}`)
+		_, h, _ := hdo(t, "GET", w.base+"/refunds/"+paid, "")
+		if code, _, b := hdo(t, "POST", w.base+"/refunds/"+paid+"/pay", "", "If-Match", h.Get("ETag")); code != 200 {
+			t.Fatalf("pay: %d %s", code, b)
+		}
+		fid, vid := w.flow("refund", defOf(mkStep, `{"stepId":"again","operationId":"pay_refund","parameters":{"id":"`+paid+`"}}`))
+		w.rows(fid)
+		run := w.start(fid, vid, "bob", "", "k1")
+		if got := w.ends(run); got != fl.RunIncident {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		st := w.steps(run)
+		if st["mk"]["status"] != fl.StepCompleted || st["again"]["status"] != fl.StepFailed {
+			t.Fatalf("%v", st)
+		}
+		b, _ := json.Marshal(st["again"]["outcome"])
+		if !strings.Contains(string(b), `"code":"move_refused"`) || strings.Contains(string(b), "detail") {
+			t.Errorf("the outcome keeps %s", b)
+		}
+	})
+}
+
+// tap wraps the api of the engine's handler for the next delivery: f sees each request and may answer in place of the api.
+func tap(t *testing.T, f func(next http.Handler, w http.ResponseWriter, r *http.Request)) {
+	t.Helper()
+	was := flowTap
+	flowTap = func(h http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { f(h, w, r) })
+	}
+	t.Cleanup(func() { flowTap = was })
+}
+
+// TestUnknownOutcomeResendsSameKey: a send whose answer is lost (the effect landed, the caller was told 503) is sent again under the same
+// Idempotency-Key: one refund, and the run goes on.
+func TestUnknownOutcomeResendsSameKey(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		var mu sync.Mutex
+		var keys []string
+		var lost bool
+		was := flowPoll
+		flowPoll = 50 * time.Millisecond
+		t.Cleanup(func() { flowPoll = was })
+		tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
+			if r.Method != "POST" || r.URL.Path != "/refunds" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			mu.Lock()
+			keys = append(keys, r.Header.Get("Idempotency-Key"))
+			first := !lost
+			lost = true
+			mu.Unlock()
+			if first {
+				next.ServeHTTP(httptest.NewRecorder(), r) // it lands
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+		w := newFlowWorld(t, mk)
+		fid, vid := w.flow("refund", defOf(mkStep))
+		w.rows(fid)
+		run := w.start(fid, vid, "bob", "", "k1")
+		if got := w.ends(run); got != fl.RunDone {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if len(keys) != 2 || keys[0] == "" || keys[0] != keys[1] || keys[0] != run+":mk:1" {
+			t.Errorf("keys %v", keys)
+		}
+		if n := len(w.refunds()); n != 1 {
+			t.Errorf("%d refunds", n)
+		}
+	})
+}
+
+// TestDelaySurvivesRestart: the row of a delay step is its timer, made once by whichever runner first reaches it: a second runner (another
+// delivery of the run, as after a restart) finds it and waits for the same instant; the run ends once, after the delay.
+func TestDelaySurvivesRestart(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		fid, vid := w.flow("refund", defOf(delayed, mkStep))
+		w.rows(fid)
+		t0 := time.Now()
+		run := w.start(fid, vid, "bob", "", "k1")
+		var rows map[string]map[string]any
+		for range 200 {
+			if rows = w.steps(run); rows["wait"] != nil {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if rows["wait"] == nil {
+			t.Fatalf("no row of the delay: %v", w.run(run))
+		}
+		second := &flowRunner{e: w.app.flow, ctx: w.app.carry(t.Context()), api: w.app.engineAPI, id: run}
+		if err := second.drive(); err == nil {
+			t.Error("the second runner did not wait")
+		}
+		if n := len(w.steps(run)); n != 1 || len(w.refunds()) != 0 {
+			t.Fatalf("the second runner made rows or refunds: %v %v", w.steps(run), w.refunds())
+		}
+		if got := w.ends(run); got != fl.RunDone || time.Since(t0) < time.Second || len(w.refunds()) != 1 {
+			t.Fatalf("%s after %v: %v", got, time.Since(t0), w.refunds())
+		}
+	})
+}
+
+// TestOneRunPerRecordIsCopiedAndASecondTriggerIsSkipped (the rest of S03b): a run copies the option of its flow when it is made; while a run of the
+// flow is live for a record a second trigger makes none, and a newer version that is activated meanwhile changes nothing; a flow that turned the
+// option off has a run for each trigger.
+func TestOneRunPerRecordIsCopiedAndASecondTriggerIsSkipped(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		const rec = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+		fid, v1 := w.flow("one", defOf(`{"stepId":"hold","delay":"1h"}`))
+		activate := func(v string) {
+			_, h, _ := hdo(t, "GET", w.base+"/flow_versions/"+v, "")
+			if code, _, b := hdo(t, "POST", w.base+"/flow_versions/"+v+"/activate", "", "If-Match", h.Get("ETag")); code != 200 {
+				t.Fatalf("activate: %d %s", code, b)
+			}
+		}
+		activate(v1)
+		first := w.start(fid, v1, "bob", rec, "k1")
+		if first == "" || w.run(first)["one_per_record"] != true {
+			t.Fatalf("the first run %q: %v", first, w.run(first))
+		}
+		if second := w.start(fid, v1, "bob", rec, "k2"); second != "" {
+			t.Errorf("a second trigger made the run %s", second)
+		}
+		v2 := w.make("/flow_versions", `{"flow_id":"`+fid+`","definition":`+defOf(`{"stepId":"hold","delay":"2h"}`)+`}`)
+		activate(v2)
+		if third := w.start(fid, v2, "bob", rec, "k3"); third != "" {
+			t.Errorf("after the new version was activated a trigger made the run %s", third)
+		}
+		many := w.make("/flows", `{"name":"many","one_run_per_record":false}`)
+		mv := w.make("/flow_versions", `{"flow_id":"`+many+`","definition":`+defOf(`{"stepId":"hold","delay":"1h"}`)+`}`)
+		a, b := w.start(many, mv, "bob", rec, "m1"), w.start(many, mv, "bob", rec, "m2")
+		if a == "" || b == "" || w.run(a)["one_per_record"] != false {
+			t.Errorf("a flow that allows many: %q %q %v", a, b, w.run(a))
+		}
+	})
+}
+
+// TestRetiredVersionFinishes: a run keeps the version it started with, though a newer one is active (and it retired its own) meanwhile.
+func TestRetiredVersionFinishes(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		fid, v1 := w.flow("refund", defOf(delayed, mkStep))
+		w.rows(fid)
+		v2 := w.make("/flow_versions", `{"flow_id":"`+fid+`","definition":`+defOf(`{"stepId":"other","delay":"1h"}`)+`}`)
+		move := func(v string) {
+			_, h, _ := hdo(t, "GET", w.base+"/flow_versions/"+v, "")
+			if code, _, b := hdo(t, "POST", w.base+"/flow_versions/"+v+"/activate", "", "If-Match", h.Get("ETag")); code != 200 {
+				t.Fatalf("activate: %d %s", code, b)
+			}
+		}
+		move(v1)
+		run := w.start(fid, v1, "bob", "", "k1")
+		move(v2) // v1 is retired while its run waits
+		if got := w.ends(run); got != fl.RunDone || len(w.refunds()) != 1 {
+			t.Fatalf("%s %v", got, w.steps(run))
+		}
+	})
+}

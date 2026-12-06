@@ -238,6 +238,7 @@ CREATE TABLE "flow_steps" (
   "try" bigint NOT NULL,
   "status" text NOT NULL,
   "outcome" jsonb NULL,
+  "if_match" text NULL,
   "flow_run_id" uuid NOT NULL,
   PRIMARY KEY ("id"),
   CONSTRAINT "flow_steps_flow_run_id_fkey" FOREIGN KEY ("flow_run_id") REFERENCES "flow_runs" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION

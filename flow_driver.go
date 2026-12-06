@@ -1,0 +1,386 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package z0
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"time"
+
+	fl "github.com/agentum-cloud/z0/internal/flow"
+	"github.com/agentum-cloud/z0/internal/model"
+)
+
+// The driver of the flow runs (docs/flow-engine-draft.md §5): the handler z0_flow reads a run, does its next step as the account of its flow,
+// and writes what it did into the rows, one write at a time through its api. It keeps nothing in memory between deliveries: the rows say
+// where the run is, so a runner that dies or two that meet do no step twice (a send is made again under the same Idempotency-Key).
+const (
+	// flowSendWindow is how long one send of a call may take.
+	flowSendWindow = 30 * time.Second
+)
+
+var (
+	// flowPoll is how long until what could not be answered now is asked again. A variable so that a test can shorten it.
+	flowPoll = 10 * time.Second
+	// flowTap wraps the api the driver writes through; a test sees and changes the requests.
+	flowTap = func(h http.Handler) http.Handler { return h }
+	// flowKeyWindow is how long the receiving app remembers an Idempotency-Key (24 hours) less a margin: a step is sent again only inside it,
+	// counted from the instant the step was made. A variable so that a test can end it.
+	flowKeyWindow = 23 * time.Hour
+	// flowNow is the clock of the waits of the driver; a test moves it. The database's clock still ends a delay (the Hook of a step).
+	flowNow = time.Now
+	// flowDrives is false only in a test that writes the rows of a run itself.
+	flowDrives = true
+)
+
+// flowEngine is the driver as the app holds it: the catalogue of its operations, set at assembly.
+type flowEngine struct{ ops fl.Ops }
+
+// handler is the one outbox handler of the engine: a run is driven from the event of its creation.
+func (e *flowEngine) handler() Handler {
+	return Handler{
+		Name: fl.HandlerName, Resources: []string{fl.ResRun},
+		Match: func(_ context.Context, r Request) []string {
+			if r.Op == OpCreate {
+				return []string{"run"}
+			}
+			return nil
+		},
+		Func: func(ctx context.Context, api http.Handler, ev Event) error {
+			if !flowDrives || ev.Op != OpCreate || ev.Resource != fl.ResRun {
+				return nil
+			}
+			return (&flowRunner{e: e, ctx: ctx, api: flowTap(api), id: ev.RecordID}).drive()
+		},
+	}
+}
+
+// runPrincipal is the account of a flow as one of its runs acts: the actor is the flow's id (a rename keeps its grants, a flow made again under
+// the name has none), a service and never a person, the run's token kind in its claims, no scopes. The starter of the run is its Via, so a row
+// that reads $actor.via sees who started the run; the publisher plays no part.
+func runPrincipal(flowID, runID, starter string) Principal {
+	return Principal{Actor: flowID, Via: starter, Kind: KindService, Claims: map[string]any{"token_kind": "run", "run_id": runID}}
+}
+
+type flowRunner struct {
+	e   *flowEngine
+	ctx context.Context
+	api http.Handler
+	id  string
+}
+
+func flowStr(m map[string]any, k string) string { s, _ := m[k].(string); return s }
+
+func later() error { return RetryAt(flowNow().Add(flowPoll)) }
+
+// do is one call through api: the status, the answer and its ETag.
+func (r *flowRunner) do(ctx context.Context, method, path string, body any, hdr ...string) (int, map[string]any, string) {
+	var rd *bytes.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return 0, nil, ""
+		}
+		rd = bytes.NewReader(b)
+	} else {
+		rd = bytes.NewReader(nil)
+	}
+	req := httptest.NewRequestWithContext(ctx, method, path, rd)
+	req.Header.Set("Content-Type", "application/json")
+	if method == http.MethodPatch {
+		req.Header.Set("Content-Type", "application/merge-patch+json")
+	}
+	for i := 0; i+1 < len(hdr); i += 2 {
+		req.Header.Set(hdr[i], hdr[i+1])
+	}
+	w := httptest.NewRecorder()
+	r.api.ServeHTTP(w, req)
+	var m map[string]any
+	dec := json.NewDecoder(w.Body)
+	dec.UseNumber()
+	_ = dec.Decode(&m)
+	return w.Code, m, w.Header().Get("ETag")
+}
+
+func (r *flowRunner) get(path string) (map[string]any, string, bool) {
+	code, m, tag := r.do(r.ctx, "GET", path, nil)
+	return m, tag, code == 200
+}
+
+// rows are the steps of the run by node: the latest try of each.
+func (r *flowRunner) rows() (map[string]map[string]any, bool) {
+	page, _, ok := r.get("/flow_steps?limit=200&flow_run_id=" + url.QueryEscape(r.id))
+	if !ok {
+		return nil, false
+	}
+	out := map[string]map[string]any{}
+	items, _ := page["items"].([]any)
+	for _, x := range items {
+		m, _ := x.(map[string]any)
+		if n := flowStr(m, "node"); m != nil && (out[n] == nil || tryOf(m) > tryOf(out[n])) {
+			out[n] = m
+		}
+	}
+	return out, true
+}
+
+func tryOf(m map[string]any) int {
+	n, _ := m["try"].(json.Number)
+	i, _ := n.Int64()
+	return int(i)
+}
+
+// drive does the steps of the run, one after another, until it ends, must wait (RetryAt) or is no longer running.
+func (r *flowRunner) drive() error {
+	for range 1000 {
+		if r.ctx.Err() != nil {
+			return RetryAt(flowNow())
+		}
+		run, tag, ok := r.get("/flow_runs/" + r.id)
+		if !ok {
+			return later()
+		}
+		if flowStr(run, "status") != fl.RunRunning {
+			return nil // ended, paused or an incident: a move of a person wakes it again
+		}
+		ver, _, ok := r.get("/flow_versions/" + flowStr(run, "flow_version_id"))
+		if !ok {
+			return later()
+		}
+		steps, err := fl.StepsOf(ver["definition"])
+		if err != nil {
+			slog.Warn("flow: the run is an incident", "run", r.id, "why", err.Error())
+			return r.settle(tag, fl.RunIncident)
+		}
+		rows, ok := r.rows()
+		if !ok {
+			return later()
+		}
+		if again, err := r.advance(run, tag, steps, rows); err != nil || !again {
+			return err
+		}
+	}
+	return RetryAt(flowNow())
+}
+
+// settle moves the run to status, with the version of the run it read: a run a person moved meanwhile is read again.
+func (r *flowRunner) settle(tag, status string) error {
+	switch code, _, _ := r.do(r.ctx, "PATCH", "/flow_runs/"+r.id, map[string]any{"status": status}, "If-Match", tag); {
+	case code == 200:
+		return nil
+	case code == 412:
+		return RetryAt(flowNow())
+	case code >= 400 && code < 500 && code != 429 && code != 408:
+		return fmt.Errorf("flow: the run %s cannot be moved to %s: %d", r.id, status, code)
+	}
+	return later()
+}
+
+// advance does the next step of the run; it answers whether the rows changed so that they are read again.
+func (r *flowRunner) advance(run map[string]any, tag string, steps []fl.Step, rows map[string]map[string]any) (bool, error) {
+	for _, s := range steps {
+		row := rows[s.ID]
+		switch flowStr(row, "status") {
+		case fl.StepCompleted, fl.StepSkipped:
+			continue
+		case fl.StepFailed: // a refusal the step kept: the run stops, the steps stay
+			return false, r.settle(tag, fl.RunIncident)
+		}
+		if s.Operation == "" {
+			return r.delay(s, row)
+		}
+		return r.call(run, tag, s, row)
+	}
+	return false, r.settle(tag, fl.RunDone)
+}
+
+// bookkeeping says what an answer of the api to a write of a row means for the delivery: the rows changed (201, or 409 and 412 where another
+// runner was first), or it fails (a refusal that no waiting mends) or waits.
+func bookkeeping(code int) (again bool, err error) {
+	switch {
+	case code == 200 || code == 201 || code == 409 || code == 412:
+		return true, nil
+	case code >= 400 && code < 500 && code != 408 && code != 429:
+		return false, fmt.Errorf("flow: a row of the run was refused: %d", code)
+	}
+	return false, later()
+}
+
+func stepBody(run string, s fl.Step, try int, ifMatch string) map[string]any {
+	b := map[string]any{"flow_run_id": run, "node": s.ID, "try": try, "status": fl.StepActive}
+	if ifMatch != "" {
+		b["if_match"] = ifMatch
+	}
+	return b
+}
+
+// delay makes the row of a delay step the first time the step is reached, and ends it when the instant of the row plus the delay has come: the
+// row is the timer, so a runner that starts later counts from the first one's instant.
+func (r *flowRunner) delay(s fl.Step, row map[string]any) (bool, error) {
+	if row == nil {
+		code, _, _ := r.do(r.ctx, "POST", "/flow_steps", stepBody(r.id, s, 1, ""))
+		return bookkeeping(code)
+	}
+	made, _ := time.Parse(time.RFC3339Nano, flowStr(row, "created_at"))
+	if due := made.Add(s.Delay); flowNow().Before(due) {
+		return false, RetryAt(due)
+	}
+	return r.answer(row, "completed", map[string]any{"ok": map[string]any{}}, made.Add(s.Delay))
+}
+
+// answer writes the answer of a step once, with the version of the row it reads now.
+func (r *flowRunner) answer(row map[string]any, status string, outcome map[string]any, due time.Time) (bool, error) {
+	cur, tag, ok := r.get("/flow_steps/" + flowStr(row, "id"))
+	if !ok {
+		return false, later()
+	}
+	if cur["outcome"] != nil {
+		return true, nil // another runner wrote it
+	}
+	code, _, _ := r.do(r.ctx, "PATCH", "/flow_steps/"+flowStr(row, "id"), map[string]any{"status": status, "outcome": outcome}, "If-Match", tag)
+	if code == 422 && !due.IsZero() { // the database's clock says the delay is not over yet
+		return false, RetryAt(due.Add(time.Second))
+	}
+	return bookkeeping(code)
+}
+
+// call sends the call of a step as the account of the run's flow. The first time, the record it acts on is read as that account, the rules are
+// asked once whether it may send, and only then the row of the step is made, with the version of the record: a step the rules refuse has no row.
+func (r *flowRunner) call(run map[string]any, tag string, s fl.Step, row map[string]any) (bool, error) {
+	op, res, found := r.e.ops.Find(s.Operation)
+	if !found {
+		slog.Warn("flow: the run is an incident", "run", r.id, "why", "the app no longer has the operation "+s.Operation)
+		return false, r.settle(tag, fl.RunIncident)
+	}
+	pr := runPrincipal(flowStr(run, "flow_id"), r.id, flowStr(run, "started_by"))
+	as := WithoutInternal(WithPrincipal(context.WithoutCancel(r.ctx), pr))
+	id, _ := s.Parameters["id"].(string)
+	record := "/" + res.Plural + "/" + url.PathEscape(id)
+	ifMatch, try := flowStr(row, "if_match"), 1
+	if row == nil {
+		var old map[string]any
+		if id != "" {
+			code, m, etag := r.do(as, "GET", record, nil)
+			switch {
+			case code == 200:
+				old = m
+				if op.Version {
+					ifMatch = etag
+				}
+			case code >= 400 && code < 500 && code != 408 && code != 429: // the account may not read it, or it is gone: no row, no send
+				slog.Warn("flow: the run is an incident", "run", r.id, "why", fmt.Sprint("the record the call acts on was refused: ", code))
+				return false, r.settle(tag, fl.RunIncident)
+			default:
+				return false, later()
+			}
+		}
+		switch err := Allowed(r.ctx, callRequest(op, res, id, s.Body, old), pr); {
+		case err == nil:
+		case errors.Is(err, ErrForbidden):
+			slog.Warn("flow: the run is an incident", "run", r.id, "why", "the rules do not allow it to make the call of "+s.ID)
+			return false, r.settle(tag, fl.RunIncident)
+		default:
+			return false, later()
+		}
+		code, _, _ := r.do(r.ctx, "POST", "/flow_steps", stepBody(r.id, s, try, ifMatch))
+		return bookkeeping(code)
+	}
+	try = tryOf(row)
+	made, _ := time.Parse(time.RFC3339Nano, flowStr(row, "created_at"))
+	if flowNow().After(made.Add(flowKeyWindow)) { // the receiving app no longer remembers the key: the answer is unknown, a person decides
+		if _, err := r.answer(row, "failed", map[string]any{"no": map[string]any{"code": "outcome_unknown"}}, time.Time{}); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+	return r.send(as, op, res, s, row, id, ifMatch, try)
+}
+
+// send makes the effect: the request of the call under the key run:step:try, the same one however often it is sent. What the step keeps of the
+// answer is its outputs and nothing else.
+func (r *flowRunner) send(as context.Context, op model.Operation, res model.Resource, s fl.Step, row map[string]any, id, ifMatch string, try int) (bool, error) {
+	ctx, cancel := context.WithTimeout(as, flowSendWindow)
+	defer cancel()
+	path := "/" + res.Plural + strings.ReplaceAll(op.Path, "{id}", url.PathEscape(id))
+	var hdr []string
+	if op.Version {
+		hdr = append(hdr, "If-Match", ifMatch)
+	}
+	if op.Idempotent {
+		hdr = append(hdr, "Idempotency-Key", fmt.Sprintf("%s:%s:%d", r.id, s.ID, try))
+	}
+	var body any
+	if op.Body != model.BodyNone {
+		body = s.Body
+		if body == nil || len(s.Body) == 0 {
+			body = map[string]any{}
+		}
+	}
+	code, m, _ := r.do(ctx, op.Method, path, body, hdr...)
+	switch {
+	case code >= 200 && code < 300:
+		out := map[string]any{} // the rows of a step are read by people who may not read what the call made
+		for name, field := range s.Outputs {
+			out[name] = m[field]
+		}
+		return r.answer(row, fl.StepCompleted, map[string]any{"ok": out}, time.Time{})
+	case code >= 400 && code < 500 && code != 408 && code != 425 && code != 429 && (code != 409 || m["code"] != "contention"):
+		return r.answer(row, fl.StepFailed, map[string]any{"no": refusal(code, m)}, time.Time{}) // the next read sees it and ends the run
+	}
+	return false, later() // unknown: the key is still ours, the same request goes again
+}
+
+// refusal is what the rows keep of a refused call: the status, the code, and the field and code of each fault. The sentences of a problem are
+// written for the caller and may quote what the readers of the rows may not read.
+func refusal(status int, m map[string]any) map[string]any {
+	no := map[string]any{"status": status, "code": m["code"]}
+	var faults []any
+	list, _ := m["errors"].([]any)
+	for _, x := range list {
+		if e, ok := x.(map[string]any); ok {
+			faults = append(faults, map[string]any{"field": e["field"], "code": e["code"]})
+		}
+	}
+	if len(faults) > 0 {
+		no["errors"] = faults
+	}
+	return no
+}
+
+// callRequest is the call as the rules judge it: the shape a real request of that operation has.
+func callRequest(op model.Operation, res model.Resource, id string, body, old map[string]any) Request {
+	r := Request{Resource: res.Name, Op: op.Op, ID: id}
+	merged := func() map[string]any {
+		m := map[string]any{}
+		for k, v := range old {
+			m[k] = v
+		}
+		for k, v := range body {
+			m[k] = v
+		}
+		return m
+	}
+	switch {
+	case op.Move != nil:
+		r.Move, r.Old, r.New = op.Move.Name, old, merged()
+		if op.To != "" {
+			r.New[op.Move.Field] = op.To
+		}
+	case op.Op == OpCreate:
+		r.New = body
+	case op.Op == OpUpdate || op.Op == OpPatch:
+		r.Old, r.New = old, merged()
+	default:
+		r.Old = old
+	}
+	return r
+}

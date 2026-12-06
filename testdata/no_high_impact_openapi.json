@@ -1236,6 +1236,11 @@
             "readOnly": true,
             "type": "string"
           },
+          "if_match": {
+            "description": "The version of the record the call acts on, read before the send and written once with the step, so a resend is the same request.",
+            "maxLength": 255,
+            "type": "string"
+          },
           "node": {
             "maxLength": 100,
             "type": "string"
@@ -1326,6 +1331,11 @@
             "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
             "type": "string"
           },
+          "if_match": {
+            "description": "The version of the record the call acts on, read before the send and written once with the step, so a resend is the same request.",
+            "maxLength": 255,
+            "type": "string"
+          },
           "node": {
             "maxLength": 100,
             "type": "string"
@@ -1382,6 +1392,14 @@
           "flow_run_id": {
             "description": "Immutable: set on create, never changed.",
             "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "if_match": {
+            "description": "The version of the record the call acts on, read before the send and written once with the step, so a resend is the same request.",
+            "maxLength": 255,
             "type": [
               "string",
               "null"

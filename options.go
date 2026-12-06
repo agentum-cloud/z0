@@ -49,6 +49,7 @@ type config struct {
 	storage        Storage                 // WithStorage; nil for the default of the store
 	decisions      dec.Options             // WithDecisionTables, WithSeed
 	judge          *dec.Judge              // core's judge, set at assembly
+	flow           *flowEngine             // the driver of the runs, set where decision tables are wired; its catalogue is set at assembly
 	decisionsErr   error                   // a scope name WithDecisionTables refuses
 
 	// ownerLookup is what WithOwnerLookup gives `init --owner`, and ownerLookups how many were given (a second is refused)
@@ -296,6 +297,10 @@ func newConfig(opts []Option) config {
 		o(&c)
 	}
 	c.settings = append(slices.Clone(c.settings), coreSettings...) // core's, whether or not the app registers its own
+	if c.decisions.Tables {                                        // a flow exists only where a permission table is in force: the driver of the runs is a handler of the app, the last one
+		c.flow = &flowEngine{}
+		c.handlers = append(slices.Clone(c.handlers), c.flow.handler())
+	}
 	return c
 }
 

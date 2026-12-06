@@ -48,7 +48,9 @@ func Hooks(rs []model.Resource, allowed func(context.Context, model.Request) err
 			r.Hook = spec.VersionHook
 		case ResRun:
 			r.Hook = runHook(spec.MayCreate)
-		case ResStep, ResWait:
+		case ResStep:
+			r.Hook = stepHook(spec.MayCreate)
+		case ResWait:
 			r.Hook = engineOnly(spec.MayCreate)
 		}
 		out[i] = r
