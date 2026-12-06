@@ -45,7 +45,7 @@ scope named twice and more than 32 scopes.
 
 ## With an OpenID Connect provider
 
-`contrib/identity/oidc` (`github.com/agentum-cloud/z0/contrib/identity/oidc`, on the standard library; it replaces the deprecated `contrib/oidc`) is the `Verifier` for the JWT access tokens of
+`contrib/identity/oidc` (`github.com/agentum-cloud/z0/contrib/identity/oidc`, on the standard library) is the `Verifier` for the JWT access tokens of
 Keycloak, Auth0, Entra, ZITADEL or any provider with a discovery document:
 
 ```go
@@ -81,7 +81,7 @@ No request is z0 itself: there is no `system` kind, and a row that names one (`$
 
 [who-is-who.md](who-is-who.md) puts the actor, the kind, a key and the chain of an agent and a person in one page.
 
-**Who sets it.** The issuer of the token, never the caller. The identity module makes a login a person and gives a key the kind its minter chose (`agent` or `service`, never `person`; [identity.md](identity.md)). `contrib/oidc` reads it from a claim the app names, `WithKindClaim`: the claim's value must be exactly `person`, `agent` or `service`, anything else (`system` too) is unknown, by `z0.ParseKind`, the one reading of a kind from text that the identity module uses for a stored key as well; an app whose provider says it in other words maps it with `WithClaims` first. A verifier of your own sets `Principal.Kind`.
+**Who sets it.** The issuer of the token, never the caller. The identity module makes a login a person and gives a key the kind its minter chose (`agent` or `service`, never `person`; [identity.md](identity.md)). `contrib/identity/oidc` reads it from a claim the app names, `WithKindClaim`: the claim's value must be exactly `person`, `agent` or `service`, anything else (`system` too) is unknown, by `z0.ParseKind`, the one reading of a kind from text that the identity module uses for a stored key as well; an app whose provider says it in other words maps it with `WithClaims` first. A verifier of your own sets `Principal.Kind`.
 
 **z0 only lowers a kind, never raises one.** A value other than `person`, `agent` or `service` (`system` too) is unknown: z0 reads it as `""` wherever a principal enters, so a Verifier that returns `"Person"` or `"admin"` gets an unknown kind. The actor of `z0 mcp` over stdio (`Z0_TOKEN`) is at most an agent, even when the token is a person's: a person who approves uses HTTP with a token. The request that a handler of `WithHandler` sends through its `api` runs as `WithPrincipal(ctx, p)` and is at most a service: a flow that acts later is not the person who started it; without `WithPrincipal` or `WithActor` it runs as a service with no actor. `WithPrincipal` is read only by the handler's `api`; the public `ServeHTTP` ignores it.
 
