@@ -79,7 +79,8 @@ func Wrote(ctx context.Context, tx model.Tx, r model.Resource, req model.Request
 
 // PadWrote does for a made-up create what Wrote does for a real one, and writes nothing: the same read of the record (of an id nothing holds),
 // the same Matches of the same handlers on a record of the shape of a stored one (a new id, version 1, the instant of the request, every
-// declared field of r with a made-up value of its type, and the members of req.New as the module gave them), so whatever a Match reads, it
+// declared field of r that a create does not leave NULL with its Default or a made-up value of its type, no key for an Optional field with
+// no Default, and the members of req.New as the module gave them, a nil one meaning NULL), so whatever a Match reads, it
 // reads here as it reads for the real write, and the one statement of the rows, issued with none. A module whose write is not made (a taken
 // address of a sign-up) calls it with the values its real write sets, so the two cases ask the database the same by construction, not by a
 // count of padding reads. Only a create is padded.
@@ -101,11 +102,17 @@ func PadWrote(ctx context.Context, tx model.Tx, r model.Resource, req model.Requ
 	at := model.AtFrom(ctx)
 	stamp := at.UTC().Format(time.RFC3339Nano)
 	rec := model.Record{}
-	for _, f := range r.Fields { // the shape of the stored row: every declared field is there, as the real write's Match finds it
-		rec[f.Name] = padValue(f)
+	for _, f := range r.Fields { // the shape of the stored row: a field the insert gives a value is there, one it leaves NULL is not (as FromValues reads NULL)
+		if v := padValue(f); v != nil {
+			rec[f.Name] = v
+		}
 	}
-	for k, v := range req.New { // what the module says (a sign-up's address) is kept as it is
-		rec[k] = v
+	for k, v := range req.New { // what the module says (a sign-up's address) is kept as it is; a nil is a NULL, which a stored record has no key for
+		if v == nil {
+			delete(rec, k)
+		} else {
+			rec[k] = v
+		}
 	}
 	rec["id"], rec["version"], rec["created_at"], rec["updated_at"] = id, json.Number("1"), stamp, stamp
 	if _, err := wroteMessages(ctx, tx, r, req, nil, rec, at); err != nil {
@@ -122,9 +129,21 @@ var padValues = map[model.Type]any{
 	model.IP: "0.0.0.0", model.CIDR: "0.0.0.0/0", model.Ref: "00000000-0000-4000-8000-000000000000", model.File: "00000000-0000-4000-8000-000000000000",
 }
 
-// padValue is the made-up value of the field f for PadWrote (a JSON field: an empty object).
+// padValue is the value of the field f in the record of PadWrote, as a create leaves it: its Default when it has one (what the create gives a
+// field the body has none for), nil for an Optional field with none (the column stays NULL, and a stored record has no key for it), else a
+// made-up value of its type (a JSON field: an empty object).
 func padValue(f model.Field) any {
 	switch {
+	case f.Default != nil:
+		switch d := f.Default.(type) {
+		case int:
+			return json.Number(strconv.Itoa(d))
+		case int64:
+			return json.Number(strconv.FormatInt(d, 10))
+		}
+		return f.Default
+	case f.Optional || f.Generated:
+		return nil
 	case len(f.Enum) > 0:
 		return f.Enum[0]
 	case f.Type == model.JSON:

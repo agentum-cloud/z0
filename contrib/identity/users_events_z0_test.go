@@ -457,6 +457,46 @@ func TestSignupMatchReadsAField(t *testing.T) {
 	}
 }
 
+// A Match that branches on a field the sign-up leaves NULL (req.New["email_verified_at"] == nil, and the same for disabled_at, external_id and
+// mfa_confirmed_at) does the same work for a new and a taken address: the pad has no value for them, as the stored row has none, where a
+// placeholder for every field would send the taken address down the other branch.
+func TestSignupMatchReadsNullField(t *testing.T) {
+	t.Parallel()
+	ev := &userEvents{}
+	log := &stmtLog{}
+	var null, set atomic.Int32 // the calls that saw every NULL field as nil, and those that saw a value
+	r := eventRig(t, ev, log, z0.WithHandler(z0.Handler{Name: "nulls", Resources: []string{"user"},
+		Func: func(context.Context, http.Handler, z0.Event) error { return nil },
+		Match: func(ctx context.Context, req z0.Request) []string {
+			if req.New["email_verified_at"] == nil && req.New["disabled_at"] == nil && req.New["external_id"] == nil && req.New["mfa_confirmed_at"] == nil {
+				null.Add(1)
+				if _, err := z0.ReaderFrom(ctx).List("user", 1); err != nil { // one statement more only for a fresh row
+					panic(err)
+				}
+			} else {
+				set.Add(1)
+			}
+			return []string{"nulls"}
+		}}))
+	body := `{"email":"ann@example.com","password":"my own password 1"}`
+	log.reset()
+	if c, out, _ := r.do(t, "POST", "/auth/signup", "", body); c != 202 {
+		t.Fatalf("a new address answered %d %v", c, out)
+	}
+	newTx := log.txOf(t, "INSERT INTO users")
+	log.reset()
+	if c, out, _ := r.do(t, "POST", "/auth/signup", "", body); c != 202 {
+		t.Fatalf("a taken address answered %d %v", c, out)
+	}
+	takenTx := log.txOf(t, "INSERT INTO users")
+	if len(newTx) != len(takenTx) {
+		t.Errorf("the transaction of a new address ran %d statements, of a taken one %d", len(newTx), len(takenTx))
+	}
+	if null.Load() != 2 || set.Load() != 0 {
+		t.Errorf("the Match saw the NULL fields as nil %d times and a value %d times, want 2 and 0 (the new and the taken)", null.Load(), set.Load())
+	}
+}
+
 // reading is a handler of user whose Match reads n times from the transaction of the write and selects the write.
 func reading(n int) z0.Option {
 	return z0.WithHandler(z0.Handler{Name: "reader", Resources: []string{"user"},

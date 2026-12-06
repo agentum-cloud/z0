@@ -19,11 +19,12 @@ import (
 
 // SET2 S10: z0.Wrote leaves the outbox rows of a write a module made with its own SQL, in that module's transaction.
 
-// A Beacon is a resource a module writes by its own SQL in these tests. Its pin is a Secret.
+// A Beacon is a resource a module writes by its own SQL in these tests. Its pin is a Secret; title and pin are Optional (NULL when an insert
+// leaves them out), rank has a Default and label is required with none.
 type Beacon struct{ Schema }
 
 func (Beacon) Fields() []Field {
-	return []Field{String("title").Optional(), String("pin").Secret().Optional()}
+	return []Field{String("title").Optional(), String("pin").Secret().Optional(), Int("rank").Default(7), String("label")}
 }
 
 // stmtCount counts the statements one connection (the one of the transaction under test) starts.
@@ -89,7 +90,8 @@ func inTx(t *testing.T, pool *pgxpool.Pool, commit bool, fn func(tx pgx.Tx) erro
 }
 
 const (
-	putBeacon  = `INSERT INTO beacons (id, version, created_at, updated_at, title, pin) VALUES ($1, 1, now(), now(), $2, 'p1')`
+	putBeacon  = `INSERT INTO beacons (id, version, created_at, updated_at, title, pin, rank, label) VALUES ($1, 1, now(), now(), $2, 'p1', 3, 'l')`
+	putBlank   = `INSERT INTO beacons (id, version, created_at, updated_at, rank, label) VALUES ($1, 1, now(), now(), 3, 'l')` // title and pin stay NULL
 	editBeacon = `UPDATE beacons SET version = version + 1, updated_at = now(), title = $2 WHERE id = $1`
 )
 
@@ -492,14 +494,15 @@ func TestPadWroteIssuesWhatWroteIssues(t *testing.T) {
 	}
 }
 
-// A Match that reads from the transaction only when a field is there (req.New["title"]) does the same work for a padded create as for a real
-// one, though the pad's request names no field: PadWrote gives every declared field of the resource a placeholder of its type, and takes what
-// the request names as it is. Counted, never timed.
-func TestPadWroteGivesEveryDeclaredField(t *testing.T) {
+// A Match that reads from the transaction only when an Optional field is NULL (req.New["title"] == nil) does the same work for a padded create
+// as for a real one: PadWrote gives the record the shape a stored row has, so an Optional field with no Default has no key (as a NULL column
+// has none), a field with a Default has it, a required one has a placeholder of its type, and what the request names is taken as it is (a nil
+// meaning NULL). Counted, never timed.
+func TestPadWroteGivesTheShapeOfARow(t *testing.T) {
 	var seen matchSeen
 	titled := WithHandler(Handler{Name: "titled", Func: (&sink{}).handle, Resources: []string{"beacon"}, Match: func(ctx context.Context, r Request) []string {
 		seen.add(r)
-		if _, ok := r.New["title"]; ok { // one statement more only when the key is present
+		if r.New["title"] == nil { // one statement more only when the field is NULL
 			if _, err := ReaderFrom(ctx).List("beacon", 1); err != nil {
 				panic(err)
 			}
@@ -520,27 +523,41 @@ func TestPadWroteGivesEveryDeclaredField(t *testing.T) {
 		}
 		return n
 	}
-	id := model.NewID()
-	real := statements(func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, putBeacon, id, "a"); err != nil {
-			return err
-		}
-		count.n.Store(0)
-		return Wrote(ctx, tx, Request{Resource: "beacon", Op: OpCreate, New: map[string]any{"id": id}})
-	})
-	for name, req := range map[string]Request{
-		"no field named":    {Resource: "beacon", Op: OpCreate},
-		"a field named":     {Resource: "beacon", Op: OpCreate, New: map[string]any{"title": "mine"}},
-		"an other field":    {Resource: "beacon", Op: OpCreate, New: map[string]any{"pin": "mine"}},
-		"the key, no value": {Resource: "beacon", Op: OpCreate, New: map[string]any{"title": nil}},
-	} {
-		if padded := statements(func(tx pgx.Tx) error { return PadWrote(ctx, tx, req) }); padded != real {
-			t.Errorf("%s: Wrote issued %d statements, PadWrote %d", name, real, padded)
-		}
+	wrote := func(put string, args ...any) int64 { // the module's own INSERT, then Wrote, counted from Wrote on
+		id := model.NewID()
+		return statements(func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, put, append([]any{id}, args...)...); err != nil {
+				return err
+			}
+			count.n.Store(0)
+			return Wrote(ctx, tx, Request{Resource: "beacon", Op: OpCreate, New: map[string]any{"id": id}})
+		})
 	}
-	for _, r := range seen.all()[1:] { // the first is the real one's
-		if _, ok := r.New["title"]; !ok {
-			t.Errorf("a padded create's Match was given %+v: no title", r.New)
+	blank, titled1 := wrote(putBlank), wrote(putBeacon, "a")
+	if blank == titled1 {
+		t.Fatalf("the Match does the same work for a NULL title and a set one (%d statements): the test shows nothing", blank)
+	}
+	for _, c := range []struct {
+		name  string
+		req   Request
+		want  int64 // the statements of the real write it stands for
+		label any   // the label the Match must see
+	}{
+		{"no field named", Request{Resource: "beacon", Op: OpCreate}, blank, ""},
+		{"an other field", Request{Resource: "beacon", Op: OpCreate, New: map[string]any{"label": "mine"}}, blank, "mine"},
+		{"the key, no value", Request{Resource: "beacon", Op: OpCreate, New: map[string]any{"title": nil}}, blank, ""},
+		{"a field named", Request{Resource: "beacon", Op: OpCreate, New: map[string]any{"title": "mine"}}, titled1, ""},
+	} {
+		if padded := statements(func(tx pgx.Tx) error { return PadWrote(ctx, tx, c.req) }); padded != c.want {
+			t.Errorf("%s: Wrote issued %d statements, PadWrote %d", c.name, c.want, padded)
+		}
+		all := seen.all()
+		got := all[len(all)-1].New
+		if _, has := got["title"]; has != (c.req.New["title"] != nil) {
+			t.Errorf("%s: the Match was given %+v: the title key is %v", c.name, got, has)
+		}
+		if _, has := got["pin"]; has || fmt.Sprint(got["rank"]) != "7" || got["label"] != c.label {
+			t.Errorf("%s: the Match was given %+v, want no pin, the Default rank 7 and the label %q", c.name, got, c.label)
 		}
 	}
 }
