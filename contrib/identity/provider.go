@@ -64,6 +64,7 @@ func (m *Module) providerRoutes(mux *http.ServeMux) {
 	get("GET "+loginPath, m.loginPage)
 	post("POST "+loginPath, m.loginSubmit)
 	post("POST "+mfaPath, m.mfaSubmit)
+	post("POST "+mfaPath+"/enrol", m.enrolSubmit)
 	get("GET "+consentPath, m.consentPage)
 	post("POST "+consentPath, m.consentSubmit)
 	post("POST "+logoutPath, m.logout)
@@ -96,7 +97,7 @@ func secure(h http.Handler) http.Handler {
 
 // The pages: html/template escapes every value, there is no script and no external asset. The ids and the words below are a contract (the
 // OpenID conformance suite and browser tests find the fields by them): username, password, submit_button, deny_button, "Login Form".
-var pages = template.Must(template.New("").Parse(`
+var pages = template.Must(template.New("").Funcs(template.FuncMap{"otpauth": otpauthLink}).Parse(`
 {{define "login"}}<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Login Form</title></head><body><h1>Login Form</h1>
 {{if .Failed}}<p id="error">The email or the password is wrong.</p>{{end}}
 <form method="post" action="/login"><input type="hidden" name="request" value="{{.Request}}"><input type="hidden" name="csrf" value="{{.CSRF}}">
@@ -108,6 +109,14 @@ var pages = template.Must(template.New("").Parse(`
 <form method="post" action="/mfa"><input type="hidden" name="request" value="{{.Request}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="challenge" value="{{.Challenge}}">
 <label>Code of your authenticator, or a recovery code <input id="code" name="code" type="text" autocomplete="one-time-code" required></label>
 <button id="submit_button" type="submit">Continue</button></form></body></html>{{end}}
+{{define "mfa_enroll"}}<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Set up a second factor</title></head><body><h1>Set up a second factor</h1>
+<p>This application asks for a second factor. Add this key to an authenticator app on your phone, then type the code the app shows.</p>
+{{if .Failed}}<p id="error">The code is wrong, used or expired. Check the key in the app and try the next code.</p>{{end}}
+<p>Key: <code id="totp_secret">{{.Secret}}</code></p>
+<p><a id="totp_link" href="{{otpauth .URI}}">Open it in an authenticator app on this device</a></p>
+<form method="post" action="/mfa/enrol"><input type="hidden" name="request" value="{{.Request}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="challenge" value="{{.Challenge}}">
+<label>Code of your authenticator <input id="totp_code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" required></label>
+<button id="enroll_button" type="submit">Turn it on and continue</button></form></body></html>{{end}}
 {{define "consent"}}<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Allow access</title></head><body><h1>Allow access?</h1>
 {{if .SelfRegistered}}<p id="client_host">{{if .Host}}The application at <b>{{.Host}}</b>{{else}}An application{{end}} asks to {{.Acts}}.</p>
 <p id="self_registered">This application registered itself with this service: nobody has checked who made it.</p>{{if .LocalOnly}}
@@ -141,6 +150,15 @@ var pages = template.Must(template.New("").Parse(`
 {{define "error"}}<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Error</title></head><body><h1>Error</h1><p id="message">{{.}}</p></body></html>{{end}}
 `))
 
+// otpauthLink lets the page link to the otpauth address of an authenticator app (html/template refuses every scheme but http, https and mailto);
+// anything that is not one becomes a dead link.
+func otpauthLink(s string) template.URL {
+	if !strings.HasPrefix(s, "otpauth://totp/") {
+		return "#"
+	}
+	return template.URL(s) // #nosec G203 -- an otpauth address the module made, and only that scheme
+}
+
 // scopeWords says a scope in words where the module knows it; any other scope is shown by its name.
 var scopeWords = map[string]string{"openid": "know who you are", "email": "see your email address", "profile": "see your profile", "offline_access": "stay connected when you are away"}
 
@@ -152,17 +170,24 @@ func render(w http.ResponseWriter, status int, name string, data any) {
 	}
 }
 
-// Page is what an application's own handler ([WithPageHandler]) finds with [PageFrom] to write the login page or the consent page. Its
-// form posts to /login, /mfa or /consent with the fields request (Request), csrf (CSRF), and username and password, or challenge (Challenge) and code, or decision (approve or deny); the consent page also offers a form that posts csrf to /logout.
+// Page is what an application's own handler ([WithPageHandler]) finds with [PageFrom] to write the login page, the second-step page, the
+// enrolment page or the consent page. Its form posts to /login, /mfa, /mfa/enrol or /consent with the fields request (Request), csrf (CSRF),
+// and username and password, or challenge (Challenge) and code, or decision (approve or deny); the consent page also offers a form that posts csrf to /logout.
 // The values are plain text: the handler escapes them (html/template does). Failed says the last login was wrong. Status is the status to
 // write: 200, or 401 after a wrong login. Locked, with Failed, says the authenticator of the second factor is locked and only a recovery
 // code is taken. The security headers are already set; the handler adds nothing that loosens them.
+//
+// The page "mfa_enroll" is shown to a person the rules of the application ask a second factor of and who has none. The module's page shows the
+// secret as letters (the id totp_secret), a link that an authenticator app on the same device opens (totp_link; URI is its otpauth address) and a
+// field of the first code (totp_code, name code) with the button enroll_button. It draws no QR code: an application that wants one writes this
+// page itself and draws URI with any library; the form still posts request, csrf, challenge and code to /mfa/enrol.
 type Page struct {
-	Name             string // "login", "mfa" or "consent"
+	Name             string // "login", "mfa", "mfa_enroll" or "consent"
 	Status           int
 	Request, CSRF    string
 	Failed           bool
-	Challenge        string   // mfa: the pending login, posted back to /mfa with code
+	Challenge        string   // mfa, mfa_enroll: the pending login, posted back with code (to /mfa, to /mfa/enrol)
+	Secret, URI      string   // mfa_enroll: the new authenticator's secret in letters (base32), and its otpauth address
 	Locked           bool     // mfa: ask for a recovery code
 	Client, Acts     string   // consent: the name of the client as registered, and what it will be, in words
 	Scopes, Audience []string // consent: the scopes in words and the addresses the token is for
@@ -182,7 +207,7 @@ func PageFrom(r *http.Request) (Page, bool) {
 	return p, ok
 }
 
-// WithPageHandler gives the login page and the consent page to an application's own handler, which reads what it shows with [PageFrom]. The
+// WithPageHandler gives the login page, the second-step page, the enrolment page (mfa_enroll) and the consent page to an application's own handler, which reads what it shows with [PageFrom]. The
 // provider still checks, posts and answers everything else; the error page stays the module's. Without it the module's default pages are
 // shown (no script, no external asset). A handler that does not carry the fields above breaks the login of its application, never its security.
 func WithPageHandler(h http.Handler) Option { return func(o *options) { o.pages = h } }
