@@ -92,6 +92,12 @@ func (w *flowWorld) rows(grant string) { activate(w.t, w.app, "", Refund{}, refu
 // (a live run of the flow already holds the record).
 func (w *flowWorld) start(flowID, version, starter, record, key string) string {
 	w.t.Helper()
+	return w.startIn(nil, flowID, version, starter, record, key)
+}
+
+// startIn is start with the input of the run: the record that started it, as its steps read it ($input.x).
+func (w *flowWorld) startIn(input map[string]any, flowID, version, starter, record, key string) string {
+	w.t.Helper()
 	ctx := w.app.carry(w.t.Context())
 	code, _, b := apiReq(ctx, w.app.engineAPI, "GET", "/flows/"+flowID, "")
 	var f struct {
@@ -100,7 +106,11 @@ func (w *flowWorld) start(flowID, version, starter, record, key string) string {
 	if err := json.Unmarshal([]byte(b), &f); code != 200 || err != nil {
 		w.t.Fatalf("flow %s: %d %s", flowID, code, b)
 	}
-	body, _ := json.Marshal(map[string]any{"flow_id": flowID, "flow_version_id": version, "started_by": starter, "record_id": record, "trigger_key": key, "one_per_record": f.One})
+	in := map[string]any{"flow_id": flowID, "flow_version_id": version, "started_by": starter, "record_id": record, "trigger_key": key, "one_per_record": f.One}
+	if input != nil {
+		in["input"] = input
+	}
+	body, _ := json.Marshal(in)
 	code, _, b = apiReq(ctx, w.app.engineAPI, "POST", "/flow_runs", string(body))
 	switch code {
 	case 201:

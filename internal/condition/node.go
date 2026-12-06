@@ -241,10 +241,13 @@ func (b *builder) name(m Member, at string) string {
 func (b *builder) tested(m Member) string {
 	if m.Value.Kind == StringValue && strings.HasPrefix(m.Value.Str, "$") {
 		slot, f, _ := strings.Cut(m.Value.Str[1:], ".")
+		if step, out, two := strings.Cut(f, "."); slot == "steps" && two && ident(step) && ident(out) { // a flow's $steps.<id>.<output>, as $input.x is
+			return m.Value.Str
+		}
 		if (slot == "request" || slot == actorSlot || slot == RecordSlot || slot == InputSlot || slot == "old" || slot == "new") && ident(f) {
 			return m.Value.Str
 		}
-		b.f.addAt("field", FaultBadName, "a field is a name of the record, $request.f, $actor.f, $record.f, $old.f, $new.f or $input.x")
+		b.f.addAt("field", FaultBadName, "a field is a name of the record, $request.f, $actor.f, $record.f, $old.f, $new.f, $input.x or $steps.id.x")
 		return ""
 	}
 	return b.name(m, "field")

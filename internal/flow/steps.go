@@ -5,10 +5,12 @@ package flow
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 
+	"github.com/agentum-cloud/z0/internal/condition"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/versionlife"
 )
@@ -19,13 +21,15 @@ type Step struct {
 	ID         string
 	Delay      time.Duration     // more than zero for a delay step
 	Operation  string            // the operationId of a call step
-	Parameters map[string]any    // the path parameters, literals
-	Body       map[string]any    // the requestBody, literals
+	Parameters map[string]any    // the path parameters: literals and references ($input.x, $steps.id.x)
+	Body       map[string]any    // the requestBody: literals and references
 	Outputs    map[string]string // name to the field of the answer it keeps
+	When, End  *condition.Node   // judged three-valued on the input and the steps completed before (End: with the step's own outputs too)
+	Expect     []string          // the codes of a refusal that is a normal outcome of the step
 }
 
-// StepsOf reads the steps of a definition in the order they run. A member the driver does not run (a wait, a `when`, an `end`, an `expect`, a
-// value that is a reference) is an error that names the step: the run is an incident, never a step run half.
+// StepsOf reads the steps of a definition in the order they run. A member the driver does not run (a wait) is an error that names the step: the
+// run is an incident, never a step run half.
 func StepsOf(def any) ([]Step, error) {
 	m, _ := def.(map[string]any)
 	list, _ := m["steps"].([]any)
@@ -33,10 +37,26 @@ func StepsOf(def any) ([]Step, error) {
 	for i, x := range list {
 		o, _ := x.(map[string]any)
 		s := Step{ID: versionlife.Str(o, "stepId"), Operation: versionlife.Str(o, "operationId")}
-		for _, k := range []string{"wait", "when", "end", "expect"} {
-			if _, has := o[k]; has {
-				return nil, fmt.Errorf("step %d (%s): %s is not run yet", i, s.ID, k)
+		if _, has := o["wait"]; has {
+			return nil, fmt.Errorf("step %d (%s): wait is not run yet", i, s.ID)
+		}
+		for k, at := range map[string]**condition.Node{"when": &s.When, "end": &s.End} {
+			c, has := o[k]
+			if !has {
+				continue
 			}
+			b, err := json.Marshal(c)
+			if err != nil {
+				return nil, fmt.Errorf("step %d (%s): %s: %w", i, s.ID, k, err)
+			}
+			n, err := condition.ParseNode(b)
+			if err != nil {
+				return nil, fmt.Errorf("step %d (%s): %s: %w", i, s.ID, k, err)
+			}
+			*at = &n
+		}
+		for _, c := range anyList(o["expect"]) {
+			s.Expect = append(s.Expect, fmt.Sprint(c))
 		}
 		if d, ok := o["delay"].(string); ok {
 			dur, err := time.ParseDuration(d)
@@ -47,13 +67,6 @@ func StepsOf(def any) ([]Step, error) {
 		}
 		s.Parameters, _ = o["parameters"].(map[string]any)
 		s.Body, _ = o["requestBody"].(map[string]any)
-		for _, lit := range []map[string]any{s.Parameters, s.Body} {
-			for k, v := range lit {
-				if t, ok := v.(string); ok && len(t) > 0 && t[0] == '$' {
-					return nil, fmt.Errorf("step %d (%s): %s is a reference, not run yet", i, s.ID, k)
-				}
-			}
-		}
 		if outs, ok := o["outputs"].(map[string]any); ok {
 			s.Outputs = map[string]string{}
 			for name, src := range outs {

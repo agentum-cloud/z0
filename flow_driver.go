@@ -5,6 +5,7 @@ package z0
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -165,7 +167,7 @@ func (r *flowRunner) drive() error {
 		if !ok {
 			return later()
 		}
-		if again, err := r.advance(run, tag, steps, rows); err != nil || !again {
+		if again, err := r.advance(run, tag, ver["definition"], steps, rows); err != nil || !again {
 			return err
 		}
 	}
@@ -185,22 +187,86 @@ func (r *flowRunner) settle(tag, status string) error {
 	return later()
 }
 
-// advance does the next step of the run; it answers whether the rows changed so that they are read again.
-func (r *flowRunner) advance(run map[string]any, tag string, steps []fl.Step, rows map[string]map[string]any) (bool, error) {
+// incident moves the run to incident for a reason of the engine (fl.Why*) and says it in the log: the run keeps no error of its own.
+func (r *flowRunner) incident(tag, why, step string) error {
+	slog.Warn("flow: the run is an incident", "run", r.id, "why", why, "step", step)
+	return r.settle(tag, fl.RunIncident)
+}
+
+// outcomeOf is the member of the outcome of a step row, "ok" or "no".
+func outcomeOf(row map[string]any, k string) map[string]any {
+	o, _ := row["outcome"].(map[string]any)
+	m, _ := o[k].(map[string]any)
+	return m
+}
+
+// stepKept is what the later steps read of a step row that is over: the outputs of a step completed, the code of a refusal its `expect` lists; false
+// for a step that did not complete (skipped, failed with a code it did not list, or with no row).
+func stepKept(s fl.Step, row map[string]any) (map[string]any, bool) {
+	switch flowStr(row, "status") {
+	case fl.StepCompleted:
+		if m := outcomeOf(row, "ok"); m != nil {
+			return m, true
+		}
+		return map[string]any{}, true
+	case fl.StepFailed:
+		if code := flowStr(outcomeOf(row, "no"), "code"); slices.Contains(s.Expect, code) {
+			return map[string]any{"code": code}, true
+		}
+	}
+	return nil, false
+}
+
+// advance does the next step of the run; it answers whether the rows changed so that they are read again. The steps go in order, each decided
+// once: a step that is over is read back (and its `end` judged again, as it gives the same answer), a step with no answer is judged on `when`,
+// then called or waited for.
+func (r *flowRunner) advance(run map[string]any, tag string, def any, steps []fl.Step, rows map[string]map[string]any) (bool, error) {
+	in, _ := run["input"].(map[string]any)
+	rd := fl.Reading{Input: in, Done: map[string]map[string]any{}}
 	for _, s := range steps {
 		row := rows[s.ID]
-		switch flowStr(row, "status") {
-		case fl.StepCompleted, fl.StepSkipped:
+		if flowStr(row, "status") == fl.StepSkipped {
 			continue
-		case fl.StepFailed: // a refusal the step kept: the run stops, the steps stay
-			return false, r.settle(tag, fl.RunIncident)
+		}
+		if out, ok := stepKept(s, row); ok {
+			rd.Done[s.ID] = out
+			if s.End == nil {
+				continue
+			}
+			switch t, err := fl.Judge(s.End, flowNow(), r.e.ops.Slots(def, steps, rd)); {
+			case err != nil || t == model.TriUnknown:
+				return false, r.incident(tag, fl.WhyEnd, s.ID)
+			case t == model.TriTrue:
+				return false, r.settle(tag, fl.RunDone)
+			}
+			continue
+		}
+		if flowStr(row, "status") == fl.StepFailed { // a refusal the step kept and did not list: the run stops, the steps stay
+			return false, r.incident(tag, fl.WhyCall, s.ID)
+		}
+		if s.When != nil {
+			switch t, err := fl.Judge(s.When, flowNow(), r.e.ops.Slots(def, steps, rd)); {
+			case err != nil || t == model.TriUnknown:
+				return false, r.incident(tag, fl.WhyWhen, s.ID)
+			case t == model.TriFalse:
+				return r.skip(s, row)
+			}
 		}
 		if s.Operation == "" {
 			return r.delay(s, row)
 		}
-		return r.call(run, tag, s, row)
+		return r.call(run, tag, s, row, rd)
 	}
 	return false, r.settle(tag, fl.RunDone)
+}
+
+// skip makes the row of a step whose `when` is FALSE, and ends it skipped.
+func (r *flowRunner) skip(s fl.Step, row map[string]any) (bool, error) {
+	if row == nil {
+		code, _, _ := r.do(r.ctx, "POST", "/flow_steps", stepBody(r.id, s, 1, ""))
+		return bookkeeping(code)
+	}
+	return r.answer(row, fl.StepSkipped, map[string]any{"skipped": map[string]any{}}, time.Time{})
 }
 
 // bookkeeping says what an answer of the api to a write of a row means for the delivery: the rows changed (201, or 409 and 412 where another
@@ -255,11 +321,22 @@ func (r *flowRunner) answer(row map[string]any, status string, outcome map[strin
 
 // call sends the call of a step as the account of the run's flow. The first time, the record it acts on is read as that account, the rules are
 // asked once whether it may send, and only then the row of the step is made, with the version of the record: a step the rules refuse has no row.
-func (r *flowRunner) call(run map[string]any, tag string, s fl.Step, row map[string]any) (bool, error) {
+func (r *flowRunner) call(run map[string]any, tag string, s fl.Step, row map[string]any, rd fl.Reading) (bool, error) {
 	op, res, found := r.e.ops.Find(s.Operation)
 	if !found {
 		slog.Warn("flow: the run is an incident", "run", r.id, "why", "the app no longer has the operation "+s.Operation)
 		return false, r.settle(tag, fl.RunIncident)
+	}
+	for _, v := range []*map[string]any{&s.Parameters, &s.Body} { // the values as they read now: a reference to a step that did not complete cannot be sent
+		bound := make(map[string]any, len(*v))
+		for k, x := range *v {
+			val, ok := fl.Value(x, rd)
+			if !ok {
+				return false, r.incident(tag, fl.WhyValue, s.ID)
+			}
+			bound[k] = val
+		}
+		*v = bound
 	}
 	pr := runPrincipal(flowStr(run, "flow_id"), r.id, flowStr(run, "started_by"))
 	as := WithoutInternal(WithPrincipal(context.WithoutCancel(r.ctx), pr))
@@ -332,11 +409,41 @@ func (r *flowRunner) send(as context.Context, op model.Operation, res model.Reso
 		for name, field := range s.Outputs {
 			out[name] = m[field]
 		}
+		if s.Operation == fl.EvaluateID { // the table and the row that answered, for whoever reads the run afterwards
+			out["row"], out["version_id"] = m["row"], m["version_id"]
+		}
 		return r.answer(row, fl.StepCompleted, map[string]any{"ok": out}, time.Time{})
 	case code >= 400 && code < 500 && code != 408 && code != 425 && code != 429 && (code != 409 || m["code"] != "contention"):
-		return r.answer(row, fl.StepFailed, map[string]any{"no": refusal(code, m)}, time.Time{}) // the next read sees it and ends the run
+		no := refusal(code, m)
+		if c := expected(s.Expect, code, m); c != "" { // a refusal the step lists is its outcome, under the code it listed
+			no["code"] = c
+		}
+		return r.answer(row, fl.StepFailed, map[string]any{"no": no}, time.Time{}) // the next read sees it: a listed code goes on, any other ends the run
 	}
 	return false, later() // unknown: the key is still ours, the same request goes again
+}
+
+// expected is the code of a refusal that the step lists in its `expect`, or "" when it lists none of its codes: the code of the problem, or the
+// codes of its faults when every one of them is listed (a refused move is a 400 invalid_record whose fault is move_refused). A 401, a 403 and a
+// 404 are never expected, whatever is listed.
+func expected(listed []string, status int, m map[string]any) string {
+	if status == http.StatusUnauthorized || status == http.StatusForbidden || status == http.StatusNotFound {
+		return ""
+	}
+	if c := flowStr(m, "code"); slices.Contains(listed, c) {
+		return c
+	}
+	faults, _ := m["errors"].([]any)
+	first := ""
+	for _, x := range faults {
+		e, _ := x.(map[string]any)
+		c := flowStr(e, "code")
+		if !slices.Contains(listed, c) {
+			return ""
+		}
+		first = cmp.Or(first, c)
+	}
+	return first
 }
 
 // refusal is what the rows keep of a refused call: the status, the code, and the field and code of each fault. The sentences of a problem are
@@ -370,6 +477,8 @@ func callRequest(op model.Operation, res model.Resource, id string, body, old ma
 		return m
 	}
 	switch {
+	case op.ID == fl.EvaluateID: // asked as the move evaluate on the decision, which changes nothing
+		r.Op, r.Move, r.Old, r.New = OpPatch, "evaluate", old, old
 	case op.Move != nil:
 		r.Move, r.Old, r.New = op.Move.Name, old, merged()
 		if op.To != "" {

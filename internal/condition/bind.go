@@ -269,6 +269,9 @@ func (w *walker) left(name string) (Field, any, bool) {
 	w.f.push("field")
 	defer w.f.pop()
 	slot, field, _ := strings.Cut(name[1:], ".")
+	if step, out, two := strings.Cut(field, "."); slot == "steps" && two { // $steps.<id>.<output>: the slot of the step
+		slot, field = slot+"."+step, out
+	}
 	s, found := w.slots[slot]
 	if !found {
 		w.f.add(FaultUnknownPath, "the slot %q is not declared", slot)
@@ -289,7 +292,7 @@ func (w *walker) left(name string) (Field, any, bool) {
 		return Field{}, nil, false
 	}
 	raw := s.Rec[field]
-	if w.check || raw == nil {
+	if w.check || raw == nil || s.Skipped { // a step that did not run: undetermined, like a NULL field
 		return fld, nil, true
 	}
 	value := func(x any) (any, bool) {

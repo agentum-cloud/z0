@@ -76,7 +76,7 @@ func newCatalogue(rs []model.Resource, allowed func(context.Context, model.Reque
 		}
 	}
 	if d, ok := c.res[ResDecision]; ok { // the one route that is no row of a catalogue
-		c.ops[EvaluateID] = operation{model.Operation{Name: "evaluate", Op: model.Op("evaluate"), ID: EvaluateID, Method: "POST", Path: "/{id}/evaluate", Result: model.ResultRecord, Effect: model.EffectRead}, d}
+		c.ops[EvaluateID] = operation{model.Operation{Name: "evaluate", Op: model.Op("evaluate"), ID: EvaluateID, Method: "POST", Path: "/{id}/evaluate", Body: model.BodyRead, Result: model.ResultRecord, Effect: model.EffectRead}, d}
 	}
 	return c
 }
