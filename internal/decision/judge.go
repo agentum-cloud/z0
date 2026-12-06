@@ -424,27 +424,34 @@ func (p *Plan) refusal(req model.Request, cr Credential, holds func(model.Cond) 
 func (j *Judge) untabled(tx model.Tx) ([]string, error) {
 	var out []string
 	for name := range j.cat.Resources {
-		ds, err := tx.List(ResDecision, model.Query{Filters: []model.Where{{Field: "resource", Type: model.String, Cmp: model.Eq, Value: name}},
-			SortField: "created_at", SortType: model.Time, Limit: 1})
+		table, in, err := inForce(tx, name)
 		if err != nil {
 			return nil, err
 		}
-		in := false
-		if id := ""; len(ds) == 1 {
-			if id = Str(ds[0], "active_version_id"); id != "" {
-				v, found, err := tx.Get(ResVersion, id)
-				if err != nil {
-					return nil, err
-				}
-				if in = found && v["status"] == StatusActive && model.IsLive(v); in {
-					j.compiled(name, v["table"])
-				}
-			}
-		}
-		if !in {
+		if in {
+			j.compiled(name, table)
+		} else {
 			out = append(out, name)
 		}
 	}
 	slices.Sort(out)
 	return out, nil
+}
+
+// inForce is the table in force of the permission table of resource name (the live active version of its decision), and whether there is one.
+func inForce(tx model.Tx, name string) (table any, in bool, err error) {
+	ds, err := tx.List(ResDecision, model.Query{Filters: []model.Where{{Field: "resource", Type: model.String, Cmp: model.Eq, Value: name}},
+		SortField: "created_at", SortType: model.Time, Limit: 1})
+	if err != nil || len(ds) != 1 {
+		return nil, false, err
+	}
+	id := Str(ds[0], "active_version_id")
+	if id == "" {
+		return nil, false, nil
+	}
+	v, found, err := tx.Get(ResVersion, id)
+	if err != nil || !found || v["status"] != StatusActive || !model.IsLive(v) {
+		return nil, false, err
+	}
+	return v["table"], true, nil
 }

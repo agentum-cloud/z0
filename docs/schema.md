@@ -15,7 +15,8 @@ go generate ./...
 createdb shop  # PostgreSQL 18 or later
 export DATABASE_URL=postgres://localhost/shop
 go run . ddl | psql "$DATABASE_URL"
-go run .  # the first start puts the first decision tables in force
+go run . init --owner ann  # puts the first decision tables in force for ann, who may then change them (an actor id; an email address with contrib/identity)
+go run .
 ```
 
 The first policy is data, and it needs PostgreSQL: over the memory store (`Z0_STORE=memory`) no seed is put in force and the start warns that every resource is refused. A new app also has no sign-in:
@@ -24,7 +25,7 @@ until you wire one (`z0.WithAuth`, `docs/auth.md`) every request is refused, by 
 `z0 init [dir]` refuses a directory without a `go.mod` (exit 2) and one that already holds `main.go` or `z0/` (exit 2, nothing
 written). It writes `main.go` (the `go:generate` directive and `z0.Run(schema.All, z0.WithDecisionTables(nil))`), `z0/schema/invoice.go` (one resource of
 four fields, no rule), `z0/schema/schemas_gen.go` and `z0/migrations/` (a `.gitkeep`). It writes no policy document, runs and downloads nothing, and prints that a trial with no sign-in is not available until a later release.
-The first start needs PostgreSQL (`DATABASE_URL`, the tables of `<app> ddl`, the step above). It puts the first decision tables in force (`docs/policy.md`) with no owner: nobody manages them yet, and every other resource, the invoice too, is closed until a table names it. The generated code never executes anything from a table; add a sign-in (`docs/auth.md`).
+`<app> init --owner OWNER` needs PostgreSQL (`DATABASE_URL`, the tables of `<app> ddl`, the step above). It puts the first decision tables in force (`docs/policy.md`) for OWNER, who alone manages them, and writes one row of `z0_operator_log`; it is refused (exit 1) when a table of the decision resources is already in force. OWNER is the actor id as given, unless a module turns it into one (`z0.WithOwnerLookup`: `contrib/identity` finds or makes the user of an email address, whose address must be verified). Until it has run nobody manages the tables, and every other resource, the invoice too, is closed until a table names it. The generated code never executes anything from a table; add a sign-in (`docs/auth.md`).
 
 ## 1. A resource
 

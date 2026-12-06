@@ -114,6 +114,15 @@ func WithSeed(data []byte) Option {
 	return func(c *config) { c.decisions.Seed, c.decisions.Tables = data, true }
 }
 
+// WithOwnerLookup gives `<app> init --owner ARG` (Experimental) the function that turns ARG into the id of the owner, the actor id the
+// first decision tables name: a module that keeps the users gives it from its Options (contrib/identity: an email address makes a user
+// whose address is verified, or finds the verified one; an unverified user is refused). created says the lookup made the user. It runs
+// once, after init has seen that no table of the decision resources is in force, in a transaction of its own. Without it ARG is the id
+// as given (the sub of an IdP's token). Given twice is refused (exit 2).
+func WithOwnerLookup(f func(ctx context.Context, arg string) (id string, created bool, err error)) Option {
+	return func(c *config) { c.ownerLookup, c.ownerLookups = f, c.ownerLookups+1 }
+}
+
 // judged is rs with core's judge: the hooks of the three decision resources and the evaluate row of decision, and the judge as the one rule of every resource: with no table in
 // force a resource is closed.
 func (c *config) judged(rs []model.Resource) []model.Resource {

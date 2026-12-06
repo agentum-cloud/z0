@@ -65,20 +65,53 @@ func (j *Judge) Force(ctx context.Context, tx model.Tx, version, reason string) 
 // owner) and the app's own ([z0.WithSeed]) are each put in force as a new version, through tx and outside every rule and hook, and one row
 // of the operator log says so (action, the digest, reason). It returns the digest of what it wrote; "" and no row when there was nothing.
 func (j *Judge) Seed(ctx context.Context, tx model.Tx, action, reason string) (string, error) {
+	return j.seedFor(ctx, tx, action, reason, j.owners, true)
+}
+
+// CanInit says whether `init --owner` may run: it is refused (an error naming the resource) when the permission table of any of core's
+// three decision resources is in force. It reads only.
+func (j *Judge) CanInit(tx model.Tx) error {
+	for _, r := range []string{ResDecision, ResVersion, ResApproval} {
+		if _, in, err := inForce(tx, r); err != nil || in {
+			if err == nil {
+				err = fmt.Errorf("the table of %s is in force: init puts the first tables in force only, and a table changes through the API", r)
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+// Init is `init --owner`: the seed path with the owner the operator named, and not the owners of the options: core's three tables for
+// owner, and the app's own ([z0.WithSeed]) too when no decision ever was (the start has not run: it would find decisions and seed nothing),
+// as the one row "policy.init" of the operator log. It is refused as CanInit says, in the transaction that writes. It returns the digest.
+func (j *Judge) Init(ctx context.Context, tx model.Tx, owner string) (string, error) {
+	if err := j.CanInit(tx); err != nil {
+		return "", err
+	}
+	ever, err := tx.List(ResDecision, model.Query{IncludeDeleted: true, SortField: "created_at", SortType: model.Time, Limit: 1})
+	if err != nil {
+		return "", err
+	}
+	return j.seedFor(ctx, tx, "policy.init", "init --owner", []string{owner}, len(ever) == 0)
+}
+
+// seedFor is Seed with the owners of core's tables and whether the app's own tables go in force too.
+func (j *Judge) seedFor(ctx context.Context, tx model.Tx, action, reason string, owners []string, app bool) (string, error) {
 	by := model.Stamp{At: model.AtFrom(ctx)}
 	h := sha256.New()
 	wrote := false
-	if len(j.owners) > 0 {
-		owners, err := json.Marshal(j.owners)
+	if len(owners) > 0 {
+		list, err := json.Marshal(owners)
 		if err != nil {
 			return "", err
 		}
-		if err := j.putTables(tx, bytes.ReplaceAll(seedTables, []byte(`["@owners"]`), owners), reason, by, h); err != nil {
+		if err := j.putTables(tx, bytes.ReplaceAll(seedTables, []byte(`["@owners"]`), list), reason, by, h); err != nil {
 			return "", err
 		}
 		wrote = true
 	}
-	if len(j.seed) > 0 {
+	if app && len(j.seed) > 0 {
 		if err := j.putTables(tx, j.seed, reason, by, h); err != nil {
 			return "", err
 		}
