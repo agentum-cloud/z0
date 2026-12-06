@@ -5,11 +5,13 @@ package z0
 
 import (
 	"context"
+	"encoding/json"
 	"reflect"
 )
 
-// The rows of the test resources of the files allow_test to mask_query_test whose Go rule went with S32 (15.7): rowsOf and spyOf are
-// those of allow_test.go, filled here once every file has declared its constants.
+// The tables of the test resources whose Go rule went with S32 (15.7): each resource of the files below has the rows of its rule in
+// rowsOf (allow_test.go), and the spy of the rule that recorded what it was asked, in spyOf. They are filled here once every file has
+// declared its constants.
 
 // actorRows let an actor do anything and nobody without one.
 const actorRows = portalRows
@@ -38,11 +40,31 @@ func wicketSpy(ctx context.Context, req Request) {
 	}
 }
 
+// inputsTable is the table of one resource that reads other records: its rows, and the named inputs they read, a JSON array of
+// {"name", "value"} (docs/policy.md "Inputs and aggregates"). The rows of rowsOf have none.
+type inputsTable struct {
+	of           Interface
+	inputs, rows string
+}
+
+// seedInputsTables seeds the tables ts, and no other: seedTables for tables with inputs.
+func seedInputsTables(ts ...inputsTable) []Option {
+	var tables []map[string]any
+	for _, t := range ts {
+		r, _, err := resourceOf(t.of)
+		if err != nil {
+			return nil
+		}
+		tb := tableOf(t.rows)
+		tb["inputs"] = json.RawMessage(t.inputs)
+		tables = append(tables, map[string]any{"name": "allow-" + r.Name, "resource": r.Name, "table": tb})
+	}
+	b, _ := json.Marshal(tables)
+	return []Option{WithSeed(b)} // no owner: the decision resources stay closed, as in seedTables
+}
+
 func init() {
-	for _, c := range []struct {
-		of   Interface
-		rows string
-	}{
+	for _, c := range []table{
 		{Memo{}, memoRows},               // auth_test
 		{Dryling{}, noDeleteRows},        // batch_dry_run_test
 		{GrantOrder{}, grantRows},        // condition_bind_test
@@ -56,11 +78,29 @@ func init() {
 		{Conduit{}, internalRows},        // internal_test
 		{Wicket{}, "[" + allowRow + "]"}, // internal_test
 		{Lockbox{}, "[]"},                // internal_test: a table with no row, closed
+		{Ticket{}, ticketRows()},         // policy_range
+		{Folio{}, folioRows},             // part (the writers: Request.Writers)
+		{Slipnote{}, slipnoteRows},       // unless
+		{ProbeClosed{}, probeClosed},     // startprobe
+		{ProbeGet{}, probeRowOnAction("get")},
+		{ProbeFile{}, probeRowOnAction("create")},
+		{ProbeNarrow{}, probeNarrow},
+		{ProbeRecord{}, probeRecord},
+		{ProbeSaw{}, probeRefuse},
 	} {
 		rowsOf[reflect.TypeOf(c.of)] = c.rows
+	}
+	for _, s := range []Interface{Docket{}, FolioLine{}, Variant{}, Alpha{}, HidOvr{}, ProbeOpen{}} { // operations_node, part, rules, setting_resource, startprobe
+		rowsOf[reflect.TypeOf(s)] = "[" + allowRow + "]"
 	}
 	spyOf[reflect.TypeOf(Bond{})] = askSpy("bond")
 	spyOf[reflect.TypeOf(Cashbook{})] = askSpy("cashbook")
 	spyOf[reflect.TypeOf(Conduit{})] = askSpy("conduit")
 	spyOf[reflect.TypeOf(Wicket{})] = wicketSpy
+	spyOf[reflect.TypeOf(Folio{})] = folioSpy
+	spyOf[reflect.TypeOf(ProbeSaw{})] = func(_ context.Context, req Request) { // a request with no user that is not a visitor reached the table
+		if req.Actor == "" && !req.Anonymous {
+			probeSaw.Store(true)
+		}
+	}
 }

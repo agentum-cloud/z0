@@ -47,7 +47,7 @@ func force(t *testing.T, stdin string, args ...string) (code int, out, errOut st
 
 func sha(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:]) }
 
-// logRows is every row of z0_operator_log as one text of its columns, oldest first.
+// logRows is every row of z0_operator_log but the seed's as one text of its columns, oldest first.
 func logRows(t *testing.T) []string {
 	t.Helper()
 	ctx := context.Background()
@@ -56,7 +56,7 @@ func logRows(t *testing.T) []string {
 		t.Fatal(err)
 	}
 	defer func() { _ = c.Close(ctx) }()
-	rs, err := c.Query(ctx, `SELECT concat_ws('|', actor, kind, action, key, coalesce(old_digest,'-'), coalesce(new_digest,'-'), reason, coalesce(request_id,'-')) FROM z0_operator_log ORDER BY at, id`)
+	rs, err := c.Query(ctx, `SELECT concat_ws('|', actor, kind, action, key, coalesce(old_digest,'-'), coalesce(new_digest,'-'), reason, coalesce(request_id,'-')) FROM z0_operator_log WHERE action <> 'policy.seed' ORDER BY at, id`)
 	if err != nil {
 		t.Fatal(err)
 	}

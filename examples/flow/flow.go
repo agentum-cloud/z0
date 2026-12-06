@@ -51,7 +51,7 @@ func Verify(_ context.Context, token string) (z0.Principal, error) {
 // Order is a purchase order. Its status moves only by the moves below, in the order they allow.
 type Order struct{ z0.Schema }
 
-// Fields lists the fields of an order. A visitor reads the status only because Public says so.
+// Fields lists the fields of an order. A visitor reads the status only because a row of its table says so.
 func (Order) Fields() []z0.Field {
 	return []z0.Field{
 		z0.String("number").MaxLen(20),
@@ -72,21 +72,12 @@ func (Order) Moves() []z0.Move {
 	}
 }
 
-// Public is the key of a visitor: they may get one order (the status page), nothing else.
-func (Order) Public() []z0.Op { return []z0.Op{z0.OpGet} }
+// The rule of Order and Ledger is data: policy/seed.json, put in force at the first start (a visitor gets one order, by a row that reads
+// $request.anonymous; the clerk and the manager create, ship and cancel; the manager pays, never an order they created; the admin reopens;
+// the handlers' actor writes the receipt back and no other field). Clerk and Manager are named in the seed here only to keep the demo
+// short. An app of your own keeps who is who in a membership resource, so a person changes role without a deploy (docs/who-is-who.md).
 
-// The rule of Order and Ledger is data: policy/seed.json, put in force at the first start (a visitor gets one order; the clerk and the manager create,
-// ship and cancel; the manager pays, never an order they created; the admin reopens; the handlers' actor writes the receipt back and no other field).
-// Clerk and Manager are named in the seed here only to keep the demo short. An app of your own keeps who is who in a membership resource, so a
-// person changes role without a deploy (docs/who-is-who.md).
-
-// Policy is a stub: the declaration of Public() asks the resource for a Policy(), and the engine decides every request of the app. It refuses
-// everything, so an app that does not wire the engine has this resource closed.
-func (Order) Policy() z0.Rule {
-	return func(context.Context, z0.Reader, z0.Request) (z0.Decision, error) { return z0.Deny(), nil }
-}
-
-// Ledger is a resource with no Public: a visitor is refused at the door (401), though its row allows all.
+// Ledger is a resource whose rows never read $request.anonymous: a visitor is refused at the door (401), though a row allows all.
 type Ledger struct{ z0.Schema }
 
 // Fields lists the fields of a ledger entry.

@@ -356,10 +356,10 @@ func TestControlsOfEachActor(t *testing.T) {
 			}
 		}
 		if c, _ := e.do("", "GET", "/orders", ""); c != http.StatusUnauthorized {
-			t.Errorf("a visitor lists the orders: %d", c) // Public says get, not list
+			t.Errorf("a visitor lists the orders: %d", c) // the row says get, not list
 		}
 		if c, _ := e.do("", "GET", "/ledgers", ""); c != http.StatusUnauthorized {
-			t.Errorf("a visitor lists the ledgers, which declare no Public: %d", c)
+			t.Errorf("a visitor lists the ledgers, whose table has no visitor row: %d", c)
 		}
 		if c, _ := e.do(flow.Clerk, "GET", "/ledgers", ""); c != http.StatusOK {
 			t.Errorf("a clerk lists the ledgers: %d", c)

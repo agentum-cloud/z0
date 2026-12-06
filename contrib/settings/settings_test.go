@@ -4,7 +4,6 @@
 package settings_test
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -23,14 +22,16 @@ var probe = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _
 
 const aud = "https://api.test"
 
-// ungovernedOptions is the module's options and a source of rules that allows every request, with no policy engine: nothing judges a
-// confirm or a reject, so the Hook refuses them.
+// allowSetting is the table of the resource setting that admits every request: nothing else judges a confirm or a reject.
+const allowSetting = `[{"name":"allow-setting","resource":"setting","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],
+"default":{"effect":"deny"},"rows":[{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}]}}]`
+
+// ungovernedOptions is the module's options and a table of setting that allows every request.
 func ungovernedOptions() []z0.Option {
-	allow := func(context.Context, z0.Reader, z0.Request) (z0.Decision, error) { return z0.Allow(), nil }
-	return append(settings.Options(), z0.WithRules(func(string) z0.Rule { return allow }))
+	return append(settings.Options(), z0.WithSeed([]byte(allowSetting)))
 }
 
-// testOptions is the module's options and a source of rules that allows every request: the tests here are of the module's Hook (the bounds,
+// testOptions is the module's options and a table that allows every request: the tests here are of the module's Hook (the bounds,
 // the proposals, the redaction, the live read); who may do what is a policy's rows and is tested with contrib/policy.
 func testOptions() []z0.Option { return ungovernedOptions() }
 
