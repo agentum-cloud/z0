@@ -27,7 +27,7 @@ type retryCopy struct {
 
 var retryCopies = []retryCopy{
 	{"internal/postgres", []string{"run", "lostConn"}, ""},
-	{"contrib/identity", []string{"serializable", "once", "retryable", "conflict", "lostConn"}, ""},
+	{"contrib/identity", []string{"serializable", "serializableWithin", "once", "retryable", "conflict", "lostConn"}, ""}, // serializableWithin holds the loop: the start-up write gives it a longer budget
 }
 
 // load reads the named functions of the non-test files of c.dir by name, and fills c.budget with the value of its retryBudget.
