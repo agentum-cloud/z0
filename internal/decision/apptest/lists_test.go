@@ -7,13 +7,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/internal/decision"
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // The resources of the list tests (testdata/lists.sql): a folder tree by a self edge, a team tree by a join resource, the shares that name
@@ -31,17 +31,14 @@ func (Folder) Edges() []z0.Edge {
 	return []z0.Edge{z0.To("parent", Folder{}).Optional().Ref("children")}
 }
 func (Folder) Indexes() []z0.Index { return []z0.Index{z0.Fields("name")} } // locked counts by `name eq`, the conjunct that narrows
-func (Folder) Policy() z0.Rule     { return recRule("folder") }
 
 func (Team) Fields() []z0.Field { return []z0.Field{z0.String("name").MaxLen(20)} }
-func (Team) Policy() z0.Rule    { return recRule("team") }
 
 func (TeamLink) Fields() []z0.Field { return nil }
 func (TeamLink) Edges() []z0.Edge {
 	return []z0.Edge{z0.To("child", Team{}), z0.To("parent", Team{}).Ref("child_links")}
 }
 func (TeamLink) Indexes() []z0.Index { return []z0.Index{z0.Unique("child", "parent")} } // a path with a key walks a unique pair
-func (TeamLink) Policy() z0.Rule     { return recRule("team_link") }
 
 // Transfer has two edges to one resource and no unique pair: an event, which a path with a key may not walk.
 type Transfer struct{ z0.Schema }
@@ -55,13 +52,11 @@ func (Share) Fields() []z0.Field { return []z0.Field{z0.String("who").MaxLen(20)
 func (Share) Edges() []z0.Edge {
 	return []z0.Edge{z0.To("folder", Folder{}).Optional(), z0.To("team", Team{}).Optional()}
 }
-func (Share) Policy() z0.Rule { return recRule("share") }
 
 func (Paper) Fields() []z0.Field { return []z0.Field{z0.String("title").MaxLen(20)} }
 func (Paper) Edges() []z0.Edge {
 	return []z0.Edge{z0.To("folder", Folder{}).Optional(), z0.To("team", Team{}).Optional()}
 }
-func (Paper) Policy() z0.Rule { return recRule("paper") }
 
 func listSchemas() []z0.Interface {
 	return []z0.Interface{Folder{}, Team{}, TeamLink{}, Share{}, Paper{}}
@@ -185,48 +180,43 @@ func TestListsValuesAndPathAreJudgedOnBothStores(t *testing.T) {
 	doc := Checked(t, cat, "paper", paperTable())
 	for _, store := range []string{"memory", "postgres"} {
 		t.Run(store, func(t *testing.T) {
-			opts := []z0.Option{z0.WithAuth(itemAud, recVerify, "https://idp.test")}
+			opts := []z0.Option{z0.WithAuth(itemAud, recVerify, "https://idp.test"), z0.WithDecisionTables([]string{worldOwner}),
+				seedAllow("folder", "team", "team_link", "share", "paper")}
 			if store == "memory" {
 				opts = append(opts, z0.InMemory())
 			} else {
 				itemDBWith(t, "testdata/lists.sql")
 			}
-			app, err := z0.New(listSchemas(), opts...)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(app.Close)
-			ts := httptest.NewServer(app)
-			t.Cleanup(ts.Close)
-			for _, res := range []string{"folder", "team", "team_link", "share", "paper"} {
-				recRules.Store(res, z0.Rule(recAllow))
-			}
-			d := seedLists(&World{T: t, url: ts.URL, Cat: cat})
+			w := serve(t, listSchemas(), opts...)
+			d := seedLists(w)
 			c := decision.Compile(cat, cat.Resources["paper"], doc)
 			if len(HealthOf(c)) != 0 {
 				t.Fatal(HealthOf(c))
 			}
+			w.Put("paper", paperTable())
 			var evaled []string // what Eval allows, asked inside the transaction of each list
-			recRules.Store("paper", z0.Rule(func(ctx context.Context, rd z0.Reader, req z0.Request) (z0.Decision, error) {
-				if req.Op == "list" {
-					recs, err := rd.List("paper", 100)
-					if err != nil {
-						return z0.Deny(), err
-					}
-					evaled = nil
-					for _, rec := range recs {
-						a, err := doc.Eval(cat, rd, req, decision.Credential{}, rec)
+			w.Spy("paper", func(next model.Rule) model.Rule {
+				return func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
+					if req.Op == "list" {
+						recs, err := rd.List("paper", 100)
 						if err != nil {
-							return z0.Deny(), fmt.Errorf("eval: %v", err)
+							return model.Deny(), err
 						}
-						if a.Allow {
-							evaled = append(evaled, fmt.Sprint(rec["title"]))
+						evaled = nil
+						for _, rec := range recs {
+							a, err := doc.Eval(cat, rd, req, decision.Credential{}, rec)
+							if err != nil {
+								return model.Deny(), fmt.Errorf("eval: %v", err)
+							}
+							if a.Allow {
+								evaled = append(evaled, fmt.Sprint(rec["title"]))
+							}
 						}
+						slices.Sort(evaled)
 					}
-					slices.Sort(evaled)
+					return next(ctx, rd, req)
 				}
-				return RuleOf(c)(ctx, rd, req)
-			}))
+			})
 			d.sees("the reference", "ann", "mid", "open", "top")
 			same(t, "Eval", evaled, "mid", "open", "top")
 			d.judged()

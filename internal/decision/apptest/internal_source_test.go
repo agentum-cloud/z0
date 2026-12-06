@@ -148,5 +148,5 @@ func TestARecordFieldCanBeComparedWithRequestHandler(t *testing.T) {
 // refuses is whether the table denies the request outright: no row allows it, or a deny row fires on the request alone.
 func refuses(c *decision.Plan, req z0.Request) bool {
 	d, _, _ := c.Decide(req, decision.Credential{})
-	return reflect.DeepEqual(d, z0.Deny())
+	return !d.Allowed
 }

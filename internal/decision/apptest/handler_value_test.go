@@ -92,7 +92,7 @@ func TestTheEvaluatorAndTheCompiledDecisionAgreeOnTheHandler(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var want z0.Decision
+		var want decision.Answer
 		switch h {
 		case "flow":
 			want, _, _ = byNameC.Decide(via(h), decision.Credential{})

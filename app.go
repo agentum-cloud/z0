@@ -138,12 +138,11 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 	if err := c.check(rs); err != nil {
 		return nil, err
 	}
-	if c.rules == nil && !c.decisions.Tables { // before the judge wraps every resource: with no Policy and no tables wired, closed
+	if !c.decisions.Tables { // no tables wired: every resource is closed
 		closedNote(plurals(rs), stderr)
 	}
 	rs = c.judged(rs)
-	rs = c.withRules(rs)
-	rs = c.hideStale(withPathDepth(guardReads(c.spied(closeUnruled(rs)))))
+	rs = c.hideStale(withPathDepth(c.spied(rs)))
 	ers := rs // the resources with the tables of the handlers, which only the API serves
 	if len(c.handlers) > 0 {
 		var err error

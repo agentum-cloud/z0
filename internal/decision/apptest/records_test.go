@@ -8,10 +8,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"reflect"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/agentum-cloud/z0"
@@ -34,7 +32,6 @@ func (Note) Edges() []z0.Edge { return []z0.Edge{z0.To("owner", Seat{}).Optional
 func (Note) Moves() []z0.Move {
 	return []z0.Move{z0.MoveTo("publish", "stage", "published").From("draft")}
 }
-func (Note) Policy() z0.Rule { return recRule("note") }
 
 type Seat struct{ z0.Schema }
 
@@ -44,25 +41,13 @@ func (Seat) Fields() []z0.Field {
 		z0.String("delegate").MaxLen(40).Optional(), z0.Time("delegate_ends").Optional()}
 }
 func (Seat) Indexes() []z0.Index { return []z0.Index{z0.Fields("team_id")} } // the seats of the record's team, read by the tables
-func (Seat) Policy() z0.Rule     { return recRule("seat") }
-
-var recRules sync.Map // resource name -> z0.Rule
-
-func recRule(name string) z0.Rule {
-	return func(ctx context.Context, rd z0.Reader, req z0.Request) (z0.Decision, error) {
-		if r, ok := recRules.Load(name); ok {
-			return r.(z0.Rule)(ctx, rd, req)
-		}
-		return z0.Deny(), nil
-	}
-}
-
-func recAllow(context.Context, z0.Reader, z0.Request) (z0.Decision, error) { return z0.Allow(), nil }
 
 func recVerify(_ context.Context, tok string) (z0.Principal, error) {
 	p := z0.Principal{Actor: tok, Kind: z0.KindPerson, Audience: []string{itemAud, itemAud + "/mcp"}}
 	switch tok {
-	case "mona", "ann", "bob":
+	case worldOwner:
+		p.Scopes = ownerScopes
+	case "mona", "bob":
 	case "viabot": // mona, through an agent
 		p.Actor, p.Via = "mona", "bot"
 	default:
@@ -75,26 +60,13 @@ func recVerify(_ context.Context, tok string) (z0.Principal, error) {
 
 func newRecWorld(t *testing.T, store string) *World {
 	t.Helper()
-	opts := []z0.Option{z0.WithAuth(itemAud, recVerify, "https://idp.test")}
+	opts := []z0.Option{z0.WithAuth(itemAud, recVerify, "https://idp.test"), z0.WithDecisionTables([]string{worldOwner}), seedAllow("note", "seat")}
 	if store == "memory" {
 		opts = append(opts, z0.InMemory())
 	} else {
 		itemDBWith(t, "testdata/records.sql")
 	}
-	app, err := z0.New([]z0.Interface{Note{}, Seat{}}, opts...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(app.Close)
-	ts := httptest.NewServer(app)
-	t.Cleanup(ts.Close)
-	cat, err := appOf([]z0.Interface{Note{}, Seat{}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	recRules.Store("seat", z0.Rule(recAllow))
-	recRules.Store("note", z0.Rule(recAllow))
-	return &World{T: t, url: ts.URL, Cat: cat}
+	return serve(t, []z0.Interface{Note{}, Seat{}}, opts...)
 }
 
 // teamRow lets an active seat of the record's own team do the actions.
@@ -103,11 +75,12 @@ const teamRow = `{"field":"$request.action","in":["get","list","create","update"
 
 func (w *World) installNotes(rows ...string) *decision.Plan {
 	w.T.Helper()
-	c := decision.PlanOf(w.Cat, "note", []byte(TableJSON("", rows...)))
+	doc := TableJSON("", rows...)
+	c := decision.PlanOf(w.Cat, "note", []byte(doc))
 	if len(HealthOf(c)) != 0 {
 		w.T.Fatalf("health: %v", HealthOf(c))
 	}
-	recRules.Store("note", RuleOf(c))
+	w.Put("note", doc)
 	return c
 }
 
@@ -281,7 +254,7 @@ func TestRecordsAWriteJudgesTheNewRecordAndTheOldOne(t *testing.T) {
 			if c := status("POST", "/notes/"+n1+"/restore", ``); c != 200 {
 				t.Fatalf("restore in her team: %d", c)
 			}
-			recRules.Store("note", z0.Rule(recAllow))
+			w.Put("note", allowAllTable)
 			w.Call("ann", "DELETE", "/notes/"+n5, ``)
 			w.installNotes(RowJSON("members", "allow", teamRow))
 			if c := status("POST", "/notes/"+n5+"/restore", ``); c == 200 {
@@ -336,7 +309,7 @@ func TestRecordsADirectActorIsOneWhoseChainIsEmpty(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return reflect.DeepEqual(d, z0.Allow()) // no record cell: the answer is all or nothing
+		return d.Allowed && d.All // no record cell: the answer is all or nothing
 	}
 	direct := build("allow", `{"field":"$actor.direct","eq":true}`)
 	indirect := build("allow", `{"field":"$actor.direct","eq":false}`)
@@ -359,7 +332,7 @@ func TestRecordsADirectActorIsOneWhoseChainIsEmpty(t *testing.T) {
 	// a deny row on "not direct" fires on no actor too (NULL fires a deny)
 	deny := build("deny", `{"field":"$actor.direct","eq":false}`)
 	d, _, _ := deny.Decide(z0.Request{Resource: "note", Op: z0.OpGet}, decision.Credential{})
-	if reflect.DeepEqual(d, z0.Allow()) {
+	if d.Allowed && d.All {
 		t.Error("a deny row on direct eq false lets the request with no actor through")
 	}
 }

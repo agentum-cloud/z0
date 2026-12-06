@@ -19,7 +19,7 @@ import (
 
 // Schema is embedded in the struct that declares one resource; the struct's name is the resource's name. It declares fields with a
 // method Fields() []Field, may name its plural with Plural() string, and may declare references to other resources with
-// Edges() []Edge, unique constraints over several fields with Indexes() []Index, and a policy with Policy() Rule. A method
+// Edges() []Edge and unique constraints over several fields with Indexes() []Index. What a resource lets an actor do is its permission table, never a method (a schema with Policy(), ReadGuard() or Public() does not start). A method
 // Writers() bool that returns true makes the table keep the set of actors that wrote each record (Request.Writers), a method
 // Unstored() bool that returns true declares a resource with no table, no route, no OpenAPI path and no /mcp reach, asked only through
 // [Allowed] and judged by its permission table (none in force: closed), a method Immutable() bool that returns true declares a
@@ -185,26 +185,9 @@ func resourceOf(s Interface) (model.Resource, where, error) {
 		}
 		r.Fields = append(r.Fields, mf)
 	}
-	if p, ok := v.(interface{ Policy() Rule }); ok {
-		r.Policy = p.Policy()
-		if r.Policy == nil {
-			errs = append(errs, w.at("", fmt.Sprintf("resource %q: Policy() returned no rule", r.Name)))
-		}
-	}
-	if p, ok := v.(interface{ ReadGuard() Rule }); ok {
-		if r.ReadGuard = p.ReadGuard(); r.ReadGuard == nil {
-			errs = append(errs, w.at("", fmt.Sprintf("resource %q: ReadGuard() returned no rule", r.Name)))
-		}
-	}
-	if p, ok := v.(interface{ Public() []Op }); ok {
-		r.Public = slices.Clone(p.Public())
-		if len(r.Public) == 0 {
-			errs = append(errs, w.at("", fmt.Sprintf("resource %q: Public() names no operation: drop the method, or name OpGet, OpList or both", r.Name)))
-		}
-		for _, op := range r.Public {
-			if op != OpGet && op != OpList {
-				errs = append(errs, w.at("", fmt.Sprintf("resource %q: Public() names %v: a visitor may only read, so OpGet and OpList are the only operations allowed", r.Name, op)))
-			}
+	for _, m := range []string{"Policy", "ReadGuard", "Public"} { // the Go rule surface is gone: the table of a resource is its one judge
+		if _, found := reflect.TypeOf(v).MethodByName(m); found {
+			errs = append(errs, w.at("", fmt.Sprintf("resource %q: %s() is no longer read: write a permission table for %s (docs/policy.md) and drop the method", r.Name, m, r.Name)))
 		}
 	}
 	if h, ok := v.(interface{ HighImpact() []Op }); ok {
@@ -293,9 +276,6 @@ var optionalMethods = []struct {
 }{
 	{"Plural", "Plural() string", hasMethod[interface{ Plural() string }]},
 	{"Edges", "Edges() []z0.Edge", hasMethod[interface{ Edges() []Edge }]},
-	{"Policy", "Policy() z0.Rule", hasMethod[interface{ Policy() Rule }]},
-	{"ReadGuard", "ReadGuard() z0.Rule", hasMethod[interface{ ReadGuard() Rule }]},
-	{"Public", "Public() []z0.Op", hasMethod[interface{ Public() []Op }]},
 	{"HighImpact", "HighImpact() []z0.Op", hasMethod[interface{ HighImpact() []Op }]},
 	{"Writers", "Writers() bool", hasMethod[interface{ Writers() bool }]},
 	{"Unstored", "Unstored() bool", hasMethod[interface{ Unstored() bool }]},

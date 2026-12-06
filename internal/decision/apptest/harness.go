@@ -20,6 +20,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -28,12 +29,18 @@ import (
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/internal/decision"
 	"github.com/agentum-cloud/z0/internal/decision/fixture"
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // assemble is z0.New of schemas and opts, with the judge the root built for the app (nil when it failed before).
 func assemble(schemas []z0.Interface, opts ...z0.Option) (*z0.App, *decision.Judge, error) {
+	return assembleAround(nil, schemas, opts...)
+}
+
+// assembleAround is assemble with around (nil for none) wrapped around the rule the judge gives each resource ([decision.Judge.Around]).
+func assembleAround(around func(string, model.Rule) model.Rule, schemas []z0.Interface, opts ...z0.Option) (*z0.App, *decision.Judge, error) {
 	var j *decision.Judge
-	decision.Assembled = func(built *decision.Judge) { j = built }
+	decision.Assembled = func(built *decision.Judge) { j, built.Around = built, around }
 	defer func() { decision.Assembled = nil }()
 	app, err := z0.New(schemas, opts...)
 	return app, j, err
@@ -269,7 +276,9 @@ const itemAud = "https://items.test"
 func itemVerify(_ context.Context, tok string) (z0.Principal, error) {
 	p := z0.Principal{Actor: tok, Kind: z0.KindPerson, Scopes: []string{"items:read", "items:create", "items:update", "items:delete", "items:submit"}, Audience: []string{itemAud}}
 	switch tok {
-	case "ann", "bob", "cat":
+	case worldOwner:
+		p.Scopes = append(p.Scopes, ownerScopes...)
+	case "bob", "cat":
 	case "bot":
 		p.Kind = z0.KindAgent
 	case "svc":
@@ -286,6 +295,66 @@ type World struct {
 	url  string
 	Cat  decision.App
 	Recs []map[string]any // the records as the store holds them (Record form)
+
+	decisions map[string]string // the id of the decision of each resource a table was put for
+	spies     *Spies
+}
+
+// Spies wrap the rule the judge gives a resource: a test asks the reference evaluator inside the transaction of each request, beside the
+// compiled table (the judge's own rule, which the spy calls and answers with).
+type Spies struct{ m sync.Map } // resource -> func(next model.Rule) model.Rule
+
+// Around is the [decision.Judge.Around] of an app whose resources the spies wrap.
+func (s *Spies) Around(resource string, rule model.Rule) model.Rule {
+	return func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
+		if w, ok := s.m.Load(resource); ok {
+			return w.(func(model.Rule) model.Rule)(rule)(ctx, rd, req)
+		}
+		return rule(ctx, rd, req)
+	}
+}
+
+// Spy has wrap asked beside the rule of res from now on (nil: no more); wrap gets the judge's rule and returns the one that answers.
+func (w *World) Spy(res string, wrap func(next model.Rule) model.Rule) {
+	if wrap == nil {
+		w.spies.m.Delete(res)
+		return
+	}
+	w.spies.m.Store(res, wrap)
+}
+
+// serve is z0.New of schemas and opts served by httptest, with the spies of the world it returns; the catalogue is the app's.
+func serve(t *testing.T, schemas []z0.Interface, opts ...z0.Option) *World {
+	t.Helper()
+	w := &World{T: t, spies: &Spies{}}
+	app, _, err := assembleAround(w.spies.Around, schemas, opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+	ts := httptest.NewServer(app)
+	t.Cleanup(ts.Close)
+	if w.Cat, err = appOf(schemas); err != nil {
+		t.Fatal(err)
+	}
+	w.url = ts.URL
+	return w
+}
+
+// worldOwner owns the tables of a world: the token "ann" holds the scopes of the decision resources besides those of items.
+const worldOwner = "ann"
+
+// ownerScopes are the scopes the owner of a world's tables holds to put one in force: read the decision, create a version, activate it.
+var ownerScopes = []string{"decisions:read", "decision_versions:read", "decision_versions:create", "decision_versions:activate"}
+
+// seedAllow is the option that has every request of the resources res allowed when a world starts, and a decision for each, which Put finds.
+func seedAllow(res ...string) z0.Option {
+	var ts []map[string]any
+	for _, r := range res {
+		ts = append(ts, map[string]any{"name": "allow-" + r, "resource": r, "table": json.RawMessage(allowAllTable)})
+	}
+	b, _ := json.Marshal(ts)
+	return z0.WithSeed(b)
 }
 
 // NewWorld makes the app over the store "memory" or "postgres" (skipped when no PostgreSQL answers).
@@ -294,24 +363,13 @@ func NewWorld(t *testing.T, store string) *World { return newWorldWith(t, store,
 // newWorldWith is newWorld with a verifier of its own (the principals a test draws).
 func newWorldWith(t *testing.T, store string, verify z0.Verifier) *World {
 	t.Helper()
-	opts := []z0.Option{z0.WithAuth(itemAud, verify, "https://idp.test"), z0.WithAnonymous()}
+	opts := []z0.Option{z0.WithAuth(itemAud, verify, "https://idp.test"), z0.WithAnonymous(), z0.WithDecisionTables([]string{worldOwner}), seedAllow("item")}
 	if store == "memory" {
 		opts = append(opts, z0.InMemory())
 	} else {
 		itemDB(t)
 	}
-	app, err := z0.New([]z0.Interface{fixture.Item{}}, opts...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(app.Close)
-	ts := httptest.NewServer(app)
-	t.Cleanup(ts.Close)
-	cat, err := appOf([]z0.Interface{fixture.Item{}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return &World{T: t, url: ts.URL, Cat: cat}
+	return serve(t, []z0.Interface{fixture.Item{}}, opts...)
 }
 
 //go:embed testdata/fixture.sql
@@ -388,7 +446,7 @@ func (w *World) Call(tok, method, path, body string, hdr ...string) (int, []byte
 // holds them.
 func (w *World) Seed(creators []string, bodies []string) {
 	w.T.Helper()
-	fixture.Set(func(context.Context, z0.Reader, z0.Request) (z0.Decision, error) { return z0.Allow(), nil })
+	w.Put("item", allowAllTable)
 	for i, b := range bodies {
 		if code, out := w.Call(creators[i], "POST", "/items", b); code != 201 {
 			w.T.Fatalf("seed %s: %d %s", b, code, out)
@@ -418,35 +476,60 @@ func (w *World) fetch(tok string) []map[string]any {
 	return page.Items
 }
 
-// Install compiles the table of the fixture resource against the catalogue and makes its plan the rule of the resource.
+// Install puts the table of the fixture resource in force the way an owner does (S32 ruling 1): a new version of its decision, activated,
+// through the app's own API. It returns the plan the table compiles to against the catalogue; a table the catalogue closes is put in force
+// as the one row that denies every request, which is what a closed plan answers.
 func (w *World) Install(doc string) *decision.Plan { return w.installIn(w.Cat, doc) }
 
-// installIn is install against another catalogue than the running one (a release that changed or lost a field).
+// closedTable denies every request.
+var closedTable = TableJSON("", RowJSON("closed", "deny", `{"field":"$request.action","ne":null}`))
+
+// allowAllTable allows every request.
+var allowAllTable = TableJSON("", RowJSON("all", "allow", `{"field":"$request.action","ne":null}`))
+
+// installIn is Install against another catalogue than the running one (a release that changed or lost a field).
 func (w *World) installIn(cat decision.App, doc string) *decision.Plan {
 	w.T.Helper()
 	c := decision.PlanOf(cat, "item", []byte(doc))
-	fixture.Set(RuleOf(c))
+	if c.Closed != "" {
+		doc = closedTable
+	}
+	w.Put("item", doc)
 	return c
 }
 
-// RuleOf is the rule of a plan, as the judge asks it: a closed plan denies every request.
-func RuleOf(p *decision.Plan) z0.Rule {
-	return func(ctx context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
-		if p.Closed != "" {
-			return z0.Deny(), nil
+// Put makes the table doc of res the one in force: a version of the decision of res, activated, called as ann (the owner of the world's
+// tables). A refusal of the save fails the test.
+func (w *World) Put(res, doc string) {
+	w.T.Helper()
+	call := func(method, path, body, match string) map[string]any {
+		w.T.Helper()
+		hdr := []string{}
+		if match != "" {
+			hdr = append(hdr, "If-Match", match)
 		}
-		d, _, err := p.Decide(req, credentialFrom(ctx))
-		return d, err
+		code, out := w.Call("ann", method, path, body, hdr...)
+		if code/100 != 2 {
+			w.T.Fatalf("put %s: %s %s: %d %s\n%s", res, method, path, code, out, doc)
+		}
+		var m map[string]any
+		_ = json.Unmarshal(out, &m)
+		return m
 	}
-}
-
-// credentialFrom is the credential of the principal of ctx, as the root's judge reads it; the zero Credential without one.
-func credentialFrom(ctx context.Context) decision.Credential {
-	p, ok := z0.PrincipalFrom(ctx)
+	if w.decisions == nil {
+		w.decisions = map[string]string{}
+	}
+	id, ok := w.decisions[res]
 	if !ok {
-		return decision.Credential{}
+		items, _ := call("GET", "/decisions?resource="+res, "", "")["items"].([]any)
+		if len(items) != 1 {
+			w.T.Fatalf("the decision of %s: %v", res, items)
+		}
+		id, _ = items[0].(map[string]any)["id"].(string)
+		w.decisions[res] = id
 	}
-	return decision.CredentialOf(p.Scopes, p.Claims)
+	v, _ := call("POST", "/decision_versions", `{"decision_id":"`+id+`","table":`+doc+`}`, "")["id"].(string)
+	call("POST", "/decision_versions/"+v+"/activate", "", `"1"`)
 }
 
 // Checked is the table raw of res as the save check reads it; a fault fails the test.
@@ -508,13 +591,18 @@ func (w *World) visible(tok string) []string {
 		w.T.Fatalf("list as %q: %d %s", tok, code, out)
 	}
 	var page struct {
-		Items []struct{ Label string } `json:"items"`
+		Items []struct{ ID, Label string } `json:"items"`
 	}
 	if err := json.Unmarshal(out, &page); err != nil {
 		w.T.Fatal(err)
 	}
 	ls := []string{}
 	for _, it := range page.Items {
+		// a list shows the fields a get would (the field mask): a table that allows a list alone lists the records and no field of them, so
+		// the record is named by the label the store holds
+		if i := slices.IndexFunc(w.Recs, func(r map[string]any) bool { return r["id"] == it.ID }); it.Label == "" && i >= 0 {
+			it.Label, _ = w.Recs[i]["label"].(string)
+		}
 		ls = append(ls, it.Label)
 	}
 	slices.Sort(ls)

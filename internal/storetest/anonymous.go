@@ -13,10 +13,10 @@ import (
 	"github.com/agentum-cloud/z0/internal/rest"
 )
 
-// runAnonymousAPI: a visitor (no token) reads what Public lists and what the rule allows, on both stores: the published articles, not
-// a draft (a 404, as an absent id), and nothing of a resource with no Public even when its rule allows everyone; a write is a 401.
+// runAnonymousAPI: a visitor (no token) reads what the rule allows, on both stores: the published articles, not a draft (a 404, as an
+// absent id), and nothing of a resource whose rule refuses a visitor; a write is a 401.
 func runAnonymousAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
-	article := model.Resource{Name: "article", Plural: "articles", Public: []model.Op{model.OpGet, model.OpList}, Fields: []model.Field{
+	article := model.Resource{Name: "article", Plural: "articles", Fields: []model.Field{
 		{Name: "title", Type: model.String, MaxLength: 50, Optional: true},
 		{Name: "status", Type: model.String, MaxLength: 20, Filter: true, Optional: true},
 		{Name: "author", Type: model.String, MaxLength: 20, Filter: true, Optional: true},
@@ -30,7 +30,12 @@ func runAnonymousAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) mo
 		return model.Allow(), nil
 	}}
 	memo := model.Resource{Name: "memo", Plural: "memos", Fields: []model.Field{{Name: "text", Type: model.String, MaxLength: 50, Optional: true}},
-		Policy: func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Allow(), nil }}
+		Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+			if req.Anonymous {
+				return model.Deny(), nil
+			}
+			return model.Allow(), nil
+		}}
 	rs := model.Link([]model.Resource{article, memo})
 	h, err := rest.Handler(rs, mk(t, rs))
 	if err != nil {

@@ -5,6 +5,7 @@ package z0
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"unicode"
@@ -14,8 +15,7 @@ import (
 )
 
 // The decision tables are core resources of every app: a decision, the versions of its table and the approvals of a version. The
-// permission table in force of a resource judges it (internal/decision); a resource with none is judged by its own Policy until the
-// Go rules are gone, and a resource with neither is closed. Their hooks are the judge's, set at assembly.
+// permission table in force of a resource judges it (internal/decision); a resource with none is closed. Their hooks are the judge's, set at assembly.
 
 // decision is one decision table kept as records; with a resource it is the permission table of that resource, one per resource. The
 // table itself is the content of its versions.
@@ -115,8 +115,8 @@ func WithSeed(data []byte) Option {
 	return func(c *config) { c.decisions.Seed, c.decisions.Tables = data, true }
 }
 
-// judged is rs with core's judge: the hooks of the three decision resources and the evaluate row of decision, and the judge as the rule
-// source unless the app gives one ([WithRules]).
+// judged is rs with core's judge: the hooks of the three decision resources and the evaluate row of decision, and the judge as the one rule of every resource: with no table in
+// force a resource is closed.
 func (c *config) judged(rs []model.Resource) []model.Resource {
 	j := dec.New(rs, dec.Core{
 		Credential: func(ctx context.Context) (dec.Credential, bool) {
@@ -139,8 +139,16 @@ func (c *config) judged(rs []model.Resource) []model.Resource {
 	if dec.Assembled != nil {
 		dec.Assembled(j)
 	}
-	if c.rules == nil {
-		c.rules = j.Rules
+	out := j.Hooks(rs)
+	for i := range out {
+		rule := j.Rules(out[i].Name)
+		out[i].Policy = func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
+			d, err := rule(ctx, rd, req)
+			if errors.Is(err, dec.ErrUngoverned) { // no table in force: the resource is closed
+				return model.Deny(), nil
+			}
+			return d, err
+		}
 	}
-	return j.Hooks(rs)
+	return out
 }

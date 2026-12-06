@@ -9,4 +9,5 @@ import (
 	"github.com/agentum-cloud/z0/internal/decision/fixture"
 )
 
-func main() { z0.Run([]z0.Interface{fixture.Item{}}) }
+// The tables are wired, as the worlds of the tests wire them: the seed of the first tables writes the operator log.
+func main() { z0.Run([]z0.Interface{fixture.Item{}}, z0.WithDecisionTables(nil)) }

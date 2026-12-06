@@ -22,7 +22,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/condition"
 	"github.com/agentum-cloud/z0/internal/decision"
 	"github.com/agentum-cloud/z0/internal/decision/apptest"
-	"github.com/agentum-cloud/z0/internal/decision/fixture"
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // shuffled writes the same rows in another order (a key names a row by its position).
@@ -44,9 +44,9 @@ func propAgrees(t *testing.T, store string, trials int) {
 	used, mixed := 0, 0
 	skipped := map[string]int{}
 	wr := &writeTally{}
-	all := w.Install(apptest.TableJSON("", apptest.RowJSON("all", "allow", "")))
+	w.Install(apptest.TableJSON("", apptest.RowJSON("all", "allow", "")))
 	allDoc := apptest.Checked(t, w.Cat, "item", apptest.TableJSON("", apptest.RowJSON("all", "allow", "")))
-	writesAgree(w, rng, allDoc, all, wr, -1, "")
+	writesAgree(w, rng, allDoc, wr, -1, "")
 	if wr.denied != 0 || wr.allowed == 0 {
 		t.Fatalf("a document that allows every request: %d writes allowed, %d denied", wr.allowed, wr.denied)
 	}
@@ -68,7 +68,7 @@ func propAgrees(t *testing.T, store string, trials int) {
 			}
 			ed := apptest.Checked(t, w.Cat, "item", text)
 			if order == 0 && trial%2 == 0 {
-				writesAgree(w, rng, ed, c, wr, trial, text)
+				writesAgree(w, rng, ed, wr, trial, text)
 			}
 			for _, tok := range []string{"ann", "bob", "cat", "bot", "svc", ""} {
 				var want []string
@@ -124,7 +124,11 @@ func TestCompileAgreesWithEvalOnRandomTablesPostgreSQL(t *testing.T) { propAgree
 
 type writeTally struct{ allowed, denied int }
 
-var allowAll z0.Rule = func(context.Context, z0.Reader, z0.Request) (z0.Decision, error) { return z0.Allow(), nil }
+// allowAll lets every request through in place of the table in force: a spy of the world, for the records a trial writes by creators its
+// table may refuse (the table itself is put in force through the API, as everywhere).
+func allowAll(model.Rule) model.Rule {
+	return func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Allow(), nil }
+}
 
 // item is a fresh record of the store and the actors that wrote it, as the rule is asked of it.
 type item struct {
@@ -147,15 +151,15 @@ func (it *item) wrote(tok string, set map[string]any) {
 	}
 }
 
-// create makes a record with every request allowed (a record of its own, so a write that deletes it spoils no other), then puts the
-// compiled rule back.
-func create(w *apptest.World, rng *rand.Rand, c *decision.Plan) *item {
+// create makes a record with every request allowed (a record of its own, so a write that deletes it spoils no other), then the table in
+// force judges again.
+func create(w *apptest.World, rng *rand.Rand) *item {
 	w.T.Helper()
 	_, bodies := apptest.RandomRecords(rng, 1)
 	cr := []string{"ann", "bob", "cat", "bot"}[rng.IntN(4)]
-	fixture.Set(allowAll)
+	w.Spy("item", allowAll)
 	code, out := w.Call(cr, "POST", "/items", bodies[0])
-	fixture.Set(apptest.RuleOf(c))
+	w.Spy("item", nil)
 	if code != 201 {
 		w.T.Fatalf("create: %d %s", code, out)
 	}
@@ -170,7 +174,7 @@ func create(w *apptest.World, rng *rand.Rand, c *decision.Plan) *item {
 
 // writesAgree asks the rule of a patch, a move, a delete and a batch of a patch, as each person, agent and service, on records of their own,
 // and compares the answer with Eval: a write is allowed when the rows allow the record before it and the record it leaves.
-func writesAgree(w *apptest.World, rng *rand.Rand, ed decision.Table, c *decision.Plan, tally *writeTally, trial int, text string) {
+func writesAgree(w *apptest.World, rng *rand.Rand, ed decision.Table, tally *writeTally, trial int, text string) {
 	w.T.Helper()
 	merge := []string{"Content-Type", "application/merge-patch+json"}
 	for _, tok := range []string{"ann", "bob", "cat", "bot", "svc"} {
@@ -206,14 +210,14 @@ func writesAgree(w *apptest.World, rng *rand.Rand, ed decision.Table, c *decisio
 				tally.denied++
 			}
 		}
-		it := create(w, rng, c)
+		it := create(w, rng)
 		code, _ := w.Call(tok, "PATCH", "/items/"+it.id(), `{"label":"p"}`, append([]string{"If-Match", `"` + it.version() + `"`}, merge...)...)
 		check("a patch", code, z0.OpPatch, "", it, map[string]any{"label": "p"})
 		code, _ = w.Call(tok, "POST", "/items/"+it.id()+"/submit", `{}`, "If-Match", `"`+it.version()+`"`)
 		check("the move submit", code, z0.OpPatch, "submit", it, map[string]any{"stage": "review"})
 		code, _ = w.Call(tok, "DELETE", "/items/"+it.id(), "", "If-Match", `"`+it.version()+`"`)
 		check("a delete", code, z0.OpDelete, "", it, nil)
-		b := create(w, rng, c)
+		b := create(w, rng)
 		code, _ = w.Call(tok, "POST", "/batch", fmt.Sprintf(`{"operations":[{"resource":"items","op":"patch","id":%q,"if_match":%s,"body":{"label":"q"}}]}`, b.id(), b.version()))
 		check("a batch of a patch", code, z0.OpPatch, "", b, map[string]any{"label": "q"})
 	}
