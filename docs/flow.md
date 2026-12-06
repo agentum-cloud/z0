@@ -73,7 +73,8 @@ effect is made once. A refused call is an incident, with the steps already done 
 - The wait is made and its first look is taken in one SERIALIZABLE transaction: a record approved before the run reached the wait is seen at
   once, and a write at the same moment makes the database abort one side and the retry see the other.
 - It waits on the **state** of the record, not on the event: an approval taken back before the run woke does not move it. A condition that
-  cannot be computed (a field that is NULL) is "not yet"; the deadline ends it.
+  cannot be computed (a field that is NULL) is "not yet"; the deadline ends it. The record is read as the flow's account reads it (its get, with
+  the `fields` of its rows): a field hidden from the flow is as NULL to `until`, so the wait goes on to its deadline.
 - **One exit.** The wait ends `matched` or `timeout` in a transaction that reads the record and the database's clock again, from `waiting`
   only: a timer that comes late, an event sent again and a timeout racing an approval change nothing. `timeout` is written only when `until` is
   not true then. After `matched` the row of the next call is made, so the window of its key starts at the first send, not at the wait.
@@ -82,8 +83,9 @@ effect is made once. A refused call is an incident, with the steps already done 
   at most. A write that leaves no event (a `Part` child's bump of its parent) is seen within P.
 - **A timeout is an incident** (`wait_timeout`, kept on the step of the wait); nothing after the wait is sent. The deadline is absolute:
   `timeout` or `z0.flow.wait_timeout` (default 7 days) from the moment of entering, at most 90 days. A record deleted, or no longer readable by
-  the flow's account, while the run waits ends the wait `gone` and the run in an incident `wait_record_gone`; one the account cannot read when
-  the wait is made is `wait_read_refused`.
+  the flow's account, while the run waits ends the wait `gone` (`ended_code` says `wait_record_gone` for a record that is not there and
+  `wait_read_refused` for one the account may not read), and the run in an incident with that code; one the account cannot read when the wait is
+  made is `wait_read_refused` too.
 - **The chain.** A run's `$actor.via` is the whole chain it acts through: the accounts its starter acted through (`started_via`: an agent acting
   for a person is `{actor: person, via: agent}`, so both are in it), then the starter (`started_by`, the actor of the write). A flow started by
   another flow's write holds that flow's chain and that flow; a manual start holds the starter's own. A row on `$actor.via` therefore stops an

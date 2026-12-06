@@ -4,6 +4,7 @@
 package z0
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -23,11 +24,6 @@ import (
 
 // flowWaitPollTest, when above zero, is P for a test (the setting's lowest is ten seconds).
 var flowWaitPollTest time.Duration
-
-// allowedAsRun asks the rules as the account a run acts as: the Hook of a wait reads its record so.
-func allowedAsRun(ctx context.Context, req Request, run map[string]any) error {
-	return Allowed(ctx, req, principalOf(run))
-}
 
 // principalOf is the account the run (its record, or what a start knows of it) acts as: its Via is the whole chain, the accounts its starter acted
 // through and the starter.
@@ -139,7 +135,7 @@ func (r *flowRunner) wait(tag string, s fl.Step, rd fl.Reading) (bool, error) {
 	case fl.WaitTimeout:
 		return r.endStep(s, try, fl.StepFailed, noCode(fl.IncidentWaitTimeout))
 	case fl.WaitGone:
-		return r.endStep(s, try, fl.StepFailed, noCode(fl.IncidentWaitRecordGone))
+		return r.endStep(s, try, fl.StepFailed, noCode(cmp.Or(flowStr(w, "ended_code"), fl.IncidentWaitRecordGone)))
 	}
 	return false, nil // cancelled: a move of a person ends the run
 }

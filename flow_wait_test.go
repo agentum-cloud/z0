@@ -164,6 +164,34 @@ func TestTimeoutIsIncidentNoSend(t *testing.T) {
 	})
 }
 
+// TestUntilIsJudgedOnWhatTheRunReads: `until` reads the record as the run's get shows it. The rows hide `status` from the flow, so a refund that is
+// paid already is not seen paid: the condition is undetermined, the wait goes on to its deadline and ends in timeout. With the field shown it is
+// matched at once (the control), so the mask is the only difference.
+func TestUntilIsJudgedOnWhatTheRunReads(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		quickPoll(t)
+		for _, c := range []struct{ shown, ends string }{{`["amount","note"]`, fl.RunIncident}, {`["amount","note","status"]`, fl.RunDone}} {
+			w := newFlowWorld(t, mk)
+			fid, vid := w.flow("approve", waitDef(paidUntil, "1s"))
+			who := `{"field":"$actor.id","eq":"` + fid + `"}`
+			doc := tableOf(`[{"key":"people","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"allow"}},` +
+				`{"key":"flow-reads","when":{"all":[` + who + `,{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow","fields":` + c.shown + `}},` +
+				`{"key":"flow-writes","when":{"all":[` + who + `,{"field":"$request.action","in":["create"]}]},"then":{"effect":"allow"}}]`)
+			doc["outputs"] = []any{map[string]any{"name": "effect", "values": []string{"deny", "allow"}}, map[string]any{"name": "fields", "type": "list"}}
+			activateTable(t, w.app, "", Refund{}, doc)
+			rec := w.refund(`{"amount":100}`)
+			w.pay(rec)
+			run := w.startIn(map[string]any{"id": rec}, fid, vid, "bob", rec, "k-"+rec)
+			if got := w.ends(run); got != c.ends {
+				t.Errorf("status shown to the flow %v: the run is %s, want %s: %v %v", c.shown, got, c.ends, w.steps(run), w.waits(run))
+			}
+			if c.ends == fl.RunIncident && (w.waitStatus(run) != fl.WaitTimeout || codeOf(w.steps(run)["approval"]) != fl.IncidentWaitTimeout) {
+				t.Errorf("the wait %v, the steps %v", w.waits(run), w.steps(run))
+			}
+		}
+	})
+}
+
 // TestTimeoutOnlyIfNotTrue: an approval that commits between the timer and the settle wins: at the settle `until` is TRUE, and TRUE is matched
 // whatever the clock says.
 func TestTimeoutOnlyIfNotTrue(t *testing.T) {

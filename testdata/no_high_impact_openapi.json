@@ -1695,6 +1695,11 @@
             "readOnly": true,
             "type": "string"
           },
+          "ended_code": {
+            "description": "Why a wait that ended gone did: wait_record_gone, or wait_read_refused when the record is there and the run may not read it; written by the Hook.",
+            "maxLength": 40,
+            "type": "string"
+          },
           "flow_run_id": {
             "description": "Immutable: set on create, never changed.",
             "format": "uuid",
@@ -1816,6 +1821,11 @@
             "readOnly": true,
             "type": "string"
           },
+          "ended_code": {
+            "description": "Why a wait that ended gone did: wait_record_gone, or wait_read_refused when the record is there and the run may not read it; written by the Hook.",
+            "maxLength": 40,
+            "type": "string"
+          },
           "flow_run_id": {
             "description": "Immutable: set on create, never changed.",
             "format": "uuid",
@@ -1914,6 +1924,14 @@
               "instant",
               null
             ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ended_code": {
+            "description": "Why a wait that ended gone did: wait_record_gone, or wait_read_refused when the record is there and the run may not read it; written by the Hook.",
+            "maxLength": 40,
             "type": [
               "string",
               "null"

@@ -123,6 +123,7 @@ func (flowWait) Fields() []Field {
 		Enum("deadline_kind").Values(fl.DeadlineDuration, fl.DeadlineInstant),
 		Enum("status").Values(fl.WaitWaiting, fl.WaitMatched, fl.WaitTimeout, fl.WaitCancelled, fl.WaitGone).Default(fl.WaitWaiting).Filter(),
 		String("woken_by").MaxLen(36).Optional().Comment("The event that woke the run, for the operator."),
+		String("ended_code").MaxLen(40).Optional().Comment("Why a wait that ended gone did: wait_record_gone, or wait_read_refused when the record is there and the run may not read it; written by the Hook."),
 	}
 }
 

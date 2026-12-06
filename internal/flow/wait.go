@@ -12,13 +12,10 @@ import (
 	"github.com/agentum-cloud/z0/internal/versionlife"
 )
 
-// AllowedAs asks the rules about req as the account of a run (run is its record): the Allowed of the principal a run acts as.
-type AllowedAs = func(ctx context.Context, req model.Request, run map[string]any) error
-
 // waitHook is the Hook of flow_waits, written by the engine alone. A create registers the wait and judges `until` in the same transaction,
 // so a record approved before the run got there is seen at once, and one written meanwhile makes the database abort one side. A write that
 // follows is a settle: the Hook reads the record and the database's clock and ends the wait, or refuses (not_due) and nothing is written.
-func waitHook(mayCreate hook, ops Ops, as AllowedAs, timeout func(context.Context) time.Duration) hook {
+func waitHook(mayCreate hook, ops Ops, read ReadAs, timeout func(context.Context) time.Duration) hook {
 	refuse := engineOnly(mayCreate)
 	return func(ctx context.Context, req model.Request, rec map[string]any) error {
 		if !isEngine(req) {
@@ -26,9 +23,9 @@ func waitHook(mayCreate hook, ops Ops, as AllowedAs, timeout func(context.Contex
 		}
 		switch req.Op {
 		case model.OpCreate:
-			return register(ctx, req, rec, ops, as, timeout)
+			return register(ctx, req, rec, ops, read, timeout)
 		case model.OpUpdate, model.OpPatch:
-			return settle(ctx, req, rec, ops, as)
+			return settle(ctx, req, rec, ops, read)
 		}
 		return nil
 	}
@@ -70,28 +67,28 @@ func waitStep(ctx context.Context, run map[string]any, node string) (*WaitFor, e
 	return nil, model.FieldError{Field: "/node", Code: "not_a_wait", Detail: "the node is no wait step of the version of the run"}
 }
 
-// readTarget reads the record waited for as the run's account: gone is true when it is not there or the run may not read it (a record that
-// cannot be read is not found, FlowWait), refused when the rules said no.
-func readTarget(ctx context.Context, at time.Time, run map[string]any, resource, id string, as AllowedAs) (rec map[string]any, gone, refused bool, err error) {
-	row, found, err := model.ReaderFrom(ctx).Get(resource, id)
-	if err != nil || !found {
+// readTarget reads the record waited for as the run's account reads it, as that account's get shows it: a field its rows hide is not in the record,
+// so a condition on it is undetermined. gone is true when the record is not there or the run may not read it (a record that cannot be read is not
+// found, FlowWait), and refused when it is there and the rules said no: the two have their own incident code.
+func readTarget(ctx context.Context, run map[string]any, resource, id string, read ReadAs) (rec map[string]any, gone, refused bool, err error) {
+	if _, found, err := model.ReaderFrom(ctx).Get(resource, id); err != nil || !found {
 		return nil, !found, false, err
 	}
-	switch err := as(ctx, model.Request{Resource: resource, Op: model.OpGet, ID: id, Old: row, At: at}, run); {
-	case err == nil:
-		return row, false, false, nil
-	case errors.Is(err, model.ErrForbidden):
-		return nil, true, true, nil
-	default:
+	rec, found, err := read(ctx, resource, id, run)
+	switch {
+	case err != nil:
 		return nil, false, false, err
+	case !found:
+		return nil, true, true, nil
 	}
+	return rec, false, false, nil
 }
 
 // register is the create of a wait: it takes the resource, the condition and the kind of deadline from the definition, reads the record as the
 // run's account, and ends in matched when `until` is TRUE now, else waiting with the deadline the database's clock and the timeout give. A record
 // that is gone, or that the run may not read, is a refused create: the wait has no row and the driver ends the step in an incident.
-func register(ctx context.Context, req model.Request, rec map[string]any, ops Ops, as AllowedAs, timeout func(context.Context) time.Duration) error {
-	if s := rec["status"]; s != nil && s != WaitWaiting || rec["woken_by"] != nil {
+func register(ctx context.Context, req model.Request, rec map[string]any, ops Ops, read ReadAs, timeout func(context.Context) time.Duration) error {
+	if s := rec["status"]; s != nil && s != WaitWaiting || rec["woken_by"] != nil || rec["ended_code"] != nil {
 		return model.FieldError{Field: "/status", Code: "server_field", Detail: "a wait starts waiting"}
 	}
 	run, err := runOf(ctx, versionlife.Str(rec, "flow_run_id"))
@@ -109,7 +106,7 @@ func register(ctx context.Context, req model.Request, rec map[string]any, ops Op
 	}
 	rec["deadline"] = model.TimeText(deadlineOf(req.At, d))
 	id := versionlife.Str(rec, "target_id")
-	target, gone, refused, err := readTarget(ctx, req.At, run, w.Resource, id, as)
+	target, gone, refused, err := readTarget(ctx, run, w.Resource, id, read)
 	switch {
 	case err != nil:
 		return err
@@ -148,8 +145,9 @@ var settled = []string{"flow_run_id", "node", "try", "resource", "target_id", "u
 
 // settle ends a wait that is waiting, on what the record and the database's clock say now, and nothing else: `until` TRUE is matched, whatever
 // the clock says (a late poll never turns a matched wait into a timeout, and the first exit is the only one); else past the deadline is timeout;
-// else the write is refused (not_due) and leaves the row as it is. A record that is gone, or that the run may not read, ends it as gone.
-func settle(ctx context.Context, req model.Request, rec map[string]any, ops Ops, as AllowedAs) error {
+// else the write is refused (not_due) and leaves the row as it is. A record that is gone, or that the run may not read, ends it as gone, and
+// ended_code says which of the two (wait_record_gone, wait_read_refused).
+func settle(ctx context.Context, req model.Request, rec map[string]any, ops Ops, read ReadAs) error {
 	if req.Old["status"] != WaitWaiting {
 		return model.FieldError{Field: "/status", Code: "not_waiting", Detail: "a wait is settled from waiting only"}
 	}
@@ -166,12 +164,15 @@ func settle(ctx context.Context, req model.Request, rec map[string]any, ops Ops,
 		return err
 	}
 	resource := versionlife.Str(req.Old, "resource")
-	target, gone, _, err := readTarget(ctx, req.At, run, resource, versionlife.Str(req.Old, "target_id"), as)
+	target, gone, refused, err := readTarget(ctx, run, resource, versionlife.Str(req.Old, "target_id"), read)
 	if err != nil {
 		return err
 	}
 	if gone {
-		rec["status"] = WaitGone
+		rec["status"], rec["ended_code"] = WaitGone, IncidentWaitRecordGone
+		if refused {
+			rec["ended_code"] = IncidentWaitReadRefused
+		}
 		return nil
 	}
 	w, err := waitStep(ctx, run, versionlife.Str(req.Old, "node"))

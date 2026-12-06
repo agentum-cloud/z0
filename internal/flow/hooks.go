@@ -28,9 +28,9 @@ func Spec(rs []model.Resource, allowed func(context.Context, model.Request) erro
 
 // Hooks is rs with the hooks of the five flow resources; every other resource is left as it is.
 //
-// as asks the rules as the account of a run (the wait's read of its record), read reads a record as a get of the starter or of that account shows
-// it (the input of a manual start), and timeout is the setting z0.flow.wait_timeout in force.
-func Hooks(rs []model.Resource, allowed func(context.Context, model.Request) error, as AllowedAs, read ReadAs, timeout func(context.Context) time.Duration) []model.Resource {
+// read reads a record as a get of the starter or of the account of a run shows it (the input of a manual start, the wait's read of its record), and
+// timeout is the setting z0.flow.wait_timeout in force.
+func Hooks(rs []model.Resource, allowed func(context.Context, model.Request) error, read ReadAs, timeout func(context.Context) time.Duration) []model.Resource {
 	spec := Spec(rs, allowed)
 	ops := NewOps(rs)
 	out := make([]model.Resource, len(rs))
@@ -56,7 +56,7 @@ func Hooks(rs []model.Resource, allowed func(context.Context, model.Request) err
 		case ResStep:
 			r.Hook = stepHook(spec.MayCreate)
 		case ResWait:
-			r.Hook = waitHook(spec.MayCreate, ops, as, timeout)
+			r.Hook = waitHook(spec.MayCreate, ops, read, timeout)
 		}
 		out[i] = r
 	}

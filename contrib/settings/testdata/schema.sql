@@ -313,6 +313,7 @@ CREATE TABLE "flow_waits" (
   "deadline_kind" text NOT NULL,
   "status" text NOT NULL,
   "woken_by" text NULL,
+  "ended_code" text NULL,
   "flow_run_id" uuid NOT NULL,
   PRIMARY KEY ("id"),
   CONSTRAINT "flow_waits_flow_run_id_fkey" FOREIGN KEY ("flow_run_id") REFERENCES "flow_runs" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION

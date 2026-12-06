@@ -384,6 +384,7 @@ func TestApprovedKindGenerated(t *testing.T) {
 
 // TestHiddenRecordIncident: a row that changes while the run waits hides the chargeback from the run's account: the next settle finds it as a
 // record that is not there (FlowWait: a record that cannot be read is not found), the wait ends gone, the run is an incident and nothing is sent.
+// The code is wait_read_refused: the record is there, the account may not read it (a deleted one is wait_record_gone, the next test).
 func TestHiddenRecordIncident(t *testing.T) {
 	onBothStores(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
@@ -400,7 +401,7 @@ func TestHiddenRecordIncident(t *testing.T) {
 		if got := w.ends(run); got != fl.RunIncident {
 			t.Fatalf("%s: %v", got, w.steps(run))
 		}
-		if st := w.steps(run); w.waitStatus(run) != fl.WaitGone || codeOf(st["approval"]) != fl.IncidentWaitRecordGone || st["pay"] != nil || pays.count() != 0 {
+		if st := w.steps(run); w.waitStatus(run) != fl.WaitGone || codeOf(st["approval"]) != fl.IncidentWaitReadRefused || st["pay"] != nil || pays.count() != 0 {
 			t.Errorf("the wait %v, the steps %v, %d sends", w.waits(run), st, pays.count())
 		}
 	})
