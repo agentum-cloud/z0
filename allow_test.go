@@ -15,6 +15,10 @@ import (
 // that say the rule. Tests of authorization that switch rows give their own tables.
 var rowsOf = map[reflect.Type]string{}
 
+// spyOf are the spies of the test resources whose Go rule recorded what it was asked (S24 ruling 1): allowAllSeed sets each with the rows,
+// which alone answer.
+var spyOf = map[reflect.Type]func(context.Context, Request){}
+
 // ownRows let an actor do anything to the records whose field holds their id, and a visitor nothing (no id).
 func ownRows(field string) string {
 	return `[{"key":"own","when":{"field":"` + field + `","eq":{"ref":"$actor.id"}},"then":{"effect":"allow"}}]`
@@ -27,10 +31,12 @@ func init() {
 	for _, s := range []Interface{Order{}, Voucher{}, VoucherLine{}, Tuned{}, Gauge{}, Driver{}, Counter{}, Chit{}, Berth{}, Sku{}, Shipment{},
 		Quote{}, QuoteLine{}, Note{}, Strongbox{}, Sale{}, Invoice{}, Hooked{}, Ovr{}, Spy{}, Pinned{}, Pairing{}, Counted{}, Contract{}, Cart{},
 		CartLine{}, Bundle{}, Wrong{}, StrictWrong{}, Customer{}, Strongroom{}, Relay{}, RelayLeg{}, Swallow{}, Claim{}, Peek{},
-		Plain{}, Stamped{}, Forgetful{}, Dept{}, DeptLink{}, Transfer{}, StaleSeal{}} {
+		Plain{}, Stamped{}, Forgetful{}, Dept{}, DeptLink{}, Transfer{}, StaleSeal{}, Journal{}, Deal{}, Filer{}} {
 		rowsOf[reflect.TypeOf(s)] = "[" + allowRow + "]"
 	}
-	for _, t := range []table{ // the ported rules, each with the file of its test
+	spyOf[reflect.TypeOf(Journal{})] = journalSpy // actions_test
+	spyOf[reflect.TypeOf(Deal{})] = dealSpy       // kind_test
+	for _, t := range []table{                    // the ported rules, each with the file of its test
 		{Job{}, ownRows("owner")},         // hook_test
 		{Parcel{}, ownRows("owner")},      // moves_surface_test
 		{StaleParcel{}, ownRows("owner")}, // refusal_test
@@ -64,14 +70,19 @@ func allowAll(context.Context, Reader, Request) (Decision, error) { return Allow
 // other resources keep their own rules, and a table in force would close them).
 func allowAllSeed(schemas []Interface) []Option {
 	var ts []table
+	var spies []Option
 	for _, s := range schemas {
 		rows, ok := rowsOf[reflect.TypeOf(s)]
 		if !ok {
 			return nil
 		}
 		ts = append(ts, table{s, rows})
+		if f, ok := spyOf[reflect.TypeOf(s)]; ok {
+			r, _, _ := resourceOf(s)
+			spies = append(spies, withSpy(r.Name, f))
+		}
 	}
-	return seedTables(ts...)
+	return append(seedTables(ts...), spies...)
 }
 
 // allowRow is the row that lets every request through.

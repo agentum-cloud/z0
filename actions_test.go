@@ -23,13 +23,11 @@ var journalSeen struct {
 	ops []string
 }
 
-func (Journal) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		journalSeen.Lock()
-		defer journalSeen.Unlock()
-		journalSeen.ops = append(journalSeen.ops, string(req.Op))
-		return Allow(), nil
-	}
+// journalSpy writes down the operation of each request the rule of Journal is asked (spyOf); the allow-all row answers.
+func journalSpy(_ context.Context, req Request) {
+	journalSeen.Lock()
+	defer journalSeen.Unlock()
+	journalSeen.ops = append(journalSeen.ops, string(req.Op))
 }
 
 // seenSince returns the operations the rule was asked about since the last call.

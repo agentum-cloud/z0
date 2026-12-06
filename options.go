@@ -4,6 +4,7 @@
 package z0
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -51,6 +52,9 @@ type config struct {
 	decisions      dec.Options                // WithDecisionTables, WithSeed
 	judge          *dec.Judge                 // core's judge, set at assembly
 	decisionsErr   error                      // a scope name WithDecisionTables refuses
+
+	// spy is told of each request a rule is asked, before it answers: set only by the tests (withSpy, export_test.go)
+	spy func(context.Context, model.Request)
 }
 
 // plurals lists the URL names of the resources that have no Policy (and so no rule from a source), in the order given.

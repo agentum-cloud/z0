@@ -86,6 +86,22 @@ func noVisitorWrite(p model.Rule) model.Rule {
 	}
 }
 
+// spied is rs with c.spy told of each request the rule of a resource is asked, before the rule answers; rs when there is no spy (an app).
+func (c config) spied(rs []model.Resource) []model.Resource {
+	if c.spy == nil {
+		return rs
+	}
+	out := slices.Clone(rs)
+	for i := range out {
+		base := out[i].Policy
+		out[i].Policy = func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
+			c.spy(ctx, req)
+			return base(ctx, rd, req)
+		}
+	}
+	return out
+}
+
 // guardReads is rs with the ReadGuard of each resource that has one asked of every get and list after the rules (a source or the Policy, or the
 // closed rule) allowed it: the record must pass both, so the guard can only narrow.
 func guardReads(rs []model.Resource) []model.Resource {

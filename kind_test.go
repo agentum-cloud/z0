@@ -36,15 +36,13 @@ var dealAsked struct {
 	asks []dealAsk
 }
 
-func (Deal) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		if req.Op != OpGet && req.Op != OpList {
-			dealAsked.Lock()
-			t, _ := req.New["title"].(string)
-			dealAsked.asks = append(dealAsked.asks, dealAsk{string(req.Op), req.Kind, req.Via, req.Actor, t})
-			dealAsked.Unlock()
-		}
-		return Allow(), nil
+// dealSpy records who asks each write of Deal (spyOf); the allow-all row answers.
+func dealSpy(_ context.Context, req Request) {
+	if req.Op != OpGet && req.Op != OpList {
+		dealAsked.Lock()
+		t, _ := req.New["title"].(string)
+		dealAsked.asks = append(dealAsked.asks, dealAsk{string(req.Op), req.Kind, req.Via, req.Actor, t})
+		dealAsked.Unlock()
 	}
 }
 
@@ -232,9 +230,6 @@ func mcpCreateAsks(t *testing.T, tok string) []dealAsk {
 type Filer struct{ Schema }
 
 func (Filer) Fields() []Field { return []Field{String("title").MaxLen(20)} }
-func (Filer) Policy() Rule {
-	return func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
-}
 func (Filer) Hook() Hook {
 	return func(ctx context.Context, req Request, rec map[string]any) error {
 		if req.Op != OpCreate {
