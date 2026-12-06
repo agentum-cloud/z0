@@ -1,0 +1,531 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+// Package apptest holds the tests of the decision tables that need an assembled app (z0.New, httptest) besides the engine's names: a
+// test package above the root, so that internal/decision's own tests never import it. This file is the harness its tests and the
+// property tests of apptest/prop share.
+package apptest
+
+import (
+	"bytes"
+	"context"
+	_ "embed" // the fixture's DDL, read from any package's directory
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math/rand/v2"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/decision"
+	"github.com/agentum-cloud/z0/internal/decision/fixture"
+)
+
+// assemble is z0.New of schemas and opts, with the judge the root built for the app (nil when it failed before).
+func assemble(schemas []z0.Interface, opts ...z0.Option) (*z0.App, *decision.Judge, error) {
+	var j *decision.Judge
+	decision.Assembled = func(built *decision.Judge) { j = built }
+	defer func() { decision.Assembled = nil }()
+	app, err := z0.New(schemas, opts...)
+	return app, j, err
+}
+
+// appOf is the app a table of schemas is checked against, with the scopes a module declares: the resources z0.New makes of schemas,
+// core's three decision resources among them.
+func appOf(schemas []z0.Interface, scopes ...string) (decision.App, error) {
+	app, j, err := assemble(schemas, z0.InMemory(), z0.WithDecisionTables(nil, scopes...))
+	if app != nil {
+		app.Close()
+	}
+	if err == nil && j == nil {
+		err = errors.New("z0.New built no judge")
+	}
+	if err != nil {
+		return decision.App{}, err
+	}
+	return j.App(), nil
+}
+
+// TableJSON is one table of the format, as a version holds it; extra is the members it adds before the rows. A pseudo atom
+// {"exists": "resource.ref", "where": [...]} in a row stands for the count of the related records, an input of the table, read with gte 1.
+func TableJSON(extra string, rows ...string) string {
+	var inputs []string
+	lifted := liftExists(strings.Join(rows, ","), &inputs)
+	if len(inputs) > 0 {
+		extra += `"inputs":[` + strings.Join(inputs, ",") + `],`
+	}
+	return fmt.Sprintf(`{"hit":"PRIORITY",%s"outputs":%s,"rows":[%s]}`, extra, outputsJSON, lifted)
+}
+
+const outputsJSON = `[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}]`
+
+func liftExists(rows string, inputs *[]string) string {
+	for {
+		at := strings.Index(rows, `{"exists":"`)
+		if at < 0 {
+			return rows
+		}
+		d := json.NewDecoder(strings.NewReader(rows[at:]))
+		var x struct {
+			Exists string
+			Where  []json.RawMessage
+		}
+		if err := d.Decode(&x); err != nil {
+			panic(err)
+		}
+		rel, ref, joined := strings.Cut(x.Exists, ".")
+		if joined {
+			x.Where = append([]json.RawMessage{json.RawMessage(`{"field":"` + ref + `","eq":{"ref":"$record.id"}}`)}, x.Where...)
+		}
+		where := x.Where[0]
+		if len(x.Where) > 1 {
+			where, _ = json.Marshal(map[string]any{"all": x.Where})
+		}
+		name := fmt.Sprintf("e%d", len(*inputs))
+		*inputs = append(*inputs, fmt.Sprintf(`{"name":%q,"value":{"count":{"resource":%q,"where":%s}}}`, name, rel, where))
+		rows = rows[:at] + fmt.Sprintf(`{"field":"$input.%s","gte":1}`, name) + rows[at+int(d.InputOffset()):]
+	}
+}
+
+// RowJSON is a row: when is the atoms it asks all of (none: every request), extra the members of then beside the effect.
+func RowJSON(key, effect, when string, extra ...string) string {
+	if when != "" {
+		when = `"when":{"all":[` + when + `]},`
+	}
+	e := ""
+	for _, x := range extra {
+		e += "," + x
+	}
+	return fmt.Sprintf(`{"key":%q,%s"then":{"effect":%q%s}}`, key, when, effect, e)
+}
+
+// RandomRow is a random row of the one table of a trial, kept apart from its JSON so a trial can write the same rows in another order.
+type RandomRow struct {
+	effect, when string
+	extra        []string
+}
+
+func Render(rows []RandomRow) string {
+	var rs []string
+	for j, r := range rows {
+		rs = append(rs, RowJSON(fmt.Sprintf("r%d", j), r.effect, r.when, r.extra...))
+	}
+	return TableJSON("", rs...)
+}
+
+func quote(rng *rand.Rand, xs ...string) string { return fmt.Sprintf("%q", xs[rng.IntN(len(xs))]) }
+
+func subset(rng *rand.Rand, most int, xs ...string) string {
+	var out []string
+	for _, i := range rng.Perm(len(xs))[:1+rng.IntN(min(most, len(xs)))] {
+		out = append(out, fmt.Sprintf("%q", xs[i]))
+	}
+	return "[" + strings.Join(out, ",") + "]"
+}
+
+var drawnPeople = []string{"ann", "bob", "cat"}
+
+// cell draws a cell of a column of the fixture's tables; a draw may make an invalid document (an empty complement): the trial is skipped.
+func cell(rng *rand.Rand, col string) string {
+	switch col {
+	case "action":
+		if rng.IntN(10) < 7 {
+			return fmt.Sprintf(`{"field":"$request.action","in":%s}`, subset(rng, 2, "list", "get"))
+		}
+		acts := []string{"list", "get", "create", "update", "patch", "delete"}
+		switch rng.IntN(3) {
+		case 0:
+			return fmt.Sprintf(`{"field":"$request.action","eq":%s}`, quote(rng, acts...))
+		case 1:
+			return fmt.Sprintf(`{"field":"$request.action","ne":%s}`, quote(rng, acts...))
+		}
+		return fmt.Sprintf(`{"field":"$request.action","not_in":%s}`, subset(rng, 3, acts...))
+	case "kind":
+		kinds := []string{"person", "agent", "service", "unknown"}
+		switch rng.IntN(3) {
+		case 0:
+			return fmt.Sprintf(`{"field":"$request.kind","eq":%s}`, quote(rng, kinds...))
+		case 1:
+			return fmt.Sprintf(`{"field":"$request.kind","ne":%s}`, quote(rng, kinds...))
+		}
+		return fmt.Sprintf(`{"field":"$request.kind","in":%s}`, subset(rng, 3, kinds...))
+	case "anon":
+		return fmt.Sprintf(`{"field":"$request.anonymous","eq":%v}`, rng.IntN(2) == 0)
+	case "actor":
+		return fmt.Sprintf(`{"field":"$actor.id","eq":%s}`, quote(rng, "ann", "bob", "cat", "bot"))
+	case "writers":
+		return `{"any":[{"field":"$request.writers","has":{"ref":"$actor.writer"}},{"field":"$request.writers","has":{"ref":"$actor.writer_via"}}]}`
+	case "status":
+		vals := []string{"new", "open", "closed"}
+		switch rng.IntN(4) {
+		case 0:
+			return fmt.Sprintf(`{"field":"status","eq":%s}`, quote(rng, vals...))
+		case 1:
+			return fmt.Sprintf(`{"field":"status","ne":%s}`, quote(rng, vals...))
+		case 2:
+			return fmt.Sprintf(`{"field":"status","in":%s}`, subset(rng, 3, vals...))
+		}
+		return fmt.Sprintf(`{"field":"status","not_in":%s}`, subset(rng, 2, vals...))
+	case "amount":
+		n := rng.IntN(9) + 1
+		switch rng.IntN(6) {
+		case 0:
+			return fmt.Sprintf(`{"field":"amount","eq":%d}`, n)
+		case 1:
+			return fmt.Sprintf(`{"field":"amount","lt":%d}`, n)
+		case 2:
+			return fmt.Sprintf(`{"field":"amount","lte":%d}`, n)
+		case 3:
+			return fmt.Sprintf(`{"field":"amount","gt":%d}`, n)
+		case 4:
+			return fmt.Sprintf(`{"field":"amount","gte":%d}`, n)
+		}
+		return fmt.Sprintf(`{"field":"amount","gte":%d},{"field":"amount","lte":%d}`, n, n+rng.IntN(5))
+	case "flag":
+		return fmt.Sprintf(`{"field":"flag",%q:%v}`, []string{"eq", "ne"}[rng.IntN(2)], rng.IntN(2) == 0)
+	case "owner":
+		if rng.IntN(2) == 0 {
+			return `{"field":"owner","eq":{"ref":"$actor.id"}}`
+		}
+		return fmt.Sprintf(`{"field":"owner","eq":%s}`, quote(rng, drawnPeople...))
+	}
+	switch rng.IntN(3) { // by: created_by
+	case 0:
+		return `{"field":"created_by","eq":{"ref":"$actor.id"}}`
+	case 1:
+		return fmt.Sprintf(`{"field":"created_by","eq":%s}`, quote(rng, drawnPeople...))
+	}
+	return fmt.Sprintf(`{"field":"created_by","in":%s}`, subset(rng, 3, "ann", "bob", "cat", "bot"))
+}
+
+// RandomTable draws the 1 to 12 rows of one table (a resource has one).
+func RandomTable(rng *rand.Rand) []RandomRow {
+	cols := []string{"action", "action", "action", "kind", "anon", "actor", "status", "status", "amount", "flag", "owner", "by", "by", "writers"}
+	var rows []RandomRow
+	for range 1 + rng.IntN(12) {
+		r := RandomRow{effect: "deny"}
+		if rng.IntN(100) < 55 {
+			r.effect = "allow"
+		}
+		var when, drawn []string
+		want := rng.IntN(4)
+		for _, i := range rng.Perm(len(cols)) { // a column once
+			if len(when) == want {
+				break
+			}
+			if c := cols[i]; !slices.Contains(drawn, c) {
+				drawn = append(drawn, c)
+				when = append(when, cell(rng, c))
+			}
+		}
+		if slices.Contains(drawn, "writers") { // the writers cell is for writes
+			when = slices.DeleteFunc(when, func(w string) bool { return strings.HasPrefix(w, `{"field":"$request.action"`) })
+			when = append(when, fmt.Sprintf(`{"field":"$request.action","in":%s}`, subset(rng, 3, "patch", "delete", "submit", "update")))
+		}
+		r.when = strings.Join(when, ",")
+		switch n := rng.IntN(100); {
+		case n < 32 && r.effect == "allow":
+			r.extra = []string{fmt.Sprintf(`"fields":[%q]`, []string{"label", "stage", "amount"}[rng.IntN(3)])}
+		}
+		rows = append(rows, r)
+	}
+	return rows
+}
+
+func RandomRecords(rng *rand.Rand, n int) (creators, bodies []string) {
+	for i := range n {
+		b := map[string]any{"label": fmt.Sprintf("r%d", i)}
+		if rng.IntN(5) > 0 { // one in five is NULL
+			b["status"] = []string{"new", "open", "closed"}[rng.IntN(3)]
+		}
+		if rng.IntN(5) > 0 {
+			b["amount"] = rng.IntN(12)
+		}
+		if rng.IntN(5) > 0 {
+			b["flag"] = rng.IntN(2) == 0
+		}
+		if rng.IntN(5) > 0 {
+			b["owner"] = drawnPeople[rng.IntN(3)]
+		}
+		j, _ := json.Marshal(b)
+		bodies = append(bodies, string(j))
+		creators = append(creators, []string{"ann", "bob", "cat", "bot"}[rng.IntN(4)])
+	}
+	return
+}
+
+const itemAud = "https://items.test"
+
+// itemVerify: ann, bob and cat are persons, bot an agent, svc a service; every one holds the scopes of items.
+func itemVerify(_ context.Context, tok string) (z0.Principal, error) {
+	p := z0.Principal{Actor: tok, Kind: z0.KindPerson, Scopes: []string{"items:read", "items:create", "items:update", "items:delete", "items:submit"}, Audience: []string{itemAud}}
+	switch tok {
+	case "ann", "bob", "cat":
+	case "bot":
+		p.Kind = z0.KindAgent
+	case "svc":
+		p.Kind = z0.KindService
+	default:
+		return z0.Principal{}, z0.ErrInvalidToken
+	}
+	return p, nil
+}
+
+// World is an app of the fixture resource over one store, with the records the test seeded.
+type World struct {
+	T    *testing.T
+	url  string
+	Cat  decision.App
+	Recs []map[string]any // the records as the store holds them (Record form)
+}
+
+// NewWorld makes the app over the store "memory" or "postgres" (skipped when no PostgreSQL answers).
+func NewWorld(t *testing.T, store string) *World { return newWorldWith(t, store, itemVerify) }
+
+// newWorldWith is newWorld with a verifier of its own (the principals a test draws).
+func newWorldWith(t *testing.T, store string, verify z0.Verifier) *World {
+	t.Helper()
+	opts := []z0.Option{z0.WithAuth(itemAud, verify, "https://idp.test"), z0.WithAnonymous()}
+	if store == "memory" {
+		opts = append(opts, z0.InMemory())
+	} else {
+		itemDB(t)
+	}
+	app, err := z0.New([]z0.Interface{fixture.Item{}}, opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+	ts := httptest.NewServer(app)
+	t.Cleanup(ts.Close)
+	cat, err := appOf([]z0.Interface{fixture.Item{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &World{T: t, url: ts.URL, Cat: cat}
+}
+
+//go:embed testdata/fixture.sql
+var fixtureSQL string
+
+// itemDB makes a database of its own with the table of the fixture and points DATABASE_URL at it.
+func itemDB(t *testing.T) { t.Helper(); itemDBOf(t, fixtureSQL) }
+
+// itemDBWith is itemDB with the DDL of another set of tables.
+func itemDBWith(t *testing.T, ddlFile string) {
+	t.Helper()
+	ddl, err := os.ReadFile(ddlFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	itemDBOf(t, string(ddl))
+}
+
+// itemDBOf is itemDB with the DDL ddl.
+func itemDBOf(t *testing.T, ddl string) {
+	t.Helper()
+	admin := "postgres://z0:z0@127.0.0.1:5464/postgres?sslmode=disable"
+	if u := os.Getenv("Z0_TEST_PG"); u != "" {
+		admin = u
+	}
+	ctx := context.Background()
+	c, err := pgx.Connect(ctx, admin)
+	if err != nil {
+		if os.Getenv("Z0_REQUIRE_PG") != "" {
+			t.Fatalf("no PostgreSQL: %v", err)
+		}
+		t.Skipf("no PostgreSQL: %v", err)
+	}
+	name := fmt.Sprintf("policy_item_%d", time.Now().UnixNano())
+	if _, err := c.Exec(ctx, "CREATE DATABASE "+name); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = c.Exec(ctx, "DROP DATABASE "+name+" WITH (FORCE)"); _ = c.Close(ctx) })
+	u, _ := url.Parse(admin)
+	u.Path = "/" + name
+	d, err := pgx.Connect(ctx, u.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = d.Close(ctx) })
+	if _, err := d.Exec(ctx, ddl); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("Z0_STORE", "")
+	t.Setenv("DATABASE_URL", u.String())
+}
+
+func (w *World) Call(tok, method, path, body string, hdr ...string) (int, []byte) {
+	w.T.Helper()
+	r, _ := http.NewRequest(method, w.url+path, strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	for i := 0; i+1 < len(hdr); i += 2 {
+		r.Header.Set(hdr[i], hdr[i+1])
+	}
+	if tok != "" {
+		r.Header.Set("Authorization", "Bearer "+tok)
+	}
+	resp, err := http.DefaultClient.Do(r)
+	if err != nil {
+		w.T.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var b bytes.Buffer
+	_, _ = b.ReadFrom(resp.Body)
+	return resp.StatusCode, b.Bytes()
+}
+
+// Seed stores the records (creators[i] is the token that makes bodies[i]) with every request allowed, then reads them back as the store
+// holds them.
+func (w *World) Seed(creators []string, bodies []string) {
+	w.T.Helper()
+	fixture.Set(func(context.Context, z0.Reader, z0.Request) (z0.Decision, error) { return z0.Allow(), nil })
+	for i, b := range bodies {
+		if code, out := w.Call(creators[i], "POST", "/items", b); code != 201 {
+			w.T.Fatalf("seed %s: %d %s", b, code, out)
+		}
+	}
+	w.Recs = w.fetch("ann")
+	if len(w.Recs) != len(bodies) {
+		w.T.Fatalf("seeded %d, read back %d", len(bodies), len(w.Recs))
+	}
+}
+
+// fetch lists every record the caller may see, as maps in the Record form (numbers are json.Number).
+func (w *World) fetch(tok string) []map[string]any {
+	w.T.Helper()
+	code, out := w.Call(tok, "GET", "/items?limit=200", "")
+	if code != 200 {
+		w.T.Fatalf("list as %q: %d %s", tok, code, out)
+	}
+	var page struct {
+		Items []map[string]any `json:"items"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(out))
+	dec.UseNumber()
+	if err := dec.Decode(&page); err != nil {
+		w.T.Fatalf("list body: %v %s", err, out)
+	}
+	return page.Items
+}
+
+// Install compiles the table of the fixture resource against the catalogue and makes its plan the rule of the resource.
+func (w *World) Install(doc string) *decision.Plan { return w.installIn(w.Cat, doc) }
+
+// installIn is install against another catalogue than the running one (a release that changed or lost a field).
+func (w *World) installIn(cat decision.App, doc string) *decision.Plan {
+	w.T.Helper()
+	c := decision.PlanOf(cat, "item", []byte(doc))
+	fixture.Set(RuleOf(c))
+	return c
+}
+
+// RuleOf is the rule of a plan, as the judge asks it: a closed plan denies every request.
+func RuleOf(p *decision.Plan) z0.Rule {
+	return func(ctx context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
+		if p.Closed != "" {
+			return z0.Deny(), nil
+		}
+		d, _, err := p.Decide(req, credentialFrom(ctx))
+		return d, err
+	}
+}
+
+// credentialFrom is the credential of the principal of ctx, as the root's judge reads it; the zero Credential without one.
+func credentialFrom(ctx context.Context) decision.Credential {
+	p, ok := z0.PrincipalFrom(ctx)
+	if !ok {
+		return decision.Credential{}
+	}
+	return decision.CredentialOf(p.Scopes, p.Claims)
+}
+
+// Checked is the table raw of res as the save check reads it; a fault fails the test.
+func Checked(t *testing.T, cat decision.App, res, raw string) decision.Table {
+	t.Helper()
+	d, err := decision.CheckDecisionTable(cat, res, []byte(raw))
+	if err != nil {
+		t.Fatalf("%v\n%s", err, raw)
+	}
+	return d.Table
+}
+
+// CheckOnly is the fault of the save check of the table raw of res, nil for none.
+func CheckOnly(cat decision.App, res, raw string) error {
+	_, err := decision.CheckDecisionTable(cat, res, []byte(raw))
+	return err
+}
+
+// HealthOf is the health line of a plan: none when it is open.
+func HealthOf(p *decision.Plan) []string {
+	if p.Closed == "" {
+		return nil
+	}
+	return []string{"closed: " + p.Closed}
+}
+
+// ListIDs are the ids a caller lists; a refused list (403, or 401 for a visitor) is none.
+func (w *World) ListIDs(tok string) []string {
+	w.T.Helper()
+	code, out := w.Call(tok, "GET", "/items?limit=200", "")
+	if code == 403 || code == 401 && tok == "" {
+		return nil
+	}
+	if code != 200 {
+		w.T.Fatalf("list as %q: %d %s", tok, code, out)
+	}
+	var page struct {
+		Items []struct{ ID string } `json:"items"`
+	}
+	if err := json.Unmarshal(out, &page); err != nil {
+		w.T.Fatal(err)
+	}
+	var ids []string
+	for _, it := range page.Items {
+		ids = append(ids, it.ID)
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+// visible is the labels of the records a caller lists, sorted; a refused list is ["403"].
+func (w *World) visible(tok string) []string {
+	w.T.Helper()
+	code, out := w.Call(tok, "GET", "/items?limit=200", "")
+	if code == 403 || code == 401 && tok == "" { // a visitor refused is told to log in
+		return []string{"403"}
+	}
+	if code != 200 {
+		w.T.Fatalf("list as %q: %d %s", tok, code, out)
+	}
+	var page struct {
+		Items []struct{ Label string } `json:"items"`
+	}
+	if err := json.Unmarshal(out, &page); err != nil {
+		w.T.Fatal(err)
+	}
+	ls := []string{}
+	for _, it := range page.Items {
+		ls = append(ls, it.Label)
+	}
+	slices.Sort(ls)
+	return ls
+}
+
+func itemCatalogue(t testing.TB) decision.App {
+	t.Helper()
+	cat, err := appOf([]z0.Interface{fixture.Item{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cat
+}

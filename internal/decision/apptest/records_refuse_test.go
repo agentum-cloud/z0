@@ -32,7 +32,7 @@ func nestedMember(inner string) string {
 func validateNote(t *testing.T, cat decision.App, resource, when string) error {
 	t.Helper()
 	// a nested exists is refused when the table is read: there is no exists node, and an aggregate holds no aggregate
-	return checkOnly(cat, resource, tableJSON("", rowJSON("r", "allow", when)))
+	return CheckOnly(cat, resource, TableJSON("", RowJSON("r", "allow", when)))
 }
 
 func TestRecordsAReferenceToTheRecordIsRefusedInANestedExistsAndUnderAnAny(t *testing.T) {
@@ -70,12 +70,12 @@ func TestRecordsANestedReferenceCannotGrantAccessToARecordOfAnotherTeam(t *testi
 			w.make("seats", `{"team_id":"A","user":"mona","active":true}`)
 			w.make("seats", `{"team_id":"A","user":"boss","active":true}`)
 			// the document is refused when it is read, so nothing of it is in force: the resource stays closed
-			if err := checkOnly(w.cat, "note", tableJSON("",
-				rowJSON("members", "allow", nestedMember(`{"field":"team_id","eq":{"ref":"$record.team_id"}},{"field":"user","eq":"boss"}`)))); err == nil {
+			if err := CheckOnly(w.Cat, "note", TableJSON("",
+				RowJSON("members", "allow", nestedMember(`{"field":"team_id","eq":{"ref":"$record.team_id"}},{"field":"user","eq":"boss"}`)))); err == nil {
 				t.Fatal("the document is accepted")
 			}
 			recRules.Store("note", z0.Rule(recDeny))
-			if code, out := w.call("mona", "GET", "/notes/"+n1, ""); code == 200 {
+			if code, out := w.Call("mona", "GET", "/notes/"+n1, ""); code == 200 {
 				t.Fatalf("mona reads a note of team Z: %s", out)
 			}
 		})
@@ -92,8 +92,8 @@ func TestRecordsAReferenceToASecretFieldIsToldItIsSecret(t *testing.T) {
 		t.Fatal(err)
 	}
 	check := func(cond string) error {
-		return checkOnly(cat, "locker", tableJSON("",
-			rowJSON("r", "allow", `{"field":"$request.action","eq":"get"},{"exists":"seat","where":[`+cond+`]}`)))
+		return CheckOnly(cat, "locker", TableJSON("",
+			RowJSON("r", "allow", `{"field":"$request.action","eq":"get"},{"exists":"seat","where":[`+cond+`]}`)))
 	}
 	if err := check(`{"field":"team_id","eq":{"ref":"$record.pin"}}`); err == nil || !strings.Contains(err.Error(), "Secret") || strings.Contains(err.Error(), "not a field") {
 		t.Errorf("a reference to a Secret field: %v", err)
@@ -109,13 +109,13 @@ func TestRecordsTheActorIdMayBeInAListOfConstantIds(t *testing.T) {
 		t.Fatal(err)
 	}
 	doc := func(effect, who string) string {
-		return tableJSON("", rowJSON("r", effect, `{"field":"$request.action","eq":"get"},`+who))
+		return TableJSON("", RowJSON("r", effect, `{"field":"$request.action","eq":"get"},`+who))
 	}
 	build := func(effect, who string) *decision.Plan {
 		t.Helper()
 		c := decision.PlanOf(cat, "note", []byte(doc(effect, who)))
-		if len(healthOf(c)) != 0 {
-			t.Fatalf("health %v", healthOf(c))
+		if len(HealthOf(c)) != 0 {
+			t.Fatalf("health %v", HealthOf(c))
 		}
 		return c
 	}
@@ -133,10 +133,10 @@ func TestRecordsTheActorIdMayBeInAListOfConstantIds(t *testing.T) {
 		}
 	}
 	// a deny row on the list fires on its members, and on no actor (NULL fires a deny row), beside an allow row that admits every get
-	deny := decision.PlanOf(cat, "note", []byte(tableJSON("",
-		rowJSON("open", "allow", `{"field":"$request.action","eq":"get"}`), rowJSON("closed", "deny", `{"field":"$actor.id","in":["mona"]}`))))
-	if len(healthOf(deny)) != 0 {
-		t.Fatalf("health %v", healthOf(deny))
+	deny := decision.PlanOf(cat, "note", []byte(TableJSON("",
+		RowJSON("open", "allow", `{"field":"$request.action","eq":"get"}`), RowJSON("closed", "deny", `{"field":"$actor.id","in":["mona"]}`))))
+	if len(HealthOf(deny)) != 0 {
+		t.Fatalf("health %v", HealthOf(deny))
 	}
 	for actor, want := range map[string]bool{"mona": false, "ann": true, "": false} {
 		if got := allowed(deny, actor); got != want {
@@ -151,12 +151,12 @@ func TestRecordsTheActorIdMayBeInAListOfConstantIds(t *testing.T) {
 		"an empty list": `{"field":"$actor.id","in":[]}`,
 		"a list of 201": `{"field":"$actor.id","in":[` + strings.Join(ids, ",") + `]}`,
 	} {
-		err := checkOnly(cat, "note", doc("allow", who))
+		err := CheckOnly(cat, "note", doc("allow", who))
 		if err == nil {
 			t.Errorf("%s is accepted", name)
 		}
 	}
-	err = checkOnly(cat, "note", doc("allow", `{"field":"$actor.id","in":[`+strings.Join(ids[:200], ",")+`]}`))
+	err = CheckOnly(cat, "note", doc("allow", `{"field":"$actor.id","in":[`+strings.Join(ids[:200], ",")+`]}`))
 	if err != nil {
 		t.Errorf("a list of 200: %v", err)
 	}
@@ -168,7 +168,7 @@ func TestRecordsTheSystemPrincipalHasNoActorForDirect(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, eq := range []string{"true", "false"} {
-		c := decision.PlanOf(cat, "note", []byte(tableJSON("", rowJSON("r", "allow", `{"field":"$actor.direct","eq":`+eq+`}`))))
+		c := decision.PlanOf(cat, "note", []byte(TableJSON("", RowJSON("r", "allow", `{"field":"$actor.direct","eq":`+eq+`}`))))
 		got, _, err := c.Decide(z0.Request{Resource: "note", Op: z0.OpGet, Kind: z0.KindService}, decision.Credential{})
 		if err != nil {
 			t.Fatal(err)
@@ -187,7 +187,7 @@ func TestRecordsAHiddenRecordIsHiddenFromTheExplorerAndFromMcp(t *testing.T) {
 			w.make("notes", `{"title":"visible","team_id":"A"}`)
 			hidden := w.make("notes", `{"title":"hidden","team_id":"B"}`)
 			w.make("seats", `{"team_id":"A","user":"mona","active":true}`)
-			w.installNotes(rowJSON("members", "allow", teamRow))
+			w.installNotes(RowJSON("members", "allow", teamRow))
 			get := func(path, accept string) (int, string) {
 				r, _ := http.NewRequest("GET", w.url+path, nil)
 				r.Header.Set("Authorization", "Bearer mona")

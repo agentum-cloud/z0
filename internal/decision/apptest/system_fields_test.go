@@ -17,9 +17,9 @@ import (
 // a row may list them so a read shows or hides them, and a write still never counts one changed.
 func TestEverySystemFieldIsTreatedAlikeByTheRowCheckAndTheFactsOfAWrite(t *testing.T) {
 	cat := itemCatalogue(t)
-	doc := checked(t, cat, "item", tableJSON("", rowJSON("label-only", "allow", `{"field":"$request.action","eq":"patch"}`, `"fields":["label"]`)))
+	doc := Checked(t, cat, "item", TableJSON("", RowJSON("label-only", "allow", `{"field":"$request.action","eq":"patch"}`, `"fields":["label"]`)))
 	for _, s := range model.SystemFields {
-		err := checkOnly(cat, "item", tableJSON("", rowJSON("r", "allow", listAll, `"fields":["`+s.Name+`"]`)))
+		err := CheckOnly(cat, "item", TableJSON("", RowJSON("r", "allow", listAll, `"fields":["`+s.Name+`"]`)))
 		if stamp := s.Name == "created_by" || s.Name == "updated_by"; stamp && err != nil {
 			t.Errorf("%s: a row may list a stamp: %v", s.Name, err)
 		} else if !stamp && (err == nil || !strings.Contains(err.Error(), s.Name)) {

@@ -45,7 +45,7 @@ func TestTheShippedFlowTemplateLetsTheModulesHandlerWriteItsOwnRows(t *testing.T
 	tables := map[string]decision.Table{}
 	for _, e := range entries {
 		if r := e.Resource; r == "flow_run" || r == "flow_step" || r == "flow_task" {
-			tables[r] = checked(t, cat, r, string(e.Table))
+			tables[r] = Checked(t, cat, r, string(e.Table))
 		}
 	}
 	via := func(res string, op z0.Op, handler string) z0.Request {

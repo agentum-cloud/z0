@@ -36,7 +36,7 @@ func table(inputs, rows string) string {
 
 func parsed(t *testing.T, s string) decision.Table {
 	t.Helper()
-	return checked(t, tableCatalogue(), "refund", s)
+	return Checked(t, tableCatalogue(), "refund", s)
 }
 
 // prio_spec: deny wins, and the fields of every allow row that matches are joined.
@@ -91,8 +91,8 @@ func TestDecideSpec(t *testing.T) {
 	approvals := `[{"name":"approvals","value":{"count":{"resource":"refund_approval","where":{"all":[
 		{"field":"refund_id","eq":{"ref":"$record.id"}},{"field":"refund_version","eq":{"ref":"$old.version"}}]}}}}]`
 	d := parsed(t, table(approvals, `{"key":"large","when":{"all":[{"field":"$request.action","eq":"approve"},{"field":"$input.approvals","gte":2}]},"then":{"effect":"allow"}}`))
-	if c := decision.Compile(tableCatalogue(), tableCatalogue().Resources["refund"], d); len(healthOf(c)) != 0 {
-		t.Fatal(healthOf(c))
+	if c := decision.Compile(tableCatalogue(), tableCatalogue().Resources["refund"], d); len(HealthOf(c)) != 0 {
+		t.Fatal(HealthOf(c))
 	}
 	for name, doc := range map[string]string{
 		"another hit":              strings.Replace(table("", ""), "PRIORITY", "FIRST", 1),
@@ -105,7 +105,7 @@ func TestDecideSpec(t *testing.T) {
 		"policy table in an input": table(strings.Replace(approvals, "refund_approval", "policy_version", 1), ""),
 		"no such field":            table("", `{"key":"a","when":{"field":"nope","eq":1},"then":{"effect":"allow"}}`),
 	} {
-		if err := checkOnly(tableCatalogue(), "refund", doc); err == nil {
+		if err := CheckOnly(tableCatalogue(), "refund", doc); err == nil {
 			t.Errorf("%s is accepted", name)
 		}
 	}

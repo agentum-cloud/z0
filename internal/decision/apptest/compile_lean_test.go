@@ -407,10 +407,10 @@ func lRender(ts []lTable, rowOrder func(n int) []int) string {
 			if r.allow {
 				eff = "allow"
 			}
-			rows = append(rows, rowJSON(fmt.Sprintf("r%d_%d", i, j), eff, strings.Join(when, ",")))
+			rows = append(rows, RowJSON(fmt.Sprintf("r%d_%d", i, j), eff, strings.Join(when, ",")))
 		}
 	}
-	return tableJSON("", rows...)
+	return TableJSON("", rows...)
 }
 
 func identity(n int) []int {
@@ -426,17 +426,17 @@ var lToks = []string{"ann", "bob", "cat", "bot", "svc", ""}
 var lKind = map[string]string{"ann": "person", "bob": "person", "cat": "person", "bot": "agent", "svc": "service", "": ""}
 
 func leanProp(t *testing.T, store string, seed uint64, trials int) {
-	w := newWorld(t, store)
+	w := NewWorld(t, store)
 	rng := rand.New(rand.NewPCG(seed, 7))
-	creators, bodies := randomRecords(rng, 24)
-	w.seed(creators, bodies)
+	creators, bodies := RandomRecords(rng, 24)
+	w.Seed(creators, bodies)
 	writers := map[string][]string{}
-	for i, rec := range w.recs {
+	for i, rec := range w.Recs {
 		_ = i
 		writers[rec["id"].(string)] = []string{rec["created_by"].(string)}
 	}
 	vers := map[string]int{}
-	for _, rec := range w.recs {
+	for _, rec := range w.Recs {
 		n, _ := strconv.Atoi(rec["version"].(json.Number).String())
 		vers[rec["id"].(string)] = n
 	}
@@ -451,10 +451,10 @@ func leanProp(t *testing.T, store string, seed uint64, trials int) {
 				rng.Shuffle(len(ts), func(a, b int) { ts[a], ts[b] = ts[b], ts[a] })
 			}
 			doc := lRender(ts, ro)
-			c := w.install(doc)
-			goClosed := len(healthOf(c)) > 0
+			c := w.Install(doc)
+			goClosed := len(HealthOf(c)) > 0
 			if goClosed != !valid {
-				t.Errorf("trial %d: Go closed=%v (%v), Lean valid=%v\n%s", trial, goClosed, healthOf(c), valid, doc)
+				t.Errorf("trial %d: Go closed=%v (%v), Lean valid=%v\n%s", trial, goClosed, HealthOf(c), valid, doc)
 			}
 			if !valid {
 				closed++
@@ -465,26 +465,26 @@ func leanProp(t *testing.T, store string, seed uint64, trials int) {
 					q.ids = []string{tok}
 				}
 				var want []string
-				for _, rec := range w.recs {
+				for _, rec := range w.Recs {
 					if lAdmits(ts, q, nil, rec) {
 						want = append(want, rec["id"].(string))
 					}
 					checks++
 				}
 				slices.Sort(want)
-				got := w.listIDs(tok)
+				got := w.ListIDs(tok)
 				if !slices.Equal(got, want) {
 					t.Fatalf("trial %d order %d: list as %q: got %d want %d\n got %v\nwant %v\n%s", trial, order, tok, len(got), len(want), got, want, doc)
 				}
 				// get, and a no-op patch, on a sample
-				for k, rec := range w.recs {
+				for k, rec := range w.Recs {
 					if (k+trial)%4 != 0 {
 						continue
 					}
 					id := rec["id"].(string)
 					q.action = "get"
 					want := lAdmits(ts, q, nil, rec)
-					code, _ := w.call(tok, "GET", "/items/"+id, "")
+					code, _ := w.Call(tok, "GET", "/items/"+id, "")
 					if (code == 200) != want {
 						t.Fatalf("trial %d order %d: get %v as %q: %d, Lean %v\n%s", trial, order, rec["label"], tok, code, want, doc)
 					}
@@ -495,7 +495,7 @@ func leanProp(t *testing.T, store string, seed uint64, trials int) {
 					q.action = "patch"
 					q.writers = writers[id]
 					want = lAdmits(ts, q, nil, rec)
-					code, out := w.call(tok, "PATCH", "/items/"+id, fmt.Sprintf(`{"label":%q}`, rec["label"]), "If-Match", fmt.Sprintf(`"%d"`, vers[id]), "Content-Type", "application/merge-patch+json")
+					code, out := w.Call(tok, "PATCH", "/items/"+id, fmt.Sprintf(`{"label":%q}`, rec["label"]), "If-Match", fmt.Sprintf(`"%d"`, vers[id]), "Content-Type", "application/merge-patch+json")
 					if code == 200 {
 						vers[id]++
 					}

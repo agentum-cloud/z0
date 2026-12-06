@@ -177,9 +177,9 @@ func sDrawDoc(rng *rand.Rand, scopes []string) (string, []sRow) {
 			eff = "allow"
 		}
 		rows = append(rows, r)
-		js = append(js, rowJSON("r"+strconv.Itoa(i), eff, strings.Join(when, ",")))
+		js = append(js, RowJSON("r"+strconv.Itoa(i), eff, strings.Join(when, ",")))
 	}
-	return tableJSON("", js...), rows
+	return TableJSON("", js...), rows
 }
 
 // sPool draws the principals the HTTP verifier knows: every kind (the empty one too), a direct actor and one through an agent, every
@@ -272,22 +272,22 @@ func sourcesProp(t *testing.T, store string, seed uint64, trials int) {
 		return c.principal(), nil
 	}
 	w := newWorldWith(t, store, verify)
-	creators, bodies := randomRecords(rng, 3)
+	creators, bodies := RandomRecords(rng, 3)
 	for i := range creators {
 		creators[i] = "ann"
 	}
-	w.seed(creators, bodies)
-	scopes := w.cat.ScopeNames()
-	one := w.recs[0]["id"].(string)
+	w.Seed(creators, bodies)
+	scopes := w.Cat.ScopeNames()
+	one := w.Recs[0]["id"].(string)
 
 	anon := sPrin{kind: "", anonymous: true, name: "visitor"}
 	checks, allowed, refused := 0, 0, 0
 	for trial := range trials {
 		doc, rows := sDrawDoc(rng, scopes)
-		d := checked(t, w.cat, "item", doc)
-		c := w.install(doc)
-		if len(healthOf(c)) > 0 {
-			t.Fatalf("trial %d: closed %v\n%s", trial, healthOf(c), doc)
+		d := Checked(t, w.Cat, "item", doc)
+		c := w.Install(doc)
+		if len(HealthOf(c)) > 0 {
+			t.Fatalf("trial %d: closed %v\n%s", trial, HealthOf(c), doc)
 		}
 		verdict := func(who string, got, want bool, via string) {
 			t.Helper()
@@ -308,13 +308,13 @@ func sourcesProp(t *testing.T, store string, seed uint64, trials int) {
 			if op == z0.OpGet {
 				path = "/items/" + one
 			}
-			code, _ := w.call("", "GET", path, "")
+			code, _ := w.Call("", "GET", path, "")
 			verdict("visitor "+action, code == 200, sPasses(rows, anon, action), "HTTP")
 			for _, pc := range pool {
-				code, _ := w.call(pc.id, "GET", path, "")
+				code, _ := w.Call(pc.id, "GET", path, "")
 				verdict(fmt.Sprintf("%+v %s", pc, action), code == 200, sPasses(rows, pc.prin(), action), "HTTP")
 				// the evaluator and the compiled decision, on the same principal
-				ans, err := d.Eval(w.cat, nil, pc.request(op), pc.credential(), nil)
+				ans, err := d.Eval(w.Cat, nil, pc.request(op), pc.credential(), nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -322,7 +322,7 @@ func sourcesProp(t *testing.T, store string, seed uint64, trials int) {
 			}
 			// no sign-in at all: never over HTTP
 			for _, p := range append([]sPrin{anon}, sNoSignIn...) {
-				ans, err := d.Eval(w.cat, nil, sosReq(p, op), decision.Credential{}, nil)
+				ans, err := d.Eval(w.Cat, nil, sosReq(p, op), decision.Credential{}, nil)
 				if err != nil {
 					t.Fatal(err)
 				}

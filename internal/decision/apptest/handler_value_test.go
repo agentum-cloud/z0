@@ -14,8 +14,8 @@ import (
 // $request.handler is a value for every request, "" for one through no handler, never NULL: a deny row on the flow handler does not fire for a
 // person (an enforced deny row that cannot be decided refuses), neither in the evaluator nor in the compiled decision.
 func TestADenyRowOnTheHandlerLeavesAPersonAlone(t *testing.T) {
-	doc := tableJSON("",
-		rowJSON("any", "allow", `{"field":"$request.action","in":["get","create"]}`), rowJSON("not_flow", "deny", `{"field":"$request.handler","eq":"flow"}`))
+	doc := TableJSON("",
+		RowJSON("any", "allow", `{"field":"$request.action","in":["get","create"]}`), RowJSON("not_flow", "deny", `{"field":"$request.handler","eq":"flow"}`))
 	person := z0.Request{Resource: "item", Op: z0.OpCreate, Actor: "mona", Kind: z0.KindPerson}
 	if !srcAllow(t, doc, person, decision.Credential{}) {
 		t.Error("evaluator: a deny row on the flow handler refuses a person")
@@ -35,7 +35,7 @@ func TestADenyRowOnTheHandlerLeavesAPersonAlone(t *testing.T) {
 func TestTheEvaluatorAndTheCompiledDecisionAgreeOnTheHandler(t *testing.T) {
 	cat := itemCatalogue(t)
 	compiled := func(doc string) (*decision.Plan, decision.Table) {
-		d := checked(t, cat, "item", doc)
+		d := Checked(t, cat, "item", doc)
 		return decision.Compile(cat, cat.Resources["item"], d), d
 	}
 	via := func(h string) z0.Request {
@@ -44,14 +44,14 @@ func TestTheEvaluatorAndTheCompiledDecisionAgreeOnTheHandler(t *testing.T) {
 	if q := via("flow"); !q.Internal {
 		t.Fatal("a request through a handler is Internal")
 	}
-	base := tableJSON("", rowJSON("any", "allow", `{"field":"$request.action","in":["get"]}`))
+	base := TableJSON("", RowJSON("any", "allow", `{"field":"$request.action","in":["get"]}`))
 	baseC, _ := compiled(base)
 	baseDec, _, err := baseC.Decide(via(""), decision.Credential{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for name, deny := range map[string]string{"eq": `{"field":"$request.handler","eq":"flow"}`, "in": `{"field":"$request.handler","in":["flow","audit"]}`} {
-		doc := tableJSON("", rowJSON("any", "allow", `{"field":"$request.action","in":["get"]}`), rowJSON("deny", "deny", deny))
+		doc := TableJSON("", RowJSON("any", "allow", `{"field":"$request.action","in":["get"]}`), RowJSON("deny", "deny", deny))
 		c, d := compiled(doc)
 		for who, h := range map[string]string{"no handler": "", "flow": "flow", "another": "other"} {
 			a, err := d.Eval(cat, nil, via(h), decision.Credential{}, nil)
@@ -70,9 +70,9 @@ func TestTheEvaluatorAndTheCompiledDecisionAgreeOnTheHandler(t *testing.T) {
 	}
 
 	// a record's field compared with it: "" is no handler, so it matches no field, "" or absent, and the compiled decision drops the row
-	ref := tableJSON("", rowJSON("mine", "allow", `{"field":"$request.action","in":["get"]},{"field":"owner","eq":{"ref":"$request.handler"}}`))
-	byName := tableJSON("", rowJSON("mine", "allow", `{"field":"$request.action","in":["get"]},{"field":"owner","eq":"flow"}`))
-	never := tableJSON("", rowJSON("never", "allow", `{"field":"$request.action","in":["delete"]}`))
+	ref := TableJSON("", RowJSON("mine", "allow", `{"field":"$request.action","in":["get"]},{"field":"owner","eq":{"ref":"$request.handler"}}`))
+	byName := TableJSON("", RowJSON("mine", "allow", `{"field":"$request.action","in":["get"]},{"field":"owner","eq":"flow"}`))
+	never := TableJSON("", RowJSON("never", "allow", `{"field":"$request.action","in":["delete"]}`))
 	refC, refD := compiled(ref)
 	byNameC, _ := compiled(byName)
 	neverC, _ := compiled(never)

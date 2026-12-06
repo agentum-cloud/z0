@@ -56,7 +56,7 @@ func TestMFAExampleAMoveOnlyAFreshSecondFactorMakes(t *testing.T) {
 	}
 	cat := exampleCatalogue()
 	cat.Resources["invoice"] = resourceOf("invoice", []string{"pay"}, cat.Resources["item"].Fields...)
-	d := checked(t, cat, entries[0].Resource, string(entries[0].Table))
+	d := Checked(t, cat, entries[0].Resource, string(entries[0].Table))
 	now := time.Now()
 	fresh := now.Add(-time.Minute)
 	person := func(claims map[string]any) *z0.Principal {
@@ -113,7 +113,7 @@ func TestMFAExampleDenyRow(t *testing.T) {
 	all := `{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}`
 	cat := exampleCatalogue()
 	cat.Resources["invoice"] = resourceOf("invoice", []string{"pay"}, cat.Resources["item"].Fields...)
-	d := checked(t, cat, "invoice", `{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[`+
+	d := Checked(t, cat, "invoice", `{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[`+
 		string(deny)+`,`+all+`]}`)
 	now := time.Now()
 	for name, c := range map[string]struct {
@@ -137,10 +137,10 @@ func TestSourcesAMRAndAuthAge(t *testing.T) {
 	cat := itemCatalogue(t)
 	parse := func(doc string) decision.Table {
 		t.Helper()
-		return checked(t, cat, "item", doc)
+		return Checked(t, cat, "item", doc)
 	}
-	row := func(effect, when string) string { return rowJSON(effect, effect, when) }
-	ok := rowJSON("ok", "allow", `{"field":"$actor.present","eq":true}`)
+	row := func(effect, when string) string { return RowJSON(effect, effect, when) }
+	ok := RowJSON("ok", "allow", `{"field":"$actor.present","eq":true}`)
 	has := srcDoc(row("allow", `{"field":"$request.amr","has":"mfa"}`))
 	lacks := srcDoc(row("allow", `{"field":"$request.amr","lacks":"mfa"}`))
 	denyHas := srcDoc(ok, row("deny", `{"field":"$request.amr","has":"mfa"}`))
@@ -189,7 +189,7 @@ func TestSourcesAMRAndAuthAge(t *testing.T) {
 			t.Errorf("%s: %v, want %v", name, got, c.want)
 		}
 	}
-	if err := checkOnly(cat, "item", srcDoc(rowJSON("a", "allow", `{"field":"$request.amr","has":"hwk"}`))); err != nil {
+	if err := CheckOnly(cat, "item", srcDoc(RowJSON("a", "allow", `{"field":"$request.amr","has":"hwk"}`))); err != nil {
 		t.Errorf("a method core does not name was refused: $request.amr is an open string: %v", err)
 	}
 	for name, when := range map[string]string{
@@ -197,7 +197,7 @@ func TestSourcesAMRAndAuthAge(t *testing.T) {
 		"has on the age": `{"field":"$request.auth_age","has":"mfa"}`,
 		"a string age":   `{"field":"$request.auth_age","lte":"soon"}`,
 	} {
-		err := checkOnly(cat, "item", srcDoc(rowJSON("a", "allow", when)))
+		err := CheckOnly(cat, "item", srcDoc(RowJSON("a", "allow", when)))
 		if err == nil || !strings.Contains(err.Error(), "/rows/0/when") {
 			t.Errorf("%s was saved: %v", name, err)
 		}

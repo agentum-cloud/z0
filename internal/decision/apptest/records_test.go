@@ -73,7 +73,7 @@ func recVerify(_ context.Context, tok string) (z0.Principal, error) {
 	return p, nil
 }
 
-func newRecWorld(t *testing.T, store string) *world {
+func newRecWorld(t *testing.T, store string) *World {
 	t.Helper()
 	opts := []z0.Option{z0.WithAuth(itemAud, recVerify, "https://idp.test")}
 	if store == "memory" {
@@ -94,40 +94,40 @@ func newRecWorld(t *testing.T, store string) *world {
 	}
 	recRules.Store("seat", z0.Rule(recAllow))
 	recRules.Store("note", z0.Rule(recAllow))
-	return &world{t: t, url: ts.URL, cat: cat}
+	return &World{T: t, url: ts.URL, Cat: cat}
 }
 
 // teamRow lets an active seat of the record's own team do the actions.
 const teamRow = `{"field":"$request.action","in":["get","list","create","update","patch","delete","restore","publish"]},{"exists":"seat","where":[
 {"field":"team_id","eq":{"ref":"$record.team_id"}},{"field":"user","eq":{"ref":"$actor.id"}},{"field":"active","eq":true}]}`
 
-func (w *world) installNotes(rows ...string) *decision.Plan {
-	w.t.Helper()
-	c := decision.PlanOf(w.cat, "note", []byte(tableJSON("", rows...)))
-	if len(healthOf(c)) != 0 {
-		w.t.Fatalf("health: %v", healthOf(c))
+func (w *World) installNotes(rows ...string) *decision.Plan {
+	w.T.Helper()
+	c := decision.PlanOf(w.Cat, "note", []byte(TableJSON("", rows...)))
+	if len(HealthOf(c)) != 0 {
+		w.T.Fatalf("health: %v", HealthOf(c))
 	}
-	recRules.Store("note", ruleOf(c))
+	recRules.Store("note", RuleOf(c))
 	return c
 }
 
 // make creates a record as ann under the rule in force and returns its id.
-func (w *world) make(res, body string) string {
-	w.t.Helper()
-	code, out := w.call("ann", "POST", "/"+res, body)
+func (w *World) make(res, body string) string {
+	w.T.Helper()
+	code, out := w.Call("ann", "POST", "/"+res, body)
 	if code != 201 {
-		w.t.Fatalf("create %s %s: %d %s", res, body, code, out)
+		w.T.Fatalf("create %s %s: %d %s", res, body, code, out)
 	}
 	var r struct{ ID string }
 	_ = json.Unmarshal(out, &r)
 	return r.ID
 }
 
-func (w *world) titles(tok, query string) []string {
-	w.t.Helper()
-	code, out := w.call(tok, "GET", "/notes?limit=200"+query, "")
+func (w *World) titles(tok, query string) []string {
+	w.T.Helper()
+	code, out := w.Call(tok, "GET", "/notes?limit=200"+query, "")
 	if code != 200 {
-		w.t.Fatalf("list as %q %s: %d %s", tok, query, code, out)
+		w.T.Fatalf("list as %q %s: %d %s", tok, query, code, out)
 	}
 	var page struct{ Items []struct{ Title string } }
 	_ = json.Unmarshal(out, &page)
@@ -139,24 +139,24 @@ func (w *world) titles(tok, query string) []string {
 }
 
 // tag is the ETag of the record at path, for an If-Match.
-func (w *world) tag(tok, path string) string {
-	w.t.Helper()
+func (w *World) tag(tok, path string) string {
+	w.T.Helper()
 	r, _ := http.NewRequest("GET", w.url+path, nil)
 	r.Header.Set("Authorization", "Bearer "+tok)
 	r.Header.Set("Accept", "application/vnd.z0+json") // a deleted record is shown at its address in this type only
 	resp, err := http.DefaultClient.Do(r)
 	if err != nil {
-		w.t.Fatal(err)
+		w.T.Fatal(err)
 	}
 	_ = resp.Body.Close()
 	return resp.Header.Get("ETag")
 }
 
 // write sends a write that needs the ETag of the record it changes.
-func (w *world) write(tok, method, path, body string) int {
-	w.t.Helper()
+func (w *World) write(tok, method, path, body string) int {
+	w.T.Helper()
 	self := "/" + strings.Join(strings.Split(strings.TrimPrefix(path, "/"), "/")[:2], "/")
-	c, _ := w.call(tok, method, path, body, "If-Match", w.tag(tok, self))
+	c, _ := w.Call(tok, method, path, body, "If-Match", w.tag(tok, self))
 	return c
 }
 
@@ -179,13 +179,13 @@ func TestRecordsTheTeamReadJudgesEveryReadPath(t *testing.T) {
 				w.make("seats", s)
 			}
 			noTeam := w.make("seats", `{"user":"mona","active":true}`)
-			w.installNotes(rowJSON("members", "allow", teamRow))
+			w.installNotes(RowJSON("members", "allow", teamRow))
 			// a seat of mona with no team is neither in the record's team nor out of it, so the count of her seats cannot be computed
 			// and the seat of team A lets nothing through (Cond3 null_field_refuses); ann's count is FALSE on it by the user
 			if got := w.titles("mona", ""); len(got) != 0 {
 				t.Fatalf("mona lists %v beside a seat with no team", got)
 			}
-			if code, _ := w.call("mona", "GET", "/notes/"+ids["n1"], ""); code != 404 {
+			if code, _ := w.Call("mona", "GET", "/notes/"+ids["n1"], ""); code != 404 {
 				t.Fatalf("get n1 beside a seat with no team: %d", code)
 			}
 			if got := fmt.Sprint(w.titles("ann", "")); got != "[n4]" {
@@ -204,7 +204,7 @@ func TestRecordsTheTeamReadJudgesEveryReadPath(t *testing.T) {
 				t.Fatalf("bob (active NULL) lists %v", got)
 			}
 			for n, want := range map[string]int{"n1": 200, "n2": 404, "n3": 404, "n4": 404} {
-				if code, _ := w.call("mona", "GET", "/notes/"+ids[n], ""); code != want {
+				if code, _ := w.Call("mona", "GET", "/notes/"+ids[n], ""); code != want {
 					t.Fatalf("get %s: %d, want %d", n, code, want)
 				}
 			}
@@ -220,7 +220,7 @@ func TestRecordsTheTeamReadJudgesEveryReadPath(t *testing.T) {
 				t.Fatalf("a filter reaches a hidden record: %v", got)
 			}
 			// the same record through a batch item
-			code, out := w.call("mona", "POST", "/batch", `{"operations":[{"resource":"notes","op":"patch","id":"`+ids["n2"]+`","body":{"title":"x"},"if_match":1}]}`)
+			code, out := w.Call("mona", "POST", "/batch", `{"operations":[{"resource":"notes","op":"patch","id":"`+ids["n2"]+`","body":{"title":"x"},"if_match":1}]}`)
 			if code == 200 {
 				t.Fatalf("a batch item patched a hidden record: %s", out)
 			}
@@ -236,15 +236,15 @@ func TestRecordsAWriteJudgesTheNewRecordAndTheOldOne(t *testing.T) {
 			n5 := w.make("notes", `{"title":"n5","team_id":"D"}`)
 			w.make("seats", `{"team_id":"A","user":"mona","active":true}`)
 			w.make("seats", `{"team_id":"B","user":"mona","active":false}`)
-			w.installNotes(rowJSON("members", "allow", teamRow))
+			w.installNotes(RowJSON("members", "allow", teamRow))
 			status := func(method, path, body string) int {
 				if method == "POST" && strings.Count(path, "/") == 1 {
-					c, _ := w.call("mona", method, path, body)
+					c, _ := w.Call("mona", method, path, body)
 					return c
 				}
 				return w.write("mona", method, path, body)
 			}
-			if c, out := w.call("mona", "POST", "/notes", `{"title":"c","team_id":"A"}`); c != 201 {
+			if c, out := w.Call("mona", "POST", "/notes", `{"title":"c","team_id":"A"}`); c != 201 {
 				t.Fatalf("create in her team: %d %s", c, out)
 			}
 			for _, body := range []string{`{"title":"c","team_id":"B"}`, `{"title":"c"}`, `{"title":"c","team_id":"Z"}`} {
@@ -282,8 +282,8 @@ func TestRecordsAWriteJudgesTheNewRecordAndTheOldOne(t *testing.T) {
 				t.Fatalf("restore in her team: %d", c)
 			}
 			recRules.Store("note", z0.Rule(recAllow))
-			w.call("ann", "DELETE", "/notes/"+n5, ``)
-			w.installNotes(rowJSON("members", "allow", teamRow))
+			w.Call("ann", "DELETE", "/notes/"+n5, ``)
+			w.installNotes(RowJSON("members", "allow", teamRow))
 			if c := status("POST", "/notes/"+n5+"/restore", ``); c == 200 {
 				t.Fatal("restored a note of another team")
 			}
@@ -297,16 +297,16 @@ func TestRecordsTheExistsReadsOnTheTransactionOfTheWrite(t *testing.T) {
 			w := newRecWorld(t, store)
 			s1 := w.make("seats", `{"team_id":"A","user":"mona","active":true}`)
 			n1 := w.make("notes", `{"title":"n1","team_id":"A"}`)
-			w.installNotes(rowJSON("members", "allow", teamRow))
+			w.installNotes(RowJSON("members", "allow", teamRow))
 			// in ONE transaction: a seat of team E, then a note of team E: allowed only when the exists sees the write's own insert
-			code, out := w.call("mona", "POST", "/batch", `{"operations":[
+			code, out := w.Call("mona", "POST", "/batch", `{"operations":[
 {"resource":"seats","op":"create","body":{"team_id":"E","user":"mona","active":true}},
 {"resource":"notes","op":"create","body":{"title":"e","team_id":"E"}}]}`)
 			if code != 200 {
 				t.Fatalf("a seat and a note of its team in one batch: %d %s", code, out)
 			}
 			// in ONE transaction: the seat deactivated, then the note updated: refused
-			code, out = w.call("mona", "POST", "/batch", `{"operations":[
+			code, out = w.Call("mona", "POST", "/batch", `{"operations":[
 {"resource":"seats","op":"patch","id":"`+s1+`","body":{"active":false},"if_match":1},
 {"resource":"notes","op":"patch","id":"`+n1+`","body":{"title":"y"},"if_match":1}]}`)
 			if code == 200 {
@@ -325,9 +325,9 @@ func TestRecordsADirectActorIsOneWhoseChainIsEmpty(t *testing.T) {
 		t.Fatal(err)
 	}
 	build := func(effect, when string) *decision.Plan {
-		c := decision.PlanOf(cat, "note", []byte(tableJSON("", rowJSON("r", effect, when))))
-		if len(healthOf(c)) != 0 {
-			t.Fatalf("health %v", healthOf(c))
+		c := decision.PlanOf(cat, "note", []byte(TableJSON("", RowJSON("r", effect, when))))
+		if len(HealthOf(c)) != 0 {
+			t.Fatalf("health %v", HealthOf(c))
 		}
 		return c
 	}
@@ -371,7 +371,7 @@ func TestRecordsTheDocumentIsRefusedWhenTheReferenceCannotBeJudged(t *testing.T)
 	}
 	refuse := func(name, effect, when, want string) {
 		t.Helper()
-		err := checkOnly(cat, "note", tableJSON("", rowJSON("r", effect, when)))
+		err := CheckOnly(cat, "note", TableJSON("", RowJSON("r", effect, when)))
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v", name, err)
 		}
@@ -399,10 +399,10 @@ func TestRecordsTheLimitsCountAReferenceAsOneCondition(t *testing.T) {
 		for range exists {
 			when = append(when, fmt.Sprintf(`{"exists":"seat","where":[%s]}`, ref))
 		}
-		return rowJSON(fmt.Sprintf("r%d", i), "allow", strings.Join(when, ","))
+		return RowJSON(fmt.Sprintf("r%d", i), "allow", strings.Join(when, ","))
 	}
 	doc := func(rows ...string) error {
-		return checkOnly(cat, "note", tableJSON("", rows...))
+		return CheckOnly(cat, "note", TableJSON("", rows...))
 	}
 	if err := doc(table(0, 2), table(1, 2), table(2, 2), table(3, 2)); err != nil {
 		t.Fatalf("8 exists: %v", err)
@@ -414,7 +414,7 @@ func TestRecordsTheSameDocumentCompilesToTheSameRule(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := checked(t, cat, "note", tableJSON("", rowJSON("members", "allow", teamRow)))
+	d := Checked(t, cat, "note", TableJSON("", RowJSON("members", "allow", teamRow)))
 	req := z0.Request{Resource: "note", Op: z0.OpList, Actor: "mona", Kind: z0.KindPerson}
 	a, _, _ := decision.Compile(cat, cat.Resources["note"], d).Decide(req, decision.Credential{})
 	b, _, _ := decision.Compile(cat, cat.Resources["note"], d).Decide(req, decision.Credential{})
@@ -425,8 +425,8 @@ func TestRecordsTheSameDocumentCompilesToTheSameRule(t *testing.T) {
 
 // the relations instance: the related record is the one the record names (id = $record.<ref>), and a second condition holds the same value on both
 func TestRecordsAnExistsMayNameTheRelatedRecordByTheReferenceOfTheRecord(t *testing.T) {
-	if c := decision.PlanOf(catalogue(t), "membership", []byte(tableJSON("",
-		rowJSON("r", "allow", `{"field":"$request.action","eq":"get"},{"exists":"order","where":[{"field":"id","eq":{"ref":"$record.order_id"}},{"field":"id","eq":{"ref":"$record.order_id"}}]}`)))); len(healthOf(c)) != 0 {
-		t.Fatalf("the reference of the record: %v", healthOf(c))
+	if c := decision.PlanOf(catalogue(t), "membership", []byte(TableJSON("",
+		RowJSON("r", "allow", `{"field":"$request.action","eq":"get"},{"exists":"order","where":[{"field":"id","eq":{"ref":"$record.order_id"}},{"field":"id","eq":{"ref":"$record.order_id"}}]}`)))); len(HealthOf(c)) != 0 {
+		t.Fatalf("the reference of the record: %v", HealthOf(c))
 	}
 }

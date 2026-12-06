@@ -15,13 +15,13 @@ import (
 
 // srcDoc is a document of one table over the fixture with the request columns and the rows given.
 func srcDoc(rows ...string) string {
-	return tableJSON("", rows...)
+	return TableJSON("", rows...)
 }
 
 func srcAllow(t *testing.T, doc string, req z0.Request, cr decision.Credential) bool {
 	t.Helper()
 	cat := itemCatalogue(t)
-	d := checked(t, cat, "item", doc)
+	d := Checked(t, cat, "item", doc)
 	a, err := d.Eval(cat, nil, req, cr, nil)
 	if err != nil {
 		t.Fatalf("eval: %v\n%s", err, doc)
@@ -48,7 +48,7 @@ var (
 // ex_trial: the trial row is the one door for a request with no sign-in. The empty kind is unknown, so `eq unknown` holds for it; a present
 // actor never reaches the row, and neither does the visitor.
 func TestSourcesTheTrialRowAdmitsOnlyNoSignIn(t *testing.T) {
-	doc := srcDoc(rowJSON("trial", "allow", `{"field":"$actor.present","eq":false},{"field":"$request.anonymous","eq":false},{"field":"$request.kind","eq":"unknown"}`))
+	doc := srcDoc(RowJSON("trial", "allow", `{"field":"$actor.present","eq":false},{"field":"$request.anonymous","eq":false},{"field":"$request.kind","eq":"unknown"}`))
 	for name, c := range map[string]struct {
 		req  z0.Request
 		cr   decision.Credential
@@ -72,11 +72,11 @@ func TestSourcesAnUnknownKindRowAdmitsTheVisitor(t *testing.T) {
 		doc  string
 		want [3]bool // visitor, no sign-in, a person
 	}{
-		"kind eq unknown":         {srcDoc(rowJSON("a", "allow", `{"field":"$request.kind","eq":"unknown"}`)), [3]bool{true, true, false}},
-		"kind in every kind":      {srcDoc(rowJSON("a", "allow", `{"field":"$request.kind","in":["person","agent","service","unknown"]}`)), [3]bool{true, true, true}},
-		"kind not person, signed": {srcDoc(rowJSON("a", "allow", `{"field":"$request.kind","ne":"person"},{"field":"$actor.present","eq":true}`)), [3]bool{false, false, false}},
-		"unknown but not a guest": {srcDoc(rowJSON("a", "allow", `{"field":"$request.kind","eq":"unknown"},{"field":"$request.anonymous","eq":false}`)), [3]bool{false, true, false}},
-		"a deny on unknown":       {srcDoc(rowJSON("a", "allow", `{"field":"$request.kind","in":["person","agent","service","unknown"]}`), rowJSON("d", "deny", `{"field":"$request.kind","eq":"unknown"}`)), [3]bool{false, false, true}},
+		"kind eq unknown":         {srcDoc(RowJSON("a", "allow", `{"field":"$request.kind","eq":"unknown"}`)), [3]bool{true, true, false}},
+		"kind in every kind":      {srcDoc(RowJSON("a", "allow", `{"field":"$request.kind","in":["person","agent","service","unknown"]}`)), [3]bool{true, true, true}},
+		"kind not person, signed": {srcDoc(RowJSON("a", "allow", `{"field":"$request.kind","ne":"person"},{"field":"$actor.present","eq":true}`)), [3]bool{false, false, false}},
+		"unknown but not a guest": {srcDoc(RowJSON("a", "allow", `{"field":"$request.kind","eq":"unknown"},{"field":"$request.anonymous","eq":false}`)), [3]bool{false, true, false}},
+		"a deny on unknown":       {srcDoc(RowJSON("a", "allow", `{"field":"$request.kind","in":["person","agent","service","unknown"]}`), RowJSON("d", "deny", `{"field":"$request.kind","eq":"unknown"}`)), [3]bool{false, false, true}},
 	} {
 		for i, r := range []struct {
 			req z0.Request
@@ -92,10 +92,10 @@ func TestSourcesAnUnknownKindRowAdmitsTheVisitor(t *testing.T) {
 // sources_exact: a known empty scope set is empty (has false, lacks true); with no token it is NULL (both unknown, so an allow row on it
 // never matches and a deny row on it fires). nil Scopes with a token is the empty set, not a missing one.
 func TestSourcesAKnownEmptyScopeSetIsNotNull(t *testing.T) {
-	has := srcDoc(rowJSON("a", "allow", `{"field":"$request.scopes","has":"items:read"}`))
-	lacks := srcDoc(rowJSON("a", "allow", `{"field":"$request.scopes","lacks":"items:read"}`))
-	denyHas := srcDoc(rowJSON("ok", "allow", `{"field":"$actor.present","eq":true}`), rowJSON("d", "deny", `{"field":"$request.scopes","has":"items:read"}`))
-	denyLacks := srcDoc(rowJSON("ok", "allow", `{"field":"$actor.present","eq":true}`), rowJSON("d", "deny", `{"field":"$request.scopes","lacks":"items:read"}`))
+	has := srcDoc(RowJSON("a", "allow", `{"field":"$request.scopes","has":"items:read"}`))
+	lacks := srcDoc(RowJSON("a", "allow", `{"field":"$request.scopes","lacks":"items:read"}`))
+	denyHas := srcDoc(RowJSON("ok", "allow", `{"field":"$actor.present","eq":true}`), RowJSON("d", "deny", `{"field":"$request.scopes","has":"items:read"}`))
+	denyLacks := srcDoc(RowJSON("ok", "allow", `{"field":"$actor.present","eq":true}`), RowJSON("d", "deny", `{"field":"$request.scopes","lacks":"items:read"}`))
 	nilScopes, empty, none := decision.Credential{Held: true, Kind: "access"}, decision.Credential{Held: true, Kind: "access", Scopes: []string{}}, decision.Credential{}
 	for name, c := range map[string]struct {
 		doc  string
@@ -126,9 +126,9 @@ func TestSourcesAKnownEmptyScopeSetIsNotNull(t *testing.T) {
 // An absent token is NULL, never because a verifier named no kind: a token whose kind is outside the domain, or unclaimed, also reads NULL
 // (closed), and a token of the domain answers.
 func TestSourcesTheTokenKindIsNullOnlyWithoutOne(t *testing.T) {
-	eq := srcDoc(rowJSON("a", "allow", `{"field":"$request.token","eq":"access"}`))
-	ne := srcDoc(rowJSON("a", "allow", `{"field":"$request.token","ne":"key"}`))
-	deny := srcDoc(rowJSON("ok", "allow", `{"field":"$actor.present","eq":true}`), rowJSON("d", "deny", `{"field":"$request.token","eq":"key"}`))
+	eq := srcDoc(RowJSON("a", "allow", `{"field":"$request.token","eq":"access"}`))
+	ne := srcDoc(RowJSON("a", "allow", `{"field":"$request.token","ne":"key"}`))
+	deny := srcDoc(RowJSON("ok", "allow", `{"field":"$actor.present","eq":true}`), RowJSON("d", "deny", `{"field":"$request.token","eq":"key"}`))
 	for name, c := range map[string]struct {
 		doc  string
 		cr   decision.Credential
@@ -156,9 +156,9 @@ func TestSourcesTheTokenKindIsNullOnlyWithoutOne(t *testing.T) {
 // direct_via_empty: a direct actor's chain is KNOWN and empty (lacks holds, has does not); with no actor it is NULL; through an agent it
 // holds that agent.
 func TestSourcesADirectActorsChainIsTheKnownEmptyChain(t *testing.T) {
-	lacks := srcDoc(rowJSON("a", "allow", `{"field":"$actor.via","lacks":"bot"}`))
-	has := srcDoc(rowJSON("a", "allow", `{"field":"$actor.via","has":"bot"}`))
-	denyLacks := srcDoc(rowJSON("ok", "allow", `{"field":"$request.kind","in":["person","agent","service","unknown"]}`), rowJSON("d", "deny", `{"field":"$actor.via","lacks":"bot"}`))
+	lacks := srcDoc(RowJSON("a", "allow", `{"field":"$actor.via","lacks":"bot"}`))
+	has := srcDoc(RowJSON("a", "allow", `{"field":"$actor.via","has":"bot"}`))
+	denyLacks := srcDoc(RowJSON("ok", "allow", `{"field":"$request.kind","in":["person","agent","service","unknown"]}`), RowJSON("d", "deny", `{"field":"$actor.via","lacks":"bot"}`))
 	for name, c := range map[string]struct {
 		doc  string
 		req  z0.Request
@@ -183,9 +183,9 @@ func TestSourcesADirectActorsChainIsTheKnownEmptyChain(t *testing.T) {
 
 // actor_present_exact: $actor.present is never NULL, so a row can say "only when there is no actor", which `$actor.id` cannot say.
 func TestSourcesPresentIsNeverNull(t *testing.T) {
-	absent := srcDoc(rowJSON("a", "allow", `{"field":"$actor.present","eq":false}`))
-	present := srcDoc(rowJSON("a", "allow", `{"field":"$actor.present","eq":true}`))
-	notPresent := srcDoc(rowJSON("ok", "allow", `{"field":"$request.kind","in":["person","agent","service","unknown"]}`), rowJSON("d", "deny", `{"field":"$actor.present","eq":false}`))
+	absent := srcDoc(RowJSON("a", "allow", `{"field":"$actor.present","eq":false}`))
+	present := srcDoc(RowJSON("a", "allow", `{"field":"$actor.present","eq":true}`))
+	notPresent := srcDoc(RowJSON("ok", "allow", `{"field":"$request.kind","in":["person","agent","service","unknown"]}`), RowJSON("d", "deny", `{"field":"$actor.present","eq":false}`))
 	for name, c := range map[string]struct {
 		doc  string
 		req  z0.Request
@@ -220,7 +220,7 @@ func TestSourcesNeverReachTheStore(t *testing.T) {
 		if isDeny {
 			eff = "deny"
 		}
-		doc := tableJSON("", rowJSON("r", eff, when))
+		doc := TableJSON("", RowJSON("r", eff, when))
 		p := decision.PlanOf(itemCatalogue(t), "item", []byte(doc))
 		if p == nil || p.Closed != "" {
 			t.Fatalf("closed: %v\n%s", p, doc)
@@ -264,12 +264,12 @@ func TestSourcesNeverReachTheStore(t *testing.T) {
 		// is not false (NULL AND true is NULL, NULL AND false is false)
 		for rec, fires := range map[string]bool{"open": true, "closed": false} {
 			for _, deny := range []bool{false, true} {
-				eff, rows := "allow", []string{rowJSON("a", "allow", cell+","+status)}
+				eff, rows := "allow", []string{RowJSON("a", "allow", cell+","+status)}
 				if deny {
 					eff = "deny"
-					rows = []string{rowJSON("ok", "allow", `{"field":"$request.kind","in":["person","agent","service","unknown"]}`), rowJSON("d", eff, cell+","+status)}
+					rows = []string{RowJSON("ok", "allow", `{"field":"$request.kind","in":["person","agent","service","unknown"]}`), RowJSON("d", eff, cell+","+status)}
 				}
-				d := checked(t, itemCatalogue(t), "item", srcDoc(rows...))
+				d := Checked(t, itemCatalogue(t), "item", srcDoc(rows...))
 				a, err := d.Eval(itemCatalogue(t), nil, guest, decision.Credential{}, map[string]any{"status": rec})
 				if err != nil {
 					t.Fatal(err)
@@ -284,16 +284,16 @@ func TestSourcesNeverReachTheStore(t *testing.T) {
 
 // A row naming a scope no operation and no module declares is refused at save; a module's scope declared to the catalogue is accepted.
 func TestSourcesAScopeTheCatalogueLacksIsRefused(t *testing.T) {
-	doc := srcDoc(rowJSON("hide", "deny", `{"field":"$request.scopes","lacks":"settings:reveal"}`))
+	doc := srcDoc(RowJSON("hide", "deny", `{"field":"$request.scopes","lacks":"settings:reveal"}`))
 	plain := itemCatalogue(t)
-	if err := checkOnly(plain, "item", doc); err == nil || !strings.Contains(err.Error(), "settings:reveal") {
+	if err := CheckOnly(plain, "item", doc); err == nil || !strings.Contains(err.Error(), "settings:reveal") {
 		t.Fatalf("an undeclared scope is accepted: %v", err)
 	}
 	declared, err := appOf([]z0.Interface{fixture.Item{}}, "settings:reveal")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := checkOnly(declared, "item", doc); err != nil {
+	if err := CheckOnly(declared, "item", doc); err != nil {
 		t.Fatalf("a declared scope is refused: %v", err)
 	}
 }
@@ -320,7 +320,7 @@ func TestSourcesRefuseWhatASetCannotSay(t *testing.T) {
 		"has, a list":             `{"field":"$request.scopes","has":["items:read"]}`,
 		"has, the empty constant": `{"field":"$request.scopes","has":""}`,
 	} {
-		err := checkOnly(itemCatalogue(t), "item", srcDoc(rowJSON("r", "allow", when)))
+		err := CheckOnly(itemCatalogue(t), "item", srcDoc(RowJSON("r", "allow", when)))
 		if err == nil {
 			t.Errorf("%s: accepted", name)
 		}

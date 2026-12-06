@@ -56,7 +56,7 @@ func TestBoundsTheSaveCountBoundsTheRunCountOnRandomTables(t *testing.T) {
 	rng := rand.New(rand.NewPCG(157, 8))
 	tables, scopes, masks := 0, 0, 0
 	for range 400 {
-		text := render(randomTable(rng))
+		text := Render(RandomTable(rng))
 		d, err := decision.CheckDecisionTable(cat, "item", []byte(text))
 		if err != nil {
 			continue // a draw that is no valid table
@@ -112,7 +112,7 @@ func TestBoundsTheSaveCountBoundsTheRunCountOnRandomTables(t *testing.T) {
 func TestBoundsARowCountsForTheActionsItMayHoldFor(t *testing.T) {
 	cat := itemCatalogue(t)
 	count := func(when string) map[string]int {
-		doc := checked(t, cat, "item", tableJSON("", rowJSON("r", "allow", when)))
+		doc := Checked(t, cat, "item", TableJSON("", RowJSON("r", "allow", when)))
 		p := decision.Compile(cat, cat.Resources["item"], doc)
 		out := map[string]int{}
 		for _, a := range boundActions {
@@ -147,15 +147,15 @@ func TestBoundsAPermissionTableHasNoRowLimit(t *testing.T) {
 	item := itemCatalogue(t)
 	var perm, value []string
 	for i := range 1000 {
-		perm = append(perm, rowJSON(fmt.Sprintf("r%d", i), "allow", `{"field":"$request.action","eq":"get"}`))
+		perm = append(perm, RowJSON(fmt.Sprintf("r%d", i), "allow", `{"field":"$request.action","eq":"get"}`))
 	}
 	for i := range 65 {
 		value = append(value, fmt.Sprintf(`{"key":"r%d","then":{"n":%d}}`, i, i))
 	}
-	if doc := tableJSON("", perm...); len(doc) >= condition.MaxBytes {
+	if doc := TableJSON("", perm...); len(doc) >= condition.MaxBytes {
 		t.Fatalf("1,000 small rows take %d bytes", len(doc))
 	}
-	if err := checkOnly(item, "item", tableJSON("", perm...)); err != nil {
+	if err := CheckOnly(item, "item", TableJSON("", perm...)); err != nil {
 		t.Fatalf("1,000 rows of a permission table: %v", err)
 	}
 	_, err := decision.CheckDecisionTable(item, "", []byte(`{"hit":"FIRST","outputs":[{"name":"n","type":"int"}],"rows":[`+strings.Join(value, ",")+`]}`))
@@ -174,9 +174,9 @@ func bigTable(b *testing.B) (decision.App, string) {
 		for i := range ids {
 			ids[i] = fmt.Sprintf(`"00000000-0000-4000-8000-%012d"`, r*200+i)
 		}
-		rows = append(rows, rowJSON(fmt.Sprintf("r%d", r), "allow", `{"field":"$actor.id","in":[`+strings.Join(ids, ",")+`]},`+fmt.Sprintf(`{"field":"amount","gt":%d}`, r)))
+		rows = append(rows, RowJSON(fmt.Sprintf("r%d", r), "allow", `{"field":"$actor.id","in":[`+strings.Join(ids, ",")+`]},`+fmt.Sprintf(`{"field":"amount","gt":%d}`, r)))
 	}
-	return cat, tableJSON("", rows...)
+	return cat, TableJSON("", rows...)
 }
 
 // 15.7 S10: the save of a table near 256 KiB (the check and the count of every action) and the bind of one request on it.
@@ -219,14 +219,14 @@ func TestBoundsATableAtTheBoundsOfAnActionSaves(t *testing.T) {
 	nodes := func(last int) string {
 		var rows []string
 		for i := range 5 {
-			rows = append(rows, rowJSON(fmt.Sprintf("r%d", i), "allow", listAll+","+atoms(60, 100*i)))
+			rows = append(rows, RowJSON(fmt.Sprintf("r%d", i), "allow", listAll+","+atoms(60, 100*i)))
 		}
-		return tableJSON("", append(rows, rowJSON("last", "allow", listAll+","+atoms(last, 1000)))...)
+		return TableJSON("", append(rows, RowJSON("last", "allow", listAll+","+atoms(last, 1000)))...)
 	}
-	if err := checkOnly(item, "item", nodes(14)); err != nil {
+	if err := CheckOnly(item, "item", nodes(14)); err != nil {
 		t.Fatalf("327 conditions for list: %v", err)
 	}
-	if err := checkOnly(item, "item", nodes(15)); err == nil || !strings.Contains(err.Error(), "the action list:") || !strings.Contains(err.Error(), "327") {
+	if err := CheckOnly(item, "item", nodes(15)); err == nil || !strings.Contains(err.Error(), "the action list:") || !strings.Contains(err.Error(), "327") {
 		t.Fatalf("328 conditions for list: %v", err)
 	}
 	// reads of the record judged: each its own where, so no two are one read
@@ -234,24 +234,24 @@ func TestBoundsATableAtTheBoundsOfAnActionSaves(t *testing.T) {
 	reads := func(n int) string {
 		var rows []string
 		for i := range n {
-			rows = append(rows, rowJSON(fmt.Sprintf("e%d", i), "allow", fmt.Sprintf(`{"field":"$request.action","eq":"list"},{"exists":"membership.order_id","where":[{"field":"id","ne":"00000000-0000-4000-8000-%012d"}]}`, i)))
+			rows = append(rows, RowJSON(fmt.Sprintf("e%d", i), "allow", fmt.Sprintf(`{"field":"$request.action","eq":"list"},{"exists":"membership.order_id","where":[{"field":"id","ne":"00000000-0000-4000-8000-%012d"}]}`, i)))
 		}
-		return tableJSON("", rows...)
+		return TableJSON("", rows...)
 	}
-	if err := checkOnly(cat, "order", reads(16)); err != nil {
+	if err := CheckOnly(cat, "order", reads(16)); err != nil {
 		t.Fatalf("16 correlated reads: %v", err)
 	}
-	if err := checkOnly(cat, "order", reads(17)); err == nil || !strings.Contains(err.Error(), "the action list:") || !strings.Contains(err.Error(), "16 aggregates") {
+	if err := CheckOnly(cat, "order", reads(17)); err == nil || !strings.Contains(err.Error(), "the action list:") || !strings.Contains(err.Error(), "16 aggregates") {
 		t.Fatalf("17 correlated reads: %v", err)
 	}
 	// a read of the actor alone is no read of the record: it adds no read
 	uncorrelated := strings.ReplaceAll(reads(17), `"field":"order_id","eq":{"ref":"$record.id"}`, `"field":"id","ne":{"ref":"$actor.id"}`)
-	if err := checkOnly(cat, "order", uncorrelated); err != nil && strings.Contains(err.Error(), "aggregates") {
+	if err := CheckOnly(cat, "order", uncorrelated); err != nil && strings.Contains(err.Error(), "aggregates") {
 		t.Fatalf("17 reads of the actor: %v", err)
 	}
 	// nesting past core's depth for an action is refused too
 	own := `{"field":"amount","gt":0}`
-	if err := checkOnly(item, "item", tableJSON("", rowJSON("r1", "allow", listAll+`,{"any":[{"all":[{"any":[`+own+`]}]}]}`), rowJSON("r2", "allow", listAll+","+own))); err == nil || !strings.Contains(err.Error(), "the action list:") {
+	if err := CheckOnly(item, "item", TableJSON("", RowJSON("r1", "allow", listAll+`,{"any":[{"all":[{"any":[`+own+`]}]}]}`), RowJSON("r2", "allow", listAll+","+own))); err == nil || !strings.Contains(err.Error(), "the action list:") {
 		t.Fatalf("five levels: %v", err)
 	}
 }

@@ -76,7 +76,7 @@ func refused(t *testing.T, doc string, cat decision.App, code, ptr string) {
 // refusedOn is refused for the table of res.
 func refusedOn(t *testing.T, res, doc string, cat decision.App, code, ptr string) {
 	t.Helper()
-	err := checkOnly(cat, res, doc)
+	err := CheckOnly(cat, res, doc)
 	var pe *condition.Error
 	if !errors.As(err, &pe) {
 		t.Fatalf("want a %s fault at %s, got %v", code, ptr, err)
@@ -97,7 +97,7 @@ func replace(old, new string) string {
 }
 
 func TestDocumentGoldenIsValid(t *testing.T) {
-	d := checked(t, catalogue(t), "order", goldenDoc)
+	d := Checked(t, catalogue(t), "order", goldenDoc)
 	if len(d.Rows) != 4 || d.Rows[1].Then.Fields[0] != "note" {
 		t.Fatalf("read wrong: %+v", d)
 	}
@@ -237,7 +237,7 @@ func TestDocumentTheConditionBoundIsExact(t *testing.T) {
 		}
 		return "[" + strings.Join(append(s, fmt.Sprintf(row, "last", rushAny(k))), ",") + "]"
 	}
-	err := checkOnly(cat, "order", golden(n(14))) // the any of the rows: 1 + 5*62 + 16 = 327
+	err := CheckOnly(cat, "order", golden(n(14))) // the any of the rows: 1 + 5*62 + 16 = 327
 	if err != nil {
 		t.Fatalf("327 conditions are within the bound: %v", err)
 	}
@@ -254,7 +254,7 @@ func TestDocumentARequestAnonymousFieldTakesABoolean(t *testing.T) {
 	row := func(atom string) string {
 		return `[{"key":"r","when":` + atom + `,"then":{"effect":"deny"}}]`
 	}
-	err := checkOnly(cat, "order", golden(row(`{"field":"$request.anonymous","eq":false}`)))
+	err := CheckOnly(cat, "order", golden(row(`{"field":"$request.anonymous","eq":false}`)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -266,7 +266,7 @@ func TestDocumentTheListOfFaultsIsBounded(t *testing.T) {
 	for i := range 60 {
 		rs = append(rs, fmt.Sprintf(`{"key":"r%d","then":{"effect":"allow"},"x":1,"y":2}`, i))
 	}
-	err := checkOnly(catalogue(t), "order", golden("["+strings.Join(rs, ",")+"]"))
+	err := CheckOnly(catalogue(t), "order", golden("["+strings.Join(rs, ",")+"]"))
 	var pe *condition.Error
 	if !errors.As(err, &pe) || len(pe.Faults) != condition.MaxFaults+1 || pe.Faults[condition.MaxFaults].Code != decision.FaultTooManyFaults {
 		t.Fatalf("%d faults, want %d and the marker: %v", len(pe.Faults), condition.MaxFaults+1, err)
@@ -275,7 +275,7 @@ func TestDocumentTheListOfFaultsIsBounded(t *testing.T) {
 	for range 4000 { // 130,000 faults of one flat array used to be listed whole
 		many = append(many, `{"x":1}`)
 	}
-	err = checkOnly(catalogue(t), "order", golden("["+strings.Join(many, ",")+"]"))
+	err = CheckOnly(catalogue(t), "order", golden("["+strings.Join(many, ",")+"]"))
 	if !errors.As(err, &pe) || len(pe.Faults) > condition.MaxFaults+1 {
 		t.Fatalf("%d faults", len(pe.Faults))
 	}
@@ -291,7 +291,7 @@ func TestDocumentACountNamesAResourceAndAReferenceThatAreThere(t *testing.T) {
 	cat := catalogue(t)
 	row := `[{"key":"r","when":{"field":"$input.m","gte":1},"then":{"effect":"allow"}}]`
 	for _, effect := range []string{"allow", "deny"} { // a deny row reads a count too: a record it cannot count is NULL there and the row fires
-		err := checkOnly(cat, "order", goldenIn(count("membership", "order_id", "role", `"admin"`), strings.Replace(row, `"allow"`, `"`+effect+`"`, 1)))
+		err := CheckOnly(cat, "order", goldenIn(count("membership", "order_id", "role", `"admin"`), strings.Replace(row, `"allow"`, `"`+effect+`"`, 1)))
 		if err != nil {
 			t.Fatal(effect, err)
 		}
