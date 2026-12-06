@@ -85,9 +85,6 @@ func seededDDL(t *testing.T, schemas []Interface) string {
 	return o.String()
 }
 
-// allowAll is the Go rule that lets every request through, for the probe tests that are not ported yet (startprobe_test, S24 to S26).
-func allowAll(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
-
 // allowAllSeed is the option that seeds the table of rowsOf for each of schemas, when every one of them has one; else none (the app's
 // other resources keep their own rules, and a table in force would close them).
 func allowAllSeed(schemas []Interface) []Option {

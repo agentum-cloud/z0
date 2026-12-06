@@ -4,7 +4,6 @@
 package z0
 
 import (
-	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,22 +12,17 @@ import (
 	"time"
 )
 
-// A GrantOrder is read by a manager of its region: the rule binds a condition written as data, whose reference is the actor's region.
+// A GrantOrder is read by a manager of its region: a row of grantRows for each manager reads the region of the record, as data.
 type GrantOrder struct{ Schema }
 
 func (GrantOrder) Fields() []Field {
 	return []Field{String("region").MaxLen(10).Filter(), Decimal("amount", 10, 2).Optional()}
 }
 
-var grantRegions = map[string]string{"mgr-x": "x", "mgr-y": "y"} // the actor's own readable fields
-
-var grantCondition = func() Condition {
-	c, err := ParseCondition([]byte(`{"field": "region", "eq": {"ref": "$actor.region"}}`))
-	if err != nil {
-		panic(err)
-	}
-	return c
-}()
+// grantRows: the admin does anything; a manager gets and lists the orders of the one region it manages, and creates nothing.
+const grantRows = `[{"key":"admin","when":{"field":"$actor.id","eq":"admin"},"then":{"effect":"allow"}},` +
+	`{"key":"mgr-x","when":{"all":[{"field":"$actor.id","eq":"mgr-x"},{"field":"$request.action","in":["get","list"]},{"field":"region","eq":"x"}]},"then":{"effect":"allow"}},` +
+	`{"key":"mgr-y","when":{"all":[{"field":"$actor.id","eq":"mgr-y"},{"field":"$request.action","in":["get","list"]},{"field":"region","eq":"y"}]},"then":{"effect":"allow"}}]`
 
 func grantInfos() []FieldInfo {
 	var out []FieldInfo
@@ -38,28 +32,8 @@ func grantInfos() []FieldInfo {
 	return out
 }
 
-func (GrantOrder) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		region, ok := grantRegions[req.Actor]
-		switch {
-		case req.Actor == "admin":
-			return Allow(), nil
-		case !ok || req.Op == OpCreate:
-			return Deny(), nil
-		}
-		f, err := grantCondition.Bind(Env{At: time.Now(), Slots: map[string]Slot{
-			SubjectSlot: {Fields: grantInfos()},
-			"actor":     {Fields: []FieldInfo{{Name: "region", Kind: "string"}}, Rec: map[string]any{"region": region}},
-		}})
-		if err != nil {
-			return Deny(), err
-		}
-		return Allow(f), nil
-	}
-}
-
-// A condition bound for an actor of region x lists, reads and refuses by the scope the existing compiler and check make of it: only
-// region x's orders come back, a region y order is not found. The stores agree on any such filter (the BoundCondition store suite).
+// The row of a manager of region x lists, reads and refuses by the scope the compiler makes of it: only region x's orders come back, a
+// region y order is not found. The stores agree on any such filter (the BoundCondition store suite).
 func TestGrantConditionScopesTheOrdersOfARegion(t *testing.T) {
 	a, err := New([]Interface{GrantOrder{}}, append(allowAllSeed([]Interface{GrantOrder{}}), InMemory(), WithMiddleware(stampUser(&trail{}, "auth")))...)
 	if err != nil {

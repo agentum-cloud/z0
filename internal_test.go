@@ -61,46 +61,29 @@ func checkAsks(t *testing.T, asks []internalAsk) {
 	}
 }
 
-func onlyInternal(resource string) Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		noteAsk(resource, req)
-		if req.Internal {
-			return Allow(), nil
-		}
-		return Deny(), nil
-	}
-}
+// internalRows allow a request only when Internal is set (`$request.internal`); the spies of internalSpies note each ask (S32).
+const internalRows = `[{"key":"internal","when":{"field":"$request.internal","eq":true},"then":{"effect":"allow"}}]`
 
 type Cashbook struct{ Schema }
 
 func (Cashbook) Fields() []Field { return []Field{String("title").MaxLen(20).Default("")} }
-func (Cashbook) Policy() Rule    { return onlyInternal("cashbook") }
 
 type Lockbox struct{ Schema }
 
 func (Lockbox) Fields() []Field { return []Field{String("title").MaxLen(20).Default("")} }
 
-// wicketSawPrincipal is set when the Rule of a Wicket was asked about an Internal request with a token of a request in its context.
+// wicketSawPrincipal is set when Wicket's table was asked about an Internal request with a token of a request in its context.
 var wicketSawPrincipal atomic.Bool
 
+// Wicket's rows allow everything and its spy (wicketSpy) only records.
 type Wicket struct{ Schema }
 
 func (Wicket) Fields() []Field { return []Field{String("title").MaxLen(20).Default("")} }
-func (Wicket) Policy() Rule {
-	return func(ctx context.Context, _ Reader, req Request) (Decision, error) {
-		noteAsk("wicket", req)
-		if _, ok := PrincipalFrom(ctx); ok && req.Internal && req.New["title"] == "s" { // the one write of that test whose context carries a token
-			wicketSawPrincipal.Store(true)
-		}
-		return Allow(), nil
-	}
-}
 
-// A Conduit is written only by the engine; its hook writes a Cashbook row ("nest") or asks Allowed about one ("ask").
+// A Conduit is written only by the engine (internalRows); its hook writes a Cashbook row ("nest") or asks Allowed about one ("ask").
 type Conduit struct{ Schema }
 
 func (Conduit) Fields() []Field { return []Field{String("title").MaxLen(20).Default("")} }
-func (Conduit) Policy() Rule    { return onlyInternal("conduit") }
 func (Conduit) Hook() Hook {
 	return func(ctx context.Context, req Request, rec map[string]any) error {
 		internalAsked.Lock()

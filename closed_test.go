@@ -5,6 +5,7 @@ package z0
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"os"
 	"strings"
@@ -19,11 +20,18 @@ func (Unruled) Fields() []Field {
 }
 func (Unruled) Moves() []Move { return []Move{MoveTo("finish", "status", "done").From("new")} }
 
-// withOpenRules is a source of rules that allows every request of every resource: for a test whose subject is not who may do what.
+// withOpenRules opens core's three decision resources to every request: an allow-all table each, put beside the seed the options before it
+// gave (S32: it was a Go rule that allowed every request of every resource; the app's own resources are opened by allowAllSeed).
 func withOpenRules() Option {
-	return WithRules(func(string) Rule {
-		return func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
-	})
+	return func(c *config) {
+		var ts []map[string]any
+		_ = json.Unmarshal(c.decisions.Seed, &ts)
+		for _, r := range []string{"decision", "decision_version", "decision_approval"} {
+			ts = append(ts, map[string]any{"name": "allow-" + r, "resource": r, "table": tableOf("[" + allowRow + "]")})
+		}
+		b, _ := json.Marshal(ts)
+		WithSeed(b)(c)
+	}
 }
 
 // coreNote is the start line of an app without WithRules whose own resources all have a rule: core's three decision resources are closed
@@ -117,22 +125,17 @@ func TestAnAppWithNoRuleOpensNothing(t *testing.T) {
 	}
 }
 
-// TestNoPublicRoadReachesAResourceWithNoRule: the engine's own nil Policy means "no restriction" for its fixtures, so the assembly must give
-// every resource that has no Policy and no source the closed rule, whichever way the app is built through the public API: the options
-// that touch the rules, the auth and the public paths, alone and together. Each refuses a list, a create and a delete.
+// TestNoPublicRoadReachesAResourceWithNoRule: a resource with no table in force is closed, whichever way the app is built through the
+// public API: the options that touch the auth and the public paths, alone and together. Each refuses a list, a create and a delete.
 func TestNoPublicRoadReachesAResourceWithNoRule(t *testing.T) {
-	nilSource := func(string) Rule { return nil }
 	verify := func(_ context.Context, tok string) (Principal, error) {
 		return Principal{Actor: tok, Kind: KindPerson, Audience: []string{"http://localhost"}, Scopes: []string{"bares:read", "bares:create", "bares:delete"}}, nil
 	}
 	roads := map[string][]Option{
-		"no option":                 nil,
-		"a source that rules none":  {WithRules(nilSource)},
-		"a source of another name":  {WithRules(func(r string) Rule { return map[string]Rule{"orders": nil}[r] })},
-		"auth":                      {WithAuth("http://localhost", verify, "https://idp.test")},
-		"auth and a source of none": {WithAuth("http://localhost", verify, "https://idp.test"), WithRules(nilSource)},
-		"a public path":             {WithPublic(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}), "/ping")},
-		"no explorer, no MCP":       {WithoutExplorer(), WithoutMCP()},
+		"no option":           nil,
+		"auth":                {WithAuth("http://localhost", verify, "https://idp.test")},
+		"a public path":       {WithPublic(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}), "/ping")},
+		"no explorer, no MCP": {WithoutExplorer(), WithoutMCP()},
 	}
 	id := "5b7c0f0e-3a0e-4f35-9d1a-0d6a3a4f9a11"
 	for name, opts := range roads {
@@ -147,25 +150,6 @@ func TestNoPublicRoadReachesAResourceWithNoRule(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-// TestTwoRuleSourcesAreRefusedAtStart: one source rules the app. A second WithRules would replace the first one's rules, so it is a setup error.
-func TestTwoRuleSourcesAreRefusedAtStart(t *testing.T) {
-	for name, c := range map[string]struct {
-		opts []Option
-		bad  bool
-	}{
-		"one WithRules":   {[]Option{withOpenRules()}, false},
-		"WithRules twice": {[]Option{withOpenRules(), withOpenRules()}, true},
-	} {
-		a, err := New([]Interface{Bare{}}, append(allowAllSeed([]Interface{Bare{}}), append([]Option{InMemory()}, c.opts...)...)...)
-		if err == nil {
-			a.Close()
-		}
-		if c.bad != (err != nil) || c.bad && !strings.Contains(err.Error(), "given twice") {
-			t.Errorf("%s: %v", name, err)
-		}
 	}
 }
 
@@ -232,14 +216,31 @@ func TestThePolicyPageQuotesTheStartTexts(t *testing.T) {
 	}
 }
 
-// nilRule has a Policy that returns no rule: refused at start (it counts as no rule, never as an open one).
-type nilRule struct{ Schema }
+// A schema with a method of the Go rule surface (S32: the table of a resource is its one judge) does not start, and the fault names the
+// resource and says to write a permission table.
+type GoPolicy struct{ Schema }
 
-func (nilRule) Fields() []Field { return []Field{String("n").MaxLen(10)} }
-func (nilRule) Policy() Rule    { return nil }
+func (GoPolicy) Fields() []Field { return []Field{String("n").MaxLen(10)} }
+func (GoPolicy) Policy() func()  { return nil }
 
-func TestAPolicyThatReturnsNoRuleIsRefused(t *testing.T) {
-	if _, err := New([]Interface{nilRule{}}, append(allowAllSeed([]Interface{nilRule{}}), InMemory())...); err == nil || !strings.Contains(err.Error(), "Policy() returned no rule") {
-		t.Errorf("%v", err)
+type GoPublic struct{ Schema }
+
+func (GoPublic) Fields() []Field { return []Field{String("n").MaxLen(10)} }
+func (GoPublic) Public() []Op    { return []Op{OpGet} }
+
+type GoGuard struct{ Schema }
+
+func (GoGuard) Fields() []Field { return []Field{String("n").MaxLen(10)} }
+func (GoGuard) ReadGuard() bool { return true }
+
+func TestASchemaWithAGoRuleMethodDoesNotStart(t *testing.T) {
+	for _, c := range []struct {
+		schema           Interface
+		resource, method string
+	}{{GoPolicy{}, "go_policy", "Policy"}, {GoPublic{}, "go_public", "Public"}, {GoGuard{}, "go_guard", "ReadGuard"}} {
+		_, err := New([]Interface{c.schema}, InMemory())
+		if err == nil || !strings.Contains(err.Error(), `resource "`+c.resource+`": `+c.method+`()`) || !strings.Contains(err.Error(), "write a permission table for "+c.resource) {
+			t.Errorf("%s: %v", c.method, err)
+		}
 	}
 }

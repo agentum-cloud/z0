@@ -4,26 +4,17 @@
 package z0
 
 import (
-	"context"
-	"encoding/json"
-	"net/http"
+	"fmt"
 	"strings"
 	"testing"
 )
 
-// ownerRule is the shape of the rule `z0 init` writes: a type with a Policy method that resources embed.
+// ownerRule is the shape of the rule `z0 init` used to write: a type with a Policy method that resources embed.
 type ownerRule struct{}
 
-func (ownerRule) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		if req.Actor == "" {
-			return Deny(), nil
-		}
-		return Allow(Eq("created_by", req.Actor)), nil
-	}
-}
+func (ownerRule) Policy() func() { return nil }
 
-// Mine embeds the rule; MineOwn embeds it and declares its own, which must win by Go's method set.
+// Mine embeds the rule; MineOwn embeds it and declares its own.
 type Mine struct {
 	Schema
 	ownerRule
@@ -37,58 +28,27 @@ type MineOwn struct {
 }
 
 func (MineOwn) Fields() []Field { return []Field{String("n").MaxLen(10)} }
-func (MineOwn) Policy() Rule {
-	return func(context.Context, Reader, Request) (Decision, error) { return Deny(), nil }
-}
+func (MineOwn) Policy() func()  { return nil }
 
-// TestAPromotedPolicyIsTheRuleAndAnOwnMethodWins: an app of embedded-rule resources starts without the open switch and enforces the
-// embedded rule (owner only: another user's record answers 404), and a resource's own Policy wins over the embedded one.
-func TestAPromotedPolicyIsTheRuleAndAnOwnMethodWins(t *testing.T) {
-	actor := func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if a := r.Header.Get("X-Actor"); a != "" {
-				r = r.WithContext(WithActor(r.Context(), a))
-			}
-			next.ServeHTTP(w, r)
-		})
-	}
-	_, ts := memoryApp(t, []Interface{Mine{}, MineOwn{ownerRule: ownerRule{}}}, WithMiddleware(actor))
-	alice, bob := []string{"X-Actor", "alice"}, []string{"X-Actor", "bob"}
-	code, _, body := hdo(t, "POST", ts.URL+"/mines", `{"n":"a"}`, alice...)
-	var made struct{ ID string }
-	if err := json.Unmarshal([]byte(body), &made); code != 201 || err != nil || made.ID == "" {
-		t.Fatalf("alice creates: %d %s", code, body)
-	}
-	for _, c := range []struct {
-		who  []string
-		want int
-	}{{alice, 200}, {bob, 404}} {
-		if got, _, b := hdo(t, "GET", ts.URL+"/mines/"+made.ID, "", c.who...); got != c.want {
-			t.Errorf("%v reads: %d %s, want %d", c.who, got, b, c.want)
+// TestAPromotedPolicyDoesNotStartEither: the start fault of a Policy method (S32) holds for one a resource embeds as for its own: the
+// resource is named and told to write a permission table.
+func TestAPromotedPolicyDoesNotStartEither(t *testing.T) {
+	for _, s := range []Interface{Mine{}, MineOwn{}} {
+		_, err := resources([]Interface{s})
+		name := snake(strings.TrimPrefix(fmt.Sprintf("%T", s), "z0."))
+		if err == nil || !strings.Contains(err.Error(), `resource "`+name+`": Policy()`) || !strings.Contains(err.Error(), "write a permission table for "+name) {
+			t.Errorf("%T: %v", s, err)
 		}
 	}
-	if code, _, body := hdo(t, "GET", ts.URL+"/mines", "", bob...); code != 200 || strings.Contains(body, made.ID) {
-		t.Errorf("bob lists: %d %s", code, body)
-	}
-	if code, _, _ := hdo(t, "GET", ts.URL+"/mines", ""); code != 403 {
-		t.Errorf("no user: %d, want the embedded rule's deny", code)
-	}
-	if code, _, body := hdo(t, "GET", ts.URL+"/mine_owns", "", alice...); code != 403 {
-		t.Errorf("an own Policy must win over the embedded one: %d %s", code, body)
-	}
 }
-
-func denyAll(context.Context, Reader, Request) (Decision, error) { return Deny(), nil }
 
 type mixA struct{}
 
-func (mixA) Policy() Rule   { return denyAll }
 func (mixA) Edges() []Edge  { return nil }
 func (mixA) Plural() string { return "as" }
 
 type mixB struct{}
 
-func (mixB) Policy() Rule   { return denyAll }
 func (mixB) Edges() []Edge  { return nil }
 func (mixB) Plural() string { return "bs" }
 
@@ -126,11 +86,10 @@ type ownOverTwoMixins struct {
 }
 
 func (ownOverTwoMixins) Fields() []Field { return []Field{String("a")} }
-func (ownOverTwoMixins) Policy() Rule    { return denyAll }
 func (ownOverTwoMixins) Edges() []Edge   { return nil }
 func (ownOverTwoMixins) Plural() string  { return "owns" }
 
-// Two embedded types that both have Policy, Edges or Plural leave the resource with none (Go selects neither): that is
+// Two embedded types that both have Edges or Plural leave the resource with none (Go selects neither): that is
 // refused, not opened. One embedded type alone, or a method of the resource itself, still works.
 func TestAnAmbiguousEmbeddedMethodIsRefused(t *testing.T) {
 	for _, s := range []Interface{twoMixins{}, nestedMixins{}} {
@@ -138,7 +97,7 @@ func TestAnAmbiguousEmbeddedMethodIsRefused(t *testing.T) {
 		if err == nil {
 			t.Fatalf("%T: no error", s)
 		}
-		for _, m := range []string{"Policy", "Edges", "Plural"} {
+		for _, m := range []string{"Edges", "Plural"} {
 			if want := m + " is hidden or ambiguous, embedded z0.mixA and z0.mixB have it and Go selects none: define func ("; !strings.Contains(err.Error(), want) {
 				t.Errorf("%T %s: %v", s, m, err)
 			}
@@ -150,7 +109,7 @@ func TestAnAmbiguousEmbeddedMethodIsRefused(t *testing.T) {
 		}
 	}
 	rs, _ := resources([]Interface{oneMixin{}})
-	if rs[0].Policy == nil || rs[0].Plural != "as" {
+	if rs[0].Plural != "as" {
 		t.Errorf("a single embedded mixin is found: %+v", rs[0])
 	}
 	rs, _ = resources([]Interface{ownOverTwoMixins{}})
@@ -160,20 +119,20 @@ func TestAnAmbiguousEmbeddedMethodIsRefused(t *testing.T) {
 }
 
 // A field of the resource with the name of a method hides the embedded one: refused with the same words, not opened.
-type hiddenPolicy struct {
+type hiddenPlural struct {
 	Schema
 	mixA
-	Policy int
+	Plural int
 }
 
-func (hiddenPolicy) Fields() []Field { return []Field{String("a")} }
+func (hiddenPlural) Fields() []Field { return []Field{String("a")} }
 
 func TestAFieldThatHidesAnEmbeddedMethodIsRefused(t *testing.T) {
-	_, err := resources([]Interface{hiddenPolicy{}})
-	if err == nil || !strings.Contains(err.Error(), "Policy is hidden or ambiguous, embedded z0.mixA have it") {
+	_, err := resources([]Interface{hiddenPlural{}})
+	if err == nil || !strings.Contains(err.Error(), "Plural is hidden or ambiguous, embedded z0.mixA have it") {
 		t.Errorf("%v", err)
 	}
 }
 
 // The embedded fields are read only through reflection; this reads them once so that the linter sees them used.
-var _ = []any{twoMixins{}.mixA, twoMixins{}.mixB, nestedMixins{}.holder, holder{}.mixA, holder{}.mixB, oneMixin{}.mixA, hiddenPolicy{}.mixA, ownOverTwoMixins{}.mixA, ownOverTwoMixins{}.mixB}
+var _ = []any{twoMixins{}.mixA, twoMixins{}.mixB, nestedMixins{}.holder, holder{}.mixA, holder{}.mixB, oneMixin{}.mixA, hiddenPlural{}.mixA, ownOverTwoMixins{}.mixA, ownOverTwoMixins{}.mixB}

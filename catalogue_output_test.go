@@ -4,7 +4,6 @@
 package z0
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -44,12 +43,7 @@ func answersItsOutputSchema(t *testing.T, schema Interface, batch string) {
 	// restored, a version is retired only by the activation of another
 	refused := []string{"update_decision_approval", "patch_decision_approval", "restore_decision_approval", "retire_decision_version"}
 	table := `{"hit":"FIRST","outputs":[{"name":"n","type":"int"}],"default":{"n":7},"rows":[]}`
-	open := WithRules(func(resource string) Rule { // core's decision rows open, and Purchase, whose rule became rows WithRules does not read (S24); the schema's own rule for the rest
-		if !coreResource(resource) && resource != "purchase" {
-			return nil
-		}
-		return func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
-	})
+	open := WithDecisionTables([]string{"ann"})                  // core's decision rows are the owner's, who is the actor of every request (ann, below); the schema's rows for the rest
 	ann := WithMiddleware(func(next http.Handler) http.Handler { // the hooks of the decision rows ask the rule for an actor
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			next.ServeHTTP(w, r.WithContext(WithActor(r.Context(), "ann")))

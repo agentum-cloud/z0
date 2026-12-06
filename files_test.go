@@ -72,27 +72,20 @@ func TestDDLHasTheFileTablesOnlyWithAFileField(t *testing.T) {
 	}
 }
 
-// Brochure is a public leaflet with a picture: a visitor reads the published ones and their pictures, nothing else.
+// Brochure is a public leaflet with a picture: a visitor reads the published ones and their pictures, nothing else (brochureRows).
 type Brochure struct{ Schema }
 
 func (Brochure) Fields() []Field {
 	return []Field{String("status").MaxLen(20), File("photo").Optional().MaxSize(1 << 10).Accept("image/png")}
 }
-func (Brochure) Public() []Op { return []Op{OpGet} }
-func (Brochure) Policy() Rule {
-	return func(ctx context.Context, _ Reader, req Request) (Decision, error) {
-		if req.Anonymous {
-			return Allow(Eq("status", "published")), nil
-		}
-		if _, ok := PrincipalFrom(ctx); !ok {
-			return Deny(), nil
-		}
-		return Allow(), nil
-	}
-}
 
-// TestAVisitorDownloadsThePictureOfAPublishedRecordOnly: the file follows the get of its record: the Public get opens it to a visitor, the
-// rule hides a draft's picture as it hides the draft, and a visitor never uploads.
+// brochureRows: a visitor gets the published records; a person (an actor) does anything.
+const brochureRows = `[{"key":"visitor-published","when":{"all":[{"field":"$request.anonymous","eq":true},{"field":"$request.action","eq":"get"},` +
+	`{"field":"status","eq":"published"}]},"then":{"effect":"allow"}},` +
+	`{"key":"an-actor","when":{"field":"$actor.id","ne":null},"then":{"effect":"allow"}}]`
+
+// TestAVisitorDownloadsThePictureOfAPublishedRecordOnly: the file follows the get of its record: the visitor's get row opens it to a
+// visitor, the rows hide a draft's picture as they hide the draft, and a visitor never uploads.
 func TestAVisitorDownloadsThePictureOfAPublishedRecordOnly(t *testing.T) {
 	f := newAuth(t, nil, []Interface{Brochure{}}, WithAnonymous())
 	png := "\x89PNG\r\n\x1a\n"

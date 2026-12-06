@@ -740,42 +740,6 @@ type SlipLine struct{ Schema }
 func (SlipLine) Fields() []Field { return []Field{String("memo").MaxLen(10).Default("")} }
 func (SlipLine) Edges() []Edge   { return []Edge{To("slip", Slip{})} }
 
-// onSlipRule serves Slip by a rule that allows all, and SlipLine by one that allows a write only through a submit: Request.Outer, which
-// no row field says, so the test goes with S32 and the Go Rule API.
-var onSlipRule = WithRules(func(resource string) Rule {
-	if resource == "slip" {
-		return func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
-	}
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		if req.Op == OpGet || req.Op == OpList {
-			return Allow(), nil
-		}
-		if req.Outer != nil && req.Outer.Resource == "slip" && req.Outer.Move == "submit" {
-			return Allow(), nil
-		}
-		return Deny(), nil
-	}
-})
-
-// A ledger Rule that allows a line only through a submit refuses a direct POST and accepts the submit; the Rule sees the outer write.
-func TestARuleCanAllowALineOnlyThroughASubmit(t *testing.T) {
-	onEachStoreRuled(t, []Interface{Slip{}, SlipLine{}}, onSlipRule, func(t *testing.T, u string, _ model.Store, _ string) {
-		id := partID(t, as(t, u, "ann", "POST", "/slips", `{}`, 201))
-		as(t, u, "ann", "POST", "/slip_lines", `{"slip_id":"`+id+`"}`, 403)
-		as(t, u, "ann", "POST", "/slips/"+id+"/submit", "", 200, "If-Match", `"1"`)
-		list := as(t, u, "ann", "GET", "/slip_lines", "", 200)
-		if got := strings.Count(list, `"memo"`); got != 1 {
-			t.Errorf("%d lines after the submit, want 1", got)
-		}
-		_, rest, _ := strings.Cut(list, `"id":"`)
-		line, _, _ := strings.Cut(rest, `"`)
-		// the example as the docs show it: a line is not written directly, whatever the verb
-		as(t, u, "ann", "PATCH", "/slip_lines/"+line, `{"memo":"x"}`, 403, "If-Match", `"1"`)
-		as(t, u, "ann", "PUT", "/slip_lines/"+line, `{"slip_id":"`+id+`","memo":"x"}`, 403, "If-Match", `"1"`)
-		as(t, u, "ann", "DELETE", "/slip_lines/"+line, "", 403, "If-Match", `"1"`)
-	})
-}
-
 // The token of a clerk holds the scope of the slip and not that of its line: the submit is refused with the scope it lacks, as the
 // line alone would be, and nothing is written.
 func TestAnInnerWriteNeedsTheScopeOfItsOwnResource(t *testing.T) {
@@ -947,70 +911,6 @@ func TestTheInnerPatchIsNotJudgedAsTheMoveOfTheOuter(t *testing.T) {
 		if b := as(t, u, "ann", "GET", "/ticks/"+tick, "", 200); !strings.Contains(b, `"p"`) {
 			t.Errorf("tick %s: not patched", b)
 		}
-	})
-}
-
-// Rim: a patch with the mode a creates a rim of the mode b, which creates two entries.
-type Rim struct{ Schema }
-
-func (Rim) Fields() []Field {
-	return []Field{String("mode").MaxLen(10).Default(""), String("tag").MaxLen(10).Default("")}
-}
-func (Rim) Writers() bool { return true }
-func (Rim) Hook() Hook {
-	return func(ctx context.Context, _ Request, rec map[string]any) error {
-		w := WriterFrom(ctx)
-		switch rec["mode"] {
-		case "a":
-			_, err := w.Create("rim", map[string]any{"mode": "b", "tag": "t2"})
-			return err
-		case "b":
-			for range 2 {
-				if _, err := w.Create("rim_entry", map[string]any{}); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
-	}
-}
-
-// RimEntry: its Rule notes the two writes above it as it sees them, then changes them (Request.Outer and Writers: the Go Rule API,
-// which S32 deletes with this test). Rim's rule allows all.
-type RimEntry struct{ Schema }
-
-func (RimEntry) Fields() []Field { return []Field{String("x").MaxLen(10).Default("")} }
-
-var onRimRule = WithRules(func(resource string) Rule {
-	if resource == "rim" {
-		return func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
-	}
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		if req.Op != OpCreate || req.Outer == nil || req.Outer.Outer == nil {
-			return Allow(), nil
-		}
-		o, oo := req.Outer, req.Outer.Outer
-		_, hasW := oo.Old[model.WritersField]
-		note(func() {
-			noted.seen = append(noted.seen, fmt.Sprintf("%v/%v/%d/%v", o.New["tag"], oo.New["tag"], len(oo.Writers), hasW))
-		})
-		o.New["tag"], oo.New["tag"] = "X", "Y"
-		return Allow(), nil
-	}
-})
-
-// A Rule sees the writes above it as their own Rules saw them (the writers set apart, in Writers), and what it changes in them is
-// not seen by the next Rule.
-func TestARuleSeesTheOuterWritesAsTheirRulesDidAndCannotChangeThem(t *testing.T) {
-	onEachStoreRuled(t, []Interface{Rim{}, RimEntry{}}, onRimRule, func(t *testing.T, u string, _ model.Store, _ string) {
-		note(func() { noted.seen = nil })
-		id := partID(t, as(t, u, "ann", "POST", "/rims", `{}`, 201))
-		as(t, u, "ann", "PATCH", "/rims/"+id, `{"mode":"a","tag":"t1"}`, 200, "If-Match", `"1"`)
-		note(func() {
-			if want := []string{"t2/t1/1/false", "t2/t1/1/false"}; len(noted.seen) != 2 || noted.seen[0] != want[0] || noted.seen[1] != want[1] {
-				t.Errorf("the Rules saw %q, want %q", noted.seen, want)
-			}
-		})
 	})
 }
 
