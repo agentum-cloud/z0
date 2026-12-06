@@ -930,7 +930,7 @@
           },
           "one_per_record": {
             "default": false,
-            "description": "Copied from the version at the start: one live run of the flow for the record.",
+            "description": "Copied from the flow in the transaction that makes the run: one live run of the flow for the record.",
             "type": "boolean"
           },
           "paused_at": {
@@ -1049,7 +1049,7 @@
           },
           "one_per_record": {
             "default": false,
-            "description": "Copied from the version at the start: one live run of the flow for the record.",
+            "description": "Copied from the flow in the transaction that makes the run: one live run of the flow for the record.",
             "type": "boolean"
           },
           "paused_at": {
@@ -1144,7 +1144,7 @@
             ]
           },
           "one_per_record": {
-            "description": "Copied from the version at the start: one live run of the flow for the record.",
+            "description": "Copied from the flow in the transaction that makes the run: one live run of the flow for the record.",
             "type": [
               "boolean",
               "null"
