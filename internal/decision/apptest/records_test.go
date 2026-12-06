@@ -337,6 +337,42 @@ func TestRecordsADirectActorIsOneWhoseChainIsEmpty(t *testing.T) {
 	}
 }
 
+// A run is never direct, whatever its chain: a run with no starter (a trigger of a write with no actor, a schedule) has an empty chain, and an
+// empty chain alone would read as a direct login, so a row that demands one (the admin rows) would admit a flow.
+func TestRecordsARunIsNeverDirect(t *testing.T) {
+	cat, err := appOf([]z0.Interface{Note{}, Seat{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	decide := func(effect, when string, cr decision.Credential) bool {
+		t.Helper()
+		rows := []string{RowJSON("r", effect, when)}
+		if effect == "deny" {
+			rows = append(rows, RowJSON("all", "allow", `{"field":"$request.action","eq":"get"}`))
+		}
+		c := decision.PlanOf(cat, "note", []byte(TableJSON("", rows...)))
+		d, _, err := c.Decide(z0.Request{Resource: "note", Op: z0.OpGet, Actor: "flow", Kind: z0.KindService}, cr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d.Allowed && d.All
+	}
+	run := decision.CredentialOf(nil, map[string]any{"token_kind": "run"})
+	login := decision.CredentialOf(nil, map[string]any{"token_kind": "access"})
+	if decide("allow", `{"field":"$actor.direct","eq":true}`, run) {
+		t.Error("a row that demands a direct login admits a run with an empty chain")
+	}
+	if !decide("allow", `{"field":"$actor.direct","eq":true}`, login) {
+		t.Error("a direct login is no longer direct")
+	}
+	if decide("deny", `{"field":"$actor.direct","eq":false}`, run) {
+		t.Error("a deny row on not-direct lets a run through")
+	}
+	if !decide("deny", `{"field":"$actor.direct","eq":false}`, login) {
+		t.Error("a deny row on not-direct fires on a direct login")
+	}
+}
+
 func TestRecordsTheDocumentIsRefusedWhenTheReferenceCannotBeJudged(t *testing.T) {
 	cat, err := appOf([]z0.Interface{Note{}, Seat{}})
 	if err != nil {

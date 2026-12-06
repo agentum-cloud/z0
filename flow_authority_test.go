@@ -551,6 +551,26 @@ func TestManualStartKeepsTheStartersChain(t *testing.T) {
 	})
 }
 
+// TestARunWithNoStarterIsNeverDirect: a run with no starter (a schedule's, or a trigger of a write with no actor) has an empty chain. A row that
+// demands a direct login ($actor.direct true: the admin rows) must not admit it, whatever the empty chain looks like; the control row without the
+// condition admits it, so the condition is the only difference.
+func TestARunWithNoStarterIsNeverDirect(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		quickPoll(t)
+		for _, c := range []struct{ name, cond, ends string }{{"direct", `,{"field":"$actor.direct","eq":true}`, fl.RunIncident}, {"any", ``, fl.RunDone}} {
+			w := newAuthWorld(t, mk)
+			fid, vid := w.flow("a", cbDef(cbRemit1)) // the version is never put in force: the run is started by hand below
+			activate(w.t, w.app, "", Chargeback{}, chargebackRows(fid))
+			activate(w.t, w.app, "", Remittance{}, `[{"key":"people","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"allow"}},{"key":"a-creates","when":{"all":[{"field":"$actor.id","eq":"`+fid+`"},{"field":"$request.action","eq":"create"}`+c.cond+`]},"then":{"effect":"allow"}}]`)
+			rec := w.chargeback("ann:person", 5)
+			run := w.startIn(map[string]any{"id": rec}, fid, vid, "", rec, "k-"+c.name)
+			if got := w.ends(run); got != c.ends || (c.ends == fl.RunIncident) != (len(w.remittances()) == 0) {
+				t.Errorf("%s: the run is %s (want %s), %d remittances: %v", c.name, got, c.ends, len(w.remittances()), w.steps(run))
+			}
+		}
+	})
+}
+
 // pgBoot makes one database for the app and answers a function that starts the app on it, each call a new process of the same app: what the
 // first one left (the runs, the waits, the outbox rows, the tables) is what the next one finds. PostgreSQL only.
 func pgBoot(t *testing.T, schemas []Interface, opts ...Option) func() (*App, *httptest.Server) {
