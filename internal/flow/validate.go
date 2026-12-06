@@ -477,7 +477,7 @@ func (v *checker) body(at string, x any, op operation) {
 		}
 		f, known := op.resource.Field(k)
 		switch {
-		case !known || op.Move != nil && !slices.Contains(op.Move.Input, k) && !(op.Move.Any && op.Move.Field == k):
+		case !known || op.Move != nil && !slices.Contains(op.Move.Input, k) && (!op.Move.Any || op.Move.Field != k):
 			v.fail(p, "unknown_path", "no "+k+" in "+op.ID)
 		case f.Secret:
 			v.fail(p, "secret_field", "a flow never holds a secret")
