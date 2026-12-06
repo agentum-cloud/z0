@@ -10,24 +10,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// A Rule decides what an actor may do with a resource. A schema type declares one with func (T) Policy() z0.Rule. The rule is
-// asked in the transaction of the request, for a get, a list, every write and each control of a hypermedia document (read-only, with New equal to Old for an update and a patch, nil for a create); it reads through the [Reader] and answers with a
-// [Decision]. It must be a pure function of its arguments and its reads: a serialization failure runs the transaction again,
-// and the rule with it. An error the rule returns refuses the request (403, logged, never shown to the client; [InsufficientScope] is the one error whose scopes are shown, see docs/auth.md); an error of
-// the Reader is the database's and is not a refusal.
-//
-// The rule runs inside the transaction and the [Reader] takes no context: a rule that blocks (a network call, a lock) holds
-// the transaction, and the timeout of the request does not reach it, so a rule waits on nothing but the Reader. A rule that
-// panics is recovered and refuses the request as an error of the rule does; the panic is logged at error level with the
-// resource and never shown.
-//
-// A get of a deleted record asks the rule twice: first as for a live one, then with IncludeDeleted set; a refusal of the
-// second is a 404.
-//
-// Once any resource declares a policy, a resource with none refuses everything.
-type Rule = model.Rule
-
-// Request is what a [Rule] is asked: Actor is the id given to [WithActor] ("" when anonymous), Op what is done to Resource,
+// Request is what a permission table is asked: Actor is the id given to [WithActor] ("" when anonymous), Op what is done to Resource,
 // and IncludeDeleted is set for a get or a list that asks for deleted records too. A write to an id has Old, the record as
 // stored (a restore: deleted or not), and New, the record it leaves (nil for a delete and a restore); a create has only New;
 // a get and a list have neither. Writers is the stored set of the [Author]s of the record of Old, or of a part of it (an edge
@@ -45,7 +28,7 @@ type Author = model.Author
 // Op is what a request does to a resource.
 type Op = model.Op
 
-// The operations a [Rule] is asked about.
+// The operations a permission table is asked about.
 const (
 	OpGet     = model.OpGet
 	OpList    = model.OpList
@@ -55,33 +38,6 @@ const (
 	OpDelete  = model.OpDelete
 	OpRestore = model.OpRestore
 )
-
-// Decision is a rule's answer: [Allow] with a scope, or [Deny]. The zero Decision denies.
-type Decision = model.Decision
-
-// Allow allows what satisfies every filter (they are ANDed; none allows every record). For a get, a list and a delete the
-// scope says which records the actor can see or change; for a create, an update and a patch the new record must satisfy it.
-func Allow(filters ...Filter) Decision { return model.Allow(filters...) }
-
-// Deny refuses the request.
-func Deny() Decision { return model.Deny() }
-
-// Refuse is [Deny] with the reason of a decision table (Experimental): the 403, over REST, /batch and /mcp, has the members code,
-// decision (the name of the table) and row (the key of the row that refused, or "default"), and one line of the log names them,
-// with version_id, the version of the table that refused (empty: none), which the client never sees.
-// code is "forbidden" or "undetermined" (the table could not be computed); any other is answered as "forbidden". The client sees
-// decision and row as they are: they are names of the app, never a value of a record or of an input. A write to a record the actor
-// cannot get still answers 404, a visitor 401, and [Allowed] says only no.
-func Refuse(decision, row, code, versionID string) Decision {
-	return model.Refuse(decision, row, code, versionID)
-}
-
-// Explain is d, saying why core refuses a record the scope of d leaves out (Experimental): the record of a create, the record a write
-// leaves, and the record of a restore, none of which a rule can test itself. why is asked only then, with the rule asked again for it:
-// holds says whether that record meets a filter, and why answers the [Refuse] of the 403. A record the actor cannot get still answers 404.
-func Explain(d Decision, why func(holds func(Filter) (bool, error)) (Decision, error)) Decision {
-	return model.Explain(d, why)
-}
 
 // Filter is a condition of a scope, made by [Eq], [In], [Lt], [Lte], [Gt], [Gte], [Any] or [All].
 type Filter = model.Cond
@@ -131,7 +87,7 @@ type Reader = model.Reader
 //
 // req holds the Resource, the Actor, the Op and Old, the record as stored (nil for a create); its New is nil, since rec is the new
 // record: a copy of it, with its system fields, in the Record form of a [Request]. The hook changes rec, and the engine takes it
-// back when the hook returns nil; the hook changes nothing else but through its [Writer]. It may read: [ReaderFrom] gives it the [Reader] a Rule gets, in the
+// back when the hook returns nil; the hook changes nothing else but through its [Writer]. It may read: [ReaderFrom] gives it the [Reader] of the write, in the
 // transaction of the write. It is not a pure function of its arguments: a serialization failure runs the transaction again, and the hook
 // with it, so its only effects are the writes it asks of [WriterFrom], which run after its write is stored. The engine undoes a change of id, version and the other system fields,
 // removes the members the hook set to nil and holds the record to the declared fields again, as a client's record is.
@@ -154,7 +110,7 @@ func ReaderFrom(ctx context.Context) Reader { return model.ReaderFrom(ctx) }
 // Writer is what a [Hook] of a create, an update or a patch writes other records through, as the actor of its own write:
 // [Writer.Create], Update, Patch, Delete and Restore take the resource by name, as the [Reader] does. A call checks what it can at
 // once (the resource, the body, the caps) and queues the write; the queue runs, in order, after the write of the hook is stored and
-// in its transaction, each through the operation a client's write goes through, with its own Hook, [Rule] (which sees the outer write
+// in its transaction, each through the operation a client's write goes through, with its own Hook, table (which sees the outer write
 // as [Request].Outer), scopes, moves, outbox message and writers. The first fault of any of them fails the whole write, whatever the
 // hook did with the error, and nothing is committed.
 type Writer = model.Writer
@@ -177,7 +133,7 @@ var ErrStale = model.ErrStale
 // operation it is a refusal of the hook like any error. Experimental.
 var ErrAsRule = model.ErrAsRule
 
-// InsufficientScope is the error a [Rule] or a [Hook] returns when the token lacks the scopes named: with WithAuth, the client can then ask
+// InsufficientScope is the error a [Hook] returns when the token lacks the scopes named: with WithAuth, the client can then ask
 // the authorization server for them (the step-up of the MCP authorization). It refuses like [Deny] everywhere: nothing is
 // written and nothing changes. Only the answer differs, and only for a record the actor can get, for a create, a get and a list:
 // 403 with the code insufficient_scope, a scope member (the scopes, separated by spaces) and the header WWW-Authenticate: Bearer

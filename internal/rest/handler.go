@@ -112,9 +112,9 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 		mux.HandleFunc(pattern, p.h)
 	}
 	router := problemRouter(mux)
-	reads := map[string][]model.Op{} // by plural: what a visitor may do
+	reads := map[string]bool{} // by plural: the resources a visitor's get or list may reach (the table of each decides)
 	for _, r := range rs {
-		reads[r.Plural] = r.Public
+		reads[r.Plural] = true
 	}
 	return RequestID(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		// The one check of the actor, before any rule or store: a NUL byte or invalid UTF-8 would fail every statement of
@@ -608,22 +608,18 @@ func healthz(w http.ResponseWriter, _ *http.Request) {
 }
 
 // visitorMay is the gate of a request with no token (WithAnonymous), before the router, a body or the store: only a get or a list of a
-// resource that declares it in Public passes. Everything else, a path that no resource has too, answers 401, so a visitor learns
+// resource passes (the table of the resource decides which records). Everything else, a path that no resource has too, answers 401, so a visitor learns
 // nothing from the difference. A visitor's include_deleted and Idempotency-Key are refused with 400. It answers and returns false
 // when the request does not pass.
-func visitorMay(w http.ResponseWriter, req *http.Request, reads map[string][]model.Op) bool {
+func visitorMay(w http.ResponseWriter, req *http.Request, reads map[string]bool) bool {
 	plural, id, more := strings.Cut(strings.TrimPrefix(req.URL.Path, "/"), "/")
-	op := model.OpList
-	if more {
-		op = model.OpGet
-	}
 	if i := strings.IndexByte(id, '/'); i > 0 && more { // /{id}/{field}/download or /open: the file of a record follows the get of the record
 		if parts := strings.Split(id, "/"); len(parts) == 3 && parts[1] != "" && (parts[2] == "download" || parts[2] == "open") {
 			id = id[:i]
 		}
 	}
 	if (req.Method != http.MethodGet && req.Method != http.MethodHead) || strings.Contains(id, "/") || (more && id == "") ||
-		!slices.Contains(reads[plural], op) {
+		!reads[plural] {
 		unauthenticated(w, req)
 		return false
 	}

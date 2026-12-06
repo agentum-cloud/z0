@@ -102,8 +102,6 @@ func (c config) anonErr(rs []model.Resource) error {
 		return nil
 	case c.auths == 0:
 		return errors.New("WithAnonymous needs WithAuth: a visitor is a request with no token, in an app that asks for one")
-	case !slices.ContainsFunc(rs, func(r model.Resource) bool { return len(r.Public) > 0 }):
-		return errors.New("WithAnonymous is given and no resource declares Public(): name the reads a visitor may make, or drop the option")
 	}
 	return nil
 }

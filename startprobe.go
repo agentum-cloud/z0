@@ -28,14 +28,13 @@ type openResource struct {
 	unshown      bool // a rule failed or panicked for a request with no user: it could not be shown to deny it
 }
 
-// openResources asks the rule of every resource, once, in one read-only transaction of the store, whether a request with no user may do
+// openResources asks the table of every resource, once, in one read-only transaction of the store, whether a request with no user may do
 // anything (engine.NoUserOps). Under WithAuth it asks nothing: the verifier must name an actor (an empty one is a 500, never let in), so
 // a rule never sees such a request, and a visitor (WithAnonymous) is the gate of its own.
 func (a *App) openResources(ctx context.Context, rs []model.Resource, c config) ([]openResource, error) {
 	if c.auth != nil {
 		return nil, nil
 	}
-	rs = closeUnruled(c.withRules(rs))
 	var open []openResource
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
@@ -43,6 +42,7 @@ func (a *App) openResources(ctx context.Context, rs []model.Resource, c config) 
 	err := a.store.View(ctx, func(tx model.Tx) error {
 		memo := engine.NewMemo()
 		for _, r := range rs {
+			r = a.peers[r.Name] // the resource as the engine serves it: the judge is its one rule
 			ops, unshown, err := engine.NoUserOps(ctx, tx, r, now, memo)
 			if err != nil {
 				return err // the database or the clock, not a rule: the start cannot say, so it fails

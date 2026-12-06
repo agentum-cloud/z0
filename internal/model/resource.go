@@ -30,12 +30,6 @@ type Resource struct {
 	// Policy is the rule of the resource, nil when it has none: a resource with no rule is closed. Peers is every resource of the app by name, for a rule that reads
 	// another and for the check of a reference (filled by Link; a peer's own Peers is nil).
 	Policy Rule
-	// ReadGuard is a rule asked of every get and list besides the rules whichever source or Policy decides, so a record must pass both: it can only
-	// narrow (a deny, or an allow with filters), never allow what the rules refuse. Nil for none. A field-level guarantee of a module (the
-	// value of a Redacted setting never reaches a reader without the reveal scope), not a rule of who may.
-	ReadGuard Rule
-	// Public is the read operations (get, list) a visitor may ask of the resource; the rule decides which records. Nil for none.
-	Public []Op
 	// HighImpact is the operations of the resource declared high impact besides its moves: only OpDelete in v0.4.0. It sets the
 	// Effect of that row (Catalogue); nothing else reads it.
 	HighImpact []Op
@@ -413,9 +407,6 @@ func unstoredProblems(rs []Resource) (ps []*Problem) {
 		}
 		if u.Writers {
 			what = append(what, "Writers")
-		}
-		if len(u.Public) > 0 {
-			what = append(what, "Public")
 		}
 		for _, m := range u.Moves {
 			what = append(what, "move "+m.Name)
