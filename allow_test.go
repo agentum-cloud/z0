@@ -45,6 +45,7 @@ func init() {
 	spyOf[reflect.TypeOf(Purchase{})] = purchaseSpy // moves_test, moves_surface_test (rows switched by activate)
 	spyOf[reflect.TypeOf(Steered{})] = steeredSpy   // moves_test
 	spyOf[reflect.TypeOf(Cellar{})] = cellarSpy     // secret_test
+	spyOf[reflect.TypeOf(Verdict{})] = verdictSpy   // allowed_test
 	for _, t := range []table{                      // the ported rules, each with the file of its test
 		{Job{}, ownRows("owner")},         // hook_test
 		{Parcel{}, ownRows("owner")},      // moves_surface_test
@@ -55,6 +56,8 @@ func init() {
 			`{"key":"own-patch","when":{"field":"created_by","eq":{"ref":"$actor.id"}},"then":{"effect":"allow"}}]`},
 		{Ward{}, `[{"key":"bot-reads-only","when":{"all":[{"field":"$actor.id","ne":null},{"field":"$actor.id","eq":"bot"},` + // handler_test
 			`{"field":"$request.action","in":["create","update","patch","delete","restore"]}]},"then":{"effect":"deny"}},` + allowRow + `]`},
+		{Verdict{}, verdictRows}, // allowed_test
+		{Portal{}, portalRows},   // allowed_test
 		{Ledger2{}, `[{"key":"new-out-of-tree","when":{"all":[{"field":"$new.status","ne":null},{"field":"$new.status","eq":"approved"}]},"then":{"effect":"deny"}},` + // part_test
 			allowRow + `]`}} {
 		rowsOf[reflect.TypeOf(t.of)] = t.rows

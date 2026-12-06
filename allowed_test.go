@@ -18,7 +18,6 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/migrate"
 	"github.com/agentum-cloud/z0/internal/model"
-	"github.com/agentum-cloud/z0/internal/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -54,17 +53,51 @@ func verdictAsks() []verdictAsk {
 	return verdictLog.asks
 }
 
-func (Verdict) Policy() Rule {
+// verdictRows are Verdict's floor (S24): an agent never deletes; a person, an agent or a service with an actor may do the rest.
+const verdictRows = `[{"key":"agent-no-delete","when":{"all":[{"field":"$request.action","eq":"delete"},{"field":"$request.kind","eq":"agent"}]},"then":{"effect":"deny"}},` +
+	`{"key":"floor","when":{"all":[{"field":"$actor.id","ne":null},{"field":"$request.kind","in":["person","agent","service"]}]},"then":{"effect":"allow"}}]`
+
+// verdictSpy records what Verdict's table is asked and the principal of its context, and what that context offers: kept by a body of
+// "keep" (the context) and "write" (what a Writer and a Reader answer). verdictRows answer (S24 ruling 1).
+func verdictSpy(ctx context.Context, req Request) {
+	p, has := PrincipalFrom(ctx)
+	verdictLog.Lock()
+	verdictLog.asks = append(verdictLog.asks, verdictAsk{req, p, has})
+	verdictLog.Unlock()
+	switch req.New["body"] {
+	case "keep":
+		kept.Lock()
+		kept.ctx = ctx
+		kept.Unlock()
+	case "write":
+		_, werr := WriterFrom(ctx).Create("verdict", map[string]any{"body": "injected"})
+		_, rerr := ReaderFrom(ctx).List("verdict", 1)
+		kept.Lock()
+		kept.writerErr, kept.readErr = werr, rerr
+		kept.Unlock()
+	}
+}
+
+// onVerdictRule serves Verdict by the Go rule verdictRule, and Portal by one that lets any actor in, for the tests of the Go Rule API (a
+// rule's error, panic, InsufficientScope, a rule that reads and asks, Outer), which S32 deletes with it.
+var onVerdictRule = WithRules(func(resource string) Rule {
+	switch resource {
+	case "verdict":
+		return verdictRule()
+	case "portal":
+		return func(_ context.Context, _ Reader, req Request) (Decision, error) {
+			if req.Actor == "" {
+				return Deny(), nil
+			}
+			return Allow(), nil
+		}
+	}
+	return nil
+})
+
+func verdictRule() Rule {
 	return func(ctx context.Context, rd Reader, req Request) (Decision, error) {
-		p, has := PrincipalFrom(ctx)
-		verdictLog.Lock()
-		verdictLog.asks = append(verdictLog.asks, verdictAsk{req, p, has})
-		verdictLog.Unlock()
 		switch body, _ := req.New["body"].(string); {
-		case body == "keep":
-			kept.Lock()
-			kept.ctx = ctx
-			kept.Unlock()
 		case body == "outer": // a rule that refuses a question made inside the chain of another write
 			if req.Outer != nil {
 				return Deny(), nil
@@ -80,12 +113,6 @@ func (Verdict) Policy() Rule {
 			if _, err := rd.List("verdict", 1); err != nil {
 				return Deny(), err
 			}
-		case body == "write":
-			_, werr := WriterFrom(ctx).Create("verdict", map[string]any{"body": "injected"})
-			_, rerr := ReaderFrom(ctx).List("verdict", 1)
-			kept.Lock()
-			kept.writerErr, kept.readErr = werr, rerr
-			kept.Unlock()
 		case body == "boom":
 			return Deny(), errors.New("SECRET-RULE-TEXT row 42")
 		case body == "panic":
@@ -105,14 +132,9 @@ func (Verdict) Policy() Rule {
 type Portal struct{ Schema }
 
 func (Portal) Fields() []Field { return []Field{String("title").MaxLen(20).Default("")} }
-func (Portal) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		if req.Actor == "" {
-			return Deny(), nil
-		}
-		return Allow(), nil
-	}
-}
+
+// portalRows let any actor do anything.
+const portalRows = `[{"key":"an-actor","when":{"field":"$actor.id","ne":null},"then":{"effect":"allow"}}]`
 
 var portalAnswers struct {
 	sync.Mutex
@@ -302,7 +324,7 @@ func TestAllowedKeepsTheFloorAndNeverWidens(t *testing.T) {
 
 // A refusal says no more than the real request's: no rule text, no panic text, no row; a scope step-up keeps its scopes.
 func TestAllowedRefusalHoldsNoRuleText(t *testing.T) {
-	f := newAuth(t, verdictVerifier, []Interface{Verdict{}, Portal{}})
+	f := newAuth(t, verdictVerifier, []Interface{Verdict{}, Portal{}}, onVerdictRule)
 	ctx := f.app.carry(t.Context())
 	p := Principal{Actor: "a", Kind: KindPerson}
 	for _, body := range []string{"boom", "panic"} {
@@ -387,35 +409,26 @@ func TestAllowedInAHandler(t *testing.T) {
 func portalServer(t *testing.T) (http.Handler, *pgxpool.Pool) {
 	t.Helper()
 	portalAnswers.got = map[string]error{}
-	rs, err := resources([]Interface{Verdict{}, Portal{}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	schemas := []Interface{Verdict{}, Portal{}}
 	pool, err := pgxpool.New(t.Context(), scratch(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	ddl, err := migrate.DDL(rs)
+	if _, err := pool.Exec(t.Context(), seededDDL(t, schemas)); err != nil {
+		t.Fatal(err)
+	}
+	a, err := New(schemas, append(allowAllSeed(schemas), WithPool(pool))...)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(t.Context(), ddl); err != nil {
-		t.Fatal(err)
-	}
-	store, err := postgres.New(t.Context(), pool, rs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	h, err := newHandler(rs, store, newConfig(nil))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return h, pool
+	t.Cleanup(a.Close)
+	return a, pool
 }
 
 func createPortal(h http.Handler, title string) int {
 	req := httptest.NewRequest("POST", "/portals", strings.NewReader(`{"title":"`+title+`"}`))
+	req.Host = "localhost"
 	req.Header.Set("Content-Type", "application/json")
 	req = req.WithContext(model.WithActor(req.Context(), model.Actor{ID: "u", Kind: KindPerson}))
 	w := httptest.NewRecorder()
@@ -633,7 +646,7 @@ func TestAllowedRefusesWhatNoRealRequestIs(t *testing.T) {
 // as it would outside any request.
 func TestAllowedInsideAChainHasNoOuter(t *testing.T) {
 	portalAnswers.got = map[string]error{}
-	f := newAuth(t, verdictVerifier, []Interface{Verdict{}, Portal{}})
+	f := newAuth(t, verdictVerifier, []Interface{Verdict{}, Portal{}}, onVerdictRule)
 	req := httptest.NewRequest("POST", "/portals", strings.NewReader(`{"title":"nest"}`))
 	req.Host, req.Header = "localhost", http.Header{"Authorization": {"Bearer person"}, "Content-Type": {"application/json"}}
 	w := httptest.NewRecorder()
@@ -675,7 +688,7 @@ func TestAllowedFromARuleTakesNoSecondConnection(t *testing.T) {
 	if _, err := pool.Exec(t.Context(), ddl); err != nil {
 		t.Fatal(err)
 	}
-	a, err := New([]Interface{Verdict{}, Portal{}}, append(allowAllSeed([]Interface{Verdict{}, Portal{}}), WithPool(pool))...)
+	a, err := New([]Interface{Verdict{}, Portal{}}, WithPool(pool), onVerdictRule) // reask: a rule that reads, then asks (S32)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -724,7 +737,8 @@ func TestTheContextOfAQuestionReachesNoMiddleware(t *testing.T) {
 		"auth, no anonymous": {WithAuth(authRes, verdictVerifier, "https://idp.example.com"), WithMiddleware(probe), WithPublic(public, "/pub")},
 	} {
 		t.Run(name, func(t *testing.T) {
-			a, err := New([]Interface{Verdict{}, Portal{}, Article{}}, append(allowAllSeed([]Interface{Verdict{}, Portal{}, Article{}}), append([]Option{InMemory()}, opts...)...)...)
+			// the tables of Verdict and Portal; Article (its Public() lets WithAnonymous start) has none, so it is closed
+			a, err := New([]Interface{Verdict{}, Portal{}, Article{}}, append(allowAllSeed([]Interface{Verdict{}, Portal{}}), append([]Option{InMemory()}, opts...)...)...)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -771,7 +785,7 @@ func TestTheContextOfAQuestionReachesNoMiddleware(t *testing.T) {
 
 // A question asked from the rule of a question is refused, whatever the rule does with the answer.
 func TestAQuestionInsideAQuestionIsRefused(t *testing.T) {
-	f := newAuth(t, verdictVerifier, []Interface{Verdict{}, Portal{}})
+	f := newAuth(t, verdictVerifier, []Interface{Verdict{}, Portal{}}, onVerdictRule)
 	if err := Allowed(f.app.carry(t.Context()), Request{Resource: "verdict", Op: OpCreate, New: map[string]any{"body": "reask"}}, Principal{Actor: "a", Kind: KindPerson}); err == nil {
 		t.Error("a question whose rule asks again was answered yes")
 	}
