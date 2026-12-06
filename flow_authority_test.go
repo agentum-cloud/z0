@@ -1,0 +1,534 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package z0
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	fl "github.com/agentum-cloud/z0/internal/flow"
+	"github.com/agentum-cloud/z0/internal/model"
+)
+
+// F2-S11: a run that has waited acts as it did before it waited, on its pinned version: the flow's account on behalf of its starter, judged by the
+// rows of today. Whoever's write woke it lends it nothing, and what an agent may do stays bounded through the wait (scenario 18).
+
+// A Chargeback is approved by a move whose Hook writes who approved: approved_kind is the kind of the approver as the request carried it, never a
+// value of the body (z0's Generated() is a value the database gives; a field only a Hook keeps is what a Hook is for).
+type Chargeback struct{ Schema }
+
+// chargebackNoPay is true for the app that starts again without the operation pay (TestRemovedOperationIncident).
+var chargebackNoPay bool
+
+func (Chargeback) Fields() []Field {
+	return []Field{
+		Int("amount").Min(0),
+		Enum("status").Values("new", "approved", "paid").Default("new").Strict().Filter(),
+		String("approved_kind").MaxLen(20).Optional(),
+	}
+}
+
+func (Chargeback) Moves() []Move {
+	ms := []Move{MoveTo("approve", "status", "approved").From("new")}
+	if !chargebackNoPay {
+		ms = append(ms, MoveTo("pay", "status", "paid").From("approved"))
+	}
+	return ms
+}
+
+func (Chargeback) Hook() Hook {
+	return func(_ context.Context, req Request, rec map[string]any) error {
+		switch {
+		case req.Op == OpDelete || req.Op == OpRestore:
+		case req.Move == "approve":
+			rec["approved_kind"] = string(req.Kind)
+		case req.Old == nil && rec["approved_kind"] != nil, req.Old != nil && rec["approved_kind"] != req.Old["approved_kind"]:
+			return errors.New("approved_kind is written by the approval alone")
+		}
+		return nil
+	}
+}
+
+// A Remittance is the payment of a chargeback.
+type Remittance struct{ Schema }
+
+func (Remittance) Fields() []Field { return []Field{Int("amount").Min(0)} }
+func (Remittance) Edges() []Edge   { return []Edge{To("chargeback", Chargeback{})} }
+
+func init() {
+	rowsOf[reflect.TypeOf(Chargeback{})] = "[" + allowRow + "]"
+	rowsOf[reflect.TypeOf(Remittance{})] = "[" + allowRow + "]"
+}
+
+// asTestActor makes the request of the actor of the header X-Test-Actor, id:kind; none is ann, a person, unless the request already has an actor.
+var asTestActor = WithMiddleware(func(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if h := r.Header.Get("X-Test-Actor"); h != "" {
+			id, kind, _ := strings.Cut(h, ":")
+			r = r.WithContext(model.WithActor(r.Context(), model.Actor{ID: id, Kind: Kind(kind)}))
+		} else if model.ActorFrom(r.Context()).ID == "" {
+			r = r.WithContext(model.WithActor(r.Context(), model.Actor{ID: "ann", Kind: KindPerson}))
+		}
+		next.ServeHTTP(w, r)
+	})
+})
+
+// chargebackRows: people do everything; an agent makes, reads, patches and approves, but never what it made itself; the flow reads, and pays
+// only a chargeback a person approved; extra rows are added (a deny among them wins).
+func chargebackRows(fid string, extra ...string) string {
+	rows := append(chargebackBase(fid), `{"key":"flow-pays","when":{"all":[{"field":"$actor.id","eq":"`+fid+`"},{"field":"$request.action","eq":"pay"},{"field":"approved_kind","eq":"person"}]},"then":{"effect":"allow"}}`)
+	return "[" + strings.Join(append(rows, extra...), ",") + "]"
+}
+
+// chargebackBase are the rows that name no move of the pay: a table that names an operation the app no longer has is refused at its start.
+func chargebackBase(fid string) []string {
+	return []string{
+		`{"key":"people","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"allow"}}`,
+		`{"key":"agents","when":{"all":[{"field":"$request.kind","eq":"agent"},{"field":"$request.action","in":["create","get","list","patch","approve"]}]},"then":{"effect":"allow"}}`,
+		`{"key":"no-self-approve","when":{"all":[{"field":"$request.action","eq":"approve"},{"field":"created_by","eq":{"ref":"$actor.id"}}]},"then":{"effect":"deny"}}`,
+		`{"key":"flow-reads","when":{"all":[{"field":"$actor.id","eq":"` + fid + `"},{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow"}}`,
+	}
+}
+
+// remittanceTable: people do everything; the flow makes a remittance of a chargeback a person approved (an input counts those).
+func remittanceTable(fid string) map[string]any {
+	t := tableOf(`[{"key":"people","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"allow"}},` +
+		`{"key":"flow-pays","when":{"all":[{"field":"$actor.id","eq":"` + fid + `"},{"field":"$request.action","eq":"create"},{"field":"$input.approved","gte":1}]},"then":{"effect":"allow"}}]`)
+	t["inputs"] = json.RawMessage(`[{"name":"approved","value":{"count":{"resource":"chargeback","where":{"all":[` +
+		`{"field":"id","eq":{"ref":"$record.chargeback_id"}},{"field":"approved_kind","eq":"person"}]}}}}]`)
+	return t
+}
+
+const (
+	cbWait   = `{"stepId":"approval","wait":{"record":{"resource":"chargeback","id":"$input.id"},"until":{"field":"status","eq":"approved"},"timeout":"1h"}}`
+	cbPay    = `{"stepId":"pay","operationId":"pay_chargeback","parameters":{"id":"$input.id"}}`
+	cbLook   = `{"stepId":"look","operationId":"get_chargeback","parameters":{"id":"$input.id"},"outputs":{"amt":"$response.body#/amount"}}`
+	cbRemit  = `{"stepId":"remit","operationId":"create_remittance","requestBody":{"chargeback_id":"$input.id","amount":"$steps.look.amt"}}`
+	cbRemit1 = `{"stepId":"remit","operationId":"create_remittance","requestBody":{"chargeback_id":"$input.id","amount":1}}`
+)
+
+func cbDef(steps ...string) string {
+	return `{"trigger":{"type":"chargeback.create"},"steps":[` + strings.Join(steps, ",") + `]}`
+}
+
+// seenReq is one request the rules were asked, with who the context said was acting.
+type seenReq struct {
+	req Request
+	p   Principal
+}
+
+func newAuthWorld(t *testing.T, mk appMaker, extra ...Option) *flowWorld {
+	t.Helper()
+	a, ts := mk(t, []Interface{Chargeback{}, Remittance{}}, append([]Option{owned, withOpenFlowRules(), asTestActor}, extra...)...)
+	return &flowWorld{t: t, app: a, base: ts.URL}
+}
+
+// setUp makes the flow of the definition with the rows that let it work, and puts its version in force: a write of a chargeback now starts a run.
+func (w *flowWorld) setUp(def string, extraRows ...string) (fid, vid string) {
+	w.t.Helper()
+	fid, vid = w.flow("refunds", def)
+	activate(w.t, w.app, "", Chargeback{}, chargebackRows(fid, extraRows...))
+	activateTable(w.t, w.app, "", Remittance{}, remittanceTable(fid))
+	w.activateVersion(vid)
+	return fid, vid
+}
+
+// as is a request of who (id:kind); a body is JSON.
+func (w *flowWorld) as(who, method, path, body string, h ...string) (int, http.Header, string) {
+	w.t.Helper()
+	return hdo(w.t, method, w.base+path, body, append([]string{"X-Test-Actor", who}, h...)...)
+}
+
+func (w *flowWorld) chargeback(who string, amount int) string {
+	w.t.Helper()
+	code, _, b := w.as(who, "POST", "/chargebacks", `{"amount":`+itoa(amount)+`}`)
+	var r struct{ ID string }
+	if err := json.Unmarshal([]byte(b), &r); code != 201 || err != nil {
+		w.t.Fatalf("%s makes a chargeback: %d %s", who, code, b)
+	}
+	return r.ID
+}
+
+func itoa(n int) string { b, _ := json.Marshal(n); return string(b) }
+
+// approve is the move approve by who, with the version of the record now; it answers the status, the headers and the body.
+func (w *flowWorld) approve(who, id, body string) (int, http.Header, string) {
+	w.t.Helper()
+	return w.as(who, "POST", "/chargebacks/"+id+"/approve", body, "If-Match", w.etag("/chargebacks/"+id))
+}
+
+func (w *flowWorld) record(path string) map[string]any {
+	w.t.Helper()
+	_, m := w.call("GET", path, "")
+	return m
+}
+
+func (w *flowWorld) remittances() []map[string]any {
+	_, page := w.call("GET", "/remittances", "")
+	var out []map[string]any
+	items, _ := page["items"].([]any)
+	for _, x := range items {
+		out = append(out, x.(map[string]any))
+	}
+	return out
+}
+
+// theRun is the only run of the flow, once the trigger has made it.
+func (w *flowWorld) theRun(fid string) string {
+	w.t.Helper()
+	return w.waitRuns(fid, 1)[0]["id"].(string)
+}
+
+// parked waits for the run to be waiting for its chargeback.
+func (w *flowWorld) parked(run string) {
+	w.t.Helper()
+	eventually(w.t, "the wait is made", func() bool { return w.waitStatus(run) == fl.WaitWaiting })
+}
+
+// payCalls counts the sends of the move pay and keeps the headers of the last.
+type payCalls struct {
+	mu   sync.Mutex
+	n    int
+	hdr  http.Header
+	path string
+}
+
+func tapPays(t *testing.T) *payCalls {
+	t.Helper()
+	c := &payCalls{}
+	tap(t, func(next http.Handler, wr http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/pay") {
+			c.mu.Lock()
+			c.n, c.hdr, c.path = c.n+1, r.Header.Clone(), r.URL.Path
+			c.mu.Unlock()
+		}
+		next.ServeHTTP(wr, r)
+	})
+	return c
+}
+
+func (c *payCalls) count() int { c.mu.Lock(); defer c.mu.Unlock(); return c.n }
+
+// TestWakerNotPrincipal: the run acts as its flow on behalf of its starter before and after the wait, and the person whose approval woke it is in
+// no request the run makes: pay's $actor is the flow, $actor.via the starter, and the approver is nowhere in its chain. The laws: FlowAuthority
+// waker_not_in_run_request and person_approves_run_pays.
+func TestWakerNotPrincipal(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		quickPoll(t)
+		var mu sync.Mutex
+		var seen []seenReq
+		spy := func(ctx context.Context, req Request) {
+			p, _ := PrincipalFrom(ctx)
+			mu.Lock()
+			seen = append(seen, seenReq{req, p})
+			mu.Unlock()
+		}
+		w := newAuthWorld(t, mk, withSpy("chargeback", spy), withSpy("remittance", spy))
+		fid, _ := w.setUp(cbDef(cbWait, cbRemit1))
+		rec := w.chargeback("bob:person", 150)
+		run := w.theRun(fid)
+		w.parked(run)
+		if code, _, b := w.approve("carol:person", rec, ""); code != 200 {
+			t.Fatalf("approve: %d %s", code, b)
+		}
+		if got := w.ends(run); got != fl.RunDone || len(w.remittances()) != 1 {
+			t.Fatalf("%s: %v %v", got, w.steps(run), w.remittances())
+		}
+		mu.Lock()
+		got := append([]seenReq(nil), seen...) // the spy takes mu again for every request below
+		mu.Unlock()
+		var asFlow, paid int
+		var byCarol []Request
+		for _, s := range got {
+			switch {
+			case s.req.Actor == fid:
+				asFlow++
+				if s.p.Actor != fid || s.p.Via != "bob" || s.p.Kind != KindService || s.req.Via != "bob" {
+					t.Errorf("a request of the run: actor %q via %q kind %q (the request says via %q)", s.p.Actor, s.p.Via, s.p.Kind, s.req.Via)
+				}
+				if s.req.Resource == "remittance" && s.req.Op == OpCreate {
+					paid++
+				}
+			case s.req.Actor == "carol":
+				byCarol = append(byCarol, s.req)
+			}
+			if s.p.Via == "carol" || s.req.Via == "carol" {
+				t.Errorf("the approver is in the chain of a request: %+v", s.req)
+			}
+		}
+		for _, r := range byCarol { // what carol did is her approval and nothing the run made
+			if r.Resource != "chargeback" || r.Old["status"] != "new" || r.New["status"] != "approved" { // the write of the approval
+				t.Errorf("a request of the approver that is not her approval: %+v", r)
+			}
+		}
+		if len(byCarol) == 0 || paid == 0 || asFlow < 3 { // her approve; the pay (asked before the send and at it); the wait's reads
+			t.Errorf("requests of carol %d, pays %d, requests of the flow %d", len(byCarol), paid, asFlow)
+		}
+		if r := w.remittances()[0]; r["created_by"] != fid || r["created_kind"] != string(KindService) || r["created_via"] != "bob" {
+			t.Errorf("the payment was made by %v (%v, via %v)", r["created_by"], r["created_kind"], r["created_via"])
+		}
+	})
+}
+
+// TestAgentCreatedPersonApprovedPaysOnce (scenario 18 as one run): an agent makes the chargeback, the run waits, a person approves, the pay row
+// reads approved_kind eq person, and pay is sent once, with the If-Match of the version read when the step's row was made.
+func TestAgentCreatedPersonApprovedPaysOnce(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		quickPoll(t)
+		pays := tapPays(t)
+		w := newAuthWorld(t, mk)
+		fid, _ := w.setUp(cbDef(cbWait, cbPay))
+		rec := w.chargeback("bot:agent", 150)
+		run := w.theRun(fid)
+		w.parked(run)
+		if r := w.record("/chargebacks/" + rec); r["created_kind"] != string(KindAgent) || r["status"] != "new" {
+			t.Fatalf("the agent's chargeback: %v", r)
+		}
+		code, h, b := w.approve("carol:person", rec, "")
+		if code != 200 {
+			t.Fatalf("approve: %d %s", code, b)
+		}
+		if got := w.ends(run); got != fl.RunDone {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		if r := w.record("/chargebacks/" + rec); r["status"] != "paid" || r["approved_kind"] != string(KindPerson) {
+			t.Errorf("the chargeback: %v", r)
+		}
+		pays.mu.Lock()
+		defer pays.mu.Unlock()
+		row := w.steps(run)["pay"]
+		if pays.n != 1 || pays.hdr.Get("Idempotency-Key") != run+":pay:1" || pays.hdr.Get("If-Match") != h.Get("ETag") || row["if_match"] != h.Get("ETag") {
+			t.Errorf("%d sends, key %q, If-Match %q, the version after the approval %q, the row's %v", pays.n, pays.hdr.Get("Idempotency-Key"), pays.hdr.Get("If-Match"), h.Get("ETag"), row["if_match"])
+		}
+	})
+}
+
+// TestAgentSelfApprove403: the agent that made the chargeback may not approve it (a row), nor write the mark itself (the Hook): the answers are
+// refusals, the record is as it was, and the run still waits; a person's approval then pays.
+func TestAgentSelfApprove403(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		quickPoll(t)
+		pays := tapPays(t)
+		w := newAuthWorld(t, mk)
+		fid, _ := w.setUp(cbDef(cbWait, cbPay))
+		rec := w.chargeback("bot:agent", 150)
+		run := w.theRun(fid)
+		w.parked(run)
+		if code, _, b := w.approve("bot:agent", rec, `{"approved_kind":"person"}`); code != 403 {
+			t.Errorf("the agent approves its own: %d %s", code, b)
+		}
+		if code, _, b := w.as("bot:agent", "PATCH", "/chargebacks/"+rec, `{"approved_kind":"person"}`, "If-Match", w.etag("/chargebacks/"+rec), "Content-Type", "application/merge-patch+json"); code == 200 {
+			t.Errorf("the agent writes the mark: %d %s", code, b)
+		}
+		time.Sleep(500 * time.Millisecond)
+		if r := w.record("/chargebacks/" + rec); r["status"] != "new" || r["approved_kind"] != nil {
+			t.Fatalf("the chargeback changed: %v", r)
+		}
+		if s, _ := w.run(run)["status"].(string); s != fl.RunRunning || w.waitStatus(run) != fl.WaitWaiting || pays.count() != 0 {
+			t.Fatalf("the run %v, the wait %v, %d sends", w.run(run)["status"], w.waits(run), pays.count())
+		}
+		if code, _, b := w.approve("carol:person", rec, ""); code != 200 {
+			t.Fatalf("approve: %d %s", code, b)
+		}
+		if got := w.ends(run); got != fl.RunDone || pays.count() != 1 {
+			t.Fatalf("%s: %v, %d sends", got, w.steps(run), pays.count())
+		}
+	})
+}
+
+// TestApprovedKindGenerated: the mark is the approver's kind as the request carried it. Another agent may approve (a row lets it), and whatever its
+// body says the mark is agent: a create or a patch that names the mark is refused, and the pay stays refused by the row: the run is an incident
+// and nothing was sent.
+func TestApprovedKindGenerated(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		quickPoll(t)
+		pays := tapPays(t)
+		w := newAuthWorld(t, mk)
+		fid, _ := w.setUp(cbDef(cbWait, cbPay))
+		if code, _, b := w.as("bot:agent", "POST", "/chargebacks", `{"amount":150,"approved_kind":"person"}`); code == 201 {
+			t.Fatalf("a create that names the mark: %d %s", code, b)
+		}
+		rec := w.chargeback("bot:agent", 150)
+		run := w.theRun(fid)
+		w.parked(run)
+		if code, _, b := w.approve("bot2:agent", rec, `{"approved_kind":"person"}`); code != 200 {
+			t.Fatalf("the second agent approves: %d %s", code, b)
+		}
+		if r := w.record("/chargebacks/" + rec); r["approved_kind"] != string(KindAgent) || r["status"] != "approved" {
+			t.Fatalf("the chargeback: %v", r)
+		}
+		if got := w.ends(run); got != fl.RunIncident {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		if st := w.steps(run); st["approval"]["status"] != fl.StepCompleted || st["pay"] != nil || pays.count() != 0 {
+			t.Errorf("steps %v, %d sends", st, pays.count())
+		}
+		if r := w.record("/chargebacks/" + rec); r["status"] != "approved" {
+			t.Errorf("the agent's approval was paid: %v", r)
+		}
+	})
+}
+
+// TestHiddenRecordIncident: a row that changes while the run waits hides the chargeback from the run's account: the next settle finds it as a
+// record that is not there (FlowWait: a record that cannot be read is not found), the wait ends gone, the run is an incident and nothing is sent.
+func TestHiddenRecordIncident(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		quickPoll(t)
+		pays := tapPays(t)
+		w := newAuthWorld(t, mk)
+		fid, _ := w.setUp(cbDef(cbWait, cbPay))
+		rec := w.chargeback("bob:person", 150)
+		run := w.theRun(fid)
+		w.parked(run)
+		activate(t, w.app, "", Chargeback{}, chargebackRows(fid, `{"key":"hide","when":{"all":[{"field":"$actor.id","eq":"`+fid+`"},{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"deny"}}`))
+		if code, _, b := w.approve("carol:person", rec, ""); code != 200 {
+			t.Fatalf("approve: %d %s", code, b)
+		}
+		if got := w.ends(run); got != fl.RunIncident {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		if st := w.steps(run); w.waitStatus(run) != fl.WaitGone || codeOf(st["approval"]) != fl.IncidentWaitRecordGone || st["pay"] != nil || pays.count() != 0 {
+			t.Errorf("the wait %v, the steps %v, %d sends", w.waits(run), st, pays.count())
+		}
+	})
+}
+
+// TestDeletedRecordIncident: the chargeback is deleted while the run waits for it: the wait ends gone, the run is an incident, nothing is sent.
+func TestDeletedRecordIncident(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		quickPoll(t)
+		pays := tapPays(t)
+		w := newAuthWorld(t, mk)
+		fid, _ := w.setUp(cbDef(cbWait, cbPay))
+		rec := w.chargeback("bob:person", 150)
+		run := w.theRun(fid)
+		w.parked(run)
+		if code, _, b := w.as("ann:person", "DELETE", "/chargebacks/"+rec, "", "If-Match", w.etag("/chargebacks/"+rec)); code != 200 && code != 204 {
+			t.Fatalf("delete: %d %s", code, b)
+		}
+		if got := w.ends(run); got != fl.RunIncident {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		if st := w.steps(run); w.waitStatus(run) != fl.WaitGone || codeOf(st["approval"]) != fl.IncidentWaitRecordGone || st["pay"] != nil || pays.count() != 0 {
+			t.Errorf("the wait %v, the steps %v, %d sends", w.waits(run), st, pays.count())
+		}
+	})
+}
+
+// pgBoot makes one database for the app and answers a function that starts the app on it, each call a new process of the same app: what the
+// first one left (the runs, the waits, the outbox rows, the tables) is what the next one finds. PostgreSQL only.
+func pgBoot(t *testing.T, schemas []Interface, opts ...Option) func() (*App, *httptest.Server) {
+	t.Helper()
+	u := scratch(t)
+	var out, errs syncBuffer
+	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &out, &errs, schemas, append(allowAllSeed(schemas), opts...)...); code != 0 {
+		t.Fatalf("ddl: %d %s", code, errs.String())
+	}
+	exec(t, u, out.String())
+	return func() (*App, *httptest.Server) {
+		t.Helper()
+		pool, err := pgxpool.New(context.Background(), u)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		a, err := New(schemas, append(allowAllSeed(schemas), append([]Option{WithPool(pool)}, opts...)...)...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ts := httptest.NewServer(a)
+		t.Cleanup(func() { ts.Close(); a.Close() })
+		return a, ts
+	}
+}
+
+// restarted stops the app of w and starts it again on its database.
+func restarted(t *testing.T, w *flowWorld, ts *httptest.Server, boot func() (*App, *httptest.Server)) *flowWorld {
+	t.Helper()
+	ts.Close()
+	w.app.Close()
+	a, ts2 := boot()
+	return &flowWorld{t: t, app: a, base: ts2.URL}
+}
+
+// TestRemovedOperationIncident: the catalogue is built when the app starts: the app is started again without the operation pay while a run waits
+// for its approval, and when the wait has ended the run is an incident at the send. The record is as the approval left it.
+func TestRemovedOperationIncident(t *testing.T) {
+	quickPoll(t)
+	chargebackNoPay = false
+	t.Cleanup(func() { chargebackNoPay = false })
+	boot := pgBoot(t, []Interface{Chargeback{}, Remittance{}}, owned, withOpenFlowRules(), asTestActor)
+	a, ts := boot()
+	w := &flowWorld{t: t, app: a, base: ts.URL}
+	fid, _ := w.setUp(cbDef(cbWait, cbPay))
+	// the flow may do anything to a chargeback a person approved: no row names pay, which the second start no longer has
+	activate(t, w.app, "", Chargeback{}, "["+strings.Join(append(chargebackBase(fid), `{"key":"flow-all","when":{"all":[{"field":"$actor.id","eq":"`+fid+`"},{"field":"approved_kind","eq":"person"}]},"then":{"effect":"allow"}}`), ",")+"]")
+	rec := w.chargeback("bob:person", 150)
+	run := w.theRun(fid)
+	w.parked(run)
+	chargebackNoPay = true
+	w2 := restarted(t, w, ts, boot)
+	if c, _, b := hdo(t, "GET", w2.base+"/chargebacks/"+rec, ""); c != 200 {
+		t.Fatalf("get after restart: %d %s", c, b)
+	}
+	if code, _, b := w2.approve("carol:person", rec, ""); code != 200 {
+		t.Fatalf("approve: %d %s", code, b)
+	}
+	if got := w2.ends(run); got != fl.RunIncident {
+		t.Fatalf("%s: %v", got, w2.steps(run))
+	}
+	if r := w2.record("/chargebacks/" + rec); r["status"] != "approved" || w2.steps(run)["pay"] != nil || w2.waitStatus(run) != fl.WaitMatched {
+		t.Errorf("the chargeback %v, the steps %v, the wait %v", r, w2.steps(run), w2.waits(run))
+	}
+}
+
+// TestRestartAndNewVersion: the run enters the wait, the app restarts, a new version of the flow is put in force, the chargeback is approved: it is
+// the same run, on its first version, with the outputs it made before the wait (the amount it read), and the next step is sent once, with them.
+func TestRestartAndNewVersion(t *testing.T) {
+	quickPoll(t)
+	boot := pgBoot(t, []Interface{Chargeback{}, Remittance{}}, owned, withOpenFlowRules(), asTestActor)
+	a, ts := boot()
+	w := &flowWorld{t: t, app: a, base: ts.URL}
+	fid, v1 := w.setUp(cbDef(cbLook, cbWait, cbRemit))
+	rec := w.chargeback("bob:person", 150)
+	run := w.theRun(fid)
+	w.parked(run)
+	before := w.steps(run)["look"]
+	if before["status"] != fl.StepCompleted {
+		t.Fatalf("the step before the wait: %v", before)
+	}
+	w2 := restarted(t, w, ts, boot)
+	v2 := w2.make("/flow_versions", `{"flow_id":"`+fid+`","definition":`+cbDef(cbLook, cbWait, cbRemit1)+`}`)
+	w2.activateVersion(v2)
+	if code, _, b := w2.approve("carol:person", rec, ""); code != 200 {
+		t.Fatalf("approve: %d %s", code, b)
+	}
+	if got := w2.ends(run); got != fl.RunDone {
+		t.Fatalf("%s: %v", got, w2.steps(run))
+	}
+	r := w2.run(run)
+	rs := w2.remittances()
+	after := w2.steps(run)["look"]
+	if r["id"] != run || r["flow_version_id"] != v1 || len(w2.runsOfVersion(v1)) != 1 || len(w2.runsOfVersion(v2)) != 0 {
+		t.Errorf("the run %v is not the run %s of version %s", r, run, v1)
+	}
+	if b, a2 := mustJSON(before["outcome"]), mustJSON(after["outcome"]); b != a2 || before["id"] != after["id"] || !strings.Contains(a2, "150") {
+		t.Errorf("the outputs changed: %s then %s", b, a2)
+	}
+	if len(rs) != 1 || rs[0]["amount"] != float64(150) || rs[0]["chargeback_id"] != rec { // the first version's step with the output: not the second's 1
+		t.Errorf("the payments: %v", rs)
+	}
+}
+
+func mustJSON(v any) string { b, _ := json.Marshal(v); return string(b) }

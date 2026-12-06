@@ -156,6 +156,12 @@ var (
 // of the request's context.
 func activate(t *testing.T, h http.Handler, bearer string, of Interface, rows string) {
 	t.Helper()
+	activateTable(t, h, bearer, of, tableOf(rows))
+}
+
+// activateTable is activate for a whole table (with its inputs): doc is the table as tableOf makes it, with the members a test adds.
+func activateTable(t *testing.T, h http.Handler, bearer string, of Interface, doc map[string]any) {
+	t.Helper()
 	call := func(method, path, body, match string) map[string]any {
 		t.Helper()
 		ctx := model.WithActor(t.Context(), model.Actor{ID: tableOwner, Kind: KindPerson})
@@ -186,7 +192,7 @@ func activate(t *testing.T, h http.Handler, bearer string, of Interface, rows st
 		t.Fatalf("the decision of %s: %v", r.Name, ds)
 	}
 	d, _ := ds[0].(map[string]any)["id"].(string)
-	table, _ := json.Marshal(tableOf(rows))
+	table, _ := json.Marshal(doc)
 	v, _ := call("POST", "/decision_versions", `{"decision_id":"`+d+`","table":`+string(table)+`}`, "")["id"].(string)
 	call("POST", "/decision_versions/"+v+"/activate", "", `"1"`)
 }
