@@ -99,24 +99,31 @@ func (m *Module) newBrowser(r *http.Request) (write func(tx pgx.Tx, actor string
 }
 
 // startBrowser makes the session of a login from a first factor and sets its cookie. For a user with a second factor it makes none and
-// returns [pendingLogin].
+// returns [pendingLogin]; for a user with none whom the rows of session refuse and would let in with one, none and [enrolRequired] (the other
+// errors of enrolStep as loginPair has them).
 func (m *Module) startBrowser(w http.ResponseWriter, r *http.Request, actor, amr string) error {
 	write, set, err := m.newBrowser(r)
 	if err != nil {
 		return err
 	}
-	var challenge string
+	var challenge, enrol string
 	err = m.serializable(r.Context(), false, func(tx pgx.Tx) (e error) {
+		enrol = ""
 		if challenge, e = m.pendingStep(r.Context(), tx, actor, []string{amr}); e != nil || challenge != "" {
 			return e
 		}
-		return write(tx, actor, []string{amr})
+		if e = write(tx, actor, []string{amr}); errors.Is(e, errSessionRefused) {
+			enrol, e = m.enrolStep(r.Context(), tx, actor, []string{amr}, e)
+		}
+		return e
 	})
 	switch {
 	case err != nil:
 		return err
 	case challenge != "":
 		return pendingLogin{challenge}
+	case enrol != "":
+		return enrolRequired{enrol}
 	}
 	set(w)
 	return nil

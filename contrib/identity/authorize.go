@@ -314,7 +314,7 @@ func (m *Module) proceed(w http.ResponseWriter, r *http.Request, id string, bs b
 	lax.mfa = false
 	switch {
 	case a.weak(bs) && !lax.unfit(bs) && !a.none && slices.Contains(bs.amr, "pwd"): // only the second factor is missing (a mail code never makes mfa)
-		m.stepUp(w, r, id, a, c, bs, "unmet_authentication_requirements")
+		m.stepUp(w, r, id, a, c, bs, "unmet_authentication_requirements", false)
 		return
 	case a.unfit(bs): // the login is older than max_age or prompt=login allows, not the user of the id_token_hint, or not multi-factor as acr_values asks
 		m.reask(w, r, id, a, c)
@@ -330,7 +330,7 @@ func (m *Module) proceed(w http.ResponseWriter, r *http.Request, id string, bs b
 		m.promptError(w, r, a, c, "interaction_required", true)
 		return
 	case v == issueStepUp:
-		m.stepUp(w, r, id, a, c, bs, "access_denied") // a user with no factor: nothing to step up with (S08 puts the enrolment page here)
+		m.stepUp(w, r, id, a, c, bs, "access_denied", true) // a user with no factor is sent to enrol one
 		return
 	case v == issueDenied:
 		m.promptError(w, r, a, c, "access_denied", true)
@@ -363,21 +363,31 @@ func (m *Module) proceed(w http.ResponseWriter, r *http.Request, id string, bs b
 }
 
 // stepUp answers a request that asks a multi-factor login (RFC 9470 5) of a password session: the second-step page, whose answer makes a new
-// session (mfaSubmit), or the error none for a user with no factor (unmet_authentication_requirements when acr_values asked, access_denied
-// when the rows of session did).
-func (m *Module) stepUp(w http.ResponseWriter, r *http.Request, id string, a areq, c client, bs bsession, none string) {
-	var challenge string
+// session (mfaSubmit), or for a user with no factor the error none (unmet_authentication_requirements when acr_values asked) or, when the
+// rows of session asked (enrol), the enrolment page, whose answer makes the session (enrolSubmit).
+func (m *Module) stepUp(w http.ResponseWriter, r *http.Request, id string, a areq, c client, bs bsession, none string, enrol bool) {
+	var challenge, enrolment string
 	err := m.serializable(r.Context(), false, func(tx pgx.Tx) (e error) {
-		challenge, e = m.pendingStep(r.Context(), tx, bs.actor, bs.amr)
+		enrolment = ""
+		if challenge, e = m.pendingStep(r.Context(), tx, bs.actor, bs.amr); e != nil || challenge != "" || !enrol {
+			return e
+		}
+		enrolment, e = m.enrolStep(r.Context(), tx, bs.actor, bs.amr, errSessionRefused) // askCode said a factor lifts the refusal
 		return e
 	})
 	switch {
+	case errors.Is(err, errSessionRefused), errors.Is(err, errPasswordLogin): // the rows changed since askCode: nothing a factor lifts
+		m.promptError(w, r, a, c, none, true)
+	case errors.Is(err, errNoMFA):
+		mfaUnavailablePage(w, bs.actor)
 	case err != nil:
 		busyPage(w, err)
-	case challenge == "":
-		m.promptError(w, r, a, c, none, true)
-	default:
+	case challenge != "":
 		m.page(w, r, Page{Name: "mfa", Status: http.StatusOK, Request: id, Challenge: challenge, CSRF: csrf(w)})
+	case enrolment != "":
+		m.enrolPage(w, r, id, enrolment, http.StatusOK, false)
+	default:
+		m.promptError(w, r, a, c, none, true)
 	}
 }
 
@@ -598,9 +608,17 @@ func (m *Module) loginSubmit(w http.ResponseWriter, r *http.Request) {
 	switch st {
 	case loginOK:
 		var step pendingLogin
+		var enrol enrolRequired
 		switch err := m.startBrowser(w, r, user, "pwd"); {
 		case errors.As(err, &step):
 			m.page(w, r, Page{Name: "mfa", Status: http.StatusOK, Request: id, Challenge: step.challenge, CSRF: csrf(w)})
+		case errors.As(err, &enrol): // the rows want a second factor of a user who has none: no session until one is enrolled
+			m.event(r, "login", "enrol_required", "user", user, "amr", "pwd")
+			m.enrolPage(w, r, id, enrol.challenge, http.StatusOK, false)
+		case errors.Is(err, errPasswordLogin): // never reached by the page (it signs in with the password); a first factor that is not one cannot enrol
+			errorPage(w, http.StatusForbidden, "the rules of this application need a second factor: sign in with your password")
+		case errors.Is(err, errNoMFA):
+			mfaUnavailablePage(w, user)
 		case errors.Is(err, errSessionRefused):
 			m.event(r, "login", "denied", "user", user, "amr", "pwd")
 			errorPage(w, http.StatusForbidden, "this application does not let you sign in")

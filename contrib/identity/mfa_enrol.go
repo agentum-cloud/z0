@@ -12,6 +12,8 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -65,10 +67,17 @@ func (m *Module) enrolStep(ctx context.Context, tx pgx.Tx, userID string, amr []
 	return tok, err
 }
 
-// mfaUnavailable is the answer of a login that needs a second factor the module cannot enrol.
+const noKEKDetail = "a second factor is required and cannot be set up: the application has no key encryption key"
+
+// mfaUnavailable is the answer of a login that needs a second factor the module cannot enrol; mfaUnavailablePage is the one of the pages.
 func mfaUnavailable(w http.ResponseWriter, user string) {
 	slog.Error("identity: the rows of session want a second factor and there is no key encryption key to enrol one", "user", user)
-	problem(w, http.StatusServiceUnavailable, "mfa_unavailable", "a second factor is required and cannot be set up: the application has no key encryption key", 0)
+	problem(w, http.StatusServiceUnavailable, "mfa_unavailable", noKEKDetail, 0)
+}
+
+func mfaUnavailablePage(w http.ResponseWriter, user string) {
+	slog.Error("identity: the rows of session want a second factor and there is no key encryption key to enrol one", "user", user)
+	errorPage(w, http.StatusServiceUnavailable, noKEKDetail)
 }
 
 // enrolUser reads the live enrol row of challenge: the user it is for (enabled) and their address. ok is false for every refusal.
@@ -84,6 +93,69 @@ func (m *Module) enrolUser(ctx context.Context, challenge string) (userID, email
 	return userID, email, err == nil, err
 }
 
+var (
+	errEnrolGone = errors.New("identity: the enrolment challenge is not live")
+	errFactorOn  = errors.New("identity: a second factor was confirmed meanwhile: this challenge is for a login that no longer needs it")
+)
+
+// enrolSecret makes the unconfirmed factor of the user the challenge is for (it replaces an older unconfirmed one) and returns its secret in
+// letters and as an otpauth link. With reuse an unconfirmed factor that is still within confirm_ttl is kept and shown again (the page shows
+// what the person scanned after a wrong code). The errors: errEnrolGone (no live challenge), errNoMFA (no key encryption key; userID is set),
+// errFactorOn, or the database's.
+func (m *Module) enrolSecret(ctx context.Context, challenge string, reuse bool) (userID, text, uri string, err error) {
+	userID, email, ok, err := m.enrolUser(ctx, challenge)
+	switch {
+	case err != nil:
+		return "", "", "", err
+	case !ok:
+		return "", "", "", errEnrolGone
+	case !isKEK(m.opt.kek):
+		return userID, "", "", errNoMFA
+	}
+	fresh := make([]byte, totpBytes)
+	_, _ = rand.Read(fresh) // never fails (Go 1.24)
+	sealed, err := m.seal(userID, "totp", fresh)
+	if err != nil {
+		return userID, "", "", err
+	}
+	d, tries, window := digestOf(challenge), m.acct.pendingAttempts.Get(ctx), m.acct.confirmTTL.Get(ctx).Seconds()
+	var live, enabled bool
+	var secret []byte
+	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
+		live, enabled, secret = false, false, fresh
+		if e := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM identity.token t WHERE digest = $1 AND`+liveEnrol+` AND EXISTS (SELECT 1 FROM users u WHERE u.id = t.actor AND u.disabled_at IS NULL AND u.deleted_at IS NULL))`, d, tries).Scan(&live); e != nil || !live { // #nosec G202 -- constants only
+			return e
+		}
+		if reuse {
+			var old string
+			switch e := tx.QueryRow(ctx, `SELECT sealed FROM identity.mfa WHERE user_id = $1 AND confirmed_at IS NULL AND created_at > now() - $2::float8 * interval '1 second'`, userID, window).Scan(&old); {
+			case errors.Is(e, pgx.ErrNoRows):
+			case e != nil:
+				return e
+			default:
+				if s, e := m.open(userID, "totp", old); e == nil {
+					secret = s
+					return nil
+				}
+			}
+		}
+		tag, e := tx.Exec(ctx, `INSERT INTO identity.mfa AS f (user_id, sealed) VALUES ($1, $2)
+			ON CONFLICT (user_id) DO UPDATE SET sealed = excluded.sealed, last_step = 0, created_at = now() WHERE f.confirmed_at IS NULL`, userID, sealed)
+		enabled = e == nil && tag.RowsAffected() == 0
+		return e
+	})
+	switch {
+	case err != nil:
+		return userID, "", "", err
+	case !live:
+		return userID, "", "", errEnrolGone
+	case enabled:
+		return userID, "", "", errFactorOn
+	}
+	text = base32Plain.EncodeToString(secret)
+	return userID, text, otpauthURI(m.totpIssuer(), email, text), nil
+}
+
 // loginEnrol is POST {Prefix}/login/mfa/enrol: {challenge}, answered with the secret of a new authenticator and its otpauth link, as
 // POST /mfa/totp does (it replaces an unconfirmed one).
 // ponytail: no cap on how often one challenge asks for a secret; the challenge lives pending_ttl and needs the password.
@@ -94,90 +166,53 @@ func (m *Module) loginEnrol(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &b, "challenge") {
 		return
 	}
-	ctx := r.Context()
-	userID, email, ok, err := m.enrolUser(ctx, b.Challenge)
+	userID, text, uri, err := m.enrolSecret(r.Context(), b.Challenge, false)
 	switch {
-	case err != nil:
-		busy(w, "the enrolment could not be decided", err)
-		return
-	case !ok:
+	case errors.Is(err, errEnrolGone):
 		badCode(w)
-		return
-	case !isKEK(m.opt.kek):
+	case errors.Is(err, errNoMFA):
 		mfaUnavailable(w, userID)
-		return
-	}
-	secret := make([]byte, totpBytes)
-	_, _ = rand.Read(secret) // never fails (Go 1.24)
-	sealed, err := m.seal(userID, "totp", secret)
-	if err != nil {
-		busy(w, "sealing the secret failed", err)
-		return
-	}
-	d, tries := digestOf(b.Challenge), m.acct.pendingAttempts.Get(ctx)
-	var live, enabled bool
-	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
-		live, enabled = false, false
-		if e := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM identity.token t WHERE digest = $1 AND`+liveEnrol+` AND EXISTS (SELECT 1 FROM users u WHERE u.id = t.actor AND u.disabled_at IS NULL AND u.deleted_at IS NULL))`, d, tries).Scan(&live); e != nil || !live { // #nosec G202 -- constants only
-			return e
-		}
-		tag, e := tx.Exec(ctx, `INSERT INTO identity.mfa AS f (user_id, sealed) VALUES ($1, $2)
-			ON CONFLICT (user_id) DO UPDATE SET sealed = excluded.sealed, last_step = 0, created_at = now() WHERE f.confirmed_at IS NULL`, userID, sealed)
-		enabled = e == nil && tag.RowsAffected() == 0
-		return e
-	})
-	switch {
+	case errors.Is(err, errFactorOn):
+		problem(w, factorEnabled.status, factorEnabled.code, factorEnabled.detail, 0)
 	case err != nil:
 		busy(w, "the second factor could not be set up", err)
-	case !live:
-		badCode(w)
-	case enabled: // a factor was confirmed meanwhile: this challenge is for a login that no longer needs it
-		problem(w, factorEnabled.status, factorEnabled.code, factorEnabled.detail, 0)
 	default:
-		text := base32Plain.EncodeToString(secret)
-		writeJSON(w, http.StatusCreated, map[string]string{"secret": text, "uri": otpauthURI(m.totpIssuer(), email, text)})
+		writeJSON(w, http.StatusCreated, map[string]string{"secret": text, "uri": uri})
 	}
 }
 
-// loginEnrolConfirm is POST {Prefix}/login/mfa/enrol/confirm: {challenge, code}. The first code of the new authenticator, in the window of
-// the factor's own secret (as POST /mfa/totp/confirm), spends the challenge, turns the factor on, and issues the login with the methods
-// `pwd otp mfa`, asked of session first: the answer is the pair of tokens and the recovery codes. Nothing of it is kept when the rows
-// refuse the login now (the transaction rolls back). A wrong code counts a try on the challenge; the throttle of the account counts it too.
-func (m *Module) loginEnrolConfirm(w http.ResponseWriter, r *http.Request) {
-	var b struct {
-		Challenge string `json:"challenge"`
-		Code      string `json:"code"`
-	}
-	if !decode(w, r, &b, "challenge and code") {
-		return
-	}
+// enrolled is what a confirmed enrolment hands its caller: the user and the recovery codes, shown once.
+type enrolled struct {
+	user     string
+	recovery []string
+}
+
+// confirmEnrol judges the first code of the new authenticator against the challenge. A right code, in the window of the factor's own secret (as
+// POST /mfa/totp/confirm), spends the challenge, turns the factor on and calls issue, in the same transaction, with the methods `pwd otp mfa`;
+// issue asks the rows of session first. Nothing of it is kept when issue refuses (loginForbidden: the transaction rolls back). A wrong code
+// counts a try on the challenge (loginRefused), and the throttle of the account counts it too (loginThrottled).
+func (m *Module) confirmEnrol(r *http.Request, challenge, code string, issue func(tx pgx.Tx, userID string, amr []string) error) (out enrolled, st loginStatus, wait time.Duration, err error) {
 	ctx := r.Context()
-	userID, _, ok, err := m.enrolUser(ctx, b.Challenge)
+	userID, _, ok, err := m.enrolUser(ctx, challenge)
 	switch {
 	case err != nil:
-		busy(w, "the enrolment could not be decided", err)
-		return
+		return out, loginBusy, 0, err
 	case !ok:
-		badCode(w)
-		return
+		return out, loginRefused, 0, nil
 	}
 	allowed, retry, ids, err := m.thr.attempt(ctx, "mfa", userID, m.addr(r), true)
 	switch {
 	case err != nil:
-		busy(w, "the enrolment could not be decided", err)
-		return
+		return out, loginBusy, 0, err
 	case !allowed:
-		problem(w, http.StatusTooManyRequests, "too_many_attempts", "too many attempts: try again later", retry)
-		return
+		return out, loginThrottled, retry, nil
 	}
-	d, tries := digestOf(b.Challenge), m.acct.pendingAttempts.Get(ctx)
+	d, tries := digestOf(challenge), m.acct.pendingAttempts.Get(ctx)
 	shown, digests := newRecovery()
-	fam := newUUID()
-	var p pair
 	var email string
 	var done bool
 	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
-		p, email, done = pair{}, "", false
+		email, done = "", false
 		var amr []string
 		e := tx.QueryRow(ctx, `SELECT amr FROM identity.token t WHERE digest = $1 AND`+liveEnrol+`
 			AND EXISTS (SELECT 1 FROM users u WHERE u.id = t.actor AND u.disabled_at IS NULL AND u.deleted_at IS NULL)`, d, tries).Scan(&amr) // #nosec G202 -- constants only
@@ -187,7 +222,7 @@ func (m *Module) loginEnrolConfirm(w http.ResponseWriter, r *http.Request) {
 		if e != nil {
 			return e
 		}
-		step, right, _, e := m.matchFactor(ctx, tx, userID, b.Code, `confirmed_at IS NULL AND created_at > now() - interval '1 second' * `+strconv.Itoa(int(m.acct.confirmTTL.Get(ctx).Seconds())))
+		step, right, _, e := m.matchFactor(ctx, tx, userID, code, `confirmed_at IS NULL AND created_at > now() - interval '1 second' * `+strconv.Itoa(int(m.acct.confirmTTL.Get(ctx).Seconds())))
 		if e != nil {
 			return e
 		}
@@ -213,30 +248,107 @@ func (m *Module) loginEnrolConfirm(w http.ResponseWriter, r *http.Request) {
 		if e = m.markFactor(ctx, tx, userID, true); e != nil {
 			return e
 		}
-		login := joinedAMR(amr)
-		if e = m.askSession(ctx, tx, personAsk(userID, login)); e != nil { // the rows may have changed since the challenge: nothing above is kept
+		if e = issue(tx, userID, joinedAMR(amr)); e != nil { // the rows may have changed since the challenge: nothing above is kept
 			return e
 		}
-		g := grant{family: fam, actor: userID, scopes: m.opt.scopes, aud: m.audiences(), amr: login, kind: string(z0.KindPerson)}
-		p, e = m.insertPair(ctx, tx, g, g.aud)
-		done = e == nil
-		return e
+		done = true
+		return nil
 	})
 	switch {
 	case errors.Is(err, errSessionRefused):
 		m.event(r, "enrol", "denied", "user", userID)
-		problem(w, http.StatusForbidden, "access_denied", "the rules of this application do not let this login in", 0)
+		return out, loginForbidden, 0, nil
 	case errors.Is(err, errSpent), err == nil && !done:
 		m.event(r, "enrol", "refused", "user", userID)
-		badCode(w)
+		return out, loginRefused, 0, nil
 	case err != nil:
+		return out, loginBusy, 0, err
+	}
+	m.thr.forgive(ctx, ids)
+	m.event(r, "enrol", "ok", "user", userID)
+	m.tell(r, email, PurposeFactorAdded)
+	return enrolled{user: userID, recovery: shown}, loginOK, 0, nil
+}
+
+// loginEnrolConfirm is POST {Prefix}/login/mfa/enrol/confirm: {challenge, code}. The first code of the new authenticator confirms the factor
+// and issues the login (confirmEnrol): the answer is the pair of tokens and the recovery codes.
+func (m *Module) loginEnrolConfirm(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		Challenge string `json:"challenge"`
+		Code      string `json:"code"`
+	}
+	if !decode(w, r, &b, "challenge and code") {
+		return
+	}
+	fam := newUUID()
+	var p pair
+	out, st, wait, err := m.confirmEnrol(r, b.Challenge, b.Code, func(tx pgx.Tx, userID string, amr []string) (e error) {
+		if e = m.askSession(r.Context(), tx, personAsk(userID, amr)); e != nil {
+			return e
+		}
+		g := grant{family: fam, actor: userID, scopes: m.opt.scopes, aud: m.audiences(), amr: amr, kind: string(z0.KindPerson)}
+		p, e = m.insertPair(r.Context(), tx, g, g.aud)
+		return e
+	})
+	switch st {
+	case loginOK:
+		body := p.json()
+		body["recovery_codes"] = out.recovery
+		writeJSON(w, http.StatusOK, body)
+	case loginThrottled:
+		problem(w, http.StatusTooManyRequests, "too_many_attempts", "too many attempts: try again later", wait)
+	case loginBusy:
 		busy(w, "the second factor could not be set up", err)
+	case loginForbidden:
+		problem(w, http.StatusForbidden, "access_denied", "the rules of this application do not let this login in", 0)
 	default:
-		m.thr.forgive(ctx, ids)
-		m.event(r, "enrol", "ok", "user", userID)
-		m.tell(r, email, PurposeFactorAdded)
-		out := p.json()
-		out["recovery_codes"] = shown
-		writeJSON(w, http.StatusOK, out)
+		badCode(w)
+	}
+}
+
+// enrolSubmit is POST /mfa/enrol of the provider: the first code of the new authenticator, from the page mfa_enroll. A right code confirms
+// the factor, makes the browser session (the methods pwd otp mfa; the session of the request, if any, ends) and goes on with the request. A
+// wrong one shows the page again with the same secret.
+func (m *Module) enrolSubmit(w http.ResponseWriter, r *http.Request) {
+	id, areqd, ok := m.postedRequest(w, r)
+	if !ok {
+		return
+	}
+	challenge := r.PostFormValue("challenge")
+	write, set, err := m.newBrowser(r)
+	if err != nil {
+		busyPage(w, err)
+		return
+	}
+	out, st, wait, err := m.confirmEnrol(r, challenge, strings.TrimSpace(r.PostFormValue("code")), write)
+	switch st {
+	case loginOK:
+		set(w)
+		m.signedIn(w, r, areqd, id, out.user)
+	case loginThrottled:
+		w.Header().Set("Retry-After", retryAfter(wait))
+		errorPage(w, http.StatusTooManyRequests, "too many attempts: try again later")
+	case loginBusy:
+		busyPage(w, err)
+	case loginForbidden:
+		errorPage(w, http.StatusForbidden, "this application does not let you sign in")
+	default:
+		m.enrolPage(w, r, id, challenge, http.StatusUnauthorized, true)
+	}
+}
+
+// enrolPage shows the page mfa_enroll for a live challenge: the secret (the one already made, when there is one), the otpauth link and the field
+// of the code. A challenge that is gone (too many wrong codes, expired) is a page that says to sign in again.
+func (m *Module) enrolPage(w http.ResponseWriter, r *http.Request, id, challenge string, status int, failed bool) {
+	userID, text, uri, err := m.enrolSecret(r.Context(), challenge, true)
+	switch {
+	case errors.Is(err, errEnrolGone), errors.Is(err, errFactorOn):
+		errorPage(w, http.StatusUnauthorized, "this sign-in has expired, or the code was wrong too often: start again from the application")
+	case errors.Is(err, errNoMFA):
+		mfaUnavailablePage(w, userID)
+	case err != nil:
+		busyPage(w, err)
+	default:
+		m.page(w, r, Page{Name: "mfa_enroll", Status: status, Request: id, Challenge: challenge, CSRF: csrf(w), Failed: failed, Secret: text, URI: uri})
 	}
 }

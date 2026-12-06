@@ -65,7 +65,8 @@ func errorOf(w interface{ Header() http.Header }) string {
 }
 
 // A pwd session reused for a client the rows now ask mfa for: a user with a factor gets the second-step page and, after it, the code; one
-// with no factor gets access_denied at the client's address; and a client the rows do not name still gets its code.
+// with no factor gets the enrolment page (S08; TestAuthorizeReuseEnrol follows it), and no code before it; and a client the rows do not name
+// still gets its code.
 func TestAuthorizeReuseAsked(t *testing.T) {
 	m, pool, through, first, second := reuseApp(t, needMFAFor)
 	y := signed(t, m, "y@example.com", goodPassword, true)
@@ -77,7 +78,7 @@ func TestAuthorizeReuseAsked(t *testing.T) {
 		t.Errorf("the client the rows do not name: no code: %d %v", w.Code, w.Header())
 	}
 	w := ay.do("GET", authz(second, chal), nil)
-	if w.Code != http.StatusSeeOther || errorOf(w) != "access_denied" {
+	if enrolPageOf(t, w, http.StatusOK); countWhere(t, pool, "identity.token", `kind = 'enrol' AND actor = $1`, y) != 1 {
 		t.Errorf("no factor: %d %v", w.Code, w.Header())
 	}
 	if n := countWhere(t, pool, "identity.token", `kind = 'code' AND client_id = $1 AND actor = $2`, second.id, y); n != 0 {

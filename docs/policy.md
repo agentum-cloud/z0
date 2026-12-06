@@ -523,9 +523,11 @@ re-ask only reads, and no table output asks for it. A key (`amr` NULL) and a `cl
 challenge. A row on the request alone challenges a list and a get; a row on a record field is a filter (the record is absent from a list
 and a get of it is 404, with no challenge); a write the re-ask lifts on a record the caller reads is the 401, and its control stays in
 `_controls`. Over `/mcp` a lifted refusal stays the plain 403. To require MFA, write a row on the table of `session` (the login), never a
-deny on every table. A row on `amr` without `auth_age` lets an agent through for the whole life of its token. `otp` instead of `mfa`
-also accepts a mail login with a recovery code (`["email","otp"]`). A person who lost the factor is let back by `z0identity mfa reset`;
-a table that shuts everyone out is replaced by `policy force-activate`.
+deny on every table: a deny on every table locks out keys and agents (they never carry `amr mfa`) and leaves a person with no factor no way
+to enrol one, where a row on `session` makes the login ask for the enrolment ([identity.md](identity.md), "A forced enrolment"; the pages
+show `mfa_enroll`). A row on `amr` without `auth_age` lets an agent through for the whole life of its token. A row on `otp` rather than on
+`mfa` also accepts a mail login with a recovery code (`["email","otp"]`: mailbox plus a recovery code, no authenticator). A person who lost
+the factor is let back by `z0identity mfa reset`; a table that shuts everyone out is replaced by `policy force-activate`.
 - `$actor.id`: the id of the actor, NULL with no actor (then folded). It takes `eq`, `ne`, `in` and `not_in` (a list of 1 to 200 ids); against constants it is judged once.
 - `$actor.via`: the ids an actor acts through, a set (`has` and `lacks`). A person acting for themselves has the empty set, a person acting through an agent has the agent's id; with no actor it is NULL.
   It is also the list of an `in` or a `not_in`: `{"field":"created_by","in":{"ref":"$actor.via"}}` ("the record was created by an agent this
