@@ -131,9 +131,9 @@ func TestRetiredVersionDoesNotFire(t *testing.T) {
 		w.activateVersion(v1)
 		w.activateVersion(v2) // v1 is retired
 		w.make("/refunds", `{"amount":7}`)
-		runs := w.waitRuns(fid, 1)
+		w.waitRuns(fid, 1)
 		time.Sleep(idle)
-		if runs = w.runsOf(fid, 0); len(runs) != 1 || runs[0]["flow_version_id"] != v2 {
+		if runs := w.runsOf(fid, 0); len(runs) != 1 || runs[0]["flow_version_id"] != v2 {
 			t.Errorf("runs %v", runs)
 		}
 	})
