@@ -169,9 +169,10 @@ func TestARefreshThatNarrowsKeepsTheScopeOfTheNewRefreshToken_Spec_RFC6749_6(t *
 	}
 }
 
-// RFC 9700 4.11.2 (decided): an error of the request is a page for everybody, a signed-in user included, whatever its kind; the only thing sent
-// to the registered address after the login is the user's own refusal (access_denied, with the state and iss), and only from a signed-in user.
-func TestOnlyTheUsersOwnRefusalIsRedirected_Spec_RFC9700_4_11_2(t *testing.T) {
+// RFC 9700 4.11.2 and OIDC Core 3.1.2.6 (owner decision 1, 2026-12-06; it was "a page for everybody"): an error of the request whose client and
+// address are known good is a page for a visitor and goes to the registered address, with error, state and iss, for a user who is signed in at
+// a static client; an unknown client or address is a page for everybody. The user's own refusal (access_denied) is still the consent page's.
+func TestARequestErrorIsRedirectedToAStaticClientOfASignedInUser_Spec_RFC9700_4_11_2(t *testing.T) {
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)
@@ -179,30 +180,41 @@ func TestOnlyTheUsersOwnRefusalIsRedirected_Spec_RFC9700_4_11_2(t *testing.T) {
 	a := signedIn(t, m, c, "ann@example.com")
 	long := strings.Repeat("s", 513)
 	for name, tc := range map[string]struct {
-		q      string
-		status int    // a page of this status, signed in or not
-		err    string // the code the page names
+		q        string
+		status   int    // the page's status: of a visitor, and of anybody when the error is not redirected
+		err      string // the code the page names, and the error the redirect carries
+		redirect bool   // a signed-in user is sent to the registered address
 	}{
-		"missing response_type": {authz(c, chal, "response_type", ""), 400, "invalid_request"},
-		"unsupported type":      {authz(c, chal, "response_type", "token"), 400, "unsupported_response_type"},
-		"state too long":        {authz(c, chal, "state", long), 400, "invalid_request"},
-		"nonce too long":        {authz(c, chal, "nonce", long), 400, "invalid_request"},
-		"scope not allowed":     {authz(c, chal, "scope", "notes:admin"), 400, "invalid_scope"},
-		"no challenge":          {authz(c, "", "scope", "notes:read"), 400, "invalid_request"},
-		"unknown client":        {authz(cfx{id: "nobody"}, chal), 400, ""},
-		"no client":             {authz(c, chal, "client_id", ""), 400, ""},
-		"another address":       {authz(c, chal, "redirect_uri", "https://evil.example/cb"), 400, ""},
-		"no address":            {authz(c, chal, "redirect_uri", ""), 400, ""},
-		"address twice":         {authz(c, chal) + "&redirect_uri=https://evil.example/cb", 400, ""},
-		"query too long":        {authz(c, chal, "state", strings.Repeat("s", 512), "x", strings.Repeat("p", 4096)), 414, ""},
+		"missing response_type": {authz(c, chal, "response_type", ""), 400, "invalid_request", true},
+		"unsupported type":      {authz(c, chal, "response_type", "token"), 400, "unsupported_response_type", true},
+		"state too long":        {authz(c, chal, "state", long), 400, "invalid_request", true},
+		"nonce too long":        {authz(c, chal, "nonce", long), 400, "invalid_request", true},
+		"scope not allowed":     {authz(c, chal, "scope", "notes:admin"), 400, "invalid_scope", true},
+		"no challenge":          {authz(c, "", "scope", "notes:read"), 400, "invalid_request", true},
+		"unknown client":        {authz(cfx{id: "nobody"}, chal), 400, "", false},
+		"no client":             {authz(c, chal, "client_id", ""), 400, "", false},
+		"another address":       {authz(c, chal, "redirect_uri", "https://evil.example/cb"), 400, "", false},
+		"no address":            {authz(c, chal, "redirect_uri", ""), 400, "", false},
+		"address twice":         {authz(c, chal) + "&redirect_uri=https://evil.example/cb", 400, "", false},
+		"query too long":        {authz(c, chal, "state", strings.Repeat("s", 512), "x", strings.Repeat("p", 4096)), 414, "", false},
 	} {
 		anon, w := get(m, tc.q), a.do("GET", tc.q, nil)
-		for who, r := range map[string]*httptest.ResponseRecorder{"signed out": anon, "signed in": w} {
-			if r.Code != tc.status || r.Header().Get("Location") != "" {
-				t.Errorf("%s, %s: want a %d page: %d %v", name, who, tc.status, r.Code, r.Header().Get("Location"))
-			} else if tc.err != "" && !strings.Contains(r.Body.String(), "("+tc.err+")") {
-				t.Errorf("%s, %s: the page does not name %s: %s", name, who, tc.err, r.Body.String())
+		if anon.Code != tc.status || anon.Header().Get("Location") != "" {
+			t.Errorf("%s, signed out: want a %d page: %d %v", name, tc.status, anon.Code, anon.Header().Get("Location"))
+		} else if tc.err != "" && !strings.Contains(anon.Body.String(), "("+tc.err+")") {
+			t.Errorf("%s, signed out: the page does not name %s: %s", name, tc.err, anon.Body.String())
+		}
+		if !tc.redirect {
+			if w.Code != tc.status || w.Header().Get("Location") != "" {
+				t.Errorf("%s, signed in: want a %d page: %d %v", name, tc.status, w.Code, w.Header().Get("Location"))
 			}
+			continue
+		}
+		loc, _ := url.Parse(w.Header().Get("Location"))
+		if w.Code != http.StatusSeeOther || loc == nil || loc.Scheme+"://"+loc.Host+loc.Path != cb || loc.Query().Get("error") != tc.err || loc.Query().Get("iss") != "https://id.example.com" || loc.Query().Has("error_description") {
+			t.Errorf("%s, signed in: want a redirect with %s: %d %v", name, tc.err, w.Code, w.Header().Get("Location"))
+		} else if want := map[bool]string{true: long, false: "st-1"}[name == "state too long"]; loc.Query().Get("state") != want {
+			t.Errorf("%s, signed in: the state came back as %q", name, loc.Query().Get("state"))
 		}
 	}
 	// an empty parameter is as omitted: no error at all
@@ -356,7 +368,8 @@ func TestAuthorizeRateLimitsOneAddress(t *testing.T) {
 	}
 }
 
-// state and nonce are at most 512 bytes: a signed-in user's request with more is invalid_request and stores nothing.
+// state and nonce are at most 512 bytes: a request with more is invalid_request (a page for a visitor, the address of a static client for a signed-in
+// user) and stores nothing.
 func TestStateAndNonceAreAtMost512Bytes(t *testing.T) {
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
@@ -365,9 +378,12 @@ func TestStateAndNonceAreAtMost512Bytes(t *testing.T) {
 	_, chal := pkce()
 	n := countWhere(t, pool, "identity.auth_request", "true")
 	for _, k := range []string{"state", "nonce"} {
-		w := a.do("GET", authz(c, chal, k, strings.Repeat("s", 513)), nil)
-		if w.Code != http.StatusBadRequest || w.Header().Get("Location") != "" || !strings.Contains(w.Body.String(), "(invalid_request)") || !strings.Contains(w.Body.String(), "512") {
-			t.Errorf("%s of 513 bytes: %d %v", k, w.Code, w.Body.String())
+		q := authz(c, chal, k, strings.Repeat("s", 513))
+		if w := get(m, q); w.Code != http.StatusBadRequest || w.Header().Get("Location") != "" || !strings.Contains(w.Body.String(), "(invalid_request)") || !strings.Contains(w.Body.String(), "512") {
+			t.Errorf("%s of 513 bytes, a visitor: %d %v", k, w.Code, w.Body.String())
+		}
+		if w := a.do("GET", q, nil); !invalidRequestAt(w) {
+			t.Errorf("%s of 513 bytes, signed in: %d %v", k, w.Code, w.Header().Get("Location"))
 		}
 	}
 	if countWhere(t, pool, "identity.auth_request", "true") != n {
@@ -451,8 +467,11 @@ func TestAClientsScopesAreAmongTheDeclaredOnes(t *testing.T) {
 	c := newClient(t, pool, func(o *cOpts) { o.scopes = "notes:read admin" })
 	a := signedIn(t, m, c, "ann@example.com")
 	_, chal := pkce()
-	if w := a.do("GET", authz(c, chal, "scope", "admin"), nil); w.Code != http.StatusBadRequest || w.Header().Get("Location") != "" || !strings.Contains(w.Body.String(), "(invalid_scope)") {
-		t.Errorf("asking for an undeclared scope: %d %v", w.Code, w.Header().Get("Location"))
+	if w := get(m, authz(c, chal, "scope", "admin")); w.Code != http.StatusBadRequest || w.Header().Get("Location") != "" || !strings.Contains(w.Body.String(), "(invalid_scope)") {
+		t.Errorf("asking for an undeclared scope, a visitor: %d %v", w.Code, w.Header().Get("Location"))
+	}
+	if w := a.do("GET", authz(c, chal, "scope", "admin"), nil); w.Code != http.StatusSeeOther || errorOf(w) != "invalid_scope" {
+		t.Errorf("asking for an undeclared scope, signed in: %d %v", w.Code, w.Header().Get("Location"))
 	}
 	out := issued(t, m, c, "ann@example.com", "scope", "")
 	if p, _ := m.Verify(context.Background(), s2(out["access_token"])); strings.Join(p.Scopes, " ") != "notes:read" {

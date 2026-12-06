@@ -79,7 +79,7 @@ func TestAuthorizePostCrossSite(t *testing.T) {
 func TestAuthorizePostLimits(t *testing.T) {
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
-	c := newClient(t, pool, nil)
+	c := newClient(t, pool, func(o *cOpts) { o.source = sourceAPI }) // not a static client: an error of its request is a page, not a redirect
 	a := signedIn(t, m, c, "ann@example.com")
 	page := func(name string, w *httptest.ResponseRecorder) {
 		t.Helper()

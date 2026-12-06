@@ -53,7 +53,7 @@ func TestAPKCEDowngradeIsRefused_Spec_RFC9700_2_1_1_and_4_8_2(t *testing.T) {
 
 	// a public client never goes without PKCE
 	pub := newClient(t, pool, func(o *cOpts) { o.pkce = false })
-	if code, w := a.code(pub, "ann@example.com", ""); code != "" || w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "(invalid_request)") {
+	if code, w := a.code(pub, "ann@example.com", ""); code != "" || !invalidRequestAt(w) { // the user is signed in at a static client: the error is at its address
 		t.Errorf("a public client with no challenge: %d %v", w.Code, w.Header().Get("Location"))
 	}
 }
@@ -202,7 +202,6 @@ func TestAuthorizeParametersAreReadAsRFC6749_3_1_Says_AndTheScopeAnswersWhatWasG
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)
 	_, chal := pkce()
-	a := signedIn(t, m, c, "ann@example.com")   // an error is a redirect only for a user who is signed in
 	toAs := func(a *agent, q string) *url.URL { // a request that is fine goes on to the login or the consent
 		t.Helper()
 		w := a.do("GET", q, nil)
@@ -220,9 +219,9 @@ func TestAuthorizeParametersAreReadAsRFC6749_3_1_Says_AndTheScopeAnswersWhatWasG
 	if u := toAs(anon, base+"&resource=&nonce="); u.Path != "/login" || u.Query().Get("error") != "" {
 		t.Errorf("an empty resource is no resource: %v", u)
 	}
-	page := func(q string) string { // an error of the request is a page (RFC 9700 4.11.2, decided), for the signed-in user too
+	page := func(q string) string { // an error of the request is a page for a visitor (RFC 9700 4.11.2); for the signed-in user of a static client it goes to the address (request_error_test.go)
 		t.Helper()
-		w := a.do("GET", q, nil)
+		w := newAgent(t, m).do("GET", q, nil)
 		if w.Code != http.StatusBadRequest || w.Header().Get("Location") != "" {
 			t.Fatalf("%s: %d %v", q, w.Code, w.Header())
 		}

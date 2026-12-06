@@ -158,8 +158,13 @@ func TestTheNonceIsTheRequestsAndNoIDTokenComesWithoutOpenID_Spec_OIDC_Core_2_6(
 	if _, out, _ = b.token(exchange(code, v, c)); out["id_token"] != nil || out["access_token"] == nil {
 		t.Errorf("an OAuth request got an ID token: %v", out)
 	}
-	if got := a.do("GET", authz(c, chal, "scope", "openid", "nonce", strings.Repeat("n", 513)), nil); got.Code != 400 {
-		t.Errorf("a nonce of 513 bytes: %d", got.Code)
+	// an error of the request: a page for a visitor, an error at the registered address for the signed-in user of a static client (owner decision 1)
+	long := authz(c, chal, "scope", "openid", "nonce", strings.Repeat("n", 513))
+	if got := get(m, long); got.Code != 400 || got.Header().Get("Location") != "" {
+		t.Errorf("a nonce of 513 bytes, a visitor: %d", got.Code)
+	}
+	if got := a.do("GET", long, nil); got.Code != http.StatusSeeOther || errorOf(got) != "invalid_request" {
+		t.Errorf("a nonce of 513 bytes, signed in: %d %v", got.Code, got.Header())
 	}
 }
 
@@ -261,14 +266,18 @@ func TestPromptAndMaxAge_Spec_OIDC_Core_3_1_2_1(t *testing.T) {
 		t.Errorf("session and consent: %d %v", w.Code, w.Header())
 	}
 	_ = n
-	// the values: none with another, an unknown one, twice: refused as invalid requests (pages)
+	// the values: none with another, an unknown one, twice: refused as invalid requests, at the address of a static client for a signed-in user
+	// (owner decision 1), a page for a visitor
 	for _, p := range []string{"none login", "none consent", "none select_account", "bogus", "login none"} {
-		if w := b.do("GET", authz(c, chal, append(scope, "prompt", p)...), nil); w.Code != 400 || w.Header().Get("Location") != "" {
-			t.Errorf("prompt %q: %d %v", p, w.Code, w.Header())
+		if e, q := redirectError(b.do("GET", authz(c, chal, append(scope, "prompt", p)...), nil)); e != "invalid_request" || q.Get("state") != "st-1" {
+			t.Errorf("prompt %q, signed in: %q %v", p, e, q)
+		}
+		if w := a.do("GET", authz(c, chal, append(scope, "prompt", p)...), nil); w.Code != 400 || w.Header().Get("Location") != "" {
+			t.Errorf("prompt %q, a visitor: %d %v", p, w.Code, w.Header())
 		}
 	}
-	if w := b.do("GET", authz(c, chal, append(scope, "prompt", "login", "max_age", "5")...)+"&prompt=none", nil); w.Code != 400 {
-		t.Errorf("prompt twice: %d", w.Code)
+	if e, _ := redirectError(b.do("GET", authz(c, chal, append(scope, "prompt", "login", "max_age", "5")...)+"&prompt=none", nil)); e != "invalid_request" {
+		t.Errorf("prompt twice: %q", e)
 	}
 	// prompt=login and select_account: a signed-in user is asked to sign in again, and the consent route cannot be used to skip it
 	for _, p := range []string{"login", "select_account", "login consent"} {
@@ -310,14 +319,14 @@ func TestPromptAndMaxAge_Spec_OIDC_Core_3_1_2_1(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{"-1", "x", "1.5", "99999999999", "1e3", " 5"} {
-		if w := b.do("GET", authz(c, chal, append(scope, "max_age", bad)...), nil); w.Code != 400 {
-			t.Errorf("max_age %q: %d", bad, w.Code)
+		if e, _ := redirectError(b.do("GET", authz(c, chal, append(scope, "max_age", bad)...), nil)); e != "invalid_request" {
+			t.Errorf("max_age %q: %q", bad, e)
 		}
 	}
-	// response_mode other than query, twice
+	// response_mode other than query
 	for _, rm := range []string{"fragment", "form_post"} {
-		if w := b.do("GET", authz(c, chal, append(scope, "response_mode", rm)...), nil); w.Code != 400 || w.Header().Get("Location") != "" {
-			t.Errorf("response_mode %s: %d", rm, w.Code)
+		if e, _ := redirectError(b.do("GET", authz(c, chal, append(scope, "response_mode", rm)...), nil)); e != "invalid_request" {
+			t.Errorf("response_mode %s: %q", rm, e)
 		}
 	}
 	// parameters that are ignored (OIDC-Core-3.1.2.1-5, -12, -14, -15, 5.5-1, 3.1.2.2-3): the flow is the same
@@ -465,7 +474,7 @@ func TestTheIDTokenHint_Spec_OIDC_Core_3_1_2_1_RFC8725(t *testing.T) {
 		"header with jku":         b64(`{"alg":"RS256","kid":"`+kid+`","typ":"JWT","jku":"https://evil.example/k"}`) + "." + parts[1] + "." + parts[2],
 		"another client's hint":   mustID(t, m, other, "ann@example.com"),
 	} {
-		if w := try(ann, token); w.Code != 400 || w.Header().Get("Location") != "" {
+		if w := try(ann, token); !invalidRequestAt(w) { // an error of the request, for a signed-in user of a static client: at its address (owner decision 1)
 			t.Errorf("%s: %d %v", name, w.Code, w.Header())
 		}
 	}
@@ -481,7 +490,7 @@ func TestTheIDTokenHint_Spec_OIDC_Core_3_1_2_1_RFC8725(t *testing.T) {
 		if name == "aud list" && hasCode(w) {
 			continue // a list that holds the client is fine
 		}
-		if w.Code != 400 {
+		if !invalidRequestAt(w) {
 			t.Errorf("%s: %d %v", name, w.Code, w.Header())
 		}
 	}
@@ -515,7 +524,7 @@ func TestTheIDTokenHint_Spec_OIDC_Core_3_1_2_1_RFC8725(t *testing.T) {
 	exec(t, pool, `ALTER TABLE signing_keys DISABLE TRIGGER USER`)
 	exec(t, pool, `UPDATE signing_keys SET retire_at = now() - interval '1 hour' WHERE status = 'retired'`)
 	exec(t, pool, `ALTER TABLE signing_keys ENABLE TRIGGER USER`)
-	if w := try(ann, idt); w.Code != 400 {
+	if w := try(ann, idt); !invalidRequestAt(w) {
 		t.Errorf("a hint of a key retired past its window: %d %v", w.Code, w.Header())
 	}
 	// the hint is read only for an OpenID request

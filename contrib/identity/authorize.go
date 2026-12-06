@@ -110,16 +110,9 @@ func (m *Module) authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ru, state := q.Get("redirect_uri"), q.Get("state")
-	// An error of the request is a PAGE for the user, signed in or not: the issuer never sends an error to an address a registrant chose (RFC 9700
-	// 4.11.2, which asks for the user to be authenticated and, as a SHOULD, for a trusted address). Only the user's own refusal of the consent
-	// goes back to the client (consentSubmit: access_denied), and that after a login.
-	fail := func(code, desc string) {
-		msg := "the application's request is not valid (" + code + ")"
-		if desc != "" {
-			msg += ": " + desc
-		}
-		errorPage(w, http.StatusBadRequest, msg)
-	}
+	// An error of the request goes back to the client only when requestError says so (a signed-in user, a client the operator made or trusts);
+	// otherwise it is a PAGE for the user: the issuer never sends an error to an address a registrant chose (RFC 9700 4.11.2).
+	fail := func(code, desc string) { m.requestError(w, r, c, live, q, code, desc) }
 	for _, k := range []string{"response_type", "scope", "state", "code_challenge", "code_challenge_method", "nonce", "resource"} {
 		if len(q[k]) > 1 && k != "resource" {
 			fail("invalid_request", k+" is sent twice")

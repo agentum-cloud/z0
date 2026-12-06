@@ -313,7 +313,9 @@ func signedIn(t *testing.T, m *Module, c cfx, email string) *agent {
 	return a
 }
 
-func TestAuthorizeErrorsArePagesNeverRedirects_Spec_RFC9700_4_11_2(t *testing.T) {
+// RFC 9700 4.11.2 and OIDC Core 3.1.2.6 (owner decision 1): an error of the request is a page for a visitor and goes to the registered address of
+// a static client for a user who is signed in.
+func TestAuthorizeErrorsAreAPageUnlessASignedInUserAsksAStaticClient_Spec_RFC9700_4_11_2(t *testing.T) {
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)
@@ -333,19 +335,22 @@ func TestAuthorizeErrorsArePagesNeverRedirects_Spec_RFC9700_4_11_2(t *testing.T)
 		"resource suffix":    authz(c, chal, "resource", apiRes+"/mcp/x"),
 		"resource lookalike": authz(c, chal, "resource", apiRes+".evil.example"),
 	} {
-		// RFC 9700 4.11.2 (decided): an error of the request is a page for everybody, a signed-in user included; nothing is redirected
 		anon, w := get(m, q), a.do("GET", q, nil)
-		for who, r := range map[string]*httptest.ResponseRecorder{"signed out": anon, "signed in": w} {
-			if r.Code != http.StatusBadRequest || r.Header().Get("Location") != "" {
-				t.Errorf("%s, %s: %d %v", name, who, r.Code, r.Header().Get("Location"))
-			}
+		if anon.Code != http.StatusBadRequest || anon.Header().Get("Location") != "" {
+			t.Errorf("%s, signed out: %d %v", name, anon.Code, anon.Header().Get("Location"))
+		}
+		if loc, _ := url.Parse(w.Header().Get("Location")); w.Code != http.StatusSeeOther || loc == nil || loc.Scheme+"://"+loc.Host+loc.Path != cb || loc.Query().Get("error") == "" || loc.Query().Get("iss") == "" {
+			t.Errorf("%s, signed in at a static client: %d %v", name, w.Code, w.Header().Get("Location"))
 		}
 	}
 	for name, want := range map[string]string{"resource foreign": "invalid_target", "plain": "invalid_request", "response_type": "unsupported_response_type", "unknown scope": "invalid_scope"} {
 		q := map[string]string{"resource foreign": authz(c, chal, "resource", "https://evil.example"), "plain": authz(c, chal, "code_challenge_method", "plain"),
 			"response_type": authz(c, chal, "response_type", "token"), "unknown scope": authz(c, chal, "scope", "admin")}[name]
-		if page := a.do("GET", q, nil).Body.String(); !strings.Contains(page, "("+want+")") {
+		if page := get(m, q).Body.String(); !strings.Contains(page, "("+want+")") {
 			t.Errorf("%s: the page does not say %s: %s", name, want, page)
+		}
+		if loc, _ := url.Parse(a.do("GET", q, nil).Header().Get("Location")); loc == nil || loc.Query().Get("error") != want {
+			t.Errorf("%s: the redirect does not say %s: %v", name, want, loc)
 		}
 	}
 }
@@ -532,7 +537,7 @@ func TestClientAuthentication_Spec_RFC6749_2_3_and_3_2_1(t *testing.T) {
 	if st, out, _ := a.token(exchange(code3, v3, pub), "Authorization", bh(pub.id, "")); st != 200 { // an empty secret is no secret (2.3.1)
 		t.Errorf("public client by Basic with an empty secret: %d %v", st, out)
 	}
-	if code, w := a.code(pub, "ann@example.com", ""); code != "" || w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "(invalid_request)") {
+	if code, w := a.code(pub, "ann@example.com", ""); code != "" || !invalidRequestAt(w) { // signed in at a static client: the error is at its address
 		t.Errorf("no PKCE: %d %v", w.Code, w.Header().Get("Location"))
 	}
 	// a public client uses PKCE whatever its row says (RFC 9700 2.1.1): pkce_required false is for a client that authenticates

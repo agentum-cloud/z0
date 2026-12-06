@@ -201,11 +201,16 @@ func TestTheBrowserRoutesSendNoCORSHeaderAnd303AfterAPost(t *testing.T) {
 	if w.Code != http.StatusSeeOther || !strings.HasPrefix(w.Header().Get("Location"), cb+"?code=") {
 		t.Errorf("consent: %d %s", w.Code, w.Header().Get("Location"))
 	}
-	// an error of /authorize is a page and carries no CORS header either
+	// an error of /authorize carries no CORS header either: a page for a visitor, the registered address for the signed-in user of a static client
 	w = a.do("GET", authz(c, chal, "response_type", "token"), nil)
 	noCORS("authorize error", w)
-	if w.Code != http.StatusBadRequest || w.Header().Get("Location") != "" {
+	if w.Code != http.StatusSeeOther || errorOf(w) != "unsupported_response_type" {
 		t.Errorf("authorize error: %d %s", w.Code, w.Header().Get("Location"))
+	}
+	w = newAgent(t, m).do("GET", authz(c, chal, "response_type", "token"), nil)
+	noCORS("authorize error page", w)
+	if w.Code != http.StatusBadRequest || w.Header().Get("Location") != "" {
+		t.Errorf("authorize error page: %d %s", w.Code, w.Header().Get("Location"))
 	}
 }
 

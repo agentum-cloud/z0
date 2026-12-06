@@ -234,7 +234,7 @@ func (m *Module) readOpenID(ctx context.Context, q url.Values, client string, op
 func (m *Module) openIDParams(w http.ResponseWriter, r *http.Request, q url.Values, c client, live bool) (o openidReq, ok bool) {
 	o, desc := m.readOpenID(r.Context(), q, c.id, slices.Contains(strings.Fields(q.Get("scope")), "openid"))
 	if desc != "" {
-		errorPage(w, http.StatusBadRequest, "the application's request is not valid (invalid_request): "+desc)
+		m.requestError(w, r, c, live, q, "invalid_request", desc)
 		return o, false
 	}
 	if o.none && !live {
