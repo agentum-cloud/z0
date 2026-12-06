@@ -591,13 +591,18 @@ func (w *World) visible(tok string) []string {
 		w.T.Fatalf("list as %q: %d %s", tok, code, out)
 	}
 	var page struct {
-		Items []struct{ Label string } `json:"items"`
+		Items []struct{ ID, Label string } `json:"items"`
 	}
 	if err := json.Unmarshal(out, &page); err != nil {
 		w.T.Fatal(err)
 	}
 	ls := []string{}
 	for _, it := range page.Items {
+		// a list shows the fields a get would (the field mask): a table that allows a list alone lists the records and no field of them, so
+		// the record is named by the label the store holds
+		if i := slices.IndexFunc(w.Recs, func(r map[string]any) bool { return r["id"] == it.ID }); it.Label == "" && i >= 0 {
+			it.Label, _ = w.Recs[i]["label"].(string)
+		}
 		ls = append(ls, it.Label)
 	}
 	slices.Sort(ls)
