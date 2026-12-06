@@ -203,8 +203,8 @@ func TestBindRefuses(t *testing.T) {
 		env       Env
 		want      []string // none: it binds
 	}{
-		{"a skipped step", `{"field": "amount", "eq": {"ref": "$steps.calc.amount"}}`, skipped, []string{"/eq/ref step_not_run"}},
-		{"a step that is absent", `{"field": "amount", "eq": {"ref": "$steps.calc.amount"}}`, absent, []string{"/eq/ref step_not_run"}},
+		{"a skipped step is undetermined (Q1)", `{"field": "amount", "eq": {"ref": "$steps.calc.amount"}}`, skipped, nil},
+		{"a step that is absent is undetermined (Q1)", `{"field": "amount", "eq": {"ref": "$steps.calc.amount"}}`, absent, nil},
 		{"a step that ran", `{"field": "amount", "eq": {"ref": "$steps.calc.amount"}}`, base(), nil},
 		{"a value of another kind", `{"field": "count", "eq": {"ref": "$actor.count"}}`, changed, []string{"/eq/ref kind_mismatch"}},
 		{"a list value", `{"field": "region", "eq": {"ref": "$actor.region"}}`, listy, []string{"/eq/ref value_not_scalar"}},
@@ -378,8 +378,8 @@ func TestCheckAndBindOfTheLargestCondition(t *testing.T) {
 }
 
 // A step that ran is read in a flow: Check accepts the path, Bind reads its output as a whole value and an output the step left NULL
-// makes the condition false (no error); the same condition where the step did not run is refused, not false.
-func TestAStepThatRanIsReadAndOneThatDidNotIsRefused(t *testing.T) {
+// makes the condition false (no error); where the step did not run it binds too (undetermined, ruling Q1).
+func TestAStepThatRanIsReadAndOneThatDidNotIsUndetermined(t *testing.T) {
 	const doc = `{"field": "amount", "gt": {"ref": "$steps.calc.amount"}}`
 	e := env(nil, nil, map[string]any{"amount": "100.00"})
 	n, err := ParseNode([]byte(doc))
@@ -398,11 +398,79 @@ func TestAStepThatRanIsReadAndOneThatDidNotIsRefused(t *testing.T) {
 	s := e.Slots["steps.calc"]
 	s.Skipped = true
 	e.Slots["steps.calc"] = s
-	_, err = n.Bind(e)
-	wantFault(t, err, "/gt/ref step_not_run")
+	if _, err = n.Bind(e); err != nil { // ruling Q1: undetermined, no longer a fault
+		t.Errorf("a skipped step: %v", err)
+	}
 	delete(e.Slots, "steps.calc")
-	_, err = n.Bind(e)
-	wantFault(t, err, "/gt/ref step_not_run")
+	if _, err = n.Bind(e); err != nil {
+		t.Errorf("an absent step: %v", err)
+	}
+}
+
+// triOf binds doc against e with the step calc skipped (or absent) and says the constant it folds to; the actor is in the region "eu".
+func triOf(t *testing.T, doc string, absent bool) model.Tri {
+	t.Helper()
+	e := env(map[string]any{"region": "eu"}, map[string]any{}, map[string]any{"amount": "2.00"})
+	n, err := ParseNode([]byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := n.Check(decl(e)); err != nil { // the declaration has the step
+		t.Fatalf("Check: %v", err)
+	}
+	if absent {
+		delete(e.Slots, "steps.calc")
+	} else {
+		s := e.Slots["steps.calc"]
+		s.Skipped = true
+		e.Slots["steps.calc"] = s
+	}
+	c, err := n.Bind(e)
+	if err != nil {
+		t.Fatalf("a step that did not run is a fault, not undetermined: %v", err)
+	}
+	v, ok := model.ConstOf(c)
+	if !ok {
+		t.Fatalf("%s did not fold to a constant", doc)
+	}
+	return v
+}
+
+const (
+	stepRef  = `{"field": "amount", "eq": {"ref": "$steps.calc.amount"}}`
+	actorIs  = `{"field": "$actor.region", "eq": "eu"}`
+	actorNot = `{"field": "$actor.region", "eq": "us"}`
+)
+
+// Owner Q1 (2026-12-05): a reference to a step that was skipped or never ran is undetermined, a NULL of policy.
+func TestSkippedStepAloneIsUndetermined(t *testing.T) {
+	for _, absent := range []bool{false, true} {
+		if got := triOf(t, stepRef, absent); got != model.TriUnknown {
+			t.Errorf("absent %v: %v, want undetermined", absent, got)
+		}
+		if got := triOf(t, `{"all": [`+actorIs+`, `+stepRef+`]}`, absent); got != model.TriUnknown {
+			t.Errorf("absent %v, all with a TRUE conjunct: %v, want undetermined", absent, got)
+		}
+		if got := triOf(t, `{"any": [`+actorNot+`, `+stepRef+`]}`, absent); got != model.TriUnknown {
+			t.Errorf("absent %v, any with a FALSE member: %v, want undetermined", absent, got)
+		}
+	}
+}
+
+func TestSkippedStepInAllWithFalseIsFalse(t *testing.T) {
+	for _, absent := range []bool{false, true} {
+		if got := triOf(t, `{"all": [`+actorNot+`, `+stepRef+`]}`, absent); got != model.TriFalse {
+			t.Errorf("absent %v: %v, want FALSE", absent, got)
+		}
+	}
+}
+
+func TestSkippedStepInAnyWithTrueIsTrue(t *testing.T) {
+	for _, absent := range []bool{false, true} {
+		if got := triOf(t, `{"any": [`+actorIs+`, `+stepRef+`]}`, absent); got != model.TriTrue {
+			t.Errorf("absent %v: %v, want TRUE", absent, got)
+		}
+	}
 }
 
 // A list that holds a reference or a list input is not a list of plain strings: in and not_in over a string stay refused,

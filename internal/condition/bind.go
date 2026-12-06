@@ -17,7 +17,6 @@ import (
 // The codes of the checks and of the binder, after the parse codes. None of their details holds a value of a record.
 const (
 	FaultUnknownPath   = "unknown_path"   // a field, slot, step or resource the declaration does not have
-	FaultStepNotRun    = "step_not_run"   // a reference to a step that did not run
 	FaultKindMismatch  = "kind_mismatch"  // a value of another kind than the field it is compared with, or a comparison the field does not take
 	FaultSecretField   = "secret_field"   // a Secret field, tested or referenced
 	FaultScaleExceeded = "scale_exceeded" // a decimal with more fraction digits than the field's scale
@@ -52,8 +51,8 @@ type Field struct {
 	Target     string
 }
 
-// Slot is one slot given to Bind: the fields declared now, and the record of the run (nil when only declared), unless the step did not
-// run.
+// Slot is one slot given to Bind: the fields declared now, and the record of the run (nil when only declared). A step that did not run
+// has Skipped, or no slot at all: a reference to it is undetermined, a NULL.
 type Slot struct {
 	Fields  []Field
 	Rec     map[string]any
@@ -501,9 +500,8 @@ func (w *walker) ref(v Value, fld Field, t model.Type, typed bool) (any, bool, b
 		w.f.add(FaultUnknownPath, "the slot %q is not declared", cut(key, maxTokenLen))
 		return nil, false, false
 	}
-	if !w.check && (!found || s.Skipped) {
-		w.f.add(FaultStepNotRun, "the step %q did not run", cut(v.Step, maxTokenLen))
-		return nil, false, false
+	if !w.check && !found { // a step that never ran has no declaration to check: its value is NULL
+		return nil, true, true
 	}
 	rf, ok := find(s.Fields, v.Field)
 	actorID := v.Slot == actorSlot && v.Field == "id" && fld.Kind == "ref" // the id of the actor may name a record: record.id eq $actor.id
@@ -523,7 +521,7 @@ func (w *walker) ref(v Value, fld Field, t model.Type, typed bool) (any, bool, b
 		return nil, false, true
 	}
 	raw := s.Rec[v.Field]
-	if raw == nil {
+	if raw == nil || s.Skipped { // a step that did not run (Owner Q1): undetermined, like a NULL field
 		return nil, true, true
 	}
 	text, ok := scalar(t, raw)

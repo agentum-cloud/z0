@@ -129,7 +129,7 @@ func (c Condition) Check(d Decl, inputs ...Input) error {
 
 // Bind turns the condition into a [Filter]: every reference is read from env and every now is env.At plus its offset, so the filter
 // holds constants only, judged by the same evaluator as any other. A fault is an error of the run (a *[ConditionError] with the codes
-// unknown_path, step_not_run, kind_mismatch, secret_field, value_not_scalar, scale_exceeded), never a filter that is
+// unknown_path, kind_mismatch, secret_field, value_not_scalar, scale_exceeded), never a filter that is
 // false. A NULL stays NULL, as in SQL: a comparison with it is neither TRUE nor FALSE, so it matches no record and denies on the deny side
 // of an Unless. Bind again for every
 // judgement: a bound filter belongs to one At and one run.
