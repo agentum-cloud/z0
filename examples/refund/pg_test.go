@@ -44,14 +44,7 @@ func options() ([]z0.Option, error) {
 	if err != nil {
 		return nil, err
 	}
-	seed, err := os.ReadFile("policy/seed.json")
-	if err != nil {
-		return nil, err
-	}
-	var tables []json.RawMessage
-	if err := json.Unmarshal(seed, &tables); err != nil {
-		return nil, err
-	}
+	var tables []json.RawMessage // refund.Options seeds policy/seed.json already: WithSeed is a list, and a resource has one first table
 	for _, r := range scenarioResources() {
 		tables = append(tables, json.RawMessage(fmt.Sprintf(`{"name":"%s-access","resource":%q,"table":%s}`, strings.ReplaceAll(r, "_", "-"), r, tableJSON(peopleRow))))
 	}
