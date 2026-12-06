@@ -4,35 +4,31 @@
 package z0
 
 import (
-	"context"
 	"encoding/json"
 	"strings"
 	"testing"
 )
 
-// Guarded holds an open and a hidden kind of record: its ReadGuard shows only the open ones, whatever the rules allow.
+// Guarded holds an open and a hidden kind of record: its table allows everything and denies a get or a list of a record not open.
 type Guarded struct{ Schema }
 
 func (Guarded) Fields() []Field { return []Field{String("kind").MaxLen(10), String("note").MaxLen(20)} }
-func (Guarded) Policy() Rule {
-	return func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
-}
-func (Guarded) ReadGuard() Rule {
-	return func(context.Context, Reader, Request) (Decision, error) { return Allow(Eq("kind", "open")), nil }
-}
 
-// Unguarded is a resource with a guard and no rule: the guard allows, and the resource stays closed.
+// Unguarded is a resource with no table: it stays closed.
 type Unguarded struct{ Schema }
 
 func (Unguarded) Fields() []Field { return []Field{String("kind").MaxLen(10)} }
-func (Unguarded) ReadGuard() Rule {
-	return func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
-}
 
-// TestAReadGuardNarrowsEveryRoadOfARead: whatever rule allows it (the Policy, or a source that allows everything), a record the guard hides
-// is not read by a get, a list, a filter, the batch or MCP, and a guard opens nothing a rule closed.
+// guardedSeed is Guarded's table: the deny row of what ReadGuard hid, over an allow-all row.
+var guardedSeed = []byte(`[{"name":"guardeds","resource":"guarded","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],` +
+	`"default":{"effect":"deny"},"rows":[` +
+	`{"key":"hidden","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"kind","ne":"open"}]},"then":{"effect":"deny"}},` +
+	`{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}]}}]`)
+
+// TestAReadGuardNarrowsEveryRoadOfARead: a record a deny row hides is not read by a get, a list, a filter, the batch or MCP, though a row
+// allows everything else, and a resource with no table stays closed.
 func TestAReadGuardNarrowsEveryRoadOfARead(t *testing.T) {
-	for name, opts := range map[string][]Option{"the Policy": nil, "an allow-all source": {withOpenRules()}} {
+	for name, opts := range map[string][]Option{"a table": {WithSeed(guardedSeed)}} {
 		t.Run(name, func(t *testing.T) {
 			_, ts := memoryApp(t, []Interface{Guarded{}, Unguarded{}}, opts...)
 			var ids [2]string
@@ -74,7 +70,7 @@ func TestAReadGuardNarrowsEveryRoadOfARead(t *testing.T) {
 				text, _ := tool(t, cs, "open", map[string]any{"href": href})
 				seen("mcp open "+href, 0, text)
 			}
-			if code, _, _ = hdo(t, "GET", ts.URL+"/unguardeds", ""); name == "the Policy" && code != 403 { // an allow-all source rules it, as it says
+			if code, _, _ = hdo(t, "GET", ts.URL+"/unguardeds", ""); name == "a table" && code != 403 {
 				t.Errorf("a guard that allows opened a resource with no rule: %d", code)
 			}
 		})
