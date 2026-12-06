@@ -16,8 +16,8 @@ import (
 // a get and a list have neither. Writers is the stored set of the [Author]s of the record of Old, or of a part of it (an edge
 // with Part: a line of an order), in the order of their first write; it is there for a resource whose schema has a method
 // Writers() bool that returns true, and is nil for a create, a get, a list and any other resource. The maps are copies, with the values of a record as a client sees them: an Int is a
-// json.Number, a Time a string. The rule is not asked about an id that has no record. Internal is true only for a request made through the api a [Handler] is given (a /batch or an MCP call made through it too), the
-// engine's own bookkeeping, and Handler is then that handler's Name: a Rule of a resource a module keeps for itself may allow it (Experimental). A write to an id that the rule refuses,
+// json.Number, a Time a string. The table is not asked about an id that has no record. Internal is true only for a request made through the api a [Handler] is given (a /batch or an MCP call made through it too), the
+// engine's own bookkeeping, and Handler is then that handler's Name: a row of the table of a resource a module keeps for itself may allow it (Experimental). A write to an id that the table refuses,
 // and whose record the actor cannot get, answers 404, as an absent id does.
 type Request = model.Request
 

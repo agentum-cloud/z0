@@ -327,7 +327,7 @@ func newConfig(opts []Option) config {
 // On success the handlers see the actor of the principal ([WithActor]), the principal ([PrincipalFrom]) and no Authorization
 // header. /mcp keeps no session, so the hop of its tools to the API carries the same actor and principal.
 //
-// With no [Rule] declared, every holder of a token can read and delete every record: Run warns on stderr.
+// A resource with no permission table in force is closed, whoever holds a token: Run says so on stderr (docs/policy.md).
 func WithAuth(resource string, verify Verifier, issuers ...string) Option {
 	return func(c *config) {
 		c.auth, c.auths = &authConfig{resource: resource, verify: verify, issuers: issuers}, c.auths+1

@@ -35,10 +35,10 @@
 // to 100 changes, to any resources, in one transaction. Errors are RFC 9457 problems. A list takes filters (?total_gte=5), a sort (?sort=-total) and
 // a cursor; which fields allow it is declared with Filter and Sort, and the indexes come from the same declaration.
 //
-// A resource may declare a Policy() [Rule]: who may see and change which records, decided inside the transaction of every request,
-// REST, /batch and MCP alike; once one resource has a rule, a resource without one refuses everything (docs/policy.md).
+// What an actor may do to a resource is its permission table, data and no Go: who may see and change which records, decided inside the
+// transaction of every request, REST, /batch and MCP alike; a resource with no table in force refuses everything (docs/policy.md).
 //
-// A resource may also declare a Hook() [Hook]: it fills or refuses the record of a create, an update and a patch before the rule sees it
+// A resource may also declare a Hook() [Hook]: it fills or refuses the record of a create, an update and a patch before the table sees it
 // (docs/schema.md).
 //
 // [WithHandler] hands every successful write of the resources you name (of every resource when you name none) to a function of yours as an

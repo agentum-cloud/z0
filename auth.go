@@ -24,8 +24,8 @@ import (
 
 // Principal is who a verified token says is acting. Actor is what [WithActor] gets: never empty, valid text. When an AI agent acts for
 // a person, Actor is the person and Via names the agent: a resource that keeps its writers records both (Experimental). Scopes are the scopes
-// of the token, which z0 carries: a [Rule] reads them with [PrincipalFrom] and must deny when the scope it needs is missing, and z0
-// checks them itself against the names of the schema ([Scopes]) only when CheckScopes is true (Experimental), after the [Rule] and only
+// of the token, which z0 carries: a row of a permission table reads them as $request.scopes and denies when the scope it needs is missing, and z0
+// checks them itself against the names of the schema ([Scopes]) only when CheckScopes is true (Experimental), after the table and only
 // for a request that has a Principal. CheckScopes is for a verifier whose tokens carry the names the schema derives, as the identity
 // module's do; a verifier that wants every token checked sets it on each Principal it returns, and a token of an outside IdP leaves it
 // false, since its own scope names would refuse every request. Audience is what the token was issued for; z0 requires its own
@@ -53,7 +53,7 @@ type Verifier func(ctx context.Context, token string) (Principal, error)
 var ErrInvalidToken = errors.New("invalid token")
 
 // Kind is what kind of caller a [Principal] is (Experimental). z0 only ever lowers a kind: a person ranks above an agent, an agent above
-// a service, a service above unknown. A [Rule] reads it as [Request].Kind and decides who may do what; z0 knows only the kind the token
+// a service, a service above unknown. A row of a permission table reads it as $request.kind and decides who may do what; z0 knows only the kind the token
 // declares: it cannot tell a person from an AI client that holds the person's own token. No request is z0 itself: a handler's write-back
 // without [WithPrincipal] is a service with no actor, which a row tells by $request.handler.
 type Kind = model.Kind
