@@ -948,6 +948,10 @@
             "maxLength": 255,
             "type": "string"
           },
+          "started_via": {
+            "description": "The ids of the accounts the starter acted through (its Via: an agent for a person, the chain of the flow that started this one); written by the engine. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
+            "x-z0-kind": "json"
+          },
           "status": {
             "default": "running",
             "enum": [
@@ -1065,6 +1069,10 @@
             "maxLength": 255,
             "type": "string"
           },
+          "started_via": {
+            "description": "The ids of the accounts the starter acted through (its Via: an agent for a person, the chain of the flow that started this one); written by the engine. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
+            "x-z0-kind": "json"
+          },
           "status": {
             "default": "running",
             "enum": [
@@ -1169,6 +1177,10 @@
               "string",
               "null"
             ]
+          },
+          "started_via": {
+            "description": "The ids of the accounts the starter acted through (its Via: an agent for a person, the chain of the flow that started this one); written by the engine. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
+            "x-z0-kind": "json"
           },
           "status": {
             "enum": [

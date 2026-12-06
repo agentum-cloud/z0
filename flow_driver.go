@@ -63,6 +63,9 @@ func (e *flowEngine) handler() Handler {
 				return nil // the engine's own resources start nothing and wake nothing
 			}
 			tags := e.matchTriggers(ctx, r)
+			if len(tags) > 0 && r.Via != "" { // the run it starts acts through whoever the writer acted through: the event carries the chain in a tag
+				tags = append(tags, flowViaTag+r.Via)
+			}
 			if !flowNoWake && e.waitedFor(ctx, r) {
 				tags = append(tags, flowWakeTag)
 			}
@@ -80,10 +83,16 @@ func (e *flowEngine) handler() Handler {
 				return run.drive()
 			}
 			var first error
+			via := ""
+			for _, tag := range ev.Tags {
+				if v, ok := strings.CutPrefix(tag, flowViaTag); ok {
+					via = v
+				}
+			}
 			for _, tag := range ev.Tags {
 				var err error
 				if vid, ok := strings.CutPrefix(tag, flowStartTag); ok {
-					err = run.trigger(ev, vid)
+					err = run.trigger(ev, vid, via)
 				} else if tag == flowWakeTag {
 					err = run.wake(ev)
 				}
@@ -98,6 +107,9 @@ func (e *flowEngine) handler() Handler {
 
 // flowStartTag marks the tag of a write that starts a version: flowStartTag + the id of the version.
 const flowStartTag = "start:"
+
+// flowViaTag marks the tag that holds the Via of the write, the accounts its actor acted through: flowViaTag + the chain.
+const flowViaTag = "via:"
 
 // flowWakeTag marks a write of a record that a run waits for.
 const flowWakeTag = "wake"
@@ -152,8 +164,9 @@ func (e *flowEngine) matchTriggers(ctx context.Context, r Request) []string {
 
 // trigger makes the run of version vid for the event: as the account of its flow reads the record, and through the engine's api makes the run
 // with trigger_key event:version. A second delivery meets the unique key and is done. A run of the flow that is live for the record is no run:
-// one line in the log, and the delivery is done.
-func (r *flowRunner) trigger(ev Event, vid string) error {
+// one line in the log, and the delivery is done. via is the chain the writer acted through (the tag of the event): the run's starter is the writer,
+// and the accounts behind the writer stay in the run's chain.
+func (r *flowRunner) trigger(ev Event, vid, via string) error {
 	ver, _, ok := r.get("/flow_versions/" + vid)
 	if !ok {
 		return later()
@@ -167,7 +180,7 @@ func (r *flowRunner) trigger(ev Event, vid string) error {
 	if !found {
 		return nil
 	}
-	as := WithoutInternal(WithPrincipal(context.WithoutCancel(r.ctx), Principal{Actor: fid, Via: ev.Actor, Kind: KindService}))
+	as := WithoutInternal(WithPrincipal(context.WithoutCancel(r.ctx), Principal{Actor: fid, Via: model.Chain(via, ev.Actor), Kind: KindService}))
 	code, rec, _ := r.do(as, "GET", "/"+res.Plural+"/"+url.PathEscape(ev.RecordID), nil)
 	switch {
 	case code == 200:
@@ -179,6 +192,9 @@ func (r *flowRunner) trigger(ev Event, vid string) error {
 	}
 	body := map[string]any{"flow_id": fid, "flow_version_id": vid, "started_by": ev.Actor, "record_id": ev.RecordID, "trigger_key": ev.ID + ":" + vid,
 		"one_per_record": flow[fl.OneRunKey] != false, "input": r.e.ops.Input(ev.Resource, rec)}
+	if via != "" {
+		body["started_via"] = fl.ViaList(via)
+	}
 	switch code, m, _ := r.do(r.ctx, "POST", "/flow_runs", body); {
 	case code == 201:
 		return nil
@@ -194,10 +210,11 @@ func (r *flowRunner) trigger(ev Event, vid string) error {
 }
 
 // runPrincipal is the account of a flow as one of its runs acts: the actor is the flow's id (a rename keeps its grants, a flow made again under
-// the name has none), a service and never a person, the run's token kind in its claims, no scopes. The starter of the run is its Via, so a row
-// that reads $actor.via sees who started the run; the publisher plays no part.
-func runPrincipal(flowID, runID, starter string) Principal {
-	return Principal{Actor: flowID, Via: starter, Kind: KindService, Claims: map[string]any{"token_kind": "run", "run_id": runID}}
+// the name has none), a service and never a person, the run's token kind in its claims, no scopes. Its Via is the chain of the run (principalOf):
+// the accounts its starter acted through, then the starter, so a row that reads $actor.via sees every one of them, an agent behind a person
+// and the flow behind a flow included; the publisher plays no part.
+func runPrincipal(flowID, runID, chain string) Principal {
+	return Principal{Actor: flowID, Via: chain, Kind: KindService, Claims: map[string]any{"token_kind": "run", "run_id": runID}}
 }
 
 type flowRunner struct {
@@ -280,6 +297,9 @@ func (r *flowRunner) drive() error {
 		}
 		if flowStr(run, "status") != fl.RunRunning {
 			return nil // ended, paused or an incident: a move of a person wakes it again
+		}
+		if len(model.ViaIDs(principalOf(run).Via)) > fl.MaxChain { // flows that start one another with no end stop here
+			return r.incident(tag, fl.WhyChain, "")
 		}
 		ver, _, ok := r.get("/flow_versions/" + flowStr(run, "flow_version_id"))
 		if !ok {
@@ -472,7 +492,7 @@ func (r *flowRunner) call(run map[string]any, tag string, s fl.Step, row map[str
 		}
 		*v = bound
 	}
-	pr := runPrincipal(flowStr(run, "flow_id"), r.id, flowStr(run, "started_by"))
+	pr := principalOf(run)
 	as := WithoutInternal(WithPrincipal(context.WithoutCancel(r.ctx), pr))
 	id, _ := s.Parameters["id"].(string)
 	record := "/" + res.Plural + "/" + url.PathEscape(id)

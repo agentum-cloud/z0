@@ -23,7 +23,13 @@ const (
 	WhyValue = "value"
 	WhyCall  = "call"
 	WhyEnd   = "end"
+	// WhyChain: the run acts through more accounts than MaxChain (a flow that starts a flow that starts the first again, with no end).
+	WhyChain = "chain"
 )
+
+// MaxChain is the most ids a run's Via holds: the people and agents behind its starter and the flows between them. A run that would hold more is
+// an incident when it is driven, so a cycle of flows ends at the bound instead of running for ever.
+const MaxChain = 8
 
 func anyList(x any) []any { l, _ := x.([]any); return l }
 

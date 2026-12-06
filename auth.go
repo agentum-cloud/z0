@@ -268,6 +268,9 @@ func (a authConfig) admit(ctx context.Context, token, aud string) (Principal, in
 	case p.Actor == "" || !utf8.ValidString(p.Actor) || strings.ContainsRune(p.Actor, 0):
 		slog.ErrorContext(ctx, "z0: the verifier accepted a token and gave no valid actor")
 		return p, http.StatusInternalServerError
+	case strings.Contains(p.Actor, model.ViaSep) || strings.Contains(p.Via, model.ViaSep): // the separator of a chain is z0's: no token adds an id to a chain
+		slog.ErrorContext(ctx, "z0: the verifier accepted a token and gave an actor or a Via that holds the separator of a chain")
+		return p, http.StatusInternalServerError
 	case !oauthex.MatchesResource(p.Audience, aud):
 		return p, http.StatusUnauthorized
 	}

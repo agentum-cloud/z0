@@ -71,12 +71,14 @@ func init() {
 	rowsOf[reflect.TypeOf(Remittance{})] = "[" + allowRow + "]"
 }
 
-// asTestActor makes the request of the actor of the header X-Test-Actor, id:kind; none is ann, a person, unless the request already has an actor.
+// asTestActor makes the request of the actor of the header X-Test-Actor, id:kind or id:kind:via (an agent that acts for the person id); none is
+// ann, a person, unless the request already has an actor.
 var asTestActor = WithMiddleware(func(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if h := r.Header.Get("X-Test-Actor"); h != "" {
-			id, kind, _ := strings.Cut(h, ":")
-			r = r.WithContext(model.WithActor(r.Context(), model.Actor{ID: id, Kind: Kind(kind)}))
+			id, rest, _ := strings.Cut(h, ":")
+			kind, via, _ := strings.Cut(rest, ":")
+			r = r.WithContext(model.WithActor(r.Context(), model.Actor{ID: id, Kind: Kind(kind), Via: via}))
 		} else if model.ActorFrom(r.Context()).ID == "" {
 			r = r.WithContext(model.WithActor(r.Context(), model.Actor{ID: "ann", Kind: KindPerson}))
 		}
@@ -422,6 +424,128 @@ func TestDeletedRecordIncident(t *testing.T) {
 		}
 		if st := w.steps(run); w.waitStatus(run) != fl.WaitGone || codeOf(st["approval"]) != fl.IncidentWaitRecordGone || st["pay"] != nil || pays.count() != 0 {
 			t.Errorf("the wait %v, the steps %v, %d sends", w.waits(run), st, pays.count())
+		}
+	})
+}
+
+// noBotPays is a row that refuses the pay to whoever acts through the agent bot.
+const noBotPays = `{"key":"no-bot-pays","when":{"all":[{"field":"$request.action","eq":"pay"},{"field":"$actor.via","has":"bot"}]},"then":{"effect":"deny"}}`
+
+// TestAgentForPersonStaysInTheRunChain: an agent that acts for a person (actor ann, via bot) makes the chargeback, and the run that starts acts
+// through BOTH, the agent and the person: a row that stops whoever acts through bot stops the flow's pay too. The same chargeback made by the person
+// is paid (the control, so the row is the only difference).
+func TestAgentForPersonStaysInTheRunChain(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		quickPoll(t)
+		for _, c := range []struct{ maker, ends string }{{"ann:agent:bot", fl.RunIncident}, {"ann:person", fl.RunDone}} {
+			w := newAuthWorld(t, mk)
+			pays := tapPays(t)
+			fid, _ := w.setUp(cbDef(cbWait, cbPay), noBotPays)
+			rec := w.chargeback(c.maker, 150)
+			run := w.theRun(fid)
+			w.parked(run)
+			if code, _, b := w.approve("carol:person", rec, ""); code != 200 {
+				t.Fatalf("approve: %d %s", code, b)
+			}
+			r := w.run(run)
+			if got := w.ends(run); got != c.ends || (c.ends == fl.RunIncident) != (pays.count() == 0) {
+				t.Errorf("%s: the run is %s (want %s), %d pays: %v", c.maker, got, c.ends, pays.count(), w.steps(run))
+			}
+			if c.maker == "ann:agent:bot" && (r["started_by"] != "ann" || toJSON(r["started_via"]) != `["bot"]`) {
+				t.Errorf("the run keeps who started it and through whom: %v", r)
+			}
+		}
+	})
+}
+
+// TestFlowStartedByFlowCarriesTheChain: flow A's write starts flow B. B's calls carry the whole chain: the agent that started A, the person it acted
+// for, and A: a row that stops the agent stops B's call (the row names B only so that the refusal is B's), and B's run keeps A as its starter.
+func TestFlowStartedByFlowCarriesTheChain(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		quickPoll(t)
+		for _, c := range []struct{ maker, ends string }{{"ann:agent:bot", fl.RunIncident}, {"ann:person", fl.RunDone}} {
+			w := newAuthWorld(t, mk)
+			a, av := w.flow("a", `{"trigger":{"type":"chargeback.create"},"steps":[`+cbRemit1+`]}`)
+			b, bv := w.flow("b", `{"trigger":{"type":"remittance.create"},"steps":[{"stepId":"look","operationId":"get_chargeback","parameters":{"id":"$input.chargeback_id"}}]}`)
+			who := func(id string) string { return `{"field":"$actor.id","eq":"` + id + `"}` }
+			bGets := `{"key":"b-gets","when":{"all":[` + who(b) + `,{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow"}}`
+			noBotGets := `{"key":"no-bot-gets","when":{"all":[` + who(b) + `,{"field":"$actor.via","has":"bot"},{"field":"$request.action","eq":"get"}]},"then":{"effect":"deny"}}`
+			activate(t, w.app, "", Chargeback{}, chargebackRows(a, bGets, noBotGets))
+			activate(t, w.app, "", Remittance{}, `[{"key":"people","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"allow"}},`+
+				`{"key":"a-creates","when":{"all":[`+who(a)+`,{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}},`+
+				`{"key":"b-reads","when":{"all":[`+who(b)+`,{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow"}}]`)
+			w.activateVersion(av)
+			w.activateVersion(bv)
+			w.chargeback(c.maker, 150)
+			run := w.waitRuns(b, 1)[0]["id"].(string)
+			if got := w.ends(run); got != c.ends {
+				t.Errorf("%s: the run of B is %s (want %s): %v", c.maker, got, c.ends, w.steps(run))
+			}
+			if r := w.run(run); r["started_by"] != a || (c.maker == "ann:agent:bot") != (toJSON(r["started_via"]) == `["bot","ann"]`) {
+				t.Errorf("%s: the run of B: started by %v via %v", c.maker, r["started_by"], r["started_via"])
+			}
+		}
+	})
+}
+
+// TestFlowsThatStartEachOtherStopAtTheChainBound: flow A's write starts B and B's write starts A, with no end the definitions can see. Each run
+// adds its starter to the chain, and the run that would hold more than MaxChain ids is an incident when it is driven: nothing after it is made.
+func TestFlowsThatStartEachOtherStopAtTheChainBound(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		quickPoll(t)
+		w := newAuthWorld(t, mk)
+		a, av := w.flow("a", `{"trigger":{"type":"chargeback.create"},"steps":[`+cbRemit1+`]}`)
+		b, bv := w.flow("b", `{"trigger":{"type":"remittance.create"},"steps":[{"stepId":"mk","operationId":"create_chargeback","requestBody":{"amount":1}}]}`)
+		who := func(id string) string { return `{"field":"$actor.id","eq":"` + id + `"}` }
+		bMakes := `{"key":"b-makes","when":{"all":[` + who(b) + `,{"field":"$request.action","in":["create","get"]}]},"then":{"effect":"allow"}}`
+		activate(t, w.app, "", Chargeback{}, chargebackRows(a, bMakes))
+		activate(t, w.app, "", Remittance{}, `[{"key":"people","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"allow"}},`+
+			`{"key":"a-creates","when":{"all":[`+who(a)+`,{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}},`+
+			`{"key":"b-reads","when":{"all":[`+who(b)+`,{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow"}}]`)
+		w.activateVersion(av)
+		w.activateVersion(bv)
+		w.chargeback("ann:person", 150)
+		var all []map[string]any
+		eventually(t, "a run is an incident", func() bool {
+			all = append(w.runsOf(a, 0), w.runsOf(b, 0)...)
+			for _, r := range all {
+				if r["status"] == fl.RunIncident {
+					return true
+				}
+			}
+			return false
+		})
+		time.Sleep(idle)
+		all = append(w.runsOf(a, 0), w.runsOf(b, 0)...)
+		var incidents, done int
+		for _, r := range all {
+			switch r["status"] {
+			case fl.RunIncident:
+				incidents++
+			case fl.RunDone:
+				done++
+			}
+		}
+		if len(all) != fl.MaxChain+1 || incidents != 1 || done != fl.MaxChain {
+			t.Errorf("%d runs, %d done, %d incidents: want %d runs, one an incident", len(all), done, incidents, fl.MaxChain+1)
+		}
+	})
+}
+
+// TestManualStartKeepsTheStartersChain: an agent that starts a run by hand for a person (actor ann, via bot) leaves both in the run's chain.
+func TestManualStartKeepsTheStartersChain(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		w := newAuthWorld(t, mk)
+		fid, vid := w.flow("hand", `{"trigger":{"type":"chargeback.create"},"steps":[{"stepId":"hold","delay":"1h"}]}`)
+		activate(t, w.app, "", Chargeback{}, chargebackRows(fid))
+		activate(t, w.app, "", flowRun{}, `[{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}]`)
+		rec := w.chargeback("ann:person", 5)
+		w.activateVersion(vid)
+		code, _, b := w.as("ann:agent:bot", "POST", "/flow_runs", `{"flow_id":"`+fid+`","flow_version_id":"`+vid+`","record_id":"`+rec+`"}`)
+		var m map[string]any
+		_ = json.Unmarshal([]byte(b), &m)
+		if code != 201 || m["started_by"] != "ann" || toJSON(m["started_via"]) != `["bot"]` {
+			t.Errorf("a start by an agent for a person: %d %s", code, b)
 		}
 	})
 }

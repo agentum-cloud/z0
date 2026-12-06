@@ -110,7 +110,7 @@ func TestOneEventOneRun(t *testing.T) {
 		ev := Event{ID: "evt-1", Resource: "refund", RecordID: rec, Op: OpCreate, Actor: "ann"}
 		r := &flowRunner{e: w.app.flow, ctx: w.app.carry(t.Context()), api: w.app.engineAPI}
 		for range 2 {
-			if err := r.trigger(ev, vid); err != nil {
+			if err := r.trigger(ev, vid, ""); err != nil {
 				t.Fatal(err)
 			}
 		}

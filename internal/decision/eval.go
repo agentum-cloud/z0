@@ -87,12 +87,12 @@ func FactsOf(req model.Request, cr Credential) Facts {
 	f := Facts{action: cmp.Or(req.Move, string(req.Op)), kind: cmp.Or(string(req.Kind), "unknown"), actor: req.Actor, anonymous: req.Anonymous, internal: req.Internal, handler: req.Handler, at: req.At,
 		present: req.Actor != "", held: cr.Held, scopes: cr.Scopes, amr: cr.AMR, authTime: cr.AuthTime, old: req.Old, new: req.New}
 	if f.present && req.Via != "" {
-		f.via = []string{req.Via}
+		f.via = model.ViaIDs(req.Via)
 	}
 	if cr.Held && slices.Contains(TokenKinds, cr.Kind) {
 		f.token = cr.Kind
 	}
-	for _, id := range []string{req.Actor, req.Via} {
+	for _, id := range append([]string{req.Actor}, model.ViaIDs(req.Via)...) {
 		if id != "" {
 			f.ids = append(f.ids, id)
 		}

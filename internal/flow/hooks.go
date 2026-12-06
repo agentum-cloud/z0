@@ -106,7 +106,7 @@ func engineOnly(mayCreate hook) hook {
 }
 
 // runServer are the fields of a run that no client writes, not even with a move: the move changes the status and nothing else.
-var runServer = []string{"flow_id", "flow_version_id", "input", "started_by", "trigger_key", "record_id", "one_per_record", "node", "paused_at"}
+var runServer = []string{"flow_id", "flow_version_id", "input", "started_by", "started_via", "trigger_key", "record_id", "one_per_record", "node", "paused_at"}
 
 // runHook lets the engine write a run, and a client only a move of one that already exists (retry, pause, resume, compensate, terminate:
 // who may is a row of the permission table of flow_runs), which changes its status and nothing else.

@@ -305,6 +305,7 @@ CREATE TABLE "flow_runs" (
   "deleted_by" text NULL,
   "input" jsonb NULL,
   "started_by" text NULL,
+  "started_via" jsonb NULL,
   "trigger_key" text NULL,
   "record_id" text NULL,
   "one_per_record" boolean NOT NULL,

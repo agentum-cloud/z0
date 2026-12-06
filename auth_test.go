@@ -738,3 +738,17 @@ func TestTheTokenVerifierReadsTheSnapshotOfTheApp(t *testing.T) {
 		t.Errorf("over stdio the verifier read %d, want 7 (exit %d: %s)", got.Load(), code, e.String())
 	}
 }
+
+// TestAuthRefusesTheSeparatorOfAChain: a verifier that gives an actor or a Via holding the separator of a chain is a 500, never a longer chain: no
+// token adds an id to the accounts a request acts through.
+func TestAuthRefusesTheSeparatorOfAChain(t *testing.T) {
+	for _, p := range []Principal{{Actor: "ann", Via: "bot" + model.ViaSep + "admin"}, {Actor: "ann" + model.ViaSep + "admin"}} {
+		f := newAuth(t, func(context.Context, string) (Principal, error) {
+			p.Kind, p.Audience = KindPerson, []string{authRes}
+			return p, nil
+		}, []Interface{Order{}})
+		if w := f.do("GET", "/orders", bearerOf("tok")...); w.Code != 500 {
+			t.Errorf("%q via %q: %d, want 500", p.Actor, p.Via, w.Code)
+		}
+	}
+}

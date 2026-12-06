@@ -29,9 +29,16 @@ func allowedAsRun(ctx context.Context, req Request, run map[string]any) error {
 	return Allowed(ctx, req, principalOf(run))
 }
 
-// principalOf is the account the run (its record, or what a start knows of it) acts as.
+// principalOf is the account the run (its record, or what a start knows of it) acts as: its Via is the whole chain, the accounts its starter acted
+// through and the starter.
 func principalOf(run map[string]any) Principal {
-	return runPrincipal(flowStr(run, "flow_id"), flowStr(run, "id"), flowStr(run, "started_by"))
+	var chain []string
+	ids, _ := run["started_via"].([]any)
+	for _, x := range ids {
+		id, _ := x.(string)
+		chain = append(chain, id)
+	}
+	return runPrincipal(flowStr(run, "flow_id"), flowStr(run, "id"), model.Chain(append(chain, flowStr(run, "started_by"))...))
 }
 
 // readAsRun reads a record as a client's get shows it to the caller of the hook it is called in (run is nil), or to the account the run acts as:

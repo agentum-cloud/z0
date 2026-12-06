@@ -83,6 +83,11 @@ effect is made once. A refused call is an incident, with the steps already done 
   `timeout` or `z0.flow.wait_timeout` (default 7 days) from the moment of entering, at most 90 days. A record deleted, or no longer readable by
   the flow's account, while the run waits ends the wait `gone` and the run in an incident `wait_record_gone`; one the account cannot read when
   the wait is made is `wait_read_refused`.
+- **The chain.** A run's `$actor.via` is the whole chain it acts through: the accounts its starter acted through (`started_via`: an agent acting
+  for a person is `{actor: person, via: agent}`, so both are in it), then the starter (`started_by`, the actor of the write). A flow started by
+  another flow's write holds that flow's chain and that flow; a manual start holds the starter's own. A row on `$actor.via` therefore stops an
+  agent through any number of flows. A chain longer than 8 ids ends the run in an incident when it is driven (`chain`): flows that start one
+  another with no end stop there; the save check sees only a flow that triggers itself.
 - **Authority after waking.** The run is still the flow's account for its starter (`$actor.via`), judged by the tables of today. The person
   whose write woke it, the approver, is in no request of the run. "Approved before it is paid" is a row of the operation that pays, reading
   the record; a row on `$actor.via` that stops an agent also stops a flow that agent started (`examples/refund`, scenarios 18 and 19).

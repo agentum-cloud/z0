@@ -9,6 +9,7 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 	"uuid"
 )
@@ -154,6 +155,28 @@ type Stamp struct {
 	// Kind and Via are the principal's, kept by a create only (created_kind, created_via); "" is unknown and no agent.
 	Kind Kind
 	Via  string
+}
+
+// ViaSep separates the ids of a chain kept in a Via: the whole chain of accounts a request acts through (an agent for a person, a flow for the
+// agent that started it) is one string, and $actor.via reads each id of it. A verifier's Via never holds it (the admission of a token refuses
+// one that does), so only code of z0 makes a chain.
+const ViaSep = "\x1e" // the record separator: the engine keeps its keys under another ("\x1f"), which a client's actor may hold
+
+// Chain is the Via that holds the ids of every part, in order, each of which may itself be a chain; an empty part adds nothing.
+func Chain(parts ...string) string {
+	var ids []string
+	for _, p := range parts {
+		ids = append(ids, ViaIDs(p)...)
+	}
+	return strings.Join(ids, ViaSep)
+}
+
+// ViaIDs are the ids of the chain in via, none for "".
+func ViaIDs(via string) []string {
+	if via == "" {
+		return nil
+	}
+	return strings.Split(via, ViaSep)
 }
 
 type actorKey struct{}
