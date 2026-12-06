@@ -75,7 +75,7 @@ places: `z0.WithDecisionTables(owners, scopes...)` and `z0.WithSeed(data)`; the 
 `<app> init --owner OWNER` (after `<app> ddl`, needs `DATABASE_URL`) does it for OWNER, with one row of `z0_operator_log`; it is refused
 (exit 1) when a table of the three decision resources is already in force, and OWNER is the actor id as given unless a module turns it into
 one (`z0.WithOwnerLookup`: `contrib/identity` finds or makes the verified user of an email address). `owners` are actor ids: they may manage
-the three decision resources and nothing else, and no approval is asked of them (`z0 init` writes `z0.WithDecisionTables(nil)`, so until
+the three decision resources and the five of the flows ([flow.md](flow.md): the owners author and activate flows, start a run by hand and read what the engine writes) and nothing else, and no approval is asked of them (`z0 init` writes `z0.WithDecisionTables(nil)`, so until
 `init --owner` has run nobody manages them and every resource is closed).
 `scopes` are the words no operation names that a `$request.scopes` atom may test. Plain example tables are the `policy/seed.json` files of `examples/` and the files of `internal/decision/apptest/testdata/examples`; copy one and change the resources and the ids.
 
@@ -92,7 +92,7 @@ agent approves (`people-and-agents-approve`); only the creator of an approval wi
 and the deny row of `internal/decision/apptest/testdata/examples/decisions-four-eyes.json` to the table of `decision_version`: an approval then counts only for the
 content read, and only from another actor than the creator. Add it only when there is a second owner.
 
-**The way back in.** `<app> policy force-activate -reason TEXT seed` puts the three first tables back in force as new versions, for the owners,
+**The way back in.** `<app> policy force-activate -reason TEXT seed` puts the first tables (the three of the decisions and the five of the flows) back in force as new versions, for the owners,
 with a row of `z0_operator_log`; other tables stay. It needs `DATABASE_URL`, and it is outside the API on purpose, so that a table that locks everyone out can be replaced.
 
 **Evaluate.** `POST /decisions/{id}/evaluate` computes a table and writes nothing. It needs a token; who may ask is a row of the table of `decision`

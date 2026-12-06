@@ -1,3 +1,94 @@
 # Flows
 
-The flow engine is part of core from this release; this page is rewritten with it.
+A flow is what starts it and the steps that follow, one after another. A step calls an operation of your app, waits a fixed time (`delay`), or
+waits until a record meets a condition (`wait`). A flow has no rights of its own: every call it makes is judged by your permission tables as the
+**account of the flow** (its id), acting for the person or agent that started the run. A run that waits for days is the same run when it goes on:
+same version, same outputs of the steps before.
+
+Flows are part of core (Experimental, [stability.md](stability.md)). This page is what the release has; "15.9" marks what comes next.
+
+## The five resources
+
+| Resource | What it is |
+|---|---|
+| `flows` | a name (unique), a title, `active_version_id` (written by an activation only) and `one_run_per_record` (default true) |
+| `flow_versions` | the definition as JSON, `status` `draft` `active` `retired` `discarded`; a draft is edited; moves `activate` and `discard` |
+| `flow_runs` | one run of a version: `input`, `started_by`, `trigger_key` (unique), `record_id`, `status`, `node` |
+| `flow_steps` | one try of one step of a run, with its `outcome`; written by the engine, read by people |
+| `flow_waits` | the wait of a run for a record, with its absolute `deadline` and its `status`; written by the engine, read by people |
+
+Like every resource they are **closed** until a permission table opens them. The first tables of an app that has owners
+([policy.md](policy.md), "The first policy") open them: an owner reads, authors and activates flows and versions, starts a run by hand and reads
+runs, steps and waits; nobody writes a step or a wait, and the moves of a run are rows an app adds when it wants them. The same tables let
+the engine's own requests through (`$request.internal` with `$request.handler` `z0_flow`), which are its bookkeeping. An app that was started
+before these tables existed has the five closed until it writes them.
+
+**A flow holds nothing until a row names it.** What a flow may do is rows of the tables of the resources it touches, naming its id
+(`$actor.id`). Make the flow, then write the rows; a flow made again under the same name has none.
+
+## The definition
+
+```json
+{"trigger": {"type": "refund_request.create", "criteria": {"field": "$input.channel", "in": ["web", "phone"]}},
+ "steps": [
+  {"stepId": "hold", "operationId": "hold_refund_request", "parameters": {"id": "$input.id"}, "outputs": {"hold_id": "$response.body#/hold_id"}},
+  {"stepId": "approval", "when": {"field": "$input.amount", "gt": 100},
+   "wait": {"record": {"resource": "refund_request", "id": "$input.id"}, "until": {"field": "status", "eq": "approved"}, "timeout": "72h"}},
+  {"stepId": "pay", "operationId": "create_payout", "requestBody": {"refund_request_id": "$input.id", "hold_id": "$steps.hold.hold_id"}}]}
+```
+
+A request of 50 is paid at once; one of 150 waits for its approval and is paid once; after 72 hours it is an incident.
+`examples/refund` runs this on PostgreSQL, with its rows and the trial scenarios of its tests.
+
+- **trigger**: `type` is `<resource>.<operation or move>`; `criteria` reads the record as `$input`; `fields` (for `update` and `patch`)
+  starts only when one of them changed. With no trigger only a person starts it. `schedule` and `at` are 15.9.
+- **a call**: `operationId`, `parameters`, `requestBody` (literals, `$input.<field>`, `$steps.<step>.<output>`), `outputs` (the only thing a step
+  keeps and a later step reads: `$response.body#/<field>`), `expect`. `compensate` is accepted and kept; running it is 15.9.
+- **a table**: `evaluate_decision` with the name of a table (its id is fixed when the version is saved). A permission table is asked for
+  `record_id` and `action`; a value table for `inputs`, an object whose references are read like parameters. Its outputs are kept as
+  `$response.body#/outputs/<name>` and read as text; the step keeps the id of the row that answered and of the version, never the table.
+- **`delay`**: a duration written as in Go (`72h`). **`when`**: false skips the step, not computable is an incident. **`end`**: true ends
+  the run, done.
+- **`expect`**: the refusals by state that a step treats as a result: `move_refused`, `unique_conflict`, `stale_record`,
+  `precondition_failed`. The step is `failed` with that code, a later `when` reads it, and the run goes on. Any other refusal is an incident.
+- A save is checked at once; a fault comes back with the JSON Pointer of the member (`/definition/steps/1/wait/until`). A definition never holds
+  a secret.
+
+## A run
+
+A write that matches the trigger of a version in force makes one run of it (the key is the event and the version, so a second delivery makes
+none). `POST /flow_runs` with `{"flow_id" or "flow_version_id", "record_id"}` (exactly one of the first two) starts one by hand: the starter
+must be able to read the record, which is stored as the run's input; a record the starter cannot read answers as one that is not there.
+While `one_run_per_record` is set, a flow has one live run (`running`, `paused`, `incident`, `compensating`) for a record, and a second
+trigger makes none. A run keeps the version it started with, though another is activated or its own is retired.
+
+Each call is one request with the key `Idempotency-Key` = run, step, try: an answer that is lost is sent again under the same key, so the
+effect is made once. A refused call is an incident, with the steps already done kept on their rows; a call that no rule allows is never sent.
+
+## Waiting
+
+- The wait is made and its first look is taken in one SERIALIZABLE transaction: a record approved before the run reached the wait is seen at
+  once, and a write at the same moment makes the database abort one side and the retry see the other.
+- It waits on the **state** of the record, not on the event: an approval taken back before the run woke does not move it. A condition that
+  cannot be computed (a field that is NULL) is "not yet"; the deadline ends it.
+- **One exit.** The wait ends `matched` or `timeout` in a transaction that reads the record and the database's clock again, from `waiting`
+  only: a timer that comes late, an event sent again and a timeout racing an approval change nothing. `timeout` is written only when `until` is
+  not true then. After `matched` the row of the next call is made, so the window of its key starts at the first send, not at the wait.
+- **Two ways to wake.** Every write of a record some run waits for leaves an outbox row for the engine, and each waiting run has a row of its
+  own, due at the earlier of its deadline and now plus P (`z0.flow.wait_poll`, default 5 minutes, 10 seconds to 1 hour): a lost wake costs P
+  at most. A write that leaves no event (a `Part` child's bump of its parent) is seen within P.
+- **A timeout is an incident** (`wait_timeout`, kept on the step of the wait); nothing after the wait is sent. The deadline is absolute:
+  `timeout` or `z0.flow.wait_timeout` (default 7 days) from the moment of entering, at most 90 days. A record deleted, or no longer readable by
+  the flow's account, while the run waits ends the wait `gone` and the run in an incident `wait_record_gone`; one the account cannot read when
+  the wait is made is `wait_read_refused`.
+- **Authority after waking.** The run is still the flow's account for its starter (`$actor.via`), judged by the tables of today. The person
+  whose write woke it, the approver, is in no request of the run. "Approved before it is paid" is a row of the operation that pays, reading
+  the record; a row on `$actor.via` that stops an agent also stops a flow that agent started (`examples/refund`, scenarios 18 and 19).
+  An operation removed from the app while a run waits makes the run an incident when it would send.
+
+## Not in this release
+
+Stopping a run (`terminate`), undoing it (`compensate`), `retry`, `pause` and `resume` as behaviour (the moves exist as status changes of the
+run; do not open them), the `schedule` and `at` triggers and the `deadline` of a wait are 15.9. Waiting for a message that is no record,
+several records in one step, parallel branches, loops and a step that goes on after a timeout are not planned. z0 follows the execution of a
+subset of BPMN 2.0.2 and does not claim conformance.
