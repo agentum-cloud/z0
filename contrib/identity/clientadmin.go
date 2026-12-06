@@ -70,6 +70,9 @@ func AddClient(ctx context.Context, pool *pgxpool.Pool, s ClientSpec) (id, secre
 	if s.Method != authNone && s.Method != authBasic && s.Method != authPost {
 		return "", "", errors.New("identity: the auth method is none, client_secret_basic or client_secret_post")
 	}
+	if s.NoPKCE && s.Method == authNone {
+		return "", "", errPublicPKCE
+	}
 	s.Resource = normalResource(s.Resource)
 	if s.Resource != "" && (s.Method == authNone || !resourceURI(s.Resource)) {
 		return "", "", errors.New("identity: " + resourceRule)
@@ -120,6 +123,8 @@ func operatorWrite(ctx context.Context, pool *pgxpool.Pool, sql string, args ...
 }
 
 var errNoPKCEReason = errors.New("identity: turning PKCE off for a client needs a reason (--reason TEXT; a client with pkce_required false does not meet ASVS 5.0 V10.4.6 L2: use it for a conformance client only)")
+
+var errPublicPKCE = errors.New("identity: PKCE is never turned off for a public client (auth method none): it has no secret, so the challenge is all that proves it is the one that asked (add --confidential for a client that may do without)")
 
 // pkceWrite is operatorWrite, and with a reason it also appends one row of z0_operator_log (the client and the reason, no secret) in the
 // same transaction, when the statement changed a row. The table belongs to an app with a settings resource; without it PKCE would go off
@@ -228,6 +233,13 @@ func SetClient(ctx context.Context, pool *pgxpool.Pool, id string, c ClientChang
 			if why = strings.TrimSpace(c.NoPKCEReason); why == "" {
 				return errNoPKCEReason
 			}
+			var public bool // the auth method of a client never changes (its Hook), so this read cannot be stale; the UPDATE below says the same
+			if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM oauth_clients WHERE client_id = $1 AND token_endpoint_auth_method = 'none' AND deleted_at IS NULL)`, id).Scan(&public); err != nil {
+				return err
+			}
+			if public {
+				return errPublicPKCE
+			}
 		}
 	}
 	// a field that is nil keeps its column and its ghosts (CASE on the parameter), the others take the operator
@@ -239,7 +251,7 @@ func SetClient(ctx context.Context, pool *pgxpool.Pool, id string, c ClientChang
 		resource = coalesce($7, resource)
 		WHERE client_id = $2 AND source IN ('static', 'api') AND deleted_at IS NULL
 		  AND ($7::text IS NULL OR source = 'static' AND token_endpoint_auth_method <> 'none')
-		  AND ($4::boolean IS NULL OR source = 'static')`, operatorActor, id, c.Trusted, pkce, c.Ceiling, operatorKind, c.Resource)
+		  AND ($4::boolean IS NULL OR source = 'static' AND ($4 OR token_endpoint_auth_method <> 'none'))`, operatorActor, id, c.Trusted, pkce, c.Ceiling, operatorKind, c.Resource)
 	if err != nil {
 		return err
 	}

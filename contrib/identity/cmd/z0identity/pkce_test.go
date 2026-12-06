@@ -62,6 +62,36 @@ func TestNoPKCENeedsReason(t *testing.T) {
 	}
 }
 
+// A public client (auth method none) has no secret to stand in for a challenge: PKCE is never stored off for it, by add or by set.
+func TestNoPKCEIsRefusedForAPublicClient(t *testing.T) {
+	db, url := cmdDB(t)
+	env := map[string]string{"DATABASE_URL": url}
+	public := []string{"client", "add", "--name", "Pub", "--redirect", "https://app.example.com/cb", "--scope", "notes:read"}
+	code, _, errs := runCmd(append(public, "--no-pkce", "--reason", "R"), "", env)
+	if code != 1 || !strings.Contains(errs, "public") || !strings.Contains(errs, "--confidential") {
+		t.Fatalf("add: %d %q", code, errs)
+	}
+	if n := countOf(t, db, `SELECT count(*) FROM oauth_clients`); n != 0 {
+		t.Errorf("%d clients written", n)
+	}
+	_, out, _ := runCmd(public, "", env) // a public client with PKCE on is fine
+	id := strings.Fields(out)[2]
+	code, _, errs = runCmd([]string{"client", "set", "--id", id, "--no-pkce=true", "--reason", "R"}, "", env)
+	if code != 1 || !strings.Contains(errs, "public") {
+		t.Errorf("set: %d %q", code, errs)
+	}
+	if n := countOf(t, db, `SELECT count(*) FROM oauth_clients WHERE client_id = $1 AND pkce_required`, id); n != 1 {
+		t.Error("the PKCE flag of a public client changed")
+	}
+	if n := countOf(t, db, `SELECT count(*) FROM z0_operator_log`); n != 0 {
+		t.Errorf("%d log rows for a refusal", n)
+	}
+	// the other changes and PKCE on stay possible
+	if code, _, errs := runCmd([]string{"client", "set", "--id", id, "--trusted=true", "--no-pkce=false"}, "", env); code != 0 {
+		t.Errorf("trusted and PKCE on: %d %q", code, errs)
+	}
+}
+
 func TestSetNoPKCEStaticOnly(t *testing.T) {
 	db, url := cmdDB(t)
 	env := map[string]string{"DATABASE_URL": url}
