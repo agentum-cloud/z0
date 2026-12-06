@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"slices"
 	"time"
@@ -133,15 +134,15 @@ func (r *flowRunner) register(tag string, s fl.Step, rd fl.Reading) (bool, error
 		"deadline": flowNow().UTC().Format(time.RFC3339), "deadline_kind": fl.DeadlineDuration, // the Hook writes both from its own clock and the definition
 	}
 	code, m, _ := r.do(r.ctx, "POST", "/flow_waits", body)
-	switch {
-	case code == 201:
+	switch code {
+	case http.StatusCreated:
 		if flowStr(m, "status") == fl.WaitWaiting {
 			return false, RetryAt(r.nextLook(m))
 		}
 		return true, nil
-	case code == 409:
+	case http.StatusConflict:
 		return true, nil
-	case code == 422:
+	case http.StatusUnprocessableEntity:
 		codes := faultCodes(m)
 		for _, c := range fl.WaitIncidents {
 			if slices.Contains(codes, c) {
