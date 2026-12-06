@@ -27,13 +27,17 @@ type memTable struct {
 type uniq struct {
 	cols     []string
 	types    []model.Type
-	field    string   // the column that limits the tuple, "" for none
-	in       []string // with field: the values it holds a value for, none for null
-	deferred bool     // checked at the end of the write
+	field    string                  // the column that limits the tuple, "" for none
+	in       []string                // with field: the values it holds a value for, none for null
+	deferred bool                    // checked at the end of the write
+	pred     func(model.Record) bool // a core partial index (model.Partial): the rows it holds; nil for every row
 }
 
 // holds says rec holds a value of the tuple: it is inside the limit of the index (the live check is the caller's).
 func (u uniq) holds(rec model.Record) bool {
+	if u.pred != nil {
+		return u.pred(rec)
+	}
 	if u.field == "" {
 		return true
 	}
@@ -74,6 +78,17 @@ func New(rs ...model.Resource) model.Store {
 			x := uniq{cols: u.Columns, field: u.Field, in: u.In, deferred: u.Deferred}
 			for _, c := range u.Columns {
 				f, _ := r.Member(c) // a declared column, or created_by
+				x.types = append(x.types, f.Type)
+			}
+			s.unique[r.Name] = append(s.unique[r.Name], x)
+		}
+		for _, p := range r.Partials {
+			if !p.Unique {
+				continue
+			}
+			x := uniq{cols: p.Columns, pred: p.Holds}
+			for _, c := range p.Columns {
+				f, _ := r.Member(c)
 				x.types = append(x.types, f.Type)
 			}
 			s.unique[r.Name] = append(s.unique[r.Name], x)

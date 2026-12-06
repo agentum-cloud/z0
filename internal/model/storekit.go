@@ -38,6 +38,17 @@ type Index struct {
 	Exclude bool
 }
 
+// Partial is an index over the rows that satisfy a predicate. Where is the predicate as PostgreSQL prints it, Holds the same predicate on
+// a record (the memory store enforces a unique one with it); a test keeps the two equal. A unique Partial is a conflict on its Columns
+// (409 unique_conflict) for two live records that both satisfy it and hold one value of every column.
+type Partial struct {
+	Name    string
+	Columns []string
+	Unique  bool
+	Where   string
+	Holds   func(Record) bool
+}
+
 // Table is the one description of a table z0 needs: Realm in internal/migrate
 // builds the DDL from it and a Store writes the same columns.
 type Table struct {
@@ -135,6 +146,9 @@ func (r Resource) Table() Table {
 	}
 	index := func(cols ...string) {
 		t.Indexes = append(t.Indexes, Index{Name: indexName(r.Plural + "_" + strings.Join(cols, "_") + "_idx"), Columns: cols, Live: true})
+	}
+	for _, p := range r.Partials {
+		t.Indexes = append(t.Indexes, Index{Name: p.Name, Columns: p.Columns, Unique: p.Unique, Where: p.Where})
 	}
 	index("created_at", "id")
 	index("updated_at", "id")

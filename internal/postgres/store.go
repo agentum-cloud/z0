@@ -94,6 +94,11 @@ func New(ctx context.Context, pool *pgxpool.Pool, rs []model.Resource, extra ...
 			t.unique[u.Name] = u.Columns
 			s.unique[u.Name] = u.Columns
 		}
+		for _, p := range r.Partials {
+			if p.Unique {
+				t.unique[p.Name] = p.Columns
+			}
+		}
 		t.unique[r.Plural+"_pkey"] = []string{"id"} // a client-chosen id that is taken, even by a deleted record
 		var cols, all, marks, sets []string
 		generated, asText := map[string]bool{}, map[string]bool{}

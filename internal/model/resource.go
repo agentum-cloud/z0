@@ -25,6 +25,9 @@ type Resource struct {
 	// Plain are the plain indexes over several fields (z0.Fields): each is the names of one tuple, as in Uniques, in the order of the
 	// index; it constrains nothing and opens no filter.
 	Plain [][]string
+	// Partials are the indexes over the rows that satisfy a predicate, core's own: no schema of an app declares one (the unexported
+	// method partials of a core schema gives them), so no public name carries them.
+	Partials []Partial
 	// Inbound is the other end of the edges that name this resource, filled by Link; nothing else sets it.
 	Inbound []Inbound
 	// Policy is the rule of the resource, nil when it has none: a resource with no rule is closed. Peers is every resource of the app by name, for a rule that reads

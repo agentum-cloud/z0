@@ -244,6 +244,9 @@ func resourceOf(s Interface) (model.Resource, where, error) {
 			errs = append(errs, w.at("", fmt.Sprintf("resource %q: %s", r.Name, f)))
 		}
 	}
+	if p, ok := v.(interface{ partials() []model.Partial }); ok { // unexported: only a core schema has them
+		r.Partials = p.partials()
+	}
 	return r, w, errors.Join(errs...)
 }
 
