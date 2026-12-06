@@ -569,10 +569,10 @@ A policy kept as data leaves no rule of who may do what in Go. What remains is m
   (`Indexes()` with the edge to it): it works today, and the per-company index costs little (30 MB against 21 MB at 1,000,000 rows, at the same speed).
   A record whose edge names a target that has left the actor's reach can still be read and deleted, but a PATCH of any field and a PUT
   answer 400 `unknown_reference` ([relations.md](relations.md#the-frozen-record)).
-- **A list that includes deleted records can disagree with a get.** A list with `include_deleted` asks the table once, with
-  `IncludeDeleted` set, and shows a live record by that answer; a get of a live record asks it without. A table that treats
-  the two differently lists a live record that a get refuses (403), or the reverse. For deleted records they agree. Answer
-  the same in both cases unless the table must tell them apart.
+- **A table cannot tell a deleted record from a live one.** No row field says `include_deleted`, and `deleted_at` is not in the
+  vocabulary of a resource: the rows that judge a live record judge a deleted one, by its other fields. So a list with
+  `include_deleted` and a get agree on every record (what a list shows, a get answers 200, and what it leaves out, a get refuses
+  as it refuses an absent id), and a table cannot hide the trash from an actor who may read the live records.
 - **A write answers with the whole record.** A table that allows a write on more records than it allows a get lets the actor read what
   they changed: a patch of a record they cannot get answers 200 with it. Keep what a write is allowed inside what a get is allowed:
   otherwise the status of a write (200 or 400 against 404) gives the record away, not only the body it returns, and a
