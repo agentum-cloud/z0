@@ -148,7 +148,7 @@ func (m *Module) signup(w http.ResponseWriter, r *http.Request) {
 		if e := tx.QueryRow(r.Context(), signupSQL, c.Email, key, hash, ch.id, ch.digest, ch.ttl.Seconds()).Scan(&made, &taken); e != nil {
 			return e
 		}
-		return m.wroteSignup(r.Context(), tx, made) // the same statements for a new and a taken address
+		return m.wroteSignup(r.Context(), tx, made, c.Email) // the same statements for a new and a taken address
 	})
 	if err != nil {
 		busy(w, "signup failed", err)

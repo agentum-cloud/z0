@@ -492,6 +492,59 @@ func TestPadWroteIssuesWhatWroteIssues(t *testing.T) {
 	}
 }
 
+// A Match that reads from the transaction only when a field is there (req.New["title"]) does the same work for a padded create as for a real
+// one, though the pad's request names no field: PadWrote gives every declared field of the resource a placeholder of its type, and takes what
+// the request names as it is. Counted, never timed.
+func TestPadWroteGivesEveryDeclaredField(t *testing.T) {
+	var seen matchSeen
+	titled :=WithHandler(Handler{Name: "titled", Func: (&sink{}).handle, Resources: []string{"beacon"}, Match: func(ctx context.Context, r Request) []string {
+		seen.add(r)
+		if _, ok := r.New["title"]; ok { // one statement more only when the key is present
+			if _, err := ReaderFrom(ctx).List("beacon", 1); err != nil {
+				panic(err)
+			}
+		}
+		return []string{"t"}
+	}})
+	a, pool, count := wroteApp(t, titled)
+	ctx := a.carry(t.Context())
+	statements := func(call func(tx pgx.Tx) error) (n int64) {
+		err := inTx(t, pool, true, func(tx pgx.Tx) error {
+			count.pid.Store(tx.Conn().PgConn().PID())
+			count.n.Store(0)
+			defer func() { n = count.n.Load(); count.pid.Store(0) }()
+			return call(tx)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	id := model.NewID()
+	real := statements(func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, putBeacon, id, "a"); err != nil {
+			return err
+		}
+		count.n.Store(0)
+		return Wrote(ctx, tx, Request{Resource: "beacon", Op: OpCreate, New: map[string]any{"id": id}})
+	})
+	for name, req := range map[string]Request{
+		"no field named":    {Resource: "beacon", Op: OpCreate},
+		"a field named":     {Resource: "beacon", Op: OpCreate, New: map[string]any{"title": "mine"}},
+		"an other field":    {Resource: "beacon", Op: OpCreate, New: map[string]any{"pin": "mine"}},
+		"the key, no value": {Resource: "beacon", Op: OpCreate, New: map[string]any{"title": nil}},
+	} {
+		if padded := statements(func(tx pgx.Tx) error { return PadWrote(ctx, tx, req) }); padded != real {
+			t.Errorf("%s: Wrote issued %d statements, PadWrote %d", name, real, padded)
+		}
+	}
+	for _, r := range seen.all()[1:] { // the first is the real one's
+		if _, ok := r.New["title"]; !ok {
+			t.Errorf("a padded create's Match was given %+v: no title", r.New)
+		}
+	}
+}
+
 // What Wrote costs does not say how many handlers selected the write: the statements it issues and nothing else of its time depend on the
 // rows (one statement for 0, 1 or 3 rows), so a signup of a new address cannot be told from its handlers. Counted, never timed.
 func TestWroteStatementsDoNotTellTheMatches(t *testing.T) {

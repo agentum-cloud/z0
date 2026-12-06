@@ -78,10 +78,11 @@ func Wrote(ctx context.Context, tx model.Tx, r model.Resource, req model.Request
 }
 
 // PadWrote does for a made-up create what Wrote does for a real one, and writes nothing: the same read of the record (of an id nothing holds),
-// the same Matches of the same handlers on a record made of req.New with a new id, version 1 and the instant of the request (so whatever a
-// Match reads, it reads here as it reads for the real write), and the one statement of the rows, issued with none. A module whose write is
-// not made (a taken address of a sign-up) calls it with the request it would have given Wrote, so the two cases ask the database the same
-// by construction, not by a count of padding reads. Only a create is padded.
+// the same Matches of the same handlers on a record of the shape of a stored one (a new id, version 1, the instant of the request, every
+// declared field of r with a made-up value of its type, and the members of req.New as the module gave them), so whatever a Match reads, it
+// reads here as it reads for the real write, and the one statement of the rows, issued with none. A module whose write is not made (a taken
+// address of a sign-up) calls it with the values its real write sets, so the two cases ask the database the same by construction, not by a
+// count of padding reads. Only a create is padded.
 func PadWrote(ctx context.Context, tx model.Tx, r model.Resource, req model.Request) error {
 	if req.Op != model.OpCreate {
 		return fmt.Errorf("z0.PadWrote: the Op %q is not a create", req.Op)
@@ -100,7 +101,10 @@ func PadWrote(ctx context.Context, tx model.Tx, r model.Resource, req model.Requ
 	at := model.AtFrom(ctx)
 	stamp := at.UTC().Format(time.RFC3339Nano)
 	rec := model.Record{}
-	for k, v := range req.New {
+	for _, f := range r.Fields { // the shape of the stored row: every declared field is there, as the real write's Match finds it
+		rec[f.Name] = padValue(f)
+	}
+	for k, v := range req.New { // what the module says (a sign-up's address) is kept as it is
 		rec[k] = v
 	}
 	rec["id"], rec["version"], rec["created_at"], rec["updated_at"] = id, json.Number("1"), stamp, stamp
@@ -108,6 +112,28 @@ func PadWrote(ctx context.Context, tx model.Tx, r model.Resource, req model.Requ
 		return err
 	}
 	return b.EnqueueAll(nil)
+}
+
+// padValues are made-up values that no stored record is meant to hold, one for each type that is no text: a Match told of them reads a value of
+// the kind it reads from a real record, never a real one. A text field takes its first Enum value, else "".
+var padValues = map[model.Type]any{
+	model.Int: json.Number("0"), model.Bool: false, model.Time: "1970-01-01T00:00:00Z", model.Date: "1970-01-01", model.Decimal: "0",
+	model.Email: "pad@example.invalid", model.Phone: "+10000000000", model.URL: "https://pad.invalid", model.Domain: "pad.invalid",
+	model.IP: "0.0.0.0", model.CIDR: "0.0.0.0/0", model.Ref: "00000000-0000-4000-8000-000000000000", model.File: "00000000-0000-4000-8000-000000000000",
+}
+
+// padValue is the made-up value of the field f for PadWrote (a JSON field: an empty object).
+func padValue(f model.Field) any {
+	switch {
+	case len(f.Enum) > 0:
+		return f.Enum[0]
+	case f.Type == model.JSON:
+		return map[string]any{}
+	}
+	if v, ok := padValues[f.Type]; ok {
+		return v
+	}
+	return ""
 }
 
 // wroteMessages are the rows of a module's write at the instant at, for the Matches of r's handlers: the actor is ctx's, else req.Actor as a person.

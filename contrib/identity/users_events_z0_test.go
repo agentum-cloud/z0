@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -414,6 +415,45 @@ func TestSignupMatchReadsSameStatements(t *testing.T) {
 		if rowsNew != 2 {
 			t.Errorf("%d reads: %d rows after the new address, want 2 (people, reader)", reads, rowsNew)
 		}
+	}
+}
+
+// A Match that reads one statement more only when req.New holds the address (a Match whose work depends on a field) does the same work for a
+// new and a taken address: the taken one's pad is given the sign-up's own address and a placeholder for every other field of user.
+func TestSignupMatchReadsAField(t *testing.T) {
+	t.Parallel()
+	ev := &userEvents{}
+	log := &stmtLog{}
+	var withEmail, without atomic.Int32 // the calls whose New holds a non-empty email, and those that do not
+	r := eventRig(t, ev, log, z0.WithHandler(z0.Handler{Name: "mailer", Resources: []string{"user"},
+		Func: func(context.Context, http.Handler, z0.Event) error { return nil },
+		Match: func(ctx context.Context, req z0.Request) []string {
+			if e, _ := req.New["email"].(string); e != "" { // one statement more only when the key is there
+				withEmail.Add(1)
+				if _, err := z0.ReaderFrom(ctx).List("user", 1); err != nil {
+					panic(err)
+				}
+			} else {
+				without.Add(1)
+			}
+			return []string{"mail"}
+		}}))
+	body := `{"email":"ann@example.com","password":"my own password 1"}`
+	log.reset()
+	if c, out, _ := r.do(t, "POST", "/auth/signup", "", body); c != 202 {
+		t.Fatalf("a new address answered %d %v", c, out)
+	}
+	newTx := log.txOf(t, "INSERT INTO users")
+	log.reset()
+	if c, out, _ := r.do(t, "POST", "/auth/signup", "", body); c != 202 {
+		t.Fatalf("a taken address answered %d %v", c, out)
+	}
+	takenTx := log.txOf(t, "INSERT INTO users")
+	if len(newTx) != len(takenTx) {
+		t.Errorf("the transaction of a new address ran %d statements, of a taken one %d", len(newTx), len(takenTx))
+	}
+	if withEmail.Load() != 2 || without.Load() != 0 {
+		t.Errorf("the Match saw an address %d times and none %d times, want 2 and 0 (the new and the taken)", withEmail.Load(), without.Load())
 	}
 }
 

@@ -38,15 +38,16 @@ func (m *Module) wroteUser(ctx context.Context, tx pgx.Tx, op z0.Op, id string, 
 
 // wroteSignup is the event of a sign-up's one statement: the create of the user it made, and for a taken address (made nil) the same call
 // of z0.PadWrote, which runs the same read and the same Matches on a made-up user and leaves no row, so that the transaction of a new address and of
-// a taken one cannot be told apart by what it asks of the database, whatever a Match reads (with no handler it asks nothing, in both).
-func (m *Module) wroteSignup(ctx context.Context, tx pgx.Tx, made *string) error {
+// a taken one cannot be told apart by what it asks of the database, whatever a Match reads (with no handler it asks nothing, in both). The made-up
+// user has the sign-up's own address (the one field the sign-up sets, as typed, as the real INSERT stores it) and a placeholder for every other field.
+func (m *Module) wroteSignup(ctx context.Context, tx pgx.Tx, made *string, email string) error {
 	if m.wrote == nil {
 		return nil
 	}
 	if made != nil {
 		return m.wroteUser(ctx, tx, z0.OpCreate, *made, nil, *made)
 	}
-	return m.pad(ctx, tx, z0.Request{Resource: "user", Op: z0.OpCreate, Actor: newUUID()})
+	return m.pad(ctx, tx, z0.Request{Resource: "user", Op: z0.OpCreate, New: map[string]any{"email": email}, Actor: newUUID()})
 }
 
 // markFactor sets mfa_confirmed_at of a user to now() (on) or to NULL, in tx, with the rows of a patch of the user: the write that goes with the
