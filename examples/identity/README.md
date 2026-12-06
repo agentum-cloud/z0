@@ -44,7 +44,7 @@ curl -s -X POST $B/notes -H "Authorization: Bearer $TOKEN" -H "$J" -d '{"text":"
 curl -s $B/notes -H "Authorization: Bearer $TOKEN"
 curl -si $B/notes | head -1                                # no token: 401
 
-# 4. an API key for a script or an AI agent: read-only, for the API and for /mcp (it needs a login of the last 10 minutes)
+# 4. an API key for a script or an AI agent: read-only, for the API and for /mcp
 KEY=$(curl -s -X POST $B/auth/keys -H "Authorization: Bearer $TOKEN" -H "$J" \
   -d '{"name":"agent","kind":"agent","scopes":["notes:read"],"audience":["http://localhost:8080","http://localhost:8080/mcp"]}' | j key)
 curl -s $B/notes -H "Authorization: Bearer $KEY"           # 200

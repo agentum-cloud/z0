@@ -158,7 +158,7 @@ func TestEndingAnotherSessionNeedsAFreshLogin_Spec_ASVS_7_5_2(t *testing.T) {
 	r.stale(t, id)
 	for _, fam := range []string{other, "00000000-0000-4000-8000-000000000000"} {
 		c, out, h := r.do(t, "DELETE", "/auth/sessions/"+fam, a1, "")
-		if c != 403 || s(out, "code") != "login_required" || !strings.Contains(h.Get("WWW-Authenticate"), "insufficient_user_authentication") {
+		if c != 401 || s(out, "code") != "insufficient_user_authentication" || !strings.Contains(h.Get("WWW-Authenticate"), "insufficient_user_authentication") {
 			t.Errorf("a stale login ends %s: %d %v", fam, c, out)
 		}
 	}

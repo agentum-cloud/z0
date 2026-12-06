@@ -102,11 +102,11 @@ func TestTheTablesOfTheREADME(t *testing.T) {
 		[]z0.Option{z0.WithDecisionTables(nil, "notes:read", "notes:write", "identity:keys"), z0.WithSeed(tables)}, identity.WithKeyEncryptionKey(kek))
 	_, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
-	for range 5 {
+	for range 100 {
 		r.mint(t, acc, keyBody("agent"), 201)
 	}
 	if c, out, _ := r.do(t, "POST", "/auth/keys", acc, keyBody("agent")); c != 403 || out["row"] != "key-limit" {
-		t.Errorf("a sixth key: %d %v", c, out)
+		t.Errorf("a 101st key: %d %v", c, out)
 	}
 	if c, out, _ := r.do(t, "GET", "/auth/apps", acc, ""); c != 200 {
 		t.Errorf("the connected applications: %d %v", c, out)

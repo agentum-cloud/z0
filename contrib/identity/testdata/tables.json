@@ -4,8 +4,8 @@
   ]}},
   {"name": "api_key", "resource": "api_key", "table": {"hit": "PRIORITY", "outputs": [{"name": "effect", "values": ["deny", "allow"]}], "default": {"effect": "deny"},
     "inputs": [{"name": "keys", "value": {"count": {"resource": "api_key", "where": {"field": "actor", "eq": {"ref": "$record.actor"}}}}}], "rows": [
-    {"key": "key-limit", "when": {"all": [{"field": "$request.action", "eq": "create"}, {"field": "$input.keys", "gte": 5}]}, "then": {"effect": "deny"}},
-    {"key": "login-required", "when": {"all": [{"field": "$request.action", "eq": "create"}, {"field": "$request.auth_age", "gt": 300}]}, "then": {"effect": "deny"}},
+    {"key": "key-limit", "when": {"all": [{"field": "$request.action", "eq": "create"}, {"field": "$input.keys", "gte": 100}]}, "then": {"effect": "deny"}},
+    {"key": "login-required", "when": {"all": [{"field": "$request.action", "eq": "create"}, {"field": "$request.auth_age", "gt": 600}]}, "then": {"effect": "deny"}},
     {"key": "person-mints", "when": {"all": [{"field": "$request.action", "eq": "create"}, {"field": "$request.kind", "eq": "person"}, {"field": "$actor.direct", "eq": true}, {"field": "$request.token", "eq": "access"}]}, "then": {"effect": "allow"}},
     {"key": "own-read", "when": {"all": [{"field": "$request.action", "in": ["get", "list"]}, {"field": "actor", "eq": {"ref": "$actor.id"}}]}, "then": {"effect": "allow"}},
     {"key": "own-change", "when": {"all": [{"field": "$request.action", "in": ["update", "patch", "delete"]}, {"field": "$request.scopes", "has": "identity:keys"}, {"field": "actor", "eq": {"ref": "$actor.id"}}]}, "then": {"effect": "allow"}}

@@ -85,7 +85,7 @@ func TestPasswordChange(t *testing.T) {
 
 	// stale login: the current password is needed
 	r.stale(t, id)
-	if c, out, h := r.do(t, "POST", "/auth/password", access, body("", newPw)); c != 403 || s(out, "code") != "login_required" || !strings.Contains(h.Get("WWW-Authenticate"), "insufficient_user_authentication") {
+	if c, out, h := r.do(t, "POST", "/auth/password", access, body("", newPw)); c != 401 || s(out, "code") != "insufficient_user_authentication" || !strings.Contains(h.Get("WWW-Authenticate"), "insufficient_user_authentication") {
 		t.Errorf("stale without current: %d %v %v", c, out, h)
 	}
 	if c, _, _ := r.do(t, "POST", "/auth/token", "", "grant_type=refresh_token&refresh_token="+refresh); c != 200 {
@@ -253,7 +253,7 @@ func TestPasswordChangeFreshAndNoPassword(t *testing.T) {
 		t.Fatalf("no password, fresh: %d %v", c, out)
 	}
 	r.stale(t, id)
-	if c, _, _ := r.do(t, "POST", "/auth/password", access, `{"new":"third new password"}`); c != 403 {
+	if c, _, _ := r.do(t, "POST", "/auth/password", access, `{"new":"third new password"}`); c != 401 {
 		t.Errorf("no password, stale: %d", c)
 	}
 	if c, _, _ := r.do(t, "POST", "/auth/login", "", `{"email":"bob@example.com","password":"second new password"}`); c != 200 {
@@ -323,7 +323,7 @@ func TestEmailChangeStarts(t *testing.T) {
 		}
 	}
 	r.stale(t, id)
-	if c, out, _ := r.do(t, "POST", "/auth/email", access, `{"email":"late@example.com"}`); c != 403 || s(out, "code") != "login_required" {
+	if c, out, _ := r.do(t, "POST", "/auth/email", access, `{"email":"late@example.com"}`); c != 401 || s(out, "code") != "insufficient_user_authentication" {
 		t.Errorf("stale: %d %v", c, out)
 	}
 	if c, out, _ := r.do(t, "POST", "/auth/email", access, `{"email":"late@example.com","current":"correct horse battery"}`); c != 202 {

@@ -78,7 +78,7 @@ var (
 
 const factorLockedDetail = "too many codes of the authenticator were wrong: use a recovery code"
 
-// factorTx runs fn at SERIALIZABLE with the caller's token judged in the same transaction (needFresh: a login within keyLogin, unless the
+// factorTx runs fn at SERIALIZABLE with the caller's token judged in the same transaction (needFresh: a login within reauthWindow, unless the
 // current password already proved the caller). It answers every refusal itself and returns true when fn did its work.
 func (m *Module) factorTx(w http.ResponseWriter, r *http.Request, c caller, needFresh bool, fn func(pgx.Tx) (*factorNo, error)) bool {
 	var gone, stale bool
@@ -104,7 +104,7 @@ func (m *Module) factorTx(w http.ResponseWriter, r *http.Request, c caller, need
 	case gone:
 		tokenGone(w)
 	case stale:
-		staleLogin(w)
+		staleLogin(w, r)
 	case no != nil:
 		m.tellLocked(r, c.id, no.tell)
 		problem(w, no.status, no.code, no.detail, 0)

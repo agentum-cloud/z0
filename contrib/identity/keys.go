@@ -14,7 +14,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -100,8 +99,6 @@ func (APIKey) Hook() z0.Hook {
 const (
 	kindAgent   = "agent" // the kinds a key may have: a person logs in and does not hold a key
 	kindService = "service"
-	maxKeys     = 100              // live keys of one user
-	keyLogin    = 10 * time.Minute // a key is minted only by a token whose login (auth_time) is this recent
 )
 
 // bearerRoutes serves the routes that need a token (POST {Prefix}/keys, /password and /email, GET /sessions, DELETE /sessions/{id}, and the routes of /mfa) behind
@@ -176,9 +173,6 @@ func (m *Module) mint(w http.ResponseWriter, r *http.Request, next http.Handler)
 		busy(w, "a key could not be made", err)
 		return
 	case ref != nil:
-		if ref.code == "login_required" {
-			w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_user_authentication", max_age="`+strconv.Itoa(int(keyLogin.Seconds()))+`"`)
-		}
 		problem(w, ref.status, ref.code, ref.detail, 0)
 		return
 	}
@@ -245,8 +239,8 @@ type refusal struct {
 }
 
 // minter reads, in one transaction, the minter (the access token with id tokenID, which must be the caller's own: a claim of a Principal
-// another verifier made is trusted only when the row it names has the same actor) and the caller's live keys. The create that follows is
-// another transaction: the table's rows judge it there.
+// another verifier made is trusted only when the row it names has the same actor). The create that follows is another transaction: the
+// table's rows judge it there (the key limit and the fresh login are rows of api_key).
 func (m *Module) minter(ctx context.Context, tokenID, caller string, b mintBody) (tok tokenRow, ref *refusal, err error) {
 	err = m.serializable(ctx, true, func(tx pgx.Tx) error {
 		ref = nil
@@ -260,22 +254,11 @@ func (m *Module) minter(ctx context.Context, tokenID, caller string, b mintBody)
 			ref = &refusal{status: http.StatusUnauthorized, code: "invalid_token", detail: "the token is no longer valid"}
 			return nil
 		}
-		if !tok.fresh { // a refresh copies auth_time and never makes it fresh: a stolen session cannot mint a key that outlives it
-			ref = &refusal{status: http.StatusForbidden, code: "login_required", detail: "a key needs a login within the last 10 minutes: log in again"}
-			return nil
-		}
 		for _, a := range b.Audience {
 			if !slices.Contains(tok.audience, a) {
 				ref = &refusal{status: http.StatusForbidden, code: "forbidden", detail: "the key would be for an audience the token is not for"}
 				return nil
 			}
-		}
-		var n int
-		if e = tx.QueryRow(ctx, `SELECT count(*) FROM api_keys WHERE actor = $1 AND deleted_at IS NULL`, caller).Scan(&n); e != nil {
-			return e
-		}
-		if n >= maxKeys {
-			ref = &refusal{status: http.StatusConflict, code: "key_limit", detail: "the user has too many keys: delete one"}
 		}
 		return nil
 	})

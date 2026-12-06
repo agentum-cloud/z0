@@ -8,7 +8,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strconv"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -33,8 +33,11 @@ func bearer(w http.ResponseWriter, r *http.Request) (p z0.Principal, tokenID str
 	return p, "", false
 }
 
+// reauthWindow is how recent a login (auth_time) must be for a password or email change without the current password (ASVS 6.2.3).
+const reauthWindow = 10 * time.Minute
+
 // callerToken reads, in tx, the access token tokenID of the user actor: its family, and whether its login (auth_time, which a refresh
-// copies and never renews) is within keyLogin. found is false for a token that is revoked, expired, not the actor's or of a user who
+// copies and never renews) is within reauthWindow. found is false for a token that is revoked, expired, not the actor's or of a user who
 // is disabled or deleted.
 func callerToken(ctx context.Context, tx pgx.Tx, tokenID, actor string) (family string, fresh, found bool, err error) {
 	t, found, err := tokenOf(ctx, tx, tokenID, actor)
@@ -51,19 +54,19 @@ type tokenRow struct {
 
 // tokenOf is the one read of the caller's access token behind callerToken and the mint.
 func tokenOf(ctx context.Context, tx pgx.Tx, tokenID, actor string) (t tokenRow, found bool, err error) {
-	err = tx.QueryRow(ctx, `SELECT t.family::text, t.auth_time > now() - $2::float8 * interval '1 second', t.scopes, t.audience
+	err = tx.QueryRow(ctx, `SELECT t.family::text, coalesce(t.auth_time > now() - $2::float8 * interval '1 second', false), t.scopes, t.audience
 		FROM identity.token t JOIN users u ON u.id = t.actor
 		WHERE t.id = $1 AND t.kind = 'access' AND t.client_id IS NULL AND t.actor::text = $3 AND t.revoked_at IS NULL AND t.expires_at > now()
-		  AND u.disabled_at IS NULL AND u.deleted_at IS NULL`, tokenID, keyLogin.Seconds(), actor).Scan(&t.family, &t.fresh, &t.scopes, &t.audience)
+		  AND u.disabled_at IS NULL AND u.deleted_at IS NULL`, tokenID, reauthWindow.Seconds(), actor).Scan(&t.family, &t.fresh, &t.scopes, &t.audience)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return tokenRow{}, false, nil
 	}
 	return t, err == nil, err
 }
 
-func staleLogin(w http.ResponseWriter) {
-	w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_user_authentication", max_age="`+strconv.Itoa(int(keyLogin.Seconds()))+`"`)
-	problem(w, http.StatusForbidden, "login_required", "this change needs a login within the last 10 minutes, or the current password", 0)
+// staleLogin is the 401 step-up of RFC 9470 for a login older than reauthWindow.
+func staleLogin(w http.ResponseWriter, r *http.Request) {
+	z0.WriteStepUp(w, r, "", int(reauthWindow.Seconds()))
 }
 
 func tokenGone(w http.ResponseWriter) {
@@ -108,7 +111,7 @@ func (m *Module) reauth(w http.ResponseWriter, r *http.Request, kind string, p z
 		tokenGone(w)
 		return c, false
 	case current == "" && !fresh:
-		staleLogin(w)
+		staleLogin(w, r)
 		return c, false
 	case current == "":
 		return c, true
@@ -200,7 +203,7 @@ func (m *Module) changePassword(w http.ResponseWriter, r *http.Request) {
 	case refused == "gone":
 		tokenGone(w)
 	case refused == "stale":
-		staleLogin(w)
+		staleLogin(w, r)
 	default:
 		m.mail(Message{To: c.email, Purpose: PurposePasswordChanged, Locale: locale(r)})
 		w.Header().Set("Cache-Control", "no-store")
@@ -262,7 +265,7 @@ func (m *Module) changeEmail(w http.ResponseWriter, r *http.Request) {
 	case refused == "gone":
 		tokenGone(w)
 	case refused == "stale":
-		staleLogin(w)
+		staleLogin(w, r)
 	default:
 		if sent {
 			m.mail(Message{To: b.Email, Purpose: PurposeVerify, Code: ch.code, ExpiresIn: ch.ttl, Locale: locale(r)})

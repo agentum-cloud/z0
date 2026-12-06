@@ -375,7 +375,7 @@ func (m *Module) accountRevokeApp(w http.ResponseWriter, r *http.Request) {
 }
 
 // accountEndSession is POST /account/end: end the session `id` of the person. The session of this browser ends the cookie too: it is a
-// sign-out. Ending another one needs a sign-in of this browser within keyLogin (ASVS V7.5.2), asked before the id is looked up.
+// sign-out. Ending another one needs a sign-in of this browser within reauthWindow (ASVS V7.5.2), asked before the id is looked up.
 func (m *Module) accountEndSession(w http.ResponseWriter, r *http.Request) {
 	bs, family, id, ok := m.accountPost(w, r)
 	if !ok {
@@ -396,7 +396,7 @@ func (m *Module) accountEndSession(w http.ResponseWriter, r *http.Request) {
 		owned, stale = false, false
 		if id != family {
 			var fresh bool
-			if e := tx.QueryRow(ctx, freshBrowser, bs.digest, keyLogin.Seconds()).Scan(&fresh); e != nil {
+			if e := tx.QueryRow(ctx, freshBrowser, bs.digest, reauthWindow.Seconds()).Scan(&fresh); e != nil {
 				return e
 			}
 			if stale = !fresh; stale {

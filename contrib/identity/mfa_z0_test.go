@@ -371,9 +371,9 @@ func TestMFAFactorByOwnLogin(t *testing.T) {
 
 	// a stale login
 	r.sql(t, `UPDATE identity.token SET auth_time = now() - interval '11 minutes', amr = '{pwd,otp,mfa}'`)
-	r.call(t, "POST", "/auth/mfa/totp", tok, `{}`, 403, "login_required")
-	r.call(t, "POST", "/auth/mfa/recovery", tok, `{}`, 403, "login_required")
-	r.call(t, "DELETE", "/auth/mfa", tok, `{"recovery_code":"`+codes[0]+`"}`, 403, "login_required")
+	r.call(t, "POST", "/auth/mfa/totp", tok, `{}`, 401, "insufficient_user_authentication")
+	r.call(t, "POST", "/auth/mfa/recovery", tok, `{}`, 401, "insufficient_user_authentication")
+	r.call(t, "DELETE", "/auth/mfa", tok, `{"recovery_code":"`+codes[0]+`"}`, 401, "insufficient_user_authentication")
 	r.call(t, "POST", "/auth/mfa/totp", tok, `{"current":"not the password"}`, 403, "invalid_credentials")
 	r.call(t, "DELETE", "/auth/mfa", tok, `{"current":"correct horse battery","recovery_code":"`+codes[0]+`"}`, 204, "")
 	r.call(t, "POST", "/auth/mfa/totp", tok, `{"current":"correct horse battery"}`, 201, "")

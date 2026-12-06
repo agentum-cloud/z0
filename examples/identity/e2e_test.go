@@ -383,8 +383,8 @@ func TestE2E(t *testing.T) {
 		t.Fatal(err)
 	}
 	c, b, hdr = do("POST", "/auth/password", acc3, "", fmt.Sprintf(`{"new":%q}`, pw3))
-	is("a stale session without the current password: 403", c, 403, b)
-	has("login_required", b, "login_required")
+	is("a stale session without the current password: 401", c, 401, b)
+	has("insufficient_user_authentication", b, "insufficient_user_authentication")
 	has("the step-up challenge", hdr.Get("WWW-Authenticate"), "insufficient_user_authentication")
 	c, b, _ = do("POST", "/auth/password", acc3, "", fmt.Sprintf(`{"current":"wrong password!","new":%q}`, pw3))
 	is("a stale session with a wrong current password is refused", c, 403, b)

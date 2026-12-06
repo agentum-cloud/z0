@@ -122,15 +122,15 @@ and their bodies are at most 16 KiB; the query string is never read.
 
 `POST {Prefix}/keys` `{"name","kind":"agent"|"service","scopes":[...],"audience":[...],"expires_at"?}`: 201 `{"id","key","prefix","kind",...}`; **the key is in this answer only**. `kind` is required (a missing one,
 `person` or another word is a 400 `invalid_record` at `/kind`): the person who mints says whether the key is for an AI agent or a machine service. It
-needs an **access** token with the scope `identity:keys` (a key of any kind, a refresh token or an IdP token cannot make one: 403). The token must also
-come from a **login within the last 10 minutes** (`auth_time`): an older session, **a refreshed one included** (a refresh copies `auth_time`
-and never makes it fresh), gets 403 `login_required` with `WWW-Authenticate: Bearer error="insufficient_user_authentication"`, and
-the detail says to log in again, so a stolen session cannot mint a key that outlives it. The key's user is the
+needs an **access** token with the scope `identity:keys` (a key of any kind, a refresh token or an IdP token cannot make one: 403). How
+recent its login must be is a row of `api_key` (`login-required` below, on `$request.auth_age`, which a refresh copies and never renews): an
+older session, **a refreshed one included**, gets the 401 step-up `insufficient_user_authentication` naming the row, so a stolen session
+cannot mint a key that outlives it. The key's user is the
 caller's: the body has no owner, and a member the route does not know is a 400. Its scopes and audiences are within the caller's (403 for more,
 400 `invalid_record` for a scope the module does not have: `WithScopes`). `WithMaxKeyTTL(d)` (the default of the live setting `identity.api_key.max_ttl`: 90 days; `0` is no cap, and then a key may never expire) caps the life: a key
 with no `expires_at` gets `now + d` (and the rows judge it with that end), one that asks for later is a 400 `invalid_record`. The route reads the caller's token inside its own transaction, so a revoke or a reset
 that committed first stops it. The claims `token_kind` and `token_id` are trusted only because the row they name has the actor of the
-Principal: a Principal of another verifier (an identity provider copies every claim of its JWT) that carries them is a 401. At most 100 live keys a user (409). It is a route behind `WithAuth` (z0.WithMiddleware), so `/openapi.json`
+Principal: a Principal of another verifier (an identity provider copies every claim of its JWT) that carries them is a 401. How many live keys a user may hold is the row `key-limit`. It is a route behind `WithAuth` (z0.WithMiddleware), so `/openapi.json`
 does not list it. The row records `minted_by_family`, the family of the token that made it: **informational**; revoking that family (a
 logout, a reuse alarm) does **not** revoke the key. Delete the key to stop it.
 
@@ -140,11 +140,11 @@ spaces. The key and its digest are in no column of it (the digest is in `identit
 
 **The tables an app writes** (given with `z0.WithSeed`; with none, `user`, `api_key` and `oauth_grant` are closed). `testdata/tables.json`
 is a whole example, started by a test: `user` `own-record` (a user reads their own record); `api_key` with the input `keys` (a count of the
-actor's keys) and the rows `key-limit` (a create when the actor has 5 keys: deny), `login-required` (a create from a login older than 300
-seconds, `$request.auth_age`: deny; the code's 10 minutes stay the floor whatever the rows say), `person-mints` (a person's own access token,
+key's actor's live keys) and the rows `key-limit` (a create when that actor has 100 keys: deny), `login-required` (a create from a login
+older than 600 seconds, `$request.auth_age`, or with no `auth_time`: deny), `person-mints` (a person's own access token,
 acting directly), `own-read` and `own-change` (with `identity:keys`); `oauth_grant` `person-consents` (a person gives a consent of their own;
 the kind asked is the session's lowered to the client's ceiling) and `own-grants` (a person lists and ends their own: `GET`/`DELETE /apps`).
-The rows judge; the code keeps the limits above (the kind, the scopes and audiences within the caller's, the end, 100 live keys).
+The rows judge; the code keeps the limits above (the kind, the scopes and audiences within the caller's, the end).
 
 `Prune(ctx)` deletes, `1000` rows at a time (a short pause after a full batch), the tokens that have expired and the expired keys; it never deletes a live token. Nothing calls it for
 you: run it from a timer. The rows of a hard-deleted user go with the user (a cascade); a key of one stays as a dead row.
@@ -221,8 +221,8 @@ and `/email`, and the same for an address that has no user. A later send never c
   asked for it (stored as typed, its match key in lower case; 204, no session) and tells the **old** address; if another user has the address by then it is a 409 `email_taken`, after
   the proof, and the code is spent.
 - `POST /password` (Bearer, an access token of the module: a key or a refresh token is refused) `{"current"?,"new"}`: needs the current
-  password OR a login within the last 10 minutes (`auth_time`, which a refresh copies and never renews; a token with none is stale; 403
-  `login_required`). It revokes the user's **other** sessions (the caller's family and the keys stay), ends the user's open codes, tells the
+  password OR a login within the last 10 minutes (`auth_time`, which a refresh copies and never renews; a token with none is stale; 401
+  `insufficient_user_authentication`, the step-up of RFC 9470 with `max_age="600"`). It revokes the user's **other** sessions (the caller's family and the keys stay), ends the user's open codes, tells the
   address (`password_changed`) and answers 204. A user with no password sets one this way when the login is fresh.
 - `POST /email` (Bearer, access token) `{"email","current"?}`, the same freshness rule: 202 `{"challenge","expires_in"}` whether the new
   address is free or taken (for a taken one the row has no user and no mail is sent). The code goes to the NEW address; `POST /otp/verify`

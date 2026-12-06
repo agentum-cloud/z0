@@ -14,7 +14,7 @@ import (
 
 // The key limit and the fresh login of a mint are rows of api_key (15.7 S22), not the module's code.
 const (
-	keyLimitInput    = `{"name":"keys","value":{"count":{"resource":"api_key","where":{"field":"actor","eq":{"ref":"$actor.id"}}}}}`
+	keyLimitInput    = `{"name":"keys","value":{"count":{"resource":"api_key","where":{"field":"actor","eq":{"ref":"$record.actor"}}}}}`
 	keyLimitRow      = `{"key":"key-limit","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$input.keys","gte":100}]},"then":{"effect":"deny"}}`
 	loginRequiredRow = `{"key":"login-required","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.auth_age","gt":600}]},"then":{"effect":"deny"}}`
 )
@@ -46,7 +46,8 @@ func TestKeyLimitRow(t *testing.T) {
 	}
 }
 
-// A login older than the row's window, and a token with no auth_time (NULL fires a deny row), make no key: login-required refuses.
+// A login older than the row's window, and a token with no auth_time (NULL fires a deny row), make no key: login-required refuses, the
+// old login with the 401 step-up a new login lifts (L3 challenge_iff_lift), the missing auth_time with a plain refusal.
 func TestKeyLoginRow(t *testing.T) {
 	t.Parallel()
 	r := newAppRig(t, nil, nil, mintSeed("", loginRequiredRow))
@@ -66,7 +67,7 @@ func TestKeyLoginRow(t *testing.T) {
 	if _, err := r.pool.Exec(t.Context(), `UPDATE identity.token SET auth_time = now() - interval '11 minutes' WHERE kind = 'access'`); err != nil {
 		t.Fatal(err)
 	}
-	if code, out, _ := r.do(t, "POST", "/auth/keys", acc, keyBody("agent")); code != 403 || out["row"] != "login-required" {
+	if code, out, _ := r.do(t, "POST", "/auth/keys", acc, keyBody("agent")); code != 401 || out["row"] != "login-required" {
 		t.Errorf("an 11-minute-old login: %d %v", code, out)
 	}
 	if n := r.count(t, `SELECT count(*) FROM api_keys`); n != 1 {

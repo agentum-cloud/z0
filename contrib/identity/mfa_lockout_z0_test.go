@@ -66,7 +66,7 @@ func TestMFAWrongCodesAreCounted(t *testing.T) {
 		t.Fatalf("after a recovery code: %d", n)
 	}
 	r.stale(t, r.id)
-	r.remove(t, r.login, r.code(t, r.secret, 3), 403, "login_required")
+	r.remove(t, r.login, r.code(t, r.secret, 3), 401, "insufficient_user_authentication")
 	if n := r.failures(t); n != 0 {
 		t.Fatalf("a stale login counted: %d", n)
 	}

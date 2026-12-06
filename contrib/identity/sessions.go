@@ -145,7 +145,7 @@ func (m *Module) listSessions(w http.ResponseWriter, r *http.Request) {
 
 // endSession is DELETE {Prefix}/sessions/{id}: it revokes the caller's own live family (live as the list says) with the statement /revoke uses. Another user's id,
 // an unknown one, one already ended or expired and one that is no uuid are the same 404. Ending any session but the caller's own current
-// one (a logout) needs a login within keyLogin (ASVS V7.5.2), asked before the id is looked up.
+// one (a logout) needs a login within reauthWindow (ASVS V7.5.2), asked before the id is looked up.
 func (m *Module) endSession(w http.ResponseWriter, r *http.Request, id string) {
 	p, tokenID, ok := personCaller(w, r, "sessions")
 	if !ok {
@@ -190,7 +190,7 @@ func (m *Module) endSession(w http.ResponseWriter, r *http.Request, id string) {
 	case !found:
 		tokenGone(w)
 	case stale:
-		staleLogin(w)
+		staleLogin(w, r)
 	case !owned:
 		problem(w, http.StatusNotFound, "not_found", "no such session", 0)
 	default:

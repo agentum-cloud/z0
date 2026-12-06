@@ -356,11 +356,6 @@ func TestMintEscalation(t *testing.T) {
 	if c, _, _ := r.do(t, "GET", "/auth/keys", acc, ""); c != 405 {
 		t.Errorf("GET /auth/keys: %d", c)
 	}
-	// at most 100 live keys
-	_, _ = r.pool.Exec(ctx, `UPDATE identity.token SET scopes = '{identity:keys,notes:read}' WHERE kind = 'access'`)
-	_, _ = r.pool.Exec(ctx, `INSERT INTO api_keys (id, version, created_at, updated_at, name, actor, prefix, scopes, audience, digest, minted_by_token)
-		SELECT gen_random_uuid(), 1, now(), now(), 'f', $1, 'z0k_ffffff', 'notes:read', $2, encode(sha256(gen_random_uuid()::text::bytea), 'hex'), '' FROM generate_series(1, 200)`, id, resource)
-	r.mint(t, acc, `{`+ok+`}`, 409)
 }
 
 // A token revoked after the Verifier accepted it and before the route wrote: the route reads the minter in its own transaction and
@@ -420,7 +415,8 @@ func TestStoppedPoolAnd503AndDocs(t *testing.T) {
 	}
 }
 
-// A key needs a login within 10 minutes: an old session, even one refreshed (a refresh copies auth_time), is told to log in again.
+// A key needs a login within 10 minutes (the row login-required): an old session, even one refreshed (a refresh copies auth_time), gets
+// the 401 step-up.
 func TestKeyNeedsAFreshLogin(t *testing.T) {
 	t.Parallel()
 	r := newTokRig(t)
@@ -431,14 +427,14 @@ func TestKeyNeedsAFreshLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 	c, out, hdr := r.do(t, "POST", "/auth/keys", s(tk, "access_token"), body)
-	if c != 403 || !strings.Contains(s(out, "detail"), "log in again") || !strings.Contains(hdr.Get("WWW-Authenticate"), "insufficient_user_authentication") {
+	if c != 401 || out["row"] != "login-required" || !strings.Contains(hdr.Get("WWW-Authenticate"), "insufficient_user_authentication") {
 		t.Fatalf("an old login: %d %v %v", c, out, hdr)
 	}
 	_, tk2, _ := r.do(t, "POST", "/auth/token", "", "grant_type=refresh_token&refresh_token="+url.QueryEscape(s(tk, "refresh_token")))
 	if s(tk2, "access_token") == "" {
 		t.Fatalf("refresh: %v", tk2)
 	}
-	r.mint(t, s(tk2, "access_token"), body, 403) // a refresh does not make the login fresh
+	r.mint(t, s(tk2, "access_token"), body, 401) // a refresh does not make the login fresh
 	_, tk3, _ := r.do(t, "POST", "/auth/login", "", `{"email":"ann@example.com","password":"correct horse battery"}`)
 	r.mint(t, s(tk3, "access_token"), body, 201) // a new login does
 	if n := r.count(t, `SELECT count(*) FROM api_keys`); n != 2 {
