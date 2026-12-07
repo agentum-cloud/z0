@@ -77,6 +77,8 @@ func (f Field) fileFault() error {
 		return fmt.Errorf("a File needs Accept: the media types it takes, such as image/png")
 	case f.Filter || f.Unique || f.Sort || f.Default != nil || f.Secret:
 		return fmt.Errorf("a File field cannot be Filter, Sort, Unique or Secret or have a Default")
+	case f.Title:
+		return errTitleType
 	}
 	for _, t := range f.Accept {
 		mt, params, err := mime.ParseMediaType(t)

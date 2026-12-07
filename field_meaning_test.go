@@ -202,25 +202,41 @@ type (
 	TwoTitles   struct{ Schema }
 	SecretTitle struct{ Schema }
 	JSONTitle   struct{ Schema }
+	FileTitle   struct{ Schema }
 	EmptyLabel  struct{ Schema }
+	LongLabel   struct{ Schema }
+	BidiLabel   struct{ Schema }
+	LineLabel   struct{ Schema }
 )
 
 func (TwoTitles) Fields() []Field   { return []Field{String("a").Title(), String("b").Title()} }
 func (SecretTitle) Fields() []Field { return []Field{String("a").Secret().Title()} }
 func (JSONTitle) Fields() []Field   { return []Field{JSON("a").Title()} }
-func (EmptyLabel) Fields() []Field  { return []Field{String("a").Label("  ")} }
+func (FileTitle) Fields() []Field {
+	return []Field{File("a").MaxSize(10).Accept("image/png").Title()}
+}
+func (EmptyLabel) Fields() []Field { return []Field{String("a").Label("  ")} }
+func (LongLabel) Fields() []Field  { return []Field{String("a").Label(strings.Repeat("x", 501))} }
+func (BidiLabel) Fields() []Field {
+	return []Field{String("a").Label("ab" + string(rune(0x202e)) + "cd")}
+}
+func (LineLabel) Fields() []Field { return []Field{String("a").Label("ab\ncd")} }
 
-// TestATitleAndALabelAreChecked: two Title fields, a Title on a Secret or a JSON field, and an empty Label are refused when the schemas are
-// read, and the error names the field.
+// TestATitleAndALabelAreChecked: two Title fields, a Title on a Secret, JSON or File field, and an empty, a too long (over the Comment's 500
+// characters) or a Label with a control character or a bidirectional override are refused when the schemas are read, and the error names the field.
 func TestATitleAndALabelAreChecked(t *testing.T) {
 	for _, c := range []struct {
 		s    Interface
 		want string
 	}{
 		{TwoTitles{}, `field "b" is a second Title`},
-		{SecretTitle{}, "Title field cannot be Secret or JSON"},
-		{JSONTitle{}, "Title field cannot be Secret or JSON"},
+		{SecretTitle{}, "Title field cannot be Secret, JSON or File"},
+		{JSONTitle{}, "Title field cannot be Secret, JSON or File"},
+		{FileTitle{}, "Title field cannot be Secret, JSON or File"},
 		{EmptyLabel{}, "the Label is empty"},
+		{LongLabel{}, "the Label has 501 characters, at most 500"},
+		{BidiLabel{}, "the Label has U+202E (bidirectional control)"},
+		{LineLabel{}, "the Label has U+000A (control character)"},
 	} {
 		if _, err := Operations([]Interface{c.s}); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%T: %v, want %q", c.s, err, c.want)

@@ -5,6 +5,7 @@ package model
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -83,9 +84,10 @@ type Field struct {
 	// value. It is Optional (NULL while the record is pending), is never written by a client, and is no Secret.
 	Hint string
 	// Label is the name of the field in words for people (a form, a column head): "" for none, and the name of the field is all there is.
+	// 1 to MaxComment characters on one line: no control character and no bidirectional override (ForbiddenLine).
 	Label string
 	// Title says the field names a record of the resource to a person (a list row, a link, a choice): at most one field of a resource has it,
-	// and no Secret or JSON field.
+	// and no Secret, JSON or File field.
 	Title bool
 }
 
@@ -301,7 +303,7 @@ func (f Field) jsonFault() error {
 	case f.Filter || f.Default != nil:
 		return fmt.Errorf("a JSON field cannot be Filter or have a Default: a Hook checks its shape, and no list filters on its members")
 	case f.Title:
-		return fmt.Errorf("a Title field cannot be Secret or JSON: no answer holds a Secret, and a JSON value names nothing")
+		return errTitleType
 	}
 	return nil
 }
@@ -352,10 +354,13 @@ func (f Field) secretFault() error {
 	case f.Type == Ref:
 		return fmt.Errorf("a Secret field cannot be a Ref: an edge is followed by an expand and a join")
 	case f.Title:
-		return fmt.Errorf("a Title field cannot be Secret or JSON: no answer holds a Secret, and a JSON value names nothing")
+		return errTitleType
 	}
 	return nil
 }
+
+// errTitleType is the fault of a Title on a field whose value names no record to a person.
+var errTitleType = errors.New("a Title field cannot be Secret, JSON or File: no answer holds a Secret, and the value of a JSON or File field names nothing")
 
 // JSONSchema is the schema of the field: that of its type, with what the field
 // declares added. A patch schema leaves Default out, since a patch does not use it.

@@ -355,6 +355,9 @@ func forbidden(lines bool, s string) string {
 	return ""
 }
 
+// ForbiddenLine is the first character of the one-line text s that Forbidden would refuse, TAB, LF and CR included: a label is a column head.
+func ForbiddenLine(s string) string { return forbidden(false, s) }
+
 // Forbidden is forbidden for a decoded JSON value v of a field of type t.
 func Forbidden(t Type, v any) string {
 	s, _ := v.(string)

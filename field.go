@@ -215,19 +215,23 @@ func (b *FieldBuilder) Comment(text string) *FieldBuilder {
 }
 
 // Label names the field in words for people: a form, a column head. It is the label of the field in the hypermedia API (_fields) and the
-// catalogue, and the title of its schema in OpenAPI; the name of the field stays the key. It is an error of the schema when empty.
-// Experimental.
+// catalogue, and the title of its schema in OpenAPI; the name of the field stays the key. It is 1 to 500 characters on one line, with no
+// control character and no bidirectional override (the rule of a text value); anything else is an error of the schema. Experimental.
 func (b *FieldBuilder) Label(text string) *FieldBuilder {
 	if strings.TrimSpace(text) == "" {
 		b.err = errors.New("the Label is empty")
+	} else if n := utf8.RuneCountInString(text); n > model.MaxComment {
+		b.err = fmt.Errorf("the Label has %d characters, at most %d", n, model.MaxComment)
+	} else if bad := model.ForbiddenLine(text); bad != "" {
+		b.err = fmt.Errorf("the Label has %s", bad)
 	}
 	b.f.Label = text
 	return b
 }
 
 // Title makes the field the one that names a record of the resource to a person: a list row, a link, a choice. It is marked title in the
-// _fields of the hypermedia API and in the catalogue. A resource has at most one Title field, and a Secret or [JSON] field cannot be it:
-// both are errors of the schema. Experimental.
+// _fields of the hypermedia API and in the catalogue. A resource has at most one Title field, and a Secret, [JSON] or [File] field cannot be
+// it: each is an error of the schema. Experimental.
 func (b *FieldBuilder) Title() *FieldBuilder { b.f.Title = true; return b }
 
 // Immutable lets a create set the field and no later write change it: a replace or a patch that ends with another value of it
