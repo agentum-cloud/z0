@@ -24,9 +24,17 @@ import (
 // A DoNote is the resource a Do writes; a note whose body is "line" has its Hook write a DoLine, one whose body is "do" has its Hook try a Do.
 type DoNote struct{ Schema }
 
-func (DoNote) Fields() []Field { return []Field{String("body").MaxLen(40).Default("")} }
+func (DoNote) Fields() []Field {
+	return []Field{String("body").MaxLen(40).Default(""), Enum("status").Values("open", "done").Default("open")}
+}
+func (DoNote) Moves() []Move { return []Move{MoveTo("finish", "status", "done").From("open")} }
 func (DoNote) Hook() Hook {
 	return func(ctx context.Context, req Request, rec map[string]any) error {
+		if req.Move != "" {
+			doSeen.mu.Lock()
+			doSeen.moves = append(doSeen.moves, req.Move)
+			doSeen.mu.Unlock()
+		}
 		if req.Op != OpCreate {
 			return nil
 		}
@@ -61,6 +69,7 @@ var doSeen struct {
 	lines  []Request // the requests the Hook of a DoLine was given
 	inHook error     // what a Do inside a Hook answered
 	asked  []asking  // what the rule of a DoNote was asked, and the principal of its context
+	moves  []string  // the moves the Hook of a DoNote was told
 }
 
 type asking struct {
@@ -171,7 +180,10 @@ func TestDoARefusedWriteRollsBackThePrivateRow(t *testing.T) {
 		do   func(Tx) error
 		want error
 	}{
-		"absent":  {func(tx Tx) error { _, err := tx.Patch("do_note", "00000000-0000-4000-8000-000000000001", map[string]any{"body": "x"}); return err }, ErrNotFound},
+		"absent": {func(tx Tx) error {
+			_, err := tx.Patch("do_note", "00000000-0000-4000-8000-000000000001", map[string]any{"body": "x"})
+			return err
+		}, ErrNotFound},
 		"invalid": {func(tx Tx) error { _, err := tx.Create("do_note", map[string]any{"nope": 1}); return err }, ErrInvalid},
 	} {
 		err := Do(ctx, As(ann), func(tx Tx) error {
@@ -344,6 +356,62 @@ func TestADoInsideAHookAQuestionOrADoIsRefused(t *testing.T) {
 	defer doSeen.mu.Unlock()
 	if doSeen.inHook == nil || !strings.Contains(doSeen.inHook.Error(), "Hook") {
 		t.Errorf("a Do inside a Hook answered %v", doSeen.inHook)
+	}
+}
+
+// Every write of a Tx is the operation a client's is: update, patch, a move (the Hook is told its name), delete and restore, and reads see them.
+// A record is written once in a Do.
+func TestDoWritesEveryOperationOfAClient(t *testing.T) {
+	a, pool := doApp(t)
+	ctx := a.carry(t.Context())
+	one := func(f func(tx Tx) (map[string]any, error)) map[string]any {
+		t.Helper()
+		var out map[string]any
+		if err := Do(ctx, As(ann), func(tx Tx) (err error) { out, err = f(tx); return err }); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	note := one(func(tx Tx) (map[string]any, error) { return tx.Create("do_note", map[string]any{"body": "m"}) })
+	id, _ := note["id"].(string)
+	if r := one(func(tx Tx) (map[string]any, error) { return tx.Update("do_note", id, map[string]any{"body": "u"}) }); r["body"] != "u" {
+		t.Errorf("update: %v", r)
+	}
+	if r := one(func(tx Tx) (map[string]any, error) { return tx.Patch("do_note", id, map[string]any{"body": "p"}) }); r["body"] != "p" {
+		t.Errorf("patch: %v", r)
+	}
+	if r := one(func(tx Tx) (map[string]any, error) { return tx.Move("do_note", id, "finish", nil) }); r["status"] != "done" {
+		t.Errorf("move: %v", r)
+	}
+	doSeen.mu.Lock()
+	moves := append([]string(nil), doSeen.moves...)
+	doSeen.mu.Unlock()
+	if len(moves) != 1 || moves[0] != "finish" {
+		t.Errorf("the Hook was told the moves %v, want [finish]", moves)
+	}
+	line := one(func(tx Tx) (map[string]any, error) { return tx.Create("do_line", map[string]any{"memo": "l"}) })
+	lid, _ := line["id"].(string)
+	one(func(tx Tx) (map[string]any, error) { return tx.Delete("do_line", lid) })
+	if n := rowsIn(t, pool, "do_lines WHERE deleted_at IS NOT NULL"); n != 1 {
+		t.Errorf("%d deleted lines", n)
+	}
+	one(func(tx Tx) (map[string]any, error) { return tx.Restore("do_line", lid) })
+	err := Do(ctx, As(ann), func(tx Tx) error {
+		if _, err := tx.Patch("do_note", id, map[string]any{"body": "1"}); err != nil {
+			return err
+		}
+		got, ok, err := tx.Get("do_note", id)
+		if err != nil || !ok || got["body"] != "1" {
+			t.Errorf("a read sees the write: %v %v %v", got, ok, err)
+		}
+		if recs, err := tx.List("do_note", 10); err != nil || len(recs) != 1 {
+			t.Errorf("list: %v %v", recs, err)
+		}
+		_, err = tx.Patch("do_note", id, map[string]any{"body": "2"}) // the same record again
+		return err
+	})
+	if err == nil || rowsIn(t, pool, "do_notes WHERE body = '1'") != 0 {
+		t.Errorf("a record written twice in a Do: %v", err)
 	}
 }
 

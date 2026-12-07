@@ -37,9 +37,9 @@ type capKind int
 
 const (
 	capNone capKind = iota
-	capSeen     // the chain already wrote this record
-	capDeep     // a write below depth maxDepth
-	capMany     // maxInner writes made
+	capSeen         // the chain already wrote this record
+	capDeep         // a write below depth maxDepth
+	capMany         // maxInner writes made
 )
 
 // take counts one write of the record (resource, id) at depth below the client's write against the caps of the chain, the one rule of

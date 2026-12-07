@@ -18,11 +18,19 @@ func (a *App) Close()
 
 func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request)
 
+func As(p Principal) Authority
+
+func At(ctx context.Context) time.Time
+
 type Author = model.Author
 
 type Author struct {
 	Actor string `json:"actor"`
 	Via   string `json:"via,omitempty"`
+}
+
+type Authority struct {
+	// contains filtered or unexported fields
 }
 
 func Bool(name string) *FieldBuilder
@@ -56,6 +64,8 @@ func Decimal(name string, precision, scale int) *FieldBuilder
 type Decl map[string][]FieldInfo
 
 func DeclaredSettings(ctx context.Context) []SettingInfo
+
+func Do(ctx context.Context, auth Authority, fn func(tx Tx) error, opts ...TxOption) error
 
 func Domain(name string) *FieldBuilder
 
@@ -103,6 +113,12 @@ func Eq(field string, v any) Filter
 var ErrAsRule = model.ErrAsRule
 
 var ErrForbidden = model.ErrForbidden
+
+var (
+	ErrNotFound = model.ErrNotFound
+
+	ErrInvalid = errors.New("z0: invalid record")
+)
 
 var ErrInvalidToken = errors.New("invalid token")
 
@@ -497,6 +513,30 @@ func Text(name string) *FieldBuilder
 func Time(name string) *FieldBuilder
 
 func To(name string, target Interface) *EdgeBuilder
+
+type Tx struct {
+	// contains filtered or unexported fields
+}
+
+func (t Tx) Context() context.Context
+
+func (t Tx) Create(resource string, rec map[string]any) (map[string]any, error)
+
+func (t Tx) Delete(resource, id string) (map[string]any, error)
+
+func (t Tx) Get(resource, id string) (map[string]any, bool, error)
+
+func (t Tx) List(resource string, limit int, conds ...Filter) ([]map[string]any, error)
+
+func (t Tx) Move(resource, id, move string, body map[string]any) (map[string]any, error)
+
+func (t Tx) Patch(resource, id string, patch map[string]any) (map[string]any, error)
+
+func (t Tx) Restore(resource, id string) (map[string]any, error)
+
+func (t Tx) SQL() pgx.Tx
+
+func (t Tx) Update(resource, id string, rec map[string]any) (map[string]any, error)
 
 type TxOption struct {
 	// contains filtered or unexported fields

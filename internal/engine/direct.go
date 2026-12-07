@@ -140,5 +140,7 @@ func (d *Direct) Move(resource, id, move string, body map[string]any) (model.Rec
 			return "", err
 		}
 		return id, Prepare(r, body, true)
-	}, func(r model.Resource) (model.Record, bool, error) { return OpMove(d.ctx, d.tx, r, m, id, body, d.by, 0) })
+	}, func(r model.Resource) (model.Record, bool, error) {
+		return OpMove(d.ctx, d.tx, r, m, id, body, d.by, 0)
+	})
 }
