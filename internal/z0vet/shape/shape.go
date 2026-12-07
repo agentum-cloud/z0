@@ -44,7 +44,8 @@ var clockAllowed = map[string]string{
 	"startprobe.go: openResources":        "the probe at start has no request: one instant for the whole probe",
 
 	// A module of contrib/ builds on the public face, which does not give it the instant of a request (model.AtFrom is internal): the three
-	// below are the wall clock in a handler. Open question for the owner: export the instant of the request, then delete them.
+	// below are the wall clock in a handler: the public face does not yet expose the instant of the request, so they read the wall clock (the
+	// planned change gives a module that instant, and these three go).
 	"contrib/identity/keys.go: mint":        "the end of a key with no end is set from the wall clock in the handler; the public face has no instant of the request",
 	"contrib/identity/keys.go: checkMint":   "expires_at is checked against the wall clock in the handler; the public face has no instant of the request",
 	"contrib/identity/users.go: createUser": "email_verified_at is stamped with the wall clock in the handler; the public face has no instant of the request",

@@ -24,7 +24,7 @@ the tree: a package below `internal/rest`, `internal/mcp` or `internal/explorer`
 `Get` or `List` (they skip the scope of the policy); a `time.Now` is written only at the places of the table of the analyzer, each with its reason
 (a request takes its instant from `model.AtFrom`); the SQLSTATE of a retry (`40001`, `40P01`) is written only in `internal/postgres`, and everything
 else runs a write by `z0.Serializable`. `layers` also keeps a module of `contrib/` to the root package, `storagetest`, `lifecycle` and its own
-packages. Those five fail the gate. `testhygiene` (a `t.Setenv`, which stops a test from being
+packages. Those six fail the gate. `testhygiene` (a `t.Setenv`, which stops a test from being
 parallel, and a `time.Sleep` of a second or more in a test) only prints its count until v0.5.0, from which it fails the gate too. Build it with `go build ./cmd/z0vet` in `internal/z0vet`
 and run `go vet -vettool=<binary> -testglobal ./...` to run one analyzer alone.
 `bin/check --static [<base>]` is the whole static part of `--fast` and stops before the heavy tests: the same plan, then gofmt, vet and
