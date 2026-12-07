@@ -13,7 +13,7 @@ func TestMain(m *testing.M) {
 }
 
 func TestSeams(t *testing.T) {
-	tap = func() {}           // want `tap is assigned by a test and read by code of its package`
+	tap = func() {}           // want `tap is assigned by a test and read by code of its package.*belongs to the app.*only stops the race`
 	atomicTap.Store(new(int)) // atomic: not an assignment of the variable
 	counter.Add(1)
 	guarded = 1   // guarded by mu

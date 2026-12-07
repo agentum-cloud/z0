@@ -3,9 +3,11 @@
 
 // Package testglobal reports a package-level variable that a test file changes and that non-test code of the package reads. A goroutine
 // of the code (a driver, a runner) reads it while the next test assigns it: a data race that -race finds only on the run that is unlucky
-// (the test seams flowTap, flowStopped and flowDrives were three red gates). Such a seam must be of a sync/atomic type, or say in a
-// comment which package-level mutex guards it ("guarded by mu"), or, when only the goroutine of the test reads it, carry the comment
-// "testglobal:serial <why>".
+// (the test seams flowTap, flowStopped and flowDrives were three red gates). The real fix is to take the value out of the package: it
+// belongs to the app (an option, a field of what runs) or to the test (a parameter), so that no two tests share it. What the analyzer
+// accepts is only the lesser one: a sync/atomic type, or a comment that names the package-level mutex that guards it ("guarded by mu"),
+// stops the race but keeps the tests coupled through one package global. A variable that only the goroutine of the test reads carries
+// the comment "testglobal:serial <why>".
 //
 // A change is an assignment (also +=, ++ and --), the address taken (&v), or either of them through a field or an index of the variable
 // (v.f = x, v[k] = x). A change in an init function or in TestMain runs before any test goroutine and is not reported. A variable of
@@ -208,5 +210,5 @@ func report(pass *analysis.Pass, c change, reads map[*types.Var]token.Pos, docs 
 		}
 		readAt = fact.At
 	}
-	pass.Reportf(c.pos, "%s is assigned by a test and read by code of its package (%s): a data race with any goroutine that reads it; make it a sync/atomic type (atomic.Pointer[T], atomic.Bool, ...) or name its mutex in its comment (\"guarded by mu\")", c.v.Name(), readAt)
+	pass.Reportf(c.pos, "%s is assigned by a test and read by code of its package (%s): a data race with any goroutine that reads it, and every test shares it. The value belongs to the app (an option, a field of what runs) or to the test (a parameter). A sync/atomic type or \"guarded by mu\" only stops the race and keeps the tests coupled through one package global; \"testglobal:serial <why>\" is for a variable that only the goroutine of the test reads", c.v.Name(), readAt)
 }

@@ -13,8 +13,9 @@ A red preflight stops the gate before the race tests start; a renamed test fails
 `z0vet` is the vet tool of this repository (`internal/z0vet`, a module of its own, so that z0's `go.mod` does not take `golang.org/x/tools`):
 four analyzers that every module is checked with, as `go vet -vettool`, in seconds and with no PostgreSQL. `layers` is the layer rule of
 `TestLayers` (the same table, `internal/layerrule`) with the position of the import. `testglobal` reports a package variable that a test
-assigns and the code of the package reads, unless it is a `sync/atomic` type, its comment says `guarded by <mutex>`, or it says
-`testglobal:serial` and why. `txonly` reports a write, a `Begin` or a `BeginTx` that is not SERIALIZABLE on a pool or a connection (a plain
+assigns and the code of the package reads: the value belongs to the app (an option, a field of what runs) or to the test (a
+parameter). A `sync/atomic` type or a comment `guarded by <mutex>` only stops the race and keeps the tests coupled through one package
+global; `testglobal:serial` and why is for a variable that only the goroutine of the test reads. `txonly` reports a write, a `Begin` or a `BeginTx` that is not SERIALIZABLE on a pool or a connection (a plain
 constant `SELECT` is allowed; `-txonly.reads` reports those too); a function that must run outside `z0.Serializable` is in the table of
 `internal/z0vet/txonly`, with its reason. Those three fail the gate. `testhygiene` (a `t.Setenv`, which stops a test from being
 parallel, and a `time.Sleep` of a second or more in a test) only prints its count. Build it with `go build ./cmd/z0vet` in `internal/z0vet`
