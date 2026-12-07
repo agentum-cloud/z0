@@ -43,26 +43,61 @@ func mint(r model.Resource, d model.Field, rec model.Record, a model.Actor, h *m
 	return rec, true, nil
 }
 
-// activatedAtCreate is the person's create judged as the activate too: the rule is asked the move activate (op patch, as OpActivate's
-// write) with pending as the record before and the record the create would store as the one after (the status at the To of a declared
-// move, the move's From held by pending), and when it allows, the digest and the hint are put in that record and the value is given
-// to the holder. The answer is that record, and ok. A table that denies the activate (a refusal, a scope the token lacks) leaves the
-// create as it is, pending, with no value: ok is false. An error of the database is returned as it is.
+// refusedActivate says err is the answer "no" of the Hook or the rule to the activate a create is (a refusal of the Hook, a Hook that
+// leaves it to the rule, a refusal of the rule or a scope the token lacks): the create then stands, pending. Another error is not an answer.
+func refusedActivate(ctx context.Context, op model.Op, err error) bool {
+	if errors.Is(err, errAsTheRule) {
+		return true
+	}
+	if _, refused := errors.AsType[*HookRefusal](err); refused {
+		return true
+	}
+	ref, refused := errors.AsType[*model.Refusal](err)
+	if refused && ref.Cause != nil {
+		slog.ErrorContext(ctx, "z0: policy error", "resource", ref.Resource, "op", op, "error", ref.Cause)
+	}
+	return refused
+}
+
+// activatedAtCreate is the person's create judged as the activate too, as OpActivate judges it: the Hook is run as the activate (Move
+// activate, Old the pending record, the record the create would store as the one it is given: the status at the To of a declared move,
+// the move's From held by pending), then the rule is asked the move activate (op patch) on the record the Hook left; when both allow,
+// the digest and the hint are put in that record and the value is given to the holder. The answer is that record, and ok. A Hook or a
+// table that refuses the activate (a refusal, a scope the token lacks) leaves the create as it is, pending, with no value, and the writes
+// the Hook asked for are dropped: ok is false. A record the Hook leaves in no legal step, and an error of the database, are returned.
 func activatedAtCreate(ctx context.Context, tx model.Tx, r model.Resource, d model.Field, pending model.Record, h *model.Holder) (rec model.Record, ok bool, err error) {
+	if q, _ := ctx.Value(queueKey{}).(*queue); q != nil {
+		n := len(q.runs)
+		defer func() {
+			if !ok {
+				q.runs = q.runs[:n]
+			}
+		}()
+	}
 	rec = maps.Clone(pending)
+	id, _ := pending["id"].(string)
+	ctx = context.WithValue(ctx, activateKey{}, activateMark{r.Name, id}) // for checkMoves, as OpActivate's
 	if m, declared := r.MoveByName(model.ActivateMove); declared {
 		if !m.Offered(pending) {
 			return nil, false, nil
 		}
 		rec[m.Field] = m.To
+		ctx = context.WithValue(ctx, wantKey{}, m.Name)
 	}
 	req := request(ctx, r, model.OpPatch)
-	req.Move = model.ActivateMove
-	in, err := admits(ctx, &reader{tx: tx, peers: r.Peers}, r, req, pending, rec)
-	if ref, refused := errors.AsType[*model.Refusal](err); refused {
-		if ref.Cause != nil {
-			slog.ErrorContext(ctx, "z0: policy error", "resource", ref.Resource, "op", req.Op, "error", ref.Cause)
+	req.Move, req.Old = model.ActivateMove, pending
+	rec, err = runHook(ctx, tx, r, req, rec)
+	if err == nil {
+		keepDigest(r, pending, rec) // the engine alone makes the digest and the hint
+		if err = checkMoves(ctx, r, pending, rec); err != nil {
+			return nil, false, err
 		}
+	}
+	var in bool
+	if err == nil {
+		in, err = admits(ctx, &reader{tx: tx, peers: r.Peers}, r, req, pending, rec)
+	}
+	if refusedActivate(ctx, req.Op, err) {
 		return nil, false, nil
 	}
 	if err != nil || !in {

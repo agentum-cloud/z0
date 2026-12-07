@@ -21,7 +21,8 @@ type createFixture struct {
 	t     *testing.T
 	r     model.Resource
 	store model.Store
-	asked []string // "<op>/<move>" of every question of the rule
+	asked []string     // "<op>/<move>" of every question of the rule
+	scope []model.Cond // the conditions the rule puts on the move activate
 }
 
 func newCreateFixture(t *testing.T, status bool, denyActivate bool, hook model.Hook) *createFixture {
@@ -43,9 +44,14 @@ func newCreateFixture(t *testing.T, status bool, denyActivate bool, hook model.H
 			if denyActivate && req.Move == model.ActivateMove {
 				return model.Deny(), nil
 			}
+			if req.Move == model.ActivateMove {
+				return model.Allow(f.scope...), nil
+			}
 			return model.Allow(), nil
 		}}
-	rs, err := model.EnableOutbox(model.Link([]model.Resource{r}), []model.OutboxHandler{{Name: "h"}})
+	note := model.Resource{Name: "note", Plural: "notes", Fields: []model.Field{{Name: "n", Type: model.String, Optional: true}},
+		Policy: func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Allow(), nil }}
+	rs, err := model.EnableOutbox(model.Link([]model.Resource{r, note}), []model.OutboxHandler{{Name: "h"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,5 +167,106 @@ func TestAHookCannotMakeACreateActive(t *testing.T) {
 		if n := len(f.stored()); n != 0 {
 			t.Errorf("deny %v: a refused create stored %d rows", deny, n)
 		}
+	}
+}
+
+// Go-must: the Hook of a Digest resource is asked the activate a person's create is (Move activate, Old the pending record without the
+// digest), as OpActivate asks it: a Hook that refuses it leaves the create pending with no value and the create's row alone, as a table
+// that denies the activate does; a Hook that allows it (and completes the record) gives the active key, one value and both rows.
+func TestAHookIsAskedTheActivateOfAPersonsCreate(t *testing.T) {
+	at := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
+	for name, status := range map[string]bool{"a declared move": true, "no declared move": false} {
+		for _, refuse := range []bool{true, false} {
+			t.Run(name, func(t *testing.T) {
+				var seen []string
+				hook := func(_ context.Context, req model.Request, rec map[string]any) error {
+					seen = append(seen, string(req.Op)+"/"+req.Move)
+					if req.Move != model.ActivateMove {
+						return nil
+					}
+					if _, has := req.Old["token"]; has || req.Old["id"] != rec["id"] || (status && req.Old["status"] != "pending") {
+						t.Errorf("the Hook of the activate got Old %v, want the pending record of the key, with no digest", req.Old)
+					}
+					if refuse {
+						return errors.New("a disabled owner's key is not activated")
+					}
+					rec["name"] = "stamped"
+					return nil
+				}
+				f := newCreateFixture(t, status, false, hook)
+				_, value, err := f.create(at)
+				if err != nil || (value == "") != refuse {
+					t.Fatalf("refuse %v: value %q err %v", refuse, value, err)
+				}
+				if want := []string{"create/", "patch/activate"}; !slices.Equal(seen, want) {
+					t.Errorf("the Hook was asked %v, want %v", seen, want)
+				}
+				row, events := f.stored()[0], []string{"create/", "patch/activate"}
+				if refuse {
+					events = events[:1]
+					if row["token"] != nil || row["hint"] != nil || row["name"] != "k" || (status && row["status"] != "pending") {
+						t.Errorf("a Hook that refuses the activate: stored %v, want the pending key", row)
+					}
+				} else if row["token"] != model.DigestHex(value) || row["name"] != "stamped" || (status && row["status"] != "active") {
+					t.Errorf("a Hook that allows the activate: stored %v, want the active key it completed", row)
+				}
+				if got := f.events(at); !slices.Equal(got, events) {
+					t.Errorf("outbox rows %v, want %v", got, events)
+				}
+			})
+		}
+	}
+}
+
+// Go-must: the writes the Hook asked for while it was asked the activate of a create are done only when the activate is made: a Hook
+// that refuses it, or a table that denies it after the Hook, leaves none of them.
+func TestTheWritesOfARefusedActivateAreDropped(t *testing.T) {
+	at := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
+	for name, c := range map[string]struct {
+		refuse, deny bool
+		notes        int
+	}{"the Hook refuses": {refuse: true}, "the table denies": {deny: true}, "both allow": {notes: 1}} {
+		t.Run(name, func(t *testing.T) {
+			hook := func(ctx context.Context, req model.Request, _ map[string]any) error {
+				if req.Move != model.ActivateMove {
+					return nil
+				}
+				if _, err := model.WriterFrom(ctx).Create("note", map[string]any{"n": "a"}); err != nil {
+					return err
+				}
+				if c.refuse {
+					return errors.New("no")
+				}
+				return nil
+			}
+			f := newCreateFixture(t, true, c.deny, hook)
+			if _, _, err := f.create(at); err != nil {
+				t.Fatal(err)
+			}
+			_ = f.store.View(t.Context(), func(tx model.Tx) error {
+				if got, _ := tx.List("note", model.Query{Limit: 10}); len(got) != c.notes {
+					t.Errorf("%d notes stored, want %d", len(got), c.notes)
+				}
+				return nil
+			})
+		})
+	}
+}
+
+// Go-must: a rule whose scope for the activate admits the record as it would be stored but not the pending one (status = active) does not
+// activate the create: a pending key, no value, the create's row alone.
+func TestAScopeThatLeavesOutThePendingRecordLeavesTheKeyPending(t *testing.T) {
+	f := newCreateFixture(t, true, false, nil)
+	f.scope = []model.Cond{model.CondEq("status", "active")}
+	at := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
+	_, value, err := f.create(at)
+	if err != nil || value != "" {
+		t.Fatalf("value %q err %v, want a created key and no value", value, err)
+	}
+	if row := f.stored()[0]; row["token"] != nil || row["status"] != "pending" {
+		t.Errorf("stored %v, want a pending key with no digest", row)
+	}
+	if got, want := f.events(at), []string{"create/"}; !slices.Equal(got, want) {
+		t.Errorf("outbox rows %v, want the create's alone", got)
 	}
 }
