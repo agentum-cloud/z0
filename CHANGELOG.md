@@ -157,6 +157,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Changed
 
+- `z0.ErrAsRule` (Experimental), which a Hook of a create returned to refuse as the table does, is also the answer of a Hook of an update or a patch (it was a 422 `hook_refused` there): the table's own refusal, a plain 403 where it would allow, the 404 of a record the actor cannot get, and nothing is stored.
 
 ### Fixed
 

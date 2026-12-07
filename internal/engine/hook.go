@@ -33,7 +33,7 @@ func (e *HookRefusal) Is(target error) bool { return e.Stale && target == model.
 func (e *HookRefusal) Error() string { return e.Msg }
 
 // errAsTheRule is the model.ErrAsRule of the Hook of a create, an update or a patch: the rule gives the answer (see OpCreate and target).
-var errAsTheRule = errors.New("z0: a create hook refused as the rule")
+var errAsTheRule = errors.New("z0: a hook refused as the rule")
 
 // runHook gives the hook of r the new record rec (stamped or merged; a copy, so a refusal leaves rec alone) and returns the
 // record it leaves, or an error: a *HookRefusal when the hook refused (or panicked: logged, never shown, as a rule that panics is),

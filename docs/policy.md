@@ -42,7 +42,7 @@ A schema that still declares `Policy()`, `ReadGuard()` or `Public()` does not st
 permission table. A table is the one judge, and nothing in Go ranks above it.
 
 A check no table can say stays a [Hook](schema.md#hooks): its error is the 422 `hook_refused`, `z0.InsufficientScope` asks for a
-scope, `z0.ErrAsRule` refuses a create as the table does. A module asks the table a question with `z0.Allowed` and gets yes or no; a no that `errors.Is` `z0.ErrUndetermined` says no row decided (the rows are silent on the request, or the resource has no table in force) and one that is only `z0.ErrForbidden` says a deny row refused. The 403 of the API is the same either way.
+scope, `z0.ErrAsRule` refuses a create, an update or a patch as the table does. A module asks the table a question with `z0.Allowed` and gets yes or no; a no that `errors.Is` `z0.ErrUndetermined` says no row decided (the rows are silent on the request, or the resource has no table in force) and one that is only `z0.ErrForbidden` says a deny row refused. The 403 of the API is the same either way.
 
 ## Closed by default
 
