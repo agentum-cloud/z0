@@ -12,6 +12,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -275,6 +276,25 @@ func changedFiles(top, base string) ([]string, error) {
 	return changed, nil
 }
 
+// markDeleted makes each changed path that no longer exists count as code: the tree no longer shows whether code embedded it, so it is
+// listed as embedded by the package that owns it (or by the nested module that holds it).
+func markDeleted(top string, changed []string, pkgs []Pkg, mods []Mod) {
+	dirs := map[string]bool{}
+	for _, p := range pkgs {
+		dirs[p.Dir] = true
+	}
+	for _, f := range changed {
+		if _, err := os.Stat(filepath.Join(top, f)); !errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if i := slices.IndexFunc(mods, func(m Mod) bool { return strings.HasPrefix(f, m.Dir+"/") }); i >= 0 {
+			mods[i].Embed = append(mods[i].Embed, f)
+		} else if i := slices.IndexFunc(pkgs, func(p Pkg) bool { return p.Dir == owner(f, dirs, true) }); i >= 0 {
+			pkgs[i].EmbedFiles = append(pkgs[i].EmbedFiles, f)
+		}
+	}
+}
+
 func plan(top, base string) ([]string, error) {
 	changed, err := changedFiles(top, base)
 	if err != nil {
@@ -303,6 +323,7 @@ func plan(top, base string) ([]string, error) {
 		return nil, err
 	}
 	sort.Slice(mods, func(i, j int) bool { return len(mods[i].Dir) > len(mods[j].Dir) }) // the deepest first
+	markDeleted(top, changed, pkgs, mods)
 	runP, skipP, runM, skipM := Select(changed, pkgs, mods)
 	var out []string
 	for _, g := range []struct {

@@ -170,6 +170,30 @@ func TestSelectNonCode(t *testing.T) {
 	}
 }
 
+// TestMarkDeleted: a changed path that is gone from the tree may have been embedded by code the tree no longer shows, so it counts as
+// code (its importers and the modules that import them run); the same path while it exists is the non-code file it looks like.
+func TestMarkDeleted(t *testing.T) {
+	top := t.TempDir()
+	write(t, top, "contrib/identity/migrations/kept.sql")
+	write(t, top, "internal/postgres/kept.sql")
+	for _, c := range []struct{ name, file, runMods string }{
+		{"a deleted migration of a module", "contrib/identity/migrations/2.sql", "contrib/identity examples/identity"},
+		{"a migration of the module that is still there", "contrib/identity/migrations/kept.sql", "contrib/identity"},
+		{"a deleted file of a root package", "internal/postgres/gone.sql", "contrib/identity contrib/oidc examples/identity"},
+		{"a file of a root package that is still there", "internal/postgres/kept.sql", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			pkgs, mods := slices.Clone(fakePkgs), slices.Clone(fakeMods)
+			markDeleted(top, []string{c.file}, pkgs, mods)
+			_, _, runM, _ := Select([]string{c.file}, pkgs, mods)
+			slices.Sort(runM)
+			if want := strings.Fields(c.runMods); !slices.Equal(runM, want) {
+				t.Errorf("modules run: got %v, want %v", runM, want)
+			}
+		})
+	}
+}
+
 // TestLocalDeps: the standard library, the module cache and the module's own packages are not dependencies; a package of another
 // nested module is.
 func TestLocalDeps(t *testing.T) {
