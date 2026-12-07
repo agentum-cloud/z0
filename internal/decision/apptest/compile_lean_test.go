@@ -427,7 +427,7 @@ var lToks = []string{"ann", "bob", "cat", "bot", "svc", ""}
 var lKind = map[string]string{"ann": "person", "bob": "person", "cat": "person", "bot": "agent", "svc": "service", "": ""}
 
 func leanProp(t *testing.T, store string, seed uint64, trials int) {
-	w := NewWorld(t, store)
+	w := NewPooledWorld(t, store)
 	rng := rand.New(rand.NewPCG(seed, 7))
 	creators, bodies := RandomRecords(rng, 24)
 	w.Seed(creators, bodies)
@@ -526,14 +526,16 @@ func leanProp(t *testing.T, store string, seed uint64, trials int) {
 	}
 }
 
-func TestCompileAgreesWithTheLawsReferenceMemory(t *testing.T) {
+// leanSeeds runs the property on each seed in parallel: a seed has its app, its pool and its database (NewPooledWorld).
+func leanSeeds(t *testing.T, store string) {
 	for _, seed := range []uint64{1, 2, 3} {
-		leanProp(t, "memory", seed, 100)
+		t.Run(fmt.Sprintf("seed_%d", seed), func(t *testing.T) {
+			t.Parallel()
+			leanProp(t, store, seed, 100)
+		})
 	}
 }
 
-func TestCompileAgreesWithTheLawsReferencePostgreSQL(t *testing.T) {
-	for _, seed := range []uint64{1, 2, 3} {
-		leanProp(t, "postgres", seed, 100)
-	}
-}
+func TestCompileAgreesWithTheLawsReferenceMemory(t *testing.T) { leanSeeds(t, "memory") }
+
+func TestCompileAgreesWithTheLawsReferencePostgreSQL(t *testing.T) { leanSeeds(t, "postgres") }

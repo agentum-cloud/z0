@@ -21,16 +21,22 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgconn/ctxwatch"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/internal/decision"
 	"github.com/agentum-cloud/z0/internal/decision/fixture"
 	"github.com/agentum-cloud/z0/internal/model"
 )
+
+var assembling sync.Mutex
 
 // assemble is z0.New of schemas and opts, with the judge the root built for the app (nil when it failed before).
 func assemble(schemas []z0.Interface, opts ...z0.Option) (*z0.App, *decision.Judge, error) {
@@ -39,6 +45,8 @@ func assemble(schemas []z0.Interface, opts ...z0.Option) (*z0.App, *decision.Jud
 
 // assembleAround is assemble with around (nil for none) wrapped around the rule the judge gives each resource ([decision.Judge.Around]).
 func assembleAround(around func(string, model.Rule) model.Rule, schemas []z0.Interface, opts ...z0.Option) (*z0.App, *decision.Judge, error) {
+	assembling.Lock() // decision.Assembled is one hook of the package: worlds of parallel tests are built one at a time
+	defer assembling.Unlock()
 	var j *decision.Judge
 	decision.Assembled = func(built *decision.Judge) { j, built.Around = built, around }
 	defer func() { decision.Assembled = nil }()
@@ -363,11 +371,40 @@ func NewWorld(t *testing.T, store string) *World { return newWorldWith(t, store,
 // newWorldWith is newWorld with a verifier of its own (the principals a test draws).
 func newWorldWith(t *testing.T, store string, verify z0.Verifier) *World {
 	t.Helper()
-	opts := []z0.Option{z0.WithAuth(itemAud, verify, "https://idp.test"), z0.WithAnonymous(), z0.WithDecisionTables([]string{worldOwner}), seedAllow("item")}
+	opts := worldOptions(verify)
 	if store == "memory" {
 		opts = append(opts, z0.InMemory())
 	} else {
-		itemDB(t)
+		itemDB(t) // the app opens the pool itself, from DATABASE_URL: the default path
+	}
+	return serve(t, []z0.Interface{fixture.Item{}}, opts...)
+}
+
+func worldOptions(verify z0.Verifier) []z0.Option {
+	return []z0.Option{z0.WithAuth(itemAud, verify, "https://idp.test"), z0.WithAnonymous(), z0.WithDecisionTables([]string{worldOwner}), seedAllow("item")}
+}
+
+// NewPooledWorld is NewWorld for a test that runs in parallel: on PostgreSQL the world has a database and a pool of its own (z0.WithPool),
+// and sets no environment variable (t.Setenv forbids t.Parallel). The default way of opening the pool stays under the tests of NewWorld.
+func NewPooledWorld(t *testing.T, store string) *World {
+	t.Helper()
+	opts := worldOptions(itemVerify)
+	if store == "memory" {
+		opts = append(opts, z0.InMemory())
+	} else {
+		cfg, err := pgxpool.ParseConfig(newItemDB(t, fixtureSQL))
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.ConnConfig.BuildContextWatcherHandler = func(c *pgconn.PgConn) ctxwatch.Handler { // as the pool of z0 itself (internal/postgres.Config, a leaf)
+			return &pgconn.CancelRequestContextWatcherHandler{Conn: c, DeadlineDelay: time.Second}
+		}
+		pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close) // after the app closes, which leaves the pool open
+		opts = append(opts, z0.WithPool(pool))
 	}
 	return serve(t, []z0.Interface{fixture.Item{}}, opts...)
 }
@@ -391,6 +428,16 @@ func itemDBWith(t *testing.T, ddlFile string) {
 // itemDBOf is itemDB with the DDL ddl.
 func itemDBOf(t *testing.T, ddl string) {
 	t.Helper()
+	u := newItemDB(t, ddl)
+	t.Setenv("Z0_STORE", "")
+	t.Setenv("DATABASE_URL", u)
+}
+
+var dbSeq atomic.Int64
+
+// newItemDB makes a database of its own with the DDL ddl, dropped when the test ends, and returns its URL.
+func newItemDB(t *testing.T, ddl string) string {
+	t.Helper()
 	admin := "postgres://z0:z0@127.0.0.1:5464/postgres?sslmode=disable" // #nosec G101 -- the throwaway test PostgreSQL of tools/gate-pg.compose.yaml, no secret
 	if u := os.Getenv("Z0_TEST_PG"); u != "" {
 		admin = u
@@ -403,7 +450,7 @@ func itemDBOf(t *testing.T, ddl string) {
 		}
 		t.Skipf("no PostgreSQL: %v", err)
 	}
-	name := fmt.Sprintf("policy_item_%d", time.Now().UnixNano())
+	name := fmt.Sprintf("policy_item_%d_%d", time.Now().UnixNano(), dbSeq.Add(1))
 	if _, err := c.Exec(ctx, "CREATE DATABASE "+name); err != nil {
 		t.Fatal(err)
 	}
@@ -418,11 +465,17 @@ func itemDBOf(t *testing.T, ddl string) {
 	if _, err := d.Exec(ctx, ddl); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("Z0_STORE", "")
-	t.Setenv("DATABASE_URL", u.String())
+	return u.String()
 }
 
 func (w *World) Call(tok, method, path, body string, hdr ...string) (int, []byte) {
+	w.T.Helper()
+	code, out, _ := w.Do(tok, method, path, body, hdr...)
+	return code, out
+}
+
+// Do is Call with the headers of the answer too.
+func (w *World) Do(tok, method, path, body string, hdr ...string) (int, []byte, http.Header) {
 	w.T.Helper()
 	r, _ := http.NewRequest(method, w.url+path, strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
@@ -439,7 +492,7 @@ func (w *World) Call(tok, method, path, body string, hdr ...string) (int, []byte
 	defer func() { _ = resp.Body.Close() }()
 	var b bytes.Buffer
 	_, _ = b.ReadFrom(resp.Body)
-	return resp.StatusCode, b.Bytes()
+	return resp.StatusCode, b.Bytes(), resp.Header
 }
 
 // Seed stores the records (creators[i] is the token that makes bodies[i]) with every request allowed, then reads them back as the store
@@ -556,15 +609,18 @@ func HealthOf(p *decision.Plan) []string {
 	return []string{"closed: " + p.Closed}
 }
 
-// ListIDs are the ids a caller lists; a refused list (403, or 401 for a visitor) is none.
+// ListIDs are the ids a caller lists, all of them (a page with a next link fails the test); a refused list (403, or 401 for a visitor) is none.
 func (w *World) ListIDs(tok string) []string {
 	w.T.Helper()
-	code, out := w.Call(tok, "GET", "/items?limit=200", "")
+	code, out, hdr := w.Do(tok, "GET", "/items?limit=200", "")
 	if code == 403 || code == 401 && tok == "" {
 		return nil
 	}
 	if code != 200 {
 		w.T.Fatalf("list as %q: %d %s", tok, code, out)
+	}
+	if strings.Contains(hdr.Get("Link"), `rel="next"`) {
+		w.T.Fatalf("list as %q: more than one page of 200 records, the ids below are not all of them", tok)
 	}
 	var page struct {
 		Items []struct{ ID string } `json:"items"`

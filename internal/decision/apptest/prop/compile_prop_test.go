@@ -36,17 +36,25 @@ var kinds = map[string]z0.Kind{"ann": z0.KindPerson, "bob": z0.KindPerson, "cat"
 
 // The compiled rule and the direct evaluation of the rows agree on every request and record: random tables (in two orders), requests of
 // persons, an agent, a service and a visitor, and records with NULLs, on the store: a list keeps the records Eval allows, and so does a get.
+//
+// Two worlds on the one store kind: w holds the 24 seeded records and is only read (a list is compared with Eval on all of them, whole);
+// ww is where the writes make and delete records of their own. The draws of rng go in the same order as when the two were one.
 func propAgrees(t *testing.T, store string, trials int) {
-	w := apptest.NewWorld(t, store)
-	rng := rand.New(rand.NewPCG(20261202, uint64(trials)))
+	t.Parallel() // the worlds are the test's own: an app, a pool and a database each
+	const seed = 20261202
+	at := func(trial int) string { return fmt.Sprintf("[%s seed %d,%d trial %d]", store, seed, trials, trial) } // where a failure happened
+	w := apptest.NewPooledWorld(t, store)
+	ww := apptest.NewPooledWorld(t, store)
+	rng := rand.New(rand.NewPCG(seed, uint64(trials)))
 	creators, bodies := apptest.RandomRecords(rng, 24)
 	w.Seed(creators, bodies)
 	used, mixed := 0, 0
 	skipped := map[string]int{}
 	wr := &writeTally{}
-	w.Install(apptest.TableJSON("", apptest.RowJSON("all", "allow", "")))
-	allDoc := apptest.Checked(t, w.Cat, "item", apptest.TableJSON("", apptest.RowJSON("all", "allow", "")))
-	writesAgree(w, rng, allDoc, wr, -1, "")
+	allText := apptest.TableJSON("", apptest.RowJSON("all", "allow", ""))
+	ww.Install(allText)
+	allDoc := apptest.Checked(t, ww.Cat, "item", allText)
+	writesAgree(ww, rng, allDoc, wr, at(-1), "")
 	if wr.denied != 0 || wr.allowed == 0 {
 		t.Fatalf("a document that allows every request: %d writes allowed, %d denied", wr.allowed, wr.denied)
 	}
@@ -64,11 +72,12 @@ func propAgrees(t *testing.T, store string, trials int) {
 		for order, text := range []string{doc, apptest.Render(shuffled(rng, ts))} {
 			c := w.Install(text)
 			if len(apptest.HealthOf(c)) != 0 {
-				t.Fatalf("trial %d: closed: %v\n%s", trial, apptest.HealthOf(c), text)
+				t.Fatalf("%s: closed: %v\n%s", at(trial), apptest.HealthOf(c), text)
 			}
 			ed := apptest.Checked(t, w.Cat, "item", text)
 			if order == 0 && trial%2 == 0 {
-				writesAgree(w, rng, ed, wr, trial, text)
+				ww.Install(text)
+				writesAgree(ww, rng, ed, wr, at(trial), text)
 			}
 			for _, tok := range []string{"ann", "bob", "cat", "bot", "svc", ""} {
 				var want []string
@@ -76,7 +85,7 @@ func propAgrees(t *testing.T, store string, trials int) {
 					req := z0.Request{Resource: "item", Op: z0.OpList, Actor: tok, Kind: kinds[tok], Anonymous: tok == "", At: time.Now()}
 					a, err := ed.Eval(w.Cat, nil, req, decision.Credential{}, rec)
 					if err != nil {
-						t.Fatalf("trial %d: %v", trial, err)
+						t.Fatalf("%s: %v", at(trial), err)
 					}
 					if a.Allow {
 						want = append(want, rec["id"].(string))
@@ -84,15 +93,13 @@ func propAgrees(t *testing.T, store string, trials int) {
 					// evaluate's answer is Eval's: allow when it allows, by one of the rows that decided
 					effect, row, determined, err := decision.Permission(w.Cat, ed, req, decision.Credential{}, rec)
 					if err != nil || (effect == "allow") != a.Allow || determined != (effect != "") || len(a.Rows) > 0 && !slices.Contains(a.Rows, row) {
-						t.Fatalf("trial %d: %q, record %v: evaluate answers %q by row %q (determined %v, %v), Eval %+v\n%s", trial, tok, rec["label"], effect, row, determined, err, a, text)
+						t.Fatalf("%s: %q, record %v: evaluate answers %q by row %q (determined %v, %v), Eval %+v\n%s", at(trial), tok, rec["label"], effect, row, determined, err, a, text)
 					}
 				}
 				slices.Sort(want)
-				got := slices.DeleteFunc(w.ListIDs(tok), func(id string) bool { // the records the writes made are not the ones listed here
-					return !slices.ContainsFunc(w.Recs, func(r map[string]any) bool { return r["id"] == id })
-				})
+				got := w.ListIDs(tok) // every record this world holds, on the one page
 				if !slices.Equal(got, want) {
-					t.Fatalf("trial %d, order %d, %q lists %d records, Eval allows %d\n got  %v\n want %v\n%s", trial, order, tok, len(got), len(want), got, want, text)
+					t.Fatalf("%s, order %d, %q lists %d records, Eval allows %d\n got  %v\n want %v\n%s", at(trial), order, tok, len(got), len(want), got, want, text)
 				}
 				if len(want) > 0 && len(want) < len(w.Recs) {
 					mixed++
@@ -102,7 +109,7 @@ func propAgrees(t *testing.T, store string, trials int) {
 						req := z0.Request{Resource: "item", Op: z0.OpGet, Actor: tok, Kind: kinds[tok], Anonymous: tok == "", At: time.Now()}
 						a, _ := ed.Eval(w.Cat, nil, req, decision.Credential{}, rec)
 						if code, _ := w.Call(tok, "GET", "/items/"+rec["id"].(string), ""); (code == 200) != a.Allow {
-							t.Fatalf("trial %d: a get of %v as %q answers %d, Eval allows %v\n%s", trial, rec["label"], tok, code, a.Allow, text)
+							t.Fatalf("%s: a get of %v as %q answers %d, Eval allows %v\n%s", at(trial), rec["label"], tok, code, a.Allow, text)
 						}
 					}
 				}
@@ -110,10 +117,10 @@ func propAgrees(t *testing.T, store string, trials int) {
 		}
 	}
 	if n := trials - used; n > trials/10 {
-		t.Fatalf("%d of %d documents were skipped as invalid: %v", n, trials, skipped)
+		t.Fatalf("%s: %d of %d documents were skipped as invalid: %v", at(trials), n, trials, skipped)
 	}
 	if used < trials/2 || mixed < trials || wr.allowed < trials || wr.denied < trials {
-		t.Fatalf("the draw is too thin: %d of %d documents valid, %d mixed answers", used, trials, mixed)
+		t.Fatalf("%s: the draw is too thin: %d of %d documents valid, %d mixed answers, %d writes allowed and %d denied", at(trials), used, trials, mixed, wr.allowed, wr.denied)
 	}
 	t.Logf("%s: %d documents, %d answers that keep some records and drop others, %d writes allowed and %d denied; skipped as invalid: %v", store, used, mixed, wr.allowed, wr.denied, skipped)
 }
@@ -174,7 +181,7 @@ func create(w *apptest.World, rng *rand.Rand) *item {
 
 // writesAgree asks the rule of a patch, a move, a delete and a batch of a patch, as each person, agent and service, on records of their own,
 // and compares the answer with Eval: a write is allowed when the rows allow the record before it and the record it leaves.
-func writesAgree(w *apptest.World, rng *rand.Rand, ed decision.Table, tally *writeTally, trial int, text string) {
+func writesAgree(w *apptest.World, rng *rand.Rand, ed decision.Table, tally *writeTally, at, text string) {
 	w.T.Helper()
 	merge := []string{"Content-Type", "application/merge-patch+json"}
 	for _, tok := range []string{"ann", "bob", "cat", "bot", "svc"} {
@@ -194,12 +201,12 @@ func writesAgree(w *apptest.World, rng *rand.Rand, ed decision.Table, tally *wri
 				}
 				a, err := ed.Eval(w.Cat, nil, req, decision.Credential{}, rec)
 				if err != nil {
-					w.T.Fatalf("trial %d: %v", trial, err)
+					w.T.Fatalf("%s: %v", at, err)
 				}
 				want = want && a.Allow
 			}
 			if got := code/100 == 2; got != want {
-				w.T.Fatalf("trial %d, %s as %q answers %d, Eval allows %v (writers %v)\n%s", trial, what, tok, code, want, it.writers, text)
+				w.T.Fatalf("%s, %s as %q answers %d, Eval allows %v (writers %v)\n%s", at, what, tok, code, want, it.writers, text)
 			}
 			if want {
 				tally.allowed++
