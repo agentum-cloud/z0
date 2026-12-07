@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -126,5 +127,48 @@ func TestAHookWriterCreateByAnAgentIsPending(t *testing.T) {
 				t.Errorf("%s rows %v, want one pending row", res, rows)
 			}
 		}
+	})
+}
+
+// Go-must 5 (spec F6): a replay of a create, and of an activate, under one Idempotency-Key answers the kept record, says it is a replay and
+// shows no value; the first answer of each is no-store and shows the value once.
+func TestAReplayOfACreateAndOfAnActivateIsMarkedAndHidesTheValue(t *testing.T) {
+	digestApp(t, func(t *testing.T, u string, store model.Store) {
+		asPerson := func(extra ...string) []string { return append(append([]string{}, person...), extra...) }
+		c, h, first := hdo(t, "POST", u+"/keys", `{"name":"a"}`, asPerson("Idempotency-Key", "c1")...)
+		val, _ := decode(t, first)["token"].(string)
+		if c != 201 || !keyShape.MatchString(val) || h.Get("Cache-Control") != "no-store" || h.Get("Idempotent-Replayed") != "" {
+			t.Fatalf("create: %d %v %s", c, h, first)
+		}
+		c, h, again := hdo(t, "POST", u+"/keys", `{"name":"a"}`, asPerson("Idempotency-Key", "c1")...)
+		if c != 201 || h.Get("Idempotent-Replayed") != "true" || strings.Contains(again, val) || strings.Contains(again, `"token"`) {
+			t.Errorf("create replay: %d %v %s, want 201, Idempotent-Replayed true and no value", c, h, again)
+		}
+
+		id, _ := pendingKey(t, u)
+		act := asPerson("Idempotency-Key", "a1", "If-Match", `"1"`)
+		c, h, first = hdo(t, "POST", u+"/keys/"+id+"/activate", "", act...)
+		val, _ = decode(t, first)["token"].(string)
+		if c != 200 || !keyShape.MatchString(val) || h.Get("Cache-Control") != "no-store" || h.Get("Idempotent-Replayed") != "" {
+			t.Fatalf("activate: %d %v %s, want 200, the value and no-store", c, h, first)
+		}
+		c, h, again = hdo(t, "POST", u+"/keys/"+id+"/activate", "", act...)
+		if c != 200 || h.Get("Idempotent-Replayed") != "true" || strings.Contains(again, val) || strings.Contains(again, `"token"`) {
+			t.Errorf("activate replay: %d %v %s, want 200, Idempotent-Replayed true and no value", c, h, again)
+		}
+		for _, r := range storedRows(t, store, "key") {
+			if r["id"] == id && r["token"] != model.DigestHex(val) {
+				t.Errorf("the replay changed the digest of the activated key: %v", r["token"])
+			}
+		}
+		_ = store.View(t.Context(), func(tx model.Tx) error {
+			for _, k := range []string{"c1", "a1"} {
+				row, ok, err := tx.LoadKey("ann", k, time.Time{})
+				if !ok || err != nil || strings.Contains(string(row.Value), val) || strings.Contains(string(row.Value), model.DigestHex(val)) {
+					t.Errorf("the kept answer %s (found %v, %v) holds the value or the digest: %s", k, ok, err, row.Value)
+				}
+			}
+			return nil
+		})
 	})
 }

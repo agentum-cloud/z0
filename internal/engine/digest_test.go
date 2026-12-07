@@ -5,6 +5,7 @@ package engine_test
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -151,4 +152,37 @@ func TestAPendingKeyWithNoStampIsNeverActivated(t *testing.T) {
 	if err != nil || h.Values() != nil {
 		t.Errorf("err %v values %v, want a plain not found and no value", err, h.Values())
 	}
+}
+
+// Go-must 10b (spec F6): an activate with no holder (a batch, a Writer, a flow) is refused, draws no value and stores nothing.
+func TestAnActivateWithNoHolderIsRefusedAndStoresNothing(t *testing.T) {
+	rs := digestResource()
+	st := memstore.New(rs...)
+	ann := model.WithActor(t.Context(), model.Actor{ID: "ann", Kind: model.KindPerson})
+	agent := model.WithActor(t.Context(), model.Actor{ID: "bot", Kind: model.KindAgent})
+	at := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
+	var id string
+	if err := st.Do(agent, func(tx model.Tx) error {
+		rec, err := engine.OpCreate(agent, tx, rs[0], model.Record{"name": "k"}, model.Stamp{At: at, By: "bot", Kind: model.KindAgent})
+		id, _ = rec["id"].(string)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	err := st.Do(ann, func(tx model.Tx) error {
+		_, found, err := engine.OpActivate(ann, tx, rs[0], id, nil, model.Stamp{At: at.Add(time.Hour), By: "ann", Kind: model.KindPerson}, 0)
+		if found {
+			t.Error("an activate with no holder found the record")
+		}
+		return err
+	})
+	if inv, ok := errors.AsType[*engine.Invalid](err); !ok || len(inv.Errs) != 1 || inv.Errs[0].Code != model.CodeGenerated {
+		t.Errorf("err %v, want the refusal generated", err)
+	}
+	_ = st.View(ann, func(tx model.Tx) error {
+		if rec, _, _ := tx.Get("key", id); rec["token"] != nil || rec["hint"] != nil || fmt.Sprint(rec["version"]) != "1" {
+			t.Errorf("a refused activate left %v", rec)
+		}
+		return nil
+	})
 }
