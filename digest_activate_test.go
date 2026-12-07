@@ -57,6 +57,28 @@ func TestAWriterCreateInsideAnActivateNeverFillsItsAnswer(t *testing.T) {
 	}
 }
 
+// LooseStatusKey has the activate move of a Digest resource on a status that is not Strict.
+type LooseStatusKey struct{ Schema }
+
+func (LooseStatusKey) Fields() []Field {
+	return []Field{String("name"), Enum("status").Values("pending", "active").Default("pending"), String("token").Digest("p_"), String("hint").HintOf("token", 6)}
+}
+func (LooseStatusKey) Moves() []Move {
+	return []Move{MoveTo("activate", "status", "active").From("pending")}
+}
+
+// Go-must: a service whose Digest resource declares the activate move on a status that is not Strict does not start: the exit is 1 and the
+// message names the field and says Strict (a PATCH of such a status would make a key active with no value).
+func TestAStatusThatIsNotStrictDoesNotAssemble(t *testing.T) {
+	if _, err := resources([]Interface{LooseStatusKey{}}); err == nil || !strings.Contains(err.Error(), "Strict") || !strings.Contains(err.Error(), `"status"`) {
+		t.Errorf("assembling a non-Strict status: %v, want a refusal that names the field and says Strict", err)
+	}
+	code, _, errs := do(t, envOf("Z0_STORE", "memory"), []Interface{LooseStatusKey{}})
+	if code != 1 || !strings.Contains(errs, "Strict") {
+		t.Errorf("starting it: exit %d %q, want exit 1 and the reason", code, errs)
+	}
+}
+
 // The table of this schema lets every request through (see digest_test.go).
 func init() {
 	rowsOf[reflect.TypeOf(ActivateWriter{})] = `[` + allowRow + `]`

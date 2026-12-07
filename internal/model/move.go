@@ -165,6 +165,9 @@ func (r Resource) checkMoves() (ps []*Problem) {
 			fault("%q is Immutable or Generated: no write changes it after the create", m.Field)
 			continue
 		}
+		if _, digest := r.DigestField(); digest && m.Name == ActivateMove && !f.Strict {
+			fault("%q must be Strict: the activate move makes the value of the key, and a PATCH could otherwise make the key active with none", m.Field)
+		}
 		in := func(v string) bool { return slices.Contains(f.Enum, v) }
 		if m.Any {
 			if anys[m.Field] {

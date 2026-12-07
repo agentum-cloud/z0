@@ -12,6 +12,31 @@ func digestField() Field {
 	return Field{Name: "token", Type: String, Digest: true, DigestPrefix: "p_", Secret: true, Unique: true, Optional: true, MaxLength: DigestLen}
 }
 
+// Go-must: the status a Digest resource's activate move changes is Strict, so that no PATCH makes a key active with no value; a status
+// that is not Strict is refused when the schema is made, with a message that says why. A move of another name on a plain Enum is not asked.
+func TestTheStatusOfAnActivateMoveIsStrict(t *testing.T) {
+	resource := func(strict bool, move string) Resource {
+		return Resource{Name: "key", Plural: "keys",
+			Fields: []Field{{Name: "name", Type: String}, {Name: "status", Type: String, Enum: []string{"pending", "active"}, Default: "pending", Strict: strict}, digestField()},
+			Moves:  []Move{{Name: move, Field: "status", To: "active", From: []string{"pending"}}}}
+	}
+	if err := ValidateAll(Link([]Resource{resource(true, ActivateMove)})); err != nil {
+		t.Fatalf("a Strict status with the activate move is refused: %v", err)
+	}
+	err := ValidateAll(Link([]Resource{resource(false, ActivateMove)}))
+	if err == nil || !strings.Contains(err.Error(), "Strict") || !strings.Contains(err.Error(), `"status"`) {
+		t.Errorf("a status that is not Strict: %v, want a refusal that says the field must be Strict", err)
+	}
+	if err := ValidateAll(Link([]Resource{resource(false, "approve")})); err != nil {
+		t.Errorf("another move on a status that is not Strict is refused: %v", err)
+	}
+	plain := resource(false, ActivateMove)
+	plain.Fields = plain.Fields[:2] // no Digest field: the name carries no rule
+	if err := ValidateAll(Link([]Resource{plain})); err != nil {
+		t.Errorf("a move named activate on a resource with no Digest field is refused: %v", err)
+	}
+}
+
 // Go-must: the stored form is a unique index on the field's own column, and the declarations that would show or change the value are refused.
 func TestADigestFieldIsDeclared(t *testing.T) {
 	ok := Resource{Name: "key", Plural: "keys", Fields: []Field{{Name: "name", Type: String}, digestField(), {Name: "hint", Type: String, Hint: "token", Optional: true, MaxLength: 6}}}
