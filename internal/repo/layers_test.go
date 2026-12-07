@@ -11,41 +11,15 @@ import (
 	"io"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/agentum-cloud/z0/internal/layerrule"
 )
 
-// pkgLayer is the table of the layers: the layer of each package of the module, by its directory ("." is the root package z0, the
-// facade that a user names). A package of the module that is not here fails the test; one that is here may import only a package of
-// a lower layer. internal/version is below layer 0 so that internal/mcp, which imports no other package of z0, may read the one
-// version string. cmd/z0 and the example are above the facade, and this package (it reads the whole module) above all.
-var pkgLayer = map[string]int{
-	"internal/version": -1, "internal/wirejson": -1, "internal/affected": 8, "internal/generate": 0, "internal/model": 0, "internal/engine": 1, "internal/condition": 1,
-	"internal/versionlife": 1, "internal/memstore": 2, "internal/postgres": 2, "internal/migrate": 2, "internal/decision": 2, "internal/flow": 2,
-	"internal/rest": 3, "internal/outbox": 3, "internal/explorer": 3, "internal/mcp": 0,
-	"internal/storetest": 4, ".": 5, "storagetest": 6, "lifecycle": 6,
-	"cmd/z0": 6, "examples/policy": 6, "internal/decision/fixture": 6, "internal/decision/apptest": 7, "internal/decision/apptest/company": 7, "internal/decision/apptest/prop": 8, "internal/repo": 8,
-}
-
-// leaves are the packages that no package imports but the facade (and tests): the stores and the migrations are chosen in one place,
-// run.go, so a package of the layer above them (rest, outbox) cannot reach for the one store it was not given.
-var leaves = []string{"internal/memstore", "internal/postgres", "internal/migrate"}
-
-// testMay lists, for a package, what its test files may import although it is of the same or a higher layer. The tests of the
-// stores run the shared suite (internal/storetest, above every store), from any package. The tests of internal/postgres make their tables
-// with the DDL of internal/migrate, a package of the same layer, and one test serves a handler over a store that fails. The tests of
-// the engine run its rules on the memory store, which no layer below the engine could give them.
-var testMay = map[string][]string{
-	"":                  {"internal/storetest", "storagetest"},
-	"internal/postgres": {"internal/migrate", "internal/rest"},
-	"internal/engine":   {"internal/memstore"},
-}
-
-func testMayImport(from, to string) bool {
-	return slices.Contains(testMay[""], to) || slices.Contains(testMay[from], to)
-}
+// The table of the layers (which package may import which) and the check of the imports of one package are in internal/layerrule, which
+// the vet tool of the repository (internal/z0vet, analyzer layers) reads too: this file applies the rule to what go list says.
 
 // listedPkg is what of go list -json is read: the package, its module and everything it imports, tests included.
 type listedPkg struct {
@@ -80,37 +54,18 @@ func listPackages(t *testing.T, dir string) []listedPkg {
 func checkImports(pkgs []listedPkg) []string {
 	var bad []string
 	for _, p := range pkgs {
-		rel := func(path string) string {
-			if path == p.Module.Path {
-				return "."
-			}
-			return strings.TrimPrefix(path, p.Module.Path+"/")
-		}
-		from := rel(p.ImportPath)
-		lf, ok := pkgLayer[from]
-		if !ok {
-			bad = append(bad, fmt.Sprintf("package %s is not in the layer table: add it to pkgLayer in internal/repo/layers_test.go", from))
-			continue
-		}
+		var imps []layerrule.Import
 		seen := map[string]bool{}
 		for i, list := range [][]string{p.Imports, p.TestImports, p.XTestImports} {
 			for _, imp := range list {
-				if !strings.HasPrefix(imp, p.Module.Path) || seen[imp] {
-					continue
-				}
-				seen[imp] = true
-				to := rel(imp)
-				// Only a test file may import what testMay allows; the package itself may not.
-				if i > 0 && testMayImport(from, to) {
-					continue
-				}
-				if i == 0 && from != "." && slices.Contains(leaves, to) {
-					bad = append(bad, fmt.Sprintf("package %s imports %s, a leaf: only the root package may import it", from, to))
-				}
-				if lt, ok := pkgLayer[to]; ok && lt >= lf && to != from {
-					bad = append(bad, fmt.Sprintf("package %s (layer %d) imports %s (layer %d)", from, lf, to, lt))
+				if strings.HasPrefix(imp, p.Module.Path) && !seen[imp] {
+					seen[imp] = true
+					imps = append(imps, layerrule.Import{To: layerrule.Rel(p.Module.Path, imp), Test: i > 0})
 				}
 			}
+		}
+		for _, pr := range layerrule.Check(layerrule.Rel(p.Module.Path, p.ImportPath), imps) {
+			bad = append(bad, pr.Msg)
 		}
 	}
 	sort.Strings(bad)
@@ -174,7 +129,7 @@ func TestAnImportThatGoesUpOrSidewaysIsFound(t *testing.T) {
 		{ImportPath: mod + "/internal/unlisted", Module: struct{ Path string }{mod}},
 	}
 	got := strings.Join(checkImports(pkgs), "\n")
-	want := "package internal/memstore (layer 2) imports internal/storetest (layer 4)\npackage internal/model (layer 0) imports internal/rest (layer 3)\npackage internal/postgres (layer 2) imports . (layer 5)\npackage internal/rest (layer 3) imports internal/explorer (layer 3)\npackage internal/rest imports internal/postgres, a leaf: only the root package may import it\npackage internal/unlisted is not in the layer table: add it to pkgLayer in internal/repo/layers_test.go"
+	want := "package internal/memstore (layer 2) imports internal/storetest (layer 4)\npackage internal/model (layer 0) imports internal/rest (layer 3)\npackage internal/postgres (layer 2) imports . (layer 5)\npackage internal/rest (layer 3) imports internal/explorer (layer 3)\npackage internal/rest imports internal/postgres, a leaf: only the root package may import it\npackage internal/unlisted is not in the layer table: add it to Layer in internal/layerrule/layerrule.go"
 	if got != want {
 		t.Fatalf("got\n%s\nwant\n%s", got, want)
 	}
