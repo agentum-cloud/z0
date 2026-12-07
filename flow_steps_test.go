@@ -84,7 +84,7 @@ func paidRefunds(w *flowWorld) (paid, all int) {
 // TestRefund50SkipsAndPays: a refund of 50 skips the hold (its `when` is FALSE) and the expire (an `all` with a FALSE conjunct and one that reads
 // the skipped hold is FALSE, not undetermined) and pays; one of 150 runs all four.
 func TestRefund50SkipsAndPays(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		fid, vid := w.flow("refund", defT(stepMk, stepHold, stepExpire, stepPayMk))
 		w.rows(fid)
@@ -118,7 +118,7 @@ func TestRefund50SkipsAndPays(t *testing.T) {
 // TestUndeterminedWhenIsIncident: a `when` that reads only a step that was skipped cannot be computed: the run is an incident (why: when), the
 // step has no row and does nothing.
 func TestUndeterminedWhenIsIncident(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		got := whys(t)
 		w := newFlowWorld(t, mk)
 		look := `{"stepId":"look","when":{"field":"$steps.hold.hs","eq":"open"},"operationId":"create_refund","requestBody":{"amount":3}}`
@@ -140,7 +140,7 @@ func TestUndeterminedWhenIsIncident(t *testing.T) {
 // TestValueReadingSkippedIsIncident: a parameter that reads a step that did not run cannot be sent: the run is an incident (why: value), nothing is
 // made.
 func TestValueReadingSkippedIsIncident(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		got := whys(t)
 		w := newFlowWorld(t, mk)
 		pay := `{"stepId":"pay","operationId":"pay_refund","parameters":{"id":"$steps.hold.hid"}}`
@@ -185,7 +185,7 @@ func evalWorld(t *testing.T, mk appMaker) (w *flowWorld, flowID, version string)
 
 // TestEvaluateDenyEndIsDone: the table says deny, so `end` is TRUE: the run is done, the payment never made, no incident; where it says allow the run pays.
 func TestEvaluateDenyEndIsDone(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w, fid, vid := evalWorld(t, mk)
 		run := w.startIn(map[string]any{"amount": 40}, fid, vid, "bob", "", "k40")
 		if s := w.ends(run); s != fl.RunDone {
@@ -209,7 +209,7 @@ func TestEvaluateDenyEndIsDone(t *testing.T) {
 
 // TestEvaluateStoresRowAndVersion: the step of a table keeps what its `outputs` ask, and the row that answered and the version of the table.
 func TestEvaluateStoresRowAndVersion(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w, fid, vid := evalWorld(t, mk)
 		run := w.startIn(map[string]any{"amount": 40}, fid, vid, "bob", "", "k40")
 		if s := w.ends(run); s != fl.RunDone {
@@ -226,7 +226,7 @@ func TestEvaluateStoresRowAndVersion(t *testing.T) {
 // TestEvaluateKeepsIdsOnly: the row of an evaluate step keeps the key of the row that answered and the id of the version, as strings, and nothing the
 // answer says of the table: a reader of flow_steps may not read the decisions.
 func TestEvaluateKeepsIdsOnly(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
 			if r.Method != "POST" || !strings.HasSuffix(r.URL.Path, "/evaluate") {
 				next.ServeHTTP(w, r)
@@ -262,7 +262,7 @@ func TestEvaluateKeepsIdsOnly(t *testing.T) {
 // TestSkipIsOneWrite: a step whose `when` is FALSE is written once, already skipped: where the second write of a skip never lands, the run still
 // goes on and the step is skipped.
 func TestSkipIsOneWrite(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
 			if r.Method == "PATCH" && strings.HasPrefix(r.URL.Path, "/flow_steps/") {
 				w.WriteHeader(http.StatusServiceUnavailable) // the crash after the first write
@@ -283,7 +283,7 @@ func TestSkipIsOneWrite(t *testing.T) {
 // TestARowThatExistsDecides: `when` is judged only for a step with no row; a row that is there (made when `when` was TRUE) is never judged again,
 // whatever `when` says now: the step is sent, not skipped.
 func TestARowThatExistsDecides(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		fid, vid := w.flow("refund", defT(stepHold))
 		w.rows(fid)
@@ -312,7 +312,7 @@ func TestARowThatExistsDecides(t *testing.T) {
 // by the version (412). That is the other runner being first: the step is answered, the drive reads the rows again, the run ends and the step was
 // sent once. (A delivery that lands late, with the test's drive or another delivery on the same run, makes this window real.)
 func TestTwoRunnersOneAnswer(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		fid, vid := w.flow("refund", defT(stepHold))
 		w.rows(fid)
@@ -371,7 +371,7 @@ func againDef(expect string) string {
 // TestExpectedConflictIsOutcome: the refund is answered already; the step lists move_refused, so the refusal is its normal outcome: the step is
 // failed with the code, the later `when` reads $steps.again.code, the run goes on and is done.
 func TestExpectedConflictIsOutcome(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		fid, vid := w.flow("escalate", againDef(`,"expect":["move_refused"]`))
 		w.rows(fid)
@@ -390,7 +390,7 @@ func TestExpectedConflictIsOutcome(t *testing.T) {
 func TestUnexpectedConflictIsIncident(t *testing.T) {
 	for name, expect := range map[string]string{"none": "", "another code": `,"expect":["unique_conflict"]`} {
 		t.Run(name, func(t *testing.T) {
-			onBothStores(t, func(t *testing.T, mk appMaker) {
+			onPostgres(t, func(t *testing.T, mk appMaker) {
 				w := newFlowWorld(t, mk)
 				fid, vid := w.flow("escalate", againDef(expect))
 				w.rows(fid)
@@ -408,7 +408,7 @@ func TestUnexpectedConflictIsIncident(t *testing.T) {
 
 // TestForbiddenNeverExpected: a 403 at the send is never a normal outcome, whatever the step lists: the run is an incident.
 func TestForbiddenNeverExpected(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		tapPay(t, http.StatusForbidden, "forbidden")
 		w := newFlowWorld(t, mk)
 		fid, vid := w.flow("escalate", defT(stepMk, `{"stepId":"again","operationId":"pay_refund","parameters":{"id":"$steps.mk.rid"},"expect":["move_refused","precondition_failed"]}`,

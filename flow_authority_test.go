@@ -226,7 +226,7 @@ func (c *payCalls) count() int { c.mu.Lock(); defer c.mu.Unlock(); return c.n }
 // no request the run makes: pay's $actor is the flow, $actor.via the starter, and the approver is nowhere in its chain. The laws: FlowAuthority
 // waker_not_in_run_request and person_approves_run_pays.
 func TestWakerNotPrincipal(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		var mu sync.Mutex
 		var seen []seenReq
@@ -286,7 +286,7 @@ func TestWakerNotPrincipal(t *testing.T) {
 // TestAgentCreatedPersonApprovedPaysOnce (scenario 18 as one run): an agent makes the chargeback, the run waits, a person approves, the pay row
 // reads approved_kind eq person, and pay is sent once, with the If-Match of the version read when the step's row was made.
 func TestAgentCreatedPersonApprovedPaysOnce(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		pays := tapPays(t)
 		w := newAuthWorld(t, mk)
@@ -319,7 +319,7 @@ func TestAgentCreatedPersonApprovedPaysOnce(t *testing.T) {
 // TestAgentSelfApprove403: the agent that made the chargeback may not approve it (a row), nor write the mark itself (the Hook): the answers are
 // refusals, the record is as it was, and the run still waits; a person's approval then pays.
 func TestAgentSelfApprove403(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		pays := tapPays(t)
 		w := newAuthWorld(t, mk)
@@ -353,7 +353,7 @@ func TestAgentSelfApprove403(t *testing.T) {
 // body says the mark is agent: a create or a patch that names the mark is refused, and the pay stays refused by the row: the run is an incident
 // and nothing was sent.
 func TestApprovedKindGenerated(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		pays := tapPays(t)
 		w := newAuthWorld(t, mk)
@@ -386,7 +386,7 @@ func TestApprovedKindGenerated(t *testing.T) {
 // record that is not there (FlowWait: a record that cannot be read is not found), the wait ends gone, the run is an incident and nothing is sent.
 // The code is wait_read_refused: the record is there, the account may not read it (a deleted one is wait_record_gone, the next test).
 func TestHiddenRecordIncident(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		pays := tapPays(t)
 		w := newAuthWorld(t, mk)
@@ -409,7 +409,7 @@ func TestHiddenRecordIncident(t *testing.T) {
 
 // TestDeletedRecordIncident: the chargeback is deleted while the run waits for it: the wait ends gone, the run is an incident, nothing is sent.
 func TestDeletedRecordIncident(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		pays := tapPays(t)
 		w := newAuthWorld(t, mk)
@@ -436,7 +436,7 @@ const noBotPays = `{"key":"no-bot-pays","when":{"all":[{"field":"$request.action
 // through BOTH, the agent and the person: a row that stops whoever acts through bot stops the flow's pay too. The same chargeback made by the person
 // is paid (the control, so the row is the only difference).
 func TestAgentForPersonStaysInTheRunChain(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		for _, c := range []struct{ maker, ends string }{{"ann:agent:bot", fl.RunIncident}, {"ann:person", fl.RunDone}} {
 			w := newAuthWorld(t, mk)
@@ -462,7 +462,7 @@ func TestAgentForPersonStaysInTheRunChain(t *testing.T) {
 // TestFlowStartedByFlowCarriesTheChain: flow A's write starts flow B. B's calls carry the whole chain: the agent that started A, the person it acted
 // for, and A: a row that stops the agent stops B's call (the row names B only so that the refusal is B's), and B's run keeps A as its starter.
 func TestFlowStartedByFlowCarriesTheChain(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		for _, c := range []struct{ maker, ends string }{{"ann:agent:bot", fl.RunIncident}, {"ann:person", fl.RunDone}} {
 			w := newAuthWorld(t, mk)
@@ -492,7 +492,7 @@ func TestFlowStartedByFlowCarriesTheChain(t *testing.T) {
 // TestFlowsThatStartEachOtherStopAtTheChainBound: flow A's write starts B and B's write starts A, with no end the definitions can see. Each run
 // adds its starter to the chain, and the run that would hold more than MaxChain ids is an incident when it is driven: nothing after it is made.
 func TestFlowsThatStartEachOtherStopAtTheChainBound(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		w := newAuthWorld(t, mk)
 		a, av := w.flow("a", `{"trigger":{"type":"chargeback.create"},"steps":[`+cbRemit1+`]}`)
@@ -535,7 +535,7 @@ func TestFlowsThatStartEachOtherStopAtTheChainBound(t *testing.T) {
 
 // TestManualStartKeepsTheStartersChain: an agent that starts a run by hand for a person (actor ann, via bot) leaves both in the run's chain.
 func TestManualStartKeepsTheStartersChain(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newAuthWorld(t, mk)
 		fid, vid := w.flow("hand", `{"trigger":{"type":"chargeback.create"},"steps":[{"stepId":"hold","delay":"1h"}]}`)
 		activate(t, w.app, "", Chargeback{}, chargebackRows(fid))
@@ -555,7 +555,7 @@ func TestManualStartKeepsTheStartersChain(t *testing.T) {
 // demands a direct login ($actor.direct true: the admin rows) must not admit it, whatever the empty chain looks like; the control row without the
 // condition admits it, so the condition is the only difference.
 func TestARunWithNoStarterIsNeverDirect(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		for _, c := range []struct{ name, cond, ends string }{{"direct", `,{"field":"$actor.direct","eq":true}`, fl.RunIncident}, {"any", ``, fl.RunDone}} {
 			w := newAuthWorld(t, mk)

@@ -236,3 +236,9 @@ func onBothStores(t *testing.T, test func(*testing.T, appMaker)) {
 	t.Run("memory", func(t *testing.T) { test(t, memoryApp) })
 	t.Run("postgres", func(t *testing.T) { test(t, postgresApp) })
 }
+
+// onPostgres runs a test on PostgreSQL only: the flow engine needs it (SERIALIZABLE, FOR SHARE and the outbox, which the memory store only
+// imitates), so the flow tests have no memory half. The subtest keeps the name "postgres" of onBothStores.
+func onPostgres(t *testing.T, test func(*testing.T, appMaker)) {
+	t.Run("postgres", func(t *testing.T) { test(t, postgresApp) })
+}

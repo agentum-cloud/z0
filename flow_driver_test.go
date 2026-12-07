@@ -178,7 +178,7 @@ func defOf(steps ...string) string { return `{"steps":[` + strings.Join(steps, "
 // starter is its Via. old -> new: p.Via != run -> p.Via != "bob"; p.OnBehalfOf != "bob" is gone (no such field); len(p.Claims) != 2 -> the claims are
 // token_kind and run_id.
 func TestARunActsAsItsFlowForItsStarter(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		var mu sync.Mutex
 		var seen []Request
 		var principals []Principal
@@ -222,7 +222,7 @@ func TestARunActsAsItsFlowForItsStarter(t *testing.T) {
 // TA2 (old TestAFlowHoldsOnlyWhatARowNamesItFor) and TestNoRowIs403ThenIncident: a flow holds nothing until a row names its id; the call the rules
 // refuse has no step row, the run is an incident and nothing was made.
 func TestAFlowHoldsOnlyWhatARowNamesItFor(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		w.rows("")
 		fid, vid := w.flow("refund", defOf(mkStep))
@@ -241,7 +241,7 @@ func TestAFlowHoldsOnlyWhatARowNamesItFor(t *testing.T) {
 
 // TA3 (old TestThePublisherPlaysNoPart): what the run may do is what the rows name its flow for, whoever published its version.
 func TestThePublisherPlaysNoPart(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		fid, vid := w.flow("refund", defOf(mkStep))
 		activate(w.t, w.app, "", Refund{}, `[{"key":"flow","when":{"field":"$actor.id","eq":"`+fid+`"},"then":{"effect":"allow"}},`+
@@ -258,7 +258,7 @@ func TestThePublisherPlaysNoPart(t *testing.T) {
 
 // TA4 (old TestTheGrantFollowsTheIdNotTheName): a renamed flow keeps its rows; a flow made again under the name has none.
 func TestTheGrantFollowsTheIdNotTheName(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		fid, vid := w.flow("refund", defOf(mkStep))
 		w.rows(fid)
@@ -279,7 +279,7 @@ func TestTheGrantFollowsTheIdNotTheName(t *testing.T) {
 // TestRefusalIsIncidentStepsKept: a call the api refuses (the refund is paid already) is kept on its step as status, code and field codes, never
 // the sentence; the run is an incident and the steps before it stay.
 func TestRefusalIsIncidentStepsKept(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		paid := w.make("/refunds", `{"amount":40}`)
 		_, h, _ := hdo(t, "GET", w.base+"/refunds/"+paid, "")
@@ -317,7 +317,7 @@ func tap(t *testing.T, f func(next http.Handler, w http.ResponseWriter, r *http.
 // TestUnknownOutcomeResendsSameKey: a send whose answer is lost (the effect landed, the caller was told 503) is sent again under the same
 // Idempotency-Key: one refund, and the run goes on.
 func TestUnknownOutcomeResendsSameKey(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		var mu sync.Mutex
 		var keys []string
 		var lost bool
@@ -361,7 +361,7 @@ func TestUnknownOutcomeResendsSameKey(t *testing.T) {
 // TestDelaySurvivesRestart: the row of a delay step is its timer, made once by whichever runner first reaches it: a second runner (another
 // delivery of the run, as after a restart) finds it and waits for the same instant; the run ends once, after the delay.
 func TestDelaySurvivesRestart(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		fid, vid := w.flow("refund", defOf(delayed, mkStep))
 		w.rows(fid)
@@ -394,7 +394,7 @@ func TestDelaySurvivesRestart(t *testing.T) {
 // flow is live for a record a second trigger makes none, and a newer version that is activated meanwhile changes nothing; a flow that turned the
 // option off has a run for each trigger.
 func TestOneRunPerRecordIsCopiedAndASecondTriggerIsSkipped(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		const rec = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
 		fid, v1 := w.flow("one", defOf(`{"stepId":"hold","delay":"1h"}`))
@@ -459,7 +459,7 @@ const stubReads = `{"key":"read","when":{"field":"$request.action","in":["get","
 // as the core: its rows ask the flow's id and its Outer is the request of the move that hook belongs to. Where the rows of the stub name the flow the
 // run pays; where they do not, the hook's write is refused, the move is rolled back and the step keeps the refusal.
 func TestAHooksWriteInAStepIsJudgedAsTheFlow(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		var mu sync.Mutex
 		var seen []Request
 		a, ts := mk(t, []Interface{Bill{}, Stub{}}, owned, withOpenFlowRules(), asAnnUnlessOwner, withSpy("stub", func(_ context.Context, req Request) {
@@ -519,7 +519,7 @@ func TestAHooksWriteInAStepIsJudgedAsTheFlow(t *testing.T) {
 // TestTheKeyWindowEndsInOutcomeUnknown: a send whose answer never comes is sent again under the same key only inside the window the receiving app
 // remembers the key (flowKeyWindow, shortened here); past it the step is failed `outcome_unknown` and the run is an incident: a person decides.
 func TestTheKeyWindowEndsInOutcomeUnknown(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		var mu sync.Mutex
 		var keys []string
 		flowPoll.Set(40 * time.Millisecond)
@@ -569,7 +569,7 @@ func TestTheKeyWindowEndsInOutcomeUnknown(t *testing.T) {
 
 // TestRetiredVersionFinishes: a run keeps the version it started with, though a newer one is active (and it retired its own) meanwhile.
 func TestRetiredVersionFinishes(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		fid, v1 := w.flow("refund", defOf(delayed, mkStep))
 		w.rows(fid)

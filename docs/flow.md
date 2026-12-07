@@ -7,6 +7,8 @@ same version, same outputs of the steps before.
 
 Flows are part of core (Experimental, [stability.md](stability.md)). This page is what the release has; "15.9" marks what comes next.
 
+**The flow engine needs PostgreSQL: the in-memory store does not run flows.** The engine relies on SERIALIZABLE writes, a row lock inside them and the outbox, which the in-memory store only imitates.
+
 ## The five resources
 
 | Resource | What it is |

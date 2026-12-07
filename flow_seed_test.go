@@ -13,7 +13,7 @@ import (
 // versions, activates one, starts a run by hand and reads runs, steps and waits, and writes the last two never; anyone else is refused on every road;
 // an app with no decision tables (no owner, no seed) has all five closed, the owner of the other app included.
 func TestFlowSeedOpens(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		_, ts := mk(t, []Interface{Chargeback{}}, owned, asTestActor) // no withOpenFlowRules: the flow tables are the core seed's alone
 		as := func(who, method, path, body string, h ...string) (int, string) {
 			code, _, b := hdo(t, method, ts.URL+path, body, append([]string{"X-Test-Actor", who}, h...)...)
