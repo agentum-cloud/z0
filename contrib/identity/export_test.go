@@ -72,9 +72,16 @@ var AdminURL = adminURL
 
 // CountKeyDraws counts the private keys drawn until the test ends (a test that calls it is not parallel).
 func CountKeyDraws(t interface{ Cleanup(func()) }) *atomic.Int64 {
-	n, was := new(atomic.Int64), generateKey
-	generateKey = func(alg string) (*jose.Private, error) { n.Add(1); return was(alg) }
-	t.Cleanup(func() { generateKey = was })
+	n, was := new(atomic.Int64), drawKey.Load()
+	count := func(alg string) (*jose.Private, error) {
+		n.Add(1)
+		if was != nil {
+			return (*was)(alg)
+		}
+		return jose.Generate(alg)
+	}
+	drawKey.Store(&count)
+	t.Cleanup(func() { drawKey.Store(was) })
 	return n
 }
 

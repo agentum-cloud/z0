@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -264,8 +265,17 @@ func (m *Module) algs() []string { return m.opt.algs }
 // insertKey writes a new key row in tx. The private key is sealed before the transaction (it can run many times).
 type keyRow struct{ kid, alg, jwk, sealed, status string }
 
-// generateKey draws a new private key; a test counts the draws through it.
-var generateKey = jose.Generate
+// drawKey, when a test stores a function in it, draws the private keys in place of jose.Generate (a test counts the draws through it).
+// Atomic: the requests of a module another test started go on drawing.
+var drawKey atomic.Pointer[func(alg string) (*jose.Private, error)]
+
+// generateKey draws a new private key.
+func generateKey(alg string) (*jose.Private, error) {
+	if f := drawKey.Load(); f != nil {
+		return (*f)(alg)
+	}
+	return jose.Generate(alg)
+}
 
 func (m *Module) newRow(alg, status string) (keyRow, error) {
 	p, err := generateKey(alg)
