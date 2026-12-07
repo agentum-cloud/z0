@@ -45,14 +45,14 @@ var fakePkgs = []Pkg{
 	pkg("internal/model", nil, nil, nil),
 	pkg("internal/engine", []string{"internal/model"}, nil, nil),
 	pkg("internal/rest", []string{"internal/engine", "internal/model"}, nil, nil),
-	pkg("internal/storetest", []string{"internal/engine", "internal/model"}, nil, nil),
+	embeds(pkg("internal/storetest", []string{"internal/engine", "internal/model"}, nil, nil), "internal/storetest/testdata/f.sql"),
 	pkg("internal/memstore", []string{"internal/engine", "internal/model"}, []string{"internal/storetest"}, nil),
-	pkg("internal/postgres", []string{"internal/engine", "internal/model"}, nil, nil),
+	embeds(pkg("internal/postgres", []string{"internal/engine", "internal/model"}, nil, nil), "internal/postgres/q.sql"),
 	pkg("internal/migrate", []string{"internal/model"}, nil, nil),
 	pkg("internal/generate", []string{"internal/model"}, nil, nil),
 	pkg("internal/mcp", []string{"internal/model", "internal/engine"}, nil, []string{"internal/storetest"}),
 	pkg("internal/outbox", []string{"internal/model"}, nil, nil),
-	pkg("internal/explorer", nil, nil, nil),
+	embeds(pkg("internal/explorer", nil, nil, nil), "internal/explorer/e.html"),
 	pkg("internal/affected", nil, nil, nil),
 	pkg("internal/probe", nil, []string{"internal/storetest"}, nil),  // imports nothing, its tests import the suite
 	pkg("internal/xprobe", nil, nil, []string{"internal/storetest"}), // the same through an external test
@@ -61,9 +61,15 @@ var fakePkgs = []Pkg{
 	pkg("internal/repo", []string{".", "internal/rest", "internal/engine", "internal/model", "internal/postgres", "internal/memstore", "internal/explorer"}, nil, nil),
 }
 
+// embeds marks files (relative to the root of the repository) that the code of p embeds.
+func embeds(p Pkg, files ...string) Pkg {
+	p.EmbedFiles = files
+	return p
+}
+
 var fakeMods = []Mod{
 	{Dir: "contrib/oidc", Deps: []string{".", "internal/rest", "internal/engine", "internal/model", "internal/postgres", "internal/explorer"}},
-	{Dir: "contrib/identity", Deps: []string{".", "internal/rest", "internal/engine", "internal/model", "internal/postgres", "internal/explorer"}},
+	{Dir: "contrib/identity", Deps: []string{".", "internal/rest", "internal/engine", "internal/model", "internal/postgres", "internal/explorer"}, Embed: []string{"contrib/identity/migrations/1.sql"}},
 	{Dir: "examples/identity", Deps: []string{".", "contrib/identity", "internal/rest", "internal/engine", "internal/model", "internal/postgres", "internal/explorer"}},
 }
 
@@ -97,7 +103,8 @@ func TestSelect(t *testing.T) {
 		{"testdata of internal/repo", "internal/repo/testdata/api.txt", ". internal/engine internal/explorer internal/memstore internal/outbox internal/postgres internal/storetest internal/probe internal/xprobe", ""},
 		{"a file at the root", "app.go", "internal/engine internal/explorer internal/memstore internal/outbox internal/postgres internal/storetest internal/probe internal/xprobe", allMods},
 		{"identity: itself, its example, internal/repo and rest (it parses the Go of the tree)", "contrib/identity/account.go", "internal/affected internal/engine internal/explorer internal/generate internal/mcp internal/memstore internal/migrate internal/model internal/outbox internal/postgres internal/storetest . cmd/z0 internal/probe internal/xprobe", "contrib/identity examples/identity"},
-		{"a test file of a module does not run rest", "contrib/identity/account_test.go", "internal/affected internal/engine internal/explorer internal/generate internal/mcp internal/memstore internal/migrate internal/model internal/outbox internal/postgres internal/rest internal/storetest . cmd/z0 internal/probe internal/xprobe", "contrib/identity examples/identity"},
+		{"a test file of a module runs that module only: not rest, not the modules that import it", "contrib/identity/account_test.go", "internal/affected internal/engine internal/explorer internal/generate internal/mcp internal/memstore internal/migrate internal/model internal/outbox internal/postgres internal/rest internal/storetest . cmd/z0 internal/probe internal/xprobe", "contrib/identity"},
+		{"a file of a module that its code does not embed runs that module only", "contrib/identity/notes.md", "internal/affected internal/engine internal/explorer internal/generate internal/mcp internal/memstore internal/migrate internal/model internal/outbox internal/postgres internal/rest internal/storetest . cmd/z0 internal/probe internal/xprobe", "contrib/identity"},
 		{"a migration of the module", "contrib/identity/migrations/1.sql", "internal/affected internal/engine internal/explorer internal/generate internal/mcp internal/memstore internal/migrate internal/model internal/outbox internal/postgres internal/rest internal/storetest . cmd/z0 internal/probe internal/xprobe", "contrib/identity examples/identity"},
 		{"the example alone", "examples/identity/e2e_test.go", "internal/affected internal/engine internal/explorer internal/generate internal/mcp internal/memstore internal/migrate internal/model internal/outbox internal/postgres internal/rest internal/storetest . cmd/z0 internal/probe internal/xprobe", "examples/identity"},
 		{"identity runs cmd/z0 generate", "cmd/z0/main.go", ". internal/engine internal/explorer internal/memstore internal/outbox internal/postgres internal/storetest internal/probe internal/xprobe", "contrib/identity"},
@@ -109,22 +116,57 @@ func TestSelect(t *testing.T) {
 		{"the gate", "bin/check", "", allMods},
 		{"a compose file", "examples/identity/compose.yaml", "", allMods},
 		{"the lint config (read by every module)", ".golangci.yml", "", allMods},
+		{"the lint config in its other spellings", ".golangci.yaml", "", allMods},
+		{"go.work", "go.work", "", allMods},
+		{"go.work.sum", "go.work.sum", "", allMods},
+		{"a test file at the root reads the tree readers and no module", "allow_test.go", "internal/engine internal/explorer internal/memstore internal/outbox internal/postgres internal/storetest internal/probe internal/xprobe", ""},
+		{"the README of the root runs no module", "README.md", "internal/engine internal/explorer internal/memstore internal/outbox internal/postgres internal/storetest internal/probe internal/xprobe", ""},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			runP, skipP, runM, skipM := Select(strings.Fields(c.changed), fakePkgs, fakeMods)
-			want := strings.Fields(c.skipPkgs)
-			slices.Sort(want)
-			if got := rels(skipP); !slices.Equal(got, want) {
-				t.Errorf("skipped packages: got %v, want %v (ran %v)", got, want, rels(runP))
-			}
-			if len(runP)+len(skipP) != len(fakePkgs) || len(runM)+len(skipM) != len(fakeMods) {
-				t.Errorf("run and skip do not add up: %d+%d packages, %d+%d modules", len(runP), len(skipP), len(runM), len(skipM))
-			}
-			slices.Sort(runM)
-			if w := strings.Fields(c.runMods); !slices.Equal(runM, w) {
-				t.Errorf("modules run: got %v, want %v", runM, w)
-			}
-		})
+		t.Run(c.name, func(t *testing.T) { checkSelect(t, fakePkgs, c.changed, c.skipPkgs, c.runMods) })
+	}
+}
+
+func checkSelect(t *testing.T, pkgs []Pkg, changed, skipPkgs, runMods string) {
+	t.Helper()
+	runP, skipP, runM, skipM := Select(strings.Fields(changed), pkgs, fakeMods)
+	want := strings.Fields(skipPkgs)
+	slices.Sort(want)
+	if got := rels(skipP); !slices.Equal(got, want) {
+		t.Errorf("skipped packages: got %v, want %v (ran %v)", got, want, rels(runP))
+	}
+	if len(runP)+len(skipP) != len(pkgs) || len(runM)+len(skipM) != len(fakeMods) {
+		t.Errorf("run and skip do not add up: %d+%d packages, %d+%d modules", len(runP), len(skipP), len(runM), len(skipM))
+	}
+	slices.Sort(runM)
+	if w := strings.Fields(runMods); !slices.Equal(runM, w) {
+		t.Errorf("modules run: got %v, want %v", runM, w)
+	}
+}
+
+// TestSelectNonCode: a test file, a file under testdata and a file that no code embeds is read by the tests of its own package and
+// of the tree readers only, so its importers and the nested modules do not run; a file that the code embeds, or any code, still does.
+// internal/host imports the root and the engine and is no tree reader.
+func TestSelectNonCode(t *testing.T) {
+	pkgs := append(slices.Clone(fakePkgs), pkg("internal/host", []string{".", "internal/rest", "internal/engine", "internal/model", "internal/postgres", "internal/memstore", "internal/migrate", "internal/generate", "internal/mcp", "internal/outbox", "internal/explorer"}, nil, nil))
+	const (
+		rootOnly = "internal/engine internal/explorer internal/memstore internal/outbox internal/postgres internal/storetest internal/probe internal/xprobe internal/host"
+		allMods  = "contrib/identity contrib/oidc examples/identity"
+	)
+	for _, c := range []struct{ name, changed, skipPkgs, runMods string }{
+		{"a test file at the root", "allow_test.go", rootOnly, ""},
+		{"a document", "docs/policy.md", rootOnly, ""},
+		{"the README of the root", "README.md", rootOnly, ""},
+		{"testdata of a package: itself and the readers", "internal/postgres/testdata/x.sql", "internal/engine internal/explorer internal/memstore internal/outbox internal/storetest internal/probe internal/xprobe . internal/host", ""},
+		{"a file of a package that its code does not embed", "internal/postgres/q2.sql", "internal/engine internal/explorer internal/memstore internal/outbox internal/storetest internal/probe internal/xprobe . internal/host", ""},
+		{"a test file of a package", "internal/engine/x_test.go", "internal/explorer internal/memstore internal/outbox internal/postgres internal/storetest internal/probe internal/xprobe . internal/host", ""},
+		{"a Go file under testdata is no code", "internal/engine/testdata/g.go", "internal/explorer internal/memstore internal/outbox internal/postgres internal/storetest internal/probe internal/xprobe . internal/host", ""},
+		{"testdata that the code embeds is code: the importers and the tests that import it run", "internal/storetest/testdata/f.sql", "internal/engine internal/explorer internal/outbox internal/postgres . internal/host", ""},
+		{"an embedded file of the root-module reaches the modules that import its package", "internal/explorer/e.html", "internal/engine internal/memstore internal/outbox internal/postgres internal/storetest internal/probe internal/xprobe", allMods},
+		{"code of the root is as before", "options.go", "internal/engine internal/explorer internal/memstore internal/outbox internal/postgres internal/storetest internal/probe internal/xprobe", allMods},
+		{"code of a package is as before", "internal/engine/x.go", "internal/explorer internal/outbox", allMods},
+		{"an assembly file counts as code", "internal/engine/asm_amd64.s", "internal/explorer internal/outbox", allMods},
+	} {
+		t.Run(c.name, func(t *testing.T) { checkSelect(t, pkgs, c.changed, c.skipPkgs, c.runMods) })
 	}
 }
 
