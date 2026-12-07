@@ -96,7 +96,7 @@ func doApp(t *testing.T, opts ...Option) (*App, *pgxpool.Pool) {
 	doSeen.lines, doSeen.inHook, doSeen.asked = nil, nil, nil
 	doSeen.mu.Unlock()
 	u := scratch(t)
-	schemas := []Interface{DoNote{}, DoLine{}}
+	schemas := []Interface{DoNote{}, DoLine{}, DoKey{}}
 	var out, errs syncBuffer
 	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &out, &errs, schemas, append(allowAllSeed(schemas), opts...)...); code != 0 {
 		t.Fatalf("ddl: %d %s", code, errs.String())
