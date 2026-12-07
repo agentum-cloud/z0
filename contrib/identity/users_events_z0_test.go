@@ -5,6 +5,7 @@ package identity_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -494,6 +495,43 @@ func TestSignupMatchReadsNullField(t *testing.T) {
 	}
 	if null.Load() != 2 || set.Load() != 0 {
 		t.Errorf("the Match saw the NULL fields as nil %d times and a value %d times, want 2 and 0 (the new and the taken)", null.Load(), set.Load())
+	}
+}
+
+// The structural test of the sign-up's pad: whatever field a Match may read, the made-up user of a taken address has the KEYS of the real one of
+// a new address, and a value of the same KIND for each (a string, a number, a bool), the values apart. A field the real row has and the pad lacks
+// (a system stamp, a column the INSERT sets), or the reverse, fails here, so no Match can tell the two by the presence of a field.
+func TestSignupPadHasTheShapeOfTheRealRow(t *testing.T) {
+	t.Parallel()
+	ev := &userEvents{}
+	r := eventRig(t, ev, nil)
+	body := `{"email":"ann@example.com","password":"my own password 1"}`
+	for _, what := range []string{"a new address", "a taken address"} {
+		if c, out, _ := r.do(t, "POST", "/auth/signup", "", body); c != 202 {
+			t.Fatalf("%s answered %d %v", what, c, out)
+		}
+	}
+	ev.mu.Lock()
+	defer ev.mu.Unlock()
+	if len(ev.reqs) != 2 {
+		t.Fatalf("the handler was asked %d times, want 2 (the new address and the taken one)", len(ev.reqs))
+	}
+	real, pad := ev.reqs[0], ev.reqs[1]
+	kind := func(v any) string { return fmt.Sprintf("%T", v) }
+	for k, v := range real.New {
+		if p, has := pad.New[k]; !has {
+			t.Errorf("the real user has the key %q (%s), the pad has none", k, kind(v))
+		} else if kind(p) != kind(v) {
+			t.Errorf("the key %q is a %s in the real user and a %s in the pad", k, kind(v), kind(p))
+		}
+	}
+	for k, v := range pad.New {
+		if _, has := real.New[k]; !has {
+			t.Errorf("the pad has the key %q (%s), the real user has none", k, kind(v))
+		}
+	}
+	if real.Resource != pad.Resource || real.Op != pad.Op || real.Kind != pad.Kind || real.Via != pad.Via || real.Anonymous != pad.Anonymous || real.Internal != pad.Internal || real.Move != pad.Move || (real.Old == nil) != (pad.Old == nil) || (real.Actor == "") != (pad.Actor == "") {
+		t.Errorf("the requests differ beyond their values: real %+v, pad %+v", real, pad)
 	}
 }
 
