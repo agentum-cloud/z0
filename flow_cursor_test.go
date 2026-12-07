@@ -33,7 +33,7 @@ func TestCursorNeverBeforeActivation(t *testing.T) {
 			w := newAtWorld(t, mk)
 			fid, _, began := w.scheduled("schedule-at", hourly)
 			activate(t, w.app, "", Receipt{}, invoiceRows(fid))
-			w.rewind(fid, began.Add(-48*time.Hour)) // the schedule wrote no cursor: this is one an earlier `at` scan left, two days back
+			w.rewind(fid, began.Add(-48*time.Hour))                // the schedule wrote no cursor: this is one an earlier `at` scan left, two days back
 			w.invoice("due_at", time.Now().Add(-24*time.Hour), "") // due a day before the activation, after the cursor
 			v2 := w.make("/flow_versions", `{"flow_id":"`+fid+`","definition":`+trigDef(atTrigger("due_at", ""), "1h")+`}`)
 			w.setNow(time.Now())
