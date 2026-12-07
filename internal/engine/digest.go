@@ -43,14 +43,15 @@ func mint(r model.Resource, d model.Field, rec model.Record, a model.Actor, h *m
 	return rec, true, nil
 }
 
-// refusedActivate says err is the answer "no" of the Hook or the rule to the activate a create is (a refusal of the Hook, a Hook that
-// leaves it to the rule, a refusal of the rule or a scope the token lacks): the create then stands, pending. Another error is not an answer.
+// refusedActivate says err is the answer "no" of the Hook or the rule to the activate a create is (an error the Hook returned, a Hook that
+// leaves it to the rule, a refusal of the rule or a scope the token lacks): the create then stands, pending. Another error is not an answer:
+// a panic of the Hook or a refusal of its Writer (HookRefusal.fault) fails the create, as it fails the route's activate.
 func refusedActivate(ctx context.Context, op model.Op, err error) bool {
 	if errors.Is(err, errAsTheRule) {
 		return true
 	}
-	if _, refused := errors.AsType[*HookRefusal](err); refused {
-		return true
+	if h, refused := errors.AsType[*HookRefusal](err); refused {
+		return !h.fault
 	}
 	ref, refused := errors.AsType[*model.Refusal](err)
 	if refused && ref.Cause != nil {
@@ -67,10 +68,10 @@ func refusedActivate(ctx context.Context, op model.Op, err error) bool {
 // the Hook asked for are dropped: ok is false. A record the Hook leaves in no legal step, and an error of the database, are returned.
 func activatedAtCreate(ctx context.Context, tx model.Tx, r model.Resource, d model.Field, pending model.Record, h *model.Holder) (rec model.Record, ok bool, err error) {
 	if q, _ := ctx.Value(queueKey{}).(*queue); q != nil {
-		n := len(q.runs)
+		n, seen, total := len(q.runs), maps.Clone(q.chain.seen), q.chain.total
 		defer func() {
-			if !ok {
-				q.runs = q.runs[:n]
+			if !ok { // the writes of this call never run: they no more count as written, or against the bound, for a later write of the chain
+				q.runs, q.chain.seen, q.chain.total = q.runs[:n], seen, total
 			}
 		}()
 	}

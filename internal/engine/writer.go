@@ -71,7 +71,7 @@ func (w *hookWriter) close() {
 
 func (w *hookWriter) refuse(msg string, args ...any) error {
 	slog.ErrorContext(w.ctx, "z0: "+msg, args...)
-	w.fault = &HookRefusal{Msg: msg}
+	w.fault = &HookRefusal{Msg: msg, fault: true}
 	return w.fault
 }
 

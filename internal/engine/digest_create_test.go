@@ -23,6 +23,8 @@ type createFixture struct {
 	store model.Store
 	asked []string     // "<op>/<move>" of every question of the rule
 	scope []model.Cond // the conditions the rule puts on the move activate
+
+	noteHook model.Hook // the Hook of the resource "note", when set
 }
 
 func newCreateFixture(t *testing.T, status bool, denyActivate bool, hook model.Hook) *createFixture {
@@ -50,6 +52,12 @@ func newCreateFixture(t *testing.T, status bool, denyActivate bool, hook model.H
 			return model.Allow(), nil
 		}}
 	note := model.Resource{Name: "note", Plural: "notes", Fields: []model.Field{{Name: "n", Type: model.String, Optional: true}},
+		Hook: func(ctx context.Context, req model.Request, rec map[string]any) error {
+			if f.noteHook != nil {
+				return f.noteHook(ctx, req, rec)
+			}
+			return nil
+		},
 		Policy: func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Allow(), nil }}
 	rs, err := model.EnableOutbox(model.Link([]model.Resource{r, note}), []model.OutboxHandler{{Name: "h"}})
 	if err != nil {
@@ -250,6 +258,49 @@ func TestTheWritesOfARefusedActivateAreDropped(t *testing.T) {
 				return nil
 			})
 		})
+	}
+}
+
+// Go-must: the writes of a refused activate no more count as written: a later write of the same chain (here the Hook of a note the create
+// asked for) may write the record the dropped write was to write, and it is stored.
+func TestTheRecordOfADroppedWriteMayBeWrittenLater(t *testing.T) {
+	dup := model.NewID()
+	hook := func(ctx context.Context, req model.Request, _ map[string]any) error {
+		w := model.WriterFrom(ctx)
+		switch {
+		case req.Move == model.ActivateMove:
+			if _, err := w.Create("note", map[string]any{"id": dup, "n": "dropped"}); err != nil {
+				return err
+			}
+			return errors.New("no")
+		case req.Op == model.OpCreate:
+			_, err := w.Create("note", map[string]any{"n": "trigger"})
+			return err
+		}
+		return nil
+	}
+	f := newCreateFixture(t, true, false, hook)
+	f.noteHook = func(ctx context.Context, _ model.Request, rec map[string]any) error {
+		if rec["n"] != "trigger" {
+			return nil
+		}
+		_, err := model.WriterFrom(ctx).Create("note", map[string]any{"id": dup, "n": "later"})
+		return err
+	}
+	if _, value, err := f.create(time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)); err != nil || value != "" {
+		t.Fatalf("value %q err %v, want a pending key", value, err)
+	}
+	var got []string
+	_ = f.store.View(t.Context(), func(tx model.Tx) error {
+		rows, _ := tx.List("note", model.Query{Limit: 10})
+		for _, r := range rows {
+			got = append(got, r["n"].(string))
+		}
+		return nil
+	})
+	slices.Sort(got)
+	if want := []string{"later", "trigger"}; !slices.Equal(got, want) {
+		t.Errorf("notes %v, want %v", got, want)
 	}
 }
 

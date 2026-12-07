@@ -25,6 +25,9 @@ type HookRefusal struct {
 	Errs []model.FieldError
 	// Stale: the hook returned model.ErrStale, so the answer is a 409; in every other way it is a refusal of the hook.
 	Stale bool
+	// fault: the hook did not answer: it panicked, or its Writer refused a write (the hook's error is then the engine's). A create that asks
+	// the hook the activate (activatedAtCreate) takes only an answer of the hook as "no".
+	fault bool
 }
 
 // Is makes a stale refusal match model.ErrStale.
@@ -169,7 +172,7 @@ func callHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Requ
 		}
 		if p := recover(); p != nil {
 			slog.ErrorContext(ctx, "z0: the hook panicked", "resource", r.Name, "op", req.Op, "panic_type", fmt.Sprintf("%T", p)) // the type, never the value, which may hold the app's data
-			err = &HookRefusal{Msg: "the hook failed"}
+			err = &HookRefusal{Msg: "the hook failed", fault: true}
 		}
 		if hr.rd.dbErr != nil {
 			err = hr.rd.dbErr
