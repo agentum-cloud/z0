@@ -131,6 +131,15 @@ func (p *prober) denies(ctx context.Context, r model.Resource, op model.Op, old 
 	// ponytail: an Exists of the scope is one read of the transaction for each record of a page, shared by its controls (memoTx);
 	// judge a page as one SQL (id IN (page) AND scope) when a measure shows it.
 	req := request(ctx, r, op)
+	if d, digest := r.DigestField(); digest && string(op) == model.ActivateMove && old != nil {
+		// the activate of a Digest resource is for a chain of persons, on a pending record in its window: the write is 403 or not found for any other
+		if !model.ActorFrom(ctx).Persons() || old[d.Name] != nil || !model.InWindow(old, req.At) {
+			return true, nil
+		}
+		if _, declared := r.MoveByName(model.ActivateMove); !declared { // no field to derive it from: asked as the write asks it, a patch that is the move activate
+			req.Op, req.Move, rec = model.OpPatch, model.ActivateMove, maps.Clone(old)
+		}
+	}
 	if m, ok := r.MoveByName(string(op)); ok && old != nil { // a move is asked as the write would: a patch that makes it, its input left out
 		req.Op, req.Move = model.OpPatch, m.Name
 		rec = maps.Clone(old)

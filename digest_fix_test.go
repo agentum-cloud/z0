@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -134,6 +135,67 @@ func TestABodyThatNamesTheClockTheDigestOrTheHintIsRefusedOnEveryWrite(t *testin
 		}
 		if c, got := send(t, "POST", u+"/keys/"+pending+"/activate", `{}`, "", append(person, "If-Match", `"1"`)...); c != 200 || !strings.Contains(got, `"token"`) {
 			t.Errorf("activate with an empty object: %d %s, want the value", c, got)
+		}
+	})
+}
+
+// controlsOf is the _controls of the hypermedia document of a record, as the actor sees it.
+func controlsOf(t *testing.T, url string, who []string) map[string]any {
+	t.Helper()
+	c, body := send(t, "GET", url, "", "", append(append([]string{}, who...), "Accept", "application/vnd.z0+json")...)
+	if c != 200 {
+		t.Fatalf("GET %s: %d %s", url, c, body)
+	}
+	controls, _ := decode(t, body)["_controls"].(map[string]any)
+	return controls
+}
+
+// Go-must (diff review 3, R1): the document of a pending key offers the activate control to a person the table allows, and only then: the
+// control is there exactly when the write would be 200. An agent, a table that denies activate, an active key and an expired one get none.
+func TestTheProbeOffersTheActivateControlWhereTheWriteWouldBeAllowed(t *testing.T) {
+	digestAppOf(t, []Interface{Key{}, NoActivateKey{}}, func(t *testing.T, u string, store model.Store) {
+		agent := asHeader("agent", "bot", "")
+		mk := func(path string, who []string) string {
+			c, body := send(t, "POST", u+path, `{"name":"k"}`, "", who...)
+			if c != 201 {
+				t.Fatalf("create: %d %s", c, body)
+			}
+			return u + path + "/" + decode(t, body)["id"].(string)
+		}
+		pending, active, expired, denied := mk("/keys", agent), mk("/keys", person), mk("/keys", agent), mk("/no_activate_keys", agent)
+		if err := store.Do(t.Context(), func(tx model.Tx) error {
+			rec, _, err := tx.Get("key", expired[strings.LastIndex(expired, "/")+1:])
+			if err != nil {
+				return err
+			}
+			rec["created_at"] = model.TimeText(time.Now().Add(-25 * time.Hour))
+			return tx.Update("key", rec)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for name, tc := range map[string]struct {
+			url  string
+			who  []string
+			want bool
+		}{
+			"a person, a pending key":                {pending, person, true},
+			"an agent":                               {pending, agent, false},
+			"a person via an agent":                  {pending, asHeader("person", "ann", "bot"), false},
+			"a person, an active key":                {active, person, false},
+			"a person, an expired pending key":       {expired, person, false},
+			"a person, a table that denies activate": {denied, person, false},
+		} {
+			if _, has := controlsOf(t, tc.url, tc.who)["activate"]; has != tc.want {
+				t.Errorf("%s: the document offers the activate control: %v, want %v", name, has, tc.want)
+			}
+		}
+		if c, body := send(t, "POST", pending+"/activate", "", "", append(person, "If-Match", `"1"`)...); c != 200 { // what the control promises
+			t.Errorf("the control is offered but the write answers %d %s", c, body)
+		}
+		for _, who := range [][]string{person, agent} { // and once it is made, no control is left
+			if _, has := controlsOf(t, pending, who)["activate"]; has {
+				t.Errorf("an active key still offers the activate control to %v", who)
+			}
 		}
 	})
 }
