@@ -553,17 +553,18 @@ func reading(n int) z0.Option {
 func TestCreateUserEvent(t *testing.T) {
 	t.Parallel()
 	ev := &userEvents{}
-	mk := `{"key":"mk","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"name","eq":"mk:bob@example.com"}]},"then":{"effect":"allow"}}`
+	// the key of makers is global and the tests run in parallel: each test keeps an address of its own (TestAccountCreateRecord has bob)
+	mk := `{"key":"mk","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"name","eq":"mk:dan@example.com"}]},"then":{"effect":"allow"}}`
 	r := newAppRig(t, nil, nil, append(seedOf(userTable, keyTable, tableOf("note", "", mk)), ev.option()))
-	makers.Store("mk:bob@example.com", r.m) // a create of "mk:<address>" makes that user from the request's context (Note's Hook)
+	makers.Store("mk:dan@example.com", r.m) // a create of "mk:<address>" makes that user from the request's context (Note's Hook)
 	ann, tk := r.user(t, "ann@example.com")
 	before := len(r.userRows(t))
-	if c, out, _ := r.do(t, "POST", "/notes", s(tk, "access_token"), `{"name":"mk:bob@example.com"}`); c != 201 {
+	if c, out, _ := r.do(t, "POST", "/notes", s(tk, "access_token"), `{"name":"mk:dan@example.com"}`); c != 201 {
 		t.Fatal(c, out)
 	}
-	bob := r.userID(t, "bob@example.com")
-	r.newest(t, before, "create", bob, 1, ann)
-	if req := ev.last(t, z0.OpCreate); req.New["email"] != "bob@example.com" || req.Actor != ann || req.Kind != z0.KindPerson {
+	dan := r.userID(t, "dan@example.com")
+	r.newest(t, before, "create", dan, 1, ann)
+	if req := ev.last(t, z0.OpCreate); req.New["email"] != "dan@example.com" || req.Actor != ann || req.Kind != z0.KindPerson {
 		t.Errorf("Match was given %+v", req)
 	}
 }

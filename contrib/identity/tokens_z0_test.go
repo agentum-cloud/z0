@@ -49,7 +49,7 @@ func (Note) Hook() z0.Hook {
 	}
 }
 
-// seen is who wrote each note: "kind|via|actor", by the name of the note; makers are the modules that make a user for a note "mk:<address>".
+// seen is who wrote each note: "kind|via|actor", by the name of the note; makers are the modules that make a user for a note "mk:<address>" (one address per test: the map is global and the tests run in parallel).
 var seen, makers sync.Map
 
 type tokRig struct {
