@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -97,7 +96,12 @@ func TestTwoMovesThatTogetherPassTheDepthAreNotBothKept(t *testing.T) {
 // pgServer serves schemas on a scratch PostgreSQL database with z0.policy.path_depth set to k; a non-nil tr sees every statement.
 func pgServer(t *testing.T, schemas []Interface, k string, tr pgx.QueryTracer) *httptest.Server {
 	t.Helper()
-	url := scratch(t)
+	return pgServerAt(t, scratch(t), schemas, k, tr)
+}
+
+// pgServerAt is pgServer on the scratch database url, which the test may also write to.
+func pgServerAt(t *testing.T, url string, schemas []Interface, k string, tr pgx.QueryTracer) *httptest.Server {
+	t.Helper()
 	exec(t, url, seededDDL(t, schemas))
 	opts := []Option{WithSettings(sMax), withSource(map[string]string{"z0.policy.path_depth": k})}
 	if tr != nil {
@@ -214,13 +218,14 @@ func (*linkReads) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndDat
 // statements that name dept_links are counted, not timed: a count does not move with the load of the machine.
 func TestALinkOnADenseGraphIsCheckedFast(t *testing.T) {
 	reads := &linkReads{}
-	ts := pgServer(t, linkSchemas, "64", reads)
+	url := scratch(t)
+	ts := pgServerAt(t, url, linkSchemas, "64", reads)
 	id := func(group, i int) string { return fmt.Sprintf("00000000-0000-4000-%d000-%012d", group, i) }
 	ins := `INSERT INTO %s (id, version, created_at, updated_at%s) SELECT %s, 1, now(), now()%s FROM generate_series(%d, %d) i`
 	uid := func(group, col string) string {
 		return `format('00000000-0000-4000-` + group + `000-%s', lpad((` + col + `)::int::text, 12, '0'))::uuid`
 	}
-	exec(t, os.Getenv("DATABASE_URL"),
+	exec(t, url,
 		fmt.Sprintf(ins, "depts", "", uid("8", "i"), "", 1, 5000),
 		fmt.Sprintf(ins, "depts", "", uid("9", "i"), "", 0, 64),
 		`INSERT INTO dept_links (id, version, created_at, updated_at, child_id, parent_id) SELECT gen_random_uuid(), 1, now(), now(), c, p
