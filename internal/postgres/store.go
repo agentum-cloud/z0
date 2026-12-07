@@ -225,9 +225,19 @@ func quoteLiteral(s string) string {
 	return "convert_from(decode('" + hex.EncodeToString([]byte(s)) + "', 'hex'), 'UTF8')"
 }
 
+// DoRaw is Do for a module that writes through the engine and with its own SQL in one transaction (z0.Do): fn is given the pgx
+// transaction as well as the model.Tx on it, and o is the budget of the retry. Like Do, fn can run many times.
+func (s *Store) DoRaw(ctx context.Context, o RunOptions, fn func(raw pgx.Tx, tx model.Tx) error) error {
+	return s.runWith(ctx, o, func(tx pgx.Tx) error { return fn(tx, &pgTx{ctx: ctx, s: s, q: tx, write: true}) })
+}
+
 // run is Run with the refusals of the app's own rules mapped (refusal): a write of a resource.
 func (s *Store) run(ctx context.Context, fn func(tx pgx.Tx) error) error {
-	err := Run(ctx, s.pool, RunOptions{}, fn)
+	return s.runWith(ctx, RunOptions{}, fn)
+}
+
+func (s *Store) runWith(ctx context.Context, o RunOptions, fn func(tx pgx.Tx) error) error {
+	err := Run(ctx, s.pool, o, fn)
 	if errors.Is(err, model.ErrContention) || errors.Is(err, model.ErrOutcomeUnknown) {
 		return err
 	}

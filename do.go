@@ -1,0 +1,207 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package z0
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/agentum-cloud/z0/internal/engine"
+	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/postgres"
+	"github.com/jackc/pgx/v5"
+)
+
+var (
+	// ErrNotFound is what a write of a [Tx] answers for a record that is not there (or the actor may not get): errors.Is(err, z0.ErrNotFound)
+	// (Experimental).
+	ErrNotFound = model.ErrNotFound
+	// ErrInvalid is what a write of a [Tx] answers for a body that is not a valid record of the resource; the fields at fault are in the text
+	// of the error (Experimental).
+	ErrInvalid = errors.New("z0: invalid record")
+)
+
+// An Authority is who a [Do] acts as: the request every write of it is judged as (Experimental). [As] makes one.
+type Authority struct {
+	// ctx is the context of the writes: the one given, with the actor, the kind, the scopes and the token of the authority.
+	ctx func(context.Context) (context.Context, bool)
+}
+
+// As is the authority of p: every write of the Do is judged as the API judges a request of p (its Actor, Via, Kind, Scopes and token, and
+// the check of scopes when p has CheckScopes), with no narrowing: it is p's own act, through the code of a module. The request has no
+// [Request].Internal and no Handler. The zero Principal acts as a visitor (Experimental).
+func As(p Principal) Authority {
+	return Authority{func(ctx context.Context) (context.Context, bool) {
+		return asPrincipal(model.WithInternal(ctx, ""), p)
+	}}
+}
+
+// At is the instant of the request ctx belongs to: the one every rule, Hook and write of that request saw, else now. The context of a [Tx]
+// carries one instant for every write of its Do, kept when the Do runs again (Experimental).
+func At(ctx context.Context) time.Time { return model.AtFrom(ctx) }
+
+type doKey struct{}
+
+// doState is what one run of the function of a Do shares with the calls made in it: the first fault of a write, a read or a nested Do. The Do
+// fails with it, whatever the function does with the error it was told.
+type doState struct {
+	mu    sync.Mutex
+	fault error
+}
+
+func (s *doState) fail(err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.fault == nil {
+		s.fault = err
+	}
+}
+
+func (s *doState) failed() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.fault
+}
+
+// Do runs fn in one transaction of the app, in which the module writes the records of the app's resources and its own tables together
+// (Experimental, PostgreSQL only). The transaction is SERIALIZABLE and is run again as core runs every write (after 40001 and 40P01 while
+// [RetryFor] lasts, once after 23505 and 23P01), so fn can run many times: it must not hash, sleep, send a message or keep a result outside
+// itself. Every write of fn goes through the engine as a request of auth would: the same scope, rule, Hook (and the writes the Hook asks
+// for, as auth, with [Request].Outer), Strict check of the moves, outbox rows and writers, judged in this transaction, so the policy in force
+// in it decides, including a version the Do itself activated. The outbox rows are written in the transaction: a run again leaves the rows of
+// its last run only, and a Do that fails leaves none. Every write is stamped [At]([Tx.Context]), one instant for all of them and for every run.
+//
+// One failure ends the Do: a refused, absent or invalid write, an error of the database, and a Do inside a Do (which is refused), whatever
+// fn returns after it, even nil; nothing is committed, a private row written earlier in fn included. A Do is refused inside a
+// Hook, a Match, a question and another Do, and its context must be one of an app (as [Wrote] requires). The caps of a Hook's [Writer] hold
+// for all of a Do's writes: a record once, at most 1000 writes, its Hooks' included.
+func Do(ctx context.Context, auth Authority, fn func(tx Tx) error, opts ...TxOption) error {
+	a, _ := ctx.Value(appKey{}).(*App)
+	if outer, _ := ctx.Value(doKey{}).(*doState); outer != nil {
+		err := errors.New("z0.Do: a Do inside a Do (or inside a Hook it made writes through) is refused")
+		outer.fail(err)
+		return err
+	}
+	switch {
+	case a == nil:
+		return errors.New("z0.Do: the context is not one of an app (a module's own write needs the context its handler was given)")
+	case model.IsQuestion(ctx), model.InHook(ctx):
+		return errors.New("z0.Do: a Do inside a Hook, a Match or a question is refused")
+	case auth.ctx == nil:
+		return errors.New("z0.Do: the Authority is the zero value: make one with z0.As")
+	}
+	st, ok := a.store.(*postgres.Store)
+	if !ok {
+		return errors.New("z0.Do: the app does not run on PostgreSQL")
+	}
+	var o postgres.RunOptions
+	for _, opt := range opts {
+		if opt.apply != nil {
+			opt.apply(&o)
+		}
+	}
+	if o.ReadOnly {
+		return errors.New("z0.Do: ReadOnlyTx cannot hold writes")
+	}
+	actx, ok := auth.ctx(ctx)
+	if !ok {
+		return errors.New("z0.Do: the Principal of the Authority is not valid (an actor or via that is not text, or no actor with a kind or scopes)")
+	}
+	actx = model.WithRequestID(model.WithAt(actx), model.NewID()) // one instant and one request id for every run
+	return st.DoRaw(actx, o, func(raw pgx.Tx, mtx model.Tx) error {
+		state := &doState{}
+		c := context.WithValue(actx, doKey{}, state)
+		who := model.ActorFrom(c)
+		d := engine.NewDirect(c, mtx, a.peers, model.Stamp{At: model.AtFrom(c), By: who.ID, Kind: who.Kind, Via: who.Via})
+		c = model.WithAsker(c, d.Allowed) // z0.Allowed(tx.Context(), ...) reads this transaction
+		err := fn(Tx{state: state, ctx: c, d: d, raw: raw})
+		if f := state.failed(); f != nil {
+			return f
+		}
+		return err
+	})
+}
+
+// A Tx is the transaction of one run of a [Do]'s function (Experimental): valid inside it only. Its writes run at once, through the
+// engine, and answer the record as a client's answer shows it (the fields the actor may read, no Secret) or the error. It is a [Reader].
+type Tx struct {
+	state *doState
+	ctx   context.Context
+	d     *engine.Direct
+	raw   pgx.Tx
+}
+
+// Context is the context of the Do: the one given to it with the authority, the one instant [At] gives, the request id and the app. Give it
+// to [Allowed] to ask the rules in this transaction (the question reads the writes the Do made so far; a yes promises nothing: the Hook,
+// Strict and the writes of Hooks refuse after it), and to a function that needs a context.
+func (t Tx) Context() context.Context { return t.ctx }
+
+// SQL is the pgx transaction, for the module's own tables. A declared resource's table is not written through it (the engine would not
+// judge it): use the writes of the Tx.
+func (t Tx) SQL() pgx.Tx { return t.raw }
+
+// Get reads a live record of any resource, raw, as [ReaderFrom] does in a Hook. An error of the read fails the Do.
+func (t Tx) Get(resource, id string) (map[string]any, bool, error) {
+	rec, ok, err := t.d.Reader().Get(resource, id)
+	if err != nil {
+		t.state.fail(err)
+	}
+	return rec, ok, err
+}
+
+// List reads up to limit (1 to 200) live records of resource that satisfy every filter, oldest first, raw. An error fails the Do.
+func (t Tx) List(resource string, limit int, conds ...Filter) ([]map[string]any, error) {
+	recs, err := t.d.Reader().List(resource, limit, conds...)
+	if err != nil {
+		t.state.fail(err)
+	}
+	return recs, err
+}
+
+// answer ends a write: its error fails the Do (and is the public one), its record is the answer.
+func (t Tx) answer(rec model.Record, err error) (map[string]any, error) {
+	if err != nil {
+		if _, invalid := errors.AsType[*engine.Invalid](err); invalid {
+			err = fmt.Errorf("%w: %w", ErrInvalid, err)
+		}
+		t.state.fail(err)
+		return nil, err
+	}
+	return rec, nil
+}
+
+// Create makes the record rec of resource as a client's create does (its id when rec has one, else a new one). A refusal matches
+// [ErrForbidden], an invalid body [ErrInvalid].
+func (t Tx) Create(resource string, rec map[string]any) (map[string]any, error) {
+	return t.answer(t.d.Create(resource, rec))
+}
+
+// Update replaces the user fields of the record id with rec, as a client's PUT does. An absent record is [ErrNotFound].
+func (t Tx) Update(resource, id string, rec map[string]any) (map[string]any, error) {
+	return t.answer(t.d.Update(resource, id, rec))
+}
+
+// Patch merges patch into the record id, as a client's PATCH does.
+func (t Tx) Patch(resource, id string, patch map[string]any) (map[string]any, error) {
+	return t.answer(t.d.Patch(resource, id, patch))
+}
+
+// Delete hides the record id, as a client's DELETE does.
+func (t Tx) Delete(resource, id string) (map[string]any, error) {
+	return t.answer(t.d.Delete(resource, id))
+}
+
+// Restore brings the deleted record id back, as a client's restore does.
+func (t Tx) Restore(resource, id string) (map[string]any, error) {
+	return t.answer(t.d.Restore(resource, id))
+}
+
+// Move makes the declared move of resource on the record id, with body for its inputs, as a client's POST of the move does (the Hook, the
+// rule and the Strict check see that move by name).
+func (t Tx) Move(resource, id, move string, body map[string]any) (map[string]any, error) {
+	return t.answer(t.d.Move(resource, id, move, body))
+}

@@ -776,6 +776,13 @@ func GetterFrom(ctx context.Context) Getter {
 	return g
 }
 
+// InHook says ctx is the context of a hook call (or of a handler's Match): it carries a Reader of the write in flight. A question's context
+// carries none, so IsQuestion tells that one.
+func InHook(ctx context.Context) bool {
+	rd, _ := ctx.Value(readerKey{}).(Reader)
+	return rd != nil
+}
+
 // ErrNoReader is what the Reader of a context that carries none answers: ReaderFrom was called outside a hook.
 var ErrNoReader = errors.New("z0: ReaderFrom is valid only inside a hook call")
 

@@ -32,6 +32,32 @@ type chain struct {
 	seen  map[[2]string]bool
 }
 
+// A capKind is the reason a write of a chain is refused: capNone when it is counted and may be made.
+type capKind int
+
+const (
+	capNone capKind = iota
+	capSeen     // the chain already wrote this record
+	capDeep     // a write below depth maxDepth
+	capMany     // maxInner writes made
+)
+
+// take counts one write of the record (resource, id) at depth below the client's write against the caps of the chain, the one rule of
+// the Writer of a hook and of a [Direct]: a record once, at most maxDepth levels, at most maxInner writes.
+func (c *chain) take(resource, id string, depth int) capKind {
+	switch {
+	case c.seen[[2]string{resource, id}]:
+		return capSeen
+	case depth+1 > maxDepth:
+		return capDeep
+	case c.total >= maxInner:
+		return capMany
+	}
+	c.seen[[2]string{resource, id}] = true
+	c.total++
+	return capNone
+}
+
 // queue holds the writes the hook of one write asked for: they run after that write is stored (see runQueue).
 type queue struct {
 	by    model.Stamp
@@ -99,17 +125,14 @@ func (w *hookWriter) add(resource, id string, prep func(r model.Resource) (strin
 		}
 	}
 	id = model.CanonicalID(id)
-	c := w.q.chain
-	switch {
-	case c.seen[[2]string{resource, id}]:
+	switch w.q.chain.take(resource, id, w.q.depth) {
+	case capSeen:
 		return "", w.refuse("the hook wrote a record this write already wrote", "resource", resource, "id", id)
-	case w.q.depth+1 > maxDepth:
+	case capDeep:
 		return "", w.refuse("the writes of the hooks are nested too deep", "resource", resource)
-	case c.total >= maxInner:
+	case capMany:
 		return "", w.refuse("the hooks of one write asked for too many writes", "resource", resource)
 	}
-	c.seen[[2]string{resource, id}] = true
-	c.total++
 	w.q.runs = append(w.q.runs, func(ctx context.Context, tx model.Tx) error {
 		found, err := run(ctx, tx, r, w.q.by)
 		if _, invalid := errors.AsType[*Invalid](err); invalid { // a body the client never sent: the faults would point at fields it did not write

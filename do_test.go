@@ -1,0 +1,364 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package z0
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// G1 C1: z0.Do, the one transaction in which a module writes core's resources and its own tables. The tests are the Go-must items of
+// Z0laws/ModuleWrite.lean (z0-laws 9fbafd6ce4), each named by its number.
+
+// A DoNote is the resource a Do writes; a note whose body is "line" has its Hook write a DoLine, one whose body is "do" has its Hook try a Do.
+type DoNote struct{ Schema }
+
+func (DoNote) Fields() []Field { return []Field{String("body").MaxLen(40).Default("")} }
+func (DoNote) Hook() Hook {
+	return func(ctx context.Context, req Request, rec map[string]any) error {
+		if req.Op != OpCreate {
+			return nil
+		}
+		switch rec["body"] {
+		case "line":
+			_, err := WriterFrom(ctx).Create("do_line", map[string]any{"memo": "from the hook"})
+			return err
+		case "do":
+			err := Do(ctx, As(Principal{Actor: "ann"}), func(Tx) error { return nil })
+			doSeen.mu.Lock()
+			doSeen.inHook = err
+			doSeen.mu.Unlock()
+		}
+		return nil
+	}
+}
+
+type DoLine struct{ Schema }
+
+func (DoLine) Fields() []Field { return []Field{String("memo").MaxLen(20).Default("")} }
+func (DoLine) Hook() Hook {
+	return func(_ context.Context, req Request, _ map[string]any) error {
+		doSeen.mu.Lock()
+		doSeen.lines = append(doSeen.lines, req)
+		doSeen.mu.Unlock()
+		return nil
+	}
+}
+
+var doSeen struct {
+	mu     sync.Mutex
+	lines  []Request // the requests the Hook of a DoLine was given
+	inHook error     // what a Do inside a Hook answered
+	asked  []asking  // what the rule of a DoNote was asked, and the principal of its context
+}
+
+type asking struct {
+	req Request
+	p   Principal
+	ok  bool
+}
+
+func init() {
+	rowsOf[reflect.TypeOf(DoNote{})] = noDeleteRows // a delete is refused: the row the refusals below meet
+	rowsOf[reflect.TypeOf(DoLine{})] = "[" + allowRow + "]"
+	spyOf[reflect.TypeOf(DoNote{})] = func(ctx context.Context, req Request) {
+		p, ok := PrincipalFrom(ctx)
+		doSeen.mu.Lock()
+		doSeen.asked = append(doSeen.asked, asking{req, p, ok})
+		doSeen.mu.Unlock()
+	}
+}
+
+// doApp is an App of DoNote and DoLine on a scratch PostgreSQL database, with a private table the module writes by its own SQL, and its pool.
+func doApp(t *testing.T, opts ...Option) (*App, *pgxpool.Pool) {
+	t.Helper()
+	doSeen.mu.Lock()
+	doSeen.lines, doSeen.inHook, doSeen.asked = nil, nil, nil
+	doSeen.mu.Unlock()
+	u := scratch(t)
+	schemas := []Interface{DoNote{}, DoLine{}}
+	var out, errs syncBuffer
+	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &out, &errs, schemas, append(allowAllSeed(schemas), opts...)...); code != 0 {
+		t.Fatalf("ddl: %d %s", code, errs.String())
+	}
+	exec(t, u, out.String(), `CREATE TABLE do_private (id text PRIMARY KEY)`)
+	pool, err := pgxpool.New(context.Background(), u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	a, err := New(schemas, append(allowAllSeed(schemas), append([]Option{WithPool(pool), quick}, opts...)...)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
+	return a, pool
+}
+
+func rowsIn(t *testing.T, pool *pgxpool.Pool, table string) int {
+	t.Helper()
+	var n int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM `+table).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+var ann = Principal{Actor: "ann", Kind: KindPerson}
+
+func privateRow(tx Tx) error {
+	_, err := tx.SQL().Exec(tx.Context(), `INSERT INTO do_private (id) VALUES ('x')`)
+	return err
+}
+
+// Go-must 1: a refused write rolls back the private row written before it, and fails the Do even when fn swallows the error. An absent
+// record and an invalid body are the public errors, and fail it too.
+func TestDoARefusedWriteRollsBackThePrivateRow(t *testing.T) {
+	a, pool := doApp(t, WithHandler(Handler{Name: "rec", Func: (&sink{}).handle}))
+	ctx := a.carry(t.Context())
+	var id string
+	if err := Do(ctx, As(ann), func(tx Tx) error {
+		rec, err := tx.Create("do_note", map[string]any{"body": "kept"})
+		id, _ = rec["id"].(string)
+		return err
+	}); err != nil || id == "" {
+		t.Fatalf("a create: %v (id %q)", err, id)
+	}
+	notes, rows := rowsIn(t, pool, "do_notes"), rowsIn(t, pool, "z0_outbox")
+	for name, fn := range map[string]func(Tx) error{
+		"returned": func(tx Tx) error {
+			if err := privateRow(tx); err != nil {
+				return err
+			}
+			_, err := tx.Delete("do_note", id) // the table refuses a delete
+			return err
+		},
+		"swallowed": func(tx Tx) error {
+			if _, err := tx.Create("do_note", map[string]any{"body": "lost"}); err != nil {
+				return err
+			}
+			if err := privateRow(tx); err != nil {
+				return err
+			}
+			if _, err := tx.Delete("do_note", id); !errors.Is(err, ErrForbidden) {
+				t.Errorf("delete answered %v", err)
+			}
+			return nil // fn goes on as if it were fine
+		},
+	} {
+		if err := Do(ctx, As(ann), fn); !errors.Is(err, ErrForbidden) {
+			t.Errorf("%s: the Do answered %v, want ErrForbidden", name, err)
+		}
+		if n := rowsIn(t, pool, "do_private"); n != 0 {
+			t.Errorf("%s: %d private rows committed", name, n)
+		}
+		if n, r := rowsIn(t, pool, "do_notes"), rowsIn(t, pool, "z0_outbox"); n != notes || r != rows {
+			t.Errorf("%s: %d notes and %d outbox rows, want %d and %d", name, n, r, notes, rows)
+		}
+	}
+	for name, c := range map[string]struct {
+		do   func(Tx) error
+		want error
+	}{
+		"absent":  {func(tx Tx) error { _, err := tx.Patch("do_note", "00000000-0000-4000-8000-000000000001", map[string]any{"body": "x"}); return err }, ErrNotFound},
+		"invalid": {func(tx Tx) error { _, err := tx.Create("do_note", map[string]any{"nope": 1}); return err }, ErrInvalid},
+	} {
+		err := Do(ctx, As(ann), func(tx Tx) error {
+			if err := privateRow(tx); err != nil {
+				return err
+			}
+			_ = c.do(tx) // swallowed
+			return nil
+		})
+		if !errors.Is(err, c.want) || rowsIn(t, pool, "do_private") != 0 {
+			t.Errorf("%s: the Do answered %v (%d private rows), want %v and none", name, err, rowsIn(t, pool, "do_private"), c.want)
+		}
+	}
+}
+
+// Go-must 2: a write a Hook queues inside a Do runs as the Do's authority, one level down, with Outer, and has its own outbox row.
+func TestDoAHookWriteRunsAsTheAuthorityWithOuter(t *testing.T) {
+	a, pool := doApp(t, WithHandler(Handler{Name: "rec", Func: (&sink{}).handle}))
+	by := Principal{Actor: "ann", Via: "bot", Kind: KindAgent}
+	if err := Do(a.carry(t.Context()), As(by), func(tx Tx) error {
+		_, err := tx.Create("do_note", map[string]any{"body": "line"})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	doSeen.mu.Lock()
+	defer doSeen.mu.Unlock()
+	if len(doSeen.lines) != 1 {
+		t.Fatalf("the Hook of the line was called %d times", len(doSeen.lines))
+	}
+	l := doSeen.lines[0]
+	if l.Actor != "ann" || l.Via != "bot" || l.Kind != KindAgent || l.Internal || l.Handler != "" {
+		t.Errorf("the line was written as %+v", l)
+	}
+	if l.Outer == nil || l.Outer.Resource != "do_note" || l.Outer.Op != OpCreate {
+		t.Errorf("the line's Outer is %+v", l.Outer)
+	}
+	if n, r := rowsIn(t, pool, "do_lines"), rowsIn(t, pool, "z0_outbox"); n != 1 || r != 2 {
+		t.Errorf("%d lines and %d outbox rows, want 1 and 2 (the note's and the line's)", n, r)
+	}
+}
+
+// Go-must 3 and 8: a forced 40001 leaves the outbox rows of the last run only, and every run stamps the one instant z0.At gives.
+func TestDoARerunLeavesTheOutboxOnceAndOneInstant(t *testing.T) {
+	a, pool := doApp(t, WithHandler(Handler{Name: "rec", Func: (&sink{}).handle}))
+	var ats []time.Time
+	runs := 0
+	err := Do(a.carry(t.Context()), As(ann), func(tx Tx) error {
+		runs++
+		ats = append(ats, At(tx.Context()))
+		if _, err := tx.Create("do_note", map[string]any{"body": "once"}); err != nil {
+			return err
+		}
+		if runs == 1 {
+			time.Sleep(3 * time.Millisecond)
+			return &pgconn.PgError{Code: "40001"}
+		}
+		return nil
+	})
+	if err != nil || runs != 2 {
+		t.Fatalf("the Do answered %v after %d runs, want nil after 2", err, runs)
+	}
+	if n, r := rowsIn(t, pool, "do_notes"), rowsIn(t, pool, "z0_outbox"); n != 1 || r != 1 {
+		t.Errorf("%d notes and %d outbox rows, want 1 and 1", n, r)
+	}
+	if !ats[0].Equal(ats[1]) {
+		t.Errorf("the runs saw two instants: %v and %v", ats[0], ats[1])
+	}
+	var created time.Time
+	if err := pool.QueryRow(t.Context(), `SELECT created_at FROM do_notes`).Scan(&created); err != nil {
+		t.Fatal(err)
+	}
+	if d := created.Sub(ats[0]).Abs(); d > time.Microsecond {
+		t.Errorf("created_at %v is %v from z0.At %v", created, d, ats[0])
+	}
+}
+
+// Go-must 5: As(p) is the request the API builds for p, the one z0.Allowed asks: the same Actor, Via, Kind, Internal, Handler and token.
+// z0.Allowed inside fn reads this transaction.
+func TestDoAsIsTheRequestAllowedBuilds(t *testing.T) {
+	a, _ := doApp(t)
+	ctx := a.carry(t.Context())
+	for name, p := range map[string]Principal{
+		"person":  ann,
+		"agent":   {Actor: "ann", Via: "bot", Kind: KindAgent, Scopes: []string{"do_notes:create"}, CheckScopes: true},
+		"unknown": {Actor: "ann", Kind: "wizard"},
+	} {
+		doSeen.mu.Lock()
+		doSeen.asked = nil
+		doSeen.mu.Unlock()
+		if err := Allowed(ctx, Request{Resource: "do_note", Op: OpCreate, New: map[string]any{"body": "q"}}, p); err != nil {
+			t.Fatalf("%s: Allowed: %v", name, err)
+		}
+		if err := Do(ctx, As(p), func(tx Tx) error {
+			if err := Allowed(tx.Context(), Request{Resource: "do_note", Op: OpCreate, New: map[string]any{"body": "q"}}, p); err != nil {
+				return err
+			}
+			_, err := tx.Create("do_note", map[string]any{"body": "w"})
+			return err
+		}); err != nil {
+			t.Fatalf("%s: Do: %v", name, err)
+		}
+		doSeen.mu.Lock()
+		got := doSeen.asked
+		doSeen.mu.Unlock()
+		if len(got) != 3 { // Allowed, Allowed inside fn, the create
+			t.Fatalf("%s: the rule was asked %d times", name, len(got))
+		}
+		q, w := got[0], got[2]
+		if q.req.Actor != w.req.Actor || q.req.Via != w.req.Via || q.req.Kind != w.req.Kind || q.req.Anonymous != w.req.Anonymous ||
+			q.req.Internal != w.req.Internal || q.req.Handler != w.req.Handler || w.req.Internal || w.req.Handler != "" ||
+			q.ok != w.ok || !reflect.DeepEqual(q.p, w.p) {
+			t.Errorf("%s: Allowed asked %+v as %+v, the Do wrote as %+v as %+v", name, q.req, q.p, w.req, w.p)
+		}
+	}
+}
+
+// Go-must 6: a version activated after an Allowed answer decides the Do: the judge reads the policy in the Do's own transaction.
+func TestDoAVersionActivatedAfterAnAllowedDecidesTheDo(t *testing.T) {
+	a, pool := doApp(t, owned)
+	ctx := a.carry(t.Context())
+	req := Request{Resource: "do_note", Op: OpCreate, New: map[string]any{"body": "q"}}
+	if err := Allowed(ctx, req, ann); err != nil {
+		t.Fatalf("before: %v", err)
+	}
+	activate(t, a, "", DoNote{}, denyAction("create"))
+	err := Do(ctx, As(ann), func(tx Tx) error {
+		_, err := tx.Create("do_note", map[string]any{"body": "late"})
+		return err
+	})
+	if !errors.Is(err, ErrForbidden) || rowsIn(t, pool, "do_notes") != 0 {
+		t.Errorf("the Do answered %v with %d notes, want ErrForbidden and none", err, rowsIn(t, pool, "do_notes"))
+	}
+}
+
+// Go-must 7: a Do inside a Hook, a question or a Do is refused; the one inside a Do fails the outer Do even when fn swallows its error.
+func TestADoInsideAHookAQuestionOrADoIsRefused(t *testing.T) {
+	a, pool := doApp(t)
+	ctx := a.carry(t.Context())
+	nothing := func(Tx) error { return nil }
+
+	err := Do(ctx, As(ann), func(tx Tx) error {
+		if err := privateRow(tx); err != nil {
+			return err
+		}
+		if inner := Do(tx.Context(), As(ann), nothing); inner == nil {
+			t.Error("a Do inside a Do ran")
+		}
+		return nil // swallowed
+	})
+	if err == nil || rowsIn(t, pool, "do_private") != 0 {
+		t.Errorf("the outer Do answered %v with %d private rows, want an error and none", err, rowsIn(t, pool, "do_private"))
+	}
+
+	qctx, ok := questionAs(ctx, ann)
+	if !ok {
+		t.Fatal("no question context")
+	}
+	if err := Do(qctx, As(ann), nothing); err == nil {
+		t.Error("a Do inside a question ran")
+	}
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/do_notes", strings.NewReader(`{"body":"do"}`))
+	req.Host = "localhost"
+	req.Header.Set("Content-Type", "application/json")
+	if w := httptest.NewRecorder(); func() int { a.ServeHTTP(w, req); return w.Code }() != http.StatusCreated {
+		t.Fatalf("the create the Hook ran in did not go through")
+	}
+	doSeen.mu.Lock()
+	defer doSeen.mu.Unlock()
+	if doSeen.inHook == nil || !strings.Contains(doSeen.inHook.Error(), "Hook") {
+		t.Errorf("a Do inside a Hook answered %v", doSeen.inHook)
+	}
+}
+
+// A Do on a context that is not an app's, with the zero Authority, or read-only, is refused with a plain error.
+func TestDoRefusesWhatItCannotRun(t *testing.T) {
+	a, _ := doApp(t)
+	nothing := func(Tx) error { return nil }
+	for name, err := range map[string]error{
+		"no app":        Do(t.Context(), As(ann), nothing),
+		"zero auth":     Do(a.carry(t.Context()), Authority{}, nothing),
+		"read only":     Do(a.carry(t.Context()), As(ann), nothing, ReadOnlyTx()),
+		"bad principal": Do(a.carry(t.Context()), As(Principal{Kind: KindAgent}), nothing),
+	} {
+		if err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+}

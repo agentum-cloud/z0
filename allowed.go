@@ -66,12 +66,26 @@ func Allowed(ctx context.Context, req Request, p Principal) error {
 // p, and with no Reader and no Writer of a hook. A visitor (the zero Principal) is no actor, no token, $request.anonymous true. It is false when
 // the question cannot be asked: one inside a question, an empty Actor with anything else set, an Actor or Via that is not text.
 func questionAs(ctx context.Context, p Principal) (context.Context, bool) {
+	if model.IsQuestion(ctx) {
+		return nil, false
+	}
+	ctx, ok := asPrincipal(ctx, p)
+	if !ok {
+		return nil, false
+	}
+	return model.WithHookWriter(model.WithReader(model.WithQuestion(ctx), nil), nil), true
+}
+
+// asPrincipal is ctx as the API builds it for a request of p (actor, via, kind, scopes, token): what a question and [As] share. A visitor
+// (the zero Principal) is no actor, no token, $request.anonymous true. It is false for an empty Actor with anything else set, and for an
+// Actor or Via that is not text.
+func asPrincipal(ctx context.Context, p Principal) (context.Context, bool) {
 	visitor := p.Actor == "" && p.Via == "" && p.Kind == "" && p.Scopes == nil && p.Audience == nil && p.Claims == nil && !p.CheckScopes
-	if model.IsQuestion(ctx) || p.Actor == "" && !visitor || !utf8.ValidString(p.Actor) || strings.ContainsRune(p.Actor, 0) ||
+	if p.Actor == "" && !visitor || !utf8.ValidString(p.Actor) || strings.ContainsRune(p.Actor, 0) ||
 		!utf8.ValidString(p.Via) || strings.ContainsRune(p.Via, 0) || strings.Contains(p.Actor, model.ViaSep) {
 		return nil, false
 	}
-	ctx = model.WithHookWriter(model.WithReader(model.WithQuestion(model.WithoutScopeCheck(ctx)), nil), nil)
+	ctx = model.WithoutScopeCheck(ctx)
 	if visitor {
 		return model.WithActor(noPrincipal(ctx), model.Actor{Anonymous: true}), true
 	}
