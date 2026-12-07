@@ -476,6 +476,75 @@ func TestPauseResumeScopes(t *testing.T) {
 	})
 }
 
+// TestPatchRowCannotWriteServerFields: a move of a run needs a row for the move and, because its Hook writes paused_at or the try, a row for the plain
+// patch too. That patch row opens no field: with it a client cannot write the status (core asks for the move too), the try, the plan, the mark of a
+// compensation or paused_at, with a move or without; the body of a move is ignored, and the fields stay what the engine made them.
+func TestPatchRowCannotWriteServerFields(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		w := newAuthWorld(t, mk)
+		fid, vid := w.flow("hold", defOf(`{"stepId":"hold","delay":"1h"}`))
+		run := w.start(fid, vid, "bob", "", "k1")
+		by := func(who string, actions string) string {
+			return `{"key":"` + who + `","when":{"all":[{"field":"$actor.id","eq":"` + who + `"},{"field":"$request.action","in":[` + actions + `]}]},"then":{"effect":"allow"}}`
+		}
+		activate(t, w.app, "", flowRun{}, `[{"key":"reads","when":{"field":"$request.action","in":["get","list"]},"then":{"effect":"allow"}},`+
+			by("pat", `"patch","update"`)+`,`+by("eve", `"pause","patch"`)+`,`+by("carol", `"resume","patch"`)+`]`)
+		path := "/flow_runs/" + run
+		write := func(who, method, body string) int {
+			kind := "application/merge-patch+json"
+			if method == "PUT" {
+				kind = "application/json"
+			}
+			code, _, b := w.as(who+":person", method, path, body, "If-Match", w.etag(path), "Content-Type", kind)
+			if code == 200 {
+				t.Errorf("%s %s by %s was accepted: %s", method, body, who, b)
+			}
+			return code
+		}
+		unchanged := func(status string) {
+			t.Helper()
+			r := w.run(run)
+			if r["status"] != status || r["try"] != float64(1) || r["planned"] != false || r["plan"] != nil || r["undoing"] != false || (r["paused_at"] != nil) != (status == fl.RunPaused) {
+				t.Errorf("the run is not what the engine made it: %v", r)
+			}
+		}
+		for _, c := range []struct {
+			who, method, body string
+			want              int
+		}{
+			{"pat", "PATCH", `{"status":"paused"}`, 403}, {"pat", "PATCH", `{"try":7}`, 422},
+			{"pat", "PATCH", `{"paused_at":"2000-01-01T00:00:00Z"}`, 422}, {"pat", "PATCH", `{"planned":true,"plan":["hold"]}`, 422}, {"pat", "PATCH", `{"undoing":true}`, 422},
+			{"pat", "PUT", `{"status":"running","try":9}`, 422},
+			{"eve", "PATCH", `{"status":"paused","try":9}`, 422}, {"eve", "PATCH", `{"status":"paused","paused_at":"2000-01-01T00:00:00Z"}`, 422},
+			{"eve", "PATCH", `{"status":"paused","undoing":true}`, 422},
+		} {
+			if got := write(c.who, c.method, c.body); got != c.want {
+				t.Errorf("%s %s by %s: %d, want %d", c.method, c.body, c.who, got, c.want)
+			}
+		}
+		unchanged(fl.RunRunning)
+		if code, _, b := w.as("eve:person", "POST", path+"/pause", `{"paused_at":"2000-01-01T00:00:00Z","try":5,"undoing":true}`, "If-Match", w.etag(path)); code != 200 {
+			t.Fatalf("pause: %d %s", code, b)
+		}
+		if r := w.run(run); r["paused_at"] == nil || strings.HasPrefix(r["paused_at"].(string), "2000") {
+			t.Errorf("the body of a move set paused_at: %v", r["paused_at"])
+		}
+		unchanged(fl.RunPaused)
+		for _, c := range []struct {
+			body string
+			want int
+		}{{`{"status":"running","paused_at":null,"try":3}`, 422}, {`{"status":"compensating"}`, 403}} {
+			if got := write("carol", "PATCH", c.body); got != c.want {
+				t.Errorf("PATCH %s by carol: %d, want %d", c.body, got, c.want)
+			}
+		}
+		if got := write("pat", "PATCH", `{"status":"running"}`); got != 403 { // a paused run is not resumed by the row of a patch
+			t.Errorf("PATCH status running by pat: %d, want 403", got)
+		}
+		unchanged(fl.RunPaused)
+	})
+}
+
 // TestPauseRefusedStates: a run that is not running is not paused, and a run that is not paused is not resumed, never a 409, and the run is as it
 // was. Where the write is no declared move (incident to paused) the Hook of the run refuses it, 422 hook_refused, and its fault names the state the
 // run is in; where it is another declared move (incident to running is retry) the route's own check does, 400 invalid_record with the fault move_refused.
