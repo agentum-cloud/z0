@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -30,7 +31,23 @@ exit 0
 const preflightCall = "go . test -count=1 -v -run ^(TestLayers|TestStabilityIsComplete|TestTheGoAPIGolden|TestNoModuleHoldsARetryLoop|TestOpenAPIGolden|TestDDLGolden|TestEntryDDLGolden|TestTheJoinDDLGolden)$ . ./internal/repo ./internal/rest"
 
 // gateModules are the nested modules of the tree that bin/check vets, lints or tests.
-const gateModules = "contrib/identity contrib/settings contrib/storage-s3 examples/identity examples/oidc-keycloak examples/orders examples/outbox examples/refund examples/memberships examples/relations examples/settings-approval"
+const gateModules = "internal/z0vet contrib/identity contrib/settings contrib/storage-s3 examples/identity examples/oidc-keycloak examples/orders examples/outbox examples/refund examples/memberships examples/relations examples/settings-approval"
+
+// z0vetPath is the temporary path of the z0vet binary that bin/check builds, which a test cannot know.
+var z0vetPath = regexp.MustCompile(`(-vettool=|-o )\S+/z0vet\b`)
+
+// vetCalls are the calls of go that bin/check makes to run the analyzers of internal/z0vet in module m (dir is its path as stubLog logs it,
+// "." for the root): the three that fail the gate, then testhygiene, which only warns.
+func vetCalls(m string) []string {
+	tags := ""
+	if m == "examples/identity" {
+		tags = " -tags e2e"
+	}
+	return []string{"go " + m + " vet -vettool=<z0vet> -layers -testglobal -txonly" + tags + " ./...", "go " + m + " vet -vettool=<z0vet> -testhygiene" + tags + " ./..."}
+}
+
+// buildVetCall is the one build of the tool.
+const buildVetCall = "go internal/z0vet build -o <z0vet> ./cmd/z0vet"
 
 // stubLog is every tool of bin/check in the full-gate test: it logs "<tool> <directory relative to the tree, . for the root> <arguments>".
 const stubLog = `#!/bin/sh
@@ -89,9 +106,11 @@ func TestFullGateRunsEveryStep(t *testing.T) {
 		"gofmt . -l .", "go . vet ./...", "golangci-lint . run ./...", preflightCall, "deadcode . -test ./...",
 		"licenses . -check", "licenses . -check contrib/storage-s3",
 		"go examples/orders run github.com/agentum-cloud/z0/cmd/z0 generate -check ./z0/schema",
-		"scan . --test", "go . test -race -count=1 -timeout 20m ./...", "scan .",
+		"scan . --test", "go . test -race -count=1 -timeout 20m ./...", "scan .", buildVetCall,
 	}
+	want = append(want, vetCalls(".")...) // the preflight runs it over the root
 	for _, m := range strings.Fields(gateModules) {
+		want = append(want, vetCalls(m)...)
 		want = append(want, "go "+m+" vet ./...", "golangci-lint "+m+" run ./...")
 		switch m {
 		case "examples/oidc-keycloak": // built and vetted, never run
@@ -105,7 +124,7 @@ func TestFullGateRunsEveryStep(t *testing.T) {
 	got := map[string]int{}
 	for _, l := range strings.Split(strings.TrimSpace(string(log)), "\n") {
 		if !strings.HasPrefix(l, "go . env") { // go env GOCACHE is the free-disk check
-			got[strings.TrimSpace(l)]++
+			got[z0vetPath.ReplaceAllString(strings.TrimSpace(l), "$1<z0vet>")]++
 		}
 	}
 	for _, w := range want {
@@ -173,7 +192,7 @@ func TestCompileBuildsEveryModuleAndRunsNothing(t *testing.T) {
 	got := map[string]int{}
 	for _, l := range strings.Split(strings.TrimSpace(string(log)), "\n") {
 		if !strings.HasPrefix(l, "go . env") { // go env GOCACHE is the free-disk check
-			got[strings.TrimSpace(l)]++
+			got[z0vetPath.ReplaceAllString(strings.TrimSpace(l), "$1<z0vet>")]++
 		}
 	}
 	for _, w := range want {
@@ -250,12 +269,17 @@ func TestStaticRunsEveryStaticStepOfThePlanAndNoTest(t *testing.T) {
 		"go contrib/storage-s3 vet ./...", "golangci-lint contrib/storage-s3 run ./...", "go contrib/storage-s3 test -count=1 -run ^$ ./...",
 		"go examples/identity vet ./...", "go examples/identity vet -tags e2e ./...", "golangci-lint examples/identity run ./...",
 		"golangci-lint examples/identity run --build-tags e2e ./...", "go examples/identity test -tags e2e -count=1 -run ^$ ./...",
+		buildVetCall,
 	}
+	// the analyzers: over the root with the preflight, then over each planned module
+	want = append(want, vetCalls(".")...)
+	want = append(want, vetCalls("contrib/storage-s3")...)
+	want = append(want, vetCalls("examples/identity")...)
 	log, _ := os.ReadFile(filepath.Join(dir, "log.calls"))
 	got := map[string]int{}
 	for _, l := range strings.Split(strings.TrimSpace(string(log)), "\n") {
 		if !strings.HasPrefix(l, "go . env") { // go env GOCACHE is the free-disk check
-			got[strings.TrimSpace(l)]++
+			got[z0vetPath.ReplaceAllString(strings.TrimSpace(l), "$1<z0vet>")]++
 		}
 	}
 	for _, w := range want {
@@ -352,7 +376,7 @@ func TestARedPreflightStartsNoHeavyTest(t *testing.T) {
 	}
 	t.Run("green", func(t *testing.T) {
 		dir, stubs := t.TempDir(), t.TempDir()
-		for base, files := range map[string]map[string]string{dir: {"bin/check": string(script)}, stubs: {"go": stubGo}} {
+		for base, files := range map[string]map[string]string{dir: {"bin/check": string(script), "internal/z0vet/go.mod": "module m\n"}, stubs: {"go": stubGo}} {
 			for name, body := range files {
 				p := filepath.Join(base, name)
 				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {

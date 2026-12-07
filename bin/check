@@ -15,8 +15,9 @@
 #                              Those tests run two at a time (Z0_FAST_JOBS=n sets n; Z0_FAST_JOBS=1 runs them one after the other).
 #                              The full gate always runs one after the other: it has not been measured at two jobs.
 #   bin/check --preflight      only the preflight: the eight cheap tests that fail first (the layer rule, the stability pin, the Go API golden,
-#                              the retry-loop rule, the OpenAPI and DDL goldens), a few seconds, no PostgreSQL, no queue. Every other mode
-#                              runs it too, after the vet and lint and before any step that costs minutes.
+#                              the retry-loop rule, the OpenAPI and DDL goldens) and z0vet over the root module (the analyzers of internal/z0vet:
+#                              layers, testglobal, txonly; testhygiene only warns), a few seconds, no PostgreSQL, no queue. Every other mode
+#                              runs it too, after the vet and lint and before any step that costs minutes; they run z0vet over the modules too.
 #   bin/check --static [<base>]  every static step of --fast and nothing heavy: the same plan, then gofmt, vet and golangci-lint of the
 #                              planned packages, the preflight, deadcode, the licences, generate, the migrations copy, vet and lint of the
 #                              planned modules, and a test compile (go test -run '^$': every test is built, none runs) of the planned
@@ -91,6 +92,25 @@ preflight() {
 	n=$(grep -c '^--- PASS' "$log" || true)
 	rm -f "$log"
 	[ "$n" -eq 8 ] || { echo "preflight: $n of the 8 cheap tests passed: one was renamed or removed (update cheap in bin/check)"; exit 1; }
+	z0vet .
+}
+# z0vet <module>...: the analyzers of this repository (internal/z0vet, a module of its own) over each module, as go vet -vettool: layers, testglobal
+# and txonly fail the gate. testhygiene (t.Setenv, a time.Sleep of a second or more in a test) only WARNS, with its count, until the owner decides
+# that it fails: it finds 70 places today, which are not defects of the code. Seconds, no PostgreSQL. The tool is built once per run.
+vetbin=
+z0vet() {
+	if [ -z "$vetbin" ]; then
+		step "z0vet (build)"; vetbin=$(mktemp -d)/z0vet
+		(cd internal/z0vet && go build -o "$vetbin" ./cmd/z0vet)
+	fi
+	for m; do
+		tags=; [ "$m" != examples/identity ] || tags="-tags e2e"
+		# shellcheck disable=SC2086
+		step "z0vet $m"; (cd "$m" && go vet -vettool="$vetbin" -layers -testglobal -txonly $tags ./...)
+		# shellcheck disable=SC2086
+		warn=$(cd "$m" && go vet -vettool="$vetbin" -testhygiene $tags ./... 2>&1 || true)
+		[ -z "$warn" ] || echo "  WARN z0vet testhygiene $m: $(echo "$warn" | grep -c 't\.Setenv') t.Setenv, $(echo "$warn" | grep -c 'time\.Sleep') time.Sleep of a second or more (not failing the gate; list them: go vet -vettool=<z0vet> -testhygiene ./...)"
+	done
 }
 if [ "$preflight" = 1 ]; then
 	preflight
@@ -109,7 +129,7 @@ if [ "$fast" = 1 ]; then
 fi
 # the nested modules whose tests run (each is a module of its own: ./... of the root does not reach them, and z0 must not depend on a JOSE
 # library); examples/oidc-keycloak is built and vetted, never run (e2e.sh needs docker); examples/identity has its own steps below
-tmods="contrib/identity contrib/settings contrib/storage-s3 examples/orders examples/outbox examples/refund examples/settings-approval examples/memberships examples/relations"
+tmods="internal/z0vet contrib/identity contrib/settings contrib/storage-s3 examples/orders examples/outbox examples/refund examples/settings-approval examples/memberships examples/relations"
 # the full gate runs every module; --fast the planned ones, for vet, lint and tests alike
 wanted() { [ "$fast" = 0 ] && return 0; echo "$plan" | grep -qx "run mod $1"; }
 
@@ -161,6 +181,13 @@ done
 if wanted examples/identity; then
 	step "examples/identity (vet, lint)"; (cd examples/identity && go vet ./... && go vet -tags e2e ./... && golangci-lint run ./... && golangci-lint run --build-tags e2e ./...)
 fi
+# the analyzers of internal/z0vet over every module whose steps run (the root went with the preflight)
+mods=
+for m in $tmods examples/oidc-keycloak examples/identity; do
+	if wanted "$m"; then mods="$mods $m"; fi
+done
+# shellcheck disable=SC2086
+[ -z "$mods" ] || z0vet $mods
 # --static ends here: the test compile of what the plan covers (examples/oidc-keycloak has tests that are built, never run), no test runs
 if [ "$static" = 1 ]; then
 	[ -z "$pkgs" ] || { step "go test compile (planned)"; go test -count=1 -run '^$' $pkgs; }
