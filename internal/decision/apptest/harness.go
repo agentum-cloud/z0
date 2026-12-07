@@ -424,6 +424,13 @@ func itemDBOf(t *testing.T, ddl string) {
 
 func (w *World) Call(tok, method, path, body string, hdr ...string) (int, []byte) {
 	w.T.Helper()
+	code, out, _ := w.Do(tok, method, path, body, hdr...)
+	return code, out
+}
+
+// Do is Call with the headers of the answer too.
+func (w *World) Do(tok, method, path, body string, hdr ...string) (int, []byte, http.Header) {
+	w.T.Helper()
 	r, _ := http.NewRequest(method, w.url+path, strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
 	for i := 0; i+1 < len(hdr); i += 2 {
@@ -439,7 +446,7 @@ func (w *World) Call(tok, method, path, body string, hdr ...string) (int, []byte
 	defer func() { _ = resp.Body.Close() }()
 	var b bytes.Buffer
 	_, _ = b.ReadFrom(resp.Body)
-	return resp.StatusCode, b.Bytes()
+	return resp.StatusCode, b.Bytes(), resp.Header
 }
 
 // Seed stores the records (creators[i] is the token that makes bodies[i]) with every request allowed, then reads them back as the store
@@ -556,15 +563,18 @@ func HealthOf(p *decision.Plan) []string {
 	return []string{"closed: " + p.Closed}
 }
 
-// ListIDs are the ids a caller lists; a refused list (403, or 401 for a visitor) is none.
+// ListIDs are the ids a caller lists, all of them (a page with a next link fails the test); a refused list (403, or 401 for a visitor) is none.
 func (w *World) ListIDs(tok string) []string {
 	w.T.Helper()
-	code, out := w.Call(tok, "GET", "/items?limit=200", "")
+	code, out, hdr := w.Do(tok, "GET", "/items?limit=200", "")
 	if code == 403 || code == 401 && tok == "" {
 		return nil
 	}
 	if code != 200 {
 		w.T.Fatalf("list as %q: %d %s", tok, code, out)
+	}
+	if strings.Contains(hdr.Get("Link"), `rel="next"`) {
+		w.T.Fatalf("list as %q: more than one page of 200 records, the ids below are not all of them", tok)
 	}
 	var page struct {
 		Items []struct{ ID string } `json:"items"`
