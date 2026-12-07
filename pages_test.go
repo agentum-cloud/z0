@@ -112,6 +112,7 @@ type pageFix struct {
 	tokens   []string
 	seen     *pageSeen
 	override bool
+	rewrite  map[string]string // the path a middleware sets for a path
 }
 
 // newPages is an app with Order, WithAuth, a login and a logout at public paths and WithPages("/app"). The page at /app/call?m=&to=&body= calls
@@ -182,6 +183,9 @@ func newPagesOn(t *testing.T, pg bool, opts ...Option) *pageFix {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if f.override && r.Header.Get("X-Method-Override") != "" {
 				r.Method = r.Header.Get("X-Method-Override")
+			}
+			if to, ok := f.rewrite[r.URL.Path]; ok { // a middleware that routes by its own rules
+				r.URL.Path = to
 			}
 			s.mu.Lock()
 			s.mwPaths = append(s.mwPaths, r.URL.Path)
@@ -636,6 +640,28 @@ func TestPagesTheDeclarationIsChecked(t *testing.T) {
 	if _, err := newApp(context.Background(), resourcesOf(t, Order{}), envOf(), io.Discard, newConfig([]Option{InMemory(), auth, pub,
 		WithPages("/app", func(http.Handler) http.Handler { return nil }, sess(sidCookie, "/login"))})); err == nil || exitCode(err) != 2 {
 		t.Errorf("a function that made no handler: %v", err)
+	}
+}
+
+// A request reaches the pages by the mark authenticate gave it, never by its path: a middleware that rewrites the path changes neither.
+func TestPagesAreReachedByTheMarkAndNotByThePath(t *testing.T) {
+	f := newPages(t, WithAnonymous())
+	// a marked request to the pages whose path a middleware sets to the API's is still the page's, and never the API's
+	f.rewrite = map[string]string{"/app/x": "/orders"}
+	if w := f.do("GET", "/app/x", hdrs(cookieOf("sess"), fetchSame)...); w.Code != 200 || w.Body.String() != "page" || f.seen.lastPage().path != "/orders" {
+		t.Errorf("a marked request rewritten to /orders: %d %q, the page saw %q", w.Code, w.Body, f.seen.lastPage().path)
+	}
+	// a request of the API, a visitor's or a bearer's, whose path a middleware sets under the prefix is never a page's
+	f.rewrite = map[string]string{"/orders": "/app/x"}
+	n := f.seen.pageCount()
+	for _, h := range [][]string{nil, bearerOf("rest")} {
+		if w := f.do("GET", "/orders", h...); w.Body.String() == "page" || f.seen.pageCount() != n {
+			t.Errorf("a request of the API (%v) rewritten to /app/x reached the page: %d %q", h, w.Code, w.Body)
+		}
+	}
+	// /apple is not under /app, whatever string it starts with
+	if w := f.do("GET", "/apple", bearerOf("rest")...); w.Body.String() == "page" || f.seen.pageCount() != n {
+		t.Errorf("a bearer on /apple reached the page: %d %q", w.Code, w.Body)
 	}
 }
 
