@@ -695,6 +695,42 @@ func TestRefusedWriteTellsAStrangerNothing(t *testing.T) {
 	})
 }
 
+// TestARefusedMoveOfARunTellsNothingOfItsSteps: the Hook of a run refuses a retry of a run whose step has an outcome no read can find (422
+// outcome_unknown) to a caller the table lets retry it; a caller the table refuses (it may read the run) is answered by the table, 403, and learns
+// nothing of the steps of a run it may not move.
+func TestARefusedMoveOfARunTellsNothingOfItsSteps(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		flowPoll.Set(40 * time.Millisecond)
+		flowKeyWindow.Set(2500 * time.Millisecond)
+		t.Cleanup(func() { flowPoll.Set(0); flowKeyWindow.Set(0) })
+		tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
+			if r.Method != "POST" || r.URL.Path != "/refunds" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			w.WriteHeader(http.StatusServiceUnavailable) // never lands, never answers
+		})
+		w := newFlowWorld(t, mk)
+		fid, vid := w.flow("refund", defOf(mkStep))
+		w.rows(fid)
+		run := w.start(fid, vid, "bob", "", "k1")
+		if got := w.ends(run); got != fl.RunIncident {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		retry := func() (int, string) {
+			code, _, b := hdo(t, "POST", w.base+"/flow_runs/"+run+"/retry", "", "If-Match", w.etag("/flow_runs/"+run))
+			return code, b
+		}
+		if code, b := retry(); code != 422 || !strings.Contains(b, "outcome_unknown") {
+			t.Fatalf("a caller the table lets retry is told why it cannot: %d %s", code, b)
+		}
+		activate(t, w.app, "", flowRun{}, `[{"key":"reads","when":{"field":"$request.action","in":["get","list"]},"then":{"effect":"allow"}}]`)
+		if code, b := retry(); code != 403 || strings.Contains(b, "outcome_unknown") || strings.Contains(b, "hook_refused") {
+			t.Errorf("a caller the table refuses a retry: %d %s, want the 403 of the table and nothing of the steps", code, b)
+		}
+	})
+}
+
 // TestNonMoveWriteOfARunIsNeverLetThroughByTheHooksOwnQuestion: a client's write of a run that is no move is the engine's alone, whatever the table
 // says of a question the Hook rebuilt. The row below allows a patch only through the agent bot ($actor.via): the question the Hook asked once
 // dropped the agent, got a no, and the Hook returned nil, so the table's own answer to the whole request (a yes) let the write of the try through.

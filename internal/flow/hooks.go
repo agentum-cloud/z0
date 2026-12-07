@@ -234,12 +234,7 @@ func refuseWrite(allowed func(context.Context, model.Request) error, refuse hook
 		if req.Old == nil || req.Op != model.OpUpdate && req.Op != model.OpPatch {
 			return refuse(ctx, req, rec)
 		}
-		asked := req
-		asked.New = rec
-		switch err := allowed(ctx, asked); {
-		case errors.Is(err, model.ErrForbidden):
-			return model.ErrAsRule
-		case err != nil:
+		if err := asTheTable(ctx, allowed, req, rec, nil); err != nil {
 			return err
 		}
 		if from, to := versionlife.Str(req.Old, "status"), versionlife.Str(rec, "status"); from != to {
@@ -343,11 +338,36 @@ func runHook(allowed func(context.Context, model.Request) error, mayCreate hook,
 		if req.Old == nil || req.Move == "" || req.Op != model.OpUpdate && req.Op != model.OpPatch {
 			return refuse(ctx, req, rec)
 		}
-		for _, k := range runServer {
-			if !versionlife.SameJSON(req.Old[k], rec[k]) {
-				return errors.New(k + ": a move changes the status of a run and nothing else")
-			}
+		err := clientMove(ctx, req, rec)
+		if err == nil {
+			return nil // the table is asked of the move after this Hook, as of every write
 		}
-		return moveRun(ctx, req, rec)
+		// What refuses the move says what state the run is in (compensating, an outcome that is unknown): only to a caller the table lets move it
+		return asTheTable(ctx, allowed, req, rec, err)
 	}
+}
+
+// clientMove is the move of a run a client asks: it changes the status and nothing else (runServer), and moveRun does the rest.
+func clientMove(ctx context.Context, req model.Request, rec map[string]any) error {
+	for _, k := range runServer {
+		if !versionlife.SameJSON(req.Old[k], rec[k]) {
+			return errors.New(k + ": a move changes the status of a run and nothing else")
+		}
+	}
+	return moveRun(ctx, req, rec)
+}
+
+// asTheTable is the Hook's refusal fault of the write req makes of the record rec, told to a caller the table allows only: the table is asked
+// of the write as written (the whole request, with the record the write makes), and a caller it refuses gets model.ErrAsRule, so that core's own
+// answer to the whole request is the answer. An error of the question is returned as it is.
+func asTheTable(ctx context.Context, allowed func(context.Context, model.Request) error, req model.Request, rec map[string]any, fault error) error {
+	asked := req
+	asked.New = rec
+	switch err := allowed(ctx, asked); {
+	case errors.Is(err, model.ErrForbidden):
+		return model.ErrAsRule
+	case err != nil:
+		return err
+	}
+	return fault
 }
