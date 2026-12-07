@@ -164,10 +164,9 @@ func TestTwoAppsOnOneDatabaseDeliverEachEventOnce(t *testing.T) {
 		mu.Unlock()
 		return nil
 	}))
-	t.Setenv("DATABASE_URL", u)
 	var urls []string
 	for range 2 {
-		a, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), h, quick)...)
+		a, err := newEnv(envOf("DATABASE_URL", u), []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), h, quick)...)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -213,13 +212,12 @@ func TestAMessageHeldByAStuckRunnerIsDeliveredAgainAfterTheLease(t *testing.T) {
 	exec(t, u, o.String())
 	handlerGrace.Set(100 * time.Millisecond)
 	defer handlerGrace.Set(0)
-	t.Setenv("DATABASE_URL", u)
 	oldTune := tuneOutbox.Load()
 	tune(func(r *outbox.Runner) { r.Poll, r.Lease = 5*time.Millisecond, 400*time.Millisecond })
 	defer tuneOutbox.Store(oldTune)
 	in, release := make(chan string, 1), make(chan struct{})
 	defer close(release)
-	a, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), WithHandler(th("h8", func(_ context.Context, _ http.Handler, ev Event) error {
+	a, err := newEnv(envOf("DATABASE_URL", u), []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), WithHandler(th("h8", func(_ context.Context, _ http.Handler, ev Event) error {
 		in <- ev.ID
 		<-release
 		return nil
@@ -236,7 +234,7 @@ func TestAMessageHeldByAStuckRunnerIsDeliveredAgainAfterTheLease(t *testing.T) {
 	}
 	first := <-in
 	got := make(chan string, 1)
-	b, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), WithHandler(th("h8", func(_ context.Context, _ http.Handler, ev Event) error { got <- ev.ID; return nil })))...) // the same handler: the row is its
+	b, err := newEnv(envOf("DATABASE_URL", u), []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), WithHandler(th("h8", func(_ context.Context, _ http.Handler, ev Event) error { got <- ev.ID; return nil })))...) // the same handler: the row is its
 	if err != nil {
 		t.Fatal(err)
 	}

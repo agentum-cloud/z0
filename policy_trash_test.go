@@ -41,15 +41,15 @@ func init() {
 func trashApp(t *testing.T, pg bool, schemas ...Interface) *App {
 	t.Helper()
 	opts := allowAllSeed(schemas)
+	env := envOf()
 	if pg {
 		url := scratch(t)
 		exec(t, url, seededDDL(t, schemas))
-		t.Setenv("Z0_STORE", "")
-		t.Setenv("DATABASE_URL", url)
+		env = envOf("DATABASE_URL", url)
 	} else {
 		opts = append(opts, InMemory())
 	}
-	a, err := New(schemas, opts...)
+	a, err := newEnv(env, schemas, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}

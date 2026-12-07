@@ -64,9 +64,7 @@ func writerServer(t *testing.T, pg bool, schemas ...Interface) string {
 		// the assembly, as an app runs it (its tables seeded: the rule of a resource is its table, S32), over a scratch database
 		url := scratch(t)
 		exec(t, url, seededDDL(t, schemas))
-		t.Setenv("Z0_STORE", "")
-		t.Setenv("DATABASE_URL", url)
-		a, err := New(schemas, allowAllSeed(schemas)...)
+		a, err := newEnv(envOf("DATABASE_URL", url), schemas, allowAllSeed(schemas)...)
 		if err != nil {
 			t.Fatal(err)
 		}

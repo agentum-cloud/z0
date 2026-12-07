@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -23,7 +24,22 @@ import (
 // memoryApp serves an App of the schemas with InMemory on a loopback httptest server.
 func memoryApp(t *testing.T, schemas []Interface, opts ...Option) (*App, *httptest.Server) {
 	t.Helper()
-	a, err := New(schemas, append(append([]Option{InMemory()}, allowAllSeed(schemas)...), opts...)...)
+	return memoryAppEnv(t, os.Getenv, schemas, opts...)
+}
+
+// newEnv is New with the environment getenv gives (what New reads from the process): a test passes the variable in, and needs no t.Setenv.
+func newEnv(getenv func(string) string, schemas []Interface, opts ...Option) (*App, error) {
+	rs, err := resources(schemas)
+	if err != nil {
+		return nil, err
+	}
+	return newApp(context.Background(), rs, getenv, os.Stderr, newConfig(opts))
+}
+
+// memoryAppEnv is memoryApp over the environment getenv gives.
+func memoryAppEnv(t *testing.T, getenv func(string) string, schemas []Interface, opts ...Option) (*App, *httptest.Server) {
+	t.Helper()
+	a, err := newEnv(getenv, schemas, append(append([]Option{InMemory()}, allowAllSeed(schemas)...), opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,8 +236,7 @@ func TestNoHost(t *testing.T) {
 // The names of Z0_ALLOWED_HOSTS are accepted on every path; any other name is not. The list is read by New
 // (an embedder) and by Run.
 func TestAllowedHosts(t *testing.T) {
-	t.Setenv("Z0_ALLOWED_HOSTS", " API.Example.com, ,shop.example.com ")
-	_, ts := memoryApp(t, []Interface{Order{}})
+	_, ts := memoryAppEnv(t, envOf("Z0_ALLOWED_HOSTS", " API.Example.com, ,shop.example.com "), []Interface{Order{}})
 	for _, p := range []string{"/", "/orders", "/openapi.json", "/_explorer"} {
 		for _, h := range []string{"api.example.com", "Api.Example.COM:8443", "shop.example.com"} {
 			if c, _ := send(t, "GET", ts.URL+p, "", h); c != 200 {
@@ -252,8 +267,7 @@ func TestAllowedHosts(t *testing.T) {
 // An entry that looks like a pattern or an address with a port is refused at start, naming the entry: a name is exact.
 func TestAnAllowedHostThatIsNoExactNameIsRefused(t *testing.T) {
 	for _, bad := range []string{"*.example.com", "*", "api.example.com:8443", "https://api.example.com", "api.example.com/x", "a b.example.com", "user@x.com", "x.com?", "x.com#f", "100%", "a\nb.example.com", "[::1]", "bücher.example"} {
-		t.Setenv("Z0_ALLOWED_HOSTS", "ok.example.com,"+bad)
-		_, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory())...)
+		_, err := newEnv(envOf("Z0_ALLOWED_HOSTS", "ok.example.com,"+bad), []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory())...)
 		if err == nil || exitCode(err) != 2 || !strings.Contains(err.Error(), strconv.Quote(bad)) || !strings.Contains(err.Error(), "exact") {
 			t.Errorf("%q: %v", bad, err)
 		}
@@ -278,8 +292,7 @@ func TestRunAcceptsTheAllowedHosts(t *testing.T) {
 // The Host is checked on every address: inside Docker or on a LAN the local address is not loopback, and a rebinding page still
 // reaches it.
 func TestRebindingAppliesToANonLoopbackBind(t *testing.T) {
-	t.Setenv("Z0_ALLOWED_HOSTS", "api.example.com")
-	a, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory())...)
+	a, err := newEnv(envOf("Z0_ALLOWED_HOSTS", "api.example.com"), []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory())...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -403,8 +416,7 @@ func TestHealthzIsOutsideThePolicyAndBehindTheHostGuard(t *testing.T) {
 
 // An origin of Z0_TRUSTED_ORIGINS may write from a browser; any other origin still gets 403 invalid_origin.
 func TestATrustedOriginMayWriteFromABrowser(t *testing.T) {
-	t.Setenv("Z0_TRUSTED_ORIGINS", " https://app.example.com , ")
-	_, ts := memoryApp(t, []Interface{Order{}})
+	_, ts := memoryAppEnv(t, envOf("Z0_TRUSTED_ORIGINS", " https://app.example.com , "), []Interface{Order{}})
 	_, b := send(t, "POST", ts.URL+"/orders", `{}`, "", "Origin", "https://app.example.com", "Sec-Fetch-Site", "cross-site")
 	if strings.Contains(b, "invalid_origin") {
 		t.Errorf("a trusted origin: %s", b)
@@ -419,8 +431,7 @@ func TestATrustedOriginMayWriteFromABrowser(t *testing.T) {
 // An entry of Z0_TRUSTED_ORIGINS that is no bare http or https origin is refused at start (exit 2), naming the entry.
 func TestAMalformedTrustedOriginIsRefusedAtStart(t *testing.T) {
 	for _, bad := range []string{"*", "*.example.com", "app.example.com", "ftp://x.example.com", "https://x.example.com/path", "https://x.example.com/", "https://u@x.example.com", "https://x.example.com?q=1", "https://", "https://*.example.com", "HTTPS://app.example.com", "https://App.Example.com", "https://a.com:99999", "https://a.com:0", "https://a.com:", "https://a.com?", "https://a.com#", "https://a.com#x", "https://a.*.com"} {
-		t.Setenv("Z0_TRUSTED_ORIGINS", "https://ok.example.com,"+bad)
-		_, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory())...)
+		_, err := newEnv(envOf("Z0_TRUSTED_ORIGINS", "https://ok.example.com,"+bad), []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory())...)
 		if err == nil || exitCode(err) != 2 || !strings.Contains(err.Error(), strconv.Quote(bad)) {
 			t.Errorf("%q: %v", bad, err)
 		}

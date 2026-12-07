@@ -38,8 +38,7 @@ func TestAHandlerHearsTheForceMove(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "logged") {
 		t.Fatalf("force: %d %q %q", code, out, errs)
 	}
-	t.Setenv("DATABASE_URL", u)
-	a, err := New(schemas, append(allowAllSeed(schemas), opts...)...) // the app that starts later delivers what the command enqueued
+	a, err := newEnv(envOf("DATABASE_URL", u), schemas, append(allowAllSeed(schemas), opts...)...) // the app that starts later delivers what the command enqueued
 	if err != nil {
 		t.Fatal(err)
 	}

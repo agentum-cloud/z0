@@ -99,8 +99,6 @@ func pgServer(t *testing.T, schemas []Interface, k string, tr pgx.QueryTracer) *
 	t.Helper()
 	url := scratch(t)
 	exec(t, url, seededDDL(t, schemas))
-	t.Setenv("Z0_STORE", "")
-	t.Setenv("DATABASE_URL", url)
 	opts := []Option{WithSettings(sMax), withSource(map[string]string{"z0.policy.path_depth": k})}
 	if tr != nil {
 		cfg, err := postgres.Config(url)
@@ -115,7 +113,7 @@ func pgServer(t *testing.T, schemas []Interface, k string, tr pgx.QueryTracer) *
 		t.Cleanup(pool.Close) // after the server's cleanup below
 		opts = append(opts, WithPool(pool))
 	}
-	a, err := New(schemas, append(allowAllSeed(schemas), opts...)...)
+	a, err := newEnv(envOf("DATABASE_URL", url), schemas, append(allowAllSeed(schemas), opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
