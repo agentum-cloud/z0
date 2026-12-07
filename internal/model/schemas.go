@@ -4,8 +4,10 @@
 package model
 
 import (
+	"encoding/base64"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -36,6 +38,18 @@ func Schema(r Resource) map[string]any {
 	}
 	if r.Comment != "" {
 		s["description"] = r.Comment
+	}
+	return s
+}
+
+// IssuedSchema is the record as the answer of a create or an activate of a resource with a Digest field has it: Schema and the value z0 made,
+// read-only, which is in no other schema. It is not required: an answer to an agent, or a replay, holds none.
+func IssuedSchema(r Resource) map[string]any {
+	s := Schema(r)
+	if d, ok := r.DigestField(); ok {
+		s["properties"].(map[string]any)[d.Name] = map[string]any{"type": "string", "readOnly": true,
+			"pattern":     "^" + d.DigestPrefix + "[A-Za-z0-9_-]{" + strconv.Itoa(base64.RawURLEncoding.EncodedLen(DigestBodyBytes)) + "}$",
+			"description": "the value z0 made: shown once, in this answer only, to a person; an agent's answer, a replay of it and every read hold none. Only its digest is stored."}
 	}
 	return s
 }

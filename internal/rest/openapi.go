@@ -72,6 +72,9 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 		schemas[r.Name] = model.Schema(r)
 		schemas[r.Name+"_patch"] = model.PatchSchema(r)
 		schemas[r.Name+"_create"] = model.CreateSchema(r)
+		if _, digest := r.DigestField(); digest {
+			schemas[r.Name+"_issued"] = model.IssuedSchema(r)
+		}
 		for _, q := range r.Reads {
 			maps.Copy(schemas, q.Schemas)
 		}
@@ -307,8 +310,14 @@ func specSuccess(r model.Resource, op operation, ref obj) obj {
 		if op.Success == http.StatusCreated {
 			headers["Location"] = obj{"description": "the URL of the new record", "schema": obj{"type": "string"}}
 		}
+		answer := ref
+		if _, digest := r.DigestField(); digest && (op.Op == model.OpCreate || op.Move != nil && op.Move.Name == model.ActivateMove) { // the answers that may hold the value
+			answer = obj{"$ref": "#/components/schemas/" + r.Name + "_issued"}
+			headers["Cache-Control"] = obj{"description": "no-store when the answer holds the value of a Digest field", "schema": obj{"type": "string"}}
+			resp["description"] = op.SuccessMsg + "; to a person it also holds the value of the Digest field, once (never in a replay, a read or an answer to an agent)"
+		}
 		resp["headers"] = headers
-		resp["content"] = obj{"application/json": obj{"schema": ref}, mediaHyper: hyperContent}
+		resp["content"] = obj{"application/json": obj{"schema": answer}, mediaHyper: hyperContent}
 		if links := specLinks(r); links != nil {
 			resp["links"] = links
 		}
