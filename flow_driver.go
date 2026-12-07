@@ -636,7 +636,7 @@ func (r *flowRunner) call(run map[string]any, tag string, s fl.Step, row map[str
 	try = tryOf(row)
 	made, _ := time.Parse(time.RFC3339Nano, flowStr(row, "created_at"))
 	if flowNow().After(made.Add(flowKeyWindow.Get())) { // the receiving app no longer remembers the key: the answer is unknown, a person decides
-		if _, err := r.answer(row, "failed", map[string]any{"no": map[string]any{"code": "outcome_unknown"}}, time.Time{}); err != nil {
+		if _, err := r.answer(row, "failed", map[string]any{"no": map[string]any{"code": fl.OutcomeUnknown}}, time.Time{}); err != nil {
 			return false, err
 		}
 		return true, nil

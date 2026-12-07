@@ -305,6 +305,41 @@ func TestRetryAfterCompensateResumesIt(t *testing.T) {
 	})
 }
 
+// TestCompensateRefusedWhileOutcomeUnknown: a step whose outcome is unknown past its key window may have an effect, so it is never left out of a plan:
+// compensate does not end such a run `compensated`, it stays an incident (and makes no refund), and terminate still ends it.
+func TestCompensateRefusedWhileOutcomeUnknown(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		flowPoll, flowKeyWindow = 40*time.Millisecond, time.Millisecond
+		t.Cleanup(func() { flowPoll, flowKeyWindow = 10*time.Second, 23*time.Hour })
+		tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
+			if r.Method == "POST" && r.URL.Path == "/refunds" {
+				w.WriteHeader(http.StatusServiceUnavailable) // never lands, never answers
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+		w := newFlowWorld(t, mk)
+		fid, vid := w.flow("unknown", defOf(reserve("a", 1)))
+		w.rows(fid)
+		run := w.start(fid, vid, "bob", "", "k1")
+		w.until(run, fl.RunIncident)
+		if rows := w.stepRows(run, "a"); len(rows) != 1 || rows[0]["status"] != fl.StepFailed || !strings.Contains(mustJSON(rows[0]["outcome"]), fl.OutcomeUnknown) {
+			t.Fatalf("the step is not unknown: %v", rows)
+		}
+		if code := w.move(run, "compensate"); code != 200 {
+			t.Fatalf("compensate: %d", code)
+		}
+		eventually(t, "the move was made and the run is an incident again", func() bool { r := w.run(run); return r["try"] == float64(2) && r["status"] == fl.RunIncident })
+		time.Sleep(300 * time.Millisecond)
+		if r := w.run(run); r["status"] != fl.RunIncident || r["planned"] != false {
+			t.Errorf("the run is %v with its plan %v: a step that may have an effect was left out", r["status"], r["plan"])
+		}
+		if code := w.move(run, "terminate"); code != 200 || w.run(run)["status"] != fl.RunTerminated {
+			t.Errorf("terminate: %d, the run is %v", code, w.run(run)["status"])
+		}
+	})
+}
+
 // flowAcrossWait is a flow of the trial scenario 17: reserve, wait for the refund of the input to be paid, then a step the api refuses.
 func flowAcrossWait(w *flowWorld, extra ...string) (rec, run string) {
 	paid := w.paidRefund()

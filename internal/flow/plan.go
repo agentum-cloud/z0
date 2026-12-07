@@ -57,6 +57,8 @@ func planning(ctx context.Context, req model.Request, rec map[string]any) error 
 		case strings.HasPrefix(node, UndoPrefix):
 		case status == StepActive && calls[node]:
 			return model.FieldError{Field: "/planned", Code: "step_unknown", Detail: "a step was sent and has no answer: it is resolved under its own key before the plan"}
+		case status == StepFailed && unknownOutcome(r):
+			return model.FieldError{Field: "/planned", Code: OutcomeUnknown, Detail: "a step may have an effect that no read can find: a person looks at the target and ends the run (terminate)"}
 		case status == StepCompleted:
 			done[node] = true
 		}
@@ -69,6 +71,13 @@ func planning(ctx context.Context, req model.Request, rec map[string]any) error 
 	}
 	rec["plan"] = plan
 	return nil
+}
+
+// unknownOutcome says a step row was failed with the code of a send whose answer never came (past the window of its key).
+func unknownOutcome(row map[string]any) bool {
+	o, _ := row["outcome"].(map[string]any)
+	no, _ := o["no"].(map[string]any)
+	return no["code"] == OutcomeUnknown
 }
 
 // undoStep says the row of the undo of step may be made: its run compensates, has its plan, and the step is in it.

@@ -70,6 +70,9 @@ const (
 	StepCompensated = "compensated"
 )
 
+// OutcomeUnknown is the code of a step that was sent and has no answer past the window its key is remembered in: it may have an effect.
+const OutcomeUnknown = "outcome_unknown"
+
 // The statuses of a wait, and the two kinds of its deadline.
 const (
 	WaitWaiting   = "waiting"

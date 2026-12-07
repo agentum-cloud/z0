@@ -142,7 +142,9 @@ effect is made once. A refused call is an incident, with the steps already done 
   the tables of the day, like any call.
 - **A step that was sent and has no answer** is not undone blind. Before the plan is made it is sent again under its own key: its kept answer is
   replayed, or the send lands (a forward key is taken while the run compensates and has no plan), or the api refuses it (then it is never undone).
-  The plan is refused (a fault `step_unknown`) while such a step is left.
+  The plan is refused (a fault `step_unknown`) while such a step is left. A step whose outcome stayed unknown past the window its key is remembered
+  in (`outcome_unknown`) may have an effect that nothing can find: it is never left out of a plan, so the plan is refused (a fault `outcome_unknown`)
+  and the run stays an `incident`; `terminate` ends it, and a person looks at the target.
 - **Each undo** is a row of `flow_steps` of the node `undo:<step>` and is sent under `run:step:undo:try`, `try` being the run's (the move
   adds one). The step's own row becomes `compensated` when its undo is completed.
 - **A refused undo** makes the run an `incident` again, and `retry` is refused from then on (the run never goes forward again): `compensate` again
