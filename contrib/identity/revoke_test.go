@@ -573,7 +573,7 @@ func TestADenyRowThatReadsTheGrantAnswers404AndIsLogged(t *testing.T) {
 	m, pool, a, b, _ := twoClients(t)
 	h := servedWithRows(t, m, "oauth_grant",
 		`{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}`,
-		`{"key":"hide-a","when":{"field":"client_id","eq":"`+a.id+`"},"then":{"effect":"deny"}}`)
+		`{"key":"hide-a","when":{"all":[{"field":"$request.action","in":["get","list","delete"]},{"field":"client_id","eq":"`+a.id+`"}]},"then":{"effect":"deny"}}`) // the consent of a is still allowed
 	var out logged
 	old := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&out, nil)))
@@ -633,8 +633,11 @@ func TestAccountRevokeLeavesTheOutboxRowOfTheDeleteAndEndsTheTokensTogether(t *t
 	if n := countWhere(t, pool, "z0_outbox", "resource = 'oauth_grant' AND op = 'delete' AND record_id::text = $1 AND actor::text = $2 AND handler = 'grants' AND tags = ARRAY['heard']", gid, ann); n != 1 {
 		t.Errorf("%d outbox rows of the delete (op delete, the person), want 1", n)
 	}
-	if n := countWhere(t, pool, "z0_outbox", "resource = 'oauth_grant'"); n != 1 {
-		t.Errorf("%d outbox rows of oauth_grant, want only the one of the delete", n)
+	if n := countWhere(t, pool, "z0_outbox", "resource = 'oauth_grant' AND op = 'delete'"); n != 1 {
+		t.Errorf("%d outbox rows of a delete of oauth_grant, want only the one", n)
+	}
+	if n := countWhere(t, pool, "z0_outbox", "resource = 'oauth_grant' AND op = 'create' AND record_id::text = $1 AND actor::text = $2", gid, ann); n != 1 { // the consent that made the grant
+		t.Errorf("%d outbox rows of the consent, want 1", n)
 	}
 	if n := countWhere(t, pool, "identity.token", "grant_id = $1::uuid AND revoked_at IS NULL", gid); n != 0 {
 		t.Errorf("%d tokens of the ended grant live", n)

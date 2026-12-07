@@ -178,7 +178,10 @@
             "all": [
               {
                 "field": "$request.action",
-                "eq": "create"
+                "in": [
+                  "create",
+                  "patch"
+                ]
               },
               {
                 "field": "actor",
@@ -202,7 +205,10 @@
             "all": [
               {
                 "field": "$request.action",
-                "eq": "create"
+                "in": [
+                  "create",
+                  "patch"
+                ]
               },
               {
                 "field": "actor",
