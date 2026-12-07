@@ -80,29 +80,53 @@ func (d *Direct) write(resource, id string, prep func(r model.Resource) (string,
 	return rec, nil
 }
 
+// prepCreate checks and completes the body of a create of r (a Digest resource's is refused) and says its id: rec's, else a new one.
+func prepCreate(r model.Resource, rec *map[string]any) (string, error) {
+	if _, digest := r.DigestField(); digest {
+		return "", errors.New("z0.Do: a create of a Digest resource makes a value that only a request may show")
+	}
+	var err error
+	if *rec, err = asBody(*rec); err != nil {
+		return "", err
+	}
+	if err := PrepareCreate(r, *rec); err != nil {
+		return "", err
+	}
+	if id, _ := (*rec)["id"].(string); id != "" {
+		return id, nil
+	}
+	id := model.NewID()
+	(*rec)["id"] = id
+	return id, nil
+}
+
 // Create is a client's create of rec (the id of rec, else a new one).
 func (d *Direct) Create(resource string, rec map[string]any) (model.Record, error) {
-	return d.write(resource, "", func(r model.Resource) (string, error) {
-		if _, digest := r.DigestField(); digest {
-			return "", errors.New("z0.Do: a create of a Digest resource makes a value that only a request may show")
-		}
-		var err error
-		if rec, err = asBody(rec); err != nil {
-			return "", err
-		}
-		if err := PrepareCreate(r, rec); err != nil {
-			return "", err
-		}
-		if id, _ := rec["id"].(string); id != "" {
-			return id, nil
-		}
-		id := model.NewID()
-		rec["id"] = id
-		return id, nil
-	}, func(r model.Resource) (model.Record, bool, error) {
+	return d.write(resource, "", func(r model.Resource) (string, error) { return prepCreate(r, &rec) }, func(r model.Resource) (model.Record, bool, error) {
 		out, err := OpCreate(d.ctx, d.tx, r, rec, d.by)
 		return out, err == nil, err
 	})
+}
+
+// CreateIfAbsent is Create that makes the record only when no live record holds its unique key (the one the resource declares: see
+// uniqueKeyOf); else it makes nothing and answers the id of the record that holds it. The judge, the Hook, the checks of the record and the
+// statements to the database are the same for a taken and a free key; made is true when it was made.
+func (d *Direct) CreateIfAbsent(resource string, rec map[string]any) (id string, made bool, err error) {
+	a := &absentRun{}
+	_, err = d.write(resource, "", func(r model.Resource) (string, error) {
+		var err error
+		if a.key, err = uniqueKeyOf(r); err != nil {
+			return "", err
+		}
+		return prepCreate(r, &rec)
+	}, func(r model.Resource) (model.Record, bool, error) {
+		_, err := OpCreate(context.WithValue(d.ctx, absentKey{}, a), d.tx, r, rec, d.by)
+		return nil, err == nil, err
+	})
+	if err != nil {
+		return "", false, err
+	}
+	return a.id, a.made, nil
 }
 
 // Update is a client's PUT of rec on the record id.

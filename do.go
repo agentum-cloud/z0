@@ -185,6 +185,21 @@ func (t Tx) Create(resource string, rec map[string]any) (map[string]any, error) 
 	return t.answer(resource, "create", out, err)
 }
 
+// CreateIfAbsent makes the record rec of resource as [Tx.Create] does, unless a live record already holds its unique key: then it makes
+// nothing and answers the id of that record, and made is false (Experimental). The key is the one the resource declares: a resource that
+// declares none, or several (the call names none), a tuple checked at the commit, a Part edge or a File field is refused at the first call. The
+// insert and the look for the holder of the key are one statement, and a taken key leaves the store as it was (no new version, no update
+// trigger, no row, no outbox row), but it issues the statements a free key issues: the same judge, Hook, checks and outbox statement, so a
+// module whose caller must not tell a taken key from a free one (a sign-up) answers the same for both, and only the module learns made. The
+// rows are asked as for a create, of the record to make and never of the one that holds the key, whose id the module is told whatever the rows
+// would let it read: write no row of the module that reads a record of such a resource. The Hook may not ask for a write: the record may not be made. Under
+// SERIALIZABLE a concurrent uncommitted insert of the same key ends the run in 40001 and the Do runs again.
+func (t Tx) CreateIfAbsent(resource string, rec map[string]any) (id string, made bool, err error) {
+	id, made, err = t.d.CreateIfAbsent(resource, rec)
+	_, err = t.answer(resource, "create", nil, err)
+	return id, made, err
+}
+
 // Update replaces the user fields of the record id with rec, as a client's PUT does. An absent record is [ErrNotFound].
 func (t Tx) Update(resource, id string, rec map[string]any) (map[string]any, error) {
 	out, err := t.d.Update(resource, id, rec)

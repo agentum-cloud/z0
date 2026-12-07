@@ -4,22 +4,25 @@
 package postgres
 
 import (
+	"errors"
 	"fmt"
 	"maps"
+	"strings"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
 type table struct {
-	r       model.Resource
-	cols    map[string]bool     // column names
-	unique  map[string][]string // unique index name to its columns
-	name    string              // quoted
-	all     []string            // the columns sel selects, in the order of r.Columns()
-	sel     string              // SELECT <columns> FROM <table>
-	insert  string              // INSERT of the columns z0 writes, RETURNING every column
-	update  string              // UPDATE: every column z0 writes but id, WHERE id = $1, RETURNING every column
-	written []int               // the positions in the columns of the ones z0 writes (a Generated field's is not)
+	r          model.Resource
+	cols       map[string]bool     // column names
+	unique     map[string][]string // unique index name to its columns
+	name       string              // quoted
+	all        []string            // the columns sel selects, in the order of r.Columns()
+	sel        string              // SELECT <columns> FROM <table>
+	insertHead string              // INSERT of the columns z0 writes, up to the VALUES
+	insert     string              // INSERT of the columns z0 writes, RETURNING every column
+	update     string              // UPDATE: every column z0 writes but id, WHERE id = $1, RETURNING every column
+	written    []int               // the positions in the columns of the ones z0 writes (a Generated field's is not)
 }
 
 func (s *Store) table(resource string) (*table, error) {
@@ -65,6 +68,72 @@ func (tx *pgTx) Insert(resource string, rec model.Record) error {
 		return err
 	}
 	return t.store(tx, t.insert, rec)
+}
+
+// InsertIfAbsent stores rec, or says which live record holds its key, in ONE statement: an INSERT that does nothing on a clash of the unique
+// index key (never an update: a taken key leaves the store as it was, no new version and no UPDATE trigger) and a SELECT of the record that holds
+// the key, which the INSERT's own snapshot does not show, so the SELECT finds the taken record and never the new one. The index is a partial one
+// (live rows, and the tuple's own condition): the conflict target and the SELECT both name that predicate, so a key held only by a deleted record
+// is free. The answer is the stored record (made) or the one that holds the key. Under SERIALIZABLE a concurrent uncommitted insert of the
+// same key makes the INSERT end in 40001, and the caller runs again.
+func (tx *pgTx) InsertIfAbsent(resource string, rec model.Record, key model.UniqueIndex) (model.Record, bool, error) {
+	if !tx.write {
+		return nil, false, model.ErrReadOnly
+	}
+	t, err := tx.s.table(resource)
+	if err != nil {
+		return nil, false, err
+	}
+	all := t.r.Values(rec)
+	args := make([]any, len(t.written))
+	param := map[string]int{} // the number of the parameter that holds each written column
+	for i, c := range t.written {
+		args[i] = all[c]
+		param[t.r.Columns()[c].Name] = i + 1
+	}
+	live := model.LiveSQL
+	if key.Where != "" {
+		live = key.Where + " AND " + live
+	}
+	var cols, match []string
+	for _, c := range key.Columns {
+		n, ok := param[c]
+		if !ok {
+			return nil, false, fmt.Errorf("postgres: the unique key %s of %s has a column the database gives, not the caller: %s", key.Name, resource, c)
+		}
+		cols = append(cols, `"`+c+`"`)
+		match = append(match, fmt.Sprintf(`"%s" = $%d`, c, n))
+	}
+	sel := strings.Join(t.all, ", ")
+	sql := "WITH ins AS (" + t.insertHead + " ON CONFLICT (" + strings.Join(cols, ", ") + ") WHERE " + live + " DO NOTHING RETURNING " + sel + ") " +
+		"SELECT " + sel + ", true FROM ins UNION ALL SELECT " + sel + ", false FROM " + t.name +
+		" WHERE " + strings.Join(match, " AND ") + " AND " + live + " AND NOT EXISTS (SELECT 1 FROM ins)"
+	if err := tooMany(args); err != nil {
+		return nil, false, err
+	}
+	rows, err := tx.q.Query(tx.ctx, sql, args...)
+	if err != nil {
+		return nil, false, t.fail(err)
+	}
+	defer rows.Close()
+	var (
+		stored model.Record
+		made   bool
+	)
+	for rows.Next() {
+		vals, err := rows.Values()
+		if err != nil {
+			return nil, false, err
+		}
+		stored, made = t.r.FromValues(vals[:len(vals)-1]), vals[len(vals)-1] == true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, t.fail(err)
+	}
+	if stored == nil { // neither inserted nor found: the clash was on another unique index that has no target here
+		return nil, false, model.Conflict(key.Columns, errors.New("postgres: the insert did nothing and no live record holds the key"))
+	}
+	return stored, made, nil
 }
 
 func (tx *pgTx) Update(resource string, rec model.Record) error {

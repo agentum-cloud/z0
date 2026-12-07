@@ -208,6 +208,9 @@ func commit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old
 			return nil, err
 		}
 	}
+	if a, _ := ctx.Value(absentKey{}).(*absentRun); a != nil && !a.used && op == model.OpCreate {
+		return nil, commitAbsent(ctx, tx, r, rec, by, a)
+	}
 	var err error
 	if op == model.OpCreate {
 		err = tx.Insert(r.Name, rec)
