@@ -9,6 +9,9 @@
 //   - time.Sleep of a constant of one second or more: a wait for a time, not for a condition, that is too short under load and a second
 //     lost on an idle machine. Wait for the condition with a deadline (poll, a channel, the context of the test).
 //
+// A call whose line, or the line above, holds `//testhygiene:ok <reason>` is not reported: the code under test reads the environment by design
+// (one test for a variable), and the reason says so.
+//
 // There is no suggested fix: replacing a Setenv means passing the value in, and replacing a Sleep means knowing the condition, which only
 // the author of the test knows. bin/check runs this analyzer as a warning (it prints and does not fail) until v0.5.0, from which it fails
 // the gate: its flag moves into the failing go vet call of z0vet() in bin/check.
@@ -43,9 +46,13 @@ func run(pass *analysis.Pass) (any, error) {
 		if !strings.HasSuffix(pass.Fset.File(f.Pos()).Name(), "_test.go") {
 			continue
 		}
+		marked := markedLines(pass.Fset, f)
 		ast.Inspect(f, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
 			if !ok {
+				return true
+			}
+			if line := pass.Fset.Position(call.Pos()).Line; marked[line] || marked[line-1] {
 				return true
 			}
 			sel, ok := call.Fun.(*ast.SelectorExpr)
@@ -77,6 +84,23 @@ func run(pass *analysis.Pass) (any, error) {
 		pass.Reportf(s.pos, "time.Sleep(%v) in a test waits for a time, not for a condition: a flake under load and %v lost when idle; wait for the condition with a deadline", s.d, s.d)
 	}
 	return nil, nil
+}
+
+// marker is the comment that keeps a call out of the report, on its line or the line above: the code under test reads the environment (or
+// waits for a wall-clock time) by design, and the reason follows. A marker with no reason does not count.
+const marker = "//testhygiene:ok "
+
+// markedLines is the lines of f that carry a marker with a reason.
+func markedLines(fset *token.FileSet, f *ast.File) map[int]bool {
+	lines := map[int]bool{}
+	for _, g := range f.Comments {
+		for _, c := range g.List {
+			if rest, ok := strings.CutPrefix(c.Text, marker); ok && strings.TrimSpace(rest) != "" {
+				lines[fset.Position(c.Pos()).Line] = true
+			}
+		}
+	}
+	return lines
 }
 
 type sleep struct {

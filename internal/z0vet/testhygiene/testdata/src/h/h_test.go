@@ -20,6 +20,13 @@ func TestEnvAgain(t *testing.T) {
 	})
 }
 
+func TestMarked(t *testing.T) {
+	t.Setenv("M", "1") //testhygiene:ok the code reads M by design
+	//testhygiene:ok the code reads M by design
+	t.Setenv("M", "2")
+	time.Sleep(time.Second) //testhygiene:ok a wall-clock wait by design
+}
+
 func BenchmarkEnv(b *testing.B) {
 	var tb testing.TB = b
 	_ = tb
