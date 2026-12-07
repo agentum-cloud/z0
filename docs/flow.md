@@ -27,8 +27,8 @@ runs, steps and waits; nobody writes a step or a wait, and **no row opens a move
 the engine's own requests through (`$request.internal` with `$request.handler` `z0_flow`), which are its bookkeeping. An app that was started
 before these tables existed has the five closed until it writes them (`policy force-activate -reason TEXT seed` puts the first tables back, the flow
 ones included). A table of `flows` an app writes itself needs the row of the seed that lets the engine `patch` a flow (`engine-cursor`: `$request.internal`
-and `$request.handler` `z0_flow`): without it the engine cannot write the cursor of a schedule or of a date trigger (`flows.scanned_until`), and
-none of them makes a run.
+and `$request.handler` `z0_flow`): without it the engine cannot write the cursor of a date trigger (`flows.scanned_until`), and no date makes a run. A
+schedule needs no such row: it keeps no cursor.
 
 **A flow holds nothing until a row names it.** What a flow may do is rows of the tables of the resources it touches, naming its id
 (`$actor.id`). Make the flow, then write the rows; a flow made again under the same name has none. A run acts as the flow's account, whoever
@@ -133,10 +133,12 @@ effect is made once. A refused call is an incident, with the steps already done 
   year (30 February) is refused at the save.
 - **One run for each due instant.** Activating a version leaves one row of the outbox for the engine, delivered at each due instant; its run has the
   key `schedule:<flow>:<instant>`, which is unique, so two runners, two rows, or a new version activated between two instants make one run for
-  an instant. The last instant that made a run is kept on the flow (`flows.scanned_until`, written by the engine alone), not on the version, and the
-  first activation of a flow sets it to that moment. A version never fires an instant before its own activation, whatever an earlier version left in the
-  cursor (dates before a schedule, a schedule before dates, a version with neither between two). **A window that was missed** (the engine was down, or a version was
-  activated late) holds several due instants and makes **one** run, for the last of them. The row ends when its version is no longer in force.
+  an instant. **The run is the record of the instant**: a schedule keeps no cursor. The run keeps its instant (`flow_runs.due_at`, set by the engine), and
+  the create of a run of the flow refuses, in its own transaction, an instant that a run of the flow already has or is before (422 `due_passed`), so a delivery that
+  computed an instant before another committed a later one makes no run; of two deliveries that both commit, the later instant's run is made as well,
+  as two deliveries in a row make it. A version never fires an instant before its own activation, whatever an earlier version left in the cursor of a
+  date trigger (dates before a schedule, a schedule before dates, a version with neither between two). **A window that was missed** (the engine was down, or a
+  version was activated late) holds several due instants and makes **one** run, for the last of them. The row ends when its version is no longer in force.
 - A run that is still live does not stop the next instant from making its run. **A schedule run has no starter**: `started_by` is empty and its chain
   empty, so it is the flow's own account alone and never `$actor.direct`; a row that stops an agent through `$actor.via` has nothing to stop in it.
 

@@ -9,10 +9,11 @@ import (
 	"time"
 )
 
-// The cursor of a flow is the flow's, kept across versions, but a version never fires an instant that fell due before its own activation, whichever
-// kind of trigger the version before it had (schedule, at, or neither).
+// The cursor of a flow is the `at` scan's, the flow's and kept across versions (a schedule keeps none: its runs are its record), but a version never fires
+// an instant that fell due before its own activation, whichever kind of trigger the version before it had (schedule, at, or neither).
 
-// TestCursorNeverBeforeActivation: a schedule after an `at`, an `at` after a schedule, and an `at` after an event version in whose time a date fell due.
+// TestCursorNeverBeforeActivation: a schedule after an `at` (the cursor the `at` left lies before the activation and a schedule does not read it), an `at`
+// after a schedule (a cursor set by hand, as an earlier scan left it), and an `at` after an event version in whose time a date fell due.
 func TestCursorNeverBeforeActivation(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		t.Run("at then schedule", func(t *testing.T) {
@@ -32,7 +33,7 @@ func TestCursorNeverBeforeActivation(t *testing.T) {
 			w := newAtWorld(t, mk)
 			fid, _, began := w.scheduled("schedule-at", hourly)
 			activate(t, w.app, "", Receipt{}, invoiceRows(fid))
-			w.rewind(fid, began.Add(-48*time.Hour))
+			w.rewind(fid, began.Add(-48*time.Hour)) // the schedule wrote no cursor: this is one an earlier `at` scan left, two days back
 			w.invoice("due_at", time.Now().Add(-24*time.Hour), "") // due a day before the activation, after the cursor
 			v2 := w.make("/flow_versions", `{"flow_id":"`+fid+`","definition":`+trigDef(atTrigger("due_at", ""), "1h")+`}`)
 			w.setNow(time.Now())

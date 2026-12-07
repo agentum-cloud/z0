@@ -37,10 +37,10 @@ func (w *flowWorld) scheduled(name, def string) (fid, vid string, began time.Tim
 	return fid, vid, time.Now()
 }
 
-// cursorOf waits for the cursor of the flow to be set and answers it.
+// cursorOf waits for the cursor of the flow (the `at` scan's: a schedule keeps none) to be set and answers it.
 func (w *flowWorld) cursorOf(fid string) (c time.Time) {
 	w.t.Helper()
-	eventually(w.t, "the cursor of the schedule is set", func() bool {
+	eventually(w.t, "the cursor of the scan is set", func() bool {
 		_, f := w.call("GET", "/flows/"+fid, "")
 		s, _ := f[fl.CursorKey].(string)
 		var err error
