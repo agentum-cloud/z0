@@ -63,6 +63,45 @@ func TestTheWindowOfAPendingKeyIsMeasuredOnTheRequestClock(t *testing.T) {
 	}
 }
 
+// Go-must: the holder is reset on each attempt: a value left in it by an earlier attempt is gone when the activate starts, and when it
+// fails (the second activate of a record) the holder holds nothing.
+func TestTheHolderIsEmptyAfterAnActivateThatFailsOrRetries(t *testing.T) {
+	rs := digestResource()
+	st := memstore.New(rs...)
+	ann := model.WithActor(t.Context(), model.Actor{ID: "ann", Kind: model.KindPerson})
+	at := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
+	agent := model.WithActor(t.Context(), model.Actor{ID: "bot", Kind: model.KindAgent})
+	var id string
+	if err := st.Do(agent, func(tx model.Tx) error {
+		rec, err := engine.OpCreate(agent, tx, rs[0], model.Record{"name": "k"}, model.Stamp{At: at, By: "bot", Kind: model.KindAgent})
+		id, _ = rec["id"].(string)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h := new(model.Holder)
+	h.Set("token", "left-by-an-earlier-attempt")
+	activate := func() (found bool, err error) {
+		err = st.Do(ann, func(tx model.Tx) (err error) {
+			_, found, err = engine.OpActivate(model.WithHolder(ann, h), tx, rs[0], id, model.Stamp{At: at.Add(time.Hour), By: "ann", Kind: model.KindPerson}, 0)
+			return err
+		})
+		return
+	}
+	if found, err := activate(); err != nil || !found {
+		t.Fatalf("activate: found %v err %v", found, err)
+	}
+	if v := h.Values()["token"]; !strings.HasPrefix(v, "p_") || strings.Contains(v, "left-by") {
+		t.Fatalf("the holder holds %q, want the value of this attempt only", v)
+	}
+	if found, err := activate(); found || err == nil { // already active
+		t.Fatalf("second activate: found %v err %v, want a refusal", found, err)
+	}
+	if v := h.Values(); v != nil {
+		t.Errorf("a refused activate left %v in the holder", v)
+	}
+}
+
 // Go-must: a row with no created_at stamp fails closed at activate (nothing is stored, no value is drawn).
 func TestAPendingKeyWithNoStampIsNeverActivated(t *testing.T) {
 	rs := digestResource()

@@ -54,6 +54,50 @@ func give(d, hint model.Field, hasHint bool, rec model.Record, h *model.Holder) 
 	return nil
 }
 
+// purgeBatch is how many expired pending records one transaction of PurgePending retires.
+const purgeBatch = 100
+
+// PurgePending soft-deletes the live pending records (a Digest resource, no digest) whose window to activate has passed at now, in
+// batches. A lookup excludes them before and after (they hold no digest, and are deleted); this only retires the rows. It is z0's own
+// housekeeping: no Hook, no rule, no outbox row. It says how many it retired.
+func PurgePending(ctx context.Context, s model.Store, rs []model.Resource, now time.Time) (int, error) {
+	total := 0
+	by := model.Stamp{At: now, By: "z0", Kind: model.KindService}
+	for _, r := range rs {
+		d, ok := r.DigestField()
+		if !ok {
+			continue
+		}
+		q := model.Query{
+			Filters: []model.Where{
+				{Field: d.Name, Type: model.String, Cmp: model.IsNull},
+				{Field: "created_at", Type: model.Time, Cmp: model.Lte, Value: model.TimeText(now.Add(-model.DigestTTL))},
+			},
+			SortField: "created_at", SortType: model.Time, Limit: purgeBatch,
+		}
+		for n := purgeBatch; n == purgeBatch; {
+			err := s.Do(ctx, func(tx model.Tx) error {
+				rows, err := tx.List(r.Name, q)
+				if err != nil {
+					return err
+				}
+				n = len(rows)
+				for _, old := range rows {
+					if err := tx.Update(r.Name, model.StampDelete(old, by)); err != nil {
+						return err
+					}
+				}
+				return nil
+			})
+			if err != nil {
+				return total, err
+			}
+			total += n
+		}
+	}
+	return total, nil
+}
+
 // OpActivate makes the value of a pending record of r (one with a Digest field and no digest yet), the move "activate": it is for a chain of
 // persons only (403), needs the holder of its REST row, and is refused when the record already holds a digest or its window has passed (24 h
 // after its create, on the request's own instant). A resource that declares a move named activate (a Strict status pending to active)

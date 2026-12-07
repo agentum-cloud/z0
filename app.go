@@ -19,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/agentum-cloud/z0/internal/engine"
 	"github.com/agentum-cloud/z0/internal/explorer"
 	fl "github.com/agentum-cloud/z0/internal/flow"
 	"github.com/agentum-cloud/z0/internal/mcp"
@@ -225,7 +226,7 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 	if c.settingsRes != "" && snap != nil {
 		a.stopSettings = pollSettings(src, snap)
 	}
-	go func() { defer close(a.purged); purgeKeys(pctx, store, purgeEvery.Get(), stderr) }()
+	go func() { defer close(a.purged); purgeKeys(pctx, store, rs, purgeEvery.Get(), stderr) }()
 	return a, nil
 }
 
@@ -498,7 +499,7 @@ var (
 )
 
 // purgeKeys forgets the Idempotency-Keys older than rest.KeyTTL every period, until ctx ends. A failure is a line on stderr; the next tick tries again.
-func purgeKeys(ctx context.Context, s model.Store, period time.Duration, stderr io.Writer) {
+func purgeKeys(ctx context.Context, s model.Store, rs []model.Resource, period time.Duration, stderr io.Writer) {
 	t := time.NewTicker(period)
 	defer t.Stop()
 	for {
@@ -512,6 +513,9 @@ func purgeKeys(ctx context.Context, s model.Store, period time.Duration, stderr 
 			}
 			if _, err := purge(ctx, s, time.Now().Add(-rest.KeyTTL)); err != nil && ctx.Err() == nil {
 				_, _ = fmt.Fprintln(stderr, "z0: purging the Idempotency-Keys:", err)
+			}
+			if _, err := engine.PurgePending(ctx, s, rs, time.Now()); err != nil && ctx.Err() == nil { // the pending keys whose 24 hours passed
+				_, _ = fmt.Fprintln(stderr, "z0: purging the pending keys:", err)
 			}
 		}
 	}

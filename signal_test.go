@@ -82,7 +82,7 @@ func TestTheKeysAreForgottenOnlyAfterADay(t *testing.T) {
 	}
 	ctx, stop := context.WithCancel(t.Context())
 	done := make(chan struct{})
-	go func() { purgeKeys(ctx, st, time.Millisecond, io.Discard); close(done) }()
+	go func() { purgeKeys(ctx, st, nil, time.Millisecond, io.Discard); close(done) }()
 	time.Sleep(50 * time.Millisecond) // many ticks
 	stop()
 	<-done

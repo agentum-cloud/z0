@@ -161,7 +161,7 @@ func TestPurgeKeysTick(t *testing.T) {
 	save("new", now.Add(-time.Hour))
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
-	go purgeKeys(ctx, s, 10*time.Millisecond, io.Discard)
+	go purgeKeys(ctx, s, nil, 10*time.Millisecond, io.Discard)
 	has := func(key string) (found bool) {
 		_ = s.View(ctx, func(tx model.Tx) (err error) { _, found, err = tx.LoadKey("", key, now.Add(-48*time.Hour)); return })
 		return

@@ -12,8 +12,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/cryptotest"
 	"time"
 
+	"github.com/agentum-cloud/z0/internal/engine"
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
@@ -297,6 +299,9 @@ var vaultSeen struct {
 	moves       []string
 }
 
+// vaultForce, when set, is run once by the Hook of the next patch of a DigestHooked, in the middle of that write's attempt.
+var vaultForce func()
+
 func (DigestHooked) Fields() []Field {
 	return []Field{String("name"), String("token").Digest("p_"), String("hint").HintOf("token", 6)}
 }
@@ -305,7 +310,12 @@ func (DigestHooked) Hook() Hook {
 		if req.Op == OpPatch {
 			vaultSeen.Lock()
 			vaultSeen.moves = append(vaultSeen.moves, req.Move)
+			force := vaultForce
+			vaultForce = nil
 			vaultSeen.Unlock()
+			if force != nil {
+				force()
+			}
 		}
 		if req.Op == OpCreate {
 			vaultSeen.Lock()
@@ -457,6 +467,138 @@ func TestACallerTheTableDeniesLearnsNothingOfAKeyState(t *testing.T) {
 			t.Errorf("ann on her expired key: %d %s, want 404", c, body)
 		}
 	})
+}
+
+// Go-must: the purge soft-deletes the pending keys whose 24 hours passed, and only them (not a young pending key, not an active one),
+// and a purged key can no longer be activated.
+func TestThePurgeRetiresExpiredPendingKeysOnly(t *testing.T) {
+	digestApp(t, func(t *testing.T, u string, store model.Store) {
+		mk := func(who []string) string {
+			c, body := send(t, "POST", u+"/keys", `{"name":"k"}`, "", who...)
+			if c != 201 {
+				t.Fatalf("create: %d %s", c, body)
+			}
+			return decode(t, body)["id"].(string)
+		}
+		agent := asHeader("agent", "bot", "")
+		young, oldPending, oldActive := mk(agent), mk(agent), mk(person)
+		age := func(id string) {
+			if err := store.Do(t.Context(), func(tx model.Tx) error {
+				rec, _, err := tx.Get("key", id)
+				if err != nil {
+					return err
+				}
+				rec["created_at"] = model.TimeText(time.Now().Add(-25 * time.Hour))
+				return tx.Update("key", rec)
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		age(oldPending)
+		age(oldActive)
+		rs, err := resources([]Interface{Key{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, err := engine.PurgePending(t.Context(), store, rs, time.Now()); err != nil || n != 1 {
+			t.Fatalf("purged %d, %v, want 1", n, err)
+		}
+		live := map[string]bool{}
+		for _, r := range storedRows(t, store, "key") {
+			live[r["id"].(string)] = r["deleted_at"] == nil
+		}
+		if !live[young] || live[oldPending] || !live[oldActive] {
+			t.Errorf("live after the purge: young %v, expired pending %v, old active %v; want true, false, true", live[young], live[oldPending], live[oldActive])
+		}
+		if c, body := send(t, "POST", u+"/keys/"+oldPending+"/activate", "", "", append(person, "If-Match", `"1"`)...); c != 404 {
+			t.Errorf("activate of a purged key: %d %s, want 404", c, body)
+		}
+	})
+}
+
+// Go-must: a 23505 on the digest index is retried with a NEW draw, never answered 409. The random source is fixed by a seed: a first run
+// learns the value the create draws first, a second run holds a live row with the digest of that value, so the first attempt collides.
+// The Hook runs once per attempt: two runs of it show the retry happened (a vacuous pass is a one-attempt create).
+func TestADigestCollisionIsRetriedWithANewDraw(t *testing.T) {
+	create := func(t *testing.T, held string) (val string, attempts int, store model.Store) {
+		u, store := appOver(t, "postgres", digestActor, DigestHooked{})
+		cryptotest.SetGlobalRandom(t, 7) // after the app is up: what it draws from here on is the same in both runs
+		if err := store.Do(t.Context(), func(tx model.Tx) error {
+			return tx.Insert("digest_hooked", model.NewRecord(model.Record{"name": "held", "token": held}, model.Stamp{At: time.Now(), By: "seed"}))
+		}); err != nil {
+			t.Fatal(err)
+		}
+		vaultSeen.Lock()
+		vaultSeen.token, vaultSeen.hint = nil, nil
+		vaultSeen.Unlock()
+		c, body := send(t, "POST", u+"/digest_hookeds", `{"name":"a"}`, "", person...)
+		val, _ = decode(t, body)["token"].(string)
+		if c != 201 || !keyShape.MatchString(val) {
+			t.Fatalf("create: %d %s, want 201 and a value", c, body)
+		}
+		vaultSeen.Lock()
+		defer vaultSeen.Unlock()
+		return val, len(vaultSeen.token), store
+	}
+	var first string
+	t.Run("learn the first draw", func(t *testing.T) {
+		var n int
+		if first, n, _ = create(t, model.DigestHex("none")); n != 1 {
+			t.Fatalf("%d attempts with no collision, want 1", n)
+		}
+	})
+	t.Run("collide with it", func(t *testing.T) {
+		val, n, store := create(t, model.DigestHex(first))
+		if n != 2 {
+			t.Fatalf("%d attempts, want 2: the first draw (%q) should have met the held digest", n, first)
+		}
+		if val == first {
+			t.Errorf("the retry drew the same value again")
+		}
+		rows := storedRows(t, store, "digest_hooked")
+		if len(rows) != 2 {
+			t.Fatalf("%d rows, want the held one and the new one", len(rows))
+		}
+		for _, r := range rows {
+			if r["name"] == "a" && r["token"] != model.DigestHex(val) {
+				t.Errorf("stored %v, want the digest of the value shown (the retry's draw)", r["token"])
+			}
+		}
+	})
+}
+
+// Go-must: a forced 40001 resets the holder. The Hook of the first activate (A) runs a whole second activate (B) before A draws its value,
+// so A's write fails to serialize and runs again; B's value is the one shown and committed, and A's answer holds no value: the value A drew
+// in its first attempt is forgotten with the attempt.
+func TestAForcedRetryOfAnActivateForgetsTheValueOfItsFirstAttempt(t *testing.T) {
+	u, store := appOver(t, "postgres", digestActor, DigestHooked{})
+	c, body := send(t, "POST", u+"/digest_hookeds", `{"name":"a"}`, "", asHeader("agent", "bot", "")...)
+	id, _ := decode(t, body)["id"].(string)
+	if c != 201 || id == "" {
+		t.Fatalf("pending create: %d %s", c, body)
+	}
+	var bCode int
+	var bBody string
+	vaultSeen.Lock()
+	vaultSeen.moves = nil
+	vaultForce = func() { bCode, bBody = send(t, "POST", u+"/digest_hookeds/"+id+"/activate", "", "", append(person, "If-Match", `"1"`)...) }
+	vaultSeen.Unlock()
+	aCode, aBody := send(t, "POST", u+"/digest_hookeds/"+id+"/activate", "", "", append(person, "If-Match", `"1"`)...)
+	vb, _ := decode(t, bBody)["token"].(string)
+	if bCode != 200 || !keyShape.MatchString(vb) {
+		t.Fatalf("the forced inner activate: %d %s, want the value", bCode, bBody)
+	}
+	if aCode == 200 || strings.Contains(aBody, `"token"`) {
+		t.Errorf("the activate that lost: %d %s, want a refusal with no value", aCode, aBody)
+	}
+	vaultSeen.Lock()
+	if n := len(vaultSeen.moves); n != 3 { // A's first attempt, B, A's second attempt: the retry happened
+		t.Errorf("the Hook ran %d times, want 3 (A, B, A again)", n)
+	}
+	vaultSeen.Unlock()
+	if r := storedRows(t, store, "digest_hooked")[0]; r["token"] != model.DigestHex(vb) || r["hint"] != vb[:6] {
+		t.Errorf("stored %v / %v, want the digest and hint of B's value, the one shown", r["token"], r["hint"])
+	}
 }
 
 // Go-must: two concurrent activates of one pending record: exactly one answers a value, and the stored digest is the digest of that value.
