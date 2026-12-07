@@ -163,7 +163,7 @@ func (c *config) judged(rs []model.Resource) []model.Resource {
 		Allowed: func(ctx context.Context, req model.Request) error {
 			p, ok := PrincipalFrom(ctx)
 			if !ok { // an app without WithAuth
-				p = Principal{Actor: req.Actor, Kind: req.Kind}
+				p = Principal{Actor: req.Actor, Kind: req.Kind, Via: req.Via} // the agent behind the write is part of who asks: a row on $actor.via reads it
 			}
 			req.Actor, req.Kind = "", ""
 			return Allowed(ctx, req, p)

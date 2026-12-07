@@ -105,7 +105,7 @@ var ErrPreconditionFailed = errors.New("z0: precondition failed")
 // ErrStale is the refusal of a Hook whose request names a version of another record that is no longer its version: a 409.
 var ErrStale = errors.New("z0: the record is not at the version named")
 
-// ErrAsRule is the refusal of a Hook of a create that leaves the answer to the rule.
+// ErrAsRule is the refusal of a Hook of a create, an update or a patch that leaves the answer to the rule.
 var ErrAsRule = errors.New("z0: the hook refuses as the rule does")
 
 // A Store keeps records and runs transactions over them. It is storage and

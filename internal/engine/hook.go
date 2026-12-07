@@ -32,7 +32,7 @@ func (e *HookRefusal) Is(target error) bool { return e.Stale && target == model.
 
 func (e *HookRefusal) Error() string { return e.Msg }
 
-// errAsTheRule is a create Hook's model.ErrAsRule: the rule gives the answer (see OpCreate).
+// errAsTheRule is the model.ErrAsRule of the Hook of a create, an update or a patch: the rule gives the answer (see OpCreate and target).
 var errAsTheRule = errors.New("z0: a create hook refused as the rule")
 
 // runHook gives the hook of r the new record rec (stamped or merged; a copy, so a refusal leaves rec alone) and returns the
@@ -181,7 +181,7 @@ func callHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Requ
 		if _, ok := errors.AsType[*model.ScopeError](err); ok { // z0.InsufficientScope: refused as the rule's scope refusal is
 			return &model.Refusal{Cause: err, Resource: r.Name, Scopes: model.ScopesOf(err)}
 		}
-		if req.Op == model.OpCreate && errors.Is(err, model.ErrAsRule) {
+		if (req.Op == model.OpCreate || req.Op == model.OpUpdate || req.Op == model.OpPatch) && errors.Is(err, model.ErrAsRule) {
 			return errAsTheRule
 		}
 		if errors.Is(err, model.ErrStale) { // z0.ErrStale: a 409 with the text of the hook, hidden like any refusal of it

@@ -113,10 +113,11 @@ var ErrNoWriter = model.ErrNoWriter
 // a record_version) and that record is at another: the answer is 409 stale_record with the text of the error. Experimental.
 var ErrStale = model.ErrStale
 
-// ErrAsRule is what a Hook of a create returns, wrapped or not, to refuse as the rule does: the rule is asked about the record as the
-// hook got it and its refusal is the answer; where it would allow, a plain 403. A Hook that reads other records asks [Allowed] about
-// the create first and returns it for an [ErrForbidden], so that a caller with no right learns nothing from what it reads. On any other
-// operation it is a refusal of the hook like any error. Experimental.
+// ErrAsRule is what a Hook of a create, an update or a patch returns, wrapped or not, to refuse as the rule does: the rule is asked about the
+// record as the hook got it and its refusal is the answer; where it would allow, a plain 403. A Hook that reads other records asks [Allowed]
+// about the write first and returns it for an [ErrForbidden], so that a caller with no right learns nothing from what it reads; a Hook that
+// refuses a write returns it, never nil, when a question it rebuilt says no (a field the question lacks could turn the no into a yes). On any
+// other operation it is a refusal of the hook like any error. Experimental.
 var ErrAsRule = model.ErrAsRule
 
 // InsufficientScope is the error a [Hook] returns when the token lacks the scopes named: with WithAuth, the client can then ask

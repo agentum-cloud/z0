@@ -694,6 +694,28 @@ func TestRefusedWriteTellsAStrangerNothing(t *testing.T) {
 	})
 }
 
+// TestNonMoveWriteOfARunIsNeverLetThroughByTheHooksOwnQuestion: a client's write of a run that is no move is the engine's alone, whatever the table
+// says of a question the Hook rebuilt. The row below allows a patch only through the agent bot ($actor.via): the question the Hook asked once
+// dropped the agent, got a no, and the Hook returned nil, so the table's own answer to the whole request (a yes) let the write of the try through.
+// Now the Hook leaves the answer to the table on the whole request and the write is refused whatever it says: 403 for a caller the table refuses
+// (as before), and an error, never 200, for the agent it allows.
+func TestNonMoveWriteOfARunIsNeverLetThroughByTheHooksOwnQuestion(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newAuthWorld(t, mk)
+		fid, vid := w.flow("hold", defOf(`{"stepId":"hold","delay":"1h"}`))
+		run := w.start(fid, vid, "bob", "", "k1")
+		activate(t, w.app, "", flowRun{}, `[{"key":"reads","when":{"field":"$request.action","in":["get","list"]},"then":{"effect":"allow"}},`+
+			`{"key":"through-bot","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"$actor.via","has":"bot"}]},"then":{"effect":"allow"}}]`)
+		was := w.run(run)["try"]
+		for who, want := range map[string]int{"ann:agent:bot": 422, "mallory:person": 403} {
+			code, _, b := w.as(who, "PATCH", "/flow_runs/"+run, `{"try":9}`, "If-Match", w.etag("/flow_runs/"+run), "Content-Type", "application/merge-patch+json")
+			if code != want || w.run(run)["try"] != was {
+				t.Errorf("%s patches the try of a run: %d %s, want %d and the try %v, it is %v", who, code, b, want, was, w.run(run)["try"])
+			}
+		}
+	})
+}
+
 // TestResumeKeepsTheRunsChain: who resumes is never in the run: the run's calls are the flow's account through the chain of its starter. An agent that
 // resumes a run a person started does not make a row `$actor.via has bot` fire on its calls; the agent that started the run still does, whoever resumes.
 func TestResumeKeepsTheRunsChain(t *testing.T) {

@@ -286,6 +286,33 @@ func TestSaveFindsOnlyTheTablesTheCallerMayRead(t *testing.T) {
 	}
 }
 
+// TestSaveAsksTheReadOfATableAsTheAgentThatSaves: the question "may the caller read this table" is the caller's with the agent it acts through: a
+// row that refuses the read to whoever acts through bot hides the table from a save made through bot (an app with no WithAuth gives the question
+// the actor of the request, and the agent is part of it).
+func TestSaveAsksTheReadOfATableAsTheAgentThatSaves(t *testing.T) {
+	noBotReads := func(c *config) {
+		ts := []map[string]any{{"name": "decisions", "resource": "decision", "table": tableOf(`[` + allowRow + `,{"key":"no-bot-reads","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"$actor.via","has":"bot"}]},"then":{"effect":"deny"}}]`)}}
+		b, _ := json.Marshal(ts)
+		WithSeed(b)(c)
+	}
+	_, ts := memoryApp(t, []Interface{RefundRequest{}, Payout{}}, withOpenFlowRules(), noBotReads, asTestActor)
+	var f struct{ ID string }
+	_, _, b := hdo(t, "POST", ts.URL+"/flows", `{"name":"refunds"}`)
+	_ = json.Unmarshal([]byte(b), &f)
+	if code, _, b := hdo(t, "POST", ts.URL+"/decisions", `{"name":"secret-limits"}`); code != 201 {
+		t.Fatalf("decision: %d %s", code, b)
+	}
+	save := func(who string) (int, string) {
+		code, _, b := hdo(t, "POST", ts.URL+"/flow_versions", `{"flow_id":"`+f.ID+`","definition":{"steps":[{"stepId":"a","operationId":"evaluate_decision","parameters":{"id":"secret-limits"},"requestBody":{"action":"get"}}]}}`, "X-Test-Actor", who)
+		return code, b
+	}
+	if code, body := save("ann:person"); code != 201 {
+		t.Fatalf("a person who may read finds the table: %d %s", code, body)
+	}
+	code, body := save("ann:agent:bot")
+	refusedAt(t, code, body, "unknown_decision", "/definition/steps/0/parameters/id")
+}
+
 // TestNoTableIsNamedLikeAnID: a value of the shape of an id is an id only, so a table is never named so: the Hook of decisions refuses such a
 // name at the create and at a rename, and a reference of that shape finds the table of that id, never one of that name.
 func TestNoTableIsNamedLikeAnID(t *testing.T) {

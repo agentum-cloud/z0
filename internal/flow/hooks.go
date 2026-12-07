@@ -223,18 +223,22 @@ func cancelWaits(ctx context.Context, run string) error {
 	return nil
 }
 
-// refuseWrite is the refusal of a client's write of a run that is no declared move. The table is asked first of the write as written, as engineOnly
-// asks of a create: a caller it refuses gets nil here, so that core's own refusal after the Hook answers (the 403, or the 404 of a run it may not
-// read, the same for every state of the run), and learns nothing of the run's state. A caller it allows is told, for a status that no move leads to,
-// which state the run is in and which it cannot go to; any other write is the engine's alone.
+// refuseWrite is the refusal of a client's write of a run that is no declared move. The table is asked first of the write as written (the whole
+// request, with the record the write makes), as engineOnly asks of a create: a caller it refuses gets model.ErrAsRule, so that core's own answer to
+// the whole request (the 403, or the 404 of a run it may not read, the same for every state of the run) is the answer, and the write is refused
+// whatever that answer is; it learns nothing of the run's state. This Hook never returns nil for a write it cannot let through: what it asks is
+// a question about a request it copies, and a field of the request it does not carry could turn a no into a yes. A caller the table allows is
+// told, for a status that no move leads to, which state the run is in and which it cannot go to; any other write is the engine's alone.
 func refuseWrite(allowed func(context.Context, model.Request) error, refuse hook) hook {
 	return func(ctx context.Context, req model.Request, rec map[string]any) error {
 		if req.Old == nil || req.Op != model.OpUpdate && req.Op != model.OpPatch {
 			return refuse(ctx, req, rec)
 		}
-		switch err := allowed(ctx, model.Request{Resource: req.Resource, Op: req.Op, Old: req.Old, New: rec, Actor: req.Actor, Kind: req.Kind}); {
-		case errors.Is(err, model.ErrForbidden): // the rule asked of the same write after this Hook refuses it too
-			return nil
+		asked := req
+		asked.New = rec
+		switch err := allowed(ctx, asked); {
+		case errors.Is(err, model.ErrForbidden):
+			return model.ErrAsRule
 		case err != nil:
 			return err
 		}

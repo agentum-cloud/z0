@@ -336,15 +336,20 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 			return fault(err)
 		}
 	}
+	held := false
 	if mk != nil {
 		if rec, err = mk(old); err != nil {
 			return fault(err)
 		}
 		req.Move = derived(ctx, r, old, rec) // the hook sees the move the write makes, the route's or the edge a raw patch makes
-		if rec, err = runHook(ctx, tx, r, req, rec); err != nil {
+		made := rec
+		switch rec, err = runHook(ctx, tx, r, req, made); {
+		case errors.Is(err, errAsTheRule): // the rule is asked of the record as the hook got it, and the write is refused whatever it says (as OpCreate's)
+			held, rec = true, made
+		case err != nil:
 			return fault(err)
 		}
-		if err := checkImmutable(r, old, rec); err != nil {
+		if err := checkImmutable(r, old, rec); err != nil && !held {
 			return fault(err)
 		}
 		req.Move = derived(ctx, r, old, rec) // after the hook, so the rule sees the move of the record the hook left
@@ -355,6 +360,9 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 	}
 	if err != nil || !in {
 		return nil, nil, false, err
+	}
+	if held { // the rule allows what the hook refused as the rule does: a plain refusal, the 404 where the actor cannot get the record
+		return hide(&model.Refusal{Resource: r.Name})
 	}
 	return old, rec, true, nil
 }
