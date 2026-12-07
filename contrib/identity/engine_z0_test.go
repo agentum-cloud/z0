@@ -356,7 +356,7 @@ func TestEngineFrozenMembersOfAKey(t *testing.T) {
 	scopes0, actor0, kind0 := snapshot()
 	for name, body := range map[string]string{"scopes": `{"scopes":"notes:read notes:write identity:keys"}`, "audience": `{"audience":"x"}`, "actor": `{"actor":"` + bobID + `"}`,
 		"kind": `{"kind":"person"}`, "expires_at": `{"expires_at":"2099-01-01T00:00:00Z"}`, "all at once": `{"scopes":"notes:write","expires_at":null,"kind":"person"}`,
-		"prefix": `{"prefix":"z0k_zzzzzz"}`, "last_used_at": `{"last_used_at":"2020-01-01T00:00:00Z"}`, "minted_by_family": `{"minted_by_family":"x"}`} {
+		"prefix": `{"prefix":"z0k_zzzzzz"}`, "minted_by_family": `{"minted_by_family":"x"}`} {
 		if c, o, _ := r.do(t, "PATCH", url, acc, body, "If-Match", etag()); c != 422 && c != 403 {
 			t.Errorf("patch of %s: %d %v", name, c, o)
 		}

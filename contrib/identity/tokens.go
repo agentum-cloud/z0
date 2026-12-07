@@ -68,7 +68,8 @@ const (
 		FROM identity.key_digest d JOIN api_keys k ON k.id = d.key_id JOIN users u ON u.id = k.actor::uuid
 		WHERE d.digest = $1 AND k.deleted_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now())
 		  AND u.disabled_at IS NULL AND u.deleted_at IS NULL`
-	// SKIP LOCKED: a transaction that holds the row (a rename, a revoke) is not waited for: the next use writes.
+	// SKIP LOCKED: a transaction that holds the row (a rename, a revoke) is not waited for: the next use writes. It leaves the version
+	// alone on purpose: last_used_at is usage tracking (a Generated field), and a use must not break the If-Match of a client.
 	touchKey = `UPDATE api_keys SET last_used_at = now() WHERE id = (SELECT id FROM api_keys
 		WHERE id = $1 AND deleted_at IS NULL AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute') FOR UPDATE SKIP LOCKED)`
 )
