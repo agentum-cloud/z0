@@ -128,6 +128,8 @@ func Do(ctx context.Context, auth Authority, fn func(tx Tx) error, opts ...TxOpt
 
 // A Tx is the transaction of one run of a [Do]'s function (Experimental): valid inside it only. Its writes run at once, through the
 // engine, and answer the record as a client's answer shows it (the fields the actor may read, no Secret) or the error. It is a [Reader].
+// A Tx is not safe for concurrent use: call it from the goroutine fn runs on (the engine's chain and the pgx transaction have no lock; the
+// mutex of the Do covers only a Hook's goroutines).
 type Tx struct {
 	state *doState
 	ctx   context.Context
