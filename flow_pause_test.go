@@ -5,6 +5,7 @@ package z0
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"reflect"
 	"strings"
@@ -705,12 +706,17 @@ func TestNonMoveWriteOfARunIsNeverLetThroughByTheHooksOwnQuestion(t *testing.T) 
 		fid, vid := w.flow("hold", defOf(`{"stepId":"hold","delay":"1h"}`))
 		run := w.start(fid, vid, "bob", "", "k1")
 		activate(t, w.app, "", flowRun{}, `[{"key":"reads","when":{"field":"$request.action","in":["get","list"]},"then":{"effect":"allow"}},`+
-			`{"key":"through-bot","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"$actor.via","has":"bot"}]},"then":{"effect":"allow"}}]`)
+			`{"key":"through-bot","when":{"all":[{"field":"$request.action","in":["patch","update"]},{"field":"$actor.via","has":"bot"}]},"then":{"effect":"allow"}}]`)
 		was := w.run(run)["try"]
-		for who, want := range map[string]int{"ann:agent:bot": 422, "mallory:person": 403} {
-			code, _, b := w.as(who, "PATCH", "/flow_runs/"+run, `{"try":9}`, "If-Match", w.etag("/flow_runs/"+run), "Content-Type", "application/merge-patch+json")
-			if code != want || w.run(run)["try"] != was {
-				t.Errorf("%s patches the try of a run: %d %s, want %d and the try %v, it is %v", who, code, b, want, was, w.run(run)["try"])
+		whole := w.run(run) // an update (PUT) is the whole record, with the try as the client would have it
+		whole["try"] = 9
+		put, _ := json.Marshal(whole)
+		for _, m := range []struct{ method, body, ctype string }{{"PATCH", `{"try":9}`, "application/merge-patch+json"}, {"PUT", string(put), "application/json"}} {
+			for who, want := range map[string]int{"ann:agent:bot": 422, "mallory:person": 403} {
+				code, _, b := w.as(who, m.method, "/flow_runs/"+run, m.body, "If-Match", w.etag("/flow_runs/"+run), "Content-Type", m.ctype)
+				if code != want || w.run(run)["try"] != was {
+					t.Errorf("%s %ss the try of a run: %d %s, want %d and the try %v, it is %v", who, m.method, code, b, want, was, w.run(run)["try"])
+				}
 			}
 		}
 	})

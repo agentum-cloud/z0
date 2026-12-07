@@ -72,6 +72,7 @@ func init() {
 		{Ledger{}, actorRows},            // auth_scope_test
 		{Brochure{}, brochureRows},       // files_test
 		{Vestibule{}, vestibuleRows},     // hook_as_rule_test
+		{Foyer{}, vestibuleRows},         // hook_as_rule_test
 		{Bond{}, bondRows},               // internal_handlers_test
 		{Keeper{}, "[" + allowRow + "]"}, // internal_handlers_test
 		{Cashbook{}, internalRows},       // internal_test: only the engine's own bookkeeping

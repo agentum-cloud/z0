@@ -43,6 +43,8 @@ func TestAHookRefusesAnUpdateAsTheRule(t *testing.T) {
 		r.Header.Set("Content-Type", "application/json")
 		if method == "PATCH" {
 			r.Header.Set("Content-Type", "application/merge-patch+json")
+		}
+		if method == "PATCH" || method == "PUT" {
 			r.Header.Set("If-Match", `"1"`)
 		}
 		w := httptest.NewRecorder()
@@ -58,18 +60,78 @@ func TestAHookRefusesAnUpdateAsTheRule(t *testing.T) {
 		return rec.ID
 	}
 	mine, theirs := made("ann", "ann"), made("bob", "bob")
-	for _, c := range []struct{ name, actor, id string }{{"the rule refuses", "cal", mine}, {"outside the scope", "ann", theirs}} {
-		code, body := do("PATCH", "/vestibules/"+c.id, c.actor, `{"title":"yes"}`)
-		got, text := do("PATCH", "/vestibules/"+c.id, c.actor, `{"title":"no"}`)
-		if got != code || code < 400 || got == 422 || strings.Contains(text, "hook_refused") || strings.Contains(text, "no-cal") != strings.Contains(body, "no-cal") {
-			t.Errorf("%s: %d %s, want the answer %d %s", c.name, got, text, code, body)
+	// a patch names what changes, an update (PUT) the whole record: both are refused as the rule does
+	write := func(method, id, actor, title, owner string) (int, string) {
+		if method == "PUT" {
+			return do(method, "/vestibules/"+id, actor, `{"title":"`+title+`","owner":"`+owner+`"}`)
+		}
+		return do(method, "/vestibules/"+id, actor, `{"title":"`+title+`"}`)
+	}
+	for _, method := range []string{"PATCH", "PUT"} {
+		for _, c := range []struct{ name, actor, id, owner string }{{"the rule refuses", "cal", mine, "ann"}, {"outside the scope", "ann", theirs, "bob"}} {
+			code, body := write(method, c.id, c.actor, "yes", c.owner)
+			got, text := write(method, c.id, c.actor, "no", c.owner)
+			if got != code || code < 400 || got == 422 || strings.Contains(text, "hook_refused") || strings.Contains(text, "no-cal") != strings.Contains(body, "no-cal") {
+				t.Errorf("%s %s: %d %s, want the answer %d %s", method, c.name, got, text, code, body)
+			}
+		}
+		if code, body := write(method, mine, "ann", "no", "ann"); code != 403 || !strings.Contains(body, `"forbidden"`) {
+			t.Errorf("%s: the rule would allow and the hook forbids: %d %s", method, code, body)
 		}
 	}
-	if code, body := do("PATCH", "/vestibules/"+mine, "ann", `{"title":"no"}`); code != 403 || !strings.Contains(body, `"forbidden"`) {
-		t.Errorf("the rule would allow and the hook forbids: %d %s", code, body)
-	}
 	if code, body := do("GET", "/vestibules/"+mine, "ann", ""); code != 200 || !strings.Contains(body, `"yes"`) {
-		t.Errorf("the refused patch was stored: %d %s", code, body)
+		t.Errorf("a refused write was stored: %d %s", code, body)
+	}
+}
+
+// Foyer is a Vestibule with a field no write changes.
+type Foyer struct{ Schema }
+
+func (Foyer) Fields() []Field {
+	return []Field{String("title"), String("owner"), String("code").MaxLen(8).Optional().Immutable()}
+}
+func (Foyer) Hook() Hook { return Vestibule{}.Hook() }
+
+// A Hook that refuses an update as the rule does is answered by the rule on the record as the hook got it: the check of an Immutable field,
+// which would answer 400 for the same write, is not asked first (it would tell a caller the rule refuses what the record holds). A write the
+// hook lets through is still refused for the field.
+func TestAHookRefusesAsTheRuleBeforeTheImmutableCheck(t *testing.T) {
+	a, err := New([]Interface{Foyer{}}, append(allowAllSeed([]Interface{Foyer{}}), InMemory())...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
+	do := func(method, path, actor, body string) (int, string) {
+		r := httptest.NewRequest(method, "http://localhost"+path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		if method == "PATCH" {
+			r.Header.Set("Content-Type", "application/merge-patch+json")
+		}
+		if method == "PATCH" || method == "PUT" {
+			r.Header.Set("If-Match", `"1"`)
+		}
+		w := httptest.NewRecorder()
+		a.ServeHTTP(w, r.WithContext(WithActor(r.Context(), actor)))
+		return w.Code, w.Body.String()
+	}
+	code, body := do("POST", "/foyers", "ann", `{"title":"yes","owner":"ann","code":"first"}`)
+	var rec struct{ ID string }
+	if err := json.Unmarshal([]byte(body), &rec); code != 201 || err != nil {
+		t.Fatalf("ann makes a foyer: %d %s", code, body)
+	}
+	for method, bodies := range map[string][2]string{
+		"PATCH": {`{"title":"yes","code":"second"}`, `{"title":"no","code":"second"}`},
+		"PUT":   {`{"title":"yes","owner":"ann","code":"second"}`, `{"title":"no","owner":"ann","code":"second"}`},
+	} {
+		if code, body := do(method, "/foyers/"+rec.ID, "ann", bodies[0]); code != 400 || !strings.Contains(body, `"immutable"`) {
+			t.Errorf("%s: a write the hook lets through changes an immutable field: %d %s, want the 400 of the field", method, code, body)
+		}
+		if code, body := do(method, "/foyers/"+rec.ID, "ann", bodies[1]); code != 403 || !strings.Contains(body, `"forbidden"`) || strings.Contains(body, "immutable") {
+			t.Errorf("%s: the hook refuses as the rule: %d %s, want the 403 of the rule and nothing of the field", method, code, body)
+		}
+	}
+	if code, body := do("GET", "/foyers/"+rec.ID, "ann", ""); code != 200 || !strings.Contains(body, `"first"`) {
+		t.Errorf("a refused write was stored: %d %s", code, body)
 	}
 }
 
