@@ -5,10 +5,12 @@ package repo
 
 import (
 	"context"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -32,6 +34,31 @@ const preflightCall = "go . test -count=1 -v -run ^(TestLayers|TestStabilityIsCo
 
 // gateModules are the nested modules of the tree that bin/check vets, lints or tests.
 const gateModules = "internal/z0vet contrib/identity contrib/settings contrib/storage-s3 examples/identity examples/oidc-keycloak examples/orders examples/outbox examples/refund examples/memberships examples/relations examples/settings-approval"
+
+// TestEveryModuleOfTheTreeIsInTheGate: a directory with a go.mod (the root and testdata aside) is in gateModules, which TestFullGateRunsEveryStep
+// ties to the steps of bin/check (vet, lint, tests and z0vet): a new contrib or example module is checked, or this fails.
+func TestEveryModuleOfTheTreeIsInTheGate(t *testing.T) {
+	var found []string
+	err := filepath.WalkDir("../..", func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if n := d.Name(); d.IsDir() && p != "../.." && (n == "testdata" || strings.HasPrefix(n, ".") || strings.HasPrefix(n, "_")) {
+			return filepath.SkipDir
+		}
+		if d.Name() == "go.mod" && filepath.Dir(p) != "../.." {
+			found = append(found, filepath.ToSlash(strings.TrimPrefix(filepath.Dir(p), "../../")))
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(found)
+	if want := slices.Sorted(slices.Values(strings.Fields(gateModules))); !slices.Equal(found, want) {
+		t.Errorf("modules with a go.mod %v, the gate checks %v: add the new module to bin/check (tmods) and to gateModules", found, want)
+	}
+}
 
 // z0vetPath is the temporary path of the z0vet binary that bin/check builds, which a test cannot know.
 var z0vetPath = regexp.MustCompile(`(-vettool=|-o )\S+/z0vet\b`)
