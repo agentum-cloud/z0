@@ -20,10 +20,14 @@ case "$1" in
 env) echo "$STUBS" ;;
 run) [ "$2" = ./internal/affected ] && cat "$PLAN" ;;
 vet) pwd >>"$LOG.vet" ;;
-test) pwd >>"$LOG"; echo "$@" >>"$LOG.args"; echo "$Z0_REQUIRE_PG $Z0_TEST_PGBOUNCER" >>"$LOG.env"; case "$(pwd)" in */"$BREAK") echo FAIL; exit 1 ;; esac ;;
+test) pwd >>"$LOG"; echo "$@" >>"$LOG.args"; echo "$Z0_REQUIRE_PG $Z0_TEST_PGBOUNCER" >>"$LOG.env"; case "$*" in *" -v "*) printf -- '--- PASS: T%s (0s)\n' ${PASSES:-1 2 3 4 5 6 7 8} ;; esac; case "$(pwd)" in */"$BREAK") echo FAIL; exit 1 ;; esac ;;
 esac
 exit 0
 `
+
+// preflightCall is the one call of go that bin/check's preflight makes in the root, as stubLog logs it (-v makes the stubs print the eight
+// passes the preflight counts).
+const preflightCall = "go . test -count=1 -v -run ^(TestLayers|TestStabilityIsComplete|TestTheGoAPIGolden|TestNoModuleHoldsARetryLoop|TestOpenAPIGolden|TestDDLGolden|TestEntryDDLGolden|TestTheJoinDDLGolden)$ . ./internal/repo ./internal/rest"
 
 // gateModules are the nested modules of the tree that bin/check vets, lints or tests.
 const gateModules = "contrib/identity contrib/settings contrib/storage-s3 examples/identity examples/oidc-keycloak examples/orders examples/outbox examples/refund examples/memberships examples/relations examples/settings-approval"
@@ -34,6 +38,7 @@ p=$(pwd); p=${p#"$ROOT"}; p=${p#/}
 echo "$(basename "$0") ${p:-.} $*" >>"$LOG.calls"
 [ "$(basename "$0") $1" != "go env" ] || echo "$STUBS"
 [ "$(basename "$0") $1 $2" != "go run ./internal/affected" ] || cat "$PLAN"
+[ "$(basename "$0") $1" != "go test" ] || case "$*" in *" -v "*) printf -- '--- PASS: T%s (0s)\n' 1 2 3 4 5 6 7 8 ;; esac
 exit 0
 `
 
@@ -81,7 +86,7 @@ func TestFullGateRunsEveryStep(t *testing.T) {
 		t.Fatalf("bin/check failed:\n%s", out)
 	}
 	want := []string{
-		"gofmt . -l .", "go . vet ./...", "golangci-lint . run ./...", "deadcode . -test ./...",
+		"gofmt . -l .", "go . vet ./...", "golangci-lint . run ./...", preflightCall, "deadcode . -test ./...",
 		"licenses . -check", "licenses . -check contrib/storage-s3",
 		"go examples/orders run github.com/agentum-cloud/z0/cmd/z0 generate -check ./z0/schema",
 		"scan . --test", "go . test -race -count=1 -timeout 20m ./...", "scan .",
@@ -234,11 +239,11 @@ func TestStaticRunsEveryStaticStepOfThePlanAndNoTest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("bin/check --static failed:\n%s", out)
 	}
-	if !strings.Contains(string(out), "bin/check --static: ok (static only: no test ran; run the story's tests and bin/check --fast before asking for the gate)") {
-		t.Errorf("the last line does not say that no test ran:\n%s", out)
+	if !strings.Contains(string(out), "bin/check --static: ok (static only: no test ran but the preflight; run the story's tests and bin/check --fast before asking for the gate)") {
+		t.Errorf("the last line does not say that no test ran but the preflight:\n%s", out)
 	}
 	want := []string{
-		"go . run ./internal/affected HEAD", "gofmt . -l .", "go . vet ./internal/repo", "golangci-lint . run ./internal/repo", "deadcode . -test ./...",
+		"go . run ./internal/affected HEAD", "gofmt . -l .", "go . vet ./internal/repo", "golangci-lint . run ./internal/repo", preflightCall, "deadcode . -test ./...",
 		"licenses . -check", "licenses . -check contrib/storage-s3",
 		"go examples/orders run github.com/agentum-cloud/z0/cmd/z0 generate -check ./z0/schema",
 		"go . test -count=1 -run ^$ github.com/agentum-cloud/z0/internal/repo",
@@ -262,6 +267,112 @@ func TestStaticRunsEveryStaticStepOfThePlanAndNoTest(t *testing.T) {
 	for l, n := range got {
 		t.Errorf("--static ran %q %d times, which the test does not expect", l, n)
 	}
+}
+
+// TestARedPreflightStartsNoHeavyTest runs the real bin/check in every mode that has the preflight (the full gate, --fast one test at a time
+// and three at a time, --static, --preflight) in a scratch tree where everything is planned and the root test fails: the only go test that
+// ran is the preflight, the output stops there, and no later step (deadcode, the planned tests, a module) started. The same for a preflight
+// that passes seven tests of eight (a renamed test drops out of go test -run silently). A green preflight runs once and the gate goes on.
+func TestARedPreflightStartsNoHeavyTest(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh")
+	}
+	script, err := os.ReadFile("../../bin/check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name   string
+		args   []string
+		env    []string // BREAK is added: "root" breaks the root test, "none" nothing
+		broken bool
+		want   string // in the output when the gate stops
+	}{
+		{"full gate", nil, nil, true, "FAIL"},
+		{"fast", []string{"--fast", "HEAD"}, nil, true, "FAIL"},
+		{"fast three at a time", []string{"--fast", "HEAD"}, []string{"Z0_FAST_JOBS=3"}, true, "FAIL"},
+		{"static", []string{"--static", "HEAD"}, nil, true, "FAIL"},
+		{"preflight", []string{"--preflight"}, nil, true, "FAIL"},
+		{"seven of eight", []string{"--fast", "HEAD"}, []string{"PASSES=1 2 3 4 5 6 7"}, false, "preflight: 7 of the 8 cheap tests passed"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir, stubs := t.TempDir(), t.TempDir()
+			put := func(base, name, body string, mode os.FileMode) {
+				p := filepath.Join(base, name)
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, []byte(body), mode); err != nil {
+					t.Fatal(err)
+				}
+			}
+			put(dir, "bin/check", string(script), 0o755)
+			put(dir, "bin/licenses", "#!/bin/sh\n", 0o755)
+			put(dir, "bin/scan", "#!/bin/sh\necho ran >>\"$LOG.scan\"\n", 0o755)
+			put(dir, "contrib/identity/migrations/001_x.sql", "select 1;\n", 0o644)
+			put(dir, "examples/identity/z0/migrations/20260101_identity_x.sql", "select 1;\n", 0o644)
+			plan := "run pkg github.com/agentum-cloud/z0/internal/repo\n"
+			for _, m := range strings.Fields(gateModules) {
+				put(dir, m+"/go.mod", "module m\n", 0o644)
+				plan += "run mod " + m + "\n"
+			}
+			put(dir, "plan", plan, 0o644)
+			put(stubs, "go", stubGo, 0o755)
+			for _, tool := range []string{"gofmt", "golangci-lint", "deadcode"} {
+				put(stubs, tool, "#!/bin/sh\necho \"$0\" >>\"$LOG.late\"\n", 0o755)
+			}
+			brk := "none"
+			if c.broken {
+				brk = filepath.Base(dir) // the root of the scratch tree: the preflight is the first test to run there
+			}
+			cmd := exec.Command("sh", append([]string{"bin/check"}, c.args...)...)
+			cmd.Dir = dir
+			cmd.Env = append([]string{"PATH=" + stubs + ":/usr/bin:/bin", "STUBS=" + stubs, "PLAN=" + filepath.Join(dir, "plan"), "LOG=" + filepath.Join(dir, "log"), "BREAK=" + brk}, c.env...)
+			out, err := cmd.CombinedOutput()
+			if err == nil {
+				t.Fatalf("bin/check %v passed with a red preflight:\n%s", c.args, out)
+			}
+			if !strings.Contains(string(out), c.want) {
+				t.Errorf("the output does not say %q:\n%s", c.want, out)
+			}
+			args, _ := os.ReadFile(filepath.Join(dir, "log.args"))
+			if lines := strings.Split(strings.TrimSpace(string(args)), "\n"); len(lines) != 1 || !strings.Contains(lines[0], "-count=1 -v -run ^(TestLayers|") || !strings.HasSuffix(lines[0], " . ./internal/repo ./internal/rest") {
+				t.Errorf("want one go test, the preflight, got:\n%s", args)
+			}
+			for _, later := range []string{"deadcode", "go test", "(test)", "bin/scan", "tests, 3 at a time"} {
+				if strings.Contains(string(out), later) {
+					t.Errorf("a step after the preflight started (%q):\n%s", later, out)
+				}
+			}
+			if _, err := os.Stat(filepath.Join(dir, "log.scan")); err == nil {
+				t.Errorf("bin/scan ran after a red preflight")
+			}
+		})
+	}
+	t.Run("green", func(t *testing.T) {
+		dir, stubs := t.TempDir(), t.TempDir()
+		for base, files := range map[string]map[string]string{dir: {"bin/check": string(script)}, stubs: {"go": stubGo}} {
+			for name, body := range files {
+				p := filepath.Join(base, name)
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, []byte(body), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		cmd := exec.Command("sh", "bin/check", "--preflight")
+		cmd.Dir = dir
+		cmd.Env = []string{"PATH=" + stubs + ":/usr/bin:/bin", "STUBS=" + stubs, "LOG=" + filepath.Join(dir, "log"), "BREAK=none"}
+		out, err := cmd.CombinedOutput()
+		if err != nil || !strings.Contains(string(out), "bin/check --preflight: ok (8 cheap tests") {
+			t.Fatalf("--preflight with eight passes: err=%v\n%s", err, out)
+		}
+		if args, _ := os.ReadFile(filepath.Join(dir, "log.args")); strings.Count(string(args), "\n") != 1 {
+			t.Errorf("--preflight ran more than one go test:\n%s", args)
+		}
+	})
 }
 
 // TestPkgRefusesADirectoryOutsideTheTree: a directory outside the tree (or above it) is refused at once; it used to loop for ever
