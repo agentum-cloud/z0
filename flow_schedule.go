@@ -87,27 +87,3 @@ func (r *flowRunner) next(s fl.Schedule, cursor, now time.Time) time.Time {
 	}
 	return now.Add(24 * time.Hour)
 }
-
-// cursor is the cursor of the flow fid, moved to `to` when `to` is after it (never back); with init only a cursor that is empty is set. ok is false when
-// the flow could not be read or written, to be tried again.
-func (r *flowRunner) cursor(fid string, to time.Time, init bool) (cur time.Time, ok bool) {
-	for range 5 {
-		flow, tag, ok := r.get("/flows/" + fid)
-		if !ok {
-			return time.Time{}, false
-		}
-		cur, _ = time.Parse(time.RFC3339Nano, flowStr(flow, fl.CursorKey))
-		if !cur.IsZero() && (init || !to.After(cur)) {
-			return cur, true
-		}
-		code, _, _ := r.do(r.ctx, "PATCH", "/flows/"+fid, map[string]any{fl.CursorKey: to.UTC().Format(time.RFC3339Nano)}, "If-Match", tag)
-		switch {
-		case code == http.StatusOK:
-			return to, true
-		case code != http.StatusPreconditionFailed: // another runner moved it first: read it again
-			slog.Warn("flow: the cursor of a schedule could not be written", "flow", fid, "status", code)
-			return time.Time{}, false
-		}
-	}
-	return time.Time{}, false
-}

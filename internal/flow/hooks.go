@@ -269,9 +269,9 @@ func dueHolds(ctx context.Context, key, record string, ver map[string]any) error
 
 // scheduleHolds makes the run of a schedule the record of the instant it fired: the due is the key's, kept in due_at, and a run of the same flow whose due
 // is this one or later refuses this one (422 due_passed). The read is an existence read ("a run with due_at >= D exists", no order) of this SERIALIZABLE
-// transaction, as the insert is its write: no cursor is written. Two creates that both commit are right in either order: if B (D2) commits first, A's
-// create of D1 reads D2 and is refused; if A (whose clock was before D2) commits D1 first, B's insert breaks A's read, so PostgreSQL orders A first, and D2
-// was not yet due at A's now: the two runs are the two that two deliveries in a row make. One run for one due is also the unique key's.
+// transaction, as the insert is its write: no cursor is written. A create that reads after B (D2) committed reads D2 and is refused (A's D1 is before it).
+// Two creates that overlap may both commit: if A (whose clock was before D2) read before B's commit, B's insert breaks A's read, so PostgreSQL orders A
+// first, and D2 was not yet due at A's now: the two runs are the two that two deliveries in a row make. One run for one due is also the unique key's.
 func scheduleHolds(ctx context.Context, key string, rec map[string]any) error {
 	due, ok := ScheduleDue(key)
 	if !ok {

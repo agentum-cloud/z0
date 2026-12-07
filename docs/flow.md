@@ -134,9 +134,9 @@ effect is made once. A refused call is an incident, with the steps already done 
 - **One run for each due instant.** Activating a version leaves one row of the outbox for the engine, delivered at each due instant; its run has the
   key `schedule:<flow>:<instant>`, which is unique, so two runners, two rows, or a new version activated between two instants make one run for
   an instant. **The run is the record of the instant**: a schedule keeps no cursor. The run keeps its instant (`flow_runs.due_at`, set by the engine), and
-  the create of a run of the flow refuses, in its own transaction, an instant that a run of the flow already has or is before (422 `due_passed`), so a delivery that
-  computed an instant before another committed a later one makes no run; of two deliveries that both commit, the later instant's run is made as well,
-  as two deliveries in a row make it. A version never fires an instant before its own activation, whatever an earlier version left in the cursor of a
+  the create of a run of the flow refuses, in its own transaction, an instant that a run of the flow already has or is before (422 `due_passed`), so a create that
+  reads after another delivery committed a later instant makes no run; two creates that overlap may both commit, and then both runs are made, in the
+  serial order of their instants, as two deliveries in a row make them. A version never fires an instant before its own activation, whatever an earlier version left in the cursor of a
   date trigger (dates before a schedule, a schedule before dates, a version with neither between two), and a version retired and activated again never
   fires what fell due while it was retired: every activation stamps the version (`activated_at`, the At of the row it leaves; no client writes it), the
   create of a run refuses a due instant before it (422 `before_activation`), and the row of an earlier activation, delivered late, ends. **A window that was missed** (the engine was down, or a
