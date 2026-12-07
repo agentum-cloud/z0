@@ -18,10 +18,15 @@ const (
 	ReadOnly  TxAccessMode = "read only"
 )
 
+type TxDeferrableMode string
+
+const Deferrable TxDeferrableMode = "deferrable"
+
 type TxOptions struct {
-	IsoLevel   TxIsoLevel
-	AccessMode TxAccessMode
-	BeginQuery string
+	IsoLevel       TxIsoLevel
+	AccessMode     TxAccessMode
+	DeferrableMode TxDeferrableMode
+	BeginQuery     string
 }
 
 type Row interface{ Scan(dest ...any) error }

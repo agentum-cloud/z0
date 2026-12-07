@@ -197,7 +197,8 @@ func check(pass *analysis.Pass, call *ast.CallExpr) {
 	}
 }
 
-// serializable says whether e is a pgx.TxOptions literal whose IsoLevel is Serializable, or RepeatableRead with AccessMode ReadOnly.
+// serializable says whether e is a pgx.TxOptions literal whose IsoLevel is Serializable, or RepeatableRead with AccessMode ReadOnly, and
+// that sets no other field than IsoLevel, AccessMode and DeferrableMode.
 func serializable(pass *analysis.Pass, e ast.Expr) bool {
 	lit, ok := e.(*ast.CompositeLit)
 	if !ok {
@@ -210,15 +211,23 @@ func serializable(pass *analysis.Pass, e ast.Expr) bool {
 			return false
 		}
 		key, _ := kv.Key.(*ast.Ident)
-		tv := pass.TypesInfo.Types[kv.Value]
-		if key == nil || tv.Value == nil || tv.Value.Kind() != constant.String {
-			continue
+		if key == nil {
+			return false
 		}
+		tv := pass.TypesInfo.Types[kv.Value]
 		switch key.Name {
-		case "IsoLevel":
-			iso = constant.StringVal(tv.Value)
-		case "AccessMode":
-			mode = constant.StringVal(tv.Value)
+		case "IsoLevel", "AccessMode":
+			if tv.Value == nil || tv.Value.Kind() != constant.String {
+				continue
+			}
+			if key.Name == "IsoLevel" {
+				iso = constant.StringVal(tv.Value)
+			} else {
+				mode = constant.StringVal(tv.Value)
+			}
+		case "DeferrableMode":
+		default: // BeginQuery above all: pgx runs it in place of the level, so the level named here may not be the one that runs
+			return false
 		}
 	}
 	return iso == "serializable" || (iso == "repeatable read" && mode == "read only")

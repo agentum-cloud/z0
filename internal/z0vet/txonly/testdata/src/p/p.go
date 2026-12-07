@@ -29,6 +29,9 @@ func (s store) writes(ctx context.Context, dynamic string) {
 	_, _ = s.pool.BeginTx(ctx, opts)                                          // want `BeginTx on a pool with options`
 	_ = pgx.BeginFunc(ctx, s.pool, func(pgx.Tx) error { return nil })         // want `pgx.BeginFunc on a pool begins at the default level`
 	_ = pgx.BeginTxFunc(ctx, s.pool, opts, func(pgx.Tx) error { return nil }) // want `pgx.BeginTxFunc on a pool with options`
+	// pgx runs BeginQuery in place of the level: Serializable here is only a label
+	_, _ = s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable, BeginQuery: "BEGIN ISOLATION LEVEL READ COMMITTED"})           // want `BeginTx on a pool with options`
+	_ = pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.Serializable, BeginQuery: "BEGIN"}, func(pgx.Tx) error { return nil }) // want `pgx.BeginTxFunc on a pool with options`
 }
 
 func conns(ctx context.Context, c *pgx.Conn, pc *pgxpool.Conn) {
@@ -38,7 +41,7 @@ func conns(ctx context.Context, c *pgx.Conn, pc *pgxpool.Conn) {
 
 func fine(ctx context.Context, s store, tx pgx.Tx) {
 	// a transaction of the caller's own, at the level z0 runs its writes at
-	_, _ = s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable, BeginQuery: "BEGIN"})
+	_, _ = s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable, DeferrableMode: pgx.Deferrable})
 	_, _ = s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	_ = pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.Serializable}, func(tx pgx.Tx) error {
 		// inside it, the transaction is used, not the pool
