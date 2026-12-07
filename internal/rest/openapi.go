@@ -408,7 +408,7 @@ func listParams(r model.Resource) []obj {
 
 // readBuildInfo is where the program's own name and version come from; the tests that compare a
 // whole OpenAPI document set it to a fixed value.
-var readBuildInfo = debug.ReadBuildInfo
+var readBuildInfo = seam[func() (*debug.BuildInfo, bool)]{def: debug.ReadBuildInfo}
 
 // isMajor says whether a path element is a major-version suffix such as v2.
 func isMajor(e string) bool {
@@ -420,7 +420,7 @@ func isMajor(e string) bool {
 // path of the program that serves it, the version version.Of's.
 func info() obj {
 	title := "API"
-	bi, ok := readBuildInfo()
+	bi, ok := readBuildInfo.Get()()
 	if ok {
 		if p := bi.Main.Path; p != "" {
 			title = path.Base(p)

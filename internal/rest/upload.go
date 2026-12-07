@@ -23,12 +23,12 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// The limits of an upload, variables so that a test can shrink them. A read that waits longer than uploadIdle fails, and the whole
+// The limits of an upload, seams so that a test can shrink them. A read that waits longer than uploadIdle fails, and the whole
 // upload has uploadIdle plus MaxSize at uploadRate: a client that sends 1 byte a second is cut, one that goes at the rate is not.
 var (
-	uploadIdle         = 30 * time.Second
-	uploadRate   int64 = model.UploadFloorRate // bytes a second
-	uploadAnswer       = 60 * time.Second
+	uploadIdle   = seam[time.Duration]{def: 30 * time.Second}
+	uploadRate   = seam[int64]{def: model.UploadFloorRate} // bytes a second
+	uploadAnswer = seam[time.Duration]{def: 60 * time.Second}
 )
 
 // markup are the declared types under which a body that looks like HTML or XML is accepted: a browser that opens such a file runs it.
@@ -81,10 +81,11 @@ func (h resourceHandler) upload(w http.ResponseWriter, req *http.Request, name s
 	}
 	rc := http.NewResponseController(w)
 	now := time.Now()
-	limit := uploadIdle + time.Duration(f.MaxSize/uploadRate)*time.Second
-	body := bufio.NewReader(http.MaxBytesReader(w, deadlineReader{rc, req.Body, uploadIdle, now.Add(limit)}, f.MaxSize))
+	idle, answer := uploadIdle.Get(), uploadAnswer.Get()
+	limit := idle + time.Duration(f.MaxSize/uploadRate.Get())*time.Second
+	body := bufio.NewReader(http.MaxBytesReader(w, deadlineReader{rc, req.Body, idle, now.Add(limit)}, f.MaxSize))
 	head, err := body.Peek(512)
-	_ = rc.SetWriteDeadline(time.Now().Add(uploadAnswer)) // the answer, whatever it is, may come long after the server's own write deadline began
+	_ = rc.SetWriteDeadline(time.Now().Add(answer)) // the answer, whatever it is, may come long after the server's own write deadline began
 	if _, big := errors.AsType[*http.MaxBytesError](err); big {
 		tooLarge(w, f)
 		return
@@ -97,7 +98,7 @@ func (h resourceHandler) upload(w http.ResponseWriter, req *http.Request, name s
 		return
 	}
 	id, fname := model.NewID(), uploadName(req.Header.Get("Content-Disposition"))
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(req.Context()), limit+uploadAnswer)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(req.Context()), limit+answer)
 	defer cancel()
 	if err := h.files.rows.NewFile(ctx, model.FileRow{ID: id, Name: fname, ContentType: mt, CreatedBy: a.ID, CreatedAt: model.AtFrom(req.Context())}); err != nil {
 		h.fail(w, req, err)
@@ -107,7 +108,7 @@ func (h resourceHandler) upload(w http.ResponseWriter, req *http.Request, name s
 	if err == nil {
 		err = h.files.rows.StoreFile(ctx, id, size, sum)
 	}
-	_ = rc.SetWriteDeadline(time.Now().Add(uploadAnswer)) // a 413 or a 400 found late in the body is answered too
+	_ = rc.SetWriteDeadline(time.Now().Add(answer)) // a 413 or a 400 found late in the body is answered too
 	if err != nil {
 		h.undo(req, id)
 		if _, big := errors.AsType[*http.MaxBytesError](err); big {

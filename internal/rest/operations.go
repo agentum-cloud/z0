@@ -42,7 +42,7 @@ const (
 )
 
 // moreRows is set by a test to add rows to every table: the proof that a new operation is one more row.
-var moreRows func(model.Resource) []operation
+var moreRows seam[func(model.Resource) []operation]
 
 // operations lists the operations of r, in a fixed order: the catalogue, each row with what runs it. An Unstored resource has none:
 // no route, no batch operation, no OpenAPI path.
@@ -54,8 +54,8 @@ func operations(r model.Resource) []operation {
 	for _, o := range model.Catalogue(r) {
 		rows = append(rows, attach(o))
 	}
-	if moreRows != nil {
-		rows = append(rows, moreRows(r)...)
+	if more := moreRows.Get(); more != nil {
+		rows = append(rows, more(r)...)
 	}
 	return rows
 }

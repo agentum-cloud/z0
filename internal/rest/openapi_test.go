@@ -21,12 +21,12 @@ func fixedBuildInfo() (*debug.BuildInfo, bool) {
 }
 
 func TestMain(m *testing.M) {
-	readBuildInfo = fixedBuildInfo
+	readBuildInfo.Set(fixedBuildInfo)
 	os.Exit(m.Run())
 }
 
 func TestInfoComesFromTheBuild(t *testing.T) {
-	defer func() { readBuildInfo = fixedBuildInfo }()
+	defer readBuildInfo.Set(fixedBuildInfo)
 	for _, c := range []struct {
 		bi          *debug.BuildInfo
 		ok          bool
@@ -40,7 +40,7 @@ func TestInfoComesFromTheBuild(t *testing.T) {
 		{&debug.BuildInfo{}, true, "API", "0.0.0-dev"},
 		{nil, false, "API", "0.0.0-dev"},
 	} {
-		readBuildInfo = func() (*debug.BuildInfo, bool) { return c.bi, c.ok }
+		readBuildInfo.Set(func() (*debug.BuildInfo, bool) { return c.bi, c.ok })
 		if got := info(); got["title"] != c.title || got["version"] != c.vers {
 			t.Errorf("%+v: info %v", c.bi, got)
 		}

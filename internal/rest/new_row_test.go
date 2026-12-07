@@ -35,13 +35,13 @@ func archiveRow() operation {
 // handler that runs, its control in the hypermedia document, its path and operationId in OpenAPI, its place in /batch and in
 // the batch enum, its Idempotency-Key replay, and is refused by a Rule that denies what it does.
 func TestAMoveIsOneMoreRow(t *testing.T) {
-	moreRows = func(r model.Resource) []operation {
+	moreRows.Set(func(r model.Resource) []operation {
 		if r.Name != "note" {
 			return nil
 		}
 		return []operation{archiveRow()}
-	}
-	t.Cleanup(func() { moreRows = nil })
+	})
+	t.Cleanup(moreRows.Reset)
 
 	denyPatch := false
 	rule := func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
@@ -130,8 +130,8 @@ func TestAMoveIsOneMoreRow(t *testing.T) {
 // control, each item of a batch or each request.
 func TestTheTableIsBuiltOncePerHandler(t *testing.T) {
 	built := 0
-	moreRows = func(model.Resource) []operation { built++; return nil }
-	t.Cleanup(func() { moreRows = nil })
+	moreRows.Set(func(model.Resource) []operation { built++; return nil })
+	t.Cleanup(moreRows.Reset)
 	rs := policyApp(func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Allow(), nil })
 	rs[1].Policy = rs[0].Policy
 	h, err := Handler(rs, memstore.New(rs...))
