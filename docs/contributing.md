@@ -9,7 +9,16 @@ package (gofmt, vet, golangci-lint, the race test) in the module that holds it: 
 Every mode runs a preflight right after the vet and lint, before any step that costs minutes: eight cheap tests (the layer rule, the
 stability pin, the Go API golden, the retry-loop rule, the OpenAPI golden and the three DDL goldens), a few seconds and no PostgreSQL.
 A red preflight stops the gate before the race tests start; a renamed test fails it too, because exactly eight must pass.
-`bin/check --preflight` runs only that step.
+`bin/check --preflight` runs only that step, and `z0vet` over the root module.
+`z0vet` is the vet tool of this repository (`internal/z0vet`, a module of its own, so that z0's `go.mod` does not take `golang.org/x/tools`):
+four analyzers that every module is checked with, as `go vet -vettool`, in seconds and with no PostgreSQL. `layers` is the layer rule of
+`TestLayers` (the same table, `internal/layerrule`) with the position of the import. `testglobal` reports a package variable that a test
+assigns and the code of the package reads, unless it is a `sync/atomic` type, its comment says `guarded by <mutex>`, or it says
+`testglobal:serial` and why. `txonly` reports a write, a `Begin` or a `BeginTx` that is not SERIALIZABLE on a pool or a connection (a plain
+constant `SELECT` is allowed; `-txonly.reads` reports those too); a function that must run outside `z0.Serializable` is in the table of
+`internal/z0vet/txonly`, with its reason. Those three fail the gate. `testhygiene` (a `t.Setenv`, which stops a test from being
+parallel, and a `time.Sleep` of a second or more in a test) only prints its count. Build it with `go build ./cmd/z0vet` in `internal/z0vet`
+and run `go vet -vettool=<binary> -testglobal ./...` to run one analyzer alone.
 `bin/check --static [<base>]` is the whole static part of `--fast` and stops before the heavy tests: the same plan, then gofmt, vet and
 golangci-lint of the planned packages, the preflight, deadcode, the licences, generate, the migrations copy, vet and lint of the planned
 modules, and a test compile (`go test -run '^$'`) of the planned packages and modules. It needs no PostgreSQL and no queue, so a lint,

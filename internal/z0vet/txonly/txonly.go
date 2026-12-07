@@ -49,12 +49,16 @@ const (
 
 // allowedFuncs are the functions that begin a transaction on a pool themselves, or are meant to run outside one, by "package.Type.Func"
 // ("package.Func" for a function), with the reason.
+//
+// testglobal:serial a test adds its own entry before it runs the analyzer and removes it after; no test of the package is parallel.
 var allowedFuncs = map[string]string{
 	z0Module + "/internal/postgres.Run":        "the one SERIALIZABLE runner of z0 (z0.Serializable): it begins the transaction, at SERIALIZABLE or REPEATABLE READ READ ONLY by its options",
 	z0Module + "/internal/postgres.Store.View": "the read of a request: one REPEATABLE READ READ ONLY transaction, one snapshot for every read of it, a write fails in the database",
 }
 
 // allowedPkgs are the packages that are not the library at run time, by path, with the reason.
+//
+// testglobal:serial a test adds its own entry before it runs the analyzer and removes it after; no test of the package is parallel.
 var allowedPkgs = map[string]string{
 	z0Module + "/internal/decision/apptest": "test support: makes and drops the database of a test, and lays its tables",
 }
