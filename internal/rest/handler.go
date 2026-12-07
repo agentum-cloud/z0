@@ -312,10 +312,7 @@ func (h resourceHandler) run(op operation) http.HandlerFunc {
 				}
 				return
 			}
-			payload, shown = body, body
-			if op.Body != model.BodyMove { // the members of a move are its inputs, not fields of the resource
-				shown = hideSecrets(h.r, body)
-			}
+			payload, shown = body, hideSecrets(h.r, body) // the members of a move are inputs, which are fields of the resource
 		}
 		if op.Version { // another version under a used key is another request
 			payload, shown = []any{cond, payload}, []any{cond, shown}

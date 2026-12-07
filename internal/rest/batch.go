@@ -128,7 +128,7 @@ func hideBatchSecrets(raw model.Record, ops []batchOp) map[string]any {
 		shown[i] = item
 		m, _ := item.(map[string]any)
 		body, ok := m["body"].(map[string]any)
-		if !ok || ops[i].row.Body == model.BodyMove {
+		if !ok {
 			continue
 		}
 		cut := maps.Clone(m)

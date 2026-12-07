@@ -8,6 +8,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -149,5 +151,51 @@ func TestTwoInstancesAcceptEachOthersReplay(t *testing.T) {
 	w := keyed(b, "POST", "/vaults", `{"label":"a","pin":"1234"}`, "k")
 	if w.Code != 201 || w.Header().Get("Idempotent-Replayed") != "true" || w.Body.String() != first.Body.String() {
 		t.Errorf("%d replayed=%q %s", w.Code, w.Header().Get("Idempotent-Replayed"), w.Body)
+	}
+}
+
+// safe has a move whose Input is a Secret field: the members of a move are fields of the resource, so a PIN in a move body is cut
+// from the fingerprint like one in a create.
+var safe = model.Resource{
+	Name:   "safe",
+	Plural: "safes",
+	Fields: []model.Field{
+		{Name: "state", Type: model.String, Enum: []string{"closed", "open"}, Default: "closed"},
+		{Name: "pin", Type: model.String, MaxLength: 100, Secret: true, Optional: true},
+	},
+	Moves: []model.Move{{Name: "unlock", Field: "state", To: "open", From: []string{"closed"}, Input: []string{"pin"}}},
+}
+
+func TestAMoveWhoseInputIsASecretKeepsNoHashOfIt(t *testing.T) {
+	store := memstore.New(safe)
+	h, err := Handler([]model.Resource{safe}, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rec struct {
+		ID string `json:"id"`
+	}
+	unmarshal(t, do(h, "POST", "/safes", `{}`).Body.Bytes(), &rec)
+	path := "/safes/" + rec.ID + "/unlock"
+	move := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("If-Match", `"1"`)
+		req.Header.Set("Idempotency-Key", "m")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		return w
+	}
+	first := move(`{"pin":"1234"}`)
+	if first.Code != 200 {
+		t.Fatalf("%d %s", first.Code, first.Body)
+	}
+	fp := storedKey(t, store, "m").Fingerprint
+	plain := oldFingerprint("POST", path, `{"pin":"1234"}`)
+	if bytes.Equal(fp, plain) || bytes.Contains(fp, plain) {
+		t.Errorf("the stored fingerprint is the SHA-256 of a move body that holds a Secret: %x", fp)
+	}
+	if w := move(`{"pin":"9999"}`); w.Code != 200 || w.Header().Get("Idempotent-Replayed") != "true" {
+		t.Errorf("another pin: %d replayed=%q %s", w.Code, w.Header().Get("Idempotent-Replayed"), w.Body)
 	}
 }
