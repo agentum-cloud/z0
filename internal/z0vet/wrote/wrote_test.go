@@ -20,9 +20,9 @@ func TestWrote(t *testing.T) {
 			"settings": "core", "flows": "core", "decisions": "core",
 		},
 		map[string]exception{
-			"w/w.go: allowed: users":   {"M5", "named"},
-			"w/w.go: partly: settings": {"M5", "named"},
-			"w/w.go: gone: users":      {"M5", "matches nothing"},
+			"w/w.go: allowed: users":   {"users", "named"},
+			"w/w.go: partly: settings": {"users", "named"},
+			"w/w.go: gone: users":      {"users", "matches nothing"},
 		},
 	)
 	if err := a.Flags.Set("module", "m"); err != nil {

@@ -16,7 +16,7 @@ import (
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
-// G1 P1, the lead ruling on RevokeGrant: a revocation no end user acts in (the operator or the host calls it) is the MODULE's own delete of the
+// RevokeGrant: a revocation no end user acts in (the operator or the host calls it) is the MODULE's own delete of the
 // grant, judged by the row of the app for $request.handler = z0_identity, never by a person's rows. A refusal or a grant the rows hide is an error to
 // the caller, logged: the grant and its tokens are still live and the caller must know.
 

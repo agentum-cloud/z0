@@ -183,8 +183,8 @@ func (m *Module) Resources() []z0.Interface {
 }
 
 // needs are the writes the module makes as itself, each of which the app must have a row for $request.handler = z0_identity (the start of the
-// app refuses naming the missing one; docs/identity.md "The rows the module needs"). The writes of the module as itself move here one by one
-// (G1 M1 to M6), each with its Need.
+// app refuses naming the missing one; docs/identity.md "The rows the module needs"). A write of the module that goes through the
+// engine as the module itself adds its Need here.
 func (m *Module) needs() []z0.Need {
 	if !m.provider() {
 		return nil // the grants are the provider's

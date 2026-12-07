@@ -17,8 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// G1 C2: z0.WithModule, AsModule, App.Context, WithStart and the Writer of a delete's Hook. The tests are the Go-must items 4, G2, G3, G4, G6,
-// G7 and G8 of Z0laws/ModuleWrite.lean (z0-laws 9fbafd6ce4), each named by its number.
+// z0.WithModule, AsModule, App.Context, WithStart and the Writer of a delete's Hook.
 
 // ModNote and ModLine: a note whose body is "line" has its Hook write a line. ModBox: its delete's Hook deletes the line its body names ("refuse":
 // writes one and refuses). The Hooks tell what they see of the context, and the line what it was asked.
@@ -202,7 +201,7 @@ func create(resource string, body map[string]any) func(Tx) error {
 	return func(tx Tx) error { _, err := tx.Create(resource, body); return err }
 }
 
-// G8: a second WithModule of one name, a WithHandler with a module's name, a name that is no name, the flow engine's and a Need that names no
+// A second WithModule of one name, a WithHandler with a module's name, a name that is no name, the flow engine's and a Need that names no
 // resource or no write are refused at assembly.
 func TestAModuleNameIsRefusedWhenItWouldBeAmbiguous(t *testing.T) {
 	_, o1 := WithModule("z0_mod")
@@ -230,7 +229,7 @@ func TestAModuleNameIsRefusedWhenItWouldBeAmbiguous(t *testing.T) {
 	}
 }
 
-// Go-must 4, G2 and G3: AsModule's request has Internal, Handler = the name, no actor, the kind unknown and no created_by, the outbox row
+// AsModule's request has Internal, Handler = the name, no actor, the kind unknown and no created_by, the outbox row
 // carries the handler; a row on the kind service refuses it, a row on the handler admits it, a service key does not match that row; no row
 // at all refuses it as undetermined, a deny row as a plain refusal, both logged with the module; a handle the app did not issue cannot act.
 func TestAsModuleIsTheModulesOwnRequest(t *testing.T) {
@@ -292,7 +291,7 @@ func TestAsModuleIsTheModulesOwnRequest(t *testing.T) {
 	}
 }
 
-// G4: a row on $request.internal alone admits a handler's write-back and the module, not a person.
+// A row on $request.internal alone admits a handler's write-back and the module, not a person.
 func TestARowOnInternalAdmitsTheHandlerAndTheModule(t *testing.T) {
 	m, opt := WithModule("z0_mod")
 	a, _ := modApp(t, opt)
@@ -311,7 +310,7 @@ func TestARowOnInternalAdmitsTheHandlerAndTheModule(t *testing.T) {
 	}
 }
 
-// G6: a key the module puts in the context it gives Do is seen by the Hook of the write and by the Hook of the write that Hook asked for; a
+// A key the module puts in the context it gives Do is seen by the Hook of the write and by the Hook of the write that Hook asked for; a
 // request of the network, with whatever header, sees it in neither.
 func TestTheModulesContextKeyReachesItsHooksAndNoPublicRequest(t *testing.T) {
 	a, _ := modApp(t)
@@ -413,7 +412,7 @@ func TestTheStartChecksTheRowsOfAModuleThenRunsWithStart(t *testing.T) {
 	}
 }
 
-// G7: a version the Do itself activates decides the Do's later writes: the write after it is refused (the same Do's write before it, and the
+// A version the Do itself activates decides the Do's later writes: the write after it is refused (the same Do's write before it, and the
 // same write with no activation, pass).
 func TestAVersionTheDoActivatedDecidesItsLaterWrites(t *testing.T) {
 	a, pool := modApp(t, owned)
@@ -493,7 +492,7 @@ func TestTheWritesAHookAsksInAModulesDoAreTheModulesOwn(t *testing.T) {
 	}
 }
 
-// G5: z0.Allowed(tx.Context(), ...) inside fn reads the Do's own transaction, not a dry run on another one. A version the Do activated after
+// z0.Allowed(tx.Context(), ...) inside fn reads the Do's own transaction, not a dry run on another one. A version the Do activated after
 // a yes makes the next answer no (a rule); a yes promises nothing: the Hook refuses the write that follows and the Do fails.
 func TestAllowedInADoReadsTheDosOwnTransaction(t *testing.T) {
 	a, pool := modApp(t, owned)

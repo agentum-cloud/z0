@@ -17,7 +17,7 @@
 // SQL files; internal/repo fences the triggers on these tables, TestEveryTriggerOnADeclaredTableIsNamedWithItsPhase), and a table name that is quoted with its schema.
 //
 // A site that is not yet moved is in exceptions, "<directory>/<file>: <function>: <table>" ("(package)" for a package-level
-// declaration), with the phase that moves it and the reason; one that matches nothing is reported at the package clause, so the table
+// declaration), with the part of the identity module that moves it and the reason; one that matches nothing is reported at the package clause, so the table
 // cannot keep a line that no code needs. Test files are not read.
 package wrote
 
@@ -33,7 +33,7 @@ import (
 	"golang.org/x/tools/go/analysis"
 )
 
-// exception is a write of a resource that stays for now: Phase is the story phase that moves it, "stays" for one that is kept for good.
+// exception is a write of a resource that stays for now: Phase is the part of the identity module that moves it, "stays" for one that is kept for good.
 type exception struct{ Phase, Why string }
 
 // tables are the tables of the declared resources whose rows only the engine writes, with the module that declares each.
@@ -45,28 +45,28 @@ var tables = map[string]string{
 
 // exceptions are the writes that go round the engine today.
 var exceptions = map[string]exception{
-	"contrib/identity/authorize.go: writeGrant: oauth_grants":            {"M1", "the consent page inserts the grant; becomes tx.Create as the person"},
-	"contrib/identity/cimd.go: revokeClient: oauth_grants":               {"M1", "a change of a CIMD document revokes the grants of the client; becomes the module's deletes"},
-	"contrib/identity/register.go: evictUnused: oauth_clients":           {"M2", "dynamic registration deletes the oldest unused client (a hard DELETE); becomes the module's soft delete"},
-	"contrib/identity/register.go: insertDynamic: oauth_clients":         {"M2", "dynamic registration inserts the client; becomes tx.Create as the visitor"},
-	"contrib/identity/session.go: Prune: oauth_clients":                  {"M2", "Prune soft-deletes the unused dynamic clients; becomes the module's deletes"},
-	"contrib/identity/session.go: (package): api_keys":                   {"M3", "softDeleteKeys: the soft delete of keys; becomes the module's deletes"},
-	"contrib/identity/session.go: revokeToken: api_keys":                 {"M3", "the revoke of a key with its token (softDeleteKeys); becomes the module's delete"},
-	"contrib/identity/session.go: revokeAllOf: api_keys":                 {"M3", "a password reset revokes every key of the user (softDeleteKeys); becomes one delete per key"},
-	"contrib/identity/session.go: Prune: api_keys":                       {"M3", "Prune soft-deletes the keys of a gone user (softDeleteKeys); becomes the module's deletes"},
-	"contrib/identity/signing.go: (package): signing_keys":               {"M4", "insertKey: the first key and the next one; becomes WithStart and tx.Create"},
-	"contrib/identity/signing.go: Rotate: signing_keys":                  {"M4", "the rotate retires the active key and activates the next; becomes Move(rotate)"},
-	"contrib/identity/kek.go: (package): signing_keys":                   {"M4", "the KEK rewrap of the sealed private keys; becomes tx.Patch, a version per sealed row"},
-	"contrib/identity/users.go: (package): users":                        {"M5", "insertUser: CreateUser; becomes tx.CreateIfAbsent"},
-	"contrib/identity/users.go: markVerified: users":                     {"M5", "the address verified (verify and reset); becomes tx.Patch"},
-	"contrib/identity/otp.go: (package): users":                          {"M5", "signupSQL: the sign-up; becomes tx.CreateIfAbsent"},
-	"contrib/identity/users_events.go: markFactor: users":                {"M5", "a second factor confirmed or removed; becomes tx.Patch"},
-	"contrib/identity/verify.go: win: users":                             {"M5", "the change of address; becomes tx.Patch"},
-	"contrib/identity/mfa.go: ResetSecondFactor: users":                  {"M5", "the operator resets the second factor; becomes tx.Patch as the module"},
-	"contrib/identity/clientadmin.go: AddClient: oauth_clients":          {"M6", "the CLI registers a client; writes through App.Context"},
-	"contrib/identity/clientadmin.go: RotateClientSecret: oauth_clients": {"M6", "the CLI sets the secret of a client; writes through App.Context"},
-	"contrib/identity/clientadmin.go: SetClient: oauth_clients":          {"M6", "the CLI sets the PKCE rule and the trust of a client; writes through App.Context"},
-	"contrib/identity/tokens.go: (package): api_keys":                    {"stays", "touchKey: the usage tracking of a key (last_used_at), one statement on the path of every request; a lead ruling in fix-core-idem, not a write of a person's"},
+	"contrib/identity/authorize.go: writeGrant: oauth_grants":            {"grants", "the consent page inserts the grant; becomes tx.Create as the person"},
+	"contrib/identity/cimd.go: revokeClient: oauth_grants":               {"grants", "a change of a CIMD document revokes the grants of the client; becomes the module's deletes"},
+	"contrib/identity/register.go: evictUnused: oauth_clients":           {"clients", "dynamic registration deletes the oldest unused client (a hard DELETE); becomes the module's soft delete"},
+	"contrib/identity/register.go: insertDynamic: oauth_clients":         {"clients", "dynamic registration inserts the client; becomes tx.Create as the visitor"},
+	"contrib/identity/session.go: Prune: oauth_clients":                  {"clients", "Prune soft-deletes the unused dynamic clients; becomes the module's deletes"},
+	"contrib/identity/session.go: (package): api_keys":                   {"keys", "softDeleteKeys: the soft delete of keys; becomes the module's deletes"},
+	"contrib/identity/session.go: revokeToken: api_keys":                 {"keys", "the revoke of a key with its token (softDeleteKeys); becomes the module's delete"},
+	"contrib/identity/session.go: revokeAllOf: api_keys":                 {"keys", "a password reset revokes every key of the user (softDeleteKeys); becomes one delete per key"},
+	"contrib/identity/session.go: Prune: api_keys":                       {"keys", "Prune soft-deletes the keys of a gone user (softDeleteKeys); becomes the module's deletes"},
+	"contrib/identity/signing.go: (package): signing_keys":               {"signing keys", "insertKey: the first key and the next one; becomes WithStart and tx.Create"},
+	"contrib/identity/signing.go: Rotate: signing_keys":                  {"signing keys", "the rotate retires the active key and activates the next; becomes Move(rotate)"},
+	"contrib/identity/kek.go: (package): signing_keys":                   {"signing keys", "the KEK rewrap of the sealed private keys; becomes tx.Patch, a version per sealed row"},
+	"contrib/identity/users.go: (package): users":                        {"users", "insertUser: CreateUser; becomes tx.CreateIfAbsent"},
+	"contrib/identity/users.go: markVerified: users":                     {"users", "the address verified (verify and reset); becomes tx.Patch"},
+	"contrib/identity/otp.go: (package): users":                          {"users", "signupSQL: the sign-up; becomes tx.CreateIfAbsent"},
+	"contrib/identity/users_events.go: markFactor: users":                {"users", "a second factor confirmed or removed; becomes tx.Patch"},
+	"contrib/identity/verify.go: win: users":                             {"users", "the change of address; becomes tx.Patch"},
+	"contrib/identity/mfa.go: ResetSecondFactor: users":                  {"users", "the operator resets the second factor; becomes tx.Patch as the module"},
+	"contrib/identity/clientadmin.go: AddClient: oauth_clients":          {"CLI", "the CLI registers a client; writes through App.Context"},
+	"contrib/identity/clientadmin.go: RotateClientSecret: oauth_clients": {"CLI", "the CLI sets the secret of a client; writes through App.Context"},
+	"contrib/identity/clientadmin.go: SetClient: oauth_clients":          {"CLI", "the CLI sets the PKCE rule and the trust of a client; writes through App.Context"},
+	"contrib/identity/tokens.go: (package): api_keys":                    {"stays", "touchKey: the usage tracking of a key (last_used_at), one statement on the path of every request, not a write of a person's"},
 }
 
 // write finds the statements: the verb, then the table, with the schema public or none.

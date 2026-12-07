@@ -12,7 +12,7 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-// G1 P1: DELETE /apps/{id} is one z0.Do as the person: the engine's delete of the grant (the Hook, the rows of oauth_grant, the outbox row of the
+// DELETE /apps/{id} is one z0.Do as the person: the engine's delete of the grant (the Hook, the rows of oauth_grant, the outbox row of the
 // delete) and the trigger that revokes its tokens commit together.
 
 // grantEvents is a handler of the resource oauth_grant: it selects every write and keeps the request its Match was given.

@@ -453,7 +453,7 @@ func (Probe) Fields() []Field {
 func (Probe) Hook() Hook {
 	return func(ctx context.Context, req Request, rec map[string]any) error {
 		w := WriterFrom(ctx)
-		if req.Op == OpDelete || req.Op == OpRestore { // a delete's Writer works (G1 C2); a restore writes nothing
+		if req.Op == OpDelete || req.Op == OpRestore { // a delete's Writer works; a restore writes nothing
 			_, err := w.Create("tick", map[string]any{})
 			note(func() { noted.errs = append(noted.errs, err) })
 			return nil

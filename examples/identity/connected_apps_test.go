@@ -196,7 +196,7 @@ func TestTheRowsOfZ0ConsentDecideWhoMayListAndEndTheirGrants(t *testing.T) {
 		}
 		st, h := r.apiFull(ann, "DELETE", "/auth/apps/"+id)
 		want := map[bool]int{true: 204, false: 403}[canEnd]
-		if !canList && !canEnd { // a grant the rows do not let the person read is unknown to them (G1 P1: the engine hides it; it was a 403)
+		if !canList && !canEnd { // a grant the rows do not let the person read is unknown to them (the engine hides it, as it hides any record the person may not read)
 			want = 404
 		}
 		if st != want || h.Get("Retry-After") != "" {

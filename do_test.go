@@ -18,8 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// G1 C1: z0.Do, the one transaction in which a module writes core's resources and its own tables. The tests are the Go-must items of
-// Z0laws/ModuleWrite.lean (z0-laws 9fbafd6ce4), each named by its number.
+// z0.Do, the one transaction in which a module writes core's resources and its own tables.
 
 // A DoNote is the resource a Do writes; a note whose body is "line" has its Hook write a DoLine, one whose body is "do" has its Hook try a Do.
 type DoNote struct{ Schema }
@@ -131,7 +130,7 @@ func privateRow(tx Tx) error {
 	return err
 }
 
-// Go-must 1: a refused write rolls back the private row written before it, and fails the Do even when fn swallows the error. An absent
+// A refused write rolls back the private row written before it, and fails the Do even when fn swallows the error. An absent
 // record and an invalid body are the public errors, and fail it too.
 func TestDoARefusedWriteRollsBackThePrivateRow(t *testing.T) {
 	a, pool := doApp(t, WithHandler(Handler{Name: "rec", Func: (&sink{}).handle}))
@@ -199,7 +198,7 @@ func TestDoARefusedWriteRollsBackThePrivateRow(t *testing.T) {
 	}
 }
 
-// Go-must 2: a write a Hook queues inside a Do runs as the Do's authority, one level down, with Outer, and has its own outbox row.
+// A write a Hook queues inside a Do runs as the Do's authority, one level down, with Outer, and has its own outbox row.
 func TestDoAHookWriteRunsAsTheAuthorityWithOuter(t *testing.T) {
 	a, pool := doApp(t, WithHandler(Handler{Name: "rec", Func: (&sink{}).handle}))
 	by := Principal{Actor: "ann", Via: "bot", Kind: KindAgent}
@@ -226,7 +225,7 @@ func TestDoAHookWriteRunsAsTheAuthorityWithOuter(t *testing.T) {
 	}
 }
 
-// Go-must 3 and 8: a forced 40001 leaves the outbox rows of the last run only, and every run stamps the one instant z0.At gives.
+// A forced 40001 leaves the outbox rows of the last run only, and every run stamps the one instant z0.At gives.
 func TestDoARerunLeavesTheOutboxOnceAndOneInstant(t *testing.T) {
 	a, pool := doApp(t, WithHandler(Handler{Name: "rec", Func: (&sink{}).handle}))
 	var ats []time.Time
@@ -261,7 +260,7 @@ func TestDoARerunLeavesTheOutboxOnceAndOneInstant(t *testing.T) {
 	}
 }
 
-// Go-must 5: As(p) is the request the API builds for p, the one z0.Allowed asks: the same Actor, Via, Kind, Internal, Handler and token.
+// As(p) is the request the API builds for p, the one z0.Allowed asks: the same Actor, Via, Kind, Internal, Handler and token.
 // z0.Allowed inside fn reads this transaction.
 func TestDoAsIsTheRequestAllowedBuilds(t *testing.T) {
 	a, _ := doApp(t)
@@ -301,7 +300,7 @@ func TestDoAsIsTheRequestAllowedBuilds(t *testing.T) {
 	}
 }
 
-// Go-must 6: a version activated after an Allowed answer decides the Do: the judge reads the policy in the Do's own transaction.
+// A version activated after an Allowed answer decides the Do: the judge reads the policy in the Do's own transaction.
 func TestDoAVersionActivatedAfterAnAllowedDecidesTheDo(t *testing.T) {
 	a, pool := doApp(t, owned)
 	ctx := a.carry(t.Context())
@@ -319,7 +318,7 @@ func TestDoAVersionActivatedAfterAnAllowedDecidesTheDo(t *testing.T) {
 	}
 }
 
-// Go-must 7: a Do inside a Hook, a question or a Do is refused; the one inside a Do fails the outer Do even when fn swallows its error.
+// A Do inside a Hook, a question or a Do is refused; the one inside a Do fails the outer Do even when fn swallows its error.
 func TestADoInsideAHookAQuestionOrADoIsRefused(t *testing.T) {
 	a, pool := doApp(t)
 	ctx := a.carry(t.Context())
@@ -454,7 +453,7 @@ func TestDoAReadThatFailsFailsTheDo(t *testing.T) {
 	}
 }
 
-// G9: a create of an id that exists (23505) is run again once and then fails; a list-then-delete that a concurrent delete overtakes (40001) runs
+// A create of an id that exists (23505) is run again once and then fails; a list-then-delete that a concurrent delete overtakes (40001) runs
 // again and sees no vanished row.
 func TestDoRerunsOnADuplicateOnceAndOnAVanishedRow(t *testing.T) {
 	a, pool := doApp(t)

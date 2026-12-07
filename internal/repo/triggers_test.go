@@ -21,21 +21,21 @@ import (
 // A trigger on the table of a declared resource writes or refuses rows outside the engine (outside its Hook, judge and outbox row), and the
 // analyzer wrote (internal/z0vet/wrote) reads Go only: it cannot see a trigger of a migration. This test fences them: every trigger that the
 // migrations of every module leave on a table of that analyzer's list is named here with the phase that drops or reshapes it, a trigger
-// that is not named fails (a new one needs a ruling), and a name that matches no trigger fails too, so the list only shrinks.
+// that is not named fails (a new one must be named here with its reason), and a name that matches no trigger fails too, so the list only shrinks.
 //
-// The phases are those of the identity move: P2 (the key mint), M1 to M6 (grants, clients, keys, signing keys, users, the CLI), and
-// "stays" for a guard or a revoke that the database keeps for good.
+// A phase names the part of the identity module that moves its writes through the engine and so drops or reshapes the trigger: the key mint,
+// grants, clients, keys, signing keys, users, the CLI; "stays" is for a guard or a revoke that the database keeps for good.
 var fencedTriggers = map[string]struct{ Phase, Why string }{
-	"oauth_clients_deleted": {"M2", "a soft delete of a client ends its grants and revokes its tokens in SQL; M2 keeps the trigger and changes its function: the grants end in the OAuthClient delete Hook and the trigger keeps the token revoke"},
-	"oauth_clients_removed": {"M2", "the hard delete of a client does the same as oauth_clients_deleted; M2 keeps this trigger too and changes its function the same way"},
+	"oauth_clients_deleted": {"clients", "a soft delete of a client ends its grants and revokes its tokens in SQL; the move of the clients keeps the trigger and changes its function: the grants end in the OAuthClient delete Hook and the trigger keeps the token revoke"},
+	"oauth_clients_removed": {"clients", "the hard delete of a client does the same as oauth_clients_deleted; the move of the clients keeps this trigger too and changes its function the same way"},
 	"oauth_grants_revoked":  {"stays", "revokes the tokens of a grant in the engine's transaction: they are a private table of identity, not a resource"},
 	"oauth_grants_deleted":  {"stays", "the same on a soft delete (the engine's delete of a grant)"},
 	"signing_key_life":      {"stays", "the guard of the life of a key (never back, never a new retire_at): the JWKS timing needs the database to hold it"},
 	"signing_key_kept":      {"stays", "a key is never deleted; the same guard"},
-	"api_keys_digest_move":  {"P2", "moves a key's digest out of the row on insert; the mint of P2 leaves nothing for it to do"},
+	"api_keys_digest_move":  {"key mint", "moves a key's digest out of the row on insert; the new mint of keys leaves nothing for it to do"},
 }
 
-var fencePhases = []string{"P2", "M1", "M2", "M3", "M4", "M5", "M6", "stays"}
+var fencePhases = []string{"key mint", "grants", "clients", "keys", "signing keys", "users", "CLI", "stays"}
 
 // triggerStmt finds, in the order of the text, the creation or the drop of a trigger: its verb, its name, the table.
 var triggerStmt = regexp.MustCompile(`(?is)\b(create\s+(?:or\s+replace\s+)?(?:constraint\s+)?trigger|drop\s+trigger(?:\s+if\s+exists)?)\s+"?([a-z_][a-z0-9_]*)"?.*?\bon\s+(?:public\.)?"?([a-z_][a-z0-9_]*)"?`)
