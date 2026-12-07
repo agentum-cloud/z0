@@ -17,7 +17,8 @@ assigns and the code of the package reads: the value belongs to the app (an opti
 parameter). A `sync/atomic` type or a comment `guarded by <mutex>` only stops the race and keeps the tests coupled through one package
 global; `testglobal:serial` and why is for a variable that only the goroutine of the test reads. `txonly` reports a write, a `Begin` or a `BeginTx` that is not SERIALIZABLE on a pool or a connection (a plain
 constant `SELECT` is allowed, `-txonly.reads` reports those too; the doc of the analyzer lists what it does not see); a function that must run outside `z0.Serializable` is in the table of
-`internal/z0vet/txonly`, with its reason. `panicvalue` reports the value of a `recover()` reaching a log, an error, a row or any call but as
+`internal/z0vet/txonly`, with its reason. `parshared` reports two tests that call `t.Parallel` and write one package-level `sync.Map` or map
+under the same constant key (they run at the same time and read each other's value): give each test a key of its own. `panicvalue` reports the value of a `recover()` reaching a log, an error, a row or any call but as
 its type: record `fmt.Sprintf("%T", p)` and a fixed message, because the value may hold a token or the app's data. `shape` keeps three rules of
 the tree: a package below `internal/rest`, `internal/mcp` or `internal/explorer` reads records through the engine, never with `model.Tx`'s
 `Get` or `List` (they skip the scope of the policy); a `time.Now` is written only at the places of the table of the analyzer, each with its reason

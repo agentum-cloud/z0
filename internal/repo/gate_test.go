@@ -43,7 +43,7 @@ func vetCalls(m string) []string {
 	if m == "examples/identity" {
 		tags = " -tags e2e"
 	}
-	return []string{"go " + m + " vet -vettool=<z0vet> -layers -testglobal -txonly -panicvalue -shape" + tags + " ./...", "go " + m + " vet -vettool=<z0vet> -testhygiene" + tags + " ./..."}
+	return []string{"go " + m + " vet -vettool=<z0vet> -layers -testglobal -txonly -panicvalue -shape -parshared" + tags + " ./...", "go " + m + " vet -vettool=<z0vet> -testhygiene" + tags + " ./..."}
 }
 
 // buildVetCall is the one build of the tool.

@@ -16,7 +16,7 @@
 #                              The full gate always runs one after the other: it has not been measured at two jobs.
 #   bin/check --preflight      only the preflight: the seven cheap tests that fail first (the layer rule, the stability pin, the Go API golden,
 #                              the OpenAPI and DDL goldens) and z0vet over the root module (the analyzers of internal/z0vet:
-#                              layers, testglobal, txonly, panicvalue, shape; testhygiene only warns), a few seconds, no PostgreSQL, no queue. Every other mode
+#                              layers, testglobal, txonly, panicvalue, shape, parshared; testhygiene only warns), a few seconds, no PostgreSQL, no queue. Every other mode
 #                              runs it too, after the vet and lint and before any step that costs minutes; they run z0vet over the modules too.
 #   bin/check --static [<base>]  every static step of --fast and nothing heavy: the same plan, then gofmt, vet and golangci-lint of the
 #                              planned packages, the preflight, deadcode, the licences, generate, the migrations copy, vet and lint of the
@@ -95,7 +95,7 @@ preflight() {
 	z0vet .
 }
 # z0vet <module>...: the analyzers of this repository (internal/z0vet, a module of its own) over each module, as go vet -vettool: layers, testglobal,
-# txonly, panicvalue and shape fail the gate. testhygiene (t.Setenv, a time.Sleep of a second or more in a test) only WARNS, with its count, until v0.5.0, from
+# txonly, panicvalue, shape and parshared fail the gate. testhygiene (t.Setenv, a time.Sleep of a second or more in a test) only WARNS, with its count, until v0.5.0, from
 # which it fails the gate (move its flag into the failing go vet call below): it finds 70 places today, which are not defects of the code.
 # Seconds, no PostgreSQL. The tool is built once per run.
 vetbin=
@@ -107,7 +107,7 @@ z0vet() {
 	for m; do
 		tags=; [ "$m" != examples/identity ] || tags="-tags e2e"
 		# shellcheck disable=SC2086
-		step "z0vet $m"; (cd "$m" && go vet -vettool="$vetbin" -layers -testglobal -txonly -panicvalue -shape $tags ./...)
+		step "z0vet $m"; (cd "$m" && go vet -vettool="$vetbin" -layers -testglobal -txonly -panicvalue -shape -parshared $tags ./...)
 		# shellcheck disable=SC2086
 		warn=$(cd "$m" && go vet -vettool="$vetbin" -testhygiene $tags ./... 2>&1 || true)
 		[ -z "$warn" ] || echo "  WARN z0vet testhygiene $m: $(echo "$warn" | grep -c 't\.Setenv') t.Setenv, $(echo "$warn" | grep -c 'time\.Sleep') time.Sleep of a second or more (not failing the gate; list them: go vet -vettool=<z0vet> -testhygiene ./...)"
