@@ -60,6 +60,8 @@ type Resource struct {
 	// Immutable says a record of the resource is never changed once created: it may be deleted, but the catalogue has no update,
 	// patch or restore row, so no route (a request answers 405), no OpenAPI path, no control and no /mcp reach for them.
 	Immutable bool
+
+	vocab *vocab // set by Link: see Vocabulary
 }
 
 // Unique is one unique tuple of a resource: Names are its members (see Resource.Uniques). Field limits it to the records where that
@@ -87,6 +89,7 @@ func Link(rs []Resource) []Resource {
 	peers := make(map[string]Resource, len(rs))
 	for i, r := range rs {
 		r.Inbound, r.Peers = nil, nil
+		r.vocab = &vocab{r.Fields, r.buildVocabulary()}
 		out[i], at[r.Name], peers[r.Name] = r, i, r
 	}
 	for i := range out {

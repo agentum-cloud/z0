@@ -27,9 +27,39 @@ type FieldVocab struct {
 	Query bool     `json:"query,omitempty"`
 }
 
+// vocab is the vocabulary of a resource built once, by [Link]: it depends on the fields alone (never on the policy, the data or the
+// time), so the judge, which asks it for every question of every record of a page, does not rebuild it. fields is the slice it was built
+// from: a resource whose Fields were replaced or grown since Link has no valid cache and builds it again.
+type vocab struct {
+	fields []Field
+	list   []FieldVocab
+}
+
+func (r Resource) cached() ([]FieldVocab, bool) {
+	c := r.vocab
+	if c == nil || len(c.fields) != len(r.Fields) || len(r.Fields) > 0 && &c.fields[0] != &r.Fields[0] {
+		return nil, false
+	}
+	return c.list, true
+}
+
 // Vocabulary lists the fields a Where of r accepts (every declared field but a Secret, and the system columns), each with the
-// comparisons [Resource.fieldCmp] allows.
+// comparisons [Resource.fieldCmp] allows. A resource that [Link] made answers from the list it built then; the answer is the
+// caller's own copy, so nothing a caller changes reaches the next one.
 func (r Resource) Vocabulary() []FieldVocab {
+	list, ok := r.cached()
+	if !ok {
+		return r.buildVocabulary()
+	}
+	out := make([]FieldVocab, len(list))
+	for i, v := range list {
+		v.Cmps, v.Enum = slices.Clone(v.Cmps), slices.Clone(v.Enum)
+		out[i] = v
+	}
+	return out
+}
+
+func (r Resource) buildVocabulary() []FieldVocab {
 	names := []string{"id", "version", "created_at", "updated_at", "created_by", "updated_by", "created_kind", "created_via"}
 	for _, f := range r.Fields {
 		names = append(names, f.Name)

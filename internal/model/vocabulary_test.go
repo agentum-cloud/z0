@@ -4,6 +4,7 @@
 package model
 
 import (
+	"reflect"
 	"slices"
 	"testing"
 )
@@ -97,5 +98,47 @@ func TestTheVocabularyListsEveryComparisonThereIs(t *testing.T) {
 		if _, ok := Cmps[c]; !ok {
 			t.Errorf("%s is ordered but is not in Cmps", c)
 		}
+	}
+}
+
+// TestTheLinkedVocabularyIsBuiltOnceAndIsTheCallersOwn: Link builds the vocabulary of each resource (it and its peers answer from it, and the
+// answer is the rebuilt one); what a caller changes in an answer never reaches the next one; a resource whose Fields changed after Link is
+// built again, never answered from a list of the old fields.
+func TestTheLinkedVocabularyIsBuiltOnceAndIsTheCallersOwn(t *testing.T) {
+	r := Resource{Name: "doc", Plural: "docs", Fields: []Field{
+		{Name: "status", Type: String, Enum: []string{"new", "paid"}, Filter: true},
+		{Name: "price", Type: Int, Optional: true},
+		{Name: "token", Type: String, Secret: true, Optional: true},
+	}}
+	if _, ok := r.cached(); ok {
+		t.Fatal("a resource Link has not seen has a cached vocabulary")
+	}
+	linked := Link([]Resource{r})[0]
+	cached, ok := linked.cached()
+	if !ok || !slices.EqualFunc(cached, r.buildVocabulary(), func(a, b FieldVocab) bool {
+		return a.Name == b.Name && a.Kind == b.Kind && slices.Equal(a.Cmps, b.Cmps) && slices.Equal(a.Enum, b.Enum) && a.Query == b.Query
+	}) {
+		t.Fatalf("Link did not cache the vocabulary of the resource: %v", cached)
+	}
+	if _, ok := linked.Peers["doc"].cached(); !ok {
+		t.Error("the peer copy of a linked resource has no cache")
+	}
+	want := r.buildVocabulary()
+	got := linked.Vocabulary()
+	for i := range got { // a caller scribbles on everything it was given
+		got[i].Name, got[i].Kind, got[i].Query = "x", "x", !got[i].Query
+		for j := range got[i].Cmps {
+			got[i].Cmps[j] = "x"
+		}
+		for j := range got[i].Enum {
+			got[i].Enum[j] = "x"
+		}
+	}
+	if again := linked.Vocabulary(); !reflect.DeepEqual(again, want) {
+		t.Errorf("a caller changed the vocabulary of the resource:\n%v\nwant\n%v", again, want)
+	}
+	linked.Fields = append(slices.Clone(linked.Fields), Field{Name: "note", Type: String, Optional: true})
+	if !slices.ContainsFunc(linked.Vocabulary(), func(v FieldVocab) bool { return v.Name == "note" }) {
+		t.Error("a field added after Link is not in the vocabulary: the cache is stale")
 	}
 }
