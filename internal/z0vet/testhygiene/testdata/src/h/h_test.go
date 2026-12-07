@@ -1,0 +1,36 @@
+package h
+
+import (
+	"os"
+	"testing"
+	"time"
+)
+
+const pause = 3 * time.Second
+
+func TestEnv(t *testing.T) {
+	t.Setenv("A", "1") // want `t.Setenv \(1 of 3 in this package\)`
+	os.Setenv("B", "2")
+}
+
+func TestEnvAgain(t *testing.T) {
+	t.Setenv("A", "2") // want `t.Setenv \(2 of 3 in this package\)`
+	t.Run("sub", func(t *testing.T) {
+		t.Setenv("A", "3") // want `t.Setenv \(3 of 3 in this package\)`
+	})
+}
+
+func BenchmarkEnv(b *testing.B) {
+	var tb testing.TB = b
+	_ = tb
+}
+
+func TestSleeps(t *testing.T) {
+	time.Sleep(time.Second)                                // want `time.Sleep\(1s\) in a test`
+	time.Sleep(pause)                                      // want `time.Sleep\(3s\) in a test`
+	time.Sleep(1500 * time.Millisecond)                    // want `time.Sleep\(1.5s\) in a test`
+	time.Sleep(999 * time.Millisecond)                     // short: fine
+	time.Sleep(time.Duration(len(t.Name())) * time.Second) // not a constant: not looked at
+	d := 2 * time.Second
+	time.Sleep(d)
+}

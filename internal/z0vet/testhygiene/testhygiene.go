@@ -1,0 +1,84 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+// Package testhygiene reports two habits of tests that cost the gate time or luck, in _test.go files:
+//
+//   - t.Setenv: a test that calls it cannot call t.Parallel (the testing package panics), so every such test runs alone while the rest of
+//     the package could share the clock. Each use is reported with its number in the package ("3 of 12"), so the count per package is in
+//     the output.
+//   - time.Sleep of a constant of one second or more: a wait for a time, not for a condition, that is too short under load and a second
+//     lost on an idle machine. Wait for the condition with a deadline (poll, a channel, the context of the test).
+//
+// There is no suggested fix: replacing a Setenv means passing the value in, and replacing a Sleep means knowing the condition, which only
+// the author of the test knows. bin/check runs this analyzer as a warning (it prints and does not fail) until the owner decides.
+package testhygiene
+
+import (
+	"go/ast"
+	"go/constant"
+	"go/token"
+	"go/types"
+	"sort"
+	"strings"
+	"time"
+
+	"golang.org/x/tools/go/analysis"
+)
+
+// Analyzer reports t.Setenv and time.Sleep(1s or more) in test files.
+var Analyzer = &analysis.Analyzer{
+	Name: "testhygiene",
+	Doc:  "report t.Setenv (the test cannot be parallel) and time.Sleep of a second or more (a flake under load) in _test.go files",
+	Run:  run,
+}
+
+// longSleep is the shortest time.Sleep that is reported.
+const longSleep = time.Second
+
+func run(pass *analysis.Pass) (any, error) {
+	var setenvs []token.Pos
+	var sleeps []sleep
+	for _, f := range pass.Files {
+		if !strings.HasSuffix(pass.Fset.File(f.Pos()).Name(), "_test.go") {
+			continue
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			fn, ok := pass.TypesInfo.Uses[sel.Sel].(*types.Func)
+			if !ok || fn.Pkg() == nil {
+				return true
+			}
+			switch {
+			case fn.Pkg().Path() == "testing" && fn.Name() == "Setenv":
+				setenvs = append(setenvs, call.Pos())
+			case fn.Pkg().Path() == "time" && fn.Name() == "Sleep" && len(call.Args) == 1:
+				if tv := pass.TypesInfo.Types[call.Args[0]]; tv.Value != nil && tv.Value.Kind() == constant.Int {
+					if ns, ok := constant.Int64Val(tv.Value); ok && time.Duration(ns) >= longSleep {
+						sleeps = append(sleeps, sleep{call.Pos(), time.Duration(ns)})
+					}
+				}
+			}
+			return true
+		})
+	}
+	sort.Slice(setenvs, func(i, j int) bool { return setenvs[i] < setenvs[j] })
+	for i, pos := range setenvs {
+		pass.Reportf(pos, "t.Setenv (%d of %d in this package): the test cannot call t.Parallel and runs alone; pass the value in (an option, a parameter) when the code under test can take it", i+1, len(setenvs))
+	}
+	for _, s := range sleeps {
+		pass.Reportf(s.pos, "time.Sleep(%v) in a test waits for a time, not for a condition: a flake under load and %v lost when idle; wait for the condition with a deadline", s.d, s.d)
+	}
+	return nil, nil
+}
+
+type sleep struct {
+	pos token.Pos
+	d   time.Duration
+}
