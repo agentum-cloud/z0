@@ -6,7 +6,6 @@
 package rest
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"encoding/json/jsontext"
@@ -296,7 +295,7 @@ func (h resourceHandler) run(op operation) http.HandlerFunc {
 			}
 		}
 		var body model.Record
-		var payload any // what the request asked for, to tell the same request from another under one Idempotency-Key
+		var payload, shown any // what the request asked for (shown: the same with its Secret values cut), to tell the same request from another under one Idempotency-Key
 		if op.Body != model.BodyNone {
 			if op.Body == model.BodyMove && req.ContentLength == 0 && req.Header.Get("Content-Type") == "" { // a move with nothing to input is posted with no body
 				body = model.Record{}
@@ -313,13 +312,16 @@ func (h resourceHandler) run(op operation) http.HandlerFunc {
 				}
 				return
 			}
-			payload = body
+			payload, shown = body, body
+			if op.Body != model.BodyMove { // the members of a move are its inputs, not fields of the resource
+				shown = hideSecrets(h.r, body)
+			}
 		}
 		if op.Version { // another version under a used key is another request
-			payload = []any{cond, payload}
+			payload, shown = []any{cond, payload}, []any{cond, shown}
 		}
 		by := stampOf(req)
-		h.write(w, req, op, payload, func(tx model.Tx) (model.Record, bool, error) {
+		h.write(w, req, op, payload, shown, func(tx model.Tx) (model.Record, bool, error) {
 			return op.run(req.Context(), tx, h.r, h.id(req), body, by, cond)
 		})
 	}
@@ -370,12 +372,13 @@ func (h resourceHandler) route(op operation) (http.HandlerFunc, error) {
 // write runs one change of the row op in a transaction and answers for it, with the row's success status. do may run more
 // than once; it says which record the change made and whether there was one to
 // change. payload is what the request asked for, so an Idempotency-Key can tell
-// the same request from another. A 204 has no body.
+// the same request from another; shown is the payload with its Secret values cut, which the stored fingerprint covers (idem.go).
+// A 204 has no body.
 //
 // With an Idempotency-Key, the key and the answer are read and kept in the same
 // transaction as the change (see idem.go): a request whose key has an answer gets
 // that answer and changes nothing.
-func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, op operation, payload any, do func(tx model.Tx) (model.Record, bool, error)) {
+func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, op operation, payload, shown any, do func(tx model.Tx) (model.Record, bool, error)) {
 	key, ok := idemKey(w, req, op.Idempotent)
 	if !ok {
 		return
@@ -383,7 +386,7 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, op oper
 	st := stampOf(req) // the instant of the request: a rerun after 40001 has the same window and the same At
 	by, since := st.By, st.At.Add(-KeyTTL)
 	owner := keyOwner(model.InternalFrom(req.Context()), by)
-	fp := fingerprint(req, payload)
+	fp := fingerprint(req, shown)
 	var res response
 	var found, replayed bool
 	err := h.store.Do(req.Context(), func(tx model.Tx) error {
@@ -394,7 +397,7 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, op oper
 				return err
 			}
 			if kept {
-				if !bytes.Equal(k.Fingerprint, fp) {
+				if !sameRequest(k.Fingerprint, fp, req, payload) {
 					return errKeyReused
 				}
 				var err error

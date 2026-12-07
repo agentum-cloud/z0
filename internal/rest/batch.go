@@ -110,13 +110,34 @@ func (h batchHandler) batch(w http.ResponseWriter, req *http.Request) {
 	for _, op := range ops {
 		rh.batched = append(rh.batched, op.r)
 	}
-	rh.write(w, req, batchOperation(nil), raw, func(tx model.Tx) (model.Record, bool, error) {
+	rh.write(w, req, batchOperation(nil), raw, hideBatchSecrets(raw, ops), func(tx model.Tx) (model.Record, bool, error) {
 		rec, ok, err := runBatch(req.Context(), tx, ops, by)
 		if err != nil || !dry {
 			return rec, ok, err
 		}
 		return nil, false, &dryRun{model.Record{"dry_run": true, "results": rec["results"]}} // the answer is made in the transaction; the error rolls it back
 	})
+}
+
+// hideBatchSecrets is raw with the Secret values of every operation's body cut (hideSecrets); ops are the operations of
+// raw["operations"], in order, parsed.
+func hideBatchSecrets(raw model.Record, ops []batchOp) map[string]any {
+	list, _ := raw["operations"].([]any) // parseBatch has checked the type
+	shown := make([]any, len(list))
+	for i, item := range list {
+		shown[i] = item
+		m, _ := item.(map[string]any)
+		body, ok := m["body"].(map[string]any)
+		if !ok || ops[i].row.Body == model.BodyMove {
+			continue
+		}
+		cut := maps.Clone(m)
+		cut["body"] = hideSecrets(ops[i].r, body)
+		shown[i] = cut
+	}
+	out := maps.Clone(raw)
+	out["operations"] = shown
+	return out
 }
 
 // dryRun is the error that ends a dry run: it carries the answer and makes Store.Do roll the transaction back, as a refusal does.
