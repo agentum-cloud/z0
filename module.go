@@ -39,6 +39,9 @@ type Need struct {
 // refuses to start naming the resource, the operation and the module of each that does not. A write the rows refuse later (a deny row, a row
 // removed since) fails the [Do] with [ErrForbidden] and is logged with the module, the resource and the operation.
 //
+// A module with a Need needs PostgreSQL: the start check runs a [Do], which an app on another store refuses ("the app does not run on
+// PostgreSQL"), so such an app does not start.
+//
 // The name must match [a-z][a-z0-9_]* with at most 40 characters, differs from every [Handler]'s and every other module's (a second WithModule of
 // one name is refused by New and Run, exit 2), and is not the flow engine's own. A Need names a resource of the app and a write operation.
 func WithModule(name string, needs ...Need) (Module, Option) {
