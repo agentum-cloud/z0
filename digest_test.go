@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"reflect"
 	"regexp"
 	"strings"
 	"sync"
@@ -365,4 +366,79 @@ func TestTwoConcurrentActivatesShowOneValue(t *testing.T) {
 			t.Errorf("stored digest %v is not the digest of the one value shown", got)
 		}
 	})
+}
+
+// DigestNester creates a Key in its Hook, through the Writer; Key's own create (KeyNester) does the same to another Key.
+type DigestNester struct{ Schema }
+
+func (DigestNester) Fields() []Field { return []Field{String("name")} }
+func (DigestNester) Hook() Hook {
+	return func(ctx context.Context, req Request, _ map[string]any) error {
+		if req.Op != OpCreate {
+			return nil
+		}
+		_, err := WriterFrom(ctx).Create("key", map[string]any{"name": "inner"})
+		return err
+	}
+}
+
+// Go-must: a create nested in another write (a hook's Writer) has no holder: a chain of persons is refused 400 generated, the outer answer
+// holds no value of the inner, and no key is made.
+func TestANestedDigestCreateIsRefused(t *testing.T) {
+	for _, backend := range []string{"memory", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			u, store := appOver(t, backend, digestActor, Key{}, DigestNester{})
+			c, body := send(t, "POST", u+"/digest_nesters", `{"name":"outer"}`, "", person...)
+			if c < 400 || strings.Contains(body, `"token"`) {
+				t.Errorf("outer create: %d %s, want a refusal that holds no value", c, body)
+			}
+			if n := len(storedRows(t, store, "key")); n != 0 {
+				t.Errorf("%d keys made by a nested create, want none", n)
+			}
+		})
+	}
+}
+
+// Go-must (Go test only, not modelled): a handler's Match is given no digest, and the value is in no event: the Event of the row holds ids and
+// metadata only, and the Match's New holds neither the value nor the digest.
+func TestNoMatchOrEventHoldsADigest(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		var seen matchSeen
+		verify := func(context.Context, string) (Principal, error) {
+			return Principal{Actor: "ann", Kind: KindPerson, Audience: []string{"http://127.0.0.1"}}, nil
+		}
+		_, ts := mk(t, []Interface{Key{}},
+			WithAuth("http://127.0.0.1", verify, "https://idp.example.com"),
+			WithHandler(Handler{Name: "k", Func: (&sink{}).handle, Resources: []string{"key"}, Match: func(_ context.Context, r Request) []string { seen.add(r); return []string{"x"} }}),
+			quick)
+		c, _, body := hdo(t, "POST", ts.URL+"/keys", `{"name":"a"}`, "Authorization", "Bearer t")
+		val, _ := decode(t, body)["token"].(string)
+		if c != 201 || !keyShape.MatchString(val) {
+			t.Fatalf("create: %d %s", c, body)
+		}
+		for _, r := range seen.all() {
+			if _, has := r.New["token"]; has || strings.Contains(strings.Join(mapStrings(r.New), " "), val) {
+				t.Errorf("the Match was given the digest or the value: %v", r.New)
+			}
+		}
+		if len(seen.all()) != 1 {
+			t.Errorf("the Match ran %d times, want once", len(seen.all()))
+		}
+	})
+}
+
+func mapStrings(m map[string]any) (out []string) {
+	for _, v := range m {
+		if s, ok := v.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// The tables of these schemas let every request through, so the tests run the assembly as an app does (the judge is core's own).
+func init() {
+	for _, s := range []Interface{Key{}, DigestHooked{}, DigestNester{}} {
+		rowsOf[reflect.TypeOf(s)] = `[` + allowRow + `]`
+	}
 }
