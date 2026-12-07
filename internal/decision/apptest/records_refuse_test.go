@@ -114,7 +114,7 @@ func TestRecordsTheActorIdMayBeInAListOfConstantIds(t *testing.T) {
 		return c
 	}
 	allowed := func(c *decision.Plan, actor string) bool {
-		d, _, err := c.Decide(z0.Request{Resource: "note", Op: z0.OpGet, Actor: actor, Kind: z0.KindPerson}, decision.Credential{})
+		d, _, err := onPlan(c).Decide(z0.Request{Resource: "note", Op: z0.OpGet, Actor: actor, Kind: z0.KindPerson}, decision.Credential{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -163,7 +163,7 @@ func TestRecordsTheSystemPrincipalHasNoActorForDirect(t *testing.T) {
 	}
 	for _, eq := range []string{"true", "false"} {
 		c := decision.PlanOf(cat, "note", []byte(TableJSON("", RowJSON("r", "allow", `{"field":"$actor.direct","eq":`+eq+`}`))))
-		got, _, err := c.Decide(z0.Request{Resource: "note", Op: z0.OpGet, Kind: z0.KindService}, decision.Credential{})
+		got, _, err := onPlan(c).Decide(z0.Request{Resource: "note", Op: z0.OpGet, Kind: z0.KindService}, decision.Credential{})
 		if err != nil {
 			t.Fatal(err)
 		}

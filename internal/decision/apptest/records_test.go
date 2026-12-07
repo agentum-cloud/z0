@@ -313,7 +313,7 @@ func TestRecordsADirectActorIsOneWhoseChainIsEmpty(t *testing.T) {
 		return c
 	}
 	allow := func(c *decision.Plan, req z0.Request) bool {
-		d, _, err := c.Decide(req, decision.Credential{Held: true, Kind: "access"}) // a login: only a login's kind is direct
+		d, _, err := onPlan(c).Decide(req, decision.Credential{Held: true, Kind: "access"}) // a login: only a login's kind is direct
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -339,7 +339,7 @@ func TestRecordsADirectActorIsOneWhoseChainIsEmpty(t *testing.T) {
 	}
 	// a deny row on "not direct" fires on no actor too (NULL fires a deny)
 	deny := build("deny", `{"field":"$actor.direct","eq":false}`)
-	d, _, _ := deny.Decide(z0.Request{Resource: "note", Op: z0.OpGet}, decision.Credential{})
+	d, _, _ := onPlan(deny).Decide(z0.Request{Resource: "note", Op: z0.OpGet}, decision.Credential{})
 	if d.Allowed && d.All {
 		t.Error("a deny row on direct eq false lets the request with no actor through")
 	}
@@ -359,7 +359,7 @@ func TestRecordsARunIsNeverDirect(t *testing.T) {
 			rows = append(rows, RowJSON("all", "allow", `{"field":"$request.action","eq":"get"}`))
 		}
 		c := decision.PlanOf(cat, "note", []byte(TableJSON("", rows...)))
-		d, _, err := c.Decide(z0.Request{Resource: "note", Op: z0.OpGet, Actor: "flow", Kind: z0.KindService}, cr)
+		d, _, err := onPlan(c).Decide(z0.Request{Resource: "note", Op: z0.OpGet, Actor: "flow", Kind: z0.KindService}, cr)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -396,7 +396,7 @@ func TestRecordsOnlyALoginKindIsDirect(t *testing.T) {
 			rows = append(rows, RowJSON("all", "allow", `{"field":"$request.action","eq":"get"}`))
 		}
 		c := decision.PlanOf(cat, "note", []byte(TableJSON("", rows...)))
-		d, _, err := c.Decide(z0.Request{Resource: "note", Op: z0.OpGet, Actor: "flow", Kind: z0.KindService}, cr)
+		d, _, err := onPlan(c).Decide(z0.Request{Resource: "note", Op: z0.OpGet, Actor: "flow", Kind: z0.KindService}, cr)
 		if err != nil {
 			t.Fatal(err)
 		}

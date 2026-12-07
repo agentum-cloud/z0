@@ -66,11 +66,11 @@ func TestPrioSpec(t *testing.T) {
 		{patch("new", "amount"), "100", false},
 		{patch("paid", "note"), "100", false},
 	} {
-		a, err := d.Eval(cat, nil, x.req, decision.Credential{}, map[string]any{"amount": json.Number(x.amount)})
+		a, err := onTable(d).Eval(cat, nil, x.req, decision.Credential{}, map[string]any{"amount": json.Number(x.amount)})
 		if err != nil || a.Allow != x.want {
 			t.Fatalf("%v %s: %+v %v, want %v", x.req.New, x.amount, a, err, x.want)
 		}
-		f, all, ok, _, err := c.Scope(x.req, decision.Credential{})
+		f, all, ok, _, err := onPlan(c).Scope(x.req, decision.Credential{})
 		if err != nil {
 			t.Fatal(err)
 		}

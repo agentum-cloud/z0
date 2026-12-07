@@ -74,7 +74,7 @@ func TestBoundsTheSaveCountBoundsTheRunCountOnRandomTables(t *testing.T) {
 			}
 			for range 8 {
 				req, cr := randomRequest(rng, action)
-				f, all, ok, _, err := p.Scope(req, cr)
+				f, all, ok, _, err := scopeAt(p,req, cr)
 				if err != nil || !ok {
 					continue
 				}
@@ -85,7 +85,7 @@ func TestBoundsTheSaveCountBoundsTheRunCountOnRandomTables(t *testing.T) {
 						t.Fatalf("%s %+v: run %d nodes %d reads (%v), save %d nodes %d reads\n%s", action, req, n, a, err, wn, wa, text)
 					}
 				}
-				mask, err := p.Mask(req, cr)
+				mask, err := maskAt(p,req, cr)
 				if err != nil {
 					t.Fatalf("%s %+v: the mask: %v\n%s", action, req, err, text)
 				}
@@ -199,7 +199,7 @@ func BenchmarkBigTableBind(b *testing.B) {
 	p := decision.Compile(cat, cat.Resources["item"], d.Table)
 	req := z0.Request{Resource: "item", Op: z0.OpList, Actor: "00000000-0000-4000-8000-000000006399", Kind: z0.KindPerson}
 	for b.Loop() {
-		if _, _, ok, _, err := p.Scope(req, decision.Credential{}); err != nil || !ok {
+		if _, _, ok, _, err := scopeAt(p,req, decision.Credential{}); err != nil || !ok {
 			b.Fatal(ok, err)
 		}
 	}

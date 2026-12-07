@@ -22,12 +22,12 @@ func srcAllow(t *testing.T, doc string, req z0.Request, cr decision.Credential) 
 	t.Helper()
 	cat := itemCatalogue(t)
 	d := Checked(t, cat, "item", doc)
-	a, err := d.Eval(cat, nil, req, cr, nil)
+	a, err := onTable(d).Eval(cat, nil, req, cr, nil)
 	if err != nil {
 		t.Fatalf("eval: %v\n%s", err, doc)
 	}
 	// the compiled decision says the same: a request-only document has no filter, so an allow row that matched and no deny row that fired
-	_, tr, err := decision.Compile(cat, cat.Resources["item"], d).Decide(req, cr)
+	_, tr, err := decideAt(decision.Compile(cat, cat.Resources["item"], d), req, cr)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +227,7 @@ func TestSourcesNeverReachTheStore(t *testing.T) {
 		if p == nil || p.Closed != "" {
 			t.Fatalf("closed: %v\n%s", p, doc)
 		}
-		as, ds, _, _, err := p.Gather(req, cr)
+		as, ds, _, _, err := p.Gather(stamp(req), cr)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -272,7 +272,7 @@ func TestSourcesNeverReachTheStore(t *testing.T) {
 					rows = []string{RowJSON("ok", "allow", `{"field":"$request.kind","in":["person","agent","service","unknown"]},{"field":"$request.anonymous","eq":true}`), RowJSON("d", eff, cell+","+status)}
 				}
 				d := Checked(t, itemCatalogue(t), "item", srcDoc(rows...))
-				a, err := d.Eval(itemCatalogue(t), nil, guest, decision.Credential{}, map[string]any{"status": rec})
+				a, err := onTable(d).Eval(itemCatalogue(t), nil, guest, decision.Credential{}, map[string]any{"status": rec})
 				if err != nil {
 					t.Fatal(err)
 				}

@@ -68,11 +68,11 @@ func TestTheShippedFlowTemplateLetsTheEnginesHandlerWriteItsOwnRows(t *testing.T
 			"an internal request, no handler": {z0.Request{Resource: res, Op: z0.OpCreate, Kind: z0.KindService, Internal: true}, false},
 		} {
 			d := tables[res]
-			a, err := d.Eval(cat, nil, c.req, decision.Credential{}, nil)
+			a, err := onTable(d).Eval(cat, nil, c.req, decision.Credential{}, nil)
 			if err != nil || a.Allow != c.want {
 				t.Errorf("%s, %s: %v %v, want %v", res, name, a.Allow, err, c.want)
 			}
-			_, tr, err := decision.Compile(cat, cat.Resources[res], d).Decide(c.req, decision.Credential{})
+			_, tr, err := onPlan(decision.Compile(cat, cat.Resources[res], d)).Decide(c.req,decision.Credential{})
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -64,14 +64,14 @@ func TestARecordFieldCanBeComparedWithRequestInternal(t *testing.T) {
 		want bool
 	}{"the engine's, a flagged record": {engine, true, true}, "the engine's, an unflagged one": {engine, false, false},
 		"not the engine's, a flagged record": {get, true, false}, "not the engine's, an unflagged one": {get, false, true}} {
-		a, err := d.Eval(cat, nil, c.req, decision.Credential{}, map[string]any{"flag": c.flag})
+		a, err := onTable(d).Eval(cat, nil, c.req, decision.Credential{}, map[string]any{"flag": c.flag})
 		if err != nil || a.Allow != c.want {
 			t.Errorf("%s: %v %v, want %v", name, a.Allow, err, c.want)
 		}
 	}
 	// the compiled decision binds the reference: the two requests do not give the same filter
-	d1, _, err1 := decision.Compile(cat, cat.Resources["item"], d).Decide(engine, decision.Credential{})
-	d2, _, err2 := decision.Compile(cat, cat.Resources["item"], d).Decide(get, decision.Credential{})
+	d1, _, err1 := decideAt(decision.Compile(cat, cat.Resources["item"], d), engine, decision.Credential{})
+	d2, _, err2 := decideAt(decision.Compile(cat, cat.Resources["item"], d), get, decision.Credential{})
 	if err1 != nil || err2 != nil || reflect.DeepEqual(d1, d2) {
 		t.Errorf("the compiled decision does not read $request.internal: %v %v %v", err1, err2, reflect.DeepEqual(d1, d2))
 	}
@@ -133,13 +133,13 @@ func TestARecordFieldCanBeComparedWithRequestHandler(t *testing.T) {
 		owner string
 		want  bool
 	}{"the handler owns it": {get("flow"), "flow", true}, "another owns it": {get("flow"), "other", false}, "no handler": {get(""), "flow", false}} {
-		a, err := d.Eval(cat, nil, c.req, decision.Credential{}, map[string]any{"owner": c.owner})
+		a, err := onTable(d).Eval(cat, nil, c.req, decision.Credential{}, map[string]any{"owner": c.owner})
 		if err != nil || a.Allow != c.want {
 			t.Errorf("%s: %v %v, want %v", name, a.Allow, err, c.want)
 		}
 	}
-	d1, _, err1 := decision.Compile(cat, cat.Resources["item"], d).Decide(get("flow"), decision.Credential{})
-	d2, _, err2 := decision.Compile(cat, cat.Resources["item"], d).Decide(get("other"), decision.Credential{})
+	d1, _, err1 := decideAt(decision.Compile(cat, cat.Resources["item"], d), get("flow"), decision.Credential{})
+	d2, _, err2 := decideAt(decision.Compile(cat, cat.Resources["item"], d), get("other"), decision.Credential{})
 	if err1 != nil || err2 != nil || reflect.DeepEqual(d1, d2) {
 		t.Errorf("the compiled decision does not read $request.handler: %v %v", err1, err2)
 	}
@@ -147,6 +147,6 @@ func TestARecordFieldCanBeComparedWithRequestHandler(t *testing.T) {
 
 // refuses is whether the table denies the request outright: no row allows it, or a deny row fires on the request alone.
 func refuses(c *decision.Plan, req z0.Request) bool {
-	d, _, _ := c.Decide(req, decision.Credential{})
+	d, _, _ := onPlan(c).Decide(req, decision.Credential{})
 	return !d.Allowed
 }

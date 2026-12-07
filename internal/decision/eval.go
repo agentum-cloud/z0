@@ -206,6 +206,10 @@ func withRelated(env condition.Env, cat App, inputs []condition.Input) condition
 	return env
 }
 
+// ErrNoInstant is the answer to a request with no instant: it reaches the engine with the instant its handler took once (model.AtFrom),
+// so a zero At is a fault of the caller, and the engine does not read the wall clock in its place.
+var ErrNoInstant = errors.New("decision: the request has no instant (At)")
+
 // A Verdict is the answer of [Table.eval]: Allow, and the keys of the rows that decided (the allow rows that matched, or the deny rows
 // that fired).
 type Verdict struct {
@@ -222,7 +226,7 @@ func (t Table) Eval(cat App, rd model.Reader, req model.Request, cr Credential, 
 	var a Verdict
 	res := cat.Resources[t.Resource]
 	if req.At.IsZero() { // as the compiled rule does
-		req.At = time.Now()
+		return Verdict{}, ErrNoInstant
 	}
 	f := FactsOf(req, cr)
 	var in []condition.Input

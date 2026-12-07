@@ -46,7 +46,7 @@ func TestTheEvaluatorAndTheCompiledDecisionAgreeOnTheHandler(t *testing.T) {
 	}
 	base := TableJSON("", RowJSON("any", "allow", `{"field":"$request.action","in":["get"]}`))
 	baseC, _ := compiled(base)
-	baseDec, _, err := baseC.Decide(via(""), decision.Credential{})
+	baseDec, _, err := onPlan(baseC).Decide(via(""), decision.Credential{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,11 +54,11 @@ func TestTheEvaluatorAndTheCompiledDecisionAgreeOnTheHandler(t *testing.T) {
 		doc := TableJSON("", RowJSON("any", "allow", `{"field":"$request.action","in":["get"]}`), RowJSON("deny", "deny", deny))
 		c, d := compiled(doc)
 		for who, h := range map[string]string{"no handler": "", "flow": "flow", "another": "other"} {
-			a, err := d.Eval(cat, nil, via(h), decision.Credential{}, nil)
+			a, err := onTable(d).Eval(cat, nil, via(h), decision.Credential{}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
-			dec, _, err := c.Decide(via(h), decision.Credential{})
+			dec, _, err := onPlan(c).Decide( via(h), decision.Credential{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -78,7 +78,7 @@ func TestTheEvaluatorAndTheCompiledDecisionAgreeOnTheHandler(t *testing.T) {
 	neverC, _ := compiled(never)
 	for _, rec := range []map[string]any{{"owner": ""}, {}, {"owner": "flow"}, {"owner": "other"}} {
 		for who, h := range map[string]string{"no handler": "", "flow": "flow", "another": "other"} {
-			a, err := refD.Eval(cat, nil, via(h), decision.Credential{}, rec)
+			a, err := onTable(refD).Eval(cat, nil, via(h), decision.Credential{}, rec)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -88,16 +88,16 @@ func TestTheEvaluatorAndTheCompiledDecisionAgreeOnTheHandler(t *testing.T) {
 		}
 	}
 	for who, h := range map[string]string{"no handler": "", "flow": "flow", "another": "other"} {
-		got, _, err := refC.Decide(via(h), decision.Credential{})
+		got, _, err := onPlan(refC).Decide(via(h), decision.Credential{})
 		if err != nil {
 			t.Fatal(err)
 		}
 		var want decision.Answer
 		switch h {
 		case "flow":
-			want, _, _ = byNameC.Decide(via(h), decision.Credential{})
+			want, _, _ = onPlan(byNameC).Decide(via(h), decision.Credential{})
 		case "":
-			want, _, _ = neverC.Decide(via(h), decision.Credential{})
+			want, _, _ = onPlan(neverC).Decide(via(h), decision.Credential{})
 		default:
 			continue // another handler: the row is for "other" then, the same shape as for "flow"
 		}

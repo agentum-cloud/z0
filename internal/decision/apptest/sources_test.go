@@ -315,7 +315,7 @@ func sourcesProp(t *testing.T, store string, seed uint64, trials int) {
 				code, _ := w.Call(pc.id, "GET", path, "")
 				verdict(fmt.Sprintf("%+v %s", pc, action), code == 200, sPasses(rows, pc.prin(), action), "HTTP")
 				// the evaluator and the compiled decision, on the same principal
-				ans, err := d.Eval(w.Cat, nil, pc.request(op), pc.credential(), nil)
+				ans, err := onTable(d).Eval(w.Cat, nil, pc.request(op), pc.credential(), nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -323,12 +323,12 @@ func sourcesProp(t *testing.T, store string, seed uint64, trials int) {
 			}
 			// no sign-in at all: never over HTTP
 			for _, p := range append([]sPrin{anon}, sNoSignIn...) {
-				ans, err := d.Eval(w.Cat, nil, sosReq(p, op), decision.Credential{}, nil)
+				ans, err := onTable(d).Eval(w.Cat, nil, sosReq(p, op), decision.Credential{}, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
 				verdict(p.name+" "+action, ans.Allow, sPasses(rows, p, action), "Eval")
-				_, tr, err := c.Decide(sosReq(p, op), decision.Credential{})
+				_, tr, err := onPlan(c).Decide(sosReq(p, op), decision.Credential{})
 				if err != nil {
 					t.Fatal(err)
 				}

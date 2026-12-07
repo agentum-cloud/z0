@@ -27,7 +27,7 @@ func TestEverySystemFieldIsTreatedAlikeByTheRowCheckAndTheFactsOfAWrite(t *testi
 		}
 		req := z0.Request{Resource: "item", Op: z0.OpPatch, Actor: "ann", Kind: z0.KindPerson,
 			Old: map[string]any{"id": "x", "label": "a", s.Name: "1"}, New: map[string]any{"id": "x", "label": "b", s.Name: "2"}}
-		if a, err := doc.Eval(cat, nil, req, decision.Credential{}, req.New); err != nil || !a.Allow {
+		if a, err := onTable(doc).Eval(cat, nil, req, decision.Credential{}, req.New); err != nil || !a.Allow {
 			t.Errorf("%s: a write that changes it and label: %+v %v", s.Name, a, err)
 		}
 	}

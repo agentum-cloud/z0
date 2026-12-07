@@ -8,7 +8,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/agentum-cloud/z0/internal/condition"
 	"github.com/agentum-cloud/z0/internal/model"
@@ -285,8 +284,8 @@ func (p *Plan) certain(f Facts, n *condition.Node, fires bool) bool {
 // Gather is the allow rows and the deny rows that may hold for the request, each as the filter its record leaves, the fields the write
 // changes, and the trace.
 func (p *Plan) Gather(req model.Request, cr Credential) (as, ds []match, changed []string, tr Trace, err error) {
-	if req.At.IsZero() { // the handler sets it on every request; the binder needs an instant of its own
-		req.At = time.Now()
+	if req.At.IsZero() { // the handler sets it on every request, and a caller outside one passes its own: no fallback to the wall clock
+		return nil, nil, nil, tr, ErrNoInstant
 	}
 	fa, visitor := FactsOf(req, cr), fromVisitor(req)
 	for i := range p.rows {

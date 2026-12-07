@@ -667,6 +667,41 @@ func (w *World) visible(tok string) []string {
 	return ls
 }
 
+// stamp gives a request that has no instant the one of the test's clock. A request reaches the engine with its instant (the handler takes
+// it once) and the engine refuses a zero one, so a test that builds a request by hand takes it here, at one place, and no test is judged
+// by a hidden wall clock.
+func stamp(req model.Request) model.Request {
+	if req.At.IsZero() {
+		req.At = time.Now()
+	}
+	return req
+}
+
+// onTable and onPlan are a table and a plan whose calls stamp the request first.
+func onTable(d decision.Table) stampedTable { return stampedTable{d} }
+
+func onPlan(p *decision.Plan) stampedPlan { return stampedPlan{p} }
+
+type stampedTable struct{ d decision.Table }
+
+type stampedPlan struct{ p *decision.Plan }
+
+func (s stampedTable) Eval(cat decision.App, rd model.Reader, req model.Request, cr decision.Credential, rec map[string]any) (decision.Verdict, error) {
+	return s.d.Eval(cat, rd, stamp(req), cr, rec)
+}
+
+func (s stampedPlan) Scope(req model.Request, cr decision.Credential) (model.Cond, bool, bool, decision.Trace, error) {
+	return s.p.Scope(stamp(req), cr)
+}
+
+func (s stampedPlan) Mask(req model.Request, cr decision.Credential) (map[string]model.Cond, error) {
+	return s.p.Mask(stamp(req), cr)
+}
+
+func (s stampedPlan) Decide(req model.Request, cr decision.Credential) (decision.Answer, decision.Trace, error) {
+	return s.p.Decide(stamp(req), cr)
+}
+
 func itemCatalogue(t testing.TB) decision.App {
 	t.Helper()
 	cat, err := appOf([]z0.Interface{fixture.Item{}})
