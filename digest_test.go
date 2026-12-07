@@ -581,7 +581,9 @@ func TestAForcedRetryOfAnActivateForgetsTheValueOfItsFirstAttempt(t *testing.T) 
 	var bBody string
 	vaultSeen.Lock()
 	vaultSeen.moves = nil
-	vaultForce = func() { bCode, bBody = send(t, "POST", u+"/digest_hookeds/"+id+"/activate", "", "", append(person, "If-Match", `"1"`)...) }
+	vaultForce = func() {
+		bCode, bBody = send(t, "POST", u+"/digest_hookeds/"+id+"/activate", "", "", append(person, "If-Match", `"1"`)...)
+	}
 	vaultSeen.Unlock()
 	aCode, aBody := send(t, "POST", u+"/digest_hookeds/"+id+"/activate", "", "", append(person, "If-Match", `"1"`)...)
 	vb, _ := decode(t, bBody)["token"].(string)
