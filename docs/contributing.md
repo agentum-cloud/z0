@@ -18,7 +18,7 @@ parameter). A `sync/atomic` type or a comment `guarded by <mutex>` only stops th
 global; `testglobal:serial` and why is for a variable that only the goroutine of the test reads. `txonly` reports a write, a `Begin` or a `BeginTx` that is not SERIALIZABLE on a pool or a connection (a plain
 constant `SELECT` is allowed, `-txonly.reads` reports those too; the doc of the analyzer lists what it does not see); a function that must run outside `z0.Serializable` is in the table of
 `internal/z0vet/txonly`, with its reason. Those three fail the gate. `testhygiene` (a `t.Setenv`, which stops a test from being
-parallel, and a `time.Sleep` of a second or more in a test) only prints its count. Build it with `go build ./cmd/z0vet` in `internal/z0vet`
+parallel, and a `time.Sleep` of a second or more in a test) only prints its count until v0.5.0, from which it fails the gate too. Build it with `go build ./cmd/z0vet` in `internal/z0vet`
 and run `go vet -vettool=<binary> -testglobal ./...` to run one analyzer alone.
 `bin/check --static [<base>]` is the whole static part of `--fast` and stops before the heavy tests: the same plan, then gofmt, vet and
 golangci-lint of the planned packages, the preflight, deadcode, the licences, generate, the migrations copy, vet and lint of the planned

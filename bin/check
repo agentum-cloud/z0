@@ -95,8 +95,9 @@ preflight() {
 	z0vet .
 }
 # z0vet <module>...: the analyzers of this repository (internal/z0vet, a module of its own) over each module, as go vet -vettool: layers, testglobal
-# and txonly fail the gate. testhygiene (t.Setenv, a time.Sleep of a second or more in a test) only WARNS, with its count, until it is decided
-# that it fails: it finds 70 places today, which are not defects of the code. Seconds, no PostgreSQL. The tool is built once per run.
+# and txonly fail the gate. testhygiene (t.Setenv, a time.Sleep of a second or more in a test) only WARNS, with its count, until v0.5.0, from
+# which it fails the gate (move its flag into the failing go vet call below): it finds 70 places today, which are not defects of the code.
+# Seconds, no PostgreSQL. The tool is built once per run.
 vetbin=
 z0vet() {
 	if [ -z "$vetbin" ]; then
