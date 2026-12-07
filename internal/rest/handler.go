@@ -412,6 +412,13 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, op oper
 				return nil
 			}
 		}
+		if guard := model.TxGuardFrom(req.Context()); guard != nil { // after the replay, never before: a kept answer needs no run; a refusal is never kept
+			if err := guard(tx); errors.Is(err, model.ErrRunNotRunning) {
+				return &engine.HookRefusal{Msg: err.Error(), Errs: []model.FieldError{{Code: "run_not_running", Detail: "the run of this token does not run: a send that meets it takes no effect"}}}
+			} else if err != nil {
+				return err
+			}
+		}
 		rec, ok, err := do(tx)
 		if err != nil || !ok {
 			return err

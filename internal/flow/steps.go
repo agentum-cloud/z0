@@ -147,6 +147,11 @@ func stepHook(mayCreate hook) hook {
 			if !skipped && !waitEnded(rec) && (rec["status"] != StepActive || rec["outcome"] != nil) {
 				return model.FieldError{Field: "/status", Code: "bad_step", Detail: "a step starts active with no answer, skipped, or the end of a wait"}
 			}
+			// the row of a step is made when it may send: a run that does not run makes none (a stop that commits between the settle of a wait and the
+			// row, or a pause, leaves the step unmade)
+			if _, err := runOf(ctx, versionlife.Str(rec, "flow_run_id")); err != nil {
+				return err
+			}
 		case model.OpUpdate, model.OpPatch:
 			for _, k := range []string{"flow_run_id", "node", "try"} {
 				if !versionlife.SameJSON(req.Old[k], rec[k]) {

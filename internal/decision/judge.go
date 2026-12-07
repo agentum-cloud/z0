@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/versionlife"
 )
 
 // rowDefault is the row a refusal names when no row of the table refused.
@@ -135,7 +136,7 @@ type compiledTable struct {
 // Rules is the rule of resource: the table in force judges; with none the resource is closed, always.
 func (j *Judge) Rules(resource string) model.Rule {
 	rule := func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
-		if activationStep(req) { // judged as the move it is a step of, which the table in force before it allowed
+		if activationStep(req) || versionlife.StopStep(req) { // judged as the move it is a step of, which the table in force before it allowed
 			return model.Allow(), nil
 		}
 		in, p, err := j.inForce(rd, resource)

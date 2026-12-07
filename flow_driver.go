@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -21,6 +22,7 @@ import (
 
 	fl "github.com/agentum-cloud/z0/internal/flow"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/outbox"
 )
 
 // The driver of the flow runs (docs/flow.md, "A run"): the handler z0_flow reads a run, does its next step as the account of its flow,
@@ -78,7 +80,7 @@ func (e *flowEngine) handler() Handler {
 		Name: fl.HandlerName,
 		Match: func(ctx context.Context, r Request) []string {
 			switch {
-			case r.Resource == fl.ResRun && r.Op == OpCreate:
+			case r.Resource == fl.ResRun && (r.Op == OpCreate || r.Move == fl.MoveRetry): // a run is driven when it is made, and again when an operator retries it
 				return []string{"run"}
 			case r.Resource == fl.ResRun || strings.HasPrefix(r.Resource, "flow_") || r.Resource == fl.ResFlow:
 				return nil // the engine's own resources start nothing and wake nothing
@@ -98,10 +100,10 @@ func (e *flowEngine) handler() Handler {
 			}
 			run := &flowRunner{e: e, ctx: ctx, api: tapped(api), id: ev.RecordID}
 			if ev.Resource == fl.ResRun {
-				if ev.Op != OpCreate {
+				if ev.Op != OpCreate && ev.Move != fl.MoveRetry {
 					return nil
 				}
-				return run.drive()
+				return run.driveSafe()
 			}
 			var first error
 			via := ""
@@ -256,6 +258,18 @@ func runPrincipal(flowID, runID, chain string) Principal {
 	return Principal{Actor: flowID, Via: chain, Kind: KindService, Claims: map[string]any{"token_kind": "run", "run_id": runID}}
 }
 
+// forCall is p, the account of a run, as it makes one call: the claims say which kind of key the call is under and for which step, so the write
+// that takes effect asks its run in its own transaction (fl.TokenGuard).
+func forCall(p Principal, key, node string) Principal {
+	claims := maps.Clone(p.Claims)
+	claims["key"], claims["node"] = key, node
+	p.Claims = claims
+	return p
+}
+
+// claimStr is a claim that is text, "" for any other.
+func claimStr(claims map[string]any, k string) string { s, _ := claims[k].(string); return s }
+
 type flowRunner struct {
 	e   *flowEngine
 	ctx context.Context
@@ -324,6 +338,38 @@ func tryOf(m map[string]any) int {
 	return int(i)
 }
 
+// driveSafe is drive as one delivery of one run: a panic, or an error that no waiting mends (a refusal of the api that will be the same again), is
+// this run's alone. The run is made an incident in a write of its own and the delivery is done, so the runs of the other deliveries go on, and
+// this one is not delivered again and again to the same end.
+func (r *flowRunner) driveSafe() (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			slog.Error("flow: the driver panicked for a run", "run", r.id, "panic_type", fmt.Sprintf("%T", p)) // the type, never the value: it may hold the app's data
+			err = r.stuck()
+		}
+	}()
+	if err = r.drive(); err != nil {
+		var wait *outbox.WaitError
+		if !errors.As(err, &wait) {
+			slog.Warn("flow: the driver failed for a run", "run", r.id, "error", err.Error())
+			err = r.stuck()
+		}
+	}
+	return err
+}
+
+// stuck makes the run an incident when it still runs, with the version it reads now; a run that is not running any longer is left as it is.
+func (r *flowRunner) stuck() error {
+	run, tag, ok := r.get("/flow_runs/" + r.id)
+	if !ok {
+		return later()
+	}
+	if flowStr(run, "status") != fl.RunRunning {
+		return nil
+	}
+	return r.settle(tag, fl.RunIncident)
+}
+
 // drive does the steps of the run, one after another, until it ends, must wait (RetryAt) or is no longer running.
 func (r *flowRunner) drive() error {
 	for range 1000 {
@@ -362,8 +408,10 @@ func (r *flowRunner) drive() error {
 
 // settle moves the run to status, with the version of the run it read: a run a person moved meanwhile is read again.
 func (r *flowRunner) settle(tag, status string) error {
-	switch code, _, _ := r.do(r.ctx, "PATCH", "/flow_runs/"+r.id, map[string]any{"status": status}, "If-Match", tag); {
+	switch code, m, _ := r.do(r.ctx, "PATCH", "/flow_runs/"+r.id, map[string]any{"status": status}, "If-Match", tag); {
 	case code == 200:
+		return nil
+	case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), "ended"): // a run that is over does not change: another runner or a stop was first
 		return nil
 	case code == 412:
 		return RetryAt(flowNow())
@@ -409,6 +457,7 @@ func stepKept(s fl.Step, row map[string]any) (map[string]any, bool) {
 func (r *flowRunner) advance(run map[string]any, tag string, def any, steps []fl.Step, rows map[string]map[string]any) (bool, error) {
 	in, _ := run["input"].(map[string]any)
 	rd := fl.Reading{Input: in, Done: map[string]map[string]any{}}
+	try := tryOf(run) // the try of every row made now: an operator's retry makes it higher than the try of a row that failed before it
 	for _, s := range steps {
 		row := rows[s.ID]
 		if flowStr(row, "status") == fl.StepSkipped {
@@ -427,26 +476,30 @@ func (r *flowRunner) advance(run map[string]any, tag string, def any, steps []fl
 			}
 			continue
 		}
+		retried := false
 		if flowStr(row, "status") == fl.StepFailed { // a refusal the step kept and did not list, or the end of a wait: the run stops, the steps stay
-			why := fl.WhyCall
-			if s.Wait != nil {
-				why = flowStr(outcomeOf(row, "no"), "code")
+			if tryOf(row) >= try { // the failure of this try; a lower try is one an operator retried: the step is made again, as the run's try
+				why := fl.WhyCall
+				if s.Wait != nil {
+					why = flowStr(outcomeOf(row, "no"), "code")
+				}
+				return false, r.incident(tag, why, s.ID)
 			}
-			return false, r.incident(tag, why, s.ID)
+			row, retried = nil, true
 		}
-		if s.When != nil && row == nil { // a row that is there decides: it was made when `when` was TRUE, and is never judged again
+		if s.When != nil && row == nil && !retried { // a row that is there decides: it was made when `when` was TRUE, and is never judged again
 			switch t, err := fl.Judge(s.When, flowNow(), r.e.ops.Slots(def, steps, rd)); {
 			case err != nil || t == model.TriUnknown:
 				return false, r.incident(tag, fl.WhyWhen, s.ID)
 			case t == model.TriFalse:
-				return r.skip(s)
+				return r.skip(s, try)
 			}
 		}
 		if s.Wait != nil {
-			return r.wait(tag, s, rd)
+			return r.wait(tag, s, rd, try)
 		}
 		if s.Operation == "" {
-			return r.delay(s, row)
+			return r.delay(s, row, try)
 		}
 		return r.call(run, tag, s, row, rd)
 	}
@@ -455,10 +508,19 @@ func (r *flowRunner) advance(run map[string]any, tag string, def any, steps []fl
 
 // skip makes the row of a step whose `when` is FALSE, already skipped: one write, so that no crash leaves an active row for a step that was
 // skipped (the replay would find the row and send).
-func (r *flowRunner) skip(s fl.Step) (bool, error) {
-	b := stepBody(r.id, s, 1, "")
+func (r *flowRunner) skip(s fl.Step, try int) (bool, error) {
+	b := stepBody(r.id, s, try, "")
 	b["status"], b["outcome"] = fl.StepSkipped, map[string]any{"skipped": map[string]any{}}
-	code, _, _ := r.do(r.ctx, "POST", "/flow_steps", b)
+	return r.makeRow(b)
+}
+
+// makeRow writes the row of a step. A run that no longer runs makes none (the Hook says not_running): the delivery is done, and a move that runs the
+// run again goes on from the rows there are.
+func (r *flowRunner) makeRow(b map[string]any) (bool, error) {
+	code, m, _ := r.do(r.ctx, "POST", "/flow_steps", b)
+	if code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), "not_running") {
+		return false, nil
+	}
 	return bookkeeping(code)
 }
 
@@ -484,10 +546,9 @@ func stepBody(run string, s fl.Step, try int, ifMatch string) map[string]any {
 
 // delay makes the row of a delay step the first time the step is reached, and ends it when the instant of the row plus the delay has come: the
 // row is the timer, so a runner that starts later counts from the first one's instant.
-func (r *flowRunner) delay(s fl.Step, row map[string]any) (bool, error) {
+func (r *flowRunner) delay(s fl.Step, row map[string]any, try int) (bool, error) {
 	if row == nil {
-		code, _, _ := r.do(r.ctx, "POST", "/flow_steps", stepBody(r.id, s, 1, ""))
-		return bookkeeping(code)
+		return r.makeRow(stepBody(r.id, s, try, ""))
 	}
 	made, _ := time.Parse(time.RFC3339Nano, flowStr(row, "created_at"))
 	if due := made.Add(s.Delay); flowNow().Before(due) {
@@ -536,11 +597,11 @@ func (r *flowRunner) call(run map[string]any, tag string, s fl.Step, row map[str
 		}
 		*v = bound
 	}
-	pr := principalOf(run)
+	pr := forCall(principalOf(run), fl.KeyForward, s.ID)
 	as := WithoutInternal(WithPrincipal(context.WithoutCancel(r.ctx), pr))
 	id, _ := s.Parameters["id"].(string)
 	record := "/" + res.Plural + "/" + url.PathEscape(id)
-	ifMatch, try := flowStr(row, "if_match"), 1
+	ifMatch, try := flowStr(row, "if_match"), tryOf(run)
 	if row == nil {
 		var old map[string]any
 		if id != "" {
@@ -566,8 +627,7 @@ func (r *flowRunner) call(run map[string]any, tag string, s fl.Step, row map[str
 		default:
 			return false, later()
 		}
-		code, _, _ := r.do(r.ctx, "POST", "/flow_steps", stepBody(r.id, s, try, ifMatch))
-		return bookkeeping(code)
+		return r.makeRow(stepBody(r.id, s, try, ifMatch))
 	}
 	try = tryOf(row)
 	made, _ := time.Parse(time.RFC3339Nano, flowStr(row, "created_at"))
@@ -602,6 +662,8 @@ func (r *flowRunner) send(as context.Context, op model.Operation, res model.Reso
 	}
 	code, m, _ := r.do(ctx, op.Method, path, body, hdr...)
 	switch {
+	case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), "run_not_running"):
+		return false, nil // the run does not run: the send took no effect and nothing was kept; the step stays unknown and is sent again, under the same key, if a move runs the run
 	case code >= 200 && code < 300:
 		out := map[string]any{} // the rows of a step are read by people who may not read what the call made
 		for name, field := range s.Outputs {

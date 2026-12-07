@@ -116,15 +116,18 @@ func (r *flowRunner) waitRow(node string) (w map[string]any, tag string, ok bool
 }
 
 // wait does a wait step: registers the wait, asks the Hook to settle it, or, once it has ended, makes the row of the step in the end it came to.
-func (r *flowRunner) wait(tag string, s fl.Step, rd fl.Reading) (bool, error) {
+func (r *flowRunner) wait(tag string, s fl.Step, rd fl.Reading, runTry int) (bool, error) {
 	w, wtag, ok := r.waitRow(s.ID)
 	if !ok {
 		return false, later()
 	}
 	if w == nil {
-		return r.register(tag, s, rd)
+		return r.register(tag, s, rd, runTry)
 	}
 	try := tryOf(w)
+	if try < runTry && flowStr(w, "status") != fl.WaitWaiting && flowStr(w, "status") != fl.WaitMatched { // a wait that ended badly, and the operator retried: it waits again
+		return r.register(tag, s, rd, runTry)
+	}
 	switch flowStr(w, "status") {
 	case fl.WaitWaiting:
 		switch res, err := r.trySettle(w, wtag, ""); {
@@ -152,21 +155,20 @@ func noCode(code string) map[string]any { return map[string]any{"no": map[string
 func (r *flowRunner) endStep(s fl.Step, try int, status string, outcome map[string]any) (bool, error) {
 	b := stepBody(r.id, s, try, "")
 	b["status"], b["outcome"] = status, outcome
-	code, _, _ := r.do(r.ctx, "POST", "/flow_steps", b)
-	return bookkeeping(code)
+	return r.makeRow(b)
 }
 
 // register makes the wait of the step: the Hook binds nothing, reads the record as the run's account and judges `until` in the same transaction
 // as the create, so what was written before the run got here is seen at once. A record that is gone or unreadable, or a run that is no longer
 // running, is a refused create: the first ends the step in an incident, the second ends the delivery.
-func (r *flowRunner) register(tag string, s fl.Step, rd fl.Reading) (bool, error) {
+func (r *flowRunner) register(tag string, s fl.Step, rd fl.Reading, try int) (bool, error) {
 	v, ok := fl.Value(s.Wait.ID, rd)
 	target, _ := v.(string)
 	if !ok || target == "" { // a reference to a step that did not complete, or to a NULL: nothing to wait for
 		return false, r.incident(tag, fl.WhyValue, s.ID)
 	}
 	body := map[string]any{
-		"flow_run_id": r.id, "node": s.ID, "try": 1, "resource": s.Wait.Resource, "target_id": target, "until": s.Wait.UntilRaw,
+		"flow_run_id": r.id, "node": s.ID, "try": try, "resource": s.Wait.Resource, "target_id": target, "until": s.Wait.UntilRaw,
 		"deadline": flowNow().UTC().Format(time.RFC3339), "deadline_kind": fl.DeadlineDuration, // the Hook writes both from its own clock and the definition
 	}
 	code, m, _ := r.do(r.ctx, "POST", "/flow_waits", body)
@@ -182,7 +184,7 @@ func (r *flowRunner) register(tag string, s fl.Step, rd fl.Reading) (bool, error
 		codes := faultCodes(m)
 		for _, c := range fl.WaitIncidents {
 			if slices.Contains(codes, c) {
-				return r.endStep(s, 1, fl.StepFailed, noCode(c))
+				return r.endStep(s, try, fl.StepFailed, noCode(c))
 			}
 		}
 		if slices.Contains(codes, "not_running") {
@@ -251,7 +253,7 @@ func (r *flowRunner) wake(ev Event) error {
 		}
 		run := &flowRunner{e: r.e, ctx: r.ctx, api: r.api, id: flowStr(w, "flow_run_id")}
 		var wait *outbox.WaitError
-		if err := run.drive(); err != nil && !errors.As(err, &wait) {
+		if err := run.driveSafe(); err != nil && !errors.As(err, &wait) {
 			first = firstErr(first, err)
 		}
 	}

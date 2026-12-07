@@ -46,6 +46,23 @@ func (tx *pgTx) Get(resource, id string) (model.Record, bool, error) {
 	return recs[0], true, nil
 }
 
+// GetForShare is Get that holds a share lock on the row until the transaction ends: a write of it waits, so what the caller read is what it acts on.
+func (tx *pgTx) GetForShare(resource, id string) (model.Record, bool, error) {
+	t, err := tx.s.table(resource)
+	if err != nil {
+		return nil, false, err
+	}
+	u, ok := model.UUIDBytes(id)
+	if !ok {
+		return nil, false, nil
+	}
+	recs, err := t.rows(tx.ctx, tx.q, false, nil, t.sel+` WHERE "id" = $1 FOR SHARE`, u)
+	if err != nil || len(recs) == 0 {
+		return nil, false, err
+	}
+	return recs[0], true, nil
+}
+
 func (tx *pgTx) Insert(resource string, rec model.Record) error {
 	if !tx.write {
 		return model.ErrReadOnly

@@ -121,8 +121,8 @@ func (a *fwApp) move(tok, path, move, body string) int {
 func (a *fwApp) run(flowID, version string) string {
 	a.t.Helper()
 	var id string
-	if err := a.db.QueryRow(context.Background(), `INSERT INTO flow_runs (id, version, created_at, updated_at, one_per_record, status, flow_id, flow_version_id)
-		VALUES (gen_random_uuid(), 1, now(), now(), false, 'running', $1, $2) RETURNING id::text`, flowID, strings.TrimPrefix(version, "/flow_versions/")).Scan(&id); err != nil {
+	if err := a.db.QueryRow(context.Background(), `INSERT INTO flow_runs (id, version, created_at, updated_at, one_per_record, status, try, flow_id, flow_version_id)
+		VALUES (gen_random_uuid(), 1, now(), now(), false, 'running', 1, $1, $2) RETURNING id::text`, flowID, strings.TrimPrefix(version, "/flow_versions/")).Scan(&id); err != nil {
 		a.t.Fatal(err)
 	}
 	return "/flow_runs/" + id

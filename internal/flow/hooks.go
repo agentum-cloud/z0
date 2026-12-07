@@ -5,8 +5,10 @@ package flow
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
@@ -105,8 +107,73 @@ func engineOnly(mayCreate hook) hook {
 	}
 }
 
-// runServer are the fields of a run that no client writes, not even with a move: the move changes the status and nothing else.
+// runServer are the fields of a run that no client writes, not even with a move: the move changes the status and nothing else (and the try, for
+// the moves that say so: moveRun).
 var runServer = []string{"flow_id", "flow_version_id", "input", "started_by", "started_via", "trigger_key", "record_id", "one_per_record", "node", "paused_at"}
+
+// intOf reads a stored whole number.
+func intOf(v any) int64 {
+	switch x := v.(type) {
+	case int64:
+		return x
+	case int:
+		return int64(x)
+	case float64:
+		return int64(x)
+	case json.Number:
+		n, _ := x.Int64()
+		return n
+	}
+	return 0
+}
+
+// ended says a status that no write leaves: the run is over.
+func ended(status string) bool {
+	return status == RunDone || status == RunCompensated || status == RunTerminated
+}
+
+// engineMove is the engine's own change of a run: no status leaves one that ended (a stop is final whoever writes after it), and the try is written
+// by the retry move alone.
+func engineMove(req model.Request, rec map[string]any) error {
+	from := versionlife.Str(req.Old, "status")
+	if ended(from) && rec["status"] != req.Old["status"] {
+		return model.FieldError{Field: "/status", Code: "ended", Detail: "a run that is over does not change"}
+	}
+	if intOf(req.Old["try"]) != intOf(rec["try"]) {
+		return model.FieldError{Field: "/try", Code: "server_field", Detail: "written by the retry move"}
+	}
+	return nil
+}
+
+// moveRun is what a client's move of a run does besides its status: retry adds one to the try (the rows the engine makes next are the next try),
+// terminate and compensate cancel the waits of the run in the same transaction (a write of the Hook, judged as a step of the move), and no other
+// move changes the try.
+func moveRun(ctx context.Context, req model.Request, rec map[string]any) error {
+	switch try := intOf(req.Old["try"]); req.Move {
+	case "retry":
+		rec["try"] = json.Number(strconv.FormatInt(try+1, 10)) // a whole number in the Record form
+	case "terminate":
+		return cancelWaits(ctx, versionlife.Str(req.Old, "id"))
+	}
+	if intOf(rec["try"]) != intOf(req.Old["try"]) && req.Move != "retry" {
+		return model.FieldError{Field: "/try", Code: "server_field", Detail: "written by the retry move"}
+	}
+	return nil
+}
+
+// cancelWaits sets every wait of the run that is still waiting to cancelled, through the Writer of the Hook: they commit with the move, or not at all.
+func cancelWaits(ctx context.Context, run string) error {
+	waits, err := model.ReaderFrom(ctx).List(ResWait, model.MaxLimit, model.CondEq("flow_run_id", run), model.CondEq("status", WaitWaiting))
+	if err != nil {
+		return err
+	}
+	for _, w := range waits {
+		if err := model.WriterFrom(ctx).Patch(ResWait, versionlife.Str(w, "id"), map[string]any{"status": WaitCancelled}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // runHook lets the engine write a run, and a client only a move of one that already exists (retry, pause, resume, compensate, terminate:
 // who may is a row of the permission table of flow_runs), which changes its status and nothing else.
@@ -115,7 +182,7 @@ func runHook(mayCreate hook, ops Ops, read ReadAs) hook {
 	return func(ctx context.Context, req model.Request, rec map[string]any) error {
 		if isEngine(req) {
 			if req.Op != model.OpCreate {
-				return nil
+				return engineMove(req, rec)
 			}
 			// the option is the flow's as this transaction reads it, never what the engine's body says: the owner may turn it on between the
 			// engine's read of the flow and this insert, and a run that did not ask for it must not go live while the option is on
@@ -143,6 +210,6 @@ func runHook(mayCreate hook, ops Ops, read ReadAs) hook {
 				return errors.New(k + ": a move changes the status of a run and nothing else")
 			}
 		}
-		return nil
+		return moveRun(ctx, req, rec)
 	}
 }

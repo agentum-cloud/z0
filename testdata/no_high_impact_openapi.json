@@ -970,6 +970,14 @@
             "maxLength": 255,
             "type": "string"
           },
+          "try": {
+            "default": 1,
+            "description": "The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move.",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
           "updated_at": {
             "format": "date-time",
             "readOnly": true,
@@ -989,7 +997,8 @@
         },
         "required": [
           "one_per_record",
-          "status"
+          "status",
+          "try"
         ],
         "type": "object"
       },
@@ -1089,6 +1098,14 @@
             "maxLength": 255,
             "type": "string"
           },
+          "try": {
+            "default": 1,
+            "description": "The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move.",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
           "updated_at": {
             "format": "date-time",
             "readOnly": true,
@@ -1108,7 +1125,8 @@
         },
         "required": [
           "one_per_record",
-          "status"
+          "status",
+          "try"
         ],
         "type": "object"
       },
@@ -1199,6 +1217,16 @@
             "maxLength": 255,
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "try": {
+            "description": "The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move.",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": [
+              "integer",
               "null"
             ]
           }

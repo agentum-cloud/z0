@@ -18,6 +18,9 @@ import (
 func waitHook(mayCreate hook, ops Ops, read ReadAs, timeout func(context.Context) time.Duration) hook {
 	refuse := engineOnly(mayCreate)
 	return func(ctx context.Context, req model.Request, rec map[string]any) error {
+		if versionlife.StopStep(req) { // the stop of the run that waits: its wait is cancelled in the same transaction, and nothing else changes
+			return cancelOf(req, rec)
+		}
 		if !isEngine(req) {
 			return refuse(ctx, req, rec)
 		}
@@ -29,6 +32,21 @@ func waitHook(mayCreate hook, ops Ops, read ReadAs, timeout func(context.Context
 		}
 		return nil
 	}
+}
+
+// cancelOf accepts the write a stop of a run makes of a wait that is waiting: waiting to cancelled, of the wait of that run, and no other member.
+func cancelOf(req model.Request, rec map[string]any) error {
+	run := versionlife.Str(req.Outer.Old, "id")
+	switch {
+	case req.Op != model.OpPatch && req.Op != model.OpUpdate, req.Old["status"] != WaitWaiting, rec["status"] != WaitCancelled, versionlife.Str(req.Old, "flow_run_id") != run:
+		return model.FieldError{Field: "/status", Code: "not_cancel", Detail: "a stop of a run cancels the waits of that run that are waiting, and changes nothing else"}
+	}
+	for _, k := range append([]string{"woken_by", "ended_code"}, settled...) {
+		if !versionlife.SameJSON(req.Old[k], rec[k]) {
+			return errors.New(k + ": a stop cancels a wait and changes nothing else")
+		}
+	}
+	return nil
 }
 
 // runOf is the run of a wait, which must be running: a wait is made and ended only for a run that goes on (a paused run settles nothing).

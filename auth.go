@@ -16,6 +16,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	fl "github.com/agentum-cloud/z0/internal/flow"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/rest"
 	"github.com/modelcontextprotocol/go-sdk/auth"
@@ -283,6 +284,9 @@ func (a authConfig) into(ctx context.Context, p Principal) context.Context {
 	ctx = model.WithActor(ctx, model.Actor{ID: p.Actor, Via: p.Via, Kind: p.Kind})
 	if p.CheckScopes {
 		ctx = model.WithScopeCheck(ctx, p.Scopes)
+	}
+	if p.Claims["token_kind"] == "run" { // the token of a flow run: every write it makes asks its run, in the write's own transaction (docs/flow.md)
+		ctx = model.WithTxGuard(ctx, fl.TokenGuard(claimStr(p.Claims, "run_id"), claimStr(p.Claims, "key"), claimStr(p.Claims, "node")))
 	}
 	return context.WithValue(ctx, principalKey{}, p)
 }

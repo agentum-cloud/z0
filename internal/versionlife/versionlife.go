@@ -63,6 +63,14 @@ func ActivationStep(req model.Request) bool {
 	return o != nil && o.Outer == nil && o.Move == "activate" && slices.Contains(Versions, o.Resource)
 }
 
+// StopStep says whether req is a write the stop of a flow run makes of itself (the cancel of a wait of the run), known by the move it is written
+// under: its Outer is the terminate or the compensate of a run asked by a client, which only the hook of the run writes under. The move was judged
+// by the table in force; its step is not judged again (the hook of the wait says which writes it accepts).
+func StopStep(req model.Request) bool {
+	o := req.Outer
+	return req.Resource == "flow_wait" && o != nil && o.Outer == nil && o.Resource == "flow_run" && (o.Move == "terminate" || o.Move == "compensate")
+}
+
 func (s Spec) step(req model.Request) bool {
 	return ActivationStep(req) && req.Outer.Resource == s.Version
 }

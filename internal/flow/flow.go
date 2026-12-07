@@ -38,6 +38,17 @@ const (
 	RunTerminated   = "terminated"
 )
 
+// The moves of a run an operator makes that the driver goes on from: it drives the run again after them.
+const (
+	MoveRetry = "retry"
+)
+
+// The kinds of key a run's token carries (claim key): a forward call (the key run:step:try) and, for compensation, an undo.
+const (
+	KeyForward = "forward"
+	KeyUndo    = "undo"
+)
+
 // LiveRun are the statuses of a run that still counts against the one live run of a flow and a record.
 var LiveRun = []string{RunRunning, RunPaused, RunIncident, RunCompensating}
 

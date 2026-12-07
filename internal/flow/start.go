@@ -73,6 +73,9 @@ func startByHand(ctx context.Context, req model.Request, rec map[string]any, may
 			return model.FieldError{Field: "/" + k, Code: "server_field", Detail: "written by the engine"}
 		}
 	}
+	if v := rec["try"]; v != nil && intOf(v) != 1 {
+		return model.FieldError{Field: "/try", Code: "server_field", Detail: "written by the retry move"}
+	}
 	if s := versionlife.Str(rec, "status"); s != "" && s != RunRunning {
 		return model.FieldError{Field: "/status", Code: "server_field", Detail: "a run starts running"}
 	}

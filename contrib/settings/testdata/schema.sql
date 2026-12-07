@@ -238,6 +238,7 @@ CREATE TABLE "flow_runs" (
   "one_per_record" boolean NOT NULL,
   "status" text NOT NULL,
   "node" text NULL,
+  "try" bigint NOT NULL,
   "paused_at" timestamptz NULL,
   "flow_id" uuid NULL,
   "flow_version_id" uuid NULL,

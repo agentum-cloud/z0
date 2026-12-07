@@ -65,6 +65,7 @@ func (flowRun) Fields() []Field {
 		Bool("one_per_record").Default(false).Comment("Copied from the flow in the transaction that makes the run: one live run of the flow for the record."),
 		Enum("status").Values(fl.RunRunning, fl.RunPaused, fl.RunIncident, fl.RunCompensating, fl.RunDone, fl.RunCompensated, fl.RunTerminated).Default(fl.RunRunning).Filter(),
 		String("node").MaxLen(100).Optional().Comment("The stepId the run is at."),
+		Int("try").Min(1).Default(1).Comment("The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move."),
 		Time("paused_at").Optional().Comment("The database time of the pause; empty when the run is not paused."),
 	}
 }

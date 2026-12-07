@@ -21,8 +21,8 @@ Flows are part of core (Experimental, [stability.md](stability.md)). This page i
 
 Like every resource they are **closed** until a permission table opens them. The first tables of an app that has owners
 ([policy.md](policy.md), "The first policy") open them: an owner reads, authors and activates flows and versions, starts a run by hand and reads
-runs, steps and waits; nobody writes a step or a wait, and no row opens a move of a run (`retry`, `pause`, `resume`, `compensate`,
-`terminate`: they change the status and nothing acts on it until 15.9, so an app does not add them). The same tables let
+runs, steps and waits; nobody writes a step or a wait, and no row opens a move of a run: who may `retry` or `terminate` a run is a row an app
+adds to the table of `flow_runs` (`pause`, `resume` and `compensate` act only from 15.9: do not open them yet). The same tables let
 the engine's own requests through (`$request.internal` with `$request.handler` `z0_flow`), which are its bookkeeping. An app that was started
 before these tables existed has the five closed until it writes them.
 
@@ -106,9 +106,27 @@ effect is made once. A refused call is an incident, with the steps already done 
   the record; a row on `$actor.via` that stops an agent also stops a flow that agent started (`examples/refund`, scenarios 18 and 19).
   An operation removed from the app while a run waits makes the run an incident when it would send.
 
+## Retry and terminate
+
+- **`retry`** (from `incident`) makes the step that failed again, as the run's next try: its row is a new one (try 2, the refused one stays) and
+  its key is `run:step:2`, so the first try, which had no effect, is never confused with the second. The record the step acts on is read again
+  before the new try, so the version it sends is today's. A wait that timed out waits again: a new wait row, a fresh deadline. The run's `try` is
+  the count of retries plus one, and every row the engine makes for the run carries it.
+- **`terminate`** (from `running`, `incident`) ends the run, `terminated`, and undoes nothing. A wait of the run that is still waiting becomes
+  `cancelled` in the same transaction, so an approval that comes later wakes nothing. Who may do either is a row of `flow_runs`; the cancel of
+  the wait is a step of the move and is judged as it, not by a row of `flow_waits`.
+- **The run's token.** Every call a run makes carries the id of its run and the kind of its key (`forward` for a step, with its key
+  `run:step:try`). The write of the operation it calls reads the row of the run `FOR SHARE` in its own transaction and takes effect only while the
+  run is `running`: a send that is already on its way when `terminate` commits is refused (422, a fault `run_not_running`) and has no effect. The
+  refusal is never kept under the `Idempotency-Key`, and a key that already has an answer is replayed before the check, so the step the refusal
+  left unknown is sent again, under the same key, if the run is run again. A run that is not there refuses too. The row of a step, and a wait,
+  are made only for a run that is running.
+- **A run that the driver cannot go on with** (it panics, or the api refuses a row of the run for a reason no waiting mends) is an incident, written in
+  a transaction of its own; the other runs go on.
+
 ## Not in this release
 
-Stopping a run (`terminate`), undoing it (`compensate`), `retry`, `pause` and `resume` as behaviour (the moves exist as status changes of the
+Undoing a run (`compensate`), `pause` and `resume` as behaviour (the moves exist as status changes of the
 run; do not open them), the `schedule` and `at` triggers and the `deadline` of a wait are 15.9. Waiting for a message that is no record,
 several records in one step, parallel branches, loops and a step that goes on after a timeout are not planned. z0 follows the execution of a
 subset of BPMN 2.0.2 and does not claim conformance.

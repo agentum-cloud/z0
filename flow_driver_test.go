@@ -176,7 +176,7 @@ func defOf(steps ...string) string { return `{"steps":[` + strings.Join(steps, "
 
 // TA1 (old TestARunActsAsItsFlowForItsStarter): the account of a run is its flow's id, a service with the token kind run and no scopes; the
 // starter is its Via. old -> new: p.Via != run -> p.Via != "bob"; p.OnBehalfOf != "bob" is gone (no such field); len(p.Claims) != 2 -> the claims are
-// token_kind and run_id.
+// token_kind and run_id, and for a call the kind of its key and its step (S13).
 func TestARunActsAsItsFlowForItsStarter(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		var mu sync.Mutex
@@ -205,7 +205,7 @@ func TestARunActsAsItsFlowForItsStarter(t *testing.T) {
 				continue
 			}
 			asked++
-			if p.Via != "bob" || p.Kind != KindService || len(p.Scopes) != 0 || p.CheckScopes || len(p.Claims) != 2 || p.Claims["token_kind"] != "run" || p.Claims["run_id"] != run ||
+			if p.Via != "bob" || p.Kind != KindService || len(p.Scopes) != 0 || p.CheckScopes || len(p.Claims) != 4 || p.Claims["token_kind"] != "run" || p.Claims["run_id"] != run || p.Claims["key"] != fl.KeyForward || p.Claims["node"] == "" ||
 				req.Internal || req.Handler != "" || req.At.IsZero() {
 				t.Fatalf("%+v internal %v handler %q", p, req.Internal, req.Handler)
 			}
