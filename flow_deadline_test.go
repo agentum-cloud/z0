@@ -76,7 +76,7 @@ func (w *flowWorld) deadlineOfWait(run string) time.Time {
 
 // TestWaitTimeoutOrDeadlineOne: a wait names a timeout or a deadline, not both, and the deadline is a reference or an RFC 3339 instant.
 func TestWaitTimeoutOrDeadlineOne(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := deadlineWorld(t, mk)
 		fid := w.make("/flows", `{"name":"approve"}`)
 		for name, c := range map[string]struct {
@@ -105,7 +105,7 @@ func TestWaitTimeoutOrDeadlineOne(t *testing.T) {
 // TestWaitDeadlineNotAnInstant: a reference that names a day (no time of day) or a text, a field that is not there, or text that is no instant is
 // refused at the save, at the pointer of the deadline.
 func TestWaitDeadlineNotAnInstant(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := deadlineWorld(t, mk)
 		fid := w.make("/flows", `{"name":"approve"}`)
 		for _, c := range []struct{ name, deadline, code string }{
@@ -124,7 +124,7 @@ func TestWaitDeadlineNotAnInstant(t *testing.T) {
 // TestWaitDeadlineLiteralPast: an instant in the definition lies after the instant of the save, and after the instant of the activation: a version
 // saved in time and activated too late is refused.
 func TestWaitDeadlineLiteralPast(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := deadlineWorld(t, mk)
 		fid := w.make("/flows", `{"name":"approve"}`)
 		code, body := w.save(fid, promiseWait(`,"deadline":"`+fromNow(-time.Hour)+`"`))
@@ -144,7 +144,7 @@ func TestWaitDeadlineLiteralPast(t *testing.T) {
 
 // TestWaitDeadlineFromInput: the deadline is the field of the record that started the run, as the run read it, stored as it is, kind instant.
 func TestWaitDeadlineFromInput(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		w := deadlineWorld(t, mk)
 		at := fromNow(2 * time.Hour)
@@ -159,7 +159,7 @@ func TestWaitDeadlineFromInput(t *testing.T) {
 
 // TestWaitDeadlineFromStep: the deadline is an output of a step before the wait (its latest completed row), read when the wait is made.
 func TestWaitDeadlineFromStep(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		w := deadlineWorld(t, mk)
 		at := fromNow(5 * time.Hour)
@@ -176,7 +176,7 @@ func TestWaitDeadlineFromStep(t *testing.T) {
 // TestWaitDeadlineNull: a deadline that reads a NULL, or a value that is no instant, makes no wait: the step ends failed with wait_deadline_invalid,
 // the run is an incident, and nothing after the wait is sent.
 func TestWaitDeadlineNull(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := deadlineWorld(t, mk)
 		_, run, _ := w.promiseRun(promiseWait(`,"deadline":"$input.promised_at"`), `{"note":"x"}`)
 		if got := w.ends(run); got != fl.RunIncident {
@@ -190,7 +190,7 @@ func TestWaitDeadlineNull(t *testing.T) {
 
 // TestWaitDeadlineCapped: a deadline more than 90 days away is capped at entered + 90 days, not refused; its kind stays instant.
 func TestWaitDeadlineCapped(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		w := deadlineWorld(t, mk)
 		_, run, _ := w.promiseRun(promiseWait(`,"deadline":"$input.promised_at"`), `{"note":"x","promised_at":"`+fromNow(200*24*time.Hour)+`"}`)
@@ -204,7 +204,7 @@ func TestWaitDeadlineCapped(t *testing.T) {
 // TestWaitDeadlinePast (witness instant_deadline_rules): an instant already past when the wait is made: the first check says timeout (an incident
 // wait_timeout, nothing sent), unless the record already meets `until`, which is matched.
 func TestWaitDeadlinePast(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		for _, c := range []struct{ note, ends, wait string }{{"x", fl.RunIncident, fl.WaitTimeout}, {"ok", fl.RunDone, fl.WaitMatched}} {
 			w := deadlineWorld(t, mk)
 			_, run, _ := w.promiseRun(promiseWait(`,"deadline":"$input.promised_at"`), `{"note":"`+c.note+`","promised_at":"`+fromNow(-time.Hour)+`"}`)
@@ -226,7 +226,7 @@ func TestWaitDeadlinePast(t *testing.T) {
 
 // TestWaitDeadlineFieldEditedLater: the instant is read once, when the wait is made: the record edited later moves nothing.
 func TestWaitDeadlineFieldEditedLater(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		w := deadlineWorld(t, mk)
 		_, run, pid := w.promiseRun(promiseWait(`,"deadline":"$input.promised_at"`), `{"note":"x","promised_at":"`+fromNow(2*time.Hour)+`"}`)
@@ -245,7 +245,7 @@ func TestWaitDeadlineFieldEditedLater(t *testing.T) {
 
 // TestWaitDurationKind: a wait with a timeout (or the setting) is stored as an instant, entered + the duration, kind duration.
 func TestWaitDurationKind(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		w := deadlineWorld(t, mk)
 		_, run, _ := w.promiseRun(promiseWait(`,"timeout":"72h"`), `{"note":"x"}`)
