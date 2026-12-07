@@ -5,7 +5,8 @@ waits until a record meets a condition (`wait`). A flow has no rights of its own
 **account of the flow** (its id), acting for the person or agent that started the run. A run that waits for days is the same run when it goes on:
 same version, same outputs of the steps before.
 
-Flows are part of core (Experimental, [stability.md](stability.md)). This page is what the release has; "15.9" marks what comes next.
+Flows are part of core (Experimental, [stability.md](stability.md)). A flow starts from a write, from a schedule, from a date a record holds, or by a
+person; a run can be paused, resumed, retried, terminated and compensated.
 
 **The flow engine needs PostgreSQL: the in-memory store does not run flows.** The engine relies on SERIALIZABLE writes, a row lock inside them and the outbox, which the in-memory store only imitates.
 
@@ -15,16 +16,19 @@ Flows are part of core (Experimental, [stability.md](stability.md)). This page i
 |---|---|
 | `flows` | a name (unique), a title, `active_version_id` (written by an activation only) and `one_run_per_record` (default true) |
 | `flow_versions` | the definition as JSON, `status` `draft` `active` `retired` `discarded`; a draft is edited; moves `activate` and `discard` |
-| `flow_runs` | one run of a version: `input`, `started_by`, `trigger_key` (unique), `record_id`, `status`, `node` |
+| `flow_runs` | one run of a version: `input`, `started_by`, `trigger_key` (unique), `record_id`, `status`, `node`; `paused_at` while paused |
 | `flow_steps` | one try of one step of a run, with its `outcome`; written by the engine, read by people |
 | `flow_waits` | the wait of a run for a record, with its absolute `deadline` and its `status`; written by the engine, read by people |
 
 Like every resource they are **closed** until a permission table opens them. The first tables of an app that has owners
 ([policy.md](policy.md), "The first policy") open them: an owner reads, authors and activates flows and versions, starts a run by hand and reads
-runs, steps and waits; nobody writes a step or a wait, and no row opens a move of a run: who may `retry`, `terminate` or `compensate` a run is a row an app
-adds to the table of `flow_runs` (`pause` and `resume` act only from 15.9: do not open them yet). The same tables let
+runs, steps and waits; nobody writes a step or a wait, and **no row opens a move of a run**: who may `pause`, `resume`, `retry`, `terminate` or
+`compensate` a run is a row an app adds to the table of `flow_runs` ("Who may move a run" below). The same tables let
 the engine's own requests through (`$request.internal` with `$request.handler` `z0_flow`), which are its bookkeeping. An app that was started
-before these tables existed has the five closed until it writes them.
+before these tables existed has the five closed until it writes them (`policy force-activate -reason TEXT seed` puts the first tables back, the flow
+ones included). A table of `flows` an app writes itself needs the row of the seed that lets the engine `patch` a flow (`engine-cursor`: `$request.internal`
+and `$request.handler` `z0_flow`): without it the engine cannot write the cursor of a schedule or of a date trigger (`flows.scanned_until`), and
+none of them makes a run.
 
 **A flow holds nothing until a row names it.** What a flow may do is rows of the tables of the resources it touches, naming its id
 (`$actor.id`). Make the flow, then write the rows; a flow made again under the same name has none. A run acts as the flow's account, whoever
@@ -46,7 +50,8 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
 `examples/refund` runs this on PostgreSQL, with its rows and the trial scenarios of its tests.
 
 - **trigger**: `type` is `<resource>.<operation or move>`; `criteria` reads the record as `$input`; `fields` (for `update` and `patch`)
-  starts only when one of them changed. With no trigger only a person starts it. `schedule` and `at` are 15.9.
+  starts only when one of them changed. With no trigger only a person starts it. A trigger has exactly one of `type`, `schedule` and `at`: the
+  last two are "Schedules" and "Dates" below.
 - **a call**: `operationId`, `parameters`, `requestBody` (literals, `$input.<field>`, `$steps.<step>.<output>`), `outputs` (the only thing a step
   keeps and a later step reads: `$response.body#/<field>`), `expect`, and `compensate`, the call that undoes the step ("Compensate" below).
 - **a table**: `evaluate_decision` with the name of a table (its id is fixed when the version is saved). A permission table is asked for
@@ -92,19 +97,69 @@ effect is made once. A refused call is an incident, with the steps already done 
   own, due at the earlier of its deadline and now plus P (`z0.flow.wait_poll`, default 5 minutes, 10 seconds to 1 hour): a lost wake costs P
   at most. A write that leaves no event (a `Part` child's bump of its parent) is seen within P.
 - **A timeout is an incident** (`wait_timeout`, kept on the step of the wait); nothing after the wait is sent. The deadline is absolute:
-  `timeout` or `z0.flow.wait_timeout` (default 7 days) from the moment of entering, at most 90 days. A record deleted, or no longer readable by
+  `timeout` or `z0.flow.wait_timeout` (default 7 days) from the moment of entering, at most 90 days.
+- **`timeout` or `deadline`, one of the two** (both is a fault `one_of` at the save). `deadline` is an instant: an RFC 3339 literal with an offset,
+  after the save and after the activation (`past_deadline`), or `$input.<field>` or `$steps.<step>.<output>` of kind time (a date has no time of day, so it is refused,
+  `not_an_instant`). A reference is read once, when the wait is made, and never again: editing the record later moves nothing. A deadline further
+  than 90 days away is cut to 90 days; one that is NULL, or no instant, at that moment makes no wait: the step is `failed` with
+  `wait_deadline_invalid` and the run an incident, and nothing after it is sent. A deadline already past when the wait is made is a `timeout` at once
+  (an incident `wait_timeout`) unless `until` is true then.
+- A record deleted, or no longer readable by
   the flow's account, while the run waits ends the wait `gone` (`ended_code` says `wait_record_gone` for a record that is not there and
   `wait_read_refused` for one the account may not read), and the run in an incident with that code; one the account cannot read when the wait is
   made is `wait_read_refused` too.
 - **The chain.** A run's `$actor.via` is the whole chain it acts through: the accounts its starter acted through (`started_via`: an agent acting
   for a person is `{actor: person, via: agent}`, so both are in it), then the starter (`started_by`, the actor of the write). A flow started by
   another flow's write holds that flow's chain and that flow; a manual start holds the starter's own. A row on `$actor.via` therefore stops an
-  agent through any number of flows. A chain longer than 8 ids ends the run in an incident when it is driven (`chain`): flows that start one
+  agent through any number of flows. A run of a schedule or of a date has no starter and an empty chain ("Schedules", "Dates"). A chain longer than 8 ids ends the run in an incident when it is driven (`chain`): flows that start one
   another with no end stop there; the save check sees only a flow that triggers itself.
 - **Authority after waking.** The run is still the flow's account for its starter (`$actor.via`), judged by the tables of today. The person
   whose write woke it, the approver, is in no request of the run. "Approved before it is paid" is a row of the operation that pays, reading
   the record; a row on `$actor.via` that stops an agent also stops a flow that agent started (`examples/refund`, scenarios 18 and 19).
   An operation removed from the app while a run waits makes the run an incident when it would send.
+
+## Schedules
+
+```json
+{"trigger": {"schedule": {"cron": "0 9 * * 4", "tz": "Europe/Paris"}}, "steps": [{"stepId": "wait", "delay": "1h"}]}
+```
+
+- **`schedule`** has exactly one of `every` (a Go duration of at least a minute) and `cron` (five fields: minute hour day-of-month month
+  day-of-week; `*`, numbers, ranges `a-b`, lists and steps `*/n`, `a-b/n`) with `tz`, an IANA zone name that is required with `cron` and refused with
+  `every`. A schedule has no `criteria` and no `fields` (it starts from no record), and no `$input`.
+- **The instants are one sequence for every version.** `every` is the multiples of the interval counted from the Unix epoch, in UTC, never from
+  the activation. `cron` is read in `tz`: a local time that does not exist (the clock jumps over it) runs at the instant of the jump, a local time
+  that happens twice runs once, the earlier; with both day fields restricted a day matches if either does; an expression with no due instant in a
+  year (30 February) is refused at the save.
+- **One run for each due instant.** Activating a version leaves one row of the outbox for the engine, delivered at each due instant; its run has the
+  key `schedule:<flow>:<instant>`, which is unique, so two runners, two rows, or a new version activated between two instants make one run for
+  an instant. The last instant that made a run is kept on the flow (`flows.scanned_until`, written by the engine alone), not on the version, and the
+  first activation of a flow sets it to that moment: no instant before it is due. **A window that was missed** (the engine was down, or a version was
+  activated late) holds several due instants and makes **one** run, for the last of them. The row ends when its version is no longer in force.
+- A run that is still live does not stop the next instant from making its run. **A schedule run has no starter**: `started_by` is empty and its chain
+  empty, so it is the flow's own account alone and never `$actor.direct`; a row that stops an agent through `$actor.via` has nothing to stop in it.
+
+## Dates
+
+```json
+{"trigger": {"at": {"resource": "invoice", "field": "due_at", "offset": "-72h"}, "criteria": {"field": "$input.status", "eq": "open"}}, "steps": [{"stepId": "wait", "delay": "1h"}]}
+```
+
+- **`at`** starts a run for each record of `resource` whose `field` plus `offset` (a Go duration, negative for before the date) comes due. The
+  field is of kind time or date (a date is midnight UTC), no Secret, and declared `Filter()`: the scan asks the list for the records due in a range,
+  which only an indexed field answers (`unindexed_read`). `criteria` reads the record as `$input` as for a write; `fields` is refused (no write starts the run).
+- **The scan** is the delivery of the row the activation leaves, made again after P (`z0.flow.wait_poll`, default 5 minutes), so a due date is
+  seen at most P late. It reads as the account of the flow, page after page, so a record the flow may not read makes no run and a field it may not
+  read is not in the input. It lists the records that came due since the cursor, and the records written since the cursor whose date now lies in the
+  past (a date edited into the past) and after the activation: **a date that was past when the version was activated makes no run**, whatever is
+  edited later. The cursor moves to the scan's instant once every record of the window has its run.
+- **One run for a record and an instant**: the key is `at:<flow>:<record>:<due instant>`. A date edited **before** its run exists moves the run: the
+  new instant makes it and the old one none; the create of the run reads the record again and is refused `due_moved` when the date is no longer the
+  instant of its key. A date edited **after** its run exists changes nothing: the run keeps the instant of its key and its input. A record whose run
+  is live has no second run for another date while the flow's `one_run_per_record` is set (a line in the log). A missed window makes one run for each
+  record, and a second scan none.
+- **An `at` run has no starter either**: its chain is empty, the flow's account alone, never `$actor.direct`, and `record_id` is the record. A
+  person may also start an `at` flow by hand on a record (`POST /flow_runs`), as for a write: the criteria are judged on it and the starter is in the chain.
 
 ## Retry and terminate
 
@@ -135,16 +190,32 @@ effect is made once. A refused call is an incident, with the steps already done 
   is made. **`resume`** (from `paused` only) drives it on from the rows: one outbox row, and the step the run was at is done as if the run had
   never stopped. A move from a state the move does not take is a 422 `hook_refused` whose fault names the state ("a run that is running cannot
   be resumed"), after the table has been asked: a caller no row admits learns nothing of the run's state.
-- Each move is named by rows of `flow_runs`, **and a move needs a `patch` row as well**: the Hook of the move writes `paused_at` (the database's
-  time of the pause, cleared by `resume`), and a write that is no move of the run is judged by the `patch` row. A `patch` row does not let a
-  person change `status`, `try`, `plan`, `planned`, `undoing` or `paused_at` directly: only the engine writes them, and a body sent with
-  `pause` is ignored.
+- The rows that open `pause` and `resume` are "Who may move a run" below. The Hook of a move writes `paused_at` (the database's time of the pause,
+  cleared by `resume` and by any move that leaves `paused`).
 - **A pause keeps the stored end of a wait**, of either kind: a long pause can settle `timeout` at resume, and `retry` then waits again with
   a new deadline. Nothing freezes.
 - **A step in flight.** A call whose row was made just before the pause commits stays `active` and is not sent while the run is paused. A
   pause longer than the window its key is remembered in (23 hours) makes it `outcome_unknown` at resume, and then only `terminate` applies
   (`compensate` and `retry` are refused for an unknown outcome). A step answer that was already on its way when the run was paused is still
   recorded; the next step is never started.
+
+## Who may move a run
+
+No table opens a move until an app adds the rows, and the seed opens none. Each of `pause`, `resume`, `retry`, `terminate` and `compensate` is a
+row of the table of `flow_runs` that names the move in `$request.action`; for a token, the scope is `flow_runs:<move>`. **A move needs a `patch`
+row as well**, and `flow_runs:update` for a token, whenever its Hook writes more than the status: `pause` and `resume` write `paused_at`, `retry` and
+`compensate` the run's `try` (`compensate` also the mark that it compensates), and any move that leaves `paused` clears `paused_at`. A write that is a
+move and edits another field asks the table twice, as the move and as a patch ([policy.md](policy.md)); name both. The
+`patch` row opens no field: with it a person still cannot change `status`, `try`, `plan`, `planned`, `undoing` or `paused_at` directly (only the
+engine writes them), and a body sent with a move is ignored. The table is asked first, so a caller no row admits learns nothing of the run's
+state: the same 403 (or the 404 of a run it may not read) whatever the state.
+
+```json
+{"key": "ops-compensate", "when": {"all": [{"field": "$actor.id", "eq": "admin"}, {"field": "$request.action", "in": ["compensate", "patch"]}]}, "then": {"effect": "allow"}}
+```
+
+`examples/refund` pauses nothing but compensates a run this way (`TestRefundCompensateAfterWait`): the row above on `flow_runs`, and a row on the
+operation the undo calls that names the flow's id, since the undo is a call of the flow's account like any other.
 
 ## Compensate
 
@@ -176,7 +247,6 @@ effect is made once. A refused call is an incident, with the steps already done 
 
 ## Not in this release
 
-`pause` and `resume` as behaviour (the moves exist as status changes of the run; do not open them), the `schedule` and `at` triggers and the
-`deadline` of a wait are 15.9. Waiting for a message that is no record,
+Waiting for a message that is no record,
 several records in one step, parallel branches, loops and a step that goes on after a timeout are not planned. z0 follows the execution of a
 subset of BPMN 2.0.2 and does not claim conformance.
