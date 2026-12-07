@@ -59,8 +59,6 @@ var (
 	flowNow = time.Now
 	// flowStopped is true only in a test that writes the rows of a run itself: the handler drives nothing.
 	flowStopped atomic.Bool
-	// flowNoWake is true only in the measurement of what the wake costs a write: no write is tagged for the waits.
-	flowNoWake atomic.Bool
 )
 
 // tapped is api as the driver writes through it, wrapped by the test's tap when there is one.
@@ -89,7 +87,7 @@ func (e *flowEngine) handler() Handler {
 			if len(tags) > 0 && r.Via != "" { // the run it starts acts through whoever the writer acted through: the event carries the chain in a tag
 				tags = append(tags, flowViaTag+r.Via)
 			}
-			if !flowNoWake.Load() && e.waitedFor(ctx, r) {
+			if e.waitedFor(ctx, r) {
 				tags = append(tags, flowWakeTag)
 			}
 			return tags
