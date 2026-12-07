@@ -217,7 +217,7 @@ func mintDirect(t *testing.T, m *Module, acc string) string {
 
 // mintKey makes a key as the mint does but with no app to judge it: the minter's checks, then an active row holding the digest.
 func (m *Module) mintKey(ctx context.Context, tokenID, caller string, b mintBody) (k struct{ id, key string }, ref *refusal, err error) {
-	tok, ref, err := m.minter(ctx, tokenID, caller, b)
+	tok, ref, err := m.minter(ctx, tokenID, caller, b.Audience)
 	if err != nil || ref != nil {
 		return k, ref, err
 	}

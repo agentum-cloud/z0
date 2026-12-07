@@ -56,33 +56,81 @@ const (
 	statusActive  = "active"
 )
 
+// moveActivate is the one move of a key.
+const moveActivate = "activate"
+
 // Moves: the one step of a key's life, the person's activate of a pending key. A person's own create does it in the same write.
 func (APIKey) Moves() []z0.Move {
-	return []z0.Move{z0.MoveTo("activate", "status", statusActive).From(statusPending)}
+	return []z0.Move{z0.MoveTo(moveActivate, "status", statusActive).From(statusPending)}
 }
 
 // frozen are the members only the module writes (last_used_at too, but it is Generated: z0 itself refuses a client that sets it).
 var frozen = []string{"actor", "prefix", "scopes", "audience", "expires_at", "minted_by_family", "kind"}
 
-// minting marks the create of the mint (only this module sets it, a client cannot): the id of the minter's access token (the trigger reads
-// it again in the write's transaction) and its scopes as the mint read them.
+// minting marks a write only this module makes (a client cannot set it): the mint's create, and the activate route of a pending key. It holds
+// what the gate of the mint read in code: the id of the minter's access token (the trigger reads it again in the write's transaction) and its
+// scopes and audiences as the minter read them.
 type minting struct {
-	token string
-	held  []string
+	token          string
+	held, audience []string
 }
 
 // mintingKey is the context key of a minting.
 type mintingKey struct{}
 
+// missingScope is the first scope a key needs that held lacks: identity:keys and the key's own, "" when none.
+func missingScope(held []string, scopes string) string {
+	for _, s := range append([]string{keysScope}, strings.Fields(scopes)...) {
+		if !slices.Contains(held, s) {
+			return s
+		}
+	}
+	return ""
+}
+
+// within says every audience of want is one of held's.
+func within(held, want []string) bool {
+	return !slices.ContainsFunc(want, func(a string) bool { return !slices.Contains(held, a) })
+}
+
+// activateGate is the gate of the mint for the move activate, which a person's create that ends active is too, asked in code whatever the
+// rows of the table say: the write is one the module gated (a person's access token of a login, not a client's, fresh, with no Via: see
+// activate and mint), the caller is the key's actor, the token holds identity:keys and the key's scopes and audiences. A refusal is the
+// rule's answer (ErrAsRule: 403, 404 for a key the caller cannot get, so no key is told of), and a missing scope is the scope challenge.
+func activateGate(ctx context.Context, req z0.Request) error {
+	mk, ok := ctx.Value(mintingKey{}).(minting)
+	if !ok {
+		return errors.New("a key is activated at POST /api_keys/{id}/activate")
+	}
+	actor, _ := req.Old["actor"].(string)
+	if req.Kind != z0.KindPerson || req.Via != "" || actor == "" || actor != req.Actor {
+		return z0.ErrAsRule
+	}
+	scopes, _ := req.Old["scopes"].(string)
+	if s := missingScope(mk.held, scopes); s != "" {
+		return z0.InsufficientScope(s)
+	}
+	audience, _ := req.Old["audience"].(string)
+	if !within(mk.audience, strings.Fields(audience)) {
+		return z0.ErrAsRule
+	}
+	return nil
+}
+
 // Hook refuses every create of a key made through the API but the mint's (POST {Prefix}/keys), whose key's scopes it keeps within the
 // minter's (the engine answers insufficient_scope with its challenge) and whose minter's token it names. It never sees the key: core makes
-// it after the Hook. It refuses a change of a
+// it after the Hook. It refuses the activate (the route's, or the person's create that ends active) unless it passes activateGate. It refuses a change of a
 // frozen member of an update or a patch whoever rules the keys: the verifier reads them, so no rule may widen a key or give it to another user.
 // It refuses a restore whoever rules the keys: a deleted key stays revoked (a restore would skip the checks of the mint).
 func (APIKey) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
 		if req.Op == z0.OpRestore {
 			return errors.New("a key that was deleted is not restored")
+		}
+		if req.Move == moveActivate {
+			if err := activateGate(ctx, req); err != nil {
+				return err
+			}
 		}
 		if req.Op == z0.OpUpdate || req.Op == z0.OpPatch {
 			for _, f := range frozen {
@@ -100,10 +148,8 @@ func (APIKey) Hook() z0.Hook {
 			return errors.New("a key is made at POST /keys, not here")
 		}
 		scopes, _ := rec["scopes"].(string)
-		for _, s := range append([]string{keysScope}, strings.Fields(scopes)...) {
-			if !slices.Contains(mk.held, s) {
-				return z0.InsufficientScope(s)
-			}
+		if s := missingScope(mk.held, scopes); s != "" {
+			return z0.InsufficientScope(s)
 		}
 		rec["minted_by_token"] = mk.token
 		return nil
@@ -130,6 +176,8 @@ func (m *Module) bearerRoutes(next http.Handler) http.Handler {
 		}
 		h, ok := routes[r.URL.Path]
 		switch {
+		case !ok && activateRoute(r):
+			m.activate(w, r, next)
 		case !ok:
 			if !m.sessionRoute(w, r) && !m.appRoute(w, r) && !m.mfaRoute(w, r) {
 				next.ServeHTTP(w, r)
@@ -181,16 +229,8 @@ func (m *Module) mint(w http.ResponseWriter, r *http.Request, next http.Handler)
 		problem(w, http.StatusForbidden, "forbidden", "only a person's access token makes a key", 0)
 		return
 	}
-	tok, ref, err := m.minter(r.Context(), tokenID, p.Actor, b)
-	switch {
-	case err != nil:
-		busy(w, "a key could not be made", err)
-		return
-	case ref != nil && ref.code == staleLoginMark:
-		staleLogin(w, r)
-		return
-	case ref != nil:
-		problem(w, ref.status, ref.code, ref.detail, 0)
+	tok, ref, err := m.minter(r.Context(), tokenID, p.Actor, b.Audience)
+	if answered(w, r, ref, err, "a key could not be made") {
 		return
 	}
 	rec := map[string]any{"name": b.Name, "actor": p.Actor, "scopes": strings.Join(b.Scopes, " "),
@@ -201,7 +241,7 @@ func (m *Module) mint(w http.ResponseWriter, r *http.Request, next http.Handler)
 	if f := m.spy.Load(); f != nil {
 		(*f)(z0.Request{Resource: "api_key", Op: z0.OpCreate, New: rec, Actor: p.Actor, Kind: p.Kind, Via: p.Via}, p)
 	}
-	rr := create(r, next, rec, minting{token: tokenID, held: tok.scopes})
+	rr := create(r, next, rec, minting{token: tokenID, held: tok.scopes, audience: tok.audience})
 	var refused struct{ Detail string }
 	if rr.Code == http.StatusUnprocessableEntity && json.Unmarshal(rr.Body.Bytes(), &refused) == nil && refused.Detail == minterGone {
 		tokenGone(w) // the trigger found the minter's token changed since minter read it: as minter answers a token that is not there
@@ -268,7 +308,7 @@ type refusal struct {
 // minter reads, in one transaction, the minter (the access token with id tokenID, which must be the caller's own: a claim of a Principal
 // another verifier made is trusted only when the row it names has the same actor). The create that follows is another transaction: the
 // table's rows judge it there (the key limit is a row of api_key; the fresh login is checked here, a row may only tighten it).
-func (m *Module) minter(ctx context.Context, tokenID, caller string, b mintBody) (tok tokenRow, ref *refusal, err error) {
+func (m *Module) minter(ctx context.Context, tokenID, caller string, audience []string) (tok tokenRow, ref *refusal, err error) {
 	err = m.serializable(ctx, true, func(tx pgx.Tx) error {
 		ref = nil
 		var found bool
@@ -285,15 +325,54 @@ func (m *Module) minter(ctx context.Context, tokenID, caller string, b mintBody)
 			ref = &refusal{code: staleLoginMark}
 			return nil
 		}
-		for _, a := range b.Audience {
-			if !slices.Contains(tok.audience, a) {
-				ref = &refusal{status: http.StatusForbidden, code: "forbidden", detail: "the key would be for an audience the token is not for"}
-				return nil
-			}
+		if !within(tok.audience, audience) {
+			ref = &refusal{status: http.StatusForbidden, code: "forbidden", detail: "the key would be for an audience the token is not for"}
 		}
 		return nil
 	})
 	return tok, ref, err
+}
+
+// answered writes what minter found (its error, or its refusal: the 401 step-up for a stale login) and says it did.
+func answered(w http.ResponseWriter, r *http.Request, ref *refusal, err error, what string) bool {
+	switch {
+	case err != nil:
+		busy(w, what, err)
+	case ref != nil && ref.code == staleLoginMark:
+		staleLogin(w, r)
+	case ref != nil:
+		problem(w, ref.status, ref.code, ref.detail, 0)
+	default:
+		return false
+	}
+	return true
+}
+
+// activateRoute says r is POST /api_keys/{id}/activate, the move of core that gives a pending key its value.
+func activateRoute(r *http.Request) bool {
+	id, ok := strings.CutPrefix(r.URL.Path, "/api_keys/")
+	id, isMove := strings.CutSuffix(id, "/"+moveActivate)
+	return r.Method == http.MethodPost && ok && isMove && id != "" && !strings.Contains(id, "/")
+}
+
+// activate is the gate of the mint for the route of the activate, read before the engine sees the request and kept in code whatever the
+// rows say: only a person's access token of a login (a key, an agent, a delegated token and a client's token are 403), still live and fresh
+// (the 401 step-up past reauthWindow), judged by minter as for a mint. The rest of the gate needs the key (its actor, scopes and audiences)
+// and is activateGate's, inside the write: this route reads no key, so a caller who may not get one learns nothing of it.
+func (m *Module) activate(w http.ResponseWriter, r *http.Request, next http.Handler) {
+	p, tokenID, ok := bearer(w, r)
+	if !ok {
+		return
+	}
+	if p.Via != "" || p.Kind != z0.KindPerson {
+		problem(w, http.StatusForbidden, "forbidden", "only a person's access token activates a key", 0)
+		return
+	}
+	tok, ref, err := m.minter(r.Context(), tokenID, p.Actor, nil)
+	if answered(w, r, ref, err, "a key could not be activated") {
+		return
+	}
+	next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), mintingKey{}, minting{token: tokenID, held: tok.scopes, audience: tok.audience})))
 }
 
 // checkMint returns what is wrong with the body, "" when nothing.

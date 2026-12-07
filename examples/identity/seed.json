@@ -74,6 +74,14 @@
           ]}
         },
         {
+          "key": "login-required",
+          "then": {"effect": "deny"},
+          "when": {"all": [
+            {"field": "$request.action", "in": ["create", "activate"]},
+            {"field": "$request.auth_age", "gt": 600}
+          ]}
+        },
+        {
           "key": "own-read",
           "then": {"effect": "allow"},
           "when": {"all": [
@@ -108,6 +116,7 @@
             {"field": "$request.kind", "eq": "person"},
             {"field": "$actor.direct", "eq": true},
             {"field": "$request.token", "eq": "access"},
+            {"field": "$request.scopes", "has": "identity:keys"},
             {"field": "actor", "eq": {"ref": "$actor.id"}}
           ]}
         }
