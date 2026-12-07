@@ -9,8 +9,9 @@ import (
 	"testing"
 )
 
-// TestOnlyHandlerAPISetsTheInternalMark: Request.Internal is true only for a request made through the api of a handler, so
-// model.WithInternal(ctx, name) (any second argument but the literal "") is called in one function of the module, handlerAPI of app.go.
+// TestOnlyHandlerAPISetsTheInternalMark: Request.Internal is true only for a request made through the api of a handler or by a module as
+// itself, so model.WithInternal(ctx, name) (any second argument but the literal "") is called in two functions of the module, handlerAPI of
+// app.go and AsModule of module.go (whose handle only the app's WithModule returns).
 func TestOnlyHandlerAPISetsTheInternalMark(t *testing.T) {
 	var sites []string
 	for _, g := range files(t) {
@@ -36,7 +37,7 @@ func TestOnlyHandlerAPISetsTheInternalMark(t *testing.T) {
 			})
 		}
 	}
-	if want := []string{"../../app.go:handlerAPI"}; !slices.Equal(sites, want) {
+	if want := []string{"../../app.go:handlerAPI", "../../module.go:AsModule"}; !slices.Equal(sites, want) {
 		t.Errorf("WithInternal other than false is called in %v, want %v", sites, want)
 	}
 }

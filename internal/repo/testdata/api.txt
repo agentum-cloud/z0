@@ -16,9 +16,13 @@ type App struct {
 
 func (a *App) Close()
 
+func (a *App) Context(ctx context.Context) context.Context
+
 func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request)
 
 func As(p Principal) Authority
+
+func AsModule(m Module) Authority
 
 func At(ctx context.Context) time.Time
 
@@ -316,6 +320,10 @@ func LookupSetting(ctx context.Context, key string) (SettingInfo, bool)
 
 func Match(s Interface, f Filter, rec map[string]any) (bool, error)
 
+type Module struct {
+	// contains filtered or unexported fields
+}
+
 type Move struct {
 	// contains filtered or unexported fields
 }
@@ -335,6 +343,11 @@ func MoveAny(name, field string) Move
 func MoveTo(name, field, to string) Move
 
 func NarrowKind(k, ceiling Kind) Kind
+
+type Need struct {
+	Resource string
+	Op       Op
+}
 
 func New(schemas []Interface, opts ...Option) (*App, error)
 
@@ -568,6 +581,8 @@ func WithLoginMethods(names ...string) Option
 
 func WithMiddleware(mw func(http.Handler) http.Handler) Option
 
+func WithModule(name string, needs ...Need) (Module, Option)
+
 func WithOwnerLookup(f func(ctx context.Context, arg string) (id string, created bool, err error)) Option
 
 func WithPages(prefix string, pages func(api http.Handler) http.Handler, s Session) Option
@@ -589,6 +604,8 @@ func WithSeed(data []byte) Option
 func WithSettings(ss ...AnySetting) Option
 
 func WithSettingsResource(name string) Option
+
+func WithStart(f func(ctx context.Context) error) Option
 
 func WithStorage(s Storage) Option
 

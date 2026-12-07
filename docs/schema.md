@@ -395,7 +395,7 @@ lacks it starts with a warning.
 
 ### Hooks
 
-A resource declares `func (T) Hook() z0.Hook` to complete or refuse the record of a create, an update and a patch, and to refuse a delete and a restore. Use it to
+A resource declares `func (T) Hook() z0.Hook` to complete or refuse the record of a create, an update and a patch, and to refuse a delete and a restore (the hook of a delete may also write through its `Writer`). Use it to
 fill the owner from the actor, to derive a field from others, or to refuse across fields:
 
 ```text
@@ -467,7 +467,8 @@ The contract:
     alone: 403 (a table, or `insufficient_scope` with its challenge), 404, 409, or the 422 `hook_refused` of the hook of the
     inner resource with its text. A body the hook built that is not valid, or a move the moves or `Strict` refuse, is a 422 `hook_refused`
     "the hook wrote an invalid <resource>", not a 400: the client never sent it. A serialization failure runs the whole write again, and the lines are written once.
-  - *Where it is valid.* Only inside the call of such a hook. The `Writer` of the hook of a delete or a restore, of any other
+  - *Where it is valid.* Only inside the call of such a hook: a create, an update, a patch or a delete. A delete's writes run after the
+    delete is stored and are judged with the delete as `Outer` (which has no `New` and no move). The `Writer` of the hook of a restore, of any other
     context and one the hook kept after it returned answers `z0.ErrNoWriter` on every call. A replay of an `Idempotency-Key` runs no hook, so no line is written twice.
   - *The outbox.* Each inner write leaves its own message in the same commit, with the `RequestID` of the write that asked for it
     ([outbox.md](outbox.md)).
