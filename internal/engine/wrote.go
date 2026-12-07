@@ -79,8 +79,8 @@ func Wrote(ctx context.Context, tx model.Tx, r model.Resource, req model.Request
 
 // PadWrote does for a made-up create what Wrote does for a real one, and writes nothing: the same read of the record (of an id nothing holds),
 // the same Matches of the same handlers on a record of the shape of a stored one (a new id, version 1, the instant of the request, every
-// declared field of r that a create does not leave NULL with its Default or a made-up value of its type, no key for an Optional field with
-// no Default, and the members of req.New as the module gave them, a nil one meaning NULL), so whatever a Match reads, it
+// declared field of r that a create does not leave NULL with its Default or a made-up value of its type (a Generated field too: the database gives
+// it a value), no key for an Optional field with no Default that is not Generated, and the members of req.New as the module gave them, a nil one meaning NULL), so whatever a Match reads, it
 // reads here as it reads for the real write, and the one statement of the rows, issued with none. A module whose write is not made (a taken
 // address of a sign-up) calls it with the values its real write sets, so the two cases ask the database the same by construction, not by a
 // count of padding reads. Only a create is padded.
@@ -131,7 +131,7 @@ var padValues = map[model.Type]any{
 
 // padValue is the value of the field f in the record of PadWrote, as a create leaves it: its Default when it has one (what the create gives a
 // field the body has none for), nil for an Optional field with none (the column stays NULL, and a stored record has no key for it), else a
-// made-up value of its type (a JSON field: an empty object).
+// made-up value of its type (a JSON field: an empty object), a Generated field too: the database gives it a value that core cannot know here.
 func padValue(f model.Field) any {
 	switch {
 	case f.Default != nil:
@@ -142,7 +142,7 @@ func padValue(f model.Field) any {
 			return json.Number(strconv.FormatInt(d, 10))
 		}
 		return f.Default
-	case f.Optional || f.Generated:
+	case f.Optional && !f.Generated: // a Generated field is Optional too, but the database gives it a value, which a real Match reads
 		return nil
 	case len(f.Enum) > 0:
 		return f.Enum[0]

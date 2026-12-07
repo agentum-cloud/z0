@@ -24,8 +24,11 @@ import (
 type Beacon struct{ Schema }
 
 func (Beacon) Fields() []Field {
-	return []Field{String("title").Optional(), String("pin").Secret().Optional(), Int("rank").Default(7), String("label")}
+	return []Field{String("title").Optional(), String("pin").Secret().Optional(), Int("rank").Default(7), String("label"), String("stamp").Generated()}
 }
+
+// stampDefault gives the generated stamp of a Beacon its value in the database, as a trigger or a column default does.
+const stampDefault = `ALTER TABLE beacons ALTER COLUMN stamp SET DEFAULT 'db'`
 
 // stmtCount counts the statements one connection (the one of the transaction under test) starts.
 type stmtCount struct {
@@ -52,6 +55,7 @@ func wroteApp(t *testing.T, opts ...Option) (*App, *pgxpool.Pool, *stmtCount) {
 		t.Fatalf("ddl: %d %s", code, errs.String())
 	}
 	exec(t, u, out.String())
+	exec(t, u, stampDefault)
 	cfg, err := pgxpool.ParseConfig(u)
 	if err != nil {
 		t.Fatal(err)
@@ -559,6 +563,55 @@ func TestPadWroteGivesTheShapeOfARow(t *testing.T) {
 		if _, has := got["pin"]; has || fmt.Sprint(got["rank"]) != "7" || got["label"] != c.label {
 			t.Errorf("%s: the Match was given %+v, want no pin, the Default rank 7 and the label %q", c.name, got, c.label)
 		}
+	}
+}
+
+// A Generated field has the value the database gave it in the record a real Match sees, so PadWrote gives it a value of its type, never none: a
+// Match that reads from the transaction only when the field is NULL does the same work for a padded create as for a real one. Counted.
+func TestPadWroteGivesAGeneratedFieldAValue(t *testing.T) {
+	var seen matchSeen
+	stamped := WithHandler(Handler{Name: "stamped", Func: (&sink{}).handle, Resources: []string{"beacon"}, Match: func(ctx context.Context, r Request) []string {
+		seen.add(r)
+		if r.New["stamp"] == nil { // one statement more only when the generated field is NULL
+			if _, err := ReaderFrom(ctx).List("beacon", 1); err != nil {
+				panic(err)
+			}
+		}
+		return []string{"s"}
+	}})
+	a, pool, count := wroteApp(t, stamped)
+	ctx := a.carry(t.Context())
+	statements := func(call func(tx pgx.Tx) error) (n int64) {
+		err := inTx(t, pool, true, func(tx pgx.Tx) error {
+			count.pid.Store(tx.Conn().PgConn().PID())
+			count.n.Store(0)
+			defer func() { n = count.n.Load(); count.pid.Store(0) }()
+			return call(tx)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	id := model.NewID()
+	real := statements(func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, putBlank, id); err != nil {
+			return err
+		}
+		count.n.Store(0)
+		return Wrote(ctx, tx, Request{Resource: "beacon", Op: OpCreate, New: map[string]any{"id": id}})
+	})
+	if got := seen.all()[len(seen.all())-1].New["stamp"]; got != "db" {
+		t.Fatalf("the real Match was given the stamp %v, want the database's db: the test shows nothing", got)
+	}
+	padded := statements(func(tx pgx.Tx) error {
+		return PadWrote(ctx, tx, Request{Resource: "beacon", Op: OpCreate, New: map[string]any{"label": "mine"}})
+	})
+	if padded != real {
+		t.Errorf("Wrote issued %d statements, PadWrote %d: the Match told a generated field from a stored one", real, padded)
+	}
+	if got := seen.all()[len(seen.all())-1].New; got["stamp"] == nil {
+		t.Errorf("the padded Match was given %+v, want a value for the generated stamp", got)
 	}
 }
 
