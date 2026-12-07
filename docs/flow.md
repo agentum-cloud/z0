@@ -159,7 +159,8 @@ effect is made once. A refused call is an incident, with the steps already done 
   instant of its key. A date edited **after** its run exists changes nothing: the run keeps the instant of its key and its input. A record whose run
   is live has no second run for another date while the flow's `one_run_per_record` is set (a line in the log). A missed window makes one run for each
   record, and a second scan none.
-- **An `at` run has no starter either**: its chain is empty, the flow's account alone, never `$actor.direct`, and `record_id` is the record. A
+- **An `at` run has no starter either**: its chain is empty, the flow's account alone, never `$actor.direct`, and `record_id` is the record. An agent that may write the date field makes the flow act later with no agent in `$actor.via`,
+  so a row that stops it on the run's calls has nothing to stop: to keep an agent from triggering an `at` run, write the row on the writes of the field. A
   person may also start an `at` flow by hand on a record (`POST /flow_runs`), as for a write: the criteria are judged on it and the starter is in the chain.
 
 ## Retry and terminate
