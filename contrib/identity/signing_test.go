@@ -390,7 +390,8 @@ func TestARetiredKeyLeavesTheJWKSOnlyAfterItsWindow(t *testing.T) {
 	} else if _, _, err := set.Verify(tok, "RS256"); err != nil {
 		t.Errorf("what the retired key signed no longer verifies in its window: %v", err)
 	}
-	time.Sleep(1300 * time.Millisecond)
+	for end := time.Now().Add(5 * time.Second); in() && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+	}
 	if in() {
 		t.Error("the retired key is still listed after its window")
 	}

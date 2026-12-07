@@ -156,7 +156,7 @@ func TestAHighImpactChangeIsAProposalUntilAPersonConfirms(t *testing.T) {
 	if str(m, "status") != "inactive" || str(m, "proposal") != "set" || str(m, "proposed_value") != "50" || m["value"] != nil || str(m, "proposed_by") != "ann" {
 		t.Fatalf("a create of a high-impact key proposes and a client cannot set status: %d %v", c, m)
 	}
-	time.Sleep(1300 * time.Millisecond)
+	time.Sleep(1300 * time.Millisecond) //testhygiene:ok a "nothing changed" check: the app rereads the stored settings once a second (a root tunable this module cannot reach) and nothing signals a reread, so a poll period must pass
 	if got := h.probe(); got != "10 5" {
 		t.Fatalf("a proposal changed what Get answers: %s", got)
 	}
@@ -187,7 +187,7 @@ func TestAHighImpactChangeIsAProposalUntilAPersonConfirms(t *testing.T) {
 	if str(m, "proposal") != "rejected" || str(m, "value") != "50" || m["proposed_value"] != nil {
 		t.Fatalf("reject: %v", m)
 	}
-	time.Sleep(1300 * time.Millisecond)
+	time.Sleep(1300 * time.Millisecond) //testhygiene:ok a "nothing changed" check: the app rereads the stored settings once a second (a root tunable this module cannot reach) and nothing signals a reread, so a poll period must pass
 	h.waitProbe("50 5")
 	// the proposal of a reset applies by a confirm and never writes the default
 	h.must(200, "ann", "PATCH", "/settings/"+id, `{"proposal":"reset"}`)

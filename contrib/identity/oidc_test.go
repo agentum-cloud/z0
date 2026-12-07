@@ -746,6 +746,13 @@ func hintWith(t *testing.T, m *Module, claims map[string]any, typ string) string
 	return tok
 }
 
+// waitUntil polls the wall clock to an instant: the test needs a time to have passed, not a number of sleeping seconds.
+func waitUntil(instant time.Time) {
+	for time.Now().Before(instant) {
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
 // Row OIDC-Core-3.1.2.1-11 (max_age: the OP MUST re-authenticate when the elapsed time is greater): the age is judged when the code is made, not
 // only when the request starts. A user who reads the consent page past max_age gets the login page, never a code with an old auth_time.
 func TestMaxAgeIsJudgedWhenTheCodeIsIssued_Spec_OIDC_Core_3_1_2_1(t *testing.T) {
@@ -760,7 +767,7 @@ func TestMaxAgeIsJudgedWhenTheCodeIsIssued_Spec_OIDC_Core_3_1_2_1(t *testing.T) 
 	}
 	id := reqID(w)
 	start := time.Now().Add(-time.Second)
-	time.Sleep(2500 * time.Millisecond) // the user reads the page for longer than max_age
+	waitUntil(time.Now().Add(2100 * time.Millisecond)) // the user reads the page for longer than max_age: the login is older than the request that followed it
 	fin := b.consent(id, "approve")
 	if loc := fin.Header().Get("Location"); strings.Contains(loc, "code=") || !strings.HasPrefix(loc, "/login") {
 		t.Fatalf("a login older than max_age got a code or no login page: %d %v", fin.Code, fin.Header())

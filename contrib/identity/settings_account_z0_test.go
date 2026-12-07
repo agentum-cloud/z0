@@ -61,7 +61,9 @@ func (r *storedRig) set(t *testing.T, key, value string) {
 }
 
 // settle waits for the second in which the app rereads the stored settings, for a test whose probe must not be repeated (it is throttled).
-func settle() { time.Sleep(1500 * time.Millisecond) }
+func settle() {
+	time.Sleep(1500 * time.Millisecond) //testhygiene:ok the app rereads the stored settings once a second and a probe is itself counted by the throttle, so there is no probe to poll the reread with
+}
 
 // until polls f for the second the app takes to reread the stored settings, and then some.
 func until(t *testing.T, what string, f func() bool) {

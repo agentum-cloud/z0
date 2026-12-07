@@ -99,7 +99,7 @@ func TestTwoInstancesOnePostgreSQL(t *testing.T) {
 	pid := str(a.must(201, "ann", "POST", "/settings", `{"key":"shop.api.page","value":"40"}`), "id")
 	a.must(201, "ann", "POST", "/settings", `{"key":"shop.api.fixed","value":"9"}`)
 	waitPG(t, probeB, "40 5 10")
-	time.Sleep(1300 * time.Millisecond)
+	time.Sleep(1300 * time.Millisecond) //testhygiene:ok a "nothing changed" check: the app rereads the stored settings once a second (a root tunable this module cannot reach) and nothing signals a reread, so a poll period must pass
 	if got := probeB(); got != "40 5 10" {
 		t.Fatalf("a restart setting changed under a running instance: %s", got)
 	}
