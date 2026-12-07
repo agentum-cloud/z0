@@ -80,7 +80,7 @@ func (e *flowEngine) handler() Handler {
 		Name: fl.HandlerName,
 		Match: func(ctx context.Context, r Request) []string {
 			switch {
-			case r.Resource == fl.ResRun && (r.Op == OpCreate || r.Move == fl.MoveRetry || r.Move == fl.MoveCompensate): // a run is driven when it is made, and again when an operator retries or compensates it
+			case r.Resource == fl.ResRun && (r.Op == OpCreate || fl.Drives(r.Move)): // a run is driven when it is made, and again when an operator retries, resumes or compensates it
 				return []string{"run"}
 			case r.Resource == fl.ResRun || strings.HasPrefix(r.Resource, "flow_") || r.Resource == fl.ResFlow:
 				return nil // the engine's own resources start nothing and wake nothing
@@ -100,7 +100,7 @@ func (e *flowEngine) handler() Handler {
 			}
 			run := &flowRunner{e: e, ctx: ctx, api: tapped(api), id: ev.RecordID}
 			if ev.Resource == fl.ResRun {
-				if ev.Op != OpCreate && ev.Move != fl.MoveRetry && ev.Move != fl.MoveCompensate {
+				if ev.Op != OpCreate && !fl.Drives(ev.Move) {
 					return nil
 				}
 				return run.driveSafe()

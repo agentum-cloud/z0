@@ -38,11 +38,19 @@ const (
 	RunTerminated   = "terminated"
 )
 
-// The moves of a run an operator makes that the driver goes on from: it drives the run again after them.
+// The moves of a run an operator makes that the driver goes on from: it drives the run again after them. Pause is no such move (a paused run is
+// left as it is); it is named for the time it writes.
 const (
 	MoveRetry      = "retry"
 	MoveCompensate = "compensate"
+	MoveResume     = "resume"
+	MovePause      = "pause"
 )
+
+// Drives says a move of a run is one the driver goes on from.
+func Drives(move string) bool {
+	return move == MoveRetry || move == MoveCompensate || move == MoveResume
+}
 
 // The kinds of key a run's token carries (claim key): a forward call (the key run:step:try) and, for compensation, an undo.
 const (

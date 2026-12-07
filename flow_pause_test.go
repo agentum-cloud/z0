@@ -1,0 +1,529 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package z0
+
+import (
+	"net/http"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	fl "github.com/agentum-cloud/z0/internal/flow"
+	"github.com/agentum-cloud/z0/internal/outbox"
+)
+
+// quickOutbox makes the runner of the outbox look for rows every 20 milliseconds, so that a row that is due is delivered at once.
+func quickOutbox(t *testing.T) {
+	t.Helper()
+	old := tuneOutbox
+	tuneOutbox = func(r *outbox.Runner) { r.Poll = 20 * time.Millisecond }
+	t.Cleanup(func() { tuneOutbox = old })
+}
+
+// The pause and the resume of a run, also one that waits: a paused run sends nothing and settles nothing, and resume goes on from the rows.
+
+// waiting makes a run of a flow that waits for a refund (made here) to be paid, and answers both once the wait is made.
+func waiting(t *testing.T, w *flowWorld, timeout string) (rec, run string) {
+	t.Helper()
+	rec = w.refund(`{"amount":100}`)
+	_, run = w.waitOn(waitDef(paidUntil, timeout), rec)
+	eventually(t, "the run waits", func() bool { return w.waitStatus(run) == fl.WaitWaiting })
+	return rec, run
+}
+
+// mustMove asks the move of the run and fails the test when it is refused.
+func (w *flowWorld) mustMove(run, name string) {
+	w.t.Helper()
+	if code := w.move(run, name); code != 200 {
+		w.t.Fatalf("%s: %d", name, code)
+	}
+}
+
+// hideWakes makes the lookup of the waits of a written record (the wake) find none, so that only the run's own poll settles a wait.
+func hideWakes(t *testing.T) {
+	tap(t, func(next http.Handler, wr http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" && r.URL.Path == "/flow_waits" && r.URL.Query().Get("target_id") != "" {
+			wr.Header().Set("Content-Type", "application/json")
+			_, _ = wr.Write([]byte(`{"items":[]}`))
+			return
+		}
+		next.ServeHTTP(wr, r)
+	})
+}
+
+// TestPauseWhileWaiting: a run that waits is paused; the approval that comes meanwhile settles nothing (the wait stays waiting); resume settles it
+// from the stored state and the step after the wait is sent once.
+func TestPauseWhileWaiting(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		quickPoll(t)
+		quickOutbox(t)
+		w := newFlowWorld(t, mk)
+		rec, run := waiting(t, w, "1h")
+		w.mustMove(run, "pause")
+		if r := w.run(run); r["status"] != fl.RunPaused || r["paused_at"] == nil {
+			t.Fatalf("the paused run: %v", r)
+		}
+		w.pay(rec)
+		time.Sleep(600 * time.Millisecond) // the wake and several polls
+		if w.waitStatus(run) != fl.WaitWaiting || w.run(run)["status"] != fl.RunPaused || len(w.steps(run)) != 0 || w.effects() != 0 {
+			t.Fatalf("a paused run settled: the wait %v, the run %v, steps %v, %d effects", w.waits(run), w.run(run)["status"], w.steps(run), w.effects())
+		}
+		w.mustMove(run, "resume")
+		if r := w.run(run); r["paused_at"] != nil {
+			t.Errorf("resume keeps paused_at: %v", r["paused_at"])
+		}
+		if got := w.ends(run); got != fl.RunDone {
+			t.Fatalf("%s: %v %v", got, w.steps(run), w.waits(run))
+		}
+		if ws := w.waits(run); len(ws) != 1 || ws[0]["status"] != fl.WaitMatched || w.effects() != 1 {
+			t.Errorf("the wait %v, %d effects", ws, w.effects())
+		}
+	})
+}
+
+// TestPauseVsSend (witness pause_send_resume_once): a pause that commits before the send reaches the operation's transaction, while it is in it, or
+// after it, leaves the effect made once whatever the order: a send that meets the paused run is refused, kept as no answer, and sent again under the
+// same Idempotency-Key after resume.
+func TestPauseVsSend(t *testing.T) {
+	for _, c := range []struct {
+		at     string
+		before int // the effects while the run is paused
+		sends  int
+	}{{"before the operation", 0, 2}, {"after the operation", 1, 1}} {
+		t.Run(c.at, func(t *testing.T) {
+			onBothStores(t, func(t *testing.T, mk appMaker) {
+				quickPoll(t)
+				var mu sync.Mutex
+				var run string
+				var world *flowWorld
+				var fired bool
+				var keys []string
+				tap(t, func(next http.Handler, wr http.ResponseWriter, r *http.Request) {
+					if r.Method != "POST" || r.URL.Path != "/refunds" {
+						next.ServeHTTP(wr, r)
+						return
+					}
+					mu.Lock()
+					keys = append(keys, r.Header.Get("Idempotency-Key"))
+					first := !fired
+					fired = true
+					id, w := run, world
+					mu.Unlock()
+					if first && c.at == "before the operation" {
+						w.mustMove(id, "pause")
+					}
+					next.ServeHTTP(wr, r)
+					if first && c.at == "after the operation" {
+						w.mustMove(id, "pause")
+					}
+				})
+				w := newFlowWorld(t, mk)
+				rec := w.refund(`{"amount":100}`)
+				_, id := w.waitOn(waitDef(paidUntil, "1h"), rec)
+				mu.Lock()
+				run, world = id, w
+				mu.Unlock()
+				eventually(t, "the run waits", func() bool { return w.waitStatus(id) == fl.WaitWaiting })
+				w.pay(rec)
+				w.until(id, fl.RunPaused)
+				time.Sleep(600 * time.Millisecond)
+				if n := w.effects(); n != c.before {
+					t.Errorf("%d effects while paused, want %d", n, c.before)
+				}
+				rows := w.stepRows(id, "mk")
+				if len(rows) != 1 || (c.before == 0) != (rows[0]["outcome"] == nil) {
+					t.Errorf("the step row: %v", rows)
+				}
+				w.mustMove(id, "resume")
+				w.until(id, fl.RunDone)
+				if n := w.effects(); n != 1 {
+					t.Errorf("%d effects after resume", n)
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				if len(keys) != c.sends || keys[0] != id+":mk:1" || keys[len(keys)-1] != keys[0] {
+					t.Errorf("the keys of the sends: %v", keys)
+				}
+			})
+		})
+	}
+	t.Run("during the operation", func(t *testing.T) {
+		onBothStores(t, func(t *testing.T, mk appMaker) {
+			in, out := make(chan struct{}), make(chan struct{})
+			ledgerHold.Lock()
+			ledgerHold.in, ledgerHold.out = in, out
+			ledgerHold.Unlock()
+			t.Cleanup(func() { ledgerHold.Lock(); ledgerHold.in = nil; ledgerHold.Unlock() })
+			a, ts := mk(t, []Interface{Parked{}}, owned, withOpenFlowRules(), asAnnUnlessOwner)
+			w := &flowWorld{t: t, app: a, base: ts.URL}
+			fid, vid := w.flow("ledger", defOf(`{"stepId":"lg","operationId":"create_parked","requestBody":{"note":"hold"}}`))
+			activate(t, a, "", Parked{}, refundRows(fid))
+			run := w.start(fid, vid, "bob", "", "k1")
+			select {
+			case <-in:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the call did not reach its transaction")
+			}
+			done := make(chan int, 1)
+			go func() { done <- w.move(run, "pause") }()
+			var code int
+			blocked := false
+			select {
+			case code = <-done:
+			case <-time.After(700 * time.Millisecond):
+				blocked = true
+			}
+			if strings.HasSuffix(t.Name(), "postgres") && !blocked {
+				t.Errorf("the pause did not wait for the call that reads the run")
+			}
+			close(out)
+			if blocked {
+				code = <-done
+			}
+			if code != 200 {
+				t.Fatalf("pause: %d", code)
+			}
+			w.until(run, fl.RunPaused)
+			eventually(t, "the step is answered", func() bool { r := w.stepRows(run, "lg"); return len(r) == 1 && r[0]["status"] == fl.StepCompleted })
+			ledgers := func() int {
+				_, page := w.call("GET", "/parkeds", "")
+				items, _ := page["items"].([]any)
+				return len(items)
+			}
+			if n := ledgers(); n != 1 {
+				t.Errorf("%d ledgers while paused", n)
+			}
+			w.mustMove(run, "resume")
+			w.until(run, fl.RunDone)
+			if n := ledgers(); n != 1 {
+				t.Errorf("%d ledgers after resume", n)
+			}
+		})
+	})
+}
+
+// TestPauseVsTimer: the wake of an approval and the polls that come while the run is paused settle nothing, and the run's own row ends instead of
+// being asked again: after the one pending look, the driver reads the run no more.
+func TestPauseVsTimer(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		quickPoll(t)
+		quickOutbox(t)
+		was := flowPoll
+		flowPoll = 100 * time.Millisecond // a row that asked to be delivered again would be, within the window
+		t.Cleanup(func() { flowPoll = was })
+		var mu sync.Mutex
+		var run string
+		reads := 0
+		tap(t, func(next http.Handler, wr http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			if r.Method == "GET" && run != "" && r.URL.Path == "/flow_runs/"+run {
+				reads++
+			}
+			mu.Unlock()
+			next.ServeHTTP(wr, r)
+		})
+		w := newFlowWorld(t, mk)
+		rec, id := waiting(t, w, "1h")
+		mu.Lock()
+		run = id
+		mu.Unlock()
+		w.mustMove(id, "pause")
+		w.pay(rec) // a wake
+		time.Sleep(400 * time.Millisecond)
+		mu.Lock()
+		n0 := reads
+		mu.Unlock()
+		time.Sleep(600 * time.Millisecond) // six polls, had the row been asked again
+		mu.Lock()
+		n1 := reads
+		mu.Unlock()
+		if n1 != n0 {
+			t.Errorf("the run was read %d times more while paused", n1-n0)
+		}
+		if w.waitStatus(id) != fl.WaitWaiting || w.run(id)["status"] != fl.RunPaused || len(w.steps(id)) != 0 {
+			t.Errorf("the wait %v, the run %v, steps %v", w.waits(id), w.run(id)["status"], w.steps(id))
+		}
+	})
+}
+
+// TestResumePastDeadline: a wait whose deadline passed while the run was paused is not timed out by the pause: at resume the record decides, as it is
+// then. Not approved: timeout and the incident wait_timeout. Approved while paused: matched, whatever the clock says.
+func TestResumePastDeadline(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		approve bool
+		ends    string
+		wait    string
+	}{{"not approved", false, fl.RunIncident, fl.WaitTimeout}, {"approved while paused", true, fl.RunDone, fl.WaitMatched}} {
+		t.Run(c.name, func(t *testing.T) {
+			onBothStores(t, func(t *testing.T, mk appMaker) {
+				quickPoll(t)
+				w := newFlowWorld(t, mk)
+				rec, run := waiting(t, w, "1s")
+				w.mustMove(run, "pause")
+				if c.approve {
+					w.pay(rec)
+				}
+				time.Sleep(1300 * time.Millisecond)
+				if w.waitStatus(run) != fl.WaitWaiting || w.run(run)["status"] != fl.RunPaused {
+					t.Fatalf("the wait %v, the run %v", w.waits(run), w.run(run)["status"])
+				}
+				w.mustMove(run, "resume")
+				if got := w.ends(run); got != c.ends || w.waitStatus(run) != c.wait {
+					t.Fatalf("%s, the wait %v", got, w.waits(run))
+				}
+				if c.ends == fl.RunIncident && codeOf(w.steps(run)["approval"]) != fl.IncidentWaitTimeout {
+					t.Errorf("the steps %v", w.steps(run))
+				}
+			})
+		})
+	}
+}
+
+// TestResumeKeepsWaiting: a pause does not move the end of a wait (the owner's rule: the end is kept): after resume the wait goes on with the deadline
+// it had, and the run's own row looks again at min(deadline, now + P), so with a P longer than the wait the incident comes at the deadline.
+func TestResumeKeepsWaiting(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		flowWaitPollTest = 5 * time.Second
+		t.Cleanup(func() { flowWaitPollTest = 0 })
+		w := newFlowWorld(t, mk)
+		t0 := time.Now()
+		_, run := waiting(t, w, "2s")
+		d0 := w.waits(run)[0]["deadline"]
+		w.mustMove(run, "pause")
+		time.Sleep(500 * time.Millisecond)
+		w.mustMove(run, "resume")
+		if ws := w.waits(run); len(ws) != 1 || ws[0]["deadline"] != d0 || ws[0]["status"] != fl.WaitWaiting || w.run(run)["status"] != fl.RunRunning {
+			t.Fatalf("after resume: the waits %v (deadline was %v), the run %v", ws, d0, w.run(run)["status"])
+		}
+		if got := w.ends(run); got != fl.RunIncident || w.waitStatus(run) != fl.WaitTimeout {
+			t.Fatalf("%s, the wait %v", got, w.waits(run))
+		}
+		if d := time.Since(t0); d > 4*time.Second {
+			t.Errorf("the wait ended %v after it was made: its deadline was 2s, the poll is 5s", d)
+		}
+	})
+}
+
+// TestResumeAfterPollEnded: the poll row of the run ended while it was paused, and no wake finds the wait (the lookup of the wake finds none): resume
+// leaves a new row, which looks at the wait again, so the approval that comes after is settled within P.
+func TestResumeAfterPollEnded(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		flowWaitPollTest = 300 * time.Millisecond
+		t.Cleanup(func() { flowWaitPollTest = 0 })
+		quickOutbox(t)
+		hideWakes(t)
+		w := newFlowWorld(t, mk)
+		rec, run := waiting(t, w, "1h")
+		w.mustMove(run, "pause")
+		time.Sleep(time.Second) // the pending look is delivered and ended
+		w.mustMove(run, "resume")
+		time.Sleep(200 * time.Millisecond)
+		w.pay(rec)
+		if got := w.ends(run); got != fl.RunDone || w.effects() != 1 {
+			t.Fatalf("%s: %v %v, %d effects", got, w.steps(run), w.waits(run), w.effects())
+		}
+	})
+}
+
+// TestPauseKeepsDeadline: a pause and a resume write nothing to the wait: its deadline and its kind are what they were (a duration wait here).
+func TestPauseKeepsDeadline(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		quickPoll(t)
+		w := newFlowWorld(t, mk)
+		_, run := waiting(t, w, "1h")
+		before := w.waits(run)[0]
+		w.mustMove(run, "pause")
+		if now := w.waits(run)[0]; !reflect.DeepEqual(now, before) {
+			t.Errorf("the pause changed the wait: %v, was %v", now, before)
+		}
+		time.Sleep(300 * time.Millisecond)
+		w.mustMove(run, "resume")
+		time.Sleep(300 * time.Millisecond)
+		if now := w.waits(run)[0]; now["deadline"] != before["deadline"] || now["deadline_kind"] != fl.DeadlineDuration || now["version"] != before["version"] {
+			t.Errorf("the wait after resume: %v, was %v", now, before)
+		}
+	})
+}
+
+// TestResumeDueDelay: the delay of a run that came due while it was paused ends at resume (its timer is the instant of its row), and nothing was sent
+// while paused.
+func TestResumeDueDelay(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		fid, vid := w.flow("slow", defOf(delayed, mkStep))
+		w.rows(fid)
+		run := w.start(fid, vid, "bob", "", "k1")
+		eventually(t, "the delay starts", func() bool { return len(w.stepRows(run, "wait")) == 1 })
+		w.mustMove(run, "pause")
+		time.Sleep(1300 * time.Millisecond)
+		if w.run(run)["status"] != fl.RunPaused || w.effects() != 0 || w.stepRows(run, "wait")[0]["status"] != fl.StepActive {
+			t.Fatalf("a paused run went on: %v %v", w.run(run)["status"], w.steps(run))
+		}
+		w.mustMove(run, "resume")
+		if got := w.ends(run); got != fl.RunDone || w.effects() != 1 {
+			t.Fatalf("%s: %v, %d effects", got, w.steps(run), w.effects())
+		}
+	})
+}
+
+// TestTerminateFromPaused: terminate of a paused run that waits ends it and cancels its wait in the same write; neither a later approval nor a resume
+// changes anything.
+func TestTerminateFromPaused(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		quickPoll(t)
+		w := newFlowWorld(t, mk)
+		rec, run := waiting(t, w, "1h")
+		w.mustMove(run, "pause")
+		w.mustMove(run, "terminate")
+		if got, ws := w.run(run)["status"], w.waitStatus(run); got != fl.RunTerminated || ws != fl.WaitCancelled {
+			t.Fatalf("the run is %v, its wait %v", got, ws)
+		}
+		w.pay(rec)
+		if code := w.move(run, "resume"); code != 422 { // the hook refuses a status no move leads to: see TestPauseRefusedStates
+			t.Errorf("resume of a terminated run: %d", code)
+		}
+		time.Sleep(600 * time.Millisecond)
+		if got, ws := w.run(run)["status"], w.waitStatus(run); got != fl.RunTerminated || ws != fl.WaitCancelled || len(w.steps(run)) != 0 || w.effects() != 0 {
+			t.Errorf("a later approval changed the run %v, its wait %v, steps %v, effects %d", got, ws, w.steps(run), w.effects())
+		}
+	})
+}
+
+// TestCompensateFromPaused: compensate of a paused run that waits cancels its wait and undoes the steps before it once.
+func TestCompensateFromPaused(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		quickPoll(t)
+		calls, _ := tapDeletes(t, false)
+		w := newFlowWorld(t, mk)
+		_, run := flowAcrossWait(w)
+		eventually(t, "the run waits", func() bool { return w.waitStatus(run) == fl.WaitWaiting })
+		w.mustMove(run, "pause")
+		w.mustMove(run, "compensate")
+		if ws := w.waitStatus(run); ws != fl.WaitCancelled {
+			t.Fatalf("the wait is %v", ws)
+		}
+		w.until(run, fl.RunCompensated)
+		if got := calls(); len(got) != 1 || got[0].id != w.outputOf(run, "reserve") || w.liveRefunds(1) != 0 {
+			t.Errorf("the reservation was released %v times: %v", got, w.refunds())
+		}
+	})
+}
+
+// TestPausedIsLive: a paused run still holds the record of its flow: a second trigger makes no run; the record is free once the run is terminated.
+func TestPausedIsLive(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		quickPoll(t)
+		w := newFlowWorld(t, mk)
+		rec := w.refund(`{"amount":100}`)
+		fid, vid := w.flow("approve", waitDef(paidUntil, "1h"))
+		w.rows(fid)
+		in := map[string]any{"id": rec}
+		run := w.startIn(in, fid, vid, "bob", rec, "k1")
+		eventually(t, "the run waits", func() bool { return w.waitStatus(run) == fl.WaitWaiting })
+		w.mustMove(run, "pause")
+		if second := w.startIn(in, fid, vid, "bob", rec, "k2"); second != "" {
+			t.Fatalf("a second run for the record while the first is paused: %s", second)
+		}
+		w.mustMove(run, "terminate")
+		if third := w.startIn(in, fid, vid, "bob", rec, "k3"); third == "" {
+			t.Errorf("the record stays held by a terminated run")
+		}
+	})
+}
+
+// TestPauseResumeScopes: who may pause and who may resume are rows of the table of flow_runs, one for each move: with no row a move is 403. The
+// Hook of the run writes paused_at with the move, so the rule is asked for the move and for the plain patch it also is (core's rule for a move
+// that changes another field); a row that names the move names `patch` too.
+func TestPauseResumeScopes(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		w := newAuthWorld(t, mk)
+		fid, vid := w.flow("hold", defOf(`{"stepId":"hold","delay":"1h"}`))
+		run := w.start(fid, vid, "bob", "", "k1") // the engine makes it before the table of runs is narrowed
+		activate(t, w.app, "", flowRun{}, `[{"key":"reads","when":{"field":"$request.action","in":["get","list"]},"then":{"effect":"allow"}},`+
+			`{"key":"eve-pauses","when":{"all":[{"field":"$actor.id","eq":"eve"},{"field":"$request.action","in":["pause","patch"]}]},"then":{"effect":"allow"}},`+
+			`{"key":"carol-resumes","when":{"all":[{"field":"$actor.id","eq":"carol"},{"field":"$request.action","in":["resume","patch"]}]},"then":{"effect":"allow"}}]`)
+		move := func(who, name string) int {
+			code, _, _ := w.as(who, "POST", "/flow_runs/"+run+"/"+name, "", "If-Match", w.etag("/flow_runs/"+run))
+			return code
+		}
+		for _, c := range []struct {
+			who, move string
+			want      int
+		}{{"carol:person", "pause", 403}, {"eve:person", "pause", 200}, {"eve:person", "resume", 403}, {"carol:person", "resume", 200}} {
+			if got := move(c.who, c.move); got != c.want {
+				t.Errorf("%s asks %s: %d, want %d", c.who, c.move, got, c.want)
+			}
+		}
+	})
+}
+
+// TestPauseRefusedStates: a run that is not running is not paused, and a run that is not paused is not resumed, never a 409, and the run is as it
+// was. Where the write is no declared move (incident to paused) the Hook of the run refuses it, 422 hook_refused; where it is another declared move
+// (incident to running is retry) the route's own check does, 400 invalid_record with the fault move_refused.
+func TestPauseRefusedStates(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		paid := w.paidRefund()
+		inc, incV := w.flow("inc", defOf(refused(paid)))
+		w.rows(inc)
+		dn, dnV := w.flow("dn", defOf(delayed))
+		ps, psV := w.flow("ps", defOf(`{"stepId":"hold","delay":"1h"}`))
+		incident, done, paused := w.start(inc, incV, "bob", "", "k1"), w.start(dn, dnV, "bob", "", "k2"), w.start(ps, psV, "bob", "", "k3")
+		if got := w.ends(incident); got != fl.RunIncident {
+			t.Fatalf("%s: %v", got, w.steps(incident))
+		}
+		if got := w.ends(done); got != fl.RunDone {
+			t.Fatalf("%s: %v", got, w.steps(done))
+		}
+		w.mustMove(paused, "pause")
+		for _, c := range []struct {
+			run, move string
+			code      int
+			text      string
+		}{
+			{incident, "pause", 422, `"code":"hook_refused"`}, {done, "pause", 422, `"code":"hook_refused"`}, {paused, "pause", 422, `"code":"hook_refused"`},
+			{incident, "resume", 400, `"code":"move_refused"`}, {done, "resume", 422, `"code":"hook_refused"`},
+		} {
+			was := w.run(c.run)["status"]
+			code, _, b := hdo(t, "POST", w.base+"/flow_runs/"+c.run+"/"+c.move, "", "If-Match", w.etag("/flow_runs/"+c.run))
+			if code != c.code || !strings.Contains(b, c.text) || w.run(c.run)["status"] != was {
+				t.Errorf("%s of a run %v: %d %s", c.move, was, code, b)
+			}
+		}
+	})
+}
+
+// TestResumeKeepsTheRunsChain: who resumes is never in the run: the run's calls are the flow's account through the chain of its starter. An agent that
+// resumes a run a person started does not make a row `$actor.via has bot` fire on its calls; the agent that started the run still does, whoever resumes.
+func TestResumeKeepsTheRunsChain(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		quickPoll(t)
+		quickOutbox(t)
+		for _, c := range []struct{ maker, mover, ends string }{{"ann:person", "ann:agent:bot", fl.RunDone}, {"ann:agent:bot", "ann:person", fl.RunIncident}} {
+			w := newAuthWorld(t, mk)
+			pays := tapPays(t)
+			fid, _ := w.setUp(cbDef(cbWait, cbPay), noBotPays)
+			rec := w.chargeback(c.maker, 150)
+			run := w.theRun(fid)
+			w.parked(run)
+			for _, name := range []string{"pause", "resume"} {
+				if code, _, b := w.as(c.mover, "POST", "/flow_runs/"+run+"/"+name, "", "If-Match", w.etag("/flow_runs/"+run)); code != 200 {
+					t.Fatalf("%s by %s: %d %s", name, c.mover, code, b)
+				}
+				if name == "pause" {
+					if code, _, b := w.approve("carol:person", rec, ""); code != 200 {
+						t.Fatalf("approve: %d %s", code, b)
+					}
+					time.Sleep(400 * time.Millisecond) // the poll row of the run is delivered and ended: only the resume can drive it
+				}
+			}
+			if got := w.ends(run); got != c.ends || (c.ends == fl.RunIncident) != (pays.count() == 0) {
+				t.Errorf("%s starts, %s resumes: the run is %s (want %s), %d pays: %v", c.maker, c.mover, got, c.ends, pays.count(), w.steps(run))
+			}
+		}
+	})
+}

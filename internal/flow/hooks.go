@@ -151,12 +151,16 @@ func engineMove(ctx context.Context, req model.Request, rec map[string]any) erro
 	return nil
 }
 
-// moveRun is what a client's move of a run does besides its status: retry adds one to the try (the rows the engine makes next are the next try),
-// terminate and compensate cancel the waits of the run in the same transaction (a write of the Hook, judged as a step of the move), and no other
-// move changes the try.
+// moveRun is what a client's move of a run does besides its status: pause writes the database's time of the pause, and any move that leaves
+// paused clears it; retry adds one to the try (the rows the engine makes next are the next try), terminate and compensate cancel the waits of the
+// run in the same transaction (a write of the Hook, judged as a step of the move), and no other move changes the try. A wait's deadline is never
+// written by a pause or a resume: a run that waits keeps the end it had.
 func moveRun(ctx context.Context, req model.Request, rec map[string]any) error {
 	next := json.Number(strconv.FormatInt(intOf(req.Old["try"])+1, 10)) // a whole number in the Record form
+	rec["paused_at"] = nil
 	switch req.Move {
+	case MovePause:
+		rec["paused_at"] = model.TimeText(req.At)
 	case MoveRetry:
 		if req.Old["planned"] == true {
 			return model.FieldError{Field: "/status", Code: "compensating", Detail: "a run that began to compensate goes on by compensate, never forward"}
