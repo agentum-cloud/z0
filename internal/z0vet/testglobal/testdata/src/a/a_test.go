@@ -34,3 +34,16 @@ func TestSeams(t *testing.T) {
 		tap = nil // want `tap is assigned by a test and read by code of its package`
 	})
 }
+
+// The variables below are declared here because analysistest drops a diagnostic that the pass with the test files reports in a non-test
+// file; under go vet the pass reports it where the variable is declared, in either.
+
+var serialUnused int // testglobal:serial no test changes it // want `serialUnused carries a marker`
+
+// guarded by mu
+var guardedUnused int // want `guardedUnused carries a marker`
+
+// ExportedMarked may be changed by a test of another package: not reported.
+//
+// testglobal:serial an external test sets it
+var ExportedMarked int

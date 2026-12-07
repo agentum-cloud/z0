@@ -73,6 +73,7 @@ func run(pass *analysis.Pass) (any, error) {
 	if _, ok := allowedPkgs[strings.TrimSuffix(pass.Pkg.Path(), "_test")]; ok {
 		return nil, nil
 	}
+	stale(pass)
 	for _, f := range pass.Files {
 		if strings.HasSuffix(pass.Fset.File(f.Pos()).Name(), "_test.go") {
 			continue
@@ -92,6 +93,38 @@ func run(pass *analysis.Pass) (any, error) {
 		}
 	}
 	return nil, nil
+}
+
+// splitKey splits the key of allowedFuncs ("path.Func" or "path.Type.Func") into the package path and "Func" or "Type.Func".
+func splitKey(key string) (pkg, fn string) {
+	i := strings.LastIndex(key, "/") + 1
+	j := strings.Index(key[i:], ".")
+	if j < 0 {
+		return key, ""
+	}
+	return key[:i+j], key[i+j+1:]
+}
+
+// stale reports, at the package clause, each entry of allowedFuncs for this package that names no function or method of it: an exception
+// that matches nothing (the function was renamed or deleted) would otherwise let a later call of the same name through unseen.
+func stale(pass *analysis.Pass) {
+	for key := range allowedFuncs {
+		pkg, fn := splitKey(key)
+		if pkg != pass.Pkg.Path() || len(pass.Files) == 0 {
+			continue
+		}
+		var obj types.Object
+		if typ, name, ok := strings.Cut(fn, "."); ok {
+			if tn, ok := pass.Pkg.Scope().Lookup(typ).(*types.TypeName); ok {
+				obj, _, _ = types.LookupFieldOrMethod(types.NewPointer(tn.Type()), true, pass.Pkg, name)
+			}
+		} else {
+			obj = pass.Pkg.Scope().Lookup(fn)
+		}
+		if _, ok := obj.(*types.Func); !ok {
+			pass.Reportf(pass.Files[0].Package, "allowedFuncs entry %q names no function of this package: it matches nothing, delete it or correct its name (%s)", key, allowedFuncs[key])
+		}
+	}
 }
 
 // funcKey is "package.Func" or "package.Type.Func".

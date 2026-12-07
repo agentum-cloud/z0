@@ -58,10 +58,12 @@ func run(pass *analysis.Pass) (any, error) {
 			pass.ExportObjectFact(v, &readByCode{At: pass.Fset.Position(at).String()})
 		}
 	}
+	changed, hasTests := map[*types.Var]bool{}, false
 	for _, f := range pass.Files {
 		if !isTest(pass, f) {
 			continue
 		}
+		hasTests = true
 		for _, d := range f.Decls {
 			fd, ok := d.(*ast.FuncDecl)
 			if !ok || (fd.Recv == nil && (fd.Name.Name == "init" || fd.Name.Name == "TestMain")) {
@@ -69,10 +71,20 @@ func run(pass *analysis.Pass) (any, error) {
 			}
 			ast.Inspect(fd, func(n ast.Node) bool {
 				for _, w := range changes(pass, n) {
+					changed[w.v] = true
 					report(pass, w, reads, docs)
 				}
 				return true
 			})
+		}
+	}
+	// a marker is an exception: one on a variable that no test of the package changes matches nothing (an exported variable may be
+	// changed by a test of another package, and a pass without test files cannot tell)
+	if hasTests {
+		for v, doc := range docs {
+			if !v.Exported() && !changed[v] && (serial.MatchString(doc) || guardedBy.MatchString(doc)) {
+				pass.Reportf(v.Pos(), "%s carries a marker (\"testglobal:serial\" or \"guarded by\") but no test of this package changes it: the marker matches nothing, delete it", v.Name())
+			}
 		}
 	}
 	return nil, nil

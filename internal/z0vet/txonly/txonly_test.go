@@ -4,6 +4,9 @@
 package txonly
 
 import (
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"golang.org/x/tools/go/analysis/analysistest"
@@ -33,4 +36,35 @@ func TestAllowedPackage(t *testing.T) {
 	allowedPkgs["allowed"] = "test: a package that is not the library"
 	t.Cleanup(func() { delete(allowedPkgs, "allowed") })
 	analysistest.Run(t, analysistest.TestData(), Analyzer, "allowed")
+}
+
+// TestStaleException: an entry of allowedFuncs that names no function of its package (the function was renamed or deleted) is reported
+// at the package clause; one that names a function that exists is not.
+func TestStaleException(t *testing.T) {
+	for _, k := range []string{"stale.gone", "stale.store.gone", "stale.nothere.m", "stale.present", "stale.store.here"} {
+		allowedFuncs[k] = "test"
+		t.Cleanup(func() { delete(allowedFuncs, k) })
+	}
+	analysistest.Run(t, analysistest.TestData(), Analyzer, "stale")
+}
+
+// TestExceptionsNameExistingPackages: every package of the two tables of z0's own is a directory of the repository (a read of the file
+// system: the analyzer only sees the packages it is run on, so a package that was moved cannot be found by it).
+func TestExceptionsNameExistingPackages(t *testing.T) {
+	check := func(table, key, pkg string) {
+		dir, ok := strings.CutPrefix(pkg, z0Module+"/")
+		if !ok {
+			return // an entry of a test
+		}
+		if st, err := os.Stat(filepath.Join("..", "..", "..", filepath.FromSlash(dir))); err != nil || !st.IsDir() {
+			t.Errorf("%s: %q names a package that is not a directory of the repository", table, key)
+		}
+	}
+	for k := range allowedFuncs {
+		pkg, _ := splitKey(k)
+		check("allowedFuncs", k, pkg)
+	}
+	for k := range allowedPkgs {
+		check("allowedPkgs", k, k)
+	}
 }
