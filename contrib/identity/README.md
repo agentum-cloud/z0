@@ -20,7 +20,7 @@ z0.Run(append(schema.All, id.Resources()...), append(id.Options(),
 ## Install the tables
 
 The module keeps its tables in the schema `identity` (z0 compares the schema `public` only). `identity.Migrations()` is an
-`fs.FS` with the SQL files (twenty seven, from 20261129000000 to 20261218000000). Copy them into your migration directory under names that sort **after** the
+`fs.FS` with the SQL files (thirty six, from 20261129000000 to 20261220000000). Copy them into your migration directory under names that sort **after** the
 migration that creates `users` and `api_keys` and in the order of their dates (rename them when your migration is newer), then run `migrate hash`;
 `examples/identity/z0/migrations` is a directory made that way. The tables:
 
@@ -40,7 +40,10 @@ identity.recovery   (user_id uuid, digest bytea, used_at, PRIMARY KEY (user_id, 
 ```
 
 The files need the table `api_keys` as well as `users`, which z0 makes from the resource `APIKey` the way it makes `users` (`migrate diff`): put both
-of those migrations before the module's files.
+of those migrations before the module's files. A database that already holds keys is the one exception: apply
+`20261220000000_identity_key_digest_column.sql` BEFORE `migrate diff` (the columns `status` and `digest` of `api_keys` it adds are the ones diff would
+add, so diff then finds nothing); diff first writes a `NOT NULL` column and a unique index that PostgreSQL refuses on the rows that exist
+(docs/identity.md, "Upgrading to the key digest column").
 
 `New` checks that the tables exist and refuses to start when they do not.
 
@@ -136,7 +139,7 @@ logout, a reuse alarm) does **not** revoke the key. Delete the key to stop it.
 
 The keys are the resource `APIKey` (`/api_keys`, the explorer is its UI): under the usual rows of `api_key` a user reads and lists their **own**, and renames (`name`) and deletes them with a token that has the scope `identity:keys` (a key with only `notes:read` cannot change its owner's keys: 403); with no policy the resource is closed; the
 API creates none, changes nothing else and restores none, so a deleted key stays deleted. `scopes` and `audience` are lists separated by
-spaces. The key and its digest are in no column of it (the digest is in `identity.key_digest`).
+spaces. The key itself is in no column of it (the column `digest` is its hex SHA-256).
 
 **The tables an app writes** (given with `z0.WithSeed`; with none, `user`, `api_key` and `oauth_grant` are closed). `testdata/tables.json`
 is a whole example, started by a test: `user` `own-record` (a user reads their own record); `api_key` with the input `keys` (a count of the

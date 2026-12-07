@@ -44,11 +44,24 @@ func TestAKeyMintedBeforeTheDigestColumnStillVerifies(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), keyDigestMigration) {
 		t.Fatalf("New on the database before the migration: %v", err)
 	}
+	if !strings.Contains(err.Error(), "BEFORE z0 migrate diff") { // the message names the order
+		t.Errorf("the refusal does not say to apply the file before migrate diff: %v", err)
+	}
+	// the order the docs forbid: what `migrate diff` writes for the two columns fails on the keys that exist, so the file goes first
+	for _, stmt := range []string{`ALTER TABLE api_keys ADD COLUMN status text NOT NULL`, `CREATE UNIQUE INDEX api_keys_digest_key ON api_keys (digest) WHERE (deleted_at IS NULL)`} {
+		if _, err := pool.Exec(ctx, stmt); err == nil {
+			t.Fatalf("%q works on a database that holds keys: the file needs no order before diff", stmt)
+		}
+	}
 	sql, err := migrations.ReadFile("migrations/" + keyDigestMigration)
 	if err != nil {
 		t.Fatal(err)
 	}
 	exec(t, pool, string(sql))
+	// the columns are the ones diff writes (status NOT NULL, digest nullable), so diff has nothing left to add
+	if n := count(t, pool, `SELECT count(*) FROM information_schema.columns WHERE table_name = 'api_keys' AND ((column_name = 'status' AND is_nullable = 'NO') OR (column_name = 'digest' AND is_nullable = 'YES'))`); n != 2 {
+		t.Errorf("after the file the columns status and digest are not as diff writes them: %d of 2", n)
+	}
 
 	m := tokModule(t, pool)
 	for key, kind := range map[string]z0.Kind{agent: z0.KindAgent, service: z0.KindService} {

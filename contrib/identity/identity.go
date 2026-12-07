@@ -114,7 +114,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 		return nil, errors.New("identity: the column public.api_keys.kind does not exist: run z0 migrate diff and apply it (the resource APIKey has a field kind)")
 	}
 	if !keyDigest {
-		return nil, errors.New("identity: the keys are still in identity.key_digest: apply " + keyDigestMigration + " of identity.Migrations() (after z0 migrate diff has added api_keys.status and the unique index of api_keys.digest)")
+		return nil, errors.New("identity: the keys are still in identity.key_digest: apply " + keyDigestMigration + " of identity.Migrations() BEFORE z0 migrate diff writes api_keys.status and the unique index of api_keys.digest (diff first fails on the keys that exist; for a new database, after)")
 	}
 	if len(opt.previousKEKs) > 0 && (!isKEK(opt.kek) || slices.ContainsFunc(opt.previousKEKs, notKEK)) {
 		return nil, errors.New("identity: WithPreviousKeyEncryptionKeys needs WithKeyEncryptionKey, and every key is 32 bytes")

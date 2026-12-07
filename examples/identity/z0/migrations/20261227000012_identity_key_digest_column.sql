@@ -1,9 +1,11 @@
 -- The digest of a key is the column api_keys.digest, a Digest field of z0: the lowercase hex of the SHA-256 of the whole key (prefix
 -- included), NULL while the key is pending, unique among the keys not deleted. This file moves what identity.key_digest held into it
 -- and drops that table, so every key that exists still verifies; the status of a key that has a digest is `active`, any other is `pending`
--- (it never verified: z0 retires it after 24 hours). The columns and the index are the ones `z0 migrate diff` writes for APIKey, so the file
--- works before it (an upgrade) and after it (a new database) and `migrate diff` finds nothing to add once it is applied.
--- Apply it after the migration that adds the columns of api_keys. The release before it cannot verify a key once it is applied.
+-- (it never verified: z0 retires it after 24 hours). The columns and the index are the ones `z0 migrate diff` writes for APIKey, so once
+-- this file is in the directory `migrate diff` finds nothing to add for api_keys.
+-- A database that holds keys: apply this file BEFORE `migrate diff` (diff first writes a NOT NULL column and a unique index that PostgreSQL
+-- refuses on the rows that exist). A new database has no keys, so it goes after `migrate diff` and the migrations that make api_keys. Apply it once. The release before it
+-- cannot verify a key once it is applied.
 ALTER TABLE public.api_keys ALTER COLUMN digest DROP NOT NULL, ALTER COLUMN prefix DROP NOT NULL;
 ALTER TABLE public.api_keys ADD COLUMN IF NOT EXISTS status text;
 
