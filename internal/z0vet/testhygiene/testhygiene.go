@@ -9,14 +9,15 @@
 //   - time.Sleep of a constant of one second or more: a wait for a time, not for a condition, that is too short under load and a second
 //     lost on an idle machine. Wait for the condition with a deadline (poll, a channel, the context of the test).
 //
-// A call whose line, or the line above, holds `//testhygiene:ok <reason>` is not reported: the code under test reads the environment by design
-// (one test for a variable), and the reason says so.
+// A call whose line ends in `//testhygiene:ok <reason>`, or whose line above holds only that comment, is not reported: the code under test
+// reads the environment by design (one test for a variable), and the reason says so.
 //
 // There is no suggested fix: replacing a Setenv means passing the value in, and replacing a Sleep means knowing the condition, which only
 // the author of the test knows. bin/check runs this analyzer in the failing go vet call of z0vet().
 package testhygiene
 
 import (
+	"bytes"
 	"go/ast"
 	"go/constant"
 	"go/token"
@@ -45,13 +46,16 @@ func run(pass *analysis.Pass) (any, error) {
 		if !strings.HasSuffix(pass.Fset.File(f.Pos()).Name(), "_test.go") {
 			continue
 		}
-		marked := markedLines(pass.Fset, f)
+		marked, err := markedLines(pass, f)
+		if err != nil {
+			return nil, err
+		}
 		ast.Inspect(f, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
 			if !ok {
 				return true
 			}
-			if line := pass.Fset.Position(call.Pos()).Line; marked[line] || marked[line-1] {
+			if line := pass.Fset.Position(call.Pos()).Line; marked[line] != nil || marked[line-1] != nil && marked[line-1].own {
 				return true
 			}
 			sel, ok := call.Fun.(*ast.SelectorExpr)
@@ -85,21 +89,33 @@ func run(pass *analysis.Pass) (any, error) {
 	return nil, nil
 }
 
-// marker is the comment that keeps a call out of the report, on its line or the line above: the code under test reads the environment (or
-// waits for a wall-clock time) by design, and the reason follows. A marker with no reason does not count.
+// marker is the comment that keeps a call out of the report: the code under test reads the environment (or waits for a wall-clock time) by
+// design, and the reason follows. A marker after code covers the call on its own line; a marker alone on its line covers the next line too.
+// A marker with no reason does not count.
 const marker = "//testhygiene:ok "
 
-// markedLines is the lines of f that carry a marker with a reason.
-func markedLines(fset *token.FileSet, f *ast.File) map[int]bool {
-	lines := map[int]bool{}
+// mark is one marker: own is true when nothing but blanks comes before it on its line.
+type mark struct{ own bool }
+
+// markedLines is the markers of f with a reason, by line.
+func markedLines(pass *analysis.Pass, f *ast.File) (map[int]*mark, error) {
+	lines := map[int]*mark{}
 	for _, g := range f.Comments {
 		for _, c := range g.List {
-			if rest, ok := strings.CutPrefix(c.Text, marker); ok && strings.TrimSpace(rest) != "" {
-				lines[fset.Position(c.Pos()).Line] = true
+			if rest, ok := strings.CutPrefix(c.Text, marker); !ok || strings.TrimSpace(rest) == "" {
+				continue
 			}
+			file := pass.Fset.File(c.Pos())
+			src, err := pass.ReadFile(file.Name())
+			if err != nil {
+				return nil, err
+			}
+			line := file.Line(c.Pos())
+			before := src[file.Offset(file.LineStart(line)):file.Offset(c.Pos())]
+			lines[line] = &mark{own: len(bytes.TrimSpace(before)) == 0}
 		}
 	}
-	return lines
+	return lines, nil
 }
 
 type sleep struct {
