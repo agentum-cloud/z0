@@ -46,7 +46,7 @@ func planning(ctx context.Context, req model.Request, rec map[string]any) error 
 	for _, s := range steps {
 		calls[s.ID] = s.Operation != ""
 	}
-	rows, err := rd.List(ResStep, model.MaxLimit, model.CondEq("flow_run_id", versionlife.Str(req.Old, "id")))
+	rows, err := allSteps(rd, versionlife.Str(req.Old, "id"))
 	if err != nil {
 		return err
 	}
@@ -71,6 +71,34 @@ func planning(ctx context.Context, req model.Request, rec map[string]any) error 
 	}
 	rec["plan"] = plan
 	return nil
+}
+
+// allSteps are every row of the steps of a run, a page at a time: oldest first, the next page from the time of the last row (an id has no order).
+// A full page that holds no row not seen yet is an error, never a list that is cut short and acted on.
+func allSteps(rd model.Reader, run string) ([]map[string]any, error) {
+	var out []map[string]any
+	seen := map[string]bool{}
+	conds := []model.Cond{model.CondEq("flow_run_id", run)}
+	for {
+		page, err := rd.List(ResStep, model.MaxLimit, conds...)
+		if err != nil {
+			return nil, err
+		}
+		fresh := 0
+		for _, r := range page {
+			if id := versionlife.Str(r, "id"); !seen[id] {
+				seen[id], fresh = true, fresh+1
+				out = append(out, r)
+			}
+		}
+		if len(page) < model.MaxLimit {
+			return out, nil
+		}
+		if fresh == 0 {
+			return nil, model.FieldError{Field: "/planned", Code: "too_many_steps", Detail: "a page of rows made in one instant: the steps of the run cannot be read in full"}
+		}
+		conds = []model.Cond{model.CondEq("flow_run_id", run), model.CondCmp("created_at", model.Gte, page[len(page)-1]["created_at"])}
+	}
 }
 
 // unknownOutcome says a step row was failed with the code of a send whose answer never came (past the window of its key).

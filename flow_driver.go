@@ -317,19 +317,23 @@ func (r *flowRunner) get(path string) (map[string]any, string, bool) {
 
 // rows are the steps of the run by node: the latest try of each.
 func (r *flowRunner) rows() (map[string]map[string]any, bool) {
-	page, _, ok := r.get("/flow_steps?limit=200&flow_run_id=" + url.QueryEscape(r.id))
-	if !ok {
-		return nil, false
-	}
 	out := map[string]map[string]any{}
-	items, _ := page["items"].([]any)
-	for _, x := range items {
-		m, _ := x.(map[string]any)
-		if n := flowStr(m, "node"); m != nil && (out[n] == nil || tryOf(m) > tryOf(out[n])) {
-			out[n] = m
+	for cursor := ""; ; { // every page: the rows grow with each retry and each undo, and a list cut short is never acted on
+		page, _, ok := r.get("/flow_steps?limit=200&flow_run_id=" + url.QueryEscape(r.id) + "&cursor=" + url.QueryEscape(cursor))
+		if !ok {
+			return nil, false
+		}
+		items, _ := page["items"].([]any)
+		for _, x := range items {
+			m, _ := x.(map[string]any)
+			if n := flowStr(m, "node"); m != nil && (out[n] == nil || tryOf(m) > tryOf(out[n])) {
+				out[n] = m
+			}
+		}
+		if cursor = flowStr(page, "next"); cursor == "" {
+			return out, true
 		}
 	}
-	return out, true
 }
 
 func tryOf(m map[string]any) int {

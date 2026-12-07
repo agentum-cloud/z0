@@ -340,6 +340,108 @@ func TestCompensateRefusedWhileOutcomeUnknown(t *testing.T) {
 	})
 }
 
+// stepCount is the number of rows the run has, read a page at a time.
+func (w *flowWorld) stepCount(run string) (n int) {
+	w.t.Helper()
+	for cursor := ""; ; {
+		_, page := w.call("GET", "/flow_steps?limit=200&flow_run_id="+run+"&cursor="+cursor, "")
+		items, _ := page["items"].([]any)
+		n += len(items)
+		if cursor, _ = page["next"].(string); cursor == "" {
+			return n
+		}
+	}
+}
+
+// TestCompensateWithMoreThanAPageOfRows: a run of 100 steps whose undo is refused twice has 201 rows (100 forward, 99 undone and 2 refused undos): more
+// than the 200 a page holds. The driver and the plan read all of them, so the compensation ends compensated, each effect is undone once, and none is made again.
+func TestCompensateWithMoreThanAPageOfRows(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		quickOutbox(t)
+		calls, allow := tapDeletes(t, true)
+		w := newFlowWorld(t, mk)
+		var steps []string
+		for i := 1; i <= 99; i++ {
+			steps = append(steps, reserve("s"+strconv.Itoa(1000+i), 1))
+		}
+		run := w.incidentAfter(steps...)
+		long := func(what string, f func() bool) {
+			t.Helper()
+			for range 2400 {
+				if f() {
+					return
+				}
+				time.Sleep(25 * time.Millisecond)
+			}
+			t.Fatalf("never: %s", what)
+		}
+		for _, n := range []int{2, 3} { // the first undo is refused under try 2, and under try 3
+			if code := w.move(run, "compensate"); code != 200 {
+				t.Fatalf("compensate: %d", code)
+			}
+			long("the refused undo is an incident", func() bool { r := w.run(run); return r["try"] == float64(n) && r["status"] == fl.RunIncident && r["planned"] == true })
+		}
+		allow()
+		if code := w.move(run, "compensate"); code != 200 {
+			t.Fatalf("compensate: %d", code)
+		}
+		long("the run is compensated", func() bool { return w.run(run)["status"] == fl.RunCompensated })
+		if n := w.stepCount(run); n != 201 {
+			t.Errorf("the run has %d rows, want 201", n)
+		}
+		if got := calls(); len(got) != 101 {
+			t.Errorf("%d undo calls, want 101 (99, and the first refused twice)", len(got))
+		}
+		if left := w.refunds(); len(left) != 1 {
+			t.Errorf("%d refunds are left, want the paid one only", len(left))
+		}
+	})
+}
+
+// TestPlanSeesTheRowsPastTheFirstPage: a step refused 200 times (a retry makes a row each) and then completed has 200 failed rows before its completed
+// one, which is on the second page. The plan reads the second page, so the step is undone; a plan made from the first page alone would leave it done.
+func TestPlanSeesTheRowsPastTheFirstPage(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		quickOutbox(t)
+		var keys []string
+		allow := refuseSends(t, &keys)
+		w := newFlowWorld(t, mk)
+		run := w.incidentAfter(reserve("a", 1)) // refused: try 1
+		long := func(what string, f func() bool) {
+			t.Helper()
+			for range 2400 {
+				if f() {
+					return
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			t.Fatalf("never: %s", what)
+		}
+		retry := func(try int) {
+			t.Helper()
+			if code := w.move(run, "retry"); code != 200 {
+				t.Fatalf("retry: %d", code)
+			}
+			long("an incident at the new try", func() bool { r := w.run(run); return r["try"] == float64(try) && r["status"] == fl.RunIncident })
+		}
+		for try := 2; try <= 200; try++ {
+			retry(try)
+		}
+		allow()
+		retry(201) // a completes, the step after it is refused: 202 rows, the completed one the 201st
+		if n := w.stepCount(run); n != 202 {
+			t.Fatalf("the run has %d rows, want 202", n)
+		}
+		if code := w.move(run, "compensate"); code != 200 {
+			t.Fatalf("compensate: %d", code)
+		}
+		long("the run is compensated", func() bool { return w.run(run)["status"] == fl.RunCompensated })
+		if plan := w.run(run)["plan"]; !reflect.DeepEqual(plan, []any{"a"}) || w.liveRefunds(1) != 0 {
+			t.Errorf("the plan %v, refunds %v: the step that completed was left out", plan, w.refunds())
+		}
+	})
+}
+
 // flowAcrossWait is a flow of the trial scenario 17: reserve, wait for the refund of the input to be paid, then a step the api refuses.
 func flowAcrossWait(w *flowWorld, extra ...string) (rec, run string) {
 	paid := w.paidRefund()
