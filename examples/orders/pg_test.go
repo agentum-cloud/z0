@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // TestMain lets the test binary print the DDL of the app: the database of a test is made from it, as a team makes theirs.
@@ -21,9 +22,9 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// database makes a database of its own on the PostgreSQL of Z0_TEST_PG with the tables of the app, points
-// DATABASE_URL at it, and drops it with the test; the test is skipped when none answers.
-func database(t *testing.T) {
+// database makes a database of its own on the PostgreSQL of Z0_TEST_PG with the tables of the app, returns the pool of the app
+// of the test (z0.WithPool), and drops it with the test; the test is skipped when none answers.
+func database(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	dsn := os.Getenv("Z0_TEST_PG")
 	if dsn == "" {
@@ -67,6 +68,10 @@ func database(t *testing.T) {
 	if _, err := c.Exec(ctx, string(ddl)); err != nil {
 		t.Fatalf("apply the ddl: %v", err)
 	}
-	t.Setenv("Z0_STORE", "")
-	t.Setenv("DATABASE_URL", u.String())
+	pool, err := pgxpool.New(ctx, u.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close) // after the app closes, which leaves the pool open
+	return pool
 }

@@ -11,6 +11,11 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
+// env is the environment a test gives options (its getenv); a name it lacks is empty.
+type env map[string]string
+
+func (e env) get(k string) string { return e[k] }
+
 // trial is the app main serves (the same options()), with ORDERS_DEV_LOGIN set or not; do sends a request as a bearer token ("" for none).
 type trial struct {
 	t   *testing.T
@@ -19,10 +24,8 @@ type trial struct {
 
 func newTrial(t *testing.T, login string) trial {
 	t.Helper()
-	database(t)
-	t.Setenv("ORDERS_DEV_LOGIN", login)
-	t.Setenv("Z0_LISTEN", "")
-	opts, err := options()
+	pool := database(t)
+	opts, err := options(env{"ORDERS_DEV_LOGIN": login}.get)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,7 +33,7 @@ func newTrial(t *testing.T, login string) trial {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app, err := z0.New(schemas, opts...)
+	app, err := z0.New(schemas, append(opts, z0.WithPool(pool))...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,14 +106,10 @@ func TestTheTrialLoginRefusesToStartBeyondLoopback(t *testing.T) {
 			t.Errorf("Z0_LISTEN=%q: %v", listen, err)
 		}
 	}
-	t.Setenv("ORDERS_DEV_LOGIN", "1")
-	t.Setenv("Z0_LISTEN", "0.0.0.0:8080")
-	if _, err := options(); err == nil || !strings.Contains(err.Error(), "loopback") {
+	if _, err := options(env{"ORDERS_DEV_LOGIN": "1", "Z0_LISTEN": "0.0.0.0:8080"}.get); err == nil || !strings.Contains(err.Error(), "loopback") {
 		t.Errorf("options with a public address: %v", err)
 	}
-	t.Setenv("Z0_LISTEN", "")
-	t.Setenv("Z0_STORE", "memory")
-	if _, err := options(); err == nil || !strings.Contains(err.Error(), "memory store") {
+	if _, err := options(env{"ORDERS_DEV_LOGIN": "1", "Z0_STORE": "memory"}.get); err == nil || !strings.Contains(err.Error(), "memory store") {
 		t.Errorf("options on the memory store: %v", err)
 	}
 }

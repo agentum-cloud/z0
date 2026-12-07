@@ -185,12 +185,12 @@ func scenario(t *testing.T, base string) []string {
 // newApp is the app the golden runs against.
 func newApp(t *testing.T) string {
 	t.Helper()
-	database(t)
+	pool := database(t)
 	schemas, opts, err := engine()
 	if err != nil {
 		t.Fatal(err)
 	}
-	app, err := z0.New(schemas, append(opts, z0.WithAuth(aud, verify, "https://idp.test"))...)
+	app, err := z0.New(schemas, append(opts, z0.WithPool(pool), z0.WithAuth(aud, verify, "https://idp.test"))...)
 	if err != nil {
 		t.Fatal(err)
 	}

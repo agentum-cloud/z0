@@ -100,7 +100,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	opts, err := options()
+	opts, err := options(os.Getenv)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "orders:", err)
 		os.Exit(2)
@@ -119,18 +119,19 @@ func engine() ([]z0.Interface, []z0.Option, error) {
 }
 
 // options is the engine (the first start puts policy/seed.json in force) and, only when ORDERS_DEV_LOGIN is set, the trial login of dev.go.
-func options() ([]z0.Option, error) {
-	if os.Getenv("Z0_STORE") == "memory" {
+// It reads the environment through getenv (os.Getenv in main), so a test gives it its own.
+func options(getenv func(string) string) ([]z0.Option, error) {
+	if getenv("Z0_STORE") == "memory" {
 		return nil, fmt.Errorf("the policy is read from policy/seed.json at the first start, and the memory store does not run the seed: every resource would be closed. Use PostgreSQL (DATABASE_URL, see README.md)")
 	}
 	_, opts, err := engine()
 	if err != nil {
 		return nil, err
 	}
-	if os.Getenv("ORDERS_DEV_LOGIN") == "" {
+	if getenv("ORDERS_DEV_LOGIN") == "" {
 		return opts, nil // no login: a request with no user is refused (put z0.WithAuth here in a real application)
 	}
-	login, err := trialLogin(os.Getenv("Z0_LISTEN"))
+	login, err := trialLogin(getenv("Z0_LISTEN"))
 	if err != nil {
 		return nil, err
 	}
