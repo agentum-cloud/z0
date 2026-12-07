@@ -37,5 +37,8 @@ BEGIN
 END $$;
 
 CREATE TRIGGER api_keys_minter_check BEFORE INSERT ON public.api_keys FOR EACH ROW EXECUTE FUNCTION identity.key_minter_check();
+-- The same check on the update that activates a pending key (the Hook names the activator's token), as the activate is a write too.
+CREATE TRIGGER api_keys_activator_check BEFORE UPDATE ON public.api_keys FOR EACH ROW
+  WHEN (OLD.status = 'pending' AND NEW.status = 'active') EXECUTE FUNCTION identity.key_minter_check();
 
 DROP TABLE identity.key_digest;

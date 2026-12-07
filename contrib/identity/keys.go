@@ -131,6 +131,8 @@ func (APIKey) Hook() z0.Hook {
 			if err := activateGate(ctx, req); err != nil {
 				return err
 			}
+			mk, _ := ctx.Value(mintingKey{}).(minting) // the gate found it
+			rec["minted_by_token"] = mk.token          // the trigger api_keys_activator_check finds the token live in this write, as the mint's
 		}
 		if req.Op == z0.OpUpdate || req.Op == z0.OpPatch {
 			for _, f := range frozen {
