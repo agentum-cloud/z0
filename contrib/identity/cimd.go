@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -191,22 +192,19 @@ func (m *Module) refreshClient(ctx context.Context, r *http.Request, id string) 
 	}
 	rj, _ := json.Marshal(rm.redirects)
 	scopes := strings.Join(rm.scopes, " ")
-	pj := jsonList(rm.postLogout) // where a logout may return is no part of what a consent was given to: a change revokes nothing
-	return m.serializable(ctx, false, func(tx pgx.Tx) error {
+	pj := jsonList(rm.postLogout)              // where a logout may return is no part of what a consent was given to: a change revokes nothing
+	changed := func(tx pgx.Tx) (bool, error) { // what the client may do changed: the consents were given to another document
 		var oldRedirects []byte
 		var oldScopes string
-		old := true
 		switch err := tx.QueryRow(ctx, `SELECT redirect_uris, scopes FROM identity.client_metadata WHERE url = $1`, id).Scan(&oldRedirects, &oldScopes); {
 		case errors.Is(err, pgx.ErrNoRows):
-			old = false
+			return false, nil
 		case err != nil:
-			return err
+			return false, err
 		}
-		if old && (!sameJSON(oldRedirects, rj) || oldScopes != scopes) { // what the client may do changed: the consents were given to another document
-			if err := revokeClient(ctx, tx, id); err != nil {
-				return err
-			}
-		}
+		return !sameJSON(oldRedirects, rj) || oldScopes != scopes, nil
+	}
+	return m.storeDocument(ctx, id, changed, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `INSERT INTO identity.client_metadata (url, name, redirect_uris, scopes, fetched_at, expires_at, stale_until, requester, post_logout_redirect_uris)
 			VALUES ($1, $2, $3::jsonb, $4, now(), now() + make_interval(secs => $5), now() + make_interval(secs => $6), $7, $8::jsonb)
 			ON CONFLICT (url) DO UPDATE SET name = EXCLUDED.name, redirect_uris = EXCLUDED.redirect_uris, scopes = EXCLUDED.scopes,
@@ -293,12 +291,7 @@ func (m *Module) staleOr(ctx context.Context, id string, usable bool, err error)
 // that returns is compared with them like any refetch (a client whose document went bad and came back changed does not keep its consents). The
 // prune deletes such a row only when the client holds no live grant or token.
 func (m *Module) dropDocument(ctx context.Context, id string, failure error, revoke bool) error {
-	if err := m.serializable(ctx, false, func(tx pgx.Tx) error {
-		if revoke {
-			if err := revokeClient(ctx, tx, id); err != nil {
-				return err
-			}
-		}
+	if err := m.storeDocument(ctx, id, func(pgx.Tx) (bool, error) { return revoke, nil }, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE identity.client_metadata SET expires_at = now(), stale_until = now() WHERE url = $1`, id)
 		return err
 	}); err != nil {
@@ -318,14 +311,66 @@ const oldestDocument = `DELETE FROM identity.client_metadata WHERE url = (SELECT
 	AND NOT EXISTS (SELECT 1 FROM identity.token t WHERE t.client_id = c.url AND t.revoked_at IS NULL AND t.expires_at > now())
 	ORDER BY c.fetched_at LIMIT 1 FOR UPDATE SKIP LOCKED)`
 
-// revokeClient withdraws the grants of a client and revokes every token that carries its client_id (a code, an access and a refresh token), the
-// same statements as the trigger identity.client_deleted.
-func revokeClient(ctx context.Context, tx pgx.Tx, id string) error {
-	if _, err := tx.Exec(ctx, `UPDATE oauth_grants SET revoked_at = now(), version = version + 1, updated_at = now() WHERE client_id = $1 AND revoked_at IS NULL AND deleted_at IS NULL`, id); err != nil {
-		return err
+// clientGrantsBatch is how many grants of a client one transaction ends: z0 caps the writes of one Do (a thousand, the writes of the Hooks included).
+const clientGrantsBatch = 500
+
+// storeDocument runs, as the module itself (z0.AsModule), the change of a client's cache row: changed says whether the consents given to the
+// client end, and then each live grant of it is deleted by the engine (the Hook, the row of the app for $request.handler = z0_identity, the outbox
+// row of the delete), every token that carries its client_id is revoked, and store writes the row, all in ONE transaction. A client with more than
+// clientGrantsBatch grants takes several, each ending a batch and the last the rest: the row is stored only after the last, so a change that was
+// not finished is found again by the next fetch. A refusal of the rows or a grant they hide is an ERROR (it matches z0.ErrForbidden or z0.ErrNotFound)
+// and is logged: the grants and their tokens are still live, and the document is not stored as changed.
+func (m *Module) storeDocument(ctx context.Context, id string, changed func(pgx.Tx) (bool, error), store func(pgx.Tx) error) error {
+	for done := false; !done; {
+		err := z0.Do(ctx, z0.AsModule(m.self), func(tx z0.Tx) error {
+			done = false
+			revoke, err := changed(tx.SQL())
+			if err != nil {
+				return err
+			}
+			if revoke {
+				if more, err := endClientGrants(ctx, tx, id); err != nil || more {
+					return err
+				}
+			}
+			done = true
+			return store(tx.SQL())
+		})
+		switch {
+		case errors.Is(err, z0.ErrNotFound): // z0 logs a refusal; a row that hides the grant from the module is told here
+			slog.Error("identity: the rows of oauth_grant hide a grant from the module, so it was not ended", "module", moduleName, "resource", "oauth_grant", "op", z0.OpDelete)
+			fallthrough
+		case errors.Is(err, z0.ErrForbidden):
+			return fmt.Errorf("identity: the grants of the client were NOT ended, they and their tokens are still live: %w", err)
+		case err != nil:
+			return err
+		}
 	}
-	_, err := tx.Exec(ctx, `UPDATE identity.token SET revoked_at = now() WHERE client_id = $1 AND revoked_at IS NULL`, id)
-	return err
+	return nil
+}
+
+// endClientGrants deletes, in tx, up to clientGrantsBatch live grants of a client through the engine and reports whether more may be left; when
+// none is it also revokes every token that carries the client_id (a code, an access and a refresh token), the same statements as the trigger
+// identity.client_deleted (the trigger identity.grant_ended revokes the tokens of each grant at its delete).
+func endClientGrants(ctx context.Context, tx z0.Tx, id string) (more bool, err error) {
+	rows, err := tx.SQL().Query(ctx, `SELECT id::text FROM oauth_grants WHERE client_id = $1 AND revoked_at IS NULL AND deleted_at IS NULL ORDER BY created_at, id LIMIT $2`, id, clientGrantsBatch)
+	if err != nil {
+		return false, err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return false, err
+	}
+	for _, gid := range ids {
+		if _, err = tx.Delete("oauth_grant", gid); err != nil {
+			return false, err
+		}
+	}
+	if len(ids) == clientGrantsBatch {
+		return true, nil
+	}
+	_, err = tx.SQL().Exec(ctx, `UPDATE identity.token SET revoked_at = now() WHERE client_id = $1 AND revoked_at IS NULL`, id)
+	return false, err
 }
 
 func sameJSON(a, b []byte) bool {

@@ -5,6 +5,7 @@ package identity
 
 import (
 	"encoding/json"
+	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strings"
@@ -106,7 +107,9 @@ func TestAnIssuerWithAPathServesItsPlacements(t *testing.T) {
 
 func TestTheIssuerOfAModuleWithoutTheProviderIsTheOldOne(t *testing.T) {
 	m := newModule(t, newDB(t, nil), nil)
-	if m.Issuer() != "https://api.example.com/auth" || get(m, "/.well-known/jwks.json").Code != 404 {
+	w := httptest.NewRecorder() // the module alone: an assembled app answers this path itself
+	m.Public().ServeHTTP(w, httptest.NewRequest("GET", "/.well-known/jwks.json", nil))
+	if m.Issuer() != "https://api.example.com/auth" || w.Code != 404 {
 		t.Error("the module served the provider's documents without being asked to")
 	}
 }

@@ -83,7 +83,7 @@ func TestThePostLogoutAddressesOfAClient_Spec_OIDC_RPI_3_1(t *testing.T) {
 	}
 	r, _ := newDocRig(t, true)
 	r.set(metaDoc(r.id, map[string]any{"post_logout_redirect_uris": []string{out}}), 200, "")
-	if err := r.m.refreshClient(context.Background(), httptest.NewRequest("GET", "/", nil), r.id); err != nil {
+	if err := r.m.refreshClient(appCtx(r.m), httptest.NewRequest("GET", "/", nil), r.id); err != nil {
 		t.Fatal(err)
 	}
 	if c, found, err := r.m.client(context.Background(), r.pool, r.id); err != nil || !found || len(c.postLogout) != 1 || c.postLogout[0] != out {

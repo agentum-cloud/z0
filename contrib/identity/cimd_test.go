@@ -25,6 +25,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/agentum-cloud/z0"
 )
 
 // docRig is a provider with Client ID Metadata Documents on and a TLS server that serves one document at /client.json (what a test sets) and a
@@ -54,7 +56,9 @@ func metaDoc(id string, edit map[string]any) string {
 	return string(b)
 }
 
-func newDocRig(t *testing.T, enabled bool) (*docRig, *asker) {
+// newDocRig makes the rig; app are the options of the app it serves through, given the client id of the document (the app is made here, before the
+// test lowers or raises a setting: the start checks them).
+func newDocRig(t *testing.T, enabled bool, app ...func(clientID string) z0.Option) (*docRig, *asker) {
 	t.Helper()
 	m, pool, a := pm(t)
 	m.reg.cimd.Default = enabled
@@ -83,6 +87,11 @@ func newDocRig(t *testing.T, enabled bool) (*docRig, *asker) {
 		}}
 	r.id = "https://meta.example.com:" + port + "/client.json"
 	r.set(metaDoc(r.id, nil), 200, "")
+	var opts []z0.Option
+	for _, f := range app {
+		opts = append(opts, f(r.id))
+	}
+	servedWith(m, opts...)
 	return r, a
 }
 
@@ -202,7 +211,7 @@ func TestADocumentThatIsNotValidIsRefusedAndNeverCached_Spec_CIMD8_to_30(t *test
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.RemoteAddr = "198.51.100." + strconv.Itoa(i+1) + ":1" // the failures of a client from one address are throttled (S1b)
 		tw := httptest.NewRecorder()
-		r.m.Public().ServeHTTP(tw, req)
+		served(r.m).ServeHTTP(tw, req)
 		if tw.Code != 401 || !strings.Contains(tw.Body.String(), "invalid_client") {
 			t.Errorf("%s: token %d %s", c.name, tw.Code, tw.Body.String())
 		}
@@ -432,7 +441,7 @@ func getFrom(m *Module, path, addr string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest("GET", path, nil)
 	req.RemoteAddr = addr + ":1"
 	w := httptest.NewRecorder()
-	m.Public().ServeHTTP(w, req)
+	served(m).ServeHTTP(w, req)
 	return w
 }
 

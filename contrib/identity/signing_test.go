@@ -52,7 +52,7 @@ func get(m *Module, path string, hdr ...string) *httptest.ResponseRecorder {
 		req.Header.Set(hdr[i], hdr[i+1])
 	}
 	w := httptest.NewRecorder()
-	m.Public().ServeHTTP(w, req)
+	served(m).ServeHTTP(w, req) // as deployed: the module's own writes go through the engine, which needs the app's context
 	return w
 }
 

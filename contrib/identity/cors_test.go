@@ -254,7 +254,7 @@ func TestCORSOfAClientKnownByItsDocument(t *testing.T) {
 	}
 	refused("a document not held, a stranger", foreign)
 	refused("a document not held, its own origin", "https://app.example.com")
-	if err := r.m.refreshClient(t.Context(), httptest.NewRequest("GET", "/authorize", nil), r.id); err != nil { // as /authorize does
+	if err := r.m.refreshClient(appCtx(r.m), httptest.NewRequest("GET", "/authorize", nil), r.id); err != nil { // as /authorize does
 		t.Fatal(err)
 	}
 	refused("a held document, a stranger", foreign)
