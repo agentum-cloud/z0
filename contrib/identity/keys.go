@@ -40,7 +40,7 @@ func (APIKey) Fields() []z0.Field {
 		z0.String("scopes").MaxLen(2000).Comment("The scopes of the key, separated by spaces."),
 		z0.String("audience").MaxLen(2000).Comment("The addresses the key is for, separated by spaces."),
 		z0.Time("expires_at").Optional().Comment("When the key stops working; none: it does not expire."),
-		z0.Time("last_used_at").Optional().Comment("The last use, to the minute."),
+		z0.Time("last_used_at").Generated().Comment("The last use, to the minute: usage tracking written by the verifier, so a use changes no version and no ETag."),
 		z0.String("minted_by_family").MaxLen(36).Optional().Comment("The family of tokens the key was made from; informational, revoking the family does not revoke the key."),
 		z0.String("kind").MaxLen(10).Optional().Comment("What the key was declared at its mint: agent or service; none for a key made before the kind existed."),
 		z0.String("digest").Secret().HookSet().Comment("The digest of the key at its mint, moved into identity.key_digest by a trigger: always empty here."),
@@ -48,8 +48,8 @@ func (APIKey) Fields() []z0.Field {
 	}
 }
 
-// frozen are the members only the module writes.
-var frozen = []string{"actor", "prefix", "scopes", "audience", "expires_at", "last_used_at", "minted_by_family", "kind"}
+// frozen are the members only the module writes (last_used_at too, but it is Generated: z0 itself refuses a client that sets it).
+var frozen = []string{"actor", "prefix", "scopes", "audience", "expires_at", "minted_by_family", "kind"}
 
 // minting marks the create of the mint (only this module sets it, a client cannot): the digest of the key, in hex, the id of the
 // minter's access token (the trigger reads it again in the write's transaction) and its scopes as the mint read them.

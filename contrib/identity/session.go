@@ -416,7 +416,7 @@ const (
 	prunePause = 100 * time.Millisecond // between two full batches: a backlog of dead rows does not hold the database
 )
 
-// Prune deletes the tokens that have expired, found by their expiry (an index), the keys that have expired and the authorization requests that have expired (consumed or not), pruneBatch rows a
+// Prune deletes the tokens that have expired, found by their expiry (an index), the authorization requests that have expired (consumed or not), and soft-deletes (deleted_at, a new version, as a z0 delete does; the rows stay) the keys that have expired and the registered clients nobody uses, pruneBatch rows a
 // statement with a short pause after a full one, and returns how many. It never deletes a live token: a token is live until its
 // expires_at, a refresh token that was used stays until then so that its reuse is still seen, and a revoked token stays until its own
 // expiry. Call it now and then (a cron, a timer): nothing runs it for you.
@@ -424,7 +424,8 @@ func (m *Module) Prune(ctx context.Context) (int64, error) {
 	var total int64
 	for _, q := range []string{
 		`DELETE FROM identity.token WHERE digest IN (SELECT digest FROM identity.token WHERE expires_at <= now() LIMIT $1)`,
-		`DELETE FROM api_keys WHERE id IN (SELECT id FROM api_keys WHERE expires_at < now() LIMIT $1)`,
+		// an expired key is deleted as a z0 delete does (a soft delete, a new version), never removed
+		softDeleteKeys + `id IN (SELECT id FROM api_keys WHERE expires_at < now() AND deleted_at IS NULL LIMIT $1)`,
 		`DELETE FROM identity.auth_request WHERE digest IN (SELECT digest FROM identity.auth_request WHERE expires_at <= now() LIMIT $1)`,
 		// a client metadata document past its use stays while a grant or a live token stands on it: its redirect addresses are what a document that
 		// returns is compared with
@@ -433,7 +434,8 @@ func (m *Module) Prune(ctx context.Context) (int64, error) {
 		`DELETE FROM identity.registration WHERE client_id IN (SELECT r.client_id FROM identity.registration r WHERE NOT EXISTS
 			(SELECT 1 FROM public.oauth_clients c WHERE c.client_id = r.client_id AND c.deleted_at IS NULL) LIMIT $1)`,
 		// a registered client nobody holds a consent for, after the time the setting gives (the delete revokes what is left: the trigger)
-		`DELETE FROM public.oauth_clients WHERE id IN (SELECT c.id FROM public.oauth_clients c WHERE c.source = 'dynamic' AND c.deleted_at IS NULL
+		// (a soft delete with a new version, as a z0 delete does it, never removed: the row stays as the record of who the client was)
+		`UPDATE public.oauth_clients SET deleted_at = now(), updated_at = now(), version = version + 1 WHERE id IN (SELECT c.id FROM public.oauth_clients c WHERE c.source = 'dynamic' AND c.deleted_at IS NULL
 			AND c.created_at < now() - make_interval(secs => $2)
 			AND NOT EXISTS (SELECT 1 FROM public.oauth_grants g WHERE g.client_id = c.client_id AND g.revoked_at IS NULL AND g.deleted_at IS NULL) LIMIT $1)`,
 	} {

@@ -728,11 +728,15 @@ func TestPruneTokens(t *testing.T) {
 	if code, _, _ := formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", str(dead, "refresh_token")); code != 400 {
 		t.Errorf("a pruned token refreshed")
 	}
-	if n := count(t, pool, `SELECT count(*) FROM api_keys`); n != 1 {
-		t.Errorf("%d keys left", n)
+	// an expired key is deleted the way a z0 delete does it (deleted_at, deleted_by, a new version), not removed
+	if n := count(t, pool, `SELECT count(*) FROM api_keys WHERE deleted_at IS NULL`); n != 1 {
+		t.Errorf("%d live keys left", n)
 	}
-	if n := count(t, pool, `SELECT count(*) FROM identity.key_digest`); n != 1 {
-		t.Errorf("%d digests left", n)
+	if n := count(t, pool, `SELECT count(*) FROM api_keys WHERE deleted_at IS NOT NULL AND deleted_by = actor AND version = 2`); n != 1 {
+		t.Errorf("the expired key is not soft-deleted at a new version")
+	}
+	if _, err := m.Verify(ctx, oldKey); err == nil {
+		t.Errorf("an expired and pruned key verifies")
 	}
 	if n, err := m.Prune(ctx); err != nil || n != 0 {
 		t.Errorf("a second prune: %d %v", n, err)

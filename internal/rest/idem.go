@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -66,15 +67,74 @@ func idemKey(w http.ResponseWriter, req *http.Request, takes bool) (string, bool
 	return k, true
 }
 
-// fingerprint says what request a key was used with: the method, the path, the
-// version of If-Match on a row that takes it, and the body as the handler understood it (so the same data in another key order or
-// spacing is the same request).
-func fingerprint(req *http.Request, payload any) []byte {
+// fpFormat is the first byte of a fingerprint stored now; a fingerprint of the first format is the bare 32 bytes of a SHA-256
+// (see legacyFingerprint).
+const fpFormat = 2
+
+// hash is the SHA-256 of the method, the path, the version of If-Match on a row that takes it, and the body as the handler
+// understood it (so the same data in another key order or spacing is the same request).
+func hash(req *http.Request, payload any) []byte {
 	body, _ := json.Marshal(payload) // maps marshal with sorted keys
 	h := sha256.New()
 	h.Write([]byte(req.Method + " " + req.URL.Path + "\n"))
 	h.Write(body)
 	return h.Sum(nil)
+}
+
+// fingerprint says what request a key was used with. shown is the payload with every Secret member cut to its JSON type (hideSecrets),
+// so no stored fingerprint is a hash of a body that holds a Secret value, a PIN cannot be guessed back from it, and a replay with
+// another Secret value under the same key is answered as a replay.
+func fingerprint(req *http.Request, shown any) []byte {
+	return append([]byte{fpFormat}, hash(req, shown)...)
+}
+
+// legacyFingerprint is the fingerprint of the first format, a SHA-256 of the whole payload. It is only compared with a row stored
+// before fpFormat, until the row's key is older than KeyTTL.
+// ponytail: drop this branch (and the length test in write) one release after the format 2 ships.
+func legacyFingerprint(req *http.Request, payload any) []byte { return hash(req, payload) }
+
+// sameRequest says whether the stored fingerprint of a key is the one of this request.
+func sameRequest(stored, fp []byte, req *http.Request, payload any) bool {
+	if len(stored) == sha256.Size { // a row of the first format
+		return bytes.Equal(stored, legacyFingerprint(req, payload))
+	}
+	return bytes.Equal(stored, fp)
+}
+
+// hideSecrets is body with the value of each Secret member of r cut to its JSON type: its presence is part of the request, its
+// value is not. A body without a Secret is returned as it is.
+func hideSecrets(r model.Resource, body map[string]any) map[string]any {
+	var cut map[string]any
+	for _, f := range r.Fields {
+		v, sent := body[f.Name]
+		if !f.Secret || !sent {
+			continue
+		}
+		if cut == nil {
+			cut = maps.Clone(body)
+		}
+		cut[f.Name] = "z0:secret:" + jsonType(v)
+	}
+	if cut == nil {
+		return body
+	}
+	return cut
+}
+
+func jsonType(v any) string {
+	switch v.(type) {
+	case nil:
+		return "null"
+	case bool:
+		return "boolean"
+	case string:
+		return "string"
+	case []any:
+		return "array"
+	case map[string]any:
+		return "object"
+	}
+	return "number"
 }
 
 // response is an answer to a write: the status, the Location of a new record and the

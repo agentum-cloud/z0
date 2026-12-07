@@ -128,13 +128,29 @@ func TestPruneRemovesRegisteredClientsNobodyUses_Spec_ASVS_V4_2_5(t *testing.T) 
 	exec(t, pool, `UPDATE oauth_clients SET created_at = now() - interval '30 days' WHERE client_id = ANY($1)`, []string{used.id, idle.id})
 	stat := newClient(t, pool, nil)
 	exec(t, pool, `UPDATE oauth_clients SET created_at = now() - interval '30 days' WHERE client_id = $1`, stat.id)
+	versionOf := func(id string) (v int) {
+		t.Helper()
+		if err := pool.QueryRow(context.Background(), `SELECT version FROM oauth_clients WHERE client_id = $1`, id).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	idleVersion := versionOf(idle.id)
 	if _, err := m.Prune(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	for c, want := range map[cfx]int{used: 1, idle: 0, fresh: 1, stat: 1} {
-		if n := countWhere(t, pool, "oauth_clients", "client_id = $1", c.id); n != want {
-			t.Errorf("%s: %d rows, want %d", c.id, n, want)
+		if n := countWhere(t, pool, "oauth_clients", "client_id = $1 AND deleted_at IS NULL", c.id); n != want {
+			t.Errorf("%s: %d live rows, want %d", c.id, n, want)
 		}
+	}
+	// a client that is pruned is deleted the way a z0 delete does it (a soft delete with a new version), never removed: its row is the record
+	// of who it was, and the trigger of the delete revokes what it had
+	if n := countWhere(t, pool, "oauth_clients", "client_id = $1", idle.id); n != 1 {
+		t.Errorf("the pruned client has %d rows, want its soft-deleted one", n)
+	}
+	if v := versionOf(idle.id); v != idleVersion+1 {
+		t.Errorf("the pruned client is at version %d, want %d", v, idleVersion+1)
 	}
 }
 

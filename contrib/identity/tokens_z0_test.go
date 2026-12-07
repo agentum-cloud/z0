@@ -265,7 +265,7 @@ func TestKeyAsBearerEndToEnd(t *testing.T) {
 		t.Errorf("rename: %d %v", c, out)
 	}
 	for name, body := range map[string]string{"scopes": `{"scopes":"notes:read notes:write"}`, "audience": `{"audience":"x"}`, "actor": `{"actor":"someone"}`,
-		"expiry": `{"expires_at":"2099-01-01T00:00:00Z"}`, "prefix": `{"prefix":"z0k_zzzzzz"}`, "last_used_at": `{"last_used_at":null}`, "minted_by_family": `{"minted_by_family":"x"}`, "kind": `{"kind":"service"}`} {
+		"expiry": `{"expires_at":"2099-01-01T00:00:00Z"}`, "prefix": `{"prefix":"z0k_zzzzzz"}`, "minted_by_family": `{"minted_by_family":"x"}`, "kind": `{"kind":"service"}`} {
 		if c, out, _ := r.do(t, "PATCH", "/api_keys/"+s(api, "id"), acc, body, "If-Match", etag()); c != 422 {
 			t.Errorf("patch of %s: %d %v", name, c, out)
 		}
@@ -292,6 +292,41 @@ func TestKeyAsBearerEndToEnd(t *testing.T) {
 	// the other key is untouched
 	if c, _, _ := r.do(t, "GET", "/notes", s(both, "key"), ""); c != 200 {
 		t.Errorf("the other key: %d", c)
+	}
+}
+
+// last_used_at is usage tracking, written by the verifier and by nobody else: a use of a key sets it and changes neither the version nor
+// the ETag of the key (else every use would break the If-Match of a client that renames it), and no write through the API sets it.
+func TestAKeyUseChangesNoVersion(t *testing.T) {
+	t.Parallel()
+	r := newTokRig(t)
+	_, tk := r.user(t, "ann@example.com")
+	acc := s(tk, "access_token")
+	api := r.mint(t, acc, `{"name":"reader","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201)
+	path := "/api_keys/" + s(api, "id")
+	_, before, h1 := r.do(t, "GET", path, acc, "")
+	if before["last_used_at"] != nil {
+		t.Fatalf("a key never used has last_used_at %v", before["last_used_at"])
+	}
+	if c, out, _ := r.do(t, "GET", "/notes", s(api, "key"), ""); c != 200 {
+		t.Fatalf("the use: %d %v", c, out)
+	}
+	_, after, h2 := r.do(t, "GET", path, acc, "")
+	if after["last_used_at"] == nil {
+		t.Error("a use did not set last_used_at")
+	}
+	if h2.Get("ETag") != h1.Get("ETag") || after["version"] != before["version"] {
+		t.Errorf("a use changed the version: ETag %q then %q, version %v then %v", h1.Get("ETag"), h2.Get("ETag"), before["version"], after["version"])
+	}
+	// the client's If-Match from before the use still holds
+	if c, out, _ := r.do(t, "PATCH", path, acc, `{"name":"renamed"}`, "If-Match", h1.Get("ETag")); c != 200 {
+		t.Errorf("a rename with the ETag read before the use: %d %v", c, out)
+	}
+	// and no write through the API sets it: the field is the database's (Generated), a 400 of its own
+	_, now, h3 := r.do(t, "GET", path, acc, "")
+	c, out, _ := r.do(t, "PATCH", path, acc, `{"last_used_at":"2020-01-01T00:00:00Z"}`, "If-Match", h3.Get("ETag"))
+	if c != 400 || !strings.Contains(fmt.Sprint(out), "generated") {
+		t.Errorf("a write of last_used_at: %d %v (stored %v)", c, out, now["last_used_at"])
 	}
 }
 

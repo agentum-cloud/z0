@@ -422,6 +422,48 @@ func TestPrune(t *testing.T) {
 	}
 }
 
+// The prune of the attempts is a write like any other: SERIALIZABLE (only the claims, ends and purges of z0_outbox run outside it), in
+// batches of pruneBatch rows, so a backlog is one statement of at most that many.
+func TestPruneRunsSerializableInBatches(t *testing.T) {
+	rec := &recorder{}
+	m := newModule(t, newDB(t, rec), nil)
+	key := keyOf("batches")
+	seed(t, m, key, 2*pruneBatch+500, 3*time.Hour)
+	seed(t, m, key, 2, 90*time.Minute)
+	rec.take()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); m.thr.prune(ctx, 10*time.Millisecond) }()
+	deadline := time.Now().Add(10 * time.Second)
+	for attempts(t, m, key) != 2 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	if n := attempts(t, m, key); n != 2 {
+		t.Fatalf("%d rows left, want the 2 younger than two hours", n)
+	}
+	// the level of the transaction each delete ran in
+	level, deletes := "", 0
+	for _, s := range rec.take() {
+		l := strings.ToLower(strings.TrimSpace(s))
+		switch {
+		case strings.HasPrefix(l, "begin"):
+			level = l
+		case strings.HasPrefix(l, "delete from identity.attempt"):
+			deletes++
+			if !strings.Contains(level, "serializable") {
+				t.Errorf("a delete of the attempts outside SERIALIZABLE (%q): %s", level, s)
+			}
+		case strings.HasPrefix(l, "commit"), strings.HasPrefix(l, "rollback"):
+			level = ""
+		}
+	}
+	if deletes < 3 {
+		t.Errorf("%d delete statements for %d old rows: a batch is at most %d rows", deletes, 2*pruneBatch+500, pruneBatch)
+	}
+}
+
 func TestAddrKey(t *testing.T) {
 	proxy := netip.MustParsePrefix("10.0.0.0/8")
 	m := &Module{cfg: Config{TrustedProxies: []netip.Prefix{proxy}}}

@@ -146,7 +146,7 @@ acting directly), `own-read` and `own-change` (with `identity:keys`); `oauth_gra
 the kind asked is the session's lowered to the client's ceiling) and `own-grants` and `own-grants-end` (a person lists their own, and ends them acting directly, never with a token issued to a client: `GET`/`DELETE /apps`).
 The rows judge; the code keeps the limits above (the kind, the scopes and audiences within the caller's, the end).
 
-`Prune(ctx)` deletes, `1000` rows at a time (a short pause after a full batch), the tokens that have expired and the expired keys; it never deletes a live token. Nothing calls it for
+`Prune(ctx)` deletes, `1000` rows at a time (a short pause after a full batch), the tokens that have expired, and marks the expired keys (and the unused registered clients) deleted as a z0 delete does, a new version and the row kept; it never deletes a live token. Nothing calls it for
 you: run it from a timer. The rows of a hard-deleted user go with the user (a cascade); a key of one stays as a dead row.
 
 **For flows that ask for a recent login** (a password change, a mail change): a key's Principal has no `auth_time` and no `amr`, so treat a missing `auth_time` as stale and refuse `Claims["token_kind"] == "key"`.
