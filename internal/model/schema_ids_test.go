@@ -34,3 +34,22 @@ func TestAResourceWhoseOpenAPISchemaIsTakenIsRefused(t *testing.T) {
 		}
 	}
 }
+
+// A Digest resource also owns n_issued (the answer that holds the value): a resource of that name beside it, in either order, is refused;
+// beside a resource with no Digest field the name is free.
+func TestADigestResourceOwnsItsIssuedSchema(t *testing.T) {
+	key := Resource{Name: "key", Plural: "keys", Fields: []Field{{Name: "name", Type: String}, digestField()}}
+	other := func(name string) Resource {
+		return Resource{Name: name, Plural: name + "s", Fields: []Field{{Name: "x", Type: String}}}
+	}
+	for name, rs := range map[string][]Resource{"issued first": {other("key_issued"), key}, "issued last": {key, other("key_issued")}} {
+		err := ValidateAll(Link(rs))
+		if err == nil || !strings.Contains(err.Error(), `the OpenAPI schema "key_issued" is also a schema of resource "key"`) && !strings.Contains(err.Error(), `the OpenAPI schema "key_issued" is also a schema of resource "key_issued"`) {
+			t.Errorf("%s: %v, want a refusal that names key_issued", name, err)
+		}
+	}
+	plain := Resource{Name: "key", Plural: "keys", Fields: []Field{{Name: "name", Type: String}}}
+	if err := ValidateAll(Link([]Resource{plain, other("key_issued")})); err != nil {
+		t.Errorf("key_issued beside a resource with no Digest field is refused: %v", err)
+	}
+}
