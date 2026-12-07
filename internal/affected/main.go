@@ -29,12 +29,15 @@ type Pkg struct {
 	ImportPath, Dir                    string
 	Imports, TestImports, XTestImports []string
 	Deps                               []string
+	EmbedFiles                         []string // the files its code embeds (//go:embed), relative to the root of the repository
 }
 
-// Mod is a nested module: its directory and the directories of the packages outside it that its code or its tests import.
+// Mod is a nested module: its directory, the directories of the packages outside it that its code or its tests import, and the files
+// (relative to the root of the repository) that the code of its packages embeds.
 type Mod struct {
-	Dir  string
-	Deps []string
+	Dir   string
+	Deps  []string
+	Embed []string
 }
 
 // treeReaders are the packages of the root module whose tests read files outside their own directory (a document, the Go files of
@@ -52,7 +55,22 @@ var moduleRuns = map[string][]string{"contrib/identity": {"cmd/z0", "internal/ge
 // for every module), and the compose files that start the PostgreSQL and the PgBouncer of the tests.
 func all(f string) bool {
 	b := path.Base(f)
-	return f == "go.mod" || f == "go.sum" || f == "bin/check" || f == ".golangci.yml" || strings.HasPrefix(b, "compose.") || strings.HasPrefix(b, "docker-compose.")
+	return f == "go.mod" || f == "go.sum" || f == "go.work" || f == "go.work.sum" || f == "bin/check" || strings.HasPrefix(b, ".golangci") ||
+		strings.HasPrefix(b, "compose.") || strings.HasPrefix(b, "docker-compose.")
+}
+
+// sourceExt are the extensions of the files the go command compiles into a package besides Go: assembly, C and its headers, SWIG and
+// the object files.
+var sourceExt = []string{".go", ".s", ".S", ".c", ".h", ".cc", ".cpp", ".cxx", ".hh", ".hpp", ".hxx", ".m", ".f", ".F", ".for", ".f90", ".syso", ".swig", ".swigcxx"}
+
+// code reports whether f can change what another package compiles or embeds: a source file that is not a test and not under testdata
+// (the go command ignores that directory), or a file that the code of a package embeds. Any other file (a test, testdata, a document,
+// a script) is read only by the tests of its own package and of the tree readers, never compiled into one.
+func code(f string, embedded map[string][]string) bool {
+	if _, ok := embedded[f]; ok {
+		return true
+	}
+	return !strings.HasSuffix(f, "_test.go") && !slices.Contains(strings.Split(f, "/"), "testdata") && slices.Contains(sourceExt, path.Ext(f))
 }
 
 // owner is the longest directory of dirs that holds f (a file of a directory that is not a package belongs to the package above it);
@@ -91,9 +109,20 @@ func Select(changed []string, pkgs []Pkg, mods []Mod) (runP, skipP, runM, skipM 
 		}
 		return ""
 	}
+	embedded := map[string][]string{} // an embedded file: the packages whose code embeds it
+	for _, p := range pkgs {
+		for _, f := range p.EmbedFiles {
+			embedded[f] = append(embedded[f], p.ImportPath)
+		}
+	}
+	for _, m := range mods {
+		for _, f := range m.Embed {
+			embedded[f] = append(embedded[f], "")
+		}
+	}
 	everything := false
 	hitMod := map[string]bool{}
-	hitPkg := map[string]bool{} // the packages that own a changed file: they and their importers run
+	hitPkg := map[string]bool{} // the packages that own a changed file of code (or embed it): they and their importers run
 	must := map[string]bool{}   // the packages that run whatever they import
 	for _, f := range changed {
 		everything = everything || all(f)
@@ -105,7 +134,14 @@ func Select(changed []string, pkgs []Pkg, mods []Mod) (runP, skipP, runM, skipM 
 			continue
 		}
 		if d := owner(f, dirs, true); d != "" {
-			hitPkg[byDir[d]] = true
+			if code(f, embedded) {
+				hitPkg[byDir[d]] = true
+			} else {
+				must[byDir[d]] = true // only the tests of its own package read it, besides the tree readers below
+			}
+		}
+		for _, q := range embedded[f] {
+			hitPkg[q] = true
 		}
 		for _, r := range treeReaders {
 			must[byDir[r]] = true
@@ -117,7 +153,7 @@ func Select(changed []string, pkgs []Pkg, mods []Mod) (runP, skipP, runM, skipM 
 			md[d] = true
 		}
 		for _, f := range changed {
-			if d := owner(f, md, false); d != "" && d != m.Dir {
+			if d := owner(f, md, false); d != "" && d != m.Dir && code(f, embedded) {
 				hitMod[m.Dir] = true
 			}
 		}
@@ -170,7 +206,7 @@ func output(dir, name string, args ...string) ([]byte, error) {
 
 // goList decodes the stream of objects of go list -json in dir; Dir comes back relative to top.
 func goList(dir, top string, args ...string) ([]Pkg, error) {
-	out, err := output(dir, "go", append([]string{"list", "-json=ImportPath,Dir,Imports,TestImports,XTestImports,Deps"}, args...)...)
+	out, err := output(dir, "go", append([]string{"list", "-json=ImportPath,Dir,Imports,TestImports,XTestImports,Deps,EmbedFiles"}, args...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -184,6 +220,9 @@ func goList(dir, top string, args ...string) ([]Pkg, error) {
 		}
 		if rel, err := filepath.Rel(top, p.Dir); err == nil {
 			p.Dir = filepath.ToSlash(rel)
+		}
+		for i, f := range p.EmbedFiles { // go list gives them relative to the package
+			p.EmbedFiles[i] = path.Join(p.Dir, f)
 		}
 		pkgs = append(pkgs, p)
 	}
@@ -200,6 +239,17 @@ func localDeps(dir string, listed []Pkg) []string {
 		}
 	}
 	return deps
+}
+
+// embedOf are the files that the code of the packages of the nested module in dir embeds.
+func embedOf(dir string, listed []Pkg) []string {
+	var files []string
+	for _, p := range listed {
+		if p.Dir == dir || strings.HasPrefix(p.Dir, dir+"/") {
+			files = append(files, p.EmbedFiles...)
+		}
+	}
+	return files
 }
 
 // changedFiles are the files that differ from the merge base of base and HEAD in the working tree, plus the untracked ones, as paths
@@ -245,7 +295,7 @@ func plan(top, base string) ([]string, error) {
 			if err != nil {
 				return err
 			}
-			mods = append(mods, Mod{Dir: dir, Deps: localDeps(dir, deps)})
+			mods = append(mods, Mod{Dir: dir, Deps: localDeps(dir, deps), Embed: embedOf(dir, deps)})
 		}
 		return nil
 	})
