@@ -102,7 +102,7 @@ func (r Resource) StrictFault(old, rec map[string]any) (field, why string) {
 		n, _ := rec[f.Name].(string)
 		d, _ := DefaultValue(f).(string)
 		if old == nil {
-			if n != d && !r.activeAtCreate(f, rec) {
+			if n != d {
 				return f.Name, fmt.Sprintf("a new record starts at %q, the Default, and goes on by the moves", d)
 			}
 			continue
@@ -116,14 +116,6 @@ func (r Resource) StrictFault(old, rec map[string]any) (field, why string) {
 		}
 	}
 	return "", ""
-}
-
-// activeAtCreate says a create of a Digest resource that already holds its digest may end at the To of the move activate: the create of a
-// person does the activate in the same write. Without a digest (an agent's create) the Default is the only start.
-func (r Resource) activeAtCreate(f Field, rec map[string]any) bool {
-	m, ok := r.MoveByName(ActivateMove)
-	d, digest := r.DigestField()
-	return ok && digest && m.Field == f.Name && rec[d.Name] != nil && rec[f.Name] == m.To
 }
 
 // MoveByName is the move of that name, if r declares one.

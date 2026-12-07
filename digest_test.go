@@ -800,8 +800,8 @@ func TestNoMatchOrEventHoldsADigest(t *testing.T) {
 				t.Errorf("the Match was given the digest or the value: %v", r.New)
 			}
 		}
-		if len(seen.all()) != 1 {
-			t.Errorf("the Match ran %d times, want once", len(seen.all()))
+		if got := seen.all(); len(got) != 2 || got[0].Move != "" || got[1].Move != "activate" { // a person's create is the create and the activate: two events
+			t.Errorf("the Match ran %d times, want the create and the activate", len(got))
 		}
 	})
 }

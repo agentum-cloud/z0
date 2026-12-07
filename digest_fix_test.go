@@ -314,6 +314,34 @@ func TestAPersonsCreateEndsActiveAndAnAgentsPending(t *testing.T) {
 	})
 }
 
+// GatedKey is a StatusKey whose table lets everything through but the action activate.
+type GatedKey struct{ Schema }
+
+func (GatedKey) Fields() []Field { return StatusKey{}.Fields() }
+func (GatedKey) Moves() []Move   { return StatusKey{}.Moves() }
+
+// Go-must: a person's create is judged as the activate too: a table that allows the create and denies the activate gives the person a
+// pending key (201, no value, no digest, status pending), and its own activate is a 403.
+func TestAPersonWhoMayNotActivateGetsAPendingKey(t *testing.T) {
+	digestAppOf(t, []Interface{GatedKey{}, StatusKey{}}, func(t *testing.T, u string, store model.Store) {
+		c, body := send(t, "POST", u+"/gated_keys", `{"name":"g"}`, "", person...)
+		made := decode(t, body)
+		if c != 201 || made["token"] != nil || made["status"] != "pending" {
+			t.Fatalf("create under a table that denies the activate: %d %s, want 201, pending, no value", c, body)
+		}
+		if r := storedRows(t, store, "gated_key")[0]; r["status"] != "pending" || r["token"] != nil || r["hint"] != nil {
+			t.Errorf("stored %v, want a pending key with no digest and no hint", r)
+		}
+		if c, got := send(t, "POST", u+"/gated_keys/"+made["id"].(string)+"/activate", "", "", append(person, "If-Match", `"1"`)...); c != 403 {
+			t.Errorf("activate under the same table: %d %s, want 403", c, got)
+		}
+		c, body = send(t, "POST", u+"/status_keys", `{"name":"s"}`, "", person...) // the table that allows both
+		if made := decode(t, body); c != 201 || made["status"] != "active" || !keyShape.MatchString(made["token"].(string)) {
+			t.Errorf("create under a table that allows both: %d %s, want 201, active and one value", c, body)
+		}
+	})
+}
+
 // InputKey is a StatusKey whose move activate declares one input, a short note.
 type InputKey struct{ Schema }
 
@@ -357,4 +385,5 @@ func init() {
 	for _, s := range []Interface{ForgingKey{}, StatusKey{}, SelfNester{}, InputKey{}} {
 		rowsOf[reflect.TypeOf(s)] = `[` + allowRow + `]`
 	}
+	rowsOf[reflect.TypeOf(GatedKey{})] = `[{"key":"no-activate","when":{"field":"$request.action","eq":"activate"},"then":{"effect":"deny"}},` + allowRow + `]`
 }

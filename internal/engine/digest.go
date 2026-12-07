@@ -5,7 +5,10 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
+	"maps"
 	"slices"
 	"time"
 
@@ -21,32 +24,55 @@ func notMade(r model.Resource, d model.Field, why string) error {
 	return newInvalid([]FieldError{{Field: "/" + d.Name, Code: model.CodeGenerated, Detail: fmt.Sprintf("field %q is made by z0 and shown once, in the answer of POST /%s: %s", d.Name, r.Plural, why)}})
 }
 
-// mint is rec of a create after its Hook: a chain of persons with a holder gets a value (its digest and hint stored, the value given to
-// the holder, and a declared move activate is made at once: the status starts at its To);a chain of persons with no holder, and no principal, is refused; any other chain gets a pending record: no value, no digest, no
-// hint. Whatever the Hook put in the two fields is overwritten.
-func mint(r model.Resource, d model.Field, rec model.Record, a model.Actor, h *model.Holder) (model.Record, error) {
+// mint is rec of a create after its Hook: whatever the Hook put in the digest and the hint is removed, so rec is the pending record. A
+// chain of persons with a holder may be given a value (made is true: the create is then also judged as the activate, activatedAtCreate); a
+// chain of persons with no holder, and no principal, is refused; any other chain gets the pending record: no value, no digest, no hint.
+func mint(r model.Resource, d model.Field, rec model.Record, a model.Actor, h *model.Holder) (model.Record, bool, error) {
 	delete(rec, d.Name)
-	hint, hasHint := r.HintField(d)
-	if hasHint {
+	if hint, ok := r.HintField(d); ok {
 		delete(rec, hint.Name)
 	}
 	switch {
 	case a.NoPrincipal() || a.Anonymous:
-		return nil, notMade(r, d, "a key is made for a signed-in caller")
+		return nil, false, notMade(r, d, "a key is made for a signed-in caller")
 	case !a.Persons():
-		return rec, nil // pending: a person activates it
+		return rec, false, nil // pending: a person activates it
 	case h == nil:
-		return nil, notMade(r, d, "it is made only by the create of that route")
+		return nil, false, notMade(r, d, "it is made only by the create of that route")
 	}
-	if err := give(d, hint, hasHint, rec, h); err != nil {
-		return nil, err
-	}
-	if m, ok := r.MoveByName(model.ActivateMove); ok { // a person's create does the activate too: the one write is a create, no move
-		if f, _ := r.Field(m.Field); rec[m.Field] == model.DefaultValue(f) {
-			rec[m.Field] = m.To
+	return rec, true, nil
+}
+
+// activatedAtCreate is the person's create judged as the activate too: the rule is asked the move activate (op patch, as OpActivate's
+// write) with pending as the record before and the record the create would store as the one after (the status at the To of a declared
+// move, the move's From held by pending), and when it allows, the digest and the hint are put in that record and the value is given
+// to the holder. The answer is that record, and ok. A table that denies the activate (a refusal, a scope the token lacks) leaves the
+// create as it is, pending, with no value: ok is false. An error of the database is returned as it is.
+func activatedAtCreate(ctx context.Context, tx model.Tx, r model.Resource, d model.Field, pending model.Record, h *model.Holder) (rec model.Record, ok bool, err error) {
+	rec = maps.Clone(pending)
+	if m, declared := r.MoveByName(model.ActivateMove); declared {
+		if !m.Offered(pending) {
+			return nil, false, nil
 		}
+		rec[m.Field] = m.To
 	}
-	return rec, nil
+	req := request(ctx, r, model.OpPatch)
+	req.Move = model.ActivateMove
+	in, err := admits(ctx, &reader{tx: tx, peers: r.Peers}, r, req, pending, rec)
+	if ref, refused := errors.AsType[*model.Refusal](err); refused {
+		if ref.Cause != nil {
+			slog.ErrorContext(ctx, "z0: policy error", "resource", ref.Resource, "op", req.Op, "error", ref.Cause)
+		}
+		return nil, false, nil
+	}
+	if err != nil || !in {
+		return nil, false, err
+	}
+	hint, hasHint := r.HintField(d)
+	if err := give(d, hint, hasHint, rec, h); err != nil {
+		return nil, false, err
+	}
+	return rec, true, nil
 }
 
 // keepDigest puts the digest and the hint of rec back as old holds them (or removes them): the one write that changes them is mint or give,

@@ -269,8 +269,10 @@ func OpCreate(ctx context.Context, tx model.Tx, r model.Resource, rec model.Reco
 	} else if err != nil {
 		return nil, err
 	}
-	if d, ok := r.DigestField(); ok { // after the hook: it never sees the value, and cannot change the digest
-		if rec, err = mint(r, d, rec, model.ActorFrom(ctx), holder); err != nil {
+	d, digest := r.DigestField()
+	made := false // a person's create: it is judged as the activate once the create is allowed
+	if digest {   // after the hook: it never sees the value, and cannot change the digest
+		if rec, made, err = mint(r, d, rec, model.ActorFrom(ctx), holder); err != nil {
 			return nil, err
 		}
 	}
@@ -291,7 +293,21 @@ func OpCreate(ctx context.Context, tx model.Tx, r model.Resource, rec model.Reco
 	if err := checkMoves(ctx, r, nil, rec); err != nil { // after the hook and the rule, like an update's
 		return nil, err
 	}
-	return commit(ctx, tx, r, model.OpCreate, nil, rec, by, shown)
+	var pending model.Record // the record before the activate a person's create is, when the table allowed it
+	if made {
+		active, ok, err := activatedAtCreate(ctx, tx, r, d, rec, holder)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			pending, rec = rec, active
+		}
+	}
+	out, err := commit(ctx, tx, r, model.OpCreate, nil, rec, by, shown)
+	if err != nil || pending == nil {
+		return out, err
+	}
+	return out, emit(ctx, tx, r, model.OpPatch, model.ActivateMove, pending, rec, by) // the activate's event and rows, beside the create's
 }
 
 // target is the record id of r the operation op works on, read raw, and the record mk makes of it (nil mk: none, for a delete
