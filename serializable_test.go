@@ -94,7 +94,7 @@ func TestSerializableKeepsTheStoreRules(t *testing.T) {
 	slow := func(runs *int) func(pgx.Tx) error {
 		return func(pgx.Tx) error {
 			if *runs++; *runs <= 2 {
-				time.Sleep(1100 * time.Millisecond)
+				time.Sleep(1100 * time.Millisecond) //testhygiene:ok it stands for the deadlock_timeout of PostgreSQL (1 s) that an attempt takes before it reports 40P01: the retry budget is wall-clock time
 				return &pgconn.PgError{Code: "40P01"}
 			}
 			return nil

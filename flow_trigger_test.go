@@ -90,8 +90,6 @@ func (w *flowWorld) waitRuns(flowID string, n int) []map[string]any {
 	return nil
 }
 
-const idle = 1500 * time.Millisecond // how long a test waits before it says that nothing was made
-
 // TestOneEventOneRun: an event delivered twice makes one run (trigger_key event:version); the run knows the record and holds it as its input.
 func TestOneEventOneRun(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
@@ -133,7 +131,7 @@ func TestRetiredVersionDoesNotFire(t *testing.T) {
 		w.activateVersion(v2) // v1 is retired
 		w.make("/refunds", `{"amount":7}`)
 		w.waitRuns(fid, 1)
-		time.Sleep(idle)
+		w.quiet()
 		if runs := w.runsOf(fid, 0); len(runs) != 1 || runs[0]["flow_version_id"] != v2 {
 			t.Errorf("runs %v", runs)
 		}
@@ -149,11 +147,12 @@ func TestFieldsFilter(t *testing.T) {
 		w.activateVersion(vid)
 		rec := w.make("/refunds", `{"amount":7}`)
 		w.edit("PATCH", rec, `{"amount":8}`)
-		w.waitRuns(fid, 1)
-		time.Sleep(1500 * time.Millisecond)        // the first run is done
+		first := w.waitRuns(fid, 1)
+		w.ends(first[0]["id"].(string))            // the first run is done
 		w.edit("PATCH", rec, `{"amount":8}`)       // the same value
 		w.edit("PATCH", rec, `{"note":"another"}`) // another field
-		if runs := w.runsOf(fid, idle); len(runs) != 1 {
+		w.quiet()
+		if runs := w.runsOf(fid, 0); len(runs) != 1 {
 			t.Errorf("%d runs, want 1", len(runs))
 		}
 	})
@@ -173,12 +172,14 @@ func TestUpdateAndPatchAreTwoEvents(t *testing.T) {
 		rec := w.make("/refunds", `{"amount":7}`)
 		w.edit("PATCH", rec, `{"amount":8}`)
 		w.waitRuns(pat, 1)
-		if runs := w.runsOf(upd, idle); len(runs) != 0 {
+		w.quiet()
+		if runs := w.runsOf(upd, 0); len(runs) != 0 {
 			t.Fatalf("a patch started the update flow: %v", runs)
 		}
 		w.edit("PUT", rec, `{"amount":9}`)
 		w.waitRuns(upd, 1)
-		if runs := w.runsOf(pat, idle); len(runs) != 1 {
+		w.quiet()
+		if runs := w.runsOf(pat, 0); len(runs) != 1 {
 			t.Errorf("a put started the patch flow: %v", runs)
 		}
 	})
@@ -201,7 +202,8 @@ func TestOneLiveRunPerRecord(t *testing.T) {
 		w.waitRuns(a, 1)
 		w.waitRuns(b, 1)
 		w.edit("PATCH", rec, `{"amount":9}`) // while both live
-		if runs := w.runsOf(a, idle); len(runs) != 1 || len(w.runsOf(b, 0)) != 1 {
+		w.quiet()
+		if runs := w.runsOf(a, 0); len(runs) != 1 || len(w.runsOf(b, 0)) != 1 {
 			t.Fatalf("a second event made a run: %v", runs)
 		}
 		if n := lines("a run of the flow is live"); n != 2 { // one for each flow
@@ -431,7 +433,7 @@ func TestSelfTriggerNeverFires(t *testing.T) {
 		rec := w.make("/refunds", `{"amount":7}`)
 		w.edit("PUT", rec, `{"amount":8}`)
 		w.waitRuns(pid, 1)
-		time.Sleep(idle)
+		w.quiet()
 		if runs := w.runsOf(pid, 0); len(runs) != 1 {
 			t.Errorf("%d runs", len(runs))
 		}

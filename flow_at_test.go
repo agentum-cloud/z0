@@ -34,8 +34,7 @@ var atKinds = []struct{ name, field string }{{"time", "due_at"}, {"date", "due_d
 
 func newAtWorld(t *testing.T, mk appMaker) *flowWorld {
 	t.Helper()
-	a, ts := mk(t, []Interface{Refund{}, Receipt{}}, owned, withOpenFlowRules(), asAnnUnlessOwner)
-	return &flowWorld{t: t, app: a, base: ts.URL}
+	return worldOf(t, mk, []Interface{Refund{}, Receipt{}}, owned, withOpenFlowRules(), asAnnUnlessOwner)
 }
 
 // atDue is the n-th due instant of a test: 09:00 UTC of the (2+n)-th day after the world began, so none is due when the version is activated.

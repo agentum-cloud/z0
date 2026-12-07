@@ -107,7 +107,7 @@ func TestScheduleTwoRunnersOneRun(t *testing.T) {
 			wg.Go(func() { w.fired(vid) })
 		}
 		wg.Wait()
-		time.Sleep(idle)
+		w.quiet()
 		last := hourAfter(began.Add(3*time.Hour + time.Minute)).Add(-time.Hour) // the last due instant at or before the clock
 		got := w.runsOf(fid, 0)
 		if len(got) != 1 || got[0]["trigger_key"] != scheduleKey(fid, last) || got[0]["flow_version_id"] != vid {

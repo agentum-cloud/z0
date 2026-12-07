@@ -410,7 +410,7 @@ func TestConcurrentLineWritersOfOneFolio(t *testing.T) {
 		if bad > 0 {
 			t.Errorf("%d of %d writes failed", bad, writers*each)
 		}
-		time.Sleep(1500 * time.Millisecond) // the statistics of the database are flushed lazily
+		time.Sleep(1500 * time.Millisecond) //testhygiene:ok a backend flushes its statistics at most once a second and the number of aborts to wait for is not known: no condition to poll
 		return elapsed, rollbacks(t, pool) - before, ids
 	}
 	hotT, hotAborts, ids := run(1)

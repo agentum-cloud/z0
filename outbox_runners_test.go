@@ -45,8 +45,21 @@ func TestRunnersAndLeaseOfAHandlerAreChecked(t *testing.T) {
 
 // A handler with Runners delivers its messages at once; a handler of the same resource is not delayed by its slow calls.
 func TestRunnersMakeASlowHandlerFastAndDoNotDelayASibling(t *testing.T) {
-	var slow, fast atomic.Int32
-	slowH := th("slow", func(context.Context, http.Handler, Event) error { time.Sleep(2 * time.Second); slow.Add(1); return nil })
+	var slow, fast, inflight atomic.Int32
+	release := make(chan struct{}) // the slow calls hold until the fast handler is seen to be done
+	free := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(free)
+	slowH := th("slow", func(ctx context.Context, _ http.Handler, _ Event) error {
+		inflight.Add(1)
+		defer inflight.Add(-1)
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		slow.Add(1)
+		return nil
+	})
 	slowH.Runners = 4
 	_, ts := memoryApp(t, []Interface{Order{}}, WithHandler(slowH), WithHandler(th("fast", func(context.Context, http.Handler, Event) error { fast.Add(1); return nil })), quick)
 	start := time.Now()
@@ -61,6 +74,8 @@ func TestRunnersMakeASlowHandlerFastAndDoNotDelayASibling(t *testing.T) {
 	if fast.Load() != 20 {
 		t.Errorf("the fast handler delivered %d of 20 in %s: the slow one delayed it", fast.Load(), time.Since(start))
 	}
+	eventually(t, "four slow calls at once", func() bool { return inflight.Load() == 4 })
+	free()
 	for time.Since(start) < 15*time.Second && slow.Load() < 20 {
 		time.Sleep(50 * time.Millisecond)
 	}
@@ -73,8 +88,10 @@ func TestRunnersMakeASlowHandlerFastAndDoNotDelayASibling(t *testing.T) {
 func TestTheLeaseOfAHandlerIsItsOwn(t *testing.T) {
 	var calls atomic.Int32
 	h := th("short", func(context.Context, http.Handler, Event) error {
-		calls.Add(1)
-		time.Sleep(2500 * time.Millisecond)
+		if calls.Add(1) == 1 { // the first call outlives the lease: it ends when the message is delivered again
+			for end := time.Now().Add(10 * time.Second); calls.Load() < 2 && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+			}
+		}
 		return nil
 	})
 	h.Lease, h.Runners = time.Second, 2

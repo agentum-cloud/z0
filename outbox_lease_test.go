@@ -40,7 +40,8 @@ func TestTheLeaseWarningNamesTheHandler(t *testing.T) {
 	var c config
 	c.handlers = []Handler{{Name: "slow_charge", Func: func(ctx context.Context, _ http.Handler, _ Event) error {
 		if calls.Add(1) == 1 {
-			time.Sleep(time.Second) // outlives the lease; the other runner takes the message
+			for end := time.Now().Add(5 * time.Second); calls.Load() < 2 && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+			} // outlives the lease: until the other runner takes the message
 			return ctx.Err()
 		}
 		return nil

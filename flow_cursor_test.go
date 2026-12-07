@@ -25,7 +25,7 @@ func TestCursorNeverBeforeActivation(t *testing.T) {
 			v2 := w.make("/flow_versions", `{"flow_id":"`+fid+`","definition":`+hourly+`}`)
 			w.setNow(time.Now())
 			w.activateVersion(v2)
-			time.Sleep(idle) // the row of the app
+			w.quiet() // the row of the app is delivered
 			w.fired(v2)
 			if got := w.keys(fid); len(got) != 0 {
 				t.Fatalf("runs %v of an instant before the activation", got)
@@ -40,7 +40,7 @@ func TestCursorNeverBeforeActivation(t *testing.T) {
 			v2 := w.make("/flow_versions", `{"flow_id":"`+fid+`","definition":`+trigDef(atTrigger("due_at", ""), "1h")+`}`)
 			w.setNow(time.Now())
 			w.activateVersion(v2)
-			time.Sleep(idle)
+			w.quiet()
 			w.fired(v2)
 			if got := w.keys(fid); len(got) != 0 {
 				t.Fatalf("runs %v of a date before the activation", got)
@@ -56,7 +56,7 @@ func TestCursorNeverBeforeActivation(t *testing.T) {
 			v3 := w.make("/flow_versions", `{"flow_id":"`+fid+`","definition":`+trigDef(atTrigger("due_at", ""), "1h")+`}`)
 			w.setNow(time.Now().Add(time.Minute))
 			w.activateVersion(v3)
-			time.Sleep(idle)
+			w.quiet()
 			w.fired(v3)
 			if got := w.keys(fid); len(got) != 1 || !strings.Contains(got[0], after) {
 				t.Fatalf("runs %v: want one for %s alone, none for %s", got, after, fell)
@@ -170,11 +170,12 @@ func TestAVersionActivatedAgainIgnoresItsEarlierRow(t *testing.T) {
 			w.scanAt(v1, began) // the last scan of v1 before the flip
 			v2 := w.make("/flow_versions", `{"flow_id":"`+fid+`","definition":`+trigDef(`{"type":"refund.create"}`, "1h")+`}`)
 			w.activateVersion(v2)
-			fell := w.invoice("due_at", time.Now().Add(300*time.Millisecond), "") // due while v2 is in force
-			time.Sleep(time.Second)
+			due := time.Now().Add(300 * time.Millisecond)
+			fell := w.invoice("due_at", due, "") // due while v2 is in force
+			waitUntil(t, due)
 			w.setNow(time.Now())
 			w.activateVersion(v1) // rolled back
-			time.Sleep(idle)
+			w.quiet()
 			w.setNow(time.Now().Add(time.Second))
 			if err := w.deliver(v1, began); err != nil { // the row of the first activation, delivered after the flip
 				t.Errorf("the earlier row answered %v, want it done", err)
@@ -193,17 +194,13 @@ func TestAVersionActivatedAgainIgnoresItsEarlierRow(t *testing.T) {
 			const everyMinute = `{"trigger":{"schedule":{"every":"1m"}},"steps":[{"stepId":"hold","delay":"1h"}]}`
 			w := newFlowWorld(t, mk)
 			fid, v1, began := w.scheduled("react-s", everyMinute)
-			if time.Until(time.Now().UTC().Truncate(time.Minute).Add(time.Minute)) < 5*time.Second {
-				time.Sleep(6 * time.Second)
-			}
 			v2 := w.make("/flow_versions", `{"flow_id":"`+fid+`","definition":`+trigDef(`{"type":"refund.create"}`, "1h")+`}`)
 			w.activateVersion(v2)
-			m := time.Now().UTC().Truncate(time.Minute).Add(time.Minute)
-			time.Sleep(time.Until(m) + time.Second) // a due instant passes while v2 is in force
+			m := began.UTC().Truncate(time.Minute).Add(time.Minute)
 			w.setNow(time.Now())
 			w.activateVersion(v1)
-			time.Sleep(idle)
-			w.setNow(time.Now())
+			w.quiet()
+			w.setNow(m.Add(time.Second))                 // the test clock passes the next due instant: the row of the first activation, delivered late, must not fire it
 			if err := w.deliver(v1, began); err != nil { // the row of the first activation, delivered late
 				t.Errorf("the earlier row answered %v, want it done", err)
 			}

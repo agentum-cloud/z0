@@ -327,7 +327,8 @@ func TestResumePastDeadline(t *testing.T) {
 				if c.approve {
 					w.pay(rec)
 				}
-				time.Sleep(1300 * time.Millisecond)
+				waitUntil(t, time.Now().Add(time.Second)) // the deadline of the wait (1s from when it was made) has passed
+				w.quiet()
 				if w.waitStatus(run) != fl.WaitWaiting || w.run(run)["status"] != fl.RunPaused {
 					t.Fatalf("the wait %v, the run %v", w.waits(run), w.run(run)["status"])
 				}
@@ -379,7 +380,8 @@ func TestResumeAfterPollEnded(t *testing.T) {
 		w := newFlowWorld(t, mk)
 		rec, run := waiting(t, w, "1h")
 		w.mustMove(run, "pause")
-		time.Sleep(time.Second) // the pending look is delivered and ended
+		waitUntil(t, time.Now().Add(300*time.Millisecond)) // the poll of the wait has come due ...
+		w.quiet()                                          // ... and its pending look is delivered and ended
 		w.mustMove(run, "resume")
 		time.Sleep(200 * time.Millisecond)
 		w.pay(rec)
@@ -434,7 +436,8 @@ func TestResumeDueDelay(t *testing.T) {
 		run := w.start(fid, vid, "bob", "", "k1")
 		eventually(t, "the delay starts", func() bool { return len(w.stepRows(run, "wait")) == 1 })
 		w.mustMove(run, "pause")
-		time.Sleep(1300 * time.Millisecond)
+		waitUntil(t, time.Now().Add(time.Second)) // the delay of 1s has ended
+		w.quiet()
 		if w.run(run)["status"] != fl.RunPaused || w.effects() != 0 || w.stepRows(run, "wait")[0]["status"] != fl.StepActive || len(w.stepRows(run, "mk")) != 0 {
 			t.Fatalf("a paused run went on: %v %v", w.run(run)["status"], w.steps(run))
 		}

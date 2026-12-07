@@ -132,8 +132,7 @@ type seenReq struct {
 
 func newAuthWorld(t *testing.T, mk appMaker, extra ...Option) *flowWorld {
 	t.Helper()
-	a, ts := mk(t, []Interface{Chargeback{}, Remittance{}}, append([]Option{owned, withOpenFlowRules(), asTestActor}, extra...)...)
-	return &flowWorld{t: t, app: a, base: ts.URL}
+	return worldOf(t, mk, []Interface{Chargeback{}, Remittance{}}, append([]Option{owned, withOpenFlowRules(), asTestActor}, extra...)...)
 }
 
 // setUp makes the flow of the definition with the rows that let it work, and puts its version in force: a write of a chargeback now starts a run.
@@ -516,7 +515,7 @@ func TestFlowsThatStartEachOtherStopAtTheChainBound(t *testing.T) {
 			}
 			return false
 		})
-		time.Sleep(idle)
+		w.quiet()
 		all = append(w.runsOf(a, 0), w.runsOf(b, 0)...)
 		var incidents, done int
 		for _, r := range all {

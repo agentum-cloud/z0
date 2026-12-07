@@ -100,6 +100,12 @@ func eventually(t *testing.T, what string, f func() bool) {
 	t.Fatalf("never: %s", what)
 }
 
+// waitUntil waits for the wall clock to reach at, for an instant of the database that the app's own clock must have passed.
+func waitUntil(t *testing.T, at time.Time) {
+	t.Helper()
+	eventually(t, "the clock reaches "+at.Format(time.RFC3339Nano), func() bool { return !time.Now().Before(at) })
+}
+
 func (w *flowWorld) waitStatus(run string) string {
 	if ws := w.waits(run); len(ws) == 1 {
 		s, _ := ws[0]["status"].(string)
@@ -249,7 +255,7 @@ func TestLevelNotEdge(t *testing.T) {
 		w.patch(rec, `{"note":"ok"}`)
 		w.patch(rec, `{"note":"x"}`)
 		close(open)
-		time.Sleep(time.Second)
+		w.quiet() // the deliveries the gate held have settled
 		if s, _ := w.run(run)["status"].(string); s != fl.RunRunning || w.waitStatus(run) != fl.WaitWaiting || len(w.refunds()) != 1 {
 			t.Fatalf("approved and taken back: the run %v, the wait %v, %d refunds", w.run(run)["status"], w.waits(run), len(w.refunds()))
 		}
@@ -309,7 +315,7 @@ func TestStepRowAfterMatch(t *testing.T) {
 		w := newFlowWorld(t, mk)
 		rec := w.refund(`{"amount":100}`)
 		_, run := w.waitOn(waitDef(paidUntil, "1h"), rec)
-		time.Sleep(2500 * time.Millisecond) // longer than the window of the key
+		waitUntil(t, time.Now().Add(2500*time.Millisecond)) // longer than the window of the key
 		w.pay(rec)
 		if got := w.ends(run); got != fl.RunDone {
 			t.Fatalf("%s: %v", got, w.steps(run))
@@ -444,7 +450,7 @@ func TestLatePollAfterMatchKeepsMatched(t *testing.T) {
 			t.Fatalf("%s: %v", got, w.steps(run))
 		}
 		w.patch(rec, `{"note":"x"}`)
-		time.Sleep(1200 * time.Millisecond) // past the deadline
+		waitUntil(t, w.deadlineOfWait(run).Add(100*time.Millisecond)) // past the deadline
 		if code, b := w.engineWait(run, "PATCH", `{"woken_by":null}`); code != 422 || !strings.Contains(b, "not_waiting") {
 			t.Errorf("a late settle: %d %s", code, b)
 		}
@@ -819,7 +825,8 @@ func TestWakeRowNeverWaits(t *testing.T) {
 		_, run := w.waitOn(waitDef(noteOK, "1h"), rec)
 		eventually(t, "the wait is made", func() bool { return w.waitStatus(run) == fl.WaitWaiting })
 		w.patch(rec, `{"note":"b"}`)
-		time.Sleep(1500 * time.Millisecond)
+		eventually(t, "the wake is delivered", func() bool { mu.Lock(); defer mu.Unlock(); return got[rec] >= 1 })
+		w.quiet() // and not delivered again
 		mu.Lock()
 		defer mu.Unlock()
 		if got[rec] != 1 {
@@ -906,7 +913,7 @@ func TestWakeSettleKeepsPollDeadline(t *testing.T) {
 		_, run := w.waitOn(waitDef(noteOK, "2s"), rec)
 		eventually(t, "the wait is made", func() bool { return w.waitStatus(run) == fl.WaitWaiting })
 		t0 := time.Now()
-		time.Sleep(1500 * time.Millisecond)
+		waitUntil(t, w.deadlineOfWait(run).Add(-500*time.Millisecond))
 		w.patch(rec, `{"note":"y"}`) // a wake, near the deadline, that settles nothing
 		eventually(t, "the wake is delivered", func() bool { mu.Lock(); defer mu.Unlock(); return got[rec] >= 1 })
 		time.Sleep(150 * time.Millisecond) // its settle has been asked and refused

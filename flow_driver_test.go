@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	fl "github.com/agentum-cloud/z0/internal/flow"
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -53,12 +55,33 @@ type flowWorld struct {
 	t    *testing.T
 	app  *App
 	base string
+	pool *pgxpool.Pool // the app's own, read for the outbox (quiet)
 }
 
 func newFlowWorld(t *testing.T, mk appMaker, extra ...Option) *flowWorld {
 	t.Helper()
-	a, ts := mk(t, []Interface{Refund{}}, append([]Option{owned, withOpenFlowRules(), asAnnUnlessOwner}, extra...)...)
-	return &flowWorld{t: t, app: a, base: ts.URL}
+	return worldOf(t, mk, []Interface{Refund{}}, append([]Option{owned, withOpenFlowRules(), asAnnUnlessOwner}, extra...)...)
+}
+
+// worldOf serves the app mk makes of the schemas and options as a flowWorld, which holds the app's pool.
+func worldOf(t *testing.T, mk appMaker, schemas []Interface, opts ...Option) *flowWorld {
+	t.Helper()
+	w := &flowWorld{t: t}
+	take := func(c *config) { w.pool = c.pool } // last, so after the WithPool of the maker
+	a, ts := mk(t, schemas, append(slices.Clone(opts), take)...)
+	w.app, w.base = a, ts.URL
+	return w
+}
+
+// quiet waits until the outbox holds no row that is due or claimed: every delivery that was started has ended and made what it makes, so a test
+// that says "nothing was made" says it of a world at rest, not of one that has not got to it yet.
+func (w *flowWorld) quiet() {
+	w.t.Helper()
+	eventually(w.t, "the outbox has no row due or claimed", func() bool {
+		var n int
+		err := w.pool.QueryRow(w.t.Context(), `SELECT count(*) FROM z0_outbox WHERE status = 'claimed' OR (status = 'pending' AND due_at <= now() AND last_error IS DISTINCT FROM 'match_failed')`).Scan(&n)
+		return err == nil && n == 0
+	})
 }
 
 // call makes a request as ann and answers the status and the decoded body.

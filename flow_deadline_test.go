@@ -129,11 +129,12 @@ func TestWaitDeadlineLiteralPast(t *testing.T) {
 		fid := w.make("/flows", `{"name":"approve"}`)
 		code, body := w.save(fid, promiseWait(`,"deadline":"`+fromNow(-time.Hour)+`"`))
 		refusedAt(t, code, body, "past_deadline", "/definition/steps/0/wait/deadline")
+		due := time.Now().Add(3 * time.Second)
 		code, body = w.save(fid, promiseWait(`,"deadline":"`+fromNow(3*time.Second)+`"`))
 		if code != 201 {
 			t.Fatalf("a deadline in three seconds: %d %s", code, body)
 		}
-		time.Sleep(3500 * time.Millisecond)
+		waitUntil(t, due.Add(time.Second)) // the deadline is text to the second: it has passed
 		var v struct{ ID string }
 		_ = json.Unmarshal([]byte(body), &v)
 		_, h, _ := hdo(t, "GET", w.base+"/flow_versions/"+v.ID, "")
