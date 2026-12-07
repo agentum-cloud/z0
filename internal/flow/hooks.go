@@ -142,6 +142,9 @@ func engineMove(ctx context.Context, req model.Request, rec map[string]any) erro
 	if intOf(req.Old["try"]) != intOf(rec["try"]) {
 		return model.FieldError{Field: "/try", Code: "server_field", Detail: "written by the retry and compensate moves"}
 	}
+	if (req.Old["undoing"] == true) != (rec["undoing"] == true) { // the compensate move sets the mark, in the client's branch; nothing clears it
+		return model.FieldError{Field: "/undoing", Code: "server_field", Detail: "written by the compensate move alone"}
+	}
 	switch {
 	case rec["planned"] == true && req.Old["planned"] != true: // the plan is made once, by the Hook, in the transaction that sets it
 		return planning(ctx, req, rec)

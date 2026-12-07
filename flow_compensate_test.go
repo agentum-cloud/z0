@@ -305,6 +305,53 @@ func TestRetryAfterCompensateResumesIt(t *testing.T) {
 	})
 }
 
+// TestUndoingIsTheEnginesAlone: the mark of a compensation is written by the compensate move and by nothing else: a manual start that gives it is refused
+// (422 server_field), a client's PATCH or another move that carries it is refused, and the mark never goes back to false.
+func TestUndoingIsTheEnginesAlone(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		fid, vid := w.flow("hand", trigDef(`{"type":"refund.update"}`, "1h"))
+		w.rows(fid)
+		w.activateVersion(vid)
+		a, b := w.make("/refunds", `{"amount":7}`), w.make("/refunds", `{"amount":8}`)
+		code, m := w.call("POST", "/flow_runs", `{"flow_version_id":"`+vid+`","record_id":"`+a+`","undoing":true}`)
+		if code != 422 || !strings.Contains(toJSON(m["errors"]), "server_field") {
+			t.Fatalf("a manual start with undoing: %d %v", code, m)
+		}
+		if runs := w.runsOf(fid, 0); len(runs) != 0 {
+			t.Fatalf("a refused start made a run: %v", runs)
+		}
+		code, m = w.call("POST", "/flow_runs", `{"flow_version_id":"`+vid+`","record_id":"`+b+`"}`)
+		if code != 201 || m["undoing"] != false {
+			t.Fatalf("a good start: %d %v", code, m)
+		}
+		run := m["id"].(string)
+		path := "/flow_runs/" + run
+		merge := func(body string) int {
+			code, _, _ := hdo(t, "PATCH", w.base+path, body, "If-Match", w.etag(path), "Content-Type", "application/merge-patch+json")
+			return code
+		}
+		if code := merge(`{"undoing":true}`); code == 200 {
+			t.Errorf("a PATCH set the mark")
+		}
+		if code, _, _ := hdo(t, "POST", w.base+path+"/pause", `{"undoing":true}`, "If-Match", w.etag(path), "Content-Type", "application/json"); code == 200 && w.run(run)["undoing"] != false {
+			t.Errorf("another move set the mark")
+		}
+		if w.run(run)["undoing"] != false {
+			t.Fatalf("the mark is %v", w.run(run)["undoing"])
+		}
+		if w.run(run)["status"] == fl.RunPaused {
+			w.mustMove(run, "resume")
+		}
+		if code := w.move(run, "compensate"); code != 200 || w.run(run)["undoing"] != true {
+			t.Fatalf("compensate: %d, the mark is %v", code, w.run(run)["undoing"])
+		}
+		if code := merge(`{"undoing":false}`); code == 200 || w.run(run)["undoing"] != true {
+			t.Errorf("the mark went back: %d %v", code, w.run(run)["undoing"])
+		}
+	})
+}
+
 // TestCompensateRefusedWhileOutcomeUnknown: a step whose outcome is unknown past its key window may have an effect, so it is never left out of a plan:
 // compensate does not end such a run `compensated`, it stays an incident (and makes no refund), and terminate still ends it.
 func TestCompensateRefusedWhileOutcomeUnknown(t *testing.T) {

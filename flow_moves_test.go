@@ -118,6 +118,9 @@ func TestRetryTryPlusOne(t *testing.T) {
 		if w.run(run)["try"] != float64(2) {
 			t.Errorf("the run is at try %v", w.run(run)["try"])
 		}
+		if w.run(run)["undoing"] != false { // a retry of an incident that never compensated goes forward and leaves the mark alone
+			t.Errorf("the mark is %v", w.run(run)["undoing"])
+		}
 	})
 }
 
