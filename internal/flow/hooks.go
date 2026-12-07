@@ -245,6 +245,29 @@ func refuseWrite(allowed func(context.Context, model.Request) error, refuse hook
 	}
 }
 
+// dueHolds refuses the run of a due date whose record changed after the scan that made the key: the record is read in the transaction of the create, and
+// its field plus offset must still be the instant the key names (422 due_moved). A record that is gone has no due.
+func dueHolds(ctx context.Context, key, record string, ver map[string]any) error {
+	moved := model.FieldError{Field: "/trigger_key", Code: "due_moved", Detail: "the date of the record is no longer the instant of this run"}
+	parts := strings.SplitN(strings.TrimPrefix(key, KeyAt), ":", 3) // <flow>:<record>:<instant>: an id has no colon, an instant has
+	a, ok := AtOf(ver["definition"])
+	if !ok || len(parts) != 3 || parts[1] != record {
+		return moved
+	}
+	rec, found, err := model.ReaderFrom(ctx).Get(a.Resource, record)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return moved
+	}
+	want, err := time.Parse(time.RFC3339Nano, parts[2])
+	if due, has := a.Due(rec); err != nil || !has || !due.Equal(want) {
+		return moved
+	}
+	return nil
+}
+
 // runHook lets the engine write a run, and a client only a move of one that already exists (retry, pause, resume, compensate, terminate:
 // who may is a row of the permission table of flow_runs), which changes its status and nothing else.
 func runHook(allowed func(context.Context, model.Request) error, mayCreate hook, ops Ops, read ReadAs) hook {
@@ -267,13 +290,17 @@ func runHook(allowed func(context.Context, model.Request) error, mayCreate hook,
 				return model.FieldError{Field: "/flow_id", Code: "not_found", Detail: "no such flow"}
 			}
 			rec["one_per_record"] = f[OneRunKey] != false
-			if strings.HasPrefix(versionlife.Str(rec, "trigger_key"), KeySchedule) { // a due instant makes a run only for the version in force, as this transaction reads it
+			key := versionlife.Str(rec, "trigger_key")
+			if strings.HasPrefix(key, KeySchedule) || strings.HasPrefix(key, KeyAt) { // a due instant makes a run only for the version in force, as this transaction reads it
 				ver, found, err := model.ReaderFrom(ctx).Get(ResVersion, versionlife.Str(rec, "flow_version_id"))
 				switch {
 				case err != nil:
 					return err
 				case !found || versionlife.Str(ver, "status") != versionlife.StatusActive:
 					return model.FieldError{Field: "/flow_version_id", Code: "not_active", Detail: "a due instant makes a run only of the version in force"}
+				}
+				if strings.HasPrefix(key, KeyAt) {
+					return dueHolds(ctx, key, versionlife.Str(rec, "record_id"), ver)
 				}
 			}
 			return nil

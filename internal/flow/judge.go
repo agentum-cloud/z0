@@ -75,8 +75,15 @@ func (o Ops) Slots(def any, steps []Step, rd Reading) map[string]condition.Slot 
 	slots := map[string]condition.Slot{}
 	d, _ := def.(map[string]any)
 	t, _ := d["trigger"].(map[string]any)
-	if typ, _ := t["type"].(string); o.c != nil && typ != "" {
-		slots["input"] = condition.Slot{Fields: o.c.fieldsOf(o.c.events[typ].resource.Name), Rec: rd.Input}
+	typ, _ := t["type"].(string)
+	on := ""
+	if a, isAt := AtOf(def); isAt {
+		on = a.Resource
+	} else if o.c != nil {
+		on = o.c.events[typ].resource.Name
+	}
+	if o.c != nil && (typ != "" || on != "") {
+		slots["input"] = condition.Slot{Fields: o.c.fieldsOf(on), Rec: rd.Input}
 	} else {
 		slots["input"] = condition.Slot{Rec: rd.Input}
 	}
@@ -143,6 +150,43 @@ type Trigger struct {
 	Type     string
 	Criteria *condition.Node
 	Fields   []string
+	At       At // the date trigger; the zero At when there is none
+}
+
+// At is the trigger `at`: a run for each record of Resource whose Field plus Offset comes due.
+type At struct {
+	Resource, Field string
+	Offset          time.Duration
+}
+
+// AtOf is the trigger `at` of a stored definition; ok is false for a definition with none.
+func AtOf(def any) (a At, ok bool) {
+	d, _ := def.(map[string]any)
+	t, _ := d["trigger"].(map[string]any)
+	m, _ := t["at"].(map[string]any)
+	if m == nil {
+		return At{}, false
+	}
+	a = At{Resource: versionlifeStr(m, "resource"), Field: versionlifeStr(m, "field")}
+	if s, has := m["offset"].(string); has {
+		a.Offset, _ = time.ParseDuration(s)
+	}
+	return a, true
+}
+
+// Due is the instant the record of the trigger comes due: its field (a time, or a date as midnight UTC) plus the offset; ok is false when the field is empty.
+func (a At) Due(rec map[string]any) (time.Time, bool) {
+	if t, isTime := rec[a.Field].(time.Time); isTime {
+		return t.UTC().Add(a.Offset), true
+	}
+	s, _ := rec[a.Field].(string)
+	t, err := time.Parse(time.RFC3339Nano, s)
+	if err != nil {
+		if t, err = time.Parse(time.DateOnly, s); err != nil {
+			return time.Time{}, false
+		}
+	}
+	return t.UTC().Add(a.Offset), true
 }
 
 // TriggerOf reads the trigger of a stored definition; the zero Trigger is a flow that only a person starts.
@@ -150,6 +194,7 @@ func TriggerOf(def any) (Trigger, error) {
 	d, _ := def.(map[string]any)
 	t, _ := d["trigger"].(map[string]any)
 	out := Trigger{Type: versionlifeStr(t, "type")}
+	out.At, _ = AtOf(def)
 	for _, f := range anyList(t["fields"]) {
 		out.Fields = append(out.Fields, fmt.Sprint(f))
 	}

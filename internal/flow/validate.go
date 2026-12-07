@@ -213,13 +213,13 @@ func (v *checker) trigger(at string, x any) {
 	}
 	_, hasType := o["type"]
 	sched, hasSchedule := o["schedule"]
-	_, hasAt := o["at"]
+	date, hasAt := o["at"]
 	switch {
 	case btoi(hasType)+btoi(hasSchedule)+btoi(hasAt) != 1:
 		v.fail(at, "one_of", "allowed: exactly one of type, schedule and at")
 		return
 	case hasAt:
-		v.fail(at+"/at", faultNotSupported, "not in this release")
+		v.at(at, o, date)
 		return
 	case hasSchedule:
 		v.schedule(at, o, sched)
@@ -256,6 +256,53 @@ func (v *checker) trigger(at string, x any) {
 				v.fail(at+"/fields/"+strconv.Itoa(i), "unknown_path", "allowed: a field of "+v.on.Name+" that is no Secret")
 			}
 		}
+	}
+}
+
+// at checks the trigger `at`: a resource of the app (never the engine's), a field of it of kind time or date that is no Secret and is declared Filter (the
+// scan asks the list for the dues in a range, which only an indexed field answers), and an offset, any Go duration (negative: before the date). The
+// criteria read the fields of the record, as an event's do; `fields` has no meaning (no write starts the run).
+func (v *checker) at(at string, trigger map[string]any, x any) {
+	if _, has := trigger["fields"]; has {
+		v.fail(at+"/fields", faultSchema, "allowed: only with an update or a patch")
+	}
+	o, ok := v.object(at+"/at", x, "resource", "field", "offset")
+	if !ok {
+		return
+	}
+	name, _ := o["resource"].(string)
+	res, known := v.c.res[name]
+	switch {
+	case !known:
+		v.fail(at+"/at/resource", "unknown_resource", "allowed: a resource of the app")
+	case ownResource(name):
+		v.fail(at+"/at/resource", "module_resource", "a flow is never started by the engine's own resources")
+		known = false
+	default:
+		v.on, v.hasOn = res, true
+		v.slots["input"] = v.c.fieldsOf(name)
+		fname, _ := o["field"].(string)
+		switch f, found := res.Field(fname); {
+		case !found || f.Secret:
+			v.fail(at+"/at/field", "unknown_path", "allowed: a field of "+name+" that is no Secret")
+		case f.Type != model.Time && f.Type != model.Date:
+			v.fail(at+"/at/field", "not_a_time", "allowed: a field of kind time or date")
+		case !f.Filter:
+			v.fail(at+"/at/field", "unindexed_read", "allowed: a field declared Filter(): the scan lists the records due in a range")
+		}
+	}
+	if s, has := o["offset"]; has {
+		str, _ := s.(string)
+		if _, err := time.ParseDuration(str); err != nil {
+			v.fail(at+"/at/offset", faultBadDuration, "allowed: a Go duration (-720h, 24h)")
+		}
+	}
+	if c, has := trigger["criteria"]; has {
+		decl := map[string][]condition.Field{}
+		if known {
+			decl["input"] = v.slots["input"]
+		}
+		v.cond(at+"/criteria", c, decl)
 	}
 }
 

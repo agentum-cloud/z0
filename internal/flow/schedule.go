@@ -132,12 +132,21 @@ func ScheduleOf(def any) (Schedule, bool) {
 	return s, err == nil
 }
 
-// Scheduled says the definition has a `schedule`: the activation of its version starts a row that makes its runs.
+// Scheduled says the definition has a `schedule` or an `at`: the activation of its version starts a row that makes its runs.
 func Scheduled(def any) bool {
 	d, _ := def.(map[string]any)
 	t, _ := d["trigger"].(map[string]any)
 	_, has := t["schedule"]
-	return has
+	_, hasAt := t["at"]
+	return has || hasAt
+}
+
+// KeyAt is the prefix of the trigger_key of a run a due date makes: at:<flow>:<record>:<due instant>.
+const KeyAt = "at:"
+
+// AtKey is the trigger_key of the run of record rec of flow fid that comes due at due.
+func AtKey(fid, rec string, due time.Time) string {
+	return KeyAt + fid + ":" + rec + ":" + due.UTC().Format(time.RFC3339Nano)
 }
 
 // cron is the five fields as sets of numbers (bit n set: n matches).

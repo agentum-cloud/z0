@@ -1,0 +1,150 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package z0
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+
+	fl "github.com/agentum-cloud/z0/internal/flow"
+	"github.com/agentum-cloud/z0/internal/model"
+)
+
+// The date trigger `at` (docs/flow.md, "Dates"): the delivery of the row of the activation of a version with `at` is a scan. As the account of its flow
+// it lists the records of the trigger's resource that came due since the cursor of the flow (the field, plus the offset, is in (cursor, now]), and the
+// ones written since the cursor whose date now lies in the past and after the activation (a date edited into the past), and makes one run for each
+// whose criteria hold on what the account reads of it. The key of the run is at:<flow>:<record>:<due instant>: one run for a record and an instant,
+// whoever scans and however often. The cursor is the flow's (flows.scanned_until), moved to the scan's now once every record of the window has its run.
+
+// scan is the delivery of the row of the `at` version ver of the event.
+func (r *flowRunner) scan(ev Event, ver map[string]any, a fl.At) error {
+	vid, fid := ev.RecordID, flowStr(ver, "flow_id")
+	res, found := r.e.ops.Resource(a.Resource)
+	field, hasField := res.Field(a.Field)
+	trig, err := fl.TriggerOf(ver["definition"])
+	if !found || !hasField || err != nil {
+		slog.Warn("flow: a date trigger ended, its definition names no resource or field", "version", vid)
+		return nil
+	}
+	cursor, ok := r.cursor(fid, ev.At, true) // the first activation of a flow starts its scan: no date before it is due
+	if !ok {
+		return later()
+	}
+	now := r.e.now()
+	if now.After(cursor) {
+		// A read of the flow's account, as a trigger's pre-read is: no run exists yet, so no run token, and the trigger key it will have.
+		as := WithoutInternal(WithPrincipal(context.WithoutCancel(r.ctx), Principal{Actor: fid, Kind: KindService, Claims: map[string]any{"trigger_key": fl.KeyAt + fid}}))
+		bound := func(t time.Time) string {
+			if field.Type == model.Date { // a date has no time: a bound cut to its day keeps every record that can lie inside, the exact test is made below
+				return t.UTC().Format(time.DateOnly)
+			}
+			return model.TimeText(t)
+		}
+		hi := bound(now.Add(-a.Offset))
+		windows := []struct {
+			query url.Values
+			ok    func(due time.Time) bool
+		}{
+			{url.Values{a.Field + "_gt": {bound(cursor.Add(-a.Offset))}, a.Field + "_lte": {hi}}, func(due time.Time) bool { return due.After(cursor) && !due.After(now) }},
+			// ponytail: updated_at is the database's clock and the cursor the engine's: a date edited into the past by a transaction that began before the cursor and committed after the scan is missed; widen with a margin if clocks drift
+			{url.Values{"updated_at_gt": {model.TimeText(cursor)}, a.Field + "_lte": {hi}, a.Field + "_gte": {bound(ev.At.Add(-a.Offset))}}, func(due time.Time) bool { return !due.Before(ev.At) && !due.After(now) }},
+		}
+		done := map[string]bool{}
+		for _, w := range windows {
+			recs, code := r.listAll(as, "/"+res.Plural, w.query)
+			switch {
+			case code == http.StatusOK:
+			case code >= 400 && code < 500 && code != 408 && code != 429: // the flow may not read the resource: no run, as a trigger that may not read the record
+				slog.Warn("flow: a date scan could not read the records", "flow", fid, "version", vid, "status", code)
+				recs = nil
+			default:
+				return later()
+			}
+			for _, rec := range recs {
+				due, has := a.Due(rec)
+				key := fl.AtKey(fid, flowStr(rec, "id"), due)
+				if !has || !w.ok(due) || done[key] {
+					continue
+				}
+				done[key] = true
+				switch r.startAt(ev, fid, key, trig, ver["definition"], a, rec, now) {
+				case atEnded:
+					return nil
+				case atLater:
+					return later()
+				}
+			}
+		}
+		if _, ok = r.cursor(fid, now, false); !ok {
+			return later()
+		}
+	}
+	return RetryAt(flowNow().Add(r.pollEvery()))
+}
+
+const (
+	atDone  = iota // a run was made, or none is due: the next record
+	atEnded        // the version is no longer in force: the row ends
+	atLater        // the api could not answer: the delivery is made again
+)
+
+// startAt makes the run of one record that came due, when its criteria are TRUE on the record as the flow's account reads it.
+func (r *flowRunner) startAt(ev Event, fid, key string, trig fl.Trigger, def any, a fl.At, rec map[string]any, now time.Time) int {
+	in := r.e.ops.Input(a.Resource, rec)
+	if trig.Criteria != nil {
+		if t, err := fl.Judge(trig.Criteria, now, r.e.ops.Slots(def, nil, fl.Reading{Input: in})); err != nil || t != model.TriTrue { // undetermined: no run
+			return atDone
+		}
+	}
+	// no started_by and no started_via: the run's chain is empty, as a schedule's, and the flow acts as itself
+	body := map[string]any{"flow_id": fid, "flow_version_id": ev.RecordID, "record_id": flowStr(rec, "id"), "trigger_key": key, "input": in}
+	code, m, _ := r.do(r.ctx, "POST", "/flow_runs", body)
+	switch {
+	case code == http.StatusCreated:
+	case code == http.StatusConflict:
+		if !strings.Contains(fmt.Sprint(m["errors"]), "trigger_key") {
+			slog.Info("flow: a date made no run, a run of the flow is live for the record", "flow", fid, "version", ev.RecordID, "record", flowStr(rec, "id"))
+		}
+	case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), "not_active"):
+		slog.Info("flow: a date trigger ended, its version is no longer in force", "version", ev.RecordID)
+		return atEnded
+	case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), "due_moved"): // the date changed between the scan and the create: the new date has its own scan
+	case code >= 400 && code < 500 && code != 408 && code != 429:
+		slog.Warn("flow: a date's run was refused", "flow", fid, "version", ev.RecordID, "status", code)
+	default:
+		return atLater
+	}
+	return atDone
+}
+
+// listAll reads every page of a list as `as` (a short page is not the end: the cursor says when it is).
+func (r *flowRunner) listAll(as context.Context, path string, query url.Values) (recs []map[string]any, code int) {
+	q := url.Values{"limit": {"200"}}
+	for k, v := range query {
+		q[k] = v
+	}
+	for {
+		code, page, _ := r.do(as, "GET", path+"?"+q.Encode(), nil)
+		if code != http.StatusOK {
+			return nil, code
+		}
+		items, _ := page["items"].([]any)
+		for _, x := range items {
+			if m, ok := x.(map[string]any); ok {
+				recs = append(recs, m)
+			}
+		}
+		next := flowStr(page, "next")
+		if next == "" {
+			return recs, http.StatusOK
+		}
+		q.Set("cursor", next)
+	}
+}

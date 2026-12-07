@@ -36,6 +36,9 @@ func (r *flowRunner) fire(ev Event) error {
 		slog.Info("flow: a schedule ended, its version is no longer in force", "version", ev.RecordID)
 		return nil
 	}
+	if a, isAt := fl.AtOf(ver["definition"]); isAt {
+		return r.scan(ev, ver, a)
+	}
 	sched, ok := fl.ScheduleOf(ver["definition"])
 	if !ok {
 		slog.Warn("flow: a schedule ended, its definition has none", "version", ev.RecordID)

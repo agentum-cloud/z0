@@ -93,8 +93,11 @@ func startByHand(ctx context.Context, req model.Request, rec map[string]any, may
 	}
 	record := versionlife.Str(rec, "record_id")
 	delete(rec, "input")
+	resource := trig.At.Resource // an `at` flow starts from a record of its resource, as an event flow does
 	if trig.Type != "" {
-		resource, _, _ := strings.Cut(trig.Type, ".")
+		resource, _, _ = strings.Cut(trig.Type, ".")
+	}
+	if resource != "" {
 		// the input is what BOTH the starter's get and the flow account's get show of the record: a field hidden from either is not in it
 		mine, found, err := read(ctx, resource, record, nil)
 		if err != nil {
