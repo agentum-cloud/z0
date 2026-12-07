@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
 // The rows of these tests. ownRows are what an app seeds so that a user reads their own record, reads and lists their own keys, renames or
@@ -67,13 +68,26 @@ var (
 // revocation of a grant, no end user acting, is the module's own delete; a provider's start refuses to run without it.
 const moduleEndsGrants = `{"key":"module-ends-grants","when":{"all":[{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
 
-// ownSeed seeds the tables of the module's user and api_key, and extra; a table of oauth_grant is the module's row alone when extra has none.
+// ownSeed seeds the tables of the module's user and api_key, and extra: the seed of an app whose module is no provider (it has no oauth_grant).
 func ownSeed(extra ...string) []z0.Option {
-	tables := append([]string{userTable, keyTable}, extra...)
+	return seedOf(append([]string{userTable, keyTable}, extra...)...)
+}
+
+// providerSeed is ownSeed for the app of a provider: a table of oauth_grant is the module's row alone when extra has none (the start
+// refuses a provider's app without that row).
+func providerSeed(extra ...string) []z0.Option {
 	if !slices.ContainsFunc(extra, func(s string) bool { return strings.Contains(s, `"resource":"oauth_grant"`) }) {
-		tables = append(tables, tableOf("oauth_grant", "", moduleEndsGrants))
+		extra = append(extra, tableOf("oauth_grant", "", moduleEndsGrants))
 	}
-	return seedOf(tables...)
+	return ownSeed(extra...)
+}
+
+// seedFor is ownSeed or providerSeed, by what m is: the OAuthGrant among its resources makes it a provider.
+func seedFor(m *identity.Module, extra ...string) []z0.Option {
+	if slices.ContainsFunc(m.Resources(), func(r z0.Interface) bool { _, ok := r.(identity.OAuthGrant); return ok }) {
+		return providerSeed(extra...)
+	}
+	return ownSeed(extra...)
 }
 
 // ownerID owns the decision tables of these tests and ownerToken is its bearer, which the rigs' verifiers take first (withOwner): the

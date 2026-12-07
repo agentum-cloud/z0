@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 
@@ -86,6 +87,9 @@ func newSeededRegRig(t *testing.T, rate, maxClients int, row string, more ...str
 	}
 	t.Cleanup(m.Close)
 	m.SetRegistration(true, rate, maxClients)
+	if !slices.ContainsFunc(more, func(s string) bool { return strings.Contains(s, `"resource":"oauth_grant"`) }) {
+		more = append(more, tableOf("oauth_grant", "", moduleEndsGrants)) // the row the start of a provider's app needs
+	}
 	seed := `[{"name":"registration","resource":"oauth_client","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},` +
 		`{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[` + row + `]}}` + strings.Join(append([]string{""}, more...), ",") + `]`
 	app, err := z0.New(m.Resources(), append(m.Options(), z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer()), z0.WithSeed([]byte(seed)))...)

@@ -554,7 +554,11 @@ func (m *Module) signingKeyForTest(t *testing.T) (*jose.Private, string) {
 // userinfoApp is a z0 app with the module's options and verifier: /userinfo goes through the real pipeline (token, audience).
 func userinfoApp(t *testing.T, m *Module, pool *pgxpool.Pool) http.Handler {
 	t.Helper()
-	app, err := z0.New(m.Resources(), append(m.Options(), z0.WithPool(pool), z0.WithAuth("https://api.example.com", m.Verify, m.Issuer()))...)
+	opts := append(m.Options(), z0.WithPool(pool), z0.WithAuth("https://api.example.com", m.Verify, m.Issuer()))
+	if m.provider() { // the row of the app for the module's delete of a grant; a module with no provider has no such resource
+		opts = append(opts, z0.WithSeed([]byte(grantSeed)))
+	}
+	app, err := z0.New(m.Resources(), opts...)
 	if err != nil {
 		t.Fatal(err)
 	}

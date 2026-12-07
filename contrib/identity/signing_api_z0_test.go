@@ -38,7 +38,7 @@ func (k *keyRows) table() string {
 func (k *keyRows) seed(t *testing.T, extra ...string) []z0.Option {
 	sync := func() { setTable(t, k.url, "signing_key", k.table()) }
 	k.create.sync, k.rotate.sync, k.retire.sync = sync, sync, sync
-	return ownSeed(append(extra, `{"name":"signing_key","resource":"signing_key","table":`+k.table()+`}`)...)
+	return providerSeed(append(extra, `{"name":"signing_key","resource":"signing_key","table":`+k.table()+`}`)...)
 }
 
 func keysRig(t *testing.T) (*tokRig, *keyRows, string) {

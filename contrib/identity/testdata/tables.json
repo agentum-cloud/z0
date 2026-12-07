@@ -15,6 +15,7 @@
     {"key": "person-consents", "when": {"all": [{"field": "$request.action", "eq": "create"}, {"field": "$request.kind", "eq": "person"}, {"field": "actor", "eq": {"ref": "$actor.id"}}]}, "then": {"effect": "allow"}},
     {"key": "own-grants", "when": {"all": [{"field": "$request.action", "in": ["get", "list"]}, {"field": "actor", "eq": {"ref": "$actor.id"}}]}, "then": {"effect": "allow"}},
     {"key": "own-grants-end", "when": {"all": [{"field": "$request.action", "eq": "delete"}, {"field": "$actor.direct", "eq": true}, {"field": "actor", "eq": {"ref": "$actor.id"}}]}, "then": {"effect": "allow"}},
-    {"key": "admin-ends-grants", "when": {"all": [{"field": "$request.action", "in": ["get", "list", "delete"]}, {"field": "$request.kind", "eq": "person"}, {"field": "$actor.direct", "eq": true}, {"field": "$actor.id", "eq": "00000000-0000-4000-8000-0000000000ad"}]}, "then": {"effect": "allow"}}
+    {"key": "admin-ends-grants", "when": {"all": [{"field": "$request.action", "in": ["get", "list", "delete"]}, {"field": "$request.kind", "eq": "person"}, {"field": "$actor.direct", "eq": true}, {"field": "$actor.id", "eq": "00000000-0000-4000-8000-0000000000ad"}]}, "then": {"effect": "allow"}},
+    {"key": "module-ends-grants", "when": {"all": [{"field": "$request.internal", "eq": true}, {"field": "$request.handler", "eq": "z0_identity"}, {"field": "$request.action", "eq": "delete"}]}, "then": {"effect": "allow"}}
   ]}}
 ]
