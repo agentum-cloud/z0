@@ -49,6 +49,9 @@ func (r *flowRunner) fire(ev Event) error {
 	if !ok {
 		return later()
 	}
+	if ev.At.After(cursor) { // no instant before the activation of this version is due, whatever an earlier version left in the cursor
+		cursor = ev.At
+	}
 	now := r.e.now()
 	if due, found := sched.Latest(cursor, now); found { // the last due instant of the window: a missed window runs once
 		body := map[string]any{"flow_id": fid, "flow_version_id": ev.RecordID, "trigger_key": fl.KeySchedule + fid + ":" + due.UTC().Format(time.RFC3339Nano)}

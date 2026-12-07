@@ -37,8 +37,12 @@ func (r *flowRunner) scan(ev Event, ver map[string]any, a fl.At) error {
 	if !ok {
 		return later()
 	}
+	from := cursor // the lower end of the dates that are due: the flow's cursor, but never before the activation of this version
+	if ev.At.After(from) {
+		from = ev.At
+	}
 	now := r.e.now()
-	if now.After(cursor) {
+	if now.After(from) {
 		// A read of the flow's account, as a trigger's pre-read is: no run exists yet, so no run token, and the trigger key it will have.
 		as := WithoutInternal(WithPrincipal(context.WithoutCancel(r.ctx), Principal{Actor: fid, Kind: KindService, Claims: map[string]any{"trigger_key": fl.KeyAt + fid}}))
 		bound := func(t time.Time) string {
@@ -52,7 +56,7 @@ func (r *flowRunner) scan(ev Event, ver map[string]any, a fl.At) error {
 			query url.Values
 			ok    func(due time.Time) bool
 		}{
-			{url.Values{a.Field + "_gt": {bound(cursor.Add(-a.Offset))}, a.Field + "_lte": {hi}}, func(due time.Time) bool { return due.After(cursor) && !due.After(now) }},
+			{url.Values{a.Field + "_gt": {bound(from.Add(-a.Offset))}, a.Field + "_lte": {hi}}, func(due time.Time) bool { return due.After(from) && !due.After(now) }},
 			// ponytail: updated_at is the database's clock and the cursor the engine's: a date edited into the past by a transaction that began before the cursor and committed after the scan is missed; widen with a margin if clocks drift
 			{url.Values{"updated_at_gt": {model.TimeText(cursor)}, a.Field + "_lte": {hi}, a.Field + "_gte": {bound(ev.At.Add(-a.Offset))}}, func(due time.Time) bool { return !due.Before(ev.At) && !due.After(now) }},
 		}

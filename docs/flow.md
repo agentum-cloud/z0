@@ -134,7 +134,8 @@ effect is made once. A refused call is an incident, with the steps already done 
 - **One run for each due instant.** Activating a version leaves one row of the outbox for the engine, delivered at each due instant; its run has the
   key `schedule:<flow>:<instant>`, which is unique, so two runners, two rows, or a new version activated between two instants make one run for
   an instant. The last instant that made a run is kept on the flow (`flows.scanned_until`, written by the engine alone), not on the version, and the
-  first activation of a flow sets it to that moment: no instant before it is due. **A window that was missed** (the engine was down, or a version was
+  first activation of a flow sets it to that moment. A version never fires an instant before its own activation, whatever an earlier version left in the
+  cursor (dates before a schedule, a schedule before dates, a version with neither between two). **A window that was missed** (the engine was down, or a version was
   activated late) holds several due instants and makes **one** run, for the last of them. The row ends when its version is no longer in force.
 - A run that is still live does not stop the next instant from making its run. **A schedule run has no starter**: `started_by` is empty and its chain
   empty, so it is the flow's own account alone and never `$actor.direct`; a row that stops an agent through `$actor.via` has nothing to stop in it.
@@ -152,7 +153,7 @@ effect is made once. A refused call is an incident, with the steps already done 
   seen at most P late. It reads as the account of the flow, page after page, so a record the flow may not read makes no run and a field it may not
   read is not in the input. It lists the records that came due since the cursor, and the records written since the cursor whose date now lies in the
   past (a date edited into the past) and after the activation: **a date that was past when the version was activated makes no run**, whatever is
-  edited later. The cursor moves to the scan's instant once every record of the window has its run.
+  edited later and whatever the cursor held (neither window starts before the activation). The cursor moves to the scan's instant once every record of the window has its run.
 - **One run for a record and an instant**: the key is `at:<flow>:<record>:<due instant>`. A date edited **before** its run exists moves the run: the
   new instant makes it and the old one none; the create of the run reads the record again and is refused `due_moved` when the date is no longer the
   instant of its key. A date edited **after** its run exists changes nothing: the run keeps the instant of its key and its input. A record whose run
