@@ -615,6 +615,69 @@ func TestPadWroteGivesAGeneratedFieldAValue(t *testing.T) {
 	}
 }
 
+// putOwned is an INSERT that stamps the creator as the store (and the sign-up of identity) does: created_by and created_kind are set, created_via is not.
+const putOwned = `INSERT INTO beacons (id, version, created_at, updated_at, created_by, created_kind, rank, label) VALUES ($1, 1, now(), now(), 'ann', 'person', 3, 'l')`
+
+// A real record has created_by, created_kind (and created_via when an agent made it) as the store stamps a create, so a Match that reads from
+// the transaction only when the creator is there does the same work for a padded create as for a real one: PadWrote stamps the actor that
+// Wrote takes (ctx's, else req.Actor as a person). Counted.
+func TestPadWroteStampsTheCreator(t *testing.T) {
+	var seen matchSeen
+	owned := WithHandler(Handler{Name: "owned", Func: (&sink{}).handle, Resources: []string{"beacon"}, Match: func(ctx context.Context, r Request) []string {
+		seen.add(r)
+		if r.New["created_by"] != nil { // one statement more only when the creator is there
+			if _, err := ReaderFrom(ctx).List("beacon", 1); err != nil {
+				panic(err)
+			}
+		}
+		return []string{"o"}
+	}})
+	a, pool, count := wroteApp(t, owned)
+	ctx := a.carry(t.Context())
+	statements := func(call func(tx pgx.Tx) error) (n int64) {
+		err := inTx(t, pool, true, func(tx pgx.Tx) error {
+			count.pid.Store(tx.Conn().PgConn().PID())
+			count.n.Store(0)
+			defer func() { n = count.n.Load(); count.pid.Store(0) }()
+			return call(tx)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	id := model.NewID()
+	real := statements(func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, putOwned, id); err != nil {
+			return err
+		}
+		count.n.Store(0)
+		return Wrote(ctx, tx, Request{Resource: "beacon", Op: OpCreate, New: map[string]any{"id": id}, Actor: "ann"})
+	})
+	if got := seen.all()[len(seen.all())-1].New; got["created_by"] != "ann" || got["created_kind"] != "person" || got["created_via"] != nil {
+		t.Fatalf("the real Match was given %+v: the test shows nothing", got)
+	}
+	padded := statements(func(tx pgx.Tx) error {
+		return PadWrote(ctx, tx, Request{Resource: "beacon", Op: OpCreate, New: map[string]any{"label": "mine"}, Actor: "ann"})
+	})
+	if padded != real {
+		t.Errorf("Wrote issued %d statements, PadWrote %d: the Match told a stored creator from a padded one", real, padded)
+	}
+	if got := seen.all()[len(seen.all())-1].New; got["created_by"] != "ann" || got["created_kind"] != "person" || got["created_via"] != nil {
+		t.Errorf("the padded Match was given %+v, want created_by ann and created_kind person, no created_via", got)
+	}
+	// the principal of ctx, an agent acting for a person: its kind and its Via are stamped, and a member of New still wins
+	agent := model.WithActor(ctx, model.Actor{ID: "bob", Via: "agent-7", Kind: KindAgent})
+	if err := inTx(t, pool, false, func(tx pgx.Tx) error {
+		return PadWrote(agent, tx, Request{Resource: "beacon", Op: OpCreate, New: map[string]any{"created_kind": "robot"}, Actor: "mallory"})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := seen.all()[len(seen.all())-1].New; got["created_by"] != "bob" || got["created_kind"] != "robot" || got["created_via"] != "agent-7" {
+		t.Errorf("the padded Match of an agent was given %+v, want created_by bob, created_kind robot (New's), created_via agent-7", got)
+	}
+}
+
 // What Wrote costs does not say how many handlers selected the write: the statements it issues and nothing else of its time depend on the
 // rows (one statement for 0, 1 or 3 rows), so a signup of a new address cannot be told from its handlers. Counted, never timed.
 func TestWroteStatementsDoNotTellTheMatches(t *testing.T) {

@@ -80,7 +80,8 @@ func Wrote(ctx context.Context, tx model.Tx, r model.Resource, req model.Request
 // PadWrote does for a made-up create what Wrote does for a real one, and writes nothing: the same read of the record (of an id nothing holds),
 // the same Matches of the same handlers on a record of the shape of a stored one (a new id, version 1, the instant of the request, every
 // declared field of r that a create does not leave NULL with its Default or a made-up value of its type (a Generated field too: the database gives
-// it a value), no key for an Optional field with no Default that is not Generated, and the members of req.New as the module gave them, a nil one meaning NULL), so whatever a Match reads, it
+// it a value), no key for an Optional field with no Default that is not Generated, created_by, created_kind and created_via of the actor Wrote takes
+// (ctx's, else req.Actor as a person; "" is no key) as the store stamps a create, and the members of req.New as the module gave them, a nil one meaning NULL), so whatever a Match reads, it
 // reads here as it reads for the real write, and the one statement of the rows, issued with none. A module whose write is not made (a taken
 // address of a sign-up) calls it with the values its real write sets, so the two cases ask the database the same by construction, not by a
 // count of padding reads. Only a create is padded.
@@ -105,6 +106,12 @@ func PadWrote(ctx context.Context, tx model.Tx, r model.Resource, req model.Requ
 	for _, f := range r.Fields { // the shape of the stored row: a field the insert gives a value is there, one it leaves NULL is not (as FromValues reads NULL)
 		if v := padValue(f); v != nil {
 			rec[f.Name] = v
+		}
+	}
+	who := wroteActor(ctx, req)
+	for k, v := range map[string]string{"created_by": who.ID, "created_kind": string(who.Kind), "created_via": who.Via} { // as StampCreate stamps a create; "" is NULL, no key
+		if v != "" {
+			rec[k] = v
 		}
 	}
 	for k, v := range req.New { // what the module says (a sign-up's address) is kept as it is; a nil is a NULL, which a stored record has no key for
@@ -157,17 +164,24 @@ func padValue(f model.Field) any {
 
 // wroteMessages are the rows of a module's write at the instant at, for the Matches of r's handlers: the actor is ctx's, else req.Actor as a person.
 func wroteMessages(ctx context.Context, tx model.Tx, r model.Resource, req model.Request, old, rec model.Record, at time.Time) ([]model.Message, error) {
+	who := wroteActor(ctx, req)
+	ctx = model.WithActor(ctx, who)
+	q := request(ctx, r, req.Op)
+	q.At, q.Outer = at, nil
+	return messages(ctx, tx, r, req.Op, derived(ctx, r, old, rec), old, rec, model.Stamp{At: at, By: who.ID}, q, true)
+}
+
+// wroteActor is who a module's write is made by: the principal of ctx, else req.Actor as a person (no principal in ctx: a signup, where the
+// module says who).
+func wroteActor(ctx context.Context, req model.Request) model.Actor {
 	who := model.ActorFrom(ctx)
-	if who.ID == "" { // no principal in ctx (a signup): the module says who, and it is a person
+	if who.ID == "" {
 		who = model.Actor{ID: req.Actor}
 		if who.ID != "" {
 			who.Kind = model.KindPerson
 		}
 	}
-	ctx = model.WithActor(ctx, who)
-	q := request(ctx, r, req.Op)
-	q.At, q.Outer = at, nil
-	return messages(ctx, tx, r, req.Op, derived(ctx, r, old, rec), old, rec, model.Stamp{At: at, By: who.ID}, q, true)
+	return who
 }
 
 // oldOf is the record before a write as Match gets it: nil for a create (which has no Old), else what the module gave, cut to the declared and
