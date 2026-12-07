@@ -1,0 +1,407 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package z0
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// G1 C2: z0.WithModule, AsModule, App.Context, WithStart and the Writer of a delete's Hook. The tests are the Go-must items 4, G2, G3, G4, G6,
+// G7 and G8 of Z0laws/ModuleWrite.lean (z0-laws 9fbafd6ce4), each named by its number.
+
+// ModNote and ModLine: a note whose body is "line" has its Hook write a line. ModBox: its delete's Hook deletes the line its body names ("refuse":
+// writes one and refuses). The Hooks tell what they see of the context, and the line what it was asked.
+type ModNote struct{ Schema }
+
+func (ModNote) Fields() []Field { return []Field{String("body").MaxLen(40).Default("")} }
+func (ModNote) Hook() Hook {
+	return func(ctx context.Context, req Request, rec map[string]any) error {
+		modSeen.key("mod_note:"+string(req.Op), ctx)
+		if rec["body"] == "line" && req.Op == OpCreate {
+			_, err := WriterFrom(ctx).Create("mod_line", map[string]any{"memo": "from the hook"})
+			return err
+		}
+		return nil
+	}
+}
+
+type ModLine struct{ Schema }
+
+func (ModLine) Fields() []Field { return []Field{String("memo").MaxLen(20).Default("")} }
+func (ModLine) Hook() Hook {
+	return func(ctx context.Context, req Request, _ map[string]any) error {
+		modSeen.key("mod_line:"+string(req.Op), ctx)
+		modSeen.mu.Lock()
+		modSeen.lines = append(modSeen.lines, req)
+		modSeen.mu.Unlock()
+		return nil
+	}
+}
+
+type ModBox struct{ Schema }
+
+func (ModBox) Fields() []Field { return []Field{String("body").MaxLen(40).Default("")} }
+func (ModBox) Hook() Hook {
+	return func(ctx context.Context, req Request, rec map[string]any) error {
+		if req.Op != OpDelete {
+			return nil
+		}
+		w := WriterFrom(ctx)
+		if rec["body"] == "refuse" {
+			_, _ = w.Create("mod_line", map[string]any{"memo": "lost"})
+			return errors.New("the box may not go")
+		}
+		id, _ := rec["body"].(string)
+		return w.Delete("mod_line", id)
+	}
+}
+
+// The four resources of the rows: ModRowed lets the module in by its handler and a person by their kind; ModBare has a row on the kind service
+// alone; ModDeny denies the module and allows the rest; ModInternal has a row on $request.internal alone.
+type ModRowed struct{ Schema }
+type ModBare struct{ Schema }
+type ModDeny struct{ Schema }
+type ModInternal struct{ Schema }
+
+func (ModRowed) Fields() []Field    { return []Field{String("body").MaxLen(20).Default("")} }
+func (ModBare) Fields() []Field     { return []Field{String("body").MaxLen(20).Default("")} }
+func (ModDeny) Fields() []Field     { return []Field{String("body").MaxLen(20).Default("")} }
+func (ModInternal) Fields() []Field { return []Field{String("body").MaxLen(20).Default("")} }
+
+const (
+	modRowedRows = `[{"key":"mod","when":{"field":"$request.handler","eq":"z0_mod"},"then":{"effect":"allow"}},` +
+		`{"key":"person","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"allow"}}]`
+	modBareRows     = `[{"key":"svc","when":{"field":"$request.kind","eq":"service"},"then":{"effect":"allow"}}]`
+	modDenyRows     = `[{"key":"no-mod","when":{"field":"$request.handler","eq":"z0_mod"},"then":{"effect":"deny"}},` + allowRow + `]`
+	modInternalRows = `[{"key":"int","when":{"field":"$request.internal","eq":true},"then":{"effect":"allow"}}]`
+)
+
+type modKey struct{}
+
+type modSeenT struct {
+	mu     sync.Mutex
+	keys   map[string][]bool // by "resource:op": whether the context of each call of the Hook carried the module's private key
+	lines  []Request         // what the Hook of a line was given
+	asked  []Request         // what the rule of ModRowed was asked
+	askers []bool            // and whether a Principal was in its context
+}
+
+var modSeen modSeenT
+
+func (s *modSeenT) key(name string, ctx context.Context) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.keys == nil {
+		s.keys = map[string][]bool{}
+	}
+	s.keys[name] = append(s.keys[name], ctx.Value(modKey{}) != nil)
+}
+
+func modSeed() []Option {
+	return append(seedTables(table{ModNote{}, "[" + allowRow + "]"}, table{ModLine{}, "[" + allowRow + "]"}, table{ModBox{}, "[" + allowRow + "]"},
+		table{ModRowed{}, modRowedRows}, table{ModBare{}, modBareRows}, table{ModDeny{}, modDenyRows}, table{ModInternal{}, modInternalRows}),
+		withSpy("mod_rowed", func(ctx context.Context, req Request) {
+			_, ok := PrincipalFrom(ctx)
+			modSeen.mu.Lock()
+			modSeen.asked, modSeen.askers = append(modSeen.asked, req), append(modSeen.askers, ok)
+			modSeen.mu.Unlock()
+		}))
+}
+
+// modNew is an App of the Mod resources on a scratch PostgreSQL database, and the error New answered.
+func modNew(t *testing.T, opts ...Option) (*App, *pgxpool.Pool, error) {
+	t.Helper()
+	modSeen.mu.Lock()
+	modSeen.keys, modSeen.lines, modSeen.asked, modSeen.askers = nil, nil, nil, nil
+	modSeen.mu.Unlock()
+	u := scratch(t)
+	schemas := []Interface{ModNote{}, ModLine{}, ModBox{}, ModRowed{}, ModBare{}, ModDeny{}, ModInternal{}}
+	var out, errs syncBuffer
+	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &out, &errs, schemas, append(modSeed(), opts...)...); code != 0 {
+		t.Fatalf("ddl: %d %s", code, errs.String())
+	}
+	exec(t, u, out.String())
+	pool, err := pgxpool.New(context.Background(), u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	a, err := New(schemas, append(modSeed(), append([]Option{WithPool(pool), quick}, opts...)...)...)
+	if a != nil {
+		t.Cleanup(a.Close)
+	}
+	return a, pool, err
+}
+
+func modApp(t *testing.T, opts ...Option) (*App, *pgxpool.Pool) {
+	t.Helper()
+	a, pool, err := modNew(t, opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a, pool
+}
+
+func create(resource string, body map[string]any) func(Tx) error {
+	return func(tx Tx) error { _, err := tx.Create(resource, body); return err }
+}
+
+// G8: a second WithModule of one name, a WithHandler with a module's name, a name that is no name, the flow engine's and a Need that names no
+// resource or no write are refused at assembly.
+func TestAModuleNameIsRefusedWhenItWouldBeAmbiguous(t *testing.T) {
+	_, o1 := WithModule("z0_mod")
+	_, o2 := WithModule("z0_mod")
+	_, bad := WithModule("Bad Name")
+	_, flow := WithModule("z0_flow")
+	_, noRes := WithModule("z0_other", Need{"nothing", OpCreate})
+	_, noOp := WithModule("z0_third", Need{"mod_note", OpGet})
+	h := WithHandler(Handler{Name: "z0_mod", Func: (&sink{}).handle})
+	for name, c := range map[string]struct {
+		opts []Option
+		want string
+	}{
+		"twice":   {[]Option{o1, o2}, "given to two modules"},
+		"handler": {[]Option{o1, h}, "is a module's"},
+		"bad":     {[]Option{bad}, "must match"},
+		"flow":    {[]Option{flow}, "flow engine's own"},
+		"no res":  {[]Option{noRes}, "no resource of the app"},
+		"no op":   {[]Option{noOp}, "not a write"},
+	} {
+		_, err := New([]Interface{ModNote{}}, append([]Option{InMemory()}, c.opts...)...)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: New answered %v, want %q", name, err, c.want)
+		}
+	}
+}
+
+// Go-must 4, G2 and G3: AsModule's request has Internal, Handler = the name, no actor, the kind unknown and no created_by, the outbox row
+// carries the handler; a row on the kind service refuses it, a row on the handler admits it, a service key does not match that row; no row
+// at all refuses it as undetermined, a deny row as a plain refusal, both logged with the module; a handle the app did not issue cannot act.
+func TestAsModuleIsTheModulesOwnRequest(t *testing.T) {
+	var logs syncBuffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	m, opt := WithModule("z0_mod")
+	a, pool := modApp(t, opt, WithHandler(Handler{Name: "rec", Func: (&sink{}).handle}))
+	ctx := a.Context(t.Context())
+	svc := Principal{Actor: "key", Kind: KindService}
+
+	var made map[string]any
+	if err := Do(ctx, AsModule(m), func(tx Tx) (err error) { made, err = tx.Create("mod_rowed", map[string]any{"body": "m"}); return err }); err != nil {
+		t.Fatalf("the module's create: %v", err)
+	}
+	if _, ok := made["created_by"]; ok {
+		t.Errorf("the module's record has created_by %v", made["created_by"])
+	}
+	modSeen.mu.Lock()
+	asked, askers := modSeen.asked, modSeen.askers
+	modSeen.mu.Unlock()
+	if len(asked) != 1 || !asked[0].Internal || asked[0].Handler != "z0_mod" || asked[0].Actor != "" || asked[0].Kind != model.KindUnknown || askers[0] || asked[0].Outer != nil {
+		t.Errorf("the rule was asked %+v (principal %v)", asked, askers)
+	}
+	var by string
+	if err := pool.QueryRow(t.Context(), `SELECT internal_by FROM z0_outbox WHERE resource = 'mod_rowed' AND handler = 'rec'`).Scan(&by); err != nil || by != "z0_mod" {
+		t.Errorf("the outbox row names %q (%v), want z0_mod", by, err)
+	}
+
+	if err := Do(ctx, As(svc), create("mod_rowed", map[string]any{})); !errors.Is(err, ErrForbidden) {
+		t.Errorf("a service key on the module's row: %v, want ErrForbidden", err)
+	}
+	if err := Do(ctx, As(svc), create("mod_bare", map[string]any{})); err != nil {
+		t.Errorf("a service key on the row for its kind: %v", err)
+	}
+	err := Do(ctx, AsModule(m), create("mod_bare", map[string]any{}))
+	if !errors.Is(err, ErrForbidden) || !errors.Is(err, ErrUndetermined) {
+		t.Errorf("a row on kind service for the module: %v, want ErrForbidden and ErrUndetermined", err)
+	}
+	err = Do(ctx, AsModule(m), create("mod_deny", map[string]any{}))
+	if !errors.Is(err, ErrForbidden) || errors.Is(err, ErrUndetermined) {
+		t.Errorf("a deny row for the module: %v, want ErrForbidden only", err)
+	}
+	for _, want := range []string{"module=z0_mod resource=mod_bare op=create", "module=z0_mod resource=mod_deny op=create"} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("no log line with %q in %s", want, logs.String())
+		}
+	}
+	if strings.Contains(logs.String(), "resource=mod_rowed") {
+		t.Errorf("a write the rows admit was logged as refused: %s", logs.String())
+	}
+
+	other, _ := WithModule("z0_mod") // a handle whose option the app never got
+	for name, auth := range map[string]Authority{"zero": AsModule(Module{}), "not issued": AsModule(other)} {
+		if err := Do(ctx, auth, create("mod_rowed", map[string]any{})); err == nil || !strings.Contains(err.Error(), "cannot act here") {
+			t.Errorf("%s handle: %v, want a refusal", name, err)
+		}
+	}
+}
+
+// G4: a row on $request.internal alone admits a handler's write-back and the module, not a person.
+func TestARowOnInternalAdmitsTheHandlerAndTheModule(t *testing.T) {
+	m, opt := WithModule("z0_mod")
+	a, _ := modApp(t, opt)
+	ctx := a.Context(t.Context())
+	if err := Do(ctx, AsModule(m), create("mod_internal", map[string]any{})); err != nil {
+		t.Errorf("the module: %v", err)
+	}
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/mod_internals", strings.NewReader(`{"body":"h"}`))
+	req.Host = "localhost"
+	req.Header.Set("Content-Type", "application/json")
+	if w := httptest.NewRecorder(); func() int { handlerAPI(a.h, "other").ServeHTTP(w, req); return w.Code }() != http.StatusCreated {
+		t.Errorf("the handler's write-back was refused")
+	}
+	if err := Do(ctx, As(ann), create("mod_internal", map[string]any{})); !errors.Is(err, ErrForbidden) {
+		t.Errorf("a person: %v, want ErrForbidden", err)
+	}
+}
+
+// G6: a key the module puts in the context it gives Do is seen by the Hook of the write and by the Hook of the write that Hook asked for; a
+// request of the network, with whatever header, sees it in neither.
+func TestTheModulesContextKeyReachesItsHooksAndNoPublicRequest(t *testing.T) {
+	a, _ := modApp(t)
+	ctx := a.Context(t.Context())
+	if err := Do(context.WithValue(ctx, modKey{}, true), As(ann), create("mod_note", map[string]any{"body": "line"})); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/mod_notes", strings.NewReader(`{"body":"line"}`))
+	req.Host = "localhost"
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Module-Key", "1")
+	if w := httptest.NewRecorder(); func() int { a.ServeHTTP(w, req); return w.Code }() != http.StatusCreated {
+		t.Fatal("the public create did not go through")
+	}
+	modSeen.mu.Lock()
+	defer modSeen.mu.Unlock()
+	got, want := modSeen.keys["mod_note:create"], []bool{true, false}
+	got2 := modSeen.keys["mod_line:create"]
+	if len(got) != 2 || got[0] != want[0] || got[1] != want[1] || len(got2) != 2 || got2[0] != true || got2[1] != false {
+		t.Errorf("the key was seen by the notes' Hook as %v and by the lines' as %v, want [true false] for both", got, got2)
+	}
+}
+
+// The Writer of a delete's Hook: the line it deletes is deleted with the box, judged as the Do's authority with the delete as Outer; a Hook
+// that queues a write and then refuses leaves everything as it was.
+func TestTheHookOfADeleteWritesThroughItsWriter(t *testing.T) {
+	a, pool := modApp(t)
+	ctx := a.Context(t.Context())
+	var line, box, doomed map[string]any
+	if err := Do(ctx, As(ann), func(tx Tx) (err error) {
+		if line, err = tx.Create("mod_line", map[string]any{"memo": "l"}); err != nil {
+			return err
+		}
+		if box, err = tx.Create("mod_box", map[string]any{"body": line["id"]}); err != nil {
+			return err
+		}
+		doomed, err = tx.Create("mod_box", map[string]any{"body": "refuse"})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	modSeen.mu.Lock()
+	modSeen.lines = nil
+	modSeen.mu.Unlock()
+	if err := Do(ctx, As(ann), func(tx Tx) error { _, err := tx.Delete("mod_box", box["id"].(string)); return err }); err != nil {
+		t.Fatalf("the delete: %v", err)
+	}
+	if n := rowsIn(t, pool, "mod_lines WHERE deleted_at IS NOT NULL"); n != 1 {
+		t.Errorf("%d lines deleted, want the one the Hook asked for", n)
+	}
+	modSeen.mu.Lock()
+	lines := modSeen.lines
+	modSeen.mu.Unlock()
+	if len(lines) != 1 || lines[0].Op != OpDelete || lines[0].Actor != "ann" || lines[0].Outer == nil || lines[0].Outer.Resource != "mod_box" ||
+		lines[0].Outer.Op != OpDelete || lines[0].Outer.New != nil || lines[0].Internal {
+		t.Errorf("the line's delete was judged as %+v", lines)
+	}
+	err := Do(ctx, As(ann), func(tx Tx) error { _, err := tx.Delete("mod_box", doomed["id"].(string)); return err })
+	if err == nil || rowsIn(t, pool, "mod_boxes WHERE deleted_at IS NULL") != 1 || rowsIn(t, pool, "mod_lines") != 1 {
+		t.Errorf("a refused delete answered %v with %d live boxes and %d lines, want an error, 1 and 1", err, rowsIn(t, pool, "mod_boxes WHERE deleted_at IS NULL"), rowsIn(t, pool, "mod_lines"))
+	}
+}
+
+// The start: it refuses naming each row the app has not written for a module (no row, a deny row), not one that is there; WithStart runs after
+// it with the app's context, so it may Do as the module, and its error stops New.
+func TestTheStartChecksTheRowsOfAModuleThenRunsWithStart(t *testing.T) {
+	_, opt := WithModule("z0_mod", Need{"mod_bare", OpCreate}, Need{"mod_deny", OpCreate}, Need{"mod_rowed", OpCreate})
+	started := false
+	_, _, err := modNew(t, opt, WithStart(func(context.Context) error { started = true; return nil }))
+	if err == nil || started {
+		t.Fatalf("New answered %v, WithStart ran %v: want a refusal and no start", err, started)
+	}
+	for _, want := range []string{`"z0_mod" has no row`, "mod_bare", `"z0_mod" is denied`, "mod_deny"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the refusal %q lacks %q", err, want)
+		}
+	}
+	if strings.Contains(err.Error(), "mod_rowed") {
+		t.Errorf("the refusal names the resource whose row is there: %v", err)
+	}
+
+	m, opt := WithModule("z0_mod", Need{"mod_rowed", OpCreate}, Need{"mod_rowed", OpPatch}, Need{"mod_rowed", OpDelete})
+	a, pool, err := modNew(t, opt, WithStart(func(ctx context.Context) error {
+		return Do(ctx, AsModule(m), create("mod_rowed", map[string]any{"body": "start"}))
+	}))
+	if err != nil || a == nil {
+		t.Fatalf("New with the rows: %v", err)
+	}
+	if n := rowsIn(t, pool, "mod_roweds"); n != 1 {
+		t.Errorf("%d records after the start, want the one WithStart made", n)
+	}
+	if err := Do(a.Context(t.Context()), AsModule(m), create("mod_rowed", map[string]any{})); err != nil {
+		t.Errorf("a Do on App.Context: %v", err)
+	}
+
+	boom := errors.New("boom")
+	if _, _, err := modNew(t, WithStart(func(context.Context) error { return boom })); !errors.Is(err, boom) {
+		t.Errorf("a failing WithStart: New answered %v", err)
+	}
+}
+
+// G7: a version the Do itself activates decides the Do's later writes: the write after it is refused (the same Do's write before it, and the
+// same write with no activation, pass).
+func TestAVersionTheDoActivatedDecidesItsLaterWrites(t *testing.T) {
+	a, pool := modApp(t, owned)
+	ctx := a.Context(t.Context())
+	owner := Principal{Actor: tableOwner, Kind: KindPerson}
+	var before, after error
+	var draft string // a record is written once in a Do: the draft is made in another
+	if err := Do(ctx, As(owner), func(tx Tx) error {
+		ds, err := tx.List("decision", 1, Eq("resource", "mod_line"))
+		if err != nil || len(ds) != 1 {
+			return errors.Join(err, errors.New("no decision of mod_line"))
+		}
+		v, err := tx.Create("decision_version", map[string]any{"decision_id": ds[0]["id"], "table": tableOf("[]")}) // no row: every request is refused
+		draft, _ = v["id"].(string)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	err := Do(ctx, As(owner), func(tx Tx) error {
+		_, before = tx.Create("mod_line", map[string]any{"memo": "before"})
+		if _, err := tx.Move("decision_version", draft, "activate", nil); err != nil {
+			return err
+		}
+		_, after = tx.Create("mod_line", map[string]any{"memo": "after"})
+		return nil
+	})
+	if before != nil || !errors.Is(after, ErrForbidden) || !errors.Is(err, ErrForbidden) {
+		t.Errorf("before %v, after %v, Do %v: want nil, ErrForbidden, ErrForbidden", before, after, err)
+	}
+	if n := rowsIn(t, pool, "mod_lines"); n != 0 {
+		t.Errorf("%d lines committed by a Do that failed", n)
+	}
+	if err := Do(ctx, As(owner), create("mod_line", map[string]any{"memo": "plain"})); err != nil {
+		t.Errorf("without the activation the write is refused: %v", err)
+	}
+}

@@ -45,14 +45,16 @@ type config struct {
 	anon           bool                    // WithAnonymous
 	pages          *pagesConfig            // WithPages; checked by config.check
 	pagesGiven     int
-	settings       []AnySetting  // WithSettings; checked by config.check
-	settingSrc     settingSource // where the stored values come from: none until a module gives one
-	settingsRes    string        // WithSettingsResource: the resource that holds the overrides
-	storage        Storage       // WithStorage; nil for the default of the store
-	decisions      dec.Options   // WithDecisionTables, WithSeed
-	judge          *dec.Judge    // core's judge, set at assembly
-	flow           *flowEngine   // the driver of the runs, set where decision tables are wired; its catalogue is set at assembly
-	decisionsErr   error         // a scope name WithDecisionTables refuses
+	settings       []AnySetting                  // WithSettings; checked by config.check
+	settingSrc     settingSource                 // where the stored values come from: none until a module gives one
+	settingsRes    string                        // WithSettingsResource: the resource that holds the overrides
+	storage        Storage                       // WithStorage; nil for the default of the store
+	decisions      dec.Options                   // WithDecisionTables, WithSeed
+	judge          *dec.Judge                    // core's judge, set at assembly
+	flow           *flowEngine                   // the driver of the runs, set where decision tables are wired; its catalogue is set at assembly
+	decisionsErr   error                         // a scope name WithDecisionTables refuses
+	modules        []*moduleMark                 // WithModule, in the order given; checked by config.check
+	starts         []func(context.Context) error // WithStart, in the order given
 
 	// ownerLookup is what WithOwnerLookup gives `init --owner`, and ownerLookups how many were given (a second is refused)
 	ownerLookup  func(ctx context.Context, arg string) (id string, created bool, err error)
@@ -394,6 +396,7 @@ func (c config) check(rs []model.Resource) error {
 			return nil
 		},
 		c.handlerFault,
+		func() error { return c.moduleFault(rs) },
 		c.settingsFault,
 		func() error { return c.settingsResFault(rs) },
 		func() error { // a handler names a resource of the app: the tables of the outbox are built from them

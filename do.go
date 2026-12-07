@@ -109,7 +109,7 @@ func Do(ctx context.Context, auth Authority, fn func(tx Tx) error, opts ...TxOpt
 	}
 	actx, ok := auth.ctx(ctx)
 	if !ok {
-		return errors.New("z0.Do: the Principal of the Authority is not valid (an actor or via that is not text, or no actor with a kind or scopes)")
+		return errors.New("z0.Do: the Authority cannot act here (a Principal that is not valid: an actor or via that is not text, or no actor with a kind or scopes; or a Module handle this app did not issue)")
 	}
 	actx = model.WithRequestID(model.WithAt(actx), model.NewID()) // one instant and one request id for every run
 	return st.DoRaw(actx, o, func(raw pgx.Tx, mtx model.Tx) error {
@@ -162,12 +162,14 @@ func (t Tx) List(resource string, limit int, conds ...Filter) ([]map[string]any,
 	return recs, err
 }
 
-// answer ends a write: its error fails the Do (and is the public one), its record is the answer.
-func (t Tx) answer(rec model.Record, err error) (map[string]any, error) {
+// answer ends a write of op on resource: its error fails the Do (and is the public one), its record is the answer. A module's write that
+// the rules refuse is logged.
+func (t Tx) answer(resource, op string, rec model.Record, err error) (map[string]any, error) {
 	if err != nil {
 		if _, invalid := errors.AsType[*engine.Invalid](err); invalid {
 			err = fmt.Errorf("%w: %w", ErrInvalid, err)
 		}
+		logRefused(t.ctx, resource, op, err)
 		t.state.fail(err)
 		return nil, err
 	}
@@ -177,31 +179,37 @@ func (t Tx) answer(rec model.Record, err error) (map[string]any, error) {
 // Create makes the record rec of resource as a client's create does (its id when rec has one, else a new one). A refusal matches
 // [ErrForbidden], an invalid body [ErrInvalid].
 func (t Tx) Create(resource string, rec map[string]any) (map[string]any, error) {
-	return t.answer(t.d.Create(resource, rec))
+	out, err := t.d.Create(resource, rec)
+	return t.answer(resource, "create", out, err)
 }
 
 // Update replaces the user fields of the record id with rec, as a client's PUT does. An absent record is [ErrNotFound].
 func (t Tx) Update(resource, id string, rec map[string]any) (map[string]any, error) {
-	return t.answer(t.d.Update(resource, id, rec))
+	out, err := t.d.Update(resource, id, rec)
+	return t.answer(resource, "update", out, err)
 }
 
 // Patch merges patch into the record id, as a client's PATCH does.
 func (t Tx) Patch(resource, id string, patch map[string]any) (map[string]any, error) {
-	return t.answer(t.d.Patch(resource, id, patch))
+	out, err := t.d.Patch(resource, id, patch)
+	return t.answer(resource, "patch", out, err)
 }
 
 // Delete hides the record id, as a client's DELETE does.
 func (t Tx) Delete(resource, id string) (map[string]any, error) {
-	return t.answer(t.d.Delete(resource, id))
+	out, err := t.d.Delete(resource, id)
+	return t.answer(resource, "delete", out, err)
 }
 
 // Restore brings the deleted record id back, as a client's restore does.
 func (t Tx) Restore(resource, id string) (map[string]any, error) {
-	return t.answer(t.d.Restore(resource, id))
+	out, err := t.d.Restore(resource, id)
+	return t.answer(resource, "restore", out, err)
 }
 
 // Move makes the declared move of resource on the record id, with body for its inputs, as a client's POST of the move does (the Hook, the
 // rule and the Strict check see that move by name).
 func (t Tx) Move(resource, id, move string, body map[string]any) (map[string]any, error) {
-	return t.answer(t.d.Move(resource, id, move, body))
+	out, err := t.d.Move(resource, id, move, body)
+	return t.answer(resource, "move "+move, out, err)
 }

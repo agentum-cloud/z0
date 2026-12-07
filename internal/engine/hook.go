@@ -115,12 +115,15 @@ func (h *hookReader) List(resource string, limit int, conds ...model.Cond) ([]ma
 
 // refuseHook gives the hook of r the stored record old of a delete or a restore. The hook may only refuse: an error it returns is a
 // *HookRefusal (a *model.Refusal for z0.InsufficientScope, as callHook), and a change it makes to its copy of the record is refused too (a fixed text, one log line at error level, never a
-// 500), so its author learns at once that a change is not kept. A resource with no hook refuses nothing.
+// 500), so its author learns at once that a change is not kept. A resource with no hook refuses nothing. The Writer of a delete's hook queues
+// writes, which run after the delete is stored, as a create's do (judged with the delete as Outer); a restore's answers ErrNoWriter.
 func refuseHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Request, old model.Record) error {
 	if r.Hook == nil {
 		return nil
 	}
-	ctx = context.WithValue(ctx, queueKey{}, (*queue)(nil)) // a delete and a restore write nothing: their Writer answers ErrNoWriter
+	if req.Op != model.OpDelete {
+		ctx = context.WithValue(ctx, queueKey{}, (*queue)(nil)) // a restore writes nothing: its Writer answers ErrNoWriter
+	}
 	req.Old = old
 	old = model.CloneRecord(old) // without the writers, which the hook sees as req.Writers
 	delete(old, model.WritersField)

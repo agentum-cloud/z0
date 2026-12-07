@@ -53,6 +53,7 @@ type App struct {
 	peers        map[string]model.Resource // the resources as the engine serves them, for Allowed
 	flow         *flowEngine               // the driver of the flow runs, nil where no permission table is wired
 	engineAPI    http.Handler              // the api of its handler: what starts a run
+	modules      map[string]*moduleMark    // WithModule: the handles AsModule accepts, by name
 }
 
 // carry is ctx with the settings of the app: every path that runs code of the app (the token verifier, the middleware, a public handler,
@@ -225,6 +226,15 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 	}
 	pctx, stop := context.WithCancel(context.Background())
 	a := &App{timeout: requestTimeout, h: h, store: store, closeStore: closeStore, stopPurge: stop, purged: make(chan struct{}), snap: snap, peers: peersOf(ers)}
+	a.modules = make(map[string]*moduleMark, len(c.modules))
+	for _, m := range c.modules {
+		a.modules[m.name] = m
+	}
+	if err := a.start(ctx, c); err != nil { // the rows of the modules and the WithStart functions, before anything serves or delivers
+		stop()
+		closeStore()
+		return nil, err
+	}
 	a.swept = make(chan struct{})
 	if rows, st, ok := filesOf(store, c); ok && model.HasFile(rs) {
 		go func() {

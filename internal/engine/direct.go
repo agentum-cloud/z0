@@ -37,6 +37,19 @@ func (d *Direct) Allowed(ctx context.Context, req model.Request) error {
 	return AllowedIn(ctx, d.tx, d.peers, req)
 }
 
+// Admitted asks the rule of resource whether it admits an op of the actor and the mark ctx carries, with no record in hand: nil when some row
+// does (whatever it asks of the record), a *model.Refusal when none does (Undecided: no row says anything of the request) or a row denies. It
+// is the start's check that the app wrote the rows of a module (z0.WithModule); an error of the database is returned as it is.
+func (d *Direct) Admitted(resource string, op model.Op) error {
+	r, ok := d.peers[resource]
+	if !ok {
+		return fmt.Errorf("z0: the app has no resource %q", resource)
+	}
+	r.Peers = d.peers
+	_, err := ruleScope(d.ctx, &reader{tx: d.tx, peers: d.peers}, r, request(d.ctx, r, op))
+	return err
+}
+
 // write counts a write of the record id of resource against the caps and runs it.
 func (d *Direct) write(resource, id string, prep func(r model.Resource) (string, error), run func(r model.Resource) (model.Record, bool, error)) (model.Record, error) {
 	r, ok := d.peers[resource]

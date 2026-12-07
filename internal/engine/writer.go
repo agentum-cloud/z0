@@ -238,6 +238,9 @@ func runQueue(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, o
 	}
 	outer := request(ctx, r, op)
 	outer.Old, outer.New, outer.Move = old, rec, derived(ctx, r, old, rec)
+	if op == model.OpDelete { // a rule gets no New for a delete (nor a move)
+		outer.New, outer.Move = nil, ""
+	}
 	outer = asked(outer)
 	ctx = context.WithValue(ctx, outerKey{}, &outer)
 	ctx = model.WithInternal(ctx, "") // a write a hook asks for is not a call through a handler's api; its rule sees the mark on Outer

@@ -453,7 +453,7 @@ func (Probe) Fields() []Field {
 func (Probe) Hook() Hook {
 	return func(ctx context.Context, req Request, rec map[string]any) error {
 		w := WriterFrom(ctx)
-		if req.Op == OpDelete || req.Op == OpRestore { // a delete and a restore write nothing
+		if req.Op == OpDelete || req.Op == OpRestore { // a delete's Writer works (G1 C2); a restore writes nothing
 			_, err := w.Create("tick", map[string]any{})
 			note(func() { noted.errs = append(noted.errs, err) })
 			return nil
@@ -620,7 +620,8 @@ func TestAWriteToARecordOfItsOwnChainIsRefusedAndASwallowedErrorStillFails(t *te
 	})
 }
 
-// The Writer answers ErrNoWriter in a delete hook, a restore hook and after the hook returned, in a Rule and in a plain context.
+// The Writer of a delete's hook writes (its tick is kept with the delete); it answers ErrNoWriter in a restore hook and after the hook
+// returned, in a Rule and in a plain context.
 func TestTheWriterOfAnythingButAWritingHookAnswersErrNoWriter(t *testing.T) {
 	onEachStoreAs(t, probeSchemas, func(t *testing.T, u string, _ model.Store, _ string) {
 		note(func() { noted.errs = nil })
@@ -628,8 +629,8 @@ func TestTheWriterOfAnythingButAWritingHookAnswersErrNoWriter(t *testing.T) {
 		as(t, u, "ann", "DELETE", "/probes/"+id, "", 204, "If-Match", `"1"`)
 		as(t, u, "ann", "POST", "/probes/"+id+"/restore", "", 200, "If-Match", `"2"`)
 		note(func() {
-			if len(noted.errs) != 2 || !errors.Is(noted.errs[0], ErrNoWriter) || !errors.Is(noted.errs[1], ErrNoWriter) {
-				t.Errorf("delete and restore hooks: %v, want two ErrNoWriter", noted.errs)
+			if len(noted.errs) != 2 || noted.errs[0] != nil || !errors.Is(noted.errs[1], ErrNoWriter) {
+				t.Errorf("delete and restore hooks: %v, want nil then ErrNoWriter", noted.errs)
 			}
 			if _, err := noted.kept.Create("tick", map[string]any{}); !errors.Is(err, ErrNoWriter) {
 				t.Errorf("a Writer kept after the call: %v", err)
@@ -638,8 +639,8 @@ func TestTheWriterOfAnythingButAWritingHookAnswersErrNoWriter(t *testing.T) {
 		if _, err := WriterFrom(context.Background()).Create("tick", nil); !errors.Is(err, ErrNoWriter) {
 			t.Errorf("a plain context: %v", err)
 		}
-		if got := ticks(t, u); got != 0 {
-			t.Errorf("%d ticks written", got)
+		if got := ticks(t, u); got != 1 {
+			t.Errorf("%d ticks written, want the one the delete's hook wrote", got)
 		}
 	})
 }

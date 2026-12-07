@@ -180,6 +180,8 @@ func (c config) handlerFault() error {
 			return fmt.Errorf("WithHandler: the Name %q is the flow engine's own: take another", h.Name)
 		case seen[h.Name]:
 			return fmt.Errorf("WithHandler: the Name %q is given to two handlers", h.Name)
+		case c.isModule(h.Name):
+			return fmt.Errorf("WithHandler: the Name %q is a module's (WithModule): a mark names one", h.Name)
 		case h.Runners < 0 || h.Runners > maxRunners:
 			return fmt.Errorf("WithHandler: the Runners %d of handler %q must be from 0 (one) to %d", h.Runners, h.Name, maxRunners)
 		case h.Lease != 0 && (h.Lease < minLease || h.Lease > maxLease):
