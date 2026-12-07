@@ -296,10 +296,10 @@ func TestTreeReadersAreListed(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			reads = reads || bytes.Contains(b, []byte(`"../`)) || runs && bytes.Contains(b, []byte(`"go"`)) // the test binary run again is no go command
+			reads = reads || bytes.Contains(b, []byte(`"../`)) || bytes.Contains(b, []byte(`".."`)) || runs && bytes.Contains(b, []byte(`"go"`)) // the test binary run again is no go command
 		}
 		if reads {
-			t.Errorf("%s: a test reads \"../\" or runs the go command but the package is not in treeReaders", rel)
+			t.Errorf("%s: a test reads \"../\" or \"..\" or runs the go command but the package is not in treeReaders", rel)
 		}
 	}
 	if checked < 5 {
