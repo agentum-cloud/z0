@@ -73,15 +73,16 @@ func sessionVerifier(calls *atomic.Int32, tokens *[]string) Verifier {
 
 // pageSeen is what the handler of the pages, the middleware and the public handlers saw.
 type pageSeen struct {
-	mu        sync.Mutex
-	pages     []pageRow
-	outside   []string // the Cookie header of each request that reached the middleware outside the prefix
-	logout    []string // the Cookie header the public /logout got
-	mwPaths   []string
-	internals []bool
-	handlers  []string
-	actors    []string
-	kinds     []Kind
+	mu         sync.Mutex
+	pages      []pageRow
+	outside    []string // the Cookie header of each request that reached the middleware outside the prefix
+	logout     []string // the Cookie header the public /logout got
+	mwPaths    []string
+	internals  []bool
+	handlers   []string
+	actors     []string
+	kinds      []Kind
+	principals []Principal // PrincipalFrom of each request the rule was asked
 }
 
 type pageRow struct {
@@ -138,8 +139,10 @@ func newPagesOn(t *testing.T, pg bool, opts ...Option) *pageFix {
 	res, _, _ := resourceOf(Order{})
 	spy := withSpy(res.Name, func(ctx context.Context, req Request) {
 		a := model.ActorFrom(ctx)
+		p, _ := PrincipalFrom(ctx)
 		s.mu.Lock()
 		s.internals, s.handlers, s.actors, s.kinds = append(s.internals, req.Internal), append(s.handlers, req.Handler), append(s.actors, a.ID), append(s.kinds, a.Kind)
+		s.principals = append(s.principals, p)
 		s.mu.Unlock()
 	})
 	pages := func(api http.Handler) http.Handler {
@@ -155,7 +158,10 @@ func newPagesOn(t *testing.T, pg bool, opts ...Option) *pageFix {
 				w.Header().Set("Vary", "Accept")
 			case "/app/call":
 				q := r.URL.Query()
-				req := httptest.NewRequest(q.Get("m"), q.Get("to"), strings.NewReader(q.Get("body"))).WithContext(r.Context())
+				req := httptest.NewRequest(q.Get("m"), q.Get("to"), strings.NewReader(q.Get("body")))
+				if q.Get("ctx") != "none" { // "none": a page that calls api with a context that is not its request's (a goroutine, a fresh request)
+					req = req.WithContext(r.Context())
+				}
 				req.Header.Set("Content-Type", "application/json")
 				rec := httptest.NewRecorder()
 				api.ServeHTTP(rec, req)
@@ -664,12 +670,16 @@ func theAPIOfAPage(t *testing.T, pg bool) {
 	var in bool
 	var h, a string
 	var k Kind
+	var pr Principal
 	if n > 0 {
-		in, h, a, k = s.internals[n-1], s.handlers[n-1], s.actors[n-1], s.kinds[n-1]
+		in, h, a, k, pr = s.internals[n-1], s.handlers[n-1], s.actors[n-1], s.kinds[n-1], s.principals[n-1]
 	}
 	s.mu.Unlock()
 	if n == 0 || in || h != "" || a != "lan" || k != KindPerson {
 		t.Errorf("the rule saw internal=%v handler=%q actor=%q kind=%v (%d asks)", in, h, a, k, n)
+	}
+	if page := f.seen.lastPage(); !page.has || !reflect.DeepEqual(pr, page.p) {
+		t.Errorf("the api of a page carried the principal %+v, the page had %+v", pr, page.p)
 	}
 	// /mcp is refused, in every form, for a page that may write (a same-origin POST) and for one that may not
 	for _, to := range []string{"/mcp", "//mcp", "/./mcp", "/mcp/../mcp"} {
@@ -693,6 +703,28 @@ func theAPIOfAPage(t *testing.T, pg bool) {
 	}
 	if w := call("HEAD", "/orders", "", hdrs(cookieOf("sess"), navCross)...); w.Code != 200 {
 		t.Errorf("a HEAD through the api of a page reached by a read: %d", w.Code)
+	}
+	// a page reached by HEAD is a read too: its writes are refused
+	for _, m := range []string{"POST", "PATCH", "DELETE", "PUT"} {
+		if w := via("HEAD", m, "/orders", `{"number":"X"}`, hdrs(cookieOf("sess"), navCross)...); w.Code != 403 {
+			t.Errorf("%s through the api of a page reached by HEAD: %d", m, w.Code)
+		}
+	}
+	// a page that calls api with a context that is not its request's (no mark) writes and reads nothing, even when the page was reached by a write
+	s.mu.Lock()
+	asked := len(s.internals)
+	s.mu.Unlock()
+	for _, m := range []string{"GET", "POST"} {
+		q := url.Values{"m": {m}, "to": {"/orders"}, "body": {`{"number":"X"}`}, "ctx": {"none"}}.Encode()
+		if w := f.do("POST", "/app/call?"+q, hdrs(cookieOf("sess"), fetchSame)...); w.Code != 403 {
+			t.Errorf("%s through the api of a page with no mark: %d %s", m, w.Code, w.Body)
+		}
+	}
+	s.mu.Lock()
+	reached := len(s.internals) - asked
+	s.mu.Unlock()
+	if reached != 0 {
+		t.Errorf("a call of a page with no mark reached the rule %d times", reached)
 	}
 	// a same-origin POST page writes
 	if w := via("POST", "POST", "/orders", `{"number":"W"}`, hdrs(cookieOf("sess"), fetchSame)...); w.Code != 201 {
