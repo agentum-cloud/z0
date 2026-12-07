@@ -4,8 +4,10 @@
 package z0
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -252,6 +254,53 @@ func TestRefusedUndoIsIncident(t *testing.T) {
 		}
 		if w.liveRefunds(1)+w.liveRefunds(2) != 0 {
 			t.Errorf("refunds are left: %v", w.refunds())
+		}
+	})
+}
+
+// panicOnPlan makes the driver panic on its first write of a plan (the PATCH of a run that carries "planned"): the run is an incident with no plan.
+func panicOnPlan(t *testing.T) {
+	var mu sync.Mutex
+	boomed := false
+	tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		if r.Method == "PATCH" && strings.HasPrefix(r.URL.Path, "/flow_runs/") && bytes.Contains(body, []byte(`"planned"`)) {
+			mu.Lock()
+			first := !boomed
+			boomed = true
+			mu.Unlock()
+			if first {
+				panic("boom")
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// TestRetryAfterCompensateResumesIt: a run that began to compensate and became an incident before its plan was made goes on by compensating when it is
+// retried, never forward: the retry answers `compensating`, no step after the delay is made, and the run ends compensated with no effect.
+func TestRetryAfterCompensateResumesIt(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		panicOnPlan(t)
+		w := newFlowWorld(t, mk)
+		fid, vid := w.flow("hold", defOf(`{"stepId":"hold","delay":"1h"}`, mkStep))
+		w.rows(fid)
+		run := w.start(fid, vid, "bob", "", "k1")
+		if code := w.move(run, "compensate"); code != 200 {
+			t.Fatalf("compensate: %d", code)
+		}
+		w.until(run, fl.RunIncident)
+		if r := w.run(run); r["planned"] != false {
+			t.Fatalf("the run has a plan already: %v", r)
+		}
+		code, m := w.call("POST", "/flow_runs/"+run+"/retry", "", "If-Match", w.etag("/flow_runs/"+run))
+		if code != 200 || m["status"] != fl.RunCompensating {
+			t.Fatalf("retry: %d, the run is %v", code, m["status"])
+		}
+		w.until(run, fl.RunCompensated)
+		if rows := w.stepRows(run, "mk"); len(rows) != 0 || w.effects() != 0 {
+			t.Errorf("the run went forward: %v, %d effects", rows, w.effects())
 		}
 	})
 }

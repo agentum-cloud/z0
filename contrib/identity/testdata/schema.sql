@@ -356,6 +356,7 @@ CREATE TABLE "flow_runs" (
   "paused_at" timestamptz NULL,
   "planned" boolean NOT NULL,
   "plan" jsonb NULL,
+  "undoing" boolean NOT NULL,
   "flow_id" uuid NULL,
   "flow_version_id" uuid NULL,
   PRIMARY KEY ("id"),

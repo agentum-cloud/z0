@@ -109,7 +109,7 @@ func engineOnly(mayCreate hook) hook {
 
 // runServer are the fields of a run that no client writes, not even with a move: the move changes the status and nothing else (and the try, for
 // the moves that say so: moveRun).
-var runServer = []string{"flow_id", "flow_version_id", "input", "started_by", "started_via", "trigger_key", "record_id", "one_per_record", "node", "paused_at", "planned", "plan"}
+var runServer = []string{"flow_id", "flow_version_id", "input", "started_by", "started_via", "trigger_key", "record_id", "one_per_record", "node", "paused_at", "planned", "plan", "undoing"}
 
 // intOf reads a stored whole number.
 func intOf(v any) int64 {
@@ -162,12 +162,17 @@ func moveRun(ctx context.Context, req model.Request, rec map[string]any) error {
 	case MovePause:
 		rec["paused_at"] = model.TimeText(req.At)
 	case MoveRetry:
-		if req.Old["planned"] == true {
+		switch {
+		case req.Old["planned"] == true:
 			return model.FieldError{Field: "/status", Code: "compensating", Detail: "a run that began to compensate goes on by compensate, never forward"}
+		case req.Old["undoing"] == true: // an incident met while compensating, before the plan: the compensation goes on, on the same try
+			rec["status"] = RunCompensating
+		default:
+			rec["try"] = next
 		}
-		rec["try"] = next
 	case MoveCompensate:
 		rec["try"] = next
+		rec["undoing"] = true
 		return cancelWaits(ctx, versionlife.Str(req.Old, "id"))
 	case "terminate":
 		return cancelWaits(ctx, versionlife.Str(req.Old, "id"))

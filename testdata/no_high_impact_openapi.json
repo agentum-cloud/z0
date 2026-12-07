@@ -987,6 +987,11 @@
             "minimum": 1,
             "type": "integer"
           },
+          "undoing": {
+            "default": false,
+            "description": "True once the compensate move was made: a run that began to compensate never goes forward again; written by the move.",
+            "type": "boolean"
+          },
           "updated_at": {
             "format": "date-time",
             "readOnly": true,
@@ -1008,7 +1013,8 @@
           "one_per_record",
           "status",
           "try",
-          "planned"
+          "planned",
+          "undoing"
         ],
         "type": "object"
       },
@@ -1125,6 +1131,11 @@
             "minimum": 1,
             "type": "integer"
           },
+          "undoing": {
+            "default": false,
+            "description": "True once the compensate move was made: a run that began to compensate never goes forward again; written by the move.",
+            "type": "boolean"
+          },
           "updated_at": {
             "format": "date-time",
             "readOnly": true,
@@ -1146,7 +1157,8 @@
           "one_per_record",
           "status",
           "try",
-          "planned"
+          "planned",
+          "undoing"
         ],
         "type": "object"
       },
@@ -1258,6 +1270,13 @@
             "minimum": 1,
             "type": [
               "integer",
+              "null"
+            ]
+          },
+          "undoing": {
+            "description": "True once the compensate move was made: a run that began to compensate never goes forward again; written by the move.",
+            "type": [
+              "boolean",
               "null"
             ]
           }

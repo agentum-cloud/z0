@@ -69,6 +69,7 @@ func (flowRun) Fields() []Field {
 		Time("paused_at").Optional().Comment("The database time of the pause; empty when the run is not paused."),
 		Bool("planned").Default(false).Comment("True once the undo plan of a compensation is made; written by the engine."),
 		JSON("plan").Optional().Comment("The stepIds the compensation undoes, in the order it undoes them; written by the engine with planned."),
+		Bool("undoing").Default(false).Comment("True once the compensate move was made: a run that began to compensate never goes forward again; written by the move."),
 	}
 }
 
