@@ -310,14 +310,31 @@ func (OAuthGrant) Fields() []z0.Field {
 	}
 }
 
-// Hook lets a delete through (the rows say who may) and refuses every other write of the API.
+// consentingKey is the context key of the consent page's write: its value is the actor who consents. Only the module sets it, around the Do of
+// writeGrant, so a request of the API never carries it.
+type consentingKey struct{}
+
+// Hook lets a delete through (the rows say who may), lets the consent page's own create and widening through (the context key the page sets, for the
+// actor who consents, and nothing of the grant but its scopes and consent kind changing), and refuses every other write, whoever the rows let: a
+// person never makes or widens a grant of their own through the API.
 func (OAuthGrant) Hook() z0.Hook {
-	return func(_ context.Context, req z0.Request, _ map[string]any) error {
+	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
 		switch req.Op {
 		case z0.OpDelete:
 			return nil
 		case z0.OpRestore:
 			return errors.New("a grant that was ended is not restored: the consent page makes a new one")
+		case z0.OpCreate, z0.OpPatch:
+			who, ok := ctx.Value(consentingKey{}).(string)
+			if !ok || who == "" || req.Actor != who || !same(rec["actor"], who) {
+				break
+			}
+			for _, f := range []string{"actor", "client_id", "audience", "revoked_at"} {
+				if req.Op == z0.OpPatch && !same(req.Old[f], rec[f]) {
+					return errors.New("the member " + f + " of a grant does not change")
+				}
+			}
+			return nil
 		}
 		return errors.New("a grant is made by the consent page of the provider, not here")
 	}

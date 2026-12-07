@@ -517,34 +517,46 @@ func (m *Module) issueCode(ctx context.Context, id string, bs bsession) (loc str
 // resource, as the request is: aud). A revoked grant is never reused: its row stays revoked and a new one is made. EVERY grant is written
 // here and the policy is asked here: a trusted client skips the consent page, never the consent question. The question is put inside the
 // transaction that writes, on every run of it, with the record the statement writes (the scopes of the live grant of the resource and the
-// new ones, at the kind of the consent) at the transaction's now(). No answer, or a no, writes nothing (errNotAllowed).
+// new ones, at the kind of the consent) at the instant of the Do. No answer, or a no, writes nothing (errNotAllowed).
+//
+// The write is ONE z0.Do as the person (their kind, narrowed to the client's ceiling, and the claims of the session): the engine creates the
+// grant, or patches the scopes and the consent kind of the live one, so the rows of oauth_grant for the person (create, and patch to widen),
+// the Hook and the outbox row judge and record it as any write of the person's. A row that refuses, or hides the live grant, is errNotAllowed and is
+// logged: the consent fails and nothing is written. consentingKey tells the Hook this is the consent page's write and not the person's API call.
 func (m *Module) writeGrant(ctx context.Context, bs bsession, c client, scopes, aud []string) error {
 	actor, clientID, audience := bs.actor, c.id, strings.Join(aud, " ")
 	kind := consentKind(c, bs)
-	return m.serializable(ctx, false, func(tx pgx.Tx) error {
-		var gs string
-		switch err := tx.QueryRow(ctx, `SELECT scopes FROM oauth_grants WHERE actor = $1 AND client_id = $2 AND audience = $3 AND revoked_at IS NULL AND deleted_at IS NULL`,
-			actor, clientID, audience).Scan(&gs); {
+	who := z0.Principal{Actor: actor, Kind: kind, Claims: bs.claims()}
+	op := z0.OpCreate
+	err := z0.Do(context.WithValue(ctx, consentingKey{}, actor), z0.As(who), func(tx z0.Tx) error {
+		var gid, gs string
+		switch err := tx.SQL().QueryRow(tx.Context(), `SELECT id::text, scopes FROM oauth_grants WHERE actor = $1 AND client_id = $2 AND audience = $3 AND revoked_at IS NULL AND deleted_at IS NULL`,
+			actor, clientID, audience).Scan(&gid, &gs); {
 		case errors.Is(err, pgx.ErrNoRows):
-			gs = ""
+			gid, gs = "", ""
 		case err != nil:
 			return err
 		}
 		written := m.recordScopes(c, strings.Fields(gs), scopes)
-		var now time.Time
-		if err := tx.QueryRow(ctx, `SELECT now()`).Scan(&now); err != nil {
-			return err
-		}
-		if !m.mayConsent(ctx, bs, c, written, aud, now) {
+		if !m.mayConsent(tx.Context(), bs, c, written, aud, z0.At(tx.Context())) {
 			return errNotAllowed
 		}
-		_, e := tx.Exec(ctx, `INSERT INTO oauth_grants (id, version, created_at, updated_at, created_by, updated_by, actor, client_id, scopes, audience, consent_kind)
-			VALUES (gen_random_uuid(), 1, now(), now(), $1, $1, $1, $2, $3, $4, $5)
-			ON CONFLICT (actor, client_id, audience) WHERE revoked_at IS NULL AND deleted_at IS NULL DO UPDATE SET version = oauth_grants.version + 1, updated_at = now(), updated_by = $1,
-			  consent_kind = EXCLUDED.consent_kind, scopes = EXCLUDED.scopes`,
-			actor, clientID, strings.Join(written, " "), audience, string(kind))
-		return e
+		rec := map[string]any{"scopes": strings.Join(written, " "), "consent_kind": string(kind)}
+		if gid != "" {
+			op = z0.OpPatch
+			_, err := tx.Patch("oauth_grant", gid, rec)
+			return err
+		}
+		op = z0.OpCreate
+		rec["actor"], rec["client_id"], rec["audience"] = actor, clientID, audience
+		_, err := tx.Create("oauth_grant", rec)
+		return err
 	})
+	if errors.Is(err, z0.ErrForbidden) || errors.Is(err, z0.ErrNotFound) { // z0 logs a refusal of a module's write; a person's is told here
+		slog.Warn("identity: the rows of oauth_grant refused a consent, so nothing was written", "resource", "oauth_grant", "op", op, "error", err)
+		return errors.Join(errNotAllowed, err)
+	}
+	return err
 }
 
 // consentKind is the kind a consent is given at: what the client may act as, narrowed to what the session is.

@@ -67,10 +67,10 @@ func servedWith(m *Module, opts ...z0.Option) http.Handler {
 // provider's app refuses to run without one.
 const moduleRow = `{"key":"module-ends-grants","when":{"all":[{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
 
-// grantSeed is the table of oauth_grant of the app served(m) makes when the test gives no seed: a person ends the grants that are their own,
-// and the module ends any.
+// grantSeed is the table of oauth_grant of the app served(m) makes when the test gives no seed: a person gives a consent of their own (the consent
+// page creates the grant and widens it as the person: a create and a patch) and ends the grants that are their own, and the module ends any.
 const grantSeed = `[{"name":"oauth_grant","resource":"oauth_grant","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},` +
-	`"rows":[{"key":"own-delete","when":{"all":[{"field":"$request.action","eq":"delete"},{"field":"actor","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}},` + moduleRow + `]}}]`
+	`"rows":[` + personCreates + `,` + personPatches + `,{"key":"own-delete","when":{"all":[{"field":"$request.action","eq":"delete"},{"field":"actor","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}},` + moduleRow + `]}}]`
 
 // appCtx is the context of the app served(m) makes: what a module's code outside a request gives to z0.Do (App.Context).
 func appCtx(m *Module) context.Context {

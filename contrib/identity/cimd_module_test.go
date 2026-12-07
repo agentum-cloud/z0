@@ -79,7 +79,7 @@ func changedDoc(t *testing.T, first ...func(clientID string) string) (r *docRig,
 		for _, f := range first {
 			rows = append(rows, f(id))
 		}
-		return z0.WithSeed([]byte(grantRows(rows...)))
+		return z0.WithSeed([]byte(grantRows(append(rows, personCreates, personPatches)...))) // the consent of the first step is the person's
 	}, func(string) z0.Option { return grantsHeard() })
 	signed(t, r.m, "ann@example.com", goodPassword, true)
 	access = issued(t, r.m, r.client(), "ann@example.com")["access_token"].(string)
