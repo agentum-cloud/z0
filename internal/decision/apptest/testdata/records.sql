@@ -180,6 +180,7 @@ CREATE TABLE "flows" (
   "description" text NULL,
   "active_version_id" text NULL,
   "one_run_per_record" boolean NULL,
+  "scanned_until" timestamptz NULL,
   PRIMARY KEY ("id")
 );
 
