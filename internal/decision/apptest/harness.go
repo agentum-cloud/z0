@@ -396,6 +396,8 @@ func NewPooledWorld(t *testing.T, store string) *World {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// not the default of max(4, NumCPU): the connections of the parallel worlds do not grow with the machine
+		cfg.MaxConns = 4
 		cfg.ConnConfig.BuildContextWatcherHandler = func(c *pgconn.PgConn) ctxwatch.Handler { // as the pool of z0 itself (internal/postgres.Config, a leaf)
 			return &pgconn.CancelRequestContextWatcherHandler{Conn: c, DeadlineDelay: time.Second}
 		}
