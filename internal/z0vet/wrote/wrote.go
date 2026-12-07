@@ -14,7 +14,7 @@
 //
 // What it does not see, each a way past it: a statement that is built at run time (fmt.Sprintf, a table name in a variable, the
 // generic SQL of internal/postgres is not read at all), a write that a trigger or a function of the database makes (the migrations are
-// SQL files; the triggers on resource tables are listed in the story's notes), and a table name that is quoted with its schema.
+// SQL files; internal/repo fences the triggers on these tables, TestEveryTriggerOnADeclaredTableIsNamedWithItsPhase), and a table name that is quoted with its schema.
 //
 // A site that is not yet moved is in exceptions, "<directory>/<file>: <function>: <table>" ("(package)" for a package-level
 // declaration), with the phase that moves it and the reason; one that matches nothing is reported at the package clause, so the table
