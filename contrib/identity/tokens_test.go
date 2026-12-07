@@ -215,7 +215,7 @@ func mintDirect(t *testing.T, m *Module, acc string) string {
 	return res.key
 }
 
-// mintKey makes a key as the mint does but with no app to judge it: the minter's checks, then the row, whose trigger moves the digest.
+// mintKey makes a key as the mint does but with no app to judge it: the minter's checks, then an active row holding the digest.
 func (m *Module) mintKey(ctx context.Context, tokenID, caller string, b mintBody) (k struct{ id, key string }, ref *refusal, err error) {
 	tok, ref, err := m.minter(ctx, tokenID, caller, b)
 	if err != nil || ref != nil {
@@ -224,8 +224,8 @@ func (m *Module) mintKey(ctx context.Context, tokenID, caller string, b mintBody
 	key, digest := newToken(prefixKey)
 	k.key = key
 	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `INSERT INTO api_keys (id, version, created_at, updated_at, created_by, updated_by, name, actor, prefix, scopes, audience, minted_by_family, kind, digest, minted_by_token)
-			VALUES (gen_random_uuid(), 1, now(), now(), $1, $1, $2, $1, $3, $4, $5, $6, $7, $8, '') RETURNING id::text`,
+		return tx.QueryRow(ctx, `INSERT INTO api_keys (id, version, created_at, updated_at, created_by, updated_by, name, actor, prefix, scopes, audience, minted_by_family, kind, digest, status, minted_by_token)
+			VALUES (gen_random_uuid(), 1, now(), now(), $1, $1, $2, $1, $3, $4, $5, $6, $7, $8, 'active', '') RETURNING id::text`,
 			caller, b.Name, key[:10], strings.Join(b.Scopes, " "), strings.Join(b.Audience, " "), tok.family, b.Kind, hex.EncodeToString(digest)).Scan(&k.id)
 	})
 	return k, ref, err
@@ -704,7 +704,7 @@ func TestPruneTokens(t *testing.T) {
 	_, _ = pool.Exec(ctx, `UPDATE identity.token SET expires_at = now() - interval '1 second' WHERE actor = (SELECT id FROM users WHERE email = 'bob@example.com')`)
 	liveKey := mintDirect(t, m, str(live, "access_token"))
 	oldKey := mintDirect(t, m, str(live, "access_token"))
-	_, _ = pool.Exec(ctx, `UPDATE api_keys SET expires_at = now() - interval '1 day' WHERE id = (SELECT key_id FROM identity.key_digest WHERE digest = $1)`, digestOf(oldKey))
+	_, _ = pool.Exec(ctx, `UPDATE api_keys SET expires_at = now() - interval '1 day' WHERE digest = $1`, hex.EncodeToString(digestOf(oldKey)))
 	// many dead rows: more than a batch
 	_, err := pool.Exec(ctx, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, revoked_at)
 		SELECT sha256(g::text::bytea), gen_random_uuid(), 'access', gen_random_uuid(), (SELECT id FROM users LIMIT 1), '{}', '{}', now(), '{}', now(), now()

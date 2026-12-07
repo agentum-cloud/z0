@@ -29,6 +29,10 @@ const (
 		`{"field":"actor","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
 	personMints = `{"key":"person-mints","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","eq":"person"},` +
 		`{"field":"$actor.direct","eq":true},{"field":"$request.token","eq":"access"}]},"then":{"effect":"allow"}}`
+	// personActivates lets a person activate their own pending key (a person's create is judged as the activate too, so without it every
+	// key a person makes stays pending and shows no value)
+	personActivates = `{"key":"person-activates","when":{"all":[{"field":"$request.action","eq":"activate"},{"field":"$request.kind","eq":"person"},` +
+		`{"field":"$actor.direct","eq":true},{"field":"$request.token","eq":"access"},{"field":"actor","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
 )
 
 // noteRows are the rows of Note: notes:read reads, notes:write writes; a note named approve-* only a person makes (the app's own "only a
@@ -60,7 +64,7 @@ func seedOf(tables ...string) []z0.Option {
 // userTable, keyTable and noteTable are the tables of ownRows.
 var (
 	userTable = tableOf("user", "", ownUserRow)
-	keyTable  = tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, loginRequiredRow)
+	keyTable  = tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, personActivates, loginRequiredRow)
 	noteTable = tableOf("note", "", noteRows...)
 )
 

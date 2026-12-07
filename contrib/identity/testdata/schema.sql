@@ -43,17 +43,20 @@ CREATE TABLE "api_keys" (
   "deleted_by" text NULL,
   "name" text NOT NULL,
   "actor" text NOT NULL,
-  "prefix" text NOT NULL,
+  "prefix" text NULL,
   "scopes" text NOT NULL,
   "audience" text NOT NULL,
   "expires_at" timestamptz NULL,
   "last_used_at" timestamptz NULL,
   "minted_by_family" text NULL,
   "kind" text NULL,
-  "digest" text NOT NULL,
+  "status" text NOT NULL,
+  "digest" text NULL,
   "minted_by_token" text NOT NULL,
   PRIMARY KEY ("id")
 );
+
+CREATE UNIQUE INDEX "api_keys_digest_key" ON "api_keys" ("digest") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "api_keys_created_at_id_idx" ON "api_keys" ("created_at", "id") WHERE (deleted_at IS NULL);
 

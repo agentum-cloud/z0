@@ -33,6 +33,9 @@ const moduleName = "z0_identity"
 // newestMigration is the newest file of Migrations() whose columns New looks for (a later file changes data only).
 const newestMigration = "20261218000004_identity_mfa_challenge.sql"
 
+// keyDigestMigration is the file that moves the digests of the keys into api_keys.digest and drops identity.key_digest.
+const keyDigestMigration = "20261220000000_identity_key_digest_column.sql"
+
 //go:embed migrations/*.sql
 var migrations embed.FS
 
@@ -89,7 +92,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	// One probe: the index of the newest migration of the module, valid (the earlier ones come before it, and the table users and api_keys,
 	// which its first file references, with them), the key trigger of 20261216000000 where the key table has one (the publication wait
 	// lives only there) and the column kind of the resource APIKey, which the app generates.
-	var migrated, keyKind bool
+	var migrated, keyKind, keyDigest bool
 	if err := pool.QueryRow(ctx, `SELECT
 		EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('identity.token_expires') AND indisvalid)
 		  AND to_regclass('identity.recovery') IS NOT NULL
@@ -99,7 +102,9 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 		  AND EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass('identity.token') AND conname = 'token_kind_check' AND convalidated)
 		  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'mfa_confirmed_at')
 		  AND (to_regproc('signing_key_life') IS NULL OR EXISTS (SELECT 1 FROM pg_proc WHERE oid = to_regproc('signing_key_life') AND prosrc LIKE '%max_age_ms%')),
-		EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'api_keys' AND column_name = 'kind')`).Scan(&migrated, &keyKind); err != nil {
+		EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'api_keys' AND column_name = 'kind'),
+		to_regclass('public.api_keys_digest_key') IS NOT NULL AND to_regclass('identity.key_digest') IS NULL
+		  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'api_keys' AND column_name = 'status')`).Scan(&migrated, &keyKind, &keyDigest); err != nil {
 		return nil, fmt.Errorf("identity: %w", err)
 	}
 	if !migrated {
@@ -107,6 +112,9 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	}
 	if !keyKind {
 		return nil, errors.New("identity: the column public.api_keys.kind does not exist: run z0 migrate diff and apply it (the resource APIKey has a field kind)")
+	}
+	if !keyDigest {
+		return nil, errors.New("identity: the keys are still in identity.key_digest: apply " + keyDigestMigration + " of identity.Migrations() (after z0 migrate diff has added api_keys.status and the unique index of api_keys.digest)")
 	}
 	if len(opt.previousKEKs) > 0 && (!isKEK(opt.kek) || slices.ContainsFunc(opt.previousKEKs, notKEK)) {
 		return nil, errors.New("identity: WithPreviousKeyEncryptionKeys needs WithKeyEncryptionKey, and every key is 32 bytes")

@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -64,9 +65,10 @@ const (
 		FROM identity.token t JOIN users u ON u.id = t.actor
 		WHERE t.digest = $1 AND t.kind = 'access' AND t.revoked_at IS NULL AND t.expires_at > now()
 		  AND u.disabled_at IS NULL AND u.deleted_at IS NULL`
-	selKey = `SELECT k.id, k.actor, k.scopes, k.audience, coalesce(d.kind, ''), k.last_used_at IS NULL OR k.last_used_at < now() - interval '1 minute', k.expires_at
-		FROM identity.key_digest d JOIN api_keys k ON k.id = d.key_id JOIN users u ON u.id = k.actor::uuid
-		WHERE d.digest = $1 AND k.deleted_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now())
+	// the digest of a key is the lowercase hex of the SHA-256 of the whole key, as core's Digest field stores it; a pending key has none
+	selKey = `SELECT k.id, k.actor, k.scopes, k.audience, coalesce(k.kind, ''), k.last_used_at IS NULL OR k.last_used_at < now() - interval '1 minute', k.expires_at
+		FROM api_keys k JOIN users u ON u.id = k.actor::uuid
+		WHERE k.digest = $1 AND k.status = 'active' AND k.deleted_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now())
 		  AND u.disabled_at IS NULL AND u.deleted_at IS NULL`
 	// SKIP LOCKED: a transaction that holds the row (a rename, a revoke) is not waited for: the next use writes. It leaves the version
 	// alone on purpose: last_used_at is usage tracking (a Generated field), and a use must not break the If-Match of a client.
@@ -105,7 +107,7 @@ func (m *Module) Verify(ctx context.Context, token string) (z0.Principal, error)
 		var id, actor, scopes, aud, kind string
 		var stale bool
 		var expires *time.Time
-		err := m.pool.QueryRow(ctx, selKey, digestOf(token)).Scan(&id, &actor, &scopes, &aud, &kind, &stale, &expires)
+		err := m.pool.QueryRow(ctx, selKey, hex.EncodeToString(digestOf(token))).Scan(&id, &actor, &scopes, &aud, &kind, &stale, &expires)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return z0.Principal{}, invalidToken()
 		}

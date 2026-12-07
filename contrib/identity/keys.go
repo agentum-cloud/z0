@@ -6,7 +6,6 @@ package identity
 import (
 	"bytes"
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -26,9 +25,11 @@ import (
 
 // APIKey is the resource of the keys (z0k_...) a user minted: the table api_keys. A user lists, reads, renames and deletes their own
 // keys through the API; nobody creates one there (only POST {Prefix}/keys does, which shows the key once), changes its scopes or
-// audiences, or restores a deleted one: a deleted key stays revoked. The key itself is in no column; its digest passes through the
-// column digest (a Secret the Hook fills at the mint) and a trigger moves it into identity.key_digest before the row is written, so
-// the column stays empty. scopes and audience are lists separated by spaces, as OAuth writes scope.
+// audiences, or restores a deleted one: a deleted key stays revoked. The key is a Digest field of core: z0 draws it, answers it once and
+// keeps only its SHA-256 in the column digest (the verifier looks a presented key up by it); `prefix` is its hint, the first ten characters,
+// made by core with the key. A key a person makes is `active` at once; one made for an agent or a service by no person is `pending`, with no
+// key, until a person runs the move `activate` (POST /api_keys/{id}/activate) and is shown the key then, within 24 hours. scopes and
+// audience are lists separated by spaces, as OAuth writes scope.
 type APIKey struct{ z0.Schema }
 
 // Fields: the member `actor` is the id of the user the key acts as.
@@ -36,33 +37,46 @@ func (APIKey) Fields() []z0.Field {
 	return []z0.Field{
 		z0.String("name").MaxLen(100).Comment("What the key is for."),
 		z0.String("actor").MaxLen(255).Filter().Comment("The id of the user the key acts as."),
-		z0.String("prefix").MaxLen(10).Comment("The first characters of the key, to tell keys apart."),
+		z0.String("prefix").HintOf("digest", 10).Comment("The first characters of the key, to tell keys apart; none while the key is pending."),
 		z0.String("scopes").MaxLen(2000).Comment("The scopes of the key, separated by spaces."),
 		z0.String("audience").MaxLen(2000).Comment("The addresses the key is for, separated by spaces."),
 		z0.Time("expires_at").Optional().Comment("When the key stops working; none: it does not expire."),
 		z0.Time("last_used_at").Generated().Comment("The last use, to the minute: usage tracking written by the verifier, so a use changes no version and no ETag."),
 		z0.String("minted_by_family").MaxLen(36).Optional().Comment("The family of tokens the key was made from; informational, revoking the family does not revoke the key."),
 		z0.String("kind").MaxLen(10).Optional().Comment("What the key was declared at its mint: agent or service; none for a key made before the kind existed."),
-		z0.String("digest").Secret().HookSet().Comment("The digest of the key at its mint, moved into identity.key_digest by a trigger: always empty here."),
+		z0.Enum("status").Values(statusPending, statusActive).Default(statusPending).Strict().Comment("pending: made, not yet activated by a person, no key exists; active: the key works. Moves by activate alone."),
+		z0.String("digest").Digest(prefixKey).Comment("The SHA-256 of the key, in hex: the key itself is shown once and kept nowhere."),
 		z0.String("minted_by_token").Secret().HookSet().Comment("The minter's access token at the mint, which a trigger finds live or refuses the key: always empty here."),
 	}
+}
+
+// The status of a key.
+const (
+	statusPending = "pending"
+	statusActive  = "active"
+)
+
+// Moves: the one step of a key's life, the person's activate of a pending key. A person's own create does it in the same write.
+func (APIKey) Moves() []z0.Move {
+	return []z0.Move{z0.MoveTo("activate", "status", statusActive).From(statusPending)}
 }
 
 // frozen are the members only the module writes (last_used_at too, but it is Generated: z0 itself refuses a client that sets it).
 var frozen = []string{"actor", "prefix", "scopes", "audience", "expires_at", "minted_by_family", "kind"}
 
-// minting marks the create of the mint (only this module sets it, a client cannot): the digest of the key, in hex, the id of the
-// minter's access token (the trigger reads it again in the write's transaction) and its scopes as the mint read them.
+// minting marks the create of the mint (only this module sets it, a client cannot): the id of the minter's access token (the trigger reads
+// it again in the write's transaction) and its scopes as the mint read them.
 type minting struct {
-	digest, token string
-	held          []string
+	token string
+	held  []string
 }
 
 // mintingKey is the context key of a minting.
 type mintingKey struct{}
 
 // Hook refuses every create of a key made through the API but the mint's (POST {Prefix}/keys), whose key's scopes it keeps within the
-// minter's (the engine answers insufficient_scope with its challenge) and whose digest it fills. It refuses a change of a
+// minter's (the engine answers insufficient_scope with its challenge) and whose minter's token it names. It never sees the key: core makes
+// it after the Hook. It refuses a change of a
 // frozen member of an update or a patch whoever rules the keys: the verifier reads them, so no rule may widen a key or give it to another user.
 // It refuses a restore whoever rules the keys: a deleted key stays revoked (a restore would skip the checks of the mint).
 func (APIKey) Hook() z0.Hook {
@@ -91,7 +105,7 @@ func (APIKey) Hook() z0.Hook {
 				return z0.InsufficientScope(s)
 			}
 		}
-		rec["digest"], rec["minted_by_token"] = mk.digest, mk.token
+		rec["minted_by_token"] = mk.token
 		return nil
 	}
 }
@@ -179,8 +193,7 @@ func (m *Module) mint(w http.ResponseWriter, r *http.Request, next http.Handler)
 		problem(w, ref.status, ref.code, ref.detail, 0)
 		return
 	}
-	key, digest := newToken(prefixKey)
-	rec := map[string]any{"name": b.Name, "actor": p.Actor, "prefix": key[:10], "scopes": strings.Join(b.Scopes, " "),
+	rec := map[string]any{"name": b.Name, "actor": p.Actor, "scopes": strings.Join(b.Scopes, " "),
 		"audience": strings.Join(b.Audience, " "), "kind": b.Kind, "minted_by_family": tok.family}
 	if b.ExpiresAt != nil {
 		rec["expires_at"] = b.ExpiresAt
@@ -188,7 +201,7 @@ func (m *Module) mint(w http.ResponseWriter, r *http.Request, next http.Handler)
 	if f := m.spy.Load(); f != nil {
 		(*f)(z0.Request{Resource: "api_key", Op: z0.OpCreate, New: rec, Actor: p.Actor, Kind: p.Kind, Via: p.Via}, p)
 	}
-	rr := create(r, next, rec, minting{digest: hex.EncodeToString(digest), token: tokenID, held: tok.scopes})
+	rr := create(r, next, rec, minting{token: tokenID, held: tok.scopes})
 	var refused struct{ Detail string }
 	if rr.Code == http.StatusUnprocessableEntity && json.Unmarshal(rr.Body.Bytes(), &refused) == nil && refused.Detail == minterGone {
 		tokenGone(w) // the trigger found the minter's token changed since minter read it: as minter answers a token that is not there
@@ -204,6 +217,9 @@ func (m *Module) mint(w http.ResponseWriter, r *http.Request, next http.Handler)
 	var res struct {
 		ID        string `json:"id"`
 		CreatedAt string `json:"created_at"`
+		Status    string `json:"status"`
+		Digest    string `json:"digest"` // the key, shown once by core's answer to the person's create
+		Prefix    string `json:"prefix"`
 	}
 	if err := json.Unmarshal(rr.Body.Bytes(), &res); err != nil || res.ID == "" {
 		busy(w, "a key could not be made", errors.Join(errors.New("identity: the answer of the create"), err))
@@ -212,8 +228,13 @@ func (m *Module) mint(w http.ResponseWriter, r *http.Request, next http.Handler)
 	// A reference relative to the request URL, with as many "../" as the Prefix has segments: right behind a proxy that removes a
 	// base path (WithBasePath) or under http.StripPrefix, which the module cannot see.
 	w.Header().Set("Location", strings.Repeat("../", strings.Count(m.cfg.Prefix, "/"))+"api_keys/"+res.ID)
-	writeJSON(w, http.StatusCreated, map[string]any{"id": res.ID, "key": key, "prefix": key[:10], "name": b.Name,
-		"kind": b.Kind, "scopes": b.Scopes, "audience": b.Audience, "expires_at": b.ExpiresAt, "created_at": res.CreatedAt})
+	out := map[string]any{"id": res.ID, "status": res.Status, "name": b.Name, "kind": b.Kind, "scopes": b.Scopes, "audience": b.Audience,
+		"expires_at": b.ExpiresAt, "created_at": res.CreatedAt}
+	if res.Digest != "" { // a table that does not let the person activate leaves the key pending: no key, the person activates it later
+		out["key"], out["prefix"] = res.Digest, res.Prefix
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusCreated, out)
 }
 
 // create sends rec as a create of api_keys through the API with the caller's own credentials, so the table sees the caller's kind, token
@@ -232,7 +253,7 @@ func create(r *http.Request, next http.Handler, rec map[string]any, mk minting) 
 	return rr
 }
 
-// minterGone is the refusal of the trigger api_keys_digest_move (migration 20261217000000) when the minter's token is no longer live.
+// minterGone is the refusal of the trigger api_keys_minter_check (migration 20261220000000) when the minter's token is no longer live.
 const minterGone = "identity: the minter's token is no longer valid"
 
 // staleLoginMark marks the refusal of a login older than reauthWindow, which the mint answers with the 401 step-up.

@@ -99,6 +99,17 @@
             {"field": "$actor.direct", "eq": true},
             {"field": "$request.token", "eq": "access"}
           ]}
+        },
+        {
+          "key": "person-activates",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.action", "eq": "activate"},
+            {"field": "$request.kind", "eq": "person"},
+            {"field": "$actor.direct", "eq": true},
+            {"field": "$request.token", "eq": "access"},
+            {"field": "actor", "eq": {"ref": "$actor.id"}}
+          ]}
         }
       ]
     }

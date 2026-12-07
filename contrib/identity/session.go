@@ -6,6 +6,7 @@ package identity
 import (
 	"context"
 	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -347,14 +348,15 @@ var errNotTheirs = errors.New("identity: the token was issued to another client"
 // client's asked by a login, a key asked by a client) changes nothing and is errNotTheirs: the token is 256 bits and only an
 // authenticated client or the holder of a login can ask, so the answer tells a guesser nothing it can use.
 func (m *Module) revokeToken(ctx context.Context, token, clientID string) (ended bool, err error) {
-	digest := digestOf(token)
+	var digest any = digestOf(token)
 	var find, then string // find reads (owner, what to end); then ends it
 	switch {
 	case shaped(token, prefixRefresh), shaped(token, prefixAccess):
 		find = `SELECT client_id, kind = 'access' AND client_id IS NOT NULL, family::text FROM identity.token WHERE digest = $1`
 		then = `UPDATE identity.token SET revoked_at = now() WHERE revoked_at IS NULL AND family = $1::uuid`
 	case shaped(token, prefixKey):
-		find = `SELECT NULL::text, false, key_id::text FROM identity.key_digest WHERE digest = $1`
+		// a deleted key is found too (it is ended already: nothing changes); a pending key has no digest and is never found
+		find, digest = `SELECT NULL::text, false, id::text FROM api_keys WHERE digest = $1`, hex.EncodeToString(digestOf(token))
 	default:
 		return false, nil
 	}

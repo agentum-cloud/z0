@@ -17,7 +17,7 @@ import (
 const (
 	keyLimitInput    = `{"name":"keys","value":{"count":{"resource":"api_key","where":{"field":"actor","eq":{"ref":"$record.actor"}}}}}`
 	keyLimitRow      = `{"key":"key-limit","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$input.keys","gte":100}]},"then":{"effect":"deny"}}`
-	loginRequiredRow = `{"key":"login-required","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.auth_age","gt":600}]},"then":{"effect":"deny"}}`
+	loginRequiredRow = `{"key":"login-required","when":{"all":[{"field":"$request.action","in":["create","activate"]},{"field":"$request.auth_age","gt":600}]},"then":{"effect":"deny"}}`
 )
 
 // At 99 live keys two mints at once leave 100 (the row counts in the write's SERIALIZABLE transaction); the 101st is refused by key-limit.

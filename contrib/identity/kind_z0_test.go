@@ -69,7 +69,7 @@ func TestKindOfAToken(t *testing.T) {
 
 	// a key as the release before the kind made it: kind NULL is unknown, it still reads and writes, it never approves
 	old := r.mint(t, acc, mintBodyOf("agent"), 201)
-	if _, err := r.pool.Exec(ctx, `UPDATE identity.key_digest SET kind = NULL WHERE key_id = $1`, s(old, "id")); err != nil {
+	if _, err := r.pool.Exec(ctx, `UPDATE api_keys SET kind = NULL WHERE id = $1::uuid`, s(old, "id")); err != nil {
 		t.Fatal(err)
 	}
 	if c, _, _ := r.do(t, "POST", "/notes", s(old, "key"), `{"name":"old-note"}`); c != 201 {
@@ -104,10 +104,7 @@ func TestKindOfAToken(t *testing.T) {
 	if n := r.count(t, `SELECT count(*) FROM api_keys`); n != before {
 		t.Errorf("a key made a key: %d, was %d", n, before)
 	}
-	// the column is the module's: a CHECK refuses a person even for SQL that skips the route
-	if _, err := r.pool.Exec(ctx, `UPDATE identity.key_digest SET kind = 'person'`); err == nil {
-		t.Error("the column took person")
-	}
+	// (the column kind of a key is a z0 field now, with no CHECK: a stored word that is no kind reads as unknown, TestAStoredKindThatIsNotAKindIsUnknown)
 }
 
 // A Verifier that gives a login the kind person and no other: the zero value of the Principal is unknown.
@@ -124,13 +121,10 @@ func TestVerifyKind(t *testing.T) {
 	}
 }
 
-// previousRelease puts the database back as the release before the token principal left it: the column of the key kind, and the columns,
-// the check and the index of the token row, are gone.
+// previousRelease puts the database back as the release before the token principal left it: the columns, the check and the index of the
+// token row are gone.
 func previousRelease(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
-	if _, err := pool.Exec(context.Background(), `ALTER TABLE identity.key_digest DROP COLUMN kind`); err != nil {
-		t.Fatal(err)
-	}
 	revertTokenPrincipal(t, pool)
 }
 
@@ -175,11 +169,8 @@ func TestAStoredKindThatIsNotAKindIsUnknown(t *testing.T) {
 	ctx := context.Background()
 	_, tk := r.user(t, "odd@example.com")
 	key := r.mint(t, s(tk, "access_token"), mintBodyOf("agent"), 201)
-	if _, err := r.pool.Exec(ctx, `ALTER TABLE identity.key_digest DROP CONSTRAINT key_digest_kind_check`); err != nil {
-		t.Fatal(err)
-	}
 	for _, k := range []string{"system", "person", "robot"} {
-		if _, err := r.pool.Exec(ctx, `UPDATE identity.key_digest SET kind = $1 WHERE key_id = $2`, k, s(key, "id")); err != nil {
+		if _, err := r.pool.Exec(ctx, `UPDATE api_keys SET kind = $1 WHERE id = $2::uuid`, k, s(key, "id")); err != nil {
 			t.Fatal(err)
 		}
 		if p, err := r.m.Verify(ctx, s(key, "key")); err != nil || p.Kind != z0.KindUnknown {
