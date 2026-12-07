@@ -21,7 +21,7 @@ Flows are part of core (Experimental, [stability.md](stability.md)). This page i
 
 Like every resource they are **closed** until a permission table opens them. The first tables of an app that has owners
 ([policy.md](policy.md), "The first policy") open them: an owner reads, authors and activates flows and versions, starts a run by hand and reads
-runs, steps and waits; nobody writes a step or a wait, and no row opens a move of a run: who may `retry` or `terminate` a run is a row an app
+runs, steps and waits; nobody writes a step or a wait, and no row opens a move of a run: who may `retry`, `terminate` or `compensate` a run is a row an app
 adds to the table of `flow_runs` (`pause` and `resume` act only from 15.9: do not open them yet). The same tables let
 the engine's own requests through (`$request.internal` with `$request.handler` `z0_flow`), which are its bookkeeping. An app that was started
 before these tables existed has the five closed until it writes them.
@@ -115,7 +115,7 @@ effect is made once. A refused call is an incident, with the steps already done 
   `incident` for a person to look at the target and `terminate`. The record the step acts on is read again
   before the new try, so the version it sends is today's. A wait that timed out waits again: a new wait row, a fresh deadline. The run's `try` is
   the count of retries plus one, and every row the engine makes for the run carries it.
-- **`terminate`** (from `running`, `incident`) ends the run, `terminated`, and undoes nothing. A wait of the run that is still waiting becomes
+- **`terminate`** (from `running`, `paused`, `incident`) ends the run, `terminated`, and undoes nothing. A wait of the run that is still waiting becomes
   `cancelled` in the same transaction, so an approval that comes later wakes nothing. Who may do either is a row of `flow_runs`; the cancel of
   the wait is a step of the move and is judged as it, not by a row of `flow_waits`.
 - **The run's token.** Every call a run makes carries the id of its run and the kind of its key: `forward` for a step, with its key
@@ -125,13 +125,13 @@ effect is made once. A refused call is an incident, with the steps already done 
   on its way when `terminate` commits is refused (422, a fault `run_not_running`) and has no effect. The
   refusal is never kept under the `Idempotency-Key`, and a key that already has an answer is replayed before the check, so the step the refusal
   left unknown is sent again, under the same key, if the run is run again. A run that is not there refuses too. The row of a step, and a wait,
-  are made only for a run that is running.
+  are made only for a run that is running; the row of an undo, only for a run that compensates with its plan, for a step in it.
 - **A run that the driver cannot go on with** (it panics, or the api refuses a row of the run for a reason no waiting mends) is an incident, written in
   a transaction of its own; the other runs go on.
 
 ## Compensate
 
-`compensate` (from `running` and `incident`) undoes what the run did: the `compensate` call of each completed step, last first, then the run is
+`compensate` (from `running`, `paused` and `incident`) undoes what the run did: the `compensate` call of each completed step, last first, then the run is
 `compensated` and each undone step too.
 
 ```json

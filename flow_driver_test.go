@@ -176,7 +176,7 @@ func defOf(steps ...string) string { return `{"steps":[` + strings.Join(steps, "
 
 // TA1 (old TestARunActsAsItsFlowForItsStarter): the account of a run is its flow's id, a service with the token kind run and no scopes; the
 // starter is its Via. old -> new: p.Via != run -> p.Via != "bob"; p.OnBehalfOf != "bob" is gone (no such field); len(p.Claims) != 2 -> the claims are
-// token_kind and run_id, and for a call the kind of its key and its step (S13).
+// token_kind and run_id, and for a call the kind of its key and its step.
 func TestARunActsAsItsFlowForItsStarter(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		var mu sync.Mutex

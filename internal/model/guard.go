@@ -9,7 +9,7 @@ import (
 )
 
 // ErrRunNotRunning is the refusal of a write whose token is a flow run's and whose run may not make it now: the run is gone, or its status does not
-// take that call (docs/flow.md, "The run's token"). The API answers 409 run_not_running, and the answer is never kept under the Idempotency-Key.
+// take that call (docs/flow.md, "The run's token"). The API answers 422 hook_refused with the fault run_not_running, and the answer is never kept under the Idempotency-Key.
 var ErrRunNotRunning = errors.New("z0: the run of this token is not running")
 
 type txGuardKey struct{}

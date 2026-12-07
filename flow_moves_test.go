@@ -19,8 +19,8 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// The moves of a run an operator makes and the run's token (docs/flow.md, "Moves and the run's token"): retry, terminate, and the refusal of a send
-// that meets a run that no longer runs.
+// The moves of a run an operator makes and the run's token (docs/flow.md, "Retry and terminate"): retry, terminate, and the refusal of a send that meets a
+// run that no longer runs.
 
 // recA and recB are two records a flow of one run per record starts from.
 const (
@@ -341,7 +341,7 @@ func runCtx(w *flowWorld, flow, run, key, node string) context.Context {
 		Claims: map[string]any{"token_kind": "run", "run_id": run, "key": key, "node": node}}))
 }
 
-// TestRunTokenMissingRunRefused: the token of a run that is not there takes no effect: the write is refused (409 run_not_running) and nothing is made.
+// TestRunTokenMissingRunRefused: the token of a run that is not there takes no effect: the write is refused (422 hook_refused, the fault run_not_running) and nothing is made.
 func TestRunTokenMissingRunRefused(t *testing.T) {
 	onBothStores(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
