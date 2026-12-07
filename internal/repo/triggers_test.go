@@ -38,7 +38,7 @@ var fencedTriggers = map[string]struct{ Phase, Why string }{
 var fencePhases = []string{"P2", "M1", "M2", "M3", "M4", "M5", "M6", "stays"}
 
 // triggerStmt finds, in the order of the text, the creation or the drop of a trigger: its verb, its name, the table.
-var triggerStmt = regexp.MustCompile(`(?is)\b(create\s+(?:or\s+replace\s+)?trigger|drop\s+trigger(?:\s+if\s+exists)?)\s+"?([a-z_][a-z0-9_]*)"?.*?\bon\s+(?:public\.)?"?([a-z_][a-z0-9_]*)"?`)
+var triggerStmt = regexp.MustCompile(`(?is)\b(create\s+(?:or\s+replace\s+)?(?:constraint\s+)?trigger|drop\s+trigger(?:\s+if\s+exists)?)\s+"?([a-z_][a-z0-9_]*)"?.*?\bon\s+(?:public\.)?"?([a-z_][a-z0-9_]*)"?`)
 
 // triggersOn returns the names of the triggers that statements, taken in order, leave on the tables in tables.
 func triggersOn(tables map[string]bool, statements ...string) map[string]string {
@@ -153,5 +153,14 @@ func TestTheTriggerScanFollowsTheDrops(t *testing.T) {
 	)
 	if len(got) != 1 || got["c"] != "api_keys" {
 		t.Errorf("got %v, want only c on api_keys", got)
+	}
+}
+
+// A CREATE CONSTRAINT TRIGGER is a trigger too (it can be deferred): the scan finds it.
+func TestTheTriggerScanFindsAConstraintTrigger(t *testing.T) {
+	got := triggersOn(map[string]bool{"api_keys": true}, "CREATE CONSTRAINT TRIGGER d AFTER INSERT ON api_keys DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION f();",
+		"CREATE OR REPLACE CONSTRAINT TRIGGER e AFTER INSERT ON api_keys FOR EACH ROW EXECUTE FUNCTION f();")
+	if len(got) != 2 || got["d"] != "api_keys" || got["e"] != "api_keys" {
+		t.Errorf("got %v, want d and e on api_keys", got)
 	}
 }
