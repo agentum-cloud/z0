@@ -107,8 +107,6 @@ func newShop(t *testing.T, dir string) (gocmd func(args ...string)) {
 	if err := os.Remove(filepath.Join(dir, "stub.go")); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("GOPROXY", "off")
-	t.Setenv("GOFLAGS", "")
 	return gocmd
 }
 
