@@ -559,3 +559,13 @@ func TestAsModuleFromARequestsContextCarriesNoPrincipalAndNoScopeCheck(t *testin
 		t.Errorf("the rule was asked %+v (principal %v), want one request with no actor, no kind and no Principal", modSeen.asked, modSeen.askers)
 	}
 }
+
+// As(p) from a context a handler marked (a handler's api call that reaches a module's code): p's write is p's own, never the handler's or a
+// module's. A row on $request.internal alone would admit it as the module if As kept the mark.
+func TestAsClearsAMarkTheContextCarries(t *testing.T) {
+	a, _ := modApp(t)
+	marked := model.WithInternal(a.Context(t.Context()), "z0_mod")
+	if err := Do(marked, As(ann), create("mod_internal", map[string]any{})); !errors.Is(err, ErrForbidden) {
+		t.Errorf("a person's write from a marked context: %v, want ErrForbidden", err)
+	}
+}
