@@ -540,3 +540,22 @@ func TestAllowedInADoReadsTheDosOwnTransaction(t *testing.T) {
 		t.Errorf("the rules said %v, the write answered %v, the Do %v (%d notes): want a yes, then an error from both, and no note", asked, wrote, err, rowsIn(t, pool2, "mod_hookeds"))
 	}
 }
+
+// AsModule from the context of a request (RevokeGrant's documented ctx): the person's token, actor, claims and scope check do not ride on the
+// module's request. A scope-checked token that does not name the resource would refuse the module's write, and a rule would see a Principal.
+func TestAsModuleFromARequestsContextCarriesNoPrincipalAndNoScopeCheck(t *testing.T) {
+	m, opt := WithModule("z0_mod")
+	a, _ := modApp(t, opt)
+	pctx := authConfig{}.into(a.Context(t.Context()), Principal{Actor: "ann", Kind: KindPerson, Scopes: []string{"nothing:read"}, CheckScopes: true})
+	if _, ok := PrincipalFrom(pctx); !ok {
+		t.Fatal("the request's context carries no Principal")
+	}
+	if err := Do(pctx, AsModule(m), create("mod_rowed", map[string]any{"body": "m"})); err != nil {
+		t.Fatalf("the module's write from a scope-checked request's context: %v", err)
+	}
+	modSeen.mu.Lock()
+	defer modSeen.mu.Unlock()
+	if n := len(modSeen.asked); n != 1 || modSeen.askers[0] || modSeen.asked[0].Actor != "" || modSeen.asked[0].Kind != model.KindUnknown {
+		t.Errorf("the rule was asked %+v (principal %v), want one request with no actor, no kind and no Principal", modSeen.asked, modSeen.askers)
+	}
+}
