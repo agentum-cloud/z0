@@ -157,6 +157,13 @@ value is refused with `invalid_id` (400, field `/id`), and an id that is taken, 
 | `description` | a sentence for people and agents that says what the field is; absent when its author wrote none |
 | `immutable` | present and true for an `Immutable` field: a create sets it and a replace or a patch cannot change it; absent means false |
 | `minimum`, `maximum` | bounds of an `int` |
+| `strict` | present and true for a `Strict` field: its value changes only by the moves that name it (a control's `move_field`), so a form does not offer it as a free choice; absent means false |
+| `precision`, `scale` | of a `decimal`, always present: the digits in all and the digits after the point (`scale` may be 0) |
+| `accept`, `maxSize` | of a `file`, always present: the exact media types it takes, and the most bytes of an upload |
+| `label` | the name of the field in words for people (a form, a column head); absent when its author wrote none, and the `name` is all there is |
+| `title` | present and true on the one field that names a record of the resource to a person (a list row, a link, a choice); absent on the others, and on every field of a resource that declares none |
+
+Each of these five rows is there exactly when the field declares it: `strict`, `label` and `title` when the author asked for them, `precision`, `scale`, `accept` and `maxSize` on every `decimal` and every `file`, which cannot be declared without them. A move's control carries the same entries for its `Input` fields (and for the field a `MoveAny` ends in).
 
 ### 5.1 Types
 
@@ -183,7 +190,7 @@ In a query string a value is its JSON form as text, as above.
 
 ## 6. Controls
 
-`_controls` maps a name to a control. A control has `method`, `href`, `type` (the body's media type), `headers` (§2.3), `fields` (for a query string) and `high_impact` (`true` on a control that pays, deletes or sends outside). The names:
+`_controls` maps a name to a control. A control has `method`, `href`, `type` (the body's media type), `headers` (§2.3), `fields` (for a query string) and `high_impact` (`true` on a control that pays, deletes or sends outside) and, on the control of a move, `move_field` (the name of the field the move changes). The names:
 
 | Name | Method | On | Does | Body | Answer |
 |---|---|---|---|---|---|
