@@ -14,17 +14,17 @@ import (
 // newFlowTables starts an app of core's flow resources and, as its first tables, the rows of the flow-approval example.
 func newFlowTables(t *testing.T) *fwApp {
 	t.Helper()
-	db := emptyPG(t, "testdata/schema_decisions.sql")
+	db, pool := emptyPG(t, "testdata/schema_decisions.sql")
 	seed, err := os.ReadFile("testdata/tables/flow-approval.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("Z0_SCHEMA_CHECK", "warn")
+	t.Setenv("Z0_SCHEMA_CHECK", "warn") //testhygiene:ok Z0_SCHEMA_CHECK is a start-up setting read from the environment by design, with no option; the one place of this package
 	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}}, withOwners("ann"), withSeed(seed))
 	if err != nil {
 		t.Fatal(err)
 	}
-	app, err := z0.New(schemas, append(opts, z0.WithAuth(aud, verifyFlow, "https://idp.test"))...)
+	app, err := z0.New(schemas, append(opts, z0.WithPool(pool), z0.WithAuth(aud, verifyFlow, "https://idp.test"))...)
 	if err != nil {
 		t.Fatal(err)
 	}

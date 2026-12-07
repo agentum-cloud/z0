@@ -12,10 +12,11 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// emptyPG is a new database with the tables of the file ddl, which the apps of the test open.
-func emptyPG(t *testing.T, ddl string) *pgx.Conn {
+// emptyPG is a new database with the tables of the file ddl, and the pool of the apps of the test (z0.WithPool; no ambient DATABASE_URL).
+func emptyPG(t *testing.T, ddl string) (*pgx.Conn, *pgxpool.Pool) {
 	t.Helper()
 	admin := "postgres://z0:z0@127.0.0.1:5464/postgres?sslmode=disable"
 	if u := os.Getenv("Z0_TEST_PG"); u != "" {
@@ -48,7 +49,10 @@ func emptyPG(t *testing.T, ddl string) *pgx.Conn {
 	if _, err := d.Exec(ctx, string(schema)); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("Z0_STORE", "")
-	t.Setenv("DATABASE_URL", u.String())
-	return d
+	pool, err := pgxpool.New(ctx, u.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close) // after the apps close, which leave the pool open
+	return d, pool
 }

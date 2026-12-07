@@ -30,13 +30,14 @@ import (
 // seededApp is the app of the decision tables over PostgreSQL as an operator starts it: the real judge and the seed, nothing let past them.
 type seededApp struct {
 	ruledApp
-	db *pgx.Conn
+	db   *pgx.Conn
+	pool *pgxpool.Pool
 }
 
 func newSeeded(t *testing.T, owners ...string) seededApp {
 	t.Helper()
-	db := emptyPG(t, "testdata/schema_decisions.sql")
-	a := seededApp{ruledApp: ruledApp{decisionsAPI: decisionsAPI{t: t}}, db: db}
+	db, pool := emptyPG(t, "testdata/schema_decisions.sql")
+	a := seededApp{ruledApp: ruledApp{decisionsAPI: decisionsAPI{t: t}}, db: db, pool: pool}
 	a.url = a.start(owners...)
 	return a
 }
@@ -48,7 +49,7 @@ func (a seededApp) start(owners ...string) string {
 	if err != nil {
 		a.t.Fatal(err)
 	}
-	app, err := z0.New(schemas, append(opts, z0.WithAuth(aud, verify, "https://idp.test"))...)
+	app, err := z0.New(schemas, append(opts, z0.WithPool(a.pool), z0.WithAuth(aud, verify, "https://idp.test"))...)
 	if err != nil {
 		a.t.Fatal(err)
 	}
@@ -365,7 +366,7 @@ func TestDecisionsForceActivate(t *testing.T) {
 	a.want(403, "POST", "/decision_versions", versionOf(versions, permTable("", anyRow))) // locked out
 	force := func(version string, owners ...string) (string, error) {
 		t.Helper()
-		return forceOf(t, owners)(version, "locked out")
+		return forceOf(t, a.pool, owners)(version, "locked out")
 	}
 	if _, err := force("3", "ann"); err == nil {
 		t.Error("a version was accepted")
@@ -384,8 +385,8 @@ func TestDecisionsForceActivate(t *testing.T) {
 }
 
 // forceOf is the force-activate of the judge of an app of refunds, for the owners and the seed data, over the database of the test
-// (DATABASE_URL) through core's store: what `policy force-activate` runs.
-func forceOf(t *testing.T, owners []string, seed ...byte) func(version, reason string) (string, error) {
+// (pool) through core's store: what `policy force-activate` runs.
+func forceOf(t *testing.T, pool *pgxpool.Pool, owners []string, seed ...byte) func(version, reason string) (string, error) {
 	t.Helper()
 	app, j, err := assemble([]z0.Interface{Refund{}, RefundApproval{}}, z0.InMemory(), z0.WithDecisionTables(owners), z0.WithSeed(seed))
 	if err != nil {
@@ -393,11 +394,6 @@ func forceOf(t *testing.T, owners []string, seed ...byte) func(version, reason s
 	}
 	t.Cleanup(app.Close)
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, os.Getenv("DATABASE_URL"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
 	st, err := postgres.New(ctx, pool, slices.Collect(maps.Values(j.App().Resources)), model.OperatorLogTable)
 	if err != nil {
 		t.Fatal(err)
@@ -415,7 +411,7 @@ func TestForceActivateWithTheNameTaken(t *testing.T) {
 	name := a.text(`SELECT name FROM decisions WHERE resource = 'decision_version'`)
 	a.text(`UPDATE decisions SET deleted_at = now() WHERE resource = 'decision_version' RETURNING id::text`)
 	a.want(201, "POST", "/decisions", `{"name":"`+name+`"}`)
-	if _, err := forceOf(t, []string{"ann"})(decision.SeedVersion, "the table was deleted"); err != nil {
+	if _, err := forceOf(t, a.pool, []string{"ann"})(decision.SeedVersion, "the table was deleted"); err != nil {
 		t.Fatalf("force: %v", err)
 	}
 	a.want(201, "POST", "/decision_versions", versionOf(a.decisionOf("decision_version"), permTable("", anyRow)))
@@ -423,8 +419,8 @@ func TestForceActivateWithTheNameTaken(t *testing.T) {
 
 // TestSeedFile: the app's own first tables are put in force beside the module's, only while there is no decision, and a fault stops the start.
 func TestSeedFile(t *testing.T) {
-	db := emptyPG(t, "testdata/schema_decisions.sql")
-	a := seededApp{ruledApp: ruledApp{decisionsAPI: decisionsAPI{t: t}}, db: db}
+	db, pool := emptyPG(t, "testdata/schema_decisions.sql")
+	a := seededApp{ruledApp: ruledApp{decisionsAPI: decisionsAPI{t: t}}, db: db, pool: pool}
 	var file []byte
 	write := func(rows string) {
 		file = []byte(`[{"name":"refunds","resource":"refund","table":` + permTable("", rows) + `}]`)
@@ -434,7 +430,7 @@ func TestSeedFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := z0.New(schemas, append(opts, z0.WithAuth(aud, verify, "https://idp.test"))...); err == nil {
+	if _, err := z0.New(schemas, append(opts, z0.WithPool(pool), z0.WithAuth(aud, verify, "https://idp.test"))...); err == nil {
 		t.Fatal("started with a faulty seed file")
 	}
 	write(`{"key":"owners","when":{"field":"$actor.id","in":["ann"]},"then":{"effect":"allow"}}`)
@@ -467,17 +463,12 @@ func TestSeedOnePath(t *testing.T) {
 	mem.want(200, "GET", "/decisions", "", `"refunds"`, `"decisions-access"`) // the app start seeded the memory store
 	mem.by("bob", 403, "GET", "/decisions", "")
 
-	db := emptyPG(t, "testdata/schema_decisions.sql")
-	a := seededApp{ruledApp: ruledApp{decisionsAPI: decisionsAPI{t: t}}, db: db}
+	db, pool := emptyPG(t, "testdata/schema_decisions.sql")
+	a := seededApp{ruledApp: ruledApp{decisionsAPI: decisionsAPI{t: t}}, db: db, pool: pool}
 	a.url = a.startSeeded(seed, "ann")
 	if got := a.text(`SELECT count(*) || ' ' || string_agg(action || ' ' || key, ',') FROM z0_operator_log`); got != "1 policy.seed seed" {
 		t.Fatalf("the start logged %q", got)
 	}
-	pool, err := pgxpool.New(context.Background(), os.Getenv("DATABASE_URL"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
 	pg, err := postgres.New(context.Background(), pool, slices.Collect(maps.Values(j.App().Resources)), model.OperatorLogTable)
 	if err != nil {
 		t.Fatal(err)
@@ -559,7 +550,7 @@ func (a seededApp) startSeeded(file []byte, owners ...string) string {
 	if err != nil {
 		a.t.Fatal(err)
 	}
-	app, err := z0.New(schemas, append(opts, z0.WithAuth(aud, verify, "https://idp.test"))...)
+	app, err := z0.New(schemas, append(opts, z0.WithPool(a.pool), z0.WithAuth(aud, verify, "https://idp.test"))...)
 	if err != nil {
 		a.t.Fatal(err)
 	}

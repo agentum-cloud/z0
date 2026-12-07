@@ -346,7 +346,7 @@ func TestStaleReferenceCloses(t *testing.T) {
 
 // stale_reference_closes at start: a version in force the catalogue no longer reads is said before the first request, and closes.
 func TestStaleReferenceClosesAtStart(t *testing.T) {
-	db := emptyPG(t, "testdata/schema_decisions.sql")
+	db, pool := emptyPG(t, "testdata/schema_decisions.sql")
 	const id, v = "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"
 	table := permTable("", row("all", "allow", actionIn(versionActions))+","+row("old", "deny", `{"field":"dropped","ne":null}`))
 	ctx := context.Background()
@@ -361,7 +361,7 @@ func TestStaleReferenceClosesAtStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	logs := captureLog(t)
-	app, err := z0.New(schemas, opts...)
+	app, err := z0.New(schemas, append(opts, z0.WithPool(pool))...)
 	if err != nil {
 		t.Fatal(err)
 	}

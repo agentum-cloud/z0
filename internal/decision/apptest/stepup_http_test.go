@@ -46,7 +46,8 @@ func newStepUp(t *testing.T, store string) stepUpApp {
 	if store == "memory" {
 		opts = append(opts, z0.InMemory())
 	} else {
-		emptyPG(t, "testdata/schema_decisions.sql")
+		_, pool := emptyPG(t, "testdata/schema_decisions.sql")
+		opts = append(opts, z0.WithPool(pool))
 	}
 	app, err := z0.New(schemas, opts...)
 	if err != nil {
