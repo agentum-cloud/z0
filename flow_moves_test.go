@@ -377,6 +377,31 @@ func TestRefusalNotStored(t *testing.T) {
 	})
 }
 
+// TestStoredAnswerIsReplayedForAStoppedRun: an answer kept under an Idempotency-Key is replayed before the token is checked: the run that sent it was
+// terminated, and the same key under its token answers 201 again, with the same body, and makes no second effect.
+func TestStoredAnswerIsReplayedForAStoppedRun(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		fid, vid := w.flow("hold", defOf(`{"stepId":"hold","delay":"1h"}`))
+		w.rows(fid)
+		run := w.start(fid, vid, "bob", recA, "k1")
+		send := func() (int, string) {
+			code, _, b := apiReq(runCtx(w, fid, run, "forward", "mk"), w.app.engineAPI, "POST", "/refunds", `{"amount":40}`, "Idempotency-Key", "K")
+			return code, b
+		}
+		first, body := send()
+		if first != 201 || w.effects() != 1 {
+			t.Fatalf("the send of a run that runs: %d %s, %d effects", first, body, w.effects())
+		}
+		if code := w.move(run, "terminate"); code != 200 {
+			t.Fatalf("terminate: %d", code)
+		}
+		if code, again := send(); code != 201 || again != body || w.effects() != 1 {
+			t.Errorf("the key of a stopped run: %d %s, %d effects, want 201 with the same body and one effect", code, again, w.effects())
+		}
+	})
+}
+
 // TestPanicOneRunNotOthers: the driver that panics for one run makes that run an incident and goes on with the others.
 func TestPanicOneRunNotOthers(t *testing.T) {
 	onBothStores(t, func(t *testing.T, mk appMaker) {

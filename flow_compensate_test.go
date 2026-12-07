@@ -442,6 +442,36 @@ func TestPlanSeesTheRowsPastTheFirstPage(t *testing.T) {
 	})
 }
 
+// TestPlanRefusedWhileAStepIsUnknown: the Hook of the run refuses the plan while a call step has been sent and has no answer (step_unknown), whatever the
+// driver does before it asks: the plan is never made from rows that leave out an effect that may be there.
+func TestPlanRefusedWhileAStepIsUnknown(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		flowPoll = time.Hour // the driver sends once on each move and then waits
+		t.Cleanup(func() { flowPoll = 10 * time.Second })
+		tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
+			if r.Method == "POST" && r.URL.Path == "/refunds" {
+				w.WriteHeader(http.StatusServiceUnavailable) // never lands, never answers
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+		w := newFlowWorld(t, mk)
+		fid, vid := w.flow("unknown", defOf(reserve("a", 1)))
+		w.rows(fid)
+		run := w.start(fid, vid, "bob", "", "k1")
+		eventually(t, "the step is sent and unknown", func() bool { rows := w.stepRows(run, "a"); return len(rows) == 1 && rows[0]["outcome"] == nil })
+		if code := w.move(run, "compensate"); code != 200 {
+			t.Fatalf("compensate: %d", code)
+		}
+		engine := w.app.carry(t.Context())
+		_, h, _ := apiReq(engine, w.app.engineAPI, "GET", "/flow_runs/"+run, "")
+		code, _, b := apiReq(engine, w.app.engineAPI, "PATCH", "/flow_runs/"+run, `{"planned":true}`, "If-Match", h.Get("ETag"), "Content-Type", "application/merge-patch+json")
+		if code != 422 || !strings.Contains(b, "step_unknown") || w.run(run)["planned"] != false {
+			t.Errorf("the plan of a run with an unknown step: %d %s", code, b)
+		}
+	})
+}
+
 // TestOnlyAnUndoneStepBecomesCompensated: a step is `compensated` only when its undo is completed (its row is the answer to "was it undone"): the write is
 // refused for a step whose undo has no completed row yet, and for a step that is not in the plan, though the run compensates and has its plan.
 func TestOnlyAnUndoneStepBecomesCompensated(t *testing.T) {
@@ -558,8 +588,9 @@ func TestWaitNeverInUndoPlan(t *testing.T) {
 	})
 }
 
-// TestLateForwardAfterPlanRefused: a forward call that meets a run whose plan is made is refused and makes nothing (that no refusal is kept under its
-// key is TestRefusalNotStored); so is the token of an undo while the run runs, and the undo of a step that is not in the plan.
+// TestLateForwardAfterPlanRefused: a forward call that meets a run whose plan is made is refused and makes nothing, and keeps nothing under its
+// Idempotency-Key (the same key under a token that takes it is applied); so is the token of an undo while the run runs, and the undo of a step that is not
+// in the plan.
 func TestLateForwardAfterPlanRefused(t *testing.T) {
 	onBothStores(t, func(t *testing.T, mk appMaker) {
 		held, release := make(chan struct{}), make(chan struct{})
@@ -571,18 +602,18 @@ func TestLateForwardAfterPlanRefused(t *testing.T) {
 			next.ServeHTTP(w, r)
 		})
 		w := newFlowWorld(t, mk)
-		fid, vid := w.flow("hold", defOf(`{"stepId":"hold","delay":"1h"}`))
+		fid, vid := w.flow("hold", defOf(reserve("a", 1), `{"stepId":"hold","delay":"1h"}`))
 		w.rows(fid)
-		live := w.start(fid, vid, "bob", recA, "live")
-		send := func(run, key, node string) (int, string) {
-			code, _, b := apiReq(runCtx(w, fid, run, key, node), w.app.engineAPI, "POST", "/refunds", `{"amount":41}`)
+		live, run := w.start(fid, vid, "bob", recA, "live"), w.start(fid, vid, "bob", recB, "comp") // two runs of one flow, so one account keeps the keys
+		send := func(run, key, node, idem string) (int, string) {
+			code, _, b := apiReq(runCtx(w, fid, run, key, node), w.app.engineAPI, "POST", "/refunds", `{"amount":41}`, "Idempotency-Key", idem)
 			return code, b
 		}
-		if code, b := send(live, fl.KeyUndo, "a"); code != 422 || !strings.Contains(b, "run_not_running") {
+		if code, b := send(live, fl.KeyUndo, "a", "undo-while-running"); code != 422 || !strings.Contains(b, "run_not_running") {
 			t.Fatalf("an undo key while the run runs: %d %s", code, b)
 		}
 		// a run that compensates with its plan, held at its first undo
-		run := w.incidentAfter(reserve("a", 1))
+		eventually(t, "the step is done", func() bool { rows := w.stepRows(run, "a"); return len(rows) == 1 && rows[0]["status"] == fl.StepCompleted })
 		w.move(run, "compensate")
 		select {
 		case <-held:
@@ -590,14 +621,24 @@ func TestLateForwardAfterPlanRefused(t *testing.T) {
 			t.Fatal("the undo was not sent")
 		}
 		for _, c := range []struct{ key, node string }{{fl.KeyForward, "zzz"}, {fl.KeyUndo, "zzz"}} { // the plan is made: no forward call, no undo of a step it has not
-			if code, b := send(run, c.key, c.node); code != 422 || !strings.Contains(b, "run_not_running") {
+			if code, b := send(run, c.key, c.node, "late-"+c.key); code != 422 || !strings.Contains(b, "run_not_running") {
 				t.Errorf("%s of %s while the plan is made: %d %s", c.key, c.node, code, b)
 			}
 		}
-		close(release)
-		w.until(run, fl.RunCompensated)
 		if w.liveRefunds(41) != 0 {
 			t.Errorf("a refused token made a refund: %v", w.refunds())
+		}
+		// nothing was kept under those keys: each, sent again under a token that takes it, is applied (the undo of the step of the plan; a forward call of the run that runs)
+		if code, b := send(run, fl.KeyUndo, "a", "undo-while-running"); code != 201 {
+			t.Errorf("the key of the refused undo under a token that takes it: %d %s", code, b)
+		}
+		if code, b := send(live, fl.KeyForward, "zzz", "late-"+fl.KeyForward); code != 201 {
+			t.Errorf("the key of the refused forward call under a token that takes it: %d %s", code, b)
+		}
+		close(release)
+		w.until(run, fl.RunCompensated)
+		if w.liveRefunds(41) != 2 {
+			t.Errorf("the two sends that were taken made %d refunds: %v", w.liveRefunds(41), w.refunds())
 		}
 	})
 }
