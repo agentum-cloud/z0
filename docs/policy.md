@@ -602,12 +602,15 @@ A policy kept as data leaves no rule of who may do what in Go. What remains is m
   allow), `delete` and `restore` as the table sees them, and `create` of the collection with no `$new`. A denial, or a record the table leaves out, leaves the control out; an error and `InsufficientScope` keep it, so a client that sends the request gets the 403 that carries the
   step-up. The offer is no promise: the probe runs no Hook, so a control that a hook would refuse (with a 422, or with the 403 of `z0.InsufficientScope`) is offered, and a hook, a unique index, a stale version or the clock can still
   refuse the write. The table is asked once for each control of each record, and each aggregate a row reads is a read. Measured
-  on a local PostgreSQL 18 over HTTP on a laptop that was not idle (load average about 9), a table of one allow row (the actor made
-  the record) and a resource of six fields with three or four write controls per record: a hypermedia list of 20 records takes 10 ms
-  and one of 200 takes 84 ms; a plain JSON list took 1.9 and 3.8 ms (round table 69, the same laptop, loaded too). Under a third of
-  it is the one read of the stored record that the controls of a record share (a PostgreSQL round trip each, so it grows with the
-  latency to the database), a tenth is the field mask and the rest is the judge. The judge builds the vocabulary of a resource once,
-  at assembly, not for each question: before that a list of 20 took 21 ms and one of 200 took 216 ms. A plain JSON read asks nothing, and a document with controls never answers 304 on its version tag. <!-- ponytail: one read per distinct peer record per list; a batched read of the peers would make it one per list -->
+  on a local PostgreSQL 18 over HTTP on a laptop that was not idle (load average about 9), one run of `TestHypermediaListCost`
+  (`-args -listcost=postgres`, internal/decision/apptest), a table of one allow row (the actor made the record) and a resource of six
+  fields with three or four write controls per record: a hypermedia list of 20 records takes 11 ms and one of 200 takes 133 ms; the
+  plain JSON list of the same test took 0.9 and 3.8 ms (the figures of one run on a loaded machine; the 200-row list was timed over
+  10 runs and moved between 84 and 133 ms in two runs). In a CPU profile of the whole measured run, the one read of the stored record
+  that the controls of a record share (a PostgreSQL round trip each, so it grows with the latency to the database) is about 29% of the
+  samples and the field mask about 10%; the rest was not split further. The judge builds the vocabulary of a resource once, at
+  assembly, not for each question: before that a list of 20 took 21 ms and one of 200 took 216 ms (the same test and machine; figures
+  of other schemas, such as the 1.9 and 3.8 ms of an earlier plain JSON bench, are not comparable). A plain JSON read asks nothing, and a document with controls never answers 304 on its version tag. <!-- ponytail: one read per distinct peer record per list; a batched read of the peers would make it one per list -->
 - **An idempotent replay shows only what a GET would.** A write repeated with the same `Idempotency-Key` of the
   same actor and the same request, its `If-Match` version included (a different one is `422 key_reused`, decided first) is sent its stored answer only if a
   GET of that record by the actor would be answered now: the table is asked once as a get (once for each resource of a

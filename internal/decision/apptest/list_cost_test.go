@@ -29,23 +29,31 @@ func TestHypermediaListCost(t *testing.T) {
 			t.Fatalf("seed: %d %s", code, out)
 		}
 	}
-	hyper := []string{"Accept", "application/vnd.z0+json"}
-	for _, n := range []int{20, 200} {
-		path := fmt.Sprintf("/items?limit=%d", n)
-		code, out, _ := w.Do("bob", "GET", path, "", hyper...)
-		var page struct {
-			Items []struct {
-				Controls map[string]any `json:"_controls"`
-			} `json:"_items"`
-		}
-		if err := json.Unmarshal(out, &page); err != nil || code != 200 || len(page.Items) != n || len(page.Items[0].Controls) == 0 {
-			t.Fatalf("list of %d: %d, %d items, %v: %.200s", n, code, len(page.Items), err, out)
-		}
-		r := testing.Benchmark(func(b *testing.B) {
-			for range b.N {
-				w.Do("bob", "GET", path, "", hyper...)
+	for _, accept := range []string{"application/vnd.z0+json", "application/json"} {
+		hdr := []string{"Accept", accept}
+		for _, n := range []int{20, 200} {
+			path := fmt.Sprintf("/items?limit=%d", n)
+			code, out, _ := w.Do("bob", "GET", path, "", hdr...)
+			if accept == "application/vnd.z0+json" {
+				var page struct {
+					Items []struct {
+						Controls map[string]any `json:"_controls"`
+					} `json:"_items"`
+				}
+				if err := json.Unmarshal(out, &page); err != nil || code != 200 || len(page.Items) != n || len(page.Items[0].Controls) == 0 {
+					t.Fatalf("list of %d: %d, %d items, %v: %.200s", n, code, len(page.Items), err, out)
+				}
+			} else if code != 200 {
+				t.Fatalf("plain list of %d: %d: %.200s", n, code, out)
 			}
-		})
-		t.Logf("%s, %d rows: %v per list (%d runs)", store, n, time.Duration(r.NsPerOp()), r.N)
+			r := testing.Benchmark(func(b *testing.B) {
+				for range b.N {
+					if code, out, _ := w.Do("bob", "GET", path, "", hdr...); code != 200 {
+						b.Fatalf("list of %d: %d: %.200s", n, code, out)
+					}
+				}
+			})
+			t.Logf("%s, %s, %d rows: %v per list (%d runs)", store, accept, n, time.Duration(r.NsPerOp()), r.N)
+		}
 	}
 }
