@@ -424,18 +424,24 @@ func OpPatch(ctx context.Context, tx model.Tx, r model.Resource, id string, patc
 		if err := checkGenerated(r, old, patch); err != nil {
 			return nil, err
 		}
-		merged := model.Record(MergePatch(old, patch, true))                                                                      // a copy: a stored record is never changed in place
-		model.StripSystem(merged)                                                                                                 // the stamp sets them again
-		if err := check(r, merged, func(f model.Field) bool { _, sent := patch[f.Name]; return f.Secret && !sent }); err != nil { // a stored Secret is not held to limits that changed since
-			return nil, err
-		}
-		for k, v := range merged {
-			if v == nil { // a null that survived the check removes the member
-				delete(merged, k)
-			}
-		}
-		return model.StampUpdate(old, merged, by), nil
+		return mergeChecked(r, old, patch, by)
 	}, stored(ctx, tx, r, model.OpPatch, by))
+}
+
+// mergeChecked is old with patch merged in, tested by Check the way a whole record is, and stamped: the one body of a patch and of the
+// activate of a Digest resource, so the members of either are held to the field rules.
+func mergeChecked(r model.Resource, old, patch model.Record, by model.Stamp) (model.Record, error) {
+	merged := model.Record(MergePatch(old, patch, true))                                                                      // a copy: a stored record is never changed in place
+	model.StripSystem(merged)                                                                                                 // the stamp sets them again
+	if err := check(r, merged, func(f model.Field) bool { _, sent := patch[f.Name]; return f.Secret && !sent }); err != nil { // a stored Secret is not held to limits that changed since
+		return nil, err
+	}
+	for k, v := range merged {
+		if v == nil { // a null that survived the check removes the member
+			delete(merged, k)
+		}
+	}
+	return model.StampUpdate(old, merged, by), nil
 }
 
 // OpDelete hides the live record id.

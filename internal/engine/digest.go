@@ -155,9 +155,7 @@ func OpActivate(ctx context.Context, tx model.Tx, r model.Resource, id string, b
 			}
 			patch[k] = v
 		}
-		merged := model.Record(MergePatch(old, patch, true))
-		model.StripSystem(merged)
-		return model.StampUpdate(old, merged, by), nil
+		return mergeChecked(r, old, patch, by) // validated as a patch is: an input with an invalid value is refused
 	}, func(old, rec model.Record, shown map[string]model.Cond) (model.Record, bool, error) {
 		// the state checks come after the rule and the scope (target), so a caller who may not get the record learns nothing of its state: its 404 is the same
 		if old[d.Name] != nil { // a second activate: refused, and it makes nothing

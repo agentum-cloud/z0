@@ -279,9 +279,47 @@ func TestTheStatusOfAKeyMovesByActivateAlone(t *testing.T) {
 	})
 }
 
+// InputKey is a StatusKey whose move activate declares one input, a short note.
+type InputKey struct{ Schema }
+
+func (InputKey) Fields() []Field {
+	return []Field{String("name"), String("note").Optional().MaxLen(5), Enum("status").Values("pending", "active").Default("pending").Strict(), String("token").Digest("p_"), String("hint").HintOf("token", 6)}
+}
+func (InputKey) Moves() []Move {
+	return []Move{MoveTo("activate", "status", "active").From("pending").Input("note")}
+}
+
+// Go-must (fourth security finding): the body of the activate is validated as a patch is: a member that is no input of the declared move
+// (name, status, the digest) is refused, an input with an invalid value is refused, and a refused activate writes nothing and shows no value.
+func TestTheBodyOfAnActivateIsValidatedAsAPatchIs(t *testing.T) {
+	digestAppOf(t, []Interface{InputKey{}}, func(t *testing.T, u string, store model.Store) {
+		_, body := send(t, "POST", u+"/input_keys", `{"name":"p"}`, "", asHeader("agent", "bot", "")...)
+		id := decode(t, body)["id"].(string)
+		before := storedRows(t, store, "input_key")
+		for name, tc := range map[string]struct{ body, code string }{
+			"the name":               {`{"name":"x"}`, "unknown_field"},
+			"the status":             {`{"status":"active"}`, "unknown_field"},
+			"an invalid input":       {`{"note":"far too long"}`, ""},
+			"an input of a bad type": {`{"note":7}`, ""},
+		} {
+			c, got := send(t, "POST", u+"/input_keys/"+id+"/activate", tc.body, "", append(person, "If-Match", `"1"`)...)
+			if c != 400 || !strings.Contains(got, tc.code) || strings.Contains(got, `"token"`) {
+				t.Errorf("a body naming %s: %d %s, want 400 %s and no value", name, c, got, tc.code)
+			}
+		}
+		if after := storedRows(t, store, "input_key"); !reflect.DeepEqual(before, after) {
+			t.Errorf("a refused activate changed the rows:\nbefore %v\nafter  %v", before, after)
+		}
+		c, got := send(t, "POST", u+"/input_keys/"+id+"/activate", `{"note":"ok"}`, "", append(person, "If-Match", `"1"`)...)
+		if r := storedRows(t, store, "input_key")[0]; c != 200 || r["note"] != "ok" || r["status"] != "active" || r["token"] == nil {
+			t.Errorf("a valid input: %d %s, stored %v, want the note kept and the key active", c, got, r)
+		}
+	})
+}
+
 // The tables of these schemas let every request through (see digest_test.go).
 func init() {
-	for _, s := range []Interface{ForgingKey{}, StatusKey{}, SelfNester{}} {
+	for _, s := range []Interface{ForgingKey{}, StatusKey{}, SelfNester{}, InputKey{}} {
 		rowsOf[reflect.TypeOf(s)] = `[` + allowRow + `]`
 	}
 }
