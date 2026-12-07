@@ -10,7 +10,7 @@
 //     lost on an idle machine. Wait for the condition with a deadline (poll, a channel, the context of the test).
 //
 // A call whose line ends in `//testhygiene:ok <reason>`, or whose line above holds only that comment, is not reported: the code under test
-// reads the environment by design (one test for a variable), and the reason says so.
+// reads the environment by design (one test for a variable), and the reason says so. A marker that silences nothing is reported.
 //
 // There is no suggested fix: replacing a Setenv means passing the value in, and replacing a Sleep means knowing the condition, which only
 // the author of the test knows. bin/check runs this analyzer in the failing go vet call of z0vet().
@@ -55,9 +55,6 @@ func run(pass *analysis.Pass) (any, error) {
 			if !ok {
 				return true
 			}
-			if line := pass.Fset.Position(call.Pos()).Line; marked[line] != nil || marked[line-1] != nil && marked[line-1].own {
-				return true
-			}
 			sel, ok := call.Fun.(*ast.SelectorExpr)
 			if !ok {
 				return true
@@ -66,18 +63,36 @@ func run(pass *analysis.Pass) (any, error) {
 			if !ok || fn.Pkg() == nil {
 				return true
 			}
+			line := pass.Fset.Position(call.Pos()).Line
+			m := marked[line]
+			if m == nil && marked[line-1] != nil && marked[line-1].own {
+				m = marked[line-1]
+			}
 			switch {
 			case fn.Pkg().Path() == "testing" && fn.Name() == "Setenv":
-				setenvs = append(setenvs, call.Pos())
+				if m != nil {
+					m.used = true
+				} else {
+					setenvs = append(setenvs, call.Pos())
+				}
 			case fn.Pkg().Path() == "time" && fn.Name() == "Sleep" && len(call.Args) == 1:
 				if tv := pass.TypesInfo.Types[call.Args[0]]; tv.Value != nil && tv.Value.Kind() == constant.Int {
 					if ns, ok := constant.Int64Val(tv.Value); ok && time.Duration(ns) >= longSleep {
-						sleeps = append(sleeps, sleep{call.Pos(), time.Duration(ns)})
+						if m != nil {
+							m.used = true
+						} else {
+							sleeps = append(sleeps, sleep{call.Pos(), time.Duration(ns)})
+						}
 					}
 				}
 			}
 			return true
 		})
+		for _, m := range marked {
+			if !m.used {
+				pass.Reportf(m.pos, "unused //testhygiene:ok: no t.Setenv or time.Sleep of a second or more on this line (or the next, for a marker alone on its line); remove the marker")
+			}
+		}
 	}
 	sort.Slice(setenvs, func(i, j int) bool { return setenvs[i] < setenvs[j] })
 	for i, pos := range setenvs {
@@ -95,7 +110,11 @@ func run(pass *analysis.Pass) (any, error) {
 const marker = "//testhygiene:ok "
 
 // mark is one marker: own is true when nothing but blanks comes before it on its line.
-type mark struct{ own bool }
+type mark struct {
+	pos  token.Pos
+	own  bool
+	used bool // a t.Setenv or a long time.Sleep it silenced
+}
 
 // markedLines is the markers of f with a reason, by line.
 func markedLines(pass *analysis.Pass, f *ast.File) (map[int]*mark, error) {
@@ -112,7 +131,7 @@ func markedLines(pass *analysis.Pass, f *ast.File) (map[int]*mark, error) {
 			}
 			line := file.Line(c.Pos())
 			before := src[file.Offset(file.LineStart(line)):file.Offset(c.Pos())]
-			lines[line] = &mark{own: len(bytes.TrimSpace(before)) == 0}
+			lines[line] = &mark{pos: c.Pos(), own: len(bytes.TrimSpace(before)) == 0}
 		}
 	}
 	return lines, nil
