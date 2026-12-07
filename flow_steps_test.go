@@ -308,6 +308,41 @@ func TestARowThatExistsDecides(t *testing.T) {
 	})
 }
 
+// TestTwoRunnersOneAnswer: a runner that read a step before another runner wrote its answer is refused by the step's own rule (422 answered), not
+// by the version (412). That is the other runner being first: the step is answered, the drive reads the rows again, the run ends and the step was
+// sent once. (A delivery that lands late, with the test's drive or another delivery on the same run, makes this window real.)
+func TestTwoRunnersOneAnswer(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		fid, vid := w.flow("refund", defT(stepHold))
+		w.rows(fid)
+		flowStopped.Store(true)
+		t.Cleanup(func() { flowStopped.Store(false) })
+		run := w.startIn(map[string]any{"amount": 50}, fid, vid, "bob", "", "k1")
+		ctx := w.app.carry(t.Context())
+		if code, _, b := apiReq(ctx, w.app.engineAPI, "POST", "/flow_steps", `{"flow_run_id":"`+run+`","node":"hold","try":1,"status":"active"}`); code != 201 {
+			t.Fatalf("the row: %d %s", code, b)
+		}
+		var once sync.Once
+		api := http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+			if r.Method == "PATCH" && strings.HasPrefix(r.URL.Path, "/flow_steps/") {
+				once.Do(func() { // the other runner sends and answers the step after this one read it and before it writes
+					if err := (&flowRunner{e: w.app.flow, ctx: ctx, api: w.app.engineAPI, id: run}).drive(); err != nil {
+						t.Error(err)
+					}
+				})
+			}
+			w.app.engineAPI.ServeHTTP(rw, r)
+		})
+		if err := (&flowRunner{e: w.app.flow, ctx: ctx, api: api, id: run}).drive(); err != nil {
+			t.Fatal(err)
+		}
+		if s := w.ends(run); s != fl.RunDone || statusOf(w, run, "hold") != fl.StepCompleted || len(w.refunds()) != 1 {
+			t.Errorf("%s: rows %v refunds %v", s, w.steps(run), w.refunds())
+		}
+	})
+}
+
 // tapPay answers the next payments of a refund with status in place of the api (a refusal the state does not explain).
 func tapPay(t *testing.T, status int, code string) {
 	t.Helper()

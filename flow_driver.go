@@ -485,6 +485,11 @@ func (r *flowRunner) answer(row map[string]any, status string, outcome map[strin
 		return true, nil // another runner wrote it
 	}
 	code, _, _ := r.do(r.ctx, "PATCH", "/flow_steps/"+flowStr(row, "id"), map[string]any{"status": status, "outcome": outcome}, "If-Match", tag)
+	if code == 422 { // another runner answered after the read above: the rule of the step (answered) speaks before the version does
+		if now, _, ok := r.get("/flow_steps/" + flowStr(row, "id")); ok && now["outcome"] != nil {
+			return true, nil
+		}
+	}
 	if code == 422 && !due.IsZero() { // the database's clock says the delay is not over yet
 		return false, RetryAt(due.Add(time.Second))
 	}
