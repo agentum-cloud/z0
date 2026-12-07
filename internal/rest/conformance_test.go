@@ -101,7 +101,13 @@ func TestTheTextNamesTheFieldMembersAndTheTypes(t *testing.T) {
 		members = append(members, ticks(r[0])...) // a row may name two: `minLength`, `maxLength`
 	}
 	emitted := map[string]bool{}
-	for _, r := range []model.Resource{ticket, noted, sealed} { // noted has a Comment, sealed an Immutable field
+	meant := model.Resource{Name: "meant", Plural: "meants", Fields: []model.Field{ // the meaning members: strict, label, title, a decimal, a file
+		{Name: "status", Type: model.String, Strict: true, Label: "Status"},
+		{Name: "name", Type: model.String, Title: true},
+		{Name: "amount", Type: model.Decimal, Precision: 12, Scale: 2},
+		{Name: "scan", Type: model.File, Accept: []string{"image/png"}, MaxSize: 100},
+	}}
+	for _, r := range []model.Resource{ticket, noted, sealed, meant} { // noted has a Comment, sealed an Immutable field
 		for _, f := range model.FieldDocs(r, nil) {
 			for k := range f {
 				emitted[k] = true

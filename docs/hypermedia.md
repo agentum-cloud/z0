@@ -17,7 +17,7 @@ Request bodies are `application/json`, or `application/merge-patch+json` for a p
 `application/problem+json` (RFC 9457), in either case.
 
 Each representation has its own entity-tag: `"3"` for the plain JSON of version 3, `"3.z0"` for this type. `If-Match`
-accepts either, since both name the version.
+accepts either.
 
 ## 2. What a client does
 
@@ -51,13 +51,10 @@ The handler's root. `item` lists the resources of the service, each with its `na
   "_controls": { "batch": { "method": "POST", "href": "/batch", "type": "application/json" } } }
 ```
 
-`item` is the relation of RFC 6573 (a member of what this document represents): a resource.
-`name` is the resource's name as declared. The entry URL is the one the client was given.
-
-`batch` is the one control of the entry (§6.2).
+`item` is the relation of RFC 6573: a resource, with its declared `name`. `batch` is the one control of the entry (§6.2).
 
 The entry also links the pages of the service, with the relations of RFC 8631: `service-desc` is the OpenAPI document
-and `service-doc` the explorer, which the service leaves out when it is told to. A browser that asks the entry for
+and `service-doc` the explorer. A browser that asks the entry for
 `text/html` (and not for this type, and not when `application/json` or `application/*` is weighted above it) is sent to `service-doc` with 303.
 
 ### 3.2 Record
@@ -85,7 +82,7 @@ The members of the record as the plain API gives them, the system fields include
 `collection` is the list the record is in. A record that has an **edge** (a field of type `ref`, §5.1) has a link named
 for the edge, `customer` for the field `customer_id`, to the record it names (`/customers/<id>`), and only when the field
 has a value. The record at the other end has one link back, named for the plural of the resource that holds the key
-(`orders`), to the list of those records: `/orders?customer_id=<id>`. A field with no value has no member. `_fields` is the same for every record
+(`orders`), to the list of those records: `/orders?customer_id=<id>`. `_fields` is the same for every record
 of the resource (§5) and is there whatever controls are offered.
 
 A **deleted** record has `deleted_at` and only the control `restore`; it has its `self` like any record, and in this type
@@ -157,13 +154,13 @@ value is refused with `invalid_id` (400, field `/id`), and an id that is taken, 
 | `description` | a sentence for people and agents that says what the field is; absent when its author wrote none |
 | `immutable` | present and true for an `Immutable` field: a create sets it and a replace or a patch cannot change it; absent means false |
 | `minimum`, `maximum` | bounds of an `int` |
-| `strict` | present and true for a `Strict` field: its value changes only by the moves that name it (a control's `move_field`), so a form does not offer it as a free choice; absent means false |
-| `precision`, `scale` | of a `decimal`, always present: the digits in all and the digits after the point (`scale` may be 0) |
-| `accept`, `maxSize` | of a `file`, always present: the exact media types it takes, and the most bytes of an upload |
-| `label` | the name of the field in words for people (a form, a column head); absent when its author wrote none, and the `name` is all there is |
-| `title` | present and true on the one field that names a record of the resource to a person (a list row, a link, a choice); absent on the others, and on every field of a resource that declares none |
+| `strict` | true for a `Strict` field: only the moves that name it (`move_field`, §6) change it; absent means false |
+| `precision`, `scale` | of a `decimal`, always there: the digits in all, the digits after the point (may be 0) |
+| `accept`, `maxSize` | of a `file`, always there: the media types it takes, the most bytes |
+| `label` | the name in words for people; absent when none was written |
+| `title` | true on the one field that names a record to a person; absent otherwise |
 
-Each of these five rows is there exactly when the field declares it: `strict`, `label` and `title` when the author asked for them, `precision`, `scale`, `accept` and `maxSize` on every `decimal` and every `file`, which cannot be declared without them. A move's control carries the same entries for its `Input` fields (and for the field a `MoveAny` ends in).
+A move's form holds the same entries for its fields.
 
 ### 5.1 Types
 
@@ -190,7 +187,7 @@ In a query string a value is its JSON form as text, as above.
 
 ## 6. Controls
 
-`_controls` maps a name to a control. A control has `method`, `href`, `type` (the body's media type), `headers` (§2.3), `fields` (for a query string) and `high_impact` (`true` on a control that pays, deletes or sends outside) and, on the control of a move, `move_field` (the name of the field the move changes). The names:
+`_controls` maps a name to a control. A control has `method`, `href`, `type` (the body's media type), `headers` (§2.3), `fields` (for a query string) and `high_impact` (`true` on a control that pays, deletes or sends outside) and `move_field` (on a move: the field it changes). The names:
 
 | Name | Method | On | Does | Body | Answer |
 |---|---|---|---|---|---|
@@ -202,12 +199,12 @@ In a query string a value is its JSON form as text, as above.
 | `search` | GET | collection | lists records | none; the values are the query string | 200, a collection |
 | `batch` | POST | the entry | makes up to 100 changes to any resources in one transaction (§6.2) | `{"operations": [...]}` | 200, `{"results": [...]}` |
 
-A write control is left out when the table would deny it now; a table that fails or asks for a step-up leaves it in, and an offered control may still be refused. `high_impact` changes no permission. A client that rejects unknown control members must accept it; one that ignores them needs no change, and a resource with no high-impact operation answers the same bytes as before.
+A write control is left out when the table would deny it now; a table that fails or asks for a step-up leaves it in, and an offered control may still be refused. `high_impact` changes no permission.
 
 `headers` of a control on a record holds `If-Match` with the entity-tag of that record, so a write made on a record
 that changed is refused with 412 and the client reads the record again, from its `self`, and runs the control of what it reads. A write (`PUT`, `PATCH`, `DELETE`, restore) sent without `If-Match`, or with `*`, is refused with 428
-(`precondition_required`) and writes nothing (`*` is refused on purpose, narrower than RFC 9110 13.1.1); a client sends every header it was given (§2.3). A batch operation
-that changes a record names its version in `if_match` the same way. `Idempotency-Key` is not in `headers` (the client chooses it) and is for a write (`POST`, `PUT`, `PATCH` or `DELETE`): a request sent again with the same key and `If-Match` within a day gets the first answer and writes nothing.
+(`precondition_required`) and writes nothing; a client sends every header it was given (§2.3). A batch operation
+that changes a record names its version in `if_match` the same way. `Idempotency-Key` is not in `headers` and is for a write (`POST`, `PUT`, `PATCH` or `DELETE`): a request sent again with the same key and `If-Match` within a day gets the first answer and writes nothing.
 
 ### 6.1 Search
 
@@ -243,9 +240,9 @@ A refused request is a problem (RFC 9457) with `status`, `title`, `code`, `detai
 `code` is stable; `detail` is for a person. An item of `errors` has `code` and `detail`, a `field` (a JSON Pointer,
 RFC 6901) when a field is at fault, and `index` and `status` when it is about one operation of a batch. The codes of a
 field are `required`, `wrong_type`, `unknown_field`, `too_short`, `too_long`, `not_in_enum`, `too_small`,
-`too_large`, `too_deep` (a JSON value), `immutable` (a change to an `Immutable` field), `generated` (a `Generated` field changed), `file_unavailable` (a File not yours to claim), `move_refused` (an undeclared move), `invalid_id` (a create's `id` is not a lower-case UUID version 4), `unknown_reference` (a `ref` field that names no live record; the problem too, 400) and `forbidden_character` (a control character other than TAB, LF and CR in a `string`, or a
+`too_large`, `too_deep` (a JSON value), `immutable` (a change to an `Immutable` field), `generated` (a `Generated` field changed), `file_unavailable` (a File not yours to claim), `move_refused` (an undeclared move), `invalid_id` (a create's `id` is not a lower-case UUID version 4), `unknown_reference` (a `ref` that names no live record) and `forbidden_character` (a control character other than TAB, LF and CR in a `string`, or a
 bidirectional override or isolate; its `detail` names the code point); a value that is not of the form of its type (an email or a time that is not one) is `wrong_type`, and its `detail` says
-the form (`must be an RFC 3339 time with a zone, such as 2026-11-27T08:00:00Z`); a taken
+the form; a taken
 Unique value is `unique_conflict`. The codes of a request are `no_such_path`, `method_not_allowed`, `invalid_query` (a
 query parameter that is unknown, repeated or has a value no record can have: not of the form of its type, not one of the
 `options` of its field, or a `cursor` that `next` did not give; no `errors`), `invalid_header`, `unsupported_media`,
@@ -255,8 +252,7 @@ happened; read the record, or resend with the same `Idempotency-Key`; a key kept
 the deployment lists), `invalid_origin` (403: a write a browser sent from another origin), `unauthorized` (401: only with `WithAuth`, see [auth.md](auth.md); it carries `WWW-Authenticate`), `insufficient_scope` (403: a scope is missing; [auth.md](auth.md)), `insufficient_user_authentication` (401: a login too weak or old, RFC 9470) and `internal_error`. A client branches on `code`.
 
 A body is I-JSON (RFC 7493): valid UTF-8, no lone surrogate escape, no member name twice in one object. A body that breaks
-a rule is `invalid_body` (400), and its `detail` names the rule and, as a JSON Pointer, where, for example
-`body is not valid JSON: duplicate object member name "number" within /number`; no `errors`.
+a rule is `invalid_body` (400), and its `detail` names the rule and, as a JSON Pointer, where; no `errors`.
 
 ## 8. Security
 
