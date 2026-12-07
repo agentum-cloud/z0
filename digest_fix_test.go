@@ -279,6 +279,41 @@ func TestTheStatusOfAKeyMovesByActivateAlone(t *testing.T) {
 	})
 }
 
+// Go-must: a person's create of a resource that declares the move activate does both in one write: it is stored active, with its digest;
+// the create of an agent is stored pending with none, and cannot name active; the key a person made cannot be activated again.
+func TestAPersonsCreateEndsActiveAndAnAgentsPending(t *testing.T) {
+	digestAppOf(t, []Interface{StatusKey{}}, func(t *testing.T, u string, store model.Store) {
+		c, body := send(t, "POST", u+"/status_keys", `{"name":"mine"}`, "", person...)
+		made := decode(t, body)
+		val, _ := made["token"].(string)
+		if c != 201 || !keyShape.MatchString(val) || made["status"] != "active" {
+			t.Fatalf("a person's create: %d %s, want 201, the value and status active", c, body)
+		}
+		if c, body = send(t, "POST", u+"/status_keys", `{"name":"theirs"}`, "", asHeader("agent", "bot", "")...); c != 201 {
+			t.Fatalf("an agent's create: %d %s", c, body)
+		}
+		for _, r := range storedRows(t, store, "status_key") {
+			switch r["name"] {
+			case "mine":
+				if r["status"] != "active" || r["token"] != model.DigestHex(val) || r["hint"] != val[:6] {
+					t.Errorf("a person's create is stored %v, want active with the digest and the hint of the value", r)
+				}
+			case "theirs":
+				if r["status"] != "pending" || r["token"] != nil || r["hint"] != nil {
+					t.Errorf("an agent's create is stored %v, want pending with no digest", r)
+				}
+			}
+		}
+		if c, got := send(t, "POST", u+"/status_keys", `{"name":"x","status":"active"}`, "", asHeader("agent", "bot", "")...); c != 400 || !strings.Contains(got, "move_refused") {
+			t.Errorf("an agent's create of status active: %d %s, want 400 move_refused (no digest)", c, got)
+		}
+		c, got := send(t, "POST", u+"/status_keys/"+made["id"].(string)+"/activate", "", "", append(person, "If-Match", `"1"`)...)
+		if c != 400 || !strings.Contains(got, "move_refused") || strings.Contains(got, `"token"`) {
+			t.Errorf("a second activate of a person's key: %d %s, want 400 move_refused and no value", c, got)
+		}
+	})
+}
+
 // InputKey is a StatusKey whose move activate declares one input, a short note.
 type InputKey struct{ Schema }
 

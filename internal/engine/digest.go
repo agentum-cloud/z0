@@ -22,7 +22,7 @@ func notMade(r model.Resource, d model.Field, why string) error {
 }
 
 // mint is rec of a create after its Hook: a chain of persons with a holder gets a value (its digest and hint stored, the value given to
-// the holder); a chain of persons with no holder, and no principal, is refused; any other chain gets a pending record: no value, no digest, no
+// the holder, and a declared move activate is made at once: the status starts at its To);a chain of persons with no holder, and no principal, is refused; any other chain gets a pending record: no value, no digest, no
 // hint. Whatever the Hook put in the two fields is overwritten.
 func mint(r model.Resource, d model.Field, rec model.Record, a model.Actor, h *model.Holder) (model.Record, error) {
 	delete(rec, d.Name)
@@ -38,7 +38,15 @@ func mint(r model.Resource, d model.Field, rec model.Record, a model.Actor, h *m
 	case h == nil:
 		return nil, notMade(r, d, "it is made only by the create of that route")
 	}
-	return rec, give(d, hint, hasHint, rec, h)
+	if err := give(d, hint, hasHint, rec, h); err != nil {
+		return nil, err
+	}
+	if m, ok := r.MoveByName(model.ActivateMove); ok { // a person's create does the activate too: the one write is a create, no move
+		if f, _ := r.Field(m.Field); rec[m.Field] == model.DefaultValue(f) {
+			rec[m.Field] = m.To
+		}
+	}
+	return rec, nil
 }
 
 // keepDigest puts the digest and the hint of rec back as old holds them (or removes them): the one write that changes them is mint or give,
