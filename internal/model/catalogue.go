@@ -345,8 +345,8 @@ func BatchOperation(rs []Resource) Operation {
 // for the rule; the From check is the engine's, after the rule and the version.
 func moveRow(r Resource, m Move) Operation {
 	body := BodyNone
-	if len(m.Input) > 0 || m.Any {
-		body = BodyMove
+	if _, digest := r.DigestField(); len(m.Input) > 0 || m.Any || digest && m.Name == ActivateMove {
+		body = BodyMove // the activate of a Digest resource takes no member, but reads its body: one that names a field is refused
 	}
 	return Operation{
 		Name: m.Name, Op: OpPatch, ID: m.ID(r), Method: "POST", Path: "/{id}/" + m.Name, Summary: words(m.ID(r)), On: OnRecord, Move: &m,

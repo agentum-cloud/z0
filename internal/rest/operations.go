@@ -73,7 +73,7 @@ func attach(o model.Operation) operation {
 	if m := o.Move; m != nil {
 		op.run = func(ctx context.Context, tx model.Tx, r model.Resource, id string, body model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
 			if _, digest := r.DigestField(); digest && m.Name == model.ActivateMove {
-				return engine.OpActivate(ctx, tx, r, id, by, ifMatch) // the move that makes the value (a declared one is made with it)
+				return engine.OpActivate(ctx, tx, r, id, body, by, ifMatch) // the move that makes the value (a declared one is made with it)
 			}
 			return engine.OpMove(ctx, tx, r, *m, id, body, by, ifMatch)
 		}

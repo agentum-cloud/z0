@@ -6,6 +6,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
@@ -122,7 +123,7 @@ func PurgePending(ctx context.Context, s model.Store, rs []model.Resource, now t
 // persons only (403), needs the holder of its REST row, and is refused when the record already holds a digest or its window has passed (24 h
 // after its create, on the request's own instant). A resource that declares a move named activate (a Strict status pending to active)
 // has that move made with it, in one write, so the Hook, the rule, the version and the outbox see one patch.
-func OpActivate(ctx context.Context, tx model.Tx, r model.Resource, id string, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
+func OpActivate(ctx context.Context, tx model.Tx, r model.Resource, id string, body model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
 	d, ok := r.DigestField()
 	if !ok {
 		return nil, false, fmt.Errorf("engine: %s has no Digest field to activate", r.Name)
@@ -138,14 +139,21 @@ func OpActivate(ctx context.Context, tx model.Tx, r model.Resource, id string, b
 	h.Reset()
 	ctx = context.WithValue(ctx, activateKey{}, activateMark{r.Name, id})
 	patch := model.Record{}
-	if m, declared := r.MoveByName(model.ActivateMove); declared {
+	m, declared := r.MoveByName(model.ActivateMove)
+	if declared {
 		ctx = context.WithValue(ctx, wantKey{}, m.Name)
 		patch[m.Field] = m.To
 	}
 	hint, hasHint := r.HintField(d)
 	rec, found, err := finish(ctx, tx, r, model.OpPatch, id, ifMatch, func(old model.Record) (model.Record, error) {
-		if err := checkGenerated(r, old, patch); err != nil {
+		if err := checkGenerated(r, old, body); err != nil { // the body is the client's: it may not name the digest, the hint or a field z0 or a module sets
 			return nil, err
+		}
+		for k, v := range body { // the members of a declared activate move's Input only; the undeclared move takes none
+			if !declared || !slices.Contains(m.Input, k) {
+				return nil, newInvalid([]FieldError{{Field: "/" + k, Code: model.CodeUnknownField, Detail: fmt.Sprintf("field %q is not an input of the move %q", k, model.ActivateMove)}})
+			}
+			patch[k] = v
 		}
 		merged := model.Record(MergePatch(old, patch, true))
 		model.StripSystem(merged)

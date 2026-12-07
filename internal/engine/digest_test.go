@@ -47,7 +47,7 @@ func TestTheWindowOfAPendingKeyIsMeasuredOnTheRequestClock(t *testing.T) {
 		var found bool
 		err := st.Do(ann, func(tx model.Tx) error {
 			var err error
-			_, found, err = engine.OpActivate(model.WithHolder(ann, h), tx, rs[0], id, model.Stamp{At: ctx_, By: "ann", Kind: model.KindPerson}, 0)
+			_, found, err = engine.OpActivate(model.WithHolder(ann, h), tx, rs[0], id, nil, model.Stamp{At: ctx_, By: "ann", Kind: model.KindPerson}, 0)
 			return err
 		})
 		return h.Values()["token"], found, err
@@ -84,7 +84,7 @@ func TestTheHolderIsEmptyAfterAnActivateThatFailsOrRetries(t *testing.T) {
 	h.Set("other", "left-by-an-earlier-attempt") // a key the activate never writes: only its Reset at the start removes it
 	activate := func() (found bool, err error) {
 		err = st.Do(ann, func(tx model.Tx) (err error) {
-			_, found, err = engine.OpActivate(model.WithHolder(ann, h), tx, rs[0], id, model.Stamp{At: at.Add(time.Hour), By: "ann", Kind: model.KindPerson}, 0)
+			_, found, err = engine.OpActivate(model.WithHolder(ann, h), tx, rs[0], id, nil, model.Stamp{At: at.Add(time.Hour), By: "ann", Kind: model.KindPerson}, 0)
 			return err
 		})
 		return
@@ -113,7 +113,7 @@ func TestTheHolderIsEmptyAfterAnActivateThatFailsOrRetries(t *testing.T) {
 	}
 	h2 := new(model.Holder)
 	err := st.Do(ann, func(tx model.Tx) error {
-		_, _, err := engine.OpActivate(model.WithHolder(ann, h2), failingUpdate{tx}, rs[0], id2, model.Stamp{At: at.Add(time.Hour), By: "ann", Kind: model.KindPerson}, 0)
+		_, _, err := engine.OpActivate(model.WithHolder(ann, h2), failingUpdate{tx}, rs[0], id2, nil, model.Stamp{At: at.Add(time.Hour), By: "ann", Kind: model.KindPerson}, 0)
 		return err
 	})
 	if err == nil {
@@ -142,7 +142,7 @@ func TestAPendingKeyWithNoStampIsNeverActivated(t *testing.T) {
 	}
 	h := new(model.Holder)
 	err := st.Do(ann, func(tx model.Tx) error {
-		_, found, err := engine.OpActivate(model.WithHolder(ann, h), tx, rs[0], id, model.Stamp{At: time.Now(), By: "ann", Kind: model.KindPerson}, 0)
+		_, found, err := engine.OpActivate(model.WithHolder(ann, h), tx, rs[0], id, nil, model.Stamp{At: time.Now(), By: "ann", Kind: model.KindPerson}, 0)
 		if found {
 			t.Error("a row with no stamp was activated")
 		}

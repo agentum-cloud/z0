@@ -55,6 +55,11 @@ func Prepare(r model.Resource, rec model.Record, patch bool) error {
 
 // prepare is Prepare, with the fields that skip says (when it is not nil) left out of the check.
 func prepare(r model.Resource, rec model.Record, patch bool, skip func(model.Field) bool) error {
+	if _, ok := r.DigestField(); ok { // the window of a pending key is measured on created_at: a client cannot name it (any other resource drops a system field)
+		if _, named := rec["created_at"]; named {
+			return newInvalid([]FieldError{{Field: "/created_at", Code: model.CodeGenerated, Detail: `field "created_at" is made by z0 and cannot be written`}})
+		}
+	}
 	model.StripSystem(rec)
 	normalize(r, rec)
 	if patch {
@@ -143,10 +148,8 @@ func checkImmutable(r model.Resource, old, rec model.Record) error {
 func checkGenerated(r model.Resource, old, body model.Record) error {
 	var errs []FieldError
 	for _, f := range r.Fields {
-		if v, named := body[f.Name]; named && serverSet(f) { // a digest is refused with any value (no answer shows it: a repeat would be a guess); its hint may repeat what a get showed
-			if f.Digest || old == nil || !sameValue(f, old[f.Name], v) {
-				errs = append(errs, FieldError{Field: "/" + f.Name, Code: model.CodeGenerated, Detail: fmt.Sprintf("field %q is made by z0 and shown once, in the answer of POST /%s", f.Name, r.Plural)})
-			}
+		if _, named := body[f.Name]; named && serverSet(f) { // a digest and its hint are refused with any value, a repeat of the stored one included
+			errs = append(errs, FieldError{Field: "/" + f.Name, Code: model.CodeGenerated, Detail: fmt.Sprintf("field %q is made by z0 and shown once, in the answer of POST /%s", f.Name, r.Plural)})
 			continue
 		}
 		if v, named := body[f.Name]; (f.Generated || f.HookSet) && named && (old == nil || !sameValue(f, old[f.Name], v)) {

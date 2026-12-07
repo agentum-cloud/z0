@@ -98,6 +98,45 @@ func TestAHookCannotForgeOrClearTheDigestOnAnUpdate(t *testing.T) {
 	})
 }
 
+// Go-must (diff review 2, spec F3 and F4; lead ruling): on a resource with a Digest field, a body of any write (create, PUT, PATCH, activate)
+// that names created_at, the digest or the hint is 400 generated, whatever the value (the stored one included): the window cannot be moved
+// and the digest cannot be written by a client. The activate takes no other member either (400 unknown_field), and stores nothing.
+func TestABodyThatNamesTheClockTheDigestOrTheHintIsRefusedOnEveryWrite(t *testing.T) {
+	digestApp(t, func(t *testing.T, u string, store model.Store) {
+		_, body := send(t, "POST", u+"/keys", `{"name":"a"}`, "", person...)
+		made := decode(t, body)
+		active, val := made["id"].(string), made["token"].(string)
+		pending, _ := pendingKey(t, u)
+		before := storedRows(t, store, "key")
+		values := map[string]string{"created_at": `"2020-01-01T00:00:00Z"`, "token": `"` + model.DigestHex(val) + `"`, "hint": `"` + val[:6] + `"`}
+		refused := func(what string, c int, got, code string) {
+			t.Helper()
+			if c != 400 || !strings.Contains(got, `"`+code+`"`) {
+				t.Errorf("%s: %d %s, want 400 %s", what, c, got, code)
+			}
+		}
+		for field, v := range values {
+			c, got := send(t, "POST", u+"/keys", `{"name":"b","`+field+`":`+v+`}`, "", person...)
+			refused("create naming "+field, c, got, "generated")
+			c, got = send(t, "PUT", u+"/keys/"+active, `{"name":"b","`+field+`":`+v+`}`, "", append(person, "If-Match", `"1"`)...)
+			refused("PUT naming "+field, c, got, "generated")
+			c, got = send(t, "PATCH", u+"/keys/"+active, `{"`+field+`":`+v+`}`, "", append(append(person, "If-Match", `"1"`), mergePatch...)...)
+			refused("PATCH naming "+field, c, got, "generated")
+			c, got = send(t, "POST", u+"/keys/"+pending+"/activate", `{"`+field+`":`+v+`}`, "", append(person, "If-Match", `"1"`)...)
+			refused("activate naming "+field, c, got, "generated")
+		}
+		c, got := send(t, "POST", u+"/keys/"+pending+"/activate", `{"name":"x"}`, "", append(person, "If-Match", `"1"`)...)
+		refused("activate with a member that is no input", c, got, "unknown_field")
+		after := storedRows(t, store, "key")
+		if !reflect.DeepEqual(before, after) {
+			t.Errorf("a refused write changed the rows:\nbefore %v\nafter  %v", before, after)
+		}
+		if c, got := send(t, "POST", u+"/keys/"+pending+"/activate", `{}`, "", append(person, "If-Match", `"1"`)...); c != 200 || !strings.Contains(got, `"token"`) {
+			t.Errorf("activate with an empty object: %d %s, want the value", c, got)
+		}
+	})
+}
+
 // The tables of these schemas let every request through (see digest_test.go).
 func init() {
 	for _, s := range []Interface{ForgingKey{}} {
