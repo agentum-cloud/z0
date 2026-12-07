@@ -1,0 +1,212 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+// Package txonly reports a database call that runs outside a transaction of z0's own. Every write is one SERIALIZABLE transaction,
+// run again on 40001 and 40P01 (z0.Serializable, internal/postgres.Run); a call on a pool or a connection (not on the pgx.Tx that
+// fn of Serializable gets) is one statement in autocommit at READ COMMITTED, so the write it makes is not serialized with the others
+// (the identity throttle wrote through the pool for a day: contrib/identity/throttle.go).
+//
+// Reported, in code that is not a test: Exec, SendBatch and CopyFrom, and Begin, on a *pgxpool.Pool, *pgxpool.Conn or *pgx.Conn; BeginTx
+// and pgx.BeginTxFunc on one whose options are not a literal with IsoLevel Serializable (or RepeatableRead with AccessMode ReadOnly);
+// pgx.BeginFunc (the default level); Query and QueryRow unless the statement is a plain read. A plain read is a statement that is
+// constant (or starts with a constant) SELECT and names no write: one statement sees one snapshot and there is nothing to serialize, and
+// the tokens and the sessions are read so, on every request, by design. The flag -reads reports those too.
+//
+// What it does not see: a call on an interface value (the db of internal/postgres is a pool or a transaction: the one that is made from
+// a pool is the call of View or Run, which the table below lists), a statement that is built at run time, and a helper that is called with a
+// pool. A function that is meant to run outside a transaction is in allowedFuncs, a package in allowedPkgs, each with its reason.
+// There is no suggested fix: where the transaction begins is the author's.
+package txonly
+
+import (
+	"go/ast"
+	"go/constant"
+	"go/types"
+	"regexp"
+	"strings"
+
+	"golang.org/x/tools/go/analysis"
+)
+
+// Analyzer reports a database call on a pool or a connection that is not in a SERIALIZABLE transaction.
+var Analyzer = &analysis.Analyzer{
+	Name: "txonly",
+	Doc:  "report a database call (Exec, Query, QueryRow, Begin, BeginTx, ...) on a pool or a connection outside z0.Serializable, unless it is a plain read or an allowed exception",
+	Run:  run,
+}
+
+var strictReads bool
+
+func init() {
+	Analyzer.Flags.BoolVar(&strictReads, "reads", false, "report a plain constant SELECT on a pool too")
+}
+
+const (
+	z0Module = "github.com/agentum-cloud/z0"
+	pgxPath  = "github.com/jackc/pgx/v5"
+	poolPath = "github.com/jackc/pgx/v5/pgxpool"
+)
+
+// allowedFuncs are the functions that begin a transaction on a pool themselves, or are meant to run outside one, by "package.Type.Func"
+// ("package.Func" for a function), with the reason.
+var allowedFuncs = map[string]string{
+	z0Module + "/internal/postgres.Run":        "the one SERIALIZABLE runner of z0 (z0.Serializable): it begins the transaction, at SERIALIZABLE or REPEATABLE READ READ ONLY by its options",
+	z0Module + "/internal/postgres.Store.View": "the read of a request: one REPEATABLE READ READ ONLY transaction, one snapshot for every read of it, a write fails in the database",
+}
+
+// allowedPkgs are the packages that are not the library at run time, by path, with the reason.
+var allowedPkgs = map[string]string{
+	z0Module + "/internal/decision/apptest": "test support: makes and drops the database of a test, and lays its tables",
+}
+
+// plain is a statement that reads: it starts with SELECT, and nothing in the text that is known writes or locks.
+var (
+	startsSelect = regexp.MustCompile(`(?is)^\s*select\b`)
+	writes       = regexp.MustCompile(`(?is)\b(insert|update|delete|merge|truncate|alter|drop|create|copy|call|set_config|nextval|setval)\b|\bfor\s+(no\s+key\s+)?(update|share)\b|pg_advisory`)
+)
+
+func run(pass *analysis.Pass) (any, error) {
+	if _, ok := allowedPkgs[strings.TrimSuffix(pass.Pkg.Path(), "_test")]; ok {
+		return nil, nil
+	}
+	for _, f := range pass.Files {
+		if strings.HasSuffix(pass.Fset.File(f.Pos()).Name(), "_test.go") {
+			continue
+		}
+		for _, d := range f.Decls {
+			if fd, ok := d.(*ast.FuncDecl); ok {
+				if _, ok := allowedFuncs[funcKey(pass, fd)]; ok {
+					continue
+				}
+				ast.Inspect(fd, func(n ast.Node) bool {
+					if call, ok := n.(*ast.CallExpr); ok {
+						check(pass, call)
+					}
+					return true
+				})
+			}
+		}
+	}
+	return nil, nil
+}
+
+// funcKey is "package.Func" or "package.Type.Func".
+func funcKey(pass *analysis.Pass, fd *ast.FuncDecl) string {
+	key := pass.Pkg.Path() + "."
+	if fd.Recv != nil && len(fd.Recv.List) == 1 {
+		t := fd.Recv.List[0].Type
+		if s, ok := t.(*ast.StarExpr); ok {
+			t = s.X
+		}
+		if ix, ok := t.(*ast.IndexExpr); ok { // a generic type
+			t = ix.X
+		}
+		if id, ok := t.(*ast.Ident); ok {
+			key += id.Name + "."
+		}
+	}
+	return key + fd.Name.Name
+}
+
+// onPool says whether t is a pool or a connection (or a pointer to one): a thing whose own calls are autocommit.
+func onPool(t types.Type) bool {
+	if p, ok := types.Unalias(t).(*types.Pointer); ok {
+		t = p.Elem()
+	}
+	named, ok := types.Unalias(t).(*types.Named)
+	if !ok || named.Obj().Pkg() == nil {
+		return false
+	}
+	path, name := named.Obj().Pkg().Path(), named.Obj().Name()
+	return (path == poolPath && (name == "Pool" || name == "Conn")) || (path == pgxPath && name == "Conn")
+}
+
+func check(pass *analysis.Pass, call *ast.CallExpr) {
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return
+	}
+	if fn, ok := pass.TypesInfo.Uses[sel.Sel].(*types.Func); ok && fn.Pkg() != nil && fn.Pkg().Path() == pgxPath && fn.Type().(*types.Signature).Recv() == nil {
+		switch fn.Name() {
+		case "BeginTxFunc": // (ctx, db, opts, fn)
+			if len(call.Args) == 4 && onPool(pass.TypesInfo.TypeOf(call.Args[1])) && !serializable(pass, call.Args[2]) {
+				pass.Reportf(call.Pos(), "pgx.BeginTxFunc on a pool with options that are not a literal with IsoLevel Serializable (or RepeatableRead and ReadOnly): run the write in z0.Serializable, or list the function in allowedFuncs of txonly with its reason")
+			}
+		case "BeginFunc": // (ctx, db, fn): the default level
+			if len(call.Args) == 3 && onPool(pass.TypesInfo.TypeOf(call.Args[1])) {
+				pass.Reportf(call.Pos(), "pgx.BeginFunc on a pool begins at the default level (READ COMMITTED): run the write in z0.Serializable")
+			}
+		}
+		return
+	}
+	if !onPool(pass.TypesInfo.TypeOf(sel.X)) {
+		return
+	}
+	switch sel.Sel.Name {
+	case "Exec", "SendBatch", "CopyFrom", "Begin":
+		pass.Reportf(call.Pos(), "%s on a pool or a connection runs outside a transaction, in autocommit at READ COMMITTED: run it in z0.Serializable (SERIALIZABLE, run again on 40001), or list the function in allowedFuncs of txonly with its reason", sel.Sel.Name)
+	case "BeginTx": // (ctx, opts)
+		if len(call.Args) != 2 || !serializable(pass, call.Args[1]) {
+			pass.Reportf(call.Pos(), "BeginTx on a pool with options that are not a literal with IsoLevel Serializable (or RepeatableRead and ReadOnly): run the write in z0.Serializable, or list the function in allowedFuncs of txonly with its reason")
+		}
+	case "Query", "QueryRow": // (ctx, sql, args...)
+		if len(call.Args) >= 2 && plainRead(pass, call.Args[1]) {
+			if strictReads {
+				pass.Reportf(call.Pos(), "%s of a plain SELECT on a pool or a connection: one statement at READ COMMITTED, outside any transaction (reported because of -reads)", sel.Sel.Name)
+			}
+			return
+		}
+		pass.Reportf(call.Pos(), "%s on a pool or a connection runs outside a transaction and is not a plain SELECT: a write must run in z0.Serializable", sel.Sel.Name)
+	}
+}
+
+// serializable says whether e is a pgx.TxOptions literal whose IsoLevel is Serializable, or RepeatableRead with AccessMode ReadOnly.
+func serializable(pass *analysis.Pass, e ast.Expr) bool {
+	lit, ok := e.(*ast.CompositeLit)
+	if !ok {
+		return false
+	}
+	var iso, mode string
+	for _, el := range lit.Elts {
+		kv, ok := el.(*ast.KeyValueExpr)
+		if !ok {
+			return false
+		}
+		key, _ := kv.Key.(*ast.Ident)
+		tv := pass.TypesInfo.Types[kv.Value]
+		if key == nil || tv.Value == nil || tv.Value.Kind() != constant.String {
+			continue
+		}
+		switch key.Name {
+		case "IsoLevel":
+			iso = constant.StringVal(tv.Value)
+		case "AccessMode":
+			mode = constant.StringVal(tv.Value)
+		}
+	}
+	return iso == "serializable" || (iso == "repeatable read" && mode == "read only")
+}
+
+// plainRead says whether the statement e starts with a constant SELECT and its known text names no write or lock. The parts of a
+// concatenation that are not constants are unknown and not looked at.
+func plainRead(pass *analysis.Pass, e ast.Expr) bool {
+	text := knownText(pass, e)
+	return startsSelect.MatchString(text) && !writes.MatchString(text)
+}
+
+// knownText is the constant parts of e, joined: all of it for a constant, the constant parts of a sum whose start is constant, "" for
+// anything else (a statement that starts with something unknown may be anything).
+func knownText(pass *analysis.Pass, e ast.Expr) string {
+	if tv := pass.TypesInfo.Types[e]; tv.Value != nil && tv.Value.Kind() == constant.String {
+		return constant.StringVal(tv.Value)
+	}
+	switch x := e.(type) {
+	case *ast.ParenExpr:
+		return knownText(pass, x.X)
+	case *ast.BinaryExpr:
+		if head := knownText(pass, x.X); head != "" {
+			return head + " " + knownText(pass, x.Y)
+		}
+	}
+	return ""
+}

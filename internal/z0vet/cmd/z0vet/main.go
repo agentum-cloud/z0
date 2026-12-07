@@ -8,9 +8,10 @@ package main
 import (
 	"github.com/agentum-cloud/z0/internal/z0vet/layers"
 	"github.com/agentum-cloud/z0/internal/z0vet/testglobal"
+	"github.com/agentum-cloud/z0/internal/z0vet/txonly"
 	"golang.org/x/tools/go/analysis/unitchecker"
 )
 
 func main() {
-	unitchecker.Main(layers.Analyzer, testglobal.Analyzer)
+	unitchecker.Main(layers.Analyzer, testglobal.Analyzer, txonly.Analyzer)
 }
