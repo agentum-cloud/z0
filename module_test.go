@@ -492,3 +492,51 @@ func TestTheWritesAHookAsksInAModulesDoAreTheModulesOwn(t *testing.T) {
 		t.Errorf("a handler's api write named like the module: %d with %d lines, want a refusal and the one line", w.Code, rowsIn(t, pool, "mod_gateds"))
 	}
 }
+
+// G5: z0.Allowed(tx.Context(), ...) inside fn reads the Do's own transaction, not a dry run on another one. A version the Do activated after
+// a yes makes the next answer no (a rule); a yes promises nothing: the Hook refuses the write that follows and the Do fails.
+func TestAllowedInADoReadsTheDosOwnTransaction(t *testing.T) {
+	a, pool := modApp(t, owned)
+	ctx := a.Context(t.Context())
+	owner := Principal{Actor: tableOwner, Kind: KindPerson}
+	line := Request{Resource: "mod_line", Op: OpCreate, New: map[string]any{"memo": "q"}}
+	var draft string
+	if err := Do(ctx, As(owner), func(tx Tx) error {
+		ds, err := tx.List("decision", 1, Eq("resource", "mod_line"))
+		if err != nil || len(ds) != 1 {
+			return errors.Join(err, errors.New("no decision of mod_line"))
+		}
+		v, err := tx.Create("decision_version", map[string]any{"decision_id": ds[0]["id"], "table": tableOf("[]")}) // no row: every request is refused
+		draft, _ = v["id"].(string)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var yes, no error
+	err := Do(ctx, As(owner), func(tx Tx) error {
+		yes = Allowed(tx.Context(), line, ann)
+		if _, err := tx.Move("decision_version", draft, "activate", nil); err != nil {
+			return err
+		}
+		no = Allowed(tx.Context(), line, ann)
+		return nil
+	})
+	if err != nil || yes != nil || !errors.Is(no, ErrForbidden) {
+		t.Errorf("Do %v, before the activation %v, after it %v: want nil, nil, ErrForbidden (the question reads the Do's own transaction)", err, yes, no)
+	}
+	if n := rowsIn(t, pool, "mod_lines"); n != 0 {
+		t.Errorf("%d lines written by a question", n)
+	}
+
+	// a yes, then the Hook refuses the write: the Do fails with the Hook's refusal
+	a2, pool2 := modApp(t)
+	var asked, wrote error
+	err = Do(a2.Context(t.Context()), As(ann), func(tx Tx) error {
+		asked = Allowed(tx.Context(), Request{Resource: "mod_hooked", Op: OpCreate, New: map[string]any{"body": "refuse"}}, ann)
+		_, wrote = tx.Create("mod_hooked", map[string]any{"body": "refuse"})
+		return nil
+	})
+	if asked != nil || wrote == nil || err == nil || rowsIn(t, pool2, "mod_hookeds") != 0 {
+		t.Errorf("the rules said %v, the write answered %v, the Do %v (%d notes): want a yes, then an error from both, and no note", asked, wrote, err, rowsIn(t, pool2, "mod_hookeds"))
+	}
+}
