@@ -182,7 +182,7 @@ func render(w http.ResponseWriter, status int, name string, data any) {
 
 // Page is what an application's own handler ([WithPageHandler]) finds with [PageFrom] to write the login page, the second-step page, the
 // enrolment page or the consent page. Its form posts to /login, /mfa, /mfa/enrol or /consent with the fields request (Request), csrf (CSRF),
-// and username and password, or challenge (Challenge) and code, or decision (approve or deny), and for the consent page kind (Kind: when the kind of the
+// and username and password, or challenge (Challenge) and code, or decision (approve or deny), and for the consent page kind (Kind, required: when the field is missing or the kind of the
 // consent has changed since the page was shown, the page is shown again and nothing is written); the consent page also offers a form that posts csrf to /logout.
 // The values are plain text: the handler escapes them (html/template does). Failed says the last login was wrong. Status is the status to
 // write: 200, or 401 after a wrong login. Locked, with Failed, says the authenticator of the second factor is locked and only a recovery
@@ -208,7 +208,7 @@ type Page struct {
 	Client, Acts     string   // consent: the name of the client as registered, and what it will be, in words
 	Scopes, Audience []string // consent: the scopes in words and the addresses the token is for
 	Lifetime         string   // consent: how long the consent and the tokens of it last, in words
-	Kind             string   // consent: the kind the page shows the consent at, posted back as the field kind (a form without it is taken as it always was)
+	Kind             string   // consent: the kind the page shows the consent at, posted back as the field kind (a form without it, or with another, shows the page again)
 	// consent: the host of a client that is an address (a Client ID Metadata Document: its identity, never its name), where the user is sent after the
 	// decision (the host of the redirect address, or its scheme for a private-use one), and whether the client registered itself (a registration, a document)
 	Host, RedirectHost string

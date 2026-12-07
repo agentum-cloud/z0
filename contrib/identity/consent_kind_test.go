@@ -59,3 +59,35 @@ func TestARaisedCeilingBetweenThePageAndTheSubmitShowsThePageAgain(t *testing.T)
 		t.Errorf("%d grants at the new kind with both scopes", n)
 	}
 }
+
+// A consent submit with no kind field (a form from before a deploy, or a page of an application that does not carry it) writes nothing and
+// shows the consent page; the submit with the page's own kind writes.
+func TestAConsentSubmitWithNoKindFieldShowsThePageAgain(t *testing.T) {
+	m, pool, _ := pm(t)
+	signed(t, m, "ann@example.com", goodPassword, true)
+	c := newClient(t, pool, nil)
+	a := newAgent(t, m)
+	_, chal := pkce()
+	w := a.do("GET", authz(c, chal), nil)
+	id := reqID(w)
+	if w = a.login(id, "ann@example.com", goodPassword); !strings.HasPrefix(w.Header().Get("Location"), "/consent") {
+		t.Fatalf("no consent asked: %d %v", w.Code, w.Header())
+	}
+	if page := a.do("GET", w.Header().Get("Location"), nil); page.Code != http.StatusOK || a.kind == "" {
+		t.Fatalf("the page names no kind: %d %s", page.Code, page.Body.String())
+	}
+	form := a.consentForm(id, "approve")
+	form.Del("kind")
+	if again := a.do("POST", "/consent", form); again.Code != http.StatusOK || !strings.Contains(again.Body.String(), "deny_button") {
+		t.Fatalf("a submit with no kind: %d %v %s", again.Code, again.Header(), again.Body.String())
+	}
+	if n := countWhere(t, pool, "oauth_grants", "client_id = $1", c.id); n != 0 {
+		t.Errorf("a submit with no kind wrote %d grants", n)
+	}
+	if done := a.do("POST", "/consent", a.consentForm(id, "approve")); !strings.Contains(done.Header().Get("Location"), "code=") {
+		t.Fatalf("the submit with the page's kind: %d %v", done.Code, done.Header())
+	}
+	if n := countWhere(t, pool, "oauth_grants", "client_id = $1 AND revoked_at IS NULL", c.id); n != 1 {
+		t.Errorf("%d grants after the submit with the kind", n)
+	}
+}

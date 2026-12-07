@@ -196,7 +196,7 @@ func TestTheBrowserRoutesSendNoCORSHeaderAnd303AfterAPost(t *testing.T) {
 		t.Fatalf("consent page: %d", w.Code)
 	}
 	noCORS("consent page", w)
-	w = a.do("POST", "/consent", url.Values{"request": {id}, "csrf": {a.cookies[cookieCSRF]}, "decision": {"approve"}})
+	w = a.do("POST", "/consent", a.consentForm(id, "approve"))
 	noCORS("consent post", w)
 	if w.Code != http.StatusSeeOther || !strings.HasPrefix(w.Header().Get("Location"), cb+"?code=") {
 		t.Errorf("consent: %d %s", w.Code, w.Header().Get("Location"))

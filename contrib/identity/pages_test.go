@@ -29,7 +29,7 @@ func TestAnApplicationsOwnPagesReplaceTheDefaultOnes(t *testing.T) {
 		mu.Unlock()
 		w.Header().Set("Content-Type", "text/html")
 		w.WriteHeader(p.Status)
-		_, _ = w.Write([]byte("<html>own page " + p.Name + "</html>"))
+		_, _ = w.Write([]byte("<html>own page " + p.Name + `<input type="hidden" name="kind" value="` + p.Kind + `"></html>`))
 	})
 	pool := newDB(t, nil)
 	m := provider(t, pool, "https://id.example.com", WithScopes("notes:read", "notes:write"), WithPageHandler(own))
@@ -52,7 +52,7 @@ func TestAnApplicationsOwnPagesReplaceTheDefaultOnes(t *testing.T) {
 	if w = a.do("GET", "/consent?request="+url.QueryEscape(id), nil); !strings.Contains(w.Body.String(), "own page consent") {
 		t.Fatalf("the consent page: %d %q", w.Code, w.Body.String())
 	}
-	if w = a.do("POST", "/consent", url.Values{"request": {id}, "csrf": {a.cookies[cookieCSRF]}, "decision": {"approve"}}); !strings.Contains(w.Header().Get("Location"), "code=") {
+	if w = a.do("POST", "/consent", a.consentForm(id, "approve")); !strings.Contains(w.Header().Get("Location"), "code=") {
 		t.Fatalf("the consent answer: %d %v", w.Code, w.Header())
 	}
 	mu.Lock()

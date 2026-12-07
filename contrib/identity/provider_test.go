@@ -95,6 +95,12 @@ type agent struct {
 	m       *Module
 	cookies map[string]string
 	through http.Handler // another assembled app that the browser goes through instead of served(m) (nil: served(m))
+	kind    string       // the field kind of the last consent page the browser was shown
+}
+
+// consentForm is what the last consent page the agent was shown posts: its own kind field among the others.
+func (a *agent) consentForm(id, decision string) url.Values {
+	return url.Values{"request": {id}, "csrf": {a.cookies[cookieCSRF]}, "decision": {decision}, "kind": {a.kind}}
 }
 
 func newAgent(t *testing.T, m *Module) *agent {
@@ -122,6 +128,9 @@ func (a *agent) do(method, target string, form url.Values, hdr ...string) *httpt
 		h = a.through
 	}
 	h.ServeHTTP(w, req)
+	if f := kindField.FindStringSubmatch(w.Body.String()); f != nil {
+		a.kind = f[1]
+	}
 	for _, c := range w.Result().Cookies() {
 		if c.MaxAge < 0 {
 			delete(a.cookies, c.Name)
@@ -176,7 +185,7 @@ func (a *agent) consent(id, decision string, hdr ...string) *httptest.ResponseRe
 	if w.Code != 200 {
 		return w
 	}
-	return a.do("POST", "/consent", url.Values{"request": {id}, "csrf": {a.cookies[cookieCSRF]}, "decision": {decision}}, hdr...)
+	return a.do("POST", "/consent", a.consentForm(id, decision), hdr...)
 }
 
 // code runs the whole round trip for a client and returns the code and the redirect it came in (the code is "" when none was issued).
@@ -191,7 +200,7 @@ func (a *agent) code(c cfx, email, chal string, extra ...string) (code string, l
 	if strings.HasPrefix(w.Header().Get("Location"), "/consent") {
 		id := reqID(w)
 		if w = a.do("GET", w.Header().Get("Location"), nil); w.Code == 200 {
-			w = a.do("POST", "/consent", url.Values{"request": {id}, "csrf": {a.cookies[cookieCSRF]}, "decision": {"approve"}})
+			w = a.do("POST", "/consent", a.consentForm(id, "approve"))
 		}
 	}
 	u, _ := url.Parse(w.Header().Get("Location"))
@@ -571,8 +580,7 @@ func TestConsentIsAskedForEveryGrantAndAClientNameIsEscaped(t *testing.T) {
 	}
 	// CSRF: another origin, no token, a wrong token
 	post := func(f url.Values, hdr ...string) int { return a.do("POST", "/consent", f, hdr...).Code }
-	ok := url.Values{"request": {id}, "csrf": {a.cookies[cookieCSRF]}, "decision": {"approve"}}
-	if c := post(ok, "Origin", "https://evil.example"); c != 403 {
+	if c := post(a.consentForm(id, "approve"), "Origin", "https://evil.example"); c != 403 {
 		t.Errorf("cross-origin consent: %d", c)
 	}
 	if c := post(url.Values{"request": {id}, "decision": {"approve"}}); c != 400 {
@@ -587,7 +595,8 @@ func TestConsentIsAskedForEveryGrantAndAClientNameIsEscaped(t *testing.T) {
 	// a session of the kind the policy does not name: no grant, the question was asked
 	exec(t, pool, `UPDATE identity.token SET principal_kind = 'agent' WHERE kind = 'browser'`)
 	before := asked.n.Load()
-	if c := post(ok); c != 403 || countWhere(t, pool, "oauth_grants", "true") != 0 || asked.n.Load() == before {
+	a.do("GET", "/consent?request="+url.QueryEscape(id), nil) // the page of the session as it is now, with its kind
+	if c := post(a.consentForm(id, "approve")); c != 403 || countWhere(t, pool, "oauth_grants", "true") != 0 || asked.n.Load() == before {
 		t.Errorf("an agent session consented: %d", c)
 	}
 	exec(t, pool, `UPDATE identity.token SET principal_kind = 'person' WHERE kind = 'browser'`)

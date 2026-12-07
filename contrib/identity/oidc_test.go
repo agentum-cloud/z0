@@ -303,7 +303,7 @@ func TestPromptAndMaxAge_Spec_OIDC_Core_3_1_2_1(t *testing.T) {
 		if page := b.do("GET", w.Header().Get("Location"), nil); page.Code != 200 || !strings.Contains(page.Body.String(), "deny_button") {
 			t.Errorf("prompt=consent: no page: %d %v", page.Code, page.Header())
 		}
-		if final := b.do("POST", "/consent", url.Values{"request": {id}, "csrf": {b.cookies[cookieCSRF]}, "decision": {"approve"}}); !strings.Contains(final.Header().Get("Location"), "code=") {
+		if final := b.do("POST", "/consent", b.consentForm(id, "approve")); !strings.Contains(final.Header().Get("Location"), "code=") {
 			t.Errorf("prompt=consent after the click: %v", final.Header())
 		}
 	}

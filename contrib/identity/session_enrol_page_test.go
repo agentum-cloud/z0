@@ -103,7 +103,7 @@ func TestPageForcedEnrol(t *testing.T) {
 	if w = next; w.Code != http.StatusOK {
 		t.Fatalf("the consent page: %d %s", w.Code, w.Body.String())
 	}
-	w = a.do("POST", "/consent", url.Values{"request": {id}, "csrf": {a.cookies[cookieCSRF]}, "decision": {"approve"}})
+	w = a.do("POST", "/consent", a.consentForm(id, "approve"))
 	u, _ := url.Parse(w.Header().Get("Location"))
 	if u == nil || u.Query().Get("code") == "" {
 		t.Fatalf("no code at the client: %d %v", w.Code, w.Header())
@@ -253,7 +253,7 @@ func TestAuthorizeReuseEnrol(t *testing.T) {
 	if w = next; w.Code != http.StatusOK {
 		t.Fatalf("the consent page: %d %s", w.Code, w.Body.String())
 	}
-	w = a.do("POST", "/consent", url.Values{"request": {id}, "csrf": {a.cookies[cookieCSRF]}, "decision": {"approve"}})
+	w = a.do("POST", "/consent", a.consentForm(id, "approve"))
 	if u, _ := url.Parse(w.Header().Get("Location")); u == nil || u.Query().Get("code") == "" {
 		t.Errorf("no code after the enrolment: %d %v", w.Code, w.Header())
 	}

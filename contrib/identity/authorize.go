@@ -807,8 +807,8 @@ func (m *Module) consentSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// the page named the scopes at the kind it showed (askedScopes): at another kind the person has not seen what the grant would hold, so
-	// they see the page again and nothing is written (a form with no kind is an application's own page that does not carry it)
-	if shown := r.PostFormValue("kind"); shown != "" && shown != string(consentKind(c, bs)) {
+	// they see the page again and nothing is written (a form with no kind, one from before the field existed, is shown the page too)
+	if r.PostFormValue("kind") != string(consentKind(c, bs)) {
 		m.showConsent(w, r, id, bs)
 		return
 	}

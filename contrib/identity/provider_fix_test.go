@@ -578,7 +578,7 @@ func TestARaisedKindAsksAboutTheEarlierScopesToo(t *testing.T) {
 		t.Errorf("a refusal changed the grant: %s %q", k, s)
 	}
 	id = start() // an approval is asked, and given, for both scopes
-	w := a.do("POST", "/consent", url.Values{"request": {id}, "csrf": {a.cookies[cookieCSRF]}, "decision": {"approve"}})
+	w := a.do("POST", "/consent", a.consentForm(id, "approve"))
 	if got := ask.last.Load(); got != "notes:read notes:write" {
 		t.Errorf("the policy was asked about %q", got)
 	}

@@ -11,9 +11,13 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 )
+
+// consentKind is the hidden field of the consent page that names the kind it shows; the form posts it back.
+var consentKind = regexp.MustCompile(`name="kind" value="([^"]*)"`)
 
 // miniClient is a hand-written OAuth client over HTTP: it follows no redirect, keeps the cookies of the provider by hand (they are Secure and the
 // test server is plain http) and reads every address from the discovery document, as a client of the MCP authorization flow does.
@@ -109,7 +113,7 @@ func TestAnMCPStyleClientRunsTheWholeSequence_Spec_RFC8414_RFC7591_RFC7636_RFC67
 	if st, _, b = c.do("GET", h.Get("Location"), "", ""); st != 200 || !strings.Contains(string(b), "Tool") {
 		t.Fatalf("consent page: %d", st)
 	}
-	st, h, b = c.do("POST", "/consent", "application/x-www-form-urlencoded", url.Values{"request": {request}, "csrf": {c.cookies["__Host-z0_csrf"]}, "decision": {"approve"}}.Encode())
+	st, h, b = c.do("POST", "/consent", "application/x-www-form-urlencoded", url.Values{"request": {request}, "csrf": {c.cookies["__Host-z0_csrf"]}, "decision": {"approve"}, "kind": {consentKind.FindStringSubmatch(string(b))[1]}}.Encode())
 	back, _ := url.Parse(h.Get("Location"))
 	code := back.Query().Get("code")
 	if st != 303 || back.Host != "127.0.0.1:8765" || code == "" || back.Query().Get("state") != "xyz" || back.Query().Get("iss") != addr("issuer") {

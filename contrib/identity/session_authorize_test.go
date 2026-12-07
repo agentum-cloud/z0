@@ -101,7 +101,7 @@ func TestAuthorizeReuseAsked(t *testing.T) {
 	if w = az.do("GET", w.Header().Get("Location"), nil); w.Code != http.StatusOK {
 		t.Fatalf("the consent page after the second step: %d %s", w.Code, w.Body.String())
 	}
-	w = az.do("POST", "/consent", url.Values{"request": {id[1]}, "csrf": {az.cookies[cookieCSRF]}, "decision": {"approve"}})
+	w = az.do("POST", "/consent", az.consentForm(id[1], "approve"))
 	if u, _ := url.Parse(w.Header().Get("Location")); u == nil || u.Query().Get("code") == "" {
 		t.Errorf("no code after the second step: %d %v", w.Code, w.Header())
 	}

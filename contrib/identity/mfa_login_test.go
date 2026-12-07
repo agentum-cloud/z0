@@ -93,7 +93,7 @@ func TestMFALoginPageAsksTheSecondStep(t *testing.T) {
 			t.Fatalf("the session's amr: %v %v", amr, err)
 		}
 		if w = a.do("GET", w.Header().Get("Location"), nil); w.Code == 200 {
-			w = consentSees(t, m, a, url.Values{"request": {id}, "csrf": {a.cookies[cookieCSRF]}, "decision": {"approve"}})
+			w = consentSees(t, m, a, a.consentForm(id, "approve"))
 		}
 		u, _ := url.Parse(w.Header().Get("Location"))
 		st, out, _ := a.token(exchange(u.Query().Get("code"), v, c))
@@ -163,7 +163,7 @@ func (a *agent) stepped(t *testing.T, pool *pgxpool.Pool, w *httptest.ResponseRe
 		t.Fatalf("the second step: %d %s", w.Code, w.Body)
 	}
 	if w = a.do("GET", w.Header().Get("Location"), nil); w.Code == 200 {
-		w = a.do("POST", "/consent", url.Values{"request": {f[1]}, "csrf": {a.cookies[cookieCSRF]}, "decision": {"approve"}})
+		w = a.do("POST", "/consent", a.consentForm(f[1], "approve"))
 	}
 	u, _ := url.Parse(w.Header().Get("Location"))
 	return u.Query().Get("code")

@@ -187,7 +187,7 @@ func TestAForwardedHeaderNeverReachesAnAddress_Spec_RFC9700_4_13(t *testing.T) {
 	check("login page", a.do("GET", "/login?request="+url.QueryEscape(id), nil, hdr...))
 	check("login", a.do("POST", "/login", url.Values{"request": {id}, "csrf": {a.cookies[cookieCSRF]}, "username": {"ann@example.com"}, "password": {goodPassword}}, hdr...))
 	check("consent page", a.do("GET", "/consent?request="+url.QueryEscape(id), nil, hdr...))
-	check("consent", a.do("POST", "/consent", url.Values{"request": {id}, "csrf": {a.cookies[cookieCSRF]}, "decision": {"approve"}}, hdr...))
+	check("consent", a.do("POST", "/consent", a.consentForm(id, "approve"), hdr...))
 	check("token", a.do("POST", "/token", url.Values{"grant_type": {"authorization_code"}}, hdr...))
 	// the host of the request line is no input either
 	if w := a.do("GET", "https://evil.example"+authz(c, chal), nil); strings.Contains(w.Header().Get("Location"), "evil") {

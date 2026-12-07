@@ -54,7 +54,7 @@ func TestOfflineAccessMatrix(t *testing.T) {
 	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "stay connected when you are away (offline_access)") {
 		t.Fatalf("(1) the page: %d %s", page.Code, page.Body)
 	}
-	w := a.do("POST", "/consent", url.Values{"request": {id}, "csrf": {a.cookies[cookieCSRF]}, "decision": {"approve"}})
+	w := a.do("POST", "/consent", a.consentForm(id, "approve"))
 	if redeem(a, c, w, v) == "" {
 		t.Error("(1) approved offline_access: no refresh token")
 	}

@@ -893,7 +893,7 @@ func TestADocumentThatGoesBadWhileTheUserIsOnTheConsentPageGetsNoGrant_Spec_CIMD
 		t.Fatalf("consent page %d", w.Code)
 	}
 	r.expire(t, true) // the document went bad: no longer served
-	w := a.do("POST", "/consent", url.Values{"request": {id}, "csrf": {a.cookies[cookieCSRF]}, "decision": {"approve"}})
+	w := a.do("POST", "/consent", a.consentForm(id, "approve"))
 	if w.Code != http.StatusBadRequest || w.Header().Get("Location") != "" {
 		t.Errorf("the submit: %d %q", w.Code, w.Header().Get("Location"))
 	}
