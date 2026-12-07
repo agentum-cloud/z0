@@ -235,6 +235,30 @@ func (b *FieldBuilder) Generated() *FieldBuilder { b.f.Generated, b.f.Optional =
 // as required); one that names another value is 400 generated. Experimental.
 func (b *FieldBuilder) HookSet() *FieldBuilder { b.f.HookSet = true; return b }
 
+// Digest makes the field a key that z0 generates and shows once: the value is prefix and 32 bytes of crypto/rand in base64url (43
+// characters), the column holds only its digest (lowercase hex SHA-256 of the whole value, 64 characters; no answer, Hook or event
+// ever holds it), and the value is answered once, in the answer of the create of a person (a chain of persons only: the acting
+// principal and every principal behind it are of kind person) or of the activate of a record a non-person made, and nowhere else. It
+// is Secret, Unique, Optional (a pending record has no digest) and MaxLen 64; it cannot be Filter, Sort, Immutable, Generated or
+// HookSet or have a Default, an Enum or a MinLen; the prefix is up to 16 letters, digits and _; a resource has one Digest field. A
+// body that names it is 400 generated. Experimental.
+func (b *FieldBuilder) Digest(prefix string) *FieldBuilder {
+	if b.f.Type != model.String || b.enum {
+		b.err = errors.New("a Digest field is a String")
+	}
+	b.f.Digest, b.f.DigestPrefix = true, prefix
+	b.f.Secret, b.f.Unique, b.f.Optional, b.f.MaxLength = true, true, true, model.DigestLen
+	return b
+}
+
+// HintOf makes the field the public hint of the Digest field named digest: when z0 makes the value it puts the first n characters of it
+// here (prefix included, n is 1 to 16), a pending record holds NULL, and a body that names the field is 400 generated. Optional. Hook
+// never reads the value; this is how a key is told apart in a list. Experimental.
+func (b *FieldBuilder) HintOf(digest string, n int) *FieldBuilder {
+	b.f.Hint, b.f.MaxLength, b.f.Optional = digest, n, true
+	return b
+}
+
 // Default is the value a create or an update gives the field when the body has none.
 func (b *FieldBuilder) Default(v any) *FieldBuilder { b.f.Default = v; return b }
 

@@ -183,7 +183,11 @@ func (op Operation) Key(r Resource) string { return r.Name + "." + op.Name }
 // Catalogue lists the operations of r, in a fixed order: the table, then the moves.
 func Catalogue(r Resource) []Operation {
 	rows := table(r)
-	for _, m := range r.Moves {
+	moves := r.Moves
+	if _, digest := r.DigestField(); digest && !slices.ContainsFunc(moves, func(m Move) bool { return m.Name == ActivateMove }) {
+		moves = append(slices.Clone(moves), Move{Name: ActivateMove}) // the core move of a Digest resource: it makes the value of a pending record
+	}
+	for _, m := range moves {
 		rows = append(rows, moveRow(r, m))
 	}
 	for _, q := range r.Reads {

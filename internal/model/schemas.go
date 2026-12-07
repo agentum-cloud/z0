@@ -22,6 +22,9 @@ func Schema(r Resource) map[string]any {
 	}
 	var required []string
 	for _, f := range r.Fields {
+		if f.Digest { // z0 makes it and no answer holds it: it is in no schema (the 201 of a create adds it, see rest.send)
+			continue
+		}
 		props[f.Name] = JSONSchema(f, false)
 		if !f.Optional && !f.Secret { // an answer never holds a Secret, and a replace that leaves it out keeps it
 			required = append(required, f.Name)
@@ -56,6 +59,9 @@ func CreateSchema(r Resource) map[string]any {
 func PatchSchema(r Resource) map[string]any {
 	props := map[string]any{}
 	for _, f := range r.Fields {
+		if f.Digest {
+			continue
+		}
 		c := map[string]any(JSONSchema(f, true))
 		if t, ok := Types[f.Type].Schema["type"].(string); ok { // a JSON field has no type: any value, null included
 			c["type"] = []string{t, "null"}
@@ -95,6 +101,9 @@ func MoveSchema(r Resource, m Move) map[string]any {
 func FieldDocs(r Resource, plurals map[string]string) []map[string]any {
 	out := make([]map[string]any, 0, len(r.Fields))
 	for _, f := range r.Fields {
+		if f.Digest {
+			continue
+		}
 		s := JSONSchema(f, false)
 		d := map[string]any{"name": f.Name, "type": f.Type.String()}
 		if !f.Optional {

@@ -148,6 +148,9 @@ type response struct {
 	denied   engine.Denied  // the controls the rule denies now, as the probe found them
 	// requestID is the id of the request that made the answer: a replay answers with it, not with the id of the request that replays.
 	requestID string
+	// once is the value of a Digest field this request made: send adds it to the answer of this request and to no other (encodeKept and
+	// replay never hold it).
+	once map[string]string
 }
 
 // respond builds the answer for rec.
@@ -270,10 +273,25 @@ func (h resourceHandler) send(w http.ResponseWriter, req *http.Request, res resp
 	hyper := isRecord && wantsHyper(req)
 	code, ctype, etag := res.code, "application/json", ""
 	var body []byte
+	once := map[string]string(nil)
+	if !replayed {
+		once = res.once
+	}
+	shown := res.rec
+	if len(once) > 0 { // the one answer that holds a value: no cache keeps it
+		shown = maps.Clone(res.rec)
+		for k, v := range once {
+			shown[k] = v
+		}
+		w.Header().Set("Cache-Control", "no-store")
+	}
 	switch {
 	case hyper:
 		var buf bytes.Buffer
 		doc := h.recordDoc(req, res.rec, true, res.denied)
+		for k, v := range once {
+			doc[k] = v
+		}
 		if res.embedded != nil {
 			doc["_embedded"] = res.embedded
 		}
@@ -283,7 +301,7 @@ func (h resourceHandler) send(w http.ResponseWriter, req *http.Request, res resp
 			code = http.StatusOK
 		}
 	case code != http.StatusNoContent:
-		body = plainBody(res.rec)
+		body = plainBody(shown)
 		if isRecord {
 			etag = etagOf(model.Version(res.rec), false)
 		}

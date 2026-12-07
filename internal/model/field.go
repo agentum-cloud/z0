@@ -74,6 +74,14 @@ type Field struct {
 	// MaxSize and Accept are for a File field: the most bytes of an upload, and the exact media types it takes.
 	MaxSize int64
 	Accept  []string
+	// Digest means z0 generates the value, stores only its digest (lowercase hex SHA-256 of DigestPrefix and the value, 64 characters) and
+	// shows the value once, in the answer of the operation that makes it. It is Secret, Unique, MaxLen 64 and Optional (a pending record
+	// has none): the builder sets them, and a record that is a Digest field's with any other of these is refused when the schema is made.
+	Digest       bool
+	DigestPrefix string
+	// Hint, on a String field, names the Digest field whose value's first MaxLength characters (at most MaxHint) z0 puts here when it makes the
+	// value. It is Optional (NULL while the record is pending), is never written by a client, and is no Secret.
+	Hint string
 }
 
 // ImmutableText is the sentence the OpenAPI description of an Immutable field ends with.
@@ -81,6 +89,9 @@ const ImmutableText = "Immutable: set on create, never changed."
 
 // HookSetText is the sentence the OpenAPI description of a HookSet field ends with.
 const HookSetText = "Set by the module on create, never by a client."
+
+// HintText is the sentence the OpenAPI description of a hint field ends with.
+const HintText = "Set by z0 when it makes the value of the key, never by a client."
 
 // GeneratedText is the sentence the OpenAPI description of a Generated field ends with.
 const GeneratedText = "Generated: set by the database, never by a client."
@@ -197,6 +208,9 @@ func (f Field) valueGiverFault() error {
 
 // validateRules returns the first fault in what the field declares beyond its type.
 func (f Field) validateRules() error {
+	if err := f.digestFault(); err != nil {
+		return err
+	}
 	if err := f.secretFault(); err != nil {
 		return err
 	}
@@ -283,6 +297,36 @@ func (f Field) jsonFault() error {
 	return nil
 }
 
+// digestFault is the fault of a Digest field or a hint field that something else it declares would break.
+func (f Field) digestFault() error {
+	if f.Hint != "" {
+		switch {
+		case f.Type != String || f.Secret || f.Digest || f.Unique || f.Default != nil || f.Enum != nil || f.Generated || f.HookSet:
+			return fmt.Errorf("a hint field is a plain String of the first characters of a Digest value: not Secret, Unique, Enum, Generated or HookSet, and with no Default")
+		case !f.Optional || f.MaxLength < 1 || f.MaxLength > MaxHint:
+			return fmt.Errorf("a hint field is Optional (NULL while the record is pending) and its length is 1 to %d characters", MaxHint)
+		}
+		return nil
+	}
+	if !f.Digest {
+		if f.DigestPrefix != "" {
+			return fmt.Errorf("a DigestPrefix is for a Digest field")
+		}
+		return nil
+	}
+	switch {
+	case f.Type != String:
+		return fmt.Errorf("a Digest field is a String")
+	case !DigestPrefix.MatchString(f.DigestPrefix):
+		return fmt.Errorf("the prefix of a Digest %q must match %s", f.DigestPrefix, DigestPrefix)
+	case !f.Secret || !f.Unique || !f.Optional || f.MaxLength != DigestLen:
+		return fmt.Errorf("a Digest field is Secret, Unique, Optional and MaxLen(%d): z0.String(name).Digest(prefix) sets them", DigestLen)
+	case f.Filter || f.Sort || f.Default != nil || f.Enum != nil || f.Immutable || f.Generated || f.HookSet || f.MinLength != 0:
+		return fmt.Errorf("a Digest field cannot be Filter, Sort, Immutable, Generated or HookSet, or have a Default, an Enum or a MinLen: z0 makes its value and nothing else may")
+	}
+	return nil
+}
+
 // secretFault is the fault of a Secret field that something else it declares would show: a Filter, a Sort, a Unique, a Default
 // and an Enum put its value or its kind in an answer; an Immutable would answer 400 to a guess of it; a Ref is an edge, which
 // an expand follows and a join reads.
@@ -290,7 +334,7 @@ func (f Field) secretFault() error {
 	switch {
 	case !f.Secret:
 		return nil
-	case f.Filter || f.Sort || f.Unique || f.Default != nil || f.Enum != nil:
+	case f.Filter || f.Sort || f.Unique && !f.Digest || f.Default != nil || f.Enum != nil: // a Digest is Unique: nobody presents a digest, so a clash says nothing
 		return fmt.Errorf("a Secret field cannot be Filter, Sort, Unique, have a Default or Values: each would show its value")
 	case f.Generated:
 		return fmt.Errorf("a Secret field cannot be Generated: the database would provide a value no answer may hold")
@@ -345,6 +389,11 @@ func JSONSchema(f Field, patch bool) map[string]any {
 	if f.HookSet {
 		d, _ := c["description"].(string)
 		c["description"] = strings.TrimSpace(d + " " + HookSetText)
+		c["readOnly"] = true
+	}
+	if f.Hint != "" {
+		d, _ := c["description"].(string)
+		c["description"] = strings.TrimSpace(d + " " + HintText)
 		c["readOnly"] = true
 	}
 	if !patch && f.Default != nil {

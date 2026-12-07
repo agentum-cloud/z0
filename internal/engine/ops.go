@@ -252,7 +252,11 @@ func done(rec model.Record, err error) (model.Record, bool, error) {
 
 // OpCreate stamps rec as new, runs the hook on it, asks the rule with the result (there is no old record) and commits it.
 func OpCreate(ctx context.Context, tx model.Tx, r model.Resource, rec model.Record, by model.Stamp) (model.Record, error) {
-	ctx = begin(ctx, by)
+	holder := model.HolderFrom(ctx) // the value of a Digest field goes to the holder of the REST row, and to nothing the engine calls
+	ctx = model.WithoutHolder(begin(ctx, by))
+	if holder != nil {
+		holder.Reset() // each attempt of a retried write starts with no value
+	}
 	req := request(ctx, r, model.OpCreate)
 	if err := checkGenerated(r, nil, rec); err != nil {
 		return nil, err
@@ -264,6 +268,11 @@ func OpCreate(ctx context.Context, tx model.Tx, r model.Resource, rec model.Reco
 		rec = stamped
 	} else if err != nil {
 		return nil, err
+	}
+	if d, ok := r.DigestField(); ok { // after the hook: it never sees the value, and cannot change the digest
+		if rec, err = mint(r, d, rec, model.ActorFrom(ctx), holder); err != nil {
+			return nil, err
+		}
 	}
 	req.New = rec
 	sc, shown, err := scopeMask(ctx, tx, r, req)

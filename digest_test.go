@@ -1,0 +1,213 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package z0
+
+import (
+	"encoding/json"
+	"net/http"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/agentum-cloud/z0/internal/model"
+)
+
+// Law: z0-laws Z0laws/SecretDigest.lean. Each test names the Go-must item it runs.
+
+// Key holds a Digest field and the hint z0 fills; Note is a resource a Hook of Key writes to.
+type Key struct{ Schema }
+
+func (Key) Fields() []Field {
+	return []Field{String("name"), String("token").Digest("p_"), String("hint").HintOf("token", 6), String("copy").Optional()}
+}
+
+var (
+	keyShape = regexp.MustCompile(`^p_[A-Za-z0-9_-]{43}$`)
+	asHeader = func(kind, id, via string) []string {
+		return []string{"X-Test-Kind", kind, "X-Test-ID", id, "X-Test-Via", via}
+	}
+	person = asHeader("person", "ann", "")
+)
+
+// digestActor says who acts from the headers of the request: kind, id, via.
+func digestActor(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		a := model.Actor{ID: r.Header.Get("X-Test-ID"), Via: r.Header.Get("X-Test-Via"), Kind: model.Kind(r.Header.Get("X-Test-Kind"))}
+		h.ServeHTTP(w, r.WithContext(model.WithActor(r.Context(), a)))
+	})
+}
+
+// digestApp is the Key service on the memory store and on PostgreSQL, with the actor of the headers.
+func digestApp(t *testing.T, f func(t *testing.T, u string, store model.Store)) {
+	t.Helper()
+	for _, backend := range []string{"memory", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			u, store := appOver(t, backend, digestActor, Key{})
+			f(t, u, store)
+		})
+	}
+}
+
+func decode(t *testing.T, body string) map[string]any {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal([]byte(body), &m); err != nil {
+		t.Fatalf("not JSON: %s", body)
+	}
+	return m
+}
+
+// Go-must: the value is answered once to a chain of persons, the column holds its SHA-256, and no read holds the value or the digest.
+func TestADigestCreateAnswersTheValueOnce(t *testing.T) {
+	digestApp(t, func(t *testing.T, u string, store model.Store) {
+		c, body := send(t, "POST", u+"/keys", `{"name":"a"}`, "", person...)
+		if c != 201 {
+			t.Fatalf("create: %d %s", c, body)
+		}
+		made := decode(t, body)
+		val, _ := made["token"].(string)
+		if !keyShape.MatchString(val) {
+			t.Fatalf("the 201 holds token %q, want p_ and 43 characters", val)
+		}
+		if made["hint"] != val[:6] {
+			t.Errorf("hint %v, want %q: the first 6 characters of the value", made["hint"], val[:6])
+		}
+		stored := storedRows(t, store, "key")[0]
+		if stored["token"] != model.DigestHex(val) {
+			t.Errorf("stored %v, want the hex SHA-256 of the value", stored["token"])
+		}
+		digest, _ := stored["token"].(string)
+		id := made["id"].(string)
+		for _, path := range []string{"/keys/" + id, "/keys", "/keys/" + id + "?expand=x"} {
+			for _, accept := range []string{"application/json", "application/vnd.z0+json"} {
+				_, got := send(t, "GET", u+path, "", "", append(person, "Accept", accept)...)
+				if strings.Contains(got, val) || strings.Contains(got, digest) || strings.Contains(got, `"token"`) {
+					t.Errorf("GET %s (%s) holds the value or the digest: %s", path, accept, got)
+				}
+			}
+		}
+	})
+}
+
+// Go-must: no store of the answer, no ETag, no cache.
+func TestTheValueIsAnsweredNoStore(t *testing.T) {
+	digestApp(t, func(t *testing.T, u string, _ model.Store) {
+		req, _ := http.NewRequest("POST", u+"/keys", strings.NewReader(`{"name":"a"}`))
+		req.Header.Set("Content-Type", "application/json")
+		for i := 0; i < len(person); i += 2 {
+			req.Header.Set(person[i], person[i+1])
+		}
+		r, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = r.Body.Close()
+		if cc := r.Header.Get("Cache-Control"); cc != "no-store" {
+			t.Errorf("Cache-Control %q, want no-store", cc)
+		}
+	})
+}
+
+// Go-must: a create, PUT or PATCH body that names the field, or its hint, is 400 generated, whatever the value, the stored hex included.
+func TestABodyThatNamesADigestIsRefused(t *testing.T) {
+	digestApp(t, func(t *testing.T, u string, store model.Store) {
+		_, body := send(t, "POST", u+"/keys", `{"name":"a"}`, "", person...)
+		made := decode(t, body)
+		id, etag := made["id"].(string), `"`+"1"+`"`
+		digest, _ := storedRows(t, store, "key")[0]["token"].(string)
+		for _, v := range []string{`"p_random"`, `"` + digest + `"`, `null`, `1`} {
+			for _, field := range []string{"token", "hint"} {
+				c, got := send(t, "POST", u+"/keys", `{"name":"b","`+field+`":`+v+`}`, "", person...)
+				if c != 400 || !strings.Contains(got, `"generated"`) {
+					t.Errorf("create naming %s=%s: %d %s", field, v, c, got)
+				}
+				c, got = send(t, "PUT", u+"/keys/"+id, `{"name":"b","`+field+`":`+v+`}`, "", append(person, "If-Match", etag)...)
+				if field == "token" && (c != 400 || !strings.Contains(got, `"generated"`)) {
+					t.Errorf("PUT naming %s=%s: %d %s", field, v, c, got)
+				}
+				c, got = send(t, "PATCH", u+"/keys/"+id, `{"`+field+`":`+v+`}`, "", append(person, "If-Match", etag, "Content-Type", "application/merge-patch+json")...)
+				if field == "token" && (c != 400 || !strings.Contains(got, `"generated"`)) {
+					t.Errorf("PATCH naming %s=%s: %d %s", field, v, c, got)
+				}
+			}
+		}
+		if n := len(storedRows(t, store, "key")); n != 1 {
+			t.Errorf("%d rows, want the one made without a name for the field", n)
+		}
+	})
+}
+
+// Go-must: a replay answers the kept answer, which shows no value; the idempotency row holds neither value nor digest.
+func TestAReplayOfADigestCreateNeverHoldsTheValue(t *testing.T) {
+	digestApp(t, func(t *testing.T, u string, store model.Store) {
+		h := append(person, "Idempotency-Key", "k1")
+		c, body := send(t, "POST", u+"/keys", `{"name":"a"}`, "", h...)
+		val, _ := decode(t, body)["token"].(string)
+		if c != 201 || val == "" {
+			t.Fatalf("first: %d %s", c, body)
+		}
+		c, again := send(t, "POST", u+"/keys", `{"name":"a"}`, "", h...)
+		if c != 201 || strings.Contains(again, val) || strings.Contains(again, `"token"`) {
+			t.Errorf("replay: %d %s", c, again)
+		}
+		digest := model.DigestHex(val)
+		_ = store.View(t.Context(), func(tx model.Tx) error {
+			k, ok, err := tx.LoadKey("ann", "k1", time.Time{})
+			if !ok || err != nil || strings.Contains(string(k.Value), val) || strings.Contains(string(k.Value), digest) {
+				t.Errorf("the kept answer (found %v, %v) holds the value or the digest: %s", ok, err, k.Value)
+			}
+			return nil
+		})
+	})
+}
+
+// Go-must: the value is answered to a chain of persons only; every other chain gets a pending record (no value, no digest, no hint);
+// no principal is refused and makes no record.
+func TestOnlyAChainOfPersonsIsShownTheValue(t *testing.T) {
+	digestApp(t, func(t *testing.T, u string, store model.Store) {
+		for name, who := range map[string][]string{
+			"agent":                 asHeader("agent", "bot", ""),
+			"service":               asHeader("service", "job", ""),
+			"unknown kind":          asHeader("", "x", ""),
+			"person via an agent":   asHeader("person", "ann", "bot"),
+			"person via a service":  asHeader("person", "ann", "job"),
+			"person via an unknown": asHeader("person", "ann", "who"),
+			"a stray word":          asHeader("admin", "ann", ""),
+		} {
+			c, body := send(t, "POST", u+"/keys", `{"name":"`+name+`"}`, "", who...)
+			if c != 201 || strings.Contains(body, `"token"`) || strings.Contains(body, `"hint"`) {
+				t.Errorf("%s: %d %s, want a pending 201 with no value and no hint", name, c, body)
+			}
+		}
+		for _, r := range storedRows(t, store, "key") {
+			if r["token"] != nil || r["hint"] != nil {
+				t.Errorf("a pending row holds a digest or a hint: %v", r)
+			}
+		}
+		before := len(storedRows(t, store, "key"))
+		if c, body := send(t, "POST", u+"/keys", `{"name":"nobody"}`, ""); c != 400 || !strings.Contains(body, `"generated"`) {
+			t.Errorf("no principal: %d %s, want 400 generated", c, body)
+		}
+		if n := len(storedRows(t, store, "key")); n != before {
+			t.Errorf("a create with no principal made a row")
+		}
+	})
+}
+
+// Go-must: a create by persons with no holder (/batch, a Writer) is refused 400 generated and makes no row.
+func TestADigestCreateWithoutTheRouteIsRefused(t *testing.T) {
+	digestApp(t, func(t *testing.T, u string, store model.Store) {
+		c, body := send(t, "POST", u+"/batch", `{"operations":[{"op":"create","resource":"keys","body":{"name":"a"}}]}`, "", person...)
+		if c != 400 && c != 422 {
+			t.Errorf("batch: %d %s, want a refusal", c, body)
+		}
+		if !strings.Contains(body, "generated") {
+			t.Errorf("batch: %s, want code generated", body)
+		}
+		if n := len(storedRows(t, store, "key")); n != 0 {
+			t.Errorf("batch made %d rows", n)
+		}
+	})
+}

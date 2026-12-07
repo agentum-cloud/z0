@@ -106,7 +106,7 @@ func normalize(r model.Resource, rec model.Record) {
 func PrepareCreate(r model.Resource, rec model.Record) error {
 	chosen, has := rec["id"]
 	id, ok := model.ClientID(chosen)
-	err := prepare(r, rec, false, func(f model.Field) bool { return f.HookSet }) // the hook gives these their value: checked after it
+	err := prepare(r, rec, false, func(f model.Field) bool { return f.HookSet || serverSet(f) }) // the hook gives these their value: checked after it; z0 makes a digest and its hint (checkGenerated refuses a body that names them)
 	if !has {
 		return err
 	}
@@ -143,6 +143,12 @@ func checkImmutable(r model.Resource, old, rec model.Record) error {
 func checkGenerated(r model.Resource, old, body model.Record) error {
 	var errs []FieldError
 	for _, f := range r.Fields {
+		if v, named := body[f.Name]; named && serverSet(f) { // a digest is refused with any value (no answer shows it: a repeat would be a guess); its hint may repeat what a get showed
+			if f.Digest || old == nil || !sameValue(f, old[f.Name], v) {
+				errs = append(errs, FieldError{Field: "/" + f.Name, Code: model.CodeGenerated, Detail: fmt.Sprintf("field %q is made by z0 and shown once, in the answer of POST /%s", f.Name, r.Plural)})
+			}
+			continue
+		}
 		if v, named := body[f.Name]; (f.Generated || f.HookSet) && named && (old == nil || !sameValue(f, old[f.Name], v)) {
 			who := "the database"
 			if f.HookSet {
@@ -157,6 +163,9 @@ func checkGenerated(r model.Resource, old, body model.Record) error {
 	return newInvalid(errs)
 }
 
+// serverSet says z0 itself gives the field its value: a Digest field, and the hint of one.
+func serverSet(f model.Field) bool { return f.Digest || f.Hint != "" }
+
 // sameValue says a and b, both of the type of f and checked, are one value: by the order of the type when it has one (so Int
 // -0 is 0), else as they are. None is the same as none and nothing else.
 func sameValue(f model.Field, a, b any) bool {
@@ -170,13 +179,16 @@ func sameValue(f model.Field, a, b any) bool {
 // back, nor is a HookSet field, which the client cannot write; OpUpdate keeps the stored value. A Secret sent as null is removed
 // (refused when required); a HookSet field sent with another value than the stored one is refused by checkGenerated.
 func PrepareReplace(r model.Resource, rec model.Record) error {
-	return prepare(r, rec, false, func(f model.Field) bool { _, sent := rec[f.Name]; return (f.Secret || f.HookSet) && !sent })
+	return prepare(r, rec, false, func(f model.Field) bool {
+		_, sent := rec[f.Name]
+		return (f.Secret || f.HookSet) && !sent || serverSet(f)
+	})
 }
 
 // keepSecrets is rec with each Secret or HookSet field it leaves out, and each Generated field, set as old has it.
 func keepSecrets(r model.Resource, old, rec model.Record) model.Record {
 	for _, f := range r.Fields {
-		if _, sent := rec[f.Name]; (f.Secret || f.HookSet) && !sent || f.Generated {
+		if _, sent := rec[f.Name]; (f.Secret || f.HookSet || f.Hint != "") && !sent || f.Generated {
 			if v, ok := old[f.Name]; ok {
 				rec[f.Name] = v
 			} else if f.Generated {

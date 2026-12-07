@@ -318,6 +318,9 @@ func (h resourceHandler) run(op operation) http.HandlerFunc {
 			payload, shown = []any{cond, payload}, []any{cond, shown}
 		}
 		by := stampOf(req)
+		if _, digest := h.r.DigestField(); digest && (op.Op == model.OpCreate || op.Name == model.ActivateMove) { // the one row that may show the value of a Digest field, once
+			req = req.WithContext(model.WithHolder(req.Context(), new(model.Holder)))
+		}
 		h.write(w, req, op, payload, shown, func(tx model.Tx) (model.Record, bool, error) {
 			return op.run(req.Context(), tx, h.r, h.id(req), body, by, cond)
 		})
@@ -425,6 +428,7 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, op oper
 		}
 		found = true
 		res = h.respond(req, op.Success, rec)
+		res.once = model.HolderFrom(req.Context()).Values() // the value of this attempt, for the answer of this request alone: encodeKept never reads it
 		if key != "" {
 			return tx.SaveKey(model.KeyRecord{Actor: owner, Key: key, Fingerprint: fp, Value: encodeKept(res), At: st.At}, since)
 		}

@@ -254,6 +254,18 @@ func (r Resource) check() (ps []*Problem) {
 			ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q is HookSet but the resource has no Hook to give it a value", r.Name, f.Name))
 		}
 	}
+	digests := 0
+	for _, f := range r.Fields {
+		if f.Digest {
+			digests++
+			if digests > 1 {
+				ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q is a second Digest: a resource has at most one", r.Name, f.Name))
+			}
+		}
+		if d, ok := r.Member(f.Hint); f.Hint != "" && (!ok || !d.Digest) {
+			ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q is the hint of %q, which is no Digest field of the resource", r.Name, f.Name, f.Hint))
+		}
+	}
 	ps = append(ps, r.checkUniques()...)
 	ps = append(ps, r.checkMoves()...)
 	// the filter parameters are made from sound fields only
