@@ -4,6 +4,7 @@
 // Package layers is the layer rule of the module as a vet analyzer: a package imports only a package of a lower layer, only the root
 // imports a store or the migrations, and every package of the module is in the table. The table and the check are
 // internal/layerrule, the same that the test of the tree (internal/repo TestLayers) reads; this analyzer adds the position of the import.
+// It also keeps a module of contrib/ to the public face of the root module: the root package, storagetest, lifecycle and its own packages.
 package layers
 
 import (
@@ -30,7 +31,29 @@ func init() {
 	Analyzer.Flags.StringVar(&module, "module", layerrule.Root, "the path of the module whose layer table is checked")
 }
 
+// contribImports reports, in a package of a module of contrib/ (and in its tests), an import of a package of the root module other than the
+// root package, storagetest, lifecycle and the module's own: a module of contrib/ builds on the public face only (Go's internal rule goes by
+// the path, so such a module may import internal/ and build; only this notices).
+func contribImports(pass *analysis.Pass, path string) {
+	own := module + "/" + strings.Join(strings.SplitN(strings.TrimPrefix(path, module+"/"), "/", 3)[:2], "/") // module/contrib/<name>
+	if pass.Module != nil && pass.Module.Path != "" {
+		own = pass.Module.Path
+	}
+	for _, f := range pass.Files {
+		for _, spec := range f.Imports {
+			p := importPath(spec)
+			if strings.HasPrefix(p, module+"/") && p != module+"/storagetest" && p != module+"/lifecycle" && p != own && !strings.HasPrefix(p, own+"/") {
+				pass.Reportf(spec.Pos(), "%s: a module of contrib/ imports only the root package, %s/storagetest and %s/lifecycle of z0 (its public face)", p, module, module)
+			}
+		}
+	}
+}
+
 func run(pass *analysis.Pass) (any, error) {
+	if p := strings.TrimSuffix(pass.Pkg.Path(), "_test"); strings.HasPrefix(p, module+"/contrib/") && !strings.HasSuffix(p, ".test") {
+		contribImports(pass, p)
+		return nil, nil
+	}
 	if pass.Module != nil && pass.Module.Path != "" && pass.Module.Path != module {
 		return nil, nil
 	}

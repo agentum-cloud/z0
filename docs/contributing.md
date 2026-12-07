@@ -6,9 +6,9 @@ lints only what the change can reach, runs only the tests it can reach and never
 (`Z0_FAST_JOBS=n` sets n, `Z0_FAST_JOBS=1` runs them one after the other; the full `bin/check` always runs one after the other, as it has
 not been measured at two jobs). It is a loop for a change in progress and never a substitute for `bin/check`. `bin/check --pkg <dir>` checks one
 package (gofmt, vet, golangci-lint, the race test) in the module that holds it: run it before asking for the gate.
-Every mode runs a preflight right after the vet and lint, before any step that costs minutes: eight cheap tests (the layer rule, the
-stability pin, the Go API golden, the retry-loop rule, the OpenAPI golden and the three DDL goldens), a few seconds and no PostgreSQL.
-A red preflight stops the gate before the race tests start; a renamed test fails it too, because exactly eight must pass.
+Every mode runs a preflight right after the vet and lint, before any step that costs minutes: seven cheap tests (the layer rule, the
+stability pin, the Go API golden, the OpenAPI golden and the three DDL goldens), a few seconds and no PostgreSQL.
+A red preflight stops the gate before the race tests start; a renamed test fails it too, because exactly seven must pass.
 `bin/check --preflight` runs only that step, and `z0vet` over the root module.
 `z0vet` is the vet tool of this repository (`internal/z0vet`, a module of its own, so that z0's `go.mod` does not take `golang.org/x/tools`):
 analyzers that every module is checked with, as `go vet -vettool`, in seconds and with no PostgreSQL. `layers` is the layer rule of
@@ -18,7 +18,12 @@ parameter). A `sync/atomic` type or a comment `guarded by <mutex>` only stops th
 global; `testglobal:serial` and why is for a variable that only the goroutine of the test reads. `txonly` reports a write, a `Begin` or a `BeginTx` that is not SERIALIZABLE on a pool or a connection (a plain
 constant `SELECT` is allowed, `-txonly.reads` reports those too; the doc of the analyzer lists what it does not see); a function that must run outside `z0.Serializable` is in the table of
 `internal/z0vet/txonly`, with its reason. `panicvalue` reports the value of a `recover()` reaching a log, an error, a row or any call but as
-its type: record `fmt.Sprintf("%T", p)` and a fixed message, because the value may hold a token or the app's data. Those four fail the gate. `testhygiene` (a `t.Setenv`, which stops a test from being
+its type: record `fmt.Sprintf("%T", p)` and a fixed message, because the value may hold a token or the app's data. `shape` keeps three rules of
+the tree: a package below `internal/rest`, `internal/mcp` or `internal/explorer` reads records through the engine, never with `model.Tx`'s
+`Get` or `List` (they skip the scope of the policy); a `time.Now` is written only at the places of the table of the analyzer, each with its reason
+(a request takes its instant from `model.AtFrom`); the SQLSTATE of a retry (`40001`, `40P01`) is written only in `internal/postgres`, and everything
+else runs a write by `z0.Serializable`. `layers` also keeps a module of `contrib/` to the root package, `storagetest`, `lifecycle` and its own
+packages. Those five fail the gate. `testhygiene` (a `t.Setenv`, which stops a test from being
 parallel, and a `time.Sleep` of a second or more in a test) only prints its count until v0.5.0, from which it fails the gate too. Build it with `go build ./cmd/z0vet` in `internal/z0vet`
 and run `go vet -vettool=<binary> -testglobal ./...` to run one analyzer alone.
 `bin/check --static [<base>]` is the whole static part of `--fast` and stops before the heavy tests: the same plan, then gofmt, vet and

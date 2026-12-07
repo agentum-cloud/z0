@@ -14,9 +14,9 @@
 #                              (bin/scan). It is partial and says so: never a merge gate.
 #                              Those tests run two at a time (Z0_FAST_JOBS=n sets n; Z0_FAST_JOBS=1 runs them one after the other).
 #                              The full gate always runs one after the other: it has not been measured at two jobs.
-#   bin/check --preflight      only the preflight: the eight cheap tests that fail first (the layer rule, the stability pin, the Go API golden,
-#                              the retry-loop rule, the OpenAPI and DDL goldens) and z0vet over the root module (the analyzers of internal/z0vet:
-#                              layers, testglobal, txonly, panicvalue; testhygiene only warns), a few seconds, no PostgreSQL, no queue. Every other mode
+#   bin/check --preflight      only the preflight: the seven cheap tests that fail first (the layer rule, the stability pin, the Go API golden,
+#                              the OpenAPI and DDL goldens) and z0vet over the root module (the analyzers of internal/z0vet:
+#                              layers, testglobal, txonly, panicvalue, shape; testhygiene only warns), a few seconds, no PostgreSQL, no queue. Every other mode
 #                              runs it too, after the vet and lint and before any step that costs minutes; they run z0vet over the modules too.
 #   bin/check --static [<base>]  every static step of --fast and nothing heavy: the same plan, then gofmt, vet and golangci-lint of the
 #                              planned packages, the preflight, deadcode, the licences, generate, the migrations copy, vet and lint of the
@@ -81,21 +81,21 @@ if [ -n "$pkg" ]; then
 	echo "bin/check --pkg $pkg: ok (one package: run bin/check --fast before asking for the gate)"
 	exit 0
 fi
-# preflight: the eight cheap tests that fail first (the layer rule, the stability pin, the Go API golden, the retry-loop rule, the OpenAPI and
+# preflight: the seven cheap tests that fail first (the layer rule, the stability pin, the Go API golden, the OpenAPI and
 # the three DDL goldens), about 5 s and no PostgreSQL, run before any step that costs minutes. A test that was renamed would drop out
-# silently (go test -run that matches nothing passes), so exactly eight must pass.
+# silently (go test -run that matches nothing passes), so exactly seven must pass.
 preflight() {
-	cheap='^(TestLayers|TestStabilityIsComplete|TestTheGoAPIGolden|TestNoModuleHoldsARetryLoop|TestOpenAPIGolden|TestDDLGolden|TestEntryDDLGolden|TestTheJoinDDLGolden)$'
-	step "preflight (8 cheap tests)"
+	cheap='^(TestLayers|TestStabilityIsComplete|TestTheGoAPIGolden|TestOpenAPIGolden|TestDDLGolden|TestEntryDDLGolden|TestTheJoinDDLGolden)$'
+	step "preflight (7 cheap tests)"
 	log=$(mktemp)
 	go test -count=1 -v -run "$cheap" . ./internal/repo ./internal/rest >"$log" 2>&1 || { cat "$log"; rm -f "$log"; exit 1; }
 	n=$(grep -c '^--- PASS' "$log" || true)
 	rm -f "$log"
-	[ "$n" -eq 8 ] || { echo "preflight: $n of the 8 cheap tests passed: one was renamed or removed (update cheap in bin/check)"; exit 1; }
+	[ "$n" -eq 7 ] || { echo "preflight: $n of the 7 cheap tests passed: one was renamed or removed (update cheap in bin/check)"; exit 1; }
 	z0vet .
 }
 # z0vet <module>...: the analyzers of this repository (internal/z0vet, a module of its own) over each module, as go vet -vettool: layers, testglobal,
-# txonly and panicvalue fail the gate. testhygiene (t.Setenv, a time.Sleep of a second or more in a test) only WARNS, with its count, until v0.5.0, from
+# txonly, panicvalue and shape fail the gate. testhygiene (t.Setenv, a time.Sleep of a second or more in a test) only WARNS, with its count, until v0.5.0, from
 # which it fails the gate (move its flag into the failing go vet call below): it finds 70 places today, which are not defects of the code.
 # Seconds, no PostgreSQL. The tool is built once per run.
 vetbin=
@@ -107,7 +107,7 @@ z0vet() {
 	for m; do
 		tags=; [ "$m" != examples/identity ] || tags="-tags e2e"
 		# shellcheck disable=SC2086
-		step "z0vet $m"; (cd "$m" && go vet -vettool="$vetbin" -layers -testglobal -txonly -panicvalue $tags ./...)
+		step "z0vet $m"; (cd "$m" && go vet -vettool="$vetbin" -layers -testglobal -txonly -panicvalue -shape $tags ./...)
 		# shellcheck disable=SC2086
 		warn=$(cd "$m" && go vet -vettool="$vetbin" -testhygiene $tags ./... 2>&1 || true)
 		[ -z "$warn" ] || echo "  WARN z0vet testhygiene $m: $(echo "$warn" | grep -c 't\.Setenv') t.Setenv, $(echo "$warn" | grep -c 'time\.Sleep') time.Sleep of a second or more (not failing the gate; list them: go vet -vettool=<z0vet> -testhygiene ./...)"
@@ -116,7 +116,7 @@ z0vet() {
 if [ "$preflight" = 1 ]; then
 	preflight
 	step ""
-	echo "bin/check --preflight: ok (8 cheap tests: run bin/check --static and --fast before asking for the gate)"
+	echo "bin/check --preflight: ok (7 cheap tests: run bin/check --static and --fast before asking for the gate)"
 	exit 0
 fi
 # fast: the plan first (it decides what every later step covers); pkgs are the planned packages of the root module, dirs their directories

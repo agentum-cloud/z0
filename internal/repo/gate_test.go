@@ -21,14 +21,14 @@ case "$1" in
 env) echo "$STUBS" ;;
 run) [ "$2" = ./internal/affected ] && cat "$PLAN" ;;
 vet) pwd >>"$LOG.vet" ;;
-test) pwd >>"$LOG"; echo "$@" >>"$LOG.args"; echo "$Z0_REQUIRE_PG $Z0_TEST_PGBOUNCER" >>"$LOG.env"; case "$*" in *" -v "*) printf -- '--- PASS: T%s (0s)\n' ${PASSES:-1 2 3 4 5 6 7 8} ;; esac; case "$(pwd)" in */"$BREAK") echo FAIL; exit 1 ;; esac ;;
+test) pwd >>"$LOG"; echo "$@" >>"$LOG.args"; echo "$Z0_REQUIRE_PG $Z0_TEST_PGBOUNCER" >>"$LOG.env"; case "$*" in *" -v "*) printf -- '--- PASS: T%s (0s)\n' ${PASSES:-1 2 3 4 5 6 7} ;; esac; case "$(pwd)" in */"$BREAK") echo FAIL; exit 1 ;; esac ;;
 esac
 exit 0
 `
 
-// preflightCall is the one call of go that bin/check's preflight makes in the root, as stubLog logs it (-v makes the stubs print the eight
+// preflightCall is the one call of go that bin/check's preflight makes in the root, as stubLog logs it (-v makes the stubs print the seven
 // passes the preflight counts).
-const preflightCall = "go . test -count=1 -v -run ^(TestLayers|TestStabilityIsComplete|TestTheGoAPIGolden|TestNoModuleHoldsARetryLoop|TestOpenAPIGolden|TestDDLGolden|TestEntryDDLGolden|TestTheJoinDDLGolden)$ . ./internal/repo ./internal/rest"
+const preflightCall = "go . test -count=1 -v -run ^(TestLayers|TestStabilityIsComplete|TestTheGoAPIGolden|TestOpenAPIGolden|TestDDLGolden|TestEntryDDLGolden|TestTheJoinDDLGolden)$ . ./internal/repo ./internal/rest"
 
 // gateModules are the nested modules of the tree that bin/check vets, lints or tests.
 const gateModules = "internal/z0vet contrib/identity contrib/settings contrib/storage-s3 examples/identity examples/oidc-keycloak examples/orders examples/outbox examples/refund examples/memberships examples/relations examples/settings-approval"
@@ -43,7 +43,7 @@ func vetCalls(m string) []string {
 	if m == "examples/identity" {
 		tags = " -tags e2e"
 	}
-	return []string{"go " + m + " vet -vettool=<z0vet> -layers -testglobal -txonly -panicvalue" + tags + " ./...", "go " + m + " vet -vettool=<z0vet> -testhygiene" + tags + " ./..."}
+	return []string{"go " + m + " vet -vettool=<z0vet> -layers -testglobal -txonly -panicvalue -shape" + tags + " ./...", "go " + m + " vet -vettool=<z0vet> -testhygiene" + tags + " ./..."}
 }
 
 // buildVetCall is the one build of the tool.
@@ -55,7 +55,7 @@ p=$(pwd); p=${p#"$ROOT"}; p=${p#/}
 echo "$(basename "$0") ${p:-.} $*" >>"$LOG.calls"
 [ "$(basename "$0") $1" != "go env" ] || echo "$STUBS"
 [ "$(basename "$0") $1 $2" != "go run ./internal/affected" ] || cat "$PLAN"
-[ "$(basename "$0") $1" != "go test" ] || case "$*" in *" -v "*) printf -- '--- PASS: T%s (0s)\n' 1 2 3 4 5 6 7 8 ;; esac
+[ "$(basename "$0") $1" != "go test" ] || case "$*" in *" -v "*) printf -- '--- PASS: T%s (0s)\n' 1 2 3 4 5 6 7 ;; esac
 exit 0
 `
 
@@ -296,7 +296,7 @@ func TestStaticRunsEveryStaticStepOfThePlanAndNoTest(t *testing.T) {
 // TestARedPreflightStartsNoHeavyTest runs the real bin/check in every mode that has the preflight (the full gate, --fast one test at a time
 // and three at a time, --static, --preflight) in a scratch tree where everything is planned and the root test fails: the only go test that
 // ran is the preflight, the output stops there, and no later step (deadcode, the planned tests, a module) started. The same for a preflight
-// that passes seven tests of eight (a renamed test drops out of go test -run silently). A green preflight runs once and the gate goes on.
+// that passes six tests of seven (a renamed test drops out of go test -run silently). A green preflight runs once and the gate goes on.
 func TestARedPreflightStartsNoHeavyTest(t *testing.T) {
 	if _, err := exec.LookPath("sh"); err != nil {
 		t.Skip("no sh")
@@ -318,7 +318,7 @@ func TestARedPreflightStartsNoHeavyTest(t *testing.T) {
 		{"fast three at a time", []string{"--fast", "HEAD"}, []string{"Z0_FAST_JOBS=3"}, true, "FAIL"},
 		{"static", []string{"--static", "HEAD"}, nil, true, "FAIL"},
 		{"preflight", []string{"--preflight"}, nil, true, "FAIL"},
-		{"seven of eight", []string{"--fast", "HEAD"}, []string{"PASSES=1 2 3 4 5 6 7"}, false, "preflight: 7 of the 8 cheap tests passed"},
+		{"six of seven", []string{"--fast", "HEAD"}, []string{"PASSES=1 2 3 4 5 6"}, false, "preflight: 6 of the 7 cheap tests passed"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dir, stubs := t.TempDir(), t.TempDir()
@@ -391,8 +391,8 @@ func TestARedPreflightStartsNoHeavyTest(t *testing.T) {
 		cmd.Dir = dir
 		cmd.Env = []string{"PATH=" + stubs + ":/usr/bin:/bin", "STUBS=" + stubs, "LOG=" + filepath.Join(dir, "log"), "BREAK=none"}
 		out, err := cmd.CombinedOutput()
-		if err != nil || !strings.Contains(string(out), "bin/check --preflight: ok (8 cheap tests") {
-			t.Fatalf("--preflight with eight passes: err=%v\n%s", err, out)
+		if err != nil || !strings.Contains(string(out), "bin/check --preflight: ok (7 cheap tests") {
+			t.Fatalf("--preflight with seven passes: err=%v\n%s", err, out)
 		}
 		if args, _ := os.ReadFile(filepath.Join(dir, "log.args")); strings.Count(string(args), "\n") != 1 {
 			t.Errorf("--preflight ran more than one go test:\n%s", args)

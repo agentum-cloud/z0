@@ -7,10 +7,8 @@ import (
 	"bytes"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
-	"fmt"
 	"io"
 	"os/exec"
-	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
@@ -79,39 +77,11 @@ func TestLayers(t *testing.T) {
 	}
 }
 
-// rootModule is the module of the facade; a module of contrib/ may import its root package and the contract tests of an adapter
-// (storagetest), nothing else of it.
-const rootModule = "github.com/agentum-cloud/z0"
-
-// internalImports returns one line for each import, in a package of a module of its own or its tests, of a package of the root
-// module other than the root package and its own: a module of contrib/ builds on the public face only (Go's internal rule goes by
-// the path, so a contrib module may import internal/ and build; only this test notices).
-func internalImports(pkgs []listedPkg) []string {
-	var bad []string
-	for _, p := range pkgs {
-		for _, list := range [][]string{p.Imports, p.TestImports, p.XTestImports} {
-			for _, imp := range list {
-				if strings.HasPrefix(imp, rootModule+"/") && imp != rootModule+"/storagetest" && imp != rootModule+"/lifecycle" && imp != p.Module.Path && !strings.HasPrefix(imp, p.Module.Path+"/") {
-					bad = append(bad, fmt.Sprintf("package %s imports %s: a module of contrib/ may import only %s, %s/storagetest and %s/lifecycle", p.ImportPath, imp, rootModule, rootModule, rootModule))
-				}
-			}
-		}
+func stderrOf(err error) string {
+	if ee, ok := err.(*exec.ExitError); ok {
+		return "\n" + string(ee.Stderr)
 	}
-	sort.Strings(bad)
-	return bad
-}
-
-// TestContribImportsOnlyTheRoot: no module of contrib/ imports a package of z0 but the root and storagetest.
-func TestContribImportsOnlyTheRoot(t *testing.T) {
-	mods, err := filepath.Glob("../../contrib/*/go.mod")
-	if err != nil || len(mods) == 0 {
-		t.Fatalf("no module in contrib/: %v", err)
-	}
-	for _, m := range mods {
-		if bad := internalImports(listPackages(t, filepath.Dir(m))); len(bad) > 0 {
-			t.Errorf("%s:\n%s", filepath.Dir(m), strings.Join(bad, "\n"))
-		}
-	}
+	return ""
 }
 
 func TestAnImportThatGoesUpOrSidewaysIsFound(t *testing.T) {
