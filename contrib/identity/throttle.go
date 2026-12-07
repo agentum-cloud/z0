@@ -142,7 +142,8 @@ func keyOf(parts ...string) string {
 }
 
 // prune deletes the rows that no window counts any more (the longest is an hour; the wait is two, so a count that began before
-// the delete is not shortened). It runs every period until ctx ends.
+// the delete is not shortened). It runs every period until ctx ends, in SERIALIZABLE transactions of at most pruneBatch rows each, with
+// a short pause after a full one.
 func (t *throttle) prune(ctx context.Context, every time.Duration) {
 	tick := time.NewTicker(every)
 	defer tick.Stop()
@@ -151,8 +152,26 @@ func (t *throttle) prune(ctx context.Context, every time.Duration) {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-			if _, err := t.m.pool.Exec(ctx, `DELETE FROM identity.attempt WHERE at < now() - interval '2 hours'`); err != nil && ctx.Err() == nil {
-				slog.Warn("identity: pruning the attempts failed", "error", err)
+			for full := true; full; {
+				var n int64
+				err := t.m.serializable(ctx, false, func(tx pgx.Tx) error {
+					tag, e := tx.Exec(ctx, `DELETE FROM identity.attempt WHERE id IN (SELECT id FROM identity.attempt WHERE at < now() - interval '2 hours' LIMIT $1)`, pruneBatch)
+					n = tag.RowsAffected()
+					return e
+				})
+				if err != nil {
+					if ctx.Err() == nil {
+						slog.Warn("identity: pruning the attempts failed", "error", err)
+					}
+					break
+				}
+				if full = n == pruneBatch; full {
+					select {
+					case <-ctx.Done():
+						return
+					case <-time.After(prunePause):
+					}
+				}
 			}
 		}
 	}
