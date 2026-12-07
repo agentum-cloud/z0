@@ -54,12 +54,12 @@ The handler's root. `item` lists the resources of the service, each with its `na
 `item` is the relation of RFC 6573: a resource, with its declared `name`. `batch` is the one control of the entry (§6.2).
 
 The entry also links the pages of the service, with the relations of RFC 8631: `service-desc` is the OpenAPI document
-and `service-doc` the explorer. A browser that asks the entry for
+and `service-doc` the explorer (absent when turned off). A browser that asks the entry for
 `text/html` (and not for this type, and not when `application/json` or `application/*` is weighted above it) is sent to `service-doc` with 303.
 
 ### 3.2 Record
 
-The members of the record as the plain API gives them, the system fields included (§4), then:
+The members of the record as the plain API gives them, the system fields included (§4); a field with no value has no member. Then:
 
 ```json
 { "id": "a1fe09b4-12a5-4524-9a1d-07f50be10220", "version": 1,
@@ -100,7 +100,7 @@ and as the answer of `delete` (§6).
                  "search": { "method": "GET", "href": "/tickets", "fields": [ … ] } } }
 ```
 
-`first` is `self` without a cursor; `next` is absent on the last page and its cursor is opaque (valid only for the same filters and sort, and not promised across releases). A page holds `limit`
+`first` is `self` without a cursor; `next` is absent on the last page and its cursor is opaque (valid only for the same filters and sort). A page holds `limit`
 records at most and fewer when they would take over 8 MiB together (at least one); `next` says there are more. The same `first` and
 `next` are in the `Link` header (RFC 8288), `<href>; rel="first"` and `<href>; rel="next"`, of the plain JSON answer too,
 for a client that reads no document; the query keeps its parameters in alphabetical order. Every `_items` entry
@@ -122,7 +122,7 @@ is there only when the actor can **get** the target: the table of the target's r
 for a get. For a record whose edge is empty, or whose target is deleted or hidden from the actor, or for all of them when
 that rule refuses, the member is left out and the answer is the one without `expand`, never an error. At most 4 edges,
 each once; a name that is no edge, a path (`customer.name`), a repeated name and `expand` in plain JSON (which has no
-`_embedded`) are `400` `invalid_query`. The targets of a page are read in one query for each edge. They count in the 8 MiB
+`_embedded`) are `400` `invalid_query`. The targets count in the 8 MiB
 of a page (§3.3): a page with `expand` holds the first records of the page without it, and `next` continues after the last.
 The `ETag` of an answer with `expand` names the source record, for `If-Match`; it does not cover `_embedded`.
 `search` lists `expand` (§6.1) for a resource that has an edge; one record takes it too, with no control.
@@ -134,8 +134,8 @@ Every record has `id` (a UUID), `version` (an integer from 1, one more at every 
 known). They are read-only: a body that holds
 them has them ignored. `_fields` does not list them.
 
-The `id` of a record never changes: one sent with an update is ignored like the others. One exception: a create may
-carry its own `id`, a UUID version 4 in lower case (`_fields` does not list it, the create body of the OpenAPI document does). Any other
+The `id` never changes, but a create may
+carry its own, a UUID version 4 in lower case (`_fields` does not list it, the create body of the OpenAPI document does). Any other
 value is refused with `invalid_id` (400, field `/id`), and an id that is taken, a deleted record's included, with
 `unique_conflict` (409, field `/id`).
 
@@ -154,13 +154,13 @@ value is refused with `invalid_id` (400, field `/id`), and an id that is taken, 
 | `description` | a sentence for people and agents that says what the field is; absent when its author wrote none |
 | `immutable` | present and true for an `Immutable` field: a create sets it and a replace or a patch cannot change it; absent means false |
 | `minimum`, `maximum` | bounds of an `int` |
-| `strict` | true for a `Strict` field: only the moves that name it (`move_field`, §6) change it; absent means false |
-| `precision`, `scale` | of a `decimal`, always there: the digits in all, the digits after the point (may be 0) |
+| `strict` | true for a `Strict` field: only the moves that name it (`move_field`, §6) change it (way back: schema.md, Strict) |
+| `precision`, `scale` | of a `decimal`, always there: digits in all, after the point (0 allowed) |
 | `accept`, `maxSize` | of a `file`, always there: the media types it takes, the most bytes |
-| `label` | the name in words for people; absent when none was written |
-| `title` | true on the one field that names a record to a person; absent otherwise |
+| `label` | words for people; absent when none |
+| `title` | (not JSON Schema's `title`) true on the field that names a record; absent otherwise |
 
-A move's form holds the same entries for its fields.
+`_fields` lists every field, masked ones too: names, labels and descriptions are schema text, no secret, and a mask hides values only. A `title` field may be masked or optional, so a record can lack its title member (use the id). A move's form holds the same entries for its fields.
 
 ### 5.1 Types
 
@@ -187,7 +187,7 @@ In a query string a value is its JSON form as text, as above.
 
 ## 6. Controls
 
-`_controls` maps a name to a control. A control has `method`, `href`, `type` (the body's media type), `headers` (§2.3), `fields` (for a query string) and `high_impact` (`true` on a control that pays, deletes or sends outside) and `move_field` (on a move: the field it changes). The names:
+`_controls` maps a name to a control. A control has `method`, `href`, `type` (the body's media type), `headers` (§2.3), `fields` (for a query string), `high_impact` (`true` on a control that pays, deletes or sends outside) and `move_field` (on a move: the field it changes). The names:
 
 | Name | Method | On | Does | Body | Answer |
 |---|---|---|---|---|---|
@@ -258,8 +258,7 @@ a rule is `invalid_body` (400), and its `detail` names the rule and, as a JSON P
 
 Only the headers a document gives are sent, and the document comes from the server the client asked. A client MUST NOT
 follow a link to another origin with credentials. A control absent for lack of rights is not an authorization: the
-server checks every request. A client learns that a service needs a token from the `WWW-Authenticate` challenge of a 401. A record's `href` holds its id, which is not a secret.
-
+server checks every request. A client learns that a service needs a token from the `WWW-Authenticate` challenge of a 401.
 ## 9. Versioning
 
 Members and control names MAY be added to this type. Nothing is removed and no meaning changes within
