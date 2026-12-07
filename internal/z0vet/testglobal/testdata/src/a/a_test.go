@@ -47,3 +47,17 @@ var guardedUnused int // want `guardedUnused carries a marker`
 //
 // testglobal:serial an external test sets it
 var ExportedMarked int
+
+func TestSetters(t *testing.T) {
+	plain.Set(2) // want `plain is assigned by a test and read by code`
+	ptrBox.Set(1)
+	safeStruct.Set(3)
+	safeWhole = tun{def: 2} // want `safeWhole is assigned by a test and read by code`
+	holder.n.Add(1)
+	mu.Lock()
+	mu.Unlock()
+}
+
+func TestSetterThroughAPointer(t *testing.T) {
+	holderPtr.b.Set(1)
+}

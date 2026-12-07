@@ -55,3 +55,42 @@ func Run() {
 		Exported()
 	}
 }
+
+// box has a setter: a test that calls it changes the variable like an assignment.
+type box struct{ v int }
+
+func (b *box) Set(x int) { b.v = x }
+func (b *box) Get() int  { return b.v }
+
+var plain box
+var ptrBox = &box{}
+
+// Plain is changed through its setter by the external test package.
+var Plain box // want Plain:`readByCode`
+
+// tun is like a seam: its only plain field is set in its literal, the rest is atomic.
+type tun struct {
+	def int
+	n   atomic.Int64
+}
+
+func (t *tun) Set(d int) { t.n.Store(int64(d)) }
+func (t *tun) Get() int {
+	if n := t.n.Load(); n != 0 {
+		return int(n)
+	}
+	return t.def
+}
+
+var safeStruct = tun{def: 1}
+var safeWhole = tun{def: 1}
+var holder struct{ n atomic.Int64 }
+
+func init() {
+	_, _, _, _, _, _ = plain.Get(), ptrBox.Get(), Plain.Get(), safeStruct.Get(), safeWhole.Get(), holder.n.Load()
+}
+
+// holderPtr is a pointer: a setter of what it points to does not change the variable.
+var holderPtr = &struct{ b box }{}
+
+func init() { _ = holderPtr.b.Get() }

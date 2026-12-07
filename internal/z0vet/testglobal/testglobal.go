@@ -10,9 +10,16 @@
 // the comment "testglobal:serial <why>".
 //
 // A change is an assignment (also +=, ++ and --), the address taken (&v), or either of them through a field or an index of the variable
-// (v.f = x, v[k] = x). A change in an init function or in TestMain runs before any test goroutine and is not reported. A variable of
+// (v.f = x, v[k] = x), or a call of a method with a pointer receiver on it (v.Set(x), an implicit &v) unless the receiver is a type of
+// sync or sync/atomic, or a struct of the package none of whose fields is assigned outside a composite literal (a seam of an atomic field
+// and a default). A change in an init function or in TestMain runs before any test goroutine and is not reported. A variable of
 // another package that an external test package (package p_test) changes is reported too: the pass over p records the variables its
-// code reads as a fact. There is no suggested fix: the type of the variable changes at every use, which only its author can do.
+// code reads as a fact.
+//
+// What it does not see: a write through a pointer variable (*p = x); delete(m, k) and copy(s, ...) on a package map or slice; a change
+// that a test makes through a helper that is not a test (SetForTest); a change in a package-level function literal of a test file; and
+// "guarded by mu" is believed (whether the test holds mu is not checked). There is no suggested fix: the type of the variable changes at
+// every use, which only its author can do.
 package testglobal
 
 import (
@@ -58,7 +65,7 @@ func run(pass *analysis.Pass) (any, error) {
 			pass.ExportObjectFact(v, &readByCode{At: pass.Fset.Position(at).String()})
 		}
 	}
-	changed, hasTests := map[*types.Var]bool{}, false
+	changed, hasTests, written := map[*types.Var]bool{}, false, fieldWrites(pass)
 	for _, f := range pass.Files {
 		if !isTest(pass, f) {
 			continue
@@ -70,7 +77,7 @@ func run(pass *analysis.Pass) (any, error) {
 				continue
 			}
 			ast.Inspect(fd, func(n ast.Node) bool {
-				for _, w := range changes(pass, n) {
+				for _, w := range changes(pass, n, written) {
 					changed[w.v] = true
 					report(pass, w, reads, docs)
 				}
@@ -139,8 +146,9 @@ type change struct {
 	pos token.Pos
 }
 
-// changes returns the package-level variables that n itself changes (not what it contains).
-func changes(pass *analysis.Pass, n ast.Node) []change {
+// changes returns the package-level variables that n itself changes (not what it contains): by an assignment, an increment, its address
+// taken, or a call of a method with a pointer receiver on it (an implicit &v), unless the type is safe (see safeType).
+func changes(pass *analysis.Pass, n ast.Node, written map[*types.Var]bool) []change {
 	var targets []ast.Expr
 	switch n := n.(type) {
 	case *ast.AssignStmt:
@@ -153,6 +161,10 @@ func changes(pass *analysis.Pass, n ast.Node) []change {
 		if n.Op == token.AND {
 			targets = []ast.Expr{n.X}
 		}
+	case *ast.CallExpr:
+		if sel, ok := n.Fun.(*ast.SelectorExpr); ok && ptrMethodOnValue(pass, sel) && !viaPointer(pass, sel.X) && !safeType(pass, pass.TypesInfo.TypeOf(sel.X), written) {
+			targets = []ast.Expr{sel.X}
+		}
 	}
 	var out []change
 	for _, e := range targets {
@@ -161,6 +173,121 @@ func changes(pass *analysis.Pass, n ast.Node) []change {
 		}
 	}
 	return out
+}
+
+// ptrMethodOnValue says whether sel.X.f is a method with a pointer receiver called on an addressable value (not on a pointer): the call
+// takes the address of the value.
+func ptrMethodOnValue(pass *analysis.Pass, sel *ast.SelectorExpr) bool {
+	s := pass.TypesInfo.Selections[sel]
+	if s == nil || s.Kind() != types.MethodVal || s.Indirect() {
+		return false
+	}
+	fn, ok := s.Obj().(*types.Func)
+	if !ok {
+		return false
+	}
+	recv := fn.Type().(*types.Signature).Recv()
+	if recv == nil {
+		return false
+	}
+	_, ptr := types.Unalias(recv.Type()).(*types.Pointer)
+	return ptr
+}
+
+// viaPointer says whether the path e from a variable goes through a pointer (p.f where p is a pointer): what is changed then is what the
+// pointer points to, not the variable.
+func viaPointer(pass *analysis.Pass, e ast.Expr) bool {
+	for {
+		switch x := e.(type) {
+		case *ast.ParenExpr:
+			e = x.X
+		case *ast.IndexExpr:
+			e = x.X
+		case *ast.SelectorExpr:
+			if s := pass.TypesInfo.Selections[x]; s != nil && s.Indirect() {
+				return true
+			}
+			e = x.X
+		default:
+			return false
+		}
+	}
+}
+
+// safeType says whether a pointer-receiver method of t changes nothing that a goroutine reading the variable could race with: a type of
+// sync or sync/atomic, or a struct of this package none of whose fields is assigned outside a composite literal (a seam such as
+// {def time.Duration; n atomic.Int64}: def is only set in the literal and n is atomic). A type of another package is not known to be.
+func safeType(pass *analysis.Pass, t types.Type, written map[*types.Var]bool) bool {
+	named, ok := types.Unalias(t).(*types.Named)
+	if !ok || named.Obj().Pkg() == nil {
+		return false
+	}
+	switch named.Obj().Pkg().Path() {
+	case "sync", "sync/atomic":
+		return true
+	}
+	st, ok := named.Underlying().(*types.Struct)
+	if !ok || named.Obj().Pkg() != pass.Pkg {
+		return false
+	}
+	for i := range st.NumFields() {
+		f := st.Field(i)
+		if written[f.Origin()] {
+			return false
+		}
+		// a field that is itself a struct has methods of its own
+		if fn, ok := types.Unalias(f.Type()).(*types.Named); ok && fn.Obj().Pkg() != nil && !safeType(pass, f.Type(), written) {
+			if _, isStruct := fn.Underlying().(*types.Struct); isStruct {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// fieldWrites is the struct fields that a statement of the package assigns, increments or takes the address of, also as part of a longer
+// path (a.b.c = x writes c and b): a composite literal is not one.
+func fieldWrites(pass *analysis.Pass) map[*types.Var]bool {
+	written := map[*types.Var]bool{}
+	mark := func(e ast.Expr) {
+		for {
+			switch x := e.(type) {
+			case *ast.ParenExpr:
+				e = x.X
+			case *ast.IndexExpr:
+				e = x.X
+			case *ast.StarExpr:
+				e = x.X
+			case *ast.SelectorExpr:
+				if f, ok := pass.TypesInfo.Uses[x.Sel].(*types.Var); ok && f.IsField() {
+					written[f.Origin()] = true
+				}
+				e = x.X
+			default:
+				return
+			}
+		}
+	}
+	for _, f := range pass.Files {
+		ast.Inspect(f, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.AssignStmt:
+				if n.Tok != token.DEFINE {
+					for _, e := range n.Lhs {
+						mark(e)
+					}
+				}
+			case *ast.IncDecStmt:
+				mark(n.X)
+			case *ast.UnaryExpr:
+				if n.Op == token.AND {
+					mark(n.X)
+				}
+			}
+			return true
+		})
+	}
+	return written
 }
 
 // root is the package-level variable that e is, or a field or an element of (not what a pointer in it points to).
