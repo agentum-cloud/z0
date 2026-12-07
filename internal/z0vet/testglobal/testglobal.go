@@ -4,7 +4,8 @@
 // Package testglobal reports a package-level variable that a test file changes and that non-test code of the package reads. A goroutine
 // of the code (a driver, a runner) reads it while the next test assigns it: a data race that -race finds only on the run that is unlucky
 // (the test seams flowTap, flowStopped and flowDrives were three red gates). Such a seam must be of a sync/atomic type, or say in a
-// comment which package-level mutex guards it ("guarded by mu").
+// comment which package-level mutex guards it ("guarded by mu"), or, when only the goroutine of the test reads it, carry the comment
+// "testglobal:serial <why>".
 //
 // A change is an assignment (also +=, ++ and --), the address taken (&v), or either of them through a field or an index of the variable
 // (v.f = x, v[k] = x). A change in an init function or in TestMain runs before any test goroutine and is not reported. A variable of
@@ -39,7 +40,12 @@ type readByCode struct{ At string }
 func (*readByCode) AFact()           {}
 func (f *readByCode) String() string { return "readByCode(" + f.At + ")" }
 
-var guardedBy = regexp.MustCompile(`guarded by (\w+)`)
+var (
+	guardedBy = regexp.MustCompile(`guarded by (\w+)`)
+	// serial marks a variable that is read only on the goroutine of the test that sets it (a command table that run reads while the test
+	// waits for it): "testglobal:serial" and the reason, on the declaration. Without a reason it does not count.
+	serial = regexp.MustCompile(`testglobal:serial\s+\S`)
+)
 
 func run(pass *analysis.Pass) (any, error) {
 	reads, docs := scan(pass)
@@ -169,6 +175,9 @@ func root(pass *analysis.Pass, e ast.Expr) *types.Var {
 // names a package-level sync.Mutex or sync.RWMutex of the same package.
 func exempt(pass *analysis.Pass, v *types.Var, doc string) bool {
 	if named, ok := types.Unalias(v.Type()).(*types.Named); ok && named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == "sync/atomic" {
+		return true
+	}
+	if serial.MatchString(doc) {
 		return true
 	}
 	m := guardedBy.FindStringSubmatch(doc)

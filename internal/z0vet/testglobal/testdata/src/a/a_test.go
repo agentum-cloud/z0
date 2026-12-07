@@ -26,7 +26,9 @@ func TestSeams(t *testing.T) {
 	viaOp += 2        // want `viaOp is assigned by a test and read by code`
 	(viaParen) = 3    // want `viaParen is assigned by a test and read by code`
 	onlyTest = 1
-	local := tap // a read of the variable by a test is not a change
+	serialOK = 1
+	serialNoReason = 1 // want `serialNoReason is assigned by a test and read by code`
+	local := tap       // a read of the variable by a test is not a change
 	_ = local
 	t.Cleanup(func() {
 		tap = nil // want `tap is assigned by a test and read by code of its package`

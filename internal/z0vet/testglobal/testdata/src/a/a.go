@@ -24,6 +24,9 @@ var viaInc int
 var viaOp int
 var viaParen int
 
+var serialOK int       // testglobal:serial read only on the goroutine of the test that sets it
+var serialNoReason int // testglobal:serial
+
 var onlyTest int // assigned by tests, read by no code: fine
 var onlyCode int // read here, assigned by no test: fine
 var initOnly int // assigned in an init function of a test: runs before any test
@@ -47,6 +50,7 @@ func Run() {
 	mu.Unlock()
 	_, _, _, _, _, _ = badGuard, viaAddr, viaIndex, viaField, viaInc, viaOp
 	_, _, _, _, _ = viaParen, onlyCode, initOnly, mainOnly, Safe.Load()
+	_, _ = serialOK, serialNoReason
 	if Exported != nil {
 		Exported()
 	}
