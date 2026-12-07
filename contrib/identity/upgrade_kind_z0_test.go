@@ -9,7 +9,7 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-// TestTheDocumentedUpgradeOfTheKeyKind was deleted with the digest column (Secret Digest C2): it applied 20261202000000_identity_key_kind.sql
+// TestTheDocumentedUpgradeOfTheKeyKind was deleted with the digest column: it applied 20261202000000_identity_key_kind.sql
 // to a database that had identity.key_digest, a table the migration 20261220000000 drops, so the file cannot run on the shape the module
 // now makes. Its claims live in TestAKeyMintedBeforeTheDigestColumnStillVerifies (the old key is read with its kind, or as unknown when it
 // had none, and a key without a digest row never verifies).
