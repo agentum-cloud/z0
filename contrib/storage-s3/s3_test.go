@@ -247,12 +247,12 @@ func (c cancelReader) Read([]byte) (int, error) { c.cancel(); return 0, io.EOF }
 // the SDK's own endpoint variables are held to the same rule as Config.Endpoint, and no text of them comes back
 func TestTheSDKEndpointVariablesAreChecked(t *testing.T) {
 	for _, k := range []string{"AWS_ENDPOINT_URL", "AWS_ENDPOINT_URL_S3"} {
-		t.Setenv(k, "http://plain-http.invalid:9000/SECRETPATH")
+		t.Setenv(k, "http://plain-http.invalid:9000/SECRETPATH") //testhygiene:ok New reads the SDK's endpoint variables from the process by design; this is their one test
 		_, err := s3storage.New(t.Context(), s3storage.Config{Bucket: "b"})
 		if err == nil || strings.Contains(err.Error(), "SECRETPATH") || strings.Contains(err.Error(), "plain-http") {
 			t.Errorf("%s: %v", k, err)
 		}
-		t.Setenv(k, "")
+		t.Setenv(k, "") //testhygiene:ok the reset of the variable above
 	}
 }
 

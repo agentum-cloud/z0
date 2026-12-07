@@ -20,7 +20,7 @@ func (*skipCatcher) Helper() {}
 func (c *skipCatcher) Skipf(format string, args ...any) { c.msg = fmt.Sprintf(format, args...) }
 
 func TestNoPostgresHidesThePassword(t *testing.T) {
-	t.Setenv("Z0_REQUIRE_PG", "")
+	t.Setenv("Z0_REQUIRE_PG", "") //testhygiene:ok NoPostgres reads Z0_REQUIRE_PG from the process by design; this is its one test
 	for dsn, want := range map[string]string{
 		"host=h user=z0 password=secret dbname=d":                    "host=h user=z0 password=xxxxx dbname=d",
 		"host=h password = secret dbname=d":                          "host=h password = xxxxx dbname=d",
