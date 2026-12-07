@@ -80,7 +80,7 @@ func (e *flowEngine) handler() Handler {
 		Name: fl.HandlerName,
 		Match: func(ctx context.Context, r Request) []string {
 			switch {
-			case r.Resource == fl.ResRun && (r.Op == OpCreate || r.Move == fl.MoveRetry): // a run is driven when it is made, and again when an operator retries it
+			case r.Resource == fl.ResRun && (r.Op == OpCreate || r.Move == fl.MoveRetry || r.Move == fl.MoveCompensate): // a run is driven when it is made, and again when an operator retries or compensates it
 				return []string{"run"}
 			case r.Resource == fl.ResRun || strings.HasPrefix(r.Resource, "flow_") || r.Resource == fl.ResFlow:
 				return nil // the engine's own resources start nothing and wake nothing
@@ -100,7 +100,7 @@ func (e *flowEngine) handler() Handler {
 			}
 			run := &flowRunner{e: e, ctx: ctx, api: tapped(api), id: ev.RecordID}
 			if ev.Resource == fl.ResRun {
-				if ev.Op != OpCreate && ev.Move != fl.MoveRetry {
+				if ev.Op != OpCreate && ev.Move != fl.MoveRetry && ev.Move != fl.MoveCompensate {
 					return nil
 				}
 				return run.driveSafe()
@@ -364,7 +364,7 @@ func (r *flowRunner) stuck() error {
 	if !ok {
 		return later()
 	}
-	if flowStr(run, "status") != fl.RunRunning {
+	if status := flowStr(run, "status"); status != fl.RunRunning && status != fl.RunCompensating {
 		return nil
 	}
 	return r.settle(tag, fl.RunIncident)
@@ -380,7 +380,8 @@ func (r *flowRunner) drive() error {
 		if !ok {
 			return later()
 		}
-		if flowStr(run, "status") != fl.RunRunning {
+		status := flowStr(run, "status")
+		if status != fl.RunRunning && status != fl.RunCompensating {
 			return nil // ended, paused or an incident: a move of a person wakes it again
 		}
 		if len(model.ViaIDs(principalOf(run).Via)) > fl.MaxChain { // flows that start one another with no end stop here
@@ -399,7 +400,13 @@ func (r *flowRunner) drive() error {
 		if !ok {
 			return later()
 		}
-		if again, err := r.advance(run, tag, ver["definition"], steps, rows); err != nil || !again {
+		next := r.advance
+		if status == fl.RunCompensating {
+			next = func(run map[string]any, tag string, _ any, steps []fl.Step, rows map[string]map[string]any) (bool, error) {
+				return r.undo(run, tag, steps, rows)
+			}
+		}
+		if again, err := next(run, tag, ver["definition"], steps, rows); err != nil || !again {
 			return err
 		}
 	}
@@ -438,7 +445,7 @@ func outcomeOf(row map[string]any, k string) map[string]any {
 // for a step that did not complete (skipped, failed with a code it did not list, or with no row).
 func stepKept(s fl.Step, row map[string]any) (map[string]any, bool) {
 	switch flowStr(row, "status") {
-	case fl.StepCompleted:
+	case fl.StepCompleted, fl.StepCompensated: // a step that was undone still has its outputs: the undo of an earlier step may read them
 		if m := outcomeOf(row, "ok"); m != nil {
 			return m, true
 		}
@@ -517,11 +524,7 @@ func (r *flowRunner) skip(s fl.Step, try int) (bool, error) {
 // makeRow writes the row of a step. A run that no longer runs makes none (the Hook says not_running): the delivery is done, and a move that runs the
 // run again goes on from the rows there are.
 func (r *flowRunner) makeRow(b map[string]any) (bool, error) {
-	code, m, _ := r.do(r.ctx, "POST", "/flow_steps", b)
-	if code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), "not_running") {
-		return false, nil
-	}
-	return bookkeeping(code)
+	return r.makeRowWrite(r.do(r.ctx, "POST", "/flow_steps", b))
 }
 
 // bookkeeping says what an answer of the api to a write of a row means for the delivery: the rows changed (201, or 409 and 412 where another
@@ -597,7 +600,8 @@ func (r *flowRunner) call(run map[string]any, tag string, s fl.Step, row map[str
 		}
 		*v = bound
 	}
-	pr := forCall(principalOf(run), fl.KeyForward, s.ID)
+	kind, node := keyOf(s)
+	pr := forCall(principalOf(run), kind, node)
 	as := WithoutInternal(WithPrincipal(context.WithoutCancel(r.ctx), pr))
 	id, _ := s.Parameters["id"].(string)
 	record := "/" + res.Plural + "/" + url.PathEscape(id)
@@ -651,7 +655,7 @@ func (r *flowRunner) send(as context.Context, op model.Operation, res model.Reso
 		hdr = append(hdr, "If-Match", ifMatch)
 	}
 	if op.Idempotent {
-		hdr = append(hdr, "Idempotency-Key", fmt.Sprintf("%s:%s:%d", r.id, s.ID, try))
+		hdr = append(hdr, "Idempotency-Key", callKey(r.id, s, try))
 	}
 	var body any
 	if op.Body != model.BodyNone {

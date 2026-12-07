@@ -22,7 +22,7 @@ Flows are part of core (Experimental, [stability.md](stability.md)). This page i
 Like every resource they are **closed** until a permission table opens them. The first tables of an app that has owners
 ([policy.md](policy.md), "The first policy") open them: an owner reads, authors and activates flows and versions, starts a run by hand and reads
 runs, steps and waits; nobody writes a step or a wait, and no row opens a move of a run: who may `retry` or `terminate` a run is a row an app
-adds to the table of `flow_runs` (`pause`, `resume` and `compensate` act only from 15.9: do not open them yet). The same tables let
+adds to the table of `flow_runs` (`pause` and `resume` act only from 15.9: do not open them yet). The same tables let
 the engine's own requests through (`$request.internal` with `$request.handler` `z0_flow`), which are its bookkeeping. An app that was started
 before these tables existed has the five closed until it writes them.
 
@@ -48,7 +48,7 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
 - **trigger**: `type` is `<resource>.<operation or move>`; `criteria` reads the record as `$input`; `fields` (for `update` and `patch`)
   starts only when one of them changed. With no trigger only a person starts it. `schedule` and `at` are 15.9.
 - **a call**: `operationId`, `parameters`, `requestBody` (literals, `$input.<field>`, `$steps.<step>.<output>`), `outputs` (the only thing a step
-  keeps and a later step reads: `$response.body#/<field>`), `expect`. `compensate` is accepted and kept; running it is 15.9.
+  keeps and a later step reads: `$response.body#/<field>`), `expect`, and `compensate`, the call that undoes the step ("Compensate" below).
 - **a table**: `evaluate_decision` with the name of a table (its id is fixed when the version is saved). A permission table is asked for
   `record_id` and `action`; a value table for `inputs`, an object whose references are read like parameters. Its outputs are kept as
   `$response.body#/outputs/<name>` and read as text; the step keeps the id of the row that answered and of the version, never the table.
@@ -115,18 +115,43 @@ effect is made once. A refused call is an incident, with the steps already done 
 - **`terminate`** (from `running`, `incident`) ends the run, `terminated`, and undoes nothing. A wait of the run that is still waiting becomes
   `cancelled` in the same transaction, so an approval that comes later wakes nothing. Who may do either is a row of `flow_runs`; the cancel of
   the wait is a step of the move and is judged as it, not by a row of `flow_waits`.
-- **The run's token.** Every call a run makes carries the id of its run and the kind of its key (`forward` for a step, with its key
-  `run:step:try`). The write of the operation it calls reads the row of the run `FOR SHARE` in its own transaction and takes effect only while the
-  run is `running`: a send that is already on its way when `terminate` commits is refused (422, a fault `run_not_running`) and has no effect. The
+- **The run's token.** Every call a run makes carries the id of its run and the kind of its key: `forward` for a step, with its key
+  `run:step:try`, and `undo` for the undo of a step, with its key `run:step:undo:try`. The write of the operation it calls reads the row of the run
+  `FOR SHARE` in its own transaction and takes effect only while the run is `running` (a forward key; also while it is `compensating` and has no
+  plan yet, for the one step that was sent and not answered), or `compensating` with its plan and the step in it (an undo key): a send that is already
+  on its way when `terminate` commits is refused (422, a fault `run_not_running`) and has no effect. The
   refusal is never kept under the `Idempotency-Key`, and a key that already has an answer is replayed before the check, so the step the refusal
   left unknown is sent again, under the same key, if the run is run again. A run that is not there refuses too. The row of a step, and a wait,
   are made only for a run that is running.
 - **A run that the driver cannot go on with** (it panics, or the api refuses a row of the run for a reason no waiting mends) is an incident, written in
   a transaction of its own; the other runs go on.
 
+## Compensate
+
+`compensate` (from `running` and `incident`) undoes what the run did: the `compensate` call of each completed step, last first, then the run is
+`compensated` and each undone step too.
+
+```json
+{"stepId": "reserve", "operationId": "create_reservation", "outputs": {"rid": "$response.body#/id"},
+ "compensate": {"operationId": "delete_reservation", "parameters": {"id": "$steps.reserve.rid"}}}
+```
+
+- **The plan** is made once, by the engine, in one write that reads the rows of the steps: the completed call steps that have a `compensate`,
+  last first (`flow_runs.plan`, with `planned`). A wait is never in it, a step with no `compensate` is not, and a step that was refused or skipped
+  has nothing to undo. The call reads what the step kept (`$steps.<step>.<output>`) and acts as the flow's account for the starter, judged by
+  the tables of the day, like any call.
+- **A step that was sent and has no answer** is not undone blind. Before the plan is made it is sent again under its own key: its kept answer is
+  replayed, or the send lands (a forward key is taken while the run compensates and has no plan), or the api refuses it (then it is never undone).
+  The plan is refused (a fault `step_unknown`) while such a step is left.
+- **Each undo** is a row of `flow_steps` of the node `undo:<step>` and is sent under `run:step:undo:try`, `try` being the run's (the move
+  adds one). The step's own row becomes `compensated` when its undo is completed.
+- **A refused undo** makes the run an `incident` again, and `retry` is refused from then on (the run never goes forward again): `compensate` again
+  goes on with the same plan, with the next try, so the undos already done are not done again.
+- **From a run that waits** the wait becomes `cancelled` in the move's transaction, and the plan holds the steps before it.
+
 ## Not in this release
 
-Undoing a run (`compensate`), `pause` and `resume` as behaviour (the moves exist as status changes of the
-run; do not open them), the `schedule` and `at` triggers and the `deadline` of a wait are 15.9. Waiting for a message that is no record,
+`pause` and `resume` as behaviour (the moves exist as status changes of the run; do not open them), the `schedule` and `at` triggers and the
+`deadline` of a wait are 15.9. Waiting for a message that is no record,
 several records in one step, parallel branches, loops and a step that goes on after a timeout are not planned. z0 follows the execution of a
 subset of BPMN 2.0.2 and does not claim conformance.

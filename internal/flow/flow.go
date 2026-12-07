@@ -40,7 +40,8 @@ const (
 
 // The moves of a run an operator makes that the driver goes on from: it drives the run again after them.
 const (
-	MoveRetry = "retry"
+	MoveRetry      = "retry"
+	MoveCompensate = "compensate"
 )
 
 // The kinds of key a run's token carries (claim key): a forward call (the key run:step:try) and, for compensation, an undo.

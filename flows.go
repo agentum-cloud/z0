@@ -67,6 +67,8 @@ func (flowRun) Fields() []Field {
 		String("node").MaxLen(100).Optional().Comment("The stepId the run is at."),
 		Int("try").Min(1).Default(1).Comment("The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move."),
 		Time("paused_at").Optional().Comment("The database time of the pause; empty when the run is not paused."),
+		Bool("planned").Default(false).Comment("True once the undo plan of a compensation is made; written by the engine."),
+		JSON("plan").Optional().Comment("The stepIds the compensation undoes, in the order it undoes them; written by the engine with planned."),
 	}
 }
 

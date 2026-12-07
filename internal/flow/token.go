@@ -4,6 +4,8 @@
 package flow
 
 import (
+	"slices"
+
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/versionlife"
 )
@@ -28,11 +30,16 @@ func TokenGuard(run, key, node string) model.TxGuard {
 	}
 }
 
-// takes says the run r is in a status that takes a call under a key of this kind for the node: a forward call while it runs.
+// takes says the run r is in a status that takes a call under a key of this kind for the node. A forward call is taken while the run runs and,
+// for the one step that may have been sent and not answered, while it compensates and has no plan yet (it is sent again under its own key
+// before the plan is made, so that no effect is left out of it). An undo call is taken only while the run compensates, for a step of its plan.
 func takes(r map[string]any, key, node string) bool {
+	status, planned := versionlife.Str(r, "status"), r["planned"] == true
 	switch key {
 	case KeyForward:
-		return versionlife.Str(r, "status") == RunRunning
+		return status == RunRunning || status == RunCompensating && !planned
+	case KeyUndo:
+		return status == RunCompensating && planned && slices.Contains(PlanOf(r), node)
 	}
 	return false
 }

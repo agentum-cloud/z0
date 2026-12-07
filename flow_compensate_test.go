@@ -1,0 +1,462 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package z0
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	fl "github.com/agentum-cloud/z0/internal/flow"
+)
+
+// The compensation of a run (docs/flow.md, "Compensate"): the calls that undo what the run did, last first, under their own keys.
+
+// reserve is a call step that makes a refund of the amount and undoes it by deleting it; its output is the id of the refund.
+func reserve(id string, amount int) string {
+	return `{"stepId":"` + id + `","operationId":"create_refund","requestBody":{"amount":` + strconv.Itoa(amount) + `},"outputs":{"rid":"$response.body#/id"},` +
+		`"compensate":{"operationId":"delete_refund","parameters":{"id":"$steps.` + id + `.rid"}}}`
+}
+
+// paidRefund makes a refund and pays it, so that a step that pays it again is refused.
+func (w *flowWorld) paidRefund() string {
+	w.t.Helper()
+	id := w.make("/refunds", `{"amount":99}`)
+	w.pay(id)
+	return id
+}
+
+// refused is the step that fails: it pays a refund that is paid already.
+func refused(paid string) string {
+	return `{"stepId":"boom","operationId":"pay_refund","parameters":{"id":"` + paid + `"}}`
+}
+
+// undoCall is one DELETE the driver sent: the refund and the Idempotency-Key.
+type undoCall struct{ id, key string }
+
+// tapDeletes notes every DELETE of a refund the driver sends, in order, and refuses them with 422 until the returned function is called.
+func tapDeletes(t *testing.T, refuse bool) (calls func() []undoCall, allow func()) {
+	var mu sync.Mutex
+	var got []undoCall
+	tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
+		if r.Method != "DELETE" || !strings.HasPrefix(r.URL.Path, "/refunds/") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		mu.Lock()
+		got = append(got, undoCall{strings.TrimPrefix(r.URL.Path, "/refunds/"), r.Header.Get("Idempotency-Key")})
+		no := refuse
+		mu.Unlock()
+		if no {
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_, _ = w.Write([]byte(`{"code":"nope"}`))
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+	return func() []undoCall { mu.Lock(); defer mu.Unlock(); return slices.Clone(got) }, func() { mu.Lock(); refuse = false; mu.Unlock() }
+}
+
+// outputOf is the id a step kept as its output rid.
+func (w *flowWorld) outputOf(run, node string) string {
+	rows := w.stepRows(run, node)
+	b, _ := json.Marshal(rows[len(rows)-1]["outcome"])
+	var o struct{ Ok struct{ Rid string } }
+	_ = json.Unmarshal(b, &o)
+	return o.Ok.Rid
+}
+
+// incidentAfter starts a run of steps (a refused step is last) and waits for it to be an incident.
+func (w *flowWorld) incidentAfter(steps ...string) string {
+	w.t.Helper()
+	paid := w.paidRefund()
+	fid, vid := w.flow("undo", defOf(append(steps, refused(paid))...))
+	w.rows(fid)
+	run := w.start(fid, vid, "bob", "", "k1")
+	if got := w.ends(run); got != fl.RunIncident {
+		w.t.Fatalf("%s: %v", got, w.steps(run))
+	}
+	return run
+}
+
+func (w *flowWorld) until(run, status string) {
+	w.t.Helper()
+	eventually(w.t, "the run is "+status, func() bool { return w.run(run)["status"] == status })
+}
+
+// liveRefunds are the refunds that are not deleted, by amount.
+func (w *flowWorld) liveRefunds(amount float64) (n int) {
+	for _, r := range w.refunds() {
+		if r["amount"] == amount {
+			n++
+		}
+	}
+	return n
+}
+
+// TestCompensateReverseOrder: compensate calls the undo of each completed step, last first, and ends compensated: every undone step is compensated, its
+// undo has a row of its own, and what the steps made is gone. A step that was refused has nothing to undo.
+func TestCompensateReverseOrder(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		calls, _ := tapDeletes(t, false)
+		w := newFlowWorld(t, mk)
+		run := w.incidentAfter(reserve("a", 1), reserve("b", 2))
+		a, b := w.outputOf(run, "a"), w.outputOf(run, "b")
+		if code := w.move(run, "compensate"); code != 200 {
+			t.Fatalf("compensate: %d", code)
+		}
+		w.until(run, fl.RunCompensated)
+		got := calls()
+		if len(got) != 2 || got[0].id != b || got[1].id != a {
+			t.Fatalf("the undos went %v, want %s then %s", got, b, a)
+		}
+		for _, n := range []string{"a", "b"} {
+			if rows := w.stepRows(run, n); len(rows) != 1 || rows[0]["status"] != fl.StepCompensated {
+				t.Errorf("step %s: %v", n, rows)
+			}
+			if rows := w.stepRows(run, "undo:"+n); len(rows) != 1 || rows[0]["status"] != fl.StepCompleted {
+				t.Errorf("undo of %s: %v", n, rows)
+			}
+		}
+		if rows := w.stepRows(run, "boom"); len(rows) != 1 || rows[0]["status"] != fl.StepFailed {
+			t.Errorf("the refused step: %v", rows)
+		}
+		if w.liveRefunds(1)+w.liveRefunds(2) != 0 {
+			t.Errorf("the refunds the steps made are still there: %v", w.refunds())
+		}
+	})
+}
+
+// TestUndoKey: the undo of a step is sent under run:step:undo:try, a key of its own (try is the run's, which the compensate move raised), so it never
+// meets the key of the step's own call.
+func TestUndoKey(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		calls, _ := tapDeletes(t, false)
+		w := newFlowWorld(t, mk)
+		run := w.incidentAfter(reserve("a", 1))
+		w.move(run, "compensate")
+		w.until(run, fl.RunCompensated)
+		got := calls()
+		if len(got) != 1 || got[0].key != run+":a:undo:2" {
+			t.Fatalf("the undo went %v, want the key %s:a:undo:2", got, run)
+		}
+		if rows := w.stepRows(run, "undo:a"); len(rows) != 1 || rows[0]["try"] != float64(2) {
+			t.Errorf("the row of the undo: %v", rows)
+		}
+	})
+}
+
+// TestCompensateResolvesUnknownFirst: a step that was sent and has no answer (its effect landed, the answer was lost) is sent again under its own key
+// before the plan is made, never undone blind: the stored answer is replayed, the step completes with its output, and its undo is the first of the plan.
+func TestCompensateResolvesUnknownFirst(t *testing.T) {
+	for _, landed := range []bool{true, false} { // the effect landed and the answer was lost, or the send never arrived
+		t.Run("landed "+strconv.FormatBool(landed), func(t *testing.T) {
+			onBothStores(t, func(t *testing.T, mk appMaker) {
+				var mu sync.Mutex
+				var keys []string
+				lost := false
+				calls, _ := tapDeletes(t, false)
+				inner := flowTap
+				tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
+					if r.Method != "POST" || r.URL.Path != "/refunds" {
+						inner(next).ServeHTTP(w, r)
+						return
+					}
+					mu.Lock()
+					keys = append(keys, r.Header.Get("Idempotency-Key"))
+					first := !lost
+					lost = true
+					mu.Unlock()
+					if first {
+						if landed {
+							next.ServeHTTP(httptest.NewRecorder(), r)
+						}
+						w.WriteHeader(http.StatusServiceUnavailable)
+						return
+					}
+					next.ServeHTTP(w, r)
+				})
+				w := newFlowWorld(t, mk)
+				fid, vid := w.flow("undo", defOf(reserve("a", 1)))
+				w.rows(fid)
+				run := w.start(fid, vid, "bob", "", "k1")
+				eventually(t, "the step is sent and unknown", func() bool {
+					rows := w.stepRows(run, "a")
+					mu.Lock()
+					defer mu.Unlock()
+					return len(rows) == 1 && rows[0]["outcome"] == nil && len(keys) == 1
+				})
+				if code := w.move(run, "compensate"); code != 200 {
+					t.Fatalf("compensate: %d", code)
+				}
+				w.until(run, fl.RunCompensated)
+				mu.Lock()
+				if len(keys) != 2 || keys[0] != keys[1] || keys[0] != run+":a:1" {
+					t.Errorf("the step was sent under %v", keys)
+				}
+				mu.Unlock()
+				got := calls()
+				if len(got) != 1 || got[0].id != w.outputOf(run, "a") || w.liveRefunds(1) != 0 {
+					t.Errorf("the undo %v of the refund the resent step answered with, refunds %v", got, w.refunds())
+				}
+				if plan := w.run(run)["plan"]; !reflect.DeepEqual(plan, []any{"a"}) {
+					t.Errorf("the plan %v", plan)
+				}
+			})
+		})
+	}
+}
+
+// TestRefusedUndoIsIncident: an undo the api refuses makes the run an incident again, with its plan; retry never goes forward from there; compensate
+// again goes on from the plan as the next try (a new key), the step already undone stays undone, and the run ends compensated.
+func TestRefusedUndoIsIncident(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		calls, allow := tapDeletes(t, true)
+		w := newFlowWorld(t, mk)
+		run := w.incidentAfter(reserve("a", 1), reserve("b", 2))
+		w.move(run, "compensate")
+		w.until(run, fl.RunIncident)
+		if r := w.run(run); r["planned"] != true || !reflect.DeepEqual(r["plan"], []any{"b", "a"}) {
+			t.Fatalf("the plan %v %v", r["planned"], r["plan"])
+		}
+		if rows := w.stepRows(run, "undo:b"); len(rows) != 1 || rows[0]["status"] != fl.StepFailed || w.stepRows(run, "undo:a") != nil {
+			t.Fatalf("the refused undo: %v", rows)
+		}
+		if code := w.move(run, "retry"); code < 400 || code >= 500 {
+			t.Errorf("retry after the plan: %d, want a refusal", code)
+		}
+		allow()
+		if code := w.move(run, "compensate"); code != 200 {
+			t.Fatalf("compensate again: %d", code)
+		}
+		w.until(run, fl.RunCompensated)
+		var keys []string
+		for _, c := range calls() {
+			keys = append(keys, c.key)
+		}
+		if want := []string{run + ":b:undo:2", run + ":b:undo:3", run + ":a:undo:3"}; !slices.Equal(keys, want) {
+			t.Errorf("the undos went under %v, want %v", keys, want)
+		}
+		if rows := w.stepRows(run, "undo:b"); len(rows) != 2 || rows[0]["status"] != fl.StepFailed || rows[1]["status"] != fl.StepCompleted {
+			t.Errorf("the rows of the undo of b: %v", rows)
+		}
+		if w.liveRefunds(1)+w.liveRefunds(2) != 0 {
+			t.Errorf("refunds are left: %v", w.refunds())
+		}
+	})
+}
+
+// flowAcrossWait is a flow of the trial scenario 17: reserve, wait for the refund of the input to be paid, then a step the api refuses.
+func flowAcrossWait(w *flowWorld, extra ...string) (rec, run string) {
+	paid := w.paidRefund()
+	steps := append([]string{reserve("reserve", 1)}, extra...)
+	steps = append(steps, `{"stepId":"approval","wait":{"record":{"resource":"refund","id":"$input.id"},"until":`+paidUntil+`,"timeout":"1h"}}`, refused(paid))
+	rec = w.refund(`{"amount":100}`)
+	_, run = w.waitOn(`{"trigger":{"type":"refund.patch"},"steps":[`+strings.Join(steps, ",")+`]}`, rec)
+	return rec, run
+}
+
+// TestCompensateAcrossWait (scenario 17): reserve, wait for the payment, the shipment is refused, compensate: the reservation is released once. The
+// wait is not undone and is not in the plan.
+func TestCompensateAcrossWait(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		quickPoll(t)
+		calls, _ := tapDeletes(t, false)
+		w := newFlowWorld(t, mk)
+		rec, run := flowAcrossWait(w)
+		eventually(t, "the run waits", func() bool { return w.waitStatus(run) == fl.WaitWaiting })
+		w.pay(rec)
+		w.until(run, fl.RunIncident) // the step after the wait is refused
+		if code := w.move(run, "compensate"); code != 200 {
+			t.Fatalf("compensate: %d", code)
+		}
+		w.until(run, fl.RunCompensated)
+		if got := calls(); len(got) != 1 || got[0].id != w.outputOf(run, "reserve") || w.liveRefunds(1) != 0 {
+			t.Errorf("the reservation was released %v times: %v", got, w.refunds())
+		}
+		if plan := w.run(run)["plan"]; !reflect.DeepEqual(plan, []any{"reserve"}) || w.waitStatus(run) != fl.WaitMatched {
+			t.Errorf("the plan %v, the wait %v", plan, w.waitStatus(run))
+		}
+	})
+}
+
+// TestCompensateWhileWaiting: compensate of a run that waits cancels its wait in the same write and undoes the steps before it; an approval that comes
+// later wakes nothing. A step with no `compensate` call is not in the plan.
+func TestCompensateWhileWaiting(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		quickPoll(t)
+		calls, _ := tapDeletes(t, false)
+		w := newFlowWorld(t, mk)
+		rec, run := flowAcrossWait(w, `{"stepId":"plain","operationId":"create_refund","requestBody":{"amount":3}}`)
+		eventually(t, "the run waits", func() bool { return w.waitStatus(run) == fl.WaitWaiting })
+		if code := w.move(run, "compensate"); code != 200 {
+			t.Fatalf("compensate: %d", code)
+		}
+		if ws := w.waitStatus(run); ws != fl.WaitCancelled {
+			t.Fatalf("the wait is %v", ws)
+		}
+		w.until(run, fl.RunCompensated)
+		w.pay(rec)
+		time.Sleep(500 * time.Millisecond)
+		if got := w.run(run)["status"]; got != fl.RunCompensated || w.waitStatus(run) != fl.WaitCancelled || len(w.stepRows(run, "boom")) != 0 {
+			t.Errorf("a later approval changed the run %v, its wait %v", got, w.waitStatus(run))
+		}
+		if plan := w.run(run)["plan"]; !reflect.DeepEqual(plan, []any{"reserve"}) || len(calls()) != 1 || w.liveRefunds(3) != 1 || w.liveRefunds(1) != 0 {
+			t.Errorf("the plan %v, the undos %v, refunds %v", plan, calls(), w.refunds())
+		}
+	})
+}
+
+// TestWaitNeverInUndoPlan: the plan holds the completed steps that have an undo call and nothing else: not the wait, not a step with no `compensate`,
+// not a step that was refused.
+func TestWaitNeverInUndoPlan(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		quickPoll(t)
+		w := newFlowWorld(t, mk)
+		rec, run := flowAcrossWait(w, `{"stepId":"plain","operationId":"create_refund","requestBody":{"amount":3}}`)
+		eventually(t, "the run waits", func() bool { return w.waitStatus(run) == fl.WaitWaiting })
+		w.pay(rec)
+		w.until(run, fl.RunIncident)
+		w.move(run, "compensate")
+		w.until(run, fl.RunCompensated)
+		if plan := w.run(run)["plan"]; !reflect.DeepEqual(plan, []any{"reserve"}) {
+			t.Errorf("the plan %v holds more than the reservation (the wait, a step with no undo, the refused step)", plan)
+		}
+		if rows := w.stepRows(run, "undo:approval"); len(rows) != 0 {
+			t.Errorf("the wait was undone: %v", rows)
+		}
+	})
+}
+
+// TestLateForwardAfterPlanRefused: a forward call that meets a run whose plan is made is refused and makes nothing (that no refusal is kept under its
+// key is TestRefusalNotStored); so is the token of an undo while the run runs, and the undo of a step that is not in the plan.
+func TestLateForwardAfterPlanRefused(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		held, release := make(chan struct{}), make(chan struct{})
+		var once sync.Once
+		tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
+			if r.Method == "DELETE" {
+				once.Do(func() { close(held); <-release })
+			}
+			next.ServeHTTP(w, r)
+		})
+		w := newFlowWorld(t, mk)
+		fid, vid := w.flow("hold", defOf(`{"stepId":"hold","delay":"1h"}`))
+		w.rows(fid)
+		live := w.start(fid, vid, "bob", recA, "live")
+		send := func(run, key, node string) (int, string) {
+			code, _, b := apiReq(runCtx(w, fid, run, key, node), w.app.engineAPI, "POST", "/refunds", `{"amount":41}`)
+			return code, b
+		}
+		if code, b := send(live, fl.KeyUndo, "a"); code != 422 || !strings.Contains(b, "run_not_running") {
+			t.Fatalf("an undo key while the run runs: %d %s", code, b)
+		}
+		// a run that compensates with its plan, held at its first undo
+		run := w.incidentAfter(reserve("a", 1))
+		w.move(run, "compensate")
+		select {
+		case <-held:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the undo was not sent")
+		}
+		for _, c := range []struct{ key, node string }{{fl.KeyForward, "zzz"}, {fl.KeyUndo, "zzz"}} { // the plan is made: no forward call, no undo of a step it has not
+			if code, b := send(run, c.key, c.node); code != 422 || !strings.Contains(b, "run_not_running") {
+				t.Errorf("%s of %s while the plan is made: %d %s", c.key, c.node, code, b)
+			}
+		}
+		close(release)
+		w.until(run, fl.RunCompensated)
+		if w.liveRefunds(41) != 0 {
+			t.Errorf("a refused token made a refund: %v", w.refunds())
+		}
+	})
+}
+
+// Parked is a resource whose create can be held inside its transaction, to see what the transaction of an operation keeps from the run.
+type Parked struct{ Schema }
+
+func (Parked) Fields() []Field { return []Field{String("note").MaxLen(20).Default("")} }
+
+// ledgerHold, while set, makes the create of a ledger whose note is "hold" wait inside its transaction: it says it is there and waits to be let go.
+var ledgerHold struct {
+	sync.Mutex
+	in, out chan struct{}
+}
+
+func (Parked) Hook() Hook {
+	return func(_ context.Context, req Request, rec map[string]any) error {
+		if req.Op == OpCreate && rec["note"] == "hold" {
+			ledgerHold.Lock()
+			in, out := ledgerHold.in, ledgerHold.out
+			ledgerHold.Unlock()
+			if in != nil {
+				close(in)
+				<-out
+			}
+		}
+		return nil
+	}
+}
+
+func init() { rowsOf[reflect.TypeOf(Parked{})] = "[" + allowRow + "]" }
+
+// TestForShareOrdersPlan: a call in flight holds its run FOR SHARE until it commits, so a compensate that commits meanwhile waits for it (PostgreSQL;
+// the memory store has one writer), and the plan, made after, sees the answer of that call: the step is completed and its undo is the plan. Nothing the
+// call made is left out of the plan.
+func TestForShareOrdersPlan(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		in, out := make(chan struct{}), make(chan struct{})
+		ledgerHold.Lock()
+		ledgerHold.in, ledgerHold.out = in, out
+		ledgerHold.Unlock()
+		t.Cleanup(func() { ledgerHold.Lock(); ledgerHold.in = nil; ledgerHold.Unlock() })
+		a, ts := mk(t, []Interface{Parked{}}, owned, withOpenFlowRules(), asAnnUnlessOwner)
+		w := &flowWorld{t: t, app: a, base: ts.URL}
+		fid, vid := w.flow("ledger", defOf(`{"stepId":"lg","operationId":"create_parked","requestBody":{"note":"hold"},"outputs":{"rid":"$response.body#/id"},`+
+			`"compensate":{"operationId":"delete_parked","parameters":{"id":"$steps.lg.rid"}}}`))
+		activate(t, a, "", Parked{}, refundRows(fid))
+		run := w.start(fid, vid, "bob", "", "k1")
+		select {
+		case <-in:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the call did not reach its transaction")
+		}
+		done := make(chan int, 1)
+		go func() { done <- w.move(run, "compensate") }()
+		var code int
+		blocked := false
+		select {
+		case code = <-done:
+		case <-time.After(700 * time.Millisecond):
+			blocked = true
+		}
+		if strings.HasSuffix(t.Name(), "postgres") && !blocked {
+			t.Errorf("the compensate did not wait for the call that reads the run")
+		}
+		close(out)
+		if blocked {
+			code = <-done
+		}
+		if code != 200 {
+			t.Fatalf("compensate: %d", code)
+		}
+		w.until(run, fl.RunCompensated)
+		if rows := w.stepRows(run, "lg"); len(rows) != 1 || rows[0]["status"] != fl.StepCompensated {
+			t.Errorf("the step the call made: %v", rows)
+		}
+		_, page := w.call("GET", "/parkeds", "")
+		if items, _ := page["items"].([]any); len(items) != 0 {
+			t.Errorf("the ledger the call made was not undone: %v", items)
+		}
+	})
+}

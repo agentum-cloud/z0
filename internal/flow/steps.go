@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/agentum-cloud/z0/internal/condition"
@@ -28,7 +29,19 @@ type Step struct {
 	When, End  *condition.Node   // judged three-valued on the input and the steps completed before (End: with the step's own outputs too)
 	Expect     []string          // the codes of a refusal that is a normal outcome of the step
 	Wait       *WaitFor          // set for a wait step
+	Undo       *Undo             // the call that undoes a completed call step, when the step has one
 }
+
+// Undo is the `compensate` call of a step: the operation, its path parameters and its body, as for a call (the references read the step's own outputs
+// and those of the steps before it).
+type Undo struct {
+	Operation  string
+	Parameters map[string]any
+	Body       map[string]any
+}
+
+// UndoPrefix starts the node of the row of a step's undo: "undo:<stepId>".
+const UndoPrefix = "undo:"
 
 // WaitFor is the wait of a step: the resource of the record waited for, the reference to its id, the condition on its fields (as parsed and as
 // stored, to be copied into the wait row) and the timeout, zero for the setting's default.
@@ -105,6 +118,12 @@ func StepsOf(def any) ([]Step, error) {
 		}
 		s.Parameters, _ = o["parameters"].(map[string]any)
 		s.Body, _ = o["requestBody"].(map[string]any)
+		if c, ok := o["compensate"].(map[string]any); ok {
+			u := &Undo{Operation: versionlife.Str(c, "operationId")}
+			u.Parameters, _ = c["parameters"].(map[string]any)
+			u.Body, _ = c["requestBody"].(map[string]any)
+			s.Undo = u
+		}
 		if outs, ok := o["outputs"].(map[string]any); ok {
 			s.Outputs = map[string]string{}
 			for name, src := range outs {
@@ -148,7 +167,10 @@ func stepHook(mayCreate hook) hook {
 				return model.FieldError{Field: "/status", Code: "bad_step", Detail: "a step starts active with no answer, skipped, or the end of a wait"}
 			}
 			// the row of a step is made when it may send: a run that does not run makes none (a stop that commits between the settle of a wait and the
-			// row, or a pause, leaves the step unmade)
+			// row, or a pause, leaves the step unmade); the row of an undo is made for a step of the plan of a run that compensates
+			if step, undo := strings.CutPrefix(versionlife.Str(rec, "node"), UndoPrefix); undo {
+				return undoStep(ctx, versionlife.Str(rec, "flow_run_id"), step)
+			}
 			if _, err := runOf(ctx, versionlife.Str(rec, "flow_run_id")); err != nil {
 				return err
 			}
@@ -157,6 +179,13 @@ func stepHook(mayCreate hook) hook {
 				if !versionlife.SameJSON(req.Old[k], rec[k]) {
 					return errors.New(k + ": a step keeps its run, node and try")
 				}
+			}
+			if req.Old["status"] == StepCompleted && rec["status"] == StepCompensated && versionlife.SameJSON(req.Old["outcome"], rec["outcome"]) { // undone
+				run, found, err := model.ReaderFrom(ctx).Get(ResRun, versionlife.Str(req.Old, "flow_run_id"))
+				if err != nil || found && versionlife.Str(run, "status") == RunCompensating {
+					return err
+				}
+				return model.FieldError{Field: "/status", Code: "not_running", Detail: "a step is undone by a run that compensates"}
 			}
 			if req.Old["outcome"] != nil {
 				return model.FieldError{Field: "/outcome", Code: "answered", Detail: "a step has its answer: it is written once"}

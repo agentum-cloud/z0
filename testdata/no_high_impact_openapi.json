@@ -938,6 +938,15 @@
             "format": "date-time",
             "type": "string"
           },
+          "plan": {
+            "description": "The stepIds the compensation undoes, in the order it undoes them; written by the engine with planned. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
+            "x-z0-kind": "json"
+          },
+          "planned": {
+            "default": false,
+            "description": "True once the undo plan of a compensation is made; written by the engine.",
+            "type": "boolean"
+          },
           "record_id": {
             "description": "The record that started the run, empty for a schedule; written by the engine.",
             "maxLength": 36,
@@ -998,7 +1007,8 @@
         "required": [
           "one_per_record",
           "status",
-          "try"
+          "try",
+          "planned"
         ],
         "type": "object"
       },
@@ -1066,6 +1076,15 @@
             "format": "date-time",
             "type": "string"
           },
+          "plan": {
+            "description": "The stepIds the compensation undoes, in the order it undoes them; written by the engine with planned. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
+            "x-z0-kind": "json"
+          },
+          "planned": {
+            "default": false,
+            "description": "True once the undo plan of a compensation is made; written by the engine.",
+            "type": "boolean"
+          },
           "record_id": {
             "description": "The record that started the run, empty for a schedule; written by the engine.",
             "maxLength": 36,
@@ -1126,7 +1145,8 @@
         "required": [
           "one_per_record",
           "status",
-          "try"
+          "try",
+          "planned"
         ],
         "type": "object"
       },
@@ -1173,6 +1193,17 @@
             "format": "date-time",
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "plan": {
+            "description": "The stepIds the compensation undoes, in the order it undoes them; written by the engine with planned. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
+            "x-z0-kind": "json"
+          },
+          "planned": {
+            "description": "True once the undo plan of a compensation is made; written by the engine.",
+            "type": [
+              "boolean",
               "null"
             ]
           },

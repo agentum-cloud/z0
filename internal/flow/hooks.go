@@ -109,7 +109,7 @@ func engineOnly(mayCreate hook) hook {
 
 // runServer are the fields of a run that no client writes, not even with a move: the move changes the status and nothing else (and the try, for
 // the moves that say so: moveRun).
-var runServer = []string{"flow_id", "flow_version_id", "input", "started_by", "started_via", "trigger_key", "record_id", "one_per_record", "node", "paused_at"}
+var runServer = []string{"flow_id", "flow_version_id", "input", "started_by", "started_via", "trigger_key", "record_id", "one_per_record", "node", "paused_at", "planned", "plan"}
 
 // intOf reads a stored whole number.
 func intOf(v any) int64 {
@@ -134,13 +134,19 @@ func ended(status string) bool {
 
 // engineMove is the engine's own change of a run: no status leaves one that ended (a stop is final whoever writes after it), and the try is written
 // by the retry move alone.
-func engineMove(req model.Request, rec map[string]any) error {
+func engineMove(ctx context.Context, req model.Request, rec map[string]any) error {
 	from := versionlife.Str(req.Old, "status")
 	if ended(from) && rec["status"] != req.Old["status"] {
 		return model.FieldError{Field: "/status", Code: "ended", Detail: "a run that is over does not change"}
 	}
 	if intOf(req.Old["try"]) != intOf(rec["try"]) {
-		return model.FieldError{Field: "/try", Code: "server_field", Detail: "written by the retry move"}
+		return model.FieldError{Field: "/try", Code: "server_field", Detail: "written by the retry and compensate moves"}
+	}
+	switch {
+	case rec["planned"] == true && req.Old["planned"] != true: // the plan is made once, by the Hook, in the transaction that sets it
+		return planning(ctx, req, rec)
+	case rec["planned"] != req.Old["planned"] || !versionlife.SameJSON(rec["plan"], req.Old["plan"]):
+		return model.FieldError{Field: "/planned", Code: "server_field", Detail: "the plan is made once and does not change"}
 	}
 	return nil
 }
@@ -149,13 +155,20 @@ func engineMove(req model.Request, rec map[string]any) error {
 // terminate and compensate cancel the waits of the run in the same transaction (a write of the Hook, judged as a step of the move), and no other
 // move changes the try.
 func moveRun(ctx context.Context, req model.Request, rec map[string]any) error {
-	switch try := intOf(req.Old["try"]); req.Move {
-	case "retry":
-		rec["try"] = json.Number(strconv.FormatInt(try+1, 10)) // a whole number in the Record form
+	next := json.Number(strconv.FormatInt(intOf(req.Old["try"])+1, 10)) // a whole number in the Record form
+	switch req.Move {
+	case MoveRetry:
+		if req.Old["planned"] == true {
+			return model.FieldError{Field: "/status", Code: "compensating", Detail: "a run that began to compensate goes on by compensate, never forward"}
+		}
+		rec["try"] = next
+	case MoveCompensate:
+		rec["try"] = next
+		return cancelWaits(ctx, versionlife.Str(req.Old, "id"))
 	case "terminate":
 		return cancelWaits(ctx, versionlife.Str(req.Old, "id"))
 	}
-	if intOf(rec["try"]) != intOf(req.Old["try"]) && req.Move != "retry" {
+	if intOf(rec["try"]) != intOf(req.Old["try"]) && req.Move != MoveRetry && req.Move != MoveCompensate {
 		return model.FieldError{Field: "/try", Code: "server_field", Detail: "written by the retry move"}
 	}
 	return nil
@@ -182,7 +195,7 @@ func runHook(mayCreate hook, ops Ops, read ReadAs) hook {
 	return func(ctx context.Context, req model.Request, rec map[string]any) error {
 		if isEngine(req) {
 			if req.Op != model.OpCreate {
-				return engineMove(req, rec)
+				return engineMove(ctx, req, rec)
 			}
 			// the option is the flow's as this transaction reads it, never what the engine's body says: the owner may turn it on between the
 			// engine's read of the flow and this insert, and a run that did not ask for it must not go live while the option is on

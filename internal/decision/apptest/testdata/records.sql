@@ -239,6 +239,8 @@ CREATE TABLE "flow_runs" (
   "node" text NULL,
   "try" bigint NOT NULL,
   "paused_at" timestamptz NULL,
+  "planned" boolean NOT NULL,
+  "plan" jsonb NULL,
   "flow_id" uuid NULL,
   "flow_version_id" uuid NULL,
   PRIMARY KEY ("id"),

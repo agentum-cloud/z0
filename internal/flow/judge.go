@@ -25,6 +25,8 @@ const (
 	WhyEnd   = "end"
 	// WhyChain: the run acts through more accounts than MaxChain (a flow that starts a flow that starts the first again, with no end).
 	WhyChain = "chain"
+	// WhyUndo: the undo of a step was refused: the compensation stops, and `compensate` again goes on with the plan.
+	WhyUndo = "undo"
 )
 
 // MaxChain is the most ids a run's Via holds: the people and agents behind its starter and the flows between them. A run that would hold more is
