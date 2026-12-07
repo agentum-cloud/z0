@@ -129,6 +129,23 @@ effect is made once. A refused call is an incident, with the steps already done 
 - **A run that the driver cannot go on with** (it panics, or the api refuses a row of the run for a reason no waiting mends) is an incident, written in
   a transaction of its own; the other runs go on.
 
+## Pause and resume
+
+- **`pause`** (from `running` only) stops a run where it is: the driver sends nothing and settles nothing for a paused run, and no row of a step
+  is made. **`resume`** (from `paused` only) drives it on from the rows: one outbox row, and the step the run was at is done as if the run had
+  never stopped. A move from a state the move does not take is a 422 `hook_refused` whose fault names the state ("a run that is running cannot
+  be resumed"), after the table has been asked: a caller no row admits learns nothing of the run's state.
+- Each move is named by rows of `flow_runs`, **and a move needs a `patch` row as well**: the Hook of the move writes `paused_at` (the database's
+  time of the pause, cleared by `resume`), and a write that is no move of the run is judged by the `patch` row. A `patch` row does not let a
+  person change `status`, `try`, `plan`, `planned`, `undoing` or `paused_at` directly: only the engine writes them, and a body sent with
+  `pause` is ignored.
+- **A pause keeps the stored end of a wait**, of either kind: a long pause can settle `timeout` at resume, and `retry` then waits again with
+  a new deadline. Nothing freezes.
+- **A step in flight.** A call whose row was made just before the pause commits stays `active` and is not sent while the run is paused. A
+  pause longer than the window its key is remembered in (23 hours) makes it `outcome_unknown` at resume, and then only `terminate` applies
+  (`compensate` and `retry` are refused for an unknown outcome). A step answer that was already on its way when the run was paused is still
+  recorded; the next step is never started.
+
 ## Compensate
 
 `compensate` (from `running`, `paused` and `incident`) undoes what the run did: the `compensate` call of each completed step, last first, then the run is
