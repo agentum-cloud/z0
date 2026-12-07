@@ -422,7 +422,7 @@ func TestACodeIsOfOneClientAndDiesWithTheGrantAndTheUser_Spec_RFC6749_4_1_3(t *t
 			exec(t, pool, `UPDATE identity.token SET expires_at = now() - interval '1 second' WHERE kind = 'code'`)
 		},
 		"grant revoked": func(string) {
-			if found, err := m.RevokeGrant(context.Background(), uid, c.id); err != nil || !found {
+			if found, err := m.RevokeGrant(appCtx(m), uid, c.id); err != nil || !found {
 				t.Fatal(found, err)
 			}
 		},
@@ -839,7 +839,7 @@ func TestARefreshIsJudgedAgainByTheClientAndTheGrant_Spec_RFC6749_6_RFC9700_4_14
 			}
 		}},
 		"grant revoked": {func(c cfx, _ string) {
-			if _, err := m.RevokeGrant(ctx, uid, c.id); err != nil {
+			if _, err := m.RevokeGrant(appCtx(m), uid, c.id); err != nil {
 				t.Fatal(err)
 			}
 		}, func(st int, out map[string]any) {
@@ -895,7 +895,7 @@ func s2(v any) string { s, _ := v.(string); return s }
 func TestARevokeRacingARefreshLeavesNothingLive(t *testing.T) {
 	m, pool, _ := pm(t)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
-	ctx := context.Background()
+	ctx := appCtx(m)
 	rounds := 1000
 	if testing.Short() {
 		rounds = 50

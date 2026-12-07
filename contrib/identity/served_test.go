@@ -43,6 +43,9 @@ func servedWith(m *Module, opts ...z0.Option) http.Handler {
 	if s, ok := servedApps.Load(m); ok {
 		return s.(servedApp).h
 	}
+	if len(opts) == 0 && m.provider() { // the row of the app that lets a person end their own grants: the module ends them through the engine (z0.Do)
+		opts = []z0.Option{z0.WithSeed([]byte(grantSeed))}
+	}
 	verify := func(context.Context, string) (z0.Principal, error) { return z0.Principal{}, z0.ErrInvalidToken }
 	app, err := z0.New(m.Resources(), append(m.Options(), append(opts, z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"))...)...)
 	if err != nil {
@@ -58,6 +61,17 @@ func servedWith(m *Module, opts ...z0.Option) http.Handler {
 		app.Close()
 	}
 	return s.(servedApp).h
+}
+
+// grantSeed is the table of oauth_grant of the app served(m) makes when the test gives no seed: a person ends the grants that are their own.
+const grantSeed = `[{"name":"oauth_grant","resource":"oauth_grant","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},` +
+	`"rows":[{"key":"own-delete","when":{"all":[{"field":"$request.action","eq":"delete"},{"field":"actor","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}]}}]`
+
+// appCtx is the context of the app served(m) makes: what a module's code outside a request gives to z0.Do (App.Context).
+func appCtx(m *Module) context.Context {
+	served(m)
+	s, _ := servedApps.Load(m)
+	return s.(servedApp).app.Context(context.Background())
 }
 
 // formThrough posts a form to path of the assembled app with each of authorization as an Authorization header.

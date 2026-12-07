@@ -171,7 +171,7 @@ func (m *Module) createUser(ctx context.Context, email string, verified, event b
 	}
 	a := Account{ID: id, Email: email, EmailKey: key}
 	if verified {
-		now := time.Now()
+		now := z0.At(ctx)
 		a.EmailVerifiedAt = &now
 	}
 	return a, nil

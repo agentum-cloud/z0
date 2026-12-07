@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -468,23 +469,24 @@ func TestAGrantIsEndedByItsOwnerOnly(t *testing.T) {
 	bob := signed(t, m, "bob@example.com", goodPassword, true)
 	var gid string
 	_ = pool.QueryRow(context.Background(), `SELECT id::text FROM oauth_grants WHERE client_id = $1`, a.id).Scan(&gid)
-	if found, err := m.withdraw(context.Background(), bob, "", gid); found || err != nil || countWhere(t, pool, "oauth_grants", "id = $1::uuid AND revoked_at IS NULL", gid) != 1 {
+	ctx := appCtx(m)
+	if found, err := m.withdraw(ctx, bob, "", gid); found || err != nil || countWhere(t, pool, "oauth_grants", "id = $1::uuid AND revoked_at IS NULL", gid) != 1 {
 		t.Fatalf("another person ends the grant: %v %v", found, err)
 	}
-	if found, err := m.RevokeGrant(context.Background(), bob, a.id); found || err != nil {
+	if found, err := m.RevokeGrant(ctx, bob, a.id); found || err != nil {
 		t.Errorf("RevokeGrant of another person: %v %v", found, err)
 	}
 	var ann string
 	_ = pool.QueryRow(context.Background(), `SELECT id::text FROM users WHERE email = 'ann@example.com'`).Scan(&ann)
-	if found, err := m.RevokeGrant(context.Background(), ann, ""); found || err != nil {
+	if found, err := m.RevokeGrant(ctx, ann, ""); found || err != nil {
 		t.Errorf("RevokeGrant with no client: %v %v", found, err)
 	}
-	if found, err := m.withdraw(context.Background(), ann, "", gid); !found || err != nil || countWhere(t, pool, "identity.token", "grant_id = $1::uuid AND revoked_at IS NULL", gid) != 0 {
+	if found, err := m.withdraw(ctx, ann, "", gid); !found || err != nil || countWhere(t, pool, "identity.token", "grant_id = $1::uuid AND revoked_at IS NULL", gid) != 0 {
 		t.Errorf("the owner: %v %v", found, err)
 	}
 	// RevokeGrant finds the grant by its client
 	issuedTo(t, m, a, "ann@example.com")
-	if found, err := m.RevokeGrant(context.Background(), ann, a.id); !found || err != nil || countWhere(t, pool, "oauth_grants", "client_id = $1 AND revoked_at IS NULL", a.id) != 0 {
+	if found, err := m.RevokeGrant(ctx, ann, a.id); !found || err != nil || countWhere(t, pool, "oauth_grants", "client_id = $1 AND revoked_at IS NULL", a.id) != 0 {
 		t.Errorf("RevokeGrant of the owner: %v %v", found, err)
 	}
 }
@@ -505,28 +507,57 @@ func (r *recording) MayManage(_ context.Context, who z0.Principal, op z0.Op, gra
 	return r.say, nil
 }
 
-// The record the rows of the policy are asked about a grant is the stored one (id, actor, client, scopes, audience, kind), and a "no" ends nothing.
-func TestThePolicyIsAskedAboutTheStoredGrant(t *testing.T) {
-	m, pool, a, _, _ := twoClients(t)
-	rec := &recording{asker: m.consent.(*asker)}
-	m.consent = rec
-	ag := signedIn(t, m, a, "ann@example.com")
-	var gid, ann string
-	_ = pool.QueryRow(context.Background(), `SELECT id::text, actor FROM oauth_grants WHERE client_id = $1`, a.id).Scan(&gid, &ann)
-	post := func() *httptest.ResponseRecorder {
+// logged is a log handler's output, safe for the goroutines of a test.
+type logged struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *logged) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *logged) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+// The rows of oauth_grant judge the delete of a grant in the transaction that ends it (it was a question put to them before, on a record read
+// before): a deny row refuses it, 403, nothing is ended and the refusal is logged; a person's other act, which no row refuses, goes on.
+func TestADenyRowRefusesTheRevokeOfAGrantAndItIsLogged(t *testing.T) {
+	m, pool, a, b, _ := twoClients(t)
+	h := servedWithRows(t, m, "oauth_grant",
+		`{"key":"no-end","when":{"field":"$request.action","eq":"delete"},"then":{"effect":"deny"}}`)
+	var out logged
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&out, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	ag := newAgent(t, m)
+	ag.through = h
+	_, chal := pkce()
+	for _, c := range []cfx{a, b} {
+		if code, w := ag.code(c, "ann@example.com", chal); code == "" {
+			t.Fatalf("no code: %d %v", w.Code, w.Header())
+		}
+	}
+	var ga, gb string
+	_ = pool.QueryRow(context.Background(), `SELECT id::text FROM oauth_grants WHERE client_id = $1`, a.id).Scan(&ga)
+	_ = pool.QueryRow(context.Background(), `SELECT id::text FROM oauth_grants WHERE client_id = $1`, b.id).Scan(&gb)
+	post := func(id string) *httptest.ResponseRecorder {
 		ag.do("GET", "/account", nil)
-		return ag.do("POST", "/account/revoke", url.Values{"id": {gid}, "csrf": {ag.cookies[cookieCSRF]}})
+		return ag.do("POST", "/account/revoke", url.Values{"id": {id}, "csrf": {ag.cookies[cookieCSRF]}})
 	}
-	if w := post(); w.Code != 403 || countWhere(t, pool, "oauth_grants", "id = $1::uuid AND revoked_at IS NULL", gid) != 1 {
-		t.Fatalf("a no from the policy: %d", w.Code)
+	if w := post(ga); w.Code != 403 || countWhere(t, pool, "oauth_grants", "id = $1::uuid AND revoked_at IS NULL", ga) != 1 {
+		t.Fatalf("a deny row: %d (%s)", w.Code, out.String())
 	}
-	got, _ := rec.grant.Load().(map[string]any)
-	if rec.op.Load() != z0.OpDelete || got["id"] != gid || got["actor"] != ann || got["client_id"] != a.id || got["scopes"] != "notes:read" || got["audience"] != m.cfg.Resource || got["consent_kind"] != "person" {
-		t.Errorf("the policy was asked %v about %v", rec.op.Load(), got)
+	if !strings.Contains(out.String(), "refused a person to end a grant") {
+		t.Errorf("the refusal was not logged: %q", out.String())
 	}
-	rec.say = true
-	if w := post(); w.Code != 303 || countWhere(t, pool, "oauth_grants", "id = $1::uuid AND revoked_at IS NULL", gid) != 0 {
-		t.Errorf("a yes: %d", w.Code)
+	if w := post(gb); w.Code != 403 || countWhere(t, pool, "oauth_grants", "actor::text = $1 AND revoked_at IS NULL", func() string { var u string; _ = pool.QueryRow(context.Background(), `SELECT actor FROM oauth_grants WHERE id = $1::uuid`, gb).Scan(&u); return u }()) != 2 {
+		t.Errorf("the other grant: %d", w.Code)
 	}
 }
 
@@ -541,7 +572,7 @@ func TestAGrantEndedWhileACodeIsInFlightIssuesNothing_Spec_v21_4_3_1(t *testing.
 	}
 	var gid, ann string
 	_ = pool.QueryRow(context.Background(), `SELECT id::text, actor FROM oauth_grants WHERE client_id = $1`, a.id).Scan(&gid, &ann)
-	if found, err := m.withdraw(context.Background(), ann, "", gid); !found || err != nil {
+	if found, err := m.withdraw(appCtx(m), ann, "", gid); !found || err != nil {
 		t.Fatalf("withdraw: %v %v", found, err)
 	}
 	if st, out, _ := ag.token(exchange(code, v, a)); st != 400 || out["error"] != "invalid_grant" {
@@ -560,7 +591,7 @@ func TestWithdrawWithNoKeyEndsNothing(t *testing.T) {
 	accB, _ := issuedTo(t, m, b, "ann@example.com")
 	var ann string
 	_ = pool.QueryRow(context.Background(), `SELECT id::text FROM users WHERE email = 'ann@example.com'`).Scan(&ann)
-	if found, err := m.withdraw(context.Background(), ann, "", ""); found || err != nil {
+	if found, err := m.withdraw(appCtx(m), ann, "", ""); found || err != nil {
 		t.Errorf("no key: %v %v", found, err)
 	}
 	if n := countWhere(t, pool, "oauth_grants", "actor::text = $1 AND revoked_at IS NULL", ann); n != 2 || !live(t, m, accA) || !live(t, m, accB) {
@@ -568,7 +599,7 @@ func TestWithdrawWithNoKeyEndsNothing(t *testing.T) {
 	}
 }
 
-// A statement that ends several grants ends the tokens of every one of them, never of the first only.
+// Several grants deleted in one Do end the tokens of every one of them, never of the first only (the trigger runs for each row).
 func TestEndGrantsEndsTheTokensOfEveryGrantItMatches(t *testing.T) {
 	m, pool, a, b, _ := twoClients(t)
 	accA, refA := issuedTo(t, m, a, "ann@example.com")
@@ -576,11 +607,20 @@ func TestEndGrantsEndsTheTokensOfEveryGrantItMatches(t *testing.T) {
 	bob := signed(t, m, "bob@example.com", goodPassword, true)
 	accBob, _ := issuedTo(t, m, a, "bob@example.com")
 	var ann string
-	ctx := context.Background()
+	ctx := appCtx(m)
 	_ = pool.QueryRow(ctx, `SELECT id::text FROM users WHERE email = 'ann@example.com'`).Scan(&ann)
 	var n int
-	if err := m.serializable(ctx, false, func(tx pgx.Tx) (e error) { n, e = endGrants(ctx, tx, ann, "", ""); return e }); err != nil || n != 2 {
-		t.Fatalf("endGrants: %d %v", n, err)
+	if err := z0.Do(ctx, z0.As(z0.Principal{Actor: ann, Kind: z0.KindPerson}), func(tx z0.Tx) error {
+		ids, e := liveGrants(ctx, tx.SQL(), ann, "", "")
+		for _, id := range ids {
+			if _, e = tx.Delete("oauth_grant", id); e != nil {
+				break
+			}
+		}
+		n = len(ids)
+		return e
+	}); err != nil || n != 2 {
+		t.Fatalf("the delete of the grants: %d %v", n, err)
 	}
 	if live(t, m, accA) || live(t, m, accB) || canRefresh(t, m, a, refA) || canRefresh(t, m, b, refB) || countWhere(t, pool, "oauth_grants", "actor::text = $1 AND revoked_at IS NULL", ann) != 0 {
 		t.Error("a grant or a token of the two was left live")
@@ -595,7 +635,7 @@ func TestEndGrantsEndsTheTokensOfEveryGrantItMatches(t *testing.T) {
 func TestAWithdrawRunsItsGateInTheTransactionThatEndsTheGrant(t *testing.T) {
 	m, pool, a, _, _ := twoClients(t)
 	issuedTo(t, m, a, "ann@example.com")
-	ctx := context.Background()
+	ctx := appCtx(m)
 	var ann, gid, tokenID string
 	_ = pool.QueryRow(ctx, `SELECT id::text FROM users WHERE email = 'ann@example.com'`).Scan(&ann)
 	_ = pool.QueryRow(ctx, `SELECT id::text FROM oauth_grants WHERE client_id = $1`, a.id).Scan(&gid)
@@ -614,7 +654,7 @@ func TestAWithdrawRunsItsGateInTheTransactionThatEndsTheGrant(t *testing.T) {
 		}
 		return alive, e
 	}
-	found, err := m.withdrawIf(ctx, ann, "", gid, gate)
+	found, err := m.withdrawIf(ctx, z0.Principal{Actor: ann, Kind: z0.KindPerson}, "", gid, gate)
 	if !errors.Is(err, errTokenGone) || found || calls != 2 || countWhere(t, pool, "oauth_grants", "id = $1::uuid AND revoked_at IS NULL", gid) != 1 {
 		t.Errorf("found %v, err %v, gate run %d times, grant live %d", found, err, calls, countWhere(t, pool, "oauth_grants", "id = $1::uuid AND revoked_at IS NULL", gid))
 	}

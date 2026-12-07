@@ -158,7 +158,7 @@ func (m *Module) mint(w http.ResponseWriter, r *http.Request, next http.Handler)
 		return
 	}
 	if longest := m.acct.maxKeyTTL.Get(r.Context()); longest > 0 && b.ExpiresAt == nil { // identity.api_key.max_ttl: a key with no end gets the longest one, before the rows judge it
-		end := time.Now().Add(longest)
+		end := z0.At(r.Context()).Add(longest)
 		b.ExpiresAt = &end
 	}
 	if p.Via != "" || p.Kind != z0.KindPerson && b.Kind != string(p.Kind) {
@@ -277,7 +277,7 @@ func (m *Module) minter(ctx context.Context, tokenID, caller string, b mintBody)
 
 // checkMint returns what is wrong with the body, "" when nothing.
 func (m *Module) checkMint(ctx context.Context, b mintBody) string {
-	longest := m.acct.maxKeyTTL.Get(ctx)
+	longest, now := m.acct.maxKeyTTL.Get(ctx), z0.At(ctx)
 	switch {
 	case b.Kind != kindAgent && b.Kind != kindService:
 		return "kind (at /kind) is required: agent or service, never person"
@@ -285,9 +285,9 @@ func (m *Module) checkMint(ctx context.Context, b mintBody) string {
 		return "name must be 1 to 100 characters, with no control character"
 	case len(b.Scopes) == 0 || len(b.Scopes) > 32 || len(b.Audience) == 0 || len(b.Audience) > 8:
 		return "scopes (1 to 32) and audience (1 to 8) are required"
-	case b.ExpiresAt != nil && !b.ExpiresAt.After(time.Now()):
+	case b.ExpiresAt != nil && !b.ExpiresAt.After(now):
 		return "expires_at must be in the future"
-	case b.ExpiresAt != nil && longest > 0 && b.ExpiresAt.After(time.Now().Add(longest)):
+	case b.ExpiresAt != nil && longest > 0 && b.ExpiresAt.After(now.Add(longest)):
 		return "expires_at is later than the longest life of a key (" + longest.String() + ")"
 	}
 	for _, s := range b.Scopes {

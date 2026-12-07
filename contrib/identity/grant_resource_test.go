@@ -339,7 +339,7 @@ func TestRevokeGrantEndsEveryResource(t *testing.T) {
 	if n := len(grants(t, pool, uid)); n != 3 {
 		t.Fatalf("%d grants, want 3", n)
 	}
-	if found, err := m.RevokeGrant(context.Background(), uid, c.id); !found || err != nil {
+	if found, err := m.RevokeGrant(appCtx(m), uid, c.id); !found || err != nil {
 		t.Fatalf("RevokeGrant: %v %v", found, err)
 	}
 	if got := grants(t, pool, uid); len(got) != 1 || !strings.HasPrefix(got[0], other.id+" ") {
@@ -371,7 +371,7 @@ func TestUnconsentOfAnOlderGrantIdRevokesTheKeysRow(t *testing.T) {
 	if now := appsOfActor(t, m, uid); len(now) != 1 || now[0].ID != seen[0].ID || strings.Join(now[0].Scopes, " ") != "notes:read notes:write" {
 		t.Fatalf("the grant after the second consent: %+v, before %+v", now, seen)
 	}
-	if found, err := m.withdraw(context.Background(), uid, "", seen[0].ID); !found || err != nil {
+	if found, err := m.withdraw(appCtx(m), uid, "", seen[0].ID); !found || err != nil {
 		t.Fatalf("withdraw of the older id: %v %v", found, err)
 	}
 	if got := grants(t, pool, uid); len(got) != 0 {

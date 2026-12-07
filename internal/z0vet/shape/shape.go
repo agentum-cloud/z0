@@ -43,13 +43,8 @@ var clockAllowed = map[string]string{
 	"flow_driver.go: (package)":           "flowNow, the clock of the waits of the flow driver: it has no request, and a test moves it",
 	"startprobe.go: openResources":        "the probe at start has no request: one instant for the whole probe",
 
-	// A module of contrib/ builds on the public face, which does not give it the instant of a request (model.AtFrom is internal): the three
-	// below are the wall clock in a handler: the public face does not yet expose the instant of the request, so they read the wall clock (the
-	// planned change gives a module that instant, and these three go).
-	"contrib/identity/keys.go: mint":        "the end of a key with no end is set from the wall clock in the handler; the public face has no instant of the request",
-	"contrib/identity/keys.go: checkMint":   "expires_at is checked against the wall clock in the handler; the public face has no instant of the request",
-	"contrib/identity/users.go: createUser": "email_verified_at is stamped with the wall clock in the handler; the public face has no instant of the request",
-	"contrib/identity/oidc/oidc.go: New":    "the default clock of the verifier (the field now, which a test sets): a token is checked against the real time",
+	// A module of contrib/ reads the instant of its request with z0.At; the verifier's default clock is a token's real time.
+	"contrib/identity/oidc/oidc.go: New": "the default clock of the verifier (the field now, which a test sets): a token is checked against the real time",
 }
 
 // retryAllowed lists the places other than internal/postgres that hold a SQLSTATE of a retry.

@@ -469,8 +469,8 @@ func TestEndGrantsOneSource(t *testing.T) {
 	if c, _, _ := l.r.do(t, "DELETE", "/auth/apps/"+gid, l.annTok, ""); c != 204 {
 		t.Fatalf("DELETE /apps: %d", c)
 	}
-	if n := l.r.count(t, `SELECT count(*) FROM oauth_grants WHERE id = '`+gid+`' AND revoked_at IS NOT NULL`); n != 1 || l.live(t, gid) != 2 {
-		t.Errorf("with no trigger: grant ended %d, %d live tokens (Go must not end them itself)", n, l.live(t, gid))
+	if n := l.r.count(t, `SELECT count(*) FROM oauth_grants WHERE id = '`+gid+`' AND deleted_at IS NOT NULL AND revoked_at IS NULL`); n != 1 || l.live(t, gid) != 2 { // the engine's delete sets deleted_at; revoked_at is the trigger's
+		t.Errorf("with no trigger: grant deleted %d, %d live tokens (Go must not end them itself)", n, l.live(t, gid))
 	}
 	_ = access
 }

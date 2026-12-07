@@ -45,7 +45,6 @@ var tables = map[string]string{
 
 // exceptions are the writes that go round the engine today.
 var exceptions = map[string]exception{
-	"contrib/identity/connected.go: (package): oauth_grants":             {"P1", "withdrawGrant: the person withdraws a grant (DELETE /apps/{id}, /account/revoke); becomes tx.Delete of the grant"},
 	"contrib/identity/authorize.go: writeGrant: oauth_grants":            {"M1", "the consent page inserts the grant; becomes tx.Create as the person"},
 	"contrib/identity/cimd.go: revokeClient: oauth_grants":               {"M1", "a change of a CIMD document revokes the grants of the client; becomes the module's deletes"},
 	"contrib/identity/register.go: evictUnused: oauth_clients":           {"M2", "dynamic registration deletes the oldest unused client (a hard DELETE); becomes the module's soft delete"},

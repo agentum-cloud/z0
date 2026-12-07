@@ -27,7 +27,7 @@ const (
 	accountEnd    = "/account/end"
 	freshBrowser  = `SELECT EXISTS (SELECT 1 FROM identity.token WHERE digest = $1 AND kind = 'browser' AND revoked_at IS NULL AND auth_time > now() - $2::float8 * interval '1 second')` // #nosec G101 -- a SQL query
 	maxApps       = 100                                                                                                                                                                   // ponytail: no paging; a person with 100 connected applications is the case to page
-	withdrawGrant = `UPDATE oauth_grants SET revoked_at = now(), version = version + 1, updated_at = now(), updated_by = $1 WHERE actor = $1 AND revoked_at IS NULL AND deleted_at IS NULL AND client_id = COALESCE(NULLIF($2::text, ''), client_id) AND id = COALESCE(NULLIF($3::text, '')::uuid, id)`
+	liveGrantsSQL = `SELECT id::text FROM oauth_grants WHERE actor = $1 AND revoked_at IS NULL AND deleted_at IS NULL AND client_id = COALESCE(NULLIF($2::text, ''), client_id) AND id = COALESCE(NULLIF($3::text, '')::uuid, id) ORDER BY created_at, id`
 )
 
 // app is one connected application of a person: their grant to a client, as a row of the list.
@@ -78,54 +78,69 @@ func appsOf(ctx context.Context, tx pgx.Tx, actor string) ([]app, error) {
 	return out, rows.Err()
 }
 
-// endGrants ends, in tx, every live grant of actor that the keys match; the trigger identity.grant_ended revokes every token hanging on each of
-// them in the same statement (the codes included: a code in flight is refused at its redemption by the grant it reads), the one place that does.
-// The keys are the client (clientID) or the grant (grantID); with neither it matches every grant of the person, so a caller takes care of that
-// (withdrawIf does). It returns how many grants it ended.
-func endGrants(ctx context.Context, tx pgx.Tx, actor, clientID, grantID string) (int, error) {
-	tag, err := tx.Exec(ctx, withdrawGrant, actor, clientID, grantID)
-	return int(tag.RowsAffected()), err
+// liveGrants reads, in tx, the ids of the live grants of actor that the keys match: the client (clientID) or the grant (grantID); with neither it
+// matches every grant of the person, so a caller takes care of that (withdrawIf does). It only reads: the ending is the engine's delete.
+func liveGrants(ctx context.Context, tx pgx.Tx, actor, clientID, grantID string) ([]string, error) {
+	rows, err := tx.Query(ctx, liveGrantsSQL, actor, clientID, grantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
-// withdraw ends one grant of a person, found by its client (clientID) or by its id (grantID: the connected applications), with every token hanging
-// on it, in ONE transaction: a redemption or a refresh racing it conflicts and runs again. found is false for a grant that is another person's,
-// unknown or already ended, and for a call that names neither key (it would end them all: no caller means that).
+// withdraw ends the grants of a person, found by their client (clientID) or by the id (grantID: the connected applications), with every token hanging
+// on them, in ONE transaction: a redemption or a refresh racing it conflicts and runs again. found is false for a grant that is another person's,
+// unknown or already ended, and for a call that names neither key (it would end them all: no caller means that). The person is the actor as a
+// person, judged by the rows of oauth_grant as their own delete; ctx is the one of the app (a request's, or App.Context's).
 func (m *Module) withdraw(ctx context.Context, actor, clientID, grantID string) (found bool, err error) {
-	return m.withdrawIf(ctx, actor, clientID, grantID, nil)
+	return m.withdrawIf(ctx, z0.Principal{Actor: actor, Kind: z0.KindPerson}, clientID, grantID, nil)
 }
 
 // errTokenGone is the answer of a gate that found the caller's own token ended.
 var errTokenGone = errors.New("identity: the caller's token has ended")
 
-// withdrawIf is withdraw with a gate run first in the same transaction (the connected applications check there that the caller's token is still
-// live, so a logout that commits before this one stops it): a gate that says no is errTokenGone and ends nothing.
-func (m *Module) withdrawIf(ctx context.Context, actor, clientID, grantID string, gate func(context.Context, pgx.Tx) (bool, error)) (found bool, err error) {
+// withdrawIf is withdraw as the person who (their kind, scopes and claims are what the rows are asked with), with a gate run first in the same
+// transaction (the connected applications check there that the caller's token is still live, so a logout that commits before this one stops it): a
+// gate that says no is errTokenGone and ends nothing. The ending is ONE z0.Do as who: each live grant the keys match is deleted by the engine (its
+// Hook, the rows of oauth_grant, the outbox row of the delete), and the trigger identity.grant_ended revokes every token hanging on it in the same
+// statement (the codes included: a code in flight is refused at its redemption by the grant it reads), the one place that does. A refusal of the rows
+// matches z0.ErrForbidden, ends nothing and is logged.
+func (m *Module) withdrawIf(ctx context.Context, who z0.Principal, clientID, grantID string, gate func(context.Context, pgx.Tx) (bool, error)) (found bool, err error) {
 	if clientID == "" && grantID == "" {
 		return false, nil
 	}
-	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
+	err = z0.Do(ctx, z0.As(who), func(tx z0.Tx) error {
 		found = false
 		if gate != nil {
-			if ok, e := gate(ctx, tx); e != nil || !ok {
+			if ok, e := gate(ctx, tx.SQL()); e != nil || !ok {
 				return cmp.Or(e, errTokenGone)
 			}
 		}
-		n, e := endGrants(ctx, tx, actor, clientID, grantID)
-		found = n > 0
+		ids, e := liveGrants(ctx, tx.SQL(), who.Actor, clientID, grantID)
+		for _, id := range ids {
+			if _, e = tx.Delete("oauth_grant", id); e != nil {
+				break
+			}
+		}
+		found = e == nil && len(ids) > 0
 		return e
 	})
-	return found, err
-}
-
-// grantOf reads the live grant `id` of actor as the policy sees a grant; found is false for one that is another person's, unknown or ended.
-func (m *Module) grantOf(ctx context.Context, actor, id string) (rec map[string]any, found bool, err error) {
-	var cid, scopes, aud, kind string
-	err = m.pool.QueryRow(ctx, `SELECT client_id, scopes, audience, consent_kind FROM oauth_grants WHERE id = $1::uuid AND actor = $2 AND revoked_at IS NULL AND deleted_at IS NULL`,
-		id, actor).Scan(&cid, &scopes, &aud, &kind)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, false, nil
+	switch {
+	case errors.Is(err, z0.ErrForbidden):
+		slog.Warn("identity: the rows of oauth_grant refused a person to end a grant of theirs", "resource", "oauth_grant", "op", z0.OpDelete)
+	case errors.Is(err, z0.ErrNotFound): // a grant the rows do not let the person read is not theirs to see: the same answer as an unknown id
+		return false, nil
 	}
-	return map[string]any{"id": id, "actor": actor, "client_id": cid, "scopes": scopes, "audience": aud, "consent_kind": kind}, err == nil, err
+	return found, err
 }
 
 // mayManage is the question about the person's own grants with the closed reading: a refusal and an error both answer no.
@@ -220,25 +235,15 @@ func (m *Module) revokeApp(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	}
 	ctx := r.Context()
-	rec, found, err := m.grantOf(ctx, p.Actor, id)
-	switch {
-	case err != nil:
-		busy(w, "the application could not be disconnected", err)
-		return
-	case !found:
-		problem(w, http.StatusNotFound, "not_found", "no such application", 0)
-		return
-	case !m.mayManage(ctx, p, z0.OpDelete, rec):
-		problem(w, http.StatusForbidden, "forbidden", "the rules of this application do not let you disconnect an application", 0)
-		return
-	}
 	gate := func(ctx context.Context, tx pgx.Tx) (alive bool, e error) {
 		_, _, alive, e = callerToken(ctx, tx, tokenID, p.Actor)
 		return alive, e
 	}
-	switch found, err = m.withdrawIf(ctx, p.Actor, "", id, gate); {
+	switch found, err := m.withdrawIf(ctx, p, "", id, gate); {
 	case errors.Is(err, errTokenGone):
 		tokenGone(w)
+	case errors.Is(err, z0.ErrForbidden):
+		problem(w, http.StatusForbidden, "forbidden", "the rules of this application do not let you disconnect an application", 0)
 	case err != nil:
 		busy(w, "the application could not be disconnected", err)
 	case !found:
@@ -338,19 +343,9 @@ func (m *Module) accountRevokeApp(w http.ResponseWriter, r *http.Request) {
 		errorPage(w, http.StatusNotFound, "no such application")
 		return
 	}
-	rec, found, err := m.grantOf(ctx, bs.actor, id)
-	switch {
-	case err != nil:
-		busyPage(w, err)
-		return
-	case !found:
-		errorPage(w, http.StatusNotFound, "no such application")
-		return
-	case !m.mayManage(ctx, m.who(bs), z0.OpDelete, rec):
+	switch found, err := m.withdrawIf(ctx, m.who(bs), "", id, nil); {
+	case errors.Is(err, z0.ErrForbidden):
 		errorPage(w, http.StatusForbidden, "the rules of this application do not let you disconnect an application")
-		return
-	}
-	switch found, err = m.withdraw(ctx, bs.actor, "", id); {
 	case err != nil:
 		busyPage(w, err)
 	case !found:

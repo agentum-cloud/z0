@@ -26,6 +26,10 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
+// moduleName is the name the module is registered with (z0.WithModule): $request.handler of the writes it makes as itself, which the rows of the
+// application admit one by one (docs/identity.md "The rows of the module").
+const moduleName = "z0_identity"
+
 // newestMigration is the newest file of Migrations() whose columns New looks for (a later file changes data only).
 const newestMigration = "20261218000004_identity_mfa_challenge.sql"
 
@@ -194,7 +198,8 @@ func (m *Module) options() []z0.Option {
 	if m.provider() {
 		clientAuth = append(clientAuth, tokenPath, revokePath, introspectPath)
 	}
-	return []z0.Option{z0.WithOwnerLookup(m.ownerLookup), z0.WithCrossOrigin(cross...), z0.WithPublic(m.Public(), m.PublicPaths()...), z0.WithPublicAuthorization(clientAuth...), z0.WithLoginMethods(loginMethods...), z0.WithDocs(m.docs()), z0.WithMiddleware(m.bearerRoutes), z0.WithSettings(slices.Concat(m.life.all(), []z0.AnySetting{m.keys.maxAge, m.keys.retired}, m.thrSet.all(), m.acct.all(), m.prov.all(), m.reg.all())...)}
+	_, self := z0.WithModule(moduleName) // ponytail: no Need yet: the writes of the module as itself move here one by one (G1 M1 to M6), each with its row
+	return []z0.Option{self, z0.WithOwnerLookup(m.ownerLookup), z0.WithCrossOrigin(cross...), z0.WithPublic(m.Public(), m.PublicPaths()...), z0.WithPublicAuthorization(clientAuth...), z0.WithLoginMethods(loginMethods...), z0.WithDocs(m.docs()), z0.WithMiddleware(m.bearerRoutes), z0.WithSettings(slices.Concat(m.life.all(), []z0.AnySetting{m.keys.maxAge, m.keys.retired}, m.thrSet.all(), m.acct.all(), m.prov.all(), m.reg.all())...)}
 }
 
 // PublicPaths are the exact paths of the routes of the module that need no token.
