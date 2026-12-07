@@ -105,7 +105,7 @@ func TestScheduleTwoRunnersOneRun(t *testing.T) {
 		fid, vid := w.flow("nightly", hourly)
 		w.rows(fid)
 		w.activateVersion(vid)
-		w.waitRuns(fid, 1) // the row of the app
+		w.waitRuns(fid, 1)                          // the row of the app
 		w.rewind(fid, time.Now().Add(-time.Minute)) // both runners read the cursor before one of them moves it: the key alone makes the run one
 		var wg sync.WaitGroup
 		for range 2 {
