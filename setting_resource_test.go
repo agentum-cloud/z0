@@ -46,9 +46,8 @@ func (BadOvr) Fields() []Field {
 // pollEvery sets settingsPoll to d for the test. Called before the app is made, its restore is a Cleanup that runs after the app's
 // Cleanup has closed the app and so stopped the poller that reads settingsPoll (a deferred restore would run while it still runs).
 func pollEvery(t *testing.T, d time.Duration) {
-	old := settingsPoll
-	settingsPoll = d
-	t.Cleanup(func() { settingsPoll = old })
+	settingsPoll.Set(d)
+	t.Cleanup(func() { settingsPoll.Set(0) })
 }
 
 func TestTheSettingsResourceIsPolledAndChecked(t *testing.T) {

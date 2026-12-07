@@ -808,9 +808,9 @@ func TestOtherRecordNoWake(t *testing.T) {
 func TestWakeRowNeverWaits(t *testing.T) {
 	onBothStores(t, func(t *testing.T, mk appMaker) {
 		flowPoll.Set(50 * time.Millisecond)
-		old := tuneOutbox
-		tuneOutbox = func(r *outbox.Runner) { r.Poll = 20 * time.Millisecond } // a row asked for again is delivered again within 70 ms
-		t.Cleanup(func() { flowPoll.Set(0); tuneOutbox = old })
+		old := tuneOutbox.Load()
+		tune(func(r *outbox.Runner) { r.Poll = 20 * time.Millisecond }) // a row asked for again is delivered again within 70 ms
+		t.Cleanup(func() { flowPoll.Set(0); tuneOutbox.Store(old) })
 		var mu sync.Mutex
 		got := map[string]int{}
 		countLookups(t, &mu, got, nil)
@@ -895,9 +895,9 @@ func TestEveryWriteLeavesWakeRow(t *testing.T) {
 func TestWakeSettleKeepsPollDeadline(t *testing.T) {
 	onBothStores(t, func(t *testing.T, mk appMaker) {
 		flowWaitPollTest.Set(5 * time.Second) // so the next look of the run's row is the deadline
-		old := tuneOutbox
-		tuneOutbox = func(r *outbox.Runner) { r.Poll = 20 * time.Millisecond }
-		t.Cleanup(func() { flowWaitPollTest.Set(0); tuneOutbox = old })
+		old := tuneOutbox.Load()
+		tune(func(r *outbox.Runner) { r.Poll = 20 * time.Millisecond })
+		t.Cleanup(func() { flowWaitPollTest.Set(0); tuneOutbox.Store(old) })
 		var mu sync.Mutex
 		got := map[string]int{}
 		countLookups(t, &mu, got, nil)

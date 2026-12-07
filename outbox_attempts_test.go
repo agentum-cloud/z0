@@ -22,19 +22,19 @@ import (
 // what each handler's runners got as Max.
 func fastOutbox(t *testing.T) (max func(handler string) []int) {
 	t.Helper()
-	old := tuneOutbox
+	old := tuneOutbox.Load()
 	var mu sync.Mutex
 	got := map[string][]int{}
 	var ticks atomic.Int64
 	base := time.Now()
-	tuneOutbox = func(r *outbox.Runner) {
+	tune(func(r *outbox.Runner) {
 		mu.Lock()
 		got[r.Handler] = append(got[r.Handler], r.Max)
 		mu.Unlock()
 		r.Poll = 5 * time.Millisecond
 		r.Now = func() time.Time { return base.Add(time.Duration(ticks.Add(1)) * 24 * time.Hour) }
-	}
-	t.Cleanup(func() { tuneOutbox = old })
+	})
+	t.Cleanup(func() { tuneOutbox.Store(old) })
 	return func(handler string) []int { mu.Lock(); defer mu.Unlock(); return append([]int(nil), got[handler]...) }
 }
 

@@ -117,14 +117,14 @@ func TestRetryAtNeverBuriesAndTheSiblingIsCalledOnce(t *testing.T) {
 // One runner of the app forgets the delivered rows, whatever the handlers and their Runners.
 func TestOnlyOneRunnerOfTheAppPurges(t *testing.T) {
 	var all, purging atomic.Int32
-	old := tuneOutbox
-	tuneOutbox = func(r *outbox.Runner) {
+	old := tuneOutbox.Load()
+	tune(func(r *outbox.Runner) {
 		all.Add(1)
 		if r.Purge {
 			purging.Add(1)
 		}
-	}
-	defer func() { tuneOutbox = old }()
+	})
+	defer tuneOutbox.Store(old)
 	a, b := th("a", nil), th("b", nil)
 	a.Runners, b.Runners = 3, 2
 	stop := startOutbox(memstore.New(), http.NotFoundHandler(), config{handlers: []Handler{a, b}}, nil)
@@ -137,9 +137,9 @@ func TestOnlyOneRunnerOfTheAppPurges(t *testing.T) {
 // A handler that answers RetryAt with the zero time, or a time in the past, is called again after a poll, not in a loop (a provider
 // whose RetryAfter is zero does this).
 func TestRetryAtThatIsNotInTheFutureWaitsAPoll(t *testing.T) {
-	old := tuneOutbox
-	tuneOutbox = func(r *outbox.Runner) { r.Poll = 50 * time.Millisecond }
-	defer func() { tuneOutbox = old }()
+	old := tuneOutbox.Load()
+	tune(func(r *outbox.Runner) { r.Poll = 50 * time.Millisecond })
+	defer tuneOutbox.Store(old)
 	var calls atomic.Int32
 	s := memstore.New()
 	stop := startOutbox(s, nil, config{handlers: []Handler{{Name: "zero", Func: func(context.Context, http.Handler, Event) error {
@@ -160,11 +160,11 @@ func TestRetryAtThatIsNotInTheFutureWaitsAPoll(t *testing.T) {
 
 // The Lease of a handler is the lease of its runners: 90 seconds is not cut to the default minute (a call of that length is not delivered twice).
 func TestTheLeaseOfAHandlerReachesItsRunners(t *testing.T) {
-	old := tuneOutbox
+	old := tuneOutbox.Load()
 	got := map[string]time.Duration{}
 	var mu sync.Mutex
-	tuneOutbox = func(r *outbox.Runner) { mu.Lock(); got[r.Handler] = r.Lease; mu.Unlock() }
-	defer func() { tuneOutbox = old }()
+	tune(func(r *outbox.Runner) { mu.Lock(); got[r.Handler] = r.Lease; mu.Unlock() })
+	defer tuneOutbox.Store(old)
 	slow, plain := th("slow", nil), th("plain", nil)
 	slow.Lease = 90 * time.Second
 	startOutbox(memstore.New(), http.NotFoundHandler(), config{handlers: []Handler{slow, plain}}, nil)()

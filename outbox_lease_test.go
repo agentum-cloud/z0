@@ -34,9 +34,9 @@ func TestTheLeaseWarningNamesTheHandler(t *testing.T) {
 	defer slog.SetDefault(oldLog)
 	s := memstore.New()
 	var calls atomic.Int32
-	old := tuneOutbox
-	tuneOutbox = func(r *outbox.Runner) { r.Lease, r.Poll = 200*time.Millisecond, 20*time.Millisecond }
-	defer func() { tuneOutbox = old }()
+	old := tuneOutbox.Load()
+	tune(func(r *outbox.Runner) { r.Lease, r.Poll = 200*time.Millisecond, 20*time.Millisecond })
+	defer tuneOutbox.Store(old)
 	var c config
 	c.handlers = []Handler{{Name: "slow_charge", Func: func(ctx context.Context, _ http.Handler, _ Event) error {
 		if calls.Add(1) == 1 {

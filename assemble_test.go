@@ -102,11 +102,11 @@ func TestACheckRunsBeforeTheStoreIsOpened(t *testing.T) {
 // countPurges replaces the purge of the Idempotency-Keys by a counter, every 5 ms, until the test ends.
 func countPurges(t *testing.T) *atomic.Int32 {
 	t.Helper()
-	oldEvery, oldPurge := purgeEvery, purgeStore
-	t.Cleanup(func() { purgeEvery, purgeStore = oldEvery, oldPurge })
-	purgeEvery = 5 * time.Millisecond
+	t.Cleanup(func() { purgeEvery.Set(0); purgeStore.Store(nil) })
+	purgeEvery.Set(5 * time.Millisecond)
 	var n atomic.Int32
-	purgeStore = func(context.Context, model.Store, time.Time) (int, error) { n.Add(1); return 0, nil }
+	countOnly := func(context.Context, model.Store, time.Time) (int, error) { n.Add(1); return 0, nil }
+	purgeStore.Store(&countOnly)
 	return &n
 }
 
@@ -114,7 +114,7 @@ func countPurges(t *testing.T) *atomic.Int32 {
 func stoppedCounting(t *testing.T, n *atomic.Int32, what string) {
 	t.Helper()
 	before := n.Load()
-	time.Sleep(10 * purgeEvery)
+	time.Sleep(10 * purgeEvery.Get())
 	if after := n.Load(); after != before {
 		t.Errorf("%s: the purge goes on after the App is closed (%d calls, then %d)", what, before, after)
 	}
@@ -160,12 +160,13 @@ func TestCloseStopsThePurge(t *testing.T) {
 func TestCloseWaitsForThePurge(t *testing.T) {
 	countPurges(t) // restores purgeEvery and purgeStore at the end
 	var inflight, finished atomic.Bool
-	purgeStore = func(context.Context, model.Store, time.Time) (int, error) {
+	slow := func(context.Context, model.Store, time.Time) (int, error) {
 		inflight.Store(true)
 		time.Sleep(100 * time.Millisecond) // a statement that does not look at its context
 		finished.Store(true)
 		return 0, nil
 	}
+	purgeStore.Store(&slow)
 	a, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory())...)
 	if err != nil {
 		t.Fatal(err)

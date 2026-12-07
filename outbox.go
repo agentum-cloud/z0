@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"sync/atomic"
 	"time"
 
 	"github.com/agentum-cloud/z0/internal/engine"
@@ -106,11 +107,12 @@ func callHandler(ctx context.Context, h Handler, api http.Handler, e Event) (err
 	return h.Func(ctx, api, e)
 }
 
-// handlerGrace is how long a stopping App waits for the handler in flight; after it the message stays claimed, and its lease ends.
-var handlerGrace = 30 * time.Second
+// handlerGrace is how long a stopping App waits for the handler in flight; after it the message stays claimed, and its lease ends. A test
+// can shorten it (atomic: the runners of an app another test started go on reading it).
+var handlerGrace = tunable{def: 30 * time.Second}
 
-// tuneOutbox, when a test sets it, adjusts the runner (its lease and poll) before it starts.
-var tuneOutbox func(*outbox.Runner)
+// tuneOutbox, when a test sets it, adjusts the runner (its lease and poll) before it starts. Atomic, like handlerGrace.
+var tuneOutbox atomic.Pointer[func(*outbox.Runner)]
 
 // Handler is one reaction to the writes of an app, given to [WithHandler] (Experimental). Fields may be added: build it with field names.
 type Handler struct {

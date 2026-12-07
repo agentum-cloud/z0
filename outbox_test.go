@@ -25,8 +25,11 @@ import (
 
 // quick makes every runner poll fast, from here on in the test binary (tests do not run in parallel).
 func quick(*config) {
-	tuneOutbox = func(r *outbox.Runner) { r.Poll = 5 * time.Millisecond }
+	tune(func(r *outbox.Runner) { r.Poll = 5 * time.Millisecond })
 }
+
+// tune sets what tuneOutbox adjusts in each runner an app starts from here on; a test keeps tuneOutbox.Load() and puts it back.
+func tune(f func(*outbox.Runner)) { tuneOutbox.Store(&f) }
 
 // sink is a handler that keeps what it got.
 type sink struct {
@@ -113,9 +116,8 @@ func TestCloseWaitsForTheHandlerInFlightButNotLonger(t *testing.T) {
 	// in holds one: a handler that starts before the test waits on it is not lost (unbuffered, the send was dropped and both waited forever)
 	in, release := make(chan struct{}, 1), make(chan struct{})
 	defer close(release)
-	old := handlerGrace
-	handlerGrace = 100 * time.Millisecond
-	defer func() { handlerGrace = old }()
+	handlerGrace.Set(100 * time.Millisecond)
+	defer handlerGrace.Set(0)
 	a, ts := memoryApp(t, []Interface{Order{}}, quick, WithHandler(th("h3", func(ctx context.Context, _ http.Handler, e Event) error {
 		select {
 		case in <- struct{}{}:
@@ -209,13 +211,12 @@ func TestAMessageHeldByAStuckRunnerIsDeliveredAgainAfterTheLease(t *testing.T) {
 		t.Fatal(e.String())
 	}
 	exec(t, u, o.String())
-	old := handlerGrace
-	handlerGrace = 100 * time.Millisecond
-	defer func() { handlerGrace = old }()
+	handlerGrace.Set(100 * time.Millisecond)
+	defer handlerGrace.Set(0)
 	t.Setenv("DATABASE_URL", u)
-	oldTune := tuneOutbox
-	tuneOutbox = func(r *outbox.Runner) { r.Poll, r.Lease = 5*time.Millisecond, 400*time.Millisecond }
-	defer func() { tuneOutbox = oldTune }()
+	oldTune := tuneOutbox.Load()
+	tune(func(r *outbox.Runner) { r.Poll, r.Lease = 5*time.Millisecond, 400*time.Millisecond })
+	defer tuneOutbox.Store(oldTune)
 	in, release := make(chan string, 1), make(chan struct{})
 	defer close(release)
 	a, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), WithHandler(th("h8", func(_ context.Context, _ http.Handler, ev Event) error {
@@ -464,9 +465,8 @@ func nopHandler(context.Context, http.Handler, Event) error { return nil }
 // Close waits for the handler in flight of any of them.
 func TestCloseWaitsForEveryHandlerInFlight(t *testing.T) {
 	in, release := make(chan struct{}, 1), make(chan struct{})
-	old := handlerGrace
-	handlerGrace = 5 * time.Second
-	defer func() { handlerGrace = old }()
+	handlerGrace.Set(5 * time.Second)
+	defer handlerGrace.Set(0)
 	var second atomic.Bool
 	a, ts := memoryApp(t, []Interface{Order{}}, quick, WithHandler(th("h27", nopHandler)), WithHandler(th("h28", func(context.Context, http.Handler, Event) error {
 		in <- struct{}{}

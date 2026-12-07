@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/agentum-cloud/z0/internal/explorer"
@@ -209,7 +210,10 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 	a := &App{timeout: requestTimeout, h: h, store: store, closeStore: closeStore, stopPurge: stop, purged: make(chan struct{}), snap: snap, peers: peersOf(ers)}
 	a.swept = make(chan struct{})
 	if rows, st, ok := filesOf(store, c); ok && model.HasFile(rs) {
-		go func() { defer close(a.swept); sweepFiles(pctx, rows, st, model.MaxFileField(rs), purgeEvery, stderr) }()
+		go func() {
+			defer close(a.swept)
+			sweepFiles(pctx, rows, st, model.MaxFileField(rs), purgeEvery.Get(), stderr)
+		}()
 	} else {
 		close(a.swept)
 	}
@@ -221,7 +225,7 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 	if c.settingsRes != "" && snap != nil {
 		a.stopSettings = pollSettings(src, snap)
 	}
-	go func() { defer close(a.purged); purgeKeys(pctx, store, purgeEvery, stderr) }()
+	go func() { defer close(a.purged); purgeKeys(pctx, store, purgeEvery.Get(), stderr) }()
 	return a, nil
 }
 
@@ -478,10 +482,11 @@ func refuseQuestion(next http.Handler) http.Handler {
 	})
 }
 
-// Idempotency-Keys older than rest.KeyTTL are forgotten every purgeEvery. A test sets both variables.
+// Idempotency-Keys older than rest.KeyTTL are forgotten every purgeEvery by rest.PurgeKeys, or by the function a test stores in purgeStore.
+// Both are atomic: the purge of an app another test started goes on reading them.
 var (
-	purgeEvery = time.Hour
-	purgeStore = rest.PurgeKeys
+	purgeEvery = tunable{def: time.Hour}
+	purgeStore atomic.Pointer[func(context.Context, model.Store, time.Time) (int, error)]
 )
 
 // purgeKeys forgets the Idempotency-Keys older than rest.KeyTTL every period, until ctx ends. A failure is a line on stderr; the next tick tries again.
@@ -493,7 +498,11 @@ func purgeKeys(ctx context.Context, s model.Store, period time.Duration, stderr 
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			if _, err := purgeStore(ctx, s, time.Now().Add(-rest.KeyTTL)); err != nil && ctx.Err() == nil {
+			purge := rest.PurgeKeys
+			if f := purgeStore.Load(); f != nil {
+				purge = *f
+			}
+			if _, err := purge(ctx, s, time.Now().Add(-rest.KeyTTL)); err != nil && ctx.Err() == nil {
 				_, _ = fmt.Fprintln(stderr, "z0: purging the Idempotency-Keys:", err)
 			}
 		}
@@ -651,8 +660,8 @@ func startOutbox(s model.Store, api http.Handler, c config, carry func(context.C
 			if h.Attempts != 0 {
 				r.Max = h.Attempts
 			}
-			if tuneOutbox != nil {
-				tuneOutbox(r)
+			if tune := tuneOutbox.Load(); tune != nil {
+				(*tune)(r)
 			}
 			wg.Add(1)
 			go func() { defer wg.Done(); r.Run(ctx) }()
@@ -664,7 +673,7 @@ func startOutbox(s model.Store, api http.Handler, c config, carry func(context.C
 		cancel()
 		select {
 		case <-done:
-		case <-time.After(handlerGrace):
+		case <-time.After(handlerGrace.Get()):
 			slog.Warn("outbox: the handler did not end in time; its message stays claimed until the lease ends")
 		}
 	}

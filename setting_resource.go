@@ -24,7 +24,8 @@ const maxSettingKeys = 1000
 // settingsPoll is how often a live setting is reread from the resource.
 // ponytail: a poll of the whole table, no LISTEN/NOTIFY; add it when a second is too slow. Every instance reloads every active row
 // (a qualified row too) each second, with no cap on the rows: a cap, or a reload of what changed since the last poll, when a table grows.
-var settingsPoll = time.Second
+// A test can change it, so it is atomic (the poller of an app another test started goes on reading it).
+var settingsPoll = tunable{def: time.Second}
 
 // settingsPage is the rows read at a time from the resource.
 const settingsPage = 200
@@ -209,7 +210,7 @@ func pollSettings(src settingSource, snap *settingSnap) (stop func()) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		t := time.NewTicker(settingsPoll)
+		t := time.NewTicker(settingsPoll.Get())
 		defer t.Stop()
 		for {
 			select {
