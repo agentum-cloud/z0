@@ -453,3 +453,56 @@ func TestDoAReadThatFailsFailsTheDo(t *testing.T) {
 		}
 	}
 }
+
+// G9: a create of an id that exists (23505) is run again once and then fails; a list-then-delete that a concurrent delete overtakes (40001) runs
+// again and sees no vanished row.
+func TestDoRerunsOnADuplicateOnceAndOnAVanishedRow(t *testing.T) {
+	a, pool := doApp(t)
+	ctx := a.carry(t.Context())
+	id := "00000000-0000-4000-8000-0000000000aa"
+	runs := 0
+	create := func(tx Tx) error {
+		runs++
+		_, err := tx.Create("do_note", map[string]any{"id": id, "body": "dup"})
+		return err
+	}
+	if err := Do(ctx, As(ann), create); err != nil || runs != 1 {
+		t.Fatalf("the first create: %v after %d runs", err, runs)
+	}
+	runs = 0
+	if err := Do(ctx, As(ann), create); err == nil || runs != 2 || rowsIn(t, pool, "do_notes") != 1 {
+		t.Errorf("the second create of one id answered %v after %d runs with %d notes, want an error after 2 runs and 1 note", err, runs, rowsIn(t, pool, "do_notes"))
+	}
+
+	if err := Do(ctx, As(ann), func(tx Tx) error {
+		_, err := tx.Create("do_line", map[string]any{"id": id, "memo": "gone"})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	runs = 0
+	var deleted int
+	err := Do(ctx, As(ann), func(tx Tx) error {
+		runs++
+		deleted = 0
+		recs, err := tx.List("do_line", 10)
+		if err != nil {
+			return err
+		}
+		if runs == 1 { // a concurrent delete commits after the list
+			if _, err := pool.Exec(t.Context(), `UPDATE do_lines SET deleted_at = now() WHERE id = $1`, id); err != nil {
+				return err
+			}
+		}
+		for _, r := range recs {
+			if _, err := tx.Delete("do_line", r["id"].(string)); err != nil {
+				return err
+			}
+			deleted++
+		}
+		return nil
+	})
+	if err != nil || runs != 2 || deleted != 0 {
+		t.Errorf("a list-then-delete overtaken by a delete: %v after %d runs deleting %d, want nil after 2 runs deleting none", err, runs, deleted)
+	}
+}
