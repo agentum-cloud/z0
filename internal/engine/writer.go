@@ -245,7 +245,7 @@ func runQueue(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, o
 	ctx = context.WithValue(ctx, outerKey{}, &outer)
 	// a write a hook asks for is not a call through a handler's api (its rule sees that mark on Outer), but it is the module's own inside a
 	// Do of a module: the rows the app wrote for the module, per resource and op, judge it
-	ctx = model.WithInternal(ctx, model.InternalKept(ctx))
+	ctx = model.ForHookWrite(ctx)
 	ctx = context.WithValue(ctx, depthKey{}, q.depth+1)
 	ctx = context.WithValue(ctx, wantKey{}, "") // the move of the outer write is not the inner write's
 	ctx = context.WithValue(ctx, activateKey{}, nil)

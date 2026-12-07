@@ -227,18 +227,18 @@ func InternalFrom(ctx context.Context) string {
 type moduleDoKey struct{}
 
 // WithModuleDo marks ctx as the context of a Do that acts as the module name (z0.AsModule): the writes a Hook asks for inside it keep the
-// module's mark (see InternalKept). It does not set the mark itself; WithInternal does.
+// module's mark (see ForHookWrite). It does not set the mark itself; WithInternal does.
 func WithModuleDo(ctx context.Context, name string) context.Context {
 	return context.WithValue(ctx, moduleDoKey{}, name)
 }
 
-// InternalKept is the mark the writes a Hook asks for keep: the module's name inside a Do of that module, "" for every other request (a
-// handler's api write included, whose inner writes the rules judge unmarked).
-func InternalKept(ctx context.Context) string {
+// ForHookWrite is ctx for a write a Hook asks for: it keeps the module's mark inside a Do of that module, and clears the mark for every other
+// request (a handler's api write included, whose inner writes the rules judge unmarked).
+func ForHookWrite(ctx context.Context) context.Context {
 	if m, _ := ctx.Value(moduleDoKey{}).(string); m != "" && m == InternalFrom(ctx) {
-		return m
+		return ctx
 	}
-	return ""
+	return WithInternal(ctx, "")
 }
 
 type atKey struct{}
