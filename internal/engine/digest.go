@@ -116,7 +116,7 @@ func OpActivate(ctx context.Context, tx model.Tx, r model.Resource, id string, b
 		return nil, false, notMade(r, d, "it is made only by the activate of that route")
 	}
 	h.Reset()
-	ctx = context.WithValue(ctx, activateKey{}, true)
+	ctx = context.WithValue(ctx, activateKey{}, activateMark{r.Name, id})
 	patch := model.Record{}
 	if m, declared := r.MoveByName(model.ActivateMove); declared {
 		ctx = context.WithValue(ctx, wantKey{}, m.Name)

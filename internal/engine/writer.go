@@ -220,6 +220,7 @@ func runQueue(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, o
 	ctx = model.WithInternal(ctx, "") // a write a hook asks for is not a call through a handler's api; its rule sees the mark on Outer
 	ctx = context.WithValue(ctx, depthKey{}, q.depth+1)
 	ctx = context.WithValue(ctx, wantKey{}, "") // the move of the outer write is not the inner write's
+	ctx = context.WithValue(ctx, activateKey{}, nil)
 	for _, run := range q.runs {
 		if err := run(ctx, tx); err != nil {
 			return false, err

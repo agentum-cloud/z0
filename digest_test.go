@@ -664,6 +664,95 @@ func TestANestedDigestCreateIsRefused(t *testing.T) {
 	}
 }
 
+// ActivateNester is a Key whose Hook, in the activate of one record, patches another record of its own resource and a NoteTarget (another
+// Digest resource) through the Writer, and notes the move every patch of it is told. NoteTarget's table refuses the action activate and lets
+// a patch through.
+type ActivateNester struct{ Schema }
+
+type NoteTarget struct{ Schema }
+
+var nest struct {
+	sync.Mutex
+	sibling, note string
+	moves         map[string][]string // resource: the Request.Move of each patch its Hook saw
+}
+
+func (ActivateNester) Fields() []Field {
+	return []Field{String("name"), String("token").Digest("p_"), String("hint").HintOf("token", 6)}
+}
+func (ActivateNester) Hook() Hook {
+	return func(ctx context.Context, req Request, _ map[string]any) error {
+		if req.Op != OpPatch {
+			return nil
+		}
+		nest.Lock()
+		nest.moves["activate_nester"] = append(nest.moves["activate_nester"], req.Move)
+		sibling, note := nest.sibling, nest.note
+		nest.Unlock()
+		if req.Move != "activate" {
+			return nil
+		}
+		w := WriterFrom(ctx)
+		if err := w.Patch("activate_nester", sibling, map[string]any{"name": "touched"}); err != nil {
+			return err
+		}
+		return w.Patch("note_target", note, map[string]any{"name": "touched"})
+	}
+}
+
+func (NoteTarget) Fields() []Field {
+	return []Field{String("name"), String("token").Digest("p_"), String("hint").HintOf("token", 6)}
+}
+func (NoteTarget) Hook() Hook {
+	return func(_ context.Context, req Request, _ map[string]any) error {
+		if req.Op == OpPatch {
+			nest.Lock()
+			nest.moves["note_target"] = append(nest.moves["note_target"], req.Move)
+			nest.Unlock()
+		}
+		return nil
+	}
+}
+
+// Go-must (security review, third finding): the mark of an activate belongs to that write of that record alone: a write the Hook of the
+// activate asks for (another record of the same resource, or another resource) is judged by its own action, never as activate. The table of
+// NoteTarget refuses the action activate, so the activate itself fails if the nested patch of the note were judged as one.
+func TestAWriteNestedInAnActivateIsJudgedByItsOwnAction(t *testing.T) {
+	for _, backend := range []string{"memory", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			u, store := appOver(t, backend, digestActor, ActivateNester{}, NoteTarget{})
+			agent := asHeader("agent", "bot", "")
+			_, body := send(t, "POST", u+"/activate_nesters", `{"name":"mine"}`, "", agent...)
+			id, _ := decode(t, body)["id"].(string)
+			_, body = send(t, "POST", u+"/activate_nesters", `{"name":"other"}`, "", agent...)
+			sibling, _ := decode(t, body)["id"].(string)
+			_, body = send(t, "POST", u+"/note_targets", `{"name":"n"}`, "", person...)
+			note, _ := decode(t, body)["id"].(string)
+			if id == "" || sibling == "" || note == "" {
+				t.Fatalf("setup: ids %q %q %q", id, sibling, note)
+			}
+			nest.Lock()
+			nest.sibling, nest.note, nest.moves = sibling, note, map[string][]string{}
+			nest.Unlock()
+			c, body := send(t, "POST", u+"/activate_nesters/"+id+"/activate", "", "", append(person, "If-Match", `"1"`)...)
+			if val, _ := decode(t, body)["token"].(string); c != 200 || !keyShape.MatchString(val) {
+				t.Fatalf("activate: %d %s, want 200 and the value (the nested patch of the note is a patch, which its table allows)", c, body)
+			}
+			nest.Lock()
+			defer nest.Unlock()
+			if got := nest.moves["note_target"]; len(got) != 1 || got[0] != "" {
+				t.Errorf("the Hook of the nested note saw the moves %q, want [\"\"]", got)
+			}
+			if got := nest.moves["activate_nester"]; len(got) != 2 || got[0] != "activate" || got[1] != "" {
+				t.Errorf("the Hooks of the activate and the nested sibling saw the moves %q, want [activate \"\"]", got)
+			}
+			if r := storedRows(t, store, "note_target")[0]; r["name"] != "touched" {
+				t.Errorf("the nested patch of the note did not run: %v", r)
+			}
+		})
+	}
+}
+
 // Go-must (Go test only, not modelled): a handler's Match is given no digest, and the value is in no event: the Event of the row holds ids and
 // metadata only, and the Match's New holds neither the value nor the digest.
 func TestNoMatchOrEventHoldsADigest(t *testing.T) {
@@ -703,7 +792,8 @@ func mapStrings(m map[string]any) (out []string) {
 
 // The tables of these schemas let every request through, so the tests run the assembly as an app does (the judge is core's own).
 func init() {
-	for _, s := range []Interface{Key{}, DigestHooked{}, DigestNester{}} {
+	rowsOf[reflect.TypeOf(NoteTarget{})] = `[{"key":"no-activate","when":{"field":"$request.action","eq":"activate"},"then":{"effect":"deny"}},` + allowRow + `]`
+	for _, s := range []Interface{Key{}, DigestHooked{}, DigestNester{}, ActivateNester{}} {
 		rowsOf[reflect.TypeOf(s)] = `[` + allowRow + `]`
 	}
 	rowsOf[reflect.TypeOf(NoActivateKey{})] = `[{"key":"no-activate","when":{"field":"$request.action","eq":"activate"},"then":{"effect":"deny"}},` + allowRow + `]`

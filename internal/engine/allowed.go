@@ -89,7 +89,7 @@ func shaped(req model.Request) bool {
 // withoutChain is ctx with no chain of writes: a question is the question of its principal alone, so the rule meets no Outer, no queue of the
 // hook's writes, no depth, no Internal mark and no move wanted by the write it was asked in (the instant and the id of that request stay).
 func withoutChain(ctx context.Context) context.Context {
-	for _, k := range []any{chainKey{}, queueKey{}, depthKey{}, outerKey{}, wantKey{}} {
+	for _, k := range []any{chainKey{}, queueKey{}, depthKey{}, outerKey{}, wantKey{}, activateKey{}} {
 		ctx = context.WithValue(ctx, k, nil)
 	}
 	return model.WithInternal(ctx, "") // a question is never the engine's own bookkeeping, whatever write it was asked in
