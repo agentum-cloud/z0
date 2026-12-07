@@ -244,6 +244,7 @@ CREATE TABLE "flow_runs" (
   "planned" boolean NOT NULL,
   "plan" jsonb NULL,
   "undoing" boolean NOT NULL,
+  "due_at" timestamptz NULL,
   "flow_id" uuid NULL,
   "flow_version_id" uuid NULL,
   PRIMARY KEY ("id"),
@@ -262,6 +263,8 @@ CREATE INDEX "flow_runs_updated_at_id_idx" ON "flow_runs" ("updated_at", "id") W
 CREATE INDEX "flow_runs_record_id_created_at_id_idx" ON "flow_runs" ("record_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "flow_runs_status_created_at_id_idx" ON "flow_runs" ("status", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_runs_due_at_created_at_id_idx" ON "flow_runs" ("due_at", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "flow_runs_flow_id_created_at_id_idx" ON "flow_runs" ("flow_id", "created_at", "id") WHERE (deleted_at IS NULL);
 

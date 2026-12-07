@@ -7,6 +7,8 @@ package flow
 
 import (
 	"slices"
+	"strings"
+	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -27,12 +29,26 @@ const HandlerName = "z0_flow"
 // OneRunKey is the field of a flow that says one live run of it for a record; each run copies it (one_per_record) when it is made.
 const OneRunKey = "one_run_per_record"
 
-// CursorKey is the field of a flow that holds the last due instant of its schedule that made a run (the cursor, per flow and never per version, so that
-// a new version of the flow does not run an instant again). Only the engine writes it.
+// CursorKey is the field of a flow that holds the instant the last scan of its `at` trigger reached (the cursor, per flow and never per version, so that
+// a new version of the flow does not scan an instant again). Only the engine writes it. A schedule keeps none: its runs are its record (DueKey).
 const CursorKey = "scanned_until"
+
+// DueKey is the field of a run that holds the due instant of a schedule run, the one its trigger_key names: the Hook of the create sets it, and
+// refuses a due before the latest of the flow's schedule runs, so the run is the record of the instant that fired.
+const DueKey = "due_at"
 
 // The prefixes of the trigger_key of a run a due instant makes: schedule:<flow>:<instant>. A run with one is made only for a version in force.
 const KeySchedule = "schedule:"
+
+// ScheduleDue is the due instant a schedule key names (schedule:<flow>:<instant>; an id has no colon, an instant has).
+func ScheduleDue(key string) (time.Time, bool) {
+	_, inst, ok := strings.Cut(strings.TrimPrefix(key, KeySchedule), ":")
+	if !ok {
+		return time.Time{}, false
+	}
+	t, err := time.Parse(time.RFC3339Nano, inst)
+	return t, err == nil
+}
 
 // The statuses of a run. A run is live while it is running, paused, incident or compensating.
 const (

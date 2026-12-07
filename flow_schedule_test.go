@@ -27,14 +27,14 @@ func (w *flowWorld) setNow(t time.Time) {
 }
 
 // scheduled makes a flow of the definition, opens its rows to it and activates the version, with the clock before the activation: the row the
-// activation leaves delivers at once and makes no run. It answers when the schedule began (the cursor, the instant of the activation).
+// activation leaves delivers at once and makes no run. It answers when the schedule began (the instant of the activation).
 func (w *flowWorld) scheduled(name, def string) (fid, vid string, began time.Time) {
 	w.t.Helper()
 	w.setNow(time.Now().Add(-time.Hour))
 	fid, vid = w.flow(name, def)
 	w.rows(fid)
 	w.activateVersion(vid)
-	return fid, vid, w.cursorOf(fid)
+	return fid, vid, time.Now()
 }
 
 // cursorOf waits for the cursor of the flow to be set and answers it.
@@ -97,29 +97,50 @@ func (w *flowWorld) keys(fid string) []string {
 	return out
 }
 
-// TestScheduleTwoRunnersOneRun: the row of the app, and two runners that ask at once, make one run of a due instant.
+// TestScheduleTwoRunnersOneRun: two runners that ask at once, with three due instants missed, make one run, of the last, and it keeps its instant.
 func TestScheduleTwoRunnersOneRun(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
-		w.setNow(time.Now().Add(3 * time.Hour)) // three due instants are past when the activation is delivered
-		fid, vid := w.flow("nightly", hourly)
-		w.rows(fid)
-		w.activateVersion(vid)
-		w.waitRuns(fid, 1)                          // the row of the app
-		w.rewind(fid, time.Now().Add(-time.Minute)) // both runners read the cursor before one of them moves it: the key alone makes the run one
+		fid, vid, began := w.scheduled("nightly", hourly)
+		w.setNow(began.Add(3*time.Hour + time.Minute)) // three due instants are past: both runners read the same latest run (none) and make the same key
 		var wg sync.WaitGroup
 		for range 2 {
 			wg.Go(func() { w.fired(vid) })
 		}
 		wg.Wait()
 		time.Sleep(idle)
+		last := hourAfter(began.Add(3*time.Hour + time.Minute)).Add(-time.Hour) // the last due instant at or before the clock
 		got := w.runsOf(fid, 0)
-		if len(got) != 1 {
-			t.Fatalf("%d runs of one due instant: %v", len(got), w.keys(fid))
+		if len(got) != 1 || got[0]["trigger_key"] != scheduleKey(fid, last) || got[0]["flow_version_id"] != vid {
+			t.Fatalf("runs %v, want one for %s", w.keys(fid), last)
 		}
-		due := hourAfter(time.Now().Add(2 * time.Hour)).Add(-time.Hour) // the last due instant at or before the clock
-		if got[0]["trigger_key"] != scheduleKey(fid, hourAfter(time.Now().Add(3*time.Hour)).Add(-time.Hour)) && got[0]["trigger_key"] != scheduleKey(fid, due) || got[0]["flow_version_id"] != vid {
-			t.Errorf("the run: %v", got[0])
+		if due, _ := time.Parse(time.RFC3339Nano, flowStr(got[0], "due_at")); !due.Equal(last) {
+			t.Errorf("the run keeps the instant %v, want %s", got[0]["due_at"], last)
+		}
+	})
+}
+
+// TestScheduleStraddlingDeliveries: a delivery that computed an instant before another committed a later one makes no run: the later run is the
+// record, so the window that was missed has one run, not one for each of two deliveries whose clocks straddle an instant.
+func TestScheduleStraddlingDeliveries(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		fid, vid, began := w.scheduled("straddle", hourly)
+		d1 := hourAfter(began)
+		d2 := d1.Add(time.Hour)
+		w.setNow(d2.Add(time.Second)) // delivery B, whose clock is past d2, makes d2 ...
+		w.fired(vid)
+		// ... and delivery A, which read its clock before d2 and so computed d1, creates after B committed
+		code, _, b := apiReq(w.app.carry(t.Context()), w.app.engineAPI, "POST", "/flow_runs", `{"flow_id":"`+fid+`","flow_version_id":"`+vid+`","trigger_key":"`+scheduleKey(fid, d1)+`"}`)
+		if code != 422 || !strings.Contains(b, "due_passed") {
+			t.Errorf("the create of the earlier instant: %d %s", code, b)
+		}
+		if got := w.keys(fid); len(got) != 1 || got[0] != scheduleKey(fid, d2) {
+			t.Fatalf("runs %v, want one for %s", got, d2)
+		}
+		w.fired(vid) // and the next delivery of either makes none
+		if got := w.keys(fid); len(got) != 1 {
+			t.Errorf("runs %v", got)
 		}
 	})
 }
@@ -136,8 +157,8 @@ func TestMissedWindowRunsOnce(t *testing.T) {
 		if got := w.keys(fid); len(got) != 1 || got[0] != scheduleKey(fid, last) {
 			t.Fatalf("runs %v, want one for %s", got, last)
 		}
-		if c := w.cursorOf(fid); !c.Equal(last) {
-			t.Errorf("the cursor is %s, want %s", c, last)
+		if got := w.runsOf(fid, 0); len(got) != 1 || got[0]["due_at"] == nil {
+			t.Errorf("the run does not keep its due instant: %v", got)
 		}
 	})
 }
@@ -251,7 +272,7 @@ func TestScheduleRunHasNoStarter(t *testing.T) {
 					activate(t, w.app, "", Refund{}, c.rows)
 				}
 				w.activateVersion(vid)
-				began := w.cursorOf(fid)
+				began := time.Now()
 				w.setNow(hourAfter(began).Add(time.Second))
 				w.fired(vid)
 				run := w.waitRuns(fid, 1)[0]

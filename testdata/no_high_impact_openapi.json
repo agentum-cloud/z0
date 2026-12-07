@@ -727,7 +727,7 @@
             "type": "boolean"
           },
           "scanned_until": {
-            "description": "The last due instant of its schedule that made a run, kept across an activation; written by the engine alone.",
+            "description": "The instant the last scan of an `at` trigger reached, kept across an activation; written by the engine alone.",
             "format": "date-time",
             "type": "string"
           },
@@ -812,7 +812,7 @@
             "type": "boolean"
           },
           "scanned_until": {
-            "description": "The last due instant of its schedule that made a run, kept across an activation; written by the engine alone.",
+            "description": "The instant the last scan of an `at` trigger reached, kept across an activation; written by the engine alone.",
             "format": "date-time",
             "type": "string"
           },
@@ -876,7 +876,7 @@
             ]
           },
           "scanned_until": {
-            "description": "The last due instant of its schedule that made a run, kept across an activation; written by the engine alone.",
+            "description": "The instant the last scan of an `at` trigger reached, kept across an activation; written by the engine alone.",
             "format": "date-time",
             "type": [
               "string",
@@ -920,6 +920,11 @@
           },
           "deleted_by": {
             "readOnly": true,
+            "type": "string"
+          },
+          "due_at": {
+            "description": "The due instant of a schedule run (the one its trigger_key names); empty for any other run. Written by the Hook of the create.",
+            "format": "date-time",
             "type": "string"
           },
           "flow_id": {
@@ -1065,6 +1070,11 @@
             "readOnly": true,
             "type": "string"
           },
+          "due_at": {
+            "description": "The due instant of a schedule run (the one its trigger_key names); empty for any other run. Written by the Hook of the create.",
+            "format": "date-time",
+            "type": "string"
+          },
           "flow_id": {
             "description": "Immutable: set on create, never changed.",
             "format": "uuid",
@@ -1183,6 +1193,14 @@
       "flow_run_patch": {
         "additionalProperties": false,
         "properties": {
+          "due_at": {
+            "description": "The due instant of a schedule run (the one its trigger_key names); empty for any other run. Written by the Hook of the create.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "flow_id": {
             "description": "Immutable: set on create, never changed.",
             "format": "uuid",
@@ -7902,6 +7920,51 @@
               "type": "array"
             },
             "style": "form"
+          },
+          {
+            "description": "due_at equal to the value",
+            "in": "query",
+            "name": "due_at",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "due_at greater than the value",
+            "in": "query",
+            "name": "due_at_gt",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "due_at greater than or equal to the value",
+            "in": "query",
+            "name": "due_at_gte",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "due_at less than the value",
+            "in": "query",
+            "name": "due_at_lt",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "due_at less than or equal to the value",
+            "in": "query",
+            "name": "due_at_lte",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
           },
           {
             "description": "flow_id equal to the value",

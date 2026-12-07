@@ -113,7 +113,7 @@ func engineOnly(mayCreate hook) hook {
 
 // runServer are the fields of a run that no client writes, not even with a move: the move changes the status and nothing else (and the try, for
 // the moves that say so: moveRun).
-var runServer = []string{"flow_id", "flow_version_id", "input", "started_by", "started_via", "trigger_key", "record_id", "one_per_record", "node", "paused_at", "planned", "plan", "undoing"}
+var runServer = []string{"flow_id", "flow_version_id", "input", "started_by", "started_via", "trigger_key", "record_id", "one_per_record", "node", "paused_at", "planned", "plan", "undoing", DueKey}
 
 // intOf reads a stored whole number.
 func intOf(v any) int64 {
@@ -268,6 +268,25 @@ func dueHolds(ctx context.Context, key, record string, ver map[string]any) error
 	return nil
 }
 
+// scheduleHolds makes the run of a schedule the record of the instant it fired: the due is the key's, kept in due_at, and a later due of the same flow that
+// has a run already refuses this one (422 due_passed), so a delivery that computed its instant before another committed a later one makes no run. The
+// read is a predicate read of this SERIALIZABLE transaction, as the insert is its write: no cursor is written. An equal due is the unique key's.
+func scheduleHolds(ctx context.Context, key string, rec map[string]any) error {
+	due, ok := ScheduleDue(key)
+	if !ok {
+		return model.FieldError{Field: "/trigger_key", Code: "bad_key", Detail: "a schedule key is schedule:<flow>:<instant>"}
+	}
+	later, err := model.ReaderFrom(ctx).List(ResRun, 1, model.CondEq("flow_id", versionlife.Str(rec, "flow_id")), model.CondCmp(DueKey, model.Gt, model.TimeText(due)))
+	switch {
+	case err != nil:
+		return err
+	case len(later) > 0:
+		return model.FieldError{Field: "/trigger_key", Code: "due_passed", Detail: "a later due instant of the flow has its run"}
+	}
+	rec[DueKey] = model.TimeText(due)
+	return nil
+}
+
 // runHook lets the engine write a run, and a client only a move of one that already exists (retry, pause, resume, compensate, terminate:
 // who may is a row of the permission table of flow_runs), which changes its status and nothing else.
 func runHook(allowed func(context.Context, model.Request) error, mayCreate hook, ops Ops, read ReadAs) hook {
@@ -302,6 +321,7 @@ func runHook(allowed func(context.Context, model.Request) error, mayCreate hook,
 				if strings.HasPrefix(key, KeyAt) {
 					return dueHolds(ctx, key, versionlife.Str(rec, "record_id"), ver)
 				}
+				return scheduleHolds(ctx, key, rec)
 			}
 			return nil
 		}

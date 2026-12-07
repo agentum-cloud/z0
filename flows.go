@@ -24,7 +24,7 @@ func (flow) Fields() []Field {
 		String("description").MaxLen(2000).Optional(),
 		String("active_version_id").MaxLen(36).Optional().Comment("The version in force; only an activation writes it."),
 		Bool(fl.OneRunKey).Optional().Default(true).Comment("One live run of the flow for a record; copied to each run. Changed only while no run of the flow is live."),
-		Time(fl.CursorKey).Optional().Comment("The last due instant of its schedule that made a run, kept across an activation; written by the engine alone."),
+		Time(fl.CursorKey).Optional().Comment("The instant the last scan of an `at` trigger reached, kept across an activation; written by the engine alone."),
 	}
 }
 
@@ -71,6 +71,7 @@ func (flowRun) Fields() []Field {
 		Bool("planned").Default(false).Comment("True once the undo plan of a compensation is made; written by the engine."),
 		JSON("plan").Optional().Comment("The stepIds the compensation undoes, in the order it undoes them; written by the engine with planned."),
 		Bool("undoing").Default(false).Comment("True once the compensate move was made: a run that began to compensate never goes forward again; written by the move."),
+		Time(fl.DueKey).Optional().Filter().Comment("The due instant of a schedule run (the one its trigger_key names); empty for any other run. Written by the Hook of the create."),
 	}
 }
 
