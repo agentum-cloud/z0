@@ -550,7 +550,7 @@ func TestAFailingHandlerIsNamedInItsError(t *testing.T) {
 		"panic": func(context.Context, http.Handler, Event) error { panic("boom") },
 	} {
 		err := callHandler(context.Background(), Handler{Name: "charge", Func: f}, nil, Event{})
-		if err == nil || !strings.Contains(err.Error(), "handler charge:") || !strings.Contains(err.Error(), "boom") {
+		if err == nil || !strings.Contains(err.Error(), "handler charge:") || (what == "error" && !strings.Contains(err.Error(), "boom")) { // a panic names its type, not its value: TestAHandlerPanicNamesTheTypeNotTheValue
 			t.Errorf("%s: %v", what, err)
 		}
 	}

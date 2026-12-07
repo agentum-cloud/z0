@@ -381,7 +381,7 @@ func TestAuthTheTokenIsInNoLogLineAndNoAnswer(t *testing.T) {
 			t.Errorf("%s: the answer holds the token: %v %s", how, w.Header(), w.Body)
 		}
 	}
-	if s := log.String(); strings.Contains(s, tok) || strings.Count(s, "[token]") != 2 || strings.Count(s, "level=ERROR") != 3 {
+	if s := log.String(); strings.Contains(s, tok) || strings.Count(s, "[token]") != 1 || strings.Count(s, "level=ERROR") != 3 { // only the verifier's error held the token: a panic's line names its type
 		t.Errorf("the log:\n%s", s)
 	}
 }

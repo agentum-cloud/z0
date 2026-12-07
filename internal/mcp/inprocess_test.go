@@ -120,6 +120,34 @@ func TestAPanickingHandlerAnswers500AndTheProcessLives(t *testing.T) {
 	}
 }
 
+// The log line of a panicking handler names the type of the value, never the value: it may hold the app's data (a token, a record).
+func TestAPanickingHandlerIsLoggedByTypeNotByValue(t *testing.T) {
+	var out strings.Builder
+	old := log.Writer()
+	log.SetOutput(&out)
+	t.Cleanup(func() { log.SetOutput(old) })
+	h := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("tok-SECRET-4711") })
+	srv, err := New(InProcessURL+"/svc/", InProcess(h))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ct, sc := mcp.NewInMemoryTransports()
+	if _, err := srv.Connect(context.Background(), sc, nil); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "0"}, nil).Connect(context.Background(), ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	if _, isErr := call(t, cs, "open", nil); !isErr {
+		t.Fatal("the panic did not answer an error")
+	}
+	if got := out.String(); strings.Contains(got, "tok-SECRET-4711") || !strings.Contains(got, "string") {
+		t.Errorf("the log of the panic: %s", got)
+	}
+}
+
 func TestAHandlerThatPanicsAfterWritingAnswersACleanProblem(t *testing.T) {
 	log.SetOutput(io.Discard)
 	h := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

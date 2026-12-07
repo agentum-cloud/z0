@@ -98,7 +98,7 @@ func wroteOf(ctx context.Context, tx pgx.Tx, req Request, who string) (model.Res
 func callHandler(ctx context.Context, h Handler, api http.Handler, e Event) (err error) {
 	defer func() {
 		if p := recover(); p != nil {
-			err = fmt.Errorf("the handler panicked: %v", p)
+			err = fmt.Errorf("the handler panicked (%T)", p) // the type, never the value, which may hold the app's data: the error is logged and stored in last_error
 		}
 		if err != nil {
 			err = fmt.Errorf("handler %s: %w", h.Name, err)

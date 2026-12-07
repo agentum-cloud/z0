@@ -141,7 +141,7 @@ func (r *Runner) Step(ctx context.Context) (worked bool, err error) {
 func (r *Runner) deliver(ctx context.Context, m model.Message) (err error) {
 	defer func() {
 		if p := recover(); p != nil {
-			err = fmt.Errorf("the handler panicked: %v", p)
+			err = fmt.Errorf("the handler panicked (%T)", p) // the type, never the value, which may hold the app's data: the error is logged and stored in last_error
 		}
 	}()
 	return r.Handle(ctx, m)

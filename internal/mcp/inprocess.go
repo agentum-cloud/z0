@@ -46,7 +46,7 @@ func (t inProcess) RoundTrip(req *http.Request) (*http.Response, error) {
 		defer close(done)
 		defer func() {
 			if p := recover(); p != nil {
-				log.Printf("panic in the handler: %v\n%s", p, debug.Stack())
+				log.Printf("panic in the handler (%T)\n%s", p, debug.Stack()) // the type, never the value, which may hold the app's data
 				rec = httptest.NewRecorder()
 				rec.Header().Set("Content-Type", "application/problem+json")
 				rec.WriteHeader(http.StatusInternalServerError)

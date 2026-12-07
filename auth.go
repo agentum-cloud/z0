@@ -236,7 +236,7 @@ func (a authConfig) call(ctx context.Context, token string) (Principal, error) {
 	go func() {
 		defer func() {
 			if v := recover(); v != nil {
-				done <- result{err: fmt.Errorf("%w: %v", errPanic, v)}
+				done <- result{err: fmt.Errorf("%w (%T)", errPanic, v)} // the type, never the value, which may hold the token
 			}
 		}()
 		p, err := a.verify(ctx, token)

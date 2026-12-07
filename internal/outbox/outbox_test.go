@@ -6,6 +6,7 @@ package outbox_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -67,6 +68,29 @@ func TestARunnerDoesNotRetryAContendedStore(t *testing.T) {
 	}
 	if n := c.calls.Load(); n != 1 {
 		t.Errorf("Store.Do called %d times for one claim, want 1", n)
+	}
+}
+
+// A handler that panics is a failed delivery whose last_error names the type of the value and never the value, which may hold the app's data.
+func TestAPanicIsStoredAsItsTypeNotItsValue(t *testing.T) {
+	s := memstore.New()
+	id := model.NewID()
+	if err := s.Do(t.Context(), func(tx model.Tx) error {
+		return tx.Enqueue(model.Message{ID: id, Handler: "h", Resource: "x", RecordID: model.NewID(), Op: "create", Version: 1, At: time.Now()})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r := outbox.New(s, "h", func(context.Context, model.Message) error { panic("tok-SECRET-4711") })
+	r.Max = 1 // the one failure buries the row
+	if worked, err := r.Step(t.Context()); !worked || err != nil {
+		t.Fatalf("step: %v %v", worked, err)
+	}
+	var m model.Message
+	if err := s.View(t.Context(), func(tx model.Tx) (err error) { m, _, err = tx.Message(id, "h"); return err }); err != nil {
+		t.Fatal(err)
+	}
+	if m.Status != model.MsgDead || strings.Contains(m.LastError, "tok-SECRET-4711") || !strings.Contains(m.LastError, "string") {
+		t.Errorf("the row is %s with last_error %q: want dead, the type of the value, never the value", m.Status, m.LastError)
 	}
 }
 
