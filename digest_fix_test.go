@@ -5,6 +5,7 @@ package z0
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"strings"
 	"sync"
@@ -137,9 +138,48 @@ func TestABodyThatNamesTheClockTheDigestOrTheHintIsRefusedOnEveryWrite(t *testin
 	})
 }
 
+// StatusKey declares the move activate (a Strict status, pending to active) beside its Digest field.
+type StatusKey struct{ Schema }
+
+func (StatusKey) Fields() []Field {
+	return []Field{String("name"), Enum("status").Values("pending", "active").Default("pending").Strict(), String("token").Digest("p_"), String("hint").HintOf("token", 6)}
+}
+func (StatusKey) Moves() []Move {
+	return []Move{MoveTo("activate", "status", "active").From("pending")}
+}
+
+// Go-must (spec F2): the declared activate move is made with the value in one write (status and digest together), and no other write makes
+// that edge: a PATCH of the status by an agent or a person is refused, so no key is active with no value, or stuck.
+func TestTheStatusOfAKeyMovesByActivateAlone(t *testing.T) {
+	digestAppOf(t, []Interface{StatusKey{}}, func(t *testing.T, u string, store model.Store) {
+		c, body := send(t, "POST", u+"/status_keys", `{"name":"p"}`, "", asHeader("agent", "bot", "")...)
+		id := decode(t, body)["id"].(string)
+		if c != 201 || id == "" {
+			t.Fatalf("pending create: %d %s", c, body)
+		}
+		for name, who := range map[string][]string{"agent": asHeader("agent", "bot", ""), "person": person} {
+			c, got := send(t, "PATCH", u+"/status_keys/"+id, `{"status":"active"}`, "", append(append(who, "If-Match", `"1"`), mergePatch...)...)
+			if c != 400 || !strings.Contains(got, "move_refused") {
+				t.Errorf("%s: PATCH status=active: %d %s, want 400 move_refused", name, c, got)
+			}
+		}
+		if r := storedRows(t, store, "status_key")[0]; r["status"] != "pending" || r["token"] != nil || fmt.Sprint(r["version"]) != "1" {
+			t.Fatalf("a refused PATCH changed the key: %v", r)
+		}
+		c, got := send(t, "POST", u+"/status_keys/"+id+"/activate", "", "", append(person, "If-Match", `"1"`)...)
+		val, _ := decode(t, got)["token"].(string)
+		if c != 200 || !keyShape.MatchString(val) {
+			t.Fatalf("activate: %d %s", c, got)
+		}
+		if r := storedRows(t, store, "status_key")[0]; r["status"] != "active" || r["token"] != model.DigestHex(val) {
+			t.Errorf("after the activate %v, want status active and the digest of the value, in one write", r)
+		}
+	})
+}
+
 // The tables of these schemas let every request through (see digest_test.go).
 func init() {
-	for _, s := range []Interface{ForgingKey{}} {
+	for _, s := range []Interface{ForgingKey{}, StatusKey{}} {
 		rowsOf[reflect.TypeOf(s)] = `[` + allowRow + `]`
 	}
 }

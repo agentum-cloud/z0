@@ -27,10 +27,16 @@ func derived(ctx context.Context, r model.Resource, old, rec model.Record) strin
 		return ""
 	}
 	name, _ := r.Derive(old, rec, wantFrom(ctx))
-	if mark, _ := ctx.Value(activateKey{}).(activateMark); name == "" && mark.resource == r.Name && mark.id == old["id"] { // the core move of a Digest resource has no field to derive it from: the rule and the Hook are told its name
+	if name == "" && activating(ctx, r, old) { // the core move of a Digest resource has no field to derive it from: the rule and the Hook are told its name
 		return model.ActivateMove
 	}
 	return name
+}
+
+// activating says the write of old is the one OpActivate makes.
+func activating(ctx context.Context, r model.Resource, old model.Record) bool {
+	mark, _ := ctx.Value(activateKey{}).(activateMark)
+	return mark.resource == r.Name && mark.id == old["id"]
 }
 
 // activateKey marks the write of OpActivate, so that the Hook and the rule see Request.Move activate: that write of that record only (a
@@ -44,6 +50,12 @@ type activateMark struct{ resource, id string }
 // old is nil for a create.
 func checkMoves(ctx context.Context, r model.Resource, old, rec model.Record) error {
 	if old != nil {
+		if name, _ := r.Derive(old, rec, ""); name == model.ActivateMove && !activating(ctx, r, old) { // a Digest resource's status moves by its activate and nothing else: no write makes the value, so a key would be active with none
+			if _, digest := r.DigestField(); digest {
+				m, _ := r.MoveByName(name)
+				return newInvalid([]FieldError{{Field: "/" + m.Field, Code: model.CodeMoveRefused, Detail: fmt.Sprintf("the move %q is made by POST /%s/{id}/%s alone: it makes the value of the key", name, r.Plural, name)}})
+			}
+		}
 		if _, err := r.Derive(old, rec, wantFrom(ctx)); err != nil {
 			field := ""
 			if m, ok := r.MoveByName(wantFrom(ctx)); ok {
