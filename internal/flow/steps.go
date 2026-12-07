@@ -183,11 +183,7 @@ func stepHook(mayCreate hook) hook {
 				}
 			}
 			if req.Old["status"] == StepCompleted && rec["status"] == StepCompensated && versionlife.SameJSON(req.Old["outcome"], rec["outcome"]) { // undone
-				run, found, err := model.ReaderFrom(ctx).Get(ResRun, versionlife.Str(req.Old, "flow_run_id"))
-				if err != nil || found && versionlife.Str(run, "status") == RunCompensating {
-					return err
-				}
-				return model.FieldError{Field: "/status", Code: "not_running", Detail: "a step is undone by a run that compensates"}
+				return undoneStep(ctx, req.Old)
 			}
 			if req.Old["outcome"] != nil {
 				return model.FieldError{Field: "/outcome", Code: "answered", Detail: "a step has its answer: it is written once"}

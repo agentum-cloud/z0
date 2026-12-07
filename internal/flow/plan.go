@@ -111,6 +111,29 @@ func unknownOutcome(row map[string]any) bool {
 	return no["code"] == OutcomeUnknown
 }
 
+// undoneStep says the step row may become compensated: its run compensates and has its plan, the step is in it, and the row of its undo is completed.
+func undoneStep(ctx context.Context, step map[string]any) error {
+	rd := model.ReaderFrom(ctx)
+	runID, node := versionlife.Str(step, "flow_run_id"), versionlife.Str(step, "node")
+	run, found, err := rd.Get(ResRun, runID)
+	switch {
+	case err != nil:
+		return err
+	case !found || versionlife.Str(run, "status") != RunCompensating:
+		return model.FieldError{Field: "/status", Code: "not_running", Detail: "a step is undone by a run that compensates"}
+	case run["planned"] != true || !slices.Contains(PlanOf(run), node):
+		return model.FieldError{Field: "/status", Code: "not_undone", Detail: "a step is compensated when it is in the plan of its run"}
+	}
+	undone, err := rd.List(ResStep, 1, model.CondEq("flow_run_id", runID), model.CondEq("node", UndoPrefix+node), model.CondEq("status", StepCompleted))
+	if err != nil {
+		return err
+	}
+	if len(undone) == 0 {
+		return model.FieldError{Field: "/status", Code: "not_undone", Detail: "the undo of the step has no completed row"}
+	}
+	return nil
+}
+
 // undoStep says the row of the undo of step may be made: its run compensates, has its plan, and the step is in it.
 func undoStep(ctx context.Context, runID, step string) error {
 	run, found, err := model.ReaderFrom(ctx).Get(ResRun, runID)

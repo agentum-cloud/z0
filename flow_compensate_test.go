@@ -442,6 +442,40 @@ func TestPlanSeesTheRowsPastTheFirstPage(t *testing.T) {
 	})
 }
 
+// TestOnlyAnUndoneStepBecomesCompensated: a step is `compensated` only when its undo is completed (its row is the answer to "was it undone"): the write is
+// refused for a step whose undo has no completed row yet, and for a step that is not in the plan, though the run compensates and has its plan.
+func TestOnlyAnUndoneStepBecomesCompensated(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		held, release := make(chan struct{}), make(chan struct{})
+		var once sync.Once
+		tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
+			if r.Method == "DELETE" {
+				once.Do(func() { close(held); <-release })
+			}
+			next.ServeHTTP(w, r)
+		})
+		w := newFlowWorld(t, mk)
+		run := w.incidentAfter(reserve("a", 1), `{"stepId":"plain","operationId":"create_refund","requestBody":{"amount":3}}`)
+		w.move(run, "compensate")
+		select {
+		case <-held: // the plan is [a] and the undo of a is sent: its row is active
+		case <-time.After(10 * time.Second):
+			t.Fatal("the undo was not sent")
+		}
+		engine := w.app.carry(t.Context())
+		for _, node := range []string{"a", "plain"} { // the undo of a is not completed; plain is not in the plan
+			id := w.stepRows(run, node)[0]["id"].(string)
+			_, h, _ := apiReq(engine, w.app.engineAPI, "GET", "/flow_steps/"+id, "")
+			code, _, b := apiReq(engine, w.app.engineAPI, "PATCH", "/flow_steps/"+id, `{"status":"compensated"}`, "If-Match", h.Get("ETag"), "Content-Type", "application/merge-patch+json")
+			if code != 422 || !strings.Contains(b, "not_undone") || w.stepRows(run, node)[0]["status"] != fl.StepCompleted {
+				t.Errorf("%s made compensated: %d %s", node, code, b)
+			}
+		}
+		close(release)
+		w.until(run, fl.RunCompensated)
+	})
+}
+
 // flowAcrossWait is a flow of the trial scenario 17: reserve, wait for the refund of the input to be paid, then a step the api refuses.
 func flowAcrossWait(w *flowWorld, extra ...string) (rec, run string) {
 	paid := w.paidRefund()
