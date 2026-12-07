@@ -39,8 +39,8 @@ func promiseWait(members string, pre ...string) string {
 	return `{"trigger":{"type":"promise.create"},"steps":[` + strings.Join(steps, ",") + `]}`
 }
 
-// ago is the instant d from now as RFC 3339 text.
-func ago(d time.Duration) string { return time.Now().UTC().Add(d).Format(time.RFC3339) }
+// fromNow is the instant d from now as RFC 3339 text.
+func fromNow(d time.Duration) string { return time.Now().UTC().Add(d).Format(time.RFC3339) }
 
 // promiseRun makes a flow of the definition, puts its version in force, and makes a promise with the body: the run its creation starts.
 func (w *flowWorld) promiseRun(def, body string) (fid, run, promise string) {
@@ -127,9 +127,9 @@ func TestWaitDeadlineLiteralPast(t *testing.T) {
 	onBothStores(t, func(t *testing.T, mk appMaker) {
 		w := deadlineWorld(t, mk)
 		fid := w.make("/flows", `{"name":"approve"}`)
-		code, body := w.save(fid, promiseWait(`,"deadline":"`+ago(-time.Hour)+`"`))
+		code, body := w.save(fid, promiseWait(`,"deadline":"`+fromNow(-time.Hour)+`"`))
 		refusedAt(t, code, body, "past_deadline", "/definition/steps/0/wait/deadline")
-		code, body = w.save(fid, promiseWait(`,"deadline":"`+ago(3*time.Second)+`"`))
+		code, body = w.save(fid, promiseWait(`,"deadline":"`+fromNow(3*time.Second)+`"`))
 		if code != 201 {
 			t.Fatalf("a deadline in three seconds: %d %s", code, body)
 		}
@@ -147,7 +147,7 @@ func TestWaitDeadlineFromInput(t *testing.T) {
 	onBothStores(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		w := deadlineWorld(t, mk)
-		at := ago(2 * time.Hour)
+		at := fromNow(2 * time.Hour)
 		_, run, _ := w.promiseRun(promiseWait(`,"deadline":"$input.promised_at"`), `{"note":"x","promised_at":"`+at+`"}`)
 		eventually(t, "the wait is made", func() bool { return w.waitStatus(run) == fl.WaitWaiting })
 		want, _ := time.Parse(time.RFC3339, at)
@@ -162,7 +162,7 @@ func TestWaitDeadlineFromStep(t *testing.T) {
 	onBothStores(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		w := deadlineWorld(t, mk)
-		at := ago(5 * time.Hour)
+		at := fromNow(5 * time.Hour)
 		look := `{"stepId":"look","operationId":"get_promise","parameters":{"id":"$input.id"},"outputs":{"at":"$response.body#/promised_at"}}`
 		_, run, _ := w.promiseRun(promiseWait(`,"deadline":"$steps.look.at"`, look), `{"note":"x","promised_at":"`+at+`"}`)
 		eventually(t, "the wait is made", func() bool { return w.waitStatus(run) == fl.WaitWaiting })
@@ -193,7 +193,7 @@ func TestWaitDeadlineCapped(t *testing.T) {
 	onBothStores(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		w := deadlineWorld(t, mk)
-		_, run, _ := w.promiseRun(promiseWait(`,"deadline":"$input.promised_at"`), `{"note":"x","promised_at":"`+ago(200*24*time.Hour)+`"}`)
+		_, run, _ := w.promiseRun(promiseWait(`,"deadline":"$input.promised_at"`), `{"note":"x","promised_at":"`+fromNow(200*24*time.Hour)+`"}`)
 		eventually(t, "the wait is made", func() bool { return w.waitStatus(run) == fl.WaitWaiting })
 		if d := time.Until(w.deadlineOfWait(run)); d < fl.MaxWait-time.Minute || d > fl.MaxWait+time.Minute || w.waits(run)[0]["deadline_kind"] != fl.DeadlineInstant {
 			t.Errorf("the deadline is %v from now: %v", d, w.waits(run))
@@ -207,7 +207,7 @@ func TestWaitDeadlinePast(t *testing.T) {
 	onBothStores(t, func(t *testing.T, mk appMaker) {
 		for _, c := range []struct{ note, ends, wait string }{{"x", fl.RunIncident, fl.WaitTimeout}, {"ok", fl.RunDone, fl.WaitMatched}} {
 			w := deadlineWorld(t, mk)
-			_, run, _ := w.promiseRun(promiseWait(`,"deadline":"$input.promised_at"`), `{"note":"`+c.note+`","promised_at":"`+ago(-time.Hour)+`"}`)
+			_, run, _ := w.promiseRun(promiseWait(`,"deadline":"$input.promised_at"`), `{"note":"`+c.note+`","promised_at":"`+fromNow(-time.Hour)+`"}`)
 			if got := w.ends(run); got != c.ends || w.waitStatus(run) != c.wait {
 				t.Fatalf("note %s: the run is %s, the waits %v, the steps %v", c.note, got, w.waits(run), w.steps(run))
 			}
@@ -229,11 +229,11 @@ func TestWaitDeadlineFieldEditedLater(t *testing.T) {
 	onBothStores(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		w := deadlineWorld(t, mk)
-		_, run, pid := w.promiseRun(promiseWait(`,"deadline":"$input.promised_at"`), `{"note":"x","promised_at":"`+ago(2*time.Hour)+`"}`)
+		_, run, pid := w.promiseRun(promiseWait(`,"deadline":"$input.promised_at"`), `{"note":"x","promised_at":"`+fromNow(2*time.Hour)+`"}`)
 		eventually(t, "the wait is made", func() bool { return w.waitStatus(run) == fl.WaitWaiting })
 		before := w.deadlineOfWait(run)
 		_, h, _ := hdo(t, "GET", w.base+"/promises/"+pid, "")
-		if code, _, b := hdo(t, "PATCH", w.base+"/promises/"+pid, `{"promised_at":"`+ago(50*time.Hour)+`"}`, "If-Match", h.Get("ETag"), "Content-Type", "application/merge-patch+json"); code != 200 {
+		if code, _, b := hdo(t, "PATCH", w.base+"/promises/"+pid, `{"promised_at":"`+fromNow(50*time.Hour)+`"}`, "If-Match", h.Get("ETag"), "Content-Type", "application/merge-patch+json"); code != 200 {
 			t.Fatalf("edit: %d %s", code, b)
 		}
 		time.Sleep(400 * time.Millisecond)

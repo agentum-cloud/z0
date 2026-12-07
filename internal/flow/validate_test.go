@@ -103,7 +103,8 @@ func FuzzValidate(f *testing.F) {
 	}
 	c := testCatalogue()
 	f.Fuzz(func(t *testing.T, def []byte) {
-		root, _, errs := validate(def, c, time.Now(), none)
+		now := time.Now() // one instant for both checks: a literal deadline between two clock reads would be valid once and past the next time
+		root, _, errs := validate(def, c, now, none)
 		if len(errs) > 0 {
 			for _, e := range errs {
 				if e.Field == "" || e.Code == "" {
@@ -112,7 +113,7 @@ func FuzzValidate(f *testing.F) {
 			}
 			return
 		}
-		if _, _, again := validate(def, c, time.Now(), none); len(again) > 0 {
+		if _, _, again := validate(def, c, now, none); len(again) > 0 {
 			t.Fatalf("a valid definition is refused when it is checked again: %v (%v)", again, root)
 		}
 	})

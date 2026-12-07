@@ -4,6 +4,7 @@
 package z0
 
 import (
+	"context"
 	"net/http"
 	"reflect"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	fl "github.com/agentum-cloud/z0/internal/flow"
+	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/outbox"
 )
 
@@ -42,6 +44,38 @@ func (w *flowWorld) mustMove(run, name string) {
 	}
 }
 
+// moveRows notes the outbox rows the handler is given for the moves of runs (one row, whatever the number of its deliveries) by the name of the move.
+func moveRows(t *testing.T) func() map[string]int {
+	t.Helper()
+	was := tuneOutbox
+	var mu sync.Mutex
+	rows := map[string]string{} // the id of the row (the event) to its move
+	tuneOutbox = func(r *outbox.Runner) {
+		if was != nil {
+			was(r)
+		}
+		deliver := r.Handle
+		r.Handle = func(ctx context.Context, m model.Message) error {
+			if m.Resource == fl.ResRun && m.Move != "" {
+				mu.Lock()
+				rows[m.ID] = m.Move
+				mu.Unlock()
+			}
+			return deliver(ctx, m)
+		}
+	}
+	t.Cleanup(func() { tuneOutbox = was })
+	return func() map[string]int {
+		mu.Lock()
+		defer mu.Unlock()
+		out := map[string]int{}
+		for _, move := range rows {
+			out[move]++
+		}
+		return out
+	}
+}
+
 // hideWakes makes the lookup of the waits of a written record (the wake) find none, so that only the run's own poll settles a wait.
 func hideWakes(t *testing.T) {
 	tap(t, func(next http.Handler, wr http.ResponseWriter, r *http.Request) {
@@ -60,6 +94,7 @@ func TestPauseWhileWaiting(t *testing.T) {
 	onBothStores(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		quickOutbox(t)
+		moves := moveRows(t)
 		w := newFlowWorld(t, mk)
 		rec, run := waiting(t, w, "1h")
 		w.mustMove(run, "pause")
@@ -80,6 +115,9 @@ func TestPauseWhileWaiting(t *testing.T) {
 		}
 		if ws := w.waits(run); len(ws) != 1 || ws[0]["status"] != fl.WaitMatched || w.effects() != 1 {
 			t.Errorf("the wait %v, %d effects", ws, w.effects())
+		}
+		if got := moves(); got[fl.MoveResume] != 1 || got[fl.MovePause] != 0 { // a resume leaves one row to drive the run from; a pause leaves none
+			t.Errorf("the rows of the moves: %v", got)
 		}
 	})
 }
@@ -157,9 +195,19 @@ func TestPauseVsSend(t *testing.T) {
 			ledgerHold.in, ledgerHold.out = in, out
 			ledgerHold.Unlock()
 			t.Cleanup(func() { ledgerHold.Lock(); ledgerHold.in = nil; ledgerHold.Unlock() })
+			var kmu sync.Mutex
+			var sentKeys []string
+			tap(t, func(next http.Handler, wr http.ResponseWriter, r *http.Request) {
+				if r.Method == "POST" && r.URL.Path == "/parkeds" {
+					kmu.Lock()
+					sentKeys = append(sentKeys, r.Header.Get("Idempotency-Key"))
+					kmu.Unlock()
+				}
+				next.ServeHTTP(wr, r)
+			})
 			a, ts := mk(t, []Interface{Parked{}}, owned, withOpenFlowRules(), asAnnUnlessOwner)
 			w := &flowWorld{t: t, app: a, base: ts.URL}
-			fid, vid := w.flow("ledger", defOf(`{"stepId":"lg","operationId":"create_parked","requestBody":{"note":"hold"}}`))
+			fid, vid := w.flow("ledger", defOf(`{"stepId":"lg","operationId":"create_parked","requestBody":{"note":"hold"},"outputs":{"pid":"$response.body#/id"}}`))
 			activate(t, a, "", Parked{}, refundRows(fid))
 			run := w.start(fid, vid, "bob", "", "k1")
 			select {
@@ -196,10 +244,22 @@ func TestPauseVsSend(t *testing.T) {
 			if n := ledgers(); n != 1 {
 				t.Errorf("%d ledgers while paused", n)
 			}
+			// the answer of the call that was in the operation when the pause came is the one the step keeps, under the key of the step
+			_, page := w.call("GET", "/parkeds", "")
+			made, _ := page["items"].([]any)
+			kept := w.stepRows(run, "lg")
+			if len(made) != 1 || len(kept) != 1 || !strings.Contains(mustJSON(kept[0]["outcome"]), made[0].(map[string]any)["id"].(string)) {
+				t.Errorf("the step keeps %v, the ledger is %v", kept, made)
+			}
 			w.mustMove(run, "resume")
 			w.until(run, fl.RunDone)
 			if n := ledgers(); n != 1 {
 				t.Errorf("%d ledgers after resume", n)
+			}
+			kmu.Lock()
+			defer kmu.Unlock()
+			if len(sentKeys) != 1 || sentKeys[0] != run+":lg:1" {
+				t.Errorf("the keys of the sends: %v", sentKeys)
 			}
 		})
 	})
@@ -283,7 +343,7 @@ func TestResumePastDeadline(t *testing.T) {
 	}
 }
 
-// TestResumeKeepsWaiting: a pause does not move the end of a wait (the owner's rule: the end is kept): after resume the wait goes on with the deadline
+// TestResumeKeepsWaiting: a pause keeps the stored end of a wait: after resume the wait goes on with the deadline
 // it had, and the run's own row looks again at min(deadline, now + P), so with a P longer than the wait the incident comes at the deadline.
 func TestResumeKeepsWaiting(t *testing.T) {
 	onBothStores(t, func(t *testing.T, mk appMaker) {
@@ -330,7 +390,7 @@ func TestResumeAfterPollEnded(t *testing.T) {
 }
 
 // TestPauseKeepsDeadline: a pause and a resume write nothing to the wait: its deadline and its kind are what they were, for a wait that has a
-// duration (kept, as the owner ruled) and for one that has an instant.
+// duration (a pause keeps the stored end) and for one that has an instant.
 func TestPauseKeepsDeadline(t *testing.T) {
 	for _, kind := range []string{fl.DeadlineDuration, fl.DeadlineInstant} {
 		t.Run(kind, func(t *testing.T) { pauseKeepsDeadline(t, kind) })
@@ -347,7 +407,7 @@ func pauseKeepsDeadline(t *testing.T, kind string) {
 			_, run = waiting(t, w, "1h")
 		} else {
 			w = deadlineWorld(t, mk)
-			_, run, _ = w.promiseRun(promiseWait(`,"deadline":"$input.promised_at"`), `{"note":"x","promised_at":"`+ago(time.Hour)+`"}`)
+			_, run, _ = w.promiseRun(promiseWait(`,"deadline":"$input.promised_at"`), `{"note":"x","promised_at":"`+fromNow(time.Hour)+`"}`)
 			eventually(t, "the run waits", func() bool { return w.waitStatus(run) == fl.WaitWaiting })
 		}
 		before := w.waits(run)[0]
@@ -375,7 +435,7 @@ func TestResumeDueDelay(t *testing.T) {
 		eventually(t, "the delay starts", func() bool { return len(w.stepRows(run, "wait")) == 1 })
 		w.mustMove(run, "pause")
 		time.Sleep(1300 * time.Millisecond)
-		if w.run(run)["status"] != fl.RunPaused || w.effects() != 0 || w.stepRows(run, "wait")[0]["status"] != fl.StepActive {
+		if w.run(run)["status"] != fl.RunPaused || w.effects() != 0 || w.stepRows(run, "wait")[0]["status"] != fl.StepActive || len(w.stepRows(run, "mk")) != 0 {
 			t.Fatalf("a paused run went on: %v %v", w.run(run)["status"], w.steps(run))
 		}
 		w.mustMove(run, "resume")
