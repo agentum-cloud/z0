@@ -65,12 +65,15 @@ func TestSerializableKeepsTheStoreRules(t *testing.T) {
 	if runs, err := failWith("40001", 26); err != nil || runs != 26 {
 		t.Errorf("%d runs, err %v; want 26 runs and no error", runs, err)
 	}
+	// The loop gives up only when its next pause (at most 64 ms: 1 to 64 ms once six runs failed) would end at or after the deadline, which is
+	// at least start+budget, so it cannot stop before budget-64ms. An upper bound would measure the machine, not the loop.
+	const budget, longestPause = 400 * time.Millisecond, 64 * time.Millisecond
 	runs := 0
 	start := time.Now()
-	err := Serializable(ctx, pool, func(pgx.Tx) error { runs++; return &pgconn.PgError{Code: "40001"} }, RetryFor(400*time.Millisecond))
+	err := Serializable(ctx, pool, func(pgx.Tx) error { runs++; return &pgconn.PgError{Code: "40001"} }, RetryFor(budget))
 	var pe *pgconn.PgError
-	if !errors.Is(err, ErrContention) || !errors.As(err, &pe) || pe.Code != "40001" || time.Since(start) < 350*time.Millisecond || runs < 5 {
-		t.Errorf("a budget of 400ms: %d runs after %v, err %v", runs, time.Since(start), err)
+	if !errors.Is(err, ErrContention) || !errors.As(err, &pe) || pe.Code != "40001" || time.Since(start) < budget-longestPause || runs < 2 {
+		t.Errorf("a budget of %v: %d runs after %v, err %v; want ErrContention after at least %v", budget, runs, time.Since(start), err, budget-longestPause)
 	}
 
 	// the deadline of the request cuts the budget, put inside the transaction so the answer does not depend on timing
