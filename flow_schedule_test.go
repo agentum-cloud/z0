@@ -50,6 +50,19 @@ func (w *flowWorld) cursorOf(fid string) (c time.Time) {
 	return c
 }
 
+// rewind puts the cursor of the flow back, as the engine alone may: what a runner sees that read the flow before another moved the cursor.
+func (w *flowWorld) rewind(fid string, to time.Time) {
+	w.t.Helper()
+	r := &flowRunner{e: w.app.flow, ctx: w.app.carry(w.t.Context()), api: w.app.engineAPI}
+	_, tag, ok := r.get("/flows/" + fid)
+	if !ok {
+		w.t.Fatal("the flow cannot be read")
+	}
+	if code, _, b := r.do(r.ctx, "PATCH", "/flows/"+fid, map[string]any{fl.CursorKey: to.UTC().Format(time.RFC3339Nano)}, "If-Match", tag); code != 200 {
+		w.t.Fatalf("rewind: %d %v", code, b)
+	}
+}
+
 // fire is the delivery of the row of the version's schedule, as a runner does it.
 func (w *flowWorld) fire(vid string) error {
 	w.t.Helper()
@@ -93,6 +106,7 @@ func TestScheduleTwoRunnersOneRun(t *testing.T) {
 		w.rows(fid)
 		w.activateVersion(vid)
 		w.waitRuns(fid, 1) // the row of the app
+		w.rewind(fid, time.Now().Add(-time.Minute)) // both runners read the cursor before one of them moves it: the key alone makes the run one
 		var wg sync.WaitGroup
 		for range 2 {
 			wg.Go(func() { w.fired(vid) })
