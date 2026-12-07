@@ -562,6 +562,46 @@ func TestADenyRowRefusesTheRevokeOfAGrantAndItIsLogged(t *testing.T) {
 	}
 }
 
+// POST /account/revoke is one z0.Do as the person, as DELETE /apps/{id} is: it leaves ONE outbox row (op delete, the person) that a handler of
+// oauth_grant hears, in the transaction that ends the tokens, and the row points at the stored grant at the version the delete made.
+func TestAccountRevokeLeavesTheOutboxRowOfTheDeleteAndEndsTheTokensTogether(t *testing.T) {
+	m, pool, a, _, _ := twoClients(t)
+	servedWith(m, z0.WithSeed([]byte(grantSeed)), z0.WithHandler(z0.Handler{Name: "grants", Resources: []string{"oauth_grant"},
+		Func:  func(context.Context, http.Handler, z0.Event) error { return nil },
+		Match: func(context.Context, z0.Request) []string { return []string{"heard"} }}))
+	ag := newAgent(t, m)
+	v, chal := pkce()
+	code, w := ag.code(a, "ann@example.com", chal, "scope", offlineScope)
+	if code == "" {
+		t.Fatalf("no code: %d %v", w.Code, w.Header())
+	}
+	ex := exchange(code, v, a)
+	if st, out, _ := ag.token(ex); st != 200 || str(out, "refresh_token") == "" {
+		t.Fatalf("token %d %v", st, out)
+	}
+	var gid, ann string
+	_ = pool.QueryRow(context.Background(), `SELECT id::text, actor::text FROM oauth_grants WHERE client_id = $1`, a.id).Scan(&gid, &ann)
+	if n := countWhere(t, pool, "identity.token", "grant_id = $1::uuid AND revoked_at IS NULL", gid); n == 0 {
+		t.Fatal("the grant has no live token to end")
+	}
+	ag.do("GET", "/account", nil)
+	if w := ag.do("POST", "/account/revoke", url.Values{"id": {gid}, "csrf": {ag.cookies[cookieCSRF]}}); w.Code != http.StatusSeeOther {
+		t.Fatalf("POST /account/revoke: %d", w.Code)
+	}
+	if n := countWhere(t, pool, "z0_outbox", "resource = 'oauth_grant' AND op = 'delete' AND record_id::text = $1 AND actor::text = $2 AND handler = 'grants' AND tags = ARRAY['heard']", gid, ann); n != 1 {
+		t.Errorf("%d outbox rows of the delete (op delete, the person), want 1", n)
+	}
+	if n := countWhere(t, pool, "z0_outbox", "resource = 'oauth_grant'"); n != 1 {
+		t.Errorf("%d outbox rows of oauth_grant, want only the one of the delete", n)
+	}
+	if n := countWhere(t, pool, "identity.token", "grant_id = $1::uuid AND revoked_at IS NULL", gid); n != 0 {
+		t.Errorf("%d tokens of the ended grant live", n)
+	}
+	if n := countWhere(t, pool, "z0_outbox o JOIN oauth_grants g ON g.id = o.record_id", "o.op = 'delete' AND o.version = g.version AND g.revoked_at IS NOT NULL AND g.deleted_at IS NOT NULL"); n != 1 {
+		t.Errorf("%d outbox rows at the stored version of an ended grant, want 1", n)
+	}
+}
+
 // A grant ended while its code is in flight: the redemption reads the grant in its own transaction and issues nothing (OAuth 2.1 4.3.1).
 func TestAGrantEndedWhileACodeIsInFlightIssuesNothing_Spec_v21_4_3_1(t *testing.T) {
 	m, pool, a, _, _ := twoClients(t)
