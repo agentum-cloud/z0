@@ -54,7 +54,7 @@ func Hooks(rs []model.Resource, allowed func(context.Context, model.Request) err
 		case ResVersion:
 			r.Hook = spec.VersionHook
 		case ResRun:
-			r.Hook = runHook(spec.MayCreate, ops, read)
+			r.Hook = runHook(allowed, spec.MayCreate, ops, read)
 		case ResStep:
 			r.Hook = stepHook(spec.MayCreate)
 		case ResWait:
@@ -219,10 +219,32 @@ func cancelWaits(ctx context.Context, run string) error {
 	return nil
 }
 
+// refuseWrite is the refusal of a client's write of a run that is no declared move. The table is asked first of the write as written, as engineOnly
+// asks of a create: a caller it refuses gets nil here, so that core's own refusal after the Hook answers (the 403, or the 404 of a run it may not
+// read, the same for every state of the run), and learns nothing of the run's state. A caller it allows is told, for a status that no move leads to,
+// which state the run is in and which it cannot go to; any other write is the engine's alone.
+func refuseWrite(allowed func(context.Context, model.Request) error, refuse hook) hook {
+	return func(ctx context.Context, req model.Request, rec map[string]any) error {
+		if req.Old == nil || req.Op != model.OpUpdate && req.Op != model.OpPatch {
+			return refuse(ctx, req, rec)
+		}
+		switch err := allowed(ctx, model.Request{Resource: req.Resource, Op: req.Op, Old: req.Old, New: rec, Actor: req.Actor, Kind: req.Kind}); {
+		case errors.Is(err, model.ErrForbidden): // the rule asked of the same write after this Hook refuses it too
+			return nil
+		case err != nil:
+			return err
+		}
+		if from, to := versionlife.Str(req.Old, "status"), versionlife.Str(rec, "status"); from != to {
+			return model.FieldError{Field: "/status", Code: "move_refused", Detail: fmt.Sprintf("a run that is %s cannot become %s: pause needs a running run, resume a paused one", from, to)}
+		}
+		return refuse(ctx, req, rec)
+	}
+}
+
 // runHook lets the engine write a run, and a client only a move of one that already exists (retry, pause, resume, compensate, terminate:
 // who may is a row of the permission table of flow_runs), which changes its status and nothing else.
-func runHook(mayCreate hook, ops Ops, read ReadAs) hook {
-	refuse := engineOnly(mayCreate)
+func runHook(allowed func(context.Context, model.Request) error, mayCreate hook, ops Ops, read ReadAs) hook {
+	refuse := refuseWrite(allowed, engineOnly(mayCreate))
 	return func(ctx context.Context, req model.Request, rec map[string]any) error {
 		if isEngine(req) {
 			if req.Op != model.OpCreate {

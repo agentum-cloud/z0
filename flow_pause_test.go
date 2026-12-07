@@ -477,17 +477,27 @@ func TestPauseResumeScopes(t *testing.T) {
 }
 
 // TestPauseRefusedStates: a run that is not running is not paused, and a run that is not paused is not resumed, never a 409, and the run is as it
-// was. Where the write is no declared move (incident to paused) the Hook of the run refuses it, 422 hook_refused; where it is another declared move
-// (incident to running is retry) the route's own check does, 400 invalid_record with the fault move_refused.
+// was. Where the write is no declared move (incident to paused) the Hook of the run refuses it, 422 hook_refused, and its fault names the state the
+// run is in; where it is another declared move (incident to running is retry) the route's own check does, 400 invalid_record with the fault move_refused.
 func TestPauseRefusedStates(t *testing.T) {
 	onBothStores(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
+		release := make(chan struct{})
+		tap(t, func(next http.Handler, wr http.ResponseWriter, r *http.Request) { // an undo that does not end, so that the run stays compensating
+			if r.Method == "DELETE" {
+				<-release
+			}
+			next.ServeHTTP(wr, r)
+		})
+		t.Cleanup(func() { close(release) })
 		paid := w.paidRefund()
 		inc, incV := w.flow("inc", defOf(refused(paid)))
-		w.rows(inc)
 		dn, dnV := w.flow("dn", defOf(delayed))
 		ps, psV := w.flow("ps", defOf(`{"stepId":"hold","delay":"1h"}`))
-		incident, done, paused := w.start(inc, incV, "bob", "", "k1"), w.start(dn, dnV, "bob", "", "k2"), w.start(ps, psV, "bob", "", "k3")
+		cp, cpV := w.flow("cp", defOf(reserve("a", 1), `{"stepId":"hold","delay":"1h"}`))
+		activate(t, w.app, "", Refund{}, `[{"key":"people","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"allow"}},`+
+			`{"key":"flows","when":{"field":"$actor.id","in":["`+inc+`","`+cp+`"]},"then":{"effect":"allow"}}]`)
+		incident, done, paused, compensating := w.start(inc, incV, "bob", "", "k1"), w.start(dn, dnV, "bob", "", "k2"), w.start(ps, psV, "bob", "", "k3"), w.start(cp, cpV, "bob", "", "k4")
 		if got := w.ends(incident); got != fl.RunIncident {
 			t.Fatalf("%s: %v", got, w.steps(incident))
 		}
@@ -495,19 +505,63 @@ func TestPauseRefusedStates(t *testing.T) {
 			t.Fatalf("%s: %v", got, w.steps(done))
 		}
 		w.mustMove(paused, "pause")
+		eventually(t, "the hold starts", func() bool { return len(w.stepRows(compensating, "hold")) == 1 })
+		w.mustMove(compensating, "compensate")
 		for _, c := range []struct {
 			run, move string
 			code      int
 			text      string
+			state     string // what the fault says of the run
 		}{
-			{incident, "pause", 422, `"code":"hook_refused"`}, {done, "pause", 422, `"code":"hook_refused"`}, {paused, "pause", 422, `"code":"hook_refused"`},
-			{incident, "resume", 400, `"code":"move_refused"`}, {done, "resume", 422, `"code":"hook_refused"`},
+			{incident, "pause", 422, `"code":"hook_refused"`, "that is incident cannot become paused"},
+			{done, "pause", 422, `"code":"hook_refused"`, "that is done cannot become paused"},
+			{paused, "pause", 0, "", ""}, // a paused run stays paused: no state changes, so there is nothing to name
+			{compensating, "pause", 422, `"code":"hook_refused"`, "that is compensating cannot become paused"},
+			{incident, "resume", 400, `"code":"move_refused"`, ""},
+			{done, "resume", 422, `"code":"hook_refused"`, "that is done cannot become running"},
+			{compensating, "resume", 422, `"code":"hook_refused"`, "that is compensating cannot become running"},
 		} {
 			was := w.run(c.run)["status"]
 			code, _, b := hdo(t, "POST", w.base+"/flow_runs/"+c.run+"/"+c.move, "", "If-Match", w.etag("/flow_runs/"+c.run))
-			if code != c.code || !strings.Contains(b, c.text) || w.run(c.run)["status"] != was {
+			if c.code == 0 { // a pause of a paused run: the write changes nothing, so it is the engine's alone
+				c.code, c.text = 422, `"code":"hook_refused"`
+			}
+			if code != c.code || !strings.Contains(b, c.text) || !strings.Contains(b, c.state) || w.run(c.run)["status"] != was {
 				t.Errorf("%s of a run %v: %d %s", c.move, was, code, b)
 			}
+		}
+		rn, rnV := w.flow("rn", defOf(`{"stepId":"hold","delay":"1h"}`))
+		running := w.start(rn, rnV, "bob", "", "k5")
+		if code, _, b := hdo(t, "POST", w.base+"/flow_runs/"+running+"/resume", "", "If-Match", w.etag("/flow_runs/"+running)); code != 422 || w.run(running)["status"] != fl.RunRunning {
+			t.Errorf("resume of a running run: %d %s", code, b)
+		}
+	})
+}
+
+// TestRefusedWriteTellsAStrangerNothing: a caller the table of flow_runs refuses (it may read the run and nothing else) is answered 403 whatever it asks and
+// whatever state the run is in: the Hook of the run does not say, before the rule, that the move is no move of the state the run is in. The answer
+// to a resume or a retry of a running run is that of a pause of it.
+func TestRefusedWriteTellsAStrangerNothing(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		w := newAuthWorld(t, mk)
+		fid, vid := w.flow("hold", defOf(`{"stepId":"hold","delay":"1h"}`))
+		run := w.start(fid, vid, "bob", "", "k1")
+		activate(t, w.app, "", flowRun{}, `[{"key":"reads","when":{"field":"$request.action","in":["get","list"]},"then":{"effect":"allow"}}]`)
+		ask := func(name string) (int, string) {
+			code, _, b := w.as("mallory:person", "POST", "/flow_runs/"+run+"/"+name, "", "If-Match", w.etag("/flow_runs/"+run))
+			return code, b
+		}
+		want, wantBody := ask("pause")
+		if want != 403 {
+			t.Fatalf("the pause of a stranger: %d %s", want, wantBody)
+		}
+		for _, name := range []string{"resume", "retry"} {
+			if code, b := ask(name); code != want || strings.Contains(b, "running") || strings.Contains(b, "hook_refused") {
+				t.Errorf("%s of a running run by a stranger: %d %s, the pause says %d", name, code, b, want)
+			}
+		}
+		if code, _, b := w.as("mallory:person", "PATCH", "/flow_runs/"+run, `{"status":"incident"}`, "If-Match", w.etag("/flow_runs/"+run), "Content-Type", "application/merge-patch+json"); code != want || strings.Contains(b, "hook_refused") {
+			t.Errorf("a patch of the status by a stranger: %d %s", code, b)
 		}
 	})
 }
