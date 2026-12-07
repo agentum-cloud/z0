@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Command z0vet is the vet tool of this repository: analyzers for the rules that a test or a review used to keep. bin/check builds it and
-// runs it as go vet -vettool=z0vet ./... in every module: -layers -testglobal -txonly fail the gate, -testhygiene only warns. A flag of
-// an analyzer's name runs it alone.
+// runs it as go vet -vettool=z0vet ./... in every module: -layers -testglobal -txonly -panicvalue fail the gate, -testhygiene only warns.
+// A flag of an analyzer's name runs it alone.
 package main
 
 import (
 	"github.com/agentum-cloud/z0/internal/z0vet/layers"
+	"github.com/agentum-cloud/z0/internal/z0vet/panicvalue"
 	"github.com/agentum-cloud/z0/internal/z0vet/testglobal"
 	"github.com/agentum-cloud/z0/internal/z0vet/testhygiene"
 	"github.com/agentum-cloud/z0/internal/z0vet/txonly"
@@ -15,5 +16,5 @@ import (
 )
 
 func main() {
-	unitchecker.Main(layers.Analyzer, testglobal.Analyzer, txonly.Analyzer, testhygiene.Analyzer)
+	unitchecker.Main(layers.Analyzer, testglobal.Analyzer, txonly.Analyzer, panicvalue.Analyzer, testhygiene.Analyzer)
 }
