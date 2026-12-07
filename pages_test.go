@@ -613,6 +613,7 @@ func TestPagesTheDeclarationIsChecked(t *testing.T) {
 		{"/mcp", []Option{auth, pub, WithPages("/mcp", ok, sess(sidCookie, "/login"))}, false},
 		{"/batch", []Option{auth, pub, WithPages("/batch", ok, sess(sidCookie, "/login"))}, false},
 		{"/openapi.json", []Option{auth, pub, WithPages("/openapi.json", ok, sess(sidCookie, "/login"))}, false},
+		{"/catalogue.json", []Option{auth, pub, WithPages("/catalogue.json", ok, sess(sidCookie, "/login"))}, false},
 		{"/_explorer", []Option{auth, pub, WithPages("/_explorer", ok, sess(sidCookie, "/login"))}, false},
 		{"/healthz", []Option{auth, pub, WithPages("/healthz", ok, sess(sidCookie, "/login"))}, false},
 		{"/.well-known", []Option{auth, pub, WithPages("/.well-known", ok, sess(sidCookie, "/login"))}, false},
