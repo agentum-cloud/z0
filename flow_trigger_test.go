@@ -286,6 +286,7 @@ func TestManualStartInputIsASnapshot(t *testing.T) {
 		if w.edit("PATCH", rec, `{"amount":8}`) != 200 { // between the POST and the delivery
 			t.Fatal("edit")
 		}
+		w.quiet() // both rows delivered as nothing, so the runner cannot meet the manual drive below on the key
 		flowStopped.Store(false)
 		run := m["id"].(string)
 		if err := (&flowRunner{e: w.app.flow, ctx: w.app.carry(t.Context()), api: w.app.engineAPI, id: run}).drive(); err != nil {
