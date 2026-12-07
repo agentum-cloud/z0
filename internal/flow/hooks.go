@@ -168,6 +168,9 @@ func moveRun(ctx context.Context, req model.Request, rec map[string]any) error {
 		case req.Old["undoing"] == true: // an incident met while compensating, before the plan: the compensation goes on, on the same try
 			rec["status"] = RunCompensating
 		default:
+			if err := noUnknownStep(ctx, req.Old); err != nil {
+				return err
+			}
 			rec["try"] = next
 		}
 	case MoveCompensate:
@@ -179,6 +182,22 @@ func moveRun(ctx context.Context, req model.Request, rec map[string]any) error {
 	}
 	if intOf(rec["try"]) != intOf(req.Old["try"]) && req.Move != MoveRetry && req.Move != MoveCompensate {
 		return model.FieldError{Field: "/try", Code: "server_field", Detail: "written by the retry move"}
+	}
+	return nil
+}
+
+// noUnknownStep refuses the retry of a run one of whose steps failed in the run's current try with an unknown outcome: a new try is sent under a new key, and no read
+// can say whether the first one landed. A step of the run's own try only: a run's try grows by a retry, which this refuses first, or by a compensate,
+// after which a retry never goes forward.
+func noUnknownStep(ctx context.Context, run map[string]any) error {
+	rows, err := model.ReaderFrom(ctx).List(ResStep, model.MaxLimit, model.CondEq("flow_run_id", versionlife.Str(run, "id")), model.CondEq("status", StepFailed), model.CondEq("try", run["try"]))
+	if err != nil {
+		return err
+	}
+	for _, r := range rows {
+		if unknownOutcome(r) {
+			return model.FieldError{Field: "/status", Code: OutcomeUnknown, Detail: "a step may have an effect that no read can find: retry would make it twice; a person looks at the target and ends the run (terminate)"}
+		}
 	}
 	return nil
 }

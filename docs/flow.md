@@ -109,7 +109,10 @@ effect is made once. A refused call is an incident, with the steps already done 
 ## Retry and terminate
 
 - **`retry`** (from `incident`) makes the step that failed again, as the run's next try: its row is a new one (try 2, the refused one stays) and
-  its key is `run:step:2`, so the first try, which had no effect, is never confused with the second. The record the step acts on is read again
+  its key is `run:step:2`, so the first try, which had no effect, is never confused with the second. A step that was refused (a stored answer) or
+  that surely did not land may be retried; **a step of `outcome_unknown`** (its send had no answer past the window its key is remembered in)
+  **is not**: a new try has a new key and no read finds the first effect, so `retry` is refused (a fault `outcome_unknown`) and the run stays an
+  `incident` for a person to look at the target and `terminate`. The record the step acts on is read again
   before the new try, so the version it sends is today's. A wait that timed out waits again: a new wait row, a fresh deadline. The run's `try` is
   the count of retries plus one, and every row the engine makes for the run carries it.
 - **`terminate`** (from `running`, `incident`) ends the run, `terminated`, and undoes nothing. A wait of the run that is still waiting becomes

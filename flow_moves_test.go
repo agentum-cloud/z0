@@ -8,6 +8,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -116,6 +117,47 @@ func TestRetryTryPlusOne(t *testing.T) {
 		}
 		if w.run(run)["try"] != float64(2) {
 			t.Errorf("the run is at try %v", w.run(run)["try"])
+		}
+	})
+}
+
+// TestRetryOfAnUnknownStepRefused: a step whose send landed and whose answer never came, past its key window, is `outcome_unknown`. A retry would make a
+// new try under a new key with no read that can find the effect, and pay twice: it is refused, and the effect is made once.
+func TestRetryOfAnUnknownStepRefused(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		flowPoll, flowKeyWindow = 40*time.Millisecond, 300*time.Millisecond
+		t.Cleanup(func() { flowPoll, flowKeyWindow = 10*time.Second, 23*time.Hour })
+		var mu sync.Mutex
+		first := true
+		tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
+			if r.Method != "POST" || r.URL.Path != "/refunds" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			mu.Lock()
+			lands := first
+			first = false
+			mu.Unlock()
+			if lands {
+				next.ServeHTTP(httptest.NewRecorder(), r) // the first send lands and its answer is lost; the later ones never arrive
+			}
+			w.WriteHeader(http.StatusServiceUnavailable)
+		})
+		w := newFlowWorld(t, mk)
+		fid, vid := w.flow("refund", defOf(mkStep))
+		w.rows(fid)
+		run := w.start(fid, vid, "bob", "", "k1")
+		w.until(run, fl.RunIncident)
+		if rows := w.stepRows(run, "mk"); len(rows) != 1 || rows[0]["status"] != fl.StepFailed || !strings.Contains(mustJSON(rows[0]["outcome"]), fl.OutcomeUnknown) {
+			t.Fatalf("the step is not unknown: %v", rows)
+		}
+		code, m := w.call("POST", "/flow_runs/"+run+"/retry", "", "If-Match", w.etag("/flow_runs/"+run))
+		if code != 422 || !strings.Contains(mustJSON(m), fl.OutcomeUnknown) {
+			t.Errorf("retry: %d %v", code, m)
+		}
+		time.Sleep(300 * time.Millisecond)
+		if r := w.run(run); r["status"] != fl.RunIncident || r["try"] != float64(1) || len(w.stepRows(run, "mk")) != 1 || w.effects() != 1 {
+			t.Errorf("the run is %v at try %v, %d rows of the step, %d effects", r["status"], r["try"], len(w.stepRows(run, "mk")), w.effects())
 		}
 	})
 }
