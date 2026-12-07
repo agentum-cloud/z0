@@ -38,6 +38,15 @@ func TestADigestFieldIsDeclared(t *testing.T) {
 			t.Errorf("a Digest field with %s is accepted", name)
 		}
 	}
+	// Lean L2: the hint has a fixed bound (1 to MaxHint characters); 17 and 0 are refused, 16 and 1 are not.
+	for n, want := range map[int]bool{0: false, 1: true, 16: true, 17: false} {
+		h := ok
+		h.Fields = append([]Field{}, ok.Fields[:2]...)
+		h.Fields = append(h.Fields, Field{Name: "hint", Type: String, Hint: "token", Optional: true, MaxLength: n})
+		if got := ValidateAll(Link([]Resource{h})) == nil; got != want {
+			t.Errorf("a hint of MaxLen %d: accepted %v, want %v", n, got, want)
+		}
+	}
 	second := ok
 	second.Fields = append(append([]Field{}, ok.Fields...), Field{Name: "other", Type: String, Digest: true, DigestPrefix: "q_", Secret: true, Unique: true, Optional: true, MaxLength: DigestLen})
 	if ValidateAll(Link([]Resource{second})) == nil {

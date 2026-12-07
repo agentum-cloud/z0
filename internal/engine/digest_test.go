@@ -4,6 +4,7 @@
 package engine_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -80,7 +81,7 @@ func TestTheHolderIsEmptyAfterAnActivateThatFailsOrRetries(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := new(model.Holder)
-	h.Set("token", "left-by-an-earlier-attempt")
+	h.Set("other", "left-by-an-earlier-attempt") // a key the activate never writes: only its Reset at the start removes it
 	activate := func() (found bool, err error) {
 		err = st.Do(ann, func(tx model.Tx) (err error) {
 			_, found, err = engine.OpActivate(model.WithHolder(ann, h), tx, rs[0], id, model.Stamp{At: at.Add(time.Hour), By: "ann", Kind: model.KindPerson}, 0)
@@ -91,8 +92,8 @@ func TestTheHolderIsEmptyAfterAnActivateThatFailsOrRetries(t *testing.T) {
 	if found, err := activate(); err != nil || !found {
 		t.Fatalf("activate: found %v err %v", found, err)
 	}
-	if v := h.Values()["token"]; !strings.HasPrefix(v, "p_") || strings.Contains(v, "left-by") {
-		t.Fatalf("the holder holds %q, want the value of this attempt only", v)
+	if v := h.Values(); len(v) != 1 || !strings.HasPrefix(v["token"], "p_") {
+		t.Fatalf("the holder holds %v, want the value of this attempt only", v)
 	}
 	if found, err := activate(); found || err == nil { // already active
 		t.Fatalf("second activate: found %v err %v, want a refusal", found, err)
@@ -100,7 +101,33 @@ func TestTheHolderIsEmptyAfterAnActivateThatFailsOrRetries(t *testing.T) {
 	if v := h.Values(); v != nil {
 		t.Errorf("a refused activate left %v in the holder", v)
 	}
+
+	// a failure AFTER the value was drawn (the store refuses the write): the value of that attempt must not stay in the holder
+	var id2 string
+	if err := st.Do(agent, func(tx model.Tx) error {
+		rec, err := engine.OpCreate(agent, tx, rs[0], model.Record{"name": "k2"}, model.Stamp{At: at, By: "bot", Kind: model.KindAgent})
+		id2, _ = rec["id"].(string)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h2 := new(model.Holder)
+	err := st.Do(ann, func(tx model.Tx) error {
+		_, _, err := engine.OpActivate(model.WithHolder(ann, h2), failingUpdate{tx}, rs[0], id2, model.Stamp{At: at.Add(time.Hour), By: "ann", Kind: model.KindPerson}, 0)
+		return err
+	})
+	if err == nil {
+		t.Fatal("the failing store did not fail the activate")
+	}
+	if v := h2.Values(); v != nil {
+		t.Errorf("an activate that failed after drawing its value left %v in the holder", v)
+	}
 }
+
+// failingUpdate is a Tx whose Update fails: the write of an activate fails after its value was drawn.
+type failingUpdate struct{ model.Tx }
+
+func (failingUpdate) Update(string, model.Record) error { return errors.New("the store is down") }
 
 // Go-must: a row with no created_at stamp fails closed at activate (nothing is stored, no value is drawn).
 func TestAPendingKeyWithNoStampIsNeverActivated(t *testing.T) {
