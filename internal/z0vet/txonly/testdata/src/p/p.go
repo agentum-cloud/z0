@@ -65,3 +65,8 @@ func allowedRunner(ctx context.Context, pool *pgxpool.Pool, opts pgx.TxOptions) 
 func (store) allowedMethod(ctx context.Context, pool *pgxpool.Pool) {
 	_, _ = pool.Exec(ctx, "SELECT pg_notify('x', 'y')")
 }
+
+// a package-level function literal is code too
+var pkgLevel = func(ctx context.Context, p *pgxpool.Pool) {
+	_, _ = p.Exec(ctx, "DELETE FROM t") // want `Exec on a pool or a connection`
+}

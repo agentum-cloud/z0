@@ -12,10 +12,20 @@
 // constant (or starts with a constant) SELECT and names no write: one statement sees one snapshot and there is nothing to serialize, and
 // the tokens and the sessions are read so, on every request, by design. The flag -reads reports those too.
 //
-// What it does not see: a call on an interface value (the db of internal/postgres is a pool or a transaction: the one that is made from
-// a pool is the call of View or Run, which the table below lists), a statement that is built at run time, and a helper that is called with a
-// pool. A function that is meant to run outside a transaction is in allowedFuncs, a package in allowedPkgs, each with its reason.
-// There is no suggested fix: where the transaction begins is the author's.
+// A plain read on a pool is allowed (one statement, one snapshot); the options of BeginTx and BeginTxFunc count only when they are a literal
+// that sets IsoLevel, AccessMode and DeferrableMode and nothing else (BeginQuery is run in place of the level).
+//
+// What it does not see, each a way past it:
+//   - the isolation level that is set inside the BEGIN string (the Run and View of internal/postgres write it so): a BeginQuery in
+//     the options is refused, but the text of a BEGIN that a function sends itself is not read;
+//   - a read on a pool, outside a transaction, whose result decides a write inside one (the read is allowed, the decision is unprotected);
+//   - a call on an interface value (the db of internal/postgres is a pool or a transaction), also in a helper that takes the interface
+//     and is called with a pool: a helper typed *pgxpool.Pool is reported, one typed by an interface is not;
+//   - a method value (ex := pool.Exec), a call on c.PgConn(), a statement that is built at run time, and a plain SELECT that calls a
+//     function that writes (SELECT f()).
+//
+// A function that is meant to run outside a transaction is in allowedFuncs, a package in allowedPkgs, each with its reason; one that
+// matches nothing is reported. There is no suggested fix: where the transaction begins is the author's.
 package txonly
 
 import (
@@ -83,13 +93,14 @@ func run(pass *analysis.Pass) (any, error) {
 				if _, ok := allowedFuncs[funcKey(pass, fd)]; ok {
 					continue
 				}
-				ast.Inspect(fd, func(n ast.Node) bool {
-					if call, ok := n.(*ast.CallExpr); ok {
-						check(pass, call)
-					}
-					return true
-				})
 			}
+			// a function, or a package-level var whose value is a function literal
+			ast.Inspect(d, func(n ast.Node) bool {
+				if call, ok := n.(*ast.CallExpr); ok {
+					check(pass, call)
+				}
+				return true
+			})
 		}
 	}
 	return nil, nil
