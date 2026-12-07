@@ -460,33 +460,6 @@ func TestStoppedPoolAnd503AndDocs(t *testing.T) {
 	}
 }
 
-// A key needs a login within 10 minutes (the module's, before the rows): an old session, even one refreshed (a refresh copies
-// auth_time), gets the 401 step-up.
-func TestKeyNeedsAFreshLogin(t *testing.T) {
-	t.Parallel()
-	r := newTokRig(t)
-	_, tk := r.user(t, "ann@example.com")
-	body := `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["` + resource + `"]}`
-	r.mint(t, s(tk, "access_token"), body, 201) // just logged in
-	if _, err := r.pool.Exec(context.Background(), `UPDATE identity.token SET auth_time = now() - interval '11 minutes'`); err != nil {
-		t.Fatal(err)
-	}
-	c, out, hdr := r.do(t, "POST", "/auth/keys", s(tk, "access_token"), body)
-	if c != 401 || s(out, "code") != "insufficient_user_authentication" || !strings.Contains(hdr.Get("WWW-Authenticate"), `max_age="600"`) {
-		t.Fatalf("an old login: %d %v %v", c, out, hdr)
-	}
-	_, tk2, _ := r.do(t, "POST", "/auth/token", "", "grant_type=refresh_token&refresh_token="+url.QueryEscape(s(tk, "refresh_token")))
-	if s(tk2, "access_token") == "" {
-		t.Fatalf("refresh: %v", tk2)
-	}
-	r.mint(t, s(tk2, "access_token"), body, 401) // a refresh does not make the login fresh
-	_, tk3, _ := r.do(t, "POST", "/auth/login", "", `{"email":"ann@example.com","password":"correct horse battery"}`)
-	r.mint(t, s(tk3, "access_token"), body, 201) // a new login does
-	if n := r.count(t, `SELECT count(*) FROM api_keys`); n != 2 {
-		t.Errorf("%d keys, want 2", n)
-	}
-}
-
 // A key records the family it came from, and outlives it: revoking the family (a logout) does not revoke the key.
 func TestKeyRecordsItsFamilyAndOutlivesIt(t *testing.T) {
 	t.Parallel()

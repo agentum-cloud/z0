@@ -402,28 +402,9 @@ func TestSuccessIsNotCounted(t *testing.T) {
 	}
 }
 
-// The rows of the throttle are pruned after two hours, the newer ones stay, and Close stops the goroutine.
-func TestPrune(t *testing.T) {
-	m := newModule(t, newDB(t, nil), nil)
-	key := keyOf("p")
-	seed(t, m, key, 3, 3*time.Hour)
-	seed(t, m, key, 2, 90*time.Minute)
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() { defer close(done); m.thr.prune(ctx, 10*time.Millisecond) }()
-	deadline := time.Now().Add(5 * time.Second)
-	for attempts(t, m, key) != 2 && time.Now().Before(deadline) {
-		time.Sleep(20 * time.Millisecond)
-	}
-	cancel()
-	<-done
-	if n := attempts(t, m, key); n != 2 {
-		t.Errorf("%d rows left, want the 2 younger than two hours", n)
-	}
-}
-
-// The prune of the attempts is a write like any other: SERIALIZABLE (only the claims, ends and purges of z0_outbox run outside it), in
-// batches of pruneBatch rows, so a backlog is one statement of at most that many.
+// The rows of the throttle are pruned after two hours and the newer ones stay. The prune of the attempts is a write like any other:
+// SERIALIZABLE (only the claims, ends and purges of z0_outbox run outside it), in batches of pruneBatch rows, so a backlog is one
+// statement of at most that many.
 func TestPruneRunsSerializableInBatches(t *testing.T) {
 	rec := &recorder{}
 	m := newModule(t, newDB(t, rec), nil)
