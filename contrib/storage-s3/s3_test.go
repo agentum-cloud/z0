@@ -51,13 +51,10 @@ func minio(t *testing.T) *s3.Client {
 	} else {
 		_ = c.Close()
 	}
-	t.Setenv("AWS_ACCESS_KEY_ID", "z0test")
-	t.Setenv("AWS_SECRET_ACCESS_KEY", testSecret)
-	t.Setenv("AWS_SESSION_TOKEN", "")
-	t.Setenv("AWS_REGION", "us-east-1")
-	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
-	t.Setenv("AWS_CONFIG_FILE", os.DevNull)
-	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", os.DevNull)
+	for k, v := range map[string]string{"AWS_ACCESS_KEY_ID": "z0test", "AWS_SECRET_ACCESS_KEY": testSecret, "AWS_SESSION_TOKEN": "", "AWS_REGION": "us-east-1",
+		"AWS_EC2_METADATA_DISABLED": "true", "AWS_CONFIG_FILE": os.DevNull, "AWS_SHARED_CREDENTIALS_FILE": os.DevNull} {
+		t.Setenv(k, v) //testhygiene:ok the AWS SDK's default chain reads these from the process by design (it is what a deployment gives it): the one helper of the package
+	}
 	cfg, err := config.LoadDefaultConfig(t.Context())
 	if err != nil {
 		t.Fatal(err)

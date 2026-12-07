@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
 )
@@ -33,8 +34,8 @@ func (Doc) Fields() []z0.Field {
 var docSeed = []byte(`[{"name":"doc","resource":"doc","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],` +
 	`"default":{"effect":"deny"},"rows":[{"key":"all","then":{"effect":"allow"}}]}}]`)
 
-// newPG makes a database of its own with the tables of Doc and points DATABASE_URL at it.
-func newPG(t *testing.T) {
+// newPG makes a database of its own with the tables of Doc and returns the pool of the app of the test (z0.WithPool).
+func newPG(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	admin := "postgres://z0:z0@127.0.0.1:5464/postgres?sslmode=disable"
 	if u := os.Getenv("Z0_TEST_PG"); u != "" {
@@ -67,14 +68,18 @@ func newPG(t *testing.T) {
 	if _, err := d.Exec(ctx, string(schema)); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("Z0_STORE", "")
-	t.Setenv("DATABASE_URL", u.String())
+	pool, err := pgxpool.New(ctx, u.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close) // after the app closes, which leaves the pool open
+	return pool
 }
 
 func appFilesInTheBucket(t *testing.T) {
 	s, name, c := newStorage(t)
-	newPG(t)
-	app, err := z0.New([]z0.Interface{Doc{}}, z0.WithStorage(s), z0.WithSeed(docSeed))
+	pool := newPG(t)
+	app, err := z0.New([]z0.Interface{Doc{}}, z0.WithPool(pool), z0.WithStorage(s), z0.WithSeed(docSeed))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -55,8 +55,8 @@ func newPG(t *testing.T) {
 	if _, err := d.Exec(ctx, string(schema)); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("Z0_STORE", "")
-	t.Setenv("DATABASE_URL", u.String())
+	t.Setenv("Z0_STORE", "")             //testhygiene:ok the apps of about 90 tests open this database by DATABASE_URL (release); WithPool when the package is next touched (docs/deferred.md)
+	t.Setenv("DATABASE_URL", u.String()) //testhygiene:ok as the line above
 }
 
 // release is one App of a deployment: the bounds of its release for the live setting page, the restart setting fixed and rate.
