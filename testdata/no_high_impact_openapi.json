@@ -726,6 +726,11 @@
             "description": "One live run of the flow for a record; copied to each run. Changed only while no run of the flow is live.",
             "type": "boolean"
           },
+          "scanned_until": {
+            "description": "The last due instant of its schedule that made a run, kept across an activation; written by the engine alone.",
+            "format": "date-time",
+            "type": "string"
+          },
           "title": {
             "maxLength": 120,
             "type": "string"
@@ -806,6 +811,11 @@
             "description": "One live run of the flow for a record; copied to each run. Changed only while no run of the flow is live.",
             "type": "boolean"
           },
+          "scanned_until": {
+            "description": "The last due instant of its schedule that made a run, kept across an activation; written by the engine alone.",
+            "format": "date-time",
+            "type": "string"
+          },
           "title": {
             "maxLength": 120,
             "type": "string"
@@ -862,6 +872,14 @@
             "description": "One live run of the flow for a record; copied to each run. Changed only while no run of the flow is live.",
             "type": [
               "boolean",
+              "null"
+            ]
+          },
+          "scanned_until": {
+            "description": "The last due instant of its schedule that made a run, kept across an activation; written by the engine alone.",
+            "format": "date-time",
+            "type": [
+              "string",
               "null"
             ]
           },

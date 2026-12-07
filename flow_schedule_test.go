@@ -1,0 +1,352 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package z0
+
+import (
+	"errors"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	fl "github.com/agentum-cloud/z0/internal/flow"
+	"github.com/agentum-cloud/z0/internal/outbox"
+)
+
+// F2-S15: a version whose trigger has `schedule` makes one run for each due instant of its flow, whichever version is in force, whichever runner
+// asks and however late it asks; a window that was missed runs once; a version that is no longer in force ends its schedule.
+
+const hourly = `{"trigger":{"schedule":{"every":"1h"}},"steps":[{"stepId":"hold","delay":"1h"}]}`
+
+// setNow is the clock the schedules of the world's app are due by.
+func (w *flowWorld) setNow(t time.Time) {
+	f := func() time.Time { return t }
+	w.app.flow.clock.Store(&f)
+}
+
+// scheduled makes a flow of the definition, opens its rows to it and activates the version, with the clock before the activation: the row the
+// activation leaves delivers at once and makes no run. It answers when the schedule began (the cursor, the instant of the activation).
+func (w *flowWorld) scheduled(name, def string) (fid, vid string, began time.Time) {
+	w.t.Helper()
+	w.setNow(time.Now().Add(-time.Hour))
+	fid, vid = w.flow(name, def)
+	w.rows(fid)
+	w.activateVersion(vid)
+	return fid, vid, w.cursorOf(fid)
+}
+
+// cursorOf waits for the cursor of the flow to be set and answers it.
+func (w *flowWorld) cursorOf(fid string) (c time.Time) {
+	w.t.Helper()
+	eventually(w.t, "the cursor of the schedule is set", func() bool {
+		_, f := w.call("GET", "/flows/"+fid, "")
+		s, _ := f[fl.CursorKey].(string)
+		var err error
+		c, err = time.Parse(time.RFC3339Nano, s)
+		return err == nil
+	})
+	return c
+}
+
+// fire is the delivery of the row of the version's schedule, as a runner does it.
+func (w *flowWorld) fire(vid string) error {
+	w.t.Helper()
+	r := &flowRunner{e: w.app.flow, ctx: w.app.carry(w.t.Context()), api: w.app.engineAPI}
+	return r.fire(Event{RecordID: vid, At: time.Now()})
+}
+
+// fired is a fire that is answered as a row that waits for its next due instant: RetryAt, never an error.
+func (w *flowWorld) fired(vid string) {
+	w.t.Helper()
+	var wait *outbox.WaitError
+	if err := w.fire(vid); !errors.As(err, &wait) {
+		w.t.Fatalf("fire answered %v, want RetryAt", err)
+	}
+}
+
+func hourAfter(t time.Time) time.Time { return t.UTC().Truncate(time.Hour).Add(time.Hour) }
+
+func scheduleKey(fid string, due time.Time) string {
+	return fl.KeySchedule + fid + ":" + due.UTC().Format(time.RFC3339Nano)
+}
+
+// keys are the trigger keys of the runs of the flow, sorted.
+func (w *flowWorld) keys(fid string) []string {
+	var out []string
+	_, page := w.call("GET", "/flow_runs?limit=200&flow_id="+fid, "")
+	items, _ := page["items"].([]any)
+	for _, x := range items {
+		out = append(out, x.(map[string]any)["trigger_key"].(string))
+	}
+	slices.Sort(out)
+	return out
+}
+
+// TestScheduleTwoRunnersOneRun: the row of the app, and two runners that ask at once, make one run of a due instant.
+func TestScheduleTwoRunnersOneRun(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		w.setNow(time.Now().Add(3 * time.Hour)) // three due instants are past when the activation is delivered
+		fid, vid := w.flow("nightly", hourly)
+		w.rows(fid)
+		w.activateVersion(vid)
+		w.waitRuns(fid, 1) // the row of the app
+		var wg sync.WaitGroup
+		for range 2 {
+			wg.Go(func() { w.fired(vid) })
+		}
+		wg.Wait()
+		time.Sleep(idle)
+		got := w.runsOf(fid, 0)
+		if len(got) != 1 {
+			t.Fatalf("%d runs of one due instant: %v", len(got), w.keys(fid))
+		}
+		due := hourAfter(time.Now().Add(2 * time.Hour)).Add(-time.Hour) // the last due instant at or before the clock
+		if got[0]["trigger_key"] != scheduleKey(fid, hourAfter(time.Now().Add(3*time.Hour)).Add(-time.Hour)) && got[0]["trigger_key"] != scheduleKey(fid, due) || got[0]["flow_version_id"] != vid {
+			t.Errorf("the run: %v", got[0])
+		}
+	})
+}
+
+// TestMissedWindowRunsOnce: an outage of three days is one run, of the last due instant, and the next delivery makes none.
+func TestMissedWindowRunsOnce(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		fid, vid, began := w.scheduled("outage", hourly)
+		w.setNow(began.Add(72*time.Hour + 20*time.Minute))
+		w.fired(vid)
+		w.fired(vid)
+		last := hourAfter(began.Add(72*time.Hour + 20*time.Minute)).Add(-time.Hour)
+		if got := w.keys(fid); len(got) != 1 || got[0] != scheduleKey(fid, last) {
+			t.Fatalf("runs %v, want one for %s", got, last)
+		}
+		if c := w.cursorOf(fid); !c.Equal(last) {
+			t.Errorf("the cursor is %s, want %s", c, last)
+		}
+	})
+}
+
+// TestScheduleFirstDueAfterActivation: a schedule begun at 10:30 makes no run at 10:31 (nor at the instant itself, nor just before 11:00), and one at 11:00.
+func TestScheduleFirstDueAfterActivation(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		fid, vid, began := w.scheduled("hourly", hourly)
+		next := hourAfter(began)
+		for _, at := range []time.Time{began, began.Add(time.Second), next.Add(-time.Millisecond)} {
+			w.setNow(at)
+			w.fired(vid)
+			if got := w.keys(fid); len(got) != 0 {
+				t.Fatalf("at %s: runs %v", at, got)
+			}
+		}
+		w.setNow(next.Add(time.Second))
+		w.fired(vid)
+		if got := w.keys(fid); len(got) != 1 || got[0] != scheduleKey(fid, next) {
+			t.Fatalf("runs %v, want one for %s", got, next)
+		}
+	})
+}
+
+// TestActivateBetweenDuesOneRunEach: a new version between two due instants takes over the schedule: each instant has one run, the first of the
+// version that was in force then, the second of the new one.
+func TestActivateBetweenDuesOneRunEach(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		fid, v1, began := w.scheduled("handover", hourly)
+		d1 := hourAfter(began)
+		w.setNow(d1.Add(time.Second))
+		w.fired(v1)
+		v2 := w.make("/flow_versions", `{"flow_id":"`+fid+`","definition":`+strings.Replace(hourly, `"1h"}]`, `"2h"}]`, 1)+`}`)
+		w.activateVersion(v2) // v1 is retired
+		w.fired(v2)           // the instant d1 is not run again
+		if got := w.keys(fid); len(got) != 1 {
+			t.Fatalf("after the activation: %v", got)
+		}
+		d2 := d1.Add(time.Hour)
+		w.setNow(d2.Add(time.Second))
+		w.fired(v2)
+		if err := w.fire(v1); err != nil { // the row of the retired version ends
+			t.Errorf("the row of a retired version answered %v, want it done", err)
+		}
+		got := w.runsOf(fid, 0)
+		slices.SortFunc(got, func(a, b map[string]any) int {
+			return strings.Compare(a["trigger_key"].(string), b["trigger_key"].(string))
+		})
+		if len(got) != 2 || got[0]["trigger_key"] != scheduleKey(fid, d1) || got[0]["flow_version_id"] != v1 || got[1]["trigger_key"] != scheduleKey(fid, d2) || got[1]["flow_version_id"] != v2 {
+			t.Fatalf("runs %v", got)
+		}
+	})
+}
+
+// TestRetiredVersionEndsSchedule: the row of a version that is no longer in force makes no run and is done; the run's create refuses it too.
+func TestRetiredVersionEndsSchedule(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		fid, v1, began := w.scheduled("retired", hourly)
+		v2 := w.make("/flow_versions", `{"flow_id":"`+fid+`","definition":{"steps":[{"stepId":"hold","delay":"1h"}]}}`)
+		w.activateVersion(v2) // no schedule: the flow has none now
+		w.setNow(began.Add(5 * time.Hour))
+		if err := w.fire(v1); err != nil {
+			t.Fatalf("the row answered %v, want it done", err)
+		}
+		if got := w.keys(fid); len(got) != 0 {
+			t.Fatalf("runs %v", got)
+		}
+		// the create of a run of a due instant re-reads the version in its own transaction
+		ctx := w.app.carry(t.Context())
+		code, _, b := apiReq(ctx, w.app.engineAPI, "POST", "/flow_runs", `{"flow_id":"`+fid+`","flow_version_id":"`+v1+`","trigger_key":"`+scheduleKey(fid, began.Add(time.Hour))+`"}`)
+		if code != 422 || !strings.Contains(b, "not_active") {
+			t.Errorf("a run of a retired version: %d %s", code, b)
+		}
+	})
+}
+
+// TestScheduleKeepsAttempts: 72 deliveries that make a run each are all answered RetryAt (which the outbox gives back, so the row's attempts stay 1).
+func TestScheduleKeepsAttempts(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		fid, vid, began := w.scheduled("seventy-two", hourly)
+		for i := 1; i <= 72; i++ {
+			w.setNow(began.Add(time.Duration(i) * time.Hour))
+			w.fired(vid)
+		}
+		if got := w.keys(fid); len(got) != 72 {
+			t.Errorf("%d runs, want 72", len(got))
+		}
+	})
+}
+
+// TestScheduleRunHasNoStarter: a run of a schedule has no starter and an empty chain: it is never direct, so a row that asks for $actor.direct
+// refuses its call, and a row that names the flow's id allows it.
+func TestScheduleRunHasNoStarter(t *testing.T) {
+	const create = `{"trigger":{"schedule":{"every":"1h"}},"steps":[` + mkStep + `]}`
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		for _, c := range []struct{ name, rows, want string }{
+			{"direct", `[{"key":"direct","when":{"field":"$actor.direct","eq":true},"then":{"effect":"allow"}}]`, fl.RunIncident},
+			{"flow", "", fl.RunDone},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				w := newFlowWorld(t, mk)
+				w.setNow(time.Now().Add(-time.Hour))
+				fid, vid := w.flow("no-starter", create)
+				if c.rows == "" {
+					w.rows(fid)
+				} else {
+					activate(t, w.app, "", Refund{}, c.rows)
+				}
+				w.activateVersion(vid)
+				began := w.cursorOf(fid)
+				w.setNow(hourAfter(began).Add(time.Second))
+				w.fired(vid)
+				run := w.waitRuns(fid, 1)[0]
+				if got := w.ends(run["id"].(string)); got != c.want {
+					t.Fatalf("the run is %s, want %s: %v", got, c.want, w.steps(run["id"].(string)))
+				}
+				if run["started_by"] != nil && run["started_by"] != "" || run["started_via"] != nil || run["record_id"] != nil {
+					t.Errorf("the run has a starter: %v", run)
+				}
+				if n := len(w.refunds()); (c.want == fl.RunDone) != (n == 1) {
+					t.Errorf("%d refunds", n)
+				}
+			})
+		}
+	})
+}
+
+// TestScheduleRunsOverlap: a run that is still live does not stop the next due instant from making its run.
+func TestScheduleRunsOverlap(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		fid, vid, began := w.scheduled("overlap", hourly)
+		for i := 1; i <= 2; i++ {
+			w.setNow(began.Add(time.Duration(i)*time.Hour + time.Second))
+			w.fired(vid)
+		}
+		runs := w.runsOf(fid, 0)
+		if len(runs) != 2 || runs[0]["status"] != fl.RunRunning || runs[1]["status"] != fl.RunRunning {
+			t.Fatalf("runs %v", runs)
+		}
+	})
+}
+
+// faultsOf are the "pointer code" of each fault of the answer to a save.
+func faultsOf(m map[string]any) []string {
+	var out []string
+	list, _ := m["errors"].([]any)
+	for _, x := range list {
+		e, _ := x.(map[string]any)
+		out = append(out, flowStr(e, "field")+" "+flowStr(e, "code"))
+	}
+	return out
+}
+
+// TestScheduleSaveRefusals: what a schedule may not be, each at its pointer.
+func TestScheduleSaveRefusals(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		fid := w.make("/flows", `{"name":"refusals"}`)
+		const (
+			tr  = "/definition/trigger"
+			end = `,"steps":[{"stepId":"hold","delay":"1h"}]}`
+		)
+		for _, c := range []struct{ trigger, want string }{
+			{`{"type":"refund.create","schedule":{"every":"1h"}}`, tr + " one_of"},
+			{`{}`, tr + " one_of"},
+			{`{"schedule":{"every":"1h"},"criteria":{"field":"amount","gt":1}}`, tr + "/criteria schedule_has_no_record"},
+			{`{"schedule":{"every":"1h"},"fields":["amount"]}`, tr + "/fields schedule_has_no_record"},
+			{`{"schedule":{"every":"30s"}}`, tr + "/schedule/every bad_duration"},
+			{`{"schedule":{"every":"soon"}}`, tr + "/schedule/every bad_duration"},
+			{`{"schedule":{"every":"1h","tz":"UTC"}}`, tr + "/schedule/tz schema"},
+			{`{"schedule":{"every":"1h","cron":"* * * * *","tz":"UTC"}}`, tr + "/schedule one_of"},
+			{`{"schedule":{}}`, tr + "/schedule one_of"},
+			{`{"schedule":{"cron":"0 9 * * 4"}}`, tr + "/schedule bad_tz"},
+			{`{"schedule":{"cron":"0 9 * * 4","tz":"Mars/Olympus"}}`, tr + "/schedule/tz bad_tz"},
+			{`{"schedule":{"cron":"0 9 * * 4","tz":"Local"}}`, tr + "/schedule/tz bad_tz"},
+			{`{"schedule":{"cron":"60 9 * * 4","tz":"UTC"}}`, tr + "/schedule/cron bad_cron"},
+			{`{"schedule":{"cron":"0 9 * *","tz":"UTC"}}`, tr + "/schedule/cron bad_cron"},
+			{`{"schedule":{"cron":"0 0 30 2 *","tz":"UTC"}}`, tr + "/schedule/cron bad_cron"},
+			{`{"schedule":{"cron":"*/0 * * * *","tz":"UTC"}}`, tr + "/schedule/cron bad_cron"},
+			{`{"schedule":{"every":5}}`, tr + "/schedule/every bad_duration"},
+			{`{"schedule":"1h"}`, tr + "/schedule schema"},
+		} {
+			code, m := w.call("POST", "/flow_versions", `{"flow_id":"`+fid+`","definition":{"trigger":`+c.trigger+end+`}`)
+			if got := faultsOf(m); code != 422 && code != 400 || !slices.Contains(got, c.want) {
+				t.Errorf("%s: %d %v, want %q", c.trigger, code, got, c.want)
+			}
+		}
+		for _, ok := range []string{`{"every":"1m"}`, `{"every":"36h"}`, `{"cron":"0 9 * * 4","tz":"Europe/Paris"}`, `{"cron":"*/15 9-17 1,15 * 1-5","tz":"Asia/Ho_Chi_Minh"}`} {
+			if code, m := w.call("POST", "/flow_versions", `{"flow_id":"`+fid+`","definition":{"trigger":{"schedule":`+ok+`}`+end+`}`); code != 201 {
+				t.Errorf("%s: %d %v", ok, code, m)
+			}
+		}
+	})
+}
+
+// TestScheduleHasNoInput: a step of a schedule reads no $input field (there is no record).
+func TestScheduleHasNoInput(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		fid := w.make("/flows", `{"name":"noinput"}`)
+		code, m := w.call("POST", "/flow_versions", `{"flow_id":"`+fid+`","definition":{"trigger":{"schedule":{"every":"1h"}},"steps":[{"stepId":"mk","when":{"field":"$input.amount","gt":1},"operationId":"create_refund","requestBody":{"amount":1}}]}}`)
+		if code != 422 && code != 400 {
+			t.Errorf("%d %v", code, m)
+		}
+	})
+}
+
+// TestTheCursorIsTheEnginesAlone: no client writes the cursor of a flow, on a create or a change.
+func TestTheCursorIsTheEnginesAlone(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		if code, _ := w.call("POST", "/flows", `{"name":"mine","scanned_until":"2026-01-01T00:00:00Z"}`); code != 422 && code != 400 {
+			t.Errorf("create: %d", code)
+		}
+		fid := w.make("/flows", `{"name":"plain"}`)
+		code, _, b := hdo(t, "PATCH", w.base+"/flows/"+fid, `{"scanned_until":"2026-01-01T00:00:00Z"}`, "If-Match", w.etag("/flows/"+fid), "Content-Type", "application/merge-patch+json")
+		if code != 422 && code != 400 {
+			t.Errorf("patch: %d %s", code, b)
+		}
+	})
+}

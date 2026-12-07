@@ -24,6 +24,7 @@ func (flow) Fields() []Field {
 		String("description").MaxLen(2000).Optional(),
 		String("active_version_id").MaxLen(36).Optional().Comment("The version in force; only an activation writes it."),
 		Bool(fl.OneRunKey).Optional().Default(true).Comment("One live run of the flow for a record; copied to each run. Changed only while no run of the flow is live."),
+		Time(fl.CursorKey).Optional().Comment("The last due instant of its schedule that made a run, kept across an activation; written by the engine alone."),
 	}
 }
 

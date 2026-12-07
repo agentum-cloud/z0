@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
@@ -48,6 +49,9 @@ func Hooks(rs []model.Resource, allowed func(context.Context, model.Request) err
 				}
 				if err := spec.GuardPointer(req, rec); err != nil {
 					return err
+				}
+				if !isEngine(req) && !versionlife.SameJSON(req.Old[CursorKey], rec[CursorKey]) {
+					return model.FieldError{Field: "/" + CursorKey, Code: "server_field", Detail: "written by the flow engine alone"}
 				}
 				return guardOneRun(ctx, req, rec)
 			}
@@ -263,6 +267,15 @@ func runHook(allowed func(context.Context, model.Request) error, mayCreate hook,
 				return model.FieldError{Field: "/flow_id", Code: "not_found", Detail: "no such flow"}
 			}
 			rec["one_per_record"] = f[OneRunKey] != false
+			if strings.HasPrefix(versionlife.Str(rec, "trigger_key"), KeySchedule) { // a due instant makes a run only for the version in force, as this transaction reads it
+				ver, found, err := model.ReaderFrom(ctx).Get(ResVersion, versionlife.Str(rec, "flow_version_id"))
+				switch {
+				case err != nil:
+					return err
+				case !found || versionlife.Str(ver, "status") != versionlife.StatusActive:
+					return model.FieldError{Field: "/flow_version_id", Code: "not_active", Detail: "a due instant makes a run only of the version in force"}
+				}
+			}
 			return nil
 		}
 		if req.Op == model.OpCreate { // a person starts a run by hand

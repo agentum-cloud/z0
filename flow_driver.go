@@ -72,7 +72,19 @@ func tapped(api http.Handler) http.Handler {
 }
 
 // flowEngine is the driver as the app holds it: the catalogue of its operations, set at assembly.
-type flowEngine struct{ ops fl.Ops }
+type flowEngine struct {
+	ops fl.Ops
+	// clock, when a test sets it on its app's engine, is the clock the schedules are due by (atomic: the runner of the app reads it).
+	clock atomic.Pointer[func() time.Time]
+}
+
+// now is the instant a schedule is due by: the real clock, or the test's.
+func (e *flowEngine) now() time.Time {
+	if f := e.clock.Load(); f != nil {
+		return (*f)()
+	}
+	return flowNow()
+}
 
 // handler is the one outbox handler of the engine: a run is driven from the event of its creation.
 func (e *flowEngine) handler() Handler {
@@ -82,6 +94,8 @@ func (e *flowEngine) handler() Handler {
 			switch {
 			case r.Resource == fl.ResRun && (r.Op == OpCreate || fl.Drives(r.Move)): // a run is driven when it is made, and again when an operator retries, resumes or compensates it
 				return []string{"run"}
+			case r.Resource == fl.ResVersion && r.Move == "activate" && fl.Scheduled(r.New["definition"]): // the row of a schedule: decided from the write alone
+				return []string{flowScheduleTag}
 			case r.Resource == fl.ResRun || strings.HasPrefix(r.Resource, "flow_") || r.Resource == fl.ResFlow:
 				return nil // the engine's own resources start nothing and wake nothing
 			}
@@ -118,6 +132,8 @@ func (e *flowEngine) handler() Handler {
 					err = run.trigger(ev, vid, via)
 				} else if tag == flowWakeTag {
 					err = run.wake(ev)
+				} else if tag == flowScheduleTag && ev.Resource == fl.ResVersion {
+					err = run.fire(ev)
 				}
 				if first == nil {
 					first = err

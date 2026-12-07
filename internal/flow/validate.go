@@ -211,10 +211,19 @@ func (v *checker) trigger(at string, x any) {
 	if !ok {
 		return
 	}
-	for _, k := range []string{"schedule", "at"} {
-		if _, has := o[k]; has {
-			v.fail(at+"/"+k, faultNotSupported, "not in this release")
-		}
+	_, hasType := o["type"]
+	sched, hasSchedule := o["schedule"]
+	_, hasAt := o["at"]
+	switch {
+	case btoi(hasType)+btoi(hasSchedule)+btoi(hasAt) != 1:
+		v.fail(at, "one_of", "allowed: exactly one of type, schedule and at")
+		return
+	case hasAt:
+		v.fail(at+"/at", faultNotSupported, "not in this release")
+		return
+	case hasSchedule:
+		v.schedule(at, o, sched)
+		return
 	}
 	typ, _ := o["type"].(string)
 	ev, found := v.c.events[typ]
@@ -246,6 +255,45 @@ func (v *checker) trigger(at string, x any) {
 			if fd, known := v.on.Field(name); !known || fd.Secret {
 				v.fail(at+"/fields/"+strconv.Itoa(i), "unknown_path", "allowed: a field of "+v.on.Name+" that is no Secret")
 			}
+		}
+	}
+}
+
+// schedule checks the trigger `schedule`: exactly one of every (a duration of at least a minute) and cron (five fields) with its tz. No record starts
+// the run, so there is no criteria and no fields to judge, and $input has no field.
+func (v *checker) schedule(at string, trigger map[string]any, x any) {
+	for _, k := range []string{"criteria", "fields"} {
+		if _, has := trigger[k]; has {
+			v.fail(at+"/"+k, "schedule_has_no_record", "a schedule starts from no record")
+		}
+	}
+	o, ok := v.object(at+"/schedule", x, "every", "cron", "tz")
+	if !ok {
+		return
+	}
+	every, hasEvery := o["every"]
+	cron, hasCron := o["cron"]
+	_, hasTZ := o["tz"]
+	switch {
+	case hasEvery == hasCron:
+		v.fail(at+"/schedule", "one_of", "allowed: exactly one of every and cron")
+	case hasEvery:
+		if hasTZ {
+			v.fail(at+"/schedule/tz", faultSchema, "allowed: only with cron")
+		}
+		s, _ := every.(string)
+		if d, err := time.ParseDuration(s); err != nil || d < MinEvery {
+			v.fail(at+"/schedule/every", faultBadDuration, "allowed: a Go duration (24h, 90m) of at least "+MinEvery.String())
+		}
+	default:
+		expr, _ := cron.(string)
+		tz, _ := o["tz"].(string)
+		if _, err := NewCron(expr, tz); err != nil {
+			field := "cron"
+			if strings.HasPrefix(err.Error(), "tz:") || !hasTZ {
+				field = "tz"
+			}
+			v.fail(at+"/schedule/"+field, "bad_"+field, err.Error())
 		}
 	}
 }

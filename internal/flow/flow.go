@@ -27,6 +27,13 @@ const HandlerName = "z0_flow"
 // OneRunKey is the field of a flow that says one live run of it for a record; each run copies it (one_per_record) when it is made.
 const OneRunKey = "one_run_per_record"
 
+// CursorKey is the field of a flow that holds the last due instant of its schedule that made a run (the cursor, per flow and never per version, so that
+// a new version of the flow does not run an instant again). Only the engine writes it.
+const CursorKey = "scanned_until"
+
+// The prefixes of the trigger_key of a run a due instant makes: schedule:<flow>:<instant>. A run with one is made only for a version in force.
+const KeySchedule = "schedule:"
+
 // The statuses of a run. A run is live while it is running, paused, incident or compensating.
 const (
 	RunRunning      = "running"
