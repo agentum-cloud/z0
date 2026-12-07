@@ -139,6 +139,46 @@ func TestABodyThatNamesTheClockTheDigestOrTheHintIsRefusedOnEveryWrite(t *testin
 	})
 }
 
+// SelfNester is a Digest resource whose Hook, in the create of a record named outer, creates another of its own resource, and in the create of
+// one named outer-key creates a Key (another Digest resource), through the Writer.
+type SelfNester struct{ Schema }
+
+func (SelfNester) Fields() []Field {
+	return []Field{String("name"), String("token").Digest("p_"), String("hint").HintOf("token", 6)}
+}
+func (SelfNester) Hook() Hook {
+	return func(ctx context.Context, req Request, rec map[string]any) error {
+		if req.Op != OpCreate {
+			return nil
+		}
+		switch rec["name"] {
+		case "outer":
+			_, err := WriterFrom(ctx).Create("self_nester", map[string]any{"name": "inner"})
+			return err
+		case "outer-key":
+			_, err := WriterFrom(ctx).Create("key", map[string]any{"name": "inner"})
+			return err
+		}
+		return nil
+	}
+}
+
+// Go-must 9a (spec F1): a create nested inside the create of a Digest resource, of the same resource or of another, has no holder: it is refused
+// 400 generated, nothing is made, and the answer of the outer create holds no value (it never holds the inner key's).
+func TestACreateNestedInADigestCreateNeverFillsTheOuterAnswer(t *testing.T) {
+	digestAppOf(t, []Interface{SelfNester{}, Key{}}, func(t *testing.T, u string, store model.Store) {
+		for _, name := range []string{"outer", "outer-key"} {
+			c, body := send(t, "POST", u+"/self_nesters", `{"name":"`+name+`"}`, "", person...)
+			if c != 422 || strings.Contains(body, `"token"`) { // the hook wrote an invalid record: the inner create is refused generated
+				t.Errorf("%s: %d %s, want 422 hook_refused and no value", name, c, body)
+			}
+		}
+		if n, k := len(storedRows(t, store, "self_nester")), len(storedRows(t, store, "key")); n != 0 || k != 0 {
+			t.Errorf("a nested create made %d self_nester and %d key rows, want none", n, k)
+		}
+	})
+}
+
 // controlsOf is the _controls of the hypermedia document of a record, as the actor sees it.
 func controlsOf(t *testing.T, url string, who []string) map[string]any {
 	t.Helper()
@@ -241,7 +281,7 @@ func TestTheStatusOfAKeyMovesByActivateAlone(t *testing.T) {
 
 // The tables of these schemas let every request through (see digest_test.go).
 func init() {
-	for _, s := range []Interface{ForgingKey{}, StatusKey{}} {
+	for _, s := range []Interface{ForgingKey{}, StatusKey{}, SelfNester{}} {
 		rowsOf[reflect.TypeOf(s)] = `[` + allowRow + `]`
 	}
 }
