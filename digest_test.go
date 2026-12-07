@@ -4,10 +4,12 @@
 package z0
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -208,6 +210,159 @@ func TestADigestCreateWithoutTheRouteIsRefused(t *testing.T) {
 		}
 		if n := len(storedRows(t, store, "key")); n != 0 {
 			t.Errorf("batch made %d rows", n)
+		}
+	})
+}
+
+// pendingKey makes a pending key as an agent and says its id and ETag.
+func pendingKey(t *testing.T, u string) (id, etag string) {
+	t.Helper()
+	c, body := send(t, "POST", u+"/keys", `{"name":"p"}`, "", asHeader("agent", "bot", "")...)
+	if c != 201 {
+		t.Fatalf("pending create: %d %s", c, body)
+	}
+	return decode(t, body)["id"].(string), `"1"`
+}
+
+// Go-must: activate is 403 for a chain not all persons, shows the value once to a person, and a second activate is refused and shows none.
+func TestAPendingKeyIsActivatedOnceByAPerson(t *testing.T) {
+	digestApp(t, func(t *testing.T, u string, store model.Store) {
+		id, etag := pendingKey(t, u)
+		for name, who := range map[string][]string{
+			"agent": asHeader("agent", "bot", ""), "person via an agent": asHeader("person", "ann", "bot"),
+			"service": asHeader("service", "job", ""), "no principal": nil,
+		} {
+			c, body := send(t, "POST", u+"/keys/"+id+"/activate", "", "", append(who, "If-Match", etag)...)
+			if c != 403 && c != 401 || strings.Contains(body, `"token"`) {
+				t.Errorf("%s: %d %s, want 403 and no value", name, c, body)
+			}
+		}
+		if r := storedRows(t, store, "key")[0]; r["token"] != nil {
+			t.Fatalf("a refused activate stored a digest: %v", r)
+		}
+		c, body := send(t, "POST", u+"/keys/"+id+"/activate", "", "", append(person, "If-Match", etag)...)
+		val, _ := decode(t, body)["token"].(string)
+		if c != 200 || !keyShape.MatchString(val) {
+			t.Fatalf("activate: %d %s", c, body)
+		}
+		stored := storedRows(t, store, "key")[0]
+		if stored["token"] != model.DigestHex(val) || stored["hint"] != val[:6] {
+			t.Errorf("stored %v / %v, want the digest and the 6-character hint of the value", stored["token"], stored["hint"])
+		}
+		c, body = send(t, "POST", u+"/keys/"+id+"/activate", "", "", append(person, "If-Match", `"2"`)...)
+		if c != 400 || strings.Contains(body, `"token"`) {
+			t.Errorf("second activate: %d %s, want a refusal with no value", c, body)
+		}
+		if again := storedRows(t, store, "key")[0]; again["token"] != stored["token"] {
+			t.Errorf("a second activate changed the digest")
+		}
+		_, got := send(t, "GET", u+"/keys/"+id, "", "", person...)
+		if strings.Contains(got, val) || strings.Contains(got, `"token"`) {
+			t.Errorf("a get after the activate holds the value or the digest: %s", got)
+		}
+	})
+}
+
+// Go-must: a pending key expires 24 h after its create (core's clock): the activate at the window is refused and stores no digest.
+func TestAPendingKeyExpiresAfterTwentyFourHours(t *testing.T) {
+	digestApp(t, func(t *testing.T, u string, store model.Store) {
+		for name, age := range map[string]time.Duration{"a second before the window closes": 24*time.Hour - 30*time.Second, "at the window": 24*time.Hour + time.Second} {
+			id, etag := pendingKey(t, u)
+			if err := store.Do(t.Context(), func(tx model.Tx) error {
+				rec, _, err := tx.Get("key", id)
+				if err != nil {
+					return err
+				}
+				rec["created_at"] = model.TimeText(time.Now().Add(-age))
+				return tx.Update("key", rec)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			c, body := send(t, "POST", u+"/keys/"+id+"/activate", "", "", append(person, "If-Match", etag)...)
+			shown := strings.Contains(body, `"token"`)
+			if want := age < 24*time.Hour; (c == 200 && shown) != want {
+				t.Errorf("%s: %d %s, want the value shown: %v", name, c, body, want)
+			}
+		}
+	})
+}
+
+// DigestHooked is a Key whose Hook records what it sees in the digest and hint fields, and then forges both.
+type DigestHooked struct{ Schema }
+
+var vaultSeen struct {
+	sync.Mutex
+	token, hint []any
+}
+
+func (DigestHooked) Fields() []Field {
+	return []Field{String("name"), String("token").Digest("p_"), String("hint").HintOf("token", 6)}
+}
+func (DigestHooked) Hook() Hook {
+	return func(_ context.Context, req Request, rec map[string]any) error {
+		if req.Op == OpCreate {
+			vaultSeen.Lock()
+			vaultSeen.token, vaultSeen.hint = append(vaultSeen.token, rec["token"]), append(vaultSeen.hint, rec["hint"])
+			vaultSeen.Unlock()
+			rec["token"], rec["hint"] = "x", "forged"
+		}
+		return nil
+	}
+}
+
+// Go-must: no Hook ever reads a plaintext (it sees the field and the hint absent), and what it sets in them is overwritten by core.
+func TestNoHookReadsAPlaintext(t *testing.T) {
+	for _, backend := range []string{"memory", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			u, store := appOver(t, backend, digestActor, DigestHooked{})
+			vaultSeen.Lock()
+			vaultSeen.token, vaultSeen.hint = nil, nil
+			vaultSeen.Unlock()
+			c, body := send(t, "POST", u+"/digest_hookeds", `{"name":"a"}`, "", person...)
+			val, _ := decode(t, body)["token"].(string)
+			if c != 201 || !keyShape.MatchString(val) {
+				t.Fatalf("create: %d %s", c, body)
+			}
+			vaultSeen.Lock()
+			defer vaultSeen.Unlock()
+			if len(vaultSeen.token) != 1 || vaultSeen.token[0] != nil || vaultSeen.hint[0] != nil {
+				t.Errorf("the Hook saw token %v and hint %v, want both absent", vaultSeen.token, vaultSeen.hint)
+			}
+			if r := storedRows(t, store, "digest_hooked")[0]; r["token"] != model.DigestHex(val) || r["hint"] != val[:6] {
+				t.Errorf("stored %v / %v, want core's digest and hint of the generated value, not the Hook's", r["token"], r["hint"])
+			}
+		})
+	}
+}
+
+// Go-must: two concurrent activates of one pending record: exactly one answers a value, and the stored digest is the digest of that value.
+func TestTwoConcurrentActivatesShowOneValue(t *testing.T) {
+	digestApp(t, func(t *testing.T, u string, store model.Store) {
+		id, etag := pendingKey(t, u)
+		const n = 6
+		type answer struct {
+			code int
+			body string
+		}
+		out := make(chan answer, n)
+		for range n {
+			go func() {
+				c, b := send(t, "POST", u+"/keys/"+id+"/activate", "", "", append(person, "If-Match", etag)...)
+				out <- answer{c, b}
+			}()
+		}
+		var values []string
+		for range n {
+			a := <-out
+			if v, _ := decode(t, a.body)["token"].(string); v != "" {
+				values = append(values, v)
+			}
+		}
+		if len(values) != 1 {
+			t.Fatalf("%d activates showed a value, want exactly one: %v", len(values), values)
+		}
+		if got := storedRows(t, store, "key")[0]["token"]; got != model.DigestHex(values[0]) {
+			t.Errorf("stored digest %v is not the digest of the one value shown", got)
 		}
 	})
 }

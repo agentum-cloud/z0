@@ -1,0 +1,59 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package model
+
+import (
+	"strings"
+	"testing"
+)
+
+func digestField() Field {
+	return Field{Name: "token", Type: String, Digest: true, DigestPrefix: "p_", Secret: true, Unique: true, Optional: true, MaxLength: DigestLen}
+}
+
+// Go-must: the stored form is a unique index on the field's own column, and the declarations that would show or change the value are refused.
+func TestADigestFieldIsDeclared(t *testing.T) {
+	ok := Resource{Name: "key", Plural: "keys", Fields: []Field{{Name: "name", Type: String}, digestField(), {Name: "hint", Type: String, Hint: "token", Optional: true, MaxLength: 6}}}
+	if err := ValidateAll(Link([]Resource{ok})); err != nil {
+		t.Fatalf("a Digest field with its hint is refused: %v", err)
+	}
+	if ix := ok.UniqueIndexes(); len(ix) != 1 {
+		t.Errorf("%d unique indexes, want one for the Digest field: %v", len(ix), ix)
+	}
+	for name, mut := range map[string]func(f *Field){
+		"Filter": func(f *Field) { f.Filter = true }, "Sort": func(f *Field) { f.Sort = true }, "Default": func(f *Field) { f.Default = "x" },
+		"Enum": func(f *Field) { f.Enum = []string{"a"} }, "Immutable": func(f *Field) { f.Immutable = true },
+		"Generated": func(f *Field) { f.Generated = true }, "HookSet": func(f *Field) { f.HookSet = true },
+		"a type other than String": func(f *Field) { f.Type = Text },
+		"a prefix with a dash":     func(f *Field) { f.DigestPrefix = "p-" },
+		"a prefix of 17":           func(f *Field) { f.DigestPrefix = strings.Repeat("a", 17) },
+		"not Secret":               func(f *Field) { f.Secret = false },
+		"MaxLen other than 64":     func(f *Field) { f.MaxLength = 63 },
+	} {
+		d := digestField()
+		mut(&d)
+		r := Resource{Name: "key", Plural: "keys", Fields: []Field{{Name: "name", Type: String}, d}}
+		if ValidateAll(Link([]Resource{r})) == nil {
+			t.Errorf("a Digest field with %s is accepted", name)
+		}
+	}
+	second := ok
+	second.Fields = append(append([]Field{}, ok.Fields...), Field{Name: "other", Type: String, Digest: true, DigestPrefix: "q_", Secret: true, Unique: true, Optional: true, MaxLength: DigestLen})
+	if ValidateAll(Link([]Resource{second})) == nil {
+		t.Error("a second Digest field is accepted")
+	}
+	tuple := ok
+	tuple.Uniques = []Unique{{Names: []string{"name", "token"}}}
+	if ValidateAll(Link([]Resource{tuple})) == nil {
+		t.Error("a Digest field in a Unique tuple is accepted")
+	}
+	loose := ok
+	loose.Fields = append(append([]Field{}, ok.Fields...), Field{Name: "h2", Type: String, Hint: "name", Optional: true, MaxLength: 6})
+	if ValidateAll(Link([]Resource{loose})) == nil {
+		t.Error("a hint of a field that is no Digest is accepted")
+	}
+	if c, _ := Violation(digestField(), strings.Repeat("a", 65)); c == "" {
+		t.Error("the stored digest is not bounded to 64 characters")
+	}
+}
