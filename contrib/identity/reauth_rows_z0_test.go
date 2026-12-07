@@ -17,7 +17,9 @@ import (
 const (
 	keyLimitInput    = `{"name":"keys","value":{"count":{"resource":"api_key","where":{"field":"actor","eq":{"ref":"$record.actor"}}}}}`
 	keyLimitRow      = `{"key":"key-limit","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$input.keys","gte":100}]},"then":{"effect":"deny"}}`
-	loginRequiredRow = `{"key":"login-required","when":{"all":[{"field":"$request.action","in":["create","activate"]},{"field":"$request.auth_age","gt":600}]},"then":{"effect":"deny"}}`
+	loginRequiredRow = `{"key":"login-required","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.auth_age","gt":600}]},"then":{"effect":"deny"}}`
+	// the same row for the table of api_key, whose actions include the move activate (a person's create is judged as the activate too)
+	loginRequiredKeyRow = `{"key":"login-required","when":{"all":[{"field":"$request.action","in":["create","activate"]},{"field":"$request.auth_age","gt":600}]},"then":{"effect":"deny"}}`
 )
 
 // At 99 live keys two mints at once leave 100 (the row counts in the write's SERIALIZABLE transaction); the 101st is refused by key-limit.
@@ -52,7 +54,7 @@ func TestKeyLimitRow(t *testing.T) {
 // the missing auth_time with a plain refusal.
 func TestKeyLoginRow(t *testing.T) {
 	t.Parallel()
-	r := newAppRig(t, nil, nil, mintSeed("", strings.Replace(loginRequiredRow, "600", "300", 1)))
+	r := newAppRig(t, nil, nil, mintSeed("", strings.Replace(loginRequiredKeyRow, "600", "300", 1)))
 	_, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
 	r.mint(t, acc, keyBody("agent"), 201) // just logged in

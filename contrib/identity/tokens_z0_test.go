@@ -267,12 +267,18 @@ func TestKeyAsBearerEndToEnd(t *testing.T) {
 		t.Errorf("rename: %d %v", c, out)
 	}
 	for name, body := range map[string]string{"scopes": `{"scopes":"notes:read notes:write"}`, "audience": `{"audience":"x"}`, "actor": `{"actor":"someone"}`,
-		"expiry": `{"expires_at":"2099-01-01T00:00:00Z"}`, "prefix": `{"prefix":"z0k_zzzzzz"}`, "minted_by_family": `{"minted_by_family":"x"}`, "kind": `{"kind":"service"}`} {
+		"expiry": `{"expires_at":"2099-01-01T00:00:00Z"}`, "minted_by_family": `{"minted_by_family":"x"}`, "kind": `{"kind":"service"}`} {
 		if c, out, _ := r.do(t, "PATCH", "/api_keys/"+s(api, "id"), acc, body, "If-Match", etag()); c != 422 {
 			t.Errorf("patch of %s: %d %v", name, c, out)
 		}
 	}
-	if c, _, _ := r.do(t, "POST", "/api_keys", acc, `{"name":"n","actor":"`+id+`","prefix":"z0k_aaaaaa","scopes":"notes:write","audience":"`+resource+`"}`); c != 422 {
+	// the hint and the digest are core's (a Digest field): a body that names one is refused as `generated` before the Hook is asked
+	for name, body := range map[string]string{"prefix": `{"prefix":"z0k_zzzzzz"}`, "digest": `{"digest":"` + strings.Repeat("a", 64) + `"}`} {
+		if c, out, _ := r.do(t, "PATCH", "/api_keys/"+s(api, "id"), acc, body, "If-Match", etag()); c != 400 || s(out, "code") != "invalid_record" {
+			t.Errorf("patch of %s: %d %v, want 400 invalid_record (generated)", name, c, out)
+		}
+	}
+	if c, _, _ := r.do(t, "POST", "/api_keys", acc, `{"name":"n","actor":"`+id+`","scopes":"notes:write","audience":"`+resource+`"}`); c != 422 {
 		t.Errorf("a key made through the resource: %d, want the hook's 422", c)
 	}
 	if c, _, _ := r.do(t, "DELETE", "/api_keys/"+s(api, "id"), acc, "", "If-Match", etag()); c != 204 {
@@ -540,7 +546,7 @@ func TestRowsSeeTheDefaultEndOfAKey(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var seen atomic.Pointer[string]
 			noEnd := `{"key":"no-end","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"expires_at","eq":null}]},"then":{"effect":"deny"}}`
-			r := newAppRig(t, nil, nil, seedOf(userTable, tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, noEnd), noteTable), c.opts...)
+			r := newAppRig(t, nil, nil, seedOf(userTable, tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, personActivates, noEnd), noteTable), c.opts...)
 			r.m.Spy(func(req z0.Request, _ z0.Principal) {
 				if req.Resource == "api_key" && req.New["expires_at"] != nil {
 					b, _ := json.Marshal(req.New["expires_at"])

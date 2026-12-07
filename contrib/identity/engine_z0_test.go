@@ -38,6 +38,7 @@ func (k *keyRules) tables() (user, key string) {
 		return `{"key":"` + key + `","when":{"all":[` + strings.Join(when, ",") + `]},"then":{"effect":"` + effect + `"}}`
 	}
 	const create, mine = `{"field":"$request.action","eq":"create"}`, `{"field":"created_by","eq":{"ref":"$actor.id"}}`
+	const activate = `{"field":"$request.action","eq":"activate"}` // a person's create is judged as the activate too
 	users, keys := []string{ownUserRow}, []string{ownKeyReads, ownKeyWrites}
 	if k.allowWrites.Load() {
 		users = append(users, row("user-writes", "allow", `{"field":"$request.action","in":["update","patch","delete","restore"]}`, `{"field":"id","eq":{"ref":"$actor.id"}}`))
@@ -48,10 +49,11 @@ func (k *keyRules) tables() (user, key string) {
 	}
 	switch {
 	case k.allowMint.Load():
-		keys = append(keys, row("any-mint", "allow", create))
+		keys = append(keys, row("any-mint", "allow", create), row("any-activate", "allow", activate))
 	default:
 		keys = append(keys, row("no-person-key", "deny", create, `{"field":"kind","eq":"person"}`), row("no-via", "deny", create, `{"field":"$actor.direct","eq":false}`),
-			row("login-mints", "allow", create, `{"field":"$request.kind","eq":"person"}`, `{"field":"$request.token","eq":"access"}`))
+			row("login-mints", "allow", create, `{"field":"$request.kind","eq":"person"}`, `{"field":"$request.token","eq":"access"}`),
+			row("login-activates", "allow", activate, `{"field":"$request.kind","eq":"person"}`, `{"field":"$request.token","eq":"access"}`))
 		if k.denyAll.Load() {
 			keys = append(keys, row("deny-all", "deny", create))
 		}
@@ -183,7 +185,7 @@ func TestEngineDenyRefusesEveryRoad(t *testing.T) {
 	id, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
 	r.mint(t, acc, keyBody("agent"), 403)
-	rec := `{"name":"n","actor":"` + id + `","prefix":"z0k_aaaaaa","scopes":"notes:read","audience":"` + resource + `","kind":"agent"}`
+	rec := `{"name":"n","actor":"` + id + `","scopes":"notes:read","audience":"` + resource + `","kind":"agent"}`
 	if c, out, _ := r.do(t, "POST", "/api_keys", acc, rec); c != 422 {
 		t.Errorf("a key made through the resource under the engine: %d %v", c, out)
 	}
@@ -324,7 +326,7 @@ func TestWithNoPolicyTheKeysAndTheUsersAreClosed(t *testing.T) {
 			t.Errorf("GET %s with no policy: %d", path, c)
 		}
 	}
-	if c, _, _ := r.do(t, "POST", "/api_keys", acc, `{"name":"k","actor":"`+ann+`","prefix":"z0k_aaaaaa","scopes":"notes:read","audience":"x"}`); c != 422 {
+	if c, _, _ := r.do(t, "POST", "/api_keys", acc, `{"name":"k","actor":"`+ann+`","scopes":"notes:read","audience":"x"}`); c != 422 {
 		t.Errorf("a key created through the API with no policy: %d, want the hook's 422", c)
 	}
 	if n := r.count(t, `SELECT count(*) FROM api_keys`); n != 0 {
@@ -357,7 +359,11 @@ func TestEngineFrozenMembersOfAKey(t *testing.T) {
 	for name, body := range map[string]string{"scopes": `{"scopes":"notes:read notes:write identity:keys"}`, "audience": `{"audience":"x"}`, "actor": `{"actor":"` + bobID + `"}`,
 		"kind": `{"kind":"person"}`, "expires_at": `{"expires_at":"2099-01-01T00:00:00Z"}`, "all at once": `{"scopes":"notes:write","expires_at":null,"kind":"person"}`,
 		"prefix": `{"prefix":"z0k_zzzzzz"}`, "minted_by_family": `{"minted_by_family":"x"}`} {
-		if c, o, _ := r.do(t, "PATCH", url, acc, body, "If-Match", etag()); c != 422 && c != 403 {
+		want := 422
+		if name == "prefix" { // the hint is core's: a body that names it is refused as `generated`
+			want = 400
+		}
+		if c, o, _ := r.do(t, "PATCH", url, acc, body, "If-Match", etag()); c != want && c != 403 {
 			t.Errorf("patch of %s: %d %v", name, c, o)
 		}
 	}

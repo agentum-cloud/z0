@@ -27,8 +27,8 @@ func mintSeed(inputs, rows string) []z0.Option {
 	return []z0.Option{z0.WithSeed([]byte(`[` + table("api_key", inputs, rows+allow) + `,` + table("note", "", allow) + `]`))}
 }
 
-// The mint is a create of api_key judged by its table: a deny row refuses it with that row; the digest is in identity.key_digest and never
-// in the api_keys row nor in the answer.
+// The mint is a create of api_key judged by its table: a deny row refuses it with that row; the digest is in api_keys.digest and never
+// in the answer (the key is).
 func TestMintIsJudgedByTheTable(t *testing.T) {
 	t.Parallel()
 	r := newAppRig(t, nil, nil, mintSeed("", `{"key":"no-service","when":{"field":"kind","eq":"service"},"then":{"effect":"deny"}}`))
@@ -41,8 +41,8 @@ func TestMintIsJudgedByTheTable(t *testing.T) {
 	if c, _, _ := r.do(t, "GET", "/notes", s(out, "key"), ""); c != 200 {
 		t.Errorf("the key reads: %d", c)
 	}
-	if n := r.count(t, `SELECT count(*) FROM identity.key_digest d JOIN api_keys k ON k.id = d.key_id WHERE k.digest = '' AND d.kind = 'agent'`); n != 1 {
-		t.Errorf("digests moved: %d", n)
+	if n := r.count(t, `SELECT count(*) FROM api_keys WHERE digest ~ '^[0-9a-f]{64}$' AND status = 'active' AND kind = 'agent'`); n != 1 {
+		t.Errorf("active keys of the kind agent with a digest: %d", n)
 	}
 	if c, got, _ := r.do(t, "POST", "/auth/keys", acc, keyBody("service")); c != 403 || got["row"] != "no-service" {
 		t.Errorf("a key the row denies: %d %v", c, got)

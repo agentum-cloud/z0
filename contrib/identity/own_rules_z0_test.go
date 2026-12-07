@@ -64,7 +64,7 @@ func seedOf(tables ...string) []z0.Option {
 // userTable, keyTable and noteTable are the tables of ownRows.
 var (
 	userTable = tableOf("user", "", ownUserRow)
-	keyTable  = tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, personActivates, loginRequiredRow)
+	keyTable  = tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, personActivates, loginRequiredKeyRow)
 	noteTable = tableOf("note", "", noteRows...)
 )
 

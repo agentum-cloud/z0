@@ -794,14 +794,14 @@ func TestExpiry(t *testing.T) {
 	_, tk := loginAs(t, m, "ann@example.com")
 	acc := str(tk, "access_token")
 	k1, k2 := mintDirect(t, m, acc), mintDirect(t, m, acc)
-	_, _ = pool.Exec(ctx, `UPDATE api_keys SET expires_at = now() + interval '1 day' WHERE id = (SELECT key_id FROM identity.key_digest WHERE digest = $1)`, digestOf(k1))
+	_, _ = pool.Exec(ctx, `UPDATE api_keys SET expires_at = now() + interval '1 day' WHERE digest = $1`, hex.EncodeToString(digestOf(k1)))
 	if _, err := m.Verify(ctx, k1); err != nil {
 		t.Errorf("a key that expires tomorrow: %v", err)
 	}
 	if _, err := m.Verify(ctx, k2); err != nil {
 		t.Errorf("a key that never expires: %v", err)
 	}
-	_, _ = pool.Exec(ctx, `UPDATE api_keys SET expires_at = now() - interval '1 second' WHERE id = (SELECT key_id FROM identity.key_digest WHERE digest = $1)`, digestOf(k1))
+	_, _ = pool.Exec(ctx, `UPDATE api_keys SET expires_at = now() - interval '1 second' WHERE digest = $1`, hex.EncodeToString(digestOf(k1)))
 	_, err := m.Verify(ctx, k1)
 	refused(t, err, "an expired key")
 	_, _ = pool.Exec(ctx, `UPDATE identity.token SET expires_at = now() - interval '1 second' WHERE kind = 'access'`)

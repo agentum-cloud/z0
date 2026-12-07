@@ -72,7 +72,7 @@ func newLeavingOn(t *testing.T, opts []z0.Option) *leaving {
 // rows puts the tables of api_key and oauth_grant in force: the owner's reads and writes, the admin reads everything and does adminActions.
 func (l *leaving) rows(t *testing.T, adminKeys, adminGrants string) {
 	t.Helper()
-	keys := []string{ownKeyReads, ownKeyWrites, personMints, loginRequiredRow, adminRow("admin-reads", l.bob, `"get","list"`)}
+	keys := []string{ownKeyReads, ownKeyWrites, personMints, personActivates, loginRequiredKeyRow, adminRow("admin-reads", l.bob, `"get","list"`)}
 	grants := []string{ownGrants, moduleEndsGrants, adminRow("admin-reads", l.bob, `"get","list"`)}
 	if adminKeys != "" {
 		keys = append(keys, adminRow("admin-ends", l.bob, adminKeys))
