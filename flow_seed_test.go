@@ -54,13 +54,9 @@ func TestFlowSeedOpens(t *testing.T) {
 				t.Errorf("the owner makes %s: %d %s", c.path, code, b)
 			}
 		}
-		for _, mv := range []string{"retry", "pause", "resume", "compensate", "terminate"} { // a move is a row an app adds; retry and resume are refused by the state first
-			want := 403
-			if mv == "retry" || mv == "resume" {
-				want = 422 // the run is running: the state refuses before the rows are asked
-			}
-			if code, b := as(owner, "POST", "/flow_runs/"+run+"/"+mv, "", "If-Match", `"1"`); code != want {
-				t.Errorf("the owner asks %s: %d %s, want %d", mv, code, b, want)
+		for _, mv := range []string{"retry", "pause", "resume", "compensate", "terminate"} { // a move is a row an app adds: the table speaks before the state, so none names the run's state
+			if code, b := as(owner, "POST", "/flow_runs/"+run+"/"+mv, "", "If-Match", `"1"`); code != 403 {
+				t.Errorf("the owner asks %s: %d %s, want 403", mv, code, b)
 			}
 		}
 		if _, b := as(owner, "GET", "/flow_runs/"+run, ""); !strings.Contains(b, `"status":"running"`) {
