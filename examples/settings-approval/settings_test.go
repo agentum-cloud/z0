@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 
@@ -21,6 +20,7 @@ const secret = "hosts-b-secret" // the value of the Redacted setting no caller w
 type rig struct {
 	t   *testing.T
 	url string
+	dsn string // the database of the test
 	n   int
 }
 
@@ -29,19 +29,19 @@ func newRig(t *testing.T) *rig { return newRigWith(t, "policy/seed.json") }
 // newRigWith is a rig whose first tables are the file seed.
 func newRigWith(t *testing.T, seed string) *rig {
 	t.Helper()
-	database(t)
+	pool, dsn := database(t)
 	all, opts, err := engineFrom(seed)
 	if err != nil {
 		t.Fatal(err)
 	}
-	app, err := z0.New(all, options(opts)...)
+	app, err := z0.New(all, append(options(opts), z0.WithPool(pool))...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(app.Close)
 	ts := httptest.NewServer(app)
 	t.Cleanup(ts.Close)
-	return &rig{t: t, url: ts.URL}
+	return &rig{t: t, url: ts.URL, dsn: dsn}
 }
 
 func (g *rig) do(tok, method, path, body string, hdr ...string) (int, string, http.Header) {
@@ -302,7 +302,7 @@ func redactedIsInvisible(t *testing.T, stale bool) {
 func (g *rig) sql(q string, args ...any) {
 	g.t.Helper()
 	ctx := context.Background()
-	c, err := pgx.Connect(ctx, os.Getenv("DATABASE_URL"))
+	c, err := pgx.Connect(ctx, g.dsn)
 	if err != nil {
 		g.t.Fatal(err)
 	}

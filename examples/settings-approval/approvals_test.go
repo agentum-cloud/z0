@@ -41,7 +41,7 @@ func (g *rig) value(id string) string {
 // deletedVersion reads the version of a deleted setting from the database: the API answers no record to read it from.
 func (g *rig) deletedVersion(id string) (v int) {
 	g.t.Helper()
-	c, err := pgx.Connect(context.Background(), os.Getenv("DATABASE_URL"))
+	c, err := pgx.Connect(context.Background(), g.dsn)
 	if err != nil {
 		g.t.Fatal(err)
 	}
@@ -289,7 +289,7 @@ func TestForceCarriesNoApprovalOver(t *testing.T) {
 	const logged = `SELECT count(*)::text FROM z0_operator_log WHERE reason = 'test'`
 	before := g.scalar(logged)
 	cmd := exec.Command(os.Args[0], "settings", "force", "-reason", "test", "shop.api.page", "70")
-	cmd.Env = append(os.Environ(), "SETTINGS_APP=1")
+	cmd.Env = append(os.Environ(), "SETTINGS_APP=1", "Z0_STORE=", "DATABASE_URL="+g.dsn) // the child's own environment, not the test's
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	if err := cmd.Run(); err != nil {
@@ -316,7 +316,7 @@ func TestForceCarriesNoApprovalOver(t *testing.T) {
 // scalar is the first column of the first row of q, read from the database outside the API.
 func (g *rig) scalar(q string, args ...any) (v string) {
 	g.t.Helper()
-	c, err := pgx.Connect(context.Background(), os.Getenv("DATABASE_URL"))
+	c, err := pgx.Connect(context.Background(), g.dsn)
 	if err != nil {
 		g.t.Fatal(err)
 	}

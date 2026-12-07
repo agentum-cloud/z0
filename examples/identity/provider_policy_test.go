@@ -128,7 +128,7 @@ type rig struct {
 // newRig starts the app. The tables in force are those of testdata/seed.json after edit changed the list (nil: as it is).
 func newRig(t *testing.T, edit func(tables []any) []any) *rig {
 	t.Helper()
-	t.Setenv("Z0_SCHEMA_CHECK", "warn") // the partial indexes of the modules' SQL are not declarations of z0
+	t.Setenv("Z0_SCHEMA_CHECK", "warn") //testhygiene:ok a start-up setting read from the environment by design, no option; the partial indexes of the modules' SQL are not declarations of z0
 	pool := newDatabase(t)
 	raw, err := os.ReadFile("testdata/seed.json")
 	if err != nil {
