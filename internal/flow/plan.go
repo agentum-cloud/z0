@@ -35,8 +35,11 @@ func planning(ctx context.Context, req model.Request, rec map[string]any) error 
 	}
 	rd := model.ReaderFrom(ctx)
 	ver, found, err := rd.Get(ResVersion, versionlife.Str(req.Old, "flow_version_id"))
-	if err != nil || !found {
+	switch {
+	case err != nil:
 		return err
+	case !found: // never a plan of no steps: the effects would be left in place and the run called compensated
+		return model.FieldError{Field: "/flow_version_id", Code: "not_found", Detail: "the version of the run is not there: no plan can be made"}
 	}
 	steps, err := StepsOf(ver["definition"])
 	if err != nil {
