@@ -6,6 +6,7 @@ package z0
 import (
 	"context"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -322,6 +323,43 @@ func TestWithPublicPrincipalMiddlewareExampleOfTheDocs(t *testing.T) {
 	}
 }
 
+// A panic in a WithPublic handler or a middleware, which run outside the recover of the API, reaches net/http as http.ErrAbortHandler
+// (the connection is dropped, nothing is logged by net/http): no log line holds the value, which may be a credential; the type is logged.
+func TestAPublicPanicIsLoggedByTypeNotByValue(t *testing.T) {
+	const secret = "tok-SECRET-4711"
+	pub := WithPublic(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic(secret) }), "/pub")
+	mw := WithMiddleware(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/mw" {
+				panic(secret)
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	var out strings.Builder
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&out, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	a, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory(), mw, pub)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	for _, path := range []string{"/pub", "/mw"} {
+		var got any
+		func() {
+			defer func() { got = recover() }()
+			a.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "http://127.0.0.1"+path, nil))
+		}()
+		if got != http.ErrAbortHandler {
+			t.Errorf("%s: recovered %v, want http.ErrAbortHandler", path, got)
+		}
+	}
+	if got := out.String(); strings.Contains(got, secret) || !strings.Contains(got, "string") {
+		t.Errorf("the log of the panics: %s", got)
+	}
+}
+
 // A middleware that panics on a public path: the panic goes to net/http (which drops the connection, as on the API), the handler is not reached.
 func TestWithPublicMiddlewareThatPanicsNeverReachesTheHandler(t *testing.T) {
 	var reached atomic.Bool
@@ -339,8 +377,8 @@ func TestWithPublicMiddlewareThatPanicsNeverReachesTheHandler(t *testing.T) {
 		defer func() { got = recover() }()
 		a.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "http://127.0.0.1/pub", nil))
 	}()
-	if got != "boom" || reached.Load() {
-		t.Errorf("recovered %v, handler reached %v, want the panic to reach net/http and no handler", got, reached.Load())
+	if got != http.ErrAbortHandler || reached.Load() {
+		t.Errorf("recovered %v, handler reached %v, want http.ErrAbortHandler for net/http and no handler", got, reached.Load())
 	}
 }
 

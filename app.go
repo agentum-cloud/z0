@@ -299,6 +299,14 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(a.carry(model.WithInternal(r.Context(), "")), a.timeout) // a mark a kept context carries is not the network's
 	defer cancel()
+	defer func() { // a WithPublic handler and a middleware run outside the recover of the API: net/http would log the value of their panic, which may be a credential
+		if p := recover(); p != nil {
+			if e, _ := p.(error); !errors.Is(e, http.ErrAbortHandler) {
+				slog.Error("panic in a public handler or a middleware", "type", fmt.Sprintf("%T", p)) // the type, never the value
+			}
+			panic(http.ErrAbortHandler) // net/http drops the connection and logs nothing
+		}
+	}()
 	a.h.ServeHTTP(w, r.WithContext(ctx))
 }
 
