@@ -188,11 +188,13 @@ func TestNoPastOnActivate(t *testing.T) {
 func TestAtMissedWindowRunsOnce(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newAtWorld(t, mk)
-		fid, vid, began := w.atFlow("outage", "due_date", "")
+		fid, vid := w.atSetup("outage", atTrigger("due_date", ""))
+		began := time.Now() // the records are written before the version is in force: only the window of the dates finds them, not the one of the writes
 		want := map[string]time.Time{}
 		for i := range 3 {
 			want[w.invoice("due_date", atDue(began, i), "")] = atDue(began, i)
 		}
+		w.atActivate(fid, vid)
 		w.setNow(atDue(began, 0).Add(72 * time.Hour))
 		w.fired(vid)
 		w.fired(vid)
