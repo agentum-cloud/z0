@@ -26,8 +26,8 @@ import (
 // The phases are those of the identity move: P2 (the key mint), M1 to M6 (grants, clients, keys, signing keys, users, the CLI), and
 // "stays" for a guard or a revoke that the database keeps for good.
 var fencedTriggers = map[string]struct{ Phase, Why string }{
-	"oauth_clients_deleted": {"M2", "a soft delete of a client ends its grants and revokes its tokens in SQL; M2 moves the grants to the OAuthClient delete Hook and keeps the token revoke"},
-	"oauth_clients_removed": {"M2", "the hard delete of a client does the same as oauth_clients_deleted; the same move"},
+	"oauth_clients_deleted": {"M2", "a soft delete of a client ends its grants and revokes its tokens in SQL; M2 keeps the trigger and changes its function: the grants end in the OAuthClient delete Hook and the trigger keeps the token revoke"},
+	"oauth_clients_removed": {"M2", "the hard delete of a client does the same as oauth_clients_deleted; M2 keeps this trigger too and changes its function the same way"},
 	"oauth_grants_revoked":  {"stays", "revokes the tokens of a grant in the engine's transaction: they are a private table of identity, not a resource"},
 	"oauth_grants_deleted":  {"stays", "the same on a soft delete (the engine's delete of a grant)"},
 	"signing_key_life":      {"stays", "the guard of the life of a key (never back, never a new retire_at): the JWKS timing needs the database to hold it"},

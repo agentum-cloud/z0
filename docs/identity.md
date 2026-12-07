@@ -383,15 +383,18 @@ Two things the engine closes. Once a version is in force, a resource no table na
 
 ## The rows the module needs
 
-The module registers itself as the handler `z0_identity` (`z0.WithModule`), so a row of the policy can name it with `$request.handler`. It writes nothing as itself in this release, so **no row for `z0_identity` is needed yet** and `New` and `Run` ask for none. The module's own writes that move onto the engine, one kind at a time, each add the rows they need, and this section lists them as they appear.
+The module registers itself as the handler `z0_identity` (`z0.WithModule`), so a row of the policy can name it with `$request.handler`. The writes it makes as itself, with no end user acting, each need a row the app writes, and the start of the app refuses to run without it, naming the row. In a provider's app (the module with a key encryption key and an issuer) there is one so far:
+- **`$request.internal` is true, `$request.handler` is `z0_identity`, and the action is `delete` of `oauth_grant`**: `module-ends-grants` of `examples/identity/testdata/seed.json` and of `contrib/identity/testdata/tables.json`. It is what `Module.RevokeGrant` runs on: the host or the operator ends a grant, no person acting, as the module (`AsModule`), one `z0.Do` that deletes each live grant. A module that is no provider needs no row. The module's other writes that move onto the engine, one kind at a time, add their rows here as they appear.
 
-What a person does with their own consents is already the engine's: `DELETE /apps/{id}`, `POST /account/revoke` and `Module.RevokeGrant` (with the context of the app, as the person) are one `z0.Do` as the person, a `delete` of `oauth_grant` for each live grant they name, judged by the rows of `oauth_grant` in force, run by the Hook and written to the outbox in the transaction that revokes the tokens. The module asks nobody before it: the rows are the one judge.
+`RevokeGrant` answers an error, never "not found, nothing done", when the rows refuse: a row that denies the module's delete, or one that hides the grant from the module, ends nothing, leaves the grant and every token live, is logged, and the error (it matches `z0.ErrForbidden` or `z0.ErrNotFound`) says they are still live, so the caller knows. A person's rows play no part in it. Known: a deny row for the module on `delete` answers `z0.ErrNotFound`, not `z0.ErrForbidden`, when no other row of the module can read the grant (the engine hides a record whose delete is refused); both are errors.
+
+What a person does with their own consents is the engine's too: `DELETE /apps/{id}` and `POST /account/revoke` are one `z0.Do` as the person, a `delete` of `oauth_grant` for each live grant they name, judged by the rows of `oauth_grant` in force, run by the Hook and written to the outbox in the transaction that revokes the tokens. The module asks nobody before it: the rows are the one judge.
 - **The row an app writes** is one that allows a `delete` of `oauth_grant` to the person for their own grants: `person-ends-own` of `examples/identity/testdata/seed.json`. With no row that allows it, nothing is ended.
 - **A deny row** that refuses the delete, one that does not read the record (a deny on `$request.action` `delete`, say), answers 403, ends nothing, leaves every token live and is logged.
 - **A row that reads the record** (a deny on `client_id`, say) hides the grant from the person: the answer is 404, the same as for an unknown id or another person's grant (a caller who may not read a record is not told it exists), nothing is ended and it is logged.
-- A handler of `oauth_grant` hears one outbox row for each grant ended, `delete`, by the person, at the version the delete made, which is the stored row with the revoke the database made.
+- A handler of `oauth_grant` hears one outbox row for each grant ended, `delete`, by the person (or by the module, with no actor, for `RevokeGrant`), at the version the delete made, which is the stored row with the revoke the database made.
 
-Tests: `TestADenyRowRefusesTheRevokeOfAGrantAndItIsLogged`, `TestADenyRowThatReadsTheGrantAnswers404AndIsLogged` and `TestAccountRevokeLeavesTheOutboxRowOfTheDeleteAndEndsTheTokensTogether` in `contrib/identity`.
+Tests: `TestADenyRowRefusesTheRevokeOfAGrantAndItIsLogged`, `TestADenyRowThatReadsTheGrantAnswers404AndIsLogged` and `TestAccountRevokeLeavesTheOutboxRowOfTheDeleteAndEndsTheTokensTogether` in `contrib/identity`; for the module's row, the tests of `contrib/identity/revoke_module_z0_test.go`.
 
 ## Settings a person confirms
 
