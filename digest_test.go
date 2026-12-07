@@ -294,6 +294,7 @@ type DigestHooked struct{ Schema }
 var vaultSeen struct {
 	sync.Mutex
 	token, hint []any
+	moves       []string
 }
 
 func (DigestHooked) Fields() []Field {
@@ -301,6 +302,11 @@ func (DigestHooked) Fields() []Field {
 }
 func (DigestHooked) Hook() Hook {
 	return func(_ context.Context, req Request, rec map[string]any) error {
+		if req.Op == OpPatch {
+			vaultSeen.Lock()
+			vaultSeen.moves = append(vaultSeen.moves, req.Move)
+			vaultSeen.Unlock()
+		}
 		if req.Op == OpCreate {
 			vaultSeen.Lock()
 			vaultSeen.token, vaultSeen.hint = append(vaultSeen.token, rec["token"]), append(vaultSeen.hint, rec["hint"])
@@ -334,6 +340,123 @@ func TestNoHookReadsAPlaintext(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Go-must: the Hook of an activate is told Request.Move activate and holds no plaintext (the resource declares no move of that name).
+func TestTheHookSeesTheActivateMoveAndNoValue(t *testing.T) {
+	for _, backend := range []string{"memory", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			u, store := appOver(t, backend, digestActor, DigestHooked{})
+			vaultSeen.Lock()
+			vaultSeen.moves = nil
+			vaultSeen.Unlock()
+			c, body := send(t, "POST", u+"/digest_hookeds", `{"name":"a"}`, "", asHeader("agent", "bot", "")...)
+			id, _ := decode(t, body)["id"].(string)
+			if c != 201 || id == "" {
+				t.Fatalf("pending create: %d %s", c, body)
+			}
+			c, body = send(t, "POST", u+"/digest_hookeds/"+id+"/activate", "", "", append(person, "If-Match", `"1"`)...)
+			val, _ := decode(t, body)["token"].(string)
+			if c != 200 || !keyShape.MatchString(val) {
+				t.Fatalf("activate: %d %s", c, body)
+			}
+			vaultSeen.Lock()
+			defer vaultSeen.Unlock()
+			if len(vaultSeen.moves) != 1 || vaultSeen.moves[0] != "activate" {
+				t.Errorf("the Hook of the activate saw the moves %q, want [activate]", vaultSeen.moves)
+			}
+			if r := storedRows(t, store, "digest_hooked")[0]; r["token"] != model.DigestHex(val) {
+				t.Errorf("stored %v, want the digest of the value shown", r["token"])
+			}
+		})
+	}
+}
+
+// NoActivateKey is a Key whose table lets everything through but the move activate; it declares no move of that name.
+type NoActivateKey struct{ Schema }
+
+func (NoActivateKey) Fields() []Field {
+	return []Field{String("name"), String("token").Digest("p_"), String("hint").HintOf("token", 6)}
+}
+
+// AnnsKey is a Key whose table lets only the actor ann through.
+type AnnsKey struct{ Schema }
+
+func (AnnsKey) Fields() []Field {
+	return []Field{String("name"), String("token").Digest("p_"), String("hint").HintOf("token", 6)}
+}
+
+func digestAppOf(t *testing.T, schemas []Interface, f func(t *testing.T, u string, store model.Store)) {
+	t.Helper()
+	for _, backend := range []string{"memory", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			u, store := appOver(t, backend, digestActor, schemas...)
+			f(t, u, store)
+		})
+	}
+}
+
+// Go-must (security review, finding 1): the rule is asked the move activate whether or not the resource declares it: a table that lets a
+// patch through and refuses the action activate refuses the activate, and no digest is stored.
+func TestTheRuleIsAskedTheActivateMoveWhateverTheResourceDeclares(t *testing.T) {
+	digestAppOf(t, []Interface{NoActivateKey{}}, func(t *testing.T, u string, store model.Store) {
+		c, body := send(t, "POST", u+"/no_activate_keys", `{"name":"p"}`, "", asHeader("agent", "bot", "")...)
+		id, _ := decode(t, body)["id"].(string)
+		if c != 201 || id == "" {
+			t.Fatalf("pending create: %d %s", c, body)
+		}
+		c, body = send(t, "POST", u+"/no_activate_keys/"+id+"/activate", "", "", append(person, "If-Match", `"1"`)...)
+		if c != 403 || strings.Contains(body, `"token"`) {
+			t.Errorf("activate under a table that refuses it: %d %s, want 403 and no value", c, body)
+		}
+		if r := storedRows(t, store, "no_activate_key")[0]; r["token"] != nil || r["hint"] != nil {
+			t.Errorf("a refused activate stored %v", r)
+		}
+		if c, body = send(t, "PATCH", u+"/no_activate_keys/"+id, `{"name":"q"}`, "", append(person, "If-Match", `"1"`, "Content-Type", "application/merge-patch+json")...); c != 200 {
+			t.Errorf("a plain patch is allowed by the same table: %d %s", c, body)
+		}
+	})
+}
+
+// Go-must (security review, finding 2): a caller the table denies learns nothing of a key: 404 for an active key, a live pending one, an
+// expired pending one and an absent id alike, before and after the checks of state.
+func TestACallerTheTableDeniesLearnsNothingOfAKeyState(t *testing.T) {
+	digestAppOf(t, []Interface{AnnsKey{}}, func(t *testing.T, u string, store model.Store) {
+		ann, annAgent, eve := person, asHeader("agent", "ann", ""), asHeader("person", "eve", "")
+		mk := func(who []string) string {
+			c, body := send(t, "POST", u+"/anns_keys", `{"name":"k"}`, "", who...)
+			if c != 201 {
+				t.Fatalf("create: %d %s", c, body)
+			}
+			return decode(t, body)["id"].(string)
+		}
+		active, pending, expired := mk(ann), mk(annAgent), mk(annAgent)
+		if err := store.Do(t.Context(), func(tx model.Tx) error {
+			rec, _, err := tx.Get("anns_key", expired)
+			if err != nil {
+				return err
+			}
+			rec["created_at"] = model.TimeText(time.Now().Add(-25 * time.Hour))
+			return tx.Update("anns_key", rec)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for name, id := range map[string]string{"active": active, "pending": pending, "expired": expired, "absent": "00000000-0000-4000-8000-000000000000"} {
+			c, body := send(t, "POST", u+"/anns_keys/"+id+"/activate", "", "", append(eve, "If-Match", `"1"`)...)
+			if c != 404 || strings.Contains(body, `"token"`) {
+				t.Errorf("eve on the %s key: %d %s, want 404 as for an absent id", name, c, body)
+			}
+		}
+		if r := storedRows(t, store, "anns_key"); len(r) != 3 {
+			t.Fatalf("%d rows", len(r))
+		}
+		if c, body := send(t, "POST", u+"/anns_keys/"+active+"/activate", "", "", append(ann, "If-Match", `"1"`)...); c != 400 {
+			t.Errorf("ann on her active key: %d %s, want the move refused", c, body)
+		}
+		if c, body := send(t, "POST", u+"/anns_keys/"+expired+"/activate", "", "", append(ann, "If-Match", `"1"`)...); c != 404 {
+			t.Errorf("ann on her expired key: %d %s, want 404", c, body)
+		}
+	})
 }
 
 // Go-must: two concurrent activates of one pending record: exactly one answers a value, and the stored digest is the digest of that value.
@@ -441,4 +564,6 @@ func init() {
 	for _, s := range []Interface{Key{}, DigestHooked{}, DigestNester{}} {
 		rowsOf[reflect.TypeOf(s)] = `[` + allowRow + `]`
 	}
+	rowsOf[reflect.TypeOf(NoActivateKey{})] = `[{"key":"no-activate","when":{"field":"$request.action","eq":"activate"},"then":{"effect":"deny"}},` + allowRow + `]`
+	rowsOf[reflect.TypeOf(AnnsKey{})] = `[{"key":"ann","when":{"field":"$actor.id","eq":"ann"},"then":{"effect":"allow"}}]`
 }

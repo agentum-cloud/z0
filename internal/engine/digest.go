@@ -73,16 +73,6 @@ func OpActivate(ctx context.Context, tx model.Tx, r model.Resource, id string, b
 	}
 	h.Reset()
 	ctx = context.WithValue(ctx, activateKey{}, true)
-	old, live, err := GetLive(tx, r.Name, id)
-	if err != nil || !live {
-		return nil, false, err
-	}
-	if old[d.Name] != nil { // a second activate: refused, and it makes nothing
-		return nil, false, newInvalid([]FieldError{{Field: "/" + d.Name, Code: model.CodeMoveRefused, Detail: "the record is already active: its value is shown once, when it is made"}})
-	}
-	if born, err := time.Parse(time.RFC3339Nano, fmt.Sprint(old["created_at"])); err != nil || !by.At.Before(born.Add(model.DigestTTL)) { // no stamp fails closed
-		return nil, false, nil // not found, as a record no longer live
-	}
 	patch := model.Record{}
 	if m, declared := r.MoveByName(model.ActivateMove); declared {
 		ctx = context.WithValue(ctx, wantKey{}, m.Name)
@@ -97,6 +87,13 @@ func OpActivate(ctx context.Context, tx model.Tx, r model.Resource, id string, b
 		model.StripSystem(merged)
 		return model.StampUpdate(old, merged, by), nil
 	}, func(old, rec model.Record, shown map[string]model.Cond) (model.Record, bool, error) {
+		// the state checks come after the rule and the scope (target), so a caller who may not get the record learns nothing of its state: its 404 is the same
+		if old[d.Name] != nil { // a second activate: refused, and it makes nothing
+			return nil, false, newInvalid([]FieldError{{Field: "/" + d.Name, Code: model.CodeMoveRefused, Detail: "the record is already active: its value is shown once, when it is made"}})
+		}
+		if born, err := time.Parse(time.RFC3339Nano, fmt.Sprint(old["created_at"])); err != nil || !by.At.Before(born.Add(model.DigestTTL)) { // no stamp fails closed
+			return nil, false, nil // not found, as a record no longer live
+		}
 		if err := give(d, hint, hasHint, rec, h); err != nil { // after the Hook and the rule: nothing before this holds the value
 			return nil, false, err
 		}
