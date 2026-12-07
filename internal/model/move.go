@@ -173,8 +173,18 @@ func (r Resource) checkMoves() (ps []*Problem) {
 			fault("%q is Immutable or Generated: no write changes it after the create", m.Field)
 			continue
 		}
-		if _, digest := r.DigestField(); digest && m.Name == ActivateMove && !f.Strict {
-			fault("%q must be Strict: the activate move makes the value of the key, and a PATCH could otherwise make the key active with none", m.Field)
+		if _, digest := r.DigestField(); digest && m.Name == ActivateMove {
+			def, _ := DefaultValue(f).(string)
+			switch {
+			case !f.Strict:
+				fault("%q must be Strict: the activate move makes the value of the key, and a PATCH could otherwise make the key active with none", m.Field)
+			case m.Any:
+				fault("the activate move of a key must be a MoveTo: a MoveAny has no value to end at, and no body could name one")
+			case !slices.Contains(m.From, def):
+				fault("From must hold the Default %q of %s (a record starts there, so the Default cannot be its To)", def, m.Field)
+			case slices.ContainsFunc(r.Moves, func(o Move) bool { return o.Name != m.Name && o.Field == m.Field && (o.Any || o.To == m.To) }):
+				fault("another move of %s leads to %q: only the activate may, for it makes the value of the key", m.Field, m.To)
+			}
 		}
 		in := func(v string) bool { return slices.Contains(f.Enum, v) }
 		if m.Any {
