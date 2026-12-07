@@ -107,7 +107,7 @@ z0vet() {
 	for m; do
 		tags=; [ "$m" != examples/identity ] || tags="-tags e2e"
 		# shellcheck disable=SC2086
-		step "z0vet $m"; (cd "$m" && go vet -vettool="$vetbin" -layers -testglobal -txonly -panicvalue -shape -parshared -testhygiene $tags ./...)
+		step "z0vet $m"; (cd "$m" && go vet -vettool="$vetbin" -layers -testglobal -txonly -panicvalue -shape -parshared -testhygiene -wrote $tags ./...)
 	done
 }
 if [ "$preflight" = 1 ]; then

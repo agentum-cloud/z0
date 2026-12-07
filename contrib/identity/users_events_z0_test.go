@@ -20,7 +20,7 @@ import (
 
 // SET2 S11 (trial T8): the module writes `users` by its own SQL, so it leaves the outbox rows with z0.Wrote, in the transaction of each write: a
 // handler that matches `user` hears a sign-up, a verified address, a changed address, a second factor added (by the routes of /mfa and by the
-// forced enrolment) and removed. The sweep of the statements on `users` (users_writes_test.go) names these tests.
+// forced enrolment) and removed. The wrote analyzer of internal/z0vet lists the statements on `users`.
 
 // userEvents is a handler of the resource user: it selects every write and keeps the request its Match was given.
 type userEvents struct {

@@ -16,7 +16,7 @@ import (
 
 // The module writes the table users by its own SQL, which core does not see, so each of its writes leaves the outbox rows of the handlers that
 // match the resource `user` itself, in the transaction of the write, with z0.Wrote (SET2 S11, trial T8): a sign-up and a CreateUser (a create), an
-// address verified or changed and a second factor confirmed or removed (a patch). users_writes_test.go lists the statements and the test of each.
+// address verified or changed and a second factor confirmed or removed (a patch). The wrote analyzer of internal/z0vet lists the statements.
 // A module with no wrote (AddUser, ResetSecondFactor, `init --owner`: a script with no app in its context) leaves none.
 
 // wroteUser leaves the rows of a write of the user id: op, old the record before it as to_jsonb gave it (nil for a create), actor the user the
