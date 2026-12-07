@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -39,8 +40,8 @@ type Spec struct {
 	// about other records. Nil asks nothing.
 	MayCreate func(ctx context.Context, req model.Request, rec map[string]any) error
 	// Check judges the content of rec against its parent, as a draft is saved and as a version is activated, and returns the Server fields
-	// the save writes (not an activation). Nil checks nothing.
-	Check func(ctx context.Context, parent, rec map[string]any) (set map[string]any, err error)
+	// the save writes (not an activation). at is the instant of the request that saves or activates, the clock of the database. Nil checks nothing.
+	Check func(ctx context.Context, at time.Time, parent, rec map[string]any) (set map[string]any, err error)
 }
 
 // MayCreate asks allowed whether the caller may create rec; it is the MayCreate of a Spec whose core rules are allowed.
@@ -130,7 +131,7 @@ func (s Spec) VersionHook(ctx context.Context, req model.Request, rec map[string
 	if err != nil {
 		return err
 	}
-	set, err := s.Check(ctx, parent, rec)
+	set, err := s.Check(ctx, req.At, parent, rec)
 	if err != nil {
 		return err
 	}
@@ -161,7 +162,7 @@ func (s Spec) activate(ctx context.Context, req model.Request, rec map[string]an
 		return err
 	}
 	if s.Check != nil {
-		if _, err := s.Check(ctx, parent, rec); err != nil {
+		if _, err := s.Check(ctx, req.At, parent, rec); err != nil {
 			return err
 		}
 	}

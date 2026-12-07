@@ -147,7 +147,7 @@ func TestWaitSaveChecks(t *testing.T) {
 		"no until":            {wait(`{` + rec + `}`), "schema", "/definition/steps/0/wait"},
 		"timeout of 91 days":  {wait(`{` + rec + `,` + until + `,"timeout":"2184h"}`), "bad_duration", "/definition/steps/0/wait/timeout"},
 		"timeout zero":        {wait(`{` + rec + `,` + until + `,"timeout":"0s"}`), "bad_duration", "/definition/steps/0/wait/timeout"},
-		"a deadline":          {wait(`{` + rec + `,` + until + `,"deadline":"2027-01-01T00:00:00Z"}`), "not_supported", "/definition/steps/0/wait/deadline"},
+		"both members":        {wait(`{` + rec + `,` + until + `,"timeout":"72h","deadline":"2999-01-01T00:00:00Z"}`), "one_of", "/definition/steps/0/wait/deadline"},
 		"a compensate":        {`{` + onCreate + `"steps":[{"stepId":"w","compensate":{"operationId":"get_refund_request"},"wait":{` + rec + `,` + until + `}}]}`, "no_compensate", "/definition/steps/0/compensate"},
 		"a call and a member": {`{` + onCreate + `"steps":[{"stepId":"w","outputs":{},"wait":{` + rec + `,` + until + `}}]}`, "one_action", "/definition/steps/0/outputs"},
 	} {

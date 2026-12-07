@@ -44,20 +44,22 @@ type Undo struct {
 const UndoPrefix = "undo:"
 
 // WaitFor is the wait of a step: the resource of the record waited for, the reference to its id, the condition on its fields (as parsed and as
-// stored, to be copied into the wait row) and the timeout, zero for the setting's default.
+// stored, to be copied into the wait row), the timeout, zero for the setting's default, and the deadline: an RFC 3339 instant or a reference, nil
+// when the wait has a timeout (a save checked that it has not both).
 type WaitFor struct {
 	Resource string
 	ID       string
 	Until    *condition.Node
 	UntilRaw any
 	Timeout  time.Duration
+	Deadline any
 }
 
 // waitOf reads the wait member of a step; a save has checked it.
 func waitOf(i int, id string, x any) (*WaitFor, error) {
 	o, _ := x.(map[string]any)
 	rec, _ := o["record"].(map[string]any)
-	w := &WaitFor{Resource: versionlife.Str(rec, "resource"), ID: versionlife.Str(rec, "id"), UntilRaw: o["until"]}
+	w := &WaitFor{Resource: versionlife.Str(rec, "resource"), ID: versionlife.Str(rec, "id"), UntilRaw: o["until"], Deadline: o["deadline"]}
 	b, err := json.Marshal(o["until"])
 	if err != nil {
 		return nil, fmt.Errorf("step %d (%s): until: %w", i, id, err)

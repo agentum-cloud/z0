@@ -329,12 +329,27 @@ func TestResumeAfterPollEnded(t *testing.T) {
 	})
 }
 
-// TestPauseKeepsDeadline: a pause and a resume write nothing to the wait: its deadline and its kind are what they were (a duration wait here).
+// TestPauseKeepsDeadline: a pause and a resume write nothing to the wait: its deadline and its kind are what they were, for a wait that has a
+// duration (kept, as the owner ruled) and for one that has an instant.
 func TestPauseKeepsDeadline(t *testing.T) {
+	for _, kind := range []string{fl.DeadlineDuration, fl.DeadlineInstant} {
+		t.Run(kind, func(t *testing.T) { pauseKeepsDeadline(t, kind) })
+	}
+}
+
+func pauseKeepsDeadline(t *testing.T, kind string) {
 	onBothStores(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
-		w := newFlowWorld(t, mk)
-		_, run := waiting(t, w, "1h")
+		var w *flowWorld
+		var run string
+		if kind == fl.DeadlineDuration {
+			w = newFlowWorld(t, mk)
+			_, run = waiting(t, w, "1h")
+		} else {
+			w = deadlineWorld(t, mk)
+			_, run, _ = w.promiseRun(promiseWait(`,"deadline":"$input.promised_at"`), `{"note":"x","promised_at":"`+ago(time.Hour)+`"}`)
+			eventually(t, "the run waits", func() bool { return w.waitStatus(run) == fl.WaitWaiting })
+		}
 		before := w.waits(run)[0]
 		w.mustMove(run, "pause")
 		if now := w.waits(run)[0]; !reflect.DeepEqual(now, before) {
@@ -343,7 +358,7 @@ func TestPauseKeepsDeadline(t *testing.T) {
 		time.Sleep(300 * time.Millisecond)
 		w.mustMove(run, "resume")
 		time.Sleep(300 * time.Millisecond)
-		if now := w.waits(run)[0]; now["deadline"] != before["deadline"] || now["deadline_kind"] != fl.DeadlineDuration || now["version"] != before["version"] {
+		if now := w.waits(run)[0]; now["deadline"] != before["deadline"] || now["deadline_kind"] != kind || now["version"] != before["version"] {
 			t.Errorf("the wait after resume: %v, was %v", now, before)
 		}
 	})

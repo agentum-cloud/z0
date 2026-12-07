@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/versionlife"
@@ -76,7 +77,7 @@ func (j *Judge) spec() versionlife.Spec {
 		Parent: ResDecision, Version: ResVersion, ParentKey: "decision_id", Pointer: "active_version_id",
 		Frozen: []string{"table", "reason", "decision_id"}, Server: []string{"warnings"},
 		MayCreate: j.mayCreate,
-		Check: func(_ context.Context, parent, rec map[string]any) (map[string]any, error) {
+		Check: func(_ context.Context, _ time.Time, parent, rec map[string]any) (map[string]any, error) {
 			t, err := checkVersionTable(j.cat, parent, rec)
 			if err != nil {
 				return nil, err

@@ -103,7 +103,8 @@ func readTarget(ctx context.Context, run map[string]any, resource, id string, re
 }
 
 // register is the create of a wait: it takes the resource, the condition and the kind of deadline from the definition, reads the record as the
-// run's account, and ends in matched when `until` is TRUE now, else waiting with the deadline the database's clock and the timeout give. A record
+// run's account, and ends in matched when `until` is TRUE now, else in timeout when its deadline is past already, else waiting with the deadline
+// the database's clock and the timeout or the instant give. A record
 // that is gone, or that the run may not read, is a refused create: the wait has no row and the driver ends the step in an incident.
 func register(ctx context.Context, req model.Request, rec map[string]any, ops Ops, read ReadAs, timeout func(context.Context) time.Duration) error {
 	if s := rec["status"]; s != nil && s != WaitWaiting || rec["woken_by"] != nil || rec["ended_code"] != nil {
@@ -117,12 +118,12 @@ func register(ctx context.Context, req model.Request, rec map[string]any, ops Op
 	if err != nil {
 		return err
 	}
-	rec["resource"], rec["until"], rec["deadline_kind"], rec["status"] = w.Resource, w.UntilRaw, DeadlineDuration, WaitWaiting
-	d := w.Timeout
-	if d == 0 {
-		d = timeout(ctx)
+	rec["resource"], rec["until"], rec["status"] = w.Resource, w.UntilRaw, WaitWaiting
+	end, kind, err := endOf(ctx, req.At, run, w, timeout)
+	if err != nil {
+		return err
 	}
-	rec["deadline"] = model.TimeText(deadlineOf(req.At, d))
+	rec["deadline"], rec["deadline_kind"] = model.TimeText(end), kind
 	id := versionlife.Str(rec, "target_id")
 	target, gone, refused, err := readTarget(ctx, run, w.Resource, id, read)
 	switch {
@@ -137,10 +138,61 @@ func register(ctx context.Context, req model.Request, rec map[string]any, ops Op
 	if err != nil {
 		return err
 	}
-	if t == model.TriTrue {
+	switch {
+	case t == model.TriTrue:
 		rec["status"] = WaitMatched
+	case !end.After(req.At): // a deadline already past, and the record does not meet `until`: the wait is made ended, and no settle is asked
+		rec["status"] = WaitTimeout
 	}
 	return nil
+}
+
+// endOf is the instant a wait registered at `at` ends and the kind of that instant. A timeout (or the setting, when the step names none) is a
+// duration from `at`; a deadline is an instant, read once now (a literal, a field of the run's input, a field of the latest completed row of a
+// step) and never again, so a later edit of the record it came from moves nothing. Either way it is at most MaxWait after `at`. A deadline that is
+// no instant is the refused create wait_deadline_invalid.
+func endOf(ctx context.Context, at time.Time, run map[string]any, w *WaitFor, timeout func(context.Context) time.Duration) (time.Time, string, error) {
+	if w.Deadline == nil {
+		d := w.Timeout
+		if d == 0 {
+			d = timeout(ctx)
+		}
+		return deadlineOf(at, d), DeadlineDuration, nil
+	}
+	t, err := deadlineValue(ctx, run, w.Deadline)
+	if err != nil {
+		return time.Time{}, "", err
+	}
+	if t.IsZero() {
+		return time.Time{}, "", model.FieldError{Field: "/deadline", Code: IncidentWaitDeadlineInvalid, Detail: "the deadline of the wait is no instant"}
+	}
+	return deadlineOf(at, min(t.Sub(at), MaxWait)), DeadlineInstant, nil
+}
+
+// deadlineValue reads the deadline a definition names: the zero time for a NULL or a value that is no instant.
+func deadlineValue(ctx context.Context, run map[string]any, ref any) (time.Time, error) {
+	s, _ := ref.(string)
+	m := reference.FindStringSubmatch(s)
+	if m == nil {
+		return instant(s), nil // a literal
+	}
+	if m[1] == "input" {
+		in, _ := run["input"].(map[string]any)
+		return instant(in[m[3]]), nil
+	}
+	rows, err := model.ReaderFrom(ctx).List(ResStep, model.MaxLimit, model.CondEq("flow_run_id", versionlife.Str(run, "id")), model.CondEq("node", m[2]), model.CondEq("status", StepCompleted))
+	if err != nil {
+		return time.Time{}, err
+	}
+	var latest map[string]any
+	for _, r := range rows {
+		if latest == nil || intOf(r["try"]) > intOf(latest["try"]) {
+			latest = r
+		}
+	}
+	out, _ := latest["outcome"].(map[string]any)
+	ok, _ := out["ok"].(map[string]any)
+	return instant(ok[m[3]]), nil
 }
 
 // deadlineOf is the instant a wait registered at `at` ends: after timeout, never more than MaxWait later.

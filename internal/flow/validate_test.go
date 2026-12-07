@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -40,7 +41,7 @@ func TestEvaluateInputsAreBoundAndChecked(t *testing.T) {
 		"not an object":        {`5`, "/requestBody/inputs"},
 	} {
 		def := `{"trigger":{"type":"refund_request.create"},"steps":[{"stepId":"e","operationId":"evaluate_decision","parameters":{"id":"x"},"requestBody":{"inputs":` + c2.inputs + `}}]}`
-		_, _, errs := validate([]byte(def), c, found)
+		_, _, errs := validate([]byte(def), c, time.Now(), found)
 		got := ""
 		for _, e := range errs {
 			got += e.Field + " "
@@ -68,7 +69,7 @@ func TestOutputOfATable(t *testing.T) {
 		return []byte(`{"trigger":{"type":"refund_request.create"},"steps":[` + step + `]}`)
 	}
 	evaluate := def(`{"stepId":"e","operationId":"evaluate_decision","parameters":{"id":"x"},"outputs":{"level":"$response.body#/outputs/level"}}`)
-	if _, _, errs := validate(evaluate, c, found); len(errs) > 0 {
+	if _, _, errs := validate(evaluate, c, time.Now(), found); len(errs) > 0 {
 		t.Fatalf("an output of a table is refused: %v", errs)
 	}
 	var doc any
@@ -80,7 +81,7 @@ func TestOutputOfATable(t *testing.T) {
 		t.Errorf("the steps %+v (%v)", steps, err)
 	}
 	get := def(`{"stepId":"g","operationId":"get_refund_request","parameters":{"id":"$input.id"},"outputs":{"level":"$response.body#/outputs/level"}}`)
-	if _, _, errs := validate(get, c, found); len(errs) == 0 {
+	if _, _, errs := validate(get, c, time.Now(), found); len(errs) == 0 {
 		t.Error("a record has an outputs/level in its answer")
 	}
 }
@@ -102,7 +103,7 @@ func FuzzValidate(f *testing.F) {
 	}
 	c := testCatalogue()
 	f.Fuzz(func(t *testing.T, def []byte) {
-		root, _, errs := validate(def, c, none)
+		root, _, errs := validate(def, c, time.Now(), none)
 		if len(errs) > 0 {
 			for _, e := range errs {
 				if e.Field == "" || e.Code == "" {
@@ -111,7 +112,7 @@ func FuzzValidate(f *testing.F) {
 			}
 			return
 		}
-		if _, _, again := validate(def, c, none); len(again) > 0 {
+		if _, _, again := validate(def, c, time.Now(), none); len(again) > 0 {
 			t.Fatalf("a valid definition is refused when it is checked again: %v (%v)", again, root)
 		}
 	})

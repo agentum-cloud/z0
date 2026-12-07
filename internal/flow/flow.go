@@ -88,10 +88,12 @@ const (
 	IncidentWaitTimeout     = "wait_timeout"
 	IncidentWaitReadRefused = "wait_read_refused"
 	IncidentWaitRecordGone  = "wait_record_gone"
+	// IncidentWaitDeadlineInvalid is a wait whose deadline reads a NULL, or a value that is no instant.
+	IncidentWaitDeadlineInvalid = "wait_deadline_invalid"
 )
 
 // WaitIncidents are the codes above.
-var WaitIncidents = []string{IncidentWaitTimeout, IncidentWaitReadRefused, IncidentWaitRecordGone}
+var WaitIncidents = []string{IncidentWaitTimeout, IncidentWaitReadRefused, IncidentWaitRecordGone, IncidentWaitDeadlineInvalid}
 
 // WaitNotDue is the code of the refusal of a settle that has nothing to settle yet: the record does not meet `until` and the deadline has not come.
 const WaitNotDue = "not_due"

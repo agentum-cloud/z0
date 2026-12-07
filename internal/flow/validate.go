@@ -58,6 +58,7 @@ type checker struct {
 	event    string         // the trigger's type
 	on       model.Resource // its resource
 	hasOn    bool
+	now      time.Time // the instant of the save: a deadline written as an instant lies after it
 }
 
 func (v *checker) fail(at, code, detail string) {
@@ -76,9 +77,9 @@ func keys[V any](m map[string]V) []string {
 }
 
 // validate reads a definition against the catalogue: the definition as it is stored (the names of decision tables replaced by their ids), the
-// type of its trigger, and every fault.
-func validate(def []byte, c *catalogue, decision func(string) (string, bool)) (root any, trigger string, errs []model.FieldError) {
-	v := &checker{c: c, decision: decision, slots: map[string][]condition.Field{}, steps: map[string]bool{}}
+// type of its trigger, and every fault. now is the instant of the request that saves it.
+func validate(def []byte, c *catalogue, now time.Time, decision func(string) (string, bool)) (root any, trigger string, errs []model.FieldError) {
+	v := &checker{c: c, decision: decision, slots: map[string][]condition.Field{}, steps: map[string]bool{}, now: now}
 	switch {
 	case len(def) > maxBytes:
 		v.fail(base, faultTooLarge, "at most 262144 bytes")
@@ -577,14 +578,17 @@ func (v *checker) outputs(at string, x any, op operation) []condition.Field {
 }
 
 // wait checks a wait for a record: the record is one of the app and its id a reference of an id's kind, the condition reads fields of it and no
-// instant, and the wait ends by a timeout of at most 90 days.
+// instant, and the wait ends by a timeout of at most 90 days or by a deadline, one of the two.
 func (v *checker) wait(at string, x any) {
 	o, ok := v.object(at, x, "record", "until", "timeout", "deadline")
 	if !ok {
 		return
 	}
-	if _, has := o["deadline"]; has {
-		v.fail(at+"/deadline", faultNotSupported, "not in this release: use timeout")
+	_, hasTimeout := o["timeout"]
+	if d, has := o["deadline"]; has && hasTimeout {
+		v.fail(at+"/deadline", "one_of", "allowed: one of timeout and deadline")
+	} else if has {
+		v.deadline(at+"/deadline", d)
 	}
 	var waitedOn model.Resource
 	var known bool
@@ -621,6 +625,39 @@ func (v *checker) wait(at string, x any) {
 	}
 	if t, has := o["timeout"]; has {
 		v.dur(at+"/timeout", t, MaxWait)
+	}
+}
+
+// deadline checks the instant a wait ends at: an RFC 3339 instant after the save, or a reference to a field of kind time of the input or of a step
+// before (a date has no time of day, so it is no instant).
+func (v *checker) deadline(at string, x any) {
+	s, _ := x.(string)
+	if !strings.HasPrefix(s, "$") {
+		switch t, err := time.Parse(time.RFC3339, s); {
+		case err != nil:
+			v.fail(at, "not_an_instant", "allowed: an RFC 3339 instant or a reference to a time field")
+		case !t.After(v.now):
+			v.fail(at, "past_deadline", "allowed: an instant after this save")
+		}
+		return
+	}
+	m := reference.FindStringSubmatch(s)
+	if m == nil {
+		v.fail(at, "bad_expression", "allowed: $input.<field> or $steps.<step>.<output>")
+		return
+	}
+	b, _ := json.Marshal(map[string]any{"field": s, "ne": nil})
+	n, err := condition.ParseNode(b)
+	if err == nil {
+		err = n.Check(v.decl(""))
+	}
+	if err != nil {
+		v.condFaults(at, err, true)
+		return
+	}
+	i := slices.IndexFunc(v.slots[m[1]], func(f condition.Field) bool { return f.Name == m[3] })
+	if i < 0 || v.slots[m[1]][i].Kind != model.Types[model.Time].Name {
+		v.fail(at, "not_an_instant", "allowed: a reference to a field of kind time")
 	}
 }
 
