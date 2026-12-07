@@ -64,13 +64,13 @@ func TestEveryModuleOfTheTreeIsInTheGate(t *testing.T) {
 var z0vetPath = regexp.MustCompile(`(-vettool=|-o )\S+/z0vet\b`)
 
 // vetCalls are the calls of go that bin/check makes to run the analyzers of internal/z0vet in module m (dir is its path as stubLog logs it,
-// "." for the root): the ones that fail the gate, then testhygiene, which only warns.
+// "." for the root): every analyzer fails the gate.
 func vetCalls(m string) []string {
 	tags := ""
 	if m == "examples/identity" {
 		tags = " -tags e2e"
 	}
-	return []string{"go " + m + " vet -vettool=<z0vet> -layers -testglobal -txonly -panicvalue -shape -parshared" + tags + " ./...", "go " + m + " vet -vettool=<z0vet> -testhygiene" + tags + " ./..."}
+	return []string{"go " + m + " vet -vettool=<z0vet> -layers -testglobal -txonly -panicvalue -shape -parshared -testhygiene" + tags + " ./..."}
 }
 
 // buildVetCall is the one build of the tool.

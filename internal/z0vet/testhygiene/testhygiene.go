@@ -13,8 +13,7 @@
 // (one test for a variable), and the reason says so.
 //
 // There is no suggested fix: replacing a Setenv means passing the value in, and replacing a Sleep means knowing the condition, which only
-// the author of the test knows. bin/check runs this analyzer as a warning (it prints and does not fail) until v0.5.0, from which it fails
-// the gate: its flag moves into the failing go vet call of z0vet() in bin/check.
+// the author of the test knows. bin/check runs this analyzer in the failing go vet call of z0vet().
 package testhygiene
 
 import (
