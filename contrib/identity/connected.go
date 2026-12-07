@@ -113,7 +113,7 @@ var errTokenGone = errors.New("identity: the caller's token has ended")
 // gate that says no is errTokenGone and ends nothing. The ending is ONE z0.Do as who: each live grant the keys match is deleted by the engine (its
 // Hook, the rows of oauth_grant, the outbox row of the delete), and the trigger identity.grant_ended revokes every token hanging on it in the same
 // statement (the codes included: a code in flight is refused at its redemption by the grant it reads), the one place that does. A refusal of the rows
-// matches z0.ErrForbidden, ends nothing and is logged.
+// matches z0.ErrForbidden, ends nothing and is logged; so is a row that hides the grant from the person (found is false: the 404 of an unknown id).
 func (m *Module) withdrawIf(ctx context.Context, who z0.Principal, clientID, grantID string, gate func(context.Context, pgx.Tx) (bool, error)) (found bool, err error) {
 	if clientID == "" && grantID == "" {
 		return false, nil
@@ -138,6 +138,7 @@ func (m *Module) withdrawIf(ctx context.Context, who z0.Principal, clientID, gra
 	case errors.Is(err, z0.ErrForbidden):
 		slog.Warn("identity: the rows of oauth_grant refused a person to end a grant of theirs", "resource", "oauth_grant", "op", z0.OpDelete)
 	case errors.Is(err, z0.ErrNotFound): // a grant the rows do not let the person read is not theirs to see: the same answer as an unknown id
+		slog.Warn("identity: the rows of oauth_grant hide a grant of a person from them, so it was not ended", "resource", "oauth_grant", "op", z0.OpDelete)
 		return false, nil
 	}
 	return found, err

@@ -577,7 +577,8 @@ func (m *Module) askedScopes(ctx context.Context, bs bsession, c client, scopes,
 
 // RevokeGrant withdraws the grants of a user for a client, the one of each resource, and revokes every family hung on them (the code, the access and the refresh tokens
 // and every rotation of them) in ONE transaction. A redemption or a rotation racing it conflicts and runs again, so nothing is left live.
-// It reports whether a live grant was found.
+// It reports whether a live grant was found. ctx is the app's (a request's, or App.Context's): each grant is deleted by the engine as the
+// person's own delete, so the rows of oauth_grant judge it; a refusal is z0.ErrForbidden and ends nothing, a row that hides the grant is found false.
 func (m *Module) RevokeGrant(ctx context.Context, actor, clientID string) (found bool, err error) {
 	if clientID == "" {
 		return false, nil

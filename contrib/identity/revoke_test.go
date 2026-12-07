@@ -562,6 +562,43 @@ func TestADenyRowRefusesTheRevokeOfAGrantAndItIsLogged(t *testing.T) {
 	}
 }
 
+// A deny row that reads the record (here its client) hides the grant from the person: z0's rule that who may not read a record is not told it
+// exists, so the revoke answers 404 as for an unknown id, nothing is ended and it is logged. A grant of another client is ended.
+func TestADenyRowThatReadsTheGrantAnswers404AndIsLogged(t *testing.T) {
+	m, pool, a, b, _ := twoClients(t)
+	h := servedWithRows(t, m, "oauth_grant",
+		`{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}`,
+		`{"key":"hide-a","when":{"field":"client_id","eq":"`+a.id+`"},"then":{"effect":"deny"}}`)
+	var out logged
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&out, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	ag := newAgent(t, m)
+	ag.through = h
+	_, chal := pkce()
+	for _, c := range []cfx{a, b} {
+		if code, w := ag.code(c, "ann@example.com", chal); code == "" {
+			t.Fatalf("no code: %d %v", w.Code, w.Header())
+		}
+	}
+	var ga, gb string
+	_ = pool.QueryRow(context.Background(), `SELECT id::text FROM oauth_grants WHERE client_id = $1`, a.id).Scan(&ga)
+	_ = pool.QueryRow(context.Background(), `SELECT id::text FROM oauth_grants WHERE client_id = $1`, b.id).Scan(&gb)
+	post := func(id string) *httptest.ResponseRecorder {
+		ag.do("GET", "/account", nil)
+		return ag.do("POST", "/account/revoke", url.Values{"id": {id}, "csrf": {ag.cookies[cookieCSRF]}})
+	}
+	if w := post(ga); w.Code != 404 || countWhere(t, pool, "oauth_grants", "id = $1::uuid AND revoked_at IS NULL", ga) != 1 {
+		t.Fatalf("a deny row that reads the grant: %d (%s)", w.Code, out.String())
+	}
+	if !strings.Contains(out.String(), "hide a grant of a person from them") {
+		t.Errorf("the hidden grant was not logged: %q", out.String())
+	}
+	if w := post(gb); w.Code != http.StatusSeeOther || countWhere(t, pool, "oauth_grants", "id = $1::uuid AND revoked_at IS NULL", gb) != 0 {
+		t.Errorf("the grant the rows do not hide: %d", w.Code)
+	}
+}
+
 // POST /account/revoke is one z0.Do as the person, as DELETE /apps/{id} is: it leaves ONE outbox row (op delete, the person) that a handler of
 // oauth_grant hears, in the transaction that ends the tokens, and the row points at the stored grant at the version the delete made.
 func TestAccountRevokeLeavesTheOutboxRowOfTheDeleteAndEndsTheTokensTogether(t *testing.T) {
