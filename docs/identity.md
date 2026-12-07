@@ -374,7 +374,7 @@ The module now keeps the kind of a key, in a column of its own table. This break
 
 A script that calls `POST /keys` without `kind` now gets a 400.
 
-The same upgrade adds a column `kind` to the table `api_keys` (the kind the key was declared at its mint, copied for the policy rows; NULL for a key made before): run `migrate diff` in your app, as for any change of a declaration (the example in `examples/identity` has the file it writes). Then copy the kind of the keys that exist from their digest rows, so a policy row on the kind of a record sees them: `UPDATE api_keys k SET kind = d.kind FROM identity.key_digest d WHERE d.key_id = k.id` (the example's file has it). `New` refuses to start without the column.
+The same upgrade adds a column `kind` to the table `api_keys` (the kind the key was declared at its mint, copied for the policy rows; NULL for a key made before): run `migrate diff` in your app, as for any change of a declaration (the example in `examples/identity` has the file it writes); if you also move to the key digest column, apply the file of "Upgrading to the key digest column" BEFORE this `migrate diff`, or the diff's statements fail on a database that holds keys. Then copy the kind of the keys that exist from their digest rows, so a policy row on the kind of a record sees them: `UPDATE api_keys k SET kind = d.kind FROM identity.key_digest d WHERE d.key_id = k.id` (the example's file has it). `New` refuses to start without the column.
 
 ## The key and its activate
 
