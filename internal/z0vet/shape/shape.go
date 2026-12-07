@@ -41,7 +41,7 @@ var clockAllowed = map[string]string{
 	"app.go: sweepFiles":                  "a background loop of the app: it has no request, so no instant to take",
 	"cli.go: limits":                      "the write deadline of the connection: a duration of the socket, bound to no record",
 	"flow_driver.go: (package)":           "flowNow, the clock of the waits of the flow driver: it has no request, and a test moves it",
-	"startprobe.go: openResources": "the probe at start has no request: one instant for the whole probe",
+	"startprobe.go: openResources":        "the probe at start has no request: one instant for the whole probe",
 
 	// A module of contrib/ builds on the public face, which does not give it the instant of a request (model.AtFrom is internal): the three
 	// below are the wall clock in a handler. Open question for the owner: export the instant of the request, then delete them.

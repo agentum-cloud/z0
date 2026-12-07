@@ -58,7 +58,7 @@ func TestTheEvaluatorAndTheCompiledDecisionAgreeOnTheHandler(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			dec, _, err := onPlan(c).Decide( via(h), decision.Credential{})
+			dec, _, err := onPlan(c).Decide(via(h), decision.Credential{})
 			if err != nil {
 				t.Fatal(err)
 			}

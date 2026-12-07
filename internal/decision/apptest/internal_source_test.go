@@ -70,8 +70,8 @@ func TestARecordFieldCanBeComparedWithRequestInternal(t *testing.T) {
 		}
 	}
 	// the compiled decision binds the reference: the two requests do not give the same filter
-	d1, _, err1 := decideAt(decision.Compile(cat, cat.Resources["item"], d), engine, decision.Credential{})
-	d2, _, err2 := decideAt(decision.Compile(cat, cat.Resources["item"], d), get, decision.Credential{})
+	d1, _, err1 := onPlan(decision.Compile(cat, cat.Resources["item"], d)).Decide(engine, decision.Credential{})
+	d2, _, err2 := onPlan(decision.Compile(cat, cat.Resources["item"], d)).Decide(get, decision.Credential{})
 	if err1 != nil || err2 != nil || reflect.DeepEqual(d1, d2) {
 		t.Errorf("the compiled decision does not read $request.internal: %v %v %v", err1, err2, reflect.DeepEqual(d1, d2))
 	}
@@ -138,8 +138,8 @@ func TestARecordFieldCanBeComparedWithRequestHandler(t *testing.T) {
 			t.Errorf("%s: %v %v, want %v", name, a.Allow, err, c.want)
 		}
 	}
-	d1, _, err1 := decideAt(decision.Compile(cat, cat.Resources["item"], d), get("flow"), decision.Credential{})
-	d2, _, err2 := decideAt(decision.Compile(cat, cat.Resources["item"], d), get("other"), decision.Credential{})
+	d1, _, err1 := onPlan(decision.Compile(cat, cat.Resources["item"], d)).Decide(get("flow"), decision.Credential{})
+	d2, _, err2 := onPlan(decision.Compile(cat, cat.Resources["item"], d)).Decide(get("other"), decision.Credential{})
 	if err1 != nil || err2 != nil || reflect.DeepEqual(d1, d2) {
 		t.Errorf("the compiled decision does not read $request.handler: %v %v", err1, err2)
 	}

@@ -27,7 +27,7 @@ func srcAllow(t *testing.T, doc string, req z0.Request, cr decision.Credential) 
 		t.Fatalf("eval: %v\n%s", err, doc)
 	}
 	// the compiled decision says the same: a request-only document has no filter, so an allow row that matched and no deny row that fired
-	_, tr, err := decideAt(decision.Compile(cat, cat.Resources["item"], d), req, cr)
+	_, tr, err := onPlan(decision.Compile(cat, cat.Resources["item"], d)).Decide(req, cr)
 	if err != nil {
 		t.Fatal(err)
 	}

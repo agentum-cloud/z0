@@ -307,7 +307,7 @@ func TestCompileAChangedKeyTheCatalogueDoesNotListFailsClosed(t *testing.T) {
 	// a catalogue that lost `amount`: a write that changes it is a key no row names
 	lost := catalogueWith(w, func(r *model.Resource) { without(r, "amount") })
 	req := patch(old, map[string]any{"id": "x", "label": "a", "amount": json.Number("2")})
-	if _, tr, _ := onPlan(decision.Compile(lost, lost.Resources["item"], doc)).Decide(req,decision.Credential{}); len(tr.Allow) != 0 {
+	if _, tr, _ := onPlan(decision.Compile(lost, lost.Resources["item"], doc)).Decide(req, decision.Credential{}); len(tr.Allow) != 0 {
 		t.Fatalf("a changed field the catalogue lost matched a row that lists fields: %+v", tr)
 	}
 	if a, _ := onTable(doc).Eval(lost, nil, req, decision.Credential{}, req.New); a.Allow {

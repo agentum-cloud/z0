@@ -72,7 +72,7 @@ func TestTheShippedFlowTemplateLetsTheEnginesHandlerWriteItsOwnRows(t *testing.T
 			if err != nil || a.Allow != c.want {
 				t.Errorf("%s, %s: %v %v, want %v", res, name, a.Allow, err, c.want)
 			}
-			_, tr, err := onPlan(decision.Compile(cat, cat.Resources[res], d)).Decide(c.req,decision.Credential{})
+			_, tr, err := onPlan(decision.Compile(cat, cat.Resources[res], d)).Decide(c.req, decision.Credential{})
 			if err != nil {
 				t.Fatal(err)
 			}
