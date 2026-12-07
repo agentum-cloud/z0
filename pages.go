@@ -48,10 +48,13 @@ type pagesConfig struct {
 // returns runs inside the [WithMiddleware] chain and sees no Authorization header and no session cookie.
 //
 // The cookie is read only when the request is from the same origin: Sec-Fetch-Site is same-origin or none, or the method is GET or HEAD and
-// Sec-Fetch-Mode is navigate. Z0_TRUSTED_ORIGINS does not widen it. Two cookies of its name, or a value that is no token, are no credential.
+// Sec-Fetch-Mode is navigate and Sec-Fetch-Dest is document (one line each: a frame of another site never gets the session). Z0_TRUSTED_ORIGINS
+// does not widen it. Two cookies of its name, or a value that is no token, are no credential.
 // An Authorization header of any scheme under prefix is the API's: a 401 or a 400, never a fall back to the cookie. A request with no credential,
 // even with [WithAnonymous] (a visitor never reaches a page), is answered 303 to Login?return=<path> when it is a navigating GET or HEAD, else 401.
-// A path under prefix that is not clean ("/app/../orders") is 404. Every answer under prefix is Cache-Control: no-store with Vary: Cookie, Authorization.
+// A path under prefix that is not clean ("/app/../orders") is 404. Every answer under prefix is Cache-Control: no-store with Vary: Cookie, Authorization,
+// and refuses to be framed: z0 adds a Content-Security-Policy header with frame-ancestors 'none' (beside the policy of the page, never over it) and
+// sets X-Frame-Options: DENY.
 //
 // New and Run refuse (exit 2) a second WithPages, no [WithAuth], a nil pages or Verify, a cookie whose name does not start with "__Host-", a prefix
 // that is not a clean path starting with "/" and not ending with one, or that is equal to, under or over a resource, a name of z0, a [WithPublic]
@@ -133,8 +136,8 @@ func pageAPI(api http.Handler) http.Handler {
 	})
 }
 
-// sameOrigin says a browser request may carry the session: Sec-Fetch-Site is same-origin or none, or it is a navigating GET or HEAD (which
-// never writes). One header line of each, and no trusted origin: another origin is never let in by what the Guard lets through.
+// sameOrigin says a browser request may carry the session: Sec-Fetch-Site is same-origin or none, or it is a top-level navigating GET or HEAD
+// (which never writes). One header line of each, and no trusted origin: another origin is never let in by what the Guard lets through.
 func sameOrigin(r *http.Request) bool {
 	site, mode := r.Header.Values("Sec-Fetch-Site"), r.Header.Values("Sec-Fetch-Mode")
 	if len(site) > 1 || len(mode) > 1 {
@@ -143,10 +146,11 @@ func sameOrigin(r *http.Request) bool {
 	return len(site) == 1 && (site[0] == "same-origin" || site[0] == "none") || navigates(r)
 }
 
-// navigates says r opens a page: GET or HEAD with exactly one Sec-Fetch-Mode, navigate.
+// navigates says r opens a page of its own: GET or HEAD with exactly one Sec-Fetch-Mode, navigate, and exactly one Sec-Fetch-Dest, document.
+// A nested navigation (iframe, frame, embed, object) is navigate too, and a site that frames the pages must never get the session.
 func navigates(r *http.Request) bool {
-	mode := r.Header.Values("Sec-Fetch-Mode")
-	return (r.Method == http.MethodGet || r.Method == http.MethodHead) && len(mode) == 1 && mode[0] == "navigate"
+	mode, dest := r.Header.Values("Sec-Fetch-Mode"), r.Header.Values("Sec-Fetch-Dest")
+	return (r.Method == http.MethodGet || r.Method == http.MethodHead) && len(mode) == 1 && mode[0] == "navigate" && len(dest) == 1 && dest[0] == "document"
 }
 
 // sessionToken is the value of the one cookie called name (without its double quotes, as net/http reads it): false when there are none or

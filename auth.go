@@ -408,7 +408,7 @@ func authenticate(next http.Handler, a authConfig, mcp bool) http.Handler {
 type cacheWriter struct {
 	http.ResponseWriter
 	private, sent bool
-	page          bool // under the prefix of WithPages: the identity may ride in the cookie, so every answer is no-store, Vary: Cookie
+	page          bool // under the prefix of WithPages: the identity may ride in the cookie, so every answer is no-store, Vary: Cookie, and refuses framing
 }
 
 func (c *cacheWriter) fix(code int) {
@@ -422,6 +422,10 @@ func (c *cacheWriter) fix(code int) {
 	case c.page:
 		h.Add("Vary", "Cookie")
 		h.Set("Cache-Control", "no-store")
+		// No page is shown inside another site's frame. Add, never Set: a browser applies every Content-Security-Policy header, so the page's
+		// own policy stays beside this directive.
+		h.Add("Content-Security-Policy", "frame-ancestors 'none'")
+		h.Set("X-Frame-Options", "DENY")
 	case code >= 400: // an error answer is stored by no cache, whoever asked
 		h.Set("Cache-Control", "no-store")
 	case c.private && !strings.Contains(h.Get("Cache-Control"), "no-store"):

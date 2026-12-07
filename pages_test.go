@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -29,8 +30,8 @@ var (
 	fetchNone  = []string{"Sec-Fetch-Site", "none", "Sec-Fetch-Mode", "cors"}
 	fetchCross = []string{"Sec-Fetch-Site", "cross-site", "Sec-Fetch-Mode", "cors"}
 	fetchSite  = []string{"Sec-Fetch-Site", "same-site", "Sec-Fetch-Mode", "cors"}
-	navCross   = []string{"Sec-Fetch-Site", "cross-site", "Sec-Fetch-Mode", "navigate"}
-	navSame    = []string{"Sec-Fetch-Site", "same-origin", "Sec-Fetch-Mode", "navigate"}
+	navCross   = []string{"Sec-Fetch-Site", "cross-site", "Sec-Fetch-Mode", "navigate", "Sec-Fetch-Dest", "document"}
+	navSame    = []string{"Sec-Fetch-Site", "same-origin", "Sec-Fetch-Mode", "navigate", "Sec-Fetch-Dest", "document"}
 	cookieOf   = func(v string) []string { return []string{"Cookie", sidCookie + "=" + v} }
 )
 
@@ -157,6 +158,8 @@ func newPagesOn(t *testing.T, pg bool, opts ...Option) *pageFix {
 			case "/app/cache":
 				w.Header().Set("Cache-Control", "public, max-age=60")
 				w.Header().Set("Vary", "Accept")
+				w.Header().Set("Content-Security-Policy", "script-src 'self'; frame-ancestors *")
+				w.Header().Set("X-Frame-Options", "SAMEORIGIN")
 			case "/app/call":
 				q := r.URL.Query()
 				req := httptest.NewRequest(q.Get("m"), q.Get("to"), strings.NewReader(q.Get("body")))
@@ -388,7 +391,7 @@ func cookieOnlyForTheSameOrigin(t *testing.T, pg bool) {
 		{"no fetch metadata (curl)", "GET", nil, 401, false},
 		{"Origin alone", "GET", evil, 401, false},
 		{"two Sec-Fetch-Site lines", "GET", []string{"Sec-Fetch-Site", "same-origin", "Sec-Fetch-Site", "same-origin"}, 401, false},
-		{"two Sec-Fetch-Site lines on a navigation", "GET", []string{"Sec-Fetch-Site", "cross-site", "Sec-Fetch-Site", "cross-site", "Sec-Fetch-Mode", "navigate"}, 303, false},
+		{"two Sec-Fetch-Site lines on a navigation", "GET", []string{"Sec-Fetch-Site", "cross-site", "Sec-Fetch-Site", "cross-site", "Sec-Fetch-Mode", "navigate", "Sec-Fetch-Dest", "document"}, 303, false},
 		{"two Sec-Fetch-Mode lines", "GET", []string{"Sec-Fetch-Site", "cross-site", "Sec-Fetch-Mode", "navigate", "Sec-Fetch-Mode", "navigate"}, 401, false},
 		{"a value in another case", "GET", []string{"Sec-Fetch-Site", "Same-Origin"}, 401, false},
 	} {
@@ -406,6 +409,55 @@ func cookieOnlyForTheSameOrigin(t *testing.T, pg bool) {
 	if w := f.do("GET", "/app/override", hdrs(cookieOf("sess"), navCross, []string{"X-Method-Override", "POST"})...); w.Code != 403 {
 		t.Errorf("a navigating GET turned into a POST by a middleware wrote through the api: %d", w.Code)
 	}
+}
+
+// R3, Dest: a cross-site or same-site request carries the cookie only as a top-level document navigation, one Sec-Fetch-Dest: document. A frame
+// (iframe, frame, embed, object), two Dest lines and none are no credential, and with no credential not even a 303 to the login.
+func TestPagesAFramedPageGetsNoSession(t *testing.T) {
+	pagesOnBothStores(t, func(t *testing.T, pg bool) {
+		f := newPagesOn(t, pg)
+		for _, site := range []string{"cross-site", "same-site"} {
+			nav := []string{"Sec-Fetch-Site", site, "Sec-Fetch-Mode", "navigate"}
+			for _, c := range []struct {
+				name string
+				dest []string
+				want int
+			}{
+				{"iframe", []string{"Sec-Fetch-Dest", "iframe"}, 401},
+				{"frame", []string{"Sec-Fetch-Dest", "frame"}, 401},
+				{"embed", []string{"Sec-Fetch-Dest", "embed"}, 401},
+				{"object", []string{"Sec-Fetch-Dest", "object"}, 401},
+				{"two Dest lines, document first", []string{"Sec-Fetch-Dest", "document", "Sec-Fetch-Dest", "iframe"}, 401},
+				{"two Dest lines, document twice", []string{"Sec-Fetch-Dest", "document", "Sec-Fetch-Dest", "document"}, 401},
+				{"none", nil, 401},
+				{"another case", []string{"Sec-Fetch-Dest", "Document"}, 401},
+				{"document", []string{"Sec-Fetch-Dest", "document"}, 200},
+			} {
+				for _, m := range []string{"GET", "HEAD"} {
+					before := f.sess.Load()
+					w := f.do(m, "/app/orders", hdrs(cookieOf("sess"), nav, c.dest)...)
+					if called := f.sess.Load() > before; w.Code != c.want || called != (c.want == 200) || (c.want == 401 && w.Header().Get("Location") != "") {
+						t.Errorf("%s %s %s: %d (verifier called %v) Location %q, want %d", site, m, c.name, w.Code, called, w.Header().Get("Location"), c.want)
+					}
+				}
+				// without a cookie a framed navigation is no redirect to the login (no login page inside a foreign frame)
+				if w := f.do("GET", "/app/orders", hdrs(nav, c.dest)...); (w.Code == 303) != (c.want == 200) || w.Code == 200 {
+					t.Errorf("%s %s with no cookie: %d", site, c.name, w.Code)
+				}
+			}
+		}
+		// the same origin is as before: a framed page of its own origin is a fetch that carries the cookie (the answer says frame-ancestors)
+		for _, dest := range [][]string{{"Sec-Fetch-Dest", "iframe"}, {"Sec-Fetch-Dest", "empty"}, nil, {"Sec-Fetch-Dest", "document", "Sec-Fetch-Dest", "iframe"}} {
+			for _, m := range []string{"GET", "POST"} {
+				if w := f.do(m, "/app/orders", hdrs(cookieOf("sess"), navSame[:4], dest)...); w.Code != 200 {
+					t.Errorf("same-origin %s with Dest %v: %d, want 200", m, dest, w.Code)
+				}
+			}
+		}
+		if w := f.do("GET", "/app/orders", hdrs(cookieOf("sess"), fetchNone, []string{"Sec-Fetch-Dest", "iframe"})...); w.Code != 200 {
+			t.Errorf("none with Dest iframe: %d", w.Code)
+		}
+	})
 }
 
 // R2: the cookie goes through the admission of a bearer.
@@ -583,6 +635,41 @@ func TestPagesEveryAnswerUnderThePrefixIsNoStore(t *testing.T) {
 	}
 	// outside the prefix the rule of a bearer is unchanged: private, no-cache, Vary: Authorization only
 	if w := f.do("GET", "/orders", bearerOf("rest")...); w.Header().Get("Cache-Control") != "private, no-cache" || strings.Contains(strings.Join(w.Header().Values("Vary"), ","), "Cookie") {
+		t.Errorf("outside the prefix: %v", w.Header())
+	}
+}
+
+// Framing: every answer under the prefix refuses to be framed, and a policy of the handler is kept beside z0's directive (a browser applies every
+// Content-Security-Policy header, so Add keeps the handler's script-src and Set would erase it).
+func TestPagesEveryAnswerUnderThePrefixRefusesFraming(t *testing.T) {
+	f := newPages(t)
+	for _, c := range []struct {
+		name, path string
+		hdr        []string
+		want       int
+	}{
+		{"200", "/app/x", hdrs(cookieOf("sess"), fetchSame), 200},
+		{"a handler with its own policy", "/app/cache", hdrs(cookieOf("sess"), fetchSame), 200},
+		{"303", "/app/x", navSame, 303},
+		{"401", "/app/x", fetchSame, 401},
+		{"503", "/app/x", hdrs(cookieOf("down"), fetchSame), 503},
+		{"500", "/app/x", hdrs(cookieOf("panic"), fetchSame), 500},
+		{"404 of an unclean path", "/app/../x", hdrs(cookieOf("sess"), fetchSame), 404},
+		{"a bearer", "/app/x", bearerOf("rest"), 200},
+		{"a bad bearer", "/app/x", bearerOf("nope"), 401},
+		{"a framed navigation", "/app/x", hdrs(cookieOf("sess"), navCross[:4], []string{"Sec-Fetch-Dest", "iframe"}), 401},
+	} {
+		w := f.do("GET", c.path, c.hdr...)
+		if w.Code != c.want || !slices.Contains(w.Header().Values("Content-Security-Policy"), "frame-ancestors 'none'") || !slices.Equal(w.Header().Values("X-Frame-Options"), []string{"DENY"}) {
+			t.Errorf("%s: %d Content-Security-Policy %q X-Frame-Options %q", c.name, w.Code, w.Header().Values("Content-Security-Policy"), w.Header().Values("X-Frame-Options"))
+		}
+	}
+	w := f.do("GET", "/app/cache", hdrs(cookieOf("sess"), fetchSame)...)
+	if !slices.Contains(w.Header().Values("Content-Security-Policy"), "script-src 'self'; frame-ancestors *") {
+		t.Errorf("the policy of the handler was erased: %q", w.Header().Values("Content-Security-Policy"))
+	}
+	// outside the prefix z0 sets neither
+	if w := f.do("GET", "/orders", bearerOf("rest")...); w.Header().Get("Content-Security-Policy") != "" || w.Header().Get("X-Frame-Options") != "" {
 		t.Errorf("outside the prefix: %v", w.Header())
 	}
 }

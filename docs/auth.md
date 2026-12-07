@@ -109,8 +109,14 @@ API key. The API, `/mcp` and every path outside the prefix take a bearer token o
 no credential reaches and which gets the request as the browser sent it: a login and a logout need the cookie. A `WithCrossOrigin` preflight
 reaches the `WithMiddleware` functions without the session cookie too.
 
-- The cookie is read only for a request from the same origin (`Sec-Fetch-Site` is `same-origin` or `none`) or a navigating `GET` or `HEAD`
-  (`Sec-Fetch-Mode: navigate`); `Z0_TRUSTED_ORIGINS` does not widen it. Two cookies of the name, or a value that is no token, are no credential.
+- The cookie is read only for a request from the same origin (`Sec-Fetch-Site` is `same-origin` or `none`) or a top-level navigating `GET` or
+  `HEAD` (`Sec-Fetch-Mode: navigate` and exactly one `Sec-Fetch-Dest: document`: a request for an `iframe`, `frame`, `embed` or `object` is
+  `navigate` too, and carries no session); `Z0_TRUSTED_ORIGINS` does not widen it. Two cookies of the name, or a value that is no token, are no
+  credential. A browser that sends no `Sec-Fetch-*` (an old one, or a page not served over a secure origin) never gets the session, so it cannot use the pages.
+- That check stops only the first framed request: once a frame shows a page, the clicks inside it are requests of the same origin. So z0 adds to
+  every answer under the prefix `Content-Security-Policy: frame-ancestors 'none'` as one more header (the page's own policy stays beside it,
+  the browser applies both) and `X-Frame-Options: DENY`. A page cannot loosen it (a policy the page sets itself only narrows further), and a page of another path that takes the session
+  (a login, a consent page) sends the same two headers itself.
 - An `Authorization` header of any scheme under the prefix is the API's: a 401 or a 400, never a fall back to the cookie.
 - There is no visitor under the prefix, with `WithAnonymous` too: no credential is `303` to `Login?return=<path>` for a navigating `GET` or
   `HEAD`, else 401. A path that is not clean (`/app/../orders`) is 404.
