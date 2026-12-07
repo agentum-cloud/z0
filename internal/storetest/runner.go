@@ -384,7 +384,8 @@ func runnerRace(t *testing.T, s model.Store) {
 	}
 }
 
-// runnerPanics: a handler that panics is a failure of the delivery, with its text kept, and the runner goes on.
+// runnerPanics: a handler that panics is a failure of the delivery, stored with the type of the panic and never its value
+// (the value may hold the app's data, and last_error is read and logged), and the runner goes on.
 func runnerPanics(t *testing.T, s model.Store) {
 	m := message("create", t0)
 	enqueue(t, s, m)
@@ -392,7 +393,7 @@ func runnerPanics(t *testing.T, s model.Store) {
 	if !step(t, r) {
 		t.Fatal("nothing claimed")
 	}
-	if got := peek(t, s, m.ID); got.Status != model.MsgPending || !strings.Contains(got.LastError, "boom") {
+	if got := peek(t, s, m.ID); got.Status != model.MsgPending || strings.Contains(got.LastError, "boom") || !strings.Contains(got.LastError, "string") {
 		t.Errorf("message %+v", got)
 	}
 }
