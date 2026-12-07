@@ -20,7 +20,13 @@ func TestAMintedKeyIsStoredAsItsDigest(t *testing.T) {
 	r := newTokRig(t)
 	_, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
-	out := r.mint(t, acc, mintBodyOf("agent"), 201)
+	c, out, h := r.do(t, "POST", "/auth/keys", acc, mintBodyOf("agent"))
+	if c != 201 {
+		t.Fatalf("mint: %d %v", c, out)
+	}
+	if h.Get("Cache-Control") != "no-store" || h.Get("Pragma") != "no-cache" { // RFC 6749 5.1: an answer with a credential is not stored
+		t.Errorf("the answer that holds the key is cacheable: Cache-Control %q, Pragma %q", h.Get("Cache-Control"), h.Get("Pragma"))
+	}
 	key := s(out, "key")
 	if !regexp.MustCompile(`^z0k_[A-Za-z0-9_-]{43}$`).MatchString(key) {
 		t.Fatalf("the key has not the shape of the docs: %q", key)

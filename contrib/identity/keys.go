@@ -276,6 +276,7 @@ func (m *Module) mint(w http.ResponseWriter, r *http.Request, next http.Handler)
 		out["key"], out["prefix"] = res.Digest, res.Prefix
 	}
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Pragma", "no-cache") // RFC 6749 5.1, as the token answers
 	writeJSON(w, http.StatusCreated, out)
 }
 
