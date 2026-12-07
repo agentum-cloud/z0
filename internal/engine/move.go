@@ -27,8 +27,14 @@ func derived(ctx context.Context, r model.Resource, old, rec model.Record) strin
 		return ""
 	}
 	name, _ := r.Derive(old, rec, wantFrom(ctx))
+	if name == "" && ctx.Value(activateKey{}) != nil { // the core move of a Digest resource has no field to derive it from: the rule and the Hook are told its name
+		return model.ActivateMove
+	}
 	return name
 }
+
+// activateKey marks the write of OpActivate, so that the Hook and the rule see Request.Move activate.
+type activateKey struct{}
 
 // checkMoves is the fault of a write that is not a legal step of the declared moves: it makes the moves of two fields, it is not
 // the move the route names, or it breaks a Strict field (it starts a record away from the Default, or changes the field by no edge).
