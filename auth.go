@@ -336,7 +336,7 @@ func authenticate(next http.Handler, a authConfig, mcp bool) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if h, ok := public[r.URL.Path]; ok {
-			h.ServeHTTP(w, stripped(r, noPrincipal(r.Context())))
+			h.ServeHTTP(w, a.pass(r, noPrincipal(r.Context()), false))
 			return
 		}
 		aud, meta := a.resource, metaURL("")

@@ -38,7 +38,8 @@ type pagesConfig struct {
 // WithPages serves the pages of a user interface under prefix, such as "/app", as the people of [WithAuth] (Experimental). It adds one way to carry
 // an identity: under prefix, and only there, a request with no Authorization header is read by its session cookie ([Session]), which goes through
 // the same admission as a bearer token (the audience of the service, the kind of the principal lowered to a person at most), so the page sees the
-// [Principal] the API would. The API, /mcp and every path outside prefix take a bearer token only and never read the cookie.
+// [Principal] the API would. The API, /mcp and every path outside prefix take a bearer token only and never read the cookie, and what
+// runs there sees none; a [WithPublic] path alone gets the request as the browser sent it, for a login and a logout.
 //
 // pages is called once, with api, the handler of the API: it serves a request made in this process, without the Host check, the deadline and the
 // [WithMiddleware] functions, with the context of the page's own request as it is: the principal and its actor, the kind lowered as for a bearer, never

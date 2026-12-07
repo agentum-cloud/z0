@@ -20,7 +20,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// The tests of WithPages (C5 Go 1): one per item of the list of Z0laws/Pages.lean.
+// The tests of WithPages: the cookie, the Sec-Fetch rules, the admission, the api of a page and the declaration.
 
 const sidCookie = "__Host-sid"
 
@@ -228,7 +228,7 @@ func TestPagesTheCookieIsReadOnlyUnderThePrefix(t *testing.T) {
 }
 
 func cookieOnlyUnderThePrefix(t *testing.T, pg bool) {
-	f := newPagesOn(t, pg)
+	f := newPagesOn(t, pg, WithCrossOrigin("/hook"))
 	for _, c := range []struct{ method, path string }{{"GET", "/orders"}, {"POST", "/batch"}, {"POST", "/mcp"}, {"GET", "/apple"}, {"GET", "/openapi.json"}, {"GET", "/"}} {
 		w := f.do(c.method, c.path, hdrs(cookieOf("sess"), fetchSame)...)
 		if w.Code != 401 || strings.Contains(w.Header().Get("WWW-Authenticate"), "error=") {
@@ -249,6 +249,27 @@ func cookieOnlyUnderThePrefix(t *testing.T, pg bool) {
 	f.do("POST", "/logout", hdrs(cookieOf("sess"), fetchSame)...)
 	if len(f.seen.logout) != 1 || f.seen.logout[0] != sidCookie+"=sess" {
 		t.Errorf("the public /logout saw %q", f.seen.logout)
+	}
+	// the paths z0 itself serves, and the preflight of a WithCrossOrigin path, reach the middleware without the session cookie
+	before := len(f.seen.outside)
+	cookies := []string{"Cookie", sidCookie + "=sess; theme=dark"}
+	f.do("GET", "/healthz", hdrs(cookies, fetchSame)...)
+	f.do("GET", "/_explorer", hdrs(cookies, fetchSame)...)
+	f.do("OPTIONS", "/hook", hdrs(cookies, []string{"Origin", "https://evil.example", "Access-Control-Request-Method", "POST"})...)
+	seen := f.seen.outside[before:]
+	if len(seen) != 3 {
+		t.Fatalf("/healthz, /_explorer and the preflight of /hook reached the middleware %d times, want 3", len(seen))
+	}
+	for i, c := range seen {
+		if c != "theme=dark" {
+			t.Errorf("request %d of /healthz, /_explorer, /hook: the middleware saw the cookies %q, want only theme=dark", i, c)
+		}
+	}
+	// a visitor (WithAnonymous) outside the prefix carries no session cookie either
+	v := newPagesOn(t, pg, WithAnonymous(), WithCrossOrigin("/hook"))
+	v.do("GET", "/orders", hdrs(cookies, fetchSame)...)
+	if len(v.seen.outside) != 1 || v.seen.outside[0] != "theme=dark" || v.sess.Load() != 0 {
+		t.Errorf("a visitor: the middleware saw the cookies %q (verifier calls %d), want only theme=dark", v.seen.outside, v.sess.Load())
 	}
 }
 

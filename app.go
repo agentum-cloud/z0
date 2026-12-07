@@ -101,16 +101,17 @@ func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string
 	}
 	h := a.h
 	mw := h
+	var ac authConfig
 	if c.auth != nil {
-		a := *c.auth
-		a.anon, a.scopes, a.pages = c.anon, c.resScopes, c.pages
-		h = authenticate(h, a, !c.noMCP)
+		ac = *c.auth
+		ac.anon, ac.scopes, ac.pages = c.anon, c.resScopes, c.pages
+		h = authenticate(h, ac, !c.noMCP)
 	}
 	if c.auth != nil && len(c.cross) > 0 { // a preflight carries no token: it passes, with no principal, to what serves the path
 		inner := h
 		h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if c.cross[r.URL.Path] && r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" {
-				mw.ServeHTTP(w, stripped(r, noPrincipal(r.Context())))
+				mw.ServeHTTP(w, ac.pass(r, noPrincipal(r.Context()), false))
 				return
 			}
 			inner.ServeHTTP(w, r)

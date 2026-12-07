@@ -105,7 +105,9 @@ A row that needs a person says so itself:
 interface at `/app` as the people of `WithAuth`. It adds one way to carry an identity, and only under the prefix: a request with no
 `Authorization` header is read by its session cookie, which `Verify` turns into a `Principal` through the admission of a bearer (the
 audience, the kind lowered to a person at most). `Verify` must accept only a token made for a browser session, never an access token or an
-API key. The API, `/mcp` and every path outside the prefix take a bearer token only and never read the cookie; the handler there sees none.
+API key. The API, `/mcp` and every path outside the prefix take a bearer token only and never read the cookie; the handler there sees none. The one exception is a `WithPublic` path, which
+no credential reaches and which gets the request as the browser sent it: a login and a logout need the cookie. A `WithCrossOrigin` preflight
+reaches the `WithMiddleware` functions without the session cookie too.
 
 - The cookie is read only for a request from the same origin (`Sec-Fetch-Site` is `same-origin` or `none`) or a navigating `GET` or `HEAD`
   (`Sec-Fetch-Mode: navigate`); `Z0_TRUSTED_ORIGINS` does not widen it. Two cookies of the name, or a value that is no token, are no credential.
