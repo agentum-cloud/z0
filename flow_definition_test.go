@@ -102,8 +102,8 @@ func TestSaveRefusals(t *testing.T) {
 		"a Secret read":            {`{` + onCreate + `"steps":[{"stepId":"a","operationId":"create_payout","requestBody":{"amount":"$input.pin"}}]}`, "secret_field", "/definition/steps/0/requestBody/amount"},
 		"a Secret written":         {`{"steps":[{"stepId":"a","operationId":"create_refund_request","requestBody":{"pin":"1234"}}]}`, "secret_field", "/definition/steps/0/requestBody/pin"},
 		"a Strict field":           {`{"steps":[{"stepId":"a","operationId":"create_refund_request","requestBody":{"status":"approved"}}]}`, "strict_field", "/definition/steps/0/requestBody/status"},
-		"a schedule of 30 seconds": {`{"trigger":{"schedule":{"every":"30s"}},"steps":[{"stepId":"a","delay":"1h"}]}`, "bad_duration", "/definition/trigger/schedule/every"}, // a schedule is supported (S15): the rest is TestScheduleSaveRefusals
-		"an at trigger":            {`{"trigger":{"at":{"resource":"invoice"}},"steps":[{"stepId":"a","delay":"1h"}]}`, "not_supported", "/definition/trigger/at"},
+		"a schedule of 30 seconds": {`{"trigger":{"schedule":{"every":"30s"}},"steps":[{"stepId":"a","delay":"1h"}]}`, "bad_duration", "/definition/trigger/schedule/every"},   // the rest is TestScheduleSaveRefusals
+		"an at trigger":            {`{"trigger":{"at":{"resource":"invoice"}},"steps":[{"stepId":"a","delay":"1h"}]}`, "unknown_resource", "/definition/trigger/at/resource"}, // the rest is TestAtSaveRefusals
 		"a duplicate stepId":       {`{"steps":[{"stepId":"a","delay":"1h"},{"stepId":"a","delay":"1h"}]}`, "duplicate_name", "/definition/steps/1/stepId"},
 		"two actions":              {`{"steps":[{"stepId":"a","delay":"1h","wait":{}}]}`, "one_action", "/definition/steps/0"},
 		"an unknown member":        {`{"steps":[{"stepId":"a","delay":"1h","sleep":1}]}`, "unknown_member", "/definition/steps/0/sleep"},
