@@ -56,7 +56,7 @@ func AsModule(m Module) Authority {
 			return nil, false
 		}
 		ctx = model.WithActor(noPrincipal(model.WithoutScopeCheck(ctx)), model.Actor{})
-		return model.WithInternal(ctx, m.mark.name), true
+		return model.WithModuleDo(model.WithInternal(ctx, m.mark.name), m.mark.name), true
 	}}
 }
 

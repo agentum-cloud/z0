@@ -87,9 +87,53 @@ const (
 	modInternalRows = `[{"key":"int","when":{"field":"$request.internal","eq":true},"then":{"effect":"allow"}}]`
 )
 
+// ModHooked: a note-like resource whose create Hook writes a ModGated ("gated") or a ModClosed ("closed") or refuses ("refuse"). ModGated has a
+// row for the module's handler alone, create only; ModClosed has a row for a person alone (the module has none), a third party's resource.
+type (
+	ModHooked struct{ Schema }
+	ModGated  struct{ Schema }
+	ModClosed struct{ Schema }
+)
+
+func (ModHooked) Fields() []Field { return []Field{String("body").MaxLen(20).Default("")} }
+func (ModGated) Fields() []Field  { return []Field{String("memo").MaxLen(20).Default("")} }
+func (ModClosed) Fields() []Field { return []Field{String("memo").MaxLen(20).Default("")} }
+func (ModHooked) Hook() Hook {
+	return func(ctx context.Context, req Request, rec map[string]any) error {
+		if req.Op != OpCreate {
+			return nil
+		}
+		switch rec["body"] {
+		case "gated":
+			_, err := WriterFrom(ctx).Create("mod_gated", map[string]any{"memo": "from the hook"})
+			return err
+		case "closed":
+			_, err := WriterFrom(ctx).Create("mod_closed", map[string]any{"memo": "from the hook"})
+			return err
+		case "refuse":
+			return errors.New("this hook refuses")
+		}
+		return nil
+	}
+}
+func (ModGated) Hook() Hook {
+	return func(_ context.Context, req Request, _ map[string]any) error {
+		modSeen.mu.Lock()
+		modSeen.gated = append(modSeen.gated, req)
+		modSeen.mu.Unlock()
+		return nil
+	}
+}
+
+const (
+	modGatedRows  = `[{"key":"mod","when":{"field":"$request.handler","eq":"z0_mod"},"then":{"effect":"allow"}}]`
+	modClosedRows = `[{"key":"person","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"allow"}}]`
+)
+
 type modKey struct{}
 
 type modSeenT struct {
+	gated  []Request // what the Hook of a ModGated was given
 	mu     sync.Mutex
 	keys   map[string][]bool // by "resource:op": whether the context of each call of the Hook carried the module's private key
 	lines  []Request         // what the Hook of a line was given
@@ -110,7 +154,8 @@ func (s *modSeenT) key(name string, ctx context.Context) {
 
 func modSeed() []Option {
 	return append(seedTables(table{ModNote{}, "[" + allowRow + "]"}, table{ModLine{}, "[" + allowRow + "]"}, table{ModBox{}, "[" + allowRow + "]"},
-		table{ModRowed{}, modRowedRows}, table{ModBare{}, modBareRows}, table{ModDeny{}, modDenyRows}, table{ModInternal{}, modInternalRows}),
+		table{ModRowed{}, modRowedRows}, table{ModBare{}, modBareRows}, table{ModDeny{}, modDenyRows}, table{ModInternal{}, modInternalRows},
+		table{ModHooked{}, "[" + allowRow + "]"}, table{ModGated{}, modGatedRows}, table{ModClosed{}, modClosedRows}),
 		withSpy("mod_rowed", func(ctx context.Context, req Request) {
 			_, ok := PrincipalFrom(ctx)
 			modSeen.mu.Lock()
@@ -123,10 +168,10 @@ func modSeed() []Option {
 func modNew(t *testing.T, opts ...Option) (*App, *pgxpool.Pool, error) {
 	t.Helper()
 	modSeen.mu.Lock()
-	modSeen.keys, modSeen.lines, modSeen.asked, modSeen.askers = nil, nil, nil, nil
+	modSeen.keys, modSeen.lines, modSeen.asked, modSeen.askers, modSeen.gated = nil, nil, nil, nil, nil
 	modSeen.mu.Unlock()
 	u := scratch(t)
-	schemas := []Interface{ModNote{}, ModLine{}, ModBox{}, ModRowed{}, ModBare{}, ModDeny{}, ModInternal{}}
+	schemas := []Interface{ModNote{}, ModLine{}, ModBox{}, ModRowed{}, ModBare{}, ModDeny{}, ModInternal{}, ModHooked{}, ModGated{}, ModClosed{}}
 	var out, errs syncBuffer
 	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &out, &errs, schemas, append(modSeed(), opts...)...); code != 0 {
 		t.Fatalf("ddl: %d %s", code, errs.String())
@@ -403,5 +448,47 @@ func TestAVersionTheDoActivatedDecidesItsLaterWrites(t *testing.T) {
 	}
 	if err := Do(ctx, As(owner), create("mod_line", map[string]any{"memo": "plain"})); err != nil {
 		t.Errorf("without the activation the write is refused: %v", err)
+	}
+}
+
+// A Hook's Writer write inside an AsModule Do keeps the module's mark: the rows the app wrote for the module, per resource and op, judge it, with
+// Outer. A person's Do, a handler's api write and a resource the module has no row for do not get it, and the refusal fails the Do loudly.
+func TestTheWritesAHookAsksInAModulesDoAreTheModulesOwn(t *testing.T) {
+	m, opt := WithModule("z0_mod")
+	a, pool := modApp(t, opt)
+	ctx := a.Context(t.Context())
+
+	if err := Do(ctx, AsModule(m), create("mod_hooked", map[string]any{"body": "gated"})); err != nil {
+		t.Fatalf("the module's note whose Hook writes a gated line: %v", err)
+	}
+	modSeen.mu.Lock()
+	gated := modSeen.gated
+	modSeen.mu.Unlock()
+	if len(gated) != 1 || !gated[0].Internal || gated[0].Handler != "z0_mod" || gated[0].Actor != "" || gated[0].Outer == nil || gated[0].Outer.Resource != "mod_hooked" {
+		t.Errorf("the line was judged as %+v, want the module's request with the note as Outer", gated)
+	}
+	if n := rowsIn(t, pool, "mod_gateds"); n != 1 {
+		t.Errorf("%d gated lines, want 1", n)
+	}
+
+	// the module has no row on mod_closed: the third party's Hook cannot use the module's authority there
+	err := Do(ctx, AsModule(m), create("mod_hooked", map[string]any{"body": "closed"}))
+	if !errors.Is(err, ErrForbidden) || rowsIn(t, pool, "mod_closeds") != 0 || rowsIn(t, pool, "mod_hookeds") != 1 {
+		t.Errorf("a write to a resource the module has no row for: %v (%d closed, %d notes), want ErrForbidden, 0 and the first note only", err, rowsIn(t, pool, "mod_closeds"), rowsIn(t, pool, "mod_hookeds"))
+	}
+
+	// a person's Do has no mark, so the row for the module does not admit the person's line
+	if err := Do(ctx, As(ann), create("mod_hooked", map[string]any{"body": "gated"})); !errors.Is(err, ErrForbidden) || rowsIn(t, pool, "mod_gateds") != 1 {
+		t.Errorf("a person's note whose Hook writes a gated line: %v (%d lines), want ErrForbidden and the one line", err, rowsIn(t, pool, "mod_gateds"))
+	}
+
+	// a handler's api write is marked, but the writes its Hook asks for are judged unmarked, as before
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/mod_hookeds", strings.NewReader(`{"body":"gated"}`))
+	req.Host = "localhost"
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	handlerAPI(a.h, "z0_mod").ServeHTTP(w, req)
+	if w.Code == http.StatusCreated || rowsIn(t, pool, "mod_gateds") != 1 {
+		t.Errorf("a handler's api write named like the module: %d with %d lines, want a refusal and the one line", w.Code, rowsIn(t, pool, "mod_gateds"))
 	}
 }
