@@ -24,7 +24,7 @@ func (h resourceHandler) parseQuery(req *http.Request) (model.Query, string, err
 	// broken filter into no filter at all
 	vals, err := url.ParseQuery(req.URL.RawQuery)
 	if err != nil {
-		return q, "", fmt.Errorf("the query string is malformed: %v", err)
+		return q, "", fmt.Errorf("the query string is malformed: %w", err)
 	}
 	names := make([]string, 0, len(vals))
 	for n := range vals {

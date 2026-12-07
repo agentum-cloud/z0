@@ -488,7 +488,7 @@ func readObject(w http.ResponseWriter, req *http.Request) (model.Record, bool) {
 		problem(w, http.StatusBadRequest, codeInvalidBody, syntaxDetail(err))
 		return nil, false
 	}
-	if _, err := dec.ReadToken(); err != io.EOF {
+	if _, err := dec.ReadToken(); !errors.Is(err, io.EOF) {
 		problem(w, http.StatusBadRequest, codeInvalidBody, "body must be one JSON object and nothing after it")
 		return nil, false
 	}
@@ -503,7 +503,7 @@ func syntaxDetail(err error) string {
 		return "body must be a JSON object"
 	}
 	detail := "body is not valid JSON: " + se.Err.Error()
-	if se.Err == jsontext.ErrDuplicateName {
+	if errors.Is(se.Err, jsontext.ErrDuplicateName) {
 		detail = fmt.Sprintf("body is not valid JSON: %s %q", se.Err, se.JSONPointer.LastToken())
 	}
 	detail = quoted.ReplaceAllString(detail, "") // jsontext quotes a snippet of the body after the fault; it is not echoed

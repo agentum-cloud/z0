@@ -20,7 +20,7 @@ import (
 func (h resourceHandler) expandEdges(req *http.Request) ([]model.Field, error) {
 	vals, err := url.ParseQuery(req.URL.RawQuery)
 	if err != nil && strings.Contains(req.URL.RawQuery, "expand") { // the pair that failed may be the one
-		return nil, fmt.Errorf("the query string is malformed: %v", err)
+		return nil, fmt.Errorf("the query string is malformed: %w", err)
 	}
 	vs, ok := vals["expand"]
 	switch {

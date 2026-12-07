@@ -17,6 +17,7 @@ linters:
     - gocyclo
     - funlen
     - dupl
+    - errorlint
   settings:
     gocyclo:
       min-complexity: 60
@@ -29,6 +30,10 @@ linters:
     rules:
       - path: (_test\.go|internal/storetest/)
         linters: [gocyclo, funlen, dupl]
+      # a test asserts the exact, unwrapped error a call returns (err == io.EOF, err.(*exec.ExitError), a %v in a fixture's message), and
+      # storetest and storagetest are test code in a package: errorlint is for the errors a caller of production code may receive wrapped
+      - path: (_test\.go|internal/storetest/|storagetest/)
+        linters: [errorlint]
 
 # Every finding shown, not the first three of a kind.
 issues:

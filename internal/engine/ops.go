@@ -39,7 +39,7 @@ func checkVersion(old model.Record, ifMatch int64) error {
 func update(tx model.Tx, resource string, rec model.Record) error {
 	err := tx.Update(resource, rec)
 	if errors.Is(err, model.ErrNotFound) {
-		return fmt.Errorf("engine: the %s record read in this transaction is gone on update: %v", resource, err)
+		return fmt.Errorf("engine: the %s record read in this transaction is gone on update: %v", resource, err) //nolint:errorlint // %v on purpose: wrapped, the 404 would answer a broken invariant
 	}
 	return err
 }

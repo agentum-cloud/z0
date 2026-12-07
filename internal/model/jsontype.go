@@ -334,7 +334,7 @@ func (e FieldError) Error() string { return e.Field + ": " + e.Detail }
 
 // FieldErrors lists the FieldErrors inside err, whether it is one, wraps one or joins several, in the order of the tree.
 func FieldErrors(err error) []FieldError {
-	switch e := err.(type) {
+	switch e := err.(type) { //nolint:errorlint // the walk of the tree itself: each Unwrap below is followed by the recursion
 	case nil:
 		return nil
 	case FieldError:

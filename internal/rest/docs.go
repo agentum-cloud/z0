@@ -65,7 +65,7 @@ func ParseDocs(raw []byte) (Docs, error) {
 			errs = append(errs, fmt.Errorf("WithDocs: member %q: only paths, components and tags may be given", k))
 		}
 		if err != nil {
-			errs = append(errs, fmt.Errorf("WithDocs: %s is not of the shape OpenAPI gives it: %v", k, err))
+			errs = append(errs, fmt.Errorf("WithDocs: %s is not of the shape OpenAPI gives it: %w", k, err))
 		}
 	}
 	for _, t := range d.Tags {
