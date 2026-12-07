@@ -268,20 +268,22 @@ func dueHolds(ctx context.Context, key, record string, ver map[string]any) error
 	return nil
 }
 
-// scheduleHolds makes the run of a schedule the record of the instant it fired: the due is the key's, kept in due_at, and a later due of the same flow that
-// has a run already refuses this one (422 due_passed), so a delivery that computed its instant before another committed a later one makes no run. The
-// read is a predicate read of this SERIALIZABLE transaction, as the insert is its write: no cursor is written. An equal due is the unique key's.
+// scheduleHolds makes the run of a schedule the record of the instant it fired: the due is the key's, kept in due_at, and a run of the same flow whose due
+// is this one or later refuses this one (422 due_passed). The read is an existence read ("a run with due_at >= D exists", no order) of this SERIALIZABLE
+// transaction, as the insert is its write: no cursor is written. Two creates that both commit are right in either order: if B (D2) commits first, A's
+// create of D1 reads D2 and is refused; if A (whose clock was before D2) commits D1 first, B's insert breaks A's read, so PostgreSQL orders A first, and D2
+// was not yet due at A's now: the two runs are the two that two deliveries in a row make. One run for one due is also the unique key's.
 func scheduleHolds(ctx context.Context, key string, rec map[string]any) error {
 	due, ok := ScheduleDue(key)
 	if !ok {
 		return model.FieldError{Field: "/trigger_key", Code: "bad_key", Detail: "a schedule key is schedule:<flow>:<instant>"}
 	}
-	later, err := model.ReaderFrom(ctx).List(ResRun, 1, model.CondEq("flow_id", versionlife.Str(rec, "flow_id")), model.CondCmp(DueKey, model.Gt, model.TimeText(due)))
+	later, err := model.ReaderFrom(ctx).List(ResRun, 1, model.CondEq("flow_id", versionlife.Str(rec, "flow_id")), model.CondCmp(DueKey, model.Gte, model.TimeText(due)))
 	switch {
 	case err != nil:
 		return err
 	case len(later) > 0:
-		return model.FieldError{Field: "/trigger_key", Code: "due_passed", Detail: "a later due instant of the flow has its run"}
+		return model.FieldError{Field: "/trigger_key", Code: "due_passed", Detail: "a run of this due instant or a later one of the flow exists"}
 	}
 	rec[DueKey] = model.TimeText(due)
 	return nil

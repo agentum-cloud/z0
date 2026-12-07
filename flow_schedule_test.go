@@ -145,6 +145,38 @@ func TestScheduleStraddlingDeliveries(t *testing.T) {
 	})
 }
 
+// TestScheduleCommitOrders: of two deliveries for d1 < d2, each order of commit is right. If d2 commits first, the create of d1 is refused (the test above).
+// If d1 commits first (its delivery's clock was before d2), the create of d2 is made: two runs, as two deliveries in a row make. Never two runs of one
+// instant, and never a run of an instant at or before one that has its run.
+func TestScheduleCommitOrders(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		fid, vid, began := w.scheduled("orders", hourly)
+		d1 := hourAfter(began)
+		d2 := d1.Add(time.Hour)
+		create := func(due time.Time) (int, string) {
+			code, _, b := apiReq(w.app.carry(t.Context()), w.app.engineAPI, "POST", "/flow_runs", `{"flow_id":"`+fid+`","flow_version_id":"`+vid+`","trigger_key":"`+scheduleKey(fid, due)+`"}`)
+			return code, b
+		}
+		if code, b := create(d1); code != 201 { // delivery A commits d1 ...
+			t.Fatalf("the create of d1: %d %s", code, b)
+		}
+		w.setNow(d2.Add(time.Second))
+		w.fired(vid) // ... then delivery B, whose clock is past d2, makes d2
+		if got := w.keys(fid); len(got) != 2 || got[0] != scheduleKey(fid, d1) || got[1] != scheduleKey(fid, d2) {
+			t.Fatalf("runs %v, want d1 and d2", got)
+		}
+		for _, due := range []time.Time{d2, d1} { // the instant of a run, and one before it, have their run: refused, whoever asks
+			if code, b := create(due); code != 422 || !strings.Contains(b, "due_passed") {
+				t.Errorf("the create of %s again: %d %s", due, code, b)
+			}
+		}
+		if got := w.keys(fid); len(got) != 2 {
+			t.Errorf("runs %v", got)
+		}
+	})
+}
+
 // TestMissedWindowRunsOnce: an outage of three days is one run, of the last due instant, and the next delivery makes none.
 func TestMissedWindowRunsOnce(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
