@@ -15,6 +15,7 @@ import (
 
 	fl "github.com/agentum-cloud/z0/internal/flow"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/postgres"
 )
 
 // The date trigger `at` (docs/flow.md, "Dates"): the delivery of the row of the activation of a version with `at` is a scan. As the account of its flow
@@ -57,8 +58,9 @@ func (r *flowRunner) scan(ev Event, ver map[string]any, a fl.At) error {
 			ok    func(due time.Time) bool
 		}{
 			{url.Values{a.Field + "_gt": {bound(from.Add(-a.Offset))}, a.Field + "_lte": {hi}}, func(due time.Time) bool { return due.After(from) && !due.After(now) }},
-			// ponytail: updated_at is the database's clock and the cursor the engine's: a date edited into the past by a transaction that began before the cursor and committed after the scan is missed; widen with a margin if clocks drift
-			{url.Values{"updated_at_gt": {model.TimeText(cursor)}, a.Field + "_lte": {hi}, a.Field + "_gte": {bound(ev.At.Add(-a.Offset))}}, func(due time.Time) bool { return !due.Before(ev.At) && !due.After(now) }},
+			// updated_at is the database's clock and the cursor the engine's, and a write is stamped when it began: the records written since the cursor less the
+			// write time budget are listed, so a commit that lagged or a clock that drifts by less than it loses nothing; a record listed twice has its key
+			{url.Values{"updated_at_gt": {model.TimeText(cursor.Add(-postgres.RetryBudget))}, a.Field + "_lte": {hi}, a.Field + "_gte": {bound(ev.At.Add(-a.Offset))}}, func(due time.Time) bool { return !due.Before(ev.At) && !due.After(now) }},
 		}
 		done := map[string]bool{}
 		for _, w := range windows {

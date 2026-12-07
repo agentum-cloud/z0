@@ -22,11 +22,12 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// retryBudget is how long a write that PostgreSQL could not serialize (40001, 40P01) is run again, counted from its first run and never
+// RetryBudget is how long a write that PostgreSQL could not serialize (40001, 40P01) is run again, counted from its first run and never
 // past the deadline of the request. It is a time and not a number of runs: on a small table SERIALIZABLE's index read locks cover a page,
 // so writers of different records abort each other, and ten runs left 7 to 15% of 20 such writers in contention where 30 left none. The
-// value is tuning.
-const retryBudget = 2 * time.Second
+// value is tuning. The scan of a date trigger lists the records written since its cursor less this budget: a write that began before the scan and
+// committed after it is stamped inside it.
+const RetryBudget = 2 * time.Second
 
 // Store keeps the records of the resources it was built with.
 type Store struct {
@@ -166,7 +167,7 @@ func (s *Store) Wrap(ctx context.Context, tx pgx.Tx) model.Tx {
 }
 
 // Do runs fn in a SERIALIZABLE transaction, again from the start when PostgreSQL
-// cannot serialize it (40001, 40P01, while retryBudget lasts) and once when a
+// cannot serialize it (40001, 40P01, while RetryBudget lasts) and once when a
 // unique index says no (23505, 23P01), so a writer that lost a race to the same
 // value is told so by the second run.
 func (s *Store) Do(ctx context.Context, fn func(tx model.Tx) error) error {
@@ -251,7 +252,7 @@ type RunOptions struct {
 // hash, sleep or call out.
 func Run(ctx context.Context, pool *pgxpool.Pool, o RunOptions, fn func(tx pgx.Tx) error) error {
 	serial, unique := 0, 0
-	budget := retryBudget
+	budget := RetryBudget
 	if o.Budget > 0 {
 		budget = o.Budget
 	}

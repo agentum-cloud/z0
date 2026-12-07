@@ -61,3 +61,29 @@ func TestCursorNeverBeforeActivation(t *testing.T) {
 		})
 	})
 }
+
+// scanAt is the delivery of the row of the version's scan, as a runner does it, for the activation made at `at`.
+func (w *flowWorld) scanAt(vid string, at time.Time) {
+	w.t.Helper()
+	r := &flowRunner{e: w.app.flow, ctx: w.app.carry(w.t.Context()), api: w.app.engineAPI}
+	if err := r.fire(Event{RecordID: vid, At: at}); err == nil {
+		w.t.Fatal("a scan answers RetryAt")
+	}
+}
+
+// TestScanListsWhatACommitThatLaggedWrote: the engine's clock two seconds ahead of the database's puts the cursor ahead of the stamp of a record written
+// after the scan; the scan lists the records written since the cursor less the write time budget, so the date edited into the past is still found.
+func TestScanListsWhatACommitThatLaggedWrote(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newAtWorld(t, mk)
+		fid, vid, began := w.atFlow("skew", "due_at", "")
+		w.setNow(time.Now().Add(2 * time.Second))
+		w.scanAt(vid, began)                     // the cursor is the engine's clock: 2 s past the database's
+		a := w.invoice("due_at", time.Now(), "") // due after the activation and before the cursor, written after the scan
+		w.setNow(time.Now().Add(3 * time.Second))
+		w.scanAt(vid, began)
+		if got := w.keys(fid); len(got) != 1 || !strings.Contains(got[0], a) {
+			t.Fatalf("runs %v, want one for %s", got, a)
+		}
+	})
+}
