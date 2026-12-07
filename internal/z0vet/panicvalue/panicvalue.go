@@ -8,7 +8,8 @@
 //
 // The value is followed through the variables it is assigned to, a type assertion (p.(error), a type switch) and parentheses, in the
 // file that holds the recover. It is allowed to be compared (p != nil), panicked again (panic(p)), given to errors.Is, errors.As and
-// reflect.TypeOf, assigned to _, and formatted with %T by fmt.Sprintf, fmt.Errorf, fmt.Printf, fmt.Fprintf, fmt.Appendf and the printf
+// reflect.TypeOf, assigned to _ or to a variable of the function that holds the recover (never to a named result, a package variable or a
+// variable of an enclosing function: the caller reads those after the recover, and may log them), and formatted with %T by fmt.Sprintf, fmt.Errorf, fmt.Printf, fmt.Fprintf, fmt.Appendf and the printf
 // functions of log. Everything else is reported: any other call (a log, a sink, a method), a composite literal, a store into a field, a
 // return. _test.go files are not read: a test may print what it recovered.
 //
@@ -149,8 +150,10 @@ func (w *walker) use(e ast.Expr, parent ast.Node) {
 			if r != e {
 				continue
 			}
-			if _, ok := p.Lhs[min(j, len(p.Lhs)-1)].(*ast.Ident); !ok {
+			if id, ok := p.Lhs[min(j, len(p.Lhs)-1)].(*ast.Ident); !ok {
 				w.report(e, "is stored in an assignment to something other than a variable")
+			} else if w.outlives(id) {
+				w.report(e, "is stored in "+id.Name+", which outlives the function that recovered it")
 			}
 			return // a variable: it is tainted too (or blank)
 		}
@@ -173,6 +176,31 @@ func (w *walker) use(e ast.Expr, parent ast.Node) {
 	default:
 		w.report(e, "reaches a place that is not its type")
 	}
+}
+
+// outlives says the variable id is declared outside the body of the innermost function around it: a package variable, a named result, a
+// variable of the enclosing function. The caller reads it after the function that recovered has ended, and may log it.
+func (w *walker) outlives(id *ast.Ident) bool {
+	v, ok := w.pass.TypesInfo.ObjectOf(id).(*types.Var)
+	if !ok {
+		return false // blank
+	}
+	if v.Parent() == w.pass.Pkg.Scope() {
+		return true
+	}
+	for i := len(w.stack) - 1; i >= 0; i-- {
+		var body *ast.BlockStmt
+		switch f := w.stack[i].(type) {
+		case *ast.FuncLit:
+			body = f.Body
+		case *ast.FuncDecl:
+			body = f.Body
+		default:
+			continue
+		}
+		return body == nil || v.Pos() < body.Lbrace || v.Pos() > body.Rbrace
+	}
+	return false
 }
 
 // callOK says the call p may take the tainted e as an argument: panic(e), errors.Is, reflect.TypeOf, or a printf whose verb for e is %T. A
