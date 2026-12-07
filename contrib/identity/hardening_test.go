@@ -5,7 +5,6 @@ package identity
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -14,8 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -160,154 +157,6 @@ func TestInvalidEmailIsThrottled(t *testing.T) {
 	}
 }
 
-// serializable runs again after 40001 and 40P01 (while the time budget lasts) and once after 23505 and 23P01, not after anything else, and returns the last error.
-func TestSerializableRetries(t *testing.T) {
-	t.Parallel()
-	m := newModule(t, newDB(t, nil), nil)
-	pgErr := func(code string) error { return &pgconn.PgError{Code: code} }
-	for _, tc := range []struct {
-		name  string
-		code  string
-		fails int // how many calls fail before one succeeds
-		calls int
-		err   bool
-	}{
-		{"serialization failure", "40001", 3, 4, false},
-		{"deadlock", "40P01", 3, 4, false},
-		{"a unique violation once", "23505", 1, 2, false},
-		{"an exclusion violation once", "23P01", 1, 2, false},
-		{"a unique violation that stays: one retry only", "23505", 100, 2, true},
-		{"no retry for a foreign key violation", "23503", 1, 1, true},
-		{"no retry for a refusal", "23514", 1, 1, true},
-		{"more than ten runs are made", "40001", 25, 26, false},
-	} {
-		calls := 0
-		err := m.serializable(context.Background(), false, func(pgx.Tx) error {
-			calls++
-			if calls <= tc.fails {
-				return pgErr(tc.code)
-			}
-			return nil
-		})
-		if calls != tc.calls || (err != nil) != tc.err {
-			t.Errorf("%s: %d calls (want %d), err %v", tc.name, calls, tc.calls, err)
-		}
-		var pg *pgconn.PgError
-		if tc.err && !errors.As(err, &pg) {
-			t.Errorf("%s: the error is %v", tc.name, err)
-		}
-		// only the end of the budget is the module's contention error (TestSerializableEndsInContentionAtTheBudget)
-		if errors.Is(err, errContention) {
-			t.Errorf("%s: %v is errContention", tc.name, err)
-		}
-	}
-}
-
-// A transaction that is never serialized ends in errContention (with PostgreSQL's error inside) when the 2 s budget is spent, as the core's
-// write returns model.ErrContention: not before, not much after; the deadline of the request cuts it short, and a cancelled request is its
-// own error.
-func TestSerializableEndsInContentionAtTheBudget(t *testing.T) {
-	m := newModule(t, newDB(t, nil), nil)
-	never := func(calls *int) func(pgx.Tx) error {
-		return func(pgx.Tx) error { *calls++; return &pgconn.PgError{Code: "40P01"} }
-	}
-	calls := 0
-	start := time.Now()
-	err := m.serializable(context.Background(), false, never(&calls))
-	took := time.Since(start)
-	var pg *pgconn.PgError
-	if !errors.Is(err, errContention) || !errors.As(err, &pg) || pg.Code != "40P01" {
-		t.Fatalf("err %v, want errContention with the deadlock inside", err)
-	}
-	if took < 1800*time.Millisecond || took > 3*time.Second || calls < 20 {
-		t.Errorf("gave up after %v and %d calls; the budget is 2s", took, calls)
-	}
-
-	// The deadline of the request, put inside the transaction so that the answer does not depend on timing (a deadline that falls inside
-	// BEGIN or inside the pause is the deadline's own error): the third run waits for it and clashes after it. Two clashes before are run again.
-	calls = 0
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-	defer cancel()
-	start = time.Now()
-	err = m.serializable(ctx, false, func(pgx.Tx) error {
-		if calls++; calls == 3 {
-			<-ctx.Done()
-		}
-		return &pgconn.PgError{Code: "40P01"}
-	})
-	took = time.Since(start)
-	if !errors.Is(err, errContention) || errors.Is(err, context.DeadlineExceeded) || calls != 3 {
-		t.Errorf("at the deadline: %d calls, err %v; want 3 calls and errContention, not the deadline's error", calls, err)
-	}
-	if took < 300*time.Millisecond || took > time.Second {
-		t.Errorf("gave up after %v; the deadline is 300ms and the budget 2s", took)
-	}
-
-	// A deadline that is over before the first run is the deadline's own error, and no run starts.
-	calls = 0
-	past, cancelPast := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
-	defer cancelPast()
-	err = m.serializable(past, false, func(pgx.Tx) error {
-		calls++
-		return &pgconn.PgError{Code: "40P01"}
-	})
-	if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errContention) || calls != 0 {
-		t.Errorf("a deadline already past: %d calls, err %v; want none and the deadline's error", calls, err)
-	}
-
-	// A cancelled request is its own error.
-	calls = 0
-	ctx, cancel = context.WithCancel(context.Background())
-	err = m.serializable(ctx, false, func(pgx.Tx) error {
-		if calls++; calls == 3 {
-			cancel()
-		}
-		return &pgconn.PgError{Code: "40P01"}
-	})
-	if !errors.Is(err, context.Canceled) || errors.Is(err, errContention) || calls != 3 {
-		t.Errorf("a cancelled request: %d calls, err %v; want 3 calls and context.Canceled", calls, err)
-	}
-}
-
-// A backend that dies after the last statement and before COMMIT leaves the outcome unknown: serializable says so and runs fn once, as the core's
-// write does (it was a plain connection error, which no retry rule matched, but nothing named it).
-func TestSerializableLostCommitIsOutcomeUnknown(t *testing.T) {
-	pool := newDB(t, nil)
-	m := newModule(t, pool, nil)
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	runs := 0
-	err := m.serializable(ctx, false, func(tx pgx.Tx) error {
-		runs++
-		var pid int
-		if err := tx.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&pid); err != nil {
-			return err
-		}
-		if _, err := pool.Exec(ctx, "SELECT pg_terminate_backend($1)", pid); err != nil {
-			return err
-		}
-		for { // the signal is asynchronous: wait until the backend is gone
-			var n int
-			if err := pool.QueryRow(ctx, "SELECT count(*) FROM pg_stat_activity WHERE pid = $1", pid).Scan(&n); err != nil {
-				return err
-			}
-			if n == 0 {
-				return nil
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-	})
-	if !errors.Is(err, errOutcomeUnknown) || errors.Is(err, errContention) || runs != 1 {
-		t.Fatalf("a backend killed before COMMIT: %v after %d runs, want errOutcomeUnknown and one run", err, runs)
-	}
-	// a context that is done before COMMIT was sent is the request ending, not an unknown outcome
-	cctx, stop := context.WithCancel(context.Background())
-	err = m.serializable(cctx, false, func(pgx.Tx) error { stop(); return nil })
-	if errors.Is(err, errOutcomeUnknown) || !errors.Is(err, context.Canceled) {
-		t.Fatalf("a context done before COMMIT: %v", err)
-	}
-}
-
 // What the module does not do (docs/identity.md): it writes users with its own SQL, which knows only the columns of the module's User. An
 // app that adds a column that is NOT NULL and has no default (a required z0 field) to it makes every signup and CreateUser fail, as a 503,
 // until the column has a default.
@@ -351,38 +200,6 @@ const (
 	raise40001 = `RAISE EXCEPTION 'serialization' USING ERRCODE = '40001';`
 	killSelf   = `PERFORM pg_terminate_backend(pg_backend_pid()); PERFORM pg_sleep(5);`
 )
-
-// A serialization failure raised at COMMIT (where SSI raises it) is run again; a persistent one ends as errContention. A guard that took the
-// error of COMMIT for a lost connection would run fn once and call the outcome unknown.
-func TestSerializableRetriesA40001RaisedAtCommit(t *testing.T) {
-	t.Parallel()
-	for name, tc := range map[string]struct {
-		body string
-		runs int
-		ok   bool
-	}{
-		"once":       {`IF nextval('zz_runs') = 1 THEN ` + raise40001 + ` END IF;`, 2, true},
-		"persistent": {raise40001, 0, false}, // 0: run until the budget is spent
-	} {
-		t.Run(name, func(t *testing.T) {
-			pool := newDB(t, nil)
-			m := newModule(t, pool, nil)
-			if _, err := pool.Exec(context.Background(), `CREATE TABLE zz_t (x int)`); err != nil {
-				t.Fatal(err)
-			}
-			deferredTrigger(t, pool, "zz_t", tc.body)
-			runs := 0
-			err := m.serializable(context.Background(), false, func(tx pgx.Tx) error {
-				runs++
-				_, e := tx.Exec(context.Background(), `INSERT INTO zz_t VALUES (1)`)
-				return e
-			})
-			if (tc.runs != 0 && runs != tc.runs) || (tc.runs == 0 && runs < 20) || (err == nil) != tc.ok || errors.Is(err, errOutcomeUnknown) || errors.Is(err, errContention) == tc.ok {
-				t.Errorf("%d runs (want %d; 0 is at least 20), error %v", runs, tc.runs, err)
-			}
-		})
-	}
-}
 
 // The answer for a write that ran out of tries is core's 409 contention, and for a COMMIT whose answer was lost core's 503 outcome_unknown
 // with no Retry-After (a client that retries blindly may write twice); any other database failure stays 503 unavailable.

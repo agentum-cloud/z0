@@ -118,9 +118,12 @@ func (Ajar) Hook() Hook {
 func TestTheHookOfAClosedResourceAsksForScopesOnACreate(t *testing.T) {
 	f := newScoped(t, memoryApp, []Interface{Coffer{}, Ajar{}})
 	c, h, b := f.call("n-alice|", "POST", "/ajars", `{"text":"no"}`)
-	t.Logf("closed create, hook scope: %d %s %s", c, h.Get("WWW-Authenticate"), b)
+	wantScope(t, "closed create, hook asks", c, h, b, "opens:x")
+	// the hook passes: the closed resource's own refusal stands, a plain 403 that asks for no scope
 	c, _, b = f.call("n-alice|", "POST", "/ajars", `{"text":"yes"}`)
-	t.Logf("closed create, hook ok: %d %s", c, b)
+	if code, scope := problemOf(b); c != 403 || code != "forbidden" || scope != "" {
+		t.Errorf("closed create, hook ok: %d %s, want the plain 403 forbidden", c, b)
+	}
 }
 
 // The retry: a hook whose Reader met a real 40001 and that asks for scopes anyway; the write is run again (second attempt allowed).
