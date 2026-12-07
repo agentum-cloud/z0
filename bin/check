@@ -12,7 +12,8 @@
 #                              packages whose tests read the tree or run the go command, and the modules that import a changed package
 #                              (internal/affected plans it); gofmt, deadcode and the licences stay whole; no gosec and no govulncheck
 #                              (bin/scan). It is partial and says so: never a merge gate.
-#                              Z0_FAST_JOBS=n (n > 1) runs those tests n at a time instead of one after the other.
+#                              Those tests run two at a time (Z0_FAST_JOBS=n sets n; Z0_FAST_JOBS=1 runs them one after the other).
+#                              The full gate always runs one after the other: it has not been measured at two jobs.
 #   bin/check --preflight      only the preflight: the eight cheap tests that fail first (the layer rule, the stability pin, the Go API golden,
 #                              the retry-loop rule, the OpenAPI and DDL goldens), a few seconds, no PostgreSQL, no queue. Every other mode
 #                              runs it too, after the vet and lint and before any step that costs minutes.
@@ -52,6 +53,7 @@ case "${1:-}" in
 *) echo "usage: bin/check [--fast [<base>] | --static [<base>] | --preflight | --compile | --pkg <dir>]"; exit 2 ;;
 esac
 cd "$(dirname "$0")/.."
+Z0_FAST_JOBS=${Z0_FAST_JOBS:-2}
 # the Go build cache fills the disk it is on, and a full disk shows as many different failures: stop when under 20 GiB are free
 free=$(df -k "$(go env GOCACHE)" | awk 'NR==2 {print int($4/1048576)}')
 [ "$free" -ge 20 ] || { echo "bin/check: only $free GiB are free where the Go cache is ($(go env GOCACHE)); run go clean -cache"; exit 1; }
@@ -172,7 +174,7 @@ if [ "$static" = 1 ]; then
 	exit 0
 fi
 # the tests, last: every static step above has passed
-if [ "$fast" = 1 ] && [ "${Z0_FAST_JOBS:-1}" -gt 1 ]; then
+if [ "$fast" = 1 ] && [ "$Z0_FAST_JOBS" -gt 1 ]; then
 	# Z0_FAST_JOBS=n: --fast runs the tests of the planned packages ("root") and modules n at a time (they are independent: each module is
 	# its own build, and the tests make a database of their own), prints each log in order with its seconds, and fails when any failed.
 	# The full gate never does: it streams one module after the other.

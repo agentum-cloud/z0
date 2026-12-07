@@ -289,7 +289,8 @@ func TestARedPreflightStartsNoHeavyTest(t *testing.T) {
 		want   string // in the output when the gate stops
 	}{
 		{"full gate", nil, nil, true, "FAIL"},
-		{"fast", []string{"--fast", "HEAD"}, nil, true, "FAIL"},
+		{"fast (two at a time)", []string{"--fast", "HEAD"}, nil, true, "FAIL"},
+		{"fast one at a time", []string{"--fast", "HEAD"}, []string{"Z0_FAST_JOBS=1"}, true, "FAIL"},
 		{"fast three at a time", []string{"--fast", "HEAD"}, []string{"Z0_FAST_JOBS=3"}, true, "FAIL"},
 		{"static", []string{"--static", "HEAD"}, nil, true, "FAIL"},
 		{"preflight", []string{"--preflight"}, nil, true, "FAIL"},
@@ -339,7 +340,7 @@ func TestARedPreflightStartsNoHeavyTest(t *testing.T) {
 			if lines := strings.Split(strings.TrimSpace(string(args)), "\n"); len(lines) != 1 || !strings.Contains(lines[0], "-count=1 -v -run ^(TestLayers|") || !strings.HasSuffix(lines[0], " . ./internal/repo ./internal/rest") {
 				t.Errorf("want one go test, the preflight, got:\n%s", args)
 			}
-			for _, later := range []string{"deadcode", "go test", "(test)", "bin/scan", "tests, 3 at a time"} {
+			for _, later := range []string{"deadcode", "go test", "(test)", "bin/scan", "tests, 2 at a time", "tests, 3 at a time"} {
 				if strings.Contains(string(out), later) {
 					t.Errorf("a step after the preflight started (%q):\n%s", later, out)
 				}
@@ -435,7 +436,7 @@ func TestFastRunsTheTestOfEveryPlannedModule(t *testing.T) {
 		{"three planned, a module that is not planned broken", "contrib/storage-s3 contrib/identity examples/identity", "contrib/settings", false},
 		{"none planned, one broken", "", "contrib/identity", false},
 	} {
-		for _, jobs := range []string{"1", "3"} { // Z0_FAST_JOBS: the tests one after the other, or three at a time
+		for _, jobs := range []string{"default", "1", "3"} { // Z0_FAST_JOBS: unset (two at a time), the tests one after the other, or three at a time
 			t.Run(c.name+" jobs "+jobs, func(t *testing.T) {
 				dir, stubs := t.TempDir(), t.TempDir()
 				put := func(base, name, body string, mode os.FileMode) {
@@ -470,8 +471,17 @@ func TestFastRunsTheTestOfEveryPlannedModule(t *testing.T) {
 				put(dir, "plan", plan, 0o644)
 				cmd := exec.Command("sh", "bin/check", "--fast", "HEAD")
 				cmd.Dir = dir
-				cmd.Env = []string{"PATH=" + stubs + ":/usr/bin:/bin", "STUBS=" + stubs, "PLAN=" + filepath.Join(dir, "plan"), "LOG=" + filepath.Join(dir, "log"), "BREAK=" + c.broken, "Z0_FAST_JOBS=" + jobs}
+				cmd.Env = []string{"PATH=" + stubs + ":/usr/bin:/bin", "STUBS=" + stubs, "PLAN=" + filepath.Join(dir, "plan"), "LOG=" + filepath.Join(dir, "log"), "BREAK=" + c.broken}
+				if jobs != "default" {
+					cmd.Env = append(cmd.Env, "Z0_FAST_JOBS="+jobs)
+				}
 				out, err := cmd.CombinedOutput()
+				if want := map[string]string{"default": "tests, 2 at a time", "3": "tests, 3 at a time"}[jobs]; want != "" && !strings.Contains(string(out), want) {
+					t.Errorf("jobs %s: the gate does not say %q:\n%s", jobs, want, out)
+				}
+				if jobs == "1" && strings.Contains(string(out), " at a time") {
+					t.Errorf("Z0_FAST_JOBS=1 ran the tests at once:\n%s", out)
+				}
 				if c.fails && err == nil {
 					t.Errorf("bin/check --fast passed with the test of %s broken:\n%s", c.broken, out)
 				}

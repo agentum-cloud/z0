@@ -2,8 +2,9 @@
 
 `bin/check` is the gate: formatting, vet, golangci-lint, deadcode, the licences, the race tests of every module and the
 security scanners. It prints the name of each step and its seconds, and the total at the end. `bin/check --fast [<base>]` vets and
-lints only what the change can reach, runs only the tests it can reach and never runs the scanners; `Z0_FAST_JOBS=3` runs those tests
-three at a time. It is a loop for a change in progress and never a substitute for `bin/check`. `bin/check --pkg <dir>` checks one
+lints only what the change can reach, runs only the tests it can reach and never runs the scanners; those tests run two at a time
+(`Z0_FAST_JOBS=n` sets n, `Z0_FAST_JOBS=1` runs them one after the other; the full `bin/check` always runs one after the other, as it has
+not been measured at two jobs). It is a loop for a change in progress and never a substitute for `bin/check`. `bin/check --pkg <dir>` checks one
 package (gofmt, vet, golangci-lint, the race test) in the module that holds it: run it before asking for the gate.
 Every mode runs a preflight right after the vet and lint, before any step that costs minutes: eight cheap tests (the layer rule, the
 stability pin, the Go API golden, the retry-loop rule, the OpenAPI golden and the three DDL goldens), a few seconds and no PostgreSQL.
