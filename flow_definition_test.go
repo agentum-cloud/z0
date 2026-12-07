@@ -313,6 +313,34 @@ func TestSaveAsksTheReadOfATableAsTheAgentThatSaves(t *testing.T) {
 	refusedAt(t, code, body, "unknown_decision", "/definition/steps/0/parameters/id")
 }
 
+// TestASaveRefusedToTheAgentTellsItNothingOfTheFlows: the question the Hook of flow_versions asks first (may the caller create this) carries the
+// agent, so a row that refuses a create to whoever acts through bot is its answer for a flow that exists and for one that does not: the 422 of the
+// definition, the same text twice or two different ones, is never the bot's to read. An app with no WithAuth gives the question the actor and
+// the agent of the request itself.
+func TestASaveRefusedToTheAgentTellsItNothingOfTheFlows(t *testing.T) {
+	noBotSaves := func(c *config) {
+		ts := []map[string]any{{"name": "versions", "resource": "flow_version", "table": tableOf(`[` + allowRow + `,{"key":"no-bot","when":{"field":"$actor.via","has":"bot"},"then":{"effect":"deny"}}]`)}}
+		b, _ := json.Marshal(ts)
+		WithSeed(b)(c)
+	}
+	_, ts := memoryApp(t, []Interface{RefundRequest{}, Payout{}}, withOpenFlowRules("flow", "flow_run", "flow_step", "flow_wait"), noBotSaves, asTestActor)
+	var f struct{ ID string }
+	_, _, b := hdo(t, "POST", ts.URL+"/flows", `{"name":"refunds"}`)
+	_ = json.Unmarshal([]byte(b), &f)
+	save := func(who, flow string) (int, string) {
+		code, _, b := hdo(t, "POST", ts.URL+"/flow_versions", `{"flow_id":"`+flow+`","definition":{"steps":[{"stepId":"a","operationId":"create_payout","requestBody":{"amount":1}}]}}`, "X-Test-Actor", who)
+		return code, b
+	}
+	if code, body := save("ann:person", f.ID); code != 201 {
+		t.Fatalf("a person saves: %d %s", code, body)
+	}
+	for _, flow := range []string{f.ID, "0b9c6c3e-5f0e-4a35-8a53-6a1c1d6f3f10"} {
+		if code, body := save("ann:agent:bot", flow); code != 403 || strings.Contains(body, "flow") && !strings.Contains(body, "forbidden") {
+			t.Errorf("an agent the table refuses saves for flow %s: %d %s, want the 403 of the table", flow, code, body)
+		}
+	}
+}
+
 // TestNoTableIsNamedLikeAnID: a value of the shape of an id is an id only, so a table is never named so: the Hook of decisions refuses such a
 // name at the create and at a rename, and a reference of that shape finds the table of that id, never one of that name.
 func TestNoTableIsNamedLikeAnID(t *testing.T) {

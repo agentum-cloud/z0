@@ -103,9 +103,9 @@ func keepsKey(req z0.Request, rec map[string]any, free ...string) error {
 func (s SigningKey) addNext(ctx context.Context, req z0.Request, rec map[string]any) error {
 	p, ok := z0.PrincipalFrom(ctx)
 	if !ok { // an app without WithAuth
-		p = z0.Principal{Actor: req.Actor, Kind: req.Kind}
+		p = z0.Principal{Actor: req.Actor, Kind: req.Kind, Via: req.Via}
 	}
-	if err := z0.Allowed(ctx, z0.Request{Resource: req.Resource, Op: z0.OpCreate, New: rec}, p); errors.Is(err, z0.ErrForbidden) {
+	if err := z0.Allowed(ctx, z0.Request{Resource: req.Resource, Op: z0.OpCreate, New: rec, At: req.At}, p); errors.Is(err, z0.ErrForbidden) {
 		return z0.ErrAsRule
 	} else if err != nil {
 		return err
