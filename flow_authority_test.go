@@ -21,7 +21,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// F2-S11: a run that has waited acts as it did before it waited, on its pinned version: the flow's account on behalf of its starter, judged by the
+// A run that has waited acts as it did before it waited, on its pinned version: the flow's account on behalf of its starter, judged by the
 // rows of today. Whoever's write woke it lends it nothing, and what an agent may do stays bounded through the wait (scenario 18).
 
 // A Chargeback is approved by a move whose Hook writes who approved: approved_kind is the kind of the approver as the request carried it, never a

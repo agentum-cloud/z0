@@ -15,7 +15,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/outbox"
 )
 
-// F2-S15: a version whose trigger has `schedule` makes one run for each due instant of its flow, whichever version is in force, whichever runner
+// A version whose trigger has `schedule` makes one run for each due instant of its flow, whichever version is in force, whichever runner
 // asks and however late it asks; a window that was missed runs once; a version that is no longer in force ends its schedule.
 
 const hourly = `{"trigger":{"schedule":{"every":"1h"}},"steps":[{"stepId":"hold","delay":"1h"}]}`

@@ -14,7 +14,7 @@ import (
 	fl "github.com/agentum-cloud/z0/internal/flow"
 )
 
-// F2-S16: a version whose trigger has `at` makes one run for each record whose date field plus the offset comes due, once for the flow, the record and
+// A version whose trigger has `at` makes one run for each record whose date field plus the offset comes due, once for the flow, the record and
 // the instant, whoever scans; the dates are read as the flow's account reads them; a date edited before its run exists moves it, after does not.
 
 // Receipt is the resource the dates of these tests are on: due_at (a time) and due_date (a date) are filterable, plain_at is not, pin is a Secret.

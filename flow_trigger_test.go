@@ -16,7 +16,7 @@ import (
 	fl "github.com/agentum-cloud/z0/internal/flow"
 )
 
-// F2-S08: a committed write starts the runs of the versions in force whose trigger it matches, once for each event and version; a person starts a
+// A committed write starts the runs of the versions in force whose trigger it matches, once for each event and version; a person starts a
 // run by hand; a flow has at most one live run for a record.
 
 func trigDef(trigger string, delay string) string {

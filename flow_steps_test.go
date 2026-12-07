@@ -18,7 +18,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/outbox"
 )
 
-// F2-S07: `when`, `end`, the values, the evaluate step and `expect`, as docs/flow.md, "The definition", says them (laws: FlowSteps v3).
+// The steps: `when`, `end`, the values, the evaluate step and `expect`, as docs/flow.md, "The definition", says them (laws: FlowSteps v3).
 
 const trigUpdate = `"trigger":{"type":"refund.update"},`
 

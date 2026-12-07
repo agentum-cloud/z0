@@ -525,7 +525,7 @@ func TestWaitRecordGone(t *testing.T) {
 	})
 }
 
-// The tests of the wake (S10): a write of the record a run waits for wakes that run, whatever version is in force, through one row of the write's
+// The tests of the wake: a write of the record a run waits for wakes that run, whatever version is in force, through one row of the write's
 // own; the poll of the run's own row is the net under it, and the tests that name the wake keep P at its default of five minutes, so that only
 // the wake can end a wait inside them.
 
