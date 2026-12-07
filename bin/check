@@ -86,12 +86,12 @@ wanted() { [ "$fast" = 0 ] && return 0; echo "$plan" | grep -qx "run mod $1"; }
 # compile: everything builds, vets and compiles its tests, in every module, and nothing runs (the tests of the story and --fast do that)
 if [ "$compile" = 1 ]; then
 	step "gofmt";                test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
-	step "go build";             go build ./...
+	step "go build";             go build -o /dev/null ./... # a module with one main package would write its binary into the tree
 	step "go vet";               go vet ./...
 	for m in $tmods examples/oidc-keycloak examples/identity; do
 		tags=; [ "$m" != examples/identity ] || tags="-tags e2e"
 		# shellcheck disable=SC2086
-		step "$m (build, vet, test compile)"; (cd "$m" && go build $tags ./... && go vet $tags ./... && go test $tags -count=1 -run '^$' ./...)
+		step "$m (build, vet, test compile)"; (cd "$m" && go build -o /dev/null $tags ./... && go vet $tags ./... && go test $tags -count=1 -run '^$' ./...)
 	done
 	step "go test compile";      go test -count=1 -run '^$' ./...
 	step ""

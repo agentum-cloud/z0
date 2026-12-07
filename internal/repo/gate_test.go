@@ -155,13 +155,13 @@ func TestCompileBuildsEveryModuleAndRunsNothing(t *testing.T) {
 	if !strings.Contains(string(out), "bin/check --compile: ok (compiles only: run the story's tests and bin/check --fast before asking for the gate)") {
 		t.Errorf("the last line does not say it only compiles:\n%s", out)
 	}
-	want := []string{"gofmt . -l .", "go . build ./...", "go . vet ./...", "go . test -count=1 -run ^$ ./..."}
+	want := []string{"gofmt . -l .", "go . build -o /dev/null ./...", "go . vet ./...", "go . test -count=1 -run ^$ ./..."}
 	for _, m := range strings.Fields(gateModules) {
 		tags := ""
 		if m == "examples/identity" {
 			tags = "-tags e2e "
 		}
-		want = append(want, "go "+m+" build "+tags+"./...", "go "+m+" vet "+tags+"./...", "go "+m+" test "+tags+"-count=1 -run ^$ ./...")
+		want = append(want, "go "+m+" build -o /dev/null "+tags+"./...", "go "+m+" vet "+tags+"./...", "go "+m+" test "+tags+"-count=1 -run ^$ ./...")
 	}
 	log, _ := os.ReadFile(filepath.Join(dir, "log.calls"))
 	got := map[string]int{}
