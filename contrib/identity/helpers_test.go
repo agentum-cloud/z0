@@ -54,6 +54,14 @@ func adminURL() string {
 // newDB makes a database of its own with the table users and the schema identity, and returns a pool on it.
 func newDB(t *testing.T, tr pgx.QueryTracer) *pgxpool.Pool {
 	t.Helper()
+	return newDBAt(t, tr, "testdata/schema.sql", "")
+}
+
+// newDBAt is newDB with the schema file given and the migrations applied up to the file named last (inclusive; "" is all of them): a
+// database as an earlier release left it, for the tests of an upgrade (testdata/schema_before_digest.sql is the shape before the key digest
+// column).
+func newDBAt(t *testing.T, tr pgx.QueryTracer, schemaFile, last string) *pgxpool.Pool {
+	t.Helper()
 	ctx := context.Background()
 	admin, err := pgx.Connect(ctx, adminURL())
 	if err != nil {
@@ -83,7 +91,7 @@ func newDB(t *testing.T, tr pgx.QueryTracer) *pgxpool.Pool {
 		_, _ = admin.Exec(ctx, "DROP DATABASE "+name+" WITH (FORCE)")
 		_ = admin.Close(ctx)
 	})
-	schema, err := os.ReadFile("testdata/schema.sql") // what "z0 ddl" prints for User and APIKey
+	schema, err := os.ReadFile(schemaFile) // what "z0 ddl" prints for User and APIKey
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,6 +99,9 @@ func newDB(t *testing.T, tr pgx.QueryTracer) *pgxpool.Pool {
 	files, _ := filepath.Glob("migrations/*.sql")
 	sort.Strings(files)
 	for _, f := range files {
+		if last != "" && filepath.Base(f) > last {
+			break
+		}
 		mig, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)

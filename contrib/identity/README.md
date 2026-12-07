@@ -29,7 +29,7 @@ identity.password   (user_id uuid PRIMARY KEY REFERENCES public.users ON DELETE 
 identity.attempt    (id uuid PRIMARY KEY, key text, at timestamptz)   -- index (key, at)
 identity.token      (digest bytea PRIMARY KEY, id uuid UNIQUE, kind, family, actor uuid REFERENCES public.users ON DELETE CASCADE, scopes text[],
                      audience text[], auth_time, amr text[], created_at, expires_at, used_at, revoked_at)   -- index (family), (actor)
-identity.key_digest (digest bytea PRIMARY KEY, key_id uuid UNIQUE REFERENCES public.api_keys ON DELETE CASCADE, kind text NULL CHECK (kind IN ('agent','service')))
+                     (the digest of a key is not here: it is the column api_keys.digest, hex SHA-256, unique among the keys not deleted)
 identity.otp        (id_digest bytea PRIMARY KEY, code_digest bytea, user_id uuid NULL REFERENCES public.users ON DELETE CASCADE, email text,
                      purpose ('verify', 'reset', 'change'), attempts int, expires_at, used_at, signup bool, family uuid, created_at)
                                                                                                    -- partial index (user_id) WHERE used_at IS NULL
