@@ -530,6 +530,7 @@ func (l *logged) String() string {
 func TestADenyRowRefusesTheRevokeOfAGrantAndItIsLogged(t *testing.T) {
 	m, pool, a, b, _ := twoClients(t)
 	h := servedWithRows(t, m, "oauth_grant",
+		`{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}`,
 		`{"key":"no-end","when":{"field":"$request.action","eq":"delete"},"then":{"effect":"deny"}}`)
 	var out logged
 	old := slog.Default()
@@ -556,7 +557,7 @@ func TestADenyRowRefusesTheRevokeOfAGrantAndItIsLogged(t *testing.T) {
 	if !strings.Contains(out.String(), "refused a person to end a grant") {
 		t.Errorf("the refusal was not logged: %q", out.String())
 	}
-	if w := post(gb); w.Code != 403 || countWhere(t, pool, "oauth_grants", "actor::text = $1 AND revoked_at IS NULL", func() string { var u string; _ = pool.QueryRow(context.Background(), `SELECT actor FROM oauth_grants WHERE id = $1::uuid`, gb).Scan(&u); return u }()) != 2 {
+	if w := post(gb); w.Code != 403 || countWhere(t, pool, "oauth_grants", "revoked_at IS NULL") != 2 {
 		t.Errorf("the other grant: %d", w.Code)
 	}
 }
