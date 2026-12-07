@@ -125,9 +125,69 @@ func TestAHookThatRefusesOrPanicsOnTheActivateOfAPersonsCreate(t *testing.T) {
 	})
 }
 
+// ActImmKey has an Immutable label; ActMoveKey declares the move activate. Their Hooks, in the mode "label" and "status", change the label
+// and set the status back to pending on the activate.
+type ActImmKey struct{ Schema }
+
+type ActMoveKey struct{ Schema }
+
+func (ActImmKey) Fields() []Field {
+	return []Field{String("name"), String("label").Optional().Immutable(), String("token").Digest("p_"), String("hint").HintOf("token", 6)}
+}
+func (ActImmKey) Hook() Hook {
+	return func(_ context.Context, req Request, rec map[string]any) error {
+		hookMode.Lock()
+		defer hookMode.Unlock()
+		if hookMode.mode == "label" && req.Move == "activate" {
+			rec["label"] = "changed-by-activate"
+		}
+		return nil
+	}
+}
+
+func (ActMoveKey) Fields() []Field {
+	return []Field{String("name"), Enum("status").Values("pending", "active", "revoked").Default("pending").Strict(), String("token").Digest("p_"), String("hint").HintOf("token", 6)}
+}
+func (ActMoveKey) Moves() []Move { return StatusKey{}.Moves() }
+func (ActMoveKey) Hook() Hook {
+	return func(_ context.Context, req Request, rec map[string]any) error {
+		hookMode.Lock()
+		defer hookMode.Unlock()
+		if hookMode.mode == "status" && req.Move == "activate" {
+			rec["status"] = "revoked" // an edge no move declares
+		}
+		return nil
+	}
+}
+
+// refusedByTheActivate is a person's create the Hook ruins on the activate call (by mode): a 400 with code, no value, nothing stored.
+func refusedByTheActivate(t *testing.T, schema Interface, mode, path, body, code, table string) {
+	t.Helper()
+	digestAppOf(t, []Interface{schema}, func(t *testing.T, u string, store model.Store) {
+		setHookMode(t, mode, "")
+		c, got := send(t, "POST", u+path, body, "", person...)
+		if c != 400 || !strings.Contains(got, code) || strings.Contains(got, `"token"`) {
+			t.Errorf("%d %s, want 400 %s and no value", c, got, code)
+		}
+		if rows := storedRows(t, store, table); len(rows) != 0 {
+			t.Errorf("a refused create stored %v", rows)
+		}
+	})
+}
+
+// Go-must: an Immutable field the Hook changes on the activate call of a person's create is a 400 `immutable`, as on the route's activate.
+func TestAHookCannotChangeAnImmutableFieldOnTheActivateOfACreate(t *testing.T) {
+	refusedByTheActivate(t, ActImmKey{}, "label", "/act_imm_keys", `{"name":"a","label":"orig"}`, "immutable", "act_imm_key")
+}
+
+// Go-must: a status the Hook sets by an edge no move declares, on the activate call of a person's create, is a 400 `move_refused`.
+func TestAHookCannotMoveTheStatusOffTheActivateOfACreate(t *testing.T) {
+	refusedByTheActivate(t, ActMoveKey{}, "status", "/act_move_keys", `{"name":"a"}`, "move_refused", "act_move_key")
+}
+
 // The tables of these schemas let every request through (see digest_test.go).
 func init() {
-	for _, s := range []Interface{ActHookKey{}, CountRow{}} {
+	for _, s := range []Interface{ActHookKey{}, CountRow{}, ActImmKey{}, ActMoveKey{}} {
 		rowsOf[reflect.TypeOf(s)] = `[` + allowRow + `]`
 	}
 }

@@ -90,7 +90,10 @@ func activatedAtCreate(ctx context.Context, tx model.Tx, r model.Resource, d mod
 	rec, err = runHook(ctx, tx, r, req, rec)
 	if err == nil {
 		keepDigest(r, pending, rec) // the engine alone makes the digest and the hint
-		if err = checkMoves(ctx, r, pending, rec); err != nil {
+		if err = checkImmutable(r, pending, rec); err == nil {
+			err = checkMoves(ctx, r, pending, rec)
+		}
+		if err != nil {
 			return nil, false, err
 		}
 	}
