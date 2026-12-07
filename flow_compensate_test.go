@@ -379,7 +379,10 @@ func TestCompensateWithMoreThanAPageOfRows(t *testing.T) {
 			if code := w.move(run, "compensate"); code != 200 {
 				t.Fatalf("compensate: %d", code)
 			}
-			long("the refused undo is an incident", func() bool { r := w.run(run); return r["try"] == float64(n) && r["status"] == fl.RunIncident && r["planned"] == true })
+			long("the refused undo is an incident", func() bool {
+				r := w.run(run)
+				return r["try"] == float64(n) && r["status"] == fl.RunIncident && r["planned"] == true
+			})
 		}
 		allow()
 		if code := w.move(run, "compensate"); code != 200 {
@@ -613,7 +616,10 @@ func TestLateForwardAfterPlanRefused(t *testing.T) {
 			t.Fatalf("an undo key while the run runs: %d %s", code, b)
 		}
 		// a run that compensates with its plan, held at its first undo
-		eventually(t, "the step is done", func() bool { rows := w.stepRows(run, "a"); return len(rows) == 1 && rows[0]["status"] == fl.StepCompleted })
+		eventually(t, "the step is done", func() bool {
+			rows := w.stepRows(run, "a")
+			return len(rows) == 1 && rows[0]["status"] == fl.StepCompleted
+		})
 		w.move(run, "compensate")
 		select {
 		case <-held:
