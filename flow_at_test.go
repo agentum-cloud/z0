@@ -167,9 +167,9 @@ func TestNoPastOnActivate(t *testing.T) {
 		fid, vid := w.atSetup("future", atTrigger("due_at", ""))
 		old := w.invoice("due_at", time.Now().Add(-72*time.Hour), "")
 		w.atActivate(fid, vid)
+		w.patchInvoice(old, `{"note":"touched"}`) // written after the cursor (the instant of the activation), its date is before the activation
 		w.setNow(time.Now().Add(time.Hour))
 		w.fired(vid)
-		w.patchInvoice(old, `{"note":"touched"}`) // written after the cursor, its date is before the activation
 		w.setNow(time.Now().Add(2 * time.Hour))
 		w.fired(vid)
 		if got := w.keys(fid); len(got) != 0 {
