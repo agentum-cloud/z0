@@ -357,6 +357,7 @@ func cookieOnlyForTheSameOrigin(t *testing.T, pg bool) {
 		{"no fetch metadata (curl)", "GET", nil, 401, false},
 		{"Origin alone", "GET", evil, 401, false},
 		{"two Sec-Fetch-Site lines", "GET", []string{"Sec-Fetch-Site", "same-origin", "Sec-Fetch-Site", "same-origin"}, 401, false},
+		{"two Sec-Fetch-Site lines on a navigation", "GET", []string{"Sec-Fetch-Site", "cross-site", "Sec-Fetch-Site", "cross-site", "Sec-Fetch-Mode", "navigate"}, 303, false},
 		{"two Sec-Fetch-Mode lines", "GET", []string{"Sec-Fetch-Site", "cross-site", "Sec-Fetch-Mode", "navigate", "Sec-Fetch-Mode", "navigate"}, 401, false},
 		{"a value in another case", "GET", []string{"Sec-Fetch-Site", "Same-Origin"}, 401, false},
 	} {
