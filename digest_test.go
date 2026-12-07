@@ -144,6 +144,24 @@ func TestABodyThatNamesADigestIsRefused(t *testing.T) {
 	})
 }
 
+// Go-must: a PUT that omits the Digest field and its hint keeps both (they are server fields, never cleared by a replace) and shows no value.
+func TestAPutThatOmitsTheDigestKeepsIt(t *testing.T) {
+	digestApp(t, func(t *testing.T, u string, store model.Store) {
+		_, body := send(t, "POST", u+"/keys", `{"name":"a"}`, "", person...)
+		made := decode(t, body)
+		id, val := made["id"].(string), made["token"].(string)
+		before := storedRows(t, store, "key")[0]
+		c, got := send(t, "PUT", u+"/keys/"+id, `{"name":"b"}`, "", append(person, "If-Match", `"1"`)...)
+		if c != 200 || strings.Contains(got, val) || strings.Contains(got, `"token"`) || !strings.Contains(got, `"b"`) {
+			t.Fatalf("PUT: %d %s, want 200, the new name and no value", c, got)
+		}
+		after := storedRows(t, store, "key")[0]
+		if after["name"] != "b" || after["token"] != before["token"] || after["token"] != model.DigestHex(val) || after["hint"] != before["hint"] || after["hint"] != val[:6] {
+			t.Errorf("after the PUT %v, want the name changed and the digest %v and hint %v kept", after, before["token"], before["hint"])
+		}
+	})
+}
+
 // Go-must: a replay answers the kept answer, which shows no value; the idempotency row holds neither value nor digest.
 func TestAReplayOfADigestCreateNeverHoldsTheValue(t *testing.T) {
 	digestApp(t, func(t *testing.T, u string, store model.Store) {
