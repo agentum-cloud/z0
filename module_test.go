@@ -87,7 +87,7 @@ const (
 )
 
 // ModHooked: a note-like resource whose create Hook writes a ModGated ("gated") or a ModClosed ("closed") or refuses ("refuse"). ModGated has a
-// row for the module's handler alone, create only; ModClosed has a row for a person alone (the module has none), a third party's resource.
+// row for the module's handler alone, whatever the operation; ModClosed has a row for a person alone (the module has none), a third party's resource.
 type (
 	ModHooked struct{ Schema }
 	ModGated  struct{ Schema }
@@ -288,6 +288,39 @@ func TestAsModuleIsTheModulesOwnRequest(t *testing.T) {
 		if err := Do(ctx, auth, create("mod_rowed", map[string]any{})); err == nil || !strings.Contains(err.Error(), "cannot act here") {
 			t.Errorf("%s handle: %v, want a refusal", name, err)
 		}
+	}
+}
+
+// A module whose rows do not let it read a record is told what a person is told, the record is not there (ErrNotFound), and unlike a person
+// it is logged with the module, the resource and the operation, so its author learns the row is missing. A person's own not found is not logged.
+func TestAModuleThatMayNotReadARecordGetsNotFoundAndALogLine(t *testing.T) {
+	var logs syncBuffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	m, opt := WithModule("z0_mod")
+	a, _ := modApp(t, opt)
+	ctx := a.Context(t.Context())
+	var id string
+	if err := Do(ctx, As(Principal{Actor: "key", Kind: KindService}), func(tx Tx) error { // the one kind the rows of mod_bare admit
+		rec, err := tx.Create("mod_bare", map[string]any{})
+		id, _ = rec["id"].(string)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	update := func(tx Tx) error { _, err := tx.Update("mod_bare", id, map[string]any{"body": "x"}); return err }
+	if err := Do(ctx, As(ann), update); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a person with no row: %v, want ErrNotFound", err)
+	}
+	if strings.Contains(logs.String(), "module=") {
+		t.Errorf("a person's not found was logged as a module's: %s", logs.String())
+	}
+	if err := Do(ctx, AsModule(m), update); !errors.Is(err, ErrNotFound) || errors.Is(err, ErrForbidden) {
+		t.Errorf("the module with no row: %v, want ErrNotFound only", err)
+	}
+	if want := "module=z0_mod resource=mod_bare op=update"; !strings.Contains(logs.String(), want) {
+		t.Errorf("no log line with %q in %s", want, logs.String())
 	}
 }
 

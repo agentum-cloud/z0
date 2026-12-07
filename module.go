@@ -148,9 +148,15 @@ func (a *App) checkRows(ctx context.Context, m *moduleMark) error {
 	return errors.Join(append(missing, err)...)
 }
 
-// logRefused logs a write of a module that the rules refused: the resource, the operation and the module, never a record.
+// logRefused logs a write of a module that the rules refused, or that found no record (the record is absent, or the rows do not let the module
+// read it: the same answer, as a person is given): the resource, the operation and the module, never a record.
 func logRefused(ctx context.Context, resource, op string, err error) {
-	if h := model.InternalFrom(ctx); h != "" && errors.Is(err, ErrForbidden) {
+	h := model.InternalFrom(ctx)
+	switch {
+	case h == "":
+	case errors.Is(err, ErrForbidden):
 		slog.ErrorContext(ctx, "z0: a module's write was refused by the rules (is its row there?)", "module", h, "resource", resource, "op", op)
+	case errors.Is(err, ErrNotFound):
+		slog.WarnContext(ctx, "z0: a module's write found no record (absent, or its rows do not let the module read it: is its row there?)", "module", h, "resource", resource, "op", op)
 	}
 }
