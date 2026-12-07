@@ -254,8 +254,13 @@ func (r Resource) check() (ps []*Problem) {
 			ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q is HookSet but the resource has no Hook to give it a value", r.Name, f.Name))
 		}
 	}
-	digests := 0
+	digests, titles := 0, 0
 	for _, f := range r.Fields {
+		if f.Title {
+			if titles++; titles > 1 {
+				ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q is a second Title: a resource has at most one field that names its records", r.Name, f.Name))
+			}
+		}
 		if f.Digest {
 			digests++
 			if digests > 1 {

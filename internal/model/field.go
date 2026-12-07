@@ -82,6 +82,11 @@ type Field struct {
 	// Hint, on a String field, names the Digest field whose value's first MaxLength characters (at most MaxHint) z0 puts here when it makes the
 	// value. It is Optional (NULL while the record is pending), is never written by a client, and is no Secret.
 	Hint string
+	// Label is the name of the field in words for people (a form, a column head): "" for none, and the name of the field is all there is.
+	Label string
+	// Title says the field names a record of the resource to a person (a list row, a link, a choice): at most one field of a resource has it,
+	// and no Secret or JSON field.
+	Title bool
 }
 
 // ImmutableText is the sentence the OpenAPI description of an Immutable field ends with.
@@ -289,10 +294,14 @@ func (f Field) validateRules() error {
 }
 
 // jsonFault is the fault of a JSON field that something else it declares would break: no list filters on its members, and a default
-// value is a shape a Hook checks.
+// value is a shape a Hook checks; and no JSON value names a record, so a JSON field is no Title.
 func (f Field) jsonFault() error {
-	if f.Type == JSON && (f.Filter || f.Default != nil) {
+	switch {
+	case f.Type != JSON:
+	case f.Filter || f.Default != nil:
 		return fmt.Errorf("a JSON field cannot be Filter or have a Default: a Hook checks its shape, and no list filters on its members")
+	case f.Title:
+		return fmt.Errorf("a Title field cannot be Secret or JSON: no answer holds a Secret, and a JSON value names nothing")
 	}
 	return nil
 }
@@ -342,6 +351,8 @@ func (f Field) secretFault() error {
 		return fmt.Errorf("a Secret field cannot be Immutable: the refusal of a changed value would say whether a guess is right")
 	case f.Type == Ref:
 		return fmt.Errorf("a Secret field cannot be a Ref: an edge is followed by an expand and a join")
+	case f.Title:
+		return fmt.Errorf("a Title field cannot be Secret or JSON: no answer holds a Secret, and a JSON value names nothing")
 	}
 	return nil
 }
@@ -370,6 +381,18 @@ func JSONSchema(f Field, patch bool) map[string]any {
 	}
 	if f.Max != nil {
 		c["maximum"] = *f.Max
+	}
+	if f.Label != "" {
+		c["title"] = f.Label
+	}
+	if f.Strict {
+		c["x-z0-strict"] = true
+	}
+	if f.Title {
+		c["x-z0-title"] = true
+	}
+	if f.Type == File {
+		c["x-z0-max-size"], c["x-z0-accept"] = f.MaxSize, slices.Clone(f.Accept)
 	}
 	if f.Comment != "" { // the author's words first; a type that describes its form keeps that in brackets
 		if d, ok := c["description"].(string); ok {

@@ -90,6 +90,9 @@ func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFiel
 		if op.Move != nil && op.Body == model.BodyMove {
 			c["fields"] = h.moveFields(req, *op.Move)
 		}
+		if op.Move != nil && op.Move.Field != "" { // the field the move changes: the one _fields marks strict
+			c["move_field"] = op.Move.Field
+		}
 		if op.Version {
 			c["headers"] = map[string]any{"If-Match": etagOf(model.Version(rec), true)}
 		}

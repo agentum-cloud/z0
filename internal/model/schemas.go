@@ -110,7 +110,8 @@ func MoveSchema(r Resource, m Move) map[string]any {
 }
 
 // FieldDocs is the _fields of a resource, in the order they were declared. What each says is read from the schema of the field, so
-// OpenAPI and this have one source. An edge's field says where its choices are: options {href, value}, the href from the root of the
+// OpenAPI and this have one source; each of strict, precision and scale (a Decimal), accept and maxSize (a File), label and title is there
+// exactly when the field declares it. An edge's field says where its choices are: options {href, value}, the href from the root of the
 // service; plurals gives the plural of each resource by name.
 func FieldDocs(r Resource, plurals map[string]string) []map[string]any {
 	out := make([]map[string]any, 0, len(r.Fields))
@@ -134,6 +135,21 @@ func FieldDocs(r Resource, plurals map[string]string) []map[string]any {
 		}
 		if f.Immutable {
 			d["immutable"] = true
+		}
+		if f.Strict { // changed only by the moves that name it (see Move.Field)
+			d["strict"] = true
+		}
+		if f.Type == Decimal {
+			d["precision"], d["scale"] = f.Precision, f.Scale
+		}
+		if f.Type == File {
+			d["accept"], d["maxSize"] = slices.Clone(f.Accept), f.MaxSize
+		}
+		if f.Label != "" {
+			d["label"] = f.Label
+		}
+		if f.Title {
+			d["title"] = true
 		}
 		if f.Type == Ref {
 			d["options"] = map[string]any{"href": "/" + plurals[f.Target], "value": "id"}

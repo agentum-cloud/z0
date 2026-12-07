@@ -155,7 +155,8 @@ func decimalShape(f Field) map[string]any {
 	if f.Scale > 0 {
 		pat += `(\.[0-9]{1,` + strconv.Itoa(f.Scale) + `})?`
 	}
-	return map[string]any{"pattern": pat + "$", "description": fmt.Sprintf("a decimal with at most %d digits, %d after the point; written with exactly %d", f.Precision, f.Scale, f.Scale)}
+	return map[string]any{"pattern": pat + "$", "x-z0-precision": f.Precision, "x-z0-scale": f.Scale,
+		"description": fmt.Sprintf("a decimal with at most %d digits, %d after the point; written with exactly %d", f.Precision, f.Scale, f.Scale)}
 }
 
 // IP and CIDR: net/netip. A value with a zone is no IP, and a CIDR with host bits set is refused the way

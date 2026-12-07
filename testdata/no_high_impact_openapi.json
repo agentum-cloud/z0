@@ -509,7 +509,8 @@
               "retired",
               "discarded"
             ],
-            "type": "string"
+            "type": "string",
+            "x-z0-strict": true
           },
           "table": {
             "description": "The table: hit, inputs, outputs, default, rows. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
@@ -596,7 +597,8 @@
               "retired",
               "discarded"
             ],
-            "type": "string"
+            "type": "string",
+            "x-z0-strict": true
           },
           "table": {
             "description": "The table: hit, inputs, outputs, default, rows. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
@@ -660,7 +662,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "x-z0-strict": true
           },
           "table": {
             "description": "The table: hit, inputs, outputs, default, rows. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
@@ -1620,7 +1623,8 @@
               "retired",
               "discarded"
             ],
-            "type": "string"
+            "type": "string",
+            "x-z0-strict": true
           },
           "trigger_type": {
             "description": "The operation event the definition is triggered by, \u003cresource\u003e.\u003cop|move\u003e; written by the save, never by a client.",
@@ -1708,7 +1712,8 @@
               "retired",
               "discarded"
             ],
-            "type": "string"
+            "type": "string",
+            "x-z0-strict": true
           },
           "trigger_type": {
             "description": "The operation event the definition is triggered by, \u003cresource\u003e.\u003cop|move\u003e; written by the save, never by a client.",
@@ -1773,7 +1778,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "x-z0-strict": true
           },
           "trigger_type": {
             "description": "The operation event the definition is triggered by, \u003cresource\u003e.\u003cop|move\u003e; written by the save, never by a client.",

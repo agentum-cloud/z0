@@ -54,21 +54,22 @@ func ResourceName(s Interface) string {
 //
 // Experimental: see docs/stability.md.
 type Operation struct {
-	Resource   string   `json:"resource,omitempty"` // the resource's name ("order"), "" for batch
-	Name       string   `json:"name"`               // "update", "approve"; with the resource, the key "order.update"
-	ID         string   `json:"id"`                 // the operationId of OpenAPI
-	Method     string   `json:"method"`             // "GET"
-	Path       string   `json:"path"`               // "/orders/{id}/approve"
-	Effect     Effect   `json:"effect"`             // read, write or high_impact
-	Op         Op       `json:"op,omitempty"`       // what the rule of the resource is asked for it; "" for batch and an upload
-	Result     Result   `json:"result"`             // what a success answers with
-	Scope      string   `json:"scope,omitempty"`    // the scope a token needs ("orders:approve"), "" for batch, which needs those of its operations
-	From       []string `json:"from,omitempty"`     // of a move: the values of its field it starts from, empty for a move from any value
-	To         string   `json:"to,omitempty"`       // of a move: the value it ends in, "" when the body chooses it
-	Input      []string `json:"input,omitempty"`    // of a move: the fields its body may set
-	Idempotent bool     `json:"idempotent"`         // takes an Idempotency-Key
-	IfMatch    bool     `json:"if_match"`           // takes an If-Match
-	Errors     []string `json:"errors"`             // the codes of the problem documents it can answer, sorted
+	Resource   string   `json:"resource,omitempty"`   // the resource's name ("order"), "" for batch
+	Name       string   `json:"name"`                 // "update", "approve"; with the resource, the key "order.update"
+	ID         string   `json:"id"`                   // the operationId of OpenAPI
+	Method     string   `json:"method"`               // "GET"
+	Path       string   `json:"path"`                 // "/orders/{id}/approve"
+	Effect     Effect   `json:"effect"`               // read, write or high_impact
+	Op         Op       `json:"op,omitempty"`         // what the rule of the resource is asked for it; "" for batch and an upload
+	Result     Result   `json:"result"`               // what a success answers with
+	Scope      string   `json:"scope,omitempty"`      // the scope a token needs ("orders:approve"), "" for batch, which needs those of its operations
+	From       []string `json:"from,omitempty"`       // of a move: the values of its field it starts from, empty for a move from any value
+	To         string   `json:"to,omitempty"`         // of a move: the value it ends in, "" when the body chooses it
+	Input      []string `json:"input,omitempty"`      // of a move: the fields its body may set
+	MoveField  string   `json:"move_field,omitempty"` // of a move: the Enum field it changes
+	Idempotent bool     `json:"idempotent"`           // takes an Idempotency-Key
+	IfMatch    bool     `json:"if_match"`             // takes an If-Match
+	Errors     []string `json:"errors"`               // the codes of the problem documents it can answer, sorted
 
 	Label        string          `json:"label"`                   // the row's summary in words ("Approve order")
 	Description  string          `json:"description,omitempty"`   // of a move, its Comment, else the resource's Comment, else ""
@@ -83,19 +84,26 @@ type Operation struct {
 //
 // Experimental: see docs/stability.md.
 type FormField struct {
-	Name        string `json:"name"`
-	Type        string `json:"type"`
-	Required    bool   `json:"required,omitempty"`
-	Default     any    `json:"default,omitempty"`
-	Options     any    `json:"options,omitempty"` // an Enum's values, or {"href", "value"} for the choices of an edge
-	MinLength   *int   `json:"minLength,omitempty"`
-	MaxLength   *int   `json:"maxLength,omitempty"`
-	Minimum     any    `json:"minimum,omitempty"`
-	Maximum     any    `json:"maximum,omitempty"`
-	WriteOnly   bool   `json:"writeOnly,omitempty"`
-	ReadOnly    bool   `json:"readOnly,omitempty"`
-	Immutable   bool   `json:"immutable,omitempty"`
-	Description string `json:"description,omitempty"`
+	Name        string   `json:"name"`
+	Type        string   `json:"type"`
+	Required    bool     `json:"required,omitempty"`
+	Default     any      `json:"default,omitempty"`
+	Options     any      `json:"options,omitempty"` // an Enum's values, or {"href", "value"} for the choices of an edge
+	MinLength   *int     `json:"minLength,omitempty"`
+	MaxLength   *int     `json:"maxLength,omitempty"`
+	Minimum     any      `json:"minimum,omitempty"`
+	Maximum     any      `json:"maximum,omitempty"`
+	WriteOnly   bool     `json:"writeOnly,omitempty"`
+	ReadOnly    bool     `json:"readOnly,omitempty"`
+	Immutable   bool     `json:"immutable,omitempty"`
+	Description string   `json:"description,omitempty"`
+	Strict      bool     `json:"strict,omitempty"`    // an Enum that changes only by the moves that name it
+	Precision   int      `json:"precision,omitempty"` // of a Decimal: the digits in all
+	Scale       *int     `json:"scale,omitempty"`     // of a Decimal: the digits after the point, 0 included
+	Accept      []string `json:"accept,omitempty"`    // of a File: the media types it takes
+	MaxSize     int64    `json:"maxSize,omitempty"`   // of a File: the most bytes
+	Label       string   `json:"label,omitempty"`     // the name of the field in words for people
+	Title       bool     `json:"title,omitempty"`     // the field that names a record of the resource
 }
 
 // Operations lists every operation of schemas, the batch included, ordered by path and method as the OpenAPI description lists
@@ -141,7 +149,7 @@ func publicOperation(r *model.Resource, path string, o model.Operation, n rest.N
 		op.Resource, op.Group, op.Description = r.Name, r.Name, r.Comment
 	}
 	if o.Move != nil {
-		op.Input = slices.Clone(o.Move.Input)
+		op.Input, op.MoveField = slices.Clone(o.Move.Input), o.Move.Field
 		if o.Move.Comment != "" {
 			op.Description = o.Move.Comment
 		}

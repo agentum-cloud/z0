@@ -193,6 +193,8 @@ func (b *FieldBuilder) Immutable() *FieldBuilder
 
 func (b *FieldBuilder) Info() FieldInfo
 
+func (b *FieldBuilder) Label(text string) *FieldBuilder
+
 func (b *FieldBuilder) Max(n int64) *FieldBuilder
 
 func (b *FieldBuilder) MaxLen(n int) *FieldBuilder
@@ -210,6 +212,8 @@ func (b *FieldBuilder) Secret() *FieldBuilder
 func (b *FieldBuilder) Sort() *FieldBuilder
 
 func (b *FieldBuilder) Strict() *FieldBuilder
+
+func (b *FieldBuilder) Title() *FieldBuilder
 
 func (b *FieldBuilder) Unique() *FieldBuilder
 
@@ -237,19 +241,26 @@ func File(name string) *FieldBuilder
 type Filter = model.Cond
 
 type FormField struct {
-	Name        string `json:"name"`
-	Type        string `json:"type"`
-	Required    bool   `json:"required,omitempty"`
-	Default     any    `json:"default,omitempty"`
-	Options     any    `json:"options,omitempty"`
-	MinLength   *int   `json:"minLength,omitempty"`
-	MaxLength   *int   `json:"maxLength,omitempty"`
-	Minimum     any    `json:"minimum,omitempty"`
-	Maximum     any    `json:"maximum,omitempty"`
-	WriteOnly   bool   `json:"writeOnly,omitempty"`
-	ReadOnly    bool   `json:"readOnly,omitempty"`
-	Immutable   bool   `json:"immutable,omitempty"`
-	Description string `json:"description,omitempty"`
+	Name        string   `json:"name"`
+	Type        string   `json:"type"`
+	Required    bool     `json:"required,omitempty"`
+	Default     any      `json:"default,omitempty"`
+	Options     any      `json:"options,omitempty"`
+	MinLength   *int     `json:"minLength,omitempty"`
+	MaxLength   *int     `json:"maxLength,omitempty"`
+	Minimum     any      `json:"minimum,omitempty"`
+	Maximum     any      `json:"maximum,omitempty"`
+	WriteOnly   bool     `json:"writeOnly,omitempty"`
+	ReadOnly    bool     `json:"readOnly,omitempty"`
+	Immutable   bool     `json:"immutable,omitempty"`
+	Description string   `json:"description,omitempty"`
+	Strict      bool     `json:"strict,omitempty"`
+	Precision   int      `json:"precision,omitempty"`
+	Scale       *int     `json:"scale,omitempty"`
+	Accept      []string `json:"accept,omitempty"`
+	MaxSize     int64    `json:"maxSize,omitempty"`
+	Label       string   `json:"label,omitempty"`
+	Title       bool     `json:"title,omitempty"`
 }
 
 func Gt(field string, v any) Filter
@@ -378,6 +389,7 @@ type Operation struct {
 	From       []string `json:"from,omitempty"`
 	To         string   `json:"to,omitempty"`
 	Input      []string `json:"input,omitempty"`
+	MoveField  string   `json:"move_field,omitempty"`
 	Idempotent bool     `json:"idempotent"`
 	IfMatch    bool     `json:"if_match"`
 	Errors     []string `json:"errors"`

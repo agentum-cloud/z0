@@ -214,6 +214,22 @@ func (b *FieldBuilder) Comment(text string) *FieldBuilder {
 	return b
 }
 
+// Label names the field in words for people: a form, a column head. It is the label of the field in the hypermedia API (_fields) and the
+// catalogue, and the title of its schema in OpenAPI; the name of the field stays the key. It is an error of the schema when empty.
+// Experimental.
+func (b *FieldBuilder) Label(text string) *FieldBuilder {
+	if strings.TrimSpace(text) == "" {
+		b.err = errors.New("the Label is empty")
+	}
+	b.f.Label = text
+	return b
+}
+
+// Title makes the field the one that names a record of the resource to a person: a list row, a link, a choice. It is marked title in the
+// _fields of the hypermedia API and in the catalogue. A resource has at most one Title field, and a Secret or [JSON] field cannot be it:
+// both are errors of the schema. Experimental.
+func (b *FieldBuilder) Title() *FieldBuilder { b.f.Title = true; return b }
+
 // Immutable lets a create set the field and no later write change it: a replace or a patch that ends with another value of it
 // (a hook's change counts) answers 400 invalid_record, and one that repeats the value or, in a patch, leaves it out is fine.
 func (b *FieldBuilder) Immutable() *FieldBuilder { b.f.Immutable = true; return b }
