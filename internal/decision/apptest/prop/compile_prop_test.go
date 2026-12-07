@@ -40,10 +40,11 @@ var kinds = map[string]z0.Kind{"ann": z0.KindPerson, "bob": z0.KindPerson, "cat"
 // Two worlds on the one store kind: w holds the 24 seeded records and is only read (a list is compared with Eval on all of them, whole);
 // ww is where the writes make and delete records of their own. The draws of rng go in the same order as when the two were one.
 func propAgrees(t *testing.T, store string, trials int) {
+	t.Parallel() // the worlds are the test's own: an app, a pool and a database each
 	const seed = 20261202
 	at := func(trial int) string { return fmt.Sprintf("[%s seed %d,%d trial %d]", store, seed, trials, trial) } // where a failure happened
-	w := apptest.NewWorld(t, store)
-	ww := apptest.NewWorld(t, store)
+	w := apptest.NewPooledWorld(t, store)
+	ww := apptest.NewPooledWorld(t, store)
 	rng := rand.New(rand.NewPCG(seed, uint64(trials)))
 	creators, bodies := apptest.RandomRecords(rng, 24)
 	w.Seed(creators, bodies)
