@@ -285,6 +285,7 @@ func TestAtScanIsMasked(t *testing.T) {
 		rows := `[{"key":"hide","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"note","eq":"secret"}]},"then":{"effect":"deny"}},` +
 			`{"key":"flows","when":{"all":[{"field":"$actor.id","in":["` + byAmount + `","` + byNote + `"]},{"field":"$request.action","in":["get","list"]}]},` +
 			`"then":{"effect":"allow","fields":["note","due_at","due_date"]}},` +
+			`{"key":"internal","when":{"field":"$request.internal","eq":true},"then":{"effect":"allow"}},` + // what the scan must not be: the engine's own bookkeeping
 			`{"key":"people","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"allow"}}]`
 		doc := tableOf(rows)
 		doc["outputs"] = []any{map[string]any{"name": "effect", "values": []string{"deny", "allow"}}, map[string]any{"name": "fields", "type": "list"}}
