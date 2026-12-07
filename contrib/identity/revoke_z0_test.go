@@ -42,7 +42,7 @@ type leaving struct {
 
 func newLeaving(t *testing.T) *leaving {
 	t.Helper()
-	return newLeavingOn(t, ownSeed(noteTable, tableOf("oauth_grant", "", ownGrants)))
+	return newLeavingOn(t, ownSeed(noteTable, tableOf("oauth_grant", "", ownGrants, moduleEndsGrants)))
 }
 
 // newLeavingOn is newLeaving with the app's own options (its tables).
@@ -73,7 +73,7 @@ func newLeavingOn(t *testing.T, opts []z0.Option) *leaving {
 func (l *leaving) rows(t *testing.T, adminKeys, adminGrants string) {
 	t.Helper()
 	keys := []string{ownKeyReads, ownKeyWrites, personMints, loginRequiredRow, adminRow("admin-reads", l.bob, `"get","list"`)}
-	grants := []string{ownGrants, adminRow("admin-reads", l.bob, `"get","list"`)}
+	grants := []string{ownGrants, moduleEndsGrants, adminRow("admin-reads", l.bob, `"get","list"`)}
 	if adminKeys != "" {
 		keys = append(keys, adminRow("admin-ends", l.bob, adminKeys))
 	}

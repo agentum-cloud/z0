@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -97,35 +98,60 @@ func liveGrants(ctx context.Context, tx pgx.Tx, actor, clientID, grantID string)
 	return ids, rows.Err()
 }
 
-// withdraw ends the grants of a person, found by their client (clientID) or by the id (grantID: the connected applications), with every token hanging
-// on them, in ONE transaction: a redemption or a refresh racing it conflicts and runs again. found is false for a grant that is another person's,
-// unknown or already ended, and for a call that names neither key (it would end them all: no caller means that). The person is the actor as a
-// person, judged by the rows of oauth_grant as their own delete; ctx is the one of the app (a request's, or App.Context's).
-func (m *Module) withdraw(ctx context.Context, actor, clientID, grantID string) (found bool, err error) {
-	return m.withdrawIf(ctx, z0.Principal{Actor: actor, Kind: z0.KindPerson}, clientID, grantID, nil)
-}
-
 // errTokenGone is the answer of a gate that found the caller's own token ended.
 var errTokenGone = errors.New("identity: the caller's token has ended")
 
-// withdrawIf is withdraw as the person who (their kind, scopes and claims are what the rows are asked with), with a gate run first in the same
-// transaction (the connected applications check there that the caller's token is still live, so a logout that commits before this one stops it): a
-// gate that says no is errTokenGone and ends nothing. The ending is ONE z0.Do as who: each live grant the keys match is deleted by the engine (its
-// Hook, the rows of oauth_grant, the outbox row of the delete), and the trigger identity.grant_ended revokes every token hanging on it in the same
-// statement (the codes included: a code in flight is refused at its redemption by the grant it reads), the one place that does. A refusal of the rows
-// matches z0.ErrForbidden, ends nothing and is logged; so is a row that hides the grant from the person (found is false: the 404 of an unknown id).
+// withdrawIf ends the grants of a person, found by their client (clientID) or by the id (grantID: the connected applications), with every token
+// hanging on them, in ONE transaction (a redemption or a refresh racing it conflicts and runs again), as the person who: their kind, scopes and
+// claims are what the rows of oauth_grant are asked with, as their own delete. found is false for a grant that is another person's, unknown or
+// already ended, and for a call that names neither key (it would end them all: no caller means that). A gate runs first in the same transaction
+// (the connected applications check there that the caller's token is still live, so a logout that commits before this one stops it): a gate that
+// says no is errTokenGone and ends nothing. A refusal of the rows matches z0.ErrForbidden, ends nothing and is logged; so is a row that hides
+// the grant from the person (found is false: the 404 of an unknown id, a person is not told of a grant they may not see). This is the person's
+// own path: a revocation no end user acts in is revokeAs the module.
 func (m *Module) withdrawIf(ctx context.Context, who z0.Principal, clientID, grantID string, gate func(context.Context, pgx.Tx) (bool, error)) (found bool, err error) {
+	found, err = endGrants(ctx, z0.As(who), who.Actor, clientID, grantID, gate)
+	switch {
+	case errors.Is(err, z0.ErrForbidden):
+		slog.Warn("identity: the rows of oauth_grant refused a person to end a grant of theirs", "resource", "oauth_grant", "op", z0.OpDelete)
+	case errors.Is(err, z0.ErrNotFound): // a grant the rows do not let the person read is not theirs to see: the same answer as an unknown id
+		slog.Warn("identity: the rows of oauth_grant hide a grant of a person from them, so it was not ended", "resource", "oauth_grant", "op", z0.OpDelete)
+		return false, nil
+	}
+	return found, err
+}
+
+// revokeAs ends the grants of actor for a client as the module itself (z0.AsModule): no end user acts, so no person's rows decide, and the
+// module's own row for oauth_grant does. A refusal or a grant the rows hide is an error to the caller, never found false: the grant and its
+// tokens are still live and the caller must know. The error matches z0.ErrForbidden or z0.ErrNotFound and is logged (the refusal by z0 itself,
+// naming the module).
+func (m *Module) revokeAs(ctx context.Context, actor, clientID string) (found bool, err error) {
+	found, err = endGrants(ctx, z0.AsModule(m.self), actor, clientID, "", nil)
+	if err != nil {
+		if errors.Is(err, z0.ErrNotFound) { // z0 logs a refusal; a row that hides the grant from the module is told here
+			slog.Error("identity: the rows of oauth_grant hide a grant from the module, so it was not ended", "module", moduleName, "resource", "oauth_grant", "op", z0.OpDelete)
+		}
+		return false, fmt.Errorf("identity: the grants for the client were NOT ended, they and their tokens are still live: %w", err)
+	}
+	return found, nil
+}
+
+// endGrants is the ending itself, ONE z0.Do as auth: each live grant of actor the keys match is deleted by the engine (its Hook, the rows of
+// oauth_grant, the outbox row of the delete), and the trigger identity.grant_ended revokes every token hanging on it in the same statement (the
+// codes included: a code in flight is refused at its redemption by the grant it reads), the one place that does. With neither key it ends
+// nothing. The engine's answers come back as they are (z0.ErrForbidden, z0.ErrNotFound): what each caller makes of them is its own.
+func endGrants(ctx context.Context, auth z0.Authority, actor, clientID, grantID string, gate func(context.Context, pgx.Tx) (bool, error)) (found bool, err error) {
 	if clientID == "" && grantID == "" {
 		return false, nil
 	}
-	err = z0.Do(ctx, z0.As(who), func(tx z0.Tx) error {
+	err = z0.Do(ctx, auth, func(tx z0.Tx) error {
 		found = false
 		if gate != nil {
 			if ok, e := gate(ctx, tx.SQL()); e != nil || !ok {
 				return cmp.Or(e, errTokenGone)
 			}
 		}
-		ids, e := liveGrants(ctx, tx.SQL(), who.Actor, clientID, grantID)
+		ids, e := liveGrants(ctx, tx.SQL(), actor, clientID, grantID)
 		for _, id := range ids {
 			if _, e = tx.Delete("oauth_grant", id); e != nil {
 				break
@@ -134,13 +160,6 @@ func (m *Module) withdrawIf(ctx context.Context, who z0.Principal, clientID, gra
 		found = e == nil && len(ids) > 0
 		return e
 	})
-	switch {
-	case errors.Is(err, z0.ErrForbidden):
-		slog.Warn("identity: the rows of oauth_grant refused a person to end a grant of theirs", "resource", "oauth_grant", "op", z0.OpDelete)
-	case errors.Is(err, z0.ErrNotFound): // a grant the rows do not let the person read is not theirs to see: the same answer as an unknown id
-		slog.Warn("identity: the rows of oauth_grant hide a grant of a person from them, so it was not ended", "resource", "oauth_grant", "op", z0.OpDelete)
-		return false, nil
-	}
 	return found, err
 }
 

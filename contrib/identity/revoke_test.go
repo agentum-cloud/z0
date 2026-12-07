@@ -51,6 +51,11 @@ func basic(id, secret string) []string {
 	return []string{"Authorization", "Basic " + base64.StdEncoding.EncodeToString([]byte(url.QueryEscape(id)+":"+url.QueryEscape(secret)))}
 }
 
+// personWithdraw is the person's own ending of grants (DELETE /apps, /account/revoke): the person actor, no gate.
+func personWithdraw(ctx context.Context, m *Module, actor, clientID, grantID string) (bool, error) {
+	return m.withdrawIf(ctx, z0.Principal{Actor: actor, Kind: z0.KindPerson}, clientID, grantID, nil)
+}
+
 // revokeAt is POST /revoke with the form and headers; it answers the recorder.
 func revokeAt(m *Module, form url.Values, hdr ...string) *httptest.ResponseRecorder {
 	return revokeFrom(m, "192.0.2.1:1234", form, hdr...)
@@ -470,7 +475,7 @@ func TestAGrantIsEndedByItsOwnerOnly(t *testing.T) {
 	var gid string
 	_ = pool.QueryRow(context.Background(), `SELECT id::text FROM oauth_grants WHERE client_id = $1`, a.id).Scan(&gid)
 	ctx := appCtx(m)
-	if found, err := m.withdraw(ctx, bob, "", gid); found || err != nil || countWhere(t, pool, "oauth_grants", "id = $1::uuid AND revoked_at IS NULL", gid) != 1 {
+	if found, err := personWithdraw(ctx, m, bob, "", gid); found || err != nil || countWhere(t, pool, "oauth_grants", "id = $1::uuid AND revoked_at IS NULL", gid) != 1 {
 		t.Fatalf("another person ends the grant: %v %v", found, err)
 	}
 	if found, err := m.RevokeGrant(ctx, bob, a.id); found || err != nil {
@@ -481,7 +486,7 @@ func TestAGrantIsEndedByItsOwnerOnly(t *testing.T) {
 	if found, err := m.RevokeGrant(ctx, ann, ""); found || err != nil {
 		t.Errorf("RevokeGrant with no client: %v %v", found, err)
 	}
-	if found, err := m.withdraw(ctx, ann, "", gid); !found || err != nil || countWhere(t, pool, "identity.token", "grant_id = $1::uuid AND revoked_at IS NULL", gid) != 0 {
+	if found, err := personWithdraw(ctx, m, ann, "", gid); !found || err != nil || countWhere(t, pool, "identity.token", "grant_id = $1::uuid AND revoked_at IS NULL", gid) != 0 {
 		t.Errorf("the owner: %v %v", found, err)
 	}
 	// RevokeGrant finds the grant by its client
@@ -531,7 +536,7 @@ func TestADenyRowRefusesTheRevokeOfAGrantAndItIsLogged(t *testing.T) {
 	m, pool, a, b, _ := twoClients(t)
 	h := servedWithRows(t, m, "oauth_grant",
 		`{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}`,
-		`{"key":"no-end","when":{"field":"$request.action","eq":"delete"},"then":{"effect":"deny"}}`)
+		`{"key":"no-end","when":{"all":[{"field":"$request.action","eq":"delete"},{"field":"$request.handler","ne":"z0_identity"}]},"then":{"effect":"deny"}}`) // the person's, not the module's
 	var out logged
 	old := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&out, nil)))
@@ -650,7 +655,7 @@ func TestAGrantEndedWhileACodeIsInFlightIssuesNothing_Spec_v21_4_3_1(t *testing.
 	}
 	var gid, ann string
 	_ = pool.QueryRow(context.Background(), `SELECT id::text, actor FROM oauth_grants WHERE client_id = $1`, a.id).Scan(&gid, &ann)
-	if found, err := m.withdraw(appCtx(m), ann, "", gid); !found || err != nil {
+	if found, err := personWithdraw(appCtx(m), m, ann, "", gid); !found || err != nil {
 		t.Fatalf("withdraw: %v %v", found, err)
 	}
 	if st, out, _ := ag.token(exchange(code, v, a)); st != 400 || out["error"] != "invalid_grant" {
@@ -669,7 +674,7 @@ func TestWithdrawWithNoKeyEndsNothing(t *testing.T) {
 	accB, _ := issuedTo(t, m, b, "ann@example.com")
 	var ann string
 	_ = pool.QueryRow(context.Background(), `SELECT id::text FROM users WHERE email = 'ann@example.com'`).Scan(&ann)
-	if found, err := m.withdraw(appCtx(m), ann, "", ""); found || err != nil {
+	if found, err := personWithdraw(appCtx(m), m, ann, "", ""); found || err != nil {
 		t.Errorf("no key: %v %v", found, err)
 	}
 	if n := countWhere(t, pool, "oauth_grants", "actor::text = $1 AND revoked_at IS NULL", ann); n != 2 || !live(t, m, accA) || !live(t, m, accB) {

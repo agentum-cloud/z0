@@ -71,6 +71,8 @@ type Module struct {
 	pad       func(context.Context, pgx.Tx, z0.Request) error       // z0.PadWrote: what a sign-up of a taken address does in place of the write (used only when wrote is not nil)
 	bg        context.Context                                       // ends at Close: the context of a Sender call
 	slots     chan struct{}                                         // the Sender calls in flight
+	self      z0.Module                                             // the handle of z0.WithModule: the module's writes as itself (z0.AsModule(m.self)); selfOpt registers it
+	selfOpt   z0.Option
 }
 
 // New checks that the tables exist in the database of pool (the table users and the schema identity: see [Migrations]) and
@@ -137,6 +139,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	}
 	m := &Module{pool: pool, cfg: cfg, opt: opt, life: newLifetimes(opt), keys: newKeySettings(opt), thrSet: newThrottleSettings(), acct: newAccountSettings(cfg, opt), prov: newProviderSettings(), reg: newRegistrationSettings(), fetch: newFetcher(), cimdSlots: make(chan struct{}, 8), consent: allowedConsent{}, allowed: z0.Allowed, wrote: z0.Wrote, pad: z0.PadWrote, hash: newHasher(), slots: make(chan struct{}, mailSlots)}
 	m.thr = &throttle{m: m}
+	m.self, m.selfOpt = z0.WithModule(moduleName, m.needs()...)
 	dummy, err := m.hash.make(ctx, "dummy password never matched")
 	if err != nil {
 		return nil, err
@@ -179,6 +182,16 @@ func (m *Module) Resources() []z0.Interface {
 	return []z0.Interface{User{}, APIKey{}, Session{}}
 }
 
+// needs are the writes the module makes as itself, each of which the app must have a row for $request.handler = z0_identity (the start of the
+// app refuses naming the missing one; docs/identity.md "The rows the module needs"). The writes of the module as itself move here one by one
+// (G1 M1 to M6), each with its Need.
+func (m *Module) needs() []z0.Need {
+	if !m.provider() {
+		return nil // the grants are the provider's
+	}
+	return []z0.Need{{Resource: "oauth_grant", Op: z0.OpDelete}} // RevokeGrant: the operator or the host ends a grant, no end user acting
+}
+
 // Options are what the application passes to z0.New or z0.Run for the routes (and the settings of the token lifetimes, and the lookup of `init --owner`: an address
 // is the verified user, made when there is none): z0.WithPublic and z0.WithDocs for the routes that need
 // no token, and z0.WithMiddleware for POST {Prefix}/keys, /password and /email, GET {Prefix}/sessions and DELETE {Prefix}/sessions/{id} and the routes of {Prefix}/mfa, which need one (so they are not in the OpenAPI document, which
@@ -198,8 +211,7 @@ func (m *Module) options() []z0.Option {
 	if m.provider() {
 		clientAuth = append(clientAuth, tokenPath, revokePath, introspectPath)
 	}
-	_, self := z0.WithModule(moduleName) // ponytail: no Need yet: the writes of the module as itself move here one by one (G1 M1 to M6), each with its row
-	return []z0.Option{self, z0.WithOwnerLookup(m.ownerLookup), z0.WithCrossOrigin(cross...), z0.WithPublic(m.Public(), m.PublicPaths()...), z0.WithPublicAuthorization(clientAuth...), z0.WithLoginMethods(loginMethods...), z0.WithDocs(m.docs()), z0.WithMiddleware(m.bearerRoutes), z0.WithSettings(slices.Concat(m.life.all(), []z0.AnySetting{m.keys.maxAge, m.keys.retired}, m.thrSet.all(), m.acct.all(), m.prov.all(), m.reg.all())...)}
+	return []z0.Option{m.selfOpt, z0.WithOwnerLookup(m.ownerLookup), z0.WithCrossOrigin(cross...), z0.WithPublic(m.Public(), m.PublicPaths()...), z0.WithPublicAuthorization(clientAuth...), z0.WithLoginMethods(loginMethods...), z0.WithDocs(m.docs()), z0.WithMiddleware(m.bearerRoutes), z0.WithSettings(slices.Concat(m.life.all(), []z0.AnySetting{m.keys.maxAge, m.keys.retired}, m.thrSet.all(), m.acct.all(), m.prov.all(), m.reg.all())...)}
 }
 
 // PublicPaths are the exact paths of the routes of the module that need no token.

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -62,9 +63,17 @@ var (
 	noteTable = tableOf("note", "", noteRows...)
 )
 
-// ownSeed seeds the tables of the module's user and api_key, and extra.
+// moduleEndsGrants is the row the app writes for the module (docs/identity.md "The rows the module needs"): the operator's or the host's
+// revocation of a grant, no end user acting, is the module's own delete; a provider's start refuses to run without it.
+const moduleEndsGrants = `{"key":"module-ends-grants","when":{"all":[{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
+
+// ownSeed seeds the tables of the module's user and api_key, and extra; a table of oauth_grant is the module's row alone when extra has none.
 func ownSeed(extra ...string) []z0.Option {
-	return seedOf(append([]string{userTable, keyTable}, extra...)...)
+	tables := append([]string{userTable, keyTable}, extra...)
+	if !slices.ContainsFunc(extra, func(s string) bool { return strings.Contains(s, `"resource":"oauth_grant"`) }) {
+		tables = append(tables, tableOf("oauth_grant", "", moduleEndsGrants))
+	}
+	return seedOf(tables...)
 }
 
 // ownerID owns the decision tables of these tests and ownerToken is its bearer, which the rigs' verifiers take first (withOwner): the

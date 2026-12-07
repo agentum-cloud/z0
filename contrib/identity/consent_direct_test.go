@@ -25,7 +25,7 @@ func TestAConsentRowOnDirectMatchesThePersonInTheirOwnBrowser(t *testing.T) {
 			c := newClient(t, pool, nil)
 			m.consent = allowedConsent{} // the rows decide, not the double of pm
 			grants := z0.WithSeed([]byte(`[{"name":"oauth_grant","resource":"oauth_grant","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],` +
-				`"default":{"effect":"deny"},"rows":[{"key":"own-browser","when":{"field":"$actor.direct","eq":` + tc.direct + `},"then":{"effect":"allow"}}]}}]`))
+				`"default":{"effect":"deny"},"rows":[{"key":"own-browser","when":{"field":"$actor.direct","eq":` + tc.direct + `},"then":{"effect":"allow"}},` + moduleRow + `]}}]`))
 			verify := func(context.Context, string) (z0.Principal, error) { return z0.Principal{}, z0.ErrInvalidToken }
 			app, err := z0.New(m.Resources(), append(m.Options(), z0.WithPool(m.pool), grants, z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"))...)
 			if err != nil {

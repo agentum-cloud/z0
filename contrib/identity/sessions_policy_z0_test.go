@@ -18,7 +18,7 @@ func policyRig(t *testing.T, say *atomic.Bool, kind *atomic.Value) *tokRig {
 	t.Helper()
 	kek := make([]byte, 32)
 	_, _ = rand.Read(kek)
-	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, ownSeed(noteTable, tableOf("oauth_grant", "")), identity.WithKeyEncryptionKey(kek))
+	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, ownSeed(noteTable, tableOf("oauth_grant", "", moduleEndsGrants)), identity.WithKeyEncryptionKey(kek))
 	r.m.SpyConsent(func(who z0.Principal) { kind.Store(who.Kind) })
 	r.say = func(yes bool) { // the grants' rows: one that allows every action, or none
 		say.Store(yes)

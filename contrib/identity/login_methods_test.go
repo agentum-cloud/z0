@@ -82,7 +82,7 @@ func TestIdentityDeclaresEveryMethodItWrites(t *testing.T) {
 func TestIdentitySeedsStillCheck(t *testing.T) {
 	grants := func(method string) z0.Option {
 		return z0.WithSeed([]byte(`[{"name":"grants","resource":"oauth_grant","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],` +
-			`"default":{"effect":"deny"},"rows":[{"key":"m","when":{"field":"$request.amr","has":"` + method + `"},"then":{"effect":"allow"}}]}}]`))
+			`"default":{"effect":"deny"},"rows":[{"key":"m","when":{"field":"$request.amr","has":"` + method + `"},"then":{"effect":"allow"}},` + moduleRow + `]}}]`))
 	}
 	start := func(seed z0.Option) error {
 		m, _, _ := pm(t) // a fresh database: a seed is taken at the first start only
@@ -101,7 +101,7 @@ func TestIdentitySeedsStillCheck(t *testing.T) {
 	if err := start(grants("mfa_typo")); err == nil || !strings.Contains(err.Error(), "mfa_typo") {
 		t.Errorf("a row naming a method no login writes: %v", err)
 	}
-	if err := start(z0.WithSeed(nil)); err != nil { // the module's own seed of session alone
+	if err := start(z0.WithSeed([]byte(grantSeed))); err != nil { // the module's own seed of session, and the app's row for the module
 		t.Errorf("the seed of session: %v", err)
 	}
 }

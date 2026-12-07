@@ -48,7 +48,7 @@ func newRegRig(t *testing.T, on bool, rate, maxClients int) *regRig {
 	m.SetRegistration(on, rate, maxClients)
 	r := &regRig{pool: pool, m: m}
 	app, err := z0.New(m.Resources(), append(append(m.Options(), z0.WithPool(pool), z0.WithAuth(resource, withOwner(m.Verify), m.Issuer())),
-		ownSeed(tableOf("oauth_grant", ""), tableOf("oauth_client", ""))...)...)
+		ownSeed(tableOf("oauth_grant", "", moduleEndsGrants), tableOf("oauth_client", ""))...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ const visitorRow = `{"key":"visitor","when":{"all":[{"field":"$request.anonymous
 
 // grantsTable lets a signed-in actor give and end a grant (a consent), as the rig's grants switch does.
 const grantsTable = `{"name":"grants","resource":"oauth_grant","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},` +
-	`{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[{"key":"signed","when":{"field":"$actor.present","eq":true},"then":{"effect":"allow"}}]}}`
+	`{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[{"key":"signed","when":{"field":"$actor.present","eq":true},"then":{"effect":"allow"}},` + moduleEndsGrants + `]}}`
 
 // newSeededRegRig is a regRig with registration on, rate and maxClients its limits, whose permission tables are the one row of
 // oauth_client given and the tables more (WithSeed), with no Go rule: a visitor's write is admitted only by a row.

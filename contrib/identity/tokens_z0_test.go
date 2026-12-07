@@ -55,6 +55,7 @@ var seen, makers sync.Map
 type tokRig struct {
 	pool *pgxpool.Pool
 	m    *identity.Module
+	app  *z0.App // the app of srv: app.Context is what a module's code outside a request gives to z0.Do
 	srv  *httptest.Server
 	hook atomic.Value // func(): runs after the Verifier accepted a token
 	kind atomic.Value // z0.Kind: when set, the Verifier lowers every token to it (an app's own wrapper that narrows a login)
@@ -119,6 +120,7 @@ func newTracedRig(t *testing.T, tr pgx.QueryTracer, edit func(*identity.Config),
 		t.Fatal(err)
 	}
 	t.Cleanup(app.Close)
+	r.app = app
 	r.srv = httptest.NewServer(app)
 	t.Cleanup(r.srv.Close)
 	return r
