@@ -746,6 +746,9 @@ func TestAWriteNestedInAnActivateIsJudgedByItsOwnAction(t *testing.T) {
 	for _, backend := range []string{"memory", "postgres"} {
 		t.Run(backend, func(t *testing.T) {
 			u, store := appOver(t, backend, digestActor, ActivateNester{}, NoteTarget{})
+			nest.Lock()
+			nest.moves = map[string][]string{} // a person's create asks the Hook of NoteTarget the activate too: the setup is told to it
+			nest.Unlock()
 			agent := asHeader("agent", "bot", "")
 			_, body := send(t, "POST", u+"/activate_nesters", `{"name":"mine"}`, "", agent...)
 			id, _ := decode(t, body)["id"].(string)
