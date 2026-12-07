@@ -464,10 +464,18 @@ func TestTheConsentQuestionIsAskedAsTheLowerOfTheSessionKindAndTheCeiling(t *tes
 	}
 }
 
-// TestWithNoRuleForGrantsEveryConsentIsRefused: a policy whose tables do not name the grants closes them (and a trusted client does not open them).
+// TestWithNoRuleForGrantsEveryConsentIsRefused: a policy whose table of the grants has no row for a consent closes them (and a trusted client
+// does not open them). The row of the module's own delete stays: a provider's app does not start without it (docs/identity.md "The rows the
+// module needs").
 func TestWithNoRuleForGrantsEveryConsentIsRefused(t *testing.T) {
 	r := newRig(t, func(tables []any) []any {
-		return slices.DeleteFunc(tables, func(x any) bool { return x.(map[string]any)["name"] == "consent-oauth_grant" })
+		for _, e := range tables {
+			if e := e.(map[string]any); e["name"] == "consent-oauth_grant" {
+				tb := e["table"].(map[string]any)
+				tb["rows"] = slices.DeleteFunc(tb["rows"].([]any), func(x any) bool { return x.(map[string]any)["key"] != "module-ends-grants" })
+			}
+		}
+		return tables
 	})
 	for _, c := range []struct {
 		name    string

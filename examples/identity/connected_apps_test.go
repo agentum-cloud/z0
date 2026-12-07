@@ -195,7 +195,11 @@ func TestTheRowsOfZ0ConsentDecideWhoMayListAndEndTheirGrants(t *testing.T) {
 			t.Errorf("cut %v: the page %d", cut, w.Code)
 		}
 		st, h := r.apiFull(ann, "DELETE", "/auth/apps/"+id)
-		if st != map[bool]int{true: 204, false: 403}[canEnd] || h.Get("Retry-After") != "" {
+		want := map[bool]int{true: 204, false: 403}[canEnd]
+		if !canList && !canEnd { // a grant the rows do not let the person read is unknown to them (G1 P1: the engine hides it; it was a 403)
+			want = 404
+		}
+		if st != want || h.Get("Retry-After") != "" {
 			t.Errorf("cut %v: end %d %v", cut, st, h)
 		}
 		pw := b.post("/account/revoke", url.Values{"id": {idB}, "csrf": {b.cookies[csrfCookie]}})
