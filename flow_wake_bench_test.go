@@ -39,7 +39,7 @@ func TestWakeRouteBench(t *testing.T) {
 		}
 		var started atomic.Int64
 		for _, wake := range []bool{false, true} {
-			flowNoWake = !wake
+			flowNoWake.Store(!wake)
 			var writes atomic.Int64
 			from := time.Now().UTC()
 			stop := time.Now().Add(15 * time.Second)
@@ -74,6 +74,6 @@ func TestWakeRouteBench(t *testing.T) {
 			n := writes.Load()
 			t.Logf("wake %-5v: %5.0f writes/s (%d writes, %d runs started so far); the database log from %s to %s", wake, float64(n)/15, n, started.Load(), from.Format(time.RFC3339Nano), time.Now().UTC().Format(time.RFC3339Nano))
 		}
-		flowNoWake = false
+		flowNoWake.Store(false)
 	})
 }

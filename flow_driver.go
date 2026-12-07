@@ -31,22 +31,45 @@ const (
 	flowSendWindow = 30 * time.Second
 )
 
+// tunable is a duration a test may change while the runners of other tests' apps go on: atomic, and its default when it is zero (Set(0) restores it).
+type tunable struct {
+	def time.Duration
+	n   atomic.Int64
+}
+
+func (t *tunable) Set(d time.Duration) { t.n.Store(int64(d)) }
+
+func (t *tunable) Get() time.Duration {
+	if n := t.n.Load(); n != 0 {
+		return time.Duration(n)
+	}
+	return t.def
+}
+
+// The test seams below are atomic: a test sets them while the outbox runner of an app another test started still reads them.
 var (
-	// flowPoll is how long until what could not be answered now is asked again. A variable so that a test can shorten it.
-	flowPoll = 10 * time.Second
-	// flowTap wraps the api the driver writes through; a test sees and changes the requests.
-	flowTap = func(h http.Handler) http.Handler { return h }
+	// flowPoll is how long until what could not be answered now is asked again. A test can shorten it.
+	flowPoll = tunable{def: 10 * time.Second}
+	// flowTap wraps the api the driver writes through; a test sees and changes the requests. Nil is no wrapper.
+	flowTap atomic.Pointer[func(http.Handler) http.Handler]
 	// flowKeyWindow is how long the receiving app remembers an Idempotency-Key (24 hours) less a margin: a step is sent again only inside it,
-	// counted from the instant the step was made. A variable so that a test can end it.
-	flowKeyWindow = 23 * time.Hour
+	// counted from the instant the step was made. A test can end it.
+	flowKeyWindow = tunable{def: 23 * time.Hour}
 	// flowNow is the clock of the waits of the driver; a test moves it. The database's clock still ends a delay (the Hook of a step).
 	flowNow = time.Now
-	// flowStopped is true only in a test that writes the rows of a run itself: the handler drives nothing. Atomic, since the test turns it on and off
-	// while the runner of the app goes on.
+	// flowStopped is true only in a test that writes the rows of a run itself: the handler drives nothing.
 	flowStopped atomic.Bool
 	// flowNoWake is true only in the measurement of what the wake costs a write: no write is tagged for the waits.
-	flowNoWake = false
+	flowNoWake atomic.Bool
 )
+
+// tapped is api as the driver writes through it, wrapped by the test's tap when there is one.
+func tapped(api http.Handler) http.Handler {
+	if f := flowTap.Load(); f != nil {
+		return (*f)(api)
+	}
+	return api
+}
 
 // flowEngine is the driver as the app holds it: the catalogue of its operations, set at assembly.
 type flowEngine struct{ ops fl.Ops }
@@ -66,7 +89,7 @@ func (e *flowEngine) handler() Handler {
 			if len(tags) > 0 && r.Via != "" { // the run it starts acts through whoever the writer acted through: the event carries the chain in a tag
 				tags = append(tags, flowViaTag+r.Via)
 			}
-			if !flowNoWake && e.waitedFor(ctx, r) {
+			if !flowNoWake.Load() && e.waitedFor(ctx, r) {
 				tags = append(tags, flowWakeTag)
 			}
 			return tags
@@ -75,7 +98,7 @@ func (e *flowEngine) handler() Handler {
 			if flowStopped.Load() {
 				return nil
 			}
-			run := &flowRunner{e: e, ctx: ctx, api: flowTap(api), id: ev.RecordID}
+			run := &flowRunner{e: e, ctx: ctx, api: tapped(api), id: ev.RecordID}
 			if ev.Resource == fl.ResRun {
 				if ev.Op != OpCreate {
 					return nil
@@ -244,7 +267,7 @@ type flowRunner struct {
 
 func flowStr(m map[string]any, k string) string { s, _ := m[k].(string); return s }
 
-func later() error { return RetryAt(flowNow().Add(flowPoll)) }
+func later() error { return RetryAt(flowNow().Add(flowPoll.Get())) }
 
 // do is one call through api: the status, the answer and its ETag.
 func (r *flowRunner) do(ctx context.Context, method, path string, body any, hdr ...string) (int, map[string]any, string) {
@@ -550,7 +573,7 @@ func (r *flowRunner) call(run map[string]any, tag string, s fl.Step, row map[str
 	}
 	try = tryOf(row)
 	made, _ := time.Parse(time.RFC3339Nano, flowStr(row, "created_at"))
-	if flowNow().After(made.Add(flowKeyWindow)) { // the receiving app no longer remembers the key: the answer is unknown, a person decides
+	if flowNow().After(made.Add(flowKeyWindow.Get())) { // the receiving app no longer remembers the key: the answer is unknown, a person decides
 		if _, err := r.answer(row, "failed", map[string]any{"no": map[string]any{"code": "outcome_unknown"}}, time.Time{}); err != nil {
 			return false, err
 		}

@@ -23,7 +23,7 @@ import (
 // The row of the step is made once, when the wait has ended: completed as matched, or failed with the code of the incident.
 
 // flowWaitPollTest, when above zero, is P for a test (the setting's lowest is ten seconds).
-var flowWaitPollTest time.Duration
+var flowWaitPollTest tunable
 
 // principalOf is the account the run (its record, or what a start knows of it) acts as: its Via is the whole chain, the accounts its starter acted
 // through and the starter.
@@ -66,8 +66,8 @@ func readAsRun(ctx context.Context, resource, id string, run map[string]any) (ma
 
 // pollEvery is P.
 func (r *flowRunner) pollEvery() time.Duration {
-	if flowWaitPollTest > 0 {
-		return flowWaitPollTest
+	if d := flowWaitPollTest.Get(); d > 0 {
+		return d
 	}
 	return flowWaitPoll.Get(r.ctx)
 }

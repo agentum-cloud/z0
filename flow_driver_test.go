@@ -306,11 +306,12 @@ func TestRefusalIsIncidentStepsKept(t *testing.T) {
 // tap wraps the api of the engine's handler for the next delivery: f sees each request and may answer in place of the api.
 func tap(t *testing.T, f func(next http.Handler, w http.ResponseWriter, r *http.Request)) {
 	t.Helper()
-	was := flowTap
-	flowTap = func(h http.Handler) http.Handler {
+	was := flowTap.Load()
+	wrap := func(h http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { f(h, w, r) })
 	}
-	t.Cleanup(func() { flowTap = was })
+	flowTap.Store(&wrap)
+	t.Cleanup(func() { flowTap.Store(was) })
 }
 
 // TestUnknownOutcomeResendsSameKey: a send whose answer is lost (the effect landed, the caller was told 503) is sent again under the same
@@ -320,9 +321,8 @@ func TestUnknownOutcomeResendsSameKey(t *testing.T) {
 		var mu sync.Mutex
 		var keys []string
 		var lost bool
-		was := flowPoll
-		flowPoll = 50 * time.Millisecond
-		t.Cleanup(func() { flowPoll = was })
+		flowPoll.Set(50 * time.Millisecond)
+		t.Cleanup(func() { flowPoll.Set(0) })
 		tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
 			if r.Method != "POST" || r.URL.Path != "/refunds" {
 				next.ServeHTTP(w, r)
@@ -522,8 +522,9 @@ func TestTheKeyWindowEndsInOutcomeUnknown(t *testing.T) {
 	onBothStores(t, func(t *testing.T, mk appMaker) {
 		var mu sync.Mutex
 		var keys []string
-		flowPoll, flowKeyWindow = 40*time.Millisecond, 2500*time.Millisecond
-		t.Cleanup(func() { flowPoll, flowKeyWindow = 10*time.Second, 23*time.Hour })
+		flowPoll.Set(40 * time.Millisecond)
+		flowKeyWindow.Set(2500 * time.Millisecond)
+		t.Cleanup(func() { flowPoll.Set(0); flowKeyWindow.Set(0) })
 		tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
 			if r.Method != "POST" || r.URL.Path != "/refunds" {
 				next.ServeHTTP(w, r)
