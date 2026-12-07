@@ -430,3 +430,26 @@ func TestDoRefusesWhatItCannotRun(t *testing.T) {
 		}
 	}
 }
+
+// A read of a Tx that fails (an unknown resource, a field the resource has not) fails the Do whatever fn does with the error, and commits no
+// private row written before it.
+func TestDoAReadThatFailsFailsTheDo(t *testing.T) {
+	a, pool := doApp(t)
+	ctx := a.carry(t.Context())
+	for name, read := range map[string]func(tx Tx) error{
+		"get":  func(tx Tx) error { _, _, err := tx.Get("nothing", "00000000-0000-4000-8000-000000000001"); return err },
+		"list": func(tx Tx) error { _, err := tx.List("nothing", 5); return err },
+	} {
+		var swallowed error
+		err := Do(ctx, As(ann), func(tx Tx) error {
+			if err := privateRow(tx); err != nil {
+				return err
+			}
+			swallowed = read(tx)
+			return nil // fn goes on as if it were fine
+		})
+		if swallowed == nil || err == nil || rowsIn(t, pool, "do_private") != 0 {
+			t.Errorf("%s: the read answered %v, the Do %v with %d private rows, want an error from both and none", name, swallowed, err, rowsIn(t, pool, "do_private"))
+		}
+	}
+}
