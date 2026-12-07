@@ -153,21 +153,31 @@ func (ActMoveKey) Hook() Hook {
 	return func(_ context.Context, req Request, rec map[string]any) error {
 		hookMode.Lock()
 		defer hookMode.Unlock()
-		if hookMode.mode == "status" && req.Move == "activate" {
+		if req.Move != "activate" {
+			return nil
+		}
+		switch hookMode.mode {
+		case "revoked":
 			rec["status"] = "revoked" // an edge no move declares
+		case "pending":
+			rec["status"] = "pending" // the move undone
+		case "digest":
+			rec["token"] = "p_forged"
+		case "hint":
+			rec["hint"] = "forged"
 		}
 		return nil
 	}
 }
 
-// refusedByTheActivate is a person's create the Hook ruins on the activate call (by mode): a 400 with code, no value, nothing stored.
-func refusedByTheActivate(t *testing.T, schema Interface, mode, path, body, code, table string) {
+// refusedByTheActivate is a person's create the Hook ruins on the activate call (by mode): the status with code, no value, nothing stored.
+func refusedByTheActivate(t *testing.T, schema Interface, mode, path, body string, status int, code, table string) {
 	t.Helper()
 	digestAppOf(t, []Interface{schema}, func(t *testing.T, u string, store model.Store) {
 		setHookMode(t, mode, "")
 		c, got := send(t, "POST", u+path, body, "", person...)
-		if c != 400 || !strings.Contains(got, code) || strings.Contains(got, `"token"`) {
-			t.Errorf("%d %s, want 400 %s and no value", c, got, code)
+		if c != status || !strings.Contains(got, code) || strings.Contains(got, `"token"`) {
+			t.Errorf("%d %s, want %d %s and no value", c, got, status, code)
 		}
 		if rows := storedRows(t, store, table); len(rows) != 0 {
 			t.Errorf("a refused create stored %v", rows)
@@ -177,12 +187,48 @@ func refusedByTheActivate(t *testing.T, schema Interface, mode, path, body, code
 
 // Go-must: an Immutable field the Hook changes on the activate call of a person's create is a 400 `immutable`, as on the route's activate.
 func TestAHookCannotChangeAnImmutableFieldOnTheActivateOfACreate(t *testing.T) {
-	refusedByTheActivate(t, ActImmKey{}, "label", "/act_imm_keys", `{"name":"a","label":"orig"}`, "immutable", "act_imm_key")
+	refusedByTheActivate(t, ActImmKey{}, "label", "/act_imm_keys", `{"name":"a","label":"orig"}`, 400, "immutable", "act_imm_key")
 }
 
-// Go-must: a status the Hook sets by an edge no move declares, on the activate call of a person's create, is a 400 `move_refused`.
-func TestAHookCannotMoveTheStatusOffTheActivateOfACreate(t *testing.T) {
-	refusedByTheActivate(t, ActMoveKey{}, "status", "/act_move_keys", `{"name":"a"}`, "move_refused", "act_move_key")
+// Go-must: a Hook that returns nil on the activate but leaves the record other than the move makes (the status back at pending or at another
+// state, the digest or the hint set) is a 422 hook_refused on both paths, a person's create and the route's activate, and stores nothing; a
+// Hook that leaves the status at the To of the move still works.
+func TestAHookCannotUndoTheActivate(t *testing.T) {
+	digestAppOf(t, []Interface{ActMoveKey{}}, func(t *testing.T, u string, store model.Store) {
+		for _, mode := range []string{"pending", "revoked", "digest", "hint", "keep"} {
+			setHookMode(t, mode, "")
+			refused := mode != "keep"
+			before := len(storedRows(t, store, "act_move_key"))
+
+			c, got := send(t, "POST", u+"/act_move_keys", `{"name":"c"}`, "", person...)
+			val, _ := decode(t, got)["token"].(string)
+			switch {
+			case refused && (c != 422 || !strings.Contains(got, "hook_refused") || val != ""):
+				t.Errorf("%s, create: %d %s, want 422 hook_refused and no value", mode, c, got)
+			case !refused && (c != 201 || !keyShape.MatchString(val)):
+				t.Errorf("%s, create: %d %s, want 201 and the value", mode, c, got)
+			}
+			if n, want := len(storedRows(t, store, "act_move_key")), before+map[bool]int{true: 0, false: 1}[refused]; n != want {
+				t.Errorf("%s, create: %d keys stored, want %d", mode, n, want)
+			}
+
+			_, got = send(t, "POST", u+"/act_move_keys", `{"name":"r"}`, "", asHeader("agent", "bot", "")...)
+			id, _ := decode(t, got)["id"].(string)
+			c, got = send(t, "POST", u+"/act_move_keys/"+id+"/activate", "", "", append(person, "If-Match", `"1"`)...)
+			val, _ = decode(t, got)["token"].(string)
+			switch {
+			case refused && (c != 422 || !strings.Contains(got, "hook_refused") || val != ""):
+				t.Errorf("%s, route: %d %s, want 422 hook_refused and no value", mode, c, got)
+			case !refused && (c != 200 || !keyShape.MatchString(val)):
+				t.Errorf("%s, route: %d %s, want 200 and the value", mode, c, got)
+			}
+			for _, r := range storedRows(t, store, "act_move_key") {
+				if r["id"] == id && refused && (r["token"] != nil || r["hint"] != nil || r["status"] != "pending" || fmt.Sprint(r["version"]) != "1") {
+					t.Errorf("%s, route: a refused activate changed the record: %v", mode, r)
+				}
+			}
+		}
+	})
 }
 
 // The tables of these schemas let every request through (see digest_test.go).

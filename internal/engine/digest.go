@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"reflect"
 	"slices"
 	"time"
 
@@ -65,7 +66,7 @@ func refusedActivate(ctx context.Context, op model.Op, err error) bool {
 // the move's From held by pending), then the rule is asked the move activate (op patch) on the record the Hook left; when both allow,
 // the digest and the hint are put in that record and the value is given to the holder. The answer is that record, and ok. A Hook or a
 // table that refuses the activate (a refusal, a scope the token lacks) leaves the create as it is, pending, with no value, and the writes
-// the Hook asked for are dropped: ok is false. A record the Hook leaves in no legal step, and an error of the database, are returned.
+// the Hook asked for are dropped: ok is false. A record the Hook leaves in no legal step or other than the move makes (checkActivated), and an error of the database, are returned.
 func activatedAtCreate(ctx context.Context, tx model.Tx, r model.Resource, d model.Field, pending model.Record, h *model.Holder) (rec model.Record, ok bool, err error) {
 	if q, _ := ctx.Value(queueKey{}).(*queue); q != nil {
 		n, seen, total := len(q.runs), maps.Clone(q.chain.seen), q.chain.total
@@ -89,9 +90,10 @@ func activatedAtCreate(ctx context.Context, tx model.Tx, r model.Resource, d mod
 	req.Move, req.Old = model.ActivateMove, pending
 	rec, err = runHook(ctx, tx, r, req, rec)
 	if err == nil {
-		keepDigest(r, pending, rec) // the engine alone makes the digest and the hint
-		if err = checkImmutable(r, pending, rec); err == nil {
-			err = checkMoves(ctx, r, pending, rec)
+		if err = checkActivated(r, pending, rec); err == nil {
+			if err = checkImmutable(r, pending, rec); err == nil {
+				err = checkMoves(ctx, r, pending, rec)
+			}
 		}
 		if err != nil {
 			return nil, false, err
@@ -112,6 +114,21 @@ func activatedAtCreate(ctx context.Context, tx model.Tx, r model.Resource, d mod
 		return nil, false, err
 	}
 	return rec, true, nil
+}
+
+// checkActivated is the fault of a Hook that leaves, for an activate (the route's, or a create's), another record than the move makes: the
+// field of the declared activate move at another value than its To (a status set back to pending would store a key with its digest and no
+// way to tell it is active), or the digest or the hint changed. It is a refusal of the Hook, a 422, and nothing is stored.
+func checkActivated(r model.Resource, old, rec model.Record) error {
+	if m, declared := r.MoveByName(model.ActivateMove); declared && rec[m.Field] != m.To {
+		return &HookRefusal{Msg: fmt.Sprintf("the hook of an activate must leave %q at %q", m.Field, m.To)}
+	}
+	kept := maps.Clone(rec)
+	keepDigest(r, old, kept)
+	if !reflect.DeepEqual(kept, rec) {
+		return &HookRefusal{Msg: "the hook of an activate cannot set the digest or the hint: z0 makes them"}
+	}
+	return nil
 }
 
 // keepDigest puts the digest and the hint of rec back as old holds them (or removes them): the one write that changes them is mint or give,
