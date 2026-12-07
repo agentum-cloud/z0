@@ -40,6 +40,26 @@ func mint(r model.Resource, d model.Field, rec model.Record, a model.Actor, h *m
 	return rec, give(d, hint, hasHint, rec, h)
 }
 
+// keepDigest puts the digest and the hint of rec back as old holds them (or removes them): the one write that changes them is mint or give,
+// after the Hook, so what a Hook of an update, a patch or an activate left in them is discarded.
+func keepDigest(r model.Resource, old, rec model.Record) {
+	d, ok := r.DigestField()
+	if !ok {
+		return
+	}
+	names := []string{d.Name}
+	if hint, has := r.HintField(d); has {
+		names = append(names, hint.Name)
+	}
+	for _, n := range names {
+		if v, stored := old[n]; stored {
+			rec[n] = v
+		} else {
+			delete(rec, n)
+		}
+	}
+}
+
 // give draws a value, stores its digest and hint in rec and hands the value to the holder.
 func give(d, hint model.Field, hasHint bool, rec model.Record, h *model.Holder) error {
 	value, err := model.NewDigestValue(d)

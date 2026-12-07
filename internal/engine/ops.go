@@ -358,6 +358,7 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 		case err != nil:
 			return fault(err)
 		}
+		keepDigest(r, old, rec) // the engine alone makes the digest and the hint: whatever the hook left in them goes
 		if err := checkImmutable(r, old, rec); err != nil && !held {
 			return fault(err)
 		}

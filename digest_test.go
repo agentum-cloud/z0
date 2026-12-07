@@ -315,6 +315,7 @@ var vaultSeen struct {
 	sync.Mutex
 	token, hint []any
 	moves       []string
+	patchSeen   []any // the token and the hint the Hook of a patch (an activate) was given
 }
 
 // vaultForce, when set, is run once by the Hook of the next patch of a DigestHooked, in the middle of that write's attempt.
@@ -328,6 +329,7 @@ func (DigestHooked) Hook() Hook {
 		if req.Op == OpPatch {
 			vaultSeen.Lock()
 			vaultSeen.moves = append(vaultSeen.moves, req.Move)
+			vaultSeen.patchSeen = append(vaultSeen.patchSeen, rec["token"], rec["hint"])
 			force := vaultForce
 			vaultForce = nil
 			vaultSeen.Unlock()
@@ -376,7 +378,7 @@ func TestTheHookSeesTheActivateMoveAndNoValue(t *testing.T) {
 		t.Run(backend, func(t *testing.T) {
 			u, store := appOver(t, backend, digestActor, DigestHooked{})
 			vaultSeen.Lock()
-			vaultSeen.moves = nil
+			vaultSeen.moves, vaultSeen.patchSeen = nil, nil
 			vaultSeen.Unlock()
 			c, body := send(t, "POST", u+"/digest_hookeds", `{"name":"a"}`, "", asHeader("agent", "bot", "")...)
 			id, _ := decode(t, body)["id"].(string)
@@ -392,6 +394,9 @@ func TestTheHookSeesTheActivateMoveAndNoValue(t *testing.T) {
 			defer vaultSeen.Unlock()
 			if len(vaultSeen.moves) != 1 || vaultSeen.moves[0] != "activate" {
 				t.Errorf("the Hook of the activate saw the moves %q, want [activate]", vaultSeen.moves)
+			}
+			if !reflect.DeepEqual(vaultSeen.patchSeen, []any{nil, nil}) {
+				t.Errorf("the Hook of the activate was given token and hint %v, want both absent", vaultSeen.patchSeen)
 			}
 			if r := storedRows(t, store, "digest_hooked")[0]; r["token"] != model.DigestHex(val) {
 				t.Errorf("stored %v, want the digest of the value shown", r["token"])
