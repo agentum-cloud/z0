@@ -38,6 +38,15 @@ func (r *flowRunner) fire(ev Event) error {
 		slog.Info("flow: a schedule ended, its version is no longer in force", "version", ev.RecordID)
 		return nil
 	}
+	// The row is the one of the version's latest activation, or it ends: a version retired and activated again has a newer row, and the old one
+	// (still alive, delivered late) would fire what fell due in the gap. The version's own activated_at is the lower bound of every instant.
+	if act, err := time.Parse(time.RFC3339Nano, flowStr(ver, fl.ActivatedKey)); err == nil {
+		if act.After(ev.At) {
+			slog.Info("flow: a schedule row ended, its version was activated again", "version", ev.RecordID)
+			return nil
+		}
+		ev.At = act
+	}
 	if a, isAt := fl.AtOf(ver["definition"]); isAt {
 		return r.scan(ev, ver, a)
 	}

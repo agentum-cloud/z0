@@ -63,11 +63,10 @@ func (w *flowWorld) rewind(fid string, to time.Time) {
 	}
 }
 
-// fire is the delivery of the row of the version's schedule, as a runner does it.
+// fire is the delivery of the row of the version's schedule, as a runner does it: the row of the version's own activation (its At is the stamp).
 func (w *flowWorld) fire(vid string) error {
 	w.t.Helper()
-	r := &flowRunner{e: w.app.flow, ctx: w.app.carry(w.t.Context()), api: w.app.engineAPI}
-	return r.fire(Event{RecordID: vid, At: time.Now()})
+	return w.deliver(vid, w.activatedAt(vid))
 }
 
 // fired is a fire that is answered as a row that waits for its next due instant: RetryAt, never an error.

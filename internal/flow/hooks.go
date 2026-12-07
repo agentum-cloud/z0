@@ -22,7 +22,7 @@ func Spec(rs []model.Resource, allowed func(context.Context, model.Request) erro
 	return versionlife.Spec{
 		Check:  newCatalogue(rs, allowed).check,
 		Parent: ResFlow, Version: ResVersion, ParentKey: "flow_id", Pointer: "active_version_id",
-		Frozen: []string{"definition", "flow_id"}, Server: []string{"trigger_type"},
+		Frozen: []string{"definition", "flow_id"}, Server: []string{"trigger_type", ActivatedKey}, Activated: ActivatedKey,
 		MayCreate: func(ctx context.Context, req model.Request, rec map[string]any) error {
 			return versionlife.MayCreate(ctx, allowed, req, rec)
 		},
@@ -319,6 +319,12 @@ func runHook(allowed func(context.Context, model.Request) error, mayCreate hook,
 					return err
 				case !found || versionlife.Str(ver, "status") != versionlife.StatusActive:
 					return model.FieldError{Field: "/flow_version_id", Code: "not_active", Detail: "a due instant makes a run only of the version in force"}
+				}
+				// a due before the version's CURRENT activation never runs, whichever row of an earlier activation brings it (a version activated again)
+				if due, ok := KeyDue(key); ok {
+					if at, err := time.Parse(time.RFC3339Nano, versionlife.Str(ver, ActivatedKey)); err == nil && due.Before(at) {
+						return model.FieldError{Field: "/trigger_key", Code: "before_activation", Detail: "the due instant is before the activation of the version in force"}
+					}
 				}
 				if strings.HasPrefix(key, KeyAt) {
 					return dueHolds(ctx, key, versionlife.Str(rec, "record_id"), ver)

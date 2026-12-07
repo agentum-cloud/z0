@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	fl "github.com/agentum-cloud/z0/internal/flow"
 )
 
 // The cursor of a flow is the `at` scan's, the flow's and kept across versions (a schedule keeps none: its runs are its record), but a version never fires
@@ -63,13 +65,153 @@ func TestCursorNeverBeforeActivation(t *testing.T) {
 	})
 }
 
-// scanAt is the delivery of the row of the version's scan, as a runner does it, for the activation made at `at`.
-func (w *flowWorld) scanAt(vid string, at time.Time) {
+// deliver is the delivery of the row of the version's schedule or scan, as a runner does it, for the activation made at `at`.
+func (w *flowWorld) deliver(vid string, at time.Time) error {
 	w.t.Helper()
 	r := &flowRunner{e: w.app.flow, ctx: w.app.carry(w.t.Context()), api: w.app.engineAPI}
-	if err := r.fire(Event{RecordID: vid, At: at}); err == nil {
+	return r.fire(Event{RecordID: vid, At: at})
+}
+
+// scanAt is the delivery of the row of the version's scan for the activation made at `at`: the row stays, so it answers RetryAt.
+func (w *flowWorld) scanAt(vid string, at time.Time) {
+	w.t.Helper()
+	if err := w.deliver(vid, at); err == nil {
 		w.t.Fatal("a scan answers RetryAt")
 	}
+}
+
+// activatedAt is the activated_at of the version, as its api answers it.
+func (w *flowWorld) activatedAt(vid string) time.Time {
+	w.t.Helper()
+	_, v := w.call("GET", "/flow_versions/"+vid, "")
+	at, err := time.Parse(time.RFC3339Nano, flowStr(v, fl.ActivatedKey))
+	if err != nil {
+		w.t.Fatalf("the version %s has no activated_at: %v", vid, v)
+	}
+	return at
+}
+
+// TestActivatedAtIsTheActivation: every activation stamps the version with the instant of the move, which is the At of the row it leaves; no client writes it.
+func TestActivatedAtIsTheActivation(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newAtWorld(t, mk)
+		fid, v1, began := w.atFlow("stamp", "due_at", "") // began is the cursor the app's own delivery of the row set: its At is not before the stamp
+		if got := w.activatedAt(v1); !got.Equal(began) {
+			t.Errorf("activated_at %s, the row's At %s", got, began)
+		}
+		_, v := w.call("GET", "/flow_versions/"+v1, "")
+		if v[fl.ActivatedKey] != v["updated_at"] {
+			t.Errorf("activated_at %v is not the instant of the move %v", v[fl.ActivatedKey], v["updated_at"])
+		}
+		code, m := w.call("POST", "/flow_versions", `{"flow_id":"`+fid+`","activated_at":"2020-01-01T00:00:00Z","definition":`+trigDef(`{"type":"refund.create"}`, "1h")+`}`)
+		if code != 201 || m[fl.ActivatedKey] != nil {
+			t.Fatalf("a draft written with an activated_at: %d %v", code, m)
+		}
+		v2 := flowStr(m, "id")
+		if code, _, b := hdo(t, "PATCH", w.base+"/flow_versions/"+v1, `{"activated_at":"2020-01-01T00:00:00Z"}`, "If-Match", w.etag("/flow_versions/"+v1), "Content-Type", "application/merge-patch+json"); code >= 500 {
+			t.Fatalf("patch: %d %s", code, b)
+		}
+		if got := w.activatedAt(v1); !got.Equal(began) {
+			t.Errorf("a client moved activated_at to %s", got)
+		}
+		w.activateVersion(v2)
+		w.activateVersion(v1) // retired and activated again: the stamp is the new activation
+		if got := w.activatedAt(v1); !got.After(began) {
+			t.Errorf("activated again: %s is not after %s", got, began)
+		}
+		if got := w.activatedAt(v2); !got.After(began) {
+			t.Errorf("v2: %s is not after %s", got, began)
+		}
+	})
+}
+
+// TestADueBeforeTheActivationIsRefused: the create of the run of a due instant before the activation of the version in force is 422 before_activation,
+// for a schedule and for a date, whichever row brings it; the first due instant after it is made.
+func TestADueBeforeTheActivationIsRefused(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newAtWorld(t, mk)
+		create := func(body string) (int, string) {
+			code, _, b := apiReq(w.app.carry(t.Context()), w.app.engineAPI, "POST", "/flow_runs", body)
+			return code, b
+		}
+		sid, sv, began := w.scheduled("before-s", hourly)
+		act := w.activatedAt(sv)
+		body := func(due time.Time) string {
+			return `{"flow_id":"` + sid + `","flow_version_id":"` + sv + `","trigger_key":"` + scheduleKey(sid, due) + `"}`
+		}
+		if code, b := create(body(act.Add(-time.Hour))); code != 422 || !strings.Contains(b, "before_activation") {
+			t.Errorf("a schedule's instant an hour before the activation: %d %s", code, b)
+		}
+		if code, b := create(body(hourAfter(began))); code != 201 {
+			t.Errorf("the next instant after the activation: %d %s", code, b)
+		}
+		fid, vid, abegan := w.atFlow("before-at", "due_at", "")
+		rec := w.invoice("due_at", abegan.Add(time.Hour), "")
+		at := func(due time.Time) string {
+			return `{"flow_id":"` + fid + `","flow_version_id":"` + vid + `","record_id":"` + rec + `","trigger_key":"` + fl.AtKey(fid, rec, due) + `"}`
+		}
+		if code, b := create(at(w.activatedAt(vid).Add(-time.Hour))); code != 422 || !strings.Contains(b, "before_activation") {
+			t.Errorf("a date an hour before the activation: %d %s", code, b)
+		}
+		if code, b := create(at(abegan.Add(time.Hour))); code != 201 {
+			t.Errorf("a date an hour after it: %d %s", code, b)
+		}
+	})
+}
+
+// TestAVersionActivatedAgainIgnoresItsEarlierRow: v1 is retired by v2 and activated again; the row its first activation left is still alive and delivered
+// late. It ends without a run (a date or a schedule instant that fell due while v1 was retired is not v1's), and the row of the second activation goes on.
+func TestAVersionActivatedAgainIgnoresItsEarlierRow(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		t.Run("at", func(t *testing.T) { // a rollback within the poll time
+			w := newAtWorld(t, mk)
+			fid, v1, began := w.atFlow("react", "due_at", "")
+			w.setNow(time.Now())
+			w.scanAt(v1, began) // the last scan of v1 before the flip
+			v2 := w.make("/flow_versions", `{"flow_id":"`+fid+`","definition":`+trigDef(`{"type":"refund.create"}`, "1h")+`}`)
+			w.activateVersion(v2)
+			fell := w.invoice("due_at", time.Now().Add(300*time.Millisecond), "") // due while v2 is in force
+			time.Sleep(time.Second)
+			w.setNow(time.Now())
+			w.activateVersion(v1) // rolled back
+			time.Sleep(idle)
+			w.setNow(time.Now().Add(time.Second))
+			if err := w.deliver(v1, began); err != nil { // the row of the first activation, delivered after the flip
+				t.Errorf("the earlier row answered %v, want it done", err)
+			}
+			if got := w.keys(fid); len(got) != 0 {
+				t.Fatalf("runs %v; %s fell due while v1 was retired, before its second activation", got, fell)
+			}
+			after := w.invoice("due_at", time.Now().Add(30*time.Second), "") // the control: due after the second activation, by the row of that activation
+			w.setNow(time.Now().Add(time.Minute))
+			w.scanAt(v1, w.activatedAt(v1))
+			if got := w.keys(fid); len(got) != 1 || !strings.Contains(got[0], after) {
+				t.Fatalf("runs %v: want one for %s alone, none for %s", got, after, fell)
+			}
+		})
+		t.Run("schedule", func(t *testing.T) { // a delivery that crosses the flip
+			const everyMinute = `{"trigger":{"schedule":{"every":"1m"}},"steps":[{"stepId":"hold","delay":"1h"}]}`
+			w := newFlowWorld(t, mk)
+			fid, v1, began := w.scheduled("react-s", everyMinute)
+			if time.Until(time.Now().UTC().Truncate(time.Minute).Add(time.Minute)) < 5*time.Second {
+				time.Sleep(6 * time.Second)
+			}
+			v2 := w.make("/flow_versions", `{"flow_id":"`+fid+`","definition":`+trigDef(`{"type":"refund.create"}`, "1h")+`}`)
+			w.activateVersion(v2)
+			m := time.Now().UTC().Truncate(time.Minute).Add(time.Minute)
+			time.Sleep(time.Until(m) + time.Second) // a due instant passes while v2 is in force
+			w.setNow(time.Now())
+			w.activateVersion(v1)
+			time.Sleep(idle)
+			w.setNow(time.Now())
+			if err := w.deliver(v1, began); err != nil { // the row of the first activation, delivered late
+				t.Errorf("the earlier row answered %v, want it done", err)
+			}
+			if got := w.keys(fid); len(got) != 0 {
+				t.Fatalf("runs %v; %s fell due while v1 was retired, before its second activation", got, m)
+			}
+		})
+	})
 }
 
 // TestScanListsWhatACommitThatLaggedWrote: the engine's clock two seconds ahead of the database's puts the cursor ahead of the stamp of a record written

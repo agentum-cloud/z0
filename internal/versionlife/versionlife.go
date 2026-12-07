@@ -36,6 +36,7 @@ type Spec struct {
 	Pointer         string   // the field of the parent that names the version in force: "active_version_id"
 	Frozen          []string // the content of a version: what only a draft changes, and never the request that moves it
 	Server          []string // fields only the save writes (a client's value never stays): kept as stored by every other write
+	Activated       string   // the field of a version (also in Server) that every activation stamps with its instant; "" stamps none
 	// MayCreate asks the rules whether the caller may create rec: a no is model.ErrAsRule, so the save tells a caller with no right nothing
 	// about other records. Nil asks nothing.
 	MayCreate func(ctx context.Context, req model.Request, rec map[string]any) error
@@ -165,6 +166,9 @@ func (s Spec) activate(ctx context.Context, req model.Request, rec map[string]an
 		if _, err := s.Check(ctx, req.At, parent, rec); err != nil {
 			return err
 		}
+	}
+	if s.Activated != "" {
+		rec[s.Activated] = model.TimeText(req.At)
 	}
 	w := model.WriterFrom(ctx)
 	id := Str(req.Old, "id")

@@ -212,6 +212,7 @@ CREATE TABLE "flow_versions" (
   "definition" jsonb NOT NULL,
   "trigger_type" text NULL,
   "status" text NOT NULL,
+  "activated_at" timestamptz NULL,
   "flow_id" uuid NOT NULL,
   PRIMARY KEY ("id"),
   CONSTRAINT "flow_versions_flow_id_fkey" FOREIGN KEY ("flow_id") REFERENCES "flows" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION

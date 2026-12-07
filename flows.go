@@ -37,6 +37,7 @@ func (flowVersion) Fields() []Field {
 		JSON("definition").Comment("The flow as data: trigger, steps."),
 		String("trigger_type").MaxLen(100).Optional().Filter().Comment("The operation event the definition is triggered by, <resource>.<op|move>; written by the save, never by a client."),
 		Enum("status").Values(versionlife.StatusDraft, versionlife.StatusActive, versionlife.StatusRetired, versionlife.StatusDiscarded).Default(versionlife.StatusDraft).Strict().Filter(),
+		Time(fl.ActivatedKey).Optional().Comment("The instant of the latest activation; stamped by the activation, never written by a client. No due instant before it makes a run of the version."),
 	}
 }
 

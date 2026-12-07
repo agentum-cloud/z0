@@ -50,6 +50,24 @@ func ScheduleDue(key string) (time.Time, bool) {
 	return t, err == nil
 }
 
+// ActivatedKey is the field of a version that holds the instant of its latest activation: every activation stamps it (the instant of the move, the At of the
+// outbox row it leaves), and no client writes it. A due instant before it never makes a run of the version: a version retired and activated again does
+// not fire what fell due while it was retired, nor does the row of its earlier activation.
+const ActivatedKey = "activated_at"
+
+// KeyDue is the due instant a schedule key or an `at` key names.
+func KeyDue(key string) (time.Time, bool) {
+	if !strings.HasPrefix(key, KeyAt) {
+		return ScheduleDue(key)
+	}
+	parts := strings.SplitN(strings.TrimPrefix(key, KeyAt), ":", 3) // <flow>:<record>:<instant>
+	if len(parts) != 3 {
+		return time.Time{}, false
+	}
+	t, err := time.Parse(time.RFC3339Nano, parts[2])
+	return t, err == nil
+}
+
 // The statuses of a run. A run is live while it is running, paused, incident or compensating.
 const (
 	RunRunning      = "running"
