@@ -103,7 +103,7 @@ func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string
 	mw := h
 	if c.auth != nil {
 		a := *c.auth
-		a.anon, a.scopes = c.anon, c.resScopes
+		a.anon, a.scopes, a.pages = c.anon, c.resScopes, c.pages
 		h = authenticate(h, a, !c.noMCP)
 	}
 	if c.auth != nil && len(c.cross) > 0 { // a preflight carries no token: it passes, with no principal, to what serves the path
@@ -202,6 +202,21 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 			} else {
 				http.NotFound(w, r)
 			}
+		})
+	}
+	if c.pages != nil { // only a request authenticate marked reaches the pages, which run inside the middleware chain
+		ph := c.pages.build(pageAPI(api))
+		if ph == nil {
+			closeStore()
+			return nil, wrongSetup(errors.New("WithPages: the function made no handler"))
+		}
+		inner := h
+		h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if _, marked := r.Context().Value(pageKey{}).(pageMark); marked {
+				ph.ServeHTTP(w, r)
+				return
+			}
+			inner.ServeHTTP(w, r)
 		})
 	}
 	for i := len(c.mw) - 1; i >= 0; i-- {

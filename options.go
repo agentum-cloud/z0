@@ -43,14 +43,16 @@ type config struct {
 	docs           []rest.Docs             // WithDocs: fragments of the OpenAPI document
 	docsErrs       []error                 // a WithDocs fragment that is refused
 	anon           bool                    // WithAnonymous
-	settings       []AnySetting            // WithSettings; checked by config.check
-	settingSrc     settingSource           // where the stored values come from: none until a module gives one
-	settingsRes    string                  // WithSettingsResource: the resource that holds the overrides
-	storage        Storage                 // WithStorage; nil for the default of the store
-	decisions      dec.Options             // WithDecisionTables, WithSeed
-	judge          *dec.Judge              // core's judge, set at assembly
-	flow           *flowEngine             // the driver of the runs, set where decision tables are wired; its catalogue is set at assembly
-	decisionsErr   error                   // a scope name WithDecisionTables refuses
+	pages          *pagesConfig            // WithPages; checked by config.check
+	pagesGiven     int
+	settings       []AnySetting  // WithSettings; checked by config.check
+	settingSrc     settingSource // where the stored values come from: none until a module gives one
+	settingsRes    string        // WithSettingsResource: the resource that holds the overrides
+	storage        Storage       // WithStorage; nil for the default of the store
+	decisions      dec.Options   // WithDecisionTables, WithSeed
+	judge          *dec.Judge    // core's judge, set at assembly
+	flow           *flowEngine   // the driver of the runs, set where decision tables are wired; its catalogue is set at assembly
+	decisionsErr   error         // a scope name WithDecisionTables refuses
 
 	// ownerLookup is what WithOwnerLookup gives `init --owner`, and ownerLookups how many were given (a second is refused)
 	ownerLookup  func(ctx context.Context, arg string) (id string, created bool, err error)
@@ -383,6 +385,7 @@ func (c config) check(rs []model.Resource) error {
 		},
 		func() error { return c.anonErr(rs) },
 		func() error { return c.publicFault(rs) },
+		func() error { return c.pagesFault(rs) },
 		func() error { return c.docsFault(rs) },
 		func() error {
 			if c.pool != nil && c.memory {

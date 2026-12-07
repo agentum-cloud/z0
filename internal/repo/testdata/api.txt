@@ -446,6 +446,12 @@ func Scopes(schemas []Interface) ([]string, error)
 
 func Serializable(ctx context.Context, pool *pgxpool.Pool, fn func(tx pgx.Tx) error, opts ...TxOption) error
 
+type Session struct {
+	Cookie string
+	Verify Verifier
+	Login  string
+}
+
 type Setting[T ~int | ~int64 | ~bool | ~string] struct {
 	Key      string
 	Default  T
@@ -523,6 +529,8 @@ func WithLoginMethods(names ...string) Option
 func WithMiddleware(mw func(http.Handler) http.Handler) Option
 
 func WithOwnerLookup(f func(ctx context.Context, arg string) (id string, created bool, err error)) Option
+
+func WithPages(prefix string, pages func(api http.Handler) http.Handler, s Session) Option
 
 func WithPool(pool *pgxpool.Pool) Option
 

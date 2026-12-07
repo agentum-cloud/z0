@@ -99,6 +99,26 @@ A row that needs a person says so itself:
 
 `z0.WithCrossOrigin("/token")` takes exact paths, by the rules of `WithPublic`, and leaves a browser request of another origin to what serves them: the `Host` check stays, a cross-origin write is not refused with 403 `invalid_origin`, and with `WithAuth` a preflight (`OPTIONS` with `Access-Control-Request-Method`) reaches the `WithMiddleware` functions with no token. z0 sends no CORS header itself. A path listed here must never take a cookie, or anything else a browser sends by itself, as the proof of who asks.
 
+## Pages: a session cookie under one prefix
+
+`z0.WithPages("/app", pages, z0.Session{Cookie: "__Host-sid", Verify: verify, Login: "/login"})` (Experimental) serves the pages of a user
+interface at `/app` as the people of `WithAuth`. It adds one way to carry an identity, and only under the prefix: a request with no
+`Authorization` header is read by its session cookie, which `Verify` turns into a `Principal` through the admission of a bearer (the
+audience, the kind lowered to a person at most). `Verify` must accept only a token made for a browser session, never an access token or an
+API key. The API, `/mcp` and every path outside the prefix take a bearer token only and never read the cookie; the handler there sees none.
+
+- The cookie is read only for a request from the same origin (`Sec-Fetch-Site` is `same-origin` or `none`) or a navigating `GET` or `HEAD`
+  (`Sec-Fetch-Mode: navigate`); `Z0_TRUSTED_ORIGINS` does not widen it. Two cookies of the name, or a value that is no token, are no credential.
+- An `Authorization` header of any scheme under the prefix is the API's: a 401 or a 400, never a fall back to the cookie.
+- There is no visitor under the prefix, with `WithAnonymous` too: no credential is `303` to `Login?return=<path>` for a navigating `GET` or
+  `HEAD`, else 401. A path that is not clean (`/app/../orders`) is 404.
+- `pages(api)` is called once; `api` serves a request made in this process, as the page's principal, never as `Internal` and never as a
+  handler. It refuses `/mcp`, and every call that is not a read when the page was reached by `GET` or `HEAD`, so a link from another site
+  never makes a page write. The page runs inside the `WithMiddleware` chain, and every answer under the prefix is `Cache-Control: no-store` with
+  `Vary: Cookie, Authorization`.
+- `New` and `Run` refuse (exit 2) a prefix that is equal to, under or over a resource, a name of z0 or a `WithPublic` or `WithCrossOrigin`
+  path, a cookie that does not start with `__Host-`, and a `Login` that is not a `WithPublic` path.
+
 ## Public routes of a module
 
 `z0.WithPublic(h, "/auth/login", "/auth/token")` serves `h` at those exact paths with no token: a module's login and token endpoints are

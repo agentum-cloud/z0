@@ -87,8 +87,9 @@ type authConfig struct {
 	resource string
 	verify   Verifier
 	issuers  []string
-	anon     bool     // WithAnonymous: a request with no Authorization header is a visitor (not on /mcp)
-	scopes   []string // WithResourceScopes: what every 401 asks for and the metadata lists
+	anon     bool         // WithAnonymous: a request with no Authorization header is a visitor (not on /mcp)
+	scopes   []string     // WithResourceScopes: what every 401 asks for and the metadata lists
+	pages    *pagesConfig // WithPages: the prefix under which the session cookie is read, nil when none
 }
 
 const (
@@ -344,11 +345,16 @@ func authenticate(next http.Handler, a authConfig, mcp bool) http.Handler {
 		}
 		// The visitor is decided by the absence of the header and nothing else: another scheme, an empty value and a malformed one
 		// are refused below, never let in. The request keeps no Authorization header, so the cache rule is set on the way out.
-		headers := r.Header.Values("Authorization")
-		w = &cacheWriter{ResponseWriter: w, private: len(headers) > 0}
-		if a.anon && len(headers) == 0 && r.URL.Path != mcpPath {
+		// Under the prefix of WithPages there is no visitor and every answer is no-store; a path that is not clean never reaches the pages.
+		headers, page := r.Header.Values("Authorization"), a.pages.under(r.URL.Path)
+		w = &cacheWriter{ResponseWriter: w, private: len(headers) > 0, page: page}
+		if page && !cleanPage(r.URL.Path) {
+			http.NotFound(w, r)
+			return
+		}
+		if a.anon && !page && len(headers) == 0 && r.URL.Path != mcpPath {
 			ctx := rest.WithMetadata(model.WithActor(noPrincipal(r.Context()), model.Actor{Anonymous: true}), meta, a.scopes...)
-			next.ServeHTTP(w, stripped(r, ctx))
+			next.ServeHTTP(w, a.pass(r, ctx, false))
 			return
 		}
 		refuse := func(status int, param, detail string) {
@@ -366,7 +372,11 @@ func authenticate(next http.Handler, a authConfig, mcp bool) http.Handler {
 			h.Set("Cache-Control", "no-store")
 			rest.Authentication(w, status, detail)
 		}
-		token, state := readHeader(r.Header.Values("Authorization"))
+		if page && len(headers) == 0 { // any Authorization header, whatever its scheme, is the API's (below); only none reads the cookie
+			a.pageSession(w, r, next, meta, refuse)
+			return
+		}
+		token, state := readHeader(headers)
 		switch state {
 		case absent:
 			refuse(http.StatusUnauthorized, "", "this path needs an access token: Authorization: Bearer <token>")
@@ -381,7 +391,7 @@ func authenticate(next http.Handler, a authConfig, mcp bool) http.Handler {
 			if r.URL.Path == mcpPath { // an MCP client acts at most as an agent, over HTTP as over stdio: a person who approves uses the API
 				p.Kind = model.NarrowKind(p.Kind, KindAgent)
 			}
-			next.ServeHTTP(w, stripped(r, a.into(rest.WithMetadata(r.Context(), meta), p)))
+			next.ServeHTTP(w, a.pass(r, a.into(rest.WithMetadata(r.Context(), meta), p), page))
 		case http.StatusUnauthorized:
 			refuse(status, "invalid_token", "the access token is not accepted for this path")
 		case http.StatusServiceUnavailable:
@@ -398,6 +408,7 @@ func authenticate(next http.Handler, a authConfig, mcp bool) http.Handler {
 type cacheWriter struct {
 	http.ResponseWriter
 	private, sent bool
+	page          bool // under the prefix of WithPages: the identity may ride in the cookie, so every answer is no-store, Vary: Cookie
 }
 
 func (c *cacheWriter) fix(code int) {
@@ -408,6 +419,9 @@ func (c *cacheWriter) fix(code int) {
 	h := c.Header()
 	h.Add("Vary", "Authorization")
 	switch {
+	case c.page:
+		h.Add("Vary", "Cookie")
+		h.Set("Cache-Control", "no-store")
 	case code >= 400: // an error answer is stored by no cache, whoever asked
 		h.Set("Cache-Control", "no-store")
 	case c.private && !strings.Contains(h.Get("Cache-Control"), "no-store"):
