@@ -109,9 +109,10 @@ func MoveSchema(r Resource, m Move) map[string]any {
 	return s
 }
 
-// FieldDocs is the _fields of a resource, in the order they were declared. What each says is read from the schema of the field, so
-// OpenAPI and this have one source; each of strict, precision and scale (a Decimal), accept and maxSize (a File), label and title is there
-// exactly when the field declares it. An edge's field says where its choices are: options {href, value}, the href from the root of the
+// FieldDocs is the _fields of a resource, in the order they were declared. The bounds, default and options are read from the schema of
+// the field, so OpenAPI and this have one source; strict, precision and scale (a Decimal), accept and maxSize (a File), label and title are
+// read from the Field here and in JSONSchema (two derivations, kept equal by TestFieldsCarryTheirMeaning), and each is there exactly when
+// the field declares it. An edge's field says where its choices are: options {href, value}, the href from the root of the
 // service; plurals gives the plural of each resource by name.
 func FieldDocs(r Resource, plurals map[string]string) []map[string]any {
 	out := make([]map[string]any, 0, len(r.Fields))
