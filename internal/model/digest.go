@@ -19,14 +19,13 @@ import (
 // A Digest field (z0.String(name).Digest(prefix)) holds only the digest of a value that z0 generates: lowercase hex SHA-256 of the whole
 // value, prefix and body (64 characters). The value is shown once, in the answer of the operation that generates it (a create by a chain of
 // persons, or the activate of a pending record), through a Holder that the REST row of that operation puts in the context.
-// Law: z0-laws Z0laws/SecretDigest.lean.
 
 const (
 	// DigestLen is the length of the stored digest: hex of 32 bytes.
 	DigestLen = 64
 	// MaxHint is the most characters of the value a hint field may show (a hint of 6 gives away 36 of the 256 bits).
 	MaxHint = 16
-	// DigestTTL is how long a pending record may be activated after its create (owner, 2026-12-08).
+	// DigestTTL is how long a pending record may be activated after its create.
 	DigestTTL = 24 * time.Hour
 	// DigestBodyBytes is the random bytes of a value; its text is 43 characters of base64url.
 	DigestBodyBytes = 32

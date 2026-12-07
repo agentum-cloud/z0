@@ -237,8 +237,9 @@ func (b *FieldBuilder) HookSet() *FieldBuilder { b.f.HookSet = true; return b }
 
 // Digest makes the field a key that z0 generates and shows once: the value is prefix and 32 bytes of crypto/rand in base64url (43
 // characters), the column holds only its digest (lowercase hex SHA-256 of the whole value, 64 characters; no answer, Hook or event
-// ever holds it), and the value is answered once, in the answer of the create of a person (a chain of persons only: the acting
-// principal and every principal behind it are of kind person) or of the activate of a record a non-person made, and nowhere else. It
+// ever holds it), and the value is answered once, in the answer of the create of a person (a known principal of kind person that acts for
+// no one: a request made through another principal, an agent, a service or an unknown kind gets a pending record, and no principal is
+// refused) or of the activate of a pending record by such a person, and nowhere else. It
 // is Secret, Unique, Optional (a pending record has no digest) and MaxLen 64; it cannot be Filter, Sort, Immutable, Generated or
 // HookSet or have a Default, an Enum or a MinLen; the prefix is up to 16 letters, digits and _; a resource has one Digest field. A
 // body that names it is 400 generated. Experimental.

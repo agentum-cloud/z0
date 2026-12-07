@@ -154,7 +154,7 @@ func TestAPendingKeyWithNoStampIsNeverActivated(t *testing.T) {
 	}
 }
 
-// Go-must 10b (spec F6): an activate with no holder (a batch, a Writer, a flow) is refused, draws no value and stores nothing.
+// Go-must 10b: an activate with no holder (a batch, a Writer, a flow) is refused, draws no value and stores nothing.
 func TestAnActivateWithNoHolderIsRefusedAndStoresNothing(t *testing.T) {
 	rs := digestResource()
 	st := memstore.New(rs...)

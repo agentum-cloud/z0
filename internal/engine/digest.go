@@ -13,7 +13,7 @@ import (
 )
 
 // The Digest field (model.Field.Digest): z0 draws the value, stores only its digest, and answers the value once through the Holder of the
-// REST row. Law: z0-laws Z0laws/SecretDigest.lean. No Hook ever receives the value: the engine mints after the Hook, and overwrites the
+// REST row. No Hook ever receives the value: the engine mints after the Hook, and overwrites the
 // field and its hint whatever the Hook did.
 
 // notMade is the refusal of a value z0 would make where nobody can be shown it.

@@ -52,7 +52,7 @@ func stopForge() {
 
 var mergePatch = []string{"Content-Type", "application/merge-patch+json"}
 
-// Go-must (diff review 1): the engine owns the digest and the hint on EVERY write: what a Hook leaves in them on a patch or a replace is
+// Go-must: the engine owns the digest and the hint on EVERY write: what a Hook leaves in them on a patch or a replace is
 // put back as stored. A forged digest on a pending key does not authenticate; a cleared one does not make an active key pending again.
 func TestAHookCannotForgeOrClearTheDigestOnAnUpdate(t *testing.T) {
 	digestAppOf(t, []Interface{ForgingKey{}}, func(t *testing.T, u string, store model.Store) {
@@ -100,7 +100,7 @@ func TestAHookCannotForgeOrClearTheDigestOnAnUpdate(t *testing.T) {
 	})
 }
 
-// Go-must (diff review 2, spec F3 and F4; lead ruling): on a resource with a Digest field, a body of any write (create, PUT, PATCH, activate)
+// Go-must: on a resource with a Digest field, a body of any write (create, PUT, PATCH, activate)
 // that names created_at, the digest or the hint is 400 generated, whatever the value (the stored one included): the window cannot be moved
 // and the digest cannot be written by a client. The activate takes no other member either (400 unknown_field), and stores nothing.
 func TestABodyThatNamesTheClockTheDigestOrTheHintIsRefusedOnEveryWrite(t *testing.T) {
@@ -163,7 +163,7 @@ func (SelfNester) Hook() Hook {
 	}
 }
 
-// Go-must 9a (spec F1): a create nested inside the create of a Digest resource, of the same resource or of another, has no holder: it is refused
+// Go-must 9a: a create nested inside the create of a Digest resource, of the same resource or of another, has no holder: it is refused
 // 400 generated, nothing is made, and the answer of the outer create holds no value (it never holds the inner key's).
 func TestACreateNestedInADigestCreateNeverFillsTheOuterAnswer(t *testing.T) {
 	digestAppOf(t, []Interface{SelfNester{}, Key{}}, func(t *testing.T, u string, store model.Store) {
@@ -190,7 +190,7 @@ func controlsOf(t *testing.T, url string, who []string) map[string]any {
 	return controls
 }
 
-// Go-must (diff review 3, R1): the document of a pending key offers the activate control to a person the table allows, and only then: the
+// Go-must (the write and its control agree): the document of a pending key offers the activate control to a person the table allows, and only then: the
 // control is there exactly when the write would be 200. An agent, a table that denies activate, an active key and an expired one get none.
 func TestTheProbeOffersTheActivateControlWhereTheWriteWouldBeAllowed(t *testing.T) {
 	digestAppOf(t, []Interface{Key{}, NoActivateKey{}}, func(t *testing.T, u string, store model.Store) {
@@ -250,7 +250,7 @@ func (StatusKey) Moves() []Move {
 	return []Move{MoveTo("activate", "status", "active").From("pending")}
 }
 
-// Go-must (spec F2): the declared activate move is made with the value in one write (status and digest together), and no other write makes
+// Go-must: the declared activate move is made with the value in one write (status and digest together), and no other write makes
 // that edge: a PATCH of the status by an agent or a person is refused, so no key is active with no value, or stuck.
 func TestTheStatusOfAKeyMovesByActivateAlone(t *testing.T) {
 	digestAppOf(t, []Interface{StatusKey{}}, func(t *testing.T, u string, store model.Store) {
@@ -289,7 +289,7 @@ func (InputKey) Moves() []Move {
 	return []Move{MoveTo("activate", "status", "active").From("pending").Input("note")}
 }
 
-// Go-must (fourth security finding): the body of the activate is validated as a patch is: a member that is no input of the declared move
+// Go-must: the body of the activate is validated as a patch is: a member that is no input of the declared move
 // (name, status, the digest) is refused, an input with an invalid value is refused, and a refused activate writes nothing and shows no value.
 func TestTheBodyOfAnActivateIsValidatedAsAPatchIs(t *testing.T) {
 	digestAppOf(t, []Interface{InputKey{}}, func(t *testing.T, u string, store model.Store) {

@@ -19,7 +19,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// Law: z0-laws Z0laws/SecretDigest.lean. Each test names the Go-must item it runs.
+// Each test names the rule of a Digest field it runs.
 
 // Key holds a Digest field and the hint z0 fills; Note is a resource a Hook of Key writes to.
 type Key struct{ Schema }
@@ -429,7 +429,7 @@ func digestAppOf(t *testing.T, schemas []Interface, f func(t *testing.T, u strin
 	}
 }
 
-// Go-must (security review, finding 1): the rule is asked the move activate whether or not the resource declares it: a table that lets a
+// Go-must: the rule is asked the move activate whether or not the resource declares it: a table that lets a
 // patch through and refuses the action activate refuses the activate, and no digest is stored.
 func TestTheRuleIsAskedTheActivateMoveWhateverTheResourceDeclares(t *testing.T) {
 	digestAppOf(t, []Interface{NoActivateKey{}}, func(t *testing.T, u string, store model.Store) {
@@ -451,7 +451,7 @@ func TestTheRuleIsAskedTheActivateMoveWhateverTheResourceDeclares(t *testing.T) 
 	})
 }
 
-// Go-must (security review, finding 2): a caller the table denies learns nothing of a key: 404 for an active key, a live pending one, an
+// Go-must: a caller the table denies learns nothing of a key: 404 for an active key, a live pending one, an
 // expired pending one and an absent id alike, before and after the checks of state.
 func TestACallerTheTableDeniesLearnsNothingOfAKeyState(t *testing.T) {
 	digestAppOf(t, []Interface{AnnsKey{}}, func(t *testing.T, u string, store model.Store) {
@@ -739,7 +739,7 @@ func (NoteTarget) Hook() Hook {
 	}
 }
 
-// Go-must (security review, third finding): the mark of an activate belongs to that write of that record alone: a write the Hook of the
+// Go-must: the mark of an activate belongs to that write of that record alone: a write the Hook of the
 // activate asks for (another record of the same resource, or another resource) is judged by its own action, never as activate. The table of
 // NoteTarget refuses the action activate, so the activate itself fails if the nested patch of the note were judged as one.
 func TestAWriteNestedInAnActivateIsJudgedByItsOwnAction(t *testing.T) {
