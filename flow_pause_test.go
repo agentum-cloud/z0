@@ -20,9 +20,9 @@ import (
 // quickOutbox makes the runner of the outbox look for rows every 20 milliseconds, so that a row that is due is delivered at once.
 func quickOutbox(t *testing.T) {
 	t.Helper()
-	old := tuneOutbox
-	tuneOutbox = func(r *outbox.Runner) { r.Poll = 20 * time.Millisecond }
-	t.Cleanup(func() { tuneOutbox = old })
+	old := tuneOutbox.Load()
+	tune(func(r *outbox.Runner) { r.Poll = 20 * time.Millisecond })
+	t.Cleanup(func() { tuneOutbox.Store(old) })
 }
 
 // The pause and the resume of a run, also one that waits: a paused run sends nothing and settles nothing, and resume goes on from the rows.
@@ -47,12 +47,12 @@ func (w *flowWorld) mustMove(run, name string) {
 // moveRows notes the outbox rows the handler is given for the moves of runs (one row, whatever the number of its deliveries) by the name of the move.
 func moveRows(t *testing.T) func() map[string]int {
 	t.Helper()
-	was := tuneOutbox
+	was := tuneOutbox.Load()
 	var mu sync.Mutex
 	rows := map[string]string{} // the id of the row (the event) to its move
-	tuneOutbox = func(r *outbox.Runner) {
+	tune(func(r *outbox.Runner) {
 		if was != nil {
-			was(r)
+			(*was)(r)
 		}
 		deliver := r.Handle
 		r.Handle = func(ctx context.Context, m model.Message) error {
@@ -63,8 +63,8 @@ func moveRows(t *testing.T) func() map[string]int {
 			}
 			return deliver(ctx, m)
 		}
-	}
-	t.Cleanup(func() { tuneOutbox = was })
+	})
+	t.Cleanup(func() { tuneOutbox.Store(was) })
 	return func() map[string]int {
 		mu.Lock()
 		defer mu.Unlock()
@@ -271,9 +271,8 @@ func TestPauseVsTimer(t *testing.T) {
 	onBothStores(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		quickOutbox(t)
-		was := flowPoll
-		flowPoll = 100 * time.Millisecond // a row that asked to be delivered again would be, within the window
-		t.Cleanup(func() { flowPoll = was })
+		flowPoll.Set(100 * time.Millisecond) // a row that asked to be delivered again would be, within the window
+		t.Cleanup(func() { flowPoll.Set(0) })
 		var mu sync.Mutex
 		var run string
 		reads := 0
@@ -347,8 +346,8 @@ func TestResumePastDeadline(t *testing.T) {
 // it had, and the run's own row looks again at min(deadline, now + P), so with a P longer than the wait the incident comes at the deadline.
 func TestResumeKeepsWaiting(t *testing.T) {
 	onBothStores(t, func(t *testing.T, mk appMaker) {
-		flowWaitPollTest = 5 * time.Second
-		t.Cleanup(func() { flowWaitPollTest = 0 })
+		flowWaitPollTest.Set(5 * time.Second)
+		t.Cleanup(func() { flowWaitPollTest.Set(0) })
 		w := newFlowWorld(t, mk)
 		t0 := time.Now()
 		_, run := waiting(t, w, "2s")
@@ -372,8 +371,8 @@ func TestResumeKeepsWaiting(t *testing.T) {
 // leaves a new row, which looks at the wait again, so the approval that comes after is settled within P.
 func TestResumeAfterPollEnded(t *testing.T) {
 	onBothStores(t, func(t *testing.T, mk appMaker) {
-		flowWaitPollTest = 300 * time.Millisecond
-		t.Cleanup(func() { flowWaitPollTest = 0 })
+		flowWaitPollTest.Set(300 * time.Millisecond)
+		t.Cleanup(func() { flowWaitPollTest.Set(0) })
 		quickOutbox(t)
 		hideWakes(t)
 		w := newFlowWorld(t, mk)

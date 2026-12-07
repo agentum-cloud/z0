@@ -128,8 +128,9 @@ func TestRetryTryPlusOne(t *testing.T) {
 // new try under a new key with no read that can find the effect, and pay twice: it is refused, and the effect is made once.
 func TestRetryOfAnUnknownStepRefused(t *testing.T) {
 	onBothStores(t, func(t *testing.T, mk appMaker) {
-		flowPoll, flowKeyWindow = 40*time.Millisecond, 300*time.Millisecond
-		t.Cleanup(func() { flowPoll, flowKeyWindow = 10*time.Second, 23*time.Hour })
+		flowPoll.Set(40 * time.Millisecond)
+		flowKeyWindow.Set(300 * time.Millisecond)
+		t.Cleanup(func() { flowPoll.Set(0); flowKeyWindow.Set(0) })
 		var mu sync.Mutex
 		first := true
 		tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
