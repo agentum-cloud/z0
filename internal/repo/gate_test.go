@@ -113,6 +113,74 @@ func TestFullGateRunsEveryStep(t *testing.T) {
 	}
 }
 
+// TestCompileBuildsEveryModuleAndRunsNothing runs the real bin/check --compile against logging stubs: gofmt once, and a build, a vet and a
+// test compile (-run '^$') of the root and of each nested module (examples/identity with -tags e2e); no -race test, no lint, no deadcode,
+// licences, generate or scan. A module left out of the list, or a step that starts to run tests, fails here.
+func TestCompileBuildsEveryModuleAndRunsNothing(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh")
+	}
+	script, err := os.ReadFile("../../bin/check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, stubs := t.TempDir(), t.TempDir()
+	root, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	put := func(base, name, body string) {
+		p := filepath.Join(base, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(dir, "bin/check", string(script))
+	for _, m := range strings.Fields(gateModules) {
+		put(dir, m+"/go.mod", "module m\n")
+	}
+	for _, tool := range []string{"go", "gofmt", "golangci-lint", "deadcode"} {
+		put(stubs, tool, stubLog)
+	}
+	cmd := exec.Command("sh", "bin/check", "--compile")
+	cmd.Dir = dir
+	cmd.Env = []string{"PATH=" + stubs + ":/usr/bin:/bin", "STUBS=" + stubs, "ROOT=" + root, "LOG=" + filepath.Join(dir, "log")}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("bin/check --compile failed:\n%s", out)
+	}
+	if !strings.Contains(string(out), "bin/check --compile: ok (compiles only: run the story's tests and bin/check --fast before asking for the gate)") {
+		t.Errorf("the last line does not say it only compiles:\n%s", out)
+	}
+	want := []string{"gofmt . -l .", "go . build ./...", "go . vet ./...", "go . test -count=1 -run ^$ ./..."}
+	for _, m := range strings.Fields(gateModules) {
+		tags := ""
+		if m == "examples/identity" {
+			tags = "-tags e2e "
+		}
+		want = append(want, "go "+m+" build "+tags+"./...", "go "+m+" vet "+tags+"./...", "go "+m+" test "+tags+"-count=1 -run ^$ ./...")
+	}
+	log, _ := os.ReadFile(filepath.Join(dir, "log.calls"))
+	got := map[string]int{}
+	for _, l := range strings.Split(strings.TrimSpace(string(log)), "\n") {
+		if !strings.HasPrefix(l, "go . env") { // go env GOCACHE is the free-disk check
+			got[strings.TrimSpace(l)]++
+		}
+	}
+	for _, w := range want {
+		if got[w] != 1 {
+			t.Errorf("--compile ran %q %d times, want once", w, got[w])
+		}
+		delete(got, w)
+	}
+	for l, n := range got {
+		t.Errorf("--compile ran %q %d times, which the test does not expect", l, n)
+	}
+}
+
 // TestPkgRefusesADirectoryOutsideTheTree: a directory outside the tree (or above it) is refused at once; it used to loop for ever
 // looking for a go.mod above /.
 func TestPkgRefusesADirectoryOutsideTheTree(t *testing.T) {

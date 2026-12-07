@@ -5,6 +5,10 @@ security scanners. It prints the name of each step and its seconds, and the tota
 lints only what the change can reach, runs only the tests it can reach and never runs the scanners; `Z0_FAST_JOBS=3` runs those tests
 three at a time. It is a loop for a change in progress and never a substitute for `bin/check`. `bin/check --pkg <dir>` checks one
 package (gofmt, vet, golangci-lint, the race test) in the module that holds it: run it before asking for the gate.
+`bin/check --compile` answers one question, whether everything still compiles: gofmt, then `go build`, `go vet` and a test compile
+(`go test -run '^$'`, which builds every test and runs none) in the root module and in every nested module. It runs no test, no linter and no
+PostgreSQL, so it is quick, and it catches a changed signature that breaks a caller in another module. Run it after a story's own tests and
+before `bin/check --fast`; it never replaces either.
 
 ## The scanners
 

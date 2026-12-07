@@ -13,6 +13,10 @@
 #                              (internal/affected plans it); gofmt, deadcode and the licences stay whole; no gosec and no govulncheck
 #                              (bin/scan). It is partial and says so: never a merge gate.
 #                              Z0_FAST_JOBS=n (n > 1) runs those tests n at a time instead of one after the other.
+#   bin/check --compile       does everything still compile: gofmt, then go build, go vet and a test compile (go test -run '^$': every
+#                              test is built, none runs) of the root module and of every nested module (examples/identity with -tags
+#                              e2e). No test, lint, deadcode, licences or generate, and no PostgreSQL: it catches a signature that breaks
+#                              a caller in another module. Run it between a story's own tests and --fast; never a merge gate.
 #   bin/check --pkg <dir>      one package, before asking for the gate: gofmt, vet, golangci-lint and the race test of <dir> in the module
 #                              that holds it (a <dir> with a go.mod of its own is the whole module; "." is the root package alone).
 #
@@ -29,12 +33,13 @@ export Z0_REQUIRE_S3=1
 export Z0_REQUIRE_MAIL=1
 # PgBouncer in transaction mode in front of that PostgreSQL (compose.yaml); Z0_TEST_PGBOUNCER overrides its address.
 export Z0_TEST_PGBOUNCER="${Z0_TEST_PGBOUNCER:-127.0.0.1:6432}"
-fast=0 base=origin/develop pkg=
+fast=0 compile=0 base=origin/develop pkg=
 case "${1:-}" in
 "") ;;
 --fast) fast=1; base=${2:-origin/develop} ;;
+--compile) compile=1 ;;
 --pkg) pkg=${2:-}; [ -n "$pkg" ] || { echo "usage: bin/check --pkg <dir>"; exit 2; } ;;
-*) echo "usage: bin/check [--fast [<base>] | --pkg <dir>]"; exit 2 ;;
+*) echo "usage: bin/check [--fast [<base>] | --compile | --pkg <dir>]"; exit 2 ;;
 esac
 cd "$(dirname "$0")/.."
 # the Go build cache fills the disk it is on, and a full disk shows as many different failures: stop when under 20 GiB are free
@@ -77,6 +82,22 @@ fi
 tmods="contrib/identity contrib/settings contrib/storage-s3 examples/orders examples/outbox examples/refund examples/settings-approval examples/memberships examples/relations"
 # the full gate runs every module; --fast the planned ones, for vet, lint and tests alike
 wanted() { [ "$fast" = 0 ] && return 0; echo "$plan" | grep -qx "run mod $1"; }
+
+# compile: everything builds, vets and compiles its tests, in every module, and nothing runs (the tests of the story and --fast do that)
+if [ "$compile" = 1 ]; then
+	step "gofmt";                test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+	step "go build";             go build ./...
+	step "go vet";               go vet ./...
+	for m in $tmods examples/oidc-keycloak examples/identity; do
+		tags=; [ "$m" != examples/identity ] || tags="-tags e2e"
+		# shellcheck disable=SC2086
+		step "$m (build, vet, test compile)"; (cd "$m" && go build $tags ./... && go vet $tags ./... && go test $tags -count=1 -run '^$' ./...)
+	done
+	step "go test compile";      go test -count=1 -run '^$' ./...
+	step ""
+	echo "bin/check --compile: ok (compiles only: run the story's tests and bin/check --fast before asking for the gate)"
+	exit 0
+fi
 
 step "gofmt";         test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
 if [ "$fast" = 1 ]; then
