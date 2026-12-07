@@ -5,6 +5,11 @@ security scanners. It prints the name of each step and its seconds, and the tota
 lints only what the change can reach, runs only the tests it can reach and never runs the scanners; `Z0_FAST_JOBS=3` runs those tests
 three at a time. It is a loop for a change in progress and never a substitute for `bin/check`. `bin/check --pkg <dir>` checks one
 package (gofmt, vet, golangci-lint, the race test) in the module that holds it: run it before asking for the gate.
+`bin/check --static [<base>]` is the whole static part of `--fast` and stops before any test: the same plan, then gofmt, vet and
+golangci-lint of the planned packages, deadcode, the licences, generate, the migrations copy, vet and lint of the planned modules, and a
+test compile (`go test -run '^$'`) of the planned packages and modules. It needs no PostgreSQL and no queue, so a lint, format, golden,
+stability pin, migration or compile failure shows in a minute or two instead of after the tests of `--fast`; run it after every commit.
+It prints that no test ran and never replaces `--fast` or `bin/check`.
 `bin/check --compile` answers one question, whether everything still compiles: gofmt, then `go build`, `go vet` and a test compile
 (`go test -run '^$'`, which builds every test and runs none) in the root module and in every nested module. It runs no test, no linter and no
 PostgreSQL, so it is quick, and it catches a changed signature that breaks a caller in another module. Run it after a story's own tests and

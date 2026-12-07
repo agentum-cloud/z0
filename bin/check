@@ -13,6 +13,11 @@
 #                              (internal/affected plans it); gofmt, deadcode and the licences stay whole; no gosec and no govulncheck
 #                              (bin/scan). It is partial and says so: never a merge gate.
 #                              Z0_FAST_JOBS=n (n > 1) runs those tests n at a time instead of one after the other.
+#   bin/check --static [<base>]  every static step of --fast and nothing that tests: the same plan, then gofmt, vet and golangci-lint of the
+#                              planned packages, deadcode, the licences, generate, the migrations copy, vet and lint of the planned modules,
+#                              and a test compile (go test -run '^$': every test is built, none runs) of the planned packages and
+#                              modules. No PostgreSQL, no test, no gosec, no govulncheck: it finds a lint, format, golden, pin, migration
+#                              or compile failure in about a minute, with no queue. Run it after every commit; never a merge gate.
 #   bin/check --compile       does everything still compile: gofmt, then go build, go vet and a test compile (go test -run '^$': every
 #                              test is built, none runs) of the root module and of every nested module (examples/identity with -tags
 #                              e2e). No test, lint, deadcode, licences or generate, and no PostgreSQL: it catches a signature that breaks
@@ -33,13 +38,14 @@ export Z0_REQUIRE_S3=1
 export Z0_REQUIRE_MAIL=1
 # PgBouncer in transaction mode in front of that PostgreSQL (compose.yaml); Z0_TEST_PGBOUNCER overrides its address.
 export Z0_TEST_PGBOUNCER="${Z0_TEST_PGBOUNCER:-127.0.0.1:6432}"
-fast=0 compile=0 base=origin/develop pkg=
+fast=0 static=0 compile=0 base=origin/develop pkg=
 case "${1:-}" in
 "") ;;
 --fast) fast=1; base=${2:-origin/develop} ;;
+--static) fast=1 static=1; base=${2:-origin/develop} ;; # --fast, stopped before the first test
 --compile) compile=1 ;;
 --pkg) pkg=${2:-}; [ -n "$pkg" ] || { echo "usage: bin/check --pkg <dir>"; exit 2; } ;;
-*) echo "usage: bin/check [--fast [<base>] | --compile | --pkg <dir>]"; exit 2 ;;
+*) echo "usage: bin/check [--fast [<base>] | --static [<base>] | --compile | --pkg <dir>]"; exit 2 ;;
 esac
 cd "$(dirname "$0")/.."
 # the Go build cache fills the disk it is on, and a full disk shows as many different failures: stop when under 20 GiB are free
@@ -129,6 +135,18 @@ done
 # the identity example: its end-to-end test (build tag e2e, about 3 s against the PostgreSQL of the gate) runs with it
 if wanted examples/identity; then
 	step "examples/identity (vet, lint)"; (cd examples/identity && go vet ./... && go vet -tags e2e ./... && golangci-lint run ./... && golangci-lint run --build-tags e2e ./...)
+fi
+# --static ends here: the test compile of what the plan covers (examples/oidc-keycloak has tests that are built, never run), no test runs
+if [ "$static" = 1 ]; then
+	[ -z "$pkgs" ] || { step "go test compile (planned)"; go test -count=1 -run '^$' $pkgs; }
+	for m in $tmods examples/oidc-keycloak examples/identity; do
+		tags=; [ "$m" != examples/identity ] || tags="-tags e2e"
+		# shellcheck disable=SC2086
+		if wanted "$m"; then step "$m (test compile)"; (cd "$m" && go test $tags -count=1 -run '^$' ./...); fi
+	done
+	step ""
+	echo "bin/check --static: ok (static only: no test ran; run the story's tests and bin/check --fast before asking for the gate)"
+	exit 0
 fi
 # the tests, last: every static step above has passed
 if [ "$fast" = 1 ] && [ "${Z0_FAST_JOBS:-1}" -gt 1 ]; then

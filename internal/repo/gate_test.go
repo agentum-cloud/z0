@@ -33,6 +33,7 @@ const stubLog = `#!/bin/sh
 p=$(pwd); p=${p#"$ROOT"}; p=${p#/}
 echo "$(basename "$0") ${p:-.} $*" >>"$LOG.calls"
 [ "$(basename "$0") $1" != "go env" ] || echo "$STUBS"
+[ "$(basename "$0") $1 $2" != "go run ./internal/affected" ] || cat "$PLAN"
 exit 0
 `
 
@@ -178,6 +179,88 @@ func TestCompileBuildsEveryModuleAndRunsNothing(t *testing.T) {
 	}
 	for l, n := range got {
 		t.Errorf("--compile ran %q %d times, which the test does not expect", l, n)
+	}
+}
+
+// TestStaticRunsEveryStaticStepOfThePlanAndNoTest runs the real bin/check --static against logging stubs with a plan of one package and two
+// modules: gofmt, vet, lint, deadcode, the licences, generate and the migrations copy run as in --fast, vet and lint only for the planned
+// modules, and the test compile (-run '^$') only for the planned package and modules; no -race test, no scan, no unplanned module.
+func TestStaticRunsEveryStaticStepOfThePlanAndNoTest(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh")
+	}
+	script, err := os.ReadFile("../../bin/check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, stubs := t.TempDir(), t.TempDir()
+	root, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	put := func(base, name, body string) {
+		p := filepath.Join(base, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(dir, "bin/check", string(script))
+	for _, tool := range []string{"licenses", "scan"} {
+		put(dir, "bin/"+tool, stubLog)
+	}
+	put(dir, "contrib/identity/migrations/001_x.sql", "select 1;\n")
+	put(dir, "examples/identity/z0/migrations/20260101_identity_x.sql", "select 1;\n")
+	planned := map[string]bool{"contrib/storage-s3": true, "examples/identity": true}
+	plan := "run pkg github.com/agentum-cloud/z0/internal/repo\nskip pkg github.com/agentum-cloud/z0/internal/rest\n"
+	for _, m := range strings.Fields(gateModules) {
+		verb := "skip"
+		if planned[m] {
+			verb = "run"
+		}
+		plan += verb + " mod " + m + "\n"
+		put(dir, m+"/go.mod", "module m\n")
+	}
+	put(dir, "plan", plan)
+	for _, tool := range []string{"go", "gofmt", "golangci-lint", "deadcode"} {
+		put(stubs, tool, stubLog)
+	}
+	cmd := exec.Command("sh", "bin/check", "--static", "HEAD")
+	cmd.Dir = dir
+	cmd.Env = []string{"PATH=" + stubs + ":/usr/bin:/bin", "STUBS=" + stubs, "ROOT=" + root, "LOG=" + filepath.Join(dir, "log"), "PLAN=" + filepath.Join(dir, "plan")}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("bin/check --static failed:\n%s", out)
+	}
+	if !strings.Contains(string(out), "bin/check --static: ok (static only: no test ran; run the story's tests and bin/check --fast before asking for the gate)") {
+		t.Errorf("the last line does not say that no test ran:\n%s", out)
+	}
+	want := []string{
+		"go . run ./internal/affected HEAD", "gofmt . -l .", "go . vet ./internal/repo", "golangci-lint . run ./internal/repo", "deadcode . -test ./...",
+		"licenses . -check", "licenses . -check contrib/storage-s3",
+		"go examples/orders run github.com/agentum-cloud/z0/cmd/z0 generate -check ./z0/schema",
+		"go . test -count=1 -run ^$ github.com/agentum-cloud/z0/internal/repo",
+		"go contrib/storage-s3 vet ./...", "golangci-lint contrib/storage-s3 run ./...", "go contrib/storage-s3 test -count=1 -run ^$ ./...",
+		"go examples/identity vet ./...", "go examples/identity vet -tags e2e ./...", "golangci-lint examples/identity run ./...",
+		"golangci-lint examples/identity run --build-tags e2e ./...", "go examples/identity test -tags e2e -count=1 -run ^$ ./...",
+	}
+	log, _ := os.ReadFile(filepath.Join(dir, "log.calls"))
+	got := map[string]int{}
+	for _, l := range strings.Split(strings.TrimSpace(string(log)), "\n") {
+		if !strings.HasPrefix(l, "go . env") { // go env GOCACHE is the free-disk check
+			got[strings.TrimSpace(l)]++
+		}
+	}
+	for _, w := range want {
+		if got[w] != 1 {
+			t.Errorf("--static ran %q %d times, want once", w, got[w])
+		}
+		delete(got, w)
+	}
+	for l, n := range got {
+		t.Errorf("--static ran %q %d times, which the test does not expect", l, n)
 	}
 }
 
