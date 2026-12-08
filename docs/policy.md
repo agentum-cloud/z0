@@ -665,3 +665,64 @@ A policy kept as data leaves no rule of who may do what in Go. What remains is m
   same `Idempotency-Key` with the same request share one stored answer, if the table for `""` allows it.
 - **A policy is not authentication.** The actor is what `WithActor` put in the context. An application that does not call it
   has the anonymous actor `""`, and its table decides what that means.
+
+## What a partition costs on a write
+
+An app that gives `WithPartitioning` ([schema.md](schema.md), "Partitions") pays on every insert of a partitioned resource. The cost
+has two parts, and they are told apart here because only one of them has a switch (the whole option).
+
+1. **The column and its index.** Every partitioned table gets `company_id` and the index `(company_id, created_at, id)`, so a list
+   of one company's invoices is one ordered index scan. This is needed for the speed of reads whatever else is chosen.
+2. **The composite key.** An edge between two partitioned resources (`InvoiceLine` to `Invoice`) is written
+   `(company_id, invoice_id) REFERENCES invoices (company_id, id)`, and `invoices` gets `UNIQUE (company_id, id)` for it to point at.
+   It replaces the plain key on `invoice_id`, so a line insert still makes one probe of the parent. What it adds is one more index
+   on the parent table, kept on every `Invoice` insert. What it buys is that the database itself refuses a line of company B that
+   names an invoice of company A, also for SQL that does not go through z0.
+
+The composite key is mandatory: z0 always generates it. There is no switch for it; the only switch is not to partition. If its own
+share of an insert, measured below, is more than 15 percent at the median over the same schema with the plain key, the finding goes
+to the owner and the key is not turned off quietly.
+
+### The estimate, written before the run
+
+Four shapes, the same rows: A today's tables (no column, plain key); B A plus the column and its index on both tables; C B with
+the composite key and `UNIQUE (company_id, id)` on invoices; D the reference for the key, the shape of B built a second time (a plain
+key, no column unique), so C against D is the key alone and B against D is the noise of the run.
+
+- An `Invoice` insert writes the heap row and one entry in each index. In A the table has two indexes (the primary key and the
+  partial unique on `number`). B adds the company index and one probe of the company (a row of a table of 100 rows that stays in
+  memory), so one more index in three and one more probe: I expect B about 25 to 40 percent over A in the work of the server.
+- C adds one index, `UNIQUE (company_id, id)`, to the invoice table that already has three: about 10 percent over D, in a range of 5
+  to 15. This is the figure that can touch the 15 percent line.
+- An `InvoiceLine` insert in C probes the parent through the new unique index instead of the primary key: the same one probe, so C
+  against D is about 0 (within 3 percent).
+- An invoice with its five lines, in one transaction, is therefore about 2 to 4 percent dearer in C than in D.
+- What the client sees is smaller than what the server does: every statement is one round trip to the server, and the time of a
+  statement is mostly that trip.
+
+### Measured
+
+Run of 2026-12-08: PostgreSQL 18.7 in Docker on an Apple M4 laptop (10 cores, 16 GB), the test database of the repository
+(`fsync=off`, `synchronous_commit=off`), one connection, a client on the same machine. 20,000 invoices of five lines (100,000
+lines) in each shape, 100 companies, UUID v4 ids, loaded in turns of 1,000 invoices with the order of the shapes rotating each turn.
+Each statement is timed alone, in microseconds, as the client sees it (round trip included). The test is
+`TestPartitionWriteCost` in `internal/postgres`; it runs only with `Z0_MEASURE=1`.
+
+| shape | invoice insert p50 / p95 | line insert p50 / p95 | an invoice with its five lines and the commit, p50 / p95 |
+|---|---|---|---|
+| A today's tables | 80 / 211 | 83 / 211 | 658 / 1697 |
+| B A plus the column and its index | 85 / 194 | 86 / 193 | 665 / 1576 |
+| C B plus the composite key | 87 / 216 | 86 / 205 | 660 / 1623 |
+| D B built again (the reference of the key) | 88 / 292 | 89 / 280 | 702 / 2229 |
+
+- **The column and its index (B against A):** +6 percent at p50 on an invoice, +4 percent on a line, +1 percent on an invoice with
+  its lines. The p95 is no higher (it varies from run to run by more than that).
+- **The composite key (C against D):** -1 percent on an invoice, -3 percent on a line, -6 percent on an invoice with its lines, at p50.
+  That is zero within the noise: B against D, the same schema twice, differs by +3.5 percent at p50 and by 40 to 50 percent at p95, so
+  no p95 figure of this run says more than "not worse". The key is not over the 15 percent line by any distance: there is **no finding for
+  the owner**, and the key stays mandatory.
+- The estimate was right about the order and wrong about the size. The extra index of the key costs the server a few microseconds that
+  vanish against the round trip (a statement takes 80 microseconds in all, the index work being a small part of it); B is nearer 5 than
+  30 percent for the same reason. The run did not time the server alone, so the share of the server's own work is not known; on a
+  database that is not on the same machine the round trip is longer and the share of the key smaller still.
+- One run, one machine, no load besides it. The numbers say that the key is cheap, not what an insert costs in your system.
