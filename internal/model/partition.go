@@ -182,9 +182,6 @@ func columnProblems(r Resource, root string) (ps []*Problem) {
 	return ps
 }
 
-// MaxPartitionHops is the most hops of a path: its edges less the first, which is the record's own.
-const MaxPartitionHops = 4
-
 // checkEntitlement is the faults of the entitlement resource of the app and the name of the root, "" when it cannot be told.
 func checkEntitlement(byName map[string]Resource, ent Entitlement) (root string, ps []*Problem) {
 	e, ok := byName[ent.Resource]
