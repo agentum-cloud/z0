@@ -35,6 +35,9 @@ type App struct {
 	Resources    map[string]model.Resource
 	Scopes       []string
 	LoginMethods []string // the closed domain of $request.amr; none declared: an open string (core names no method of a login)
+	// Entitlement is the entitlement of the app's partitioning ([model.Entitlement]); nil when the app has none. The plan of a table of a
+	// partitioned resource holds the generated row ([App.withPartition]).
+	Entitlement *model.Entitlement
 }
 
 // AppOf is the App of the resources rs and the module's scopes.
@@ -71,6 +74,7 @@ type Options struct {
 	Seed         [][]byte // the documents of WithSeed, in the order given
 	Scopes       []string
 	LoginMethods []string
+	Entitlement  *model.Entitlement // the entitlement of WithPartitioning; nil: the app does not partition its data
 }
 
 // judge is core's judge of every resource: the version in force of the permission table of a resource, read in the transaction of the
@@ -92,7 +96,7 @@ type Judge struct {
 // New is the judge of the resources rs of an app.
 func New(rs []model.Resource, core Core, o Options) *Judge {
 	cat := AppOf(rs, o.Scopes...)
-	cat.LoginMethods = o.LoginMethods
+	cat.LoginMethods, cat.Entitlement = o.LoginMethods, o.Entitlement
 	return &Judge{cat: cat, core: core, owners: o.Owners, seed: o.Seed}
 }
 

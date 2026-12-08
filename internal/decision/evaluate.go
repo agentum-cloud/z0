@@ -226,6 +226,13 @@ func (j *Judge) run(ctx context.Context, rd model.Reader, q model.Request, ev *E
 		ev.undetermined(rowDefault, vid)
 		return nil
 	}
+	if resource != "" { // the table the judge runs holds the generated partition row: evaluate shows it too
+		if t.Table, err = cat.withPartition(cat.Resources[resource], t.Table); err != nil {
+			slog.Warn("evaluate: the partition of the resource is not readable", "decision", Str(ev.decision, "name"), "version_id", vid, "error", err)
+			ev.undetermined(rowDefault, vid)
+			return nil
+		}
+	}
 	e := &Evaluator{cat: cat, t: t, res: model.Resource{Name: "value table"}, anchor: "decision_version", req: q, cr: j.CredentialFrom(ctx)}
 	if resource != "" {
 		e.res, e.anchor = cat.Resources[resource], resource

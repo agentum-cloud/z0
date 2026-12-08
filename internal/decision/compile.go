@@ -35,7 +35,11 @@ type planRow struct {
 // It reads no head and no store; Compile of the same table and catalogue is the same plan.
 func Compile(cat App, res model.Resource, t Table) *Plan {
 	p := &Plan{res: res, cat: cat}
-	if err := p.parse(t); err != nil {
+	t, err := cat.withPartition(res, t) // the generated row of a partitioned resource, after the table's own
+	if err == nil {
+		err = p.parse(t)
+	}
+	if err != nil {
 		p.Closed = res.Name + ": " + err.Error()
 	}
 	return p
@@ -372,7 +376,7 @@ func (p *Plan) parse(t Table) error {
 func (p *Plan) known(f Facts, atom condition.Node) (v model.Tri, ok bool) {
 	env := f.env(p.res)
 	slot, name, _ := strings.Cut(strings.TrimPrefix(atom.Field, "$"), ".")
-	if !strings.HasPrefix(atom.Field, "$") || slot != "actor" && (slot != "request" || !slices.Contains([]string{"action", "kind", "anonymous", "internal", "handler", "token"}, name)) {
+	if !strings.HasPrefix(atom.Field, "$") || slot != "actor" && (slot != "request" || !slices.Contains([]string{"action", "kind", "anonymous", "internal", "handler", "token", "z0_bound", "z0_bound_set"}, name)) {
 		return model.TriUnknown, false
 	}
 	for _, x := range atom.Vals {

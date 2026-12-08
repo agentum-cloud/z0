@@ -186,7 +186,11 @@ func (c *config) judged(rs []model.Resource) []model.Resource {
 			return Allowed(ctx, req, p)
 		},
 	}
-	j := dec.New(rs, core, c.decisions)
+	opts := c.decisions
+	if c.partitioning != nil { // the judge adds the partition row to the plan of every partitioned resource
+		opts.Entitlement = &c.partitioning.ent.e
+	}
+	j := dec.New(rs, core, opts)
 	c.judge = j
 	if dec.Assembled != nil {
 		dec.Assembled(j)

@@ -74,6 +74,8 @@ type Facts struct {
 	at                  time.Time
 	ids, writers        []string
 	via                 []string // the chain of a present actor: known, empty when direct; NULL (unknown) when there is no actor
+	chainLen            int      // the distinct ids of the actor and, for an agent, its Via ([chainLen]); 0 (NULL) when there is no actor
+	bound               string   // the one partition the request is bound to by core, "" for none (never set from a request: P4a)
 	token               string   // "" is NULL: no token, or a kind outside TokenKinds
 	scopes              []string // known when held
 	held                bool
@@ -89,6 +91,7 @@ func FactsOf(req model.Request, cr Credential) Facts {
 	if f.present && req.Via != "" {
 		f.via = model.ViaIDs(req.Via)
 	}
+	f.chainLen = chainLen(req)
 	if cr.Held && slices.Contains(TokenKinds, cr.Kind) {
 		f.token = cr.Kind
 	}
@@ -154,6 +157,11 @@ func (f Facts) env(res model.Resource) condition.Env {
 		}
 	}
 	set(actor, "id", f.actor)
+	if f.chainLen > 0 {
+		actor["chain_len"] = int64(f.chainLen)
+	}
+	request["z0_bound_set"] = f.bound != "" // known: false for a request core bound to no partition
+	set(request, "z0_bound", f.bound)
 	if f.present { // the chain of a present actor is known; direct is an allow list: an empty chain AND the token of a person's login (a run, the trigger's pre-read and a request with no kind have an empty chain too and are not direct)
 		actor["direct"], actor["via"] = len(f.via) == 0 && slices.Contains(loginKinds, f.token), f.via
 	}
@@ -185,10 +193,10 @@ func (f Facts) env(res model.Resource) condition.Env {
 		"old":             {Fields: FieldsOf(res), Rec: f.old},
 		"new":             {Fields: FieldsOf(res), Rec: f.new},
 		"actor": {Rec: actor, Fields: []condition.Field{field("id", "string"), field("present", "bool"), field("direct", "bool"), field("via", "[]string"),
-			field("writer", "string"), field("writer_via", "string")}},
+			field("writer", "string"), field("writer_via", "string"), field("chain_len", "int")}},
 		"request": {Rec: request, Fields: []condition.Field{field("action", "string"), field("kind", "string"), field("anonymous", "bool"), field("internal", "bool"),
 			field("handler", "string"), field(handlerRef, "string"), field("token", "string"), field("at", "time"), field("scopes", "[]string"),
-			field("writers", "[]string"), field("amr", "[]string"), field("auth_age", "int")}},
+			field("writers", "[]string"), field("amr", "[]string"), field("auth_age", "int"), field("z0_bound", model.Types[model.Ref].Name), field("z0_bound_set", "bool")}},
 	}}
 }
 
@@ -227,6 +235,10 @@ func (t Table) Eval(cat App, rd model.Reader, req model.Request, cr Credential, 
 	res := cat.Resources[t.Resource]
 	if req.At.IsZero() { // as the compiled rule does
 		return Verdict{}, ErrNoInstant
+	}
+	t, err := cat.withPartition(res, t) // the reference judges the generated row too
+	if err != nil {
+		return Verdict{}, err
 	}
 	f := FactsOf(req, cr)
 	var in []condition.Input
