@@ -2,7 +2,7 @@ import rule from './no-response-promise-outside-sdk.js'
 import { typedFile, typedTester } from './tester.js'
 
 const ok = (code) => ({ code, filename: typedFile })
-const bad = (code) => ({ code, filename: typedFile, errors: [{ messageId: 'response' }] })
+const bad = (code, column) => ({ code, filename: typedFile, errors: [{ messageId: 'response', line: 1, column }] })
 
 typedTester().run('no-response-promise-outside-sdk', rule, {
   valid: [
@@ -13,11 +13,11 @@ typedTester().run('no-response-promise-outside-sdk', rule, {
     ok('declare function get(): Response; get()'),
   ],
   invalid: [
-    bad('fetch("/a")'),
-    bad('const f = fetch; f("/a")'), // renamed
-    bad('declare function get(): Promise<Response>; get()'),
-    bad('async function go(): Promise<Response> { return new Response() } go()'),
-    bad('(async () => { await fetch("/a") })()'),
-    bad('new Promise<Response>(() => undefined)'),
+    bad('fetch("/a")', 1),
+    bad('const f = fetch; f("/a")', 18), // renamed
+    bad('declare function get(): Promise<Response>; get()', 44),
+    bad('async function go(): Promise<Response> { return new Response() } go()', 66),
+    bad('(async () => { await fetch("/a") })()', 22),
+    bad('new Promise<Response>(() => undefined)', 1),
   ],
 })

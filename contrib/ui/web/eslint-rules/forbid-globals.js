@@ -1,7 +1,41 @@
-// What the rules about the platform's globals share: a read of a global (`fetch`) or of the same name on the global object (`window.fetch`).
-// A name the file declares itself (an import, a parameter) is not the global and is not reported.
+// What the rules about the platform's globals share: a use of a global (`fetch`) or of the same name on a global object, however it is
+// reached. Names are resolved with the scope manager, so a name the file declares itself (an import, a parameter) is not the global.
+// A global object is `window`, `globalThis`, `self`, `navigator`, `document.defaultView`, a `.window` or `.self` of one, a `const` that holds
+// one (`const w = window`) and a name destructured from one (`const { navigator: n } = window`). A member of it is read as `.name`,
+// `['name']` or by destructuring (`const { name } = window`). A key computed from a value (`window[k]`) cannot be known and is not read.
+import { staticName } from './ast.js'
 
 const GLOBAL_OBJECTS = new Set(['window', 'globalThis', 'self', 'navigator'])
+const WRAPPERS = new Set(['TSAsExpression', 'TSNonNullExpression', 'TSTypeAssertion', 'TSSatisfiesExpression', 'ChainExpression'])
+
+function unwrap(node) {
+  let current = node
+  while (WRAPPERS.has(current.type)) current = current.expression
+  return current
+}
+
+/**
+ * The keys of the destructuring that lead from the value to the name `target` binds, or undefined when the pattern does not bind it.
+ * @returns {string[] | undefined}
+ */
+function pathTo(pattern, target) {
+  switch (pattern.type) {
+    case 'Identifier':
+      return pattern === target ? [] : undefined
+    case 'AssignmentPattern':
+      return pathTo(pattern.left, target)
+    case 'ObjectPattern':
+      for (const property of pattern.properties) {
+        const inner = pathTo(property.type === 'Property' ? property.value : property.argument, target)
+        if (inner === undefined) continue
+        // A rest element is a copy of the object itself: no key between.
+        return property.type === 'Property' ? [staticName(property.key, property.computed) ?? '', ...inner] : inner
+      }
+      return undefined
+    default:
+      return undefined
+  }
+}
 
 /**
  * @param {readonly string[]} names
@@ -10,19 +44,69 @@ const GLOBAL_OBJECTS = new Set(['window', 'globalThis', 'self', 'navigator'])
  */
 export function forbidGlobals(names, messageId) {
   const forbidden = new Set(names)
-  return (context) => ({
-    Program(node) {
-      const globalScope = context.sourceCode.getScope(node)
-      // Unresolved names, and the globals the parser or the config declares (they have no definition in the file).
-      const declared = [...globalScope.set.values()].filter((variable) => variable.defs.length === 0)
-      for (const reference of [...globalScope.through, ...declared.flatMap((variable) => variable.references)]) {
-        if (forbidden.has(reference.identifier.name)) context.report({ node: reference.identifier, messageId })
+  return (context) => {
+    const { sourceCode } = context
+    const variableOf = (identifier) => {
+      for (let scope = sourceCode.getScope(identifier); scope !== null; scope = scope.upper) {
+        const variable = scope.set.get(identifier.name)
+        if (variable !== undefined) return variable
       }
-    },
-    MemberExpression(node) {
-      if (node.object.type === 'Identifier' && GLOBAL_OBJECTS.has(node.object.name) && !node.computed && node.property.type === 'Identifier' && forbidden.has(node.property.name)) {
-        context.report({ node, messageId })
+      return undefined
+    }
+    /** Is this the global of that name (no declaration in the file hides it)? */
+    const isGlobal = (node, name) => node.type === 'Identifier' && node.name === name && (variableOf(node)?.defs.length ?? 0) === 0
+
+    const isGlobalObject = (expression, seen = new Set()) => {
+      const node = unwrap(expression)
+      if (node.type === 'Identifier') {
+        const variable = variableOf(node)
+        if (variable === undefined || variable.defs.length === 0) return GLOBAL_OBJECTS.has(node.name)
+        if (seen.has(variable)) return false
+        seen.add(variable)
+        return variable.defs.some((def) => {
+          if (def.type !== 'Variable' || def.node.init == null) return false
+          const path = pathTo(def.node.id, def.name)
+          return path !== undefined && path.every((key) => GLOBAL_OBJECTS.has(key)) && isGlobalObject(def.node.init, seen)
+        })
       }
-    },
-  })
+      if (node.type !== 'MemberExpression') return false
+      const name = staticName(node.property, node.computed)
+      if (name === 'defaultView') return isGlobal(unwrap(node.object), 'document')
+      return name !== undefined && GLOBAL_OBJECTS.has(name) && isGlobalObject(node.object, seen)
+    }
+
+    const report = (node) => context.report({ node, messageId })
+    /** The properties of a pattern that unpacks a global object: the forbidden names, and the global objects inside it. */
+    const checkPattern = (pattern) => {
+      for (const property of pattern.properties) {
+        if (property.type !== 'Property') continue
+        const name = staticName(property.key, property.computed)
+        if (name !== undefined && forbidden.has(name)) report(property)
+        else if (name !== undefined && GLOBAL_OBJECTS.has(name)) {
+          const value = property.value.type === 'AssignmentPattern' ? property.value.left : property.value
+          if (value.type === 'ObjectPattern') checkPattern(value)
+        }
+      }
+    }
+    const checkUnpack = (pattern, value) => {
+      if (value != null && pattern.type === 'ObjectPattern' && isGlobalObject(value)) checkPattern(pattern)
+    }
+
+    return {
+      Program(node) {
+        const globalScope = sourceCode.getScope(node)
+        // Unresolved names, and the globals the parser or the config declares (they have no definition in the file).
+        const declared = [...globalScope.set.values()].filter((variable) => variable.defs.length === 0)
+        for (const reference of [...globalScope.through, ...declared.flatMap((variable) => variable.references)]) {
+          if (forbidden.has(reference.identifier.name)) report(reference.identifier)
+        }
+      },
+      MemberExpression(node) {
+        const name = staticName(node.property, node.computed)
+        if (name !== undefined && forbidden.has(name) && isGlobalObject(node.object)) report(node)
+      },
+      VariableDeclarator: (node) => checkUnpack(node.id, node.init),
+      AssignmentExpression: (node) => checkUnpack(node.left, node.right),
+    }
+  }
 }
