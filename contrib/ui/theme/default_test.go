@@ -55,6 +55,81 @@ func TestTheDefaultIsAPreset(t *testing.T) {
 	}
 }
 
+// The six presets and the default of the Design System, pinned by value: the radius and the primary and the background of both modes.
+func TestThePresetsAreThoseOfTheDesignSystem(t *testing.T) {
+	for _, c := range []struct {
+		name, radius                                       string
+		lightPrimary, lightBackground, darkPrimary, darkBg string
+	}{
+		{"slate", "0.5rem", "#1f2e44", "#f7f9fb", "#dce6f2", "#080f17"},
+		{"zinc", "0.375rem", "#212127", "#f8f8f9", "#e7e7eb", "#0e0e10"},
+		{"blue", "0.5rem", "#1957d2", "#f7f8fa", "#5fa7ff", "#090f16"},
+		{"green", "0.625rem", "#0a6d37", "#f7f9f8", "#55d180", "#0a100d"},
+		{"rose", "0.75rem", "#b8196f", "#f9f8f8", "#f37fb0", "#110d0e"},
+		{"amber", "0.375rem", "#b87300", "#f9f8f7", "#fab72a", "#110e0a"},
+	} {
+		p, ok := Preset(c.name)
+		if !ok {
+			t.Fatalf("no preset %s", c.name)
+		}
+		for _, w := range []struct{ got, want, what string }{
+			{p.Shared["radius"], c.radius, "radius"},
+			{p.Light["primary"], c.lightPrimary, "light primary"},
+			{p.Light["background"], c.lightBackground, "light background"},
+			{p.Dark["primary"], c.darkPrimary, "dark primary"},
+			{p.Dark["background"], c.darkBg, "dark background"},
+		} {
+			if w.got != w.want {
+				t.Errorf("%s %s = %q, want %q", c.name, w.what, w.got, w.want)
+			}
+		}
+		// the sidebar mark follows the primary in every preset
+		if p.Light["sidebar-primary"] != p.Light["primary"] || p.Dark["sidebar-primary"] != p.Dark["primary"] {
+			t.Errorf("%s: sidebar-primary differs from primary", c.name)
+		}
+	}
+	// the default of the Design System is slate: navy #1f2e44 on #f7f9fb
+	if d := Default(); d.Light["primary"] != "#1f2e44" || d.Light["background"] != "#f7f9fb" || d.Dark["primary"] != "#dce6f2" || d.Dark["background"] != "#080f17" {
+		t.Errorf("the default is not the slate of the Design System: %q on %q, %q on %q", d.Light["primary"], d.Light["background"], d.Dark["primary"], d.Dark["background"])
+	}
+}
+
+// A theme z0 ships obeys what z0 asks of a stored one: the grammar accepts it whole, and its contrast has no finding.
+func TestEveryShippedPresetPassesTheValidatorAndTheFloor(t *testing.T) {
+	for _, name := range Presets() {
+		p, _ := Preset(name)
+		clean, problems := Check(p)
+		if len(problems) != 0 {
+			t.Errorf("%s: %+v", name, problems)
+		}
+		if !reflect.DeepEqual(clean, p) {
+			t.Errorf("%s: the grammar changed a shipped value", name)
+		}
+		for _, f := range Contrast(Merge(Theme{}, Theme{}, p)) {
+			t.Errorf("%s %s: %s on %s is %.2f:1 (level %d)", name, f.Mode, f.Token, f.On, f.Ratio, f.Level)
+		}
+	}
+}
+
+// The Design System lists 38 colours; the closed set has 39. The 39th, shadow-color, is the colour of a shadow: no preset sets it (a
+// shadow is drawn in the engine's default), and a theme may set it, so a complete theme has either 38 colours or 39.
+func TestTheShadowColourIsOptional(t *testing.T) {
+	p := Default()
+	if _, set := p.Light["shadow-color"]; set {
+		t.Fatal("the default sets shadow-color")
+	}
+	if _, problems := Check(p); len(problems) != 0 {
+		t.Errorf("a theme without shadow-color: %+v", problems)
+	}
+	p.Light["shadow-color"], p.Dark["shadow-color"] = "#000000", "#000000"
+	if _, problems := Check(p); len(problems) != 0 {
+		t.Errorf("a theme with shadow-color: %+v", problems)
+	}
+	if got := len(ColourKeys()) - 1; got != 38 {
+		t.Errorf("the colours without shadow-color are %d, the Design System lists 38", got)
+	}
+}
+
 func TestAnUnknownPresetIsNotFound(t *testing.T) {
 	if _, ok := Preset("nope"); ok {
 		t.Fatal("Preset(nope) found something")

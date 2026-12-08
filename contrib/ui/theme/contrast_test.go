@@ -169,11 +169,9 @@ func TestFindingsAreInAFixedOrder(t *testing.T) {
 // What the Design System claims of its own presets: every text pair at AA, and the input and the ring at 3:1 on the background, the card,
 // the popover and the muted surface, in the six presets and both modes. The test fails where the claim does not hold.
 //
-// One preset is below the floor, which the Design System does not claim: the amber light primary is a yellow fill (1.79:1 on the background,
-// under the 2:1 floor of a state token) with dark text on it. The test names it, so that a change of the preset or of the floor shows here.
+// No shipped preset is below the floor: a theme z0 ships must pass the rule it imposes on a stored one. (The amber light primary was a
+// yellow fill, #f5af20, 1.79:1 on the background; the Design System's #b87300 is 3.6:1 and keeps its dark text at 4.5:1.)
 func TestThePresetsKeepTheirClaimsOfContrast(t *testing.T) {
-	belowTheFloor := map[string]bool{"amber light primary on background": true}
-	seen := map[string]bool{}
 	for _, name := range Presets() {
 		p, _ := Preset(name)
 		for _, m := range []Mode{Light, Dark} {
@@ -181,8 +179,6 @@ func TestThePresetsKeepTheirClaimsOfContrast(t *testing.T) {
 			for _, f := range Contrast(Resolved{Light: tok}) {
 				id := name + " " + string(m) + " " + f.Token + " on " + f.On
 				switch {
-				case belowTheFloor[id]:
-					seen[id] = true
 				// a refusal or a text pair, the input or the ring below AA breaks the claim; primary and destructive between 2:1 and 3:1 are not claimed
 				case f.Level == Refuse || strings.HasSuffix(f.Token, "foreground") || f.Token == "input" || f.Token == "ring":
 					t.Errorf("%s is %.2f:1 (level %d)", id, f.Ratio, f.Level)
@@ -201,11 +197,6 @@ func TestThePresetsKeepTheirClaimsOfContrast(t *testing.T) {
 					}
 				}
 			}
-		}
-	}
-	for id := range belowTheFloor {
-		if !seen[id] {
-			t.Errorf("%s is no longer below the floor: take it out of the list", id)
 		}
 	}
 }
