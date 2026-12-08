@@ -21,23 +21,24 @@ import (
 type Kind string
 
 const (
-	TableMissing        Kind = "table is missing"
-	ColumnMissing       Kind = "column is missing"
-	ColumnExtra         Kind = "column is not declared"
-	ColumnType          Kind = "column has another type"
-	ColumnNotNull       Kind = "column is NOT NULL, declared to allow null"
-	ColumnNullable      Kind = "column allows null, declared required"
-	ColumnNulls         Kind = "column holds nulls, declared required"
-	ColumnExtraRequired Kind = "column is not declared and refuses null"
-	UniqueMissing       Kind = "unique index is missing"
-	IndexMissing        Kind = "index is missing"
-	PartitionIndexGone  Kind = "table of a partition has no index that leads with the partition column"
-	IndexExtra          Kind = "index is not declared"
-	ForeignKeyMissing   Kind = "foreign key is missing"
-	ForeignKeyExtra     Kind = "foreign key is not declared"
-	DifferenceOther     Kind = "differs"
-	Encoding            Kind = "database encoding is not UTF8"
-	TableHidden         Kind = "table is not the one the search_path finds"
+	TableMissing         Kind = "table is missing"
+	ColumnMissing        Kind = "column is missing"
+	ColumnExtra          Kind = "column is not declared"
+	ColumnType           Kind = "column has another type"
+	ColumnNotNull        Kind = "column is NOT NULL, declared to allow null"
+	ColumnNullable       Kind = "column allows null, declared required"
+	ColumnNulls          Kind = "column holds nulls, declared required"
+	ColumnExtraRequired  Kind = "column is not declared and refuses null"
+	UniqueMissing        Kind = "unique index is missing"
+	IndexMissing         Kind = "index is missing"
+	PartitionIndexGone   Kind = "table of a partition has no index that leads with the partition column"
+	PartitionKeyDeferred Kind = "foreign key of the partition column is DEFERRABLE"
+	IndexExtra           Kind = "index is not declared"
+	ForeignKeyMissing    Kind = "foreign key is missing"
+	ForeignKeyExtra      Kind = "foreign key is not declared"
+	DifferenceOther      Kind = "differs"
+	Encoding             Kind = "database encoding is not UTF8"
+	TableHidden          Kind = "table is not the one the search_path finds"
 )
 
 // Blocking says the difference makes the application unsafe to start: the
@@ -48,7 +49,7 @@ const (
 // value fails at write time). The rest only warns.
 func (k Kind) Blocking() bool {
 	switch k {
-	case TableMissing, ColumnMissing, ColumnType, ColumnNotNull, ColumnNulls, ColumnExtraRequired, UniqueMissing, PartitionIndexGone, Encoding, TableHidden:
+	case TableMissing, ColumnMissing, ColumnType, ColumnNotNull, ColumnNulls, ColumnExtraRequired, UniqueMissing, PartitionIndexGone, PartitionKeyDeferred, Encoding, TableHidden:
 		return true
 	}
 	return false
@@ -143,6 +144,11 @@ func Drift(ctx context.Context, db *sql.DB, rs []model.Resource, extra ...model.
 		}
 	}
 	out = append(out, partitionIndexes(have, rs)...)
+	loose, err := deferredKeys(ctx, db, rs)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, loose...)
 	for i, d := range out { // a required column is a problem only when a row already lacks the value
 		if d.Kind != ColumnNullable {
 			continue
@@ -178,6 +184,36 @@ func partitionIndexes(have *schema.Schema, rs []model.Resource) (out []Differenc
 		out = append(out, Difference{Table: name, Name: col, Kind: PartitionIndexGone, Text: fmt.Sprintf("table %q has no index that leads with its partition column %q: every read of one partition would scan the whole table (create one: CREATE INDEX CONCURRENTLY ON %q (%q, created_at, id))", name, col, name, col)})
 	}
 	return out
+}
+
+// deferredKeys finds the DEFERRABLE foreign keys that include the partition column of a partitioned table: the composite key of an edge is
+// checked at each statement (the engine's check and the database's agree only then), and a deferred one checks at COMMIT, so a row of
+// another partition lives until then. Atlas does not read the deferral, so the catalogue is asked.
+func deferredKeys(ctx context.Context, db *sql.DB, rs []model.Resource) (out []Difference, err error) {
+	cols := map[string]string{}
+	for _, r := range rs {
+		if c := r.PartitionColumn(); c != "" && !r.Unstored {
+			cols[r.Table().Name] = c
+		}
+	}
+	rows, err := db.QueryContext(ctx, `SELECT cl.relname, c.conname, (SELECT string_agg(a.attname::text, ',') FROM pg_attribute a WHERE a.attrelid = c.conrelid AND a.attnum = ANY(c.conkey))
+		FROM pg_constraint c JOIN pg_class cl ON cl.oid = c.conrelid
+		WHERE c.contype = 'f' AND c.condeferrable AND c.connamespace = 'public'::regnamespace ORDER BY 1, 2`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var table, key string
+		var on sql.NullString
+		if err := rows.Scan(&table, &key, &on); err != nil {
+			return nil, err
+		}
+		if col, ok := cols[table]; ok && slices.Contains(strings.Split(on.String, ","), col) {
+			out = append(out, Difference{Table: table, Name: key, Kind: PartitionKeyDeferred, Text: fmt.Sprintf("the foreign key %q of table %q holds the partition column %q and is DEFERRABLE: a record of another partition would stand until the commit (make it NOT DEFERRABLE: ALTER TABLE %q ALTER CONSTRAINT %q NOT DEFERRABLE)", key, table, col, table, key)})
+		}
+	}
+	return out, rows.Err()
 }
 
 // hiddenTables finds the tables of "public" that the connection does not reach by their bare name: the store writes SQL
