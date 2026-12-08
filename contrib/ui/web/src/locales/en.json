@@ -1,0 +1,18 @@
+{
+  "shell.skip": "Skip to the content",
+  "shell.menu": "Main menu",
+  "shell.more": "More",
+  "shell.sections": "All sections",
+  "shell.close": "Close",
+  "shell.tabs": "Main sections",
+  "menu.entries_one": "{count} section",
+  "menu.entries_other": "{count} sections",
+  "page.home": "Home",
+  "page.list": "List of {plural}",
+  "page.new": "New record of {plural}",
+  "page.record": "Record {id} of {plural}",
+  "page.edit": "Edit record {id} of {plural}",
+  "page.custom": "Page {path}",
+  "page.missing": "This page does not exist",
+  "problem.status": "Status {status}"
+}
