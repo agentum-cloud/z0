@@ -4,7 +4,6 @@
 package engine
 
 import (
-	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,13 +21,6 @@ import (
 // Scratch of the attempt (a retry is a new attempt and starts with none; a Tx with no Scratch reads it each time). Every write of the
 // entitlement resource drops it (commit), on every path, so a seat written or deleted earlier in the transaction is seen by the next
 // judgement. It is never carried from one actor to another: the key holds the whole chain and the bound.
-
-// maxSeats is the most seats of one member of the chain that the list reads; an actor with more holds nothing, which is a refusal, and a
-// warning in the log names the resource and the member, so the operator sees why every request of that account is refused.
-// ponytail: the list is read seat by seat of each member of the chain, up to this cap. A service that belongs to more partitions than the cap
-// needs ONE statement (the roots of live seats of the chain's members, grouped, with every member counted: plan 4) in each store, which no
-// round built yet; until then the cap is explicit (the warning) and fails closed.
-const maxSeats = 10000
 
 // partitionMemo is the lists of one attempt, by key.
 type partitionMemo struct {
@@ -74,7 +66,7 @@ func partitionsOf(tx model.Tx, peers map[string]model.Resource, req model.Reques
 			return got, true, nil
 		}
 	}
-	list, err = meet(tx, e, user, root, ids, n, bound, maxSeats)
+	list, err = meet(tx, e, user, root, ids, n, bound)
 	if err != nil {
 		return nil, false, err
 	}
@@ -87,9 +79,11 @@ func partitionsOf(tx model.Tx, peers map[string]model.Resource, req model.Reques
 	return list, true, nil
 }
 
-// meet reads the list: the roots held by every one of ids (n members, so a member that is no id empties it), and the bound. A member of
-// more than limit seats holds nothing.
-func meet(tx model.Tx, e model.Resource, user, root string, ids []string, n int, bound string, limit int) ([]string, error) {
+// meet reads the list: the roots held by every one of ids (n members, so a member that is no id empties it), and the bound. Each member is
+// ONE statement of the store (Members: the distinct non-NULL root of the live seats of that member, narrowed to the bound when there is
+// one), with no limit on the seats, so a service of 20,000 seats gets its list; the meet of the members is made here. A store that cannot
+// compute the read gives the empty list: a refusal, never a wider list.
+func meet(tx model.Tx, e model.Resource, user, root string, ids []string, n int, bound string) ([]string, error) {
 	list := []string{}
 	if n == 0 { // no actor: the bound alone
 		if bound != "" {
@@ -102,21 +96,22 @@ func meet(tx model.Tx, e model.Resource, user, root string, ids []string, n int,
 	}
 	var held map[string]bool
 	for _, id := range ids {
-		seats, err := tx.List(e.Name, model.Query{
-			Filters:   []model.Where{{Field: user, Type: model.Ref, Cmp: model.Eq, Value: id}},
-			SortField: "created_at", SortType: model.Time, Limit: limit + 1,
-		})
+		// a seat with no user (or, with a bound, no root) is FALSE here, never unknown: an unknown where makes a list uncomputable, and a seat
+		// of no one admits nobody and blocks nobody
+		where := []model.Where{{Field: user, Type: model.Ref, Cmp: model.NotNull}, {Field: user, Type: model.Ref, Cmp: model.Eq, Value: id}}
+		if bound != "" {
+			where = append(where, model.Where{Field: root, Type: model.Ref, Cmp: model.NotNull}, model.Where{Field: root, Type: model.Ref, Cmp: model.Eq, Value: bound})
+		}
+		roots, ok, err := tx.Members(&model.Expr{Op: model.ExprValues, Type: model.Ref, Resource: e.Name, Field: root, Where: where})
 		if err != nil {
 			return nil, err
 		}
-		if len(seats) > limit {
-			slog.Warn("z0: an account holds more seats than the list of partitions reads: its list is empty, so every request of it is refused",
-				"resource", e.Name, "member", id, "limit", limit)
+		if !ok {
 			return list, nil
 		}
 		mine := map[string]bool{}
-		for _, s := range seats {
-			if v, _ := s[root].(string); v != "" && model.IsLive(s) { // a seat with no root holds nothing
+		for _, r := range roots {
+			if v, _ := r.(string); v != "" { // the store lists no NULL; an empty id holds nothing
 				mine[v] = true
 			}
 		}

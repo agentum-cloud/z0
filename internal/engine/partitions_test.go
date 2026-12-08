@@ -4,11 +4,9 @@
 package engine_test
 
 import (
-	"bytes"
 	"context"
-	"log/slog"
+	"fmt"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -43,11 +41,11 @@ type scratchTx interface {
 	model.Scratcher
 }
 
-func (s seatReads) List(resource string, q model.Query) ([]model.Record, error) {
-	if resource == "seat" {
+func (s seatReads) Members(e *model.Expr) ([]any, bool, error) {
+	if e.Resource == "seat" {
 		*s.n++
 	}
-	return s.scratchTx.List(resource, q)
+	return s.scratchTx.Members(e)
 }
 
 func newListWorld(t *testing.T) *listWorld { return newListWorldWith(t, nil) }
@@ -255,30 +253,27 @@ func TestTheSponsorOfASeatIsNotItsMember(t *testing.T) {
 	})
 }
 
-// A member of more seats than the cap holds nothing (every request of it is refused, fail closed), and the log says so by name: the one
-// who owns the app finds why an account is locked out. A member under the cap is read as before and logs nothing.
-func TestAnAccountOverTheSeatCapIsLoggedAndHoldsNothing(t *testing.T) {
+// A service that belongs to more partitions than the old cap of 10,000 gets the list of all of them: the list has no cap (the memory store
+// inserts in quadratic time, so the test stops a little over it; the PostgreSQL read is one statement of the same shape).
+func TestAMemberOfMoreThanTenThousandSeatsKeepsItsList(t *testing.T) {
 	w := newListWorld(t)
-	a, _, lan, mai, _ := w.world() // lan holds one seat, mai two
-	var logged bytes.Buffer
-	old := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
-	defer slog.SetDefault(old)
-	w.do(model.Actor{ID: lan, Kind: model.KindPerson}, func(_ context.Context, tx model.Tx) {
-		got, err := engine.MeetUpTo(tx, w.res("seat"), "user_id", "firm_id", []string{lan}, 1, 1)
-		if err != nil || !slices.Equal(got, []string{a}) || logged.Len() != 0 {
-			t.Errorf("a member at the cap: the list is %v (%v), the log %q, want [%s] and no log", got, err, logged.String(), a)
+	_, _, _, _, zed := w.world()
+	const seats = 10500
+	w.do(model.Actor{ID: "owner"}, func(ctx context.Context, tx model.Tx) {
+		for i := range seats {
+			rec := model.Record{"id": fmt.Sprintf("00000000-0000-4000-8000-%012d", i+1), "version": int64(1), "created_at": listAt,
+				"user_id": zed, "firm_id": fmt.Sprintf("00000000-0000-4000-9000-%012d", i)}
+			if err := tx.Insert("seat", rec); err != nil {
+				t.Fatal(err)
+			}
 		}
 	})
-	w.do(model.Actor{ID: mai, Kind: model.KindPerson}, func(_ context.Context, tx model.Tx) {
-		got, err := engine.MeetUpTo(tx, w.res("seat"), "user_id", "firm_id", []string{mai}, 1, 1)
-		if err != nil || got == nil || len(got) != 0 {
-			t.Errorf("a member over the cap: the list is %#v (%v), want the empty list", got, err)
+	w.do(model.Actor{ID: zed, Kind: model.KindPerson}, func(ctx context.Context, tx model.Tx) {
+		got := w.list(ctx, tx)
+		if len(got) != seats || !slices.IsSorted(got) {
+			t.Errorf("a member of %d seats has a list of %d (sorted %v), want all of them", seats, len(got), slices.IsSorted(got))
 		}
 	})
-	if out := logged.String(); !strings.Contains(out, mai) || !strings.Contains(out, "seat") || !strings.Contains(out, "refused") {
-		t.Errorf("the log of a member over the cap: %q, want it to name the resource and the member", out)
-	}
 }
 
 // C14: the memo is keyed by the whole chain and the bound: an agent acting WithPrincipal inside a transaction reads its own list, never
