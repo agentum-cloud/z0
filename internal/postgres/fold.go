@@ -54,7 +54,7 @@ func (s *Store) fold(ctx context.Context, only string, all bool) (err error) {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(time.Duration(100+mrand.IntN(300)) * time.Millisecond):
+		case <-time.After(time.Duration(100+mrand.IntN(300)) * time.Millisecond): // #nosec G404 -- a pause between retries, not a secret
 		}
 	}
 	return err
