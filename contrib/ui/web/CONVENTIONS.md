@@ -7,6 +7,12 @@ reviewer. A change that needs an exception writes the reason next to the code an
 - **shadcn/ui is the component base.** A component is added from the shadcn registry into `src/components/ui/` and edited only to bind
   our tokens (a CSS variable instead of a literal, a variant name). A copy with any other local change is refused: the registry takes it
   as a prop or a variant, or the component is new and says why.
+- **A registry copy that breaks a z0 rule is rewritten, not exempted.** Some shadcn components break the `z0` rules as shipped (the chart
+  writes a `<style>` with `dangerouslySetInnerHTML`; the sidebar and the progress bar pass `style`). The copy is rewritten to our tokens
+  (CSS variables and classes, no inline style, no raw HTML) when it is added. Only when that is impossible is a reasoned
+  `eslint-disable -- <reason>` allowed: it names the rule and why, `z0/disable-needs-reason` checks that the reason is there, and the
+  handoff lists it. The lint rule `no-inline-style` is the only control of `style` (React applies `style` through the CSSOM, which the
+  CSP `style-src` does not block), so nothing else will catch a copy that slips one in.
 - **Variants with `cva`, class merging with `cn()`** (`src/lib/cn.ts`). Behaviour comes from Radix primitives, never from a hand-made
   focus trap, popover or listbox. Follow the shadcn version of the day for `data-slot` and refs (ref as a prop).
 - **Composition over props.** A part that varies is a child (`<Card><CardHeader/></Card>`), not a ten-prop switch. A prop that is a
@@ -44,6 +50,17 @@ dependency-cruiser enforces it.
 - `fetch`, `XMLHttpRequest`, `EventSource`, `WebSocket` and any `Promise<Response>` outside `src/sdk`;
 - `localStorage` and `sessionStorage`: a draft or a token is never stored in the browser;
 - reading a field the API can mask without handling `undefined`.
+
+## Read by the reviewer, checked by no tool
+These rules have no check in the gate; the reviewer reads them, and a defect found there is a finding like any other:
+- `prefers-reduced-motion` is respected, and focus returns to the trigger when a dialog closes;
+- no global store, one router, one source of each concern (the table above);
+- English only in code, comments and messages;
+- no cast written to silence the compiler (the strict flags catch some, not all);
+- a colour literal in a `.css` file (`no-colour-literal` reads TypeScript strings only);
+- a user-visible string outside JSX (`document.title = '...'`, a toast message).
+The gate does check: the layers, unused files, exports and dependencies, strict types, the literal strings of JSX and its listed
+attributes, `eval`, `forwardRef` and an index as a list key, the `z0` rules above and copy-paste.
 
 ## How an AI (or a person) writes a screen
 Through the registry and the SDK only. Read `src/sdk/README.md`, take the documents the SDK returns (`_fields`, `_controls`,
