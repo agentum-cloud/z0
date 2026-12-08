@@ -238,8 +238,9 @@ var errOwnerNotFirst = errors.New("identity: init --owner makes a user only whil
 // UUID v4 id, version 1, created_at and updated_at): the API reads such a row like any other. The write leaves the outbox rows of a create of
 // the resource user, in one [z0.Do] as the principal of ctx (the new user itself when ctx has none): the rows of the application for that
 // principal judge the create (an application that does not let it create a user gets [z0.ErrForbidden]), the Hook of User admits it under the
-// module's key, and the outbox rows of the create carry that actor. ctx must be the context of a request of the app (a handler's, a Hook's, a
-// public path's, [z0.App.Context]), else the user is not made. A script with no app makes users with [AddUser], which writes as the operator
+// module's key, and the outbox rows of the create carry that actor. ctx must be the context of a request of the app (a handler's, a route's, a
+// public path's, [z0.App.Context]), else the user is not made; never a Hook's (a [z0.Do] inside a Hook is refused: use a handler, a route or the
+// context of the app). A script with no app makes users with [AddUser], which writes as the operator
 // through the engine, and `init --owner`, which makes the first user only and leaves no event.
 // ErrInvalidEmail is returned for an address [EmailKey] refuses, ErrEmailTaken for one a live user has.
 func (m *Module) CreateUser(ctx context.Context, email string, verified bool) (Account, error) {
