@@ -13,6 +13,9 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	decide "github.com/agentum-cloud/z0/internal/decision"
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -368,47 +371,40 @@ func TestWritableOfAVisitor(t *testing.T) {
 	})
 }
 
-// readCount counts the reads of the read-only transactions of a store: the document of a get and the probe of its controls.
-type readCount struct {
-	model.Store
-	n *atomic.Int64
+// selects counts the SELECT statements a pool sends: the reads of the document of a get and of the probe of its controls. A pgx tracer, so
+// that the count needs no seam in the app (the memory store has no statements: the memo it tests is the engine's, above both stores).
+type selects struct{ n *atomic.Int64 }
+
+func (s selects) count(sql string) {
+	if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(sql)), "SELECT") {
+		s.n.Add(1)
+	}
 }
 
-func (s readCount) View(ctx context.Context, fn func(model.Tx) error) error {
-	return s.Store.View(ctx, func(tx model.Tx) error { return fn(countedTx{tx, s.n}) })
+func (s selects) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
+	s.count(d.SQL)
+	return ctx
 }
-
-type countedTx struct {
-	model.Tx
-	n *atomic.Int64
+func (selects) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+func (selects) TraceBatchStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceBatchStartData) context.Context {
+	return ctx
 }
-
-func (t countedTx) Get(resource, id string) (model.Record, bool, error) {
-	t.n.Add(1)
-	return t.Tx.Get(resource, id)
+func (s selects) TraceBatchQuery(_ context.Context, _ *pgx.Conn, d pgx.TraceBatchQueryData) {
+	s.count(d.SQL)
 }
-
-func (t countedTx) List(resource string, q model.Query) ([]model.Record, error) {
-	t.n.Add(1)
-	return t.Tx.List(resource, q)
-}
-
-func (t countedTx) Aggregate(resource string, g model.Agg, field string, fs []model.Where) (string, bool, error) {
-	t.n.Add(1)
-	return t.Tx.Aggregate(resource, g, field, fs)
-}
+func (selects) TraceBatchEnd(context.Context, *pgx.Conn, pgx.TraceBatchEndData) {}
 
 // The list costs no rule call and at most one read for each distinct condition that reads data (through the memo of the probe): with rows
 // that give fields on a count of the records of the same rank (two groups of fields on the one aggregate) the get of the document reads
 // once more than with rows that list none, and that read serves both.
 func TestWritableReadsThroughTheMemo(t *testing.T) {
 	const inputs = `[{"name":"n","value":{"count":{"resource":"wslip","where":{"field":"rank","eq":{"ref":"$record.rank"}}}}}]`
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, _ appMaker) {
 		run := func(titleFields, rankFields, amountFields string) (reads int64, names []string) {
 			var n atomic.Int64
-			wrap := func(s model.Store) model.Store { return readCount{s, &n} }
-			wrapStore.Store(&wrap)
-			defer wrapStore.Store(nil)
+			mk := func(t *testing.T, s []Interface, o ...Option) (*App, *httptest.Server) {
+				return postgresAppWith(t, func(c *pgxpool.Config) { c.ConnConfig.Tracer = selects{&n} }, s, o...)
+			}
 			rows := []string{wRow("read", "allow", readA, ""),
 				wRow("edit", "allow", patchA, titleFields, `{"field":"title","eq":"t"}`),
 				wRow("edit-n", "allow", patchA, rankFields, `{"field":"$input.n","gte":1}`),

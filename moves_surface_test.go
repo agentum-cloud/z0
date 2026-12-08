@@ -211,13 +211,26 @@ type appMaker func(*testing.T, []Interface, ...Option) (*App, *httptest.Server)
 // postgresApp is memoryApp on a scratch database of the PostgreSQL 18 (the test is skipped when none answers), with the tables of the DDL.
 func postgresApp(t *testing.T, schemas []Interface, opts ...Option) (*App, *httptest.Server) {
 	t.Helper()
+	return postgresAppWith(t, nil, schemas, opts...)
+}
+
+// postgresAppWith is postgresApp over a pool that tune (when not nil) has changed before it opens, for a tracer.
+func postgresAppWith(t *testing.T, tune func(*pgxpool.Config), schemas []Interface, opts ...Option) (*App, *httptest.Server) {
+	t.Helper()
 	u := scratch(t)
 	var out, errs syncBuffer // the DDL of the options too: a handler needs the outbox table
 	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &out, &errs, schemas, append(allowAllSeed(schemas), opts...)...); code != 0 {
 		t.Fatalf("ddl: %d %s", code, errs.String())
 	}
 	exec(t, u, out.String())
-	pool, err := pgxpool.New(context.Background(), u)
+	cfg, err := pgxpool.ParseConfig(u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tune != nil {
+		tune(cfg)
+	}
+	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

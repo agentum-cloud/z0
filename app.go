@@ -161,9 +161,6 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 	if err != nil {
 		return nil, err
 	}
-	if wrap := wrapStore.Load(); wrap != nil {
-		store = (*wrap)(store)
-	}
 	if c.decisions.Tables { // the seed, then every resource no table in force rules is closed, whatever its Go Policy
 		var names []string
 		sctx := model.WithRequestID(model.WithAt(ctx), model.NewID())
@@ -578,9 +575,6 @@ func sweepFiles(ctx context.Context, rows model.FileStore, st model.Storage, max
 		}
 	}
 }
-
-// wrapStore, when a test sets it, wraps the store an app opens (to count its reads). Atomic, like tuneOutbox.
-var wrapStore atomic.Pointer[func(model.Store) model.Store]
 
 // openStore returns the store and what closes it. The options name it first: WithPool (the caller's pool, which stays open) or InMemory.
 // Else the environment does: DATABASE_URL and Z0_STORE=memory are two answers to one question, and both set, or none, is an error.
