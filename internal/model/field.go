@@ -282,8 +282,8 @@ func (f Field) validateRules() error {
 	if err := f.jsonFault(); err != nil {
 		return err
 	}
-	if f.Search && (f.Type != String || f.Enum != nil || !f.Filter || f.Digest || f.Hint != "") {
-		return fmt.Errorf("Search is for a plain String field that is Filter (not an Enum, a Digest or a hint): the prefix is a filter of its value")
+	if err := f.searchFault(); err != nil {
+		return err
 	}
 	if err := f.valueGiverFault(); err != nil {
 		return err
@@ -303,6 +303,14 @@ func (f Field) validateRules() error {
 		case f.Unique:
 			return fmt.Errorf("a Unique field cannot have a Default: every record would get the same value")
 		}
+	}
+	return nil
+}
+
+// searchFault is the fault of a Search field that is not a plain String Filter: the prefix is a filter of its value.
+func (f Field) searchFault() error {
+	if f.Search && (f.Type != String || f.Enum != nil || !f.Filter || f.Digest || f.Hint != "") {
+		return fmt.Errorf("a Search field is a plain String that is Filter (not an Enum, a Digest or a hint): the prefix is a filter of its value")
 	}
 	return nil
 }

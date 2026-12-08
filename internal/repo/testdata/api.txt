@@ -207,6 +207,8 @@ func (b *FieldBuilder) MinLen(n int) *FieldBuilder
 
 func (b *FieldBuilder) Optional() *FieldBuilder
 
+func (b *FieldBuilder) Search() *FieldBuilder
+
 func (b *FieldBuilder) Secret() *FieldBuilder
 
 func (b *FieldBuilder) Sort() *FieldBuilder
@@ -610,6 +612,8 @@ func WithPublicAuthorization(paths ...string) Option
 func WithRequestIDHeader() Option
 
 func WithResourceScopes(scopes ...string) Option
+
+func WithSearchFold(fold func(string) string) Option
 
 func WithSeed(data []byte) Option
 
