@@ -118,7 +118,11 @@ func TestWritablePlanAgreesEval(t *testing.T) {
 				if want != nil && (got == nil || slices.ContainsFunc(got, func(n string) bool { return !slices.Contains(want, n) })) {
 					t.Fatalf("record %v: the plan says %v, beyond the reference %v: %s", rec["id"], got, want, raw)
 				}
-				if want == nil || len(got) < len(want) {
+				every := want
+				if every == nil {
+					every = names
+				}
+				if got != nil && len(got) < len(every) { // a list, and shorter than what the reference gives
 					shorter++
 				}
 				continue
