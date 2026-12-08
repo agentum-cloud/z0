@@ -3,7 +3,9 @@
 
 // The layers of the web package (CONVENTIONS.md): sdk < logic < components < pages. A layer imports itself and the layers below it.
 // `lib` and `config` are the base under all of them and import nothing of ours; `app` and `main` assemble the page and nothing but `main`
-// imports them. Every file of `src` is in one of these places, so a new place is named here and in CONVENTIONS.md before it is used.
+// imports them. `registry` is the one place that wires pages (it imports them by name, so a page is reached through it); `sdk`, `logic`,
+// `lib` and `config` never import it. Every file of `src` is in one of these places, so a new place is named here and in CONVENTIONS.md
+// before it is used.
 const TESTS = '\\.test\\.tsx?$|/__fixtures__/'
 const BASE = '^src/(lib/|config\\.ts$)'
 const PLACES = ['^src/(sdk|logic|components|pages|lib)/', '^src/(app|main|config|registry)\\.tsx?$', '^src/[^/]+\\.test\\.tsx?$', '^src/(index|theme)\\.css$']
@@ -39,10 +41,17 @@ module.exports = {
     },
     {
       name: 'nothing-imports-pages',
-      comment: 'A page is reached by name through the registry; only the entry files assemble it.',
+      comment: 'A page is reached by name through the registry, the one place that imports pages; the entry files assemble the app.',
       severity: 'error',
-      from: { path: '^src/', pathNot: ['^src/pages/', '^src/(main|app)\\.tsx$'] },
+      from: { path: '^src/', pathNot: ['^src/pages/', '^src/(main|app|registry)\\.tsx?$'] },
       to: { path: '^src/pages/' },
+    },
+    {
+      name: 'registry-is-above-the-base-and-the-logic',
+      comment: 'The registry imports pages, so what a page may not reach must not import the registry: sdk, logic, lib and config.',
+      severity: 'error',
+      from: { path: '^src/(sdk/|logic/|lib/|config\\.ts$)', pathNot: TESTS },
+      to: { path: '^src/registry\\.ts$' },
     },
     {
       name: 'base-imports-nothing-of-ours',
