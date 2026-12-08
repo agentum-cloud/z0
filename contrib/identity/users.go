@@ -97,7 +97,8 @@ func withUserWrite(ctx context.Context, purpose userPurpose, actor string) conte
 // whatever the rows say, and so is the same write of an agent that acts for the person or of a flow step, which are requests of the API. The key's
 // type is unexported: no code outside this package makes one. A create must carry the key of its address, no second factor, credential change or
 // external id, and no verification unless it is CreateUser's. Members an application adds are open to the rows. An application that wraps this
-// Hook must call it and keep its refusal: a Hook that does not call it drops the guard.
+// Hook must call it and keep its refusal: a Hook that does not call it drops the guard, and the start of the app refuses it (it patches a probe
+// user, in a transaction that is rolled back, with each member above and no key, naming the member the Hook admits).
 func (User) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
 		w, keyed := ctx.Value(userWriteKey{}).(userWrite)

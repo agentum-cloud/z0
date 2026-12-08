@@ -34,7 +34,7 @@ func (m *Module) checkUserGuard(ctx context.Context) error {
 		case err != nil:
 			return err
 		case open:
-			return fmt.Errorf("identity: the Hook of the resource %q admits a person's write of the member %q: it does not keep the members of the module frozen. A User of your own with a Hook of its own must call identity.User{}.Hook() and return its error (docs/identity.md, \"The User Hook\")", "user", member)
+			return fmt.Errorf("identity: the Hook of the resource %q admits a person's write of the member %q: it does not keep the members of the module frozen. A User of your own with a Hook of its own must call identity.User{}.Hook() and return its error (docs/identity.md, \"Under a policy engine\")", "user", member)
 		}
 	}
 	return nil
