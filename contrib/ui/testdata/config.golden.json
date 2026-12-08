@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "prefix": "/app",
+  "api": "/app/api",
+  "assets": ["/app-assets/index-0123abcd.js", "/app-assets/index-4567ef01.css"],
+  "resources": {
+    "purchase_order": {
+      "columns": ["number", "supplier", "total", "status"],
+      "groups": [
+        { "label": "Header", "members": ["supplier", "date", "currency"] },
+        { "label": "Notes", "members": ["note"] }
+      ],
+      "lines": [{ "edge": "lines", "columns": ["product", "quantity", "price"] }],
+      "widgets": { "note": "textarea" },
+      "hidden": false
+    }
+  },
+  "menus": [{ "group": "Operations", "links": [{ "path": "/purchase_orders", "label": "Purchase orders" }] }],
+  "pages": [{ "path": "/reports", "title": "Reports", "need": { "resource": "purchase_order", "action": "list" }, "component": "reports" }],
+  "slots": [{ "name": "shell.header.end", "components": ["clock"] }],
+  "labels": { "Header": "Header", "Notes": "Notes" }
+}
