@@ -10,7 +10,6 @@
     "class-variance-authority",
     "lucide-react",
     "@testing-library/react",
-    "@typescript-eslint/rule-tester",
-    "@typescript-eslint/utils"
+    "@testing-library/dom"
   ]
 }
