@@ -208,9 +208,11 @@ func writableOf(r model.Resource, rd *reader, rec model.Record) ([]string, error
 		}
 		return model.Matches(rd.readTx(), fs, rec)
 	}
-	names := make([]string, len(r.Fields))
-	for i, f := range r.Fields {
-		names[i] = f.Name
+	var names []string // the fields a patch body may name (model.Field.Patchable)
+	for _, f := range r.Fields {
+		if f.Patchable() {
+			names = append(names, f.Name)
+		}
 	}
 	return w.Names(names, rd.mask, holds)
 }

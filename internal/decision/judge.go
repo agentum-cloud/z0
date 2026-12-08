@@ -370,6 +370,9 @@ func (p *Plan) writes(as, gas []match) *model.Writes {
 	w := &model.Writes{}
 	at := map[string]int{} // the rows that give a field, by identity: fields they give alike share one group
 	for _, f := range p.res.Fields {
+		if !f.Patchable() { // no list names it: a patch body cannot
+			continue
+		}
 		by := givers(as, f.Name)
 		c, always := union(by) // no row gives it: the empty Any, on no record
 		if always {

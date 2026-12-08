@@ -220,6 +220,38 @@ func TestWritableAbsentBesideAMask(t *testing.T) {
 	})
 }
 
+// Wrec has a field a patch can never change (Immutable) and one it cannot name (Generated).
+type Wrec struct{ Schema }
+
+func (Wrec) Fields() []Field {
+	return []Field{String("title").MaxLen(20), String("code").MaxLen(8).Immutable(), Int("num").Generated()}
+}
+
+// The list names only the fields a patch body may name: not an Immutable one and not a Generated one, though the rows give them and the
+// get shows them; and the core refuses a patch that names them.
+func TestWritableNamesOnlyWhatAPatchMayName(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		table := strings.NewReplacer(`"wslips"`, `"wrecs"`, `"wslip"`, `"wrec"`).Replace(wTable)
+		rows := wRow("read", "allow", readA, `["title","code","num"]`) + `,` + wRow("edit", "allow", patchA, "")
+		_, ts := mk(t, []Interface{Wrec{}}, WithSeed([]byte(table+rows+`]}}]`)))
+		code, _, out := hdo(t, "POST", ts.URL+"/wrecs", `{"title":"t","code":"c"}`)
+		var rec struct{ ID string }
+		if err := json.Unmarshal([]byte(out), &rec); code != 201 || err != nil {
+			t.Fatalf("create: %d %s", code, out)
+		}
+		code, h, out := hdo(t, "GET", ts.URL+"/wrecs/"+rec.ID, "", "Accept", "application/vnd.z0+json")
+		if present, writable, names := patchControl(t, out); code != 200 || !present || !writable || !slices.Equal(names, []string{"title"}) {
+			t.Errorf("get: %d, patch offered %v, member %v %v, want [title]", code, present, writable, names)
+		}
+		for _, c := range []struct{ body, code string }{{`{"code":"d"}`, "immutable"}, {`{"num":9}`, "generated"}} {
+			got, _, out := hdo(t, "PATCH", ts.URL+"/wrecs/"+rec.ID, c.body, "Content-Type", "application/merge-patch+json", "If-Match", h.Get("ETag"))
+			if got != 400 || !strings.Contains(out, c.code) {
+				t.Errorf("patch %s: %d %s, want 400 %s", c.body, got, out, c.code)
+			}
+		}
+	})
+}
+
 // The mask a wrapper adds after the table counts too: under a table that lists no field, the row of a Redacted setting (stamped open by an
 // older release) shows no value, so its patch control lists the fields but the value; the row of an open key has no member.
 func TestWritableOfARedactedSetting(t *testing.T) {
