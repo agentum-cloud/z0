@@ -4,6 +4,7 @@
 package decision
 
 import (
+	"bytes"
 	"fmt"
 	"slices"
 	"sort"
@@ -21,6 +22,8 @@ type Plan struct {
 	cat    App
 	rows   []planRow
 	Closed string // why the resource answers Deny to every request
+
+	readsList bool // a row or an input names $request.z0_partitions: the generated row, an aggregate guard, or the author's own atom
 }
 
 // planRow is a row as parsed once: its condition (none: every request) and the inputs of its table.
@@ -370,7 +373,9 @@ func (p *Plan) parse(t Table) error {
 			return err
 		}
 	}
+	p.readsList = bytes.Contains(t.Inputs, []byte(listRef))
 	for _, r := range t.Rows {
+		p.readsList = p.readsList || bytes.Contains(r.When, []byte(listRef))
 		row := planRow{key: r.Key, then: r.Then, inputs: inputs}
 		if r.When != nil {
 			c, err := parseWhen(r.When)

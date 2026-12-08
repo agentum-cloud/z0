@@ -875,6 +875,24 @@ func AskerFrom(ctx context.Context) Asker {
 	return a
 }
 
+type partitionsKey struct{}
+
+// A PartitionLoader reads the list of the partitions req may enter ([Request.Partitions]) in the transaction of the request, once for the
+// attempt. The engine puts one in the context of a rule it asks of a resource the partition row does not judge; the judge calls it only
+// when the plan it evaluates reads the list (an aggregate over a partitioned resource), so a request that reads none reads no list.
+type PartitionLoader func(req Request) (list []string, set bool, err error)
+
+// WithPartitionLoader returns a context that carries l.
+func WithPartitionLoader(ctx context.Context, l PartitionLoader) context.Context {
+	return context.WithValue(ctx, partitionsKey{}, l)
+}
+
+// PartitionLoaderFrom returns the PartitionLoader ctx carries, nil for a context that carries none.
+func PartitionLoaderFrom(ctx context.Context) PartitionLoader {
+	l, _ := ctx.Value(partitionsKey{}).(PartitionLoader)
+	return l
+}
+
 type getterKey struct{}
 
 // A Getter reads a record as a client's get of the principal ctx carries shows it: the rule of the resource decides whether the record is

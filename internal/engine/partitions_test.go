@@ -22,6 +22,29 @@ type listWorld struct {
 	rs   []model.Resource
 	seen []string // the list of the last rule asked of a doc
 	none bool     // that request had no list (PartitionsSet false)
+
+	load    bool     // the rule of a glob asks the loader of the list, as the judge does for a plan that reads it
+	loaded  []string // what the loader gave it
+	globSet bool     // the list the rule of the last glob was handed (PartitionsSet)
+}
+
+// seatReads counts the lists of seats a transaction makes: each read of the list of the partitions is one.
+type seatReads struct {
+	scratchTx
+	n *int
+}
+
+// scratchTx is a Tx that keeps the lists of its attempt (the memo of the engine), as the stores' do.
+type scratchTx interface {
+	model.Tx
+	model.Scratcher
+}
+
+func (s seatReads) List(resource string, q model.Query) ([]model.Record, error) {
+	if resource == "seat" {
+		*s.n++
+	}
+	return s.scratchTx.List(resource, q)
 }
 
 func newListWorld(t *testing.T) *listWorld { return newListWorldWith(t, nil) }
@@ -43,6 +66,21 @@ func newListWorldWith(t *testing.T, seatHook model.Hook) *listWorld {
 			w.seen, w.none = req.Partitions, !req.PartitionsSet
 			return model.Allow(), nil
 		}, Partition: model.Partition{Judged: true}},
+		{Name: "glob", Plural: "globs", Policy: func(ctx context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+			w.globSet = req.PartitionsSet
+			if w.load {
+				load := model.PartitionLoaderFrom(ctx)
+				if load == nil {
+					w.t.Error("the rule of a Global resource was given no loader of the list")
+					return model.Deny(), nil
+				}
+				var err error
+				if w.loaded, _, err = load(req); err != nil {
+					return model.Deny(), err
+				}
+			}
+			return model.Allow(), nil
+		}, Partition: model.Partition{Kind: model.PartitionGlobal}},
 	}
 	peers := map[string]model.Resource{}
 	for _, r := range rs {
@@ -100,6 +138,34 @@ func (w *listWorld) world() (a, b, lan, mai, zed string) {
 		}
 	})
 	return
+}
+
+// A transaction reads the list of the partitions only when a plan it evaluates reads it: a request on a Global resource of an app that
+// partitions makes no read of the seats and its rule is handed no list; a doc the judge partitions makes one. The rule of a Global
+// resource whose plan reads the list (an aggregate over a partitioned resource) asks the loader, which gives the asker's list.
+func TestAGlobalRequestReadsNoList(t *testing.T) {
+	w := newListWorld(t)
+	a, _, lan, _, _ := w.world()
+	w.do(model.Actor{ID: lan, Kind: model.KindPerson}, func(ctx context.Context, tx model.Tx) {
+		reads := 0
+		counted := seatReads{tx.(scratchTx), &reads}
+		w.create(ctx, counted, "glob", model.Record{})
+		if reads != 0 || w.globSet {
+			t.Errorf("a create on a Global resource read the list %d times (handed to the rule: %v), want none", reads, w.globSet)
+		}
+		w.create(ctx, counted, "doc", model.Record{})
+		if reads != 1 {
+			t.Errorf("a create of a doc read the list %d times, want once", reads)
+		}
+	})
+	w.do(model.Actor{ID: lan, Kind: model.KindPerson}, func(ctx context.Context, tx model.Tx) { // a new transaction keeps no list
+		reads := 0
+		w.load = true
+		w.create(ctx, seatReads{tx.(scratchTx), &reads}, "glob", model.Record{})
+		if reads != 1 || !slices.Equal(w.loaded, []string{a}) {
+			t.Errorf("a rule that asked the loader: %d reads, the list %v, want one read of [%s]", reads, w.loaded, a)
+		}
+	})
 }
 
 // C10, C11: the list is the meet of the chain, built from the DISTINCT ids; a member that is no id holds nothing, so the list is empty (and
