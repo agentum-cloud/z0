@@ -29,6 +29,10 @@ type Partition struct {
 	Kind  PartitionKind
 	Path  string // PartitionPath: "invoice.company"
 	Field string // PartitionStamp: "partition_id"
+	// RootEdge is set by the assembly on the entitlement resource alone, to the field that holds its edge to the root. A reference through it
+	// is checked for the existence of the root and nothing more (the engine's checkTargets), so a creator with no seat yet can write the
+	// first one.
+	RootEdge string
 }
 
 // Entitlement names the resource that says which partitions a user may enter: its edge to the user (a Global resource) and its edge

@@ -201,6 +201,11 @@ func (c *config) judged(rs []model.Resource) []model.Resource {
 	out := fl.Hooks(j.Hooks(rs), core.Allowed, readAsRun, flowWaitTimeout.Get)
 	for i := range out {
 		out[i].Policy = j.Rules(out[i].Name)
+		if ent := opts.Entitlement; ent != nil && out[i].Name == ent.Resource {
+			if f, ok := out[i].Member(ent.Root); ok {
+				out[i].Partition.RootEdge = f.Name // the one reference the engine checks for existence alone
+			}
+		}
 	}
 	return out
 }

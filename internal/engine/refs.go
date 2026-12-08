@@ -28,6 +28,11 @@ func (e *Referenced) Error() string {
 // does so can be restored. A record that is deleted names nothing that matters, but its targets are checked all the same:
 // the only writes that reach here make it live. It reads every target of the record, also one a patch did not change: that
 // catches a row a migration left without a live target.
+// One exception, for an app that partitions its data: the root edge of the entitlement resource (Partition.RootEdge, set by the assembly
+// on that resource alone) is checked for the existence of the root and no more. The root is never read under the creator's scope and
+// never returned: the creator of a root has no seat yet, so under its own scope the root is invisible and the first seat could not be
+// written. A seat is a grant, and who may write one is the rule of the entitlement resource, which is the app's; the exception reaches
+// no other edge, not even the user edge of the same resource. An id that names no live root is refused as before.
 // ponytail: a patch of one field reads every Ref of the record; read only the changed ones when a hot path shows it.
 func checkTargets(ctx context.Context, tx model.Tx, r model.Resource, rec model.Record) error {
 	var errs []FieldError
@@ -42,6 +47,16 @@ func checkTargets(ctx context.Context, tx model.Tx, r model.Resource, rec model.
 			continue
 		}
 		if f.Target == r.Name && id == rec["id"] {
+			continue
+		}
+		if f.Name == r.Partition.RootEdge { // the one exception: the root edge of the entitlement is checked for existence alone
+			_, ok, err := GetLive(tx, f.Target, id)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				errs = append(errs, unknownReference(f))
+			}
 			continue
 		}
 		v, asked := views[f.Target]
@@ -71,7 +86,7 @@ func checkTargets(ctx context.Context, tx model.Tx, r model.Resource, rec model.
 			}
 		}
 		if !seen {
-			errs = append(errs, FieldError{Field: "/" + f.Name, Code: model.CodeUnknownReference, Detail: fmt.Sprintf("field %q must name a record of %s that exists and is not deleted", f.Name, f.Target)})
+			errs = append(errs, unknownReference(f))
 		}
 	}
 	if errs == nil {
@@ -80,6 +95,10 @@ func checkTargets(ctx context.Context, tx model.Tx, r model.Resource, rec model.
 	inv := newInvalid(errs)
 	inv.Code = model.CodeUnknownReference
 	return inv
+}
+
+func unknownReference(f model.Field) FieldError {
+	return FieldError{Field: "/" + f.Name, Code: model.CodeUnknownReference, Detail: fmt.Sprintf("field %q must name a record of %s that exists and is not deleted", f.Name, f.Target)}
 }
 
 // checkNotNamed (check B) refuses to delete record id of r while a live record names it. A record of r that names itself is not

@@ -69,15 +69,10 @@ func (w *World) create(tok, path, body string) string {
 	return r.ID
 }
 
-// seat writes the seat of a person in a firm as the owner of the tables, who is entitled to no firm. The reference of the seat to the firm is
-// read through the firm's get, which the judge refuses to a person with no seat yet: while the first seats are written the firm's rule is
-// the spy that allows (the bootstrap of a root is the app's own code, a handler or a module, until the plan settles how a creator reaches it).
+// seat writes the seat of a person in a firm as the owner of the tables, who is entitled to no firm. The reference of the seat to the firm
+// is checked for its existence alone, so no seat of the creator is needed to write the first one.
 func (w *World) seat(person, firm string) {
 	w.T.Helper()
-	w.Spy("firm", func(model.Rule) model.Rule {
-		return func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Allow(), nil }
-	})
-	defer w.Spy("firm", nil)
 	w.create(worldOwner, "/seats", fmt.Sprintf(`{"user_id":%q,"firm_id":%q}`, person, firm))
 }
 
@@ -257,14 +252,19 @@ func TestGlobalIsNotPublic(t *testing.T) {
 // The root is partitioned by its own id: its create is the root's table, and its creator reaches it once a seat is written.
 func TestTheRootIsCreatedThenReachedThroughMembership(t *testing.T) {
 	ptEach(t, func(t *testing.T, w *ptWorld) {
-		c := w.create(w.zed, "/firms", `{"name":"C"}`)
-		if got := w.status(w.zed, "GET", "/firms/"+c, ""); got != 404 {
+		lone := w.create(w.zed, "/firms", `{"name":"lone"}`)
+		if got := w.status(w.zed, "GET", "/firms/"+lone, ""); got != 404 {
 			t.Errorf("zed gets the firm just created, with no seat: %d, want 404", got)
 		}
 		if got := w.listed(w.zed, "/firms"); len(got) != 0 {
 			t.Errorf("zed lists %v firms before any seat", got)
 		}
-		w.seat(w.zed, c)
+		// the firm and the seat to it in ONE batch: the creator reaches the firm through the seat it writes
+		c := model.NewID()
+		code, out := w.Call(w.zed, "POST", "/batch", fmt.Sprintf(`{"operations":[{"resource":"firms","op":"create","body":{"id":%q,"name":"C"}},{"resource":"seats","op":"create","body":{"user_id":%q,"firm_id":%q}}]}`, c, w.zed, c))
+		if code != 200 {
+			t.Fatalf("the batch of a firm and the seat to it: %d %s", code, out)
+		}
 		if got := w.status(w.zed, "GET", "/firms/"+c, ""); got != 200 {
 			t.Errorf("zed gets the firm with a seat: %d, want 200", got)
 		}
@@ -273,6 +273,46 @@ func TestTheRootIsCreatedThenReachedThroughMembership(t *testing.T) {
 		}
 		if got := w.listed(w.zed, "/firms"); !slices.Equal(got, []string{c}) {
 			t.Errorf("zed lists %v, want only %s", got, c)
+		}
+	})
+}
+
+// A seat for a root that does not exist is still refused: the existence of the root is checked, only the reading of it is not.
+func TestASeatForAMissingRootIsStillRefused(t *testing.T) {
+	ptEach(t, func(t *testing.T, w *ptWorld) {
+		for _, firm := range []string{model.NewID(), "00000000-0000-4000-8000-000000000000"} {
+			code, out := w.Call(worldOwner, "POST", "/seats", fmt.Sprintf(`{"user_id":%q,"firm_id":%q}`, w.zed, firm))
+			if code != 400 || !strings.Contains(string(out), `"/firm_id"`) || !strings.Contains(string(out), "unknown_reference") {
+				t.Errorf("a seat for the missing firm %s: %d %s, want 400 unknown_reference at /firm_id", firm, code, out)
+			}
+		}
+	})
+}
+
+// The exception is the root edge of the entitlement alone: the edge to the user is still read through the get of its resource.
+func TestTheUserEdgeOfASeatIsStillReadThroughTheGet(t *testing.T) {
+	ptEach(t, func(t *testing.T, w *ptWorld) {
+		w.Put("person", closedTable)
+		code, out := w.Call(worldOwner, "POST", "/seats", fmt.Sprintf(`{"user_id":%q,"firm_id":%q}`, w.zed, w.A))
+		if code != 400 || !strings.Contains(string(out), `"/user_id"`) {
+			t.Errorf("a seat for a person the creator cannot get: %d %s, want 400 unknown_reference at /user_id", code, out)
+		}
+	})
+}
+
+// The existence-only check tells nothing of a root: where the seat table refuses the creator, the answer for a firm it cannot read is the
+// answer for an id that names no firm.
+func TestAClosedSeatTableLeaksNoRoot(t *testing.T) {
+	ptEach(t, func(t *testing.T, w *ptWorld) {
+		w.Put("seat", closedTable)
+		var codes []int
+		var bodies []string
+		for _, firm := range []string{w.A, model.NewID()} {
+			code, out := w.Call(w.zed, "POST", "/seats", fmt.Sprintf(`{"user_id":%q,"firm_id":%q}`, w.zed, firm))
+			codes, bodies = append(codes, code), append(bodies, strings.ReplaceAll(string(out), firm, "<id>"))
+		}
+		if codes[0] != 403 || codes[1] != 403 || bodies[0] != bodies[1] {
+			t.Errorf("a firm the creator cannot read: %d %s; a firm that does not exist: %d %s; want the same", codes[0], bodies[0], codes[1], bodies[1])
 		}
 	})
 }
