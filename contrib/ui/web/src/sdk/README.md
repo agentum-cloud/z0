@@ -11,6 +11,8 @@ The only module of the UI that talks to the API. A screen never calls `fetch` an
 | `draft.ts` | `newDraft()`: one intended change and its `Idempotency-Key`. |
 | `result.ts`, `problem.ts` | What a call gives back and the problem it can be refused with. |
 
+When `onUnauthorized` is wired to `location.reload()`, it needs a loop guard: a navigation that is admitted while the API keeps answering 401 would otherwise reload the page forever.
+
 ## Rules
 
 - **Hrefs.** An `href` of a document is a path of the service (`/orders/…`). Give it to the SDK as it is; the transport adds the base. Never write
