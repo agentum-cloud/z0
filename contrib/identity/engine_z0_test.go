@@ -82,8 +82,9 @@ func (k *keyRules) seed(t *testing.T, r **tokRig, extra ...string) []z0.Option {
 	return seedOf(append([]string{`{"name":"user","resource":"user","table":` + user + `}`, `{"name":"api_key","resource":"api_key","table":` + key + `}`}, extra...)...)
 }
 
-// noRules as the options of newAppRig make an app with no table at all: its keys and users are closed. A nil list gets ownSeed.
-var noRules = []z0.Option{}
+// noRules as the options of newAppRig make an app with no rule for anybody: its keys and users are closed, and the one table of the keys has the
+// row the module needs (the app does not start without it). A nil list gets ownSeed.
+var noRules = seedOf(tableOf("api_key", "", moduleEndsKeys))
 
 // keyRig is newAppRig on the tables of k; the rig counts the creates of a key asked of the rows (k.asked) and runs k.onJudge at the next one.
 func keyRig(t *testing.T, k *keyRules, send identity.Sender, appOpts ...z0.Option) *tokRig {

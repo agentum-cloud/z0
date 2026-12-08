@@ -402,5 +402,25 @@
         }
       ]
     }
+  },
+  {
+    "name": "module-api_key",
+    "resource": "api_key",
+    "table": {
+      "hit": "PRIORITY",
+      "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
+      "default": {"effect": "deny"},
+      "rows": [
+        {
+          "key": "module-ends-keys",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.internal", "eq": true},
+            {"field": "$request.handler", "eq": "z0_identity"},
+            {"field": "$request.action", "eq": "delete"}
+          ]}
+        }
+      ]
+    }
   }
 ]

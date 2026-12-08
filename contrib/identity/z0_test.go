@@ -66,7 +66,7 @@ func newRig(t *testing.T, schemas []z0.Interface, ddl string, edit func(*identit
 	}
 	t.Cleanup(m.Close)
 	m.NoEvents() // these tests make users with a context that is no app's
-	app, err := z0.New(append(schemas, Probe{}, identity.Session{}), append(append(m.Options(), z0.WithPool(pool), z0.WithAuth(resource, verify, "https://idp.example")), seedOf(userTable, tableOf("probe", "", allowAllRow))...)...)
+	app, err := z0.New(append(schemas, Probe{}, identity.Session{}, identity.APIKey{}), append(append(m.Options(), z0.WithPool(pool), z0.WithAuth(resource, verify, "https://idp.example")), seedOf(userTable, tableOf("api_key", "", moduleEndsKeys), tableOf("probe", "", allowAllRow))...)...)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -335,7 +335,7 @@ func TestMarkVerifiedClearsWhatWasSetBefore(t *testing.T) {
 	if _, err := m.loginPair(ctx, id, "pwd"); err != nil {
 		t.Fatal(err)
 	}
-	if changed, err := m.MarkVerified(ctx, id, false); err != nil || !changed {
+	if changed, err := m.MarkVerified(appCtx(m), id, false); err != nil || !changed {
 		t.Fatalf("%v %v", changed, err)
 	}
 	var live, pw int
@@ -344,7 +344,7 @@ func TestMarkVerifiedClearsWhatWasSetBefore(t *testing.T) {
 	}
 	// a user who is verified already keeps what they have
 	id2 := signed(t, m, "owner@example.com", goodPassword, true)
-	if changed, err := m.MarkVerified(ctx, id2, false); err != nil || changed {
+	if changed, err := m.MarkVerified(appCtx(m), id2, false); err != nil || changed {
 		t.Fatalf("%v %v", changed, err)
 	}
 	if err := m.pool.QueryRow(ctx, `SELECT count(*) FROM identity.password WHERE user_id = $1`, id2).Scan(&pw); err != nil || pw != 1 {
@@ -361,7 +361,7 @@ func TestSignupChallengeKeepsThePassword(t *testing.T) {
 	if _, err := m.loginPair(ctx, id, "pwd"); err != nil {
 		t.Fatal(err)
 	}
-	if changed, err := m.MarkVerified(ctx, id, true); err != nil || !changed {
+	if changed, err := m.MarkVerified(appCtx(m), id, true); err != nil || !changed {
 		t.Fatalf("%v %v", changed, err)
 	}
 	var live, pw int
@@ -457,7 +457,7 @@ func TestProofDeletesOpenChallenges(t *testing.T) {
 		if n := open(id); n != 3 {
 			t.Fatalf("open challenges %d", n)
 		}
-		if _, err := m.MarkVerified(ctx, id, signup); err != nil {
+		if _, err := m.MarkVerified(appCtx(m), id, signup); err != nil {
 			t.Fatal(err)
 		}
 		if n := open(id); (n == 0) == signup {

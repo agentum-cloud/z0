@@ -557,6 +557,8 @@ func userinfoApp(t *testing.T, m *Module, pool *pgxpool.Pool) http.Handler {
 	opts := append(m.Options(), z0.WithPool(pool), z0.WithAuth("https://api.example.com", m.Verify, m.Issuer()))
 	if m.provider() { // the row of the app for the module's delete of a grant; a module with no provider has no such resource
 		opts = append(opts, z0.WithSeed([]byte(grantSeed)))
+	} else { // the module's delete of a key: every module has it
+		opts = append(opts, z0.WithSeed([]byte(`[`+keyEntry(moduleKeyRow)+`]`)))
 	}
 	app, err := z0.New(m.Resources(), opts...)
 	if err != nil {

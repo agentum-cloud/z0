@@ -119,6 +119,15 @@
             {"field": "$request.scopes", "has": "identity:keys"},
             {"field": "actor", "eq": {"ref": "$actor.id"}}
           ]}
+        },
+        {
+          "key": "module-ends-keys",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.internal", "eq": true},
+            {"field": "$request.handler", "eq": "z0_identity"},
+            {"field": "$request.action", "eq": "delete"}
+          ]}
         }
       ]
     }

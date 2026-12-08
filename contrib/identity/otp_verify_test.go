@@ -392,6 +392,7 @@ func TestVerifyStoppedPool(t *testing.T) {
 	pool := newDB(t, nil)
 	m := newModule(t, pool, nil)
 	ch := newChallenge(8)
+	served(m) // the app is made over the pool while it answers
 	pool.Close()
 	if c, body := prove(m, "192.0.2.1:1", ch.text, "ann@example.com", "verify", ch.code); c != 503 {
 		t.Errorf("%d %s", c, body)

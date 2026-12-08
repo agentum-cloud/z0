@@ -36,6 +36,7 @@ func tokModule(t *testing.T, pool *pgxpool.Pool, opts ...Option) *Module {
 		t.Fatal(err)
 	}
 	t.Cleanup(m.Close)
+	t.Cleanup(func() { closeServed(m) })
 	allowIssues(m)
 	return m
 }
@@ -648,7 +649,7 @@ func TestRevokeRoute(t *testing.T) {
 	}
 	_, err := m.Verify(ctx, key)
 	refused(t, err, "a revoked key")
-	if n := count(t, pool, `SELECT count(*) FROM api_keys WHERE deleted_at IS NOT NULL AND version = 2 AND deleted_by = actor`); n != 1 {
+	if n := count(t, pool, `SELECT count(*) FROM api_keys WHERE deleted_at IS NOT NULL AND version = 2 AND deleted_by IS NULL`); n != 1 { // the module's delete: it has no actor
 		t.Errorf("the key was not soft-deleted like z0 does it: %d", n)
 	}
 	for name, h := range map[string]string{"json": "application/json", "none": ""} {
@@ -715,7 +716,7 @@ func TestPruneTokens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	n, err := m.Prune(ctx)
+	n, err := m.Prune(appCtx(m)) // the expired key is the module's delete through the engine: the context of an app
 	if err != nil || n != 2500+2+1 { // the expired family and the expired key; the revoked family lives until it expires
 		t.Errorf("pruned %d, %v", n, err)
 	}
@@ -735,7 +736,7 @@ func TestPruneTokens(t *testing.T) {
 	if n := count(t, pool, `SELECT count(*) FROM api_keys WHERE deleted_at IS NULL`); n != 1 {
 		t.Errorf("%d live keys left", n)
 	}
-	if n := count(t, pool, `SELECT count(*) FROM api_keys WHERE deleted_at IS NOT NULL AND deleted_by = actor AND version = 2`); n != 1 {
+	if n := count(t, pool, `SELECT count(*) FROM api_keys WHERE deleted_at IS NOT NULL AND deleted_by IS NULL AND version = 2`); n != 1 {
 		t.Errorf("the expired key is not soft-deleted at a new version")
 	}
 	if _, err := m.Verify(ctx, oldKey); err == nil {
