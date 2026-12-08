@@ -85,6 +85,33 @@ func TestTheActorChainIsOneMemberAtSave(t *testing.T) {
 	}
 }
 
+// $actor.chain and $actor.chain_len are fields of the actor slot like any other: where the slot does not declare them the reference is
+// refused when the condition is checked, so it can never bind to an empty list for want of a caller that fills it.
+func TestTheActorChainIsRefusedWhereTheSlotDoesNotDeclareIt(t *testing.T) {
+	id := Field{Name: "id", Kind: "string"}
+	chain, n := Field{Name: "chain", Kind: "[]ref"}, Field{Name: "chain_len", Kind: "int"}
+	for name, tc := range map[string]struct {
+		doc    string
+		fields []Field
+		ok     bool
+	}{
+		"chain declared":         {`{"field":"folder_id","in":{"ref":"$actor.chain"}}`, []Field{id, chain, n}, true},
+		"chain not declared":     {`{"field":"folder_id","in":{"ref":"$actor.chain"}}`, []Field{id, n}, false},
+		"chain_len declared":     {`{"field":"size","lt":{"ref":"$actor.chain_len"}}`, []Field{id, chain, n}, true},
+		"chain_len not declared": {`{"field":"size","lt":{"ref":"$actor.chain_len"}}`, []Field{id, chain}, false},
+	} {
+		env := chainEnv(nil, 0)
+		env.Slots["actor"] = Slot{Rec: map[string]any{"id": chainA}, Fields: tc.fields}
+		_, node, err := parsed(`[]`, tc.doc)
+		if err == nil {
+			err = node.Check(decl(env))
+		}
+		if (err == nil) != tc.ok {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 // The chain holds ids: a column of another kind refuses it, and so does a use that is no in.
 func TestTheActorChainIsRefusedWhereItIsNoIdList(t *testing.T) {
 	for name, tc := range map[string]struct{ doc, code string }{

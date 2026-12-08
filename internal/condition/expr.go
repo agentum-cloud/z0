@@ -361,7 +361,9 @@ func (w *walker) listRef(v Value) (operand, bool) {
 	if _, declared := w.slots[actorSlot]; declared && isVia(v) {
 		return operand{kind: model.Types[model.String].Name, list: true}, true
 	}
-	if _, declared := w.slots[actorSlot]; declared && isChain(v) {
+	// the chain is a field of the actor slot like any other: a slot that does not declare it refuses the reference here (it falls to the
+	// fault below), so no caller that forgot to fill it can make it an empty list
+	if isChain(v) && slices.ContainsFunc(w.slots[actorSlot].Fields, func(f Field) bool { return f.Name == "chain" }) {
 		return operand{kind: model.Types[model.Ref].Name, list: true}, true
 	}
 	if w.isInput(v.Slot) {
