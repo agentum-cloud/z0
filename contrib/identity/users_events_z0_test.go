@@ -593,7 +593,7 @@ func TestMFAConfirmedAtReadOnly(t *testing.T) {
 			t.Errorf("%s: %d %v, want a refusal", name, c, out)
 		}
 	}
-	if c, out, _ := r.do(t, "PATCH", "/users/"+id, access, `{"external_id":"x-1"}`, "If-Match", etag); c != 200 {
+	if c, out, _ := r.do(t, "PATCH", "/users/"+id, access, `{"email":"ann@example.com"}`, "If-Match", etag); c != 200 {
 		t.Errorf("a patch that leaves it alone: %d %v", c, out)
 	}
 	var now string

@@ -32,7 +32,7 @@ func (User) Fields() []z0.Field {
 		z0.String("email_key").MaxLen(254).Unique().Comment("The address in lower case: what a login matches."),
 		z0.Time("email_verified_at").Optional(),
 		z0.Time("disabled_at").Optional().Comment("Set: the user cannot log in."),
-		z0.String("external_id").MaxLen(255).Unique().Optional().Comment("The id of this user in another system."),
+		z0.String("external_id").MaxLen(255).Unique().Optional().Comment("The id of this user in another system: set by the application's own SQL, read-only to the API."),
 		z0.Time("mfa_confirmed_at").Optional().Comment("Set when a second factor is confirmed, empty when it is removed or reset: the module's, read-only. A row of session reads it with count(user ...)."),
 		z0.Time("credentials_changed_at").Optional().Comment("The instant of the last change that ends the user's keys (a password reset, the proof of an address that had a password): the module's, read-only. A key made before it does not authenticate."),
 	}
@@ -88,13 +88,16 @@ func withUserWrite(ctx context.Context, purpose userPurpose, actor string) conte
 }
 
 // Hook keeps the members of an account to the module: no write through the API changes email, email_key, email_verified_at, disabled_at,
-// mfa_confirmed_at or credentials_changed_at (the address changes at POST {Prefix}/email, an address is verified by a code, an account is disabled
-// by the application's own SQL, a second factor is confirmed and removed at {Prefix}/mfa, and the instant of a credential change is stamped by a
-// password reset and by the proof of an address that was not verified, as the module: the one write of that member the Hook admits), and none
-// restores a deleted user, whoever rules the users. The module's own writes of the person (a sign-up, CreateUser) pass the rows of the person and
-// then this Hook only under the context key it sets around its Do, for the actor of the request and for the purpose of the write: a person's
-// direct POST of a user is refused whatever the rows say. A create must carry the key of its address, no second factor and no credential change,
-// and no verification unless it is CreateUser's. Members an application adds are open to the rows.
+// external_id, mfa_confirmed_at or credentials_changed_at (the address changes at POST {Prefix}/email, an address is verified by a code, a second
+// factor is confirmed and removed at {Prefix}/mfa, and the instant of a credential change is stamped by a password reset and by the proof of an
+// address that was not verified, each as the person of the record under the module's key; an account is disabled and an external id is set by the
+// application's own SQL, no purpose frees them), and none restores a deleted user, whoever rules the users. The module's own writes of the person
+// (a sign-up, CreateUser, a code proved, a factor) pass the rows of the person and then this Hook only under the context key it sets around its Do,
+// for the actor of the request, for that person's own record and for the purpose of the write: a person's direct POST or PATCH of a user is refused
+// whatever the rows say, and so is the same write of an agent that acts for the person or of a flow step, which are requests of the API. The key's
+// type is unexported: no code outside this package makes one. A create must carry the key of its address, no second factor, credential change or
+// external id, and no verification unless it is CreateUser's. Members an application adds are open to the rows. An application that wraps this
+// Hook must call it and keep its refusal: a Hook that does not call it drops the guard.
 func (User) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
 		w, keyed := ctx.Value(userWriteKey{}).(userWrite)
@@ -103,7 +106,7 @@ func (User) Hook() z0.Hook {
 		case z0.OpCreate:
 			email, _ := rec["email"].(string)
 			key, err := EmailKey(email)
-			if err != nil || rec["email_key"] != key || rec["mfa_confirmed_at"] != nil || rec["credentials_changed_at"] != nil || !keyed ||
+			if err != nil || rec["email_key"] != key || rec["mfa_confirmed_at"] != nil || rec["credentials_changed_at"] != nil || rec["external_id"] != nil || !keyed ||
 				(w.purpose != writeSignup && w.purpose != writeCreate) || (rec["email_verified_at"] != nil && w.purpose != writeCreate) {
 				return errors.New("a user is made by the identity module")
 			}
@@ -119,7 +122,7 @@ func (User) Hook() z0.Hook {
 					return errors.New("the address of a user is changed to one that is not its key")
 				}
 			}
-			for _, f := range []string{"email", "email_key", "email_verified_at", "disabled_at", "mfa_confirmed_at", "credentials_changed_at"} {
+			for _, f := range []string{"email", "email_key", "email_verified_at", "disabled_at", "external_id", "mfa_confirmed_at", "credentials_changed_at"} {
 				if !slices.Contains(free, f) && !same(req.Old[f], rec[f]) {
 					return errors.New("the member " + f + " of a user does not change")
 				}

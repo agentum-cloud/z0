@@ -445,13 +445,10 @@ func TestEngineVerificationIsTheModulesOwn(t *testing.T) {
 	acc := s(tk, "access_token")
 	url := "/users/" + id
 	etag := func() string { _, _, h := r.do(t, "GET", url, acc, ""); return h.Get("ETag") }
-	for name, body := range map[string]string{"email_key": `{"email_key":"eve@example.com"}`, "email_verified_at": `{"email_verified_at":"2020-01-01T00:00:00Z"}`} {
+	for name, body := range map[string]string{"email_key": `{"email_key":"eve@example.com"}`, "email_verified_at": `{"email_verified_at":"2020-01-01T00:00:00Z"}`, "external_id": `{"external_id":"x-1"}`} {
 		if c, o, _ := r.do(t, "PATCH", url, acc, body, "If-Match", etag()); c != 422 && c != 403 {
 			t.Errorf("patch of %s: %d %v", name, c, o)
 		}
-	}
-	if c, o, _ := r.do(t, "PATCH", url, acc, `{"external_id":"x-1"}`, "If-Match", etag()); c != 200 {
-		t.Errorf("a member the module does not guard: %d %v", c, o)
 	}
 	if c, o, _ := r.do(t, "POST", "/users", acc, `{"email":"eve@example.com","email_key":"eve@example.com","email_verified_at":"2020-01-01T00:00:00Z"}`); c == 201 {
 		t.Errorf("a verified user made through the API: %d %v", c, o)
@@ -533,11 +530,16 @@ func TestEngineLoginIdentityOfAnAccountIsTheModulesOwn(t *testing.T) {
 	for f, v := range rec {
 		put[f] = v
 	}
-	put["external_id"] = "x-1"
 	b, _ := json.Marshal(put)
 	if c, o, _ := r.do(t, "PUT", url, acc, string(b), "If-Match", etag()); c != 200 {
-		t.Errorf("a record sent back whole with an app member changed: %d %v", c, o)
+		t.Errorf("a record sent back whole and unchanged: %d %v", c, o)
 	}
+	put["external_id"] = "x-1" // the application's own SQL sets it: no purpose frees it for the API
+	b, _ = json.Marshal(put)
+	if c, o, _ := r.do(t, "PUT", url, acc, string(b), "If-Match", etag()); c != 422 {
+		t.Errorf("put with another external_id: %d %v, want 422", c, o)
+	}
+	put["external_id"] = rec["external_id"]
 	put["email"] = "victim@example.com"
 	b, _ = json.Marshal(put)
 	if c, o, _ := r.do(t, "PUT", url, acc, string(b), "If-Match", etag()); c != 422 {
