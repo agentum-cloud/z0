@@ -68,12 +68,12 @@ export function Menu({ groups, path, compact = false, logout, onNavigate }: Menu
                 <Link
                   to={link.path}
                   title={compact ? link.label : undefined}
-                  aria-current={isCurrent(link, path) ? 'page' : undefined}
+                  aria-current={isCurrent(link, path)}
                   onNavigate={onNavigate}
                   className={cn(
                     'flex min-h-11 items-center gap-2 rounded-md px-3 text-sm hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring',
                     compact && 'justify-center px-0',
-                    isCurrent(link, path) && 'bg-muted font-semibold',
+                    isCurrent(link, path) !== undefined && 'bg-muted font-semibold',
                   )}
                 >
                   {compact && <span aria-hidden="true">{glyph(link.label)}</span>}

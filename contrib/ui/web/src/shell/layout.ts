@@ -60,9 +60,10 @@ export function glyph(label: string): string {
   return (Array.from(label)[0] ?? '').toUpperCase()
 }
 
-/** A link is current on its own path and under it (`/orders` on `/orders/42`). */
-export function isCurrent(link: LinkConfig, path: string): boolean {
-  return path === link.path || path.startsWith(`${link.path}/`)
+/** `aria-current` of a link: `page` on its own path only, `true` for the place the page is under (`/orders` on `/orders/42`), none otherwise. */
+export function isCurrent(link: LinkConfig, path: string): 'page' | 'true' | undefined {
+  if (path === link.path) return 'page'
+  return path.startsWith(`${link.path}/`) ? 'true' : undefined
 }
 
 const queries = [`(max-width: ${String(PHONE_MAX)}px)`, `(max-width: ${String(RAIL_MAX)}px)`] as const

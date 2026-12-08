@@ -71,11 +71,12 @@ describe('glyph and isCurrent', () => {
     expect(glyph('')).toBe('')
   })
 
-  it('is current on its path and under it, not on a longer name', () => {
-    expect(isCurrent(link('/orders'), '/orders')).toBe(true)
-    expect(isCurrent(link('/orders'), '/orders/42/edit')).toBe(true)
-    expect(isCurrent(link('/orders'), '/orders_archive')).toBe(false)
-    expect(isCurrent(link('/orders'), '/')).toBe(false)
+  it('is the current page on its own path only, the place the page is under on an ancestor, and not on a longer name', () => {
+    expect(isCurrent(link('/orders'), '/orders')).toBe('page')
+    expect(isCurrent(link('/orders'), '/orders/42/edit')).toBe('true')
+    expect(isCurrent(link('/orders'), '/orders/42')).toBe('true')
+    expect(isCurrent(link('/orders'), '/orders_archive')).toBeUndefined()
+    expect(isCurrent(link('/orders'), '/')).toBeUndefined()
   })
 })
 

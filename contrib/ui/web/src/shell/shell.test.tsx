@@ -43,10 +43,15 @@ describe('Shell on a wide screen', () => {
     expect(screen.getByRole('navigation', { name: 'Main menu' })).toBeTruthy()
   })
 
-  it('marks the page shown with aria-current, and only that one', () => {
+  it('marks the page shown with aria-current="page", and only that one; the section it is in gets "true"', () => {
+    const marked = (value: string) => screen.getAllByRole('link').filter((a) => a.getAttribute('aria-current') === value).map((a) => a.textContent)
+    const { unmount } = shell('wide', '/orders')
+    expect(marked('page')).toEqual(['Orders'])
+    expect(marked('true')).toEqual([])
+    unmount()
     shell('wide', '/orders/42')
-    const current = screen.getAllByRole('link').filter((a) => a.getAttribute('aria-current') === 'page')
-    expect(current.map((a) => a.textContent)).toEqual(['Orders'])
+    expect(marked('page')).toEqual([])
+    expect(marked('true')).toEqual(['Orders'])
   })
 
   it('moves the focus with the arrow keys, Home and End, and leaves other keys alone', () => {

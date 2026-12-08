@@ -32,8 +32,8 @@ function PhoneBar({ groups, path, logout }: { groups: readonly MenuConfig[]; pat
           <Link
             key={link.path}
             to={link.path}
-            aria-current={isCurrent(link, path) ? 'page' : undefined}
-            className={cn('flex min-h-14 min-w-11 flex-1 items-center justify-center px-1 text-xs', isCurrent(link, path) && 'bg-muted font-semibold')}
+            aria-current={isCurrent(link, path)}
+            className={cn('flex min-h-14 min-w-11 flex-1 items-center justify-center px-1 text-xs', isCurrent(link, path) !== undefined && 'bg-muted font-semibold')}
           >
             {link.label}
           </Link>
