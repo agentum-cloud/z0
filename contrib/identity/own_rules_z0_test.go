@@ -77,11 +77,22 @@ func ownSeed(extra ...string) []z0.Option {
 	return seedOf(append([]string{userTable, keyTable}, extra...)...)
 }
 
-// providerSeed is ownSeed for the app of a provider: a table of oauth_grant is the module's row alone when extra has none (the start
-// refuses a provider's app without that row).
+// moduleSigns is the row the app writes for the module's own writes of the signing keys (docs/identity.md "The rows the module needs"): the add
+// of the next key, the rotate and the retire the rotate queues; actions are the quoted names the row admits it to.
+func moduleSigns(actions string) string {
+	return `{"key":"module-signs","when":{"all":[{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","in":[` + actions + `]}]},"then":{"effect":"allow"}}`
+}
+
+// moduleKeys is moduleSigns for all three.
+const moduleKeys = `"create","rotate","retire"`
+
+// providerSeed is ownSeed for the app of a provider: a table of oauth_grant and one of signing_key are the module's row alone when extra has none
+// (the start refuses a provider's app without those rows).
 func providerSeed(extra ...string) []z0.Option {
-	if !slices.ContainsFunc(extra, func(s string) bool { return strings.Contains(s, `"resource":"oauth_grant"`) }) {
-		extra = append(extra, tableOf("oauth_grant", "", moduleEndsGrants))
+	for res, row := range map[string]string{"oauth_grant": moduleEndsGrants, "signing_key": moduleSigns(moduleKeys)} {
+		if !slices.ContainsFunc(extra, func(s string) bool { return strings.Contains(s, `"resource":"`+res+`"`) }) {
+			extra = append(extra, tableOf(res, "", row))
+		}
 	}
 	return ownSeed(extra...)
 }

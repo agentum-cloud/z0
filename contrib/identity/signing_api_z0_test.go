@@ -31,7 +31,7 @@ func (k *keyRows) table() string {
 			actions = append(actions, `"`+a+`"`)
 		}
 	}
-	return rowsTable("", `{"key":"flags","when":{"field":"$request.action","in":[`+strings.Join(actions, ",")+`]},"then":{"effect":"allow"}}`)
+	return rowsTable("", `{"key":"flags","when":{"field":"$request.action","in":[`+strings.Join(actions, ",")+`]},"then":{"effect":"allow"}}`, moduleSigns(moduleKeys))
 }
 
 // seed is the option of the tables of the app, and puts the table of signing_key in force at each change of a flag once the app runs.

@@ -31,8 +31,9 @@ import (
 // public_jwk, status, not_before and retire_at, as the rows of the policy allow; private_enc, the private key sealed with the key
 // encryption key, is a Secret and is in no answer. Two writes come through the API, each judged by the rows: a create (POST with {"alg"}
 // only) adds the next key, which the Hook makes and seals, and the move rotate (next to active) makes it the signing one and retires the
-// active key in the same transaction by a queued move retire, which the rows must allow too. The module also makes and rotates keys through
-// its own pool ([Module.AddNextKey], [Module.Rotate]), the operator's path outside the rows. Every other write is refused.
+// active key in the same transaction by a queued move retire, which the rows must allow too. The module also makes and rotates keys itself
+// ([Module.AddNextKey], [Module.Rotate]), through the same engine as the module: the app writes its rows for $request.handler = z0_identity
+// (create, rotate and retire), and the start refuses to run without them. Every other write is refused.
 //
 // A key is `next` (published in the JWKS, not yet signing), `active` (signs; one for each algorithm) or `retired` (in the JWKS until
 // retire_at, so that what it signed can still be verified, then dropped). A key goes next, active, retired and never back.
@@ -99,16 +100,20 @@ func keepsKey(req z0.Request, rec map[string]any, free ...string) error {
 }
 
 // addNext is the create: the body is {"alg"} alone; the key, its public JWK, its sealed private key and not_before are the module's.
-// The rows are asked first: a caller they refuse gets their answer (z0.ErrAsRule) before any work, and draws no key.
+// The rows are asked first: a caller they refuse gets their answer (z0.ErrAsRule) before any work, and draws no key. The module's own create
+// (Module.AddNextKey) is no caller of that kind (it has no actor and no kind): the Do that carries it judges it by the rows of the module, after
+// this Hook.
 func (s SigningKey) addNext(ctx context.Context, req z0.Request, rec map[string]any) error {
-	p, ok := z0.PrincipalFrom(ctx)
-	if !ok { // an app without WithAuth
-		p = z0.Principal{Actor: req.Actor, Kind: req.Kind, Via: req.Via}
-	}
-	if err := z0.Allowed(ctx, z0.Request{Resource: req.Resource, Op: z0.OpCreate, New: rec, At: req.At}, p); errors.Is(err, z0.ErrForbidden) {
-		return z0.ErrAsRule
-	} else if err != nil {
-		return err
+	if !req.Internal || req.Handler != moduleName {
+		p, ok := z0.PrincipalFrom(ctx)
+		if !ok { // an app without WithAuth
+			p = z0.Principal{Actor: req.Actor, Kind: req.Kind, Via: req.Via}
+		}
+		if err := z0.Allowed(ctx, z0.Request{Resource: req.Resource, Op: z0.OpCreate, New: rec, At: req.At}, p); errors.Is(err, z0.ErrForbidden) {
+			return z0.ErrAsRule
+		} else if err != nil {
+			return err
+		}
 	}
 	alg, _ := rec["alg"].(string)
 	switch {
@@ -297,7 +302,8 @@ func (m *Module) newRow(alg, status string) (keyRow, error) {
 	return keyRow{p.KID, alg, string(jwk), sealed, status}, nil
 }
 
-// insertKey proposes now() as not_before: the trigger of 20261216000000 sets it (a next key after its sight in this transaction).
+// insertKey proposes now() as not_before: the trigger of 20261216000000 sets it (a next key after its sight in this transaction). The first key
+// of an algorithm is the one write that still goes by it.
 const insertKey = `INSERT INTO signing_keys (id, version, created_at, updated_at, kid, alg, public_jwk, private_enc, status, not_before)
 	VALUES (gen_random_uuid(), 1, now(), now(), $1, $2, $3::jsonb, $4, $5, now())`
 
@@ -354,7 +360,12 @@ func (m *Module) horizon(ctx context.Context, tx pgx.Tx, age time.Duration) (h *
 
 // AddNextKey makes a key of alg and publishes it in the JWKS as `next`, to sign no earlier than the JWKS max-age (setting
 // identity.keys.jwks_max_age) from now: [Module.Rotate] refuses before. It returns the kid. ErrNextKeyExists: one next key at a time.
-func (m *Module) AddNextKey(ctx context.Context, alg string) (string, error) {
+//
+// It is the module's own create of a signing key, through the engine as the module ([z0.AsModule]): the Hook of the key, the rows of the app for
+// $request.handler = z0_identity (docs/identity.md "The rows the module needs") and the outbox row of the write. ctx is the context of an app
+// ([z0.App.Context], or a request's). A row the app removed since its start, or one that denies, is an error that matches [z0.ErrForbidden] and is
+// logged; nothing is written then. (A create that the Hook of another module's resource, or the constraint of one next key, refuses is an error too.)
+func (m *Module) AddNextKey(ctx context.Context, alg string) (kid string, err error) {
 	if !m.provider() {
 		return "", errNoProvider
 	}
@@ -365,58 +376,62 @@ func (m *Module) AddNextKey(ctx context.Context, alg string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	row, err := m.newRow(alg, "next")
-	if err != nil {
-		return "", err
-	}
-	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
-		if _, err := m.horizon(ctx, tx, age); err != nil {
+	err = z0.Do(ctx, z0.AsModule(m.self), func(tx z0.Tx) error {
+		if _, err := m.horizon(tx.Context(), tx.SQL(), age); err != nil { // the sight of the max-age comes before the key: the trigger reads it
 			return err
 		}
-		_, err = tx.Exec(ctx, insertKey, row.kid, row.alg, row.jwk, row.sealed, row.status)
-		return err
+		if _, err := tx.Create("signing_key", map[string]any{"alg": alg}); err != nil {
+			return err
+		}
+		return tx.SQL().QueryRow(tx.Context(), `SELECT kid FROM signing_keys WHERE alg = $1 AND status = 'next' AND deleted_at IS NULL`, alg).Scan(&kid)
 	})
 	if conflict(err) {
 		return "", ErrNextKeyExists
 	}
-	return row.kid, err
+	if err != nil {
+		return "", err
+	}
+	return kid, nil
 }
 
 // Rotate makes the next key of alg the active one and the active one retired, in one transaction: a signer sees one or the other, never
 // none. The retired key stays in the JWKS for the retired window (setting identity.keys.retired_window). It refuses without a next key
 // (ErrNoNextKey) and before the next key has been published for the JWKS max-age (ErrKeyNotPublished): until then a client holding the
 // old JWKS could not verify what the new key signs. It returns the kid that now signs.
-func (m *Module) Rotate(ctx context.Context, alg string) (string, error) {
+//
+// It is the module's own move rotate through the engine as the module ([z0.AsModule]), as [Module.AddNextKey] is its create: the Hook of the key
+// queues the retire of the active key, which the rows of the app must admit too, and each write leaves its outbox row. A refusal is an error and is
+// logged, and both keys stay as they were: it matches [z0.ErrForbidden], or [z0.ErrNotFound] when the rows do not let the module see the key (as
+// a person is told).
+func (m *Module) Rotate(ctx context.Context, alg string) (kid string, err error) {
 	if !m.provider() {
 		return "", errNoProvider
 	}
-	window := m.keys.retired.Get(ctx)
 	age, err := m.keys.maxAge.Committed(ctx)
 	if err != nil {
 		return "", err
 	}
-	var kid string
-	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
-		if _, err := m.horizon(ctx, tx, age); err != nil { // the trigger holds the move until the later of not_before and the horizon
+	err = z0.Do(ctx, z0.AsModule(m.self), func(tx z0.Tx) error {
+		if _, err := m.horizon(tx.Context(), tx.SQL(), age); err != nil { // the trigger holds the move until the later of not_before and the horizon
 			return err
 		}
-		switch err := tx.QueryRow(ctx, `SELECT kid FROM signing_keys WHERE alg = $1 AND status = 'next' AND deleted_at IS NULL`, alg).Scan(&kid); {
+		var id string
+		switch err := tx.SQL().QueryRow(tx.Context(), `SELECT id::text, kid FROM signing_keys WHERE alg = $1 AND status = 'next' AND deleted_at IS NULL`, alg).Scan(&id, &kid); {
 		case errors.Is(err, pgx.ErrNoRows):
 			return ErrNoNextKey
 		case err != nil:
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE signing_keys SET status = 'retired', retire_at = now() + $2 * interval '1 millisecond', version = version + 1, updated_at = now()
-			WHERE alg = $1 AND status = 'active' AND deleted_at IS NULL`, alg, window.Milliseconds()); err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx, `UPDATE signing_keys SET status = 'active', version = version + 1, updated_at = now() WHERE kid = $1 AND status = 'next'`, kid)
+		_, err = tx.Move("signing_key", id, "rotate", nil)
 		return err
 	})
 	if pe, ok := errors.AsType[*pgconn.PgError](err); ok && pe.Code == "P0001" && pe.Message == ErrKeyNotPublished.Error() {
 		return "", ErrKeyNotPublished
 	}
-	return kid, err
+	if err != nil {
+		return "", err
+	}
+	return kid, nil
 }
 
 // openKeys opens every active and next key with the key encryption key, and keeps them for Sign. A key that does not open (another key

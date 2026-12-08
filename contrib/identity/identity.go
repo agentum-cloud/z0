@@ -197,7 +197,12 @@ func (m *Module) needs() []z0.Need {
 	if !m.provider() {
 		return nil // the grants are the provider's
 	}
-	return []z0.Need{{Resource: "oauth_grant", Op: z0.OpDelete}} // RevokeGrant: the operator or the host ends a grant, no end user acting
+	return []z0.Need{
+		{Resource: "oauth_grant", Op: z0.OpDelete}, // RevokeGrant: the operator or the host ends a grant, no end user acting
+		{Resource: "signing_key", Op: z0.OpCreate}, // AddNextKey
+		{Resource: "signing_key", Op: "rotate"},    // Rotate
+		{Resource: "signing_key", Op: "retire"},    // the retire of the active key that the Hook of a rotate queues
+	}
 }
 
 // Options are what the application passes to z0.New or z0.Run for the routes (and the settings of the token lifetimes, and the lookup of `init --owner`: an address

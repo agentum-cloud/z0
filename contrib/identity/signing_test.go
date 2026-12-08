@@ -241,11 +241,11 @@ func TestTheJWKSListsPublicKeysOnlyAndIsCacheable(t *testing.T) {
 	}
 	noPrivate("start")
 	for _, alg := range []string{"RS256", "ES256"} {
-		if _, err := m.AddNextKey(context.Background(), alg); err != nil {
+		if _, err := m.AddNextKey(appCtx(m), alg); err != nil {
 			t.Fatal(err)
 		}
 		noPrivate("next " + alg)
-		if _, err := m.Rotate(context.Background(), alg); err != nil {
+		if _, err := m.Rotate(appCtx(m), alg); err != nil {
 			t.Fatal(err)
 		}
 		noPrivate("rotated " + alg)
