@@ -40,7 +40,7 @@ import (
 // retire_at, so that what it signed can still be verified, then dropped). A key goes next, active, retired and never back.
 type SigningKey struct {
 	z0.Schema
-	m *Module // the module that signs: nil for a SigningKey listed by hand, which then refuses a create
+	m *Module // the module that signs: nil for a SigningKey listed by hand, which serves the module's own Do only (moduleKey) and refuses every other write
 }
 
 // Fields: kid is the RFC 7638 thumbprint of the public key.
@@ -72,6 +72,29 @@ func (SigningKey) Moves() []z0.Move {
 	}
 }
 
+// moduleKey is the context key under which the module gives itself to the Do of its own key writes (the start, AddNextKey, Rotate, Rewrap), so
+// that a SigningKey listed by hand (the declaration `ddl` and `migrate` need before any module exists, m == nil) can still serve the module's
+// own Do. Only the module sets it; a request of the API, a flow, MCP or another module's Hook inside a Do never carries it.
+type moduleKey struct{}
+
+// signing is the context the module gives z0.Do for a write of a signing key.
+func (m *Module) signing(ctx context.Context) context.Context {
+	return context.WithValue(ctx, moduleKey{}, m)
+}
+
+// module is the module the key serves: its own, or, for a SigningKey listed by hand, the module of the context, and only for the module's own Do
+// (the AsModule handle sets Internal and the handler); a write from any other source gets nil, and the provider is off for it.
+func (s SigningKey) module(ctx context.Context, req z0.Request) *Module {
+	if s.m != nil {
+		return s.m
+	}
+	if !req.Internal || req.Handler != moduleName {
+		return nil
+	}
+	m, _ := ctx.Value(moduleKey{}).(*Module)
+	return m
+}
+
 // Hook judges the key life of the writes that come through the API; the module's own pool runs no Hook.
 func (s SigningKey) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
@@ -86,7 +109,7 @@ func (s SigningKey) Hook() z0.Hook {
 			}
 			return keepsKey(req, rec, "retire_at")
 		case req.Op == z0.OpPatch && req.Move == "" && req.Internal && req.Handler == moduleName:
-			return s.rewrap(req, rec)
+			return s.rewrap(ctx, req, rec)
 		}
 		return errors.New("a signing key is added and rotated, nothing else: it is never edited or deleted")
 	}
@@ -94,8 +117,9 @@ func (s SigningKey) Hook() z0.Hook {
 
 // rewrap is the one patch there is, and the module's own ([Module.Rewrap]): the body is empty and the Hook seals the private key again under
 // the current key encryption key. Nothing else of the key changes, its status included.
-func (s SigningKey) rewrap(req z0.Request, rec map[string]any) error {
-	if s.m == nil {
+func (s SigningKey) rewrap(ctx context.Context, req z0.Request, rec map[string]any) error {
+	m := s.module(ctx, req)
+	if m == nil {
 		return errNoProvider
 	}
 	if err := keepsKey(req, rec, "private_enc"); err != nil {
@@ -105,11 +129,11 @@ func (s SigningKey) rewrap(req z0.Request, rec map[string]any) error {
 		return errors.New("status: a key never changes but by its life")
 	}
 	kid, alg, sealed := fmt.Sprint(req.Old["kid"]), fmt.Sprint(req.Old["alg"]), fmt.Sprint(req.Old["private_enc"])
-	plain, err := s.m.open(kid, alg, sealed)
+	plain, err := m.open(kid, alg, sealed)
 	if err != nil {
 		return err
 	}
-	if rec["private_enc"], err = s.m.seal(kid, alg, plain); err != nil {
+	if rec["private_enc"], err = m.seal(kid, alg, plain); err != nil {
 		return err
 	}
 	return nil
@@ -142,10 +166,11 @@ func (s SigningKey) addNext(ctx context.Context, req z0.Request, rec map[string]
 		}
 	}
 	alg, _ := rec["alg"].(string)
+	m := s.module(ctx, req)
 	switch {
-	case s.m == nil || !s.m.provider():
+	case m == nil || !m.provider():
 		return errNoProvider
-	case !slices.Contains(s.m.algs(), alg):
+	case !slices.Contains(m.algs(), alg):
 		return fmt.Errorf("alg: %s is not one of the signing algorithms of this module", alg)
 	case rec["status"] != "next" || rec["retire_at"] != nil:
 		return errors.New("a key is created next, with no retire_at")
@@ -153,7 +178,7 @@ func (s SigningKey) addNext(ctx context.Context, req z0.Request, rec map[string]
 	// The database sets not_before (the trigger of 20261216000000): the later of its now() plus the max-age the JWKS last announced and
 	// the horizon, in this transaction. What is proposed here, now plus the stored max-age read in this transaction, counts only while
 	// no sight is recorded yet.
-	age, err := s.m.keys.maxAge.Committed(ctx)
+	age, err := m.keys.maxAge.Committed(ctx)
 	if err != nil {
 		return err
 	}
@@ -170,7 +195,7 @@ func (s SigningKey) addNext(ctx context.Context, req z0.Request, rec map[string]
 	}
 	// One next key at a time is the deferred exclusion constraint of SigningKey.Indexes: a second create fails at its commit and core
 	// answers 409, as for any unique clash.
-	row, err := s.m.newRow(alg, "next")
+	row, err := m.newRow(alg, "next")
 	if err != nil {
 		return err
 	}
@@ -189,7 +214,8 @@ func (s SigningKey) rotate(ctx context.Context, req z0.Request, rec map[string]a
 	if err := keepsKey(req, rec); err != nil {
 		return err
 	}
-	if s.m == nil {
+	m := s.module(ctx, req)
+	if m == nil {
 		return errNoProvider
 	}
 	act, err := z0.ReaderFrom(ctx).List(req.Resource, 1, z0.Eq("alg", req.Old["alg"]), z0.Eq("status", "active"))
@@ -197,7 +223,7 @@ func (s SigningKey) rotate(ctx context.Context, req z0.Request, rec map[string]a
 		return err
 	}
 	return z0.WriterFrom(ctx).Patch(req.Resource, fmt.Sprint(act[0]["id"]), map[string]any{
-		"status": "retired", "retire_at": req.At.Add(s.m.keys.retired.Get(ctx)).UTC().Format(time.RFC3339Nano)})
+		"status": "retired", "retire_at": req.At.Add(m.keys.retired.Get(ctx)).UTC().Format(time.RFC3339Nano)})
 }
 
 // Errors of the key life.
@@ -380,7 +406,7 @@ func (m *Module) firstKey(ctx context.Context, alg string) error {
 		return id, err
 	}
 	var active bool
-	err := z0.Do(ctx, z0.AsModule(m.self), func(tx z0.Tx) error { // a deadlock is reported after deadlock_timeout: see startupBudget
+	err := z0.Do(m.signing(ctx), z0.AsModule(m.self), func(tx z0.Tx) error { // a deadlock is reported after deadlock_timeout: see startupBudget
 		active = false
 		if err := lock(tx); err != nil {
 			return err
@@ -398,7 +424,7 @@ func (m *Module) firstKey(ctx context.Context, alg string) error {
 	if err != nil || active {
 		return err
 	}
-	err = z0.Do(ctx, z0.AsModule(m.self), func(tx z0.Tx) error {
+	err = z0.Do(m.signing(ctx), z0.AsModule(m.self), func(tx z0.Tx) error {
 		if err := lock(tx); err != nil {
 			return err
 		}
@@ -468,7 +494,7 @@ func (m *Module) AddNextKey(ctx context.Context, alg string) (kid string, err er
 	if err != nil {
 		return "", err
 	}
-	err = z0.Do(ctx, z0.AsModule(m.self), func(tx z0.Tx) error {
+	err = z0.Do(m.signing(ctx), z0.AsModule(m.self), func(tx z0.Tx) error {
 		if _, err := m.horizon(tx.Context(), tx.SQL(), age); err != nil { // the sight of the max-age comes before the key: the trigger reads it
 			return err
 		}
@@ -503,7 +529,7 @@ func (m *Module) Rotate(ctx context.Context, alg string) (kid string, err error)
 	if err != nil {
 		return "", err
 	}
-	err = z0.Do(ctx, z0.AsModule(m.self), func(tx z0.Tx) error {
+	err = z0.Do(m.signing(ctx), z0.AsModule(m.self), func(tx z0.Tx) error {
 		if _, err := m.horizon(tx.Context(), tx.SQL(), age); err != nil { // the trigger holds the move until the later of not_before and the horizon
 			return err
 		}
