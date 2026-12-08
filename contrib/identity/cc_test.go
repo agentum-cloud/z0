@@ -19,6 +19,7 @@ import (
 
 func ccUser(t *testing.T, m *Module, email string) string {
 	t.Helper()
+	served(m) // the rows of the operator are in force before AddUser
 	a, err := AddUser(context.Background(), m.pool, email, goodPassword)
 	if err != nil {
 		t.Fatal(err)

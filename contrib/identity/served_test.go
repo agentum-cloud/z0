@@ -13,12 +13,35 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/oauth2"
 
 	"github.com/agentum-cloud/z0"
 )
 
 var servedApps sync.Map // *Module to its servedApp
+
+// poolModules is the module a helper made over a pool, so that operatorReady can find the app whose first start puts the rows in force.
+var poolModules sync.Map // *pgxpool.Pool to *Module
+
+// operatorReady starts the app of the module made over pool, when a helper made one: the writes of the operator (AddUser, AddClient, SetClient,
+// RotateClientSecret, ResetSecondFactor) are judged by the rows in force in the database, and a seed is taken at the first start of a database only.
+func operatorReady(pool *pgxpool.Pool) {
+	if m, ok := poolModules.Load(pool); ok {
+		served(m.(*Module))
+	}
+}
+
+// operatorOnly puts the operator's rows (and the person's create of a user) in force over a bare pool that no app of a test serves.
+func operatorOnly(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	app, err := z0.New([]z0.Interface{User{}, OAuthClient{}, OAuthGrant{}}, z0.WithPool(pool), z0.WithDecisionTables([]string{"00000000-0000-4000-8000-00000000000a"}),
+		z0.WithSeed([]byte(`[`+userEntry(personCreatesUser, operatorPatchesUser)+`,`+clientEntry(operatorWritesClients)+`]`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.Close()
+}
 
 type servedApp struct {
 	h   http.Handler
@@ -82,7 +105,7 @@ const openRegistrationRow = `{"key":"visitors-register","when":{"all":[{"field":
 // keysEntry is the seed entries of the module's own tables beside the grants: the table of signing_key whose one row admits the module to actions (a
 // list of quoted names, none: no row), and the table of oauth_client whose rows admit the module's delete and a visitor's registration.
 func keysEntry(actions string) string {
-	return signingEntry(actions) + `,` + clientEntry(moduleClientRow, openRegistrationRow) + `,` + keyEntry(moduleKeyRow)
+	return signingEntry(actions) + `,` + clientEntry(moduleClientRow, openRegistrationRow, operatorWritesClients) + `,` + keyEntry(moduleKeyRow)
 }
 
 // moduleKeyRow is the row the app writes for the module's own delete of a key (a revoke of a key, a password reset, Prune of the keys that expired).
@@ -96,9 +119,16 @@ const personPatchesUser = `{"key":"person-patches-own-user","when":{"all":[{"fie
 // under the module's key).
 const personCreatesUser = `{"key":"person-creates-user","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}`
 
+// operatorPatchesUser is the row the app writes so that the operator (the principal of the command line: a person named cli) patches a user: the
+// reset of a second factor. operatorWritesClients is the row for the operator's create and patch of a client.
+const (
+	operatorPatchesUser   = `{"key":"operator-patches-user","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"$request.kind","eq":"person"},{"field":"$actor.id","eq":"cli"}]},"then":{"effect":"allow"}}`
+	operatorWritesClients = `{"key":"operator-writes-clients","when":{"all":[{"field":"$request.action","in":["create","patch"]},{"field":"$request.kind","eq":"person"},{"field":"$actor.id","eq":"cli"}]},"then":{"effect":"allow"}}`
+)
+
 // keyEntry is the seed entries of the table of api_key with the rows given, and of the table of user with the row of the module and the person's.
 func keyEntry(rows ...string) string {
-	return `{"name":"api_key","resource":"api_key","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + strings.Join(rows, ",") + `]}},` + userEntry(personPatchesUser, personCreatesUser)
+	return `{"name":"api_key","resource":"api_key","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + strings.Join(rows, ",") + `]}},` + userEntry(personPatchesUser, personCreatesUser, operatorPatchesUser)
 }
 
 // userEntry is the seed entry of the table of user with the rows given.

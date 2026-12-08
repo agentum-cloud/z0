@@ -65,9 +65,19 @@ func seedOf(tables ...string) []z0.Option {
 // pass the engine's judge: the Hook of User then admits them only under the key the module sets around its Do.
 const personCreatesUser = `{"key":"person-creates-user","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}`
 
+// operatorPatchesUser and operatorWritesClients are the rows the app writes for the operator (the principal of the command line: a person named
+// cli): the patch of a user (the reset of a second factor) and the create and patch of a client. They are data on the kind and the actor; the
+// Hooks admit the operator-only values under the operator's key alone, whatever these rows say.
+const (
+	operatorPatchesUser   = `{"key":"operator-patches-user","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"$request.kind","eq":"person"},{"field":"$actor.id","eq":"cli"}]},"then":{"effect":"allow"}}`
+	operatorWritesClients = `{"key":"operator-writes-clients","when":{"all":[{"field":"$request.action","in":["create","patch"]},{"field":"$request.kind","eq":"person"},{"field":"$actor.id","eq":"cli"}]},"then":{"effect":"allow"}}`
+	// seededClientRows are the rows of the table of oauth_client of an app of a provider that gives nothing else: the module's delete and the operator.
+	seededClientRows = moduleDeletesClients + `,` + operatorWritesClients
+)
+
 // userTable, keyTable and noteTable are the tables of ownRows.
 var (
-	userTable = tableOf("user", "", ownUserRow, personPatchesUser, personCreatesUser)
+	userTable = tableOf("user", "", ownUserRow, personPatchesUser, personCreatesUser, operatorPatchesUser)
 	keyTable  = tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, personActivates, loginRequiredKeyRow, moduleEndsKeys)
 	noteTable = tableOf("note", "", noteRows...)
 )
@@ -94,7 +104,7 @@ const moduleDeletesClients = `{"key":"module-deletes-clients","when":{"all":[{"f
 // table of them.
 func ownSeed(extra ...string) []z0.Option {
 	if tabled(extra, "oauth_grant") {
-		for res, row := range map[string]string{"signing_key": moduleSigns(moduleKeys), "oauth_client": moduleDeletesClients} {
+		for res, row := range map[string]string{"signing_key": moduleSigns(moduleKeys), "oauth_client": seededClientRows} {
 			if !tabled(extra, res) {
 				extra = append(extra, tableOf(res, "", row))
 			}
@@ -120,7 +130,7 @@ const moduleKeys = `"create","rotate","retire","patch"`
 // providerSeed is ownSeed for the app of a provider: a table of oauth_grant and one of signing_key are the module's row alone when extra has none
 // (the start refuses a provider's app without those rows).
 func providerSeed(extra ...string) []z0.Option {
-	for res, row := range map[string]string{"oauth_grant": moduleEndsGrants, "signing_key": moduleSigns(moduleKeys), "oauth_client": moduleDeletesClients} {
+	for res, row := range map[string]string{"oauth_grant": moduleEndsGrants, "signing_key": moduleSigns(moduleKeys), "oauth_client": seededClientRows} {
 		if !tabled(extra, res) {
 			extra = append(extra, tableOf(res, "", row))
 		}

@@ -43,6 +43,7 @@ func TestThePostLogoutAddressesOfAClient_Spec_OIDC_RPI_3_1(t *testing.T) {
 		t.Errorf("http of a confidential client: %v", err)
 	}
 	m, pool, _ := pm(t)
+	served(m)
 	add := func(method string) error {
 		_, _, err := AddClient(context.Background(), pool, ClientSpec{Name: "x", RedirectURIs: []string{cb}, Scopes: []string{"openid"}, Method: method,
 			PostLogoutRedirectURIs: []string{"http://127.0.0.1/out"}})

@@ -48,7 +48,7 @@ func newRegRig(t *testing.T, on bool, rate, maxClients int) *regRig {
 	m.SetRegistration(on, rate, maxClients)
 	r := &regRig{pool: pool, m: m}
 	app, err := z0.New(m.Resources(), append(append(m.Options(), z0.WithPool(pool), z0.WithAuth(resource, withOwner(m.Verify), m.Issuer())),
-		ownSeed(tableOf("oauth_grant", "", moduleEndsGrants), tableOf("oauth_client", "", moduleDeletesClients))...)...)
+		ownSeed(tableOf("oauth_grant", "", moduleEndsGrants), tableOf("oauth_client", "", seededClientRows))...)...)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -75,7 +75,7 @@ func TestAccountCreateRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	by, kind, via = stamped(t, r, "dee@example.com")
-	isNull(t, "AddUser: created_by", by)
-	isNull(t, "AddUser: created_kind", kind)
+	is(t, "AddUser: created_by", by, "cli") // the operator: the principal of the command line, a person named cli
+	is(t, "AddUser: created_kind", kind, "person")
 	isNull(t, "AddUser: created_via", via)
 }

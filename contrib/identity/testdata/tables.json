@@ -2,7 +2,8 @@
   {"name": "user", "resource": "user", "table": {"hit": "PRIORITY", "outputs": [{"name": "effect", "values": ["deny", "allow"]}], "default": {"effect": "deny"}, "rows": [
     {"key": "own-record", "when": {"all": [{"field": "$request.action", "eq": "get"}, {"field": "id", "eq": {"ref": "$actor.id"}}]}, "then": {"effect": "allow"}},
     {"key": "person-creates-user", "when": {"all": [{"field": "$request.action", "eq": "create"}, {"field": "$request.kind", "eq": "person"}]}, "then": {"effect": "allow"}},
-    {"key": "person-patches-own-user", "when": {"all": [{"field": "$request.action", "eq": "patch"}, {"field": "$request.kind", "eq": "person"}, {"field": "id", "eq": {"ref": "$actor.id"}}]}, "then": {"effect": "allow"}}
+    {"key": "person-patches-own-user", "when": {"all": [{"field": "$request.action", "eq": "patch"}, {"field": "$request.kind", "eq": "person"}, {"field": "id", "eq": {"ref": "$actor.id"}}]}, "then": {"effect": "allow"}},
+    {"key": "operator-patches-user", "when": {"all": [{"field": "$request.action", "eq": "patch"}, {"field": "$request.kind", "eq": "person"}, {"field": "$actor.id", "eq": "cli"}]}, "then": {"effect": "allow"}}
   ]}},
   {"name": "api_key", "resource": "api_key", "table": {"hit": "PRIORITY", "outputs": [{"name": "effect", "values": ["deny", "allow"]}], "default": {"effect": "deny"},
     "inputs": [{"name": "keys", "value": {"count": {"resource": "api_key", "where": {"field": "actor", "eq": {"ref": "$record.actor"}}}}}], "rows": [
@@ -26,6 +27,7 @@
     {"key": "module-signs", "when": {"all": [{"field": "$request.internal", "eq": true}, {"field": "$request.handler", "eq": "z0_identity"}, {"field": "$request.action", "in": ["create", "rotate", "retire", "patch"]}]}, "then": {"effect": "allow"}}
   ]}},
   {"name": "oauth_client", "resource": "oauth_client", "table": {"hit": "PRIORITY", "outputs": [{"name": "effect", "values": ["deny", "allow"]}], "default": {"effect": "deny"}, "rows": [
-    {"key": "module-deletes-clients", "when": {"all": [{"field": "$request.internal", "eq": true}, {"field": "$request.handler", "eq": "z0_identity"}, {"field": "$request.action", "eq": "delete"}]}, "then": {"effect": "allow"}}
+    {"key": "module-deletes-clients", "when": {"all": [{"field": "$request.internal", "eq": true}, {"field": "$request.handler", "eq": "z0_identity"}, {"field": "$request.action", "eq": "delete"}]}, "then": {"effect": "allow"}},
+    {"key": "operator-writes-clients", "when": {"all": [{"field": "$request.action", "in": ["create", "patch"]}, {"field": "$request.kind", "eq": "person"}, {"field": "$actor.id", "eq": "cli"}]}, "then": {"effect": "allow"}}
   ]}}
 ]

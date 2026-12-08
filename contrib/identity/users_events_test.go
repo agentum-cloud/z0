@@ -46,8 +46,9 @@ func TestInitOwnerMakesNoEvent(t *testing.T) {
 	if err := m.pool.QueryRow(ctx, `SELECT count(*) FROM users WHERE email = 'bob@example.com'`).Scan(&n); err != nil || n != 0 {
 		t.Errorf("the user of a create whose event could not be left: %d %v, want none", n, err)
 	}
+	operatorReady(m.pool) // AddUser is judged by the rows in force: the app of the helper puts them there
 	if _, err := AddUser(ctx, m.pool, "cy@example.com", "correct horse battery"); err != nil {
-		t.Errorf("AddUser leaves no event and needs no app: %v", err)
+		t.Errorf("AddUser needs no app of the caller: %v", err)
 	}
 }
 
@@ -62,6 +63,7 @@ func TestResetSecondFactorClearsTheField(t *testing.T) {
 	if _, err := m.pool.Exec(ctx, `UPDATE users SET mfa_confirmed_at = now() WHERE id = $1`, id); err != nil {
 		t.Fatal(err)
 	}
+	operatorReady(m.pool)
 	got, err := ResetSecondFactor(ctx, m.pool, "ann@example.com")
 	if err != nil || got != id {
 		t.Fatalf("ResetSecondFactor: %q %v", got, err)

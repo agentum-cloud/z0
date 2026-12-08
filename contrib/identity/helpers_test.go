@@ -141,6 +141,7 @@ func newModule(t *testing.T, pool *pgxpool.Pool, edit func(*Config)) *Module {
 	}
 	t.Cleanup(m.Close)
 	t.Cleanup(func() { closeServed(m) }) // before m.Close and the pool's cleanup
+	poolModules.Store(pool, m)
 	allowIssues(m)
 	if rec, ok := pool.Config().ConnConfig.Tracer.(*recorder); ok { // a test that counts statements counts the module's, not the start of the app a write needs
 		warm(t, m)

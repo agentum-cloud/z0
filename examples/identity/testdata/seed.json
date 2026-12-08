@@ -447,6 +447,35 @@
             {"field": "$request.kind", "eq": "person"},
             {"field": "id", "eq": {"ref": "$actor.id"}}
           ]}
+        },
+        {
+          "key": "operator-patches-user",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.action", "eq": "patch"},
+            {"field": "$request.kind", "eq": "person"},
+            {"field": "$actor.id", "eq": "cli"}
+          ]}
+        }
+      ]
+    }
+  },
+  {
+    "name": "operator-oauth_client",
+    "resource": "oauth_client",
+    "table": {
+      "hit": "PRIORITY",
+      "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
+      "default": {"effect": "deny"},
+      "rows": [
+        {
+          "key": "operator-writes-clients",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.action", "in": ["create", "patch"]},
+            {"field": "$request.kind", "eq": "person"},
+            {"field": "$actor.id", "eq": "cli"}
+          ]}
         }
       ]
     }

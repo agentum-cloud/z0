@@ -23,6 +23,7 @@ const rsA, rsB = "https://a.rs.example/api", "https://b.rs.example"
 // rs makes a confidential client and, when resource is not "", gives it the resource as z0identity client set does.
 func rs(t *testing.T, pool *pgxpool.Pool, resource string) cfx {
 	t.Helper()
+	operatorReady(pool) // the rows of the operator are in force before SetClient
 	c := newClient(t, pool, func(o *cOpts) { o.method, o.secret = authBasic, "s3cret-of-the-rs" })
 	c.secret = "s3cret-of-the-rs"
 	if resource != "" {
@@ -249,6 +250,7 @@ func TestATokenForAResourceServer_Spec_RFC8707(t *testing.T) {
 
 func TestOnlyTheOperatorGivesAClientAResource(t *testing.T) {
 	_, pool, _ := pm(t)
+	operatorReady(pool)
 	ctx := context.Background()
 	hook := OAuthClient{}.Hook()
 	row := func(resource any) map[string]any {

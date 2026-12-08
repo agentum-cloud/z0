@@ -24,6 +24,7 @@ const kekIssuer = "https://id.example.com"
 // factor stores a confirmed TOTP factor of a new user, sealed by m, and returns the user and the secret.
 func factor(t *testing.T, m *Module, email string) (id string, secret []byte) {
 	t.Helper()
+	operatorReady(m.pool) // the rows of the operator are in force before AddUser (a module with no helper's app: the test did it)
 	a, err := AddUser(context.Background(), m.pool, email, "hunter2hunter2")
 	if err != nil {
 		t.Fatal(err)
@@ -266,6 +267,7 @@ func TestRewrapDoesNotOverwriteARowChangedUnderIt(t *testing.T) {
 	older, newer := kek(t), kek(t)
 	tr := &before{sql: "UPDATE identity.mfa SET sealed"}
 	pool := newDB(t, tr)
+	operatorOnly(t, pool)
 	m := &Module{pool: pool, opt: options{kek: older}}
 	id, _ := factor(t, m, "a@example.com")
 	other := &Module{opt: options{kek: newer}}

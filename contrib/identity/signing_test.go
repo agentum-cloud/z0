@@ -42,6 +42,7 @@ func provider(t *testing.T, pool *pgxpool.Pool, issuer string, opts ...Option) *
 	}
 	t.Cleanup(m.Close)
 	t.Cleanup(func() { closeServed(m) }) // before m.Close and the pool's cleanup
+	poolModules.Store(pool, m)
 	allowIssues(m)
 	firstKeys(t, m) // New makes no key: the start of an app does (signing_start_test.go)
 	return m
@@ -370,6 +371,7 @@ func TestAddUserMakesAVerifiedUserWhoLogsIn(t *testing.T) {
 	pool := newDB(t, nil)
 	m := newModule(t, pool, nil)
 	ctx := context.Background()
+	operatorReady(pool)
 	a, err := AddUser(ctx, pool, "Boss@Example.com", goodPassword)
 	if err != nil || a.ID == "" {
 		t.Fatalf("%v", err)

@@ -78,6 +78,7 @@ func TestAClientAuthMethodDoesNotFlip(t *testing.T) {
 // TestTheOperatorSetsTheElevatingValuesAndTheGhostsSayOperator uses AddClient and SetClient, the code of z0identity client.
 func TestTheOperatorSetsTheElevatingValuesAndTheGhostsSayOperator(t *testing.T) {
 	pool := newDB(t, nil)
+	operatorOnly(t, pool)
 	ctx := context.Background()
 	id, secret, err := AddClient(ctx, pool, ClientSpec{Name: "First party", RedirectURIs: []string{cb}, Scopes: []string{"notes:read"}, Ceiling: "person", Method: authBasic, Trusted: true, NoPKCE: true, NoPKCEReason: "conformance"})
 	if err != nil || secret == "" || len(secret) < 43 {
