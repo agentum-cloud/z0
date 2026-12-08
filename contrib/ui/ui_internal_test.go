@@ -223,6 +223,14 @@ func TestABundleIsReadFromItsManifestAndNothingElseIsServed(t *testing.T) {
 		"a file that climbs":     with("manifest.json", &fstest.MapFile{Data: []byte(`{"e":{"file":"../a.js"}}`)}),
 		"the page as a file":     with("manifest.json", &fstest.MapFile{Data: []byte(`{"e":{"file":"index.html"}}`)}),
 		"the manifest as a file": with("manifest.json", &fstest.MapFile{Data: []byte(`{"e":{"file":"manifest.json"}}`)}),
+		"the notices as a file":  with("manifest.json", &fstest.MapFile{Data: []byte(`{"e":{"file":"` + noticesName + `"}}`)}),
+	}
+	withNotices, err := loadBundle(with(noticesName, &fstest.MapFile{Data: []byte("licences")}))
+	if err != nil || !withNotices.notices || !reflect.DeepEqual(withNotices.paths, want) || !slices.Contains(withNotices.served(), noticesPath) || len(withNotices.served()) != len(want)+1 {
+		t.Errorf("a bundle with the notices: %+v, %v", withNotices, err)
+	}
+	if b.notices || slices.Contains(b.served(), noticesPath) {
+		t.Error("a bundle without the notices file serves them")
 	}
 	for name, fsys := range bad {
 		if b, err := loadBundle(fsys); err == nil {

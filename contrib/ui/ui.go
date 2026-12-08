@@ -103,7 +103,7 @@ func New(schemas []z0.Interface, opts ...Option) (*UI, error) {
 func (u *UI) Options() []z0.Option {
 	return slices.Concat(Options(), []z0.Option{
 		z0.WithPages(u.prefix, u.pages, u.session),
-		z0.WithPublic(u.bundle, slices.Sorted(maps.Keys(u.bundle.paths))...),
+		z0.WithPublic(u.bundle, u.bundle.served()...),
 	})
 }
 

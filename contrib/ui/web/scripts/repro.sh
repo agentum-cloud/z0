@@ -10,10 +10,12 @@ set -eu
 cd "$(dirname "$0")/.."
 a=$(mktemp -d) b=$(mktemp -d) c=$(mktemp -d)
 trap 'rm -rf "$a" "$b" "$c"' EXIT
+here=$PWD
 pnpm exec vite build --outDir "$a" --emptyOutDir >/dev/null
-cp -R index.html package.json tsconfig.json vite.config.ts src "$c/"
+node scripts/notices.mjs "$a"
+cp -R index.html package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.json vite.config.ts src "$c/"
 ln -s "$PWD/node_modules" "$c/node_modules"
-(cd "$c" && TZ=Pacific/Auckland pnpm exec vite build --outDir "$b" --emptyOutDir >/dev/null)
+(cd "$c" && TZ=Pacific/Auckland pnpm exec vite build --outDir "$b" --emptyOutDir >/dev/null && node "$here/scripts/notices.mjs" "$b")
 [ -n "$(ls -A "$a")" ] || { echo "scripts/repro.sh: the build wrote nothing"; exit 1; }
 diff -r "$a" "$b" || { echo "scripts/repro.sh: two builds of the same sources differ"; exit 1; }
 diff -r "$a" ../dist || { echo "scripts/repro.sh: the committed contrib/ui/dist is not the build of the sources: run pnpm run build and commit it"; exit 1; }

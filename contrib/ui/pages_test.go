@@ -223,6 +223,33 @@ func TestThePageConfigNamesTheFilesAndEachIsServedImmutable(t *testing.T) {
 	}
 }
 
+// The licences of the code the bundle ships are public at a name that does not change, and are not cached as a file that never changes; the
+// page does not load them, so the config does not list them.
+func TestTheNoticesAreServedAtAStablePathAndNotImmutable(t *testing.T) {
+	s := newSite(t)
+	const p = "/app-assets/THIRD-PARTY-NOTICES.txt"
+	want, err := os.ReadFile("dist/THIRD-PARTY-NOTICES.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := s.do("GET", p, "") // no cookie: public
+	if a.status != 200 || a.body != string(want) || !strings.HasPrefix(a.header.Get("Content-Type"), "text/plain") || a.header.Get("X-Content-Type-Options") != "nosniff" {
+		t.Errorf("GET %s = %d %s, %d bytes (want 200 text/plain, the %d bytes of dist, nosniff)", p, a.status, a.header.Get("Content-Type"), len(a.body), len(want))
+	}
+	if cc := a.header.Get("Cache-Control"); strings.Contains(cc, "immutable") || !strings.Contains(cc, "max-age") {
+		t.Errorf("Cache-Control %q: the file has a stable name and must not be immutable", cc)
+	}
+	if h := s.do("HEAD", p, ""); h.status != 200 || h.body != "" {
+		t.Errorf("HEAD %s = %d with %d bytes", p, h.status, len(h.body))
+	}
+	if got := s.do("POST", p, ""); got.status != 405 {
+		t.Errorf("POST %s = %d; want 405", p, got.status)
+	}
+	if page := s.do("GET", "/app", signedIn, navigation); strings.Contains(page.body, "THIRD-PARTY") {
+		t.Error("the page names the notices file")
+	}
+}
+
 func TestTheAPIOfThePageAnswersThroughTheSessionAndRefusesWithout(t *testing.T) {
 	s := newSite(t)
 	a := s.do("GET", "/app/api/ui_themes", signedIn, fetch)

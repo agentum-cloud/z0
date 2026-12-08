@@ -18,7 +18,7 @@
     "knip": "knip",
     "dup": "jscpd",
     "test": "vitest run",
-    "build": "vite build && node scripts/source-hash.mjs",
+    "build": "vite build && node scripts/notices.mjs && node scripts/source-hash.mjs",
     "repro": "sh scripts/repro.sh",
     "licenses": "pnpm licenses list --prod --json | node scripts/licenses.mjs",
     "web": "pnpm run typecheck && pnpm run lint:fast && pnpm run lint && pnpm run deps && pnpm run knip && pnpm run dup && pnpm run test"
