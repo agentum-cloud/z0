@@ -33,7 +33,7 @@ var headerText = []string{
 	"SPDX-License-Identifier: " + license,
 }
 
-var skipDirs = map[string]bool{".git": true, "testdata": true, "examples": true}
+var skipDirs = map[string]bool{".git": true, "testdata": true, "examples": true, "node_modules": true} // node_modules: the packages of contrib/ui/web
 
 // TestHeaders: every source file has the current header; with -update it writes the header instead.
 func TestHeaders(t *testing.T) {
