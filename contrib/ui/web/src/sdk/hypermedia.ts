@@ -122,7 +122,7 @@ export function createHypermedia(transport: Transport): Hypermedia {
 
   const list: Hypermedia['list'] = async <R extends object>(href: string, options: ListOptions = {}): Promise<Result<Listing<R>>> => {
     const cap = options.pages ?? DEFAULT_PAGE_CAP
-    if (!Number.isInteger(cap) || cap < 1 || cap > MAX_PAGES) throw new RangeError(`pages is a whole number from 1 to ${MAX_PAGES}, not ${cap}`)
+    if (!Number.isInteger(cap) || cap < 1 || cap > MAX_PAGES) throw new RangeError(`pages is a whole number from 1 to ${String(MAX_PAGES)}, not ${String(cap)}`)
     const items: Doc<R>[] = []
     const read = new Set<string>()
     let fields: readonly FieldDoc[] = []

@@ -158,7 +158,7 @@ describe('run', () => {
     const r = await hm.run<Order>({ method: 'POST', href: '/orders', type: 'application/json' }, body, newDraft())
     if (!r.ok) throw new Error('create failed')
     expect(r.status).toBe(201)
-    expect(r.location).toBe(`/orders/${r.data?.id}`)
+    expect(r.location).toBe(`/orders/${r.data?.id ?? ''}`)
   })
 })
 

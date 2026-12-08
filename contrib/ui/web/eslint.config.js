@@ -25,10 +25,6 @@ export default defineConfig(
     files: [...source, 'vite.config.ts'],
     extends: [js.configs.recommended, tseslint.configs.strictTypeChecked, reactHooks.configs.flat['recommended-latest'], jsxA11y.flatConfigs.strict],
     languageOptions: { parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname } },
-    rules: {
-      // A number is a fine template part; the strict default would refuse `${count} rows`.
-      '@typescript-eslint/restrict-template-expressions': ['error', { allowNumber: true }],
-    },
   },
 
   // No literal text a person reads: it goes through the catalogue.

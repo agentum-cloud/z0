@@ -77,7 +77,7 @@ function object(value: unknown, at: string): Record<string, unknown> {
 
 function list<T>(value: unknown, at: string, item: (element: unknown, at: string) => T): T[] {
   if (!Array.isArray(value)) throw new ConfigError(at, 'an array')
-  return (value as unknown[]).map((element, i) => item(element, `${at}[${i}]`))
+  return (value as unknown[]).map((element, i) => item(element, `${at}[${String(i)}]`))
 }
 
 function text(value: unknown, at: string): string {
