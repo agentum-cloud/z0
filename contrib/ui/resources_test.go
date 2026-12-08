@@ -616,6 +616,58 @@ func TestAnAgentSavesAThemeAndPointsAtItUnderTheSameGuardsAndTheKindIsRecorded(t
 	})
 }
 
+// The other doors of a write meet the same Hook and rows: a batch is all or nothing, never passes the limit of 50 live themes, and a restore
+// route (404). Eight creates at once at 49 themes leave at most 50.
+func TestABatchARestoreAndAConcurrentBurstMeetTheSameRows(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		op := func(name string, tokens any) map[string]any {
+			return map[string]any{"resource": "ui_themes", "op": "create", "body": map[string]any{"name": name, "tokens": tokens}}
+		}
+		// a batch with one hostile theme makes none
+		code, body, _ := e.call("POST", "/batch", "agent", map[string]any{"operations": []any{op("fine", map[string]any{}), op("evil", hostile(injections[0]))}}, "")
+		if code < 400 || e.count("/ui_themes") != 0 {
+			t.Errorf("a batch with a hostile theme: %d %s, %d themes stored", code, body, e.count("/ui_themes"))
+		}
+		// sixty creates in one batch do not pass 50
+		var ops []any
+		for i := range 60 {
+			ops = append(ops, op(fmt.Sprintf("b%d", i), map[string]any{}))
+		}
+		code, body, _ = e.call("POST", "/batch", "agent", map[string]any{"operations": ops}, "")
+		if n := e.count("/ui_themes?limit=100"); n > 50 {
+			t.Errorf("a batch of 60 stored %d themes (%d %.200s)", n, code, body)
+		}
+		// a restore has no row
+		id := e.mustSave("person", "gone", map[string]any{})
+		if c, b, _ := e.call("DELETE", "/ui_themes/"+id, "person", nil, ""); c != 204 {
+			t.Fatalf("delete: %d %s", c, b)
+		}
+		for _, tok := range []string{"agent", "person"} {
+			// an immutable resource has no restore route
+			if c, b, _ := e.call("POST", "/ui_themes/"+id+"/restore", tok, nil, ""); c != 404 || !strings.Contains(b, "no_such_path") {
+				t.Errorf("a theme restore as %s: %d %s", tok, c, b)
+			}
+		}
+	})
+	each(t, func(t *testing.T, e *env) {
+		for i := range 49 {
+			e.mustSave("agent", fmt.Sprintf("t%d", i), map[string]any{})
+		}
+		var wg sync.WaitGroup
+		for i := range 8 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				e.save("agent", fmt.Sprintf("burst%d", i), map[string]any{})
+			}()
+		}
+		wg.Wait()
+		if n := e.count("/ui_themes?limit=100"); n > 50 {
+			t.Errorf("%d themes after a burst at 49", n)
+		}
+	})
+}
+
 // An agent over MCP meets the same Hook as over REST: it saves a theme (201), is refused an injection and a translucent card, and writes
 // the pointer, which records the kind.
 func TestAnAgentOverMCPSavesAThemeAndPointsAtItUnderTheSameGuards(t *testing.T) {
