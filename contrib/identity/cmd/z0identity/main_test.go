@@ -90,7 +90,7 @@ func cmdDB(t *testing.T) (db *pgx.Conn, url string) {
 		}
 	}
 	url = strings.Replace(base, "/postgres?", "/"+name+"?", 1)
-	rowsInForce(t, url, strings.Repeat("ab", 32)) // the commands write through the engine: the rows the application writes judge them
+	rowsInForce(t, url, strings.Repeat("ab", 32))                          // the commands write through the engine: the rows the application writes judge them
 	if _, err := db.Exec(ctx, `DELETE FROM z0_operator_log`); err != nil { // the rows' own start logged itself: the tests count what the commands log
 		t.Fatal(err)
 	}

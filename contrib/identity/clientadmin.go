@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
 )
@@ -53,7 +54,7 @@ type ClientSpec struct {
 // command line, a person named cli: the Hook of OAuthClient admits the three values only the operator gives under that principal alone, and
 // records operator in every ghost field), so the rows of the application judge the create and it leaves its outbox rows. ctx must be the
 // context of an app ([z0.App.Context]); a client the rows refuse is [z0.ErrForbidden] and nothing is written.
-func AddClient(ctx context.Context, s ClientSpec) (id, secret string, err error) {
+func AddClient(ctx context.Context, pool *pgxpool.Pool, s ClientSpec) (id, secret string, err error) {
 	if s.Ceiling == "" {
 		s.Ceiling = "agent"
 	}
@@ -116,7 +117,7 @@ func AddClient(ctx context.Context, s ClientSpec) (id, secret string, err error)
 	if s.NoPKCE {
 		why = s.NoPKCEReason
 	}
-	err = operate(ctx, "", func(tx z0.Tx) error {
+	err = operate(ctx, pool, "", func(tx z0.Tx) error {
 		if s.Actor != "" { // the actor is a live user: read in the transaction that writes the client
 			var live bool
 			if e := tx.SQL().QueryRow(tx.Context(), `SELECT EXISTS (SELECT 1 FROM users WHERE id::text = $1 AND disabled_at IS NULL AND deleted_at IS NULL)`, s.Actor).Scan(&live); e != nil {
@@ -185,12 +186,12 @@ func clientOf(tx z0.Tx, id string) (map[string]any, error) {
 // RotateClientSecret gives a confidential static client a new secret, shown this once, and keeps the one it replaces valid for overlap (by
 // the clock of the Do; 0 ends it now). At most two secrets work: a second rotation ends the older at once. Tokens already issued live on. It
 // writes as the operator, as [AddClient] does; ctx must be the context of an app.
-func RotateClientSecret(ctx context.Context, id string, overlap time.Duration) (secret string, err error) {
+func RotateClientSecret(ctx context.Context, pool *pgxpool.Pool, id string, overlap time.Duration) (secret string, err error) {
 	if overlap < 0 {
 		return "", errors.New("identity: the overlap is not negative")
 	}
 	secret = randomID(32)
-	err = operate(ctx, "", func(tx z0.Tx) error {
+	err = operate(ctx, pool, "", func(tx z0.Tx) error {
 		c, e := clientOf(tx, id)
 		if e != nil {
 			return e
@@ -226,7 +227,7 @@ type ClientChange struct {
 // SetClient sets trusted, pkce_required, the ceiling or the resource of a client of the operator (static) or one made through the API (api) as the operator, and
 // records operator as who set each. A client that is dynamic never carries these values, so it is not found here; PKCE is changed on a
 // static client only. It writes as the operator, as [AddClient] does; ctx must be the context of an app.
-func SetClient(ctx context.Context, id string, c ClientChange) error {
+func SetClient(ctx context.Context, pool *pgxpool.Pool, id string, c ClientChange) error {
 	if c.Ceiling != nil {
 		if k := z0.ParseKind(*c.Ceiling); k != z0.KindPerson && k != z0.KindAgent && k != z0.KindService {
 			return errors.New("identity: the ceiling is person, agent or service")
@@ -250,7 +251,7 @@ func SetClient(ctx context.Context, id string, c ClientChange) error {
 			}
 		}
 	}
-	return operate(ctx, "", func(tx z0.Tx) error {
+	return operate(ctx, pool, "", func(tx z0.Tx) error {
 		cl, e := clientOf(tx, id)
 		if e != nil {
 			return e
@@ -265,7 +266,7 @@ func SetClient(ctx context.Context, id string, c ClientChange) error {
 		if pkce != nil && !*pkce && public { // turned off for a public client
 			return errPublicPKCE
 		}
-		if c.Resource != nil && !(static && !public) || pkce != nil && !(static && (*pkce || !public)) {
+		if c.Resource != nil && (!static || public) || pkce != nil && (!static || !*pkce && public) {
 			return notSet(c, pkce)
 		}
 		patch := map[string]any{}
