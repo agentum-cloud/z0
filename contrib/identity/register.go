@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"maps"
@@ -195,7 +194,7 @@ func (m *Module) insertDynamic(ctx context.Context, who z0.Principal, requester 
 		gone, e := m.evictUnused(ctx, full.requester)
 		switch {
 		case e != nil: // the module's own delete, refused or failed: not the caller's refusal (z0 logged it)
-			return 0, fmt.Errorf("identity: making room for a registration: %v", e)
+			return 0, errors.New("identity: making room for a registration: " + e.Error()) // not wrapped: a refusal of the module's delete is no 403 of the caller
 		case !gone && full.requester != "":
 			return 0, errRegistrationAddress
 		case !gone:
