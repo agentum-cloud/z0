@@ -6,6 +6,7 @@ package apptest
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -395,6 +396,83 @@ func TestThePartitionRowAgreesWithTheReference(t *testing.T) {
 				} else if !ok && code != 404 {
 					t.Errorf("%s patches %s: %d, and the reference was never asked", tok, inv, code)
 				}
+			}
+		}
+	})
+}
+
+// A request that carries no chain (no actor: the chain is made from the actor and its Via) is denied on a partitioned resource, by the plan
+// and by the reference, whatever place of the engine builds it. The forms are the requests of: the policy path (engine request, which REST,
+// /batch, /mcp, a handler and a flow step all reach with the principal of their context: no principal, a visitor), a question of z0.Allowed
+// (the zero Principal), the probe of start (engine NoUserOps: a request of an operation and nothing else), and the engine's own work (Internal,
+// with its handler name). The requests of the decision resources (versionlife, evaluate, the definition of a flow) judge Global resources,
+// which the generated row does not reach. A world is asked once, from inside a request, so the reference reads through its reader.
+func TestARequestWithNoChainIsDeniedOnEveryPath(t *testing.T) {
+	ptEach(t, func(t *testing.T, w *ptWorld) {
+		p := decision.PlanOf(w.Cat, "invoice", []byte(allowAllTable))
+		d := Checked(t, w.Cat, "invoice", allowAllTable)
+		forms := []struct {
+			name string
+			req  model.Request
+		}{
+			{"policy: the context has no principal", model.Request{}},
+			{"policy: a visitor", model.Request{Anonymous: true}},
+			{"policy: a visitor of a kind", model.Request{Anonymous: true, Kind: model.KindPerson}},
+			{"noone: the probe of start", model.Request{Resource: "invoice"}},
+			{"handler: the engine's own work with no actor", model.Request{Internal: true, Handler: "outbox"}},
+			{"flow: a step of the engine with no actor", model.Request{Internal: true, Handler: "flow", Kind: model.KindService}},
+		}
+		var ran bool
+		w.Spy("invoice", func(next model.Rule) model.Rule {
+			return func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
+				if ran || req.Actor != w.lan {
+					return next(ctx, rd, req)
+				}
+				ran = true
+				rec, _, err := rd.Get("invoice", w.invA)
+				if err != nil {
+					t.Error(err)
+				}
+				for _, f := range forms {
+					for _, op := range []model.Op{model.OpGet, model.OpList, model.OpCreate, model.OpPatch, model.OpDelete} {
+						r := f.req
+						r.Resource, r.Op = "invoice", op
+						if _, _, ok, _, err := onPlan(p).Scope(r, decision.Credential{}); err != nil || ok {
+							t.Errorf("%s, %s: the plan answers ok=%v err=%v, want a denial", f.name, op, ok, err)
+						}
+						if v, err := onTable(d).Eval(w.Cat, rd, r, decision.Credential{}, rec); err != nil || v.Allow {
+							t.Errorf("%s, %s: the reference answers %+v err=%v, want a denial", f.name, op, v, err)
+						}
+					}
+				}
+				// z0.Allowed, from a rule: the zero Principal asks as a visitor, and no op is yes
+				for _, op := range []model.Op{model.OpGet, model.OpList, model.OpCreate, model.OpPatch, model.OpDelete} {
+					q := z0.Request{Resource: "invoice", Op: op}
+					switch op {
+					case model.OpGet, model.OpDelete:
+						q.Old = rec
+					case model.OpCreate:
+						q.New = rec
+					case model.OpPatch:
+						q.Old, q.New = rec, rec
+					}
+					if err := z0.Allowed(ctx, q, z0.Principal{}); !errors.Is(err, z0.ErrForbidden) {
+						t.Errorf("z0.Allowed of a visitor, %s: %v, want a refusal", op, err)
+					}
+				}
+				return next(ctx, rd, req)
+			}
+		})
+		if got := w.status(w.lan, "GET", "/invoices/"+w.invA, ""); got != 200 {
+			t.Fatalf("lan gets A's invoice: %d", got)
+		}
+		if !ran {
+			t.Fatal("the rule was never asked for lan")
+		}
+		// the places that reach the engine with no token: REST, /batch and /mcp refuse a visitor before any rule
+		for _, c := range [][3]string{{"GET", "/invoices/" + w.invA, ""}, {"GET", "/invoices", ""}, {"POST", "/batch", `{"operations":[{"resource":"invoices","op":"create","body":{"total":1}}]}`}} {
+			if got := w.status("", c[0], c[1], c[2]); got != 401 {
+				t.Errorf("a visitor %s %s: %d, want 401", c[0], c[1], got)
 			}
 		}
 	})
