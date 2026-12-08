@@ -201,7 +201,12 @@ func TestOneLiveRunPerRecord(t *testing.T) {
 		w.edit("PATCH", rec, `{"amount":8}`)
 		w.waitRuns(a, 1)
 		w.waitRuns(b, 1)
-		w.edit("PATCH", rec, `{"amount":9}`) // while both live
+		if code := w.edit("PATCH", rec, `{"amount":9}`); code != 200 { // while both live
+			t.Fatalf("the second patch: %d", code)
+		}
+		// wait on what the test is about, the second event of each flow found its run live and said so: the outbox looks at rest (quiet) for a
+		// moment while a row of the event is not yet due by the clock of the database, so the state of the outbox does not say the event was met
+		eventually(t, "a line for each flow: its second event found a run live", func() bool { return lines("a run of the flow is live") >= 2 })
 		w.quiet()
 		if runs := w.runsOf(a, 0); len(runs) != 1 || len(w.runsOf(b, 0)) != 1 {
 			t.Fatalf("a second event made a run: %v", runs)
