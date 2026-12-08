@@ -47,14 +47,14 @@ func TestColours(t *testing.T) {
 		{"hex six", "light", "primary", "#aff33e", "#aff33e"},
 		{"hex upper case", "light", "primary", "#AFF33E", "#aff33e"},
 		{"hex three expands", "light", "primary", "#FFF", "#ffffff"},
-		{"hex four expands", "light", "primary", "#abcd", "#aabbccdd"},
-		{"hex eight", "light", "primary", "#11223344", "#11223344"},
+		{"hex four expands", "light", "border", "#abcd", "#aabbccdd"},
+		{"hex eight", "light", "border", "#11223344", "#11223344"},
 		{"hex without hash", "light", "background", "F7F6F2", "#f7f6f2"},
 		{"hex of a theme", "dark", "ring", "#6a8dd8", "#6a8dd8"},
 		{"hsl modern", "light", "primary", "hsl(82.54 88.29% 59.80%)", "hsl(82.54 88.29% 59.8%)"},
 		{"hsl modern 2", "dark", "primary", "hsl(220.9 58.5% 63.1%)", "hsl(220.9 58.5% 63.1%)"},
 		{"hsl commas", "light", "primary", "hsl(220, 14%, 96%)", "hsl(220 14% 96%)"},
-		{"hsl alpha", "light", "primary", "hsl(220 14% 96% / 50%)", "hsl(220 14% 96% / 0.5)"},
+		{"hsl alpha", "light", "border", "hsl(220 14% 96% / 50%)", "hsl(220 14% 96% / 0.5)"},
 		{"bare hsl triple", "light", "shadow-color", "220.9 58.5% 63.1%", "hsl(220.9 58.5% 63.1%)"},
 		{"bare hsl triple with commas", "light", "shadow-color", "0, 0%, 0%", "hsl(0 0% 0%)"},
 		{"bare triple of zeros", "light", "shadow-color", "0 0 0", "hsl(0 0% 0%)"},
@@ -62,13 +62,15 @@ func TestColours(t *testing.T) {
 		{"oklch grey", "dark", "destructive-foreground", "oklch(0.985 0 0)", "oklch(0.985 0 0)"},
 		{"oklch upper case", "dark", "primary", "OKLCH(0.985 0 0)", "oklch(0.985 0 0)"},
 		{"oklch percent and deg", "dark", "primary", "oklch(50% 0.2 250deg)", "oklch(0.5 0.2 250)"},
-		{"oklch alpha", "dark", "primary", "oklch(0.5 0.2 250 / 50%)", "oklch(0.5 0.2 250 / 0.5)"},
+		{"oklch alpha", "dark", "border", "oklch(0.5 0.2 250 / 50%)", "oklch(0.5 0.2 250 / 0.5)"},
 		{"rgb", "light", "primary", "rgb(255 0 0)", "rgb(255 0 0)"},
 		{"rgb percent", "light", "primary", "rgb(100%, 0%, 0%)", "rgb(255 0 0)"},
-		{"rgba legacy", "light", "primary", "rgba(0,0,0,0.5)", "rgb(0 0 0 / 0.5)"},
+		{"rgba legacy", "light", "border", "rgba(0,0,0,0.5)", "rgb(0 0 0 / 0.5)"},
 		{"surrounding space", "light", "primary", "  #abc  ", "#aabbcc"},
 
-		{"transparent", "light", "shadow-color", "transparent", ""},
+		{"transparent", "light", "shadow-color", "transparent", "#00000000"},
+		{"transparent in upper case", "dark", "border", "TRANSPARENT", "#00000000"},
+		{"transparent on a ground", "light", "card", "transparent", ""},
 		{"cut oklch", "light", "background", "oklch(0.97 0.001 106", ""},
 		{"empty", "light", "primary", "", ""},
 		{"a name", "light", "primary", "red", ""},
@@ -136,6 +138,46 @@ func TestNoInjectionPassesAnyToken(t *testing.T) {
 		}
 		if !reflect.DeepEqual(clean, Theme{Light: Tokens{"ring": "#112233"}, Shared: Tokens{"radius": "1rem"}}) {
 			t.Errorf("injection %s: clean theme = %+v", in.name, clean)
+		}
+	}
+}
+
+// A token that is a ground (the `On` of a pair of the contrast rule) takes no alpha below 1: the floor lays a translucent text over its
+// ground and cannot read what shows through a translucent ground. The set is derived from the pair table, so a new pair brings its ground.
+func TestAGroundTakesNoAlphaBelowOne(t *testing.T) {
+	grounds := map[string]bool{}
+	for _, p := range pairs {
+		grounds[p.bg] = true
+	}
+	for _, key := range []string{"background", "card", "popover", "secondary", "muted", "accent", "sidebar", "primary", "destructive", "sidebar-accent"} {
+		if !grounds[key] {
+			t.Fatalf("%s is not read as a ground by the pair table", key)
+		}
+	}
+	translucent := []string{"#ffffff00", "#fff0", "rgb(0 0 0 / 0.02)", "rgba(0,0,0,0.5)", "hsl(0 0% 0% / 50%)", "oklch(0.5 0.2 250 / 0.99)", "transparent"}
+	for key := range grounds {
+		for _, group := range []string{"light", "dark"} {
+			for _, v := range translucent {
+				if got, err := CheckToken(group, key, v); err == nil || !strings.Contains(err.Error(), key) {
+					t.Errorf("%s %s = %q: %q, %v; want a refusal that names the token", group, key, v, got, err)
+				}
+			}
+			for in, want := range map[string]string{"#ffffffff": "#ffffffff", "rgb(0 0 0 / 1)": "rgb(0 0 0 / 1)", "#fff": "#ffffff", "oklch(0.5 0.2 250 / 100%)": "oklch(0.5 0.2 250 / 1)"} {
+				if got, err := CheckToken(group, key, in); err != nil || got != want {
+					t.Errorf("%s %s = %q: %q, %v; want %q", group, key, in, got, err, want)
+				}
+			}
+		}
+	}
+	// what is never a ground keeps its alpha, the word `transparent` and the hex of alpha 0 alike
+	for _, key := range []string{"border", "input", "ring", "chart-1", "chart-5", "sidebar-border", "sidebar-ring", "shadow-color"} {
+		if grounds[key] {
+			t.Fatalf("%s is read as a ground", key)
+		}
+		for _, v := range []string{"#ffffff00", "transparent", "rgb(0 0 0 / 0.02)"} {
+			if got, err := CheckToken("light", key, v); err != nil {
+				t.Errorf("light %s = %q refused: %v (%q)", key, v, err, got)
+			}
 		}
 	}
 }
@@ -259,7 +301,7 @@ func TestTheKeysOfEachGroup(t *testing.T) {
 
 func TestCheckNamesEveryRefusalAndKeepsTheRest(t *testing.T) {
 	in := Theme{
-		Light:  Tokens{"primary": "F7F6F2", "ring": "transparent", "nope": "#fff"},
+		Light:  Tokens{"primary": "F7F6F2", "ring": "red", "nope": "#fff"},
 		Dark:   Tokens{"primary": "oklch(0.5 0.2 250)"},
 		Shared: Tokens{"radius": ".5rem", "font-sans": "Poppins", "primary": "#fff"},
 	}

@@ -349,6 +349,36 @@ func TestAThemeUnderTheFloorIsRefusedWithTheReasonOnTheMergedResult(t *testing.T
 	})
 }
 
+// A translucent ground hides what lies over it from the contrast floor: the text reads as black on white while the page shows the text on
+// whatever is under the surface. The first two bodies are the probes of the spec review, the next two of the diff review.
+func TestATranslucentGroundIsRefusedWhoeverSendsIt(t *testing.T) {
+	bodies := map[string]map[string]any{
+		"dark card":     {"dark": map[string]any{"card": "#ffffff00", "card-foreground": "#000000"}},
+		"light popover": {"light": map[string]any{"popover": "rgb(0 0 0 / 0.02)", "popover-foreground": "#ffffff"}},
+		"light card":    {"light": map[string]any{"card": "#00000000", "card-foreground": "#ffffff"}},
+		"dark popover":  {"dark": map[string]any{"popover": "rgb(255 255 255 / 0)", "popover-foreground": "#000000"}},
+		"the word":      {"light": map[string]any{"card": "transparent", "card-foreground": "#ffffff"}},
+		"the page":      {"dark": map[string]any{"background": "#0000000a"}},
+	}
+	each(t, func(t *testing.T, e *env) {
+		for name, tokens := range bodies {
+			for _, tok := range []string{"agent", "person"} {
+				code, body, _ := e.save(tok, name, tokens)
+				if code != 422 || !strings.Contains(body, "hook_refused") || !strings.Contains(body, "invalid_token") {
+					t.Errorf("%s as %s: %d %s", name, tok, code, body)
+				}
+			}
+		}
+		// what is no ground keeps its alpha
+		if code, body, _ := e.save("agent", "soft", map[string]any{"light": map[string]any{"border": "rgb(0 0 0 / 0.1)", "chart-1": "#3b82f680", "shadow-color": "transparent"}}); code != 201 {
+			t.Errorf("a translucent border, chart and shadow: %d %s", code, body)
+		}
+		if n := e.count("/ui_themes"); n != 1 {
+			t.Errorf("%d themes are stored, want the one that is opaque where it must be", n)
+		}
+	})
+}
+
 func TestAWarningUnderAAIsWrittenToTheRecordAndNoClientSetsIt(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
 		// grey text on the default ground: readable (over 3:1), under AA (4.5:1)

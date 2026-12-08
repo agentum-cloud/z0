@@ -66,6 +66,9 @@ func parseColour(raw string) (colour, error) {
 	if len(s) > 64 {
 		return colour{}, errors.New("longer than 64 characters")
 	}
+	if s == "transparent" { // the colour `#00000000`: the same rule as any other alpha, so it is refused where an alpha is
+		return colour{space: "hex", a: 0, hasA: true}, nil
+	}
 	if c, ok := parseHex(strings.TrimPrefix(s, "#")); ok {
 		return c, nil
 	}

@@ -130,6 +130,9 @@ func CheckToken(group, key, raw string, fonts ...string) (string, error) {
 		if err != nil {
 			return refuse("%v", err)
 		}
+		if grounds[key] && c.a < 1 {
+			return refuse("a surface takes no alpha below 1: the contrast floor cannot read what shows through it")
+		}
 		return c.String(), nil
 	case kindLength:
 		v, err := parseLength(key, raw)

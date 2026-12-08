@@ -72,7 +72,20 @@ var pairs = []pair{
 	{"input", "background", 0, surfaceAA},
 }
 
-// Ratio returns the WCAG contrast ratio of the colours fg and bg, 1 to 21. A translucent fg is laid over bg; the alpha of bg is ignored.
+// grounds are the tokens that are the `On` of a pair: what text, or a state, is drawn on. The grammar refuses an alpha below 1 on each of
+// them (CheckToken), because the floor lays a translucent foreground over its ground and cannot know what shows through a translucent ground.
+// The set is read from the pair table, so a new pair brings its ground. A token that is only a foreground (border, input, ring, the charts, the
+// shadow colour) keeps its alpha.
+var grounds = func() map[string]bool {
+	g := map[string]bool{}
+	for _, p := range pairs {
+		g[p.bg] = true
+	}
+	return g
+}()
+
+// Ratio returns the WCAG contrast ratio of the colours fg and bg, 1 to 21. A translucent fg is laid over bg; the alpha of bg is ignored (the
+// grammar lets no ground be translucent, see grounds).
 func Ratio(fg, bg string) (float64, error) {
 	f, err := parseColour(fg)
 	if err != nil {
