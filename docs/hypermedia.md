@@ -211,7 +211,7 @@ of its field, `sort` (its `options` are the sort keys and the same with `-` in f
 `list` true, `minItems` 1, `maxItems` 4: a comma list, §3.4). A filter is there for each field the resource declares
 filterable, with ranges (`_gt`, `_gte`, `_lt`, `_lte`) for an `int`, `time`, `date` or `decimal`, and for `created_at` and `updated_at`. A Ref or an Enum filter also has `name_in` (and every resource `id_in`), a field with `list` true, `minItems` 1 and `maxItems` 200: its value is a comma list. `Search()` adds `name_prefix`: the field starts with the text, case and accents aside
 (at most 256 bytes); it is absent for an actor whose rows hide the field. The `options` of a Ref filter (`customer_id`, `customer_id_in`) are
-`{"href", "value", "search"}`: the target's list, the member to send, and the `_prefix` parameter of its `title` field (none: page the list). They are absent where the person cannot list the target; `search`, where the list masks the title. The client builds the query string from the values it holds as `application/x-www-form-urlencoded`, leaves out a field with none, and sends no name twice. The `cursor` is only inside `next`, not a field.
+`{"href", "value", "search"}`: the target's list, the member to send, and the `_prefix` parameter of its `title` field (none: page the list). They are absent where the person cannot list the target; `search`, where the title shows on no record. The client builds the query string from the values it holds as `application/x-www-form-urlencoded`, leaves out a field with none, and sends no name twice. The `cursor` is only inside `next`, not a field.
 
 ### 6.2 Batch
 

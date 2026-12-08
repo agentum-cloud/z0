@@ -325,7 +325,8 @@ skip one whose text or sort key moved, as in any list.
 The filter of an edge (`customer_id`, `customer_id_in`) in the search control says where its choices are: `options` is `{"href", "value", "search"}`,
 the list of the target, the member to send (`id`) and, when the target has a `Title()` field that is `Search()`, its prefix parameter (`name_prefix`), so
 a client searches the target by what a person types and pages it otherwise. A person who cannot list the target gets no `options` on that filter (the
-same decision as a list of it, once for each target), and one whose list masks the title gets no `search`. The catalogue (`Operations`) has no person: the
+same decision as a list of it, once for each target), and one whose list shows the title on no record gets no `search`. A title shown on some records, or a list that is a tenant filter, keeps it: `search` is only an offer, and the
+server finds by the title only the records the person may read. The catalogue (`Operations`) has no person: the
 `Query` of an operation that answers a page is the fields of its search control, the options of every target present, and `List`, `MinItems` and `MaxItems`
 of a field say that a value is a comma list. The OpenAPI document gives the same as `x-z0-options` on the parameter. Experimental.
 
