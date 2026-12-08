@@ -25,10 +25,10 @@
           "then": {"effect": "allow"}
         },
         {
-          "key": "a-person-with-the-scope-deletes",
+          "key": "a-person-or-an-agent-with-the-scope-deletes",
           "when": {"all": [
             {"field": "$request.action", "eq": "delete"},
-            {"field": "$request.kind", "eq": "person"},
+            {"field": "$request.kind", "in": ["person", "agent"]},
             {"field": "$request.scopes", "has": "ui:theme"}
           ]},
           "then": {"effect": "allow"}

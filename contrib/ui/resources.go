@@ -109,7 +109,7 @@ func Options(t UITheme) ([]z0.Option, error) {
 var seed []byte
 
 // Seed returns the first permission tables of the two resources, for z0.WithSeed: a signed-in caller reads them; a person and an agent
-// that hold [Scope] create a theme and write the pointer; only a person that holds it deletes a theme. An application that gives no seed
+// that hold [Scope] create and delete a theme and write the pointer (the theme the pointer names cannot be deleted: 409). An application that gives no seed
 // has both resources closed; one that wants other rows writes its own tables and does not give this one.
 func Seed() []byte { return slices.Clone(seed) }
 

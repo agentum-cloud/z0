@@ -636,7 +636,7 @@ func TestWithoutTheRightTheRowsAreClosed(t *testing.T) {
 			{"plain", "GET", "/ui_appearances", nil, 200},
 			{"", "GET", "/ui_themes", nil, 401},
 			{"plain", "DELETE", "/ui_themes/" + id, nil, 403},
-			{"agent", "DELETE", "/ui_themes/" + id, nil, 403}, // an agent saves a theme, only a person deletes one
+			{"service", "DELETE", "/ui_themes/" + id, nil, 403},
 		} {
 			if got, b, _ := e.call(c.method, c.path, c.tok, c.body, ""); got != c.want {
 				t.Errorf("%s %s as %q: %d %s, want %d", c.method, c.path, c.tok, got, b, c.want)
@@ -644,6 +644,37 @@ func TestWithoutTheRightTheRowsAreClosed(t *testing.T) {
 		}
 		if n := e.count("/ui_themes"); n != 1 {
 			t.Errorf("%d themes, want the one made by the person", n)
+		}
+	})
+}
+
+// An agent deletes a theme as a person does, under the same guard: the theme in force stays (409), and the kind is recorded in the outbox row.
+func TestAnAgentDeletesAThemeButNotTheOneInForce(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		inForce, other := e.mustSave("agent", "in force", map[string]any{}), e.mustSave("agent", "other", map[string]any{})
+		if code, body, _ := e.call("POST", "/ui_appearances", "agent", map[string]any{"theme_id": inForce}, ""); code != 201 {
+			t.Fatalf("point: %d %s", code, body)
+		}
+		if c, b, _ := e.call("DELETE", "/ui_themes/"+inForce, "agent", nil, ""); c != 409 || !strings.Contains(b, "referenced") {
+			t.Errorf("the agent deletes the theme in force: %d %s", c, b)
+		}
+		if c, b, _ := e.call("DELETE", "/ui_themes/"+other, "agent", nil, ""); c != 204 {
+			t.Errorf("the agent deletes the other theme: %d %s", c, b)
+		}
+		for _, tok := range []string{"plain", "service"} {
+			if c, b, _ := e.call("DELETE", "/ui_themes/"+inForce, tok, nil, ""); c != 403 {
+				t.Errorf("%s deletes: %d %s", tok, c, b)
+			}
+		}
+		var ev z0.Event
+		for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+			if got, ok := e.heard.find("ui_theme", "delete"); ok {
+				ev = got
+				break
+			}
+		}
+		if ev.RecordID != other || strings.Join(ev.Tags, ",") != "kind:agent,via:key-1" {
+			t.Errorf("the delete event %+v tags %v", ev, ev.Tags)
 		}
 	})
 }
