@@ -24,10 +24,13 @@ import (
 
 const resource = "http://localhost"
 
-// verify: the token "t-<id>" is the user <id>, for the API and for /mcp.
+// verify: the token "t-<id>" is the user <id>, for the API and for /mcp (no kind); "p-<id>" is the same user as a person.
 func verify(_ context.Context, tok string) (z0.Principal, error) {
 	if id, ok := strings.CutPrefix(tok, "t-"); ok && id != "" {
 		return z0.Principal{Actor: id, Audience: []string{resource, resource + "/mcp"}}, nil
+	}
+	if id, ok := strings.CutPrefix(tok, "p-"); ok && id != "" {
+		return z0.Principal{Actor: id, Kind: z0.KindPerson, Audience: []string{resource, resource + "/mcp"}}, nil
 	}
 	return z0.Principal{}, z0.ErrInvalidToken
 }
@@ -235,9 +238,27 @@ func TestUserExtendedByEmbedding(t *testing.T) {
 	if code, _, _ := r.do(t, "GET", "/users/"+bob.ID, "t-"+ann.ID, ""); code != 404 {
 		t.Errorf("GET another: %d", code)
 	}
-	if code, body, _ := r.do(t, "PATCH", "/users/"+ann.ID, "t-"+ann.ID, `{"display_name":"Ann"}`, "If-Match", "1"); code == 200 {
-		t.Errorf("PATCH own: %d %s", code, body)
+	// a person patches their own user under the shipped row, which names the members of the module's purposes in its `fields`: a member the
+	// application added is not open to it (without the `fields` this is a 200)
+	code, body, h := r.do(t, "GET", "/users/"+ann.ID, "p-"+ann.ID, "")
+	if code != 200 || h.Get("ETag") == "" {
+		t.Fatalf("GET own as a person: %d %s", code, body)
 	}
+	if code, body, _ := r.do(t, "PATCH", "/users/"+ann.ID, "p-"+ann.ID, `{"display_name":"Ann"}`, "If-Match", h.Get("ETag")); code != 403 {
+		t.Errorf("PATCH own display_name as a person: %d %s, want 403", code, body)
+	}
+	if n := r.countWhere(t, `SELECT count(*) FROM users WHERE display_name IS NOT NULL`); n != 0 {
+		t.Errorf("%d users have a display_name written through the API", n)
+	}
+}
+
+// countWhere runs a statement that returns one count.
+func (r *rig) countWhere(t *testing.T, q string) (n int) {
+	t.Helper()
+	if err := r.pool.QueryRow(context.Background(), q).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
 }
 
 // TestGenerateFindsTheEmbeddedType: "z0 generate" lists a struct that embeds z0.Schema and identity.User, and, as documented, skips

@@ -113,7 +113,7 @@ const moduleKeyRow = `{"key":"module-ends-keys","when":{"all":[{"field":"$reques
 
 // personPatchesUser is the row the app writes so that a person's own patch of their user (a proof of the address or of a password reset, a new
 // address, a second factor) passes the engine's judge; the Hook of User admits the members of each only under the module's key.
-const personPatchesUser = `{"key":"person-patches-own-user","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"$request.kind","eq":"person"},{"field":"id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
+const personPatchesUser = `{"key":"person-patches-own-user","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"$request.kind","eq":"person"},{"field":"id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow","fields":["email","email_key","email_verified_at","mfa_confirmed_at","credentials_changed_at"]}}`
 
 // personCreatesUser is the row the app writes so that a person's sign-up and CreateUser pass the engine's judge (the Hook of User admits them only
 // under the module's key).
@@ -133,7 +133,7 @@ func keyEntry(rows ...string) string {
 
 // userEntry is the seed entry of the table of user with the rows given.
 func userEntry(rows ...string) string {
-	return `{"name":"user","resource":"user","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + strings.Join(rows, ",") + `]}}`
+	return `{"name":"user","resource":"user","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[` + strings.Join(rows, ",") + `]}}`
 }
 
 // signingEntry is the seed entry of the table of signing_key whose one row admits the module to actions.

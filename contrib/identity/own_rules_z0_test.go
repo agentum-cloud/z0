@@ -47,7 +47,7 @@ var noteRows = []string{
 
 // rowsTable is a permission table: the first allow or deny by priority (deny first), deny by default.
 func rowsTable(inputs string, rows ...string) string {
-	return `{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"inputs":[` + inputs +
+	return `{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"inputs":[` + inputs +
 		`],"rows":[` + strings.Join(rows, ",") + `]}`
 }
 
@@ -93,7 +93,7 @@ const moduleEndsKeys = `{"key":"module-ends-keys","when":{"all":[{"field":"$requ
 // personPatchesUser is the row the app writes so that a person's own patch of their user (a proof of the address or of a password reset, a new
 // address, a second factor: the module's Do, as that person) passes the engine's judge; the Hook of User admits the members of each only under the
 // key the module sets around its Do.
-const personPatchesUser = `{"key":"person-patches-own-user","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"$request.kind","eq":"person"},{"field":"id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
+const personPatchesUser = `{"key":"person-patches-own-user","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"$request.kind","eq":"person"},{"field":"id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow","fields":["email","email_key","email_verified_at","mfa_confirmed_at","credentials_changed_at"]}}`
 
 // moduleDeletesClients is the row the app writes for the module's own delete of a registered client (a registration that makes room, Prune): the
 // start of a provider's app refuses to run without one.
