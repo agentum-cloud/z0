@@ -31,6 +31,7 @@ const (
 	ColumnExtraRequired Kind = "column is not declared and refuses null"
 	UniqueMissing       Kind = "unique index is missing"
 	IndexMissing        Kind = "index is missing"
+	PartitionIndexGone  Kind = "table of a partition has no index that leads with the partition column"
 	IndexExtra          Kind = "index is not declared"
 	ForeignKeyMissing   Kind = "foreign key is missing"
 	ForeignKeyExtra     Kind = "foreign key is not declared"
@@ -47,7 +48,7 @@ const (
 // value fails at write time). The rest only warns.
 func (k Kind) Blocking() bool {
 	switch k {
-	case TableMissing, ColumnMissing, ColumnType, ColumnNotNull, ColumnNulls, ColumnExtraRequired, UniqueMissing, Encoding, TableHidden:
+	case TableMissing, ColumnMissing, ColumnType, ColumnNotNull, ColumnNulls, ColumnExtraRequired, UniqueMissing, PartitionIndexGone, Encoding, TableHidden:
 		return true
 	}
 	return false
@@ -141,6 +142,7 @@ func Drift(ctx context.Context, db *sql.DB, rs []model.Resource, extra ...model.
 			out = append(out, Difference{Kind: DifferenceOther, Text: fmt.Sprintf("the schema differs: %T", c)})
 		}
 	}
+	out = append(out, partitionIndexes(have, rs)...)
 	for i, d := range out { // a required column is a problem only when a row already lacks the value
 		if d.Kind != ColumnNullable {
 			continue
@@ -156,6 +158,26 @@ func Drift(ctx context.Context, db *sql.DB, rs []model.Resource, extra ...model.
 		}
 	}
 	return out, nil
+}
+
+// partitionIndexes finds the tables of a partitioned resource that have no valid index leading with the partition column, whatever it
+// is called or what else it holds: a read of one partition (every read the judge makes of it) would scan the whole table. The default
+// index of the edge, (column, created_at, id), is one; so is the unique of a key target, (column, id). A table that is not there is
+// told as missing already.
+func partitionIndexes(have *schema.Schema, rs []model.Resource) (out []Difference) {
+	for _, r := range rs {
+		col := r.PartitionColumn()
+		if col == "" || r.Unstored {
+			continue
+		}
+		name := r.Table().Name
+		ht, ok := have.Table(name)
+		if !ok || slices.ContainsFunc(ht.Indexes, func(i *schema.Index) bool { return len(i.Parts) > 0 && i.Parts[0].C != nil && i.Parts[0].C.Name == col }) {
+			continue
+		}
+		out = append(out, Difference{Table: name, Name: col, Kind: PartitionIndexGone, Text: fmt.Sprintf("table %q has no index that leads with its partition column %q: every read of one partition would scan the whole table (create one: CREATE INDEX CONCURRENTLY ON %q (%q, created_at, id))", name, col, name, col)})
+	}
+	return out
 }
 
 // hiddenTables finds the tables of "public" that the connection does not reach by their bare name: the store writes SQL
