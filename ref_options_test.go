@@ -185,6 +185,63 @@ func TestTheCatalogueOffersTheSearchFieldsOfAPage(t *testing.T) {
 	}
 }
 
+// A Unit has a parent that is a Unit: an edge of a resource to itself.
+type Unit struct{ Schema }
+
+func (Unit) Fields() []Field { return []Field{String("name").MaxLen(60).Title().Filter().Search()} }
+func (Unit) Edges() []Edge   { return []Edge{To("parent", Unit{}).Optional()} }
+
+// TestARefFilterToItsOwnResourceOffersTheListItself: the target is the resource the list is of, so the target's list is that list: the
+// options name its href and the prefix of its title. (A person who cannot list it is refused the page itself.)
+func TestARefFilterToItsOwnResourceOffersTheListItself(t *testing.T) {
+	seed := func(rows ...string) []byte {
+		return []byte(`[{"name":"units","resource":"unit","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},` +
+			`{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[` + strings.Join(rows, ",") + `]}}]`)
+	}
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		fieldsOf := func(rows ...string) map[string]map[string]any {
+			_, ts := mk(t, []Interface{Unit{}}, WithAuth(authRes, kindVerifier, "https://idp.example.com"), WithSeed(seed(rows...)))
+			code, _, body := hdo(t, "GET", ts.URL+"/units", "", append(bearerOf("person"), "Accept", "application/vnd.z0+json")...)
+			var doc struct {
+				Controls struct {
+					Search struct{ Fields []map[string]any }
+				} `json:"_controls"`
+			}
+			if err := json.Unmarshal([]byte(body), &doc); err != nil || code != 200 {
+				t.Fatalf("%d %s", code, body)
+			}
+			out := map[string]map[string]any{}
+			for _, f := range doc.Controls.Search.Fields {
+				out[f["name"].(string)] = f
+			}
+			return out
+		}
+		want := map[string]any{"href": "/units", "value": "id", "search": "name_prefix"}
+		f := fieldsOf(personCreates, refReader)
+		for _, name := range []string{"parent_id", "parent_id_in"} {
+			if got := optionsOf(f, name); !reflect.DeepEqual(got, want) {
+				t.Errorf("%s: options %v, want %v", name, got, want)
+			}
+		}
+	})
+}
+
+// TestARefFilterOffersTheListOfATargetTheActorReadsThroughANarrowerRow: the supplier rows let a person list only the suppliers whose phone is
+// "open": the list of the target is one the person may ask, and it filters itself, so the choices are offered (the href and the member). Whether
+// `search` stays is not pinned here: a row with a condition on the record gives the Title a mask condition on a list (see the handoff).
+func TestARefFilterOffersTheListOfATargetTheActorReadsThroughANarrowerRow(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		narrow := `{"key":"narrow","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"phone","eq":"open"}]},"then":{"effect":"allow"}}`
+		f := searchOf(t, refApp(t, mk, personCreates, narrow))
+		for _, name := range []string{"supplier_id", "supplier_id_in"} {
+			o, _ := optionsOf(f, name).(map[string]any)
+			if o["href"] != "/suppliers" || o["value"] != "id" {
+				t.Errorf("%s: options %v, want the list of the suppliers", name, optionsOf(f, name))
+			}
+		}
+	})
+}
+
 // TestTheSearchControlOfAListWithARefFilterIsTheBytesOfTheGolden compares the collection of payables, with one record and the options of
 // its three Ref filters, byte for byte with testdata/ref_filter_collection.json (times replaced; -update rewrites it).
 func TestTheSearchControlOfAListWithARefFilterIsTheBytesOfTheGolden(t *testing.T) {
