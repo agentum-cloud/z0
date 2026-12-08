@@ -31,6 +31,10 @@ func ptVerify(_ context.Context, tok string) (z0.Principal, error) {
 		p.Actor, p.Scopes = id, ownerScopes
 		return p, nil
 	}
+	if id, ok := strings.CutPrefix(tok, "pwd."); ok && len(id) == 36 { // a person who logged in with a password alone
+		p.Actor, p.Claims["amr"] = id, []string{"pwd"}
+		return p, nil
+	}
 	if parts := strings.Split(tok, "."); len(parts) == 3 {
 		p.Actor, p.Via = parts[1], strings.Join(strings.Split(parts[2], ","), model.ViaSep)
 		p.Kind = map[string]z0.Kind{"agent": z0.KindAgent, "service": z0.KindService}[parts[0]]
@@ -43,7 +47,7 @@ func ptVerify(_ context.Context, tok string) (z0.Principal, error) {
 }
 
 // ptTables are the resources of the fixture, every request allowed: the partition row is the only thing between a person and a record.
-var ptTables = []string{"firm", "person", "seat", "invoice", "currency", "line", "entry", "note", "mark", "region", "shipment", "credit"}
+var ptTables = []string{"firm", "person", "seat", "invoice", "currency", "line", "entry", "note", "mark", "region", "shipment", "credit", "receipt"}
 
 func newPartitionWorld(t *testing.T, store string) *World {
 	t.Helper()

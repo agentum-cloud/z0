@@ -190,9 +190,27 @@ func (Credit) Indexes() []z0.Index { return []z0.Index{z0.Unique("firm", "ref")}
 // Partition puts a credit in the partition of its firm.
 func (Credit) Partition() z0.Partition { return z0.PartitionBy("firm") }
 
+// Receipt is the one receipt of an invoice: its partition is its own firm, and its unique is over one edge to a record of a partition (an
+// invoice has one receipt, whatever the firm). That unique holds the partition only because a receipt names an invoice of its own firm.
+type Receipt struct{ z0.Schema }
+
+// Fields of a receipt.
+func (Receipt) Fields() []z0.Field { return []z0.Field{z0.String("number").MaxLen(20)} }
+
+// Edges of a receipt: its firm and its invoice, which never change.
+func (Receipt) Edges() []z0.Edge {
+	return []z0.Edge{z0.To("firm", Firm{}).Immutable(), z0.To("invoice", Invoice{}).Immutable()}
+}
+
+// Indexes of a receipt: an invoice has one.
+func (Receipt) Indexes() []z0.Index { return []z0.Index{z0.Unique("invoice")} }
+
+// Partition puts a receipt in the partition of its firm.
+func (Receipt) Partition() z0.Partition { return z0.PartitionBy("firm") }
+
 // PartitionSchemas are the schemas of the partitioning fixture.
 func PartitionSchemas() []z0.Interface {
-	return []z0.Interface{Firm{}, Person{}, Seat{}, Invoice{}, Currency{}, Line{}, Entry{}, Note{}, Mark{}, Region{}, Shipment{}, Credit{}}
+	return []z0.Interface{Firm{}, Person{}, Seat{}, Invoice{}, Currency{}, Line{}, Entry{}, Note{}, Mark{}, Region{}, Shipment{}, Credit{}, Receipt{}}
 }
 
 // PartitionOption is the partitioning of the fixture: Strict, a person enters a firm through a seat.
