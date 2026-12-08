@@ -42,6 +42,7 @@ tester().run('no-raw-network', rule, {
     bad('const { sendBeacon } = navigator', 9),
     bad('const { navigator: n } = window; n.sendBeacon(u)', 34),
     bad('const { navigator } = window; navigator.sendBeacon(u)', 31),
+    bad('const { window: { navigator: n } } = globalThis; n.sendBeacon(u)', 50),
     bad('let f; ({ fetch: f } = globalThis)', 11),
   ],
 })

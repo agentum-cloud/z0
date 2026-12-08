@@ -11,6 +11,7 @@ typedTester().run('no-response-promise-outside-sdk', rule, {
     ok('declare const p: Promise<Response>; export { p }'), // a value that is never called is not a call
     ok('declare function get(): Promise<Response[]>; get()'),
     ok('declare function get(): Response; get()'),
+    ok('declare function get(): Set<Response>; get()'), // only a Promise of a Response is the raw network
   ],
   invalid: [
     bad('fetch("/a")', 1),

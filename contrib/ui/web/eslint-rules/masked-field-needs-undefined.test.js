@@ -4,7 +4,7 @@ import { typedFile, typedTester } from './tester.js'
 // The shapes of the SDK's types (src/sdk/documents.ts): a record is `Order & { _links }` (every member but the stamps is optional, because a
 // mask can hide it), a field description has optional members, a collection holds records.
 const prefix = [
-  'interface Order { id: string; note?: string; total?: number; lines?: { qty?: number }[] }',
+  'interface Order { id: string; note?: string; total?: number; lines?: { qty?: number }[]; closed: string | undefined }',
   'type Doc<R extends object = object> = R & { readonly _links: Readonly<Record<string, { readonly href: string }>> }',
   'interface FieldDoc { readonly name: string; readonly label?: string; readonly minimum?: number }',
   'interface CollectionDoc<R extends object = object> { readonly _items: readonly Doc<R>[] }',
@@ -43,6 +43,10 @@ typedTester().run('masked-field-needs-undefined', rule, {
     ok('const { note } = d; if (note !== undefined) { const a = `${note}` }'),
     ok('const { note: n } = d; const a = n ?? ""'),
     ok('const a = String(order.lines?.length ?? 0)'),
+    ok('const a = `${order.closed}`'), // a member that is required but admits undefined is not a masked field
+    ok('declare const t: [string?] & { note?: string }; const [note] = t; const a = `${note}`'), // an array element is no field
+    ok('const a = Boolean(d.note)'), // only `String` writes the word
+    ok('const a = String("x", d.note)'), // only its first argument is written
   ],
   invalid: [
     bad('const a = order.note!', 'asserted', 11),

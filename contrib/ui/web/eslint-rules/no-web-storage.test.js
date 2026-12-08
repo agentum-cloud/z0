@@ -20,6 +20,7 @@ tester().run('no-web-storage', rule, {
     { code: 'const { cache: c } = window; c.localStorage', filename: 'a.ts' },
     { code: 'const { cache: { localStorage } } = window', filename: 'a.ts' },
     { code: 'other.defaultView.localStorage', filename: 'a.ts' },
+    { code: 'window.cache.localStorage', filename: 'a.ts' }, // only a global object leads on to another
     { code: 'const document = {}; document.defaultView.localStorage', filename: 'a.ts' },
     { code: 'for (const { localStorage } of stores) use(localStorage)', filename: 'a.ts' },
     { code: 'for (const w of ws) w.localStorage', filename: 'a.ts' },
