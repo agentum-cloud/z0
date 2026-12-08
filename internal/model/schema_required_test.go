@@ -45,6 +45,7 @@ func TestABodyDoesNotRequireWhatTheServerFills(t *testing.T) {
 		{Name: "number", Type: String},
 		{Name: "note", Type: String, Default: ""},
 		{Name: "serial", Type: String, HookSet: true},
+		{Name: "sealed", Type: String, Secret: true, HookSet: true}, // a Secret the Hook gives: the create body names no Secret it must
 		{Name: "total", Type: Int, Generated: true, Optional: true}, // the builder makes a Generated field Optional
 	}}
 	for name, s := range map[string]map[string]any{"ReplaceSchema": ReplaceSchema(r), "CreateSchema": CreateSchema(r)} {

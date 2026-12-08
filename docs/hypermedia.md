@@ -160,7 +160,7 @@ value is refused with `invalid_id` (400, field `/id`), and an id that is taken, 
 | `label` | words for people; absent when none |
 | `title` | (not JSON Schema's `title`) true on the field that names a record; absent otherwise |
 
-`_fields` lists every field, masked ones too: names, labels and descriptions are schema text, no secret, and a mask hides values only. A `title` field may be masked or optional, so a record can lack its title member (use the id). A move's form holds the same entries for its fields.
+`_fields` lists every field, masked ones too: names, labels and descriptions are schema text, and a mask hides values only. A `title` field may be masked or optional, so a record can lack its title member. A move's form holds the same entries for its fields. A form skips a `readOnly` field before `required`.
 
 ### 5.1 Types
 

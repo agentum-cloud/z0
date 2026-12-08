@@ -4,6 +4,7 @@
 package z0
 
 import (
+	"context"
 	"encoding/json"
 	"net/http/httptest"
 	"strings"
@@ -129,10 +130,25 @@ func TestTheBodySchemasDoNotRequireAGeneratedField(t *testing.T) {
 	}
 }
 
+// Sealer has a Secret the Hook gives on a create, as the keys of contrib/identity have.
+type Sealer struct{ Schema }
+
+func (Sealer) Fields() []Field {
+	return []Field{String("name"), String("sealed").Secret().HookSet()}
+}
+func (Sealer) Hook() Hook {
+	return func(_ context.Context, req Request, rec map[string]any) error {
+		if req.Op == OpCreate {
+			rec["sealed"] = "S-1"
+		}
+		return nil
+	}
+}
+
 // A HookSet field is given by the module: a create that names it is refused and a replace that leaves it out keeps it, so no body schema
-// requires it.
+// requires it, a Secret one included (a create without it is 201).
 func TestTheBodySchemasDoNotRequireAHookSetField(t *testing.T) {
-	a, err := New([]Interface{Stamped{}}, append(allowAllSeed([]Interface{Stamped{}}), InMemory())...)
+	a, err := New([]Interface{Stamped{}, Sealer{}}, append(allowAllSeed([]Interface{Stamped{}, Sealer{}}), InMemory())...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,12 +158,15 @@ func TestTheBodySchemasDoNotRequireAHookSetField(t *testing.T) {
 		t.Fatalf("%d %s", c, doc)
 	}
 	valid := bodyChecker(t, []byte(doc))
-	for _, s := range []string{"stamped_create", "stamped_replace"} {
+	for _, s := range []string{"stamped_create", "stamped_replace", "sealer_create", "sealer_replace"} {
 		if err := valid(s, `{"name":"x"}`); err != nil {
 			t.Errorf("%s refuses the body the server takes: %v", s, err)
 		}
 		if err := valid(s, `{}`); err == nil {
 			t.Errorf("%s accepts a body with no name", s)
 		}
+	}
+	if c, b := asUser(a, "", "POST", "/sealers", `{"name":"x"}`); c != 201 {
+		t.Errorf("a create that names no Secret the Hook gives: %d %s, want 201", c, b)
 	}
 }

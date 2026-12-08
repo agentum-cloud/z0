@@ -78,7 +78,7 @@ func CreateSchema(r Resource) map[string]any {
 	s["properties"].(map[string]any)["id"] = map[string]any{"type": "string", "format": "uuid", "pattern": ClientIDPattern,
 		"description": "optional: the id of the new record, a UUID version 4; a taken id (a deleted record keeps its id) answers 409"}
 	for _, f := range r.Fields {
-		if f.Secret && !f.Optional { // a create must set it
+		if f.Secret && !f.Optional && !f.HookSet { // a create must set it, unless the Hook gives it (a body that names it is refused)
 			req, _ := s["required"].([]string)
 			s["required"] = append(req, f.Name)
 		}
