@@ -36,6 +36,8 @@ func verify(_ context.Context, tok string) (z0.Principal, error) {
 		p.Kind = z0.KindPerson
 	case "agent":
 		p.Kind, p.Via = z0.KindAgent, "key-1"
+	case "longagent": // an agent whose name is longer than the field of the pointer: 300 two-byte runes
+		p.Kind, p.Via = z0.KindAgent, strings.Repeat("é", 300)
 	case "plain":
 		p.Kind, p.Scopes = z0.KindPerson, nil
 	case "service":
@@ -609,6 +611,27 @@ func TestAnAgentSavesAThemeAndPointsAtItUnderTheSameGuardsAndTheKindIsRecorded(t
 		}
 		if c, b, _ := e.save("agent", "blank", map[string]any{"light": map[string]any{"foreground": "#ffffff", "background": "#ffffff"}}); c != 422 {
 			t.Errorf("blank as an agent: %d %s", c, b)
+		}
+	})
+}
+
+// set_via holds 255 characters; the name of an agent may be longer. The pointer keeps the first 255 characters (a whole character is never
+// cut), so a long name does not refuse the write.
+func TestALongAgentNameIsCutAtARuneBoundaryAndTheWritesStillWork(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		id := e.mustSave("longagent", "by a long name", map[string]any{})
+		code, body, _ := e.call("POST", "/ui_appearances", "longagent", map[string]any{"theme_id": id}, "")
+		if code != 201 {
+			t.Fatalf("the agent with the long name points: %d %s", code, body)
+		}
+		var ptr struct {
+			SetVia string `json:"set_via"`
+		}
+		if err := json.Unmarshal([]byte(body), &ptr); err != nil {
+			t.Fatal(err)
+		}
+		if want := strings.Repeat("é", 255); ptr.SetVia != want {
+			t.Errorf("set_via is %d bytes, want the first 255 characters (510 bytes)", len(ptr.SetVia))
 		}
 	})
 }

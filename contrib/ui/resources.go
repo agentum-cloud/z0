@@ -26,6 +26,7 @@ const Scope = "ui:theme"
 const (
 	maxTokens = 16 << 10
 	maxGroup  = 50
+	maxVia    = 255 // the characters of set_via
 )
 
 // UITheme is one saved theme: a name and the tokens it changes (see package theme: light, dark and shared). It is a resource like any other
@@ -58,10 +59,14 @@ var kinds = []string{"person", "agent", "service", "unknown"}
 // author is who writes the pointer: the kind of the caller (unknown when z0 does not know) and the agent behind it. The theme needs no such
 // field: core records created_kind and created_via on every record.
 func author(req z0.Request) (kind, via string) {
-	if k := string(req.Kind); slices.Contains(kinds, k) {
-		return k, req.Via
+	via = req.Via
+	if r := []rune(via); len(r) > maxVia { // the name of an agent may be longer than the field: keep its first characters, never refuse the write
+		via = string(r[:maxVia])
 	}
-	return "unknown", req.Via
+	if k := string(req.Kind); slices.Contains(kinds, k) {
+		return k, via
+	}
+	return "unknown", via
 }
 
 // Immutable: a theme is never edited; a change is a new theme and the pointer moves to it.
@@ -76,7 +81,7 @@ func (UIAppearance) Fields() []z0.Field {
 	return []z0.Field{
 		z0.Enum("slot").Values("app").HookSet().Unique().Immutable().Comment("The place the pointer is for: the application, always. Kept by the module; a second live pointer is the 409 of the unique slot."),
 		z0.Enum("set_kind").Values(kinds...).HookSet().Filter().Comment("The kind of caller that last wrote the pointer: person, agent, service or unknown. Kept by the module; a client never sets it."),
-		z0.String("set_via").MaxLen(255).HookSet().Comment("The agent that last wrote the pointer for the caller, empty when none. Kept by the module; a client never sets it."),
+		z0.String("set_via").MaxLen(maxVia).HookSet().Comment("The agent that last wrote the pointer for the caller, empty when none; the first 255 characters when its name is longer. Kept by the module; a client never sets it."),
 	}
 }
 
