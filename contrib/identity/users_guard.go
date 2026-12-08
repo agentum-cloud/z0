@@ -28,24 +28,20 @@ var errProbed = errors.New("identity: the probe of the User Hook was admitted")
 // user in the table (a NOT NULL column of your own with no Default or Generated, and no user to copy) and you cannot give the column one.
 func WithoutStartProbe() Option { return func(o *options) { o.noStartProbe = true } }
 
-// A way to put the probe user in the table: a copy of an existing user, else a row of the column defaults.
-type insertWay func(tx z0.Tx, id, addr, key string) error
-
 var errNoUserToCopy = errors.New("identity: no user to copy")
 
-// copyUser inserts the probe user as a copy of the oldest live user (every column of an application's own included, so a required one is filled), with
-// a new id and address and none of the members the Hook freezes.
-func copyUser(tx z0.Tx, id, addr, key string) error {
+// probeInsert puts the probe user in the table, with a new id and address and none of the members the Hook freezes. With fromUser it is a copy of
+// the oldest live user (every column of an application's own included, so a required one is filled), else a row of the column defaults: id, email
+// and email_key only.
+func probeInsert(tx z0.Tx, id, addr, key string, fromUser bool) error {
+	if !fromUser {
+		_, err := tx.SQL().Exec(tx.Context(), `INSERT INTO users (id, version, created_at, updated_at, email, email_key) VALUES ($1, 1, now(), now(), $2, $3)`, id, addr, key)
+		return err
+	}
 	tag, err := tx.SQL().Exec(tx.Context(), `INSERT INTO users SELECT (jsonb_populate_record(NULL::users, to_jsonb(u) || jsonb_build_object('id', $1::text, 'email', $2::text, 'email_key', $3::text, 'version', 1, 'created_at', now(), 'updated_at', now(), 'deleted_at', NULL, 'external_id', NULL, 'email_verified_at', NULL, 'mfa_confirmed_at', NULL, 'credentials_changed_at', NULL, 'disabled_at', NULL))).* FROM users u WHERE u.deleted_at IS NULL ORDER BY u.created_at, u.id LIMIT 1`, id, addr, key)
 	if err == nil && tag.RowsAffected() == 0 {
 		err = errNoUserToCopy
 	}
-	return err
-}
-
-// defaultsUser inserts the probe user from the column defaults: id, email and email_key only.
-func defaultsUser(tx z0.Tx, id, addr, key string) error {
-	_, err := tx.SQL().Exec(tx.Context(), `INSERT INTO users (id, version, created_at, updated_at, email, email_key) VALUES ($1, 1, now(), now(), $2, $3)`, id, addr, key)
 	return err
 }
 
@@ -68,24 +64,24 @@ func (m *Module) checkUserGuard(ctx context.Context) error {
 	if err := m.checkPersonRows(ctx); err != nil {
 		return err
 	}
-	var way insertWay
-	var failed []error
-	for _, w := range []insertWay{copyUser, defaultsUser} {
+	var fromUser, asked bool
+	var last error
+	for _, w := range []bool{true, false} {
 		res, err := m.probeMember(ctx, frozenMembers[0], w)
 		if err != nil {
 			return err
 		}
 		if res.asked {
-			way = w
+			fromUser, asked = w, true
 			break
 		}
-		failed = append(failed, res.insertErr)
+		last = res.insertErr
 	}
-	if way == nil {
-		return cannotProbe(failed[len(failed)-1])
+	if !asked {
+		return cannotProbe(last)
 	}
 	for _, member := range frozenMembers {
-		res, err := m.probeMember(ctx, member, way)
+		res, err := m.probeMember(ctx, member, fromUser)
 		switch {
 		case err != nil:
 			return err
@@ -122,7 +118,7 @@ func (m *Module) checkPersonRows(ctx context.Context) error {
 	}
 	person := z0.Principal{Actor: id, Kind: z0.KindPerson}
 	record := map[string]any{"id": id, "email": addr, "email_key": key}
-	changed := map[string]any{"id": id, "email": addr, "email_key": key, "email_verified_at": time.Now().UTC().Format(time.RFC3339)}
+	changed := map[string]any{"id": id, "email": addr, "email_key": key, "email_verified_at": time.Unix(0, 0).UTC().Format(time.RFC3339)}
 	for _, q := range []struct {
 		row, what string
 		req       z0.Request
@@ -148,7 +144,7 @@ type probeResult struct {
 }
 
 // probeMember patches member of a probe user as that user, in one Do that is rolled back, and says what became of the patch.
-func (m *Module) probeMember(ctx context.Context, member string, insert insertWay) (res probeResult, err error) {
+func (m *Module) probeMember(ctx context.Context, member string, fromUser bool) (res probeResult, err error) {
 	id := newUUID()
 	addr := "probe-" + id + "@z0-probe.invalid"
 	key, err := EmailKey(addr)
@@ -159,7 +155,7 @@ func (m *Module) probeMember(ctx context.Context, member string, insert insertWa
 	value := map[string]any{"email": "other-" + addr, "email_key": "other-" + key, "external_id": "probe", "disabled_at": at, "email_verified_at": at, "mfa_confirmed_at": at, "credentials_changed_at": at}[member]
 	err = z0.Do(ctx, z0.As(z0.Principal{Actor: id, Kind: z0.KindPerson}), func(tx z0.Tx) error {
 		res = probeResult{}
-		if e := insert(tx, id, addr, key); e != nil {
+		if e := probeInsert(tx, id, addr, key, fromUser); e != nil {
 			res.insertErr = e
 			return e
 		}
