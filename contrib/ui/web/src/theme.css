@@ -1,5 +1,9 @@
 /* The names Tailwind knows the theme by. The values are CSS variables the server writes from the theme resource (`/app/theme.css`);
    nothing here is a colour, a size or a font. */
+@theme {
+  /* The default palette does not exist: `bg-red-500` compiles to nothing, so no class names a colour but the theme's. */
+  --color-*: initial;
+}
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
