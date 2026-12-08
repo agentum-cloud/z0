@@ -154,14 +154,10 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	}
 	m.dummy = dummy
 	if m.provider() {
-		// The keys that exist are opened BEFORE a new one is made: with another key encryption key the start is refused and writes nothing.
+		// The keys that exist are opened BEFORE a new one is made (by the start of the app, which runs after the rows check: [Module.Options]):
+		// with another key encryption key New refuses and nothing is written.
 		if err := m.openKeys(ctx); err != nil {
 			return nil, err
-		}
-		for _, alg := range m.algs() {
-			if err := m.ensureActive(ctx, alg); err != nil {
-				return nil, fmt.Errorf("identity: the first signing key: %w", err)
-			}
 		}
 	}
 	pctx, stop := context.WithCancel(context.Background())
@@ -202,6 +198,7 @@ func (m *Module) needs() []z0.Need {
 		{Resource: "signing_key", Op: z0.OpCreate}, // AddNextKey
 		{Resource: "signing_key", Op: "rotate"},    // Rotate
 		{Resource: "signing_key", Op: "retire"},    // the retire of the active key that the Hook of a rotate queues
+		{Resource: "signing_key", Op: z0.OpPatch},  // Rewrap: the sealed key sealed again under the current key encryption key
 	}
 }
 
@@ -224,7 +221,11 @@ func (m *Module) options() []z0.Option {
 	if m.provider() {
 		clientAuth = append(clientAuth, tokenPath, revokePath, introspectPath)
 	}
-	return []z0.Option{m.selfOpt, z0.WithOwnerLookup(m.ownerLookup), z0.WithCrossOrigin(cross...), z0.WithPublic(m.Public(), m.PublicPaths()...), z0.WithPublicAuthorization(clientAuth...), z0.WithLoginMethods(loginMethods...), z0.WithDocs(m.docs()), z0.WithMiddleware(m.bearerRoutes), z0.WithSettings(slices.Concat(m.life.all(), []z0.AnySetting{m.keys.maxAge, m.keys.retired}, m.thrSet.all(), m.acct.all(), m.prov.all(), m.reg.all())...)}
+	opts := []z0.Option{m.selfOpt}
+	if m.provider() && !m.opt.noFirstKey {
+		opts = append(opts, z0.WithStart(m.start)) // the first key of each algorithm, after the app checked the rows of the module, before it serves
+	}
+	return append(opts, z0.WithOwnerLookup(m.ownerLookup), z0.WithCrossOrigin(cross...), z0.WithPublic(m.Public(), m.PublicPaths()...), z0.WithPublicAuthorization(clientAuth...), z0.WithLoginMethods(loginMethods...), z0.WithDocs(m.docs()), z0.WithMiddleware(m.bearerRoutes), z0.WithSettings(slices.Concat(m.life.all(), []z0.AnySetting{m.keys.maxAge, m.keys.retired}, m.thrSet.all(), m.acct.all(), m.prov.all(), m.reg.all())...))
 }
 
 // PublicPaths are the exact paths of the routes of the module that need no token.

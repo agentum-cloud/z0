@@ -52,8 +52,6 @@ var exceptions = map[string]exception{
 	"contrib/identity/session.go: revokeToken: api_keys":                 {"keys", "the revoke of a key with its token (softDeleteKeys); becomes the module's delete"},
 	"contrib/identity/session.go: revokeAllOf: api_keys":                 {"keys", "a password reset revokes every key of the user (softDeleteKeys); becomes one delete per key"},
 	"contrib/identity/session.go: Prune: api_keys":                       {"keys", "Prune soft-deletes the keys of a gone user (softDeleteKeys); becomes the module's deletes"},
-	"contrib/identity/signing.go: (package): signing_keys":               {"signing keys", "insertKey: the first key of an algorithm; becomes WithStart and tx.Create"},
-	"contrib/identity/kek.go: (package): signing_keys":                   {"signing keys", "the KEK rewrap of the sealed private keys; becomes tx.Patch, a version per sealed row"},
 	"contrib/identity/users.go: (package): users":                        {"users", "insertUser: CreateUser; becomes tx.CreateIfAbsent"},
 	"contrib/identity/users.go: markVerified: users":                     {"users", "the address verified (verify and reset); becomes tx.Patch"},
 	"contrib/identity/otp.go: (package): users":                          {"users", "signupSQL: the sign-up; becomes tx.CreateIfAbsent"},

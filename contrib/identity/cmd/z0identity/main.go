@@ -9,7 +9,7 @@
 //	z0identity key add-next [--alg RS256|ES256]    (needs Z0_IDENTITY_KEK, the key encryption key, 64 hex digits, and Z0_IDENTITY_ISSUER)
 //	z0identity key add-next --jwks-max-age 0s --reason TEXT   (a conformance run: clears the horizon, see docs/identity.md; one row of z0_operator_log)
 //	z0identity key rotate [--alg RS256|ES256]
-//	z0identity kek rewrap    (needs Z0_IDENTITY_KEK, the new key encryption key; Z0_IDENTITY_KEK_PREVIOUS, the old ones, comma-separated)
+//	z0identity kek rewrap    (needs Z0_IDENTITY_KEK, the new key encryption key, and Z0_IDENTITY_ISSUER; Z0_IDENTITY_KEK_PREVIOUS, the old ones, comma-separated)
 //	z0identity client add --name NAME --redirect URI [--redirect URI ...] --scope "a b" [--ceiling person|agent|service] [--confidential] [--auth none|client_secret_basic|client_secret_post] [--trusted] [--no-pkce --reason TEXT] [--resource URI]
 //	z0identity client set --id CLIENT_ID [--trusted=BOOL] [--no-pkce=BOOL (true needs --reason TEXT, static client)] [--ceiling person|agent|service] [--resource URI]
 //	z0identity client add --name NAME --actor USER_ID --confidential --scope "a b" [--ceiling agent|service]
@@ -46,6 +46,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
@@ -140,7 +141,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return fail(err)
 	}
 	if cmd == "kek rewrap" {
-		return rewrap(ctx, pool, kek, previous, stdout, fail)
+		return rewrap(ctx, pool, kek, previous, getenv("Z0_IDENTITY_ISSUER"), stdout, fail)
 	}
 	if err := keyCommand(ctx, pool, cmd, fs, *alg, *jwksAge, *reason, getenv("Z0_IDENTITY_ISSUER"), kek, previous, stdout); err != nil {
 		return fail(err)
@@ -163,16 +164,22 @@ func keyCommand(ctx context.Context, pool *pgxpool.Pool, cmd string, fs *flag.Fl
 			return err
 		}
 	}
-	m, err := openModule(ctx, pool, cmd, fs, issuer, kek, previous, alg, age)
+	if cmd == "key add-next" { // rotate reads the instant the key was given at add-next
+		if err := storedJWKSAge(ctx, pool, fs, &age); err != nil {
+			return err
+		}
+	}
+	m, app, err := openApp(ctx, pool, issuer, kek, previous, alg, age)
 	if err != nil {
 		return err
 	}
 	defer m.Close()
+	defer app.Close()
 	var kid string
 	if cmd == "key add-next" {
-		kid, err = m.AddNextKey(ctx, alg)
+		kid, err = m.AddNextKey(app.Context(ctx), alg)
 	} else {
-		kid, err = m.Rotate(ctx, alg)
+		kid, err = m.Rotate(app.Context(ctx), alg)
 	}
 	if err != nil {
 		return err
@@ -201,8 +208,17 @@ func keyEncryptionKeys(getenv func(string) string) (kek []byte, previous [][]byt
 }
 
 // rewrap prints the rows that open with no key given, then the counts, and returns the exit status: such a row is a failure.
-func rewrap(ctx context.Context, pool *pgxpool.Pool, kek []byte, previous [][]byte, stdout io.Writer, fail func(...any) int) int {
-	n, unopened, err := identity.Rewrap(ctx, pool, kek, previous...)
+func rewrap(ctx context.Context, pool *pgxpool.Pool, kek []byte, previous [][]byte, issuer string, stdout io.Writer, fail func(...any) int) int {
+	if issuer == "" {
+		return fail("Z0_IDENTITY_ISSUER is not set: the signing keys are sealed again through the app of the module, which needs its issuer")
+	}
+	m, app, err := openApp(ctx, pool, issuer, kek, previous, "RS256", 0)
+	if err != nil {
+		return fail(err)
+	}
+	defer m.Close()
+	defer app.Close()
+	n, unopened, err := m.Rewrap(app.Context(ctx))
 	if err != nil {
 		return fail(err)
 	}
@@ -293,14 +309,24 @@ func rotateSecret(ctx context.Context, pool *pgxpool.Pool, id string, overlap ti
 	return nil
 }
 
-// openModule opens the module as the application opens it, with its own issuer: the keys are the application's.
-func openModule(ctx context.Context, pool *pgxpool.Pool, cmd string, fs *flag.FlagSet, issuer string, kek []byte, previous [][]byte, alg string, age time.Duration) (*identity.Module, error) {
-	if cmd == "key add-next" { // rotate reads the instant the key was given at add-next
-		if err := storedJWKSAge(ctx, pool, fs, &age); err != nil {
-			return nil, err
-		}
+// openApp opens the module as the application opens it, with its own issuer (the keys are the application's), and builds an app of its resources
+// over the pool: the module writes the keys as itself through the engine (z0.Do), which needs an app, and the context of one is app.Context. The
+// app is never served and makes no first key (identity.WithoutFirstKey: a command makes no key as a side effect; an algorithm with no key is the
+// application's start). Its start checks the rows of the application in force in the database, as at the application's own start: a row the
+// module lacks stops the command, naming it. What the application's own code adds (a Hook on its own User) does not run here: the app holds the
+// module's resources only.
+func openApp(ctx context.Context, pool *pgxpool.Pool, issuer string, kek []byte, previous [][]byte, alg string, age time.Duration) (*identity.Module, *z0.App, error) {
+	m, err := identity.New(ctx, pool, identity.Config{Prefix: "/auth", Resource: issuer, Issuer: issuer}, identity.WithKeyEncryptionKey(kek), identity.WithPreviousKeyEncryptionKeys(previous...), identity.WithSigningAlgorithms(alg), identity.WithJWKSMaxAge(age), identity.WithoutFirstKey())
+	if err != nil {
+		return nil, nil, err
 	}
-	return identity.New(ctx, pool, identity.Config{Prefix: "/auth", Resource: issuer, Issuer: issuer}, identity.WithKeyEncryptionKey(kek), identity.WithPreviousKeyEncryptionKeys(previous...), identity.WithSigningAlgorithms(alg), identity.WithJWKSMaxAge(age))
+	verify := func(context.Context, string) (z0.Principal, error) { return z0.Principal{}, z0.ErrInvalidToken } // the app serves no one
+	app, err := z0.New(m.Resources(), append(m.Options(), z0.WithPool(pool), z0.WithAuth(issuer, verify, m.Issuer()))...)
+	if err != nil {
+		m.Close()
+		return nil, nil, err
+	}
+	return m, app, nil
 }
 
 // storedJWKSAge puts into age, unless the flag was given, the application's override of identity.keys.jwks_max_age (milliseconds), when its table settings holds one: the

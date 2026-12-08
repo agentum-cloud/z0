@@ -84,9 +84,34 @@ func (s SigningKey) Hook() z0.Hook {
 				return errors.New("a key is retired by the rotate that makes another one active, never by itself")
 			}
 			return keepsKey(req, rec, "retire_at")
+		case req.Op == z0.OpPatch && req.Move == "" && req.Internal && req.Handler == moduleName:
+			return s.rewrap(req, rec)
 		}
 		return errors.New("a signing key is added and rotated, nothing else: it is never edited or deleted")
 	}
+}
+
+// rewrap is the one patch there is, and the module's own ([Module.Rewrap]): the body is empty and the Hook seals the private key again under
+// the current key encryption key. Nothing else of the key changes, its status included.
+func (s SigningKey) rewrap(req z0.Request, rec map[string]any) error {
+	if s.m == nil {
+		return errNoProvider
+	}
+	if err := keepsKey(req, rec, "private_enc"); err != nil {
+		return err
+	}
+	if fmt.Sprint(req.Old["status"]) != fmt.Sprint(rec["status"]) {
+		return errors.New("status: a key never changes but by its life")
+	}
+	kid, alg, sealed := fmt.Sprint(req.Old["kid"]), fmt.Sprint(req.Old["alg"]), fmt.Sprint(req.Old["private_enc"])
+	plain, err := s.m.open(kid, alg, sealed)
+	if err != nil {
+		return err
+	}
+	if rec["private_enc"], err = s.m.seal(kid, alg, plain); err != nil {
+		return err
+	}
+	return nil
 }
 
 // keepsKey refuses a write that changes anything of the key but status and the fields named in free.
@@ -130,6 +155,17 @@ func (s SigningKey) addNext(ctx context.Context, req z0.Request, rec map[string]
 	age, err := s.m.keys.maxAge.Committed(ctx)
 	if err != nil {
 		return err
+	}
+	if req.Internal && req.Handler == moduleName {
+		// The first key of an algorithm is published to nobody yet: the start rotates it at once, in the second transaction of firstKey, so it
+		// proposes no wait. (The trigger honours the proposal only while no sight of the max-age is recorded: with one, the key waits for it.)
+		act, err := z0.ReaderFrom(ctx).List(req.Resource, 1, z0.Eq("alg", alg), z0.Eq("status", "active"))
+		if err != nil {
+			return err
+		}
+		if len(act) == 0 {
+			age = 0
+		}
 	}
 	// One next key at a time is the deferred exclusion constraint of SigningKey.Indexes: a second create fails at its commit and core
 	// answers 409, as for any unique clash.
@@ -302,38 +338,79 @@ func (m *Module) newRow(alg, status string) (keyRow, error) {
 	return keyRow{p.KID, alg, string(jwk), sealed, status}, nil
 }
 
-// insertKey proposes now() as not_before: the trigger of 20261216000000 sets it (a next key after its sight in this transaction). The first key
-// of an algorithm is the one write that still goes by it.
-const insertKey = `INSERT INTO signing_keys (id, version, created_at, updated_at, kid, alg, public_jwk, private_enc, status, not_before)
-	VALUES (gen_random_uuid(), 1, now(), now(), $1, $2, $3::jsonb, $4, $5, now())`
+// WithoutFirstKey leaves the start that makes the first signing key out of [Module.Options] (the start of the module still checks nothing else:
+// the rows of the app are checked by the app on every start). It is for a command that builds an app of the module's resources only to write as the
+// module ([Module.AddNextKey], [Module.Rotate], [Module.Rewrap]) and never serves: a command must make no key as a side effect of that. The
+// first key, when an algorithm has none, is the application's own start.
+func WithoutFirstKey() Option { return func(o *options) { o.noFirstKey = true } }
 
-// ensureActive makes the first key of alg when there is none. Replicas that start together each make one in their own transaction, and the
-// unique index (one active key for each algorithm) lets one of them commit: the others find it on their retry and write nothing.
-func (m *Module) ensureActive(ctx context.Context, alg string) error {
-	has := func(tx pgx.Tx) (ok bool, err error) {
-		err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM signing_keys WHERE alg = $1 AND status = 'active' AND deleted_at IS NULL)`, alg).Scan(&ok)
-		return
+// start is the WithStart function of the module: the first key of each algorithm that has no active one. The app has checked the rows of the
+// module before it runs, on every start (a restart under rows that refuse the module fails there, naming them).
+func (m *Module) start(ctx context.Context) error {
+	for _, alg := range m.algs() {
+		if err := m.firstKey(ctx, alg); err != nil {
+			return fmt.Errorf("identity: the first signing key: %w", err)
+		}
 	}
-	var ok bool
-	if err := m.serializable(ctx, true, func(tx pgx.Tx) (e error) { ok, e = has(tx); return }); err != nil || ok {
+	return nil
+}
+
+// firstKey makes the first key of alg when none is active, through the engine as the module, in two transactions: a create of the next key (the
+// Hook proposes no wait for it), then the move rotate, so the key is active when the start ends. The database guards the move by its own clock
+// (the trigger of 20261216000000 compares not_before with the now() of the moving transaction), so the two cannot be one. Replicas that start
+// together queue on the advisory lock of the constraint (one active and one next key for each algorithm) and the later ones find the key made: a
+// next key left by a replica that stopped between the two is the one the move takes, and a key that is already active ends the start as it is.
+// A key that cannot sign yet (the wait of a max-age already announced) ends it with the error of the database.
+func (m *Module) firstKey(ctx context.Context, alg string) error {
+	lock := func(tx z0.Tx) error {
+		// The writers of this key queue on the transaction-scoped advisory lock of its constraint, taken before any other lock, so they cannot form a
+		// deadlock cycle on the unique index; the later ones find the key on their one run again.
+		_, err := tx.SQL().Exec(tx.Context(), `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "identity.signing_keys.active:"+alg)
 		return err
 	}
-	row, err := m.newRow(alg, "active")
-	if err != nil {
-		return err
+	live := func(tx z0.Tx, status string) (id string, err error) { // the id of the key of that status ("" none)
+		err = tx.SQL().QueryRow(tx.Context(), `SELECT id::text FROM signing_keys WHERE alg = $1 AND status = $2 AND deleted_at IS NULL`, alg, status).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", nil
+		}
+		return id, err
 	}
-	return m.serializableWithin(ctx, startupBudget, false, func(tx pgx.Tx) error { // a deadlock is reported after deadlock_timeout: see startupBudget
-		// The writers of this key queue on the transaction-scoped advisory lock of its constraint (one active key for each algorithm), taken before
-		// any other lock, so they cannot form a deadlock cycle on the unique index; the later ones find the key on their one run again.
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "identity.signing_keys.active:"+alg); err != nil {
+	var active bool
+	err := z0.Do(ctx, z0.AsModule(m.self), func(tx z0.Tx) error { // a deadlock is reported after deadlock_timeout: see startupBudget
+		active = false
+		if err := lock(tx); err != nil {
 			return err
 		}
-		if ok, err := has(tx); err != nil || ok {
+		if id, err := live(tx, "active"); err != nil || id != "" {
+			active = id != ""
 			return err
 		}
-		_, err := tx.Exec(ctx, insertKey, row.kid, row.alg, row.jwk, row.sealed, row.status)
+		if id, err := live(tx, "next"); err != nil || id != "" {
+			return err
+		}
+		_, err := tx.Create("signing_key", map[string]any{"alg": alg})
 		return err
-	})
+	}, z0.RetryFor(startupBudget))
+	if err != nil || active {
+		return err
+	}
+	return z0.Do(ctx, z0.AsModule(m.self), func(tx z0.Tx) error {
+		if err := lock(tx); err != nil {
+			return err
+		}
+		if id, err := live(tx, "active"); err != nil || id != "" { // another replica rotated it
+			return err
+		}
+		id, err := live(tx, "next")
+		if err != nil {
+			return err
+		}
+		if id == "" {
+			return ErrNoNextKey
+		}
+		_, err = tx.Move("signing_key", id, "rotate", nil)
+		return err
+	}, z0.RetryFor(startupBudget))
 }
 
 // horizon is the instant before which no next key may sign (nil: none), after it has seen the stored max-age as the JWKS is about to

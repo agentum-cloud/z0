@@ -68,7 +68,7 @@ func servedWith(m *Module, opts ...z0.Option) http.Handler {
 const moduleRow = `{"key":"module-ends-grants","when":{"all":[{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
 
 // moduleKeysActions are the three actions the module makes on signing_key: the add of the next key, the rotate and the retire the rotate queues.
-const moduleKeysActions = `"create","rotate","retire"`
+const moduleKeysActions = `"create","rotate","retire","patch"`
 
 // keysEntry is the seed entry of the table of signing_key whose one row admits the module to actions (a list of quoted names, none: no row).
 func keysEntry(actions string) string {

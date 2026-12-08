@@ -93,7 +93,7 @@ func moduleSigns(actions string) string {
 }
 
 // moduleKeys is moduleSigns for all three.
-const moduleKeys = `"create","rotate","retire"`
+const moduleKeys = `"create","rotate","retire","patch"`
 
 // providerSeed is ownSeed for the app of a provider: a table of oauth_grant and one of signing_key are the module's row alone when extra has none
 // (the start refuses a provider's app without those rows).

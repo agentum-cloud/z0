@@ -18,10 +18,11 @@ func TestTheStartNamesTheSigningKeyRowsTheAppLacks(t *testing.T) {
 		actions string
 		missing []string
 	}{
-		"none":      {"", []string{"create", "rotate", "retire"}},
-		"no retire": {`"create","rotate"`, []string{"retire"}},
-		"no rotate": {`"create","retire"`, []string{"rotate"}},
-		"no create": {`"rotate","retire"`, []string{"create"}},
+		"none":      {"", []string{"create", "rotate", "retire", "patch"}},
+		"no retire": {`"create","rotate","patch"`, []string{"retire"}},
+		"no rotate": {`"create","retire","patch"`, []string{"rotate"}},
+		"no create": {`"rotate","retire","patch"`, []string{"create"}},
+		"no patch":  {`"create","rotate","retire"`, []string{"patch"}},
 		"all":       {moduleKeysActions, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -42,7 +43,7 @@ func TestTheStartNamesTheSigningKeyRowsTheAppLacks(t *testing.T) {
 			if err == nil {
 				t.Fatal("the start with a row missing was not refused")
 			}
-			for _, op := range []string{"create", "rotate", "retire"} {
+			for _, op := range []string{"create", "rotate", "retire", "patch"} {
 				named := strings.Contains(err.Error(), "table of signing_key admits it to "+op)
 				want := false
 				for _, m := range c.missing {

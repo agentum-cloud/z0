@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
 	"github.com/agentum-cloud/z0/contrib/identity/internal/jose"
 )
@@ -174,10 +175,10 @@ func TestTheCommandsRunOnADatabase(t *testing.T) {
 	if err := db.QueryRow(ctx, `SELECT count(*) FROM signing_keys`).Scan(&n0); err != nil || n0 != 0 {
 		t.Fatalf("the command made %d keys, %v", n0, err)
 	}
-	// The key commands write as the module through the engine: they need an app's context and the rows of its signing keys, and this command has
-	// no app yet (it opens the module over the pool alone). The steps below come back with the command that builds one.
-	t.Skip("key add-next, key rotate and kek rewrap: the command has no app context for the module's own writes yet")
-	pool, err := pgxpool.New(ctx, url) // the application's start makes the first key
+	// The key commands write as the module through the engine: the command builds an app of the module's resources (it serves nothing and makes no
+	// key) and the rows in force in the database judge the module. The application is this one: its start puts the rows in force (the shipped
+	// tables of the module) and makes the first key.
+	pool, err := pgxpool.New(ctx, url)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,6 +189,17 @@ func TestTheCommandsRunOnADatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer app.Close()
+	row := func(resource, actions string) string { // the module's one row of a table: the app writes it (docs/identity.md "The rows the module needs")
+		return `{"name":"` + resource + `","resource":"` + resource + `","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` +
+			`{"key":"module","when":{"all":[{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","in":[` + actions + `]}]},"then":{"effect":"allow"}}]}}`
+	}
+	tables := []byte(`[` + row("oauth_grant", `"delete"`) + `,` + row("signing_key", `"create","rotate","retire","patch"`) + `]`)
+	verify := func(context.Context, string) (z0.Principal, error) { return z0.Principal{}, z0.ErrInvalidToken }
+	served, err := z0.New(app.Resources(), append(app.Options(), z0.WithSeed(tables), z0.WithPool(pool), z0.WithAuth("https://id.example.com", verify, app.Issuer()))...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer served.Close()
 	signedBefore, err := app.Sign(ctx, []byte(`{}`), "at+jwt")
 	if err != nil {
 		t.Fatal(err)
@@ -282,7 +294,7 @@ func TestTheCommandsRunOnADatabase(t *testing.T) {
 	step([]string{"kek", "rewrap"}, "", 1)
 	env["Z0_IDENTITY_KEK_PREVIOUS"] = strings.Repeat("cd", 32) + ", " + good
 	step([]string{"key", "add-next"}, "", 0)
-	if err := db.QueryRow(ctx, `SELECT count(*) - 1 FROM signing_keys`).Scan(&n); err != nil { // the new one is sealed with the new key already
+	if err := db.QueryRow(ctx, `SELECT count(*) - 1 FROM signing_keys WHERE deleted_at IS NULL`).Scan(&n); err != nil { // the new one is sealed with the new key already; a deleted key is left alone
 		t.Fatal(err)
 	}
 	if out := step([]string{"kek", "rewrap"}, "", 0); out != fmt.Sprintf("kek rewrap: %d re-sealed, 0 open with no key given\n", n) {

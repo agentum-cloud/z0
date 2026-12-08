@@ -67,19 +67,23 @@ func TestAddNextKeyAndRotateLeaveTheirOutboxRows(t *testing.T) {
 		t.Helper()
 		return r.count(t, `SELECT count(*) FROM z0_outbox WHERE resource = 'signing_key' AND handler = 'keys' AND internal_by = 'z0_identity' AND coalesce(actor, '') = '' AND `+where)
 	}
+	// the start of the app made the first key: a create and a rotate of the module, each with its outbox row (the rotate has no key to retire)
+	if n, m := rows(`op = 'create'`), rows(`op = 'patch' AND action = 'rotate'`); n != 1 || m != 1 || rows(`action = 'retire'`) != 0 {
+		t.Fatalf("the first key left %d outbox rows of its create and %d of its rotate, want 1 and 1 (and no retire)", n, m)
+	}
 	next, err := r.m.AddNextKey(ctx, "RS256")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := rows(`op = 'create'`); n != 1 {
-		t.Errorf("%d outbox rows of the create, want 1", n)
+	if n := rows(`op = 'create'`); n != 2 {
+		t.Errorf("%d outbox rows of the creates, want 2 (the first key's and this one)", n)
 	}
 	active, err := r.m.Rotate(ctx, "RS256")
 	if err != nil || active != next {
 		t.Fatalf("Rotate answered %q (%v), want the kid of the next key %q", active, err, next)
 	}
-	if n := rows(`op = 'patch' AND action = 'rotate'`); n != 1 {
-		t.Errorf("%d outbox rows of the rotate, want 1", n)
+	if n := rows(`op = 'patch' AND action = 'rotate'`); n != 2 {
+		t.Errorf("%d outbox rows of the rotates, want 2 (the first key's and this one)", n)
 	}
 	if n := rows(`op = 'patch' AND action = 'retire'`); n != 1 {
 		t.Errorf("%d outbox rows of the retire the Hook queued, want 1", n)
@@ -96,9 +100,9 @@ func TestARefusedAddNextKeyOrRotateIsAnErrorAndIsLogged(t *testing.T) {
 		keep   string // the actions the module's row still has
 		rotate bool   // the call: Rotate after a next key was added, else AddNextKey
 	}{
-		"no create row": {`"rotate","retire"`, false},
-		"no rotate row": {`"create","retire"`, true},
-		"no retire row": {`"create","rotate"`, true},
+		"no create row": {`"rotate","retire","patch"`, false},
+		"no rotate row": {`"create","retire","patch"`, true},
+		"no retire row": {`"create","rotate","patch"`, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := moduleKeysRig(t)
