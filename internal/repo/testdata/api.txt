@@ -476,8 +476,7 @@ type Request struct {
 	Internal bool
 	Handler  string
 
-	Partitions    []string
-	PartitionsSet bool
+	Partitions PartitionList
 }
 
 func ResourceName(s Interface) string
