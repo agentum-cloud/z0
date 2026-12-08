@@ -68,8 +68,18 @@ export function forbidGlobals(names, messageId) {
     /** Is this the global of that name (no declaration in the file hides it)? */
     const isGlobal = (node, name) => node.type === 'Identifier' && node.name === name && (variableOf(node)?.defs.length ?? 0) === 0
 
-    /** Is the type (or a part of a union or an intersection) a global object's? */
-    const typeIsGlobal = (type) => (type.isUnionOrIntersection() ? type.types.some(typeIsGlobal) : GLOBAL_TYPES.has(type.symbol?.getName() ?? ''))
+    /**
+     * Is the type (or a part of a union or an intersection) a global object's? The name is not enough (an app's `interface Document` is its
+     * own): the symbol must be declared in a default library file of the compiler (`lib.dom.d.ts`), or be `globalThis`, which has no
+     * declaration at all.
+     */
+    const typeIsGlobal = (type) => {
+      if (type.isUnionOrIntersection()) return type.types.some(typeIsGlobal)
+      const name = type.symbol?.getName() ?? ''
+      if (!GLOBAL_TYPES.has(name)) return false
+      const declarations = type.symbol.getDeclarations() ?? []
+      return name === 'globalThis' || declarations.some((declaration) => services.program.isSourceFileDefaultLibrary(declaration.getSourceFile()))
+    }
     const hasGlobalType = (node) => {
       const tsNode = checker === undefined ? undefined : services.esTreeNodeToTSNodeMap.get(node)
       return tsNode !== undefined && typeIsGlobal(checker.getTypeAtLocation(tsNode))

@@ -68,6 +68,9 @@ typedTester().run('no-web-storage: by type', storage, {
   valid: [
     ok('declare const cache: { localStorage: number }; cache.localStorage'),
     ok('declare const el: HTMLElement; el.dataset'),
+    // The app's own types named like the DOM's (an ERP document, a time window) are not the DOM's: only a library declaration is.
+    ok('export interface Document { storage: string; caches: number; cookie: string }\ndeclare const d: Document; d.storage; d.caches; d.cookie'),
+    ok('export interface Window { localStorage: string }\ndeclare const w: Window; w.localStorage'),
   ],
   invalid: [
     typed('declare const get: () => Window; get().localStorage', 'storage'),
@@ -81,6 +84,10 @@ typedTester().run('no-web-storage: by type', storage, {
 })
 
 typedTester().run('no-raw-network: by type', network, {
-  valid: [ok('declare const o: { sendBeacon: number }; o.sendBeacon')],
+  valid: [
+    ok('declare const o: { sendBeacon: number }; o.sendBeacon'),
+    ok('export interface Window { postMessage: string }\ndeclare const w: Window; w.postMessage'),
+    ok('export interface Navigator { sendBeacon: string }\ndeclare const n: Navigator; n.sendBeacon'),
+  ],
   invalid: [typed('Navigator.prototype.sendBeacon.call(navigator, u)', 'network'), typed('declare const n: Navigator; n.sendBeacon("/a")', 'network')],
 })
