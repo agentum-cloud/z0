@@ -30,7 +30,7 @@ func (m *Module) markFactor(ctx context.Context, dtx z0.Tx, userID string, on bo
 		return err
 	}
 	var at any // nil clears it
-	if on { // the instant the factor was confirmed at (the row of identity.mfa the same transaction just wrote)
+	if on {    // the instant the factor was confirmed at (the row of identity.mfa the same transaction just wrote)
 		var c time.Time
 		if err := dtx.SQL().QueryRow(ctx, `SELECT confirmed_at FROM identity.mfa WHERE user_id = $1`, userID).Scan(&c); err != nil {
 			return err

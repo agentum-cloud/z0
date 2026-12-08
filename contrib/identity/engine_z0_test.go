@@ -39,7 +39,7 @@ func (k *keyRules) tables() (user, key string) {
 	}
 	const create, mine = `{"field":"$request.action","eq":"create"}`, `{"field":"created_by","eq":{"ref":"$actor.id"}}`
 	const activate = `{"field":"$request.action","eq":"activate"}` // a person's create is judged as the activate too
-	users, keys := []string{ownUserRow, personPatchesUser, personCreatesUser},[]string{ownKeyReads, ownKeyWrites}
+	users, keys := []string{ownUserRow, personPatchesUser, personCreatesUser}, []string{ownKeyReads, ownKeyWrites}
 	if k.allowWrites.Load() {
 		users = append(users, row("user-writes", "allow", `{"field":"$request.action","in":["update","patch","delete","restore"]}`, `{"field":"id","eq":{"ref":"$actor.id"}}`))
 		keys = append(keys, row("key-writes", "allow", `{"field":"$request.action","in":["update","patch"]}`, mine))
