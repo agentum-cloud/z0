@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -611,6 +612,36 @@ func TestAnAgentSavesAThemeAndPointsAtItUnderTheSameGuardsAndTheKindIsRecorded(t
 		}
 		if c, b, _ := e.save("agent", "blank", map[string]any{"light": map[string]any{"foreground": "#ffffff", "background": "#ffffff"}}); c != 422 {
 			t.Errorf("blank as an agent: %d %s", c, b)
+		}
+	})
+}
+
+// An agent over MCP meets the same Hook as over REST: it saves a theme (201), is refused an injection and a translucent card, and writes
+// the pointer, which records the kind.
+func TestAnAgentOverMCPSavesAThemeAndPointsAtItUnderTheSameGuards(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		text, isErr := e.mcpCreate("agent", "/ui_themes", map[string]any{"name": "by mcp", "tokens": communityLike["hex"]})
+		if isErr || !strings.Contains(text, `"status":201`) {
+			t.Fatalf("the agent saves over MCP: %v %s", isErr, text)
+		}
+		m := regexp.MustCompile(`"id":"([0-9a-f-]{36})"`).FindStringSubmatch(text)
+		if m == nil {
+			t.Fatalf("no id in %s", text)
+		}
+		for name, tokens := range map[string]any{
+			"injection": hostile(injections[0]),
+			"card":      map[string]any{"dark": map[string]any{"card": "#ffffff00", "card-foreground": "#000000"}},
+		} {
+			if text, _ := e.mcpCreate("agent", "/ui_themes", map[string]any{"name": name, "tokens": tokens}); strings.Contains(text, `"status":201`) || !strings.Contains(text, "hook_refused") {
+				t.Errorf("%s over MCP as an agent: %s", name, text)
+			}
+		}
+		if n := e.count("/ui_themes"); n != 1 {
+			t.Errorf("%d themes are stored, want the one that was accepted", n)
+		}
+		text, isErr = e.mcpCreate("agent", "/ui_appearances", map[string]any{"theme_id": m[1]})
+		if isErr || !strings.Contains(text, `"status":201`) || !strings.Contains(text, `"set_kind":"agent"`) || !strings.Contains(text, `"set_via":"key-1"`) {
+			t.Errorf("the agent points over MCP: %v %s", isErr, text)
 		}
 	})
 }
