@@ -227,6 +227,42 @@ func TestARetriedTransactionReadsTheListAgain(t *testing.T) {
 	})
 }
 
+// 15.1, end to end: a Hook that creates a record as a SERVICE, through the engine, in the transaction of a person's write, is judged with the
+// service's own list, not the person's, and the person's list is still hers after it.
+func TestAHookCreatingAsAServiceJudgesWithTheServicesOwnList(t *testing.T) {
+	var (
+		w       *listWorld
+		tx      model.Tx
+		service string
+		nested  = []string{"not asked"}
+	)
+	w = newListWorldWith(t, func(ctx context.Context, _ model.Request, _ map[string]any) error {
+		if service == "" {
+			return nil
+		}
+		svc := model.WithActor(ctx, model.Actor{ID: service, Kind: model.KindService})
+		_, err := engine.OpCreate(svc, tx, w.res("doc"), model.Record{}, model.Stamp{At: listAt, By: service})
+		nested = w.seen
+		return err
+	})
+	a, b, lan, mai, zed := w.world()
+	w.do(model.Actor{ID: lan, Kind: model.KindPerson}, func(ctx context.Context, t2 model.Tx) {
+		tx = t2
+		if got := w.list(ctx, tx); !slices.Equal(got, []string{a}) { // the person's list is read and kept first
+			t.Fatalf("lan's list is %v", got)
+		}
+		service = mai
+		w.create(ctx, tx, "seat", model.Record{"user_id": zed, "firm_id": a}) // the seat's Hook creates a doc as the service of mai
+		service = ""
+		if !slices.Equal(nested, sortedPair(a, b)) {
+			t.Errorf("the doc the Hook created as a service of mai was judged with %v, want mai's own list [%s %s]", nested, a, b)
+		}
+		if got := w.list(ctx, tx); !slices.Equal(got, []string{a}) {
+			t.Errorf("lan's list after the Hook's write is %v, want [%s]", got, a)
+		}
+	})
+}
+
 // docOfHook is a seat Hook that asks, while armed, for a doc to be created as the actor of the write: the doc is judged after the seat is
 // stored and before the seat's own operation returns, which is where a list kept from before the write would be read.
 func docOfHook(armed *bool) model.Hook {
