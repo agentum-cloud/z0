@@ -37,6 +37,12 @@ every commit. It prints that no test ran but the preflight and never replaces `-
 (`go test -run '^$'`, which builds every test and runs none) in the root module and in every nested module. It runs no test, no linter and no
 PostgreSQL, so it is quick, and it catches a changed signature that breaks a caller in another module. Run it after a story's own tests and
 before `bin/check --fast`; it never replaces either.
+`bin/check --web` is the gate of the browser package `contrib/ui/web` and nothing else: no Go, no PostgreSQL, no queue, about half a minute.
+It runs `pnpm run web` (the TypeScript check, oxlint, ESLint with the local `z0` rules, dependency-cruiser, knip, jscpd and the Vitest
+tests), then builds the app twice into two temporary folders and compares them byte for byte (the build must be reproducible), then
+checks that every production dependency is under MIT, ISC, Apache-2.0, BSD-2-Clause, BSD-3-Clause or 0BSD. The full `bin/check` runs it
+as a step (after the licences) when `contrib/ui/web/node_modules` exists or `Z0_WEB=1` is set (CI sets it, and a missing `node_modules` then fails); a
+machine that never ran `pnpm install --frozen-lockfile` in that folder skips it. `--fast` and `--static` never run it.
 
 ## The scanners
 
