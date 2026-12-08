@@ -21,5 +21,8 @@
   ]}},
   {"name": "signing_key", "resource": "signing_key", "table": {"hit": "PRIORITY", "outputs": [{"name": "effect", "values": ["deny", "allow"]}], "default": {"effect": "deny"}, "rows": [
     {"key": "module-signs", "when": {"all": [{"field": "$request.internal", "eq": true}, {"field": "$request.handler", "eq": "z0_identity"}, {"field": "$request.action", "in": ["create", "rotate", "retire", "patch"]}]}, "then": {"effect": "allow"}}
+  ]}},
+  {"name": "oauth_client", "resource": "oauth_client", "table": {"hit": "PRIORITY", "outputs": [{"name": "effect", "values": ["deny", "allow"]}], "default": {"effect": "deny"}, "rows": [
+    {"key": "module-deletes-clients", "when": {"all": [{"field": "$request.internal", "eq": true}, {"field": "$request.handler", "eq": "z0_identity"}, {"field": "$request.action", "eq": "delete"}]}, "then": {"effect": "allow"}}
   ]}}
 ]

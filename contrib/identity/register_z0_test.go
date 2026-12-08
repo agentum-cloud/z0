@@ -31,7 +31,7 @@ type regRig struct {
 // clientRows are the rows of oauth_client for each mode.
 var clientRows = map[any]string{
 	"open":   rowsTable("", allowAllRow),
-	"person": rowsTable("", `{"key":"person","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}`),
+	"person": rowsTable("", `{"key":"person","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}`, moduleDeletesClients),
 }
 
 func newRegRig(t *testing.T, on bool, rate, maxClients int) *regRig {
@@ -48,14 +48,14 @@ func newRegRig(t *testing.T, on bool, rate, maxClients int) *regRig {
 	m.SetRegistration(on, rate, maxClients)
 	r := &regRig{pool: pool, m: m}
 	app, err := z0.New(m.Resources(), append(append(m.Options(), z0.WithPool(pool), z0.WithAuth(resource, withOwner(m.Verify), m.Issuer())),
-		ownSeed(tableOf("oauth_grant", "", moduleEndsGrants), tableOf("oauth_client", ""))...)...)
+		ownSeed(tableOf("oauth_grant", "", moduleEndsGrants), tableOf("oauth_client", "", moduleDeletesClients))...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	r.mode.sync = func() {
 		tb, ok := clientRows[r.mode.Load()]
 		if !ok {
-			tb = rowsTable("")
+			tb = rowsTable("", moduleDeletesClients)
 		}
 		setTable(t, r.srv.URL, "oauth_client", tb)
 	}
@@ -93,7 +93,7 @@ func newSeededRegRig(t *testing.T, rate, maxClients int, row string, more ...str
 		more = append(more, tableOf("signing_key", "", moduleSigns(moduleKeys)))
 	}
 	seed := `[{"name":"registration","resource":"oauth_client","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},` +
-		`{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[` + row + `]}}` + strings.Join(append([]string{""}, more...), ",") + `]`
+		`{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[` + row + `,` + moduleDeletesClients + `]}}` + strings.Join(append([]string{""}, more...), ",") + `]`
 	app, err := z0.New(m.Resources(), append(m.Options(), z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer()), z0.WithSeed([]byte(seed)))...)
 	if err != nil {
 		t.Fatal(err)

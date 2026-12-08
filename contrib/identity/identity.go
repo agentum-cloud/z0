@@ -194,11 +194,12 @@ func (m *Module) needs() []z0.Need {
 		return nil // the grants are the provider's
 	}
 	return []z0.Need{
-		{Resource: "oauth_grant", Op: z0.OpDelete}, // RevokeGrant: the operator or the host ends a grant, no end user acting
-		{Resource: "signing_key", Op: z0.OpCreate}, // AddNextKey
-		{Resource: "signing_key", Op: "rotate"},    // Rotate
-		{Resource: "signing_key", Op: "retire"},    // the retire of the active key that the Hook of a rotate queues
-		{Resource: "signing_key", Op: z0.OpPatch},  // Rewrap: the sealed key sealed again under the current key encryption key
+		{Resource: "oauth_grant", Op: z0.OpDelete},  // RevokeGrant: the operator or the host ends a grant, no end user acting
+		{Resource: "oauth_client", Op: z0.OpDelete}, // a registration that makes room, and Prune: a registered client nobody holds a consent for goes
+		{Resource: "signing_key", Op: z0.OpCreate},  // AddNextKey
+		{Resource: "signing_key", Op: "rotate"},     // Rotate
+		{Resource: "signing_key", Op: "retire"},     // the retire of the active key that the Hook of a rotate queues
+		{Resource: "signing_key", Op: z0.OpPatch},   // Rewrap: the sealed key sealed again under the current key encryption key
 	}
 }
 

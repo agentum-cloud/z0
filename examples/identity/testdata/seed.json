@@ -147,6 +147,28 @@
               }
             ]
           }
+        },
+        {
+          "key": "module-deletes-clients",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.internal",
+                "eq": true
+              },
+              {
+                "field": "$request.handler",
+                "eq": "z0_identity"
+              },
+              {
+                "field": "$request.action",
+                "eq": "delete"
+              }
+            ]
+          }
         }
       ]
     }

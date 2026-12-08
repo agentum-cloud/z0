@@ -72,11 +72,20 @@ var (
 // revocation of a grant, no end user acting, is the module's own delete; a provider's start refuses to run without it.
 const moduleEndsGrants = `{"key":"module-ends-grants","when":{"all":[{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
 
+// moduleDeletesClients is the row the app writes for the module's own delete of a registered client (a registration that makes room, Prune): the
+// start of a provider's app refuses to run without one.
+const moduleDeletesClients = `{"key":"module-deletes-clients","when":{"all":[{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
+
 // ownSeed seeds the tables of the module's user and api_key, and extra: the seed of an app whose module is no provider (it has no oauth_grant).
-// An extra table of oauth_grant makes the app a provider's: the module's row of the signing keys is added when extra has no table of them.
+// An extra table of oauth_grant makes the app a provider's: the module's rows of the signing keys and of the clients are added when extra has no
+// table of them.
 func ownSeed(extra ...string) []z0.Option {
-	if tabled(extra, "oauth_grant") && !tabled(extra, "signing_key") {
-		extra = append(extra, tableOf("signing_key", "", moduleSigns(moduleKeys)))
+	if tabled(extra, "oauth_grant") {
+		for res, row := range map[string]string{"signing_key": moduleSigns(moduleKeys), "oauth_client": moduleDeletesClients} {
+			if !tabled(extra, res) {
+				extra = append(extra, tableOf(res, "", row))
+			}
+		}
 	}
 	return seedOf(append([]string{userTable, keyTable}, extra...)...)
 }
@@ -98,7 +107,7 @@ const moduleKeys = `"create","rotate","retire","patch"`
 // providerSeed is ownSeed for the app of a provider: a table of oauth_grant and one of signing_key are the module's row alone when extra has none
 // (the start refuses a provider's app without those rows).
 func providerSeed(extra ...string) []z0.Option {
-	for res, row := range map[string]string{"oauth_grant": moduleEndsGrants, "signing_key": moduleSigns(moduleKeys)} {
+	for res, row := range map[string]string{"oauth_grant": moduleEndsGrants, "signing_key": moduleSigns(moduleKeys), "oauth_client": moduleDeletesClients} {
 		if !tabled(extra, res) {
 			extra = append(extra, tableOf(res, "", row))
 		}

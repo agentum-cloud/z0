@@ -85,15 +85,24 @@ func (OAuthClient) Fields() []z0.Field {
 	}
 }
 
-// Hook completes a client and refuses a bad one. It runs for the writes of the API: the module reads clients, it never writes them.
+// Hook completes a client and refuses a bad one. It runs for the writes of the API, and for the two writes the module makes through the engine
+// (a registration, which the context key registeringKey marks, and a delete of an unused registered client, as the module): a delete ends every
+// live grant of the client (endGrantsOfClient).
 func (o OAuthClient) Hook() z0.Hook {
-	return func(_ context.Context, req z0.Request, rec map[string]any) error {
+	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
 		switch req.Op {
 		case z0.OpRestore:
 			return errors.New("a client that was deleted is not restored")
+		case z0.OpDelete:
+			id, _ := req.Old["client_id"].(string)
+			return endGrantsOfClient(ctx, id)
 		case z0.OpCreate, z0.OpUpdate, z0.OpPatch:
 		default:
 			return nil
+		}
+		regID, registering := ctx.Value(registeringKey{}).(string)
+		if registering && (req.Op != z0.OpCreate || regID == "" || !same(rec["client_id"], regID) || !same(rec["source"], sourceDynamic)) {
+			return errors.New("a registration makes the one dynamic client it was given")
 		}
 		create := req.Op == z0.OpCreate
 		// the way a client authenticates never flips (confidential or public): PKCE may be off only for a confidential client, so a client that
@@ -103,7 +112,10 @@ func (o OAuthClient) Hook() z0.Hook {
 				return errors.New("the member " + f + " of a client does not change")
 			}
 		}
-		if create {
+		switch {
+		case registering: // POST /register: the module chose the id and the source, the requester owns nothing (a visitor: no actor)
+			rec["owner"] = req.Actor
+		case create:
 			rec["client_id"], rec["owner"] = randomID(24), req.Actor
 			rec["source"] = sourceAPI // whatever the body says: static is the operator's alone (z0identity), dynamic is made by POST /register
 		}
@@ -161,6 +173,53 @@ func (o OAuthClient) Hook() z0.Hook {
 			return z0.FieldError{Field: "/token_endpoint_auth_method", Code: "operator_only", Detail: "a client made through the API is public (none, with PKCE): a confidential client is made by the operator with z0identity client add --confidential"}
 		}
 		return nil
+	}
+}
+
+// registeringKey is the context key of a registration (POST /register): its value is the client_id the module made. Only the module sets it,
+// around the Do of insertDynamic, so a request of the API never carries it and its create of a client is still an api client with an id of
+// the engine's choosing.
+type registeringKey struct{}
+
+const grantsPage = 200 // the most the Reader of a Hook lists at once
+
+// endGrantsOfClient asks the Writer of the Hook of a client's delete to delete EVERY live grant of the client (deleted_at NULL: the Reader is raw, so no
+// row of the app hides one from the list). Each is judged as the delete is, with the delete as Outer, so a row of the app that refuses the grant's
+// delete fails the client's delete, loudly, and leaves the client and every grant as they were. The trigger of the grant ends its tokens; the
+// trigger of the client revokes the rest. At most 1000 grants (the writes of one chain): more fails the delete, naming the cap.
+func endGrantsOfClient(ctx context.Context, clientID string) error {
+	if clientID == "" {
+		return nil
+	}
+	rd, w := z0.ReaderFrom(ctx), z0.WriterFrom(ctx)
+	seen := map[string]bool{}
+	var after any
+	for {
+		conds := []z0.Filter{z0.Eq("client_id", clientID)}
+		if after != nil {
+			conds = append(conds, z0.Gte("created_at", after)) // oldest first: the next page starts where this one ended, and the ones seen are skipped
+		}
+		page, err := rd.List("oauth_grant", grantsPage, conds...)
+		if err != nil {
+			return err
+		}
+		fresh := 0
+		for _, g := range page {
+			after = g["created_at"]
+			if id, _ := g["id"].(string); !seen[id] {
+				seen[id] = true
+				fresh++
+				if err := w.Delete("oauth_grant", id); err != nil {
+					return err
+				}
+			}
+		}
+		switch {
+		case len(page) < grantsPage:
+			return nil
+		case fresh == 0:
+			return errors.New("the client has more than 200 grants made at one instant: end them first")
+		}
 	}
 }
 

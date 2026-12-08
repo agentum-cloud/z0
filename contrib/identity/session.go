@@ -435,20 +435,11 @@ func (m *Module) Prune(ctx context.Context) (int64, error) {
 		// who registered a client that is gone
 		`DELETE FROM identity.registration WHERE client_id IN (SELECT r.client_id FROM identity.registration r WHERE NOT EXISTS
 			(SELECT 1 FROM public.oauth_clients c WHERE c.client_id = r.client_id AND c.deleted_at IS NULL) LIMIT $1)`,
-		// a registered client nobody holds a consent for, after the time the setting gives (the delete revokes what is left: the trigger)
-		// (a soft delete with a new version, as a z0 delete does it, never removed: the row stays as the record of who the client was)
-		`UPDATE public.oauth_clients SET deleted_at = now(), updated_at = now(), version = version + 1 WHERE id IN (SELECT c.id FROM public.oauth_clients c WHERE c.source = 'dynamic' AND c.deleted_at IS NULL
-			AND c.created_at < now() - make_interval(secs => $2)
-			AND NOT EXISTS (SELECT 1 FROM public.oauth_grants g WHERE g.client_id = c.client_id AND g.revoked_at IS NULL AND g.deleted_at IS NULL) LIMIT $1)`,
 	} {
-		args := []any{pruneBatch}
-		if strings.Contains(q, "$2") {
-			args = append(args, m.reg.dcrUnused.Get(ctx).Seconds())
-		}
 		for {
 			var n int64
 			err := m.serializable(ctx, false, func(tx pgx.Tx) error {
-				tag, e := tx.Exec(ctx, q, args...)
+				tag, e := tx.Exec(ctx, q, pruneBatch)
 				n = tag.RowsAffected()
 				return e
 			})
@@ -466,5 +457,54 @@ func (m *Module) Prune(ctx context.Context) (int64, error) {
 			}
 		}
 	}
-	return total, nil
+	n, err := m.pruneClients(ctx)
+	return total + n, err
+}
+
+// pruneClientsBatch is how many clients one Do of pruneClients deletes: z0 caps the writes of one Do (a thousand, the writes of the Hooks included).
+const pruneClientsBatch = 500
+
+// pruneClients deletes, as the module (z0.AsModule: the Hook, the row of the app for $request.handler = z0_identity, the outbox row of each delete),
+// the registered clients nobody holds a consent for, after the time the setting gives, pruneClientsBatch a Do with the pause of the other
+// statements after a full one, and returns how many. The delete is a soft delete, as any delete of the engine (the row stays as the record of who the
+// client was) and the trigger revokes what tokens are left. A refusal of the rows is an error, logged by z0, and the clients stay. ctx must be one of
+// an app ([App.Context]).
+func (m *Module) pruneClients(ctx context.Context) (int64, error) {
+	var total int64
+	unused := m.reg.dcrUnused.Get(ctx).Seconds()
+	for {
+		var n int
+		err := z0.Do(ctx, z0.AsModule(m.self), func(tx z0.Tx) error {
+			rows, err := tx.SQL().Query(tx.Context(), `SELECT c.id::text FROM public.oauth_clients c WHERE c.source = 'dynamic' AND c.deleted_at IS NULL
+				AND c.created_at < now() - make_interval(secs => $2)
+				AND NOT EXISTS (SELECT 1 FROM public.oauth_grants g WHERE g.client_id = c.client_id AND g.revoked_at IS NULL AND g.deleted_at IS NULL) ORDER BY c.created_at LIMIT $1`,
+				pruneClientsBatch, unused)
+			if err != nil {
+				return err
+			}
+			ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+			if err != nil {
+				return err
+			}
+			n = len(ids)
+			for _, id := range ids {
+				if _, err := tx.Delete("oauth_client", id); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return total, err
+		}
+		total += int64(n)
+		if n < pruneClientsBatch {
+			return total, nil
+		}
+		select {
+		case <-ctx.Done():
+			return total, ctx.Err()
+		case <-time.After(prunePause):
+		}
+	}
 }

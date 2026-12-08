@@ -8,8 +8,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"mime"
 	"net/http"
 	"strings"
@@ -86,23 +88,17 @@ func (m *Module) register(w http.ResponseWriter, r *http.Request) {
 	if f := m.spy.Load(); f != nil {
 		(*f)(z0.Request{Resource: "oauth_client", Op: z0.OpCreate, New: rec, Actor: who.Actor, Kind: who.Kind}, who)
 	}
-	switch err := z0.Allowed(ctx, z0.Request{Resource: "oauth_client", Op: z0.OpCreate, New: rec}, who); {
-	case err == nil:
-	case errors.Is(err, z0.ErrForbidden):
+	issued, err := m.insertDynamic(ctx, who, keyOf("register", m.addr(r)), rec, rm)
+	switch {
+	case errors.Is(err, z0.ErrForbidden), errors.Is(err, z0.ErrNotFound): // the rows of oauth_client refuse the create (or hide what it made): the same answer
 		registerError(w, http.StatusForbidden, "access_denied", "the policy does not let this caller register a client")
 		return
-	default:
-		slog.Warn("identity: the registration question failed, so the answer is no", "error", err)
-		registerError(w, http.StatusForbidden, "access_denied", "the policy could not be asked")
-		return
-	}
-	issued, err := m.insertDynamic(ctx, who, keyOf("register", m.addr(r)), rec, rm)
-	if errors.Is(err, errRegistrationFull) || errors.Is(err, errRegistrationAddress) {
+	case errors.Is(err, errRegistrationFull), errors.Is(err, errRegistrationAddress):
 		w.Header().Set("Retry-After", "3600") // room comes only when a consent is withdrawn, at no time a setting knows: an hour, a guess
 		registerError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "the server keeps as many registered clients as it may")
 		return
-	}
-	if err != nil {
+	case err != nil:
+		slog.Warn("identity: the registration failed", "error", err)
 		registerError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "try again later")
 		return
 	}
@@ -127,63 +123,84 @@ var (
 
 // evictUnused deletes the oldest registered client that nobody holds a consent for (of the requester when one is named, else of all): a flood of
 // registrations nobody uses is pruned after unused_ttl, but must not keep a new registration out until then. A client with a live grant is never deleted.
-// The delete revokes what is left (the trigger). It reports whether a client went. SERIALIZABLE: a consent that races the delete aborts one of them.
-func evictUnused(ctx context.Context, tx pgx.Tx, requester string) (bool, error) {
-	tag, err := tx.Exec(ctx, `DELETE FROM public.oauth_clients WHERE id = (SELECT c.id FROM public.oauth_clients c LEFT JOIN identity.registration r ON r.client_id = c.client_id
-		WHERE c.source = 'dynamic' AND c.deleted_at IS NULL AND ($1 = '' OR r.requester = $1)
-		AND NOT EXISTS (SELECT 1 FROM public.oauth_grants g WHERE g.client_id = c.client_id AND g.revoked_at IS NULL AND g.deleted_at IS NULL)
-		ORDER BY c.created_at LIMIT 1 FOR UPDATE OF c SKIP LOCKED)`, requester)
-	return tag.RowsAffected() == 1, err
+// The module deletes it (z0.AsModule: the Hook, the row of the app for $request.handler = z0_identity, the outbox row; a soft delete, as any delete of
+// the engine, so the counts of the limits, which look at the rows not deleted, see it gone); the trigger revokes the tokens that are left. It reports
+// whether a client went. SERIALIZABLE: a consent that races the delete aborts one of them.
+func (m *Module) evictUnused(ctx context.Context, requester string) (gone bool, err error) {
+	err = z0.Do(ctx, z0.AsModule(m.self), func(tx z0.Tx) error {
+		gone = false
+		var id string
+		switch err := tx.SQL().QueryRow(tx.Context(), `SELECT c.id::text FROM public.oauth_clients c LEFT JOIN identity.registration r ON r.client_id = c.client_id
+			WHERE c.source = 'dynamic' AND c.deleted_at IS NULL AND ($1 = '' OR r.requester = $1)
+			AND NOT EXISTS (SELECT 1 FROM public.oauth_grants g WHERE g.client_id = c.client_id AND g.revoked_at IS NULL AND g.deleted_at IS NULL)
+			ORDER BY c.created_at LIMIT 1 FOR UPDATE OF c SKIP LOCKED`, requester).Scan(&id); {
+		case errors.Is(err, pgx.ErrNoRows):
+			return nil
+		case err != nil:
+			return err
+		}
+		if _, err := tx.Delete("oauth_client", id); err != nil {
+			return err
+		}
+		gone = true
+		return nil
+	})
+	return gone, err
 }
 
-// insertDynamic writes the client the way the module writes a grant: by SQL, after the policy said yes. The ghost fields record who asked.
+// noRoom is what the run of insertDynamic returns, to be undone, when the client it made is one too many: the one to make room by deleting
+// is the requester's own (the limit of one address) or any (the limit of all).
+type noRoom struct{ requester string }
+
+func (noRoom) Error() string { return "identity: no room for the registration" }
+
+// insertDynamic makes the registered client as the caller, who (z0.As: a visitor): ONE z0.Do creates it through the engine, so the rows of
+// oauth_client judge the record that would be written, the Hook completes it (registeringKey tells it the id and the source are the module's) and the
+// outbox row is left, and the registration row of who asked (the limits count by it) is written in the same transaction. The limits are counted
+// after the create, in the same transaction, the new client included: past one, the run is undone (noRoom) and the module deletes the oldest unused
+// client of the requester (the limit of one address: it never makes room by deleting another address's) or of all (evictUnused, another Do, as the
+// module), then tries again; one that finds nothing to delete is errRegistrationAddress or errRegistrationFull. A refusal of the rows is the error
+// z0.ErrForbidden, before anything is deleted.
 func (m *Module) insertDynamic(ctx context.Context, who z0.Principal, requester string, rec map[string]any, rm regMeta) (issued int64, err error) {
-	rj, _ := json.Marshal(rm.redirects)
-	var owner *string
-	if o, _ := rec["owner"].(string); o != "" {
-		owner = &o
+	body := maps.Clone(rec)
+	if rm.idAlg == "" {
+		delete(body, "id_token_alg") // none: the module signs with RS256
 	}
-	var by, kind *string // a visitor has neither: NULL
-	if who.Actor != "" {
-		by = &who.Actor
-	}
-	if who.Kind != "" {
-		k := string(who.Kind)
-		kind = &k
-	}
-	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
-		var n, mine int
-		if err := tx.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE r.requester = $1) FROM oauth_clients c LEFT JOIN identity.registration r ON r.client_id = c.client_id
-			WHERE c.source = 'dynamic' AND c.deleted_at IS NULL`, requester).Scan(&n, &mine); err != nil {
-			return err
-		}
-		if mine >= int(m.reg.dcrPerAddr.Get(ctx)) { // the address's own oldest unused one goes: it never makes room by deleting another address's
-			gone, err := evictUnused(ctx, tx, requester)
-			if err != nil {
+	perAddr, most := int(m.reg.dcrPerAddr.Get(ctx)), int(m.reg.dcrMax.Get(ctx))
+	for range 4 {
+		err = z0.Do(context.WithValue(ctx, registeringKey{}, rec["client_id"]), z0.As(who), func(tx z0.Tx) error {
+			if _, err := tx.SQL().Exec(tx.Context(), `INSERT INTO identity.registration (client_id, requester) VALUES ($1, $2)`, rec["client_id"], requester); err != nil {
 				return err
 			}
-			if !gone {
-				return errRegistrationAddress
-			}
-			n--
-		}
-		if n >= int(m.reg.dcrMax.Get(ctx)) {
-			gone, err := evictUnused(ctx, tx, "")
-			if err != nil {
+			if _, err := tx.Create("oauth_client", maps.Clone(body)); err != nil {
 				return err
 			}
-			if !gone {
-				return errRegistrationFull
+			var n, mine int
+			if err := tx.SQL().QueryRow(tx.Context(), `SELECT count(*), count(*) FILTER (WHERE r.requester = $1) FROM oauth_clients c LEFT JOIN identity.registration r ON r.client_id = c.client_id
+				WHERE c.source = 'dynamic' AND c.deleted_at IS NULL`, requester).Scan(&n, &mine); err != nil {
+				return err
 			}
+			switch { // the new client is counted: past the limit, not at it
+			case mine > perAddr:
+				return &noRoom{requester}
+			case n > most:
+				return &noRoom{""}
+			}
+			return tx.SQL().QueryRow(tx.Context(), `SELECT extract(epoch FROM created_at)::bigint FROM oauth_clients WHERE client_id = $1`, rec["client_id"]).Scan(&issued)
+		})
+		var full *noRoom
+		if !errors.As(err, &full) {
+			return issued, err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO identity.registration (client_id, requester) VALUES ($1, $2)`, rec["client_id"], requester); err != nil {
-			return err
+		gone, e := m.evictUnused(ctx, full.requester)
+		switch {
+		case e != nil: // the module's own delete, refused or failed: not the caller's refusal (z0 logged it)
+			return 0, fmt.Errorf("identity: making room for a registration: %v", e)
+		case !gone && full.requester != "":
+			return 0, errRegistrationAddress
+		case !gone:
+			return 0, errRegistrationFull
 		}
-		return tx.QueryRow(ctx, `INSERT INTO oauth_clients (id, version, created_at, updated_at, created_by, updated_by, client_id, name, redirect_uris, allowed_scopes,
-			kind_ceiling, token_endpoint_auth_method, pkce_required, trusted, source, owner,
-			ceiling_set_by_kind, ceiling_set_by_actor, trusted_set_by_kind, trusted_set_by_actor, pkce_set_by_kind, pkce_set_by_actor, id_token_alg, post_logout_redirect_uris)
-			VALUES (gen_random_uuid(), 1, now(), now(), $1, $1, $2, $3, $4::jsonb, $5, 'agent', 'none', true, false, 'dynamic', $6, $7, $1, $7, $1, $7, $1, NULLIF($8, ''), $9::jsonb) RETURNING extract(epoch FROM created_at)::bigint`,
-			by, rec["client_id"], rm.name, string(rj), strings.Join(rm.scopes, " "), owner, kind, rm.idAlg, jsonList(rm.postLogout)).Scan(&issued)
-	})
-	return issued, err
+	}
+	return 0, errRegistrationFull // others took the room as fast as it was made
 }
