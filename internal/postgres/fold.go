@@ -5,9 +5,13 @@ package postgres
 
 import (
 	"context"
+	"crypto/rand"
+	"errors"
 	"fmt"
+	mrand "math/rand/v2"
 	"strconv"
 	"sync/atomic"
+	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -26,8 +30,8 @@ func foldBatch() int {
 // there before the column was, which no write has touched. The prefix search is served after it, so a row is never missing from an answer
 // because its text was never folded. It writes only the folded column (not the version, not updated_at), a batch of rows to a
 // transaction, and is run again by every start, which finds nothing to do once it has run: a value always has a folded text (an empty
-// one when the Fold gives nothing), so the rows it leaves are the rows it has not reached. Replicas that start together take different
-// rows (a row another holds is skipped), and one that writes the same text twice does no harm.
+// one when the Fold gives nothing), so the rows it leaves are the rows it has not reached. Replicas that start together begin at different
+// ids, and one that writes the same text twice does no harm.
 func (s *Store) BackfillFolds(ctx context.Context) error { return s.fold(ctx, "", false) }
 
 // RefoldFolds writes again the folded text of every row of the resource named, the rows that hold a folded text already included: for an app
@@ -39,7 +43,27 @@ func (s *Store) RefoldFolds(ctx context.Context, resource string) error {
 	return s.fold(ctx, resource, true)
 }
 
-func (s *Store) fold(ctx context.Context, only string, all bool) error {
+// fold walks the tables. Another replica that folds the same rows makes a batch lose to it (40001: the scans of the two read the same range
+// of rows, which SERIALIZABLE counts as a conflict whoever starts where), and the winner's rows are done for the loser: so the walk is run
+// again, after a pause, until it has no conflict, up to foldAttempts times.
+func (s *Store) fold(ctx context.Context, only string, all bool) (err error) {
+	for attempt := 0; attempt < foldAttempts; attempt++ {
+		if err = s.foldTables(ctx, only, all); !errors.Is(err, model.ErrContention) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Duration(100+mrand.IntN(300)) * time.Millisecond):
+		}
+	}
+	return err
+}
+
+// foldAttempts is how many times a walk that loses to another replica is run again.
+const foldAttempts = 60
+
+func (s *Store) foldTables(ctx context.Context, only string, all bool) error {
 	for _, t := range s.tables {
 		if only != "" && t.r.Name != only {
 			continue
@@ -55,8 +79,25 @@ func (s *Store) fold(ctx context.Context, only string, all bool) error {
 	return nil
 }
 
-// foldField walks the rows of the table by id, a batch to a transaction: each batch costs its own rows, not the rows done before it.
+// foldField walks the rows of the table by id, a batch to a transaction: each batch costs its own rows, not the rows done before it. The
+// walk starts at a random id and wraps round, so replicas that start together mostly write different rows (it does not stop their batches
+// from conflicting: fold runs the walk again for that).
 func (s *Store) foldField(ctx context.Context, t *table, f model.Field, all bool) error {
+	var start, top [16]byte
+	if _, err := rand.Read(start[:]); err != nil {
+		return err
+	}
+	for i := range top {
+		top[i] = 0xff
+	}
+	if err := s.foldRange(ctx, t, f, all, start, top); err != nil {
+		return err
+	}
+	return s.foldRange(ctx, t, f, all, [16]byte{}, start)
+}
+
+// foldRange folds the rows with an id after after and up to upTo (a uuid of zeros is no record's).
+func (s *Store) foldRange(ctx context.Context, t *table, f model.Field, all bool, after, upTo [16]byte) error {
 	fold := t.r.FoldOf()
 	col, folded := `"`+f.Name+`"`, `"`+f.Name+model.FoldSuffix+`"`
 	todo, changed := ` AND `+folded+` IS NULL`, ``
@@ -64,12 +105,12 @@ func (s *Store) foldField(ctx context.Context, t *table, f model.Field, all bool
 		todo, changed = ``, ` AND t.`+folded+` IS DISTINCT FROM v.f`
 	}
 	n := foldBatch()
-	var last [16]byte // the first id of a batch is after it: a uuid of zeros is no record's
+	last := after
 	for done := false; !done; {
 		next := last
 		err := s.Do(ctx, func(tx model.Tx) error {
 			q := tx.(*pgTx).q
-			rows, err := q.Query(ctx, `SELECT "id", `+col+` FROM `+t.name+` WHERE `+col+` IS NOT NULL`+todo+` AND "id" > $1 ORDER BY "id" LIMIT `+strconv.Itoa(n)+` FOR UPDATE SKIP LOCKED`, last)
+			rows, err := q.Query(ctx, `SELECT "id", `+col+` FROM `+t.name+` WHERE `+col+` IS NOT NULL`+todo+` AND "id" > $1 AND "id" <= $2 ORDER BY "id" LIMIT `+strconv.Itoa(n), last, upTo)
 			if err != nil {
 				return err
 			}
