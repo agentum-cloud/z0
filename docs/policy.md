@@ -165,8 +165,8 @@ row whose condition reads a hidden field offers as if the field were empty.
 The `patch` control of a hypermedia document also says which fields the person may change: `writable` ([hypermedia.md](hypermedia.md#6-controls)),
 the fields a patch body may name (not a generated, immutable, hook-set, digest or strict field, nor a hint), in the order of the schema,
 that a true allow row of the patch gives and the get shows (a row that lists no `fields` gives every one). It comes from the one
-evaluation of the probe: no extra rule call, and at most one read per distinct limiting-row or mask condition that reads data, per record,
-through the memo of the probe. It is a hint, never a permission: the patch is judged again, so a deny row, a row that reads `$new` or a
+evaluation of the probe: no extra rule call, and at most one read per distinct limiting-row or mask condition that reads data, per record.
+It is a hint, never a permission: the patch is judged again, so a deny row, a row that reads `$new` or a
 hook can still refuse a listed field, and a field the list leaves out passes when nothing refuses it. The member is absent only when
 nothing limits a field: a true allow row of the patch and one of the get list no `fields`, and the mask hides nothing on the record
 (beside a mask that hides a field the member is a list, never absent). It is `[]` when the probe has no verdict (a row that cannot be

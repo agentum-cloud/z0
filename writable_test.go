@@ -371,12 +371,12 @@ func TestWritableOfAVisitor(t *testing.T) {
 	})
 }
 
-// selects counts the SELECT statements a pool sends: the reads of the document of a get and of the probe of its controls. A pgx tracer, so
+// selects counts the SELECT (and WITH) statements a pool sends: the reads of the document of a get and of the probe of its controls. A pgx tracer, so
 // that the count needs no seam in the app (the memory store has no statements: the memo it tests is the engine's, above both stores).
 type selects struct{ n *atomic.Int64 }
 
 func (s selects) count(sql string) {
-	if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(sql)), "SELECT") {
+	if q := strings.ToUpper(strings.TrimSpace(sql)); strings.HasPrefix(q, "SELECT") || strings.HasPrefix(q, "WITH") { // a path is a recursive WITH
 		s.n.Add(1)
 	}
 }
@@ -420,6 +420,63 @@ func TestWritableReadsThroughTheMemo(t *testing.T) {
 		with, names := run(`["title"]`, `["rank"]`, `["amount"]`)
 		if with != without+1 || !slices.Equal(names, []string{"title", "rank"}) {
 			t.Errorf("reads of a get: %d without fields, %d with (want one more); list %v, want [title rank]", without, with, names)
+		}
+	})
+}
+
+// Wnode has a self edge, for a `path` input.
+type Wnode struct{ Schema }
+
+func (Wnode) Fields() []Field {
+	return []Field{String("title").MaxLen(20), String("note").MaxLen(20).Default(""), Int("amount"), Int("rank").Default(0).Filter(), String("memo").MaxLen(20).Optional()}
+}
+func (Wnode) Edges() []Edge { return []Edge{To("parent", Wnode{}).Optional()} }
+
+// A mask condition that reads a list (a `values` or a `path` input) is read once for a record, however many fields it masks: the get
+// shows only the title when no row frees it, and the one free row's condition covers four more fields, and the probe of the patch asks
+// it for each of them and for the rows that give fields. The patch control costs one read more than the get without it.
+func TestWritableReadsAListOnce(t *testing.T) {
+	onPostgres(t, func(t *testing.T, _ appMaker) {
+		for _, c := range []struct{ name, input, cond string }{
+			{"values", `{"name":"v","value":{"values":{"resource":"wnode","field":"id","where":{"field":"rank","eq":{"ref":"$record.rank"}}}}}`, `{"field":"id","in":{"ref":"$input.v"}}`},
+			{"path", `{"name":"v","value":{"path":{"resource":"wnode","edge":"parent_id","from":{"ref":"$record.parent_id"}}}}`, `{"field":"parent_id","in":{"ref":"$input.v"}}`},
+		} {
+			run := func(patchRow bool) int64 {
+				var n atomic.Int64
+				mk := func(t *testing.T, s []Interface, o ...Option) (*App, *httptest.Server) {
+					return postgresAppWith(t, func(cfg *pgxpool.Config) { cfg.ConnConfig.Tracer = selects{&n} }, s, o...)
+				}
+				rows := []string{wRow("read-t", "allow", readA, `["title"]`), wRow("read", "allow", readA, "", c.cond)}
+				if patchRow {
+					rows = append(rows, wRow("edit", "allow", patchA, ""))
+				}
+				table := strings.NewReplacer(`"wslips"`, `"wnodes"`, `"wslip"`, `"wnode"`).Replace(wTable)
+				seed := strings.Replace(table, `"table":{`, `"table":{"inputs":[`+c.input+`],`, 1) + strings.Join(rows, ",") + `]}}]`
+				_, ts := mk(t, []Interface{Wnode{}}, WithSeed([]byte(seed)))
+				post := func(body string) string {
+					code, _, out := hdo(t, "POST", ts.URL+"/wnodes", body)
+					var rec struct{ ID string }
+					if err := json.Unmarshal([]byte(out), &rec); code != 201 || err != nil {
+						t.Fatalf("%s: create: %d %s", c.name, code, out)
+					}
+					return rec.ID
+				}
+				parent := post(wBody)
+				id := post(`{"title":"t","note":"n","amount":50,"rank":1,"parent_id":"` + parent + `"}`)
+				n.Store(0)
+				code, _, out := hdo(t, "GET", ts.URL+"/wnodes/"+id, "", "Accept", "application/vnd.z0+json")
+				if code != 200 {
+					t.Fatalf("%s: get: %d %s", c.name, code, out)
+				}
+				if present, _, _ := patchControl(t, out); present != patchRow {
+					t.Fatalf("%s: patch control offered %v, want %v: %s", c.name, present, patchRow, out)
+				}
+				return n.Load()
+			}
+			without, with := run(false), run(true)
+			if with != without+1 {
+				t.Errorf("%s: reads of a get: %d without the patch row, %d with (want one more)", c.name, without, with)
+			}
 		}
 	})
 }
