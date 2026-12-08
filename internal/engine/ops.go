@@ -255,8 +255,8 @@ func done(rec model.Record, err error) (model.Record, bool, error) {
 
 // OpCreate stamps rec as new, runs the hook on it, asks the rule with the result (there is no old record) and commits it.
 func OpCreate(ctx context.Context, tx model.Tx, r model.Resource, rec model.Record, by model.Stamp) (model.Record, error) {
-	holder := model.HolderFrom(ctx) // the value of a Digest field goes to the holder of the REST row, and to nothing the engine calls
-	ctx = model.WithoutHolder(begin(ctx, by))
+	holder := model.HolderFrom(ctx)                        // the value of a Digest field goes to the holder of the REST row, and to nothing the engine calls
+	ctx = withTargets(model.WithoutHolder(begin(ctx, by))) // the fill and checkTargets read each target once
 	if holder != nil {
 		holder.Reset() // each attempt of a retried write starts with no value
 	}
@@ -278,6 +278,9 @@ func OpCreate(ctx context.Context, tx model.Tx, r model.Resource, rec model.Reco
 		if rec, made, err = mint(r, d, rec, model.ActorFrom(ctx), holder); err != nil {
 			return nil, err
 		}
+	}
+	if err := fillPartition(ctx, tx, r, rec); err != nil { // after the hook, which may give the column or a parent; before the judge, which asks about the record with its partition
+		return nil, err
 	}
 	req.New = rec
 	sc, shown, err := scopeMask(ctx, tx, r, req)

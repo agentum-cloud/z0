@@ -111,7 +111,7 @@ func normalize(r model.Resource, rec model.Record) {
 func PrepareCreate(r model.Resource, rec model.Record) error {
 	chosen, has := rec["id"]
 	id, ok := model.ClientID(chosen)
-	err := prepare(r, rec, false, func(f model.Field) bool { return f.HookSet || serverSet(f) }) // the hook gives these their value: checked after it; z0 makes a digest and its hint (checkGenerated refuses a body that names them)
+	err := prepare(r, rec, false, func(f model.Field) bool { return f.HookSet || serverSet(f) || unsentPartition(r, rec, f) }) // the hook gives these their value: checked after it; z0 makes a digest and its hint (checkGenerated refuses a body that names them), and the partition column the create does not name (the fill gives it a value, or refuses)
 	if !has {
 		return err
 	}
@@ -184,14 +184,20 @@ func sameValue(f model.Field, a, b any) bool {
 func PrepareReplace(r model.Resource, rec model.Record) error {
 	return prepare(r, rec, false, func(f model.Field) bool {
 		_, sent := rec[f.Name]
-		return (f.Secret || f.HookSet) && !sent || serverSet(f)
+		return (f.Secret || f.HookSet) && !sent || serverSet(f) || unsentPartition(r, rec, f)
 	})
+}
+
+// unsentPartition says f is the partition column of r and rec leaves it out: a create gets it from the fill, a replace keeps the stored one.
+func unsentPartition(r model.Resource, rec model.Record, f model.Field) bool {
+	_, sent := rec[f.Name]
+	return !sent && f.Name == r.PartitionColumn()
 }
 
 // keepSecrets is rec with each Secret or HookSet field it leaves out, and each Generated field, set as old has it.
 func keepSecrets(r model.Resource, old, rec model.Record) model.Record {
 	for _, f := range r.Fields {
-		if _, sent := rec[f.Name]; (f.Secret || f.HookSet || f.Hint != "") && !sent || f.Generated {
+		if _, sent := rec[f.Name]; (f.Secret || f.HookSet || f.Hint != "" || f.Name == r.PartitionColumn()) && !sent || f.Generated {
 			if v, ok := old[f.Name]; ok {
 				rec[f.Name] = v
 			} else if f.Generated {
