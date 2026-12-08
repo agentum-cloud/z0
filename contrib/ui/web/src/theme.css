@@ -9,6 +9,9 @@
   /* Nor do Tailwind's radii, shadows and fonts (`shadow-lg` is a literal colour): the theme names the ones it owns below. */
   --radius-*: initial;
   --shadow-*: initial;
+  --drop-shadow-*: initial;
+  --inset-shadow-*: initial;
+  --text-shadow-*: initial;
   --font-*: initial;
 }
 @theme inline {

@@ -41,6 +41,14 @@ describe('the production CSS', () => {
     expect(css).not.toContain('0000001a') // the colour of Tailwind's shadows
   }, 60_000)
 
+  // The other shadow namespaces of Tailwind (`drop-shadow-lg`, `inset-shadow-sm`, `text-shadow-lg`) carry literal colours as well, and
+  // `ring-offset-2` draws Tailwind's own white. The one hex that may ship is `#0000`, transparent, which the base styles use.
+  it('has no drop, inset or text shadow, and ships no literal colour', async () => {
+    const css = await text('.css')
+    for (const default_ of ['drop-shadow-lg', 'inset-shadow-sm', 'text-shadow-lg']) expect(css).not.toContain(`.${default_}`)
+    expect(css).not.toMatch(/#(?!0000\b)[\da-f]{3,8}\b/i)
+  }, 60_000)
+
   it('reads no class from the lint rule tests (they hold classes with colour literals)', async () => {
     expect(await text('.css')).not.toContain('ff0000')
   }, 60_000)
