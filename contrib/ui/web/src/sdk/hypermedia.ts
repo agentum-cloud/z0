@@ -79,7 +79,7 @@ function isCollection<R extends object>(value: unknown): value is CollectionDoc<
 
 /** The answer of a call as a result: a refusal, a document the guard accepts, or `unreadable`. */
 function settle<T>(response: Response, text: string, isT: (value: unknown) => value is T): Result<T> {
-  if (!response.ok || response.type === 'opaqueredirect') return failure(response, text)
+  if (!response.ok) return failure(response, text) // an opaque redirect has no body: it ends in `unreadable`, which sees it
   let value: unknown
   try {
     value = JSON.parse(text)
