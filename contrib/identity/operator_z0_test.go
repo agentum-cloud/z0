@@ -316,7 +316,7 @@ func TestInitOwnerMakesAUserOnlyInAnEmptyTable(t *testing.T) {
 	ctx := context.Background()
 	signed(t, m, "ann@example.com", "correct horse battery", true)
 	_, created, err := m.ownerLookup(ctx, "bob@example.com")
-	if err == nil || created || !errors.Is(err, errOwnerNotFirst) || !strings.Contains(err.Error(), "no users at all") {
+	if err == nil || created || !errors.Is(err, errOwnerNotFirst) || !strings.Contains(err.Error(), "no users at all") || !strings.Contains(err.Error(), "another owner was created first") {
 		t.Errorf("init --owner with a new address and a user present: %v %v, want errOwnerNotFirst", created, err)
 	}
 	if n := count(t, pool, `SELECT count(*) FROM users`); n != 1 {

@@ -227,8 +227,9 @@ ON CONFLICT DO NOTHING
 RETURNING id`
 
 // errOwnerNotFirst is what `init --owner` returns for an address no user has when users exist already: the first owner is the one user the
-// command makes with no row to judge it, so it makes none after the first; name a user that exists (their address or id).
-var errOwnerNotFirst = errors.New("identity: init --owner makes a user only while there are no users at all; name an existing user by address or id (users are made with z0identity user add, which the rows of the application judge)")
+// command makes with no row to judge it, so it makes none after the first; name a user that exists (their address or id). The loser of two
+// `init --owner` runs at once gets it too (the winner's user exists when it asks again), so it says another owner was created first.
+var errOwnerNotFirst = errors.New("identity: init --owner makes a user only while there are no users at all (another owner was created first, or users exist already); name an existing user by address or id (users are made with z0identity user add, which the rows of the application judge)")
 
 // CreateUser makes a user with no password and returns it. verified true makes the user with a verified address: for an application
 // that already knows it belongs to them (it sent the invitation, an administrator typed it). With false the user is unverified and
