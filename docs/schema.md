@@ -165,6 +165,7 @@ A field is made by its type's function; methods chain and say what it allows. It
 | `Optional()` | a write may leave the field out or null; the column allows NULL |
 | `Unique()` | no two live records have the same value; a write that would make one answers 409. A record that leaves the field out or null holds no value, so two of them do not clash |
 | `Filter()` | a list can be filtered by `?name=value` (an Int, Time, Date or Decimal also by `_gt`, `_gte`, `_lt`, `_lte`; a Ref or an Enum also by `?name_in=a,b,c`); adds an index |
+| `Search()` | on a String that is `Filter()`: a list can be searched by the first letters, `?name_prefix=ngu`; adds a column `name_fold` and its index; see Search below. Experimental |
 | `Sort()` | a list can be sorted by `?sort=name` or `?sort=-name`; adds an index. Only a required Int, Time, Date or Decimal |
 | `HookSet()` | the Hook gives the field its value when a record is created (a key it makes): the body of a create is not held to it before the hook, a body that names it is a 400 `invalid_record` with the code `generated`, and after the hook it is required as any field. Not Optional (the column is NOT NULL), no Default, and the resource has a Hook. Read-only in the OpenAPI document. Experimental |
 | `Default(v)` | the value a create or an update gives the field when the body has none |
@@ -277,7 +278,7 @@ Every text field (String, Text, Email, Phone, URL, Domain, Enum) follows these r
   A `MinLen` above the maximum is an error.
 - Page size: a list page holds `limit` records at most and fewer when they would take over 8 MiB together (always at least
   one), so a page of long texts has fewer than `limit` records; `next` is there all the same.
-- Comparison: text has equality filters only, so no collation is involved.
+- Comparison: text has equality filters only (and, on a `Search()` field, a prefix of its folded text, compared by bytes), so no collation is involved.
 - Normalization: a value is converted to Unicode NFC before it is checked and stored, so `café` typed with one code point or
   with `e` and an accent is one value (409 on a `Unique` field). Filter values, `Default` and `Values` too.
 - Forbidden characters: control characters (U+0000-U+001F and U+007F-U+009F; a String may hold tab, line feed and carriage
@@ -287,6 +288,28 @@ Every text field (String, Text, Email, Phone, URL, Domain, Enum) follows these r
   `例子.广告` and `XN--FSQU00A.xn--4rr70v` are the same value, `xn--fsqu00a.xn--4rr70v`. An Email is checked the same way but
   stored as typed.
 - Database: it must be UTF8; `serve` refuses another encoding.
+
+### Search
+
+`Search()` on a String that is `Filter()` lets a list be searched by the first letters of the field: `?name_prefix=ngu` lists the records
+whose `name` starts with them, in the case and accents the fold ignores. It is an error of the schema on a Secret, an Enum, a Digest or
+a field that is not `Filter()`, and a field cannot be named `name_fold` beside a searched `name`. Experimental.
+
+The table keeps the folded text of the value in a column `name_fold` (text, always NULL-able, last) with an index over the live rows
+(`text_pattern_ops`, so the answer does not depend on the collation of the database). It is written in the transaction of every write of
+the field (the API, a restore, a batch, a Hook, a Writer, `z0.Do`), filled for the rows that were there before at the start of the
+app, and held by no record, event, outbox row, export, cursor or OpenAPI document. A prefix matches the folded text of the value as the
+list shows it: a record that hides the field (a mask) never matches, the page is empty as for a field that is null everywhere, and the
+search control of an actor whose rows show the field on no record offers no prefix on it.
+
+The fold is one function, applied to the value when it is written and to the typed text. It is a function of its text alone. The default
+is no language's: the compatibility decomposition of Unicode, full case folding, the combining marks removed and the composed form, so
+`NGUYỄN`, `Nguyễn` and `nguyen` are one text; a letter that is no base letter plus a mark (`đ`) stays as it is. An app whose language
+needs another rule gives `WithSearchFold(func(string) string)`, with its own table as data: z0 ships the table of no language. After a
+change of the function the stored texts are the old ones until each record is written again. The text is at most 256 bytes (400 above),
+`name_prefix` is given once, may go with `name=` (both hold) and is no filter when it folds to nothing. A page of a search is in the order
+of the list, and a cursor holds the sort key and id of the last record; a write between two pages may repeat a record already given or
+skip one whose text or sort key moved, as in any list.
 
 ### Edges
 

@@ -101,11 +101,11 @@ and as the answer of `delete` (§6).
 ```
 
 `first` is `self` without a cursor; `next` is absent on the last page and its cursor is opaque (valid only for the same filters and sort). A page holds `limit`
-records at most and fewer when they would take over 8 MiB together (at least one); `next` says there are more. The same `first` and
+records at most, fewer over 8 MiB together (at least one); `next` says there are more. The same `first` and
 `next` are in the `Link` header (RFC 8288), `<href>; rel="first"` and `<href>; rel="next"`, of the plain JSON answer too,
 for a client that reads no document; the query keeps its parameters in alphabetical order. Every `_items` entry
-is a record (§3.2) without `_fields`, since the document has them once. An entry's `self` is authoritative: the entry
-is a copy made when the page was read.
+is a record (§3.2) without `_fields`. An entry's `self` is authoritative: the entry
+is a copy.
 
 ### 3.4 Expand
 
@@ -117,10 +117,9 @@ edge (§3.2) in the document of each record returned, under `_embedded`, named f
   "_embedded": { "customer": { "id": "0e5e…", "name": "Ada", "_links": { … }, "_controls": { … } } } }
 ```
 
-The embedded record is an entry of the list of its own resource (§3.3, with no `_embedded`: one hop). The link stays. It
-is there only when the actor can **get** the target: the table of the target's resource is asked once for each edge, as
+The embedded record is an entry of the list of its own resource (§3.3, with no `_embedded`: one hop). The link is there only when the actor can **get** the target: the table of the target's resource is asked once for each edge, as
 for a get. For a record whose edge is empty, or whose target is deleted or hidden from the actor, or for all of them when
-that rule refuses, the member is left out and the answer is the one without `expand`, never an error. At most 4 edges,
+that rule refuses, the member is left out, never an error. At most 4 edges,
 each once; a name that is no edge, a path (`customer.name`), a repeated name and `expand` in plain JSON (which has no
 `_embedded`) are `400` `invalid_query`. The targets count in the 8 MiB
 of a page (§3.3): a page with `expand` holds the first records of the page without it, and `next` continues after the last.
@@ -212,9 +211,9 @@ that changes a record names its version in `if_match` the same way. `Idempotency
 of its field, `sort` (its `options` are the sort keys and the same with `-` in front), `limit` (`minimum` 1, `maximum`
 200, `default` 50), `include_deleted` (`default` false) and, for a resource that has an edge, `expand` (`options` are its edges,
 `list` true, `minItems` 1, `maxItems` 4: a comma list, §3.4). A filter is there for each field the resource declares
-filterable, with ranges (`_gt`, `_gte`, `_lt`, `_lte`) for an `int`, `time`, `date` or `decimal`, and for `created_at` and `updated_at`. A Ref or an Enum filter also has `name_in` (and every resource `id_in`), a field with `list` true, `minItems` 1 and `maxItems` 200: its value is a comma list, `name_in=a,b,c`. The client builds the query string from the values it holds, each as
-`name=value` encoded as `application/x-www-form-urlencoded`; a field without a value is left out, and no name is sent
-twice. The `cursor` is only inside `next`, not a field.
+filterable, with ranges (`_gt`, `_gte`, `_lt`, `_lte`) for an `int`, `time`, `date` or `decimal`, and for `created_at` and `updated_at`. A Ref or an Enum filter also has `name_in` (and every resource `id_in`), a field with `list` true, `minItems` 1 and `maxItems` 200: its value is a comma list. `Search()` adds `name_prefix`: the field starts with the text, case and accents aside
+(at most 256 bytes); it is absent for an actor whose rows hide the field. The client builds the query string from the values it holds, each
+`name=value` as `application/x-www-form-urlencoded`; a field without a value is left out, and no name is sent twice. The `cursor` is only inside `next`, not a field.
 
 ### 6.2 Batch
 
