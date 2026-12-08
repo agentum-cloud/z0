@@ -42,6 +42,17 @@ func (s *Store) ListSQLForTest(ctx context.Context, tx pgx.Tx, resource string, 
 	return r.sql, r.args, err
 }
 
+// WalkPagesForTest is how many pages of the sort index the walk of a list page of several partitions reads at most.
+const WalkPagesForTest = walkPages
+
+// ListStatementsForTest is the page List reads for q inside tx, and every statement it ran with its parameters (a page of a list of
+// several partitions runs one or two).
+func (s *Store) ListStatementsForTest(ctx context.Context, tx pgx.Tx, resource string, q model.Query) ([]model.Record, []string, [][]any, error) {
+	r := &recorder{db: tx}
+	recs, err := (&pgTx{ctx: ctx, s: s, q: r}).List(resource, q)
+	return recs, r.sqls, r.argss, err
+}
+
 // ReadSQLForTest is the statement Aggregate (e an aggregate) or Members (e a list) runs for e.
 func (s *Store) ReadSQLForTest(ctx context.Context, tx pgx.Tx, e *model.Expr) (string, error) {
 	r := &recorder{db: tx}
@@ -57,16 +68,20 @@ func (s *Store) ReadSQLForTest(ctx context.Context, tx pgx.Tx, e *model.Expr) (s
 
 type recorder struct {
 	db
-	sql  string
-	args []any
+	sql   string // the last statement
+	args  []any
+	sqls  []string // every statement
+	argss [][]any
 }
 
 func (r *recorder) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
 	r.sql, r.args = sql, args
+	r.sqls, r.argss = append(r.sqls, sql), append(r.argss, args)
 	return r.db.QueryRow(ctx, sql, args...)
 }
 
 func (r *recorder) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
 	r.sql, r.args = sql, args
+	r.sqls, r.argss = append(r.sqls, sql), append(r.argss, args)
 	return r.db.Query(ctx, sql, args...)
 }

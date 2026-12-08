@@ -379,22 +379,46 @@ func leaf(t *table, alias string, f model.Where, arg func(any) string, inTree bo
 	return col + " " + sql + " " + rhs, nil
 }
 
+// walkPages is how many pages of the sort index the first read of a list page of several partitions takes at most (the rows the index
+// returns, whether the list holds them or not): 20 pages are 1,000 rows of the index for a page of 50, a few milliseconds.
+const walkPages = 20
+
+// List reads a page. The page of a list of several partitions is read in at most two statements: first the walk, the plain query over the
+// first walkPages pages of the sort index (it reads those rows and no more, however few of them the list holds), which is the answer when it
+// fills the page: uniform data costs what the plain query costs. A short page of the walk is read again, from the same cursor, as one index
+// scan for each partition, merged (at most a page of rows of each). Two round trips, not one statement that tests the walk first: the second
+// runs only after a short walk, and when that walk ended the table it reads fewer rows than the walk did. So a page reads at most walkPages
+// pages of the sort index plus a page of each partition: never the table.
 func (tx *pgTx) List(resource string, q model.Query) ([]model.Record, error) {
 	t, err := tx.s.table(resource)
 	if err != nil {
 		return nil, err
 	}
+	by, several := t.partitionList(q)
+	if !several {
+		return tx.page(t, q, nil, 0)
+	}
+	recs, err := tx.page(t, q, nil, walkPages*max(q.Limit, 1))
+	if err != nil || len(recs) >= q.Limit {
+		return recs, err
+	}
+	return tx.page(t, q, &by, 0)
+}
+
+// page reads the page of q as one statement: the plain query; with by, one scan of the partitions of the list, the inner one of each; with
+// walk > 0, the plain query over the first walk rows of the sort index.
+func (tx *pgTx) page(t *table, q model.Query, by *partitionList, walk int) ([]model.Record, error) {
 	var where []string
 	var args []any
 	arg := params(&args)
 	if !q.IncludeDeleted {
 		where = append(where, model.LiveSQL)
 	}
+	base := slices.Clone(where) // the rows of the table that the walk reads: the live ones after the cursor
 	masked := slices.Sorted(maps.Keys(q.Mask))
 	filters := q.Filters
-	byPartition, perPartition := t.partitionList(q) // a list of several partitions: one index scan for each, merged (the query is the inner one)
-	if perPartition {
-		filters = byPartition.filters
+	if by != nil {
+		filters = by.filters
 	}
 	all := slices.Concat(filters, q.SortMask)
 	for _, name := range masked {
@@ -426,9 +450,10 @@ func (tx *pgTx) List(resource string, q model.Query) ([]model.Record, error) {
 		if where[len(where)-1] == "" {
 			return nil, fmt.Errorf("postgres: the position does not fit the sort")
 		}
+		base = append(base, where[len(where)-1])
 	}
-	if perPartition {
-		where = append(where, `"`+byPartition.col+`" = `+partitionAlias+`.id`)
+	if by != nil {
+		where = append(where, `"`+by.col+`" = `+partitionAlias+`.id`)
 	}
 	sel := t.sel
 	if len(masked) > 0 { // a masked field is NULL where it is hidden, so its value never leaves the database; then whether it is shown (rows)
@@ -449,6 +474,14 @@ func (tx *pgTx) List(resource string, q model.Query) ([]model.Record, error) {
 		}
 		sel = "SELECT " + strings.Join(cols, ", ") + " FROM " + t.name
 	}
+	if walk > 0 { // the plain query over the first walk rows of the sort index: its scan of the table reads those and no more
+		from, ok := strings.CutSuffix(sel, " FROM "+t.name)
+		if !ok {
+			return nil, fmt.Errorf("postgres: the select of %s does not end with its table", t.name)
+		}
+		sel = fmt.Sprintf(`%s FROM (SELECT * FROM %s WHERE %s ORDER BY %s %s, "id" %s LIMIT %s) %s`,
+			from, t.name, strings.Join(base, " AND "), sortBy, dir, dir, arg(walk), t.name)
+	}
 	sql := n.with() + sel + n.joins.String()
 	if len(where) > 0 {
 		sql += " WHERE " + strings.Join(where, " AND ")
@@ -456,9 +489,9 @@ func (tx *pgTx) List(resource string, q model.Query) ([]model.Record, error) {
 	// NULL sorts last ascending and first descending (the default of PostgreSQL), as memstore does
 	limit := arg(q.Limit)
 	sql += fmt.Sprintf(` ORDER BY %s %s, "id" %s LIMIT %s`, sortBy, dir, dir, limit)
-	if perPartition { // the first page of the merge of the first pages: no row of a page is later than the limit-th of its own partition
+	if by != nil { // the first page of the merge of the first pages: no row of a page is later than the limit-th of its own partition
 		sql = fmt.Sprintf(`SELECT x.* FROM unnest(%s::%s) AS %s(id) CROSS JOIN LATERAL (%s) AS x ORDER BY x.%s %s, x."id" %s LIMIT %s`,
-			arg(byPartition.ids), byPartition.typ, partitionAlias, sql, sortBy, dir, dir, limit)
+			arg(by.ids), by.typ, partitionAlias, sql, sortBy, dir, dir, limit)
 	}
 	recs, err := t.rows(tx.ctx, tx.q, q.Answer, masked, sql, args...)
 	if recs == nil {
