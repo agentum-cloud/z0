@@ -203,36 +203,11 @@ func writableOf(r model.Resource, rd *reader, rec model.Record) ([]string, error
 		}
 		return model.Matches(rd.readTx(), fs, rec)
 	}
-	if free, err := holds(w.Free); err != nil || free {
-		return nil, err
+	names := make([]string, len(r.Fields))
+	for i, f := range r.Fields {
+		names[i] = f.Name
 	}
-	limited := map[string]bool{}
-	for _, g := range w.Gives {
-		given, err := holds(g.When)
-		if err != nil {
-			return nil, err
-		}
-		for _, f := range g.Fields {
-			limited[f] = !given
-		}
-	}
-	out := []string{}
-	for _, f := range r.Fields {
-		if limited[f.Name] {
-			continue
-		}
-		if c, masked := rd.mask[f.Name]; masked {
-			shown, err := holds(c)
-			if err != nil {
-				return nil, err
-			}
-			if !shown {
-				continue
-			}
-		}
-		out = append(out, f.Name)
-	}
-	return out, nil
+	return w.Names(names, rd.mask, holds)
 }
 
 // Probe is the probe of the document of a write's answer: it reads the record id of r, in any state, in a View of s and says

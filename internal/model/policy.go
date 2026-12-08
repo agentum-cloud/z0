@@ -196,6 +196,43 @@ type Gives struct {
 	When   Cond
 }
 
+// Names are the fields of names (the declared ones, in order) a patch of one record may change, as a form is offered them: nil when a true
+// allow row of the patch and one of the get list no fields (no member: nothing limits a field, the member never claims a hidden one),
+// else those a true allow row of the patch gives and the get's mask shows, the empty list when none. holds says whether the record meets
+// a condition; an error of it is returned.
+func (w *Writes) Names(names []string, mask map[string]Cond, holds func(Cond) (bool, error)) ([]string, error) {
+	if free, err := holds(w.Free); err != nil || free {
+		return nil, err
+	}
+	limited := map[string]bool{}
+	for _, g := range w.Gives {
+		given, err := holds(g.When)
+		if err != nil {
+			return nil, err
+		}
+		for _, f := range g.Fields {
+			limited[f] = !given
+		}
+	}
+	out := []string{}
+	for _, f := range names {
+		if limited[f] {
+			continue
+		}
+		if c, masked := mask[f]; masked {
+			shown, err := holds(c)
+			if err != nil {
+				return nil, err
+			}
+			if !shown {
+				continue
+			}
+		}
+		out = append(out, f)
+	}
+	return out, nil
+}
+
 // WithWrites is d with the writes of a patch it was asked for (nil: none were).
 func WithWrites(d Decision, w *Writes) Decision {
 	d.writes = w
