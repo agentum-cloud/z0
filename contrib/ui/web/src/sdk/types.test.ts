@@ -1,15 +1,18 @@
 import { readFileSync } from 'node:fs'
 import openapiTS, { COMMENT_HEADER, astToString } from 'openapi-typescript'
 import { describe, expect, expectTypeOf, it } from 'vitest'
-import { type Schemas, createApiClient, createTransport, parseChallenge, searchHref } from './index'
+import { createApiClient, createTransport, parseChallenge, searchHref } from './index'
+import type { components, paths } from './__fixtures__/api'
 import { exchange } from './__fixtures__/replay'
+
+type Schemas = components['schemas']
 
 describe('the generated types', () => {
   it('are those of the committed OpenAPI document (run `pnpm run types` after a new document is recorded)', async () => {
     const document = new URL('__fixtures__/openapi.json', import.meta.url)
     // The same options as the `types` script in package.json.
     const ast = await openapiTS(document, { defaultNonNullable: false })
-    expect(COMMENT_HEADER + astToString(ast)).toBe(readFileSync(new URL('api.d.ts', import.meta.url), 'utf8'))
+    expect(COMMENT_HEADER + astToString(ast)).toBe(readFileSync(new URL('__fixtures__/api.d.ts', import.meta.url), 'utf8'))
   })
 
   it('make a field a mask can hide optional in an answer, and keep the stamps required', () => {
@@ -38,11 +41,10 @@ describe('the typed client', () => {
       seen = input as Request
       return Promise.resolve(new Response(JSON.stringify(recorded.response.body), { status: 200, headers: recorded.response.headers }))
     }
-    const api = createApiClient(createTransport({ baseUrl: 'http://app.test/app/api', fetch }))
+    const api = createApiClient<paths>(createTransport({ baseUrl: 'http://app.test/app/api', fetch }))
     const { data, response } = await api.GET('/orders/{id}', { params: { path: { id } } })
     expect(response.status).toBe(200)
     expect(seen?.url).toBe(`http://app.test/app/api/orders/${id}`)
-    expect(seen?.credentials).toBe('same-origin')
     expect(data?.number).toBe('SO-1')
     expectTypeOf(data?.number).toEqualTypeOf<string | undefined>()
   })

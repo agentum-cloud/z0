@@ -1,26 +1,106 @@
 // A refused request is a problem (RFC 9457, docs/hypermedia.md section 7); a 401 also carries a challenge (RFC 6750, RFC 9470).
-import type { components } from './api'
+// The answer of a gateway or a proxy may be anything: what the SDK hands on is checked member by member, never cast.
+import { isRecord } from './json'
 
-export type WireProblem = components['schemas']['problem']
-export type FieldProblem = NonNullable<WireProblem['errors']>[number]
+/** The codes of a problem document the service lists (the OpenAPI document of the service is their source: a test compares them). */
+export const KNOWN_CODES = [
+  'no_such_path', 'method_not_allowed', 'invalid_query', 'invalid_header', 'unsupported_media', 'body_too_large', 'not_acceptable', 'invalid_body',
+  'invalid_record', 'invalid_batch', 'invalid_operation', 'not_found', 'forbidden', 'undetermined', 'insufficient_scope', 'precondition_failed',
+  'precondition_required', 'unique_conflict', 'stale_record', 'referenced', 'contention', 'outcome_unknown', 'timeout', 'too_many_parameters',
+  'key_reused', 'unauthorized', 'insufficient_user_authentication', 'invalid_host', 'invalid_origin', 'hook_refused', 'database_refused',
+  'internal_error', 'unknown_reference',
+] as const
+
+/** The codes of one fault of `errors`: those of a field, then the codes of a problem (an operation of a batch). */
+export const KNOWN_FIELD_CODES = [
+  'required', 'wrong_type', 'unknown_field', 'too_short', 'too_long', 'not_in_enum', 'too_small', 'too_large', 'forbidden_character', 'invalid_id',
+  'immutable', 'too_deep', 'move_refused', ...KNOWN_CODES,
+] as const
+
+// A code is a string: a module of the app may add its own, and the known ones are only a hint to the editor.
+type Hint<T extends string> = T | (string & Record<never, never>)
+export type ProblemCode = Hint<(typeof KNOWN_CODES)[number] | 'unreadable'>
+export type FieldCode = Hint<(typeof KNOWN_FIELD_CODES)[number]>
+
+/** One fault of `errors`: of a field (`field` is its JSON Pointer), of an operation of a batch (`index`, `status`), or of the request. */
+export interface FieldProblem {
+  readonly code: FieldCode
+  readonly detail: string
+  readonly field?: string
+  readonly index?: number
+  readonly status?: number
+}
 
 /**
  * The problem as the SDK hands it on: the codes of the document, `unreadable` for an answer that is no problem document (a proxy's page),
  * and the two members of a step-up problem (RFC 9470).
  */
-export type Problem = Omit<WireProblem, 'code'> & {
-  readonly code: WireProblem['code'] | 'unreadable'
+export interface Problem {
+  readonly code: ProblemCode
+  readonly status: number
+  readonly title: string
+  readonly detail?: string
+  readonly errors?: readonly FieldProblem[]
+  /** With the code `forbidden` or `undetermined`: the decision table that refused, and the key of its row. */
+  readonly decision?: string
+  readonly row?: string
+  /** With `insufficient_scope`: the scopes the token lacks. */
+  readonly scope?: string
   readonly acr_values?: string
   readonly max_age?: number
 }
 
-export function parseProblem(status: number, statusText: string, contentType: string | null, text: string): Problem {
+/** A number of seconds, a count or an index: a whole number from 0, in a number or in a string of digits; anything else is not one. */
+export function nonNegativeInt(value: unknown): number | undefined {
+  if (typeof value === 'number') return Number.isSafeInteger(value) && value >= 0 ? value : undefined
+  return typeof value === 'string' && /^\d{1,15}$/.test(value) ? Number(value) : undefined
+}
+
+function text(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined
+}
+
+function fault(value: unknown): FieldProblem | undefined {
+  if (!isRecord(value)) return undefined
+  const code = text(value.code)
+  if (code === undefined) return undefined
+  const field = text(value.field)
+  const index = typeof value.index === 'number' ? nonNegativeInt(value.index) : undefined
+  const status = typeof value.status === 'number' ? nonNegativeInt(value.status) : undefined
+  return {
+    code,
+    detail: text(value.detail) ?? '',
+    ...(field === undefined ? {} : { field }),
+    ...(index === undefined ? {} : { index }),
+    ...(status === undefined ? {} : { status }),
+  }
+}
+
+export function parseProblem(status: number, statusText: string, contentType: string | null, body: string): Problem {
   if (contentType !== null && /\bjson\b|\+json\b/.test(contentType)) {
     try {
-      // The boundary: a problem document is trusted for its shape the way every answer is; a body that is not an object falls through.
-      const body = JSON.parse(text) as Partial<Problem> | null
-      if (body !== null && typeof body === 'object' && typeof body.code === 'string') {
-        return { ...body, code: body.code, status: body.status ?? status, title: body.title ?? statusText }
+      const parsed: unknown = JSON.parse(body)
+      const code = isRecord(parsed) ? text(parsed.code) : undefined
+      if (isRecord(parsed) && code !== undefined) {
+        const errors = Array.isArray(parsed.errors) ? parsed.errors.map(fault).filter((e) => e !== undefined) : undefined
+        const detail = text(parsed.detail)
+        const decision = text(parsed.decision)
+        const row = text(parsed.row)
+        const scope = text(parsed.scope)
+        const acrValues = text(parsed.acr_values)
+        const maxAge = nonNegativeInt(parsed.max_age)
+        return {
+          code,
+          status: typeof parsed.status === 'number' && Number.isInteger(parsed.status) ? parsed.status : status,
+          title: text(parsed.title) ?? statusText,
+          ...(detail === undefined ? {} : { detail }),
+          ...(errors === undefined ? {} : { errors }),
+          ...(decision === undefined ? {} : { decision }),
+          ...(row === undefined ? {} : { row }),
+          ...(scope === undefined ? {} : { scope }),
+          ...(acrValues === undefined ? {} : { acr_values: acrValues }),
+          ...(maxAge === undefined ? {} : { max_age: maxAge }),
+        }
       }
     } catch {
       // not JSON after all

@@ -12,8 +12,13 @@ export interface TransportOptions {
   readonly fetch?: typeof globalThis.fetch
 }
 
+/**
+ * Every call leaves with the session cookie of its own origin and no redirect followed: a 307 or 308 would send the body of a write again to
+ * the place it names, and a redirect to a sign-in page would come back as a document. The two are set here, in the one place a request leaves.
+ */
 export function createTransport(options: TransportOptions): Transport {
-  return { baseUrl: options.baseUrl, fetch: options.fetch ?? ((input, init) => globalThis.fetch(input, init)) }
+  const send = options.fetch ?? ((input, init) => globalThis.fetch(input, init))
+  return { baseUrl: options.baseUrl, fetch: (input, init) => send(input, { ...init, credentials: 'same-origin', redirect: 'manual' }) }
 }
 
 /** A link that is not a path of this service: it would send the credentials elsewhere (docs/hypermedia.md section 8). */

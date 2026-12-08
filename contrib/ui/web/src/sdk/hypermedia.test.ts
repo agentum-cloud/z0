@@ -1,8 +1,9 @@
 import { describe, expect, expectTypeOf, it } from 'vitest'
-import { type Schemas, type Control, type WriteMethod, DraftChangedError, createHypermedia, createTransport, fieldProblems, link, newDraft, pointer } from './index'
+import { type Control, type WriteMethod, DraftChangedError, createHypermedia, createTransport, fieldProblems, link, newDraft, pointer } from './index'
+import type { components } from './__fixtures__/api'
 import { UUID_V4, exchange, replayFetch } from './__fixtures__/replay'
 
-type Order = Schemas['order']
+type Order = components['schemas']['order']
 
 const BASE = 'http://app.test/app/api'
 
@@ -15,7 +16,7 @@ function client(...names: string[]) {
 function controlOf(exchangeName: string, control: string): Control<WriteMethod> {
   const c = (exchange(exchangeName).response.body as { _controls: Record<string, Control> })._controls[control]
   if (c === undefined || c.method === 'GET') throw new Error(`no write control ${control} in ${exchangeName}`)
-  return c as Control<WriteMethod>
+  return c
 }
 
 describe('get and list', () => {
@@ -79,7 +80,7 @@ describe('run', () => {
     const { hm, seen } = client('patch-ok')
     const r = await hm.run<Order>(controlOf('record', 'patch'), { status: 'paid', total: 15 }, newDraft())
     if (!r.ok) throw new Error('patch failed')
-    expect(r.data.status).toBe('paid')
+    expect(r.data?.status).toBe('paid')
     expect(r.etag).toBe('"2.z0"')
     expect(r.replayed).toBe(false)
     const h = seen[0]?.headers
@@ -154,7 +155,7 @@ describe('run', () => {
     const r = await hm.run<Order>({ method: 'POST', href: '/orders', type: 'application/json' }, body, newDraft())
     if (!r.ok) throw new Error('create failed')
     expect(r.status).toBe(201)
-    expect(r.location).toBe(`/orders/${r.data.id}`)
+    expect(r.location).toBe(`/orders/${r.data?.id}`)
   })
 })
 

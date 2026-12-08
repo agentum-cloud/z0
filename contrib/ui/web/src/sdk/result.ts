@@ -1,6 +1,6 @@
 // What a call gives back: a value, never a thrown error for what the server may answer (a refusal, a stale version, a step-up).
 // A network failure still throws (the transport's own error), and so does a call that breaks a rule of the SDK (a foreign href, a changed draft).
-import { type Challenge, type FieldProblem, type Problem, fieldProblems, parseChallenge, parseProblem } from './problem'
+import { type Challenge, type FieldProblem, type Problem, fieldProblems, nonNegativeInt, parseChallenge, parseProblem } from './problem'
 
 export interface Success<T> {
   readonly ok: true
@@ -49,26 +49,45 @@ export interface Rejected extends Refused {
 export type Failure = Conflict | StepUp | Unauthorized | Rejected
 export type Result<T> = Success<T> | Failure
 
+/** A redirect the client did not follow (`redirect: 'manual'`): a browser hides its status (`opaqueredirect`), a server-side fetch shows a 3xx. */
+function isRedirect(response: Response): boolean {
+  return response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)
+}
+
+/** The service did not answer: a page or a redirect of something in front of it, usually the sign-in of the person. */
+function notSignedIn(response: Response): Unauthorized {
+  const problem: Problem = { code: 'unreadable', status: response.status, title: response.statusText }
+  return { ok: false, status: response.status, problem, fields: new Map(), kind: 'unauthorized' }
+}
+
+/** A refusal: `response` is not a success, `text` is its body. */
 export function failure(response: Response, text: string): Failure {
+  if (isRedirect(response)) return notSignedIn(response)
   const problem = parseProblem(response.status, response.statusText, response.headers.get('Content-Type'), text)
   const base = { ok: false, status: response.status, problem, fields: fieldProblems(problem) } as const
   if (response.status === 412) return { ...base, kind: 'conflict' }
   if (response.status === 401) {
     const challenge = parseChallenge(response.headers.get('WWW-Authenticate'))
-    if (problem.code === 'insufficient_user_authentication' || challenge?.params.error === 'insufficient_user_authentication') {
-      const acrValues = problem.acr_values ?? challenge?.params.acr_values
-      const maxAge = problem.max_age ?? (challenge?.params.max_age === undefined ? undefined : Number(challenge.params.max_age))
+    const bearer = challenge?.scheme.toLowerCase() === 'bearer' ? challenge : undefined // only a Bearer challenge speaks of a step-up (RFC 9470)
+    if (problem.code === 'insufficient_user_authentication' || bearer?.params.error === 'insufficient_user_authentication') {
+      const acrValues = problem.acr_values ?? bearer?.params.acr_values
+      const maxAge = problem.max_age ?? nonNegativeInt(bearer?.params.max_age)
       return {
         ...base,
         kind: 'step-up',
-        challenge: challenge ?? { scheme: 'Bearer', params: {} },
+        challenge: bearer ?? { scheme: 'Bearer', params: {} },
         ...(acrValues === undefined ? {} : { acrValues }),
-        ...(maxAge === undefined || Number.isNaN(maxAge) ? {} : { maxAge }),
+        ...(maxAge === undefined ? {} : { maxAge }),
       }
     }
     return { ...base, kind: 'unauthorized', ...(challenge === undefined ? {} : { challenge }) }
   }
   return { ...base, kind: 'problem' }
+}
+
+/** A success status with a body that is no document of the service: a page of HTML is a sign-in page, anything else is unreadable. */
+export function unreadable(response: Response): Failure {
+  return /\btext\/html\b/i.test(response.headers.get('Content-Type') ?? '') ? notSignedIn(response) : failure(response, '')
 }
 
 export function success<T>(response: Response, data: T): Success<T> {

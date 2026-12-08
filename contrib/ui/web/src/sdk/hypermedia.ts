@@ -1,7 +1,8 @@
 // The client of `application/vnd.z0+json` (docs/hypermedia.md): it follows links and runs controls, and builds no URL of its own.
 import type { Draft } from './draft'
 import { type CollectionDoc, type Control, type Controls, type Doc, type FieldDoc, type WriteMethod, link } from './documents'
-import { type Result, failure, success } from './result'
+import { canonicalJson, isRecord } from './json'
+import { type Result, failure, success, unreadable } from './result'
 import { type Transport, resolveHref } from './transport'
 
 const MEDIA_TYPE = 'application/vnd.z0+json'
@@ -9,13 +10,39 @@ const MEDIA_TYPE = 'application/vnd.z0+json'
 /** Pages `list` reads at most when the caller does not say. */
 export const DEFAULT_PAGE_CAP = 20
 
+/** The most pages `list` may be asked to read. */
+export const MAX_PAGES = 1000
+
+const WRITE_METHODS: ReadonlySet<string> = new Set<WriteMethod>(['POST', 'PUT', 'PATCH', 'DELETE'])
+
+/** A control that is no write was given to `run`: a document of another service, or a control typed loosely. */
+export class UnsupportedMethodError extends Error {
+  constructor(readonly method: string) {
+    super(`run sends a POST, PUT, PATCH or DELETE control, not ${method}`)
+    this.name = 'UnsupportedMethodError'
+  }
+}
+
+/** A `high_impact` control was run before the person confirmed it: the screen owes the confirmation and then passes `confirmed: true`. */
+export class HighImpactNotConfirmedError extends Error {
+  constructor(readonly href: string) {
+    super(`${href} is high impact: ask the person first, then run it with { confirmed: true }`)
+    this.name = 'HighImpactNotConfirmedError'
+  }
+}
+
 export interface CallOptions {
   readonly signal?: AbortSignal
 }
 
 export interface ListOptions extends CallOptions {
-  /** The most pages to read; the answer holds `more` when there were more. */
+  /** The most pages to read, a whole number from 1 to `MAX_PAGES`; the answer holds `more` when there were more. */
   readonly pages?: number
+}
+
+export interface RunOptions extends CallOptions {
+  /** Set only after the person confirmed the change: `run` refuses a `high_impact` control without it. */
+  readonly confirmed?: boolean
 }
 
 export interface Listing<R extends object = object> {
@@ -31,44 +58,64 @@ export interface Listing<R extends object = object> {
 export interface Hypermedia {
   /** GET a document: the entry, a record or a collection page. `href` is a path the service gave. */
   get: <R extends object = object>(href: string, options?: CallOptions) => Promise<Result<Doc<R>>>
-  /** GET a collection and follow `next` until the end or the page cap. */
+  /** GET a collection and follow `next` until the end, the page cap, or a `next` already read. */
   list: <R extends object = object>(href: string, options?: ListOptions) => Promise<Result<Listing<R>>>
   /**
    * Run a write control: its method to its href, `Content-Type` of its `type`, every header it lists (`If-Match` of the version the
-   * document it came from showed) and the `Idempotency-Key` of the draft. A body is JSON; `undefined` sends none.
+   * document it came from showed) and the `Idempotency-Key` of the draft; the SDK's own `Accept`, `Content-Type` and `Idempotency-Key` win
+   * over a header of the control. A body is JSON; `undefined` sends none. An answer with no body (a 204) has `data` undefined.
    */
-  run: <R extends object = object>(control: Control<WriteMethod>, body: unknown, draft: Draft, options?: CallOptions) => Promise<Result<Doc<R>>>
+  run: <R extends object = object>(control: Control<WriteMethod>, body: unknown, draft: Draft, options?: RunOptions) => Promise<Result<Doc<R> | undefined>>
+}
+
+// The envelope is checked; the record's own members are the caller's to declare (`R`) and the service's to keep.
+function isDoc<R extends object>(value: unknown): value is Doc<R> {
+  return isRecord(value) && isRecord(value._links) && (value._fields === undefined || Array.isArray(value._fields)) && (value._controls === undefined || isRecord(value._controls))
+}
+
+function isCollection<R extends object>(value: unknown): value is CollectionDoc<R> {
+  return isDoc(value) && '_items' in value && Array.isArray(value._items) && value._items.every(isRecord)
+}
+
+/** The answer of a call as a result: a refusal, a document the guard accepts, or `unreadable`. */
+function settle<T>(response: Response, text: string, isT: (value: unknown) => value is T): Result<T> {
+  if (!response.ok || response.type === 'opaqueredirect') return failure(response, text)
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch {
+    return unreadable(response)
+  }
+  return isT(value) ? success(response, value) : unreadable(response)
 }
 
 export function createHypermedia(transport: Transport): Hypermedia {
-  async function call(method: string, href: string, headers: Record<string, string>, body: string | undefined, options: CallOptions): Promise<Result<unknown>> {
-    const init: RequestInit = { method, headers, credentials: 'same-origin' }
+  async function send(method: string, href: string, headers: Headers, body: string | undefined, options: CallOptions): Promise<{ response: Response; text: string }> {
+    const init: RequestInit = { method, headers }
     if (body !== undefined) init.body = body
     if (options.signal !== undefined) init.signal = options.signal
     const response = await transport.fetch(resolveHref(transport.baseUrl, href), init)
-    const text = await response.text()
-    if (!response.ok) return failure(response, text)
-    if (text === '') return success(response, undefined)
-    try {
-      // The boundary: the answer is trusted for its shape as the server's documents are (docs/hypermedia.md section 2, rule 1).
-      return success(response, JSON.parse(text) as unknown)
-    } catch {
-      return failure(response, '') // a success that is no JSON: `unreadable`
-    }
+    return { response, text: await response.text() }
   }
 
-  const get: Hypermedia['get'] = async <R extends object>(href: string, options: CallOptions = {}) =>
-    (await call('GET', href, { Accept: MEDIA_TYPE }, undefined, options)) as Result<Doc<R>>
+  const get: Hypermedia['get'] = async <R extends object>(href: string, options: CallOptions = {}) => {
+    const { response, text } = await send('GET', href, new Headers({ Accept: MEDIA_TYPE }), undefined, options)
+    return settle(response, text, isDoc<R>)
+  }
 
   const list: Hypermedia['list'] = async <R extends object>(href: string, options: ListOptions = {}): Promise<Result<Listing<R>>> => {
     const cap = options.pages ?? DEFAULT_PAGE_CAP
+    if (!Number.isInteger(cap) || cap < 1 || cap > MAX_PAGES) throw new RangeError(`pages is a whole number from 1 to ${MAX_PAGES}, not ${cap}`)
     const items: Doc<R>[] = []
+    const read = new Set<string>()
     let fields: readonly FieldDoc[] = []
     let controls: Controls = {}
     let next: string | undefined = href
     let pages = 0
-    while (next !== undefined && pages < cap) {
-      const page: Result<CollectionDoc<R>> = (await call('GET', next, { Accept: MEDIA_TYPE }, undefined, options)) as Result<CollectionDoc<R>>
+    while (next !== undefined && pages < cap && !read.has(next)) {
+      read.add(next)
+      const { response, text } = await send('GET', next, new Headers({ Accept: MEDIA_TYPE }), undefined, options)
+      const page = settle(response, text, isCollection<R>)
       if (!page.ok) return page
       if (pages === 0) {
         fields = page.data._fields ?? []
@@ -78,15 +125,24 @@ export function createHypermedia(transport: Transport): Hypermedia {
       next = link(page.data, 'next')
       pages++
     }
-    return { ok: true, status: 200, replayed: false, data: { items, fields, controls, pages, ...(next === undefined ? {} : { more: next }) } }
+    const more = next !== undefined && !read.has(next) ? next : undefined // a `next` already read is a loop of the service, not more
+    return { ok: true, status: 200, replayed: false, data: { items, fields, controls, pages, ...(more === undefined ? {} : { more }) } }
   }
 
-  const run: Hypermedia['run'] = async <R extends object>(control: Control<WriteMethod>, body: unknown, draft: Draft, options: CallOptions = {}) => {
+  const run: Hypermedia['run'] = async <R extends object>(control: Control<WriteMethod>, body: unknown, draft: Draft, options: RunOptions = {}): Promise<Result<Doc<R> | undefined>> => {
+    if (!WRITE_METHODS.has(control.method)) throw new UnsupportedMethodError(control.method)
+    if (control.high_impact === true && options.confirmed !== true) throw new HighImpactNotConfirmedError(control.href)
     const text = body === undefined ? undefined : JSON.stringify(body)
-    draft.bind(`${control.method} ${control.href} ${text ?? ''}`)
-    const headers: Record<string, string> = { Accept: MEDIA_TYPE, 'Idempotency-Key': draft.key }
-    if (text !== undefined && control.type !== undefined) headers['Content-Type'] = control.type
-    return (await call(control.method, control.href, { ...headers, ...control.headers }, text, options)) as Result<Doc<R>>
+    draft.bind(`${control.method} ${control.href} ${body === undefined ? '' : canonicalJson(body)}`)
+    // The control's headers first, then the SDK's own: a header of the control never replaces the key of the draft or the media types.
+    const headers = new Headers(control.headers)
+    headers.set('Accept', MEDIA_TYPE)
+    headers.set('Idempotency-Key', draft.key)
+    if (text !== undefined && control.type !== undefined) headers.set('Content-Type', control.type)
+    else headers.delete('Content-Type')
+    const { response, text: answer } = await send(control.method, control.href, headers, text, options)
+    if (response.ok && response.type !== 'opaqueredirect' && answer === '') return success(response, undefined)
+    return settle(response, answer, isDoc<R>)
   }
 
   return { get, list, run }

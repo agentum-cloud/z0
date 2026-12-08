@@ -1,5 +1,6 @@
-// The documents of `application/vnd.z0+json` (docs/hypermedia.md). A record's own members come from the generated types
-// (`Schemas['order']`): every member but the stamps is optional there because a mask can hide it; `Doc` adds what the type adds.
+// The documents of `application/vnd.z0+json` (docs/hypermedia.md). A record's own members come from the types an app generates from its
+// OpenAPI document (`components['schemas']['order']`): every member but the stamps is optional there because a mask can hide it; `Doc` adds
+// what the document adds.
 
 export type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 export type WriteMethod = Exclude<Method, 'GET'>
@@ -29,6 +30,10 @@ export interface FieldDoc {
   readonly maxLength?: number
   readonly minimum?: number
   readonly maximum?: number
+  /** The service writes it, the client never does: a form draws it read-only or leaves it out (section 5). */
+  readonly readOnly?: boolean
+  /** The client writes it and no answer shows it back (a secret). */
+  readonly writeOnly?: boolean
   readonly description?: string
   readonly immutable?: boolean
   readonly strict?: boolean
@@ -45,8 +50,7 @@ export interface FieldDoc {
   readonly maxItems?: number
 }
 
-export interface Control<M extends Method = Method> {
-  readonly method: M
+interface ControlMembers {
   readonly href: string
   /** The media type of the body. */
   readonly type?: string
@@ -58,6 +62,12 @@ export interface Control<M extends Method = Method> {
   readonly writable?: readonly string[]
   readonly move_field?: string
 }
+
+/**
+ * A control of a document. It is a union over its method, so a `search` is `Control<'GET'>` once the method is looked at
+ * (`if (control.method === 'GET')`, or `!isWrite(control)`), with no cast.
+ */
+export type Control<M extends Method = Method> = { readonly [K in M]: ControlMembers & { readonly method: K } }[M]
 
 export type Controls = Readonly<Record<string, Control>>
 
@@ -80,7 +90,7 @@ export interface CollectionDoc<R extends object = object> {
 /** The `href` of a relation that is one link (`self`, `next`, `collection`, an edge), or undefined. */
 export function link(doc: { readonly _links: Links }, rel: string): string | undefined {
   const l = doc._links[rel]
-  return l === undefined || Array.isArray(l) ? undefined : (l as Link).href
+  return l === undefined || 'length' in l ? undefined : l.href
 }
 
 export function isWrite(control: Control): control is Control<WriteMethod> {
