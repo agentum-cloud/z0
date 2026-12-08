@@ -16,17 +16,24 @@ export default {
     schema: [],
   },
   create: (context) => {
-    // `style` is the DOM's attribute on an element a browser knows (`<div>`); on a component (`<Panel style="card">`) it is the component's
-    // own prop, and TypeScript types it. A component that renders a name in a variable (`<Comp>`) is still refused when it is given a style
-    // object, the one thing no component prop is called `style` for.
-    const dom = (element) => element.name.type !== 'JSXMemberExpression' && /^[a-z]/.test(element.name.name?.name ?? element.name.name)
+    // The attribute is refused on every element, a component too: a component (`<Slot>`, `<Comp>`) forwards `style` to the DOM, and what
+    // holds the value (a variable, a string, a literal) is not a thing a rule can follow. A component's own prop has another name
+    // (`look`, `variant`). The one exception is a registry copy that cannot be rewritten: a reasoned `eslint-disable-next-line`.
+    const building = new Set(['createElement', 'cloneElement'])
     return {
       JSXAttribute(node) {
-        if (node.name.name !== 'style') return
-        if (dom(node.parent) || node.value?.expression?.type === 'ObjectExpression') context.report({ node, messageId: 'style' })
+        if (node.name.name === 'style') context.report({ node, messageId: 'style' })
       },
       JSXSpreadAttribute(node) {
         if (node.argument.type === 'ObjectExpression' && hasKey(node.argument, 'style')) context.report({ node, messageId: 'style' })
+      },
+      // The calls that build an element from a props object: `createElement('div', { style })`, `React.cloneElement(child, { style })`.
+      CallExpression(node) {
+        const callee = node.callee.type === 'MemberExpression' ? node.callee.property : node.callee
+        if (callee.type !== 'Identifier' || !building.has(callee.name)) return
+        for (const argument of node.arguments) {
+          if (argument.type === 'ObjectExpression' && hasKey(argument, 'style')) context.report({ node: argument, messageId: 'style' })
+        }
       },
     }
   },

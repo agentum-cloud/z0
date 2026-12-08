@@ -10,13 +10,13 @@ export function useLoader(loader: Fetcher, key: string): string {
   const fetch = loader.fetch
   return fetch(key)
 }
-export function Panel({ style, window, children }: { style: 'plain' | 'card'; window: { title: string }; children: ReactNode }) {
+export function Panel({ look, window, children }: { look: 'plain' | 'card'; window: { title: string }; children: ReactNode }) {
   const localStorage = new Map<string, string>()
   localStorage.set('k', window.title)
-  return <section className={cn(style === 'card' && 'rounded-md border')}>{children}</section>
+  return <section className={cn(look === 'card' && 'rounded-md border')}>{children}</section>
 }
-export function Card({ style }: { style: 'plain' | 'card' }) {
-  return <Panel style={style} window={{ title: 'x' }}>{null}</Panel>
+export function Card({ look }: { look: 'plain' | 'card' }) {
+  return <Panel look={look} window={{ title: 'x' }}>{null}</Panel>
 }
 export function copyText(text: string): Promise<void> {
   return navigator.clipboard.writeText(text)

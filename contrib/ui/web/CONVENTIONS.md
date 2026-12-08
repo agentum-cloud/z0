@@ -47,7 +47,8 @@ dependency-cruiser enforces it.
 
 ## Forbidden in `src` (the `z0` ESLint rules and the gate)
 - a literal user-visible string (JSX text, `aria-label`, `title`, `placeholder`) outside the catalogue;
-- the `style` attribute of an element (and a style object given to a component); a component's own prop named `style` is its own;
+- the `style` attribute on any JSX element, a component too (it forwards `style` to the DOM, whatever holds the value), a `style` key in
+  the props given to `createElement` or `cloneElement`; a component's own prop gets another name (`look`, `variant`);
 - `dangerouslySetInnerHTML`, `srcDoc`, `innerHTML` and `outerHTML` written, `document.write`, `setAttribute` of `srcdoc`, `style` or `on*`,
   `eval` and `new Function` (or `Function` under another name);
 - a colour literal (hex, `rgb(`, `hsl(`, `oklch(`, a Tailwind `-[#...]`): use a token;
