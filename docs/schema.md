@@ -583,8 +583,14 @@ declared; the start (exit 2) names what is missing.
   column and no second one is made; it must be required and `Immutable`, or the start is refused. A field of the column's name that is
   not an edge (`company_id` as a String) is refused too, the message naming the fix. Any other edge to the root (`partner`, a counterparty)
   is an ordinary reference. A required edge to the root under another name only warns at start: "rename it, or it is an ordinary
-  reference". A record is never without a partition and never changes it. For now a create names the column in its body, as it names any
-  required edge; the judge refuses a partition the person is not entitled to.
+  reference". A record is never without a partition and never changes it. A create may leave the column out of its body: z0 fills it from
+  the first parent the person can read that names a partition, else from the one partition the person may enter, and else refuses the
+  create (400, `required`, naming the column). A column that is given is kept, and the judge refuses a partition the person is not
+  entitled to. A PUT that leaves the column out keeps the stored one; a different value is refused. The column is not in the `required`
+  list of the create and replace schemas.
+  A `Unique` on the root (it has no column) is app-wide, as one on a `Global()` resource is: whoever may create a root is told 409 when
+  the value is held by a root they cannot read, and the answer names the field only. Raw SQL of a Hook that writes seats is trusted code
+  and does not refresh the list kept for the transaction; write seats through the engine.
 - **Unique means unique within the partition.** On a partitioned resource every `Unique()` field and `z0.Unique(...)` tuple gets the
   column first, so two companies may both hold the invoice number `1001`, and the index is `invoices_company_id_number_key`. A value
   that must be unique across the whole app (an external id a webhook looks up) belongs on a `Global()` resource.
