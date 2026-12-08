@@ -51,7 +51,8 @@ func (w *flowWorld) activateVersion(v string) {
 	}
 }
 
-// edit writes the refund by PATCH or PUT as ann and answers the status.
+// edit writes the refund by PATCH or PUT as ann and answers the status; it ends the test on any other than 200, so a write that did not land is
+// never read as one that made no event.
 func (w *flowWorld) edit(method, id, body string) int {
 	w.t.Helper()
 	_, h, _ := hdo(w.t, "GET", w.base+"/refunds/"+id, "")
@@ -61,7 +62,7 @@ func (w *flowWorld) edit(method, id, body string) int {
 	}
 	code, _, b := hdo(w.t, method, w.base+"/refunds/"+id, body, hs...)
 	if code != 200 {
-		w.t.Logf("%s %s: %d %s", method, id, code, b)
+		w.t.Fatalf("%s %s: %d %s", method, id, code, b)
 	}
 	return code
 }
@@ -190,6 +191,8 @@ func TestUpdateAndPatchAreTwoEvents(t *testing.T) {
 func TestOneLiveRunPerRecord(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		lines := logged(t)
+		flowPoll.Set(50 * time.Millisecond) // a delivery that must be tried again is tried again at once
+		t.Cleanup(func() { flowPoll.Set(0) })
 		w := newFlowWorld(t, mk)
 		a, av := w.flow("a", trigDef(`{"type":"refund.patch"}`, "2s"))
 		b, bv := w.flow("b", trigDef(`{"type":"refund.patch"}`, "2s"))
@@ -202,6 +205,8 @@ func TestOneLiveRunPerRecord(t *testing.T) {
 		w.waitRuns(a, 1)
 		w.waitRuns(b, 1)
 		w.edit("PATCH", rec, `{"amount":9}`) // while both live
+		// A delivery that met a busy database is retried a moment later, and its row is then at rest for quiet: wait for the two lines first.
+		eventually(t, "a line for each flow", func() bool { return lines("a run of the flow is live") >= 2 })
 		w.quiet()
 		if runs := w.runsOf(a, 0); len(runs) != 1 || len(w.runsOf(b, 0)) != 1 {
 			t.Fatalf("a second event made a run: %v", runs)
