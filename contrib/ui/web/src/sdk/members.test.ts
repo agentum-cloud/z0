@@ -93,6 +93,9 @@ describe('the members of a field and of a control', () => {
     expect(field('scan')).toMatchObject({ accept: ['application/pdf'], maxSize: 1 << 20 })
     expect(field('seq').readOnly).toBe(true)
     expect(field('token').writeOnly).toBe(true)
+    expect(field('owner_id')).toMatchObject({ type: 'ref', options: { href: '/dossier_owners', value: 'id' } })
+    expect(field('urgent').type).toBe('bool')
+    expect(field('due_at').type).toBe('time')
 
     const c = r.data._controls ?? {}
     expect(c.pay?.high_impact).toBe(true)
