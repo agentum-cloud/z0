@@ -3,7 +3,8 @@
 Media type `application/vnd.z0+json`, not registered; this file says what z0 answers.
 
 A z0 service answers in this type when a client asks for it. A client that knows the entry URL and this document can
-find every resource, read a record, see which actions that record allows now and what each takes, and do them.
+find every resource, read a record, see which actions that record allows now and what each takes, and do them. It builds
+no URL and needs no other description of the service.
 
 The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119 and RFC 8174.
 
@@ -82,7 +83,7 @@ The members of the record as the plain API gives them, the system fields include
 for the edge, `customer` for the field `customer_id`, to the record it names (`/customers/<id>`), and only when the field
 has a value. The record at the other end has one link back, named for the plural of the resource that holds the key
 (`orders`), to the list of those records: `/orders?customer_id=<id>`. `_fields` is the same for every record
-of the resource (§5).
+of the resource (§5) and is there whatever controls are offered.
 
 A **deleted** record has `deleted_at` and only the control `restore`; it has its `self` like any record, and in this type
 that address answers it (in plain JSON it answers 404). It is seen at its `self`, in a list with `include_deleted=true`,
@@ -186,7 +187,7 @@ In a query string a value is its JSON form as text, as above.
 
 ## 6. Controls
 
-`_controls` maps a name to a control. A control has `method`, `href`, `type` (the body's media type), `headers` (§2.3), `fields` (for a query string), `high_impact` (`true` on a control that pays, deletes or sends outside), `writable` (on `patch`: the fields it may change) and `move_field` (on a move: the field it changes). The names:
+`_controls` maps a name to a control. A control has `method`, `href`, `type` (the body's media type), `headers` (§2.3), `fields` (for a query string), `high_impact` (`true` on a control that pays, deletes or sends outside), `writable` (`patch`, [policy.md](policy.md)) and `move_field` (on a move: the field it changes). The names:
 
 | Name | Method | On | Does | Body | Answer |
 |---|---|---|---|---|---|
@@ -198,7 +199,7 @@ In a query string a value is its JSON form as text, as above.
 | `search` | GET | collection | lists records | none; the values are the query string | 200, a collection |
 | `batch` | POST | the entry | makes up to 100 changes to any resources in one transaction (§6.2) | `{"operations": [...]}` | 200, `{"results": [...]}` |
 
-A write control is left out when the table would deny it now; a table that fails, asks for a step-up or leaves a row undecided keeps it, and an offered control may still be refused. `high_impact` changes no permission, and `writable` is absent when no row limits a field and `[]` when no verdict came.
+A write control is left out when the table would deny it now; a table that fails or asks for a step-up leaves it in, and an offered control may still be refused. `high_impact` changes no permission.
 
 `headers` of a control on a record holds `If-Match` with the entity-tag of that record, so a write made on a record
 that changed is refused with 412 and the client reads the record again, from its `self`, and runs the control of what it reads. A write (`PUT`, `PATCH`, `DELETE`, restore) sent without `If-Match`, or with `*`, is refused with 428
@@ -266,4 +267,5 @@ correctly.
 
 ## 10. Taken from
 
-Fielding's rules for a hypermedia API (2008); `_links` and relations from HAL and RFC 8288; controls from Siren and HAL-FORMS; problems from RFC 9457.
+Fielding's rules for a hypermedia API (2008); `_links` and relations from HAL and RFC 8288; controls with a method,
+a target and fields from Siren and HAL-FORMS; problems from RFC 9457.
