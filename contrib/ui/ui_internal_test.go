@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"net/http/httptest"
 	"os"
+	"path"
 	"reflect"
 	"strings"
 	"testing"
@@ -73,8 +74,16 @@ func TestAnApplicationThatDeclaresNothingGetsOneEntryPerResourceAndNeverANull(t 
 	if c.Version != 1 || c.Prefix != "/app" || c.API != "/app/api" || !reflect.DeepEqual(c.Resources, map[string]resourceConfig{"ui_theme": want, "ui_appearance": want}) {
 		t.Fatalf("the config is %s", u.config)
 	}
-	if len(c.Assets) != 2 || !strings.HasPrefix(c.Assets[0], assetsPrefix+"/index-") || !strings.HasSuffix(c.Assets[0], ".css") || !strings.HasSuffix(c.Assets[1], ".js") {
-		t.Fatalf("the assets are %v", c.Assets)
+	// the files are a stylesheet and a script, whatever their hashes make the order
+	exts := map[string]int{}
+	for _, a := range c.Assets {
+		if !strings.HasPrefix(a, assetsPrefix+"/index-") {
+			t.Errorf("the asset %q is not a file of the entry", a)
+		}
+		exts[path.Ext(a)]++
+	}
+	if len(c.Assets) != 2 || exts[".css"] != 1 || exts[".js"] != 1 {
+		t.Fatalf("the assets are %v; want one .css and one .js", c.Assets)
 	}
 }
 
