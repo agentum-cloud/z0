@@ -1,4 +1,5 @@
 // The local ESLint plugin `z0`: what the conventions of the app UI forbid and a generic rule cannot say. One file per rule, one test file per rule.
+import disableNeedsReason from './disable-needs-reason.js'
 import maskedFieldNeedsUndefined from './masked-field-needs-undefined.js'
 import noColourLiteral from './no-colour-literal.js'
 import noDangerousHtml from './no-dangerous-html.js'
@@ -10,6 +11,7 @@ import noWebStorage from './no-web-storage.js'
 export default {
   meta: { name: 'z0' },
   rules: {
+    'disable-needs-reason': disableNeedsReason,
     'masked-field-needs-undefined': maskedFieldNeedsUndefined,
     'no-colour-literal': noColourLiteral,
     'no-dangerous-html': noDangerousHtml,

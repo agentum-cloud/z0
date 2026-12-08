@@ -13,6 +13,14 @@ const source = ['src/**/*.{ts,tsx}']
 export default defineConfig(
   globalIgnores(['dist/**', 'lib/**', 'node_modules/**', 'src/sdk/__fixtures__/**', 'eslint-rules/fixtures/**']),
 
+  // A disable directive that matches nothing is an error, and one that matches needs its reason (`-- why`), in every file.
+  {
+    files: ['**/*.{js,mjs,cjs,ts,tsx}'],
+    plugins: { z0 },
+    linterOptions: { reportUnusedDisableDirectives: 'error' },
+    rules: { 'z0/disable-needs-reason': 'error' },
+  },
+
   // The plugin and this file: plain JavaScript, its own rules tested by Vitest.
   {
     files: ['eslint-rules/**/*.js', 'eslint.config.js'],
@@ -25,6 +33,12 @@ export default defineConfig(
     files: [...source, 'vite.config.ts'],
     extends: [js.configs.recommended, tseslint.configs.strictTypeChecked, reactHooks.configs.flat['recommended-latest'], jsxA11y.flatConfigs.strict],
     languageOptions: { parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname } },
+    rules: {
+      // The preset only warns on these three; a warning is never read, so they are errors (and `lint` runs with `--max-warnings 0`).
+      'react-hooks/exhaustive-deps': 'error',
+      'react-hooks/incompatible-library': 'error',
+      'react-hooks/unsupported-syntax': 'error',
+    },
   },
 
   // No literal text a person reads: it goes through the catalogue.
