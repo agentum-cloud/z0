@@ -417,7 +417,12 @@ func ReplayDelete(ctx context.Context, r model.Resource) error {
 // canGet is what check A asks of a target: the filters of the get scope of the target's resource t, and whether t has one.
 // A refusal means the actor can get none of its records. mask is the field mask of the get.
 func canGet(ctx context.Context, tx model.Tx, t model.Resource) (fs []model.Where, can bool, mask map[string]model.Cond, err error) {
-	fs, mask, err = scopeMask(ctx, tx, t, request(ctx, t, model.OpGet))
+	return canDo(ctx, tx, t, model.OpGet)
+}
+
+// canDo is canGet for the read op (get or list) of t: the filters it allows, whether the actor may do it at all, and its field mask.
+func canDo(ctx context.Context, tx model.Tx, t model.Resource, op model.Op) (fs []model.Where, can bool, mask map[string]model.Cond, err error) {
+	fs, mask, err = scopeMask(ctx, tx, t, request(ctx, t, op))
 	if ref, ok := errors.AsType[*model.Refusal](err); ok {
 		if ref.Cause != nil { // the actor never learns of it: the log is where a broken rule shows
 			slog.ErrorContext(ctx, "z0: policy error", "resource", t.Name, "error", ref.Cause)

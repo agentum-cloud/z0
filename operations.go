@@ -75,6 +75,7 @@ type Operation struct {
 	Description  string          `json:"description,omitempty"`   // of a move, its Comment, else the resource's Comment, else ""
 	Group        string          `json:"group,omitempty"`         // the resource, "" for batch
 	Fields       []FormField     `json:"fields,omitempty"`        // the input form: the _fields entries of the hypermedia documents for this operation; none when it has no body
+	Query        []FormField     `json:"query,omitempty"`         // of an operation that answers a page: the fields of the search control (the filters, sort, limit), as the hypermedia list offers them to a person who may list everything
 	InputSchema  json.RawMessage `json:"input_schema,omitempty"`  // the JSON Schema of the body, nil when the operation takes none; every $ref inlined
 	OutputSchema json.RawMessage `json:"output_schema,omitempty"` // the JSON Schema of a success answer (the record, a page, the batch answer), nil for none; every $ref inlined
 	Outputs      []string        `json:"outputs"`                 // the ports of the node: always "ok" and "error"; error carries the problem document, its code one of Errors
@@ -88,8 +89,11 @@ type FormField struct {
 	Type        string   `json:"type"`
 	Required    bool     `json:"required,omitempty"`
 	Default     any      `json:"default,omitempty"`
-	Options     any      `json:"options,omitempty"` // an Enum's values, or {"href", "value"} for the choices of an edge
-	MinLength   *int     `json:"minLength,omitempty"`
+	Options     any      `json:"options,omitempty"` // an Enum's values, or {"href", "value"} for the choices of an edge, and in a search field {"href", "value", "search"}: the list of the target, the member to send, the prefix parameter of its title (absent: none)
+	List        bool     `json:"list,omitempty"`     // of a search field: the client sends a comma list, minItems to maxItems values
+	MinItems    int      `json:"minItems,omitempty"`
+	MaxItems    int      `json:"maxItems,omitempty"`
+	MinLength  *int     `json:"minLength,omitempty"`
 	MaxLength   *int     `json:"maxLength,omitempty"`
 	Minimum     any      `json:"minimum,omitempty"`
 	Maximum     any      `json:"maximum,omitempty"`
@@ -154,11 +158,17 @@ func publicOperation(r *model.Resource, path string, o model.Operation, n rest.N
 			op.Description = o.Move.Comment
 		}
 	}
-	for _, d := range n.Fields {
+	op.Fields, op.Query = formFields(n.Fields), formFields(n.Query)
+	return op
+}
+
+// formFields reads the entries of a hypermedia document as the struct that names their members.
+func formFields(docs []map[string]any) (out []FormField) {
+	for _, d := range docs {
 		var f FormField
 		b, _ := json.Marshal(d)
-		_ = json.Unmarshal(b, &f) // the entries are made of JSON types; the struct names the members
-		op.Fields = append(op.Fields, f)
+		_ = json.Unmarshal(b, &f) // the entries are made of JSON types
+		out = append(out, f)
 	}
-	return op
+	return out
 }

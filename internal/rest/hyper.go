@@ -137,6 +137,8 @@ func searchDocs(r model.Resource) []map[string]any {
 		d := map[string]any{"name": p.Name, "type": p.Type.String()}
 		if p.Enum != nil {
 			d["options"] = p.Enum
+		} else if o := refOptions(r, p); o != nil {
+			d["options"] = o
 		}
 		if p.Op == model.In {
 			// a comma list: the client sends `name=a,b,c`
@@ -164,17 +166,47 @@ func searchDocs(r model.Resource) []map[string]any {
 	return out
 }
 
-// searchFields is the fields of the search control for an actor whose rows show the fields of hidden on no record: no prefix parameter on
-// them (the list still answers one, an empty page, as it does for a field that is NULL everywhere).
-func (h resourceHandler) searchFields(hidden map[string]bool) []map[string]any {
-	if len(hidden) == 0 {
-		return h.searchDocs
+// refOptions is where the choices of a filter on a Ref field are, as the options of the field's _fields entry say it, from the root of the
+// service: the list of the target, the member of its records the filter takes (id), and search, the prefix parameter of the target's Title when
+// that declares Search (the member is absent when it does not: the picker pages the list). nil for any other parameter, and for a target r
+// does not know (r is not linked).
+func refOptions(r model.Resource, p model.Param) map[string]any {
+	f, ok := r.Field(p.Field)
+	t := r.Peers[f.Target]
+	if !ok || f.Type != model.Ref || t.Plural == "" || p.Op != model.Eq && p.Op != model.In {
+		return nil
 	}
+	o := map[string]any{"href": "/" + t.Plural, "value": "id"}
+	if _, search := model.TitleSearch(t); search != "" {
+		o["search"] = search
+	}
+	return o
+}
+
+// searchFields is the fields of the search control for an actor: no prefix parameter on a field their rows show on no record (the list still
+// answers one, an empty page, as it does for a field that is NULL everywhere); and the options of a Ref filter with the root in the href, none
+// when the actor cannot list the target and no search when the list masks its Title (emb.Picks, from the same snapshot as the page).
+func (h resourceHandler) searchFields(req *http.Request, emb engine.Embedded) []map[string]any {
 	out := make([]map[string]any, 0, len(h.searchDocs))
 	for _, d := range h.searchDocs {
 		name, _ := d["name"].(string)
-		if p := h.params[name]; p.Op == model.Prefix && hidden[p.Field] {
+		p := h.params[name]
+		if p.Op == model.Prefix && emb.Hidden[p.Field] {
 			continue
+		}
+		if o, ok := d["options"].(map[string]any); ok { // an Enum's options are a list: the same for everyone
+			f, _ := h.r.Field(p.Field)
+			d = maps.Clone(d)
+			if titled, can := emb.Picks[f.Target]; !can {
+				delete(d, "options")
+			} else {
+				o = maps.Clone(o)
+				o["href"] = h.root(req) + o["href"].(string)
+				if !titled {
+					delete(o, "search")
+				}
+				d["options"] = o
+			}
 		}
 		out = append(out, d)
 	}
@@ -240,7 +272,7 @@ func (h resourceHandler) collectionDoc(req *http.Request, recs []model.Record, e
 			c["type"] = t
 		}
 		if op.Result == model.ResultPage {
-			c["fields"] = h.searchFields(emb.Hidden)
+			c["fields"] = h.searchFields(req, emb)
 		}
 		controls[controlName(op)] = c
 	}

@@ -113,7 +113,7 @@ func FilterParams(r Resource) []Param {
 		}
 		ps = append(ps, Param{Name: f.Name, Field: f.Name, Type: f.Type, Op: Eq, Enum: f.Enum})
 		if f.Search {
-			ps = append(ps, Param{Name: f.Name + "_prefix", Field: f.Name, Type: String, Op: Prefix})
+			ps = append(ps, Param{Name: PrefixParam(f.Name), Field: f.Name, Type: String, Op: Prefix})
 		}
 		if Cmps[In].Allows(f.Type, f.Enum != nil, false) {
 			ps = append(ps, Param{Name: f.Name + "_in", Field: f.Name, Type: f.Type, Op: In, Enum: f.Enum})
@@ -125,6 +125,24 @@ func FilterParams(r Resource) []Param {
 		}
 	}
 	return ps
+}
+
+// PrefixParam is the name of the filter parameter that finds a record by the first letters of the Search field name.
+func PrefixParam(name string) string { return name + "_prefix" }
+
+// TitleSearch is the Title field of r and the prefix parameter that finds a record of r by its first letters: "" for both when r has no
+// Title field, and "" for the parameter when its Title does not declare Search.
+func TitleSearch(r Resource) (title, param string) {
+	for _, f := range r.Fields {
+		if !f.Title {
+			continue
+		}
+		if f.Search {
+			return f.Name, PrefixParam(f.Name)
+		}
+		return f.Name, ""
+	}
+	return "", ""
 }
 
 // ExpandNames are the names ?expand= may take on r: its to-one edges (a Ref field is one), in the order of the declaration.

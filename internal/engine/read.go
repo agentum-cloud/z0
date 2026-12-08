@@ -196,6 +196,9 @@ func ListExpand(ctx context.Context, s model.Store, r model.Resource, q model.Qu
 			emb, err = embed(ctx, tx, r, page, edges, p)
 		}
 		emb.Denied, emb.Hidden = p.result(), neverShown(r, shown)
+		if err == nil && offers != nil { // the document draws a search control: the choices of its Ref filters
+			emb.Picks, err = picks(ctx, tx, r)
+		}
 		return err
 	})
 	return

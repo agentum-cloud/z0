@@ -416,6 +416,9 @@ func listParams(r model.Resource) []obj {
 			q["schema"] = obj{"type": "array", "items": s, "minItems": 1, "maxItems": model.MaxIn}
 			q["style"], q["explode"] = "form", false
 		}
+		if o := refOptions(r, p); o != nil { // where the choices are: the list of the target, as the search control of the hypermedia list says
+			q["x-z0-options"] = o
+		}
 		ps = append(ps, q)
 	}
 	return ps

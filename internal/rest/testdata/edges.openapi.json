@@ -2295,6 +2295,10 @@
             "schema": {
               "format": "uuid",
               "type": "string"
+            },
+            "x-z0-options": {
+              "href": "/customers",
+              "value": "id"
             }
           },
           {
@@ -2311,7 +2315,11 @@
               "minItems": 1,
               "type": "array"
             },
-            "style": "form"
+            "style": "form",
+            "x-z0-options": {
+              "href": "/customers",
+              "value": "id"
+            }
           }
         ],
         "responses": {

@@ -250,6 +250,9 @@ type FormField struct {
 	Required    bool     `json:"required,omitempty"`
 	Default     any      `json:"default,omitempty"`
 	Options     any      `json:"options,omitempty"`
+	List        bool     `json:"list,omitempty"`
+	MinItems    int      `json:"minItems,omitempty"`
+	MaxItems    int      `json:"maxItems,omitempty"`
 	MinLength   *int     `json:"minLength,omitempty"`
 	MaxLength   *int     `json:"maxLength,omitempty"`
 	Minimum     any      `json:"minimum,omitempty"`
@@ -402,6 +405,7 @@ type Operation struct {
 	Description  string          `json:"description,omitempty"`
 	Group        string          `json:"group,omitempty"`
 	Fields       []FormField     `json:"fields,omitempty"`
+	Query        []FormField     `json:"query,omitempty"`
 	InputSchema  json.RawMessage `json:"input_schema,omitempty"`
 	OutputSchema json.RawMessage `json:"output_schema,omitempty"`
 	Outputs      []string        `json:"outputs"`

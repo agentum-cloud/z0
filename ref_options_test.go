@@ -1,0 +1,216 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package z0
+
+import (
+	"encoding/json"
+	"os"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// Four resources for the choices of a Ref filter: a Payable has an edge to each of three kinds of target. A Supplier names its records by
+// a Title that is searched, a Depot has a Title that is not, and a Region has none.
+type (
+	Supplier struct{ Schema }
+	Depot    struct{ Schema }
+	Region   struct{ Schema }
+	Payable  struct{ Schema }
+)
+
+func (Supplier) Fields() []Field {
+	return []Field{String("name").MaxLen(60).Title().Filter().Search(), String("phone").MaxLen(20).Optional()}
+}
+func (Depot) Fields() []Field  { return []Field{String("code").MaxLen(20).Title().Filter()} }
+func (Region) Fields() []Field { return []Field{String("code").MaxLen(20)} }
+func (Payable) Fields() []Field {
+	return []Field{Int("total").Filter()}
+}
+func (Payable) Edges() []Edge {
+	return []Edge{To("supplier", Supplier{}), To("depot", Depot{}).Optional(), To("region", Region{}).Optional()}
+}
+
+const (
+	refReader = `{"key":"read","when":{"field":"$request.action","in":["get","list"]},"then":{"effect":"allow"}}`
+	// a reader of a supplier sees its phone and not its name, the Title
+	refNoName = `{"key":"read","when":{"field":"$request.action","in":["get","list"]},"then":{"effect":"allow","fields":["phone"]}}`
+)
+
+// refSeed is the tables of the four resources: a person creates and reads all but the suppliers, whose rows are supplierRows.
+func refSeed(supplierRows ...string) []byte {
+	table := func(name, res string, rows ...string) string {
+		return `{"name":"` + name + `","resource":"` + res + `","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},` +
+			`{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[` + strings.Join(rows, ",") + `]}}`
+	}
+	return []byte("[" + table("suppliers", "supplier", supplierRows...) + "," + table("depots", "depot", personCreates, refReader) + "," +
+		table("regions", "region", personCreates, refReader) + "," + table("payables", "payable", personCreates, refReader) + "]")
+}
+
+// refApp serves the four resources under refSeed(supplierRows...) and returns its URL.
+func refApp(t *testing.T, mk appMaker, supplierRows ...string) string {
+	t.Helper()
+	_, ts := mk(t, []Interface{Supplier{}, Depot{}, Region{}, Payable{}}, WithAuth(authRes, kindVerifier, "https://idp.example.com"), WithSeed(refSeed(supplierRows...)))
+	return ts.URL
+}
+
+// searchOf is the fields of the search control of the list of payables, by name, as a person reads it.
+func searchOf(t *testing.T, base string) map[string]map[string]any {
+	t.Helper()
+	code, _, body := hdo(t, "GET", base+"/payables", "", append(bearerOf("person"), "Accept", "application/vnd.z0+json")...)
+	var doc struct {
+		Controls struct {
+			Search struct{ Fields []map[string]any }
+		} `json:"_controls"`
+	}
+	if err := json.Unmarshal([]byte(body), &doc); err != nil || code != 200 {
+		t.Fatalf("%d %s", code, body)
+	}
+	out := map[string]map[string]any{}
+	for _, f := range doc.Controls.Search.Fields {
+		out[f["name"].(string)] = f
+	}
+	return out
+}
+
+func optionsOf(fields map[string]map[string]any, name string) any { return fields[name]["options"] }
+
+var (
+	supplierPick = map[string]any{"href": "/suppliers", "value": "id", "search": "name_prefix"}
+	depotPick    = map[string]any{"href": "/depots", "value": "id"} // a Title that is not searched: the picker pages it
+	regionPick   = map[string]any{"href": "/regions", "value": "id"}
+)
+
+// TestRefFilterSaysWhereItsChoicesAre: the Ref filters of the search control (the edge and its _in list) carry options {href, value}, and
+// search, the prefix parameter of the target's Title, only when the target has a Title that declares Search; no other parameter has options.
+func TestRefFilterSaysWhereItsChoicesAre(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		f := searchOf(t, refApp(t, mk, personCreates, refReader))
+		for name, want := range map[string]any{
+			"supplier_id": supplierPick, "supplier_id_in": supplierPick, "depot_id": depotPick, "depot_id_in": depotPick,
+			"region_id": regionPick, "region_id_in": regionPick,
+		} {
+			if got := optionsOf(f, name); !reflect.DeepEqual(got, want) {
+				t.Errorf("%s: options %v, want %v", name, got, want)
+			}
+		}
+		for _, name := range []string{"id_in", "total", "limit", "include_deleted", "created_at_gt"} {
+			if f[name] == nil {
+				t.Errorf("%s: no such parameter", name)
+			} else if _, has := f[name]["options"]; has {
+				t.Errorf("%s has options %v", name, f[name]["options"])
+			}
+		}
+	})
+}
+
+// TestARefFilterOffersNoChoicesOfATargetThePersonCannotList: the person's rows give no list of the suppliers, so the filters on the supplier
+// have no options and name no search (the others keep theirs); and the plain JSON list is as before.
+func TestARefFilterOffersNoChoicesOfATargetThePersonCannotList(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		f := searchOf(t, refApp(t, mk, personCreates)) // no row lets a person get or list a supplier
+		for _, name := range []string{"supplier_id", "supplier_id_in"} {
+			if got, has := f[name]["options"]; has {
+				t.Errorf("%s: options %v for a target the person cannot list", name, got)
+			}
+			if f[name] == nil {
+				t.Errorf("%s: the filter itself is gone", name)
+			}
+		}
+		if got := optionsOf(f, "depot_id"); !reflect.DeepEqual(got, depotPick) {
+			t.Errorf("depot_id: options %v, want %v", got, depotPick)
+		}
+	})
+}
+
+// TestARefFilterNamesNoSearchOnAMaskedTitle: the supplier rows list the suppliers and show their phone and not their name, so the choices are
+// there and the search by name is not.
+func TestARefFilterNamesNoSearchOnAMaskedTitle(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		f := searchOf(t, refApp(t, mk, personCreates, refNoName))
+		for _, name := range []string{"supplier_id", "supplier_id_in"} {
+			if got, want := optionsOf(f, name), map[string]any{"href": "/suppliers", "value": "id"}; !reflect.DeepEqual(got, want) {
+				t.Errorf("%s: options %v, want %v", name, got, want)
+			}
+		}
+	})
+}
+
+// TestTheCatalogueOffersTheSearchFieldsOfAPage: the operation that lists a resource carries Query, the fields of its search control, with the
+// same options as the hypermedia control (the catalogue has no person: the denied rule is the request's); no other operation has one.
+func TestTheCatalogueOffersTheSearchFieldsOfAPage(t *testing.T) {
+	ops, err := Operations([]Interface{Supplier{}, Depot{}, Region{}, Payable{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages := 0
+	for _, o := range ops {
+		if o.Result != ResultPage {
+			if len(o.Query) != 0 {
+				t.Errorf("%s has a Query", o.ID)
+			}
+			continue
+		}
+		if !slices.Contains([]string{"supplier", "depot", "region", "payable"}, o.Resource) { // core's own resources list pages too
+			continue
+		}
+		pages++
+		if len(o.Query) == 0 {
+			t.Fatalf("%s: a page with no Query", o.ID)
+		}
+		if o.Resource != "payable" {
+			continue
+		}
+		byName := map[string]FormField{}
+		for _, q := range o.Query {
+			byName[q.Name] = q
+		}
+		if q := byName["supplier_id"]; q.Type != "ref" || !reflect.DeepEqual(q.Options, supplierPick) {
+			t.Errorf("supplier_id: %+v", q)
+		}
+		if q := byName["supplier_id_in"]; !q.List || q.MinItems != 1 || q.MaxItems != 200 || !reflect.DeepEqual(q.Options, supplierPick) {
+			t.Errorf("supplier_id_in: %+v", q)
+		}
+		if q := byName["region_id"]; !reflect.DeepEqual(q.Options, regionPick) {
+			t.Errorf("region_id: %+v", q)
+		}
+		if q := byName["limit"]; q.Name == "" || q.Maximum == nil {
+			t.Errorf("limit: %+v", q)
+		}
+	}
+	if pages != 4 {
+		t.Errorf("%d operations list a page, want 4", pages)
+	}
+}
+
+// TestTheSearchControlOfAListWithARefFilterIsTheBytesOfTheGolden compares the collection of payables, with one record and the options of
+// its three Ref filters, byte for byte with testdata/ref_filter_collection.json (times replaced; -update rewrites it).
+func TestTheSearchControlOfAListWithARefFilterIsTheBytesOfTheGolden(t *testing.T) {
+	const supplier, payable = "7c9e6679-7425-40de-944b-e07fc1f90ae7", "0b7a3d52-91c8-4f1e-8a34-5d6e2f0c9b11"
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		base := refApp(t, mk, personCreates, refReader)
+		for _, c := range [][2]string{{"/suppliers", `{"id":"` + supplier + `","name":"Nguyễn Văn An"}`},
+			{"/payables", `{"id":"` + payable + `","total":5,"supplier_id":"` + supplier + `"}`}} {
+			if code, _, out := hdo(t, "POST", base+c[0], c[1], bearerOf("person")...); code != 201 {
+				t.Fatalf("create %s: %d %s", c[0], code, out)
+			}
+		}
+		_, _, got := hdo(t, "GET", base+"/payables", "", append(bearerOf("person"), "Accept", "application/vnd.z0+json")...)
+		got = goldenTime.ReplaceAllString(got, "TIME")
+		const file = "testdata/ref_filter_collection.json"
+		if *update {
+			if err := os.WriteFile(file, []byte(got), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		want, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(want) != got {
+			t.Errorf("the collection differs from %s:\n%s", file, got)
+		}
+	})
+}
