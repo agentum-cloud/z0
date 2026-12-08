@@ -102,10 +102,8 @@ and as the answer of `delete` (§6).
 
 `first` is `self` without a cursor; `next` is absent on the last page and its cursor is opaque (valid only for the same filters and sort). A page holds `limit`
 records at most, fewer over 8 MiB together (at least one); `next` says there are more. The same `first` and
-`next` are in the `Link` header (RFC 8288), `<href>; rel="first"` and `<href>; rel="next"`, of the plain JSON answer too,
-for a client that reads no document; the query keeps its parameters in alphabetical order. Every `_items` entry
-is a record (§3.2) without `_fields`. An entry's `self` is authoritative: the entry
-is a copy.
+`next` are in the `Link` header (RFC 8288), `<href>; rel="first"` and `<href>; rel="next"`, of the plain JSON answer too; the query keeps its parameters in alphabetical order. Every `_items` entry
+is a record (§3.2) without `_fields`. An entry is a copy: its `self` is authoritative.
 
 ### 3.4 Expand
 
@@ -202,7 +200,7 @@ A write control is left out when the table would deny it now; a table that fails
 
 `headers` of a control on a record holds `If-Match` with the entity-tag of that record, so a write made on a record
 that changed is refused with 412 and the client reads the record again, from its `self`, and runs the control of what it reads. A write (`PUT`, `PATCH`, `DELETE`, restore) sent without `If-Match`, or with `*`, is refused with 428
-(`precondition_required`) and writes nothing; a client sends every header it was given (§2.3). A batch operation
+(`precondition_required`) and writes nothing. A batch operation
 that changes a record names its version in `if_match` the same way. `Idempotency-Key` is not in `headers` and is for a write (`POST`, `PUT`, `PATCH` or `DELETE`): a request sent again with the same key and `If-Match` within a day gets the first answer and writes nothing.
 
 ### 6.1 Search
@@ -213,8 +211,7 @@ of its field, `sort` (its `options` are the sort keys and the same with `-` in f
 `list` true, `minItems` 1, `maxItems` 4: a comma list, §3.4). A filter is there for each field the resource declares
 filterable, with ranges (`_gt`, `_gte`, `_lt`, `_lte`) for an `int`, `time`, `date` or `decimal`, and for `created_at` and `updated_at`. A Ref or an Enum filter also has `name_in` (and every resource `id_in`), a field with `list` true, `minItems` 1 and `maxItems` 200: its value is a comma list. `Search()` adds `name_prefix`: the field starts with the text, case and accents aside
 (at most 256 bytes); it is absent for an actor whose rows hide the field. The `options` of a Ref filter (`customer_id`, `customer_id_in`) are
-`{"href", "value", "search"}`: the target's list, the member to send, and the `_prefix` parameter of its `title` field (no `search` when
-it has none: page the list). They are absent where the person cannot list the target, and `search` where the list masks the title. The client builds the query string from the values it holds as `application/x-www-form-urlencoded`, leaves out a field with none, and sends no name twice. The `cursor` is only inside `next`, not a field.
+`{"href", "value", "search"}`: the target's list, the member to send, and the `_prefix` parameter of its `title` field (none: page the list). They are absent where the person cannot list the target; `search`, where the list masks the title. The client builds the query string from the values it holds as `application/x-www-form-urlencoded`, leaves out a field with none, and sends no name twice. The `cursor` is only inside `next`, not a field.
 
 ### 6.2 Batch
 
@@ -256,9 +253,9 @@ a rule is `invalid_body` (400), and its `detail` names the rule and, as a JSON P
 
 ## 8. Security
 
-Only the headers a document gives are sent, and the document comes from the server the client asked. A client MUST NOT
+The document comes from the server the client asked. A client MUST NOT
 follow a link to another origin with credentials. A control absent for lack of rights is not an authorization: the
-server checks every request. A client learns that a service needs a token from the `WWW-Authenticate` challenge of a 401.
+server checks every request. A client learns that a service needs a token from the `WWW-Authenticate` of a 401.
 ## 9. Versioning
 
 Members and control names MAY be added to this type. Nothing is removed and no meaning changes within
