@@ -16,4 +16,6 @@ ln -s "$PWD/node_modules" "$c/node_modules"
 (cd "$c" && TZ=Pacific/Auckland pnpm exec vite build --outDir "$b" --emptyOutDir >/dev/null)
 [ -n "$(ls -A "$a")" ] || { echo "scripts/repro.sh: the build wrote nothing"; exit 1; }
 diff -r "$a" "$b" || { echo "scripts/repro.sh: two builds of the same sources differ"; exit 1; }
-echo "scripts/repro.sh: two builds are identical ($(find "$a" -type f | wc -l | tr -d ' ') files)"
+diff -r "$a" ../dist || { echo "scripts/repro.sh: the committed contrib/ui/dist is not the build of the sources: run pnpm run build and commit it"; exit 1; }
+node scripts/source-hash.mjs --check
+echo "scripts/repro.sh: two builds are identical and are the committed dist ($(find "$a" -type f | wc -l | tr -d ' ') files)"

@@ -1,0 +1,21 @@
+<!doctype html>
+<!-- Copyright 2026 Agentum Cloud, LLC
+     SPDX-License-Identifier: Apache-2.0 -->
+<!-- The Go handler writes three things per request: the nonce (__Z0_NONCE__, below), the language of the page over `__Z0_LANG__` (from the
+     locale of the request; no language is written in code), and the content of the config script. -->
+<html lang="__Z0_LANG__">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- The build writes the csp-nonce meta and puts nonce="__Z0_NONCE__" on its tags: the Go handler replaces that text with the request's nonce. -->
+    <title>z0</title>
+    <meta property="csp-nonce" nonce="__Z0_NONCE__">
+    <script type="module" crossorigin src="/app-assets/index-D6F8_RYD.js" nonce="__Z0_NONCE__"></script>
+    <link rel="stylesheet" crossorigin href="/app-assets/index-B9e2FqcC.css" nonce="__Z0_NONCE__">
+  </head>
+  <body>
+    <div id="root"></div>
+    <!-- The page config: data, not executed, so the strict CSP is untouched. The handler replaces the content of this element. -->
+    <script type="application/json" id="z0-ui" nonce="__Z0_NONCE__">{}</script>
+  </body>
+</html>
