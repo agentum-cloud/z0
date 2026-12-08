@@ -7321,6 +7321,10 @@
             "schema": {
               "format": "uuid",
               "type": "string"
+            },
+            "x-z0-options": {
+              "href": "/decision_versions",
+              "value": "id"
             }
           },
           {
@@ -7337,7 +7341,11 @@
               "minItems": 1,
               "type": "array"
             },
-            "style": "form"
+            "style": "form",
+            "x-z0-options": {
+              "href": "/decision_versions",
+              "value": "id"
+            }
           }
         ],
         "responses": {
@@ -8013,6 +8021,10 @@
             "schema": {
               "format": "uuid",
               "type": "string"
+            },
+            "x-z0-options": {
+              "href": "/decisions",
+              "value": "id"
             }
           },
           {
@@ -8029,7 +8041,11 @@
               "minItems": 1,
               "type": "array"
             },
-            "style": "form"
+            "style": "form",
+            "x-z0-options": {
+              "href": "/decisions",
+              "value": "id"
+            }
           }
         ],
         "responses": {
@@ -11122,6 +11138,10 @@
             "schema": {
               "format": "uuid",
               "type": "string"
+            },
+            "x-z0-options": {
+              "href": "/flows",
+              "value": "id"
             }
           },
           {
@@ -11138,7 +11158,11 @@
               "minItems": 1,
               "type": "array"
             },
-            "style": "form"
+            "style": "form",
+            "x-z0-options": {
+              "href": "/flows",
+              "value": "id"
+            }
           },
           {
             "description": "flow_version_id equal to the value",
@@ -11147,6 +11171,10 @@
             "schema": {
               "format": "uuid",
               "type": "string"
+            },
+            "x-z0-options": {
+              "href": "/flow_versions",
+              "value": "id"
             }
           },
           {
@@ -11163,7 +11191,11 @@
               "minItems": 1,
               "type": "array"
             },
-            "style": "form"
+            "style": "form",
+            "x-z0-options": {
+              "href": "/flow_versions",
+              "value": "id"
+            }
           }
         ],
         "responses": {
@@ -13409,6 +13441,10 @@
             "schema": {
               "format": "uuid",
               "type": "string"
+            },
+            "x-z0-options": {
+              "href": "/flow_runs",
+              "value": "id"
             }
           },
           {
@@ -13425,7 +13461,11 @@
               "minItems": 1,
               "type": "array"
             },
-            "style": "form"
+            "style": "form",
+            "x-z0-options": {
+              "href": "/flow_runs",
+              "value": "id"
+            }
           }
         ],
         "responses": {
@@ -14651,6 +14691,10 @@
             "schema": {
               "format": "uuid",
               "type": "string"
+            },
+            "x-z0-options": {
+              "href": "/flows",
+              "value": "id"
             }
           },
           {
@@ -14667,7 +14711,11 @@
               "minItems": 1,
               "type": "array"
             },
-            "style": "form"
+            "style": "form",
+            "x-z0-options": {
+              "href": "/flows",
+              "value": "id"
+            }
           }
         ],
         "responses": {
@@ -16434,6 +16482,10 @@
             "schema": {
               "format": "uuid",
               "type": "string"
+            },
+            "x-z0-options": {
+              "href": "/flow_runs",
+              "value": "id"
             }
           },
           {
@@ -16450,7 +16502,11 @@
               "minItems": 1,
               "type": "array"
             },
-            "style": "form"
+            "style": "form",
+            "x-z0-options": {
+              "href": "/flow_runs",
+              "value": "id"
+            }
           }
         ],
         "responses": {
@@ -18934,6 +18990,10 @@
             "schema": {
               "format": "uuid",
               "type": "string"
+            },
+            "x-z0-options": {
+              "href": "/customers",
+              "value": "id"
             }
           },
           {
@@ -18950,7 +19010,11 @@
               "minItems": 1,
               "type": "array"
             },
-            "style": "form"
+            "style": "form",
+            "x-z0-options": {
+              "href": "/customers",
+              "value": "id"
+            }
           }
         ],
         "responses": {
