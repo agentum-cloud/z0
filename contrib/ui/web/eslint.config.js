@@ -53,12 +53,14 @@ export default defineConfig(
       'z0/no-raw-network': 'error',
       'z0/no-response-promise-outside-sdk': 'error',
       'z0/no-web-storage': 'error',
+      // The HTTP client package is the SDK's alone (the dependency-cruiser rule `transport-only-in-sdk` says the same for the module graph).
+      'no-restricted-imports': ['error', { paths: [{ name: 'openapi-fetch', message: 'Call the SDK (src/sdk): it owns the HTTP client.' }], patterns: ['openapi-fetch/*'] }],
     },
   },
 
   // The SDK holds every request and every Response; its tests read recorded exchanges.
   {
     files: ['src/sdk/**'],
-    rules: { 'z0/no-raw-network': 'off', 'z0/no-response-promise-outside-sdk': 'off' },
+    rules: { 'z0/no-raw-network': 'off', 'z0/no-response-promise-outside-sdk': 'off', 'no-restricted-imports': 'off' },
   },
 )

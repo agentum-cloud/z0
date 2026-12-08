@@ -12,6 +12,13 @@ module.exports = {
       to: { path: '^src/', pathNot: '^src/sdk/' },
     },
     {
+      name: 'transport-only-in-sdk',
+      comment: 'The HTTP client package is imported by the SDK alone: a second client elsewhere skips its base, headers and rules.',
+      severity: 'error',
+      from: { path: '^src/', pathNot: '^src/sdk/' },
+      to: { path: 'node_modules/openapi-fetch/' },
+    },
+    {
       name: 'logic-imports-only-sdk',
       severity: 'error',
       from: { path: '^src/logic/', pathNot: TESTS },
