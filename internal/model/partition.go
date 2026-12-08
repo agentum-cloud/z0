@@ -6,6 +6,7 @@ package model
 import (
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -70,6 +71,7 @@ func CheckPartition(rs []Resource, ent *Entitlement) error {
 		}
 		if r.Partition.Kind == PartitionPath && root != "" {
 			ps = append(ps, pathProblems(byName, r, root)...)
+			ps = append(ps, uniqueProblems(byName, r)...)
 		}
 		if r.Partition.Kind == PartitionGlobal {
 			for _, f := range r.Fields {
@@ -127,6 +129,38 @@ func pathProblems(byName map[string]Resource, r Resource, root string) (ps []*Pr
 		visited[next.Name], cur = true, next
 	}
 	return fault("the path does not end at the root %q (it ends at %q)", root, cur.Name)
+}
+
+// uniqueProblems is the faults of the unique constraints of r, a resource partitioned by a path: each must hold the first edge of the
+// path (two partitions may each have an invoice number 1), or be one edge that is one-to-one with a partitioned resource. Any other one
+// would let a partition learn, by a 409, that another holds a value. Each fault names the constraint and the Unique to write.
+func uniqueProblems(byName map[string]Resource, r Resource) (ps []*Problem) {
+	first, ok := r.Member(strings.Split(r.Partition.Path, ".")[0])
+	if !ok {
+		return nil // pathProblems says the edge is none
+	}
+	check := func(names []string) {
+		held := slices.ContainsFunc(names, func(n string) bool { f, ok := r.Member(n); return ok && f.Name == first.Name })
+		if !held && len(names) == 1 {
+			f, ok := r.Member(names[0])
+			t := byName[f.Target]
+			held = ok && f.Type == Ref && t.Partition.Kind == PartitionPath // one-to-one with a record of a partition: the same partition
+		}
+		if held {
+			return
+		}
+		fix := `z0.Unique(` + strconv.Quote(EdgeName(first)) + `, "` + strings.Join(names, `", "`) + `")`
+		ps = append(ps, bad(r.Name, "", "resource %q: Unique(%s) is over every partition: a record of another partition would clash with it; write %s", r.Name, strconv.Quote(strings.Join(names, ", ")), fix))
+	}
+	for _, f := range r.Fields {
+		if f.Unique {
+			check([]string{f.Name})
+		}
+	}
+	for _, u := range r.Uniques {
+		check(u.Names)
+	}
+	return ps
 }
 
 // checkEntitlement is the faults of the entitlement resource of the app and the name of the root, "" when it cannot be told.
