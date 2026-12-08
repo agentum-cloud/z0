@@ -6,6 +6,7 @@ import {
   type Control,
   type WriteMethod,
   DraftChangedError,
+  ForeignHrefError,
   HighImpactNotConfirmedError,
   MAX_PAGES,
   UnsupportedMethodError,
@@ -49,6 +50,24 @@ describe('a high-impact control', () => {
     expect((await hm.run(pay, {}, newDraft(), { confirmed: true })).ok).toBe(true)
     expect((await hm.run({ method: 'POST', href: '/orders/1/ship' }, undefined, newDraft())).ok).toBe(true)
     expect(seen).toHaveLength(2)
+  })
+})
+
+describe('a run that is refused before it is sent', () => {
+  it('binds no draft: the right request afterwards is not a changed request', async () => {
+    const { hm, seen } = service(ok)
+    const draft = newDraft()
+    await expect(hm.run({ method: 'POST', href: '//evil.test/x' }, { a: 1 }, draft)).rejects.toBeInstanceOf(ForeignHrefError)
+    expect((await hm.run({ method: 'POST', href: '/orders' }, { a: 2 }, draft)).ok).toBe(true)
+    expect(seen).toHaveLength(1)
+  })
+
+  it('binds no draft for a high-impact control that was not confirmed', async () => {
+    const { hm, seen } = service(ok)
+    const draft = newDraft()
+    await expect(hm.run({ method: 'POST', href: '/orders/1/pay', high_impact: true }, { a: 1 }, draft)).rejects.toBeInstanceOf(HighImpactNotConfirmedError)
+    expect((await hm.run({ method: 'POST', href: '/orders/1/pay', high_impact: true }, { a: 2 }, draft, { confirmed: true })).ok).toBe(true)
+    expect(seen).toHaveLength(1)
   })
 })
 

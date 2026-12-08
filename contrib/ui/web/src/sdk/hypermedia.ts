@@ -93,16 +93,17 @@ function settle<T>(response: Response, text: string, isT: (value: unknown) => va
 }
 
 export function createHypermedia(transport: Transport): Hypermedia {
-  async function send(method: string, href: string, headers: Headers, body: string | undefined, options: CallOptions): Promise<{ response: Response; text: string }> {
+  /** `url` comes from `resolveHref`: the one place an href of a document is put behind the base. */
+  async function send(method: string, url: string, headers: Headers, body: string | undefined, options: CallOptions): Promise<{ response: Response; text: string }> {
     const init: RequestInit = { method, headers }
     if (body !== undefined) init.body = body
     if (options.signal !== undefined) init.signal = options.signal
-    const response = await transport.fetch(resolveHref(transport.baseUrl, href), init)
+    const response = await transport.fetch(url, init)
     return { response, text: await response.text() }
   }
 
   const get: Hypermedia['get'] = async <R extends object>(href: string, options: CallOptions = {}) => {
-    const { response, text } = await send('GET', href, new Headers({ Accept: MEDIA_TYPE }), undefined, options)
+    const { response, text } = await send('GET', resolveHref(transport.baseUrl, href), new Headers({ Accept: MEDIA_TYPE }), undefined, options)
     return settle(response, text, isDoc<R>)
   }
 
@@ -117,7 +118,7 @@ export function createHypermedia(transport: Transport): Hypermedia {
     let pages = 0
     while (next !== undefined && pages < cap && !read.has(next)) {
       read.add(next)
-      const { response, text } = await send('GET', next, new Headers({ Accept: MEDIA_TYPE }), undefined, options)
+      const { response, text } = await send('GET', resolveHref(transport.baseUrl, next), new Headers({ Accept: MEDIA_TYPE }), undefined, options)
       const page = settle(response, text, isCollection<R>)
       if (!page.ok) return page
       if (pages === 0) {
@@ -135,6 +136,7 @@ export function createHypermedia(transport: Transport): Hypermedia {
   const run: Hypermedia['run'] = async <R extends object>(control: Control<WriteMethod>, body: unknown, draft: Draft, options: RunOptions = {}): Promise<Result<Doc<R> | undefined>> => {
     if (!WRITE_METHODS.has(control.method)) throw new UnsupportedMethodError(control.method)
     if (control.high_impact === true && options.confirmed !== true) throw new HighImpactNotConfirmedError(control.href)
+    const url = resolveHref(transport.baseUrl, control.href) // before the draft is bound: a refused href leaves the draft as it was
     const text = body === undefined ? undefined : JSON.stringify(body)
     draft.bind(`${control.method} ${control.href} ${body === undefined ? '' : canonicalJson(body)}`)
     // The control's headers first, then the SDK's own: a header of the control never replaces the key of the draft or the media types.
@@ -143,7 +145,7 @@ export function createHypermedia(transport: Transport): Hypermedia {
     headers.set('Idempotency-Key', draft.key)
     if (text !== undefined && control.type !== undefined) headers.set('Content-Type', control.type)
     else headers.delete('Content-Type')
-    const { response, text: answer } = await send(control.method, control.href, headers, text, options)
+    const { response, text: answer } = await send(control.method, url, headers, text, options)
     if (response.ok && response.type !== 'opaqueredirect' && answer === '') return success(response, undefined)
     return settle(response, answer, isDoc<R>)
   }
