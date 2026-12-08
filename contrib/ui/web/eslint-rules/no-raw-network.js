@@ -1,3 +1,6 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
 import { forbidGlobals } from './forbid-globals.js'
 
 /** Every request leaves through the SDK (`src/sdk`): it adds the base, the headers, the key of the draft and the redirect rule. */

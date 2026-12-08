@@ -1,3 +1,6 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
 // The layers of the web package (CONVENTIONS.md): sdk < logic < components < pages. A layer imports itself and the layers below it.
 const TESTS = '\\.test\\.tsx?$|/__fixtures__/'
 

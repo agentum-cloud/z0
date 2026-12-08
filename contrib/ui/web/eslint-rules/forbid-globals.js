@@ -1,3 +1,6 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
 // What the rules about the platform's globals share: a use of a global (`fetch`) or of the same name on a global object, however it is
 // reached. Names are resolved with the scope manager, so a name the file declares itself (an import, a parameter) is not the global.
 // A global object is `window`, `globalThis`, `self`, `navigator`, `document.defaultView`, a `.window` or `.self` of one, a `const` that holds

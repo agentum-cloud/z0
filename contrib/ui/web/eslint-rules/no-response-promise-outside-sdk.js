@@ -1,3 +1,6 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
 // Type-aware: a call whose type is Promise<Response>, whatever it is called (`fetch`, an alias, a function of ours that returns it).
 
 /**

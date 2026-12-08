@@ -1,3 +1,6 @@
+/* Copyright 2026 Agentum Cloud, LLC
+   SPDX-License-Identifier: Apache-2.0 */
+
 /* The names Tailwind knows the theme by. The values are CSS variables the server writes from the theme resource (`/app/theme.css`);
    nothing here is a colour, a size or a font. */
 @theme {

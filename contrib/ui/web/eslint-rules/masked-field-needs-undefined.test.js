@@ -1,3 +1,6 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
 import rule from './masked-field-needs-undefined.js'
 import { typedFile, typedTester } from './tester.js'
 

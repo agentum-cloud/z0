@@ -1,3 +1,6 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
 import rule from './no-response-promise-outside-sdk.js'
 import { typedFile, typedTester } from './tester.js'
 

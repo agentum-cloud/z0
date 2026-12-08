@@ -1,3 +1,6 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
 // Shared by the test files of the rules: ESLint's RuleTester run by Vitest. The type-aware rules read the compiler's types of the fixtures
 // folder (strict, DOM): a test names `typedFile` and gives the code; the file on disk is only a place for the program to find the code.
 import path from 'node:path'

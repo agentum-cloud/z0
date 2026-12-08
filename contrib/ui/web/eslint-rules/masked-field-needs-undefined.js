@@ -1,3 +1,6 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
 // Type-aware: a field the person may not read is absent from a record, so the SDK's types make it optional. TypeScript already refuses a
 // use that needs the value; this rule refuses the ways to look away: `!`, an `as` that drops undefined (through `as unknown` and
 // `satisfies` too), and a template literal or `String(...)` (which write the word "undefined" on the screen). The field is read as

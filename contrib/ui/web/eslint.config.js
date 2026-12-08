@@ -1,3 +1,6 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
 // The lint gate of the web package (CONVENTIONS.md): strict type-checked TypeScript, the hooks and accessibility rules, no literal text,
 // and the local plugin `z0` for what the conventions forbid and a generic rule cannot say. The SDK is the one place that touches the network.
 import js from '@eslint/js'

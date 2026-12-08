@@ -1,3 +1,6 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
 import { forbidGlobals } from './forbid-globals.js'
 
 /** No draft, token or setting is kept in the browser: the server keeps state, so a second machine and a second tab see the same. */
