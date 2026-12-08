@@ -31,7 +31,7 @@ import (
 const moduleName = "z0_identity"
 
 // newestMigration is the newest file of Migrations() whose columns New looks for (a later file changes data only).
-const newestMigration = "20261218000004_identity_mfa_challenge.sql"
+const newestMigration = "20261222000000_identity_user_credentials_changed_at.sql"
 
 // clientDeletedMigration is the file whose trigger function of a client's delete only revokes tokens: the Hook of the client ends its grants.
 const clientDeletedMigration = "20261221000000_identity_client_deleted_tokens.sql"
@@ -79,6 +79,7 @@ type Module struct {
 	slots     chan struct{}                                         // the Sender calls in flight
 	self      z0.Module                                             // the handle of z0.WithModule: the module's writes as itself (z0.AsModule(m.self)); selfOpt registers it
 	selfOpt   z0.Option
+	leftKeys  time.Duration // how long the deletes of the keys a reset left (more than one Do ends) may run after its commit
 }
 
 // New checks that the tables exist in the database of pool (the table users and the schema identity: see [Migrations]) and
@@ -104,6 +105,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 		  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'identity' AND table_name = 'auth_request' AND column_name = 'acr_mfa')
 		  AND EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass('identity.token') AND conname = 'token_kind_check' AND convalidated)
 		  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'mfa_confirmed_at')
+		  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'credentials_changed_at')
 		  AND (to_regproc('signing_key_life') IS NULL OR EXISTS (SELECT 1 FROM pg_proc WHERE oid = to_regproc('signing_key_life') AND prosrc LIKE '%max_age_ms%')),
 		EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'api_keys' AND column_name = 'kind'),
 		to_regclass('public.api_keys_digest_key') IS NOT NULL AND to_regclass('identity.key_digest') IS NULL
@@ -152,7 +154,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 			return nil, errors.New("identity: the trigger identity.client_deleted still ends the grants of a deleted client in SQL, which no row of the application judges: apply " + clientDeletedMigration + " of identity.Migrations() (the delete of a client then ends them through the engine)")
 		}
 	}
-	m := &Module{pool: pool, cfg: cfg, opt: opt, life: newLifetimes(opt), keys: newKeySettings(opt), thrSet: newThrottleSettings(), acct: newAccountSettings(cfg, opt), prov: newProviderSettings(), reg: newRegistrationSettings(), fetch: newFetcher(), cimdSlots: make(chan struct{}, 8), consent: allowedConsent{}, allowed: z0.Allowed, wrote: z0.Wrote, pad: z0.PadWrote, hash: newHasher(), slots: make(chan struct{}, mailSlots)}
+	m := &Module{pool: pool, cfg: cfg, opt: opt, life: newLifetimes(opt), keys: newKeySettings(opt), thrSet: newThrottleSettings(), acct: newAccountSettings(cfg, opt), prov: newProviderSettings(), reg: newRegistrationSettings(), fetch: newFetcher(), cimdSlots: make(chan struct{}, 8), consent: allowedConsent{}, allowed: z0.Allowed, wrote: z0.Wrote, pad: z0.PadWrote, hash: newHasher(), slots: make(chan struct{}, mailSlots), leftKeys: 30 * time.Second}
 	m.thr = &throttle{m: m}
 	m.self, m.selfOpt = z0.WithModule(moduleName, m.needs()...)
 	dummy, err := m.hash.make(ctx, "dummy password never matched")
@@ -198,11 +200,13 @@ func (m *Module) Resources() []z0.Interface {
 // engine as the module itself adds its Need here.
 func (m *Module) needs() []z0.Need {
 	keys := z0.Need{Resource: "api_key", Op: z0.OpDelete} // a revoked key, a password reset, Prune of the keys that expired
+	user := z0.Need{Resource: "user", Op: z0.OpPatch}     // a password reset and a logout of everything stamp users.credentials_changed_at
 	if !m.provider() {
-		return []z0.Need{keys} // the grants and the rest are the provider's
+		return []z0.Need{keys, user} // the grants and the rest are the provider's
 	}
 	return []z0.Need{
 		keys,
+		user,
 		{Resource: "oauth_grant", Op: z0.OpDelete},  // RevokeGrant: the operator or the host ends a grant, no end user acting
 		{Resource: "oauth_client", Op: z0.OpDelete}, // a registration that makes room, and Prune: a registered client nobody holds a consent for goes
 		{Resource: "signing_key", Op: z0.OpCreate},  // AddNextKey

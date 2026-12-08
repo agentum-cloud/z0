@@ -126,7 +126,7 @@ func (m *Module) otpVerify(w http.ResponseWriter, r *http.Request) {
 		return e
 	})
 	if err == nil && out == proved && b.Purpose != purposeChange {
-		err = m.endLeftKeys(r.Context(), userID) // more keys than one Do ends (keysPerDo)
+		m.endLeftKeys(r.Context(), userID) // more keys than one Do ends (keysPerDo): they stopped authenticating at the commit; a failure is logged, the next Prune ends them
 	}
 	if err == nil {
 		o := "ok"
@@ -175,15 +175,18 @@ func (m *Module) win(ctx context.Context, dtx z0.Tx, purpose, key, userID string
 		if emailKey != key {
 			return refusedCode, "", nil
 		}
-		if _, err = m.markVerified(ctx, dtx, userID, false); err != nil {
-			return refusedCode, "", err
+		revoked, e := m.markVerified(ctx, dtx, userID, false) // an address not verified yet: this revokes everything of the user already
+		if e != nil {
+			return refusedCode, "", e
 		}
 		if _, err = tx.Exec(ctx, `INSERT INTO identity.password (user_id, hash, changed_at) VALUES ($1, $2, now())
 			ON CONFLICT (user_id) DO UPDATE SET hash = EXCLUDED.hash, changed_at = now()`, userID, hash); err != nil {
 			return refusedCode, "", err
 		}
-		if err = revokeAllOf(ctx, dtx, userID); err != nil {
-			return refusedCode, "", err
+		if !revoked { // the stamp and the deletes of the keys once in a Do: a record is written once
+			if err = revokeAllOf(ctx, dtx, userID); err != nil {
+				return refusedCode, "", err
+			}
 		}
 		err = deleteOpenCodes(ctx, tx, userID)
 	case purposeChange:

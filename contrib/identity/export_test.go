@@ -91,6 +91,9 @@ func (m *Module) MarkVerified(ctx context.Context, id string, signup bool) (chan
 	return changed, err
 }
 
+// SetLeftKeysDeadline sets how long the deletes after a reset's commit may run (a test makes them fail with a nanosecond).
+func (m *Module) SetLeftKeysDeadline(d time.Duration) { m.leftKeys = d }
+
 // SetRegistration turns dynamic registration on or off and sets its throttle and its cap, before an app is built on the module.
 func (m *Module) SetRegistration(on bool, rate, maxClients int) {
 	m.reg.dcr.Default, m.reg.dcrRate.Default, m.reg.dcrMax.Default = on, rate, maxClients

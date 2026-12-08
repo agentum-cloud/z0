@@ -422,5 +422,25 @@
         }
       ]
     }
+  },
+  {
+    "name": "module-user",
+    "resource": "user",
+    "table": {
+      "hit": "PRIORITY",
+      "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
+      "default": {"effect": "deny"},
+      "rows": [
+        {
+          "key": "module-stamps-users",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.internal", "eq": true},
+            {"field": "$request.handler", "eq": "z0_identity"},
+            {"field": "$request.action", "eq": "patch"}
+          ]}
+        }
+      ]
+    }
   }
 ]

@@ -59,7 +59,8 @@ func shaped(token, prefix string) bool {
 func invalidToken() error { return fmt.Errorf("identity: %w", z0.ErrInvalidToken) }
 
 // The statements of the Verifier: one SELECT each, by the digest, in the autocommit of the pool (no transaction: an open write
-// transaction of anyone is not waited for). A token is valid iff its row is not revoked, not expired and its user is neither disabled nor deleted.
+// transaction of anyone is not waited for). A token is valid iff its row is not revoked, not expired and its user is neither disabled nor deleted;
+// a key also iff it was made after the last change of its owner's credentials (users.credentials_changed_at).
 const (
 	selAccess = `SELECT t.id, t.actor::text, t.scopes, t.audience, t.auth_time, t.amr, t.principal_kind, coalesce(t.via, ''), coalesce(t.client_id, ''), t.expires_at
 		FROM identity.token t JOIN users u ON u.id = t.actor
@@ -69,7 +70,8 @@ const (
 	selKey = `SELECT k.id, k.actor, k.scopes, k.audience, coalesce(k.kind, ''), k.last_used_at IS NULL OR k.last_used_at < now() - interval '1 minute', k.expires_at
 		FROM api_keys k JOIN users u ON u.id = k.actor::uuid
 		WHERE k.digest = $1 AND k.status = 'active' AND k.deleted_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now())
-		  AND u.disabled_at IS NULL AND u.deleted_at IS NULL`
+		  AND u.disabled_at IS NULL AND u.deleted_at IS NULL
+		  AND (u.credentials_changed_at IS NULL OR k.created_at > u.credentials_changed_at)`
 	// SKIP LOCKED: a transaction that holds the row (a rename, a revoke) is not waited for: the next use writes. It leaves the version
 	// alone on purpose: last_used_at is usage tracking (a Generated field), and a use must not break the If-Match of a client.
 	touchKey = `UPDATE api_keys SET last_used_at = now() WHERE id = (SELECT id FROM api_keys

@@ -52,6 +52,15 @@
             {"field": "$request.action", "eq": "get"},
             {"field": "id", "eq": {"ref": "$actor.id"}}
           ]}
+        },
+        {
+          "key": "module-stamps-users",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.internal", "eq": true},
+            {"field": "$request.handler", "eq": "z0_identity"},
+            {"field": "$request.action", "eq": "patch"}
+          ]}
         }
       ]
     }

@@ -1,6 +1,7 @@
 [
   {"name": "user", "resource": "user", "table": {"hit": "PRIORITY", "outputs": [{"name": "effect", "values": ["deny", "allow"]}], "default": {"effect": "deny"}, "rows": [
-    {"key": "own-record", "when": {"all": [{"field": "$request.action", "eq": "get"}, {"field": "id", "eq": {"ref": "$actor.id"}}]}, "then": {"effect": "allow"}}
+    {"key": "own-record", "when": {"all": [{"field": "$request.action", "eq": "get"}, {"field": "id", "eq": {"ref": "$actor.id"}}]}, "then": {"effect": "allow"}},
+    {"key": "module-stamps-users", "when": {"all": [{"field": "$request.internal", "eq": true}, {"field": "$request.handler", "eq": "z0_identity"}, {"field": "$request.action", "eq": "patch"}]}, "then": {"effect": "allow"}}
   ]}},
   {"name": "api_key", "resource": "api_key", "table": {"hit": "PRIORITY", "outputs": [{"name": "effect", "values": ["deny", "allow"]}], "default": {"effect": "deny"},
     "inputs": [{"name": "keys", "value": {"count": {"resource": "api_key", "where": {"field": "actor", "eq": {"ref": "$record.actor"}}}}}], "rows": [

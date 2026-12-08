@@ -88,9 +88,18 @@ func keysEntry(actions string) string {
 // moduleKeyRow is the row the app writes for the module's own delete of a key (a revoke of a key, a password reset, Prune of the keys that expired).
 const moduleKeyRow = `{"key":"module-ends-keys","when":{"all":[{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
 
-// keyEntry is the seed entry of the table of api_key with the rows given.
+// moduleUserRow is the row the app writes for the module's own patch of a user (the stamp of credentials_changed_at at a password reset): every app
+// of the module needs one.
+const moduleUserRow = `{"key":"module-stamps-users","when":{"all":[{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","eq":"patch"}]},"then":{"effect":"allow"}}`
+
+// keyEntry is the seed entries of the table of api_key with the rows given, and of the table of user with the one row of the module.
 func keyEntry(rows ...string) string {
-	return `{"name":"api_key","resource":"api_key","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + strings.Join(rows, ",") + `]}}`
+	return `{"name":"api_key","resource":"api_key","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + strings.Join(rows, ",") + `]}},` + userEntry(moduleUserRow)
+}
+
+// userEntry is the seed entry of the table of user with the rows given.
+func userEntry(rows ...string) string {
+	return `{"name":"user","resource":"user","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + strings.Join(rows, ",") + `]}}`
 }
 
 // signingEntry is the seed entry of the table of signing_key whose one row admits the module to actions.
