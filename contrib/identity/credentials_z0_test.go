@@ -1,0 +1,386 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity_test
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/contrib/identity"
+)
+
+// A change of credentials (a password reset, the proof of an address that was not verified) stamps users.credentials_changed_at in the commit that
+// makes it, and the verifier of a key refuses a key made before the stamp: whatever the number of keys, and whatever happens to the deletes after.
+
+// credRig is an app with one user, ann, three keys she minted, and copies of the first key made by SQL (the copies are keys of the same user, with
+// a digest of their own that nobody holds: only their number matters).
+type credRig struct {
+	r     *tokRig
+	mails inbox
+	id    string
+	tk    map[string]any
+	keys  []string
+}
+
+const credEmail = "ann@example.com"
+
+func newCreds(t *testing.T, copies int, appOpts []z0.Option) *credRig {
+	t.Helper()
+	mails := make(inbox, 20)
+	r := newAppRig(t, nil, mails.send, appOpts)
+	id, tk := r.user(t, credEmail)
+	<-mails
+	c := &credRig{r: r, mails: mails, id: id, tk: tk}
+	for i := 0; i < 3; i++ {
+		c.keys = append(c.keys, s(r.mint(t, s(tk, "access_token"), `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201), "key"))
+	}
+	if copies > 0 {
+		c.copyKey(t, copies, "")
+	}
+	return c
+}
+
+// copyKey inserts n copies of the first key of the user; a digest is the lowercase hex of a token's SHA-256 (n copies need "" and get digests nobody
+// holds), and a copy made now has created_at now().
+func (c *credRig) copyKey(t *testing.T, n int, digest string) {
+	t.Helper()
+	extra := `jsonb_build_object('id', gen_random_uuid(), 'digest', encode(sha256(g::text::bytea), 'hex'))`
+	args := []any{n}
+	if digest != "" {
+		extra = `jsonb_build_object('id', gen_random_uuid(), 'digest', $2::text, 'created_at', to_jsonb(now()))`
+		args = append(args, digest)
+	}
+	if _, err := c.r.pool.Exec(context.Background(), `INSERT INTO api_keys SELECT (jsonb_populate_record(NULL::api_keys, to_jsonb(k) || `+extra+`)).*
+		FROM api_keys k, generate_series(1, $1::int) g WHERE k.id = (SELECT id FROM api_keys WHERE deleted_at IS NULL ORDER BY created_at, id LIMIT 1)`, args...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// reset runs the whole reset of ann's password and answers its status and body.
+func (c *credRig) reset(t *testing.T, pw string) (int, map[string]any) {
+	t.Helper()
+	ch, code := c.r.ask(t, c.mails, credEmail, "reset")
+	return c.r.prove(t, ch, credEmail, "reset", code, pw)
+}
+
+// works says the key authenticates.
+func (c *credRig) works(t *testing.T, key string) bool {
+	t.Helper()
+	code, _, _ := c.r.do(t, "GET", "/notes", key, "")
+	return code == 200
+}
+
+func (c *credRig) live(t *testing.T) int {
+	t.Helper()
+	return c.r.count(t, `SELECT count(*) FROM api_keys WHERE deleted_at IS NULL`)
+}
+
+// A reset of 1,500 keys ends 500 in its own Do; the deletes of the rest are made to fail. At the commit of the reset NO key of before
+// authenticates; the 1,000 left are deleted by the next Prune, and a key made after the reset authenticates before and after it.
+func TestAResetWhoseFollowUpFailsLeavesNoKeyAuthenticating(t *testing.T) {
+	out := logInto(t)
+	c := newCreds(t, 1497, nil)
+	ctx := context.Background()
+	for _, k := range c.keys {
+		if !c.works(t, k) {
+			t.Fatal("a key does not authenticate before the reset")
+		}
+	}
+	if n := c.live(t); n != 1500 {
+		t.Fatalf("%d live keys before the reset, want 1500", n)
+	}
+	c.r.m.SetLeftKeysDeadline(time.Nanosecond) // the follow-up batches fail at once
+	code, body := c.reset(t, "a brand new password")
+	if code != 200 {
+		t.Fatalf("the reset: %d %v", code, body)
+	}
+	for i, k := range c.keys {
+		if c.works(t, k) {
+			t.Errorf("key %d authenticates after a reset whose follow-up failed", i)
+		}
+	}
+	if n := c.live(t); n != 1000 {
+		t.Errorf("%d live rows after the reset, want 1000 (the Do ends 500)", n)
+	}
+	if got := out.String(); !strings.Contains(got, c.id) || !strings.Contains(got, "left=1000") || !strings.Contains(got, "level=ERROR") {
+		t.Errorf("the keys left are not logged at error level with the user and the count:\n%s", got)
+	}
+	if n := c.r.count(t, `SELECT count(*) FROM users WHERE id = '`+c.id+`' AND credentials_changed_at IS NOT NULL`); n != 1 {
+		t.Errorf("the reset did not stamp the user")
+	}
+	fresh := s(c.r.mint(t, s(body, "access_token"), `{"name":"after","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201), "key")
+	if !c.works(t, fresh) {
+		t.Error("a key made after the reset does not authenticate")
+	}
+	if _, err := c.r.m.Prune(c.r.app.Context(ctx)); err != nil {
+		t.Fatal(err)
+	}
+	if n := c.live(t); n != 1 {
+		t.Errorf("%d live keys after Prune, want only the key made after the reset", n)
+	}
+	if !c.works(t, fresh) {
+		t.Error("Prune ended the key made after the reset")
+	}
+}
+
+// With the normal deadline the reset ends every key of the user, more than one Do ends, before it answers.
+func TestAResetEndsMoreKeysThanOneDo(t *testing.T) {
+	t.Parallel()
+	c := newCreds(t, 1197, nil)
+	if code, body := c.reset(t, "a brand new password"); code != 200 {
+		t.Fatalf("the reset: %d %v", code, body)
+	}
+	if n := c.live(t); n != 0 {
+		t.Errorf("%d live keys after a reset, want 0", n)
+	}
+	for i, k := range c.keys {
+		if c.works(t, k) {
+			t.Errorf("key %d authenticates after the reset", i)
+		}
+	}
+}
+
+// The logout of everything (the proof of an address that was not verified) ends the keys of before by the stamp alone, here with no deletes after
+// the Do at all: the 1,000 left do not authenticate, a key made after does, and Prune deletes the old ones.
+func TestTheLogoutOfEverythingLeavesNoOldKeyAuthenticating(t *testing.T) {
+	t.Parallel()
+	c := newCreds(t, 1497, nil)
+	ctx := context.Background()
+	if _, err := c.r.pool.Exec(ctx, `UPDATE users SET email_verified_at = NULL WHERE id = $1`, c.id); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := c.r.m.MarkVerified(c.r.app.Context(ctx), c.id, false)
+	if err != nil || !changed {
+		t.Fatalf("MarkVerified: %v %v", changed, err)
+	}
+	if n := c.live(t); n != 1000 {
+		t.Errorf("%d live rows after the Do, want 1000", n)
+	}
+	for i, k := range c.keys {
+		if c.works(t, k) {
+			t.Errorf("key %d authenticates after the logout of everything", i)
+		}
+	}
+	crafted := "z0k_" + strings.Repeat("A", 43)
+	sum := sha256.Sum256([]byte(crafted))
+	c.copyKey(t, 1, hex.EncodeToString(sum[:])) // a key made after the stamp
+	if !c.works(t, crafted) {
+		t.Error("a key made after the logout of everything does not authenticate")
+	}
+	if _, err := c.r.m.Prune(c.r.app.Context(ctx)); err != nil {
+		t.Fatal(err)
+	}
+	if n := c.live(t); n != 1 || !c.works(t, crafted) {
+		t.Errorf("after Prune %d live keys, the key made after works: %v; want 1 and true", n, c.works(t, crafted))
+	}
+}
+
+// The outbox rows of a revoke of a key, a reset and Prune are the module's deletes (op delete, no actor), one for each key, and the stamp is one
+// patch of the user.
+func TestTheKeysTheModuleEndsLeaveOutboxRows(t *testing.T) {
+	t.Parallel()
+	h := z0.WithHandler(z0.Handler{Name: "keys", Resources: []string{"api_key", "user"},
+		Func:  func(context.Context, http.Handler, z0.Event) error { return nil },
+		Match: func(context.Context, z0.Request) []string { return []string{"heard"} }})
+	c := newCreds(t, 0, append(ownSeed(noteTable), h))
+	deletes := func() int {
+		return c.r.count(t, `SELECT count(*) FROM z0_outbox WHERE resource = 'api_key' AND op = 'delete' AND (actor IS NULL OR actor = '') AND handler = 'keys'`)
+	}
+	if code, _, _ := c.r.do(t, "POST", "/auth/revoke", "", "token="+c.keys[0]); code != 200 || c.works(t, c.keys[0]) {
+		t.Fatalf("the revoke of a key: %d", code)
+	}
+	if n := deletes(); n != 1 {
+		t.Errorf("%d outbox rows after the revoke of a key, want 1", n)
+	}
+	code, body := c.reset(t, "a brand new password")
+	if code != 200 {
+		t.Fatalf("the reset: %d %v", code, body)
+	}
+	if n := deletes(); n != 3 { // the revoked one and the two the reset ended
+		t.Errorf("%d outbox rows after the reset, want 3", n)
+	}
+	if n := c.r.count(t, `SELECT count(*) FROM z0_outbox WHERE resource = 'user' AND op = 'patch' AND (actor IS NULL OR actor = '') AND record_id = '`+c.id+`' AND handler = 'keys'`); n != 1 {
+		t.Errorf("%d outbox rows of the patch of the user the reset made, want 1", n)
+	}
+	fresh := s(c.r.mint(t, s(body, "access_token"), `{"name":"after","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201), "key")
+	if _, err := c.r.pool.Exec(context.Background(), `UPDATE api_keys SET expires_at = now() - interval '1 day' WHERE digest = $1`, hex.EncodeToString(digestOfToken(fresh))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.r.m.Prune(c.r.app.Context(context.Background())); err != nil {
+		t.Fatal(err)
+	}
+	if n := deletes(); n != 4 {
+		t.Errorf("%d outbox rows after Prune, want 4", n)
+	}
+	if n := c.r.count(t, `SELECT count(*) FROM api_keys k WHERE k.deleted_at IS NOT NULL AND NOT EXISTS
+		(SELECT 1 FROM z0_outbox o WHERE o.resource = 'api_key' AND o.op = 'delete' AND o.record_id = k.id)`); n != 0 {
+		t.Errorf("%d deleted keys have no outbox row", n)
+	}
+}
+
+func digestOfToken(token string) []byte { d := sha256.Sum256([]byte(token)); return d[:] }
+
+// A row that refuses the module's delete of a key, or its patch of the user, fails the reset loudly: the answer is 503, the old password still
+// logs in, the new one does not, the keys authenticate and the user has no stamp.
+func TestARefusedDeleteOrStampFailsTheResetLoudly(t *testing.T) {
+	for _, tc := range []struct{ name, res, action string }{{"delete of a key", "api_key", "delete"}, {"patch of the user", "user", "patch"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := logInto(t)
+			c := newCreds(t, 0, nil)
+			deny := `{"key":"no-module","when":{"all":[{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","eq":"` + tc.action + `"}]},"then":{"effect":"deny"}}`
+			if tc.res == "api_key" {
+				setTable(t, c.r.srv.URL, "api_key", rowsTable("", deny, ownKeyReads, ownKeyWrites, personMints, personActivates, loginRequiredKeyRow, moduleEndsKeys))
+			} else {
+				setTable(t, c.r.srv.URL, "user", rowsTable("", deny, ownUserRow, moduleUserRow))
+			}
+			if code, body := c.reset(t, "a brand new password"); code != 503 {
+				t.Errorf("the reset under a deny row for the module: %d %v, want 503", code, body)
+			}
+			if code, _ := c.r.login(t, credEmail, "a brand new password"); code != 401 {
+				t.Errorf("the new password of a failed reset: %d", code)
+			}
+			if code, _ := c.r.login(t, credEmail, "correct horse battery"); code != 200 {
+				t.Errorf("the old password after a failed reset: %d", code)
+			}
+			for i, k := range c.keys {
+				if !c.works(t, k) {
+					t.Errorf("key %d does not authenticate after a failed reset", i)
+				}
+			}
+			if n := c.r.count(t, `SELECT count(*) FROM users WHERE credentials_changed_at IS NOT NULL`); n != 0 {
+				t.Errorf("a failed reset stamped the user")
+			}
+			if got := out.String(); !strings.Contains(got, "z0_identity") || !strings.Contains(got, tc.res) {
+				t.Errorf("the refusal is not logged with the module and the resource:\n%s", got)
+			}
+		})
+	}
+}
+
+// More keys than one Do ends (500) and the rows of the module stay in force: the cap is the Do's, the rest is ended by the follow-up.
+func TestAResetEndsAtMostFiveHundredKeysInItsOwnDo(t *testing.T) {
+	out := logInto(t)
+	c := newCreds(t, 597, nil)
+	c.r.m.SetLeftKeysDeadline(time.Nanosecond)
+	if code, body := c.reset(t, "a brand new password"); code != 200 {
+		t.Fatalf("the reset: %d %v", code, body)
+	}
+	if n := c.live(t); n != 100 {
+		t.Errorf("%d live rows after the reset, want 100 (600 keys, 500 ended in the Do)", n)
+	}
+	if !strings.Contains(out.String(), "left=100") {
+		t.Errorf("the count of the keys left is not logged:\n%s", out.String())
+	}
+}
+
+// The use of a key (which writes last_used_at) does not wait for a revoke in flight and never brings back a key the revoke deleted; a use
+// racing revokes answers 200 or 401 and nothing else, and the key is dead after.
+func TestTheUseOfAKeyRacingItsRevoke(t *testing.T) {
+	t.Parallel()
+	c := newCreds(t, 0, nil)
+	ctx := context.Background()
+	var kid string
+	if err := c.r.pool.QueryRow(ctx, `SELECT id::text FROM api_keys ORDER BY created_at, id LIMIT 1`).Scan(&kid); err != nil {
+		t.Fatal(err)
+	}
+	// a revoke in flight holds the row: the use is answered without waiting and writes nothing
+	tx, err := c.r.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM api_keys WHERE id = $1 FOR UPDATE`, kid); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan bool, 1)
+	go func() { done <- c.works(t, c.keys[0]) }()
+	select {
+	case ok := <-done:
+		if !ok {
+			t.Error("the use of a key whose revoke is in flight was refused")
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the use of a key waited for the revoke in flight")
+	}
+	if _, err := tx.Exec(ctx, `UPDATE api_keys SET deleted_at = now(), version = version + 1 WHERE id = $1`, kid); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if c.works(t, c.keys[0]) {
+		t.Error("a deleted key authenticates")
+	}
+	if n := c.r.count(t, `SELECT count(*) FROM api_keys WHERE id = '`+kid+`' AND deleted_at IS NOT NULL AND last_used_at IS NULL`); n != 1 {
+		t.Error("the use of the key while its revoke was in flight wrote to the row, or the revoke is lost")
+	}
+	// uses and revokes of the other two keys at the same time
+	var wg sync.WaitGroup
+	codes := make(chan int, 40)
+	for _, k := range c.keys[1:] {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if code, _, _ := c.r.do(t, "POST", "/auth/revoke", "", "token="+k); code != 200 {
+				codes <- code
+			}
+		}()
+		for i := 0; i < 6; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				code, _, _ := c.r.do(t, "GET", "/notes", k, "")
+				if code != 200 && code != 401 {
+					codes <- code
+				}
+			}()
+		}
+	}
+	wg.Wait()
+	close(codes)
+	for code := range codes {
+		t.Errorf("a use or a revoke racing the other answered %d, want 200 (a use also 401)", code)
+	}
+	for i, k := range c.keys {
+		if c.works(t, k) {
+			t.Errorf("key %d authenticates after its revoke", i)
+		}
+	}
+}
+
+// A start whose rows do not let the module patch a user is refused, naming the module, the resource and the operation; a database without the
+// column is refused naming the file to apply.
+func TestTheStartNeedsTheStampRowAndTheColumn(t *testing.T) {
+	t.Parallel()
+	pool := identity.NewDB(t, nil)
+	m, err := identity.New(context.Background(), pool, identity.Config{Prefix: "/auth", Resource: resource, SignupOpen: true}, identity.WithScopes("notes:read", "notes:write"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Close)
+	app, err := z0.New(m.Resources(), append(append(m.Options(), z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer())),
+		seedOf(tableOf("user", "", ownUserRow), tableOf("api_key", "", moduleEndsKeys))...)...)
+	if err == nil {
+		app.Close()
+		t.Fatal("the app started with no row for the module's patch of a user")
+	}
+	for _, want := range []string{`the module "z0_identity" has no row`, "user", "patch"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the start error does not name %q: %v", want, err)
+		}
+	}
+	pool = identity.NewDB(t, nil)
+	if _, err := pool.Exec(context.Background(), `ALTER TABLE users DROP COLUMN credentials_changed_at`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := identity.New(context.Background(), pool, identity.Config{Prefix: "/auth", Resource: resource}); err == nil || !strings.Contains(err.Error(), "20261222000000_identity_user_credentials_changed_at.sql") {
+		t.Errorf("New on a database without the column: %v", err)
+	}
+}
