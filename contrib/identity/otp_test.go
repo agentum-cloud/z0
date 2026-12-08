@@ -145,6 +145,9 @@ func TestOTPDoesNotTellWhoIsKnown(t *testing.T) {
 	rec := &recorder{}
 	b := newBox()
 	m := newModule(t, newDB(t, rec), func(c *Config) { c.Sender = b.send })
+	if w := b.next(t); w.To != "warm-up@example.net" { // the sign-up newModule runs for a recorder's pool
+		t.Fatalf("the warm-up mail: %+v", w)
+	}
 	signed(t, m, "known@example.com", goodPassword, false)
 	signed(t, m, "verified@example.com", goodPassword, true)
 	post(m, "/auth/otp", "192.0.2.77:1", otpBodyOf("warm@example.com", "reset")) // the first request pays for the caches
@@ -307,6 +310,7 @@ func TestOTPStoppedPool(t *testing.T) {
 	pool := newDB(t, nil)
 	m := newModule(t, pool, func(c *Config) { c.Sender = b.send })
 	signed(t, m, "known@example.com", goodPassword, false)
+	appCtx(m) // the app a sign-up writes through is made before the pool stops
 	pool.Close()
 	if c, body, _ := post(m, "/auth/otp", "192.0.2.1:1", otpBodyOf("known@example.com", "reset")); c != 503 {
 		t.Errorf("otp: %d %s", c, body)

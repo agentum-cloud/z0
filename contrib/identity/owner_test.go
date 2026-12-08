@@ -31,7 +31,7 @@ func TestOwnerLookup(t *testing.T) {
 		t.Errorf("the verified user by id: %q %v %v, want %q", byID, created, err, id)
 	}
 
-	u, err := m.CreateUser(ctx, "bob@example.com", false)
+	u, err := m.CreateUser(appCtx(m), "bob@example.com", false)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -96,7 +96,7 @@ func newSeededRegRig(t *testing.T, rate, maxClients int, row string, more ...str
 		more = append(more, tableOf("api_key", "", moduleEndsKeys)) // every app of the module has the row for the module's delete of a key
 	}
 	if !tabled(more, "user") {
-		more = append(more, tableOf("user", "", personPatchesUser)) // and for the module's stamp of a user
+		more = append(more, tableOf("user", "", personPatchesUser, personCreatesUser)) // and for the person's own writes of their user
 	}
 	seed := `[{"name":"registration","resource":"oauth_client","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},` +
 		`{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[` + row + `,` + moduleDeletesClients + `]}}` + strings.Join(append([]string{""}, more...), ",") + `]`

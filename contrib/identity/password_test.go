@@ -213,7 +213,7 @@ func TestLoginAnswersAreAlike(t *testing.T) {
 	if _, err := m.pool.Exec(context.Background(), `UPDATE users SET disabled_at = now() WHERE id = $1`, dis); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.CreateUser(context.Background(), "nopw@example.com", true); err != nil {
+	if _, err := m.CreateUser(appCtx(m), "nopw@example.com", true); err != nil {
 		t.Fatal(err)
 	}
 	cases := map[string]creds{

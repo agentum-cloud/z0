@@ -5,6 +5,7 @@ package identity_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 )
 
@@ -28,12 +29,16 @@ func TestIdentityWriteCarriesActor(t *testing.T) {
 		return withActor, all
 	}
 
-	// a sign-up is a public route: it writes users and the password with no actor
+	// a sign-up is a public route, and a write of the person it makes: the engine carries the new user as the actor of the users row and the password
 	if c, b, _ := r.do(t, "POST", "/auth/signup", "", `{"email":"new@example.com","password":"correct horse battery"}`); c != 202 {
 		t.Fatal(c, b)
 	}
-	if _, all := counts("users", ""); all == 0 || all != countNull(t, r, "users") {
-		t.Errorf("a public route: %d rows of users, %d with no actor", all, countNull(t, r, "users"))
+	fresh := r.userID(t, "new@example.com")
+	for _, tbl := range []string{"users", "identity.password"} {
+		name := tbl[strings.LastIndex(tbl, ".")+1:]
+		if n, all := counts(name, fresh); all == 0 || n != all {
+			t.Errorf("a sign-up: %d of %d rows of %s carry the new user %s", n, all, tbl, fresh)
+		}
 	}
 
 	id, tk := r.user(t, "ann@example.com")
@@ -47,12 +52,4 @@ func TestIdentityWriteCarriesActor(t *testing.T) {
 	if n, all := counts("password", id); n == 0 || n != all {
 		t.Errorf("the password rows of a Bearer write: %d of %d carry the user %s", n, all, id)
 	}
-}
-
-func countNull(t *testing.T, r *tokRig, tbl string) (n int) {
-	t.Helper()
-	if err := r.pool.QueryRow(context.Background(), `SELECT count(*) FROM zz_actor WHERE tbl = $1 AND actor IS NULL`, tbl).Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-	return n
 }

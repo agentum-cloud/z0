@@ -98,11 +98,11 @@ func (r *rig) do(t *testing.T, method, path, token, body string, hdr ...string) 
 // TestUserThroughZ0: a row the module wrote reads like a row z0 wrote, and nobody reads or writes another's.
 func TestUserThroughZ0(t *testing.T) {
 	r := newRig(t, r0(), "", nil)
-	ann, err := r.m.CreateUser(context.Background(), "ann@example.com", false)
+	ann, err := r.m.CreateUser(r.app.Context(context.Background()), "ann@example.com", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	bob, err := r.m.CreateUser(context.Background(), "bob@example.com", false)
+	bob, err := r.m.CreateUser(r.app.Context(context.Background()), "bob@example.com", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,8 +183,8 @@ func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 // TestUserThroughMCP: an agent with another user's token gets no record and no list, and cannot write.
 func TestUserThroughMCP(t *testing.T) {
 	r := newRig(t, r0(), "", nil)
-	ann, _ := r.m.CreateUser(context.Background(), "ann@example.com", false)
-	bob, _ := r.m.CreateUser(context.Background(), "bob@example.com", false)
+	ann, _ := r.m.CreateUser(r.app.Context(context.Background()), "ann@example.com", false)
+	bob, _ := r.m.CreateUser(r.app.Context(context.Background()), "bob@example.com", false)
 	ctx := context.Background()
 	cs, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "0"}, nil).Connect(ctx,
 		&mcp.StreamableClientTransport{Endpoint: r.srv.URL + "/mcp", HTTPClient: &http.Client{Transport: bearer{"t-" + ann.ID}}}, nil)
@@ -227,8 +227,8 @@ func (User) Fields() []z0.Field {
 // TestUserExtendedByEmbedding: the application's User, with a field of its own, is served, and the module's rule still guards it.
 func TestUserExtendedByEmbedding(t *testing.T) {
 	r := newRig(t, []z0.Interface{User{}}, `ALTER TABLE users ADD COLUMN display_name text`, nil)
-	ann, _ := r.m.CreateUser(context.Background(), "ann@example.com", false)
-	bob, _ := r.m.CreateUser(context.Background(), "bob@example.com", false)
+	ann, _ := r.m.CreateUser(r.app.Context(context.Background()), "ann@example.com", false)
+	bob, _ := r.m.CreateUser(r.app.Context(context.Background()), "bob@example.com", false)
 	if code, body, _ := r.do(t, "GET", "/users/"+ann.ID, "t-"+ann.ID, ""); code != 200 || !strings.Contains(body, `"email":"ann@example.com"`) {
 		t.Errorf("GET own: %d %s", code, body)
 	}

@@ -157,7 +157,7 @@ func warm(t *testing.T, m *Module) {
 	if m.cfg.SignupOpen {
 		post(m, "/auth/signup", "192.0.2.254:1", cr(warmed, goodPassword))
 	}
-	for _, q := range []string{`DELETE FROM identity.otp WHERE email = $1`, `DELETE FROM identity.password WHERE user_id IN (SELECT id FROM users WHERE email_key = $1)`, `DELETE FROM users WHERE email_key = $1`} {
+	for _, q := range []string{`DELETE FROM identity.attempt WHERE $1::text <> ''`, `DELETE FROM identity.otp WHERE email = $1`,`DELETE FROM identity.password WHERE user_id IN (SELECT id FROM users WHERE email_key = $1)`, `DELETE FROM users WHERE email_key = $1`} {
 		if _, err := m.pool.Exec(context.Background(), q, warmed); err != nil {
 			t.Fatal(err)
 		}
