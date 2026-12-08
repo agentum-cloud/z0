@@ -46,6 +46,9 @@ func servedWith(m *Module, opts ...z0.Option) http.Handler {
 	if len(opts) == 0 && m.provider() { // the row of the app that lets a person end their own grants: the module ends them through the engine (z0.Do)
 		opts = []z0.Option{z0.WithSeed([]byte(grantSeed))}
 	}
+	if len(opts) == 0 { // a module with no provider needs the one row of the keys
+		opts = []z0.Option{z0.WithSeed([]byte(`[` + keyEntry(moduleKeyRow) + `]`))}
+	}
 	verify := func(context.Context, string) (z0.Principal, error) { return z0.Principal{}, z0.ErrInvalidToken }
 	app, err := z0.New(m.Resources(), append(m.Options(), append(opts, z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"))...)...)
 	if err != nil {
@@ -79,7 +82,15 @@ const openRegistrationRow = `{"key":"visitors-register","when":{"all":[{"field":
 // keysEntry is the seed entries of the module's own tables beside the grants: the table of signing_key whose one row admits the module to actions (a
 // list of quoted names, none: no row), and the table of oauth_client whose rows admit the module's delete and a visitor's registration.
 func keysEntry(actions string) string {
-	return signingEntry(actions) + `,` + clientEntry(moduleClientRow, openRegistrationRow)
+	return signingEntry(actions) + `,` + clientEntry(moduleClientRow, openRegistrationRow) + `,` + keyEntry(moduleKeyRow)
+}
+
+// moduleKeyRow is the row the app writes for the module's own delete of a key (a revoke of a key, a password reset, Prune of the keys that expired).
+const moduleKeyRow = `{"key":"module-ends-keys","when":{"all":[{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
+
+// keyEntry is the seed entry of the table of api_key with the rows given.
+func keyEntry(rows ...string) string {
+	return `{"name":"api_key","resource":"api_key","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + strings.Join(rows, ",") + `]}}`
 }
 
 // signingEntry is the seed entry of the table of signing_key whose one row admits the module to actions.

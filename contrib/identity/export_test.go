@@ -87,7 +87,7 @@ func CountKeyDraws(t interface{ Cleanup(func()) }) *atomic.Int64 {
 
 // MarkVerified runs markVerified in a transaction of its own.
 func (m *Module) MarkVerified(ctx context.Context, id string, signup bool) (changed bool, err error) {
-	err = m.serializable(ctx, false, func(tx pgx.Tx) (e error) { changed, e = m.markVerified(ctx, tx, id, signup); return e })
+	err = z0.Do(ctx, z0.AsModule(m.self), func(tx z0.Tx) (e error) { changed, e = m.markVerified(ctx, tx, id, signup); return e })
 	return changed, err
 }
 

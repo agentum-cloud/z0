@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -355,8 +356,7 @@ func (m *Module) revokeToken(ctx context.Context, token, clientID string) (ended
 		find = `SELECT client_id, kind = 'access' AND client_id IS NOT NULL, family::text FROM identity.token WHERE digest = $1`
 		then = `UPDATE identity.token SET revoked_at = now() WHERE revoked_at IS NULL AND family = $1::uuid`
 	case shaped(token, prefixKey):
-		// a deleted key is found too (it is ended already: nothing changes); a pending key has no digest and is never found
-		find, digest = `SELECT NULL::text, false, id::text FROM api_keys WHERE digest = $1`, hex.EncodeToString(digestOf(token))
+		return m.revokeKey(ctx, token, clientID)
 	default:
 		return false, nil
 	}
@@ -376,12 +376,9 @@ func (m *Module) revokeToken(ctx context.Context, token, clientID string) (ended
 		}
 		var tag pgconn.CommandTag
 		var err error
-		switch {
-		case then == "":
-			tag, err = tx.Exec(ctx, softDeleteKeys+`id = $1::uuid`, what)
-		case one:
+		if one {
 			tag, err = tx.Exec(ctx, `UPDATE identity.token SET revoked_at = now() WHERE digest = $1 AND revoked_at IS NULL`, digest)
-		default:
+		} else {
 			tag, err = tx.Exec(ctx, then, what)
 		}
 		ended = tag.RowsAffected() > 0
@@ -390,19 +387,88 @@ func (m *Module) revokeToken(ctx context.Context, token, clientID string) (ended
 	return ended, err
 }
 
+// revokeKey deletes the key a holder presents (RFC 7009), as the module (z0.Do: the Hook, the app's row for $request.handler = z0_identity, the
+// outbox row), and says whether it was live. A key that is deleted already changes nothing; a client's request for a key is errNotTheirs. A row of
+// the app that refuses the delete is an error, and the key stays live.
+func (m *Module) revokeKey(ctx context.Context, token, clientID string) (ended bool, err error) {
+	err = z0.Do(ctx, z0.AsModule(m.self), func(tx z0.Tx) error {
+		ended = false
+		var id string
+		var live bool
+		// a deleted key is found too (it is ended already: nothing changes); a pending key has no digest and is never found
+		switch e := tx.SQL().QueryRow(tx.Context(), `SELECT id::text, deleted_at IS NULL FROM api_keys WHERE digest = $1`, hex.EncodeToString(digestOf(token))).Scan(&id, &live); {
+		case errors.Is(e, pgx.ErrNoRows):
+			return nil
+		case e != nil:
+			return e
+		}
+		if clientID != "" {
+			return errNotTheirs
+		}
+		if !live {
+			return nil
+		}
+		if _, e := tx.Delete("api_key", id); e != nil {
+			return e
+		}
+		ended = true
+		return nil
+	})
+	return ended, err
+}
+
+// keysPerDo is how many keys one Do of the module ends: z0 caps the writes of a Do (a thousand, the writes of the Hooks included).
+const keysPerDo = 500
+
+// endKeys deletes, as the module (tx: the Hook, the app's row, one outbox row each), the live keys that cond picks (a condition on api_keys with
+// the args as $1...), at most keysPerDo, and says whether more were left. The first refusal of a row is the error and nothing is deleted.
+func endKeys(tx z0.Tx, cond string, args ...any) (n int64, more bool, err error) {
+	rows, err := tx.SQL().Query(tx.Context(), `SELECT id::text FROM api_keys WHERE deleted_at IS NULL AND `+cond+` ORDER BY id LIMIT `+strconv.Itoa(keysPerDo+1), args...)
+	if err != nil {
+		return 0, false, err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return 0, false, err
+	}
+	if more = len(ids) > keysPerDo; more {
+		ids = ids[:keysPerDo]
+	}
+	for _, id := range ids {
+		if _, err := tx.Delete("api_key", id); err != nil {
+			return 0, false, err
+		}
+	}
+	return int64(len(ids)), more, nil
+}
+
 // revokeAllOf revokes every token of a user, access, refresh and keys, in tx: a password reset (the lost password may have been used). The
-// pending rows of the user (a second step, an enrolment) are tokens of the actor and go with them.
-func revokeAllOf(ctx context.Context, tx pgx.Tx, userID string) error {
-	if _, err := tx.Exec(ctx, `UPDATE identity.token SET revoked_at = now() WHERE actor = $1 AND revoked_at IS NULL`, userID); err != nil {
+// pending rows of the user (a second step, an enrolment) are tokens of the actor and go with them. The keys are the engine's delete as the module:
+// a row of the app that refuses it fails the reset, and the keys of one Do are at most keysPerDo (endLeftKeys ends the rest after the commit).
+func revokeAllOf(ctx context.Context, tx z0.Tx, userID string) error {
+	if _, err := tx.SQL().Exec(ctx, `UPDATE identity.token SET revoked_at = now() WHERE actor = $1 AND revoked_at IS NULL`, userID); err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx, softDeleteKeys+`actor = $1`, userID)
+	_, _, err := endKeys(tx, `actor = $1`, userID)
 	return err
 }
 
-// softDeleteKeys deletes live api_keys the way a z0 delete does (the key is its own deleter); the caller appends the condition.
-const softDeleteKeys = `UPDATE api_keys SET deleted_at = now(), deleted_by = actor, updated_by = actor, updated_at = now(), version = version + 1
-	WHERE deleted_at IS NULL AND `
+// endLeftKeys ends, after the commit that ended keysPerDo of them, the live keys of a user that are left, keysPerDo a Do. An error leaves keys live
+// (a password was reset and they were not ended): it is the caller's to answer and to log.
+func (m *Module) endLeftKeys(ctx context.Context, userID string) error {
+	var live bool
+	if err := m.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM api_keys WHERE actor = $1 AND deleted_at IS NULL)`, userID).Scan(&live); err != nil || !live {
+		return err
+	}
+	for more := true; more; {
+		err := z0.Do(ctx, z0.AsModule(m.self), func(tx z0.Tx) (e error) { _, more, e = endKeys(tx, `actor = $1`, userID); return e })
+		if err != nil {
+			slog.Error("identity: keys of a user whose password was reset stay live: the rows of the app refused the module their delete", "user", userID, "error", err)
+			return err
+		}
+	}
+	return nil
+}
 
 // revokeOthers revokes the access and refresh tokens of a user's other sessions and keeps the keys and the caller's family (familyID): a password
 // change. The families of the applications the user consented to are kept, unless clients is set (identity.password_change.revoke_clients): a
@@ -418,8 +484,8 @@ const (
 	prunePause = 100 * time.Millisecond // between two full batches: a backlog of dead rows does not hold the database
 )
 
-// Prune deletes the tokens that have expired, found by their expiry (an index), the authorization requests that have expired (consumed or not), and soft-deletes (deleted_at, a new version, as a z0 delete does; the rows stay) the keys that have expired and the registered clients nobody uses, pruneBatch rows a
-// statement with a short pause after a full one, and returns how many. It never deletes a live token: a token is live until its
+// Prune deletes the tokens that have expired, found by their expiry (an index), the authorization requests that have expired (consumed or not), and deletes the keys that have expired and the registered clients nobody uses (as the module, through the engine, see pruneKeys and
+// pruneClients; the rows stay, soft-deleted), pruneBatch rows a statement with a short pause after a full one, and returns how many. It never deletes a live token: a token is live until its
 // expires_at, a refresh token that was used stays until then so that its reuse is still seen, and a revoked token stays until its own
 // expiry. Call it now and then (a cron, a timer): nothing runs it for you. A provider's registered clients go through the engine, as the module
 // (z0.Do, one outbox row each, the app's row for $request.handler = z0_identity): its ctx is the app's ([z0.App.Context]), and a row of the app that
@@ -428,8 +494,6 @@ func (m *Module) Prune(ctx context.Context) (int64, error) {
 	var total int64
 	for _, q := range []string{
 		`DELETE FROM identity.token WHERE digest IN (SELECT digest FROM identity.token WHERE expires_at <= now() LIMIT $1)`,
-		// an expired key is deleted as a z0 delete does (a soft delete, a new version), never removed
-		softDeleteKeys + `id IN (SELECT id FROM api_keys WHERE expires_at < now() AND deleted_at IS NULL LIMIT $1)`,
 		`DELETE FROM identity.auth_request WHERE digest IN (SELECT digest FROM identity.auth_request WHERE expires_at <= now() LIMIT $1)`,
 		// a client metadata document past its use stays while a grant or a live token stands on it: its redirect addresses are what a document that
 		// returns is compared with
@@ -459,8 +523,41 @@ func (m *Module) Prune(ctx context.Context) (int64, error) {
 			}
 		}
 	}
-	n, err := m.pruneClients(ctx)
+	n, err := m.pruneKeys(ctx)
+	total += n
+	if err != nil {
+		return total, err
+	}
+	n, err = m.pruneClients(ctx)
 	return total + n, err
+}
+
+// pruneKeys deletes, as the module (z0.Do, keysPerDo a Do with the pause of the other statements after a full one, the Hook, the app's row for
+// $request.handler = z0_identity, one outbox row each), the keys that have expired, and returns how many. The delete is a soft delete, as any delete
+// of the engine. A row that refuses it is an error and the keys stay. It needs a ctx that is one of an app ([z0.App.Context]) only when a key has expired.
+func (m *Module) pruneKeys(ctx context.Context) (int64, error) {
+	var live bool
+	if err := m.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM api_keys WHERE expires_at < now() AND deleted_at IS NULL)`).Scan(&live); err != nil || !live {
+		return 0, err
+	}
+	var total int64
+	for {
+		var n int64
+		var more bool
+		err := z0.Do(ctx, z0.AsModule(m.self), func(tx z0.Tx) (e error) { n, more, e = endKeys(tx, `expires_at < now()`); return e })
+		if err != nil {
+			return total, err
+		}
+		total += n
+		if !more {
+			return total, nil
+		}
+		select {
+		case <-ctx.Done():
+			return total, ctx.Err()
+		case <-time.After(prunePause):
+		}
+	}
 }
 
 // pruneClientsBatch is how many clients one Do of pruneClients deletes: z0 caps the writes of one Do (a thousand, the writes of the Hooks included).

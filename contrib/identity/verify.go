@@ -105,7 +105,8 @@ func (m *Module) otpVerify(w http.ResponseWriter, r *http.Request) {
 		right  bool
 	)
 	attempts := m.acct.otpAttempts.Get(r.Context())
-	err = m.serializable(r.Context(), false, func(tx pgx.Tx) error {
+	err = z0.Do(r.Context(), z0.AsModule(m.self), func(dtx z0.Tx) error { // the keys a reset ends are the module's deletes through the engine
+		tx := dtx.SQL()
 		out, userID, old, right = refusedCode, "", "", false
 		var signup bool
 		var uid, typed *string
@@ -121,9 +122,12 @@ func (m *Module) otpVerify(w http.ResponseWriter, r *http.Request) {
 			return e
 		}
 		userID = *uid
-		out, old, e = m.win(r.Context(), tx, b.Purpose, key, userID, signup, hash, typed)
+		out, old, e = m.win(r.Context(), dtx, b.Purpose, key, userID, signup, hash, typed)
 		return e
 	})
+	if err == nil && out == proved && b.Purpose != purposeChange {
+		err = m.endLeftKeys(r.Context(), userID) // more keys than one Do ends (keysPerDo)
+	}
 	if err == nil {
 		o := "ok"
 		if !right || out == refusedCode || out == taken {
@@ -150,7 +154,8 @@ func (m *Module) otpVerify(w http.ResponseWriter, r *http.Request) {
 const purposeChange = "change"
 
 // win does what a right code is for, in the transaction that spent it. old is the address a change leaves, as it was stored.
-func (m *Module) win(ctx context.Context, tx pgx.Tx, purpose, key, userID string, signup bool, hash string, typed *string) (out outcome, old string, err error) {
+func (m *Module) win(ctx context.Context, dtx z0.Tx, purpose, key, userID string, signup bool, hash string, typed *string) (out outcome, old string, err error) {
+	tx := dtx.SQL()
 	var emailKey string
 	var v, d *time.Time
 	err = tx.QueryRow(ctx, `SELECT email, email_key, email_verified_at, disabled_at FROM users WHERE id = $1 AND deleted_at IS NULL`, userID).Scan(&old, &emailKey, &v, &d)
@@ -165,19 +170,19 @@ func (m *Module) win(ctx context.Context, tx pgx.Tx, purpose, key, userID string
 		if v != nil || emailKey != key { // a code never logs a verified user in; and the address of the code is the user's own
 			return refusedCode, "", nil
 		}
-		_, err = m.markVerified(ctx, tx, userID, signup)
+		_, err = m.markVerified(ctx, dtx, userID, signup)
 	case PurposeReset:
 		if emailKey != key {
 			return refusedCode, "", nil
 		}
-		if _, err = m.markVerified(ctx, tx, userID, false); err != nil {
+		if _, err = m.markVerified(ctx, dtx, userID, false); err != nil {
 			return refusedCode, "", err
 		}
 		if _, err = tx.Exec(ctx, `INSERT INTO identity.password (user_id, hash, changed_at) VALUES ($1, $2, now())
 			ON CONFLICT (user_id) DO UPDATE SET hash = EXCLUDED.hash, changed_at = now()`, userID, hash); err != nil {
 			return refusedCode, "", err
 		}
-		if err = revokeAllOf(ctx, tx, userID); err != nil {
+		if err = revokeAllOf(ctx, dtx, userID); err != nil {
 			return refusedCode, "", err
 		}
 		err = deleteOpenCodes(ctx, tx, userID)

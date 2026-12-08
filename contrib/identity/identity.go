@@ -197,10 +197,12 @@ func (m *Module) Resources() []z0.Interface {
 // app refuses naming the missing one; docs/identity.md "The rows the module needs"). A write of the module that goes through the
 // engine as the module itself adds its Need here.
 func (m *Module) needs() []z0.Need {
+	keys := z0.Need{Resource: "api_key", Op: z0.OpDelete} // a revoked key, a password reset, Prune of the keys that expired
 	if !m.provider() {
-		return nil // the grants are the provider's
+		return []z0.Need{keys} // the grants and the rest are the provider's
 	}
 	return []z0.Need{
+		keys,
 		{Resource: "oauth_grant", Op: z0.OpDelete},  // RevokeGrant: the operator or the host ends a grant, no end user acting
 		{Resource: "oauth_client", Op: z0.OpDelete}, // a registration that makes room, and Prune: a registered client nobody holds a consent for goes
 		{Resource: "signing_key", Op: z0.OpCreate},  // AddNextKey

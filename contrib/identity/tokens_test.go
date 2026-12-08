@@ -607,7 +607,7 @@ func TestRevokeAllAndOthers(t *testing.T) {
 	if code, _, _ := formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", str(a1, "refresh_token")); code != 200 {
 		t.Errorf("the caller's session does not refresh: %d", code)
 	}
-	if err := m.serializable(ctx, false, func(tx pgx.Tx) error { return revokeAllOf(ctx, tx, uid) }); err != nil {
+	if err := z0.Do(appCtx(m), z0.AsModule(m.self), func(tx z0.Tx) error { return revokeAllOf(tx.Context(), tx, uid) }); err != nil {
 		t.Fatal(err)
 	}
 	for name, tok := range map[string]string{"access": str(a1, "access_token"), "key": key} {

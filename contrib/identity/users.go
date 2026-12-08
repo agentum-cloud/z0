@@ -234,7 +234,8 @@ func conflict(err error) bool {
 // their own. The one exception is signup: the proof made through the challenge the sign-up answered comes from the one who holds that
 // challenge, who set the password. The open challenges of the user go too, as for a reset. It reports whether it changed a row (and then leaves
 // the outbox rows of a patch of the user); for a verified user it does nothing.
-func (m *Module) markVerified(ctx context.Context, tx pgx.Tx, userID string, signup bool) (changed bool, err error) {
+func (m *Module) markVerified(ctx context.Context, dtx z0.Tx, userID string, signup bool) (changed bool, err error) {
+	tx := dtx.SQL()
 	var old []byte
 	err = tx.QueryRow(ctx, `WITH o AS (SELECT to_jsonb(u) AS j FROM users u WHERE id = $1)
 		UPDATE users SET email_verified_at = now(), version = version + 1, updated_at = now()
@@ -254,7 +255,7 @@ func (m *Module) markVerified(ctx context.Context, tx pgx.Tx, userID string, sig
 	if _, err = tx.Exec(ctx, `DELETE FROM identity.password WHERE user_id = $1`, userID); err != nil {
 		return false, err
 	}
-	if err = revokeAllOf(ctx, tx, userID); err != nil {
+	if err = revokeAllOf(ctx, dtx, userID); err != nil {
 		return false, err
 	}
 	return true, deleteOpenCodes(ctx, tx, userID)

@@ -427,7 +427,7 @@ func TestACodeIsOfOneClientAndDiesWithTheGrantAndTheUser_Spec_RFC6749_4_1_3(t *t
 			}
 		},
 		"reset": func(string) {
-			if err := m.serializable(context.Background(), false, func(tx pgx.Tx) error { return revokeAllOf(context.Background(), tx, uid) }); err != nil {
+			if err := z0.Do(appCtx(m), z0.AsModule(m.self), func(tx z0.Tx) error { return revokeAllOf(tx.Context(), tx, uid) }); err != nil {
 				t.Fatal(err)
 			}
 		},
@@ -951,7 +951,7 @@ func TestAPasswordChangeKeepsClientFamiliesAndAResetEndsThemAndTheirCodes(t *tes
 	if code, _ := a.code(c, "ann@example.com", chal); code == "" {
 		t.Fatal("no code")
 	}
-	if err := m.serializable(ctx, false, func(tx pgx.Tx) error { return revokeAllOf(ctx, tx, uid) }); err != nil {
+	if err := z0.Do(appCtx(m), z0.AsModule(m.self), func(tx z0.Tx) error { return revokeAllOf(tx.Context(), tx, uid) }); err != nil {
 		t.Fatal(err)
 	}
 	if n := countWhere(t, pool, "identity.token", "actor = $1::uuid AND revoked_at IS NULL", uid); n != 0 {
