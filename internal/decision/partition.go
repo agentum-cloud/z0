@@ -120,10 +120,11 @@ func partitionWhen(col string, root bool) json.RawMessage {
 // service, whose Via is provenance and never a delegation. n is the number of distinct members (the actor alone is one); ids are the
 // members that are ids, in the form a reference is written, which the entitlement rows can hold: a member that is none (an actor named
 // cli, a subject of an outside issuer) is counted in n and left out of ids, so the count of members that hold a partition falls short of
-// n and the actor is entitled to nothing. Nothing for a request with no actor.
+// n and the actor is entitled to nothing. A request with no actor has the empty chain ([] and 0, never an absent one). This is the one
+// place the chain is made: Facts.env reads it for the reference and the plan binds it from the same facts.
 func chainOf(req model.Request) (ids []string, n int) {
 	if req.Actor == "" {
-		return nil, 0
+		return []string{}, 0
 	}
 	members := []string{req.Actor}
 	if req.Kind == model.KindAgent {
