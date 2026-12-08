@@ -167,20 +167,29 @@ func hslToRGB(h, s, l float64) (r, g, b float64) {
 	return f(0), f(8), f(4)
 }
 
-// oklchToLinear converts OKLCH to linear sRGB (Björn Ottosson's matrices) and clips to the gamut.
-func oklchToLinear(l, c, h float64) [3]float64 {
+// oklchRaw converts OKLCH to linear sRGB (Björn Ottosson's matrices) without clipping: a channel outside 0 to 1 means the colour is outside
+// the sRGB gamut.
+func oklchRaw(l, c, h float64) [3]float64 {
 	hr := h * math.Pi / 180
 	a, b := c*math.Cos(hr), c*math.Sin(hr)
 	cube := func(x float64) float64 { return x * x * x }
 	l_ := cube(l + 0.3963377774*a + 0.2158037573*b)
 	m_ := cube(l - 0.1055613458*a - 0.0638541728*b)
 	s_ := cube(l - 0.0894841775*a - 1.2914855480*b)
-	clip := func(x float64) float64 { return math.Max(0, math.Min(1, x)) }
 	return [3]float64{
-		clip(4.0767416621*l_ - 3.3077115913*m_ + 0.2309699292*s_),
-		clip(-1.2684380046*l_ + 2.6097574011*m_ - 0.3413193965*s_),
-		clip(-0.0041960863*l_ - 0.7034186147*m_ + 1.7076147010*s_),
+		4.0767416621*l_ - 3.3077115913*m_ + 0.2309699292*s_,
+		-1.2684380046*l_ + 2.6097574011*m_ - 0.3413193965*s_,
+		-0.0041960863*l_ - 0.7034186147*m_ + 1.7076147010*s_,
 	}
+}
+
+// oklchToLinear is oklchRaw clipped to the gamut; the grammar lets no colour through that the clip would change by more than gamutEps.
+func oklchToLinear(l, c, h float64) [3]float64 {
+	out := oklchRaw(l, c, h)
+	for i, x := range out {
+		out[i] = math.Max(0, math.Min(1, x))
+	}
+	return out
 }
 
 // luminance is the relative luminance of WCAG 2.

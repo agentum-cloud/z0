@@ -37,7 +37,8 @@ func TestRatio(t *testing.T) {
 			}
 		})
 	}
-	for _, bad := range [][2]string{{"red", "#fff"}, {"#fff", "var(--x)"}, {"", "#fff"}} {
+	// out of gamut: the clip and a browser's chroma reduction disagree by a factor of 2.5 in the worst case, so there is no ratio to give
+	for _, bad := range [][2]string{{"red", "#fff"}, {"#fff", "var(--x)"}, {"", "#fff"}, {"oklch(0.9 0.4 30)", "#ffffff"}, {"#fff", "oklch(0.85 0.4 330)"}} {
 		if _, err := Ratio(bad[0], bad[1]); err == nil {
 			t.Errorf("Ratio(%q, %q) did not fail", bad[0], bad[1])
 		}

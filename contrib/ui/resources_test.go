@@ -297,8 +297,8 @@ var injections = []string{
 	`};@import url(http://evil/x.css)`,
 	`};@font-face{src:url(http://evil/f.woff2)}body{font-family:Evil}`,
 	`};.danger{display:none}#prod{visibility:hidden}main::before{content:"x"}`,
-	`oklch(0.5 0.2 250) /*`,
-	`oklch(0.5 0.2 250);} .danger{display:none} main::before{content:"x"}`,
+	`oklch(0.5 0.1 250) /*`,
+	`oklch(0.5 0.1 250);} .danger{display:none} main::before{content:"x"}`,
 }
 
 // hostile is a theme with the injection in a colour, a length and a font.
@@ -375,6 +375,25 @@ func TestATranslucentGroundIsRefusedWhoeverSendsIt(t *testing.T) {
 		}
 		if n := e.count("/ui_themes"); n != 1 {
 			t.Errorf("%d themes are stored, want the one that is opaque where it must be", n)
+		}
+	})
+}
+
+// An oklch colour outside the sRGB gamut is measured clipped and drawn by a browser with less chroma, so the floor would read another colour
+// than the page shows: pale pink text on white measured 4.0:1 and is 1.35:1 on screen.
+func TestAnOklchOutsideTheGamutIsRefused(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		for _, tok := range []string{"agent", "person"} {
+			for _, v := range []string{"oklch(0.9 0.4 30)", "oklch(0.85 0.4 330)"} {
+				code, body, _ := e.save(tok, "pale", map[string]any{"light": map[string]any{"foreground": v}})
+				if code != 422 || !strings.Contains(body, "/tokens/light/foreground") || !strings.Contains(body, "gamut") {
+					t.Errorf("%s as %s: %d %s", v, tok, code, body)
+				}
+			}
+		}
+		// the red of shadcn lies a hair outside the gamut and is accepted
+		if code, body, _ := e.save("agent", "shadcn red", map[string]any{"light": map[string]any{"destructive": "oklch(0.577 0.245 27.325)"}}); code != 201 {
+			t.Errorf("shadcn red: %d %s", code, body)
 		}
 	})
 }

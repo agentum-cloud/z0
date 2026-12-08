@@ -61,8 +61,8 @@ func TestColours(t *testing.T) {
 		{"oklch", "dark", "destructive", "oklch(0.704 0.191 22.216)", "oklch(0.704 0.191 22.216)"},
 		{"oklch grey", "dark", "destructive-foreground", "oklch(0.985 0 0)", "oklch(0.985 0 0)"},
 		{"oklch upper case", "dark", "primary", "OKLCH(0.985 0 0)", "oklch(0.985 0 0)"},
-		{"oklch percent and deg", "dark", "primary", "oklch(50% 0.2 250deg)", "oklch(0.5 0.2 250)"},
-		{"oklch alpha", "dark", "border", "oklch(0.5 0.2 250 / 50%)", "oklch(0.5 0.2 250 / 0.5)"},
+		{"oklch percent and deg", "dark", "primary", "oklch(50% 0.1 250deg)", "oklch(0.5 0.1 250)"},
+		{"oklch alpha", "dark", "border", "oklch(0.5 0.1 250 / 50%)", "oklch(0.5 0.1 250 / 0.5)"},
 		{"rgb", "light", "primary", "rgb(255 0 0)", "rgb(255 0 0)"},
 		{"rgb percent", "light", "primary", "rgb(100%, 0%, 0%)", "rgb(255 0 0)"},
 		{"rgba legacy", "light", "border", "rgba(0,0,0,0.5)", "rgb(0 0 0 / 0.5)"},
@@ -71,6 +71,13 @@ func TestColours(t *testing.T) {
 		{"transparent", "light", "shadow-color", "transparent", "#00000000"},
 		{"transparent in upper case", "dark", "border", "TRANSPARENT", "#00000000"},
 		{"transparent on a ground", "light", "card", "transparent", ""},
+		// a colour outside sRGB is measured clipped and drawn by a browser with less chroma: the two differ, so it is refused
+		{"oklch out of gamut: pale pink", "light", "foreground", "oklch(0.9 0.4 30)", ""},
+		{"oklch out of gamut: lilac", "light", "foreground", "oklch(0.85 0.4 330)", ""},
+		{"oklch out of gamut: green", "dark", "chart-1", "oklch(0.7 0.4 150)", ""},
+		{"oklch just outside, as shadcn writes it", "light", "destructive", "oklch(0.577 0.245 27.325)", "oklch(0.577 0.245 27.325)"},
+		{"oklch white", "light", "background", "oklch(1 0 0)", "oklch(1 0 0)"},
+		{"oklch black", "light", "foreground", "oklch(0 0 0)", "oklch(0 0 0)"},
 		{"cut oklch", "light", "background", "oklch(0.97 0.001 106", ""},
 		{"empty", "light", "primary", "", ""},
 		{"a name", "light", "primary", "red", ""},
@@ -85,13 +92,13 @@ func TestColours(t *testing.T) {
 		{"rgb mixed percent", "light", "primary", "rgb(100% 0 0)", ""},
 		{"rgb two numbers", "light", "primary", "rgb(1 2)", ""},
 		{"five numbers", "light", "primary", "hsl(1 2% 3% 4 5)", ""},
-		{"alpha over one", "light", "primary", "oklch(0.5 0.2 250 / 2)", ""},
-		{"empty alpha", "light", "primary", "oklch(0.5 0.2 250 / )", ""},
+		{"alpha over one", "light", "primary", "oklch(0.5 0.1 250 / 2)", ""},
+		{"empty alpha", "light", "primary", "oklch(0.5 0.1 250 / )", ""},
 		{"two slashes", "light", "primary", "oklch(0.5 / 0.2 / 250)", ""},
 		{"exponent", "light", "primary", "oklch(1e-1 0 0)", ""},
 		{"infinity", "light", "primary", "oklch(Inf 0 0)", ""},
 		{"hex float", "light", "primary", "oklch(0x1p-1 0 0)", ""},
-		{"too long", "light", "primary", "oklch(0.5 0.2 250" + strings.Repeat(" ", 80) + ")", ""},
+		{"too long", "light", "primary", "oklch(0.5 0.1 250" + strings.Repeat(" ", 80) + ")", ""},
 		{"a newline", "light", "primary", "#abc\n", "#aabbcc"}, // trimmed like any space
 		{"a newline inside", "light", "primary", "oklch(0.5\n0.2 250)", ""},
 		{"non ascii digit", "light", "primary", "oklch(0.5 0.２ 250)", ""},
@@ -105,8 +112,8 @@ var injections = []struct{ name, value string }{
 	{"2 import", `};@import url(http://evil/x.css)`},
 	{"3 font face", `};@font-face{src:url(http://evil/f.woff2)}body{font-family:Evil}`},
 	{"4 hide the danger button", `};.danger{display:none}#prod{visibility:hidden}main::before{content:"…số tài khoản…"}`},
-	{"5 comment", `oklch(0.5 0.2 250) /*`},
-	{"the first example", `oklch(0.5 0.2 250);} .danger{display:none} main::before{content:"x"}`},
+	{"5 comment", `oklch(0.5 0.1 250) /*`},
+	{"the first example", `oklch(0.5 0.1 250);} .danger{display:none} main::before{content:"x"}`},
 	{"var", `var(--x)`},
 	{"calc", `calc(1px + 2px)`},
 	{"url", `url(/x)`},
@@ -154,7 +161,7 @@ func TestAGroundTakesNoAlphaBelowOne(t *testing.T) {
 			t.Fatalf("%s is not read as a ground by the pair table", key)
 		}
 	}
-	translucent := []string{"#ffffff00", "#fff0", "rgb(0 0 0 / 0.02)", "rgba(0,0,0,0.5)", "hsl(0 0% 0% / 50%)", "oklch(0.5 0.2 250 / 0.99)", "transparent"}
+	translucent := []string{"#ffffff00", "#fff0", "rgb(0 0 0 / 0.02)", "rgba(0,0,0,0.5)", "hsl(0 0% 0% / 50%)", "oklch(0.5 0.1 250 / 0.99)", "transparent"}
 	for key := range grounds {
 		for _, group := range []string{"light", "dark"} {
 			for _, v := range translucent {
@@ -162,7 +169,7 @@ func TestAGroundTakesNoAlphaBelowOne(t *testing.T) {
 					t.Errorf("%s %s = %q: %q, %v; want a refusal that names the token", group, key, v, got, err)
 				}
 			}
-			for in, want := range map[string]string{"#ffffffff": "#ffffffff", "rgb(0 0 0 / 1)": "rgb(0 0 0 / 1)", "#fff": "#ffffff", "oklch(0.5 0.2 250 / 100%)": "oklch(0.5 0.2 250 / 1)"} {
+			for in, want := range map[string]string{"#ffffffff": "#ffffffff", "rgb(0 0 0 / 1)": "rgb(0 0 0 / 1)", "#fff": "#ffffff", "oklch(0.5 0.1 250 / 100%)": "oklch(0.5 0.1 250 / 1)"} {
 				if got, err := CheckToken(group, key, in); err != nil || got != want {
 					t.Errorf("%s %s = %q: %q, %v; want %q", group, key, in, got, err, want)
 				}
@@ -302,13 +309,13 @@ func TestTheKeysOfEachGroup(t *testing.T) {
 func TestCheckNamesEveryRefusalAndKeepsTheRest(t *testing.T) {
 	in := Theme{
 		Light:  Tokens{"primary": "F7F6F2", "ring": "red", "nope": "#fff"},
-		Dark:   Tokens{"primary": "oklch(0.5 0.2 250)"},
+		Dark:   Tokens{"primary": "oklch(0.5 0.1 250)"},
 		Shared: Tokens{"radius": ".5rem", "font-sans": "Poppins", "primary": "#fff"},
 	}
 	got, probs := Check(in)
 	want := Theme{
 		Light:  Tokens{"primary": "#f7f6f2"},
-		Dark:   Tokens{"primary": "oklch(0.5 0.2 250)"},
+		Dark:   Tokens{"primary": "oklch(0.5 0.1 250)"},
 		Shared: Tokens{"radius": "0.5rem"},
 	}
 	if !reflect.DeepEqual(got, want) {
