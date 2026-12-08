@@ -10,6 +10,9 @@ export const restrictedImports = {
   patterns: ['openapi-fetch/*'],
 }
 
+// `new Function(s)` and `Function(s)` are `no-implied-eval`'s (type-aware); the name itself is refused, so an alias (`const F = Function`) is too.
+export const restrictedGlobals = [{ name: 'Function', message: 'Do not build code from a string: Function is the constructor of eval.' }]
+
 export const REF = 'The ref is a prop in React 19: take `ref` in the props.'
 
 // `forwardRef` is refused by name, wherever it comes from: a named import or re-export, a member (`React.forwardRef`, `React['forwardRef']`)

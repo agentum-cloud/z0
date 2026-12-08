@@ -10,7 +10,7 @@ import jsxA11y from 'eslint-plugin-jsx-a11y'
 import reactHooks from 'eslint-plugin-react-hooks'
 import tseslint from 'typescript-eslint'
 import z0 from './eslint-rules/index.js'
-import { restrictedImports, restrictedSyntax } from './eslint-rules/restrictions.js'
+import { restrictedGlobals, restrictedImports, restrictedSyntax } from './eslint-rules/restrictions.js'
 
 const source = ['src/**/*.{ts,tsx}']
 
@@ -70,6 +70,7 @@ export default defineConfig(
       // What is refused by name: the HTTP client package outside the SDK, and forwardRef (eslint-rules/restrictions.js).
       'no-restricted-imports': ['error', restrictedImports],
       'no-restricted-syntax': ['error', ...restrictedSyntax],
+      'no-restricted-globals': ['error', ...restrictedGlobals],
     },
   },
 

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { builtinRules } from 'eslint/use-at-your-own-risk'
-import { REF, restrictedImports, restrictedSyntax } from './restrictions.js'
+import { REF, restrictedGlobals, restrictedImports, restrictedSyntax } from './restrictions.js'
 import { tester } from './tester.js'
 
 const syntax = (code) => ({ code, filename: 'a.tsx', options: restrictedSyntax })
@@ -26,6 +26,14 @@ tester().run('no-restricted-syntax (forwardRef)', builtinRules.get('no-restricte
     syntaxBad("import React from 'react'\nconst { 'forwardRef': fr } = React", 2),
     syntaxBad("import React from 'react'\nconst { a: { forwardRef } } = { a: React }", 2),
   ],
+})
+
+const globalsOk = (code) => ({ code, filename: 'a.ts', options: restrictedGlobals })
+const globalsBad = (code) => ({ ...globalsOk(code), errors: 1 })
+
+tester().run('no-restricted-globals (Function)', builtinRules.get('no-restricted-globals'), {
+  valid: [globalsOk('const F = (a: number) => a; new F(1)'), globalsOk('const o = { Function: 1 }; o.Function')],
+  invalid: [globalsBad('const F = Function; new F("return 1")'), globalsBad('new Function("return 1")'), globalsBad('Function("return 1")()')],
 })
 
 const imports = (code) => ({ code, filename: 'a.tsx', options: [restrictedImports] })
