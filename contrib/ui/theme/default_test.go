@@ -50,7 +50,7 @@ func TestTheDefaultIsAPreset(t *testing.T) {
 	if !reflect.DeepEqual(d, slate) {
 		t.Fatalf("Default() is not the preset slate")
 	}
-	if d.Shared["font-sans"] != "Inter, system-ui, sans-serif" || d.Shared["font-mono"] != "JetBrains Mono, ui-monospace, monospace" {
+	if d.Shared["font-sans"] != "Inter, system-ui, sans-serif" || d.Shared["font-mono"] != `"JetBrains Mono", ui-monospace, monospace` {
 		t.Errorf("the fonts of the default are %q and %q", d.Shared["font-sans"], d.Shared["font-mono"])
 	}
 }
