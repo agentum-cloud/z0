@@ -723,6 +723,10 @@ func TestTheFiftyFirstThemeIsRefusedUntilOneIsDeleted(t *testing.T) {
 		if code, body, _ := e.save("agent", "room again", map[string]any{}); code != 201 {
 			t.Errorf("a create after a delete: %d %s", code, body)
 		}
+		// the deleted theme is still in the table and counts no more: 50 live themes, one deleted, and the next create is refused
+		if code, body, _ := e.save("agent", "one too many again", map[string]any{}); code != 403 {
+			t.Errorf("a create at 50 live themes and one deleted: %d %s", code, body)
+		}
 	})
 }
 
