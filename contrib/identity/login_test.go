@@ -62,7 +62,7 @@ func TestSignupLeavesAnUnverifiedUser(t *testing.T) {
 		t.Errorf("markVerified twice: %v %v", changed, err)
 	}
 	var version int
-	if err := m.pool.QueryRow(context.Background(), `SELECT version FROM users WHERE id = $1`, a.ID).Scan(&version); err != nil || version != 2 {
+	if err := m.pool.QueryRow(context.Background(), `SELECT version FROM users WHERE id = $1`, a.ID).Scan(&version); err != nil || version != 3 { // the proof is one version, the stamp of credentials_changed_at (the module's patch) the next
 		t.Errorf("version after markVerified: %d %v", version, err)
 	}
 }

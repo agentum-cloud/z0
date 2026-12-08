@@ -39,7 +39,7 @@ func TestAccountCreateRecord(t *testing.T) {
 	t.Parallel()
 	signedUp := `{"key":"signed-up","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"created_kind","eq":"person"}]},"then":{"effect":"allow"}}`
 	mk := `{"key":"mk","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"name","eq":"mk:bob@example.com"}]},"then":{"effect":"allow"}}`
-	r := newAppRig(t, nil, nil, seedOf(tableOf("user", "", signedUp), keyTable, tableOf("note", "", mk)))
+	r := newAppRig(t, nil, nil, seedOf(tableOf("user", "", signedUp, moduleUserRow), keyTable, tableOf("note", "", mk)))
 	makers.Store("mk:bob@example.com", r.m) // a create of "mk:<address>" makes that user from the request's context (Note's Hook)
 	id, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")

@@ -31,7 +31,10 @@ import (
 const moduleName = "z0_identity"
 
 // newestMigration is the newest file of Migrations() whose columns New looks for (a later file changes data only).
-const newestMigration = "20261222000000_identity_user_credentials_changed_at.sql"
+const newestMigration = "20261218000004_identity_mfa_challenge.sql"
+
+// credentialsMigration is the file that adds users.credentials_changed_at, which the verifier of a key reads.
+const credentialsMigration = "20261222000000_identity_user_credentials_changed_at.sql"
 
 // clientDeletedMigration is the file whose trigger function of a client's delete only revokes tokens: the Hook of the client ends its grants.
 const clientDeletedMigration = "20261221000000_identity_client_deleted_tokens.sql"
@@ -96,7 +99,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	// One probe: the index of the newest migration of the module, valid (the earlier ones come before it, and the table users and api_keys,
 	// which its first file references, with them), the key trigger of 20261216000000 where the key table has one (the publication wait
 	// lives only there) and the column kind of the resource APIKey, which the app generates.
-	var migrated, keyKind, keyDigest bool
+	var migrated, keyKind, keyDigest, credentials bool
 	if err := pool.QueryRow(ctx, `SELECT
 		EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('identity.token_expires') AND indisvalid)
 		  AND to_regclass('identity.recovery') IS NOT NULL
@@ -105,11 +108,11 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 		  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'identity' AND table_name = 'auth_request' AND column_name = 'acr_mfa')
 		  AND EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass('identity.token') AND conname = 'token_kind_check' AND convalidated)
 		  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'mfa_confirmed_at')
-		  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'credentials_changed_at')
 		  AND (to_regproc('signing_key_life') IS NULL OR EXISTS (SELECT 1 FROM pg_proc WHERE oid = to_regproc('signing_key_life') AND prosrc LIKE '%max_age_ms%')),
 		EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'api_keys' AND column_name = 'kind'),
 		to_regclass('public.api_keys_digest_key') IS NOT NULL AND to_regclass('identity.key_digest') IS NULL
-		  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'api_keys' AND column_name = 'status')`).Scan(&migrated, &keyKind, &keyDigest); err != nil {
+		  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'api_keys' AND column_name = 'status'),
+		EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'credentials_changed_at')`).Scan(&migrated, &keyKind, &keyDigest, &credentials); err != nil {
 		return nil, fmt.Errorf("identity: %w", err)
 	}
 	if !migrated {
@@ -120,6 +123,9 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	}
 	if !keyDigest {
 		return nil, errors.New("identity: the keys are still in identity.key_digest: apply " + keyDigestMigration + " of identity.Migrations() BEFORE z0 migrate diff writes api_keys.status and the unique index of api_keys.digest (diff first fails on the keys that exist; for a new database, after)")
+	}
+	if !credentials {
+		return nil, errors.New("identity: the column public.users.credentials_changed_at does not exist: apply " + credentialsMigration + " of identity.Migrations() (or run z0 migrate diff: the resource User has the field), which the verifier of a key reads")
 	}
 	if len(opt.previousKEKs) > 0 && (!isKEK(opt.kek) || slices.ContainsFunc(opt.previousKEKs, notKEK)) {
 		return nil, errors.New("identity: WithPreviousKeyEncryptionKeys needs WithKeyEncryptionKey, and every key is 32 bytes")
