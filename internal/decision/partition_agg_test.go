@@ -25,7 +25,7 @@ func (failReader) List(string, int, ...model.Cond) ([]map[string]any, error) {
 	return nil, errors.New("read")
 }
 
-// aggCatalogue is an app of firms: invoices (a direct path) and lines (one hop), partitioned; currencies and reports, Global.
+// aggCatalogue is an app of firms: invoices and lines, each partitioned by its own column firm_id; currencies, Global.
 func aggCatalogue() App {
 	ref := func(name, target string) model.Field {
 		return model.Field{Name: name + "_id", Type: model.Ref, Target: target, Immutable: true}
@@ -35,7 +35,7 @@ func aggCatalogue() App {
 		{Name: "firm", Plural: "firms", Fields: []model.Field{{Name: "name", Type: model.String}}},
 		{Name: "seat", Plural: "seats", Fields: []model.Field{ref("user", "person"), ref("firm", "firm")}, Partition: global},
 		{Name: "invoice", Plural: "invoices", Fields: []model.Field{ref("firm", "firm"), {Name: "total", Type: model.Int}}, Partition: model.Partition{Kind: model.PartitionPath, Path: "firm"}},
-		{Name: "line", Plural: "lines", Fields: []model.Field{ref("invoice", "invoice"), {Name: "qty", Type: model.Int}}, Partition: model.Partition{Kind: model.PartitionPath, Path: "invoice.firm"}},
+		{Name: "line", Plural: "lines", Fields: []model.Field{ref("firm", "firm"), ref("invoice", "invoice"), {Name: "qty", Type: model.Int}}, Partition: model.Partition{Kind: model.PartitionPath, Path: "firm"}},
 		{Name: "currency", Plural: "currencies", Fields: []model.Field{{Name: "code", Type: model.String}, {Name: "rate", Type: model.Int}}, Partition: global},
 	})
 	cat.Entitlement = &model.Entitlement{Resource: "seat", User: "user", Root: "firm"}
@@ -65,7 +65,7 @@ const readsNothing = `{"field":"$request.action","ne":null}`
 // functions, the operands of an arithmetic to any depth, a where, a list read by in and not_in, a row's any and all, a second input.
 var aggShapes = []aggShape{
 	{"count at the top", in("n", count("invoice")), `{"field":"$input.n","gte":0}`},
-	{"count of a hop resource", in("n", count("line")), `{"field":"$input.n","gte":0}`},
+	{"count of a second partitioned resource", in("n", count("line")), `{"field":"$input.n","gte":0}`},
 	{"count with its own where", in("n", count("invoice", `{"field":"total","gt":5}`)), `{"field":"$input.n","gte":0}`},
 	{"count with a nested all and any in its where", in("n", count("invoice", `{"all":[{"any":[{"field":"total","gt":5},{"field":"total","lt":2}]},{"field":"total","ne":null}]}`)), `{"field":"$input.n","gte":0}`},
 	{"sum", in("n", fn("sum", "invoice", "total")), `{"field":"$input.n","gte":0}`},
@@ -78,7 +78,7 @@ var aggShapes = []aggShape{
 	{"an arithmetic in an arithmetic", in("n", `{"*":[{"+":[`+count("line")+`,1]},2]}`), `{"field":"$input.n","gte":0}`},
 	{"both operands", in("n", `{"/":[`+fn("sum", "invoice", "total")+`,`+count("invoice")+`]}`), `{"field":"$input.n","gte":0}`},
 	{"a list of the partitioned resource", in("l", `{"values":{"resource":"invoice","field":"id"}}`), `{"field":"id","in":{"ref":"$input.l"}}`},
-	{"a list of a hop resource", in("l", `{"values":{"resource":"line","field":"invoice_id"}}`), `{"field":"id","in":{"ref":"$input.l"}}`},
+	{"a list of a second partitioned resource", in("l", `{"values":{"resource":"line","field":"invoice_id"}}`), `{"field":"id","in":{"ref":"$input.l"}}`},
 	{"a list with a where", in("l", `{"values":{"resource":"invoice","field":"id","where":{"field":"total","gt":5}}}`), `{"field":"id","in":{"ref":"$input.l"}}`},
 	{"a list read by not_in", in("l", `{"values":{"resource":"invoice","field":"id"}}`), `{"field":"id","not_in":{"ref":"$input.l"}}`},
 	{"the second input only", in("a", count("currency")) + "," + in("n", count("invoice")), `{"field":"$input.n","gte":0}`},
@@ -179,7 +179,7 @@ func TestAnAggregateTableShapesAreComplete(t *testing.T) {
 	}
 	// a path over a partitioned resource is refused (it reads rows raw): the plan is closed, or the table does not check
 	if _, err := ParseInputs([]byte(`[{"name":"p","value":{"path":{"resource":"line","key":"invoice_id","edge":"invoice_id","from":{"ref":"$actor.id"}}}}]`)); err == nil {
-		if _, _, _, err := cat.guardAggregates(Table{Inputs: []byte(`[{"name":"p","value":{"path":{"resource":"line","key":"invoice_id","edge":"invoice_id","from":{"ref":"$actor.id"}}}}]`)}); err == nil {
+		if _, _, err := cat.guardAggregates(Table{Inputs: []byte(`[{"name":"p","value":{"path":{"resource":"line","key":"invoice_id","edge":"invoice_id","from":{"ref":"$actor.id"}}}}]`)}); err == nil {
 			t.Error("a path input over a partitioned resource is not refused")
 		}
 	}
