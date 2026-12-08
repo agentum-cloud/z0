@@ -17,6 +17,7 @@ CREATE TABLE "users" (
   "disabled_at" timestamptz NULL,
   "external_id" text NULL,
   "mfa_confirmed_at" timestamptz NULL,
+  "credentials_changed_at" timestamptz NULL,
   PRIMARY KEY ("id")
 );
 

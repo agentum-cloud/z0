@@ -33,6 +33,7 @@ func (User) Fields() []z0.Field {
 		z0.Time("disabled_at").Optional().Comment("Set: the user cannot log in."),
 		z0.String("external_id").MaxLen(255).Unique().Optional().Comment("The id of this user in another system."),
 		z0.Time("mfa_confirmed_at").Optional().Comment("Set when a second factor is confirmed, empty when it is removed or reset: the module's, read-only. A row of session reads it with count(user ...)."),
+		z0.Time("credentials_changed_at").Optional().Comment("The instant of the last change that ends the user's keys (a password reset, the proof of an address that had a password): the module's, read-only. A key made before it does not authenticate."),
 	}
 }
 
@@ -46,13 +47,17 @@ func (User) Hook() z0.Hook {
 		switch req.Op {
 		case z0.OpCreate:
 			email, _ := rec["email"].(string)
-			if key, err := EmailKey(email); err != nil || rec["email_key"] != key || rec["email_verified_at"] != nil || rec["mfa_confirmed_at"] != nil {
+			if key, err := EmailKey(email); err != nil || rec["email_key"] != key || rec["email_verified_at"] != nil || rec["mfa_confirmed_at"] != nil || rec["credentials_changed_at"] != nil {
 				return errors.New("a user is made by the identity module")
 			}
 		case z0.OpRestore:
 			return errors.New("a user that was deleted is not restored")
 		case z0.OpUpdate, z0.OpPatch:
-			for _, f := range []string{"email", "email_key", "email_verified_at", "disabled_at", "mfa_confirmed_at"} {
+			frozen := []string{"email", "email_key", "email_verified_at", "disabled_at", "mfa_confirmed_at"}
+			if !req.Internal || req.Handler != moduleName { // the module's own write stamps the instant of a credential change: nobody else does
+				frozen = append(frozen, "credentials_changed_at")
+			}
+			for _, f := range frozen {
 				if !same(req.Old[f], rec[f]) {
 					return errors.New("the member " + f + " of a user does not change")
 				}
