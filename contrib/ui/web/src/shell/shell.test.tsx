@@ -9,7 +9,16 @@ import { PrefixContext } from '../router'
 import type { Layout } from './layout'
 import { Shell } from './shell'
 
-afterEach(cleanup)
+// jsdom has no modal dialog: a test that draws the sheet puts stubs on the prototype, and they go back as they were after each test.
+const dialogOriginals = ['showModal', 'close'].map((name) => [name, Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, name)] as const)
+
+afterEach(() => {
+  cleanup()
+  for (const [name, descriptor] of dialogOriginals) {
+    if (descriptor === undefined) Reflect.deleteProperty(HTMLDialogElement.prototype, name)
+    else Object.defineProperty(HTMLDialogElement.prototype, name, descriptor)
+  }
+})
 
 const GROUPS: MenuConfig[] = [
   { group: 'Lookup', links: [{ path: '/customers', label: 'Customers' }, { path: '/products', label: 'Products' }] },
@@ -184,5 +193,12 @@ describe('Shell on a phone', () => {
   it('has no More button when five destinations fit the bar', () => {
     shell('phone', '/', [{ group: 'Operations', links: GROUPS[1]?.links.slice(0, 2) ?? [] }])
     expect(screen.queryByRole('button', { name: 'More' })).toBeNull()
+  })
+})
+
+describe('the dialog stubs', () => {
+  // The tests above stub the prototype; this one runs after them in the file and finds it as it was.
+  it('do not outlive the test that made them', () => {
+    for (const [name, descriptor] of dialogOriginals) expect(Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, name), name).toEqual(descriptor)
   })
 })
