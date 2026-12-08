@@ -35,13 +35,15 @@ func TestWritablePlanAgreesEval(t *testing.T) {
 	}
 	rng := rand.New(rand.NewPCG(7, 11))
 	at := time.Unix(1700000000, 0)
-	var compared, absent, listed, unlisted int
+	var compared, absent, listed, unlisted, shorter int
 	for range 600 {
 		var rows []string
+		getDeny := false // a deny row of the get: the real mask hides what the reference's rows leave shown
 		for i := range 2 + rng.IntN(5) {
 			effect, action := "allow", []string{"patch", "get", "patch\",\"get"}[rng.IntN(3)]
 			if rng.IntN(5) == 0 {
-				effect, action = "deny", "patch"
+				effect, action = "deny", []string{"patch", "get", "patch\",\"get"}[rng.IntN(3)]
+				getDeny = getDeny || strings.Contains(action, "get")
 			}
 			when := `{"field":"$request.action","in":["` + action + `"]}`
 			if c := conds[rng.IntN(len(conds))]; c != "" {
@@ -110,6 +112,17 @@ func TestWritablePlanAgreesEval(t *testing.T) {
 					}
 				}
 			}
+			if getDeny {
+				// the safe direction: a get deny row true or unknown on the record hides fields the reference's rows leave shown, so the plan
+				// may list fewer than the reference, never more (the reference's absent member says every field)
+				if want != nil && (got == nil || slices.ContainsFunc(got, func(n string) bool { return !slices.Contains(want, n) })) {
+					t.Fatalf("record %v: the plan says %v, beyond the reference %v: %s", rec["id"], got, want, raw)
+				}
+				if want == nil || len(got) < len(want) {
+					shorter++
+				}
+				continue
+			}
 			if !slices.Equal(got, want) || (got == nil) != (want == nil) {
 				t.Fatalf("record %v: the plan says %v, the reference %v: %s", rec["id"], got, want, raw)
 			}
@@ -123,8 +136,8 @@ func TestWritablePlanAgreesEval(t *testing.T) {
 			}
 		}
 	}
-	if compared < 300 || absent == 0 || listed == 0 || unlisted == 0 {
-		t.Errorf("the generated cases are too narrow: %d compared, %d absent, %d every field, %d some fields", compared, absent, listed, unlisted)
+	if compared < 300 || absent == 0 || listed == 0 || unlisted == 0 || shorter == 0 {
+		t.Errorf("the generated cases are too narrow: %d compared, %d absent, %d every field, %d some fields, %d shorter beside a get deny row", compared, absent, listed, unlisted, shorter)
 	}
 }
 
