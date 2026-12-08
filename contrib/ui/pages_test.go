@@ -5,6 +5,7 @@ package ui_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -125,10 +126,11 @@ func TestAPersonWithASessionGetsThePageWithAFreshNonceUnderAStrictPolicy(t *test
 	if len(nonce) < 16 || strings.Contains(csp, "unsafe-") {
 		t.Errorf("the policy %q has a nonce of %q or an unsafe source", csp, nonce)
 	}
-	for _, want := range []string{"default-src 'self'", "script-src 'self' 'nonce-" + nonce + "'", "style-src 'self'", "connect-src 'self'", "base-uri 'none'", "form-action 'self'"} {
-		if !strings.Contains(csp, want) {
-			t.Errorf("the policy %q lacks %q", csp, want)
-		}
+	// the whole header, exactly: a script runs only with this request's nonce (never because it is of the same origin: the origin serves what
+	// people stored), and a script it loads loads others; no plugin; nothing is inline
+	const want = "default-src 'self'; script-src 'nonce-%s' 'strict-dynamic'; object-src 'none'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'"
+	if csp != fmt.Sprintf(want, nonce) {
+		t.Errorf("the policy is\n%s\nwant\n%s", csp, fmt.Sprintf(want, nonce))
 	}
 	if !slices.ContainsFunc(a.header.Values("Content-Security-Policy"), func(p string) bool { return strings.Contains(p, "frame-ancestors 'none'") }) {
 		t.Errorf("no frame-ancestors 'none' beside the policy: %q", a.header.Values("Content-Security-Policy"))

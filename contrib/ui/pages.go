@@ -20,9 +20,10 @@ const (
 	slotClose = "</script>"
 )
 
-// csp is the policy of the page: nothing but the files of the same origin and the scripts that carry the nonce of the request; no inline
-// style, no frame, no form to another site. z0 adds frame-ancestors 'none' beside it.
-const csp = "default-src 'self'; script-src 'self' 'nonce-%s'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'"
+// csp is the policy of the page: a script runs only with the nonce of the request (never because it is of the same origin, which serves what
+// people stored: a file field's download is a same-origin URL) and the scripts it loads may load others; no plugin, no inline style, no
+// frame, no form to another site. z0 adds frame-ancestors 'none' beside it.
+const csp = "default-src 'self'; script-src 'nonce-%s' 'strict-dynamic'; object-src 'none'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'"
 
 // pageTemplate is index.html cut where the config goes: the config is data written between the two halves, never searched for the marks.
 type pageTemplate struct{ before, after string }
