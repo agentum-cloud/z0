@@ -195,7 +195,7 @@ func TestAReplayAcrossPartitionsIs404(t *testing.T) {
 
 // The edge that gives a record its partition is Immutable: a patch or a put of it is refused for a person who may enter both partitions,
 // and the record stays where it was.
-func TestAPathEdgeCannotBeChanged(t *testing.T) {
+func TestThePartitionColumnCannotBeChanged(t *testing.T) {
 	ptEach(t, func(t *testing.T, w *ptWorld) {
 		code, out := w.credit(w.mai, w.A, nil)
 		var made struct{ ID string }
@@ -208,8 +208,8 @@ func TestAPathEdgeCannotBeChanged(t *testing.T) {
 			{"PATCH", fmt.Sprintf(`{"firm_id":%q}`, w.B)},
 			{"PUT", fmt.Sprintf(`{"ref":"x2","firm_id":%q,"invoice_id":%q}`, w.B, w.invB)},
 		} {
-			if code, out := w.Call(w.mai, c.method, path, c.body, "If-Match", tag); code < 400 || code >= 500 {
-				t.Errorf("mai %ss the firm of a credit to B: %d %s, want a refusal", c.method, code, out)
+			if code, out := w.Call(w.mai, c.method, path, c.body, "If-Match", tag); code != 400 || !strings.Contains(string(out), model.CodeImmutable) {
+				t.Errorf("mai %ss the firm of a credit to B: %d %s, want 400 immutable", c.method, code, out)
 			}
 		}
 		if w.etagOf(w.mai, path) != tag || w.status(w.lan, "GET", path, "") != 200 || w.status(w.bea, "GET", path, "") != 404 {
