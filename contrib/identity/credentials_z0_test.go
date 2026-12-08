@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"sync"
@@ -354,6 +355,28 @@ func TestTheUseOfAKeyRacingItsRevoke(t *testing.T) {
 		}
 	}
 }
+
+// No write through the API sets the stamp, whatever the rows of the users say: a person who may write every member of a user is refused when the
+// body names it, on a patch and on a create, and the column stays empty.
+func TestNoWriteThroughTheApiSetsTheStamp(t *testing.T) {
+	t.Parallel()
+	c := newCreds(t, 0, seedOf(tableOf("user", "", allowAllRow, moduleUserRow), keyTable, noteTable))
+	acc := s(c.tk, "access_token")
+	_, _, h := c.r.do(t, "GET", "/users/"+c.id, acc, "")
+	code, body, _ := c.r.do(t, "PATCH", "/users/"+c.id, acc, `{"credentials_changed_at":"2020-01-01T00:00:00Z"}`, "If-Match", h.Get("ETag"))
+	if code < 400 || code >= 500 || !strings.Contains(strings.ToLower(jsonOfAny(body)), "credentials_changed_at") {
+		t.Errorf("a patch that names the stamp: %d %v", code, body)
+	}
+	code, body, _ = c.r.do(t, "POST", "/users", acc, `{"email":"bob@example.com","email_key":"bob@example.com","credentials_changed_at":"2020-01-01T00:00:00Z"}`)
+	if code < 400 || code >= 500 {
+		t.Errorf("a create that names the stamp: %d %v", code, body)
+	}
+	if n := c.r.count(t, `SELECT count(*) FROM users WHERE credentials_changed_at IS NOT NULL`); n != 0 {
+		t.Errorf("%d users have a stamp set through the API", n)
+	}
+}
+
+func jsonOfAny(v any) string { b, _ := json.Marshal(v); return string(b) }
 
 // A start whose rows do not let the module patch a user is refused, naming the module, the resource and the operation; a database without the
 // column is refused naming the file to apply.

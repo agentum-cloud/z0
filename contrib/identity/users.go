@@ -37,11 +37,12 @@ func (User) Fields() []z0.Field {
 	}
 }
 
-// Hook keeps the members of an account to the module: no write through the API changes email, email_key, email_verified_at, disabled_at or
-// mfa_confirmed_at (the address changes at POST {Prefix}/email, an address is verified by a code, an account is disabled by the application's own
-// SQL, a second factor is confirmed and removed at {Prefix}/mfa), and none restores a deleted user, whoever rules the users: the module writes
-// these through its own pool, which runs no Hook. A create must carry the key of its address, no verification and no second factor. Members an
-// application adds are open to the rows.
+// Hook keeps the members of an account to the module: no write through the API changes email, email_key, email_verified_at, disabled_at,
+// mfa_confirmed_at or credentials_changed_at (the address changes at POST {Prefix}/email, an address is verified by a code, an account is disabled
+// by the application's own SQL, a second factor is confirmed and removed at {Prefix}/mfa, and the instant of a credential change is stamped by a
+// password reset and by the proof of an address that was not verified, as the module: the one write of that member the Hook admits), and none
+// restores a deleted user, whoever rules the users: the module writes the others through its own pool, which runs no Hook. A create must carry
+// the key of its address, no verification, no second factor and no credential change. Members an application adds are open to the rows.
 func (User) Hook() z0.Hook {
 	return func(_ context.Context, req z0.Request, rec map[string]any) error {
 		switch req.Op {
