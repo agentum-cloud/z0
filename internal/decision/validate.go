@@ -23,8 +23,8 @@ func checkTable(f *faults, cat App, res model.Resource, t Table, tp string) {
 		}
 	}
 	for i, in := range inputs {
-		if strings.HasPrefix(in.Name, "z0_") { // core's generated inputs (z0_entitled, ...) are the only names so
-			f.add(fmt.Sprintf("%s/inputs/%d/name", tp, i), FaultBadValue, "the input name %q is reserved: names that begin with z0_ are the inputs core generates; choose another", in.Name)
+		if strings.HasPrefix(in.Name, "z0_") { // the names that begin with z0_ are reserved for core
+			f.add(fmt.Sprintf("%s/inputs/%d/name", tp, i), FaultBadValue, "the input name %q is reserved: names that begin with z0_ are reserved for core; choose another", in.Name)
 		}
 		if _, _, partitioned, err := cat.partitionOf(cat.Resources[in.Value.Resource]); in.Value.Kind == condition.Path && cat.Entitlement != nil && partitioned && err == nil {
 			f.add(fmt.Sprintf("%s/inputs/%d", tp, i), FaultBadValue, "a path over %q, a partitioned resource, is not read: it would read rows of every partition", in.Value.Resource)
