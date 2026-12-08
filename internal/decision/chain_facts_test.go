@@ -115,18 +115,22 @@ func TestAConstructorWithoutTheListRefuses(t *testing.T) {
 	at := time.Unix(1700000000, 0)
 	for name, c := range map[string]struct {
 		parts []string
+		set   bool // PartitionsSet: presence is explicit, a nil slice with it set holds nothing
 		want  bool
 	}{
-		"no list":            {nil, false},
-		"an empty list":      {[]string{}, false},
-		"another firm":       {[]string{chainB}, false},
-		"the records's firm": {[]string{chainB, chainA}, true},
+		"no list":                        {nil, false, false},
+		"no list, a slice given":         {[]string{chainA}, false, false},
+		"an empty list":                  {[]string{}, true, false},
+		"a nil slice, the list set":      {nil, true, false},
+		"another firm":                   {[]string{chainB}, true, false},
+		"the records's firm":             {[]string{chainB, chainA}, true, true},
+		"the records's firm, list unset": {[]string{chainA}, false, false},
 	} {
-		req := model.Request{Resource: "invoice", Op: model.OpGet, At: at, Actor: chainA, Kind: model.KindPerson, Partitions: c.parts}
+		req := model.Request{Resource: "invoice", Op: model.OpGet, At: at, Actor: chainA, Kind: model.KindPerson, Partitions: c.parts, PartitionsSet: c.set}
 		// a list that is there (an empty one too) leaves a filter on the column, so the plan answers for the records it holds; none refuses the
 		// whole request
 		_, _, ok, tr, err := Compile(plain, inv, whole).Scope(req, Credential{})
-		if refused := c.parts == nil; err != nil || ok == refused || refused && !slices.Contains(tr.Deny, PartitionRow) {
+		if refused := !c.set; err != nil || ok == refused || refused && !slices.Contains(tr.Deny, PartitionRow) {
 			t.Errorf("%s: the plan answers ok=%v deny=%v err=%v", name, ok, tr.Deny, err)
 		}
 		if v, err := whole.Eval(plain, emptyReader{}, req, Credential{}, rec); err != nil || v.Allow != c.want {

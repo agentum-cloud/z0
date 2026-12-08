@@ -68,9 +68,11 @@ type Request struct {
 	Internal bool
 	Handler  string
 	// Partitions are the partitions this request may enter, the meet of the actor's chain (ChainOf) with the bound, which the judge reads as
-	// $request.z0_partitions: set by the engine for every rule it asks of a resource the judge partitions. nil is NO list (a request made
-	// by a caller that gave none): the generated partition row cannot be judged then and refuses. An empty, non-nil list holds nothing.
-	Partitions []string
+	// $request.z0_partitions: set by the engine for every rule it asks of a resource the judge partitions. PartitionsSet is false for NO list
+	// (a request made by a caller that gave none): the generated partition row cannot be judged then and refuses. PartitionsSet true with
+	// an empty (or nil) Partitions is a list that holds nothing. Every constructor of a list sets both.
+	Partitions    []string
+	PartitionsSet bool
 }
 
 // Cond is one condition of a scope, as a rule states it: a field and the value (or values) it must have, or a node of the

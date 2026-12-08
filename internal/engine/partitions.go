@@ -53,12 +53,12 @@ func dropPartitions(tx model.Tx) {
 	}
 }
 
-// partitionsOf is the list of the partitions req may enter, bound being the partition core bound the request to ("" for none). It is nil when
-// the app has no entitlement (nothing judges by it); never nil otherwise.
-func partitionsOf(tx model.Tx, peers map[string]model.Resource, req model.Request, bound string) ([]string, error) {
+// partitionsOf is the list of the partitions req may enter, bound being the partition core bound the request to ("" for none). set is false
+// when the app has no entitlement (nothing judges by it, so there is no list); the list is empty, never absent, otherwise.
+func partitionsOf(tx model.Tx, peers map[string]model.Resource, req model.Request, bound string) (list []string, set bool, err error) {
 	e, user, root, ok := entitlement(peers)
 	if !ok {
-		return nil, nil
+		return nil, false, nil
 	}
 	ids, n := model.ChainOf(req)
 	key := strconv.Itoa(n) + "|" + strings.Join(ids, ",") + "|" + bound // the whole chain and the bound: another actor never hits another's list
@@ -67,12 +67,12 @@ func partitionsOf(tx model.Tx, peers map[string]model.Resource, req model.Reques
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		if got, hit := m.m[key]; hit {
-			return got, nil
+			return got, true, nil
 		}
 	}
-	list, err := meet(tx, e, user, root, ids, n, bound)
+	list, err = meet(tx, e, user, root, ids, n, bound)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if m != nil {
 		if m.m == nil {
@@ -80,7 +80,7 @@ func partitionsOf(tx model.Tx, peers map[string]model.Resource, req model.Reques
 		}
 		m.m[key] = list
 	}
-	return list, nil
+	return list, true, nil
 }
 
 // meet reads the list: the roots held by every one of ids (n members, so a member that is no id empties it), and the bound.

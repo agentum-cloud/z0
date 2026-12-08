@@ -129,7 +129,7 @@ func fillPartition(ctx context.Context, tx model.Tx, r model.Resource, rec model
 		}
 	}
 	// ponytail: the request's bound (a handler's or a flow step's create) is the next source here when core binds a request.
-	roots, err := partitionsOf(tx, r.Peers, request(ctx, r, model.OpCreate), "") // the list the judge reads, from the same memo
+	roots, _, err := partitionsOf(tx, r.Peers, request(ctx, r, model.OpCreate), "") // the list the judge reads, from the same memo
 	if err != nil {
 		return err
 	}

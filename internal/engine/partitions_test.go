@@ -21,7 +21,7 @@ type listWorld struct {
 	s    model.Store
 	rs   []model.Resource
 	seen []string // the list of the last rule asked of a doc
-	none bool     // that list was nil: no list
+	none bool     // that request had no list (PartitionsSet false)
 }
 
 func newListWorld(t *testing.T) *listWorld {
@@ -37,7 +37,7 @@ func newListWorld(t *testing.T) *listWorld {
 		{Name: "seat", Plural: "seats", Fields: []model.Field{ref("user_id", "person"), ref("firm_id", "firm")}, Policy: allow,
 			Uniques: []model.Unique{{Names: []string{"user_id", "firm_id"}}}, Partition: model.Partition{Kind: model.PartitionGlobal, RootEdge: "firm_id"}},
 		{Name: "doc", Plural: "docs", Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
-			w.seen, w.none = req.Partitions, req.Partitions == nil
+			w.seen, w.none = req.Partitions, !req.PartitionsSet
 			return model.Allow(), nil
 		}, Partition: model.Partition{Judged: true}},
 	}
