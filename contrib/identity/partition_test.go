@@ -3,11 +3,7 @@
 
 package identity
 
-import (
-	"testing"
-
-	"github.com/agentum-cloud/z0"
-)
+import "testing"
 
 // TestEveryModuleResourceIsGlobal: every resource the module declares (with the provider on, which adds the keys, clients and grants)
 // belongs to no partition, so an app that partitions its data starts with the module as it is: a user, a key, a session, a signing key,

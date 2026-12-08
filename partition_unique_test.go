@@ -16,7 +16,9 @@ import (
 // theirs as they are.
 func TestEveryUniqueOfAPartitionedResourceHoldsThePartition(t *testing.T) {
 	none := model.Partition{}
-	text := func(name string, unique bool) model.Field { return model.Field{Name: name, Type: model.String, Unique: unique} }
+	text := func(name string, unique bool) model.Field {
+		return model.Field{Name: name, Type: model.String, Unique: unique}
+	}
 	bill := ptRes("bill", none, ptEdge("firm", "firm"), text("number", true), text("code", false), text("state", false))
 	bill.Fields[3].Optional = true
 	bill.Uniques = []model.Unique{

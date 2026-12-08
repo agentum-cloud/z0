@@ -62,7 +62,9 @@ var pathKinds = []pathKind{
 	{"two hops", "/entries", 2, func(h hopRows) string { return h.entry }, func(h hopRows) string { return fmt.Sprintf(`{"text":"x","firm_id":%q,"line_id":%q}`, h.firm, h.line) }},
 	{"three hops", "/notes", 3, func(h hopRows) string { return h.note }, func(h hopRows) string { return fmt.Sprintf(`{"text":"x","firm_id":%q,"entry_id":%q}`, h.firm, h.entry) }},
 	{"four hops", "/marks", 4, func(h hopRows) string { return h.mark }, func(h hopRows) string { return fmt.Sprintf(`{"text":"x","firm_id":%q,"note_id":%q}`, h.firm, h.note) }},
-	{"a hop through a Global resource", "/shipments", 1, func(h hopRows) string { return h.ship }, func(h hopRows) string { return fmt.Sprintf(`{"text":"x","firm_id":%q,"region_id":%q}`, h.firm, h.region) }},
+	{"a hop through a Global resource", "/shipments", 1, func(h hopRows) string { return h.ship }, func(h hopRows) string {
+		return fmt.Sprintf(`{"text":"x","firm_id":%q,"region_id":%q}`, h.firm, h.region)
+	}},
 }
 
 // isolated checks the child of k in two firms as the invoice is: get, list, create, patch and delete, for a person of each firm, of both and

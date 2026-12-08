@@ -276,8 +276,6 @@ type FormField struct {
 	Title       bool     `json:"title,omitempty"`
 }
 
-func Global() Partition
-
 func Gt(field string, v any) Filter
 
 func Gte(field string, v any) Filter
@@ -431,14 +429,6 @@ func ParseInputs(data []byte) ([]Input, error)
 
 func ParseKind(s string) Kind
 
-type Partition struct {
-	// contains filtered or unexported fields
-}
-
-func PartitionBy(path string) Partition
-
-type PartitionMode uint8
-
 func Phone(name string) *FieldBuilder
 
 type Principal struct {
@@ -553,10 +543,6 @@ type Storage interface {
 	Delete(ctx context.Context, id string) error
 }
 
-const (
-	Strict PartitionMode = iota + 1
-)
-
 func String(name string) *FieldBuilder
 
 const SubjectSlot = condition.Subject
@@ -631,7 +617,7 @@ func WithOwnerLookup(f func(ctx context.Context, arg string) (id string, created
 
 func WithPages(prefix string, pages func(api http.Handler) http.Handler, s Session) Option
 
-func WithPartitioning(mode PartitionMode, e Entitlement) Option
+func WithPartitioning(e Entitlement) Option
 
 func WithPool(pool *pgxpool.Pool) Option
 

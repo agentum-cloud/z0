@@ -77,7 +77,8 @@ func (a App) partitionOf(res model.Resource) (col string, hops []hop, root, ok b
 		}
 		hops = append(hops, hop{next.Name, f.Name})
 	}
-	if f.Target != rf.Target {
+	// an Unstored resource has no edge: its path is a text field that holds the id of the root, which the record handed to Allowed carries
+	if f.Type == model.Ref && f.Target != rf.Target {
 		return "", nil, false, false, fmt.Errorf("%s: the path %q ends at %q, not at the root %q", res.Name, res.Partition.Path, f.Target, rf.Target)
 	}
 	return col, hops, false, true, nil
