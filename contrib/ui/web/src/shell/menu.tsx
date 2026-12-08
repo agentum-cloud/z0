@@ -31,11 +31,13 @@ interface MenuProps {
   path: string
   /** The icon rail: a glyph for each link, the label kept for a screen reader and as the title. */
   compact?: boolean
+  /** The path of the sign-out page, already checked: drawn as a plain anchor (the browser follows it, the router does not). */
+  logout?: string | undefined
   onNavigate?: () => void
 }
 
 /** The menu of the viewer: one list of links for each group. Tab goes through the links; the arrows, Home and End move between them. */
-export function Menu({ groups, path, compact = false, onNavigate }: MenuProps) {
+export function Menu({ groups, path, compact = false, logout, onNavigate }: MenuProps) {
   const nav = useRef<HTMLElement>(null)
   useEffect(() => {
     const element = nav.current
@@ -59,7 +61,7 @@ export function Menu({ groups, path, compact = false, onNavigate }: MenuProps) {
     <nav ref={nav} aria-label={t('shell.menu')} className="flex flex-col gap-4 p-2">
       {groups.map((group) => (
         <section key={group.group}>
-          <h2 className={cn('px-3 text-xs font-semibold text-muted-foreground', compact && 'sr-only')}>{group.group}</h2>
+          {group.group !== '' && <h2 className={cn('px-3 text-xs font-semibold text-muted-foreground', compact && 'sr-only')}>{group.group}</h2>}
           <ul className="flex flex-col gap-1">
             {group.links.map((link) => (
               <li key={link.path}>
@@ -82,6 +84,16 @@ export function Menu({ groups, path, compact = false, onNavigate }: MenuProps) {
           </ul>
         </section>
       ))}
+      {logout !== undefined && (
+        <a
+          href={logout}
+          title={compact ? t('shell.logout') : undefined}
+          className={cn('flex min-h-11 items-center gap-2 rounded-md px-3 text-sm hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring', compact && 'justify-center px-0')}
+        >
+          {compact && <span aria-hidden="true">{glyph(t('shell.logout'))}</span>}
+          <span className={cn(compact && 'sr-only')}>{t('shell.logout')}</span>
+        </a>
+      )}
     </nav>
   )
 }

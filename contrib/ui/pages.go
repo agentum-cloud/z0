@@ -77,6 +77,13 @@ func (u *UI) serve(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	c := u.config // a copy: the menu is this person's, and the next request starts from the same config
+	c.Menus = u.menus(r)
+	doc, err := marshalConfig(c)
+	if err != nil {
+		http.Error(w, "the page config cannot be written", http.StatusInternalServerError)
+		return
+	}
 	nonce, lang := rand.Text(), u.language(r)
 	marks := strings.NewReplacer(nonceMark, nonce, langMark, lang)
 	h := w.Header()
@@ -86,5 +93,5 @@ func (u *UI) serve(w http.ResponseWriter, r *http.Request) {
 	h.Add("Vary", "Accept-Language")
 	h.Add("Content-Security-Policy", fmt.Sprintf(csp, nonce))
 	h.Set("X-Content-Type-Options", "nosniff")
-	_, _ = io.WriteString(w, marks.Replace(u.page.before)+string(u.config)+marks.Replace(u.page.after))
+	_, _ = io.WriteString(w, marks.Replace(u.page.before)+string(doc)+marks.Replace(u.page.after))
 }

@@ -47,9 +47,12 @@ export function cleanMenu(prefix: string, groups: readonly MenuConfig[]): MenuCo
   return groups.map((group) => ({ group: group.group, links: group.links.filter(inApp) })).filter((group) => group.links.length > 0)
 }
 
-/** The links of the bottom bar and whether a "More" button takes the last place. */
-export function tabSplit(links: readonly LinkConfig[]): { tabs: readonly LinkConfig[]; more: boolean } {
-  return links.length <= TABS ? { tabs: links, more: false } : { tabs: links.slice(0, TABS - 1), more: true }
+/**
+ * The links of the bottom bar and whether a "More" button takes the last place. With `reserve` (the sheet holds something the bar does not,
+ * the sign-out link) "More" is always there, so the bar keeps one place for it.
+ */
+export function tabSplit(links: readonly LinkConfig[], reserve = false): { tabs: readonly LinkConfig[]; more: boolean } {
+  return links.length <= TABS && !reserve ? { tabs: links, more: false } : { tabs: links.slice(0, TABS - 1), more: true }
 }
 
 /** The first character a rail shows for a label: one whole character, not half of a surrogate pair. */

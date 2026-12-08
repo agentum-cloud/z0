@@ -47,6 +47,14 @@ describe('parseConfig', () => {
     }
   })
 
+  it('reads the sign-out path only when it is a path of the application, and does without it', () => {
+    expect(parseConfig(source).logout).toBe('/end_session')
+    expect('logout' in parseConfig(changed((c) => delete c['logout']))).toBe(false)
+    for (const bad of ['javascript:alert(1)', '//evil.example/x', 'https://evil.example', '/a b', '/a\\b', '/a"b', 'end_session', '', 3]) {
+      expect(() => parseConfig(changed((c) => (c['logout'] = bad))), String(bad)).toThrow(new ConfigError('logout', 'a path of the application'))
+    }
+  })
+
   it('refuses text that is not an object', () => {
     for (const bad of ['', 'nope', '[]', 'null', '1']) expect(() => parseConfig(bad), bad).toThrow(ConfigError)
   })

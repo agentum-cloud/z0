@@ -20,7 +20,8 @@ type config struct {
 	Version   int                       `json:"version"`
 	Prefix    string                    `json:"prefix"`
 	API       string                    `json:"api"`
-	Assets    []string                  `json:"assets"`
+	Logout    string                    `json:"logout,omitempty"` // a path of the app that a GET opens to sign out; absent when the app gave none
+	Assets   []string                  `json:"assets"`
 	Resources map[string]resourceConfig `json:"resources"`
 	Menus     []menuConfig              `json:"menus"`
 	Pages     []pageConfig              `json:"pages"`

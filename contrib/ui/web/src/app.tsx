@@ -16,7 +16,7 @@ export function App({ config }: { config: UIConfig }) {
   return (
     <PrefixContext value={config.prefix}>
       <div className={cn('min-h-screen', 'bg-background text-foreground')} data-api={config.api}>
-        <Shell layout={layout} groups={config.menus} path={path ?? ''}>
+        <Shell layout={layout} groups={config.menus} path={path ?? ''} logout={config.logout}>
           <RoutePage route={route} />
         </Shell>
       </div>

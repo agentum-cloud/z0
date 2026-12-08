@@ -64,16 +64,20 @@ func TestAnApplicationThatDeclaresNothingGetsOneEntryPerResourceAndNeverANull(t 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bytes.Contains(u.config, []byte("null")) {
-		t.Fatalf("the config holds a null: %s", u.config)
+	doc, err := marshalConfig(u.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(doc, []byte("null")) || bytes.Contains(doc, []byte("logout")) {
+		t.Fatalf("the config holds a null, or a logout nobody gave: %s", doc)
 	}
 	var c config
-	if err := json.Unmarshal(u.config, &c); err != nil {
+	if err := json.Unmarshal(doc, &c); err != nil {
 		t.Fatal(err)
 	}
 	want := resourceConfig{Columns: []string{}, Groups: []groupConfig{}, Lines: []linesConfig{}, Widgets: map[string]string{}}
 	if c.Version != 1 || c.Prefix != "/app" || c.API != "/app/api" || !reflect.DeepEqual(c.Resources, map[string]resourceConfig{"ui_theme": want, "ui_appearance": want}) {
-		t.Fatalf("the config is %s", u.config)
+		t.Fatalf("the config is %s", doc)
 	}
 	// the files are a stylesheet and a script, whatever their hashes make the order
 	exts := map[string]int{}
@@ -99,9 +103,7 @@ func TestAHostileStringInTheConfigStaysDataInItsElement(t *testing.T) {
 	c := newConfig("/app", nil, []string{"ui_theme"})
 	c.Labels = map[string]string{hostile: hostile}
 	c.Pages = []pageConfig{{Path: "/x", Title: hostile, Component: hostile}}
-	if u.config, err = marshalConfig(c); err != nil {
-		t.Fatal(err)
-	}
+	u.config = c
 	rec := httptest.NewRecorder()
 	u.serve(rec, httptest.NewRequest("GET", "/app", nil))
 	body := rec.Body.String()

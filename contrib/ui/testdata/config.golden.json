@@ -2,6 +2,7 @@
   "version": 1,
   "prefix": "/app",
   "api": "/app/api",
+  "logout": "/end_session",
   "assets": ["/app-assets/index-0123abcd.js", "/app-assets/index-4567ef01.css"],
   "resources": {
     "purchase_order": {

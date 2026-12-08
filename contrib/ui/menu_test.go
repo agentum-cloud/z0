@@ -1,0 +1,212 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package ui_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/contrib/ui"
+)
+
+// The four resources of the menu tests. An order, a memo and a note may be listed by anyone signed in; an invoice only by a person who holds
+// the scope "invoice_rows:read". The comment of a resource is its title in the menu.
+type (
+	OrderRow   struct{ z0.Schema }
+	InvoiceRow struct{ z0.Schema }
+	MemoRow    struct{ z0.Schema }
+	NoteRow    struct{ z0.Schema }
+)
+
+const (
+	invoiceComment = "Invoices of the customers (private to billing)"
+	memoComment    = "</script><script>alert(1)</script><!-- &amp; <img onerror=x>"
+)
+
+var noteComment = strings.Repeat("n", 500)
+
+func rowFields() []z0.Field { return []z0.Field{z0.String("number").MaxLen(100)} }
+
+func (OrderRow) Fields() []z0.Field   { return rowFields() }
+func (InvoiceRow) Fields() []z0.Field { return rowFields() }
+func (MemoRow) Fields() []z0.Field    { return rowFields() }
+func (NoteRow) Fields() []z0.Field    { return rowFields() }
+
+func (InvoiceRow) Comment() string { return invoiceComment }
+func (MemoRow) Comment() string    { return memoComment }
+func (NoteRow) Comment() string    { return noteComment }
+
+// menuSeed is a table for each resource: a get and a list are allowed to the people the condition names.
+func menuSeed(t *testing.T) []byte {
+	t.Helper()
+	signedIn := `{"field":"$actor.present","eq":true}`
+	billing := `{"field":"$request.scopes","has":"invoice_rows:read"}`
+	var entries []string
+	for resource, who := range map[string]string{"order_row": signedIn, "invoice_row": billing, "memo_row": signedIn, "note_row": signedIn} {
+		entries = append(entries, fmt.Sprintf(`{"name":"menu-%s","resource":"%s","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],`+
+			`"default":{"effect":"deny"},"rows":[{"key":"reads","when":{"all":[%s,{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow"}}]}}`,
+			resource, resource, who))
+	}
+	return []byte("[" + strings.Join(entries, ",") + "]")
+}
+
+// menuVerify knows two people: a clerk, and an accountant who holds the scope "billing".
+func menuVerify(_ context.Context, tok string) (z0.Principal, error) {
+	p := z0.Principal{Actor: tok, Kind: z0.KindPerson, Audience: []string{aud, aud + "/mcp"}}
+	switch tok {
+	case "clerk":
+	case "accountant":
+		p.Scopes = []string{"invoice_rows:read"}
+	default:
+		return z0.Principal{}, z0.ErrInvalidToken
+	}
+	return p, nil
+}
+
+func newMenuSite(t *testing.T, opts ...ui.Option) *site {
+	t.Helper()
+	schemas := []z0.Interface{ui.UITheme{}, ui.UIAppearance{}, OrderRow{}, InvoiceRow{}, MemoRow{}, NoteRow{}}
+	u, err := ui.New(schemas, append([]ui.Option{ui.WithSession(z0.Session{Cookie: "__Host-z0_session", Verify: menuVerify, Login: "/login"})}, opts...)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	login := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "login") })
+	app, err := z0.New(schemas, append(u.Options(), z0.WithSeed(ui.Seed()), z0.WithSeed(menuSeed(t)), z0.WithAuth(aud, menuVerify, "https://idp.test"),
+		z0.WithPublic(login, "/login"), z0.InMemory())...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+	srv := httptest.NewServer(app)
+	t.Cleanup(srv.Close)
+	return &site{t: t, srv: srv, ui: u}
+}
+
+type menuLink struct{ Path, Label string }
+
+// page is the config of the page the person gets at /app.
+func (s *site) page(who string) (body string, doc map[string]json.RawMessage) {
+	s.t.Helper()
+	a := s.do("GET", "/app", "__Host-z0_session="+who, navigation)
+	m := configIn.FindStringSubmatch(a.body)
+	if a.status != 200 || m == nil || json.Unmarshal([]byte(m[1]), &doc) != nil {
+		s.t.Fatalf("GET /app as %s = %d\n%s", who, a.status, a.body)
+	}
+	return a.body, doc
+}
+
+// menu is the links of the menu of the page the person gets, whatever the group.
+func (s *site) menu(who string) []menuLink {
+	s.t.Helper()
+	_, doc := s.page(who)
+	var groups []struct {
+		Group string
+		Links []menuLink
+	}
+	if err := json.Unmarshal(doc["menus"], &groups); err != nil {
+		s.t.Fatal(err)
+	}
+	if len(groups) != 1 || groups[0].Group != "" {
+		s.t.Fatalf("the default menu of %s is %s; want one group with no name", who, doc["menus"])
+	}
+	return groups[0].Links
+}
+
+func paths(links []menuLink) []string {
+	var out []string
+	for _, l := range links {
+		out = append(out, l.Path)
+	}
+	return out
+}
+
+func TestTheMenuHoldsWhatThePersonMayListAndNothingElse(t *testing.T) {
+	s := newMenuSite(t)
+	all := []string{"/invoice_rows", "/memo_rows", "/note_rows", "/order_rows", "/ui_appearances", "/ui_themes"}
+	clerk := slices.DeleteFunc(slices.Clone(all), func(p string) bool { return p == "/invoice_rows" })
+	for range 2 { // one request after the other: nothing of the first is left for the second
+		got := s.menu("accountant")
+		if !slices.Equal(paths(got), all) {
+			t.Errorf("the accountant's menu is %v; want %v", paths(got), all)
+		}
+		if got[0].Label != invoiceComment || got[3].Label != "Order rows" {
+			t.Errorf("the titles are %q and %q; want the comment of the resource, else its plural made readable", got[0].Label, got[3].Label)
+		}
+		if got := s.menu("clerk"); !slices.Equal(paths(got), clerk) {
+			t.Errorf("the clerk's menu is %v; want %v", paths(got), clerk)
+		}
+	}
+	// what the clerk may not list is not in the page: not its link, not its title
+	if body, _ := s.page("clerk"); strings.Contains(body, "/invoice_rows") || strings.Contains(body, "private to billing") {
+		t.Errorf("the clerk's page names the invoices:\n%s", body)
+	}
+	// a request with no session never reaches the menu: the page is not served at all
+	for _, cookie := range []string{"", "__Host-z0_session=nobody"} {
+		if a := s.do("GET", "/app", cookie, navigation); a.status != 303 || strings.Contains(a.body, "z0-ui") {
+			t.Errorf("GET /app with the cookie %q = %d; want 303 with no config", cookie, a.status)
+		}
+	}
+}
+
+// The title is the comment of the resource, which an application writes as it likes: it is data in the config, never markup, and a
+// comment of the longest size is not cut.
+func TestAHostileOrVeryLongTitleStaysDataInTheConfig(t *testing.T) {
+	s := newMenuSite(t)
+	body, doc := s.page("clerk")
+	start := strings.Index(body, `id="z0-ui"`)
+	start += strings.IndexByte(body[start:], '>') + 1
+	inside := body[start : start+strings.Index(body[start:], "</script>")]
+	if strings.ContainsAny(inside, "<>&") || strings.Count(body, "<script") != strings.Count(body, "</script>") {
+		t.Errorf("the config holds a character that can end or open markup: %q", inside)
+	}
+	if strings.Contains(body, "alert(1)</script>") {
+		t.Error("the hostile title is in the page as markup")
+	}
+	var labels = map[string]string{}
+	for _, l := range s.menu("clerk") {
+		labels[l.Path] = l.Label
+	}
+	if labels["/memo_rows"] != memoComment || labels["/note_rows"] != noteComment || len(labels["/note_rows"]) != 500 {
+		t.Errorf("the titles did not come back as written: memo %q, note of %d bytes", labels["/memo_rows"], len(labels["/note_rows"]))
+	}
+	if len(doc["menus"]) == 0 {
+		t.Error("no menus")
+	}
+}
+
+func TestWithLogoutTakesAPathOfTheApplicationOnly(t *testing.T) {
+	session := ui.WithSession(z0.Session{Cookie: "__Host-z0_session", Verify: verify, Login: "/login"})
+	for _, href := range []string{
+		"end_session", "//evil.example/x", "https://evil.example/x", "javascript:alert(1)", "/a b", "/a?b=1", "/a#b", "/a/../b", "/end_session/", "/",
+		`/\evil`, "/%2e%2e/x", "/a\x00b", "/a\nb", `/a"b`, "/a<b", "/ứng",
+	} {
+		u, err := ui.New([]z0.Interface{ui.UITheme{}}, session, ui.WithLogout(href))
+		if err == nil || u != nil || !strings.Contains(err.Error(), "the logout") {
+			t.Errorf("WithLogout(%q): New = %v, %v; want an error naming the logout", href, u, err)
+		}
+	}
+	for _, href := range []string{"/end_session", "/oauth/end_session", "/a:b@c"} {
+		if _, err := ui.New([]z0.Interface{ui.UITheme{}}, session, ui.WithLogout(href)); err != nil {
+			t.Errorf("WithLogout(%q): %v", href, err)
+		}
+	}
+}
+
+func TestTheConfigCarriesTheLogoutOnlyWhenTheApplicationGaveOne(t *testing.T) {
+	_, doc := newMenuSite(t, ui.WithLogout("/end_session")).page("clerk")
+	if string(doc["logout"]) != `"/end_session"` {
+		t.Errorf("logout = %s; want \"/end_session\"", doc["logout"])
+	}
+	if _, doc := newMenuSite(t).page("clerk"); doc["logout"] != nil {
+		t.Errorf("the config has a logout nobody gave: %s", doc["logout"])
+	}
+}

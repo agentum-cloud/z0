@@ -4,6 +4,7 @@
   "shell.more": "More",
   "shell.sections": "All sections",
   "shell.close": "Close",
+  "shell.logout": "Sign out",
   "shell.tabs": "Main sections",
   "menu.entries_one": "{count} section",
   "menu.entries_other": "{count} sections",

@@ -31,9 +31,11 @@ type UI struct {
 	session z0.Session
 	bundle  *bundle
 	page    pageTemplate
-	config  []byte // the page config, as JSON, the same for every request
+	config  config // the page config every request starts from; a request adds the menu of its person to a copy
+	logout  string
+	entries []menuEntry // what the default menu may offer; the rules say which of them a person sees
 
-	langs   []language.Tag // the languages the page may be in; the first is the default
+	langs  []language.Tag // the languages the page may be in; the first is the default
 	matcher language.Matcher
 }
 
@@ -47,6 +49,11 @@ func WithSession(s z0.Session) Option { return func(u *UI) { u.session = s } }
 
 // WithPrefix sets the path the pages are served under, "/app" by default: a clean path that starts with "/" and does not end with one.
 func WithPrefix(prefix string) Option { return func(u *UI) { u.prefix = prefix } }
+
+// WithLogout gives the shell a link to sign out: href is a path of this application (a clean path of the characters of the prefix, so no
+// scheme and no host) that a plain GET opens, such as the end-session page of an identity module, which asks the person before it ends the
+// session. There is none by default and the shell then shows no link; the shell never sends a request of its own to sign out.
+func WithLogout(href string) Option { return func(u *UI) { u.logout = href } }
 
 // New makes the interface of the application whose resources are schemas (the list given to z0.New or z0.Run). It checks what it is given and
 // reads the embedded bundle, and does nothing else: no file is read from the disk, nothing is opened, no request is made. It fails, naming
@@ -66,6 +73,9 @@ func New(schemas []z0.Interface, opts ...Option) (*UI, error) {
 		errs = append(errs, fmt.Errorf("ui.New: the prefix %q must be a clean path of segments of letters, digits and -._~!$&'()*+,;=:@ (no escape), start with / and not end with one, and not be /", u.prefix))
 	} else if u.prefix == assetsPrefix || strings.HasPrefix(u.prefix, assetsPrefix+"/") || strings.HasPrefix(assetsPrefix, u.prefix+"/") {
 		errs = append(errs, fmt.Errorf("ui.New: the prefix %q is equal to, under or over %q, where the files of the bundle are served", u.prefix, assetsPrefix))
+	}
+	if u.logout != "" && !cleanPrefix(u.logout) {
+		errs = append(errs, fmt.Errorf("ui.New: the logout %q must be a clean path of segments of letters, digits and -._~!$&'()*+,;=:@ (no escape), start with / and not end with one, and not be /", u.logout))
 	}
 	names := make([]string, 0, len(schemas))
 	for i, s := range schemas {
@@ -90,10 +100,13 @@ func New(schemas []z0.Interface, opts ...Option) (*UI, error) {
 	if len(errs) > 0 {
 		return nil, errors.Join(errs...)
 	}
-	u.config, err = marshalConfig(newConfig(u.prefix, slices.Sorted(maps.Keys(u.bundle.paths)), names))
+	ops, err := z0.Operations(schemas)
 	if err != nil {
 		return nil, err
 	}
+	u.entries = menuEntries(ops)
+	u.config = newConfig(u.prefix, slices.Sorted(maps.Keys(u.bundle.paths)), names)
+	u.config.Logout = u.logout
 	return u, nil
 }
 

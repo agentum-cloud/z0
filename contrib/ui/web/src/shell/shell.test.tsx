@@ -19,10 +19,10 @@ const GROUPS: MenuConfig[] = [
 /** Six destinations: one more than a phone's bar holds. */
 const MANY: MenuConfig[] = [...GROUPS, { group: 'Reports', links: [{ path: '/reports', label: 'Reports' }] }]
 
-function shell(layout: Layout, path = '/', groups: MenuConfig[] = GROUPS) {
+function shell(layout: Layout, path = '/', groups: MenuConfig[] = GROUPS, logout?: string) {
   return render(
     <PrefixContext value="/app">
-      <Shell layout={layout} groups={groups} path={path}>
+      <Shell layout={layout} groups={groups} path={path} logout={logout}>
         <h1>content</h1>
       </Shell>
     </PrefixContext>,
@@ -95,6 +95,44 @@ describe('Shell on a wide screen', () => {
   it('draws no menu from groups that hold nothing a person may open', () => {
     shell('wide', '/', [])
     expect(screen.queryAllByRole('link').map((a) => a.textContent)).toEqual(['Skip to the content'])
+  })
+})
+
+describe('Shell sign-out link', () => {
+  it('draws a plain anchor to the path the config gives, after the menu, and none when the config gives none', () => {
+    const { unmount } = shell('wide', '/', GROUPS, '/end_session')
+    const out = screen.getByRole('link', { name: 'Sign out' })
+    expect(out.getAttribute('href')).toBe('/end_session') // not under the prefix: the application's own page, followed by the browser
+    expect(out.getAttribute('onclick')).toBeNull()
+    expect(screen.getAllByRole('link').at(-1)).toBe(out)
+    unmount()
+    shell('wide')
+    expect(screen.queryByRole('link', { name: 'Sign out' })).toBeNull()
+  })
+
+  it('draws no link for an address that leaves the application', () => {
+    for (const bad of ['javascript:alert(1)', '//evil.example/x', 'https://evil.example/x', '/a b', '']) {
+      const { unmount } = shell('wide', '/', GROUPS, bad)
+      expect(screen.queryByRole('link', { name: 'Sign out' }), bad).toBeNull()
+      unmount()
+    }
+  })
+
+  it('keeps its name for a screen reader on the rail, and is in the sheet of a phone that has few destinations', () => {
+    const { unmount } = shell('rail', '/', GROUPS, '/end_session')
+    expect(screen.getByRole('link', { name: 'Sign out' }).getAttribute('title')).toBe('Sign out')
+    unmount()
+    Object.assign(HTMLDialogElement.prototype, { showModal: vi.fn(), close: vi.fn() })
+    shell('phone', '/', [{ group: 'Operations', links: GROUPS[1]?.links.slice(0, 2) ?? [] }], '/end_session')
+    expect(screen.getByRole('button', { name: 'More' })).toBeTruthy()
+    const sheet = screen.getByLabelText('All sections', { selector: 'dialog' }) // closed: not in the accessibility tree yet
+    expect(within(sheet).getByRole('link', { name: 'Sign out', hidden: true }).getAttribute('href')).toBe('/end_session')
+  })
+
+  it('draws no heading for the group of the default menu, which has no name', () => {
+    shell('wide', '/', [{ group: '', links: [{ path: '/orders', label: 'Orders' }] }])
+    expect(screen.queryAllByRole('heading', { level: 2 })).toEqual([])
+    expect(screen.getByRole('link', { name: 'Orders' })).toBeTruthy()
   })
 })
 

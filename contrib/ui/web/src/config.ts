@@ -51,6 +51,8 @@ export interface UIConfig {
   version: number
   prefix: string
   api: string
+  /** A path of the application that a plain GET opens to sign out; absent when the application gave none. */
+  logout?: string
   assets: string[]
   resources: Record<string, ResourceConfig>
   menus: MenuConfig[]
@@ -95,6 +97,14 @@ function text(value: unknown, at: string): string {
 function flag(value: unknown, at: string): boolean {
   if (typeof value !== 'boolean') throw new ConfigError(at, 'a boolean')
   return value
+}
+
+/** A path of this application: it starts with one `/`, holds only the characters of a URL path segment (RFC 3986 pchar, no escape), and has no scheme or host. */
+const APP_PATH = /^\/(?!\/)[\w\-.~!$&'()*+,;=:@/]*$/
+
+/** The address of the sign-out page is a path of this application, never a scheme or another host (`javascript:`, `//evil`). */
+export function isAppPath(value: string): boolean {
+  return APP_PATH.test(value)
 }
 
 function texts(value: unknown, at: string): string[] {
@@ -163,10 +173,13 @@ export function parseConfig(source: string): UIConfig {
   const o = object(value, 'the document')
   const version = o['version']
   if (version !== PROTOCOL) throw new ConfigError('version', String(PROTOCOL))
+  const logout = o['logout']
+  if (logout !== undefined && !(typeof logout === 'string' && isAppPath(logout))) throw new ConfigError('logout', 'a path of the application')
   return {
     version,
     prefix: text(o['prefix'], 'prefix'),
     api: text(o['api'], 'api'),
+    ...(logout === undefined ? {} : { logout }),
     assets: texts(o['assets'], 'assets'),
     resources: table(Object.entries(object(o['resources'], 'resources')).map(([name, entry]) => [name, resource(entry, `resources.${name}`)] as const)),
     menus: list(o['menus'], 'menus', menu),
