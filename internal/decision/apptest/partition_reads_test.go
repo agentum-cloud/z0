@@ -217,11 +217,14 @@ func TestOpenAPICatalogueAndExplorerAreTheSameForEveryPartition(t *testing.T) {
 	})
 }
 
-// A record that names a record of another partition (a row written around the API: no write can make one) leaves the target out of its
-// expansion for a person who may not get it, and holds it for one who may.
+// A record that names a record of another partition (a row written around the API and around the composite key, which the database
+// refuses: the test drops the key first) leaves the target out of its expansion for a person who may not get it, and holds it for one who may.
 func TestExpandLeavesOutAnotherPartition(t *testing.T) {
 	ptEach(t, func(t *testing.T, w *ptWorld) {
 		postgresOnly(t)
+		if err := execSQL(t, `ALTER TABLE credits DROP CONSTRAINT credits_invoice_id_fkey`); err != nil {
+			t.Fatal(err)
+		}
 		id := model.NewID()
 		if err := execSQL(t, fmt.Sprintf(`INSERT INTO credits (id, version, created_at, updated_at, ref, firm_id, invoice_id) VALUES ('%s', 1, now(), now(), 'raw', '%s', '%s')`, id, w.A, w.invB)); err != nil {
 			t.Fatal(err)
