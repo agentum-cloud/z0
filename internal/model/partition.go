@@ -63,6 +63,13 @@ func CheckPartition(rs []Resource, ent *Entitlement) error {
 		if r.Partition.Kind == PartitionPath && root != "" {
 			ps = append(ps, pathProblems(byName, r, root)...)
 		}
+		if r.Partition.Kind == PartitionGlobal {
+			for _, f := range r.Fields {
+				if t, ok := byName[f.Target]; ok && f.Type == Ref && t.Name != root && (t.Partition.Kind == PartitionPath || t.Partition.Kind == PartitionStamp) {
+					ps = append(ps, bad(r.Name, f.Name, "resource %q is Global and has the edge %q to %q, which is partitioned: a Global resource is no way round the partition (only the root may be its target)", r.Name, EdgeName(f), t.Name))
+				}
+			}
+		}
 	}
 	return joinProblems(ps)
 }
@@ -120,11 +127,52 @@ func checkEntitlement(byName map[string]Resource, ent Entitlement) (root string,
 	if !ok {
 		return "", []*Problem{bad(ent.Resource, "", "Entitled names the resource %q, which is no resource of the app", ent.Resource)}
 	}
-	f, ok := e.Member(ent.Root)
-	if !ok || f.Type != Ref {
-		return "", []*Problem{bad(e.Name, "", "resource %q: Entitled names %q as the edge to the root, which is no edge of the resource", e.Name, ent.Root)}
+	fault := func(format string, args ...any) {
+		ps = append(ps, bad(e.Name, "", "resource %q: Entitled: "+format, append([]any{e.Name}, args...)...))
 	}
-	return f.Target, nil
+	edge := func(name, what string) (Field, bool) {
+		f, ok := e.Member(name)
+		if !ok || f.Type != Ref {
+			fault("%q, the edge to the %s, is no edge of the resource", name, what)
+			return Field{}, false
+		}
+		if f.Optional {
+			fault("edge %q (to the %s) is Optional: it must be required, or a record of it admits nobody and blocks nobody", name, what)
+		}
+		return f, true
+	}
+	if e.Partition.Kind != PartitionGlobal {
+		fault("the resource must be Global(): isolated, it would hide every membership from the person it admits")
+	}
+	if uf, ok := edge(ent.User, "user"); ok {
+		if u, ok := byName[uf.Target]; ok && u.Partition.Kind != PartitionGlobal {
+			ps = append(ps, bad(u.Name, "", "resource %q is the user of Entitled and must be Global()", u.Name))
+		}
+	}
+	rf, ok := edge(ent.Root, "root")
+	if !ok {
+		return "", ps
+	}
+	if r, ok := byName[rf.Target]; ok && r.Partition.Kind != PartitionUndeclared {
+		ps = append(ps, bad(r.Name, "", "resource %q is the root of the partitioning and declares nothing (its records are partitioned by their own id): drop its Partition()", r.Name))
+	}
+	if !e.hasUniquePair(ent.User, ent.Root) {
+		fault("a record for a user and a root is unique: declare Unique(%s, %s) with no WhereNull, WhereIn or Deferred", ent.User, ent.Root)
+	}
+	return rf.Target, ps
+}
+
+// hasUniquePair says r holds a plain unique tuple of exactly the members a and b, in either order.
+func (r Resource) hasUniquePair(a, b string) bool {
+	same := func(x, y string) bool {
+		f, ok := r.Member(x)
+		g, ok2 := r.Member(y)
+		return ok && ok2 && f.Name == g.Name
+	}
+	return slices.ContainsFunc(r.Uniques, func(u Unique) bool {
+		return u.Field == "" && len(u.In) == 0 && !u.Deferred && len(u.Names) == 2 &&
+			(same(u.Names[0], a) && same(u.Names[1], b) || same(u.Names[0], b) && same(u.Names[1], a))
+	})
 }
 
 func joinProblems(ps []*Problem) error {

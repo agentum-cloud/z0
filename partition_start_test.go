@@ -258,3 +258,56 @@ func TestAPathMustEndAtTheRoot(t *testing.T) {
 	wantFault(t, ptCheck(ptRes("memo", byPath("firm.firm"), ptEdge("firm", "firm"))), `"memo"`, "root")
 	wantFault(t, ptCheck(ptRes("memo", byPath("firm."), ptEdge("firm", "firm"))), `"memo"`, "dots")
 }
+
+// ptMut is the faults of the base app after mut changed its root, user and entitlement resources, with more resources.
+func ptMut(mut func(firm, person, seat *model.Resource), more ...model.Resource) error {
+	rs := ptBase()
+	mut(&rs[0], &rs[1], &rs[2])
+	return model.CheckPartition(append(rs, more...), &model.Entitlement{Resource: "seat", User: "user", Root: "firm"})
+}
+
+// TestAGlobalEdgeToAPartitionedResourceIsRefused: a Global resource is no way round the partition: an edge to a partitioned resource
+// stops the start and names both; an edge to the root or to another Global resource is allowed.
+func TestAGlobalEdgeToAPartitionedResourceIsRefused(t *testing.T) {
+	bill := ptRes("bill", byPath("firm"), ptEdge("firm", "firm"))
+	wantFault(t, ptCheck(bill, ptRes("rate", ptGlobal, ptEdge("bill", "bill"))), `"rate"`, `"bill"`, "Global")
+	wantFault(t, ptCheck(bill, ptRes("rate", ptGlobal, ptEdge("bill", "bill", optional))), `"rate"`, `"bill"`)
+	if err := ptCheck(bill, ptRes("rate", ptGlobal, ptEdge("firm", "firm"), ptEdge("who", "person"))); err != nil {
+		t.Errorf("a Global with an edge to the root and to a Global: %v", err)
+	}
+}
+
+// TestTheEntitlementMustBeGlobal: the resource of Entitled and the user it names are Global: an isolated entitlement would hide every
+// membership from the person it admits.
+func TestTheEntitlementMustBeGlobal(t *testing.T) {
+	wantFault(t, ptMut(func(_, _, seat *model.Resource) { seat.Partition = byPath("firm") }), `"seat"`, "Global")
+	wantFault(t, ptMut(func(_, _, seat *model.Resource) { seat.Partition = model.Partition{} }), `"seat"`, "Global")
+	wantFault(t, ptMut(func(_, person, _ *model.Resource) { person.Partition = byPath("x") }), `"person"`, "Global")
+	wantFault(t, ptMut(func(_, _, seat *model.Resource) { seat.Fields = seat.Fields[1:] }), `"seat"`, `"user"`)
+}
+
+// TestTheEntitlementUserFieldMustBeRequired: a membership with no user or no root would be a row that admits nobody and blocks nothing; the
+// start refuses the optional edge, so a row of that kind cannot be written.
+func TestTheEntitlementUserFieldMustBeRequired(t *testing.T) {
+	wantFault(t, ptMut(func(_, _, seat *model.Resource) { seat.Fields[0].Optional = true }), `"seat"`, `edge "user"`, "required")
+	wantFault(t, ptMut(func(_, _, seat *model.Resource) { seat.Fields[1].Optional = true }), `"seat"`, `edge "firm"`, "required")
+}
+
+// TestTheEntitlementNeedsAUniqueUserAndRoot: one live record for a user and a root, in either order, with no limit that lets a second in.
+func TestTheEntitlementNeedsAUniqueUserAndRoot(t *testing.T) {
+	wantFault(t, ptMut(func(_, _, seat *model.Resource) { seat.Uniques = nil }), `"seat"`, "Unique(user, firm)")
+	wantFault(t, ptMut(func(_, _, seat *model.Resource) { seat.Uniques = []model.Unique{{Names: []string{"user"}}} }), `"seat"`, "Unique(user, firm)")
+	wantFault(t, ptMut(func(_, _, seat *model.Resource) {
+		seat.Uniques = []model.Unique{{Names: []string{"user", "firm"}, Field: "gone"}}
+	}), `"seat"`, "Unique(user, firm)")
+	if err := ptMut(func(_, _, seat *model.Resource) { seat.Uniques = []model.Unique{{Names: []string{"firm", "user"}}} }); err != nil {
+		t.Errorf("the tuple in the other order: %v", err)
+	}
+}
+
+// TestAPartitionOnTheRootIsRefused: the root is partitioned by its own id and declares nothing; a PartitionBy would be a cycle and a
+// Global would open it to every partition.
+func TestAPartitionOnTheRootIsRefused(t *testing.T) {
+	wantFault(t, ptMut(func(firm, _, _ *model.Resource) { firm.Partition = ptGlobal }), `"firm"`, "root")
+	wantFault(t, ptMut(func(firm, _, _ *model.Resource) { firm.Partition = byPath("firm") }), `"firm"`, "root")
+}
