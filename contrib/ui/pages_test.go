@@ -138,6 +138,9 @@ func TestAPersonWithASessionGetsThePageWithAFreshNonceUnderAStrictPolicy(t *test
 	if cc := a.header.Get("Cache-Control"); !strings.Contains(cc, "no-store") {
 		t.Errorf("the page is cached: Cache-Control %q", cc)
 	}
+	if a.header.Get("X-Content-Type-Options") != "nosniff" {
+		t.Errorf("the page has no nosniff: %q", a.header.Get("X-Content-Type-Options"))
+	}
 	// the nonce is on every script and link the build wrote, and no mark is left
 	if strings.Contains(a.body, "__Z0_") || !strings.Contains(a.body, `<html lang="en">`) {
 		t.Errorf("a mark is left, or the language is not written:\n%s", a.body)
@@ -244,6 +247,16 @@ func TestTheAPIOfThePageAnswersThroughTheSessionAndRefusesWithout(t *testing.T) 
 	// the API is the person's own: what the session may not do is refused as the API refuses it
 	if a := s.do("DELETE", "/app/api/ui_themes/none", signedIn, fetch); a.status == 200 || a.status == 204 {
 		t.Errorf("DELETE of a theme that is not there = %d", a.status)
+	}
+}
+
+// Only prefix/api and what is under prefix/api/ is the API: a path that starts the same way is a page the bundle's router draws.
+func TestAPathThatOnlyStartsLikeTheAPIIsAPageNotTheAPI(t *testing.T) {
+	s := newSite(t)
+	for _, target := range []string{"/app/apix", "/app/api2/ui_themes", "/app/apis"} {
+		if a := s.do("GET", target, signedIn, navigation); a.status != 200 || !strings.Contains(a.body, `id="z0-ui"`) {
+			t.Errorf("GET %s = %d; want the page\n%s", target, a.status, a.body)
+		}
 	}
 }
 

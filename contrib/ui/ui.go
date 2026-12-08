@@ -4,7 +4,6 @@
 package ui
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -91,7 +90,7 @@ func New(schemas []z0.Interface, opts ...Option) (*UI, error) {
 	if len(errs) > 0 {
 		return nil, errors.Join(errs...)
 	}
-	u.config, err = json.Marshal(newConfig(u.prefix, slices.Sorted(maps.Keys(u.bundle.paths)), names))
+	u.config, err = marshalConfig(newConfig(u.prefix, slices.Sorted(maps.Keys(u.bundle.paths)), names))
 	if err != nil {
 		return nil, err
 	}

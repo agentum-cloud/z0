@@ -3,7 +3,10 @@
 
 package ui
 
-import "slices"
+import (
+	"encoding/json"
+	"slices"
+)
 
 // protocol is the version of the page config this module writes and the bundle reads (PROTOCOL in web/src/config.ts): a bundle refuses a page
 // of another version.
@@ -69,6 +72,10 @@ type slotConfig struct {
 	Name       string   `json:"name"`
 	Components []string `json:"components"`
 }
+
+// marshalConfig writes the config as the page carries it, inside a script element: encoding/json writes <, > and & as \u00XX and U+2028 and
+// U+2029 as   and  , so no value, whatever the application declared, closes the element or opens a comment in it.
+func marshalConfig(c config) ([]byte, error) { return json.Marshal(c) }
 
 // newConfig is the config of an application that declares nothing: one entry for each resource, with the defaults the bundle draws from the
 // documents of the API.

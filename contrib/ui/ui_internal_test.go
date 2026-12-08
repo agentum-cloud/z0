@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net/http/httptest"
 	"os"
 	"reflect"
 	"strings"
@@ -74,6 +75,48 @@ func TestAnApplicationThatDeclaresNothingGetsOneEntryPerResourceAndNeverANull(t 
 	}
 	if len(c.Assets) != 2 || !strings.HasPrefix(c.Assets[0], assetsPrefix+"/index-") || !strings.HasSuffix(c.Assets[0], ".css") || !strings.HasSuffix(c.Assets[1], ".js") {
 		t.Fatalf("the assets are %v", c.Assets)
+	}
+}
+
+// What an application declares (a label, a title, a group) is text of any kind: whatever it holds, the config stays one JSON value inside its
+// element and the page has no second element, comment or line terminator from it.
+func TestAHostileStringInTheConfigStaysDataInItsElement(t *testing.T) {
+	u, err := New([]z0.Interface{UITheme{}}, WithSession(session()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostile := "</script><script>alert(1)</script><!-- &amp;     <img onerror=x>"
+	c := newConfig("/app", nil, []string{"ui_theme"})
+	c.Labels = map[string]string{hostile: hostile}
+	c.Pages = []pageConfig{{Path: "/x", Title: hostile, Component: hostile}}
+	if u.config, err = marshalConfig(c); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	u.serve(rec, httptest.NewRequest("GET", "/app", nil))
+	body := rec.Body.String()
+	start := strings.Index(body, slotOpen)
+	if start < 0 {
+		t.Fatalf("no config element:\n%s", body)
+	}
+	start += strings.IndexByte(body[start:], '>') + 1
+	end := strings.Index(body[start:], slotClose)
+	if end < 0 {
+		t.Fatalf("the config element is not closed:\n%s", body)
+	}
+	inside := body[start : start+end]
+	if strings.ContainsAny(inside, "<>&  ") {
+		t.Errorf("the config holds a character that can end or open markup: %q", inside)
+	}
+	var got config
+	if err := json.Unmarshal([]byte(inside), &got); err != nil {
+		t.Fatalf("the config is not one JSON value: %v\n%s", err, inside)
+	}
+	if got.Labels[hostile] != hostile || got.Pages[0].Title != hostile || got.Pages[0].Component != hostile {
+		t.Errorf("the strings did not come back as written: %+v", got)
+	}
+	if n := strings.Count(body, slotClose); n != strings.Count(u.page.before+u.page.after, slotClose) {
+		t.Errorf("the page holds %d closing script tags, the template %d", n, strings.Count(u.page.before+u.page.after, slotClose))
 	}
 }
 
