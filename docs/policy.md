@@ -156,7 +156,7 @@ What some rows must say, because the code asks them:
 
 An allow row of a permission table may list `fields`: what a get of a record it allows shows. A record shows the union of the `fields`
 of the get's allow rows true on it (a row with no `fields` gives every field; `created_by` and `updated_by` are fields a row may name),
-and a field shown by none is absent from the answer, never `null`. The id, the version and the other stamps are always shown. The mask
+and a field shown by none is absent from the answer, never `null`. The id, the version and the other stamps are always shown. The OpenAPI document is made before anyone asks, so the schema of an answer (`<name>`) requires no declared field, only `id`, `version`, `created_at` and `updated_at`; the body of a replace (`<name>_replace`) and of a create (`<name>_create`) require what the schema declares required. The mask
 is the get's on every read path: a list shows of each record what a get of it shows, an expanded edge is masked by its target's get (a
 hidden edge expands nothing), the answer of a write shows what a get of the record shows now, and an idempotent replay is masked by the
 get's rows at the replay, not by those of the first answer. The controls of a hypermedia document are probed on the masked record, so a

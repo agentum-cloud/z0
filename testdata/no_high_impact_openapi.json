@@ -76,7 +76,10 @@
           }
         },
         "required": [
-          "name"
+          "id",
+          "version",
+          "created_at",
+          "updated_at"
         ],
         "type": "object"
       },
@@ -149,8 +152,10 @@
           }
         },
         "required": [
-          "record_version",
-          "decision_version_id"
+          "id",
+          "version",
+          "created_at",
+          "updated_at"
         ],
         "type": "object"
       },
@@ -259,6 +264,80 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "decision_approval_replace": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_kind": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_via": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "decision_version_id": {
+            "description": "Immutable: set on create, never changed.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "deleted_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "readOnly": true,
+            "type": "string"
+          },
+          "reason": {
+            "description": "Immutable: set on create, never changed.",
+            "maxLength": 500,
+            "type": "string"
+          },
+          "record_version": {
+            "description": "Immutable: set on create, never changed.",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "updated_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "readOnly": true,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "record_version",
+          "decision_version_id"
+        ],
         "type": "object"
       },
       "decision_create": {
@@ -457,6 +536,85 @@
         },
         "type": "object"
       },
+      "decision_replace": {
+        "additionalProperties": false,
+        "properties": {
+          "active_version_id": {
+            "description": "The version in force; only an activation writes it.",
+            "maxLength": 36,
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_kind": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_via": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "description": {
+            "maxLength": 2000,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "readOnly": true,
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 63,
+            "minLength": 1,
+            "type": "string"
+          },
+          "resource": {
+            "description": "The resource this table is the permission table of, by name. Immutable: set on create, never changed.",
+            "maxLength": 40,
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 120,
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "updated_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "readOnly": true,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
       "decision_version": {
         "additionalProperties": false,
         "properties": {
@@ -538,9 +696,10 @@
           }
         },
         "required": [
-          "table",
-          "status",
-          "decision_id"
+          "id",
+          "version",
+          "created_at",
+          "updated_at"
         ],
         "type": "object"
       },
@@ -676,6 +835,93 @@
         },
         "type": "object"
       },
+      "decision_version_replace": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_kind": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_via": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "decision_id": {
+            "description": "Immutable: set on create, never changed.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "deleted_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "readOnly": true,
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why this change.",
+            "maxLength": 500,
+            "type": "string"
+          },
+          "status": {
+            "default": "draft",
+            "enum": [
+              "draft",
+              "active",
+              "retired",
+              "discarded"
+            ],
+            "type": "string",
+            "x-z0-strict": true
+          },
+          "table": {
+            "description": "The table: hit, inputs, outputs, default, rows. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
+            "x-z0-kind": "json"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "updated_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "readOnly": true,
+            "type": "integer"
+          },
+          "warnings": {
+            "description": "What the save says of the table it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
+            "x-z0-kind": "json"
+          }
+        },
+        "required": [
+          "table",
+          "status",
+          "decision_id"
+        ],
+        "type": "object"
+      },
       "flow": {
         "additionalProperties": false,
         "properties": {
@@ -756,7 +1002,10 @@
           }
         },
         "required": [
-          "name"
+          "id",
+          "version",
+          "created_at",
+          "updated_at"
         ],
         "type": "object"
       },
@@ -894,6 +1143,90 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "flow_replace": {
+        "additionalProperties": false,
+        "properties": {
+          "active_version_id": {
+            "description": "The version in force; only an activation writes it.",
+            "maxLength": 36,
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_kind": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_via": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "description": {
+            "maxLength": 2000,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "readOnly": true,
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 63,
+            "minLength": 1,
+            "type": "string"
+          },
+          "one_run_per_record": {
+            "default": true,
+            "description": "One live run of the flow for a record; copied to each run. Changed only while no run of the flow is live.",
+            "type": "boolean"
+          },
+          "scanned_until": {
+            "description": "The instant the last scan of an `at` trigger reached, kept across an activation; written by the engine alone.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 120,
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "updated_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "readOnly": true,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name"
+        ],
         "type": "object"
       },
       "flow_run": {
@@ -1036,11 +1369,10 @@
           }
         },
         "required": [
-          "one_per_record",
-          "status",
-          "try",
-          "planned",
-          "undoing"
+          "id",
+          "version",
+          "created_at",
+          "updated_at"
         ],
         "type": "object"
       },
@@ -1322,6 +1654,154 @@
         },
         "type": "object"
       },
+      "flow_run_replace": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_kind": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_via": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "due_at": {
+            "description": "The due instant of a schedule run (the one its trigger_key names); empty for any other run. Written by the Hook of the create.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "flow_id": {
+            "description": "Immutable: set on create, never changed.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "flow_version_id": {
+            "description": "Immutable: set on create, never changed.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "readOnly": true,
+            "type": "string"
+          },
+          "input": {
+            "description": "The record that started the run, or the body of a manual start. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
+            "x-z0-kind": "json"
+          },
+          "node": {
+            "description": "The stepId the run is at.",
+            "maxLength": 100,
+            "type": "string"
+          },
+          "one_per_record": {
+            "default": false,
+            "description": "Copied from the flow in the transaction that makes the run: one live run of the flow for the record.",
+            "type": "boolean"
+          },
+          "paused_at": {
+            "description": "The database time of the pause; empty when the run is not paused.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "plan": {
+            "description": "The stepIds the compensation undoes, in the order it undoes them; written by the engine with planned. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
+            "x-z0-kind": "json"
+          },
+          "planned": {
+            "default": false,
+            "description": "True once the undo plan of a compensation is made; written by the engine.",
+            "type": "boolean"
+          },
+          "record_id": {
+            "description": "The record that started the run, empty for a schedule; written by the engine.",
+            "maxLength": 36,
+            "type": "string"
+          },
+          "started_by": {
+            "description": "Who started the run; written by the engine.",
+            "maxLength": 255,
+            "type": "string"
+          },
+          "started_via": {
+            "description": "The ids of the accounts the starter acted through (its Via: an agent for a person, the chain of the flow that started this one); written by the engine. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
+            "x-z0-kind": "json"
+          },
+          "status": {
+            "default": "running",
+            "enum": [
+              "running",
+              "paused",
+              "incident",
+              "compensating",
+              "done",
+              "compensated",
+              "terminated"
+            ],
+            "type": "string"
+          },
+          "trigger_key": {
+            "description": "One run for each event, each due instant; written by the engine.",
+            "maxLength": 255,
+            "type": "string"
+          },
+          "try": {
+            "default": 1,
+            "description": "The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move.",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "undoing": {
+            "default": false,
+            "description": "True once the compensate move was made: a run that began to compensate never goes forward again; written by the move.",
+            "type": "boolean"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "updated_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "readOnly": true,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "one_per_record",
+          "status",
+          "try",
+          "planned",
+          "undoing"
+        ],
+        "type": "object"
+      },
       "flow_step": {
         "additionalProperties": false,
         "properties": {
@@ -1409,10 +1889,10 @@
           }
         },
         "required": [
-          "node",
-          "try",
-          "status",
-          "flow_run_id"
+          "id",
+          "version",
+          "created_at",
+          "updated_at"
         ],
         "type": "object"
       },
@@ -1567,6 +2047,100 @@
         },
         "type": "object"
       },
+      "flow_step_replace": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_kind": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_via": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "flow_run_id": {
+            "description": "Immutable: set on create, never changed.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "readOnly": true,
+            "type": "string"
+          },
+          "if_match": {
+            "description": "The version of the record the call acts on, read before the send and written once with the step, so a resend is the same request.",
+            "maxLength": 255,
+            "type": "string"
+          },
+          "node": {
+            "maxLength": 100,
+            "type": "string"
+          },
+          "outcome": {
+            "description": "The answer the step keeps, the refusal code a declared expect turned into a result included. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
+            "x-z0-kind": "json"
+          },
+          "status": {
+            "default": "active",
+            "enum": [
+              "active",
+              "completed",
+              "skipped",
+              "failed",
+              "compensated"
+            ],
+            "type": "string"
+          },
+          "try": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "updated_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "readOnly": true,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "node",
+          "try",
+          "status",
+          "flow_run_id"
+        ],
+        "type": "object"
+      },
       "flow_version": {
         "additionalProperties": false,
         "properties": {
@@ -1649,9 +2223,10 @@
           }
         },
         "required": [
-          "definition",
-          "status",
-          "flow_id"
+          "id",
+          "version",
+          "created_at",
+          "updated_at"
         ],
         "type": "object"
       },
@@ -1792,6 +2367,94 @@
         },
         "type": "object"
       },
+      "flow_version_replace": {
+        "additionalProperties": false,
+        "properties": {
+          "activated_at": {
+            "description": "The instant of the latest activation; stamped by the activation, never written by a client. No due instant before it makes a run of the version.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_kind": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_via": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "definition": {
+            "description": "The flow as data: trigger, steps. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
+            "x-z0-kind": "json"
+          },
+          "deleted_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "flow_id": {
+            "description": "Immutable: set on create, never changed.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "readOnly": true,
+            "type": "string"
+          },
+          "status": {
+            "default": "draft",
+            "enum": [
+              "draft",
+              "active",
+              "retired",
+              "discarded"
+            ],
+            "type": "string",
+            "x-z0-strict": true
+          },
+          "trigger_type": {
+            "description": "The operation event the definition is triggered by, \u003cresource\u003e.\u003cop|move\u003e; written by the save, never by a client.",
+            "maxLength": 100,
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "updated_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "readOnly": true,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "definition",
+          "status",
+          "flow_id"
+        ],
+        "type": "object"
+      },
       "flow_wait": {
         "additionalProperties": false,
         "properties": {
@@ -1906,15 +2569,10 @@
           }
         },
         "required": [
-          "node",
-          "try",
-          "resource",
-          "target_id",
-          "until",
-          "deadline",
-          "deadline_kind",
-          "status",
-          "flow_run_id"
+          "id",
+          "version",
+          "created_at",
+          "updated_at"
         ],
         "type": "object"
       },
@@ -2144,6 +2802,132 @@
         },
         "type": "object"
       },
+      "flow_wait_replace": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_kind": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_via": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "deadline": {
+            "description": "The instant the wait ends, absolute whichever way the step declared it.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "deadline_kind": {
+            "enum": [
+              "duration",
+              "instant"
+            ],
+            "type": "string"
+          },
+          "deleted_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "ended_code": {
+            "description": "Why a wait that ended gone did: wait_record_gone, or wait_read_refused when the record is there and the run may not read it; written by the Hook.",
+            "maxLength": 40,
+            "type": "string"
+          },
+          "flow_run_id": {
+            "description": "Immutable: set on create, never changed.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "readOnly": true,
+            "type": "string"
+          },
+          "node": {
+            "maxLength": 100,
+            "type": "string"
+          },
+          "resource": {
+            "description": "The resource of the record waited for.",
+            "maxLength": 40,
+            "type": "string"
+          },
+          "status": {
+            "default": "waiting",
+            "enum": [
+              "waiting",
+              "matched",
+              "timeout",
+              "cancelled",
+              "gone"
+            ],
+            "type": "string"
+          },
+          "target_id": {
+            "description": "The record waited for.",
+            "maxLength": 36,
+            "type": "string"
+          },
+          "try": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "until": {
+            "description": "A copy of the condition, on the fields of the record. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
+            "x-z0-kind": "json"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "updated_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "readOnly": true,
+            "type": "integer"
+          },
+          "woken_by": {
+            "description": "The event that woke the run, for the operator.",
+            "maxLength": 36,
+            "type": "string"
+          }
+        },
+        "required": [
+          "node",
+          "try",
+          "resource",
+          "target_id",
+          "until",
+          "deadline",
+          "deadline_kind",
+          "status",
+          "flow_run_id"
+        ],
+        "type": "object"
+      },
       "plain": {
         "additionalProperties": false,
         "properties": {
@@ -2209,7 +2993,10 @@
           }
         },
         "required": [
-          "status"
+          "id",
+          "version",
+          "created_at",
+          "updated_at"
         ],
         "type": "object"
       },
@@ -2306,6 +3093,75 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "plain_replace": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_kind": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_via": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "readOnly": true,
+            "type": "string"
+          },
+          "note": {
+            "maxLength": 50,
+            "type": "string"
+          },
+          "status": {
+            "default": "new",
+            "enum": [
+              "new",
+              "paid",
+              "shipped"
+            ],
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "updated_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "readOnly": true,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "status"
+        ],
         "type": "object"
       },
       "problem": {
@@ -2575,7 +3431,7 @@
                           "additionalProperties": false,
                           "properties": {
                             "body": {
-                              "$ref": "#/components/schemas/plain"
+                              "$ref": "#/components/schemas/plain_replace"
                             },
                             "id": {
                               "format": "uuid",
@@ -2765,7 +3621,7 @@
                           "additionalProperties": false,
                           "properties": {
                             "body": {
-                              "$ref": "#/components/schemas/decision"
+                              "$ref": "#/components/schemas/decision_replace"
                             },
                             "id": {
                               "format": "uuid",
@@ -2933,7 +3789,7 @@
                           "additionalProperties": false,
                           "properties": {
                             "body": {
-                              "$ref": "#/components/schemas/decision_version"
+                              "$ref": "#/components/schemas/decision_version_replace"
                             },
                             "id": {
                               "format": "uuid",
@@ -3197,7 +4053,7 @@
                           "additionalProperties": false,
                           "properties": {
                             "body": {
-                              "$ref": "#/components/schemas/flow"
+                              "$ref": "#/components/schemas/flow_replace"
                             },
                             "id": {
                               "format": "uuid",
@@ -3333,7 +4189,7 @@
                           "additionalProperties": false,
                           "properties": {
                             "body": {
-                              "$ref": "#/components/schemas/flow_version"
+                              "$ref": "#/components/schemas/flow_version_replace"
                             },
                             "id": {
                               "format": "uuid",
@@ -3550,7 +4406,7 @@
                           "additionalProperties": false,
                           "properties": {
                             "body": {
-                              "$ref": "#/components/schemas/flow_run"
+                              "$ref": "#/components/schemas/flow_run_replace"
                             },
                             "id": {
                               "format": "uuid",
@@ -3821,7 +4677,7 @@
                           "additionalProperties": false,
                           "properties": {
                             "body": {
-                              "$ref": "#/components/schemas/flow_step"
+                              "$ref": "#/components/schemas/flow_step_replace"
                             },
                             "id": {
                               "format": "uuid",
@@ -3957,7 +4813,7 @@
                           "additionalProperties": false,
                           "properties": {
                             "body": {
-                              "$ref": "#/components/schemas/flow_wait"
+                              "$ref": "#/components/schemas/flow_wait_replace"
                             },
                             "id": {
                               "format": "uuid",
@@ -5772,7 +6628,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/decision_version"
+                "$ref": "#/components/schemas/decision_version_replace"
               }
             }
           },
@@ -7323,7 +8179,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/decision"
+                "$ref": "#/components/schemas/decision_replace"
               }
             }
           },
@@ -8745,7 +9601,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/flow_run"
+                "$ref": "#/components/schemas/flow_run_replace"
               }
             }
           },
@@ -10810,7 +11666,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/flow_step"
+                "$ref": "#/components/schemas/flow_step_replace"
               }
             }
           },
@@ -12003,7 +12859,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/flow_version"
+                "$ref": "#/components/schemas/flow_version_replace"
               }
             }
           },
@@ -13648,7 +14504,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/flow_wait"
+                "$ref": "#/components/schemas/flow_wait_replace"
               }
             }
           },
@@ -14711,7 +15567,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/flow"
+                "$ref": "#/components/schemas/flow_replace"
               }
             }
           },
@@ -15746,7 +16602,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/plain"
+                "$ref": "#/components/schemas/plain_replace"
               }
             }
           },
