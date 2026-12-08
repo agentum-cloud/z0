@@ -510,7 +510,7 @@ func schemaIDProblems(rs []Resource) (ps []*Problem) {
 			case who == "":
 				ps = append(ps, bad(r.Name, "", "resource %q: the OpenAPI schema %q is one of z0's own (the problem details and the hypermedia document): name the type another way", r.Name, id))
 			case who != r.Name: // the same name twice is told once, where the names are checked
-				ps = append(ps, bad(r.Name, "", "resource %q: the OpenAPI schema %q is also a schema of resource %q (a name that ends in _create or _patch collides with the schema of another): rename one", r.Name, id, who))
+				ps = append(ps, bad(r.Name, "", "resource %q: the OpenAPI schema %q is also a schema of resource %q (a name that ends in _replace, _create or _patch, or _issued beside a Digest field, collides with the schema of another): rename one", r.Name, id, who))
 			}
 		}
 	}

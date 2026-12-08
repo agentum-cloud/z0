@@ -36,6 +36,22 @@ func TestAResourceWhoseOpenAPISchemaIsTakenIsRefused(t *testing.T) {
 	}
 }
 
+// The refusal tells which suffixes are reserved, all of them.
+func TestTheSchemaNameRefusalNamesEveryReservedSuffix(t *testing.T) {
+	res := func(name string) Resource {
+		return Resource{Name: name, Plural: name + "s", Fields: []Field{{Name: "x", Type: String}}}
+	}
+	err := ValidateAll([]Resource{res("order"), res("order_patch")})
+	if err == nil {
+		t.Fatal("order beside order_patch is accepted")
+	}
+	for _, suffix := range []string{"_replace", "_create", "_patch", "_issued"} {
+		if !strings.Contains(err.Error(), suffix) {
+			t.Errorf("the refusal does not name %s: %v", suffix, err)
+		}
+	}
+}
+
 // A Digest resource also owns n_issued (the answer that holds the value): a resource of that name beside it, in either order, is refused;
 // beside a resource with no Digest field the name is free.
 func TestADigestResourceOwnsItsIssuedSchema(t *testing.T) {
