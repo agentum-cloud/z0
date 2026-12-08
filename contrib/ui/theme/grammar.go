@@ -27,10 +27,15 @@ func (p Problem) Error() string { return p.Path + ": " + p.Reason }
 // refusal say why.
 var forbidden = []string{";", "{", "}", "<", ">", "\\", "/*", "*/", "@", "!", "url(", "var(", "calc(", "expression(", "image(", "env("}
 
-// The families every z0 build hosts (the files are served by the application), and the generic families a browser always has.
+// The families a stack may name: the two every z0 build hosts (the files are served by the application), the system fonts the Design
+// System stacks fall back to (a local family makes no network request, so the font-src of the CSP does not apply to it), and the generic
+// families a browser always has. The three lists are closed.
 var (
-	hostedFonts  = []string{"Inter", "JetBrains Mono"}
-	genericFonts = []string{"sans-serif", "serif", "monospace", "system-ui", "ui-sans-serif", "ui-serif", "ui-monospace", "ui-rounded"}
+	hostedFonts = []string{"Inter", "JetBrains Mono"}
+	localFonts  = []string{
+		"Segoe UI", "Roboto", "Noto Sans", "Helvetica Neue", "Arial", "SFMono-Regular", "Menlo", "Consolas", "Liberation Mono", "BlinkMacSystemFont",
+	}
+	genericFonts = []string{"sans-serif", "serif", "monospace", "system-ui", "ui-sans-serif", "ui-serif", "ui-monospace", "ui-rounded", "-apple-system"}
 )
 
 // fontNameRe is the name of a family: letters, digits, spaces and hyphens, at most 40 characters.
@@ -196,10 +201,11 @@ func parseOpacity(raw string) (string, error) {
 	return fnum(x), nil
 }
 
-// parseFonts reads a font stack as a list of families and checks each against what is hosted: the shipped families, the generic ones and the
-// application's own. The stack has no length cap; what comes out is rebuilt from the families, the ones with a space in double quotes.
+// parseFonts reads a font stack as a list of families and checks each against the closed lists: the hosted families, the local system ones,
+// the generic ones and the application's own. The stack has no length cap; what comes out is rebuilt from the families, the ones with a
+// space in double quotes.
 func parseFonts(raw string, extra []string) (string, error) {
-	hosted := append(slices.Clone(hostedFonts), genericFonts...)
+	hosted := slices.Concat(hostedFonts, localFonts, genericFonts)
 	for _, f := range extra {
 		if fontNameRe.MatchString(f) {
 			hosted = append(hosted, f)
@@ -212,12 +218,12 @@ func parseFonts(raw string, extra []string) (string, error) {
 	out := make([]string, 0, len(families))
 	for _, f := range families {
 		name := strings.Join(strings.Fields(f.name), " ")
-		if !fontNameRe.MatchString(name) {
-			return "", errors.New("a font family is 1 to 40 ASCII letters, digits, spaces and hyphens")
-		}
 		i := slices.IndexFunc(hosted, func(h string) bool { return strings.EqualFold(h, name) })
 		if i < 0 {
-			return "", fmt.Errorf("the font family %q is not hosted by the application", name)
+			if !fontNameRe.MatchString(name) {
+				return "", errors.New("a font family is 1 to 40 ASCII letters, digits, spaces and hyphens")
+			}
+			return "", fmt.Errorf("the font family %q is not one the theme may name", name)
 		}
 		if f.quoted && slices.Contains(genericFonts, hosted[i]) {
 			return "", fmt.Errorf("%q is a generic family: write it without quotes", name)

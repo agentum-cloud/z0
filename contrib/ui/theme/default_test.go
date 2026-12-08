@@ -50,8 +50,16 @@ func TestTheDefaultIsAPreset(t *testing.T) {
 	if !reflect.DeepEqual(d, slate) {
 		t.Fatalf("Default() is not the preset slate")
 	}
-	if d.Shared["font-sans"] != "Inter, system-ui, sans-serif" || d.Shared["font-mono"] != `"JetBrains Mono", ui-monospace, monospace` {
+	const sans = `Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Helvetica Neue", Arial, sans-serif`
+	const mono = `"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace`
+	if d.Shared["font-sans"] != sans || d.Shared["font-mono"] != mono {
 		t.Errorf("the fonts of the default are %q and %q", d.Shared["font-sans"], d.Shared["font-mono"])
+	}
+	// the default is a theme like any other: the grammar takes both stacks, as they are
+	for k, v := range map[string]string{"font-sans": sans, "font-mono": mono} {
+		if got, err := CheckToken("shared", k, v); err != nil || got != v {
+			t.Errorf("the grammar on the default %s: %q, %v", k, got, err)
+		}
 	}
 }
 
