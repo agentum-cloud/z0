@@ -173,3 +173,88 @@ func TestTheCoreDeclarationsCannotBeChangedByTheApp(t *testing.T) {
 		t.Errorf("an app resource named decision: %v", err)
 	}
 }
+
+// ptRes is a resource built by hand, for the faults of a path that no schema type would show without a type for each.
+func ptRes(name string, p model.Partition, fields ...model.Field) model.Resource {
+	return model.Resource{Name: name, Plural: name + "s", Fields: fields, Partition: p}
+}
+
+// ptEdge is the field of an edge: required and Immutable unless said.
+func ptEdge(name, target string, opts ...func(*model.Field)) model.Field {
+	f := model.Field{Name: name + "_id", Type: model.Ref, Target: target, Immutable: true}
+	for _, o := range opts {
+		o(&f)
+	}
+	return f
+}
+
+func optional(f *model.Field) { f.Optional = true }
+func mutable(f *model.Field)  { f.Immutable = false }
+
+func byPath(p string) model.Partition { return model.Partition{Kind: model.PartitionPath, Path: p} }
+
+var ptGlobal = model.Partition{Kind: model.PartitionGlobal}
+
+// ptBase is the root, a Global user and the entitlement of a sound app, named firm, person and seat.
+func ptBase() []model.Resource {
+	seat := ptRes("seat", ptGlobal, ptEdge("user", "person"), ptEdge("firm", "firm"))
+	seat.Uniques = []model.Unique{{Names: []string{"user", "firm"}}}
+	return []model.Resource{ptRes("firm", model.Partition{}), ptRes("person", ptGlobal), seat}
+}
+
+// ptCheck is the faults of the partitions of the base app with more resources.
+func ptCheck(more ...model.Resource) error {
+	return model.CheckPartition(append(ptBase(), more...), &model.Entitlement{Resource: "seat", User: "user", Root: "firm"})
+}
+
+// TestAPathEdgeMustBeRequiredAndImmutable: every edge of a path is required and Immutable, else a record could leave its partition or
+// have none, and the start says which edge of which resource.
+func TestAPathEdgeMustBeRequiredAndImmutable(t *testing.T) {
+	if err := ptCheck(ptRes("bill", byPath("firm"), ptEdge("firm", "firm"))); err != nil {
+		t.Fatalf("a sound path: %v", err)
+	}
+	wantFault(t, ptCheck(ptRes("bill", byPath("firm"), ptEdge("firm", "firm", optional))), `"bill"`, `edge "firm"`, "required")
+	wantFault(t, ptCheck(ptRes("bill", byPath("firm"), ptEdge("firm", "firm", mutable))), `"bill"`, `edge "firm"`, "Immutable")
+	wantFault(t, ptCheck(
+		ptRes("bill", byPath("firm"), ptEdge("firm", "firm")),
+		ptRes("line", byPath("bill.firm"), ptEdge("bill", "bill", mutable))), `"line"`, `edge "bill"`, "Immutable")
+	wantFault(t, ptCheck(
+		ptRes("bill", byPath("firm"), ptEdge("firm", "firm", optional)),
+		ptRes("line", byPath("bill.firm"), ptEdge("bill", "bill"))), `"bill"`, `edge "firm"`, "required")
+}
+
+// TestAPathOfFiveHopsIsRefused: a path has at most 4 hops (5 edges); six edges are refused and named, five are not.
+func TestAPathOfFiveHopsIsRefused(t *testing.T) {
+	var rs []model.Resource
+	for i := 1; i <= 6; i++ { // r1 .. r6 each hold the edge next to the following one, r6 holds firm
+		name, next := "r"+string(rune('0'+i)), "r"+string(rune('0'+i+1))
+		path := strings.Repeat("next.", 6-i) + "firm"
+		edge := ptEdge("next", next)
+		if i == 6 {
+			edge = ptEdge("firm", "firm")
+		}
+		rs = append(rs, ptRes(name, byPath(path), edge))
+	}
+	err := ptCheck(rs...)
+	wantFault(t, err, `"r1"`, "at most 4 hops")
+	if strings.Contains(err.Error(), `"r2"`) {
+		t.Errorf("the path of r2 has 5 edges, which is allowed: %v", err)
+	}
+}
+
+// TestAPathCycleIsRefused: a path that comes back to a resource it has left stops the start, also through an edge to the resource itself.
+func TestAPathCycleIsRefused(t *testing.T) {
+	wantFault(t, ptCheck(
+		ptRes("cyc_a", byPath("b.a"), ptEdge("b", "cyc_b")),
+		ptRes("cyc_b", byPath("a.b"), ptEdge("a", "cyc_a"))), `"cyc_a"`, "cycle")
+	wantFault(t, ptCheck(ptRes("tree", byPath("parent.parent"), ptEdge("parent", "tree"))), `"tree"`, "cycle")
+}
+
+// TestAPathMustEndAtTheRoot: a path that ends at another resource, names no edge, or goes on past the root is refused.
+func TestAPathMustEndAtTheRoot(t *testing.T) {
+	other := ptRes("other", byPath("firm"), ptEdge("firm", "firm"))
+	wantFault(t, ptCheck(other, ptRes("memo", byPath("other"), ptEdge("other", "other"))), `"memo"`, "does not end at the root")
+	wantFault(t, ptCheck(ptRes("memo", byPath("nope"), ptEdge("firm", "firm"))), `"memo"`, `"nope" is no edge`)
+	wantFault(t, ptCheck(ptRes("memo", byPath("firm.firm"), ptEdge("firm", "firm"))), `"memo"`, "root")
+	wantFault(t, ptCheck(ptRes("memo", byPath("firm."), ptEdge("firm", "firm"))), `"memo"`, "dots")
+}

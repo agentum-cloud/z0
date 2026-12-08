@@ -3,7 +3,11 @@
 
 package model
 
-import "errors"
+import (
+	"errors"
+	"slices"
+	"strings"
+)
 
 // PartitionKind says how a resource is declared in the partitioning of an app.
 type PartitionKind uint8
@@ -56,8 +60,58 @@ func CheckPartition(rs []Resource, ent *Entitlement) error {
 		if r.Partition.Kind == PartitionUndeclared {
 			ps = append(ps, bad(r.Name, "", "resource %q declares no partition, and the app is Strict: write Partition() returning z0.PartitionBy(path to the root) or z0.Global()", r.Name))
 		}
+		if r.Partition.Kind == PartitionPath && root != "" {
+			ps = append(ps, pathProblems(byName, r, root)...)
+		}
 	}
 	return joinProblems(ps)
+}
+
+// MaxPartitionHops is the most hops of a path: its edges less the first, which is the record's own.
+const MaxPartitionHops = 4
+
+// pathProblems is the faults of the path of r: edges that are no edge, optional or mutable, too many hops, a return to a resource, and an
+// end that is not the root.
+func pathProblems(byName map[string]Resource, r Resource, root string) (ps []*Problem) {
+	path := r.Partition.Path
+	fault := func(format string, args ...any) []*Problem {
+		return append(ps, bad(r.Name, "", "resource %q: PartitionBy(%q): "+format, append([]any{r.Name, path}, args...)...))
+	}
+	edges := strings.Split(path, ".")
+	if slices.Contains(edges, "") {
+		return fault("a path is edge names separated by dots, such as \"invoice.company\"")
+	}
+	if len(edges)-1 > MaxPartitionHops {
+		return fault("%d edges are %d hops: at most %d hops (%d edges) are allowed", len(edges), len(edges)-1, MaxPartitionHops, MaxPartitionHops+1)
+	}
+	visited := map[string]bool{r.Name: true}
+	cur := r
+	for i, name := range edges {
+		f, ok := cur.Member(name)
+		if !ok || f.Type != Ref {
+			return fault("%q is no edge of %q", name, cur.Name)
+		}
+		if f.Optional {
+			ps = fault("edge %q of %q is Optional: every edge of a path must be required", name, cur.Name)
+		}
+		if !f.Immutable {
+			ps = fault("edge %q of %q is not Immutable(): a record would change partition with it", name, cur.Name)
+		}
+		next, ok := byName[f.Target]
+		if !ok {
+			return ps // ValidateAll names a target that is no resource
+		}
+		switch {
+		case next.Name == root && i < len(edges)-1:
+			return fault("the path passes through the root %q before its end", root)
+		case next.Name == root:
+			return ps
+		case visited[next.Name]:
+			return fault("the path is a cycle: it returns to %q", next.Name)
+		}
+		visited[next.Name], cur = true, next
+	}
+	return fault("the path does not end at the root %q (it ends at %q)", root, cur.Name)
 }
 
 // checkEntitlement is the faults of the entitlement resource of the app and the name of the root, "" when it cannot be told.
