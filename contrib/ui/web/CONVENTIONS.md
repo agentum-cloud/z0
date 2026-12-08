@@ -39,7 +39,9 @@ reviewer. A change that needs an exception writes the reason next to the code an
 
 ## Layers
 `sdk` < `logic` < `components` < `pages`. A layer imports itself and the layers to its left, never one to its right. Nothing imports
-`pages` but the registry. `src/lib` and `src/config.ts` are the base under every layer and import nothing else of ours. `src/registry.ts`
+`pages` but the registry. `src/shell` (the frame: menu, size classes, sheet) sits above `components`: it imports them, none of them imports it,
+and it does not import `pages` (it draws the `children` it is given; `app.tsx` mounts it). `src/lib`, `src/config.ts`, `src/i18n.ts`,
+`src/router.ts` and `src/locales` are the base under every layer and import nothing else of ours. `src/registry.ts`
 (widgets, pages and slots by name) is a place of its own: it is the one place that wires pages, so it imports them by name and a page is
 reached only through it; `sdk`, `logic`, `lib` and `config` never import it. `src/app.tsx` is the root component and only `src/main.tsx` (the entry, imported by nothing)
 imports it. Every file of `src` is in one of these places or in a
