@@ -162,6 +162,14 @@ hidden edge expands nothing), the answer of a write shows what a get of the reco
 get's rows at the replay, not by those of the first answer. The controls of a hypermedia document are probed on the masked record, so a
 row whose condition reads a hidden field offers as if the field were empty.
 
+The `patch` control of a hypermedia document also says which fields the person may change: `writable` ([hypermedia.md](hypermedia.md#6-controls)),
+the declared fields, in the order of the schema, that a true allow row of the patch gives and the get shows (a row that lists no `fields`
+gives every one). It comes from the one evaluation of the probe, no second call of the rule, and it is a hint, never a permission: the
+patch is judged again, so a deny row, a row that reads `$new` or a hook can still refuse a listed field, and a field the list leaves out
+passes when nothing refuses it. The member is absent when a true allow row of the patch and one of the get list no `fields` (nothing
+limits a field), and is `[]` when the probe has no verdict (a row that cannot be judged, a token without the scope, a step-up, a rule that
+failed): the control stays and offers no field. A control the probe denies for sure is left out, with no member.
+
 A hidden field reads as empty wherever a client names it, so neither a filter, a sort nor a cursor tests its value: a filter on it
 matches no record that hides it (`?rank=3` finds none of them), a sort places such a record as NULL (last ascending, first descending,
 records of one value by id, on both stores), and a cursor made on such a record holds `null`, never the value. The mask is the same
