@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -227,9 +228,34 @@ func signed(t *testing.T, m *Module, email, password string, verified bool) stri
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, made, err := m.insertUser(context.Background(), email, key, hashedOnce(t, m, password), verified)
+	id, made, err := insertSigned(context.Background(), m, email, key, hashedOnce(t, m, password), verified)
 	if err != nil || !made {
-		t.Fatalf("insertUser: %v %v", made, err)
+		t.Fatalf("insertSigned: %v %v", made, err)
 	}
 	return id
+}
+
+// insertSignedSQL makes a user and its password row by one statement, as the tests' fixture (the bootstrap's statement makes the first user only).
+const insertSignedSQL = `
+WITH u AS (
+  INSERT INTO users (id, version, created_at, updated_at, email, email_key, email_verified_at)
+  VALUES (gen_random_uuid(), 1, now(), now(), $1, $2, CASE WHEN $4 THEN now() END)
+  ON CONFLICT DO NOTHING
+  RETURNING id)
+, p AS (
+  INSERT INTO identity.password (user_id, hash, changed_at) SELECT id, $3, now() FROM u WHERE $3 <> '' RETURNING 1)
+SELECT id FROM u`
+
+// insertSigned runs insertSignedSQL in a SERIALIZABLE transaction: made is false for a taken key.
+func insertSigned(ctx context.Context, m *Module, email, key, hash string, verified bool) (id string, made bool, err error) {
+	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
+		id, made = "", false
+		e := tx.QueryRow(ctx, insertSignedSQL, email, key, hash, verified).Scan(&id)
+		if errors.Is(e, pgx.ErrNoRows) {
+			return nil
+		}
+		made = e == nil
+		return e
+	})
+	return id, made, err
 }
