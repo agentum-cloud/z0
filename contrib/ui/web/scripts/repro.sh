@@ -18,4 +18,20 @@ ln -s "$PWD/node_modules" "$c/node_modules"
 diff -r "$a" "$b" || { echo "scripts/repro.sh: two builds of the same sources differ"; exit 1; }
 diff -r "$a" ../dist || { echo "scripts/repro.sh: the committed contrib/ui/dist is not the build of the sources: run pnpm run build and commit it"; exit 1; }
 node scripts/source-hash.mjs --check
+# the hash of the sources, tried on a copy: a CRLF checkout hashes the same, a symbolic link is refused, an .env file and the workspace file count
+w=$(mktemp -d)
+trap 'rm -rf "$a" "$b" "$c" "$w"' EXIT
+cp -R index.html package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.json vite.config.ts src "$w/"
+base=$(node scripts/source-hash.mjs --print --root="$w")
+[ "$base" = "$(cat ../dist.hash)" ] || { echo "scripts/repro.sh: the hash of a copy of the sources is not dist.hash"; exit 1; }
+echo "X=1" >"$w/.env.production"
+[ "$(node scripts/source-hash.mjs --print --root="$w")" != "$base" ] || { echo "scripts/repro.sh: an .env.production file does not change the hash"; exit 1; }
+rm "$w/.env.production"
+echo "# x" >>"$w/pnpm-workspace.yaml"
+[ "$(node scripts/source-hash.mjs --print --root="$w")" != "$base" ] || { echo "scripts/repro.sh: pnpm-workspace.yaml does not change the hash"; exit 1; }
+cp pnpm-workspace.yaml "$w/"
+find "$w" -type f -exec perl -pi -e 's/\n/\r\n/' {} +
+[ "$(node scripts/source-hash.mjs --print --root="$w")" = "$base" ] || { echo "scripts/repro.sh: a CRLF checkout of the sources hashes differently"; exit 1; }
+ln -s "$PWD/index.html" "$w/src/link.ts"
+if node scripts/source-hash.mjs --print --root="$w" >/dev/null 2>&1; then echo "scripts/repro.sh: a symbolic link under src was hashed"; exit 1; fi
 echo "scripts/repro.sh: two builds are identical and are the committed dist ($(find "$a" -type f | wc -l | tr -d ' ') files)"

@@ -1,9 +1,10 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-package ui_test
+package ui
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"fmt"
 	"io/fs"
@@ -15,12 +16,22 @@ import (
 )
 
 // sourceHash is the hash web/scripts/source-hash.mjs writes to dist.hash: the SHA-256 of one line per file read by the build, in the order of
-// the paths, `<path relative to web, with />` NUL `<SHA-256 of the file in hex>` newline. A file or folder whose name starts with a dot is
-// not read.
-func sourceHash(t *testing.T) string {
-	t.Helper()
-	files := []string{"index.html", "package.json", "pnpm-lock.yaml", "tsconfig.json", "vite.config.ts"}
-	err := filepath.WalkDir(filepath.Join("web", "src"), func(name string, d fs.DirEntry, err error) error {
+// the paths, `<path relative to root, with />` NUL `<SHA-256 of the file in hex>` newline. The files are index.html, package.json,
+// pnpm-lock.yaml, pnpm-workspace.yaml, tsconfig.json, vite.config.ts, any .env* file of root and every file under src. A file with no NUL byte
+// is read with its line ends as LF; a file or folder under src whose name starts with a dot is not read; a symbolic link is an error (the
+// build and this walk would not read it alike).
+func sourceHash(root string) (string, error) {
+	files := []string{"index.html", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "tsconfig.json", "vite.config.ts"}
+	top, err := os.ReadDir(root)
+	if err != nil {
+		return "", err
+	}
+	for _, e := range top {
+		if strings.HasPrefix(e.Name(), ".env") && !e.IsDir() {
+			files = append(files, e.Name())
+		}
+	}
+	err = filepath.WalkDir(filepath.Join(root, "src"), func(name string, d fs.DirEntry, err error) error {
 		switch {
 		case err != nil:
 			return err
@@ -28,26 +39,37 @@ func sourceHash(t *testing.T) string {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
+		case d.Type()&fs.ModeSymlink != 0:
+			return fmt.Errorf("%s is a symbolic link", name)
 		case !d.IsDir():
-			rel, err := filepath.Rel("web", name)
+			rel, err := filepath.Rel(root, name)
 			files = append(files, filepath.ToSlash(rel))
 			return err
 		}
 		return nil
 	})
 	if err != nil {
-		t.Fatal(err)
+		return "", err
 	}
 	sort.Strings(files)
 	all := sha256.New()
 	for _, f := range files {
-		b, err := os.ReadFile(filepath.Join("web", filepath.FromSlash(f)))
+		name := filepath.Join(root, filepath.FromSlash(f))
+		if info, err := os.Lstat(name); err != nil {
+			return "", err
+		} else if info.Mode()&fs.ModeSymlink != 0 {
+			return "", fmt.Errorf("%s is a symbolic link", f)
+		}
+		b, err := os.ReadFile(name)
 		if err != nil {
-			t.Fatal(err)
+			return "", err
+		}
+		if !bytes.Contains(b, []byte{0}) {
+			b = bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n"))
 		}
 		_, _ = fmt.Fprintf(all, "%s\x00%x\n", f, sha256.Sum256(b))
 	}
-	return fmt.Sprintf("%x\n", all.Sum(nil))
+	return fmt.Sprintf("%x\n", all.Sum(nil)), nil
 }
 
 // The Go gate has no Node: this is how a stale dist/ fails it. dist/ is the build of web/ (pnpm run build writes it and dist.hash after it,
@@ -58,7 +80,102 @@ func TestTheBundleIsTheBuildOfTheSources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := sourceHash(t); got != string(want) {
+	got, err := sourceHash("web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != string(want) {
 		t.Fatalf("dist.hash is %q, the sources of web/ hash to %q: run `pnpm run build` in contrib/ui/web and commit dist/ and dist.hash", strings.TrimSpace(string(want)), strings.TrimSpace(got))
+	}
+}
+
+// webTree writes the files a build reads, with the content of extra over them, into a folder of its own, and returns it.
+func webTree(t *testing.T, extra map[string]string) string {
+	t.Helper()
+	root := t.TempDir()
+	files := map[string]string{
+		"index.html": "<html>\n</html>\n", "package.json": "{}\n", "pnpm-lock.yaml": "a: 1\n", "pnpm-workspace.yaml": "b: 2\n",
+		"tsconfig.json": "{}\n", "vite.config.ts": "export default {}\n", "src/a.ts": "export const a = 1\n",
+	}
+	for k, v := range extra {
+		files[k] = v
+	}
+	for name, content := range files {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+func hashOf(t *testing.T, root string) string {
+	t.Helper()
+	h, err := sourceHash(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+// A checkout on a machine that writes CRLF (core.autocrlf) must hash like one that writes LF; a binary file is read as it is.
+func TestTheHashOfTheSourcesIsTheSameForLFAndCRLFCheckouts(t *testing.T) {
+	lf := webTree(t, map[string]string{"src/b.ts": "x\ny\n", "src/f.bin": "a\x00b\ny\n"})
+	crlf := webTree(t, map[string]string{
+		"index.html": "<html>\r\n</html>\r\n", "package.json": "{}\r\n", "pnpm-lock.yaml": "a: 1\r\n", "pnpm-workspace.yaml": "b: 2\r\n",
+		"tsconfig.json": "{}\r\n", "vite.config.ts": "export default {}\r\n", "src/a.ts": "export const a = 1\r\n", "src/b.ts": "x\r\ny\r\n", "src/f.bin": "a\x00b\ny\n",
+	})
+	if a, b := hashOf(t, lf), hashOf(t, crlf); a != b {
+		t.Errorf("the hash of the LF sources is %s, of the CRLF sources %s", strings.TrimSpace(a), strings.TrimSpace(b))
+	}
+	binary := webTree(t, map[string]string{"src/b.ts": "x\ny\n", "src/f.bin": "a\x00b\r\ny\n"})
+	if a, b := hashOf(t, lf), hashOf(t, binary); a == b {
+		t.Error("a change of a line end in a binary file does not change the hash")
+	}
+}
+
+// What the build reads is in the hash, and what it does not read is not.
+func TestTheHashOfTheSourcesHoldsWhatTheBuildReads(t *testing.T) {
+	base := hashOf(t, webTree(t, nil))
+	for name, extra := range map[string]map[string]string{
+		"an .env.production file": {".env.production": "X=1\n"},
+		"an .env file":            {".env": "X=1\n"},
+		"the workspace file":      {"pnpm-workspace.yaml": "b: 3\n"},
+		"the lockfile":            {"pnpm-lock.yaml": "a: 2\n"},
+		"a source":                {"src/a.ts": "export const a = 2\n"},
+		"a new source":            {"src/sub/c.ts": "export const c = 1\n"},
+	} {
+		if hashOf(t, webTree(t, extra)) == base {
+			t.Errorf("%s is not in the hash", name)
+		}
+	}
+	for name, extra := range map[string]map[string]string{
+		"a dotfile under src":       {"src/.hidden.ts": "x\n"},
+		"a dot folder under src":    {"src/.cache/x.ts": "x\n"},
+		"the readme":                {"README.md": "x\n"},
+		"a script of the package":   {"scripts/x.mjs": "x\n"},
+		"a folder that starts .env": {".envs/x": "x\n"},
+	} {
+		if hashOf(t, webTree(t, extra)) != base {
+			t.Errorf("%s is in the hash", name)
+		}
+	}
+}
+
+// The Node walk skips a symbolic link and a Go walk would read through it: both refuse one (scripts/repro.sh tries the Node side).
+func TestASymbolicLinkInTheSourcesIsRefused(t *testing.T) {
+	for name, link := range map[string]string{"src/link.ts": "src/a.ts", "package.json": "tsconfig.json", ".env": "tsconfig.json"} {
+		root := webTree(t, nil)
+		path := filepath.Join(root, filepath.FromSlash(name))
+		_ = os.Remove(path)
+		if err := os.Symlink(filepath.Join(root, filepath.FromSlash(link)), path); err != nil {
+			t.Skipf("no symbolic links here: %v", err)
+		}
+		if _, err := sourceHash(root); err == nil || !strings.Contains(err.Error(), "symbolic link") {
+			t.Errorf("a link at %s: sourceHash = %v; want a symbolic link error", name, err)
+		}
 	}
 }
