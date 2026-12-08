@@ -34,6 +34,7 @@ export class ForeignHrefError extends Error {
 
 // What the URL parser of a browser drops or reads as something else: a C0 control (TAB, LF and CR vanish, so `/\t/h` becomes `//h`), a space,
 // DEL and a backslash (a slash to the parser).
+// eslint-disable-next-line no-control-regex -- the control characters are what this pattern refuses
 const FORBIDDEN = /[\u0000- \u007f\\]/
 // A path segment that is a dot segment once percent-decoded: `.`, `..`, `%2e`, `%2E`, `.%2e` and so on.
 const DOT_SEGMENT = /^(?:\.|%2e){1,2}$/i

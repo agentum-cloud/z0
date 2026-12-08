@@ -16,7 +16,7 @@ import {
   newDraft,
   searchHref,
 } from './index'
-import { UUID_V4, replayFetch } from './__fixtures__/replay'
+import { UUID_V4, replayFetch, urlOf } from './__fixtures__/replay'
 
 // What `run` and `list` hold the screens to: the SDK is the one chokepoint of every screen, an AI-written one included.
 
@@ -27,7 +27,7 @@ const VND = { 'Content-Type': 'application/vnd.z0+json' }
 function service(answer: (n: number) => Response) {
   const seen: { url: string; init: RequestInit; headers: Headers }[] = []
   const fetch: typeof globalThis.fetch = (input, init = {}) => {
-    seen.push({ url: String(input), init, headers: new Headers(init.headers) })
+    seen.push({ url: urlOf(input), init, headers: new Headers(init.headers) })
     return Promise.resolve(answer(seen.length))
   }
   return { hm: createHypermedia(createTransport({ baseUrl: BASE, fetch })), seen }
@@ -75,7 +75,7 @@ describe('the method of a control', () => {
   it('must be a write, checked at run time', async () => {
     const { hm, seen } = service(ok)
     for (const method of ['GET', 'TRACE', 'CONNECT', 'post', '']) {
-      const loose: Control<WriteMethod> = JSON.parse(JSON.stringify({ method, href: '/orders/1' })) // a document the types did not see
+      const loose = JSON.parse(JSON.stringify({ method, href: '/orders/1' })) as Control<WriteMethod> // a document the types did not see
       await expect(hm.run(loose, undefined, newDraft()), method).rejects.toBeInstanceOf(UnsupportedMethodError)
     }
     expect(seen).toHaveLength(0)
