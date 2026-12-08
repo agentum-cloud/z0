@@ -6,6 +6,7 @@ package z0
 import (
 	"encoding/json"
 	"fmt"
+	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strings"
@@ -310,4 +311,27 @@ func TestPrefixControlOffersWhatIsShown(t *testing.T) {
 			t.Errorf("a note shown on none: %v", got)
 		}
 	})
+}
+
+// TestPrefixThroughMCP: the tools carry the document of the API, so an agent searches by the control's own parameter, and neither the
+// answer of a create nor a page holds the folded column.
+func TestPrefixThroughMCP(t *testing.T) {
+	a, err := New([]Interface{Mug{}}, append(allowTables(Mug{}), InMemory(), withOpenRules())...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(a)
+	t.Cleanup(func() { ts.Close(); a.Close() })
+	cs := mcpSession(t, ts.URL+"/mcp")
+	href := hrefOf(t, cs, "/mugs")
+	if text, bad := tool(t, cs, "run", map[string]any{"href": href, "control": "create", "input": map[string]any{"name": "Nguyễn", "rank": 1}}); bad || strings.Contains(text, model.FoldSuffix) {
+		t.Fatalf("create: %v %s", bad, text)
+	}
+	page, bad := tool(t, cs, "open", map[string]any{"href": href + "?name_prefix=NGUY"})
+	if bad || !strings.Contains(page, "Nguyễn") || !strings.Contains(page, `"name_prefix"`) || strings.Contains(page, model.FoldSuffix) {
+		t.Errorf("a prefix page: %v %s", bad, page)
+	}
+	if page, bad = tool(t, cs, "open", map[string]any{"href": href + "?name_prefix=zz"}); bad || strings.Contains(page, "Nguyễn") {
+		t.Errorf("another prefix: %v %s", bad, page)
+	}
 }
