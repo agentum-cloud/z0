@@ -47,6 +47,7 @@ var tables = map[string]string{
 var exceptions = map[string]exception{
 	"contrib/identity/users.go: (package): users":                        {"CLI", "insertUser: AddUser and `init --owner`, a script with no app; writes through App.Context"},
 	"contrib/identity/mfa.go: ResetSecondFactor: users":                  {"users", "the operator resets the second factor; becomes tx.Patch as the module"},
+	"contrib/identity/users_guard.go: probeMember: users":                {"stays", "the start probe puts a probe user in the table in a transaction that is rolled back: a create through the engine would run the handlers and leave an outbox row"},
 	"contrib/identity/clientadmin.go: AddClient: oauth_clients":          {"CLI", "the CLI registers a client; writes through App.Context"},
 	"contrib/identity/clientadmin.go: RotateClientSecret: oauth_clients": {"CLI", "the CLI sets the secret of a client; writes through App.Context"},
 	"contrib/identity/clientadmin.go: SetClient: oauth_clients":          {"CLI", "the CLI sets the PKCE rule and the trust of a client; writes through App.Context"},

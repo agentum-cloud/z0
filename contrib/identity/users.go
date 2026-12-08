@@ -122,7 +122,7 @@ func (User) Hook() z0.Hook {
 					return errors.New("the address of a user is changed to one that is not its key")
 				}
 			}
-			for _, f := range []string{"email", "email_key", "email_verified_at", "disabled_at", "external_id", "mfa_confirmed_at", "credentials_changed_at"} {
+			for _, f := range frozenMembers {
 				if !slices.Contains(free, f) && !same(req.Old[f], rec[f]) {
 					return errors.New("the member " + f + " of a user does not change")
 				}

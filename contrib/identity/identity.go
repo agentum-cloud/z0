@@ -237,7 +237,7 @@ func (m *Module) options() []z0.Option {
 	if m.provider() {
 		clientAuth = append(clientAuth, tokenPath, revokePath, introspectPath)
 	}
-	opts := []z0.Option{m.selfOpt}
+	opts := []z0.Option{m.selfOpt, z0.WithStart(m.checkUserGuard)} // the Hook of the application's User keeps the guard, asked after the rows check
 	if m.provider() && !m.opt.noFirstKey {
 		opts = append(opts, z0.WithStart(m.start)) // the first key of each algorithm, after the app checked the rows of the module, before it serves
 	}
