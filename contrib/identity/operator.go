@@ -5,6 +5,7 @@ package identity
 
 import (
 	"context"
+	"errors"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -35,6 +36,19 @@ func operate(ctx context.Context, pool *pgxpool.Pool, purpose userPurpose, fn fu
 	defer app.Close()
 	ctx = context.WithValue(withUserWrite(app.Context(ctx), purpose, operatorActor), operatorKey{}, operatorActor)
 	return z0.Do(ctx, z0.As(operator()), fn)
+}
+
+// errNotTheOperator is the refusal of a write by an actor named like the operator that does not carry the operator's key.
+var errNotTheOperator = errors.New("the actor " + operatorActor + " is the operator's: only a command of the module writes as it")
+
+// notTheOperator is the first line of the Hook of every resource the operator writes (the user, the client, the grant): the rows that name the
+// actor cli are not the guard (they let a request reach the engine), so a write whose actor is named cli and that does not carry the operator's
+// key is refused here, whatever the rows say and whoever minted the principal.
+func notTheOperator(ctx context.Context, req z0.Request) error {
+	if req.Actor == operatorActor && !operating(ctx, req) {
+		return errNotTheOperator
+	}
+	return nil
 }
 
 // operating says the write the Hook is judging is the operator's: the key is in ctx and the request is the operator's own.

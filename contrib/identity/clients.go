@@ -93,6 +93,9 @@ func (OAuthClient) Fields() []z0.Field {
 // live grant of the client (endGrantsOfClient).
 func (o OAuthClient) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
+		if err := notTheOperator(ctx, req); err != nil {
+			return err
+		}
 		switch req.Op {
 		case z0.OpRestore:
 			return errors.New("a client that was deleted is not restored")
@@ -407,6 +410,9 @@ type consentingKey struct{}
 // person never makes or widens a grant of their own through the API.
 func (OAuthGrant) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
+		if err := notTheOperator(ctx, req); err != nil {
+			return err
+		}
 		switch req.Op {
 		case z0.OpDelete:
 			return nil

@@ -193,7 +193,8 @@ func TestOnlyTheOperatorsKeyAdmitsTheOperatorOnlyValues(t *testing.T) {
 		if strings.Contains(pname, "another actor") {
 			c = context.WithValue(ctx, operatorKey{}, operatorActor) // the key is in ctx, the request is not the operator's: not admitted
 		}
-		if err := z0.Do(c, z0.As(p), func(tx z0.Tx) error { _, e := tx.Create("oauth_client", base(nil)); return e }); err != nil {
+		err := z0.Do(c, z0.As(p), func(tx z0.Tx) error { _, e := tx.Create("oauth_client", base(nil)); return e })
+		if named := p.Actor == operatorActor; named != (err != nil) { // the name is the operator's: every write of it with no key is refused, the control too
 			t.Fatalf("%s: the control (a public client with none of the values): %v", pname, err)
 		}
 		for vname, extra := range values {
@@ -276,12 +277,20 @@ func TestOnlyAPersonNamedCliPassesTheOperatorsRows(t *testing.T) {
 		"a service named cli": {Actor: "cli", Kind: z0.KindService},
 		"a person named Cli":  {Actor: "Cli", Kind: z0.KindPerson},
 	} {
-		if err := create(p); !errors.Is(err, z0.ErrForbidden) {
+		err := create(p)
+		if p.Actor == operatorActor { // the name is the operator's: refused by the Hook before the rows are asked
+			if err == nil || !strings.Contains(err.Error(), "the operator's") {
+				t.Errorf("%s: %v, want the refusal of the name", name, err)
+			}
+		} else if !errors.Is(err, z0.ErrForbidden) {
 			t.Errorf("%s: %v, want z0.ErrForbidden", name, err)
 		}
 	}
-	if err := create(operator()); err != nil {
-		t.Errorf("the principal of the operator: %v", err)
+	if err := create(operator()); err == nil || !strings.Contains(err.Error(), "the operator's") { // the principal alone is not the operator: its command is
+		t.Errorf("the principal of the operator with no key: %v, want the refusal of the name", err)
+	}
+	if _, _, err := AddClient(context.Background(), pool, ClientSpec{Name: "c", RedirectURIs: []string{cb}, Scopes: []string{"a"}, Method: authBasic}); err != nil {
+		t.Errorf("the operator's command: %v", err)
 	}
 }
 

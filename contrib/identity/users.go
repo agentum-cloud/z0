@@ -114,6 +114,9 @@ func withUserWrite(ctx context.Context, purpose userPurpose, actor string) conte
 // user, in a transaction that is rolled back, with each member above and no key, naming the member the Hook admits).
 func (User) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
+		if err := notTheOperator(ctx, req); err != nil {
+			return err
+		}
 		w, keyed := ctx.Value(userWriteKey{}).(userWrite)
 		keyed = keyed && w.actor != "" && req.Actor == w.actor
 		switch req.Op {
