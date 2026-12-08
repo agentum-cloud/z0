@@ -46,9 +46,6 @@ var tables = map[string]string{
 // exceptions are the writes that go round the engine today.
 var exceptions = map[string]exception{
 	"contrib/identity/users.go: (package): users":                        {"CLI", "insertUser: AddUser and `init --owner`, a script with no app; writes through App.Context"},
-	"contrib/identity/users.go: markVerified: users":                     {"users", "the address verified (verify and reset); becomes tx.Patch"},
-	"contrib/identity/users_events.go: markFactor: users":                {"users", "a second factor confirmed or removed; becomes tx.Patch"},
-	"contrib/identity/verify.go: win: users":                             {"users", "the change of address; becomes tx.Patch"},
 	"contrib/identity/mfa.go: ResetSecondFactor: users":                  {"users", "the operator resets the second factor; becomes tx.Patch as the module"},
 	"contrib/identity/clientadmin.go: AddClient: oauth_clients":          {"CLI", "the CLI registers a client; writes through App.Context"},
 	"contrib/identity/clientadmin.go: RotateClientSecret: oauth_clients": {"CLI", "the CLI sets the secret of a client; writes through App.Context"},

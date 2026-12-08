@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
 // SET2 S11 (trial T8): the module writes `users` by its own SQL, so it leaves the outbox rows with z0.Wrote, in the transaction of each write: a
@@ -554,13 +555,12 @@ func reading(n int) z0.Option {
 func TestCreateUserEvent(t *testing.T) {
 	t.Parallel()
 	ev := &userEvents{}
-	// the key of makers is global and the tests run in parallel: each test keeps an address of its own (TestAccountCreateRecord has bob)
-	mk := `{"key":"mk","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"name","eq":"mk:dan@example.com"}]},"then":{"effect":"allow"}}`
-	r := newAppRig(t, nil, nil, append(seedOf(userTable, keyTable, tableOf("note", "", mk)), ev.option()))
-	makers.Store("mk:dan@example.com", r.m) // a create of "mk:<address>" makes that user from the request's context (Note's Hook)
+	var mod atomic.Pointer[identity.Module]
+	r := newAppRig(t, nil, nil, append(seedOf(userTable, keyTable, noteTable), ev.option(), makeRoute(&mod))) // POST /mk makes the user from the request's context
+	mod.Store(r.m)
 	ann, tk := r.user(t, "ann@example.com")
 	before := len(r.userRows(t))
-	if c, out, _ := r.do(t, "POST", "/notes", s(tk, "access_token"), `{"name":"mk:dan@example.com"}`); c != 201 {
+	if c, out, _ := r.do(t, "POST", "/mk?email=dan@example.com", s(tk, "access_token"), ""); c != 201 {
 		t.Fatal(c, out)
 	}
 	dan := r.userID(t, "dan@example.com")

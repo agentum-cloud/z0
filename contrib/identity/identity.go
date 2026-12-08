@@ -76,7 +76,7 @@ type Module struct {
 	opened    sync.Map                                       // kid -> *jose.Private: the private keys opened with the key encryption key
 	live      atomic.Bool
 	allowed   func(context.Context, z0.Request, z0.Principal) error // z0.Allowed: the question of an issue to the table of session; a unit test with no app sets a double
-	bg      context.Context                                       // ends at Close: the context of a Sender call
+	bg        context.Context                                       // ends at Close: the context of a Sender call
 	slots     chan struct{}                                         // the Sender calls in flight
 	self      z0.Module                                             // the handle of z0.WithModule: the module's writes as itself (z0.AsModule(m.self)); selfOpt registers it
 	selfOpt   z0.Option

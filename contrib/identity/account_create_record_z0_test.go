@@ -5,6 +5,7 @@ package identity_test
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 
 	"github.com/agentum-cloud/z0/contrib/identity"
@@ -39,8 +40,9 @@ func TestAccountCreateRecord(t *testing.T) {
 	t.Parallel()
 	signedUp := `{"key":"signed-up","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"created_kind","eq":"person"}]},"then":{"effect":"allow"}}`
 	mk := `{"key":"mk","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"name","eq":"mk:bob@example.com"}]},"then":{"effect":"allow"}}`
-	r := newAppRig(t, nil, nil, seedOf(tableOf("user", "", signedUp, personPatchesUser), keyTable, tableOf("note", "", mk)))
-	makers.Store("mk:bob@example.com", r.m) // a create of "mk:<address>" makes that user from the request's context (Note's Hook)
+	var mod atomic.Pointer[identity.Module]
+	r := newAppRig(t, nil, nil, append(seedOf(tableOf("user", "", signedUp, personPatchesUser, personCreatesUser), keyTable, tableOf("note", "", mk)), makeRoute(&mod)))
+	mod.Store(r.m)
 	id, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
 
@@ -52,7 +54,7 @@ func TestAccountCreateRecord(t *testing.T) {
 		t.Errorf("a row created_kind eq person must match a signed-up user: %d %v", c, out)
 	}
 
-	if c, out, _ := r.do(t, "POST", "/notes", acc, `{"name":"mk:bob@example.com"}`); c != 201 {
+	if c, out, _ := r.do(t, "POST", "/mk?email=bob@example.com", acc, ""); c != 201 {
 		t.Fatal(c, out)
 	}
 	by, kind, via = stamped(t, r, "bob@example.com")
@@ -60,13 +62,13 @@ func TestAccountCreateRecord(t *testing.T) {
 	is(t, "CreateUser with a principal: created_kind", kind, "person")
 	isNull(t, "CreateUser with a principal: created_via", via)
 
-	r.m.NoEvents() // a context that is no app's cannot leave the event of the create (TestCreateUserEvent)
-	if _, err := r.m.CreateUser(context.Background(), "cy@example.com", false); err != nil {
+	cy, err := r.m.CreateUser(r.app.Context(context.Background()), "cy@example.com", false) // the app's context with no principal: the user is its own author, like a sign-up
+	if err != nil {
 		t.Fatal(err)
 	}
 	by, kind, via = stamped(t, r, "cy@example.com")
-	isNull(t, "CreateUser with none: created_by", by)
-	isNull(t, "CreateUser with none: created_kind", kind)
+	is(t, "CreateUser with none: created_by", by, cy.ID)
+	is(t, "CreateUser with none: created_kind", kind, "person")
 	isNull(t, "CreateUser with none: created_via", via)
 
 	if _, err := identity.AddUser(context.Background(), r.pool, "dee@example.com", "correct horse battery"); err != nil {

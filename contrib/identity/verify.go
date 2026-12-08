@@ -32,11 +32,6 @@ func judgeable(attempts string) string {
 var lockSQL = `
 SELECT FROM users WHERE id = (SELECT ` + ownerExpr + ownerFrom + `) FOR NO KEY UPDATE`
 
-// ownerSQL reads, before the transaction, the user a judgeable challenge is for (the person the transaction acts as: the engine needs the actor of
-// a Do before the code is judged); NULL for a challenge that cannot be judged, which says nothing of who is known. The transaction judges again and
-// refuses a challenge of another user. Same parameters as lockSQL.
-var ownerSQL = `SELECT (` + ownerExpr + `)::text` + ownerFrom
-
 // ownerExpr is the user of a challenge: its own, or, for a change whose new address is taken (no user_id), the asker's (the family's).
 const ownerExpr = `coalesce(o.user_id, (SELECT t.actor FROM identity.token t WHERE t.family = o.family LIMIT 1))`
 
@@ -121,8 +116,9 @@ func (m *Module) otpVerify(w http.ResponseWriter, r *http.Request) {
 	// The writes of a proof are the person's own (the rows of the app judge them as the user the code is for; the Hook admits the members of the
 	// purpose under the module's key): the user is read before the Do, from the challenge, and the Do judges the challenge again and refuses
 	// another user. A challenge that cannot be judged has no user: the Do acts as a stranger and writes nothing.
+	// The read is a plain SELECT of the same statement as lockSQL ($1 to $4), NULL for a challenge that cannot be judged: it says nothing of who is known.
 	var person *string
-	if e := m.pool.QueryRow(r.Context(), ownerSQL, idDigest(b.Challenge), key, b.Purpose, attempts).Scan(&person); e != nil && !errors.Is(e, pgx.ErrNoRows) {
+	if e := m.pool.QueryRow(r.Context(), `SELECT (`+ownerExpr+`)::text`+ownerFrom, idDigest(b.Challenge), key, b.Purpose, attempts).Scan(&person); e != nil && !errors.Is(e, pgx.ErrNoRows) {
 		busy(w, "the database could not answer", e)
 		return
 	}
