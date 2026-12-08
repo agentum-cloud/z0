@@ -9,4 +9,6 @@ import (
 	"github.com/agentum-cloud/z0/internal/decision/fixture"
 )
 
-func main() { z0.Run(fixture.PartitionSchemas(), z0.WithDecisionTables(nil), fixture.PartitionOption()) }
+func main() {
+	z0.Run(fixture.PartitionSchemas(), z0.WithDecisionTables(nil), fixture.PartitionOption())
+}
