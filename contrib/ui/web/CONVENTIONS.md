@@ -32,7 +32,10 @@ reviewer. A change that needs an exception writes the reason next to the code an
 
 ## Layers
 `sdk` < `logic` < `components` < `pages`. A layer imports itself and the layers to its left, never one to its right. Nothing imports
-`pages`. `src` imports no Node built-in and no package missing from `package.json`. dependency-cruiser enforces it.
+`pages`. `src/lib` and `src/config.ts` are the base under every layer and import nothing else of ours. `src/app.tsx` is the root
+component and only `src/main.tsx` (the entry, imported by nothing) imports it. Every file of `src` is in one of these places or in a
+place named in `.dependency-cruiser.cjs` (`PLACES`) first. `src` imports no Node built-in and no package missing from `package.json`.
+dependency-cruiser enforces it.
 
 ## Forbidden in `src` (the `z0` ESLint rules and the gate)
 - a literal user-visible string (JSX text, `aria-label`, `title`, `placeholder`) outside the catalogue;

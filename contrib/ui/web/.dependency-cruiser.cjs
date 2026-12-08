@@ -2,7 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The layers of the web package (CONVENTIONS.md): sdk < logic < components < pages. A layer imports itself and the layers below it.
+// `lib` and `config` are the base under all of them and import nothing of ours; `app` and `main` assemble the page and nothing but `main`
+// imports them. Every file of `src` is in one of these places, so a new place is named here and in CONVENTIONS.md before it is used.
 const TESTS = '\\.test\\.tsx?$|/__fixtures__/'
+const BASE = '^src/(lib/|config\\.ts$)'
+const PLACES = ['^src/(sdk|logic|components|pages|lib)/', '^src/(app|main|config|theme)(\\.test)?\\.tsx?$', '^src/(index|theme)\\.css$']
 
 /** @type {import('dependency-cruiser').IConfiguration} */
 module.exports = {
@@ -37,8 +41,43 @@ module.exports = {
       name: 'nothing-imports-pages',
       comment: 'A page is reached by name through the registry; only the entry files assemble it.',
       severity: 'error',
-      from: { path: '^src/', pathNot: ['^src/pages/', '^src/(main\\.tsx|lib\\.ts)$'] },
+      from: { path: '^src/', pathNot: ['^src/pages/', '^src/(main|app)\\.tsx$'] },
       to: { path: '^src/pages/' },
+    },
+    {
+      name: 'base-imports-nothing-of-ours',
+      comment: 'lib and config are under every layer: they import no other file of src.',
+      severity: 'error',
+      from: { path: BASE, pathNot: TESTS },
+      to: { path: '^src/', pathNot: BASE },
+    },
+    {
+      name: 'only-main-imports-app',
+      comment: 'app.tsx is the root component: main.tsx mounts it, nothing else reaches up to it.',
+      severity: 'error',
+      from: { path: '^src/', pathNot: ['^src/main\\.tsx$', TESTS] },
+      to: { path: '^src/app\\.tsx$' },
+    },
+    {
+      name: 'nothing-imports-main',
+      comment: 'main.tsx is the entry of the bundle.',
+      severity: 'error',
+      from: { path: '^src/' },
+      to: { path: '^src/main\\.tsx$' },
+    },
+    {
+      name: 'importer-is-in-a-place',
+      comment: 'Every file of src that imports is in a layer or one of the named places (PLACES).',
+      severity: 'error',
+      from: { path: '^src/', pathNot: PLACES },
+      to: {},
+    },
+    {
+      name: 'imported-file-is-in-a-place',
+      comment: 'Every file of src that is imported is in a layer or one of the named places (PLACES).',
+      severity: 'error',
+      from: { path: '^src/' },
+      to: { path: '^src/', pathNot: PLACES },
     },
     {
       name: 'no-node-builtin-in-src',
