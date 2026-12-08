@@ -69,6 +69,8 @@ func TestNoDirectWriteOfAMemberOfTheModuleByAnyPrincipal(t *testing.T) {
 
 // The same from the application's own code: a Do as the person with no key, and a Do whose context carries a key of the test's own type shaped like
 // the module's (the module's key type is unexported, so no code of another package can make one): the Hook refuses every member of the module.
+// A flow step has no token (the HTTP path answers 401 for such a principal), so its case is a Do of the principal the flow driver builds (a service,
+// Via the person, the claims of a run): accepted as the test of a flow step, since the engine judges both the same way.
 func TestADoOfTheAppAsAPersonCannotWriteAMemberOfTheModule(t *testing.T) {
 	t.Parallel()
 	r := newAppRig(t, nil, nil, seedOf(tableOf("user", "", allowAllRow), keyTable, noteTable), newKEK())
