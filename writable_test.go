@@ -6,6 +6,7 @@ package z0
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
 	"slices"
 	"strings"
@@ -304,6 +305,65 @@ func TestWritableFailClosed(t *testing.T) {
 		present, writable, names = patchOf(t, ts, newWslip(t, ts, wBody, bearer...), bearer...)
 		if !present || !writable || len(names) != 0 {
 			t.Errorf("a token without the scope: patch offered %v, member %v %v, want the control with writable []", present, writable, names)
+		}
+	})
+}
+
+// A probe with no verdict keeps the control with the empty list: a rule that fails, and a refusal a stronger login lifts (the write is the
+// 401 that carries the step-up).
+func TestWritableWithNoVerdict(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		decide.Assembled = func(j *decide.Judge) {
+			j.Around = func(_ string, rule model.Rule) model.Rule {
+				return func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
+					if req.Op == model.OpPatch {
+						return model.Deny(), errors.New("the rule failed")
+					}
+					return rule(ctx, rd, req)
+				}
+			}
+		}
+		failing := wApp(t, mk, wRow("read", "allow", readA, ""), wRow("edit", "allow", patchA, ""))
+		decide.Assembled = nil
+		if present, writable, names := patchOf(t, failing, newWslip(t, failing, wBody)); !present || !writable || len(names) != 0 {
+			t.Errorf("a rule that fails: patch offered %v, member %v %v, want the control with writable []", present, writable, names)
+		}
+		verify := func(_ context.Context, tok string) (Principal, error) {
+			return Principal{Actor: "u-" + tok, Kind: KindPerson, Audience: bothAud, Claims: map[string]any{"amr": []string{"pwd"}}}, nil
+		}
+		_, ts := mk(t, []Interface{Wslip{}}, WithAuth(authRes, verify, "https://idp.example.com"),
+			wSeed(wRow("read", "allow", readA, ""), wRow("edit", "allow", patchA, "", `{"field":"$request.amr","has":"mfa"}`)))
+		bearer := []string{"Authorization", "Bearer a"}
+		if present, writable, names := patchOf(t, ts, newWslip(t, ts, wBody, bearer...), bearer...); !present || !writable || len(names) != 0 {
+			t.Errorf("a refusal a stronger login lifts: patch offered %v, member %v %v, want the control with writable []", present, writable, names)
+		}
+	})
+}
+
+// A visitor's list comes from the rows that admit a visitor, for the patch and the get alike: a row that does not read $request.anonymous
+// gives it nothing, and without such a row of the patch the control is left out.
+func TestWritableOfAVisitor(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		anon := `{"field":"$request.anonymous","eq":true}`
+		verify := func(_ context.Context, tok string) (Principal, error) {
+			return Principal{Actor: "u-" + tok, Kind: KindPerson, Audience: bothAud}, nil
+		}
+		for _, c := range []struct {
+			name string
+			rows []string
+			want []string // nil: no control
+		}{
+			{"visitor row and a signed-in row", []string{wRow("read", "allow", readA, "", anon), wRow("edit", "allow", patchA, `["title"]`, anon),
+				wRow("edit-in", "allow", patchA, `["title","note"]`, `{"field":"$actor.present","eq":true}`)}, []string{"title"}},
+			{"no row of the patch for a visitor", []string{wRow("read", "allow", readA, "", anon),
+				wRow("edit-in", "allow", patchA, `["title","note"]`, `{"field":"$actor.present","eq":true}`)}, nil},
+		} {
+			_, ts := mk(t, []Interface{Wslip{}}, WithAuth(authRes, verify, "https://idp.example.com"), WithAnonymous(), wSeed(c.rows...))
+			id := newWslip(t, ts, wBody, "Authorization", "Bearer a")
+			present, writable, names := patchOf(t, ts, id)
+			if present != (c.want != nil) || writable != (c.want != nil) || !slices.Equal(names, c.want) {
+				t.Errorf("%s: patch offered %v, member %v %v, want %v", c.name, present, writable, names, c.want)
+			}
 		}
 	})
 }
