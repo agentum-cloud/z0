@@ -134,7 +134,8 @@ func (p *prober) ops(ctx context.Context, r model.Resource, id string, old model
 
 // denies asks the rule of r about op as the write would, with these shapes: an update and a patch with New equal to Old (the
 // write that changes nothing: a real record, never nil), a create with New nil, a delete and a restore as the rule sees them. Only
-// a Deny, or a scope that leaves the record out, says yes. An error of the rule, an InsufficientScope, a token that lacks the scope (the check of `Principal.CheckScopes`) and a refusal a stronger login lifts (Why.StepUp) say no: the
+// a Deny, or a scope that leaves the record out, says yes (for a patch not when a row could not be judged: no verdict, the control
+// stays and offers no field). An error of the rule, an InsufficientScope, a token that lacks the scope (the check of `Principal.CheckScopes`) and a refusal a stronger login lifts (Why.StepUp) say no: the
 // control stays, so that a client that sends the request gets the 403 or the 401 that carries the step-up. An error of the database is the
 // read's error. For a patch the same ask also gives writable, the `writable` member of its control (see [Denied.Writable]): the fields
 // the person may change, from the one evaluation of the rule; the empty list, never none, when the control stays and no verdict came
@@ -173,7 +174,11 @@ func (p *prober) denies(ctx context.Context, r model.Resource, op model.Op, old 
 	in, err := admits(ctx, rd, r, req, old, rec)
 	if ref, refused := errors.AsType[*model.Refusal](err); refused {
 		// a denial; a rule that failed has a cause, a token that lacks a scope its scopes, a refusal a stronger login lifts its step-up
-		if denied = ref.Cause == nil && len(ref.Scopes) == 0 && (ref.Why == nil || !ref.Why.StepUp); !denied && op == model.OpPatch {
+		denied = ref.Cause == nil && len(ref.Scopes) == 0 && (ref.Why == nil || !ref.Why.StepUp)
+		if op == model.OpPatch && denied && ref.Why != nil && ref.Why.Code == model.CodeUndetermined {
+			denied = false // a row no row decided (a deny or an allow row the record cannot be judged by): no verdict, so the control of a patch stays
+		}
+		if !denied && op == model.OpPatch {
 			writable = []string{} // the control stays and nothing was judged: it offers no field, and the server judges on submit
 		}
 		return denied, writable, nil

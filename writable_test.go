@@ -187,8 +187,8 @@ func TestWritableFree(t *testing.T) {
 	})
 }
 
-// Fail closed: a control the rule leaves out has no member; a control that stays with no verdict (a token that lacks the scope of the
-// patch: the server answers its 403 on submit) offers no field, and never the absent member that says every one.
+// Fail closed: a control the rule leaves out has no member; a control that stays with no verdict (a deny row no row decides, a token that
+// lacks the scope of the patch: the server answers its 403 on submit) offers no field, and never the absent member that says every one.
 func TestWritableFailClosed(t *testing.T) {
 	onBothStores(t, func(t *testing.T, mk appMaker) {
 		none := wApp(t, mk, wRow("read", "allow", readA, ""), wRow("edit", "allow", patchA, "", `{"field":"note","eq":"other"}`))
@@ -196,11 +196,14 @@ func TestWritableFailClosed(t *testing.T) {
 			t.Errorf("the only allow row is false: patch offered %v with a member %v", present, writable)
 		}
 		undecided := wApp(t, mk, wRow("read", "allow", readA, ""), wRow("edit", "allow", patchA, ""), wRow("deny-memo", "deny", patchA, "", `{"field":"memo","eq":"x"}`))
-		// a deny row no row decides (a NULL memo) leaves the record outside the scope, as the write refuses it: no control, as before
-		present, writable, names := patchOf(t, undecided, newWslip(t, undecided, wBody))
-		if present || writable {
-			t.Errorf("an undecided deny row: patch offered %v with a member %v %v", present, writable, names)
+		// a deny row no row decides (a NULL memo): the probe has no verdict, so the control stays with the empty list (a hint, never the
+		// absent member that says every field); the write itself is refused, as it was
+		id := newWslip(t, undecided, wBody)
+		present, writable, names := patchOf(t, undecided, id)
+		if !present || !writable || len(names) != 0 {
+			t.Errorf("an undecided deny row: patch offered %v with a member %v %v, want the control with writable []", present, writable, names)
 		}
+		wantPatches(t, undecided, wPatch{id, `{"title":"u"}`, 403, "deny-memo"})
 		verify := func(_ context.Context, tok string) (Principal, error) {
 			return Principal{Actor: "u-" + tok, Kind: KindPerson, Scopes: []string{"wslips:read", "wslips:create"}, Audience: bothAud, CheckScopes: true}, nil
 		}
