@@ -509,11 +509,9 @@ The key encryption key must not be shared with another application; a private si
 
 ## What the module does not do
 
-- It writes `users` and `api_keys` with its own SQL, not through z0's write path. Such a write leaves **no outbox event**, runs **no Hook** of the app, and leaves
-  `updated_by` of a user as it was (a later z0 write sets it). It stamps `created_by` itself: a sign-up with the new user's own id, `CreateUser` with its principal's, `AddUser` and the operator's commands `cli`, kind `person` (see "The flows" for what an owner row on `users` then covers).
+- It writes through z0's write path (the rows of "The rows the module needs"), with three named exceptions, each a single statement with its reason in the `wrote` analyzer: the first owner of `init --owner` (only while the users table is empty), the start probe of the `User` Hook (a user in a transaction that is rolled back), and `touchKey` (the last-used time of a key). A command-line write leaves no outbox row because the command line has no handler (its record keeps `created_by`/`updated_by` `cli`, kind `person`).
 - It knows the columns of its own `User`. An app that adds a **required** field to its embedded `User` (a column that is NOT NULL and has no default) makes every
   sign-up and every `CreateUser` fail, as a 503, until the field has a default: give the column a `DEFAULT` in the migration, or make the field optional. `TestARequiredFieldOfTheAppBreaksSignupUntilItHasADefault` measures it.
-- Routing the module through the write path, so that these writes emit events, run Hooks and are seen by later tables on a write, is planned.
 
 ## Operations
 
