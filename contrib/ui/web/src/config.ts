@@ -99,12 +99,16 @@ function flag(value: unknown, at: string): boolean {
   return value
 }
 
-/** A path of this application: it starts with one `/`, holds only the characters of a URL path segment (RFC 3986 pchar, no escape), and has no scheme or host. */
-const APP_PATH = /^\/(?!\/)[\w\-.~!$&'()*+,;=:@/]*$/
+/** Slash-separated segments of the characters of a URL path segment (RFC 3986 pchar, no escape), the first `/` leading: no scheme, no host. */
+const APP_PATH = /^\/[\w\-.~!$&'()*+,;=:@/]+$/
 
-/** The address of the sign-out page is a path of this application, never a scheme or another host (`javascript:`, `//evil`). */
+/**
+ * A path of this application, the same text the Go side takes (`cleanPrefix`): it starts with `/`, is not `/`, has no empty segment (so no
+ * `//host` and no trailing `/`) and no `.` or `..` segment. The prefix and the address of the sign-out page are such paths, never a scheme
+ * or another host (`javascript:`, `//evil`).
+ */
 export function isAppPath(value: string): boolean {
-  return APP_PATH.test(value)
+  return APP_PATH.test(value) && value.slice(1).split('/').every((segment) => segment !== '' && segment !== '.' && segment !== '..')
 }
 
 function texts(value: unknown, at: string): string[] {

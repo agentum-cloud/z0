@@ -4,7 +4,8 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
 import golden from '../../testdata/config.golden.json'
-import { ConfigError, PROTOCOL, type UIConfig, parseConfig, readConfig } from './config'
+import paths from '../../testdata/paths.json'
+import { ConfigError, PROTOCOL, type UIConfig, isAppPath, parseConfig, readConfig } from './config'
 
 // The Go side pins the same file (testdata/config.golden.json): a field that one side adds or drops fails a gate on the other.
 const typed = golden satisfies UIConfig
@@ -52,6 +53,19 @@ describe('parseConfig', () => {
     expect('logout' in parseConfig(changed((c) => delete c['logout']))).toBe(false)
     for (const bad of ['javascript:alert(1)', '//evil.example/x', 'https://evil.example', '/a b', '/a\\b', '/a"b', 'end_session', '', 3]) {
       expect(() => parseConfig(changed((c) => (c['logout'] = bad))), String(bad)).toThrow(new ConfigError('logout', 'a path of the application'))
+    }
+  })
+
+  // The Go side reads the same file (ui_internal_test.go): a value one side takes and the other refuses fails a gate.
+  it('takes for `prefix` and `logout` the paths Go takes, and refuses the ones Go refuses', () => {
+    for (const ok of paths.clean) {
+      expect(isAppPath(ok), ok).toBe(true)
+      expect(parseConfig(changed((c) => (c['logout'] = ok))).logout, ok).toBe(ok)
+    }
+    for (const bad of paths.refused) {
+      const shown = JSON.stringify(bad)
+      expect(isAppPath(bad), shown).toBe(false)
+      expect(() => parseConfig(changed((c) => (c['logout'] = bad))), shown).toThrow(new ConfigError('logout', 'a path of the application'))
     }
   })
 

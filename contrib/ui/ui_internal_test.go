@@ -178,6 +178,32 @@ func TestNewTakesAPrefixOfPlainSegments(t *testing.T) {
 	}
 }
 
+// The same list is read by the TypeScript side (web/src/config.test.ts, for `prefix` and `logout`): what one side takes the other takes, and
+// what one side refuses the other refuses.
+func TestCleanPrefixAgreesWithTheSharedListOfPaths(t *testing.T) {
+	raw, err := os.ReadFile("testdata/paths.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list struct{ Clean, Refused []string }
+	if err := json.Unmarshal(raw, &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Clean) == 0 || len(list.Refused) == 0 {
+		t.Fatalf("the shared list is empty: %+v", list)
+	}
+	for _, p := range list.Clean {
+		if !cleanPrefix(p) {
+			t.Errorf("cleanPrefix refused %q", p)
+		}
+	}
+	for _, p := range list.Refused {
+		if cleanPrefix(p) {
+			t.Errorf("cleanPrefix accepted %q", p)
+		}
+	}
+}
+
 func TestNewNamesEveryFault(t *testing.T) {
 	_, err := New([]z0.Interface{nil}, WithPrefix("/"))
 	for _, want := range []string{"WithSession is required", "must be a clean path", "schemas[0] is nil"} {
