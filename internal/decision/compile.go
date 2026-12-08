@@ -41,7 +41,7 @@ func Compile(cat App, res model.Resource, t Table) *Plan {
 		err = p.parse(t)
 	}
 	for i := range p.rows { // the generated rows are named by the judge; a table's own are not
-		p.rows[i].generated = p.rows[i].key == PartitionRow || p.rows[i].key == StopRow
+		p.rows[i].generated = p.rows[i].key == PartitionRow
 	}
 	if err != nil {
 		p.Closed = res.Name + ": " + err.Error()
@@ -175,19 +175,11 @@ func (p *Plan) worstRows(action string) (as, ds []match, err error) {
 	env.Slots["actor"] = condition.Slot{Fields: env.Slots["actor"].Fields}
 	// the generated row is bound for the request that reads the most of it: an agent for another account (the meet of a chain of two), bound
 	// to a partition. Every other request leaves out some of what that one reads, never adds to it
-	// A table that reads a partitioned resource refuses a chain of two before any row is read (StopRow): the most it can ask is a chain of one.
 	const some = "00000000-0000-4000-8000-000000000001"
-	chain := 2
-	if slices.ContainsFunc(p.rows, func(r planRow) bool { return r.key == StopRow }) {
-		chain = 1
-	}
-	most := Facts{action: action, kind: string(model.KindAgent), actor: some, present: true, chain: []string{some}, chainLen: chain, bound: some}.env(p.res)
+	most := Facts{action: action, kind: string(model.KindAgent), actor: some, present: true, chain: []string{some}, chainLen: 2, bound: some}.env(p.res)
 	most.Worst = true
 	for i := range p.rows {
 		r := &p.rows[i]
-		if r.key == StopRow {
-			continue // a request it refuses reads nothing, the others are counted without it
-		}
 		m := match{row: r, always: r.when == nil}
 		if r.when != nil {
 			at := env

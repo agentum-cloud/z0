@@ -248,6 +248,16 @@ func (w *walker) exprAtom(n Node, ctx string) model.Cond {
 		if !given {
 			return model.CondTri(model.TriUnknown) // the caller gave no list: NULL, never an empty one
 		}
+		if left == nil && len(ids) > 0 { // a column: the whole list is one array, no MaxIn bounds it
+			members := make([]any, len(ids))
+			for i, m := range ids {
+				members[i] = m.Value
+			}
+			if n.Op == model.NotIn {
+				return model.CondNotInArray(column, members)
+			}
+			return model.CondInArray(column, members)
+		}
 		return inConstants(column, left, n.Op, ids)
 	case listed && vals[0] == &failed:
 		return model.CondTri(model.TriUnknown)

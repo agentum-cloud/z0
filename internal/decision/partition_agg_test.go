@@ -4,7 +4,6 @@
 package decision
 
 import (
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -14,16 +13,6 @@ import (
 	"github.com/agentum-cloud/z0/internal/condition"
 	"github.com/agentum-cloud/z0/internal/model"
 )
-
-// failReader is a store whose every read fails: a refusal that reads no row never meets it.
-type failReader struct{}
-
-func (failReader) Get(string, string) (map[string]any, bool, error) {
-	return nil, false, errors.New("read")
-}
-func (failReader) List(string, int, ...model.Cond) ([]map[string]any, error) {
-	return nil, errors.New("read")
-}
 
 // aggCatalogue is an app of firms: invoices and lines, each partitioned by its own column firm_id; currencies, Global.
 func aggCatalogue() App {
@@ -99,49 +88,48 @@ func tableOf(t *testing.T, cat App, res string, s aggShape) Table {
 	return d.Table
 }
 
-// An actor whose chain is longer than itself (an agent acting for a person) gets no aggregate over a partitioned resource, in any shape: the
-// table is refused AT PLAN TIME, by a row the compiler puts first, before any row is read; a person is answered as before.
-func TestAnAgentViaAPersonGetsNoAggregate(t *testing.T) {
+// Every aggregate and list over a partitioned resource, in any shape, is kept to the list of the request by its own where (not NULL, in
+// $request.z0_partitions): the table gets no input and no row for it, and an actor whose chain is longer than itself (an agent acting for a
+// person) is no longer refused: the list is the meet. The control of the guard is the compiled plan: with it no where is left unguarded.
+func TestEveryAggregateShapeReadsTheListOfTheRequest(t *testing.T) {
+	cat := aggCatalogue()
+	for _, s := range aggShapes {
+		table := tableOf(t, cat, "currency", s)
+		with, err := cat.withPartition(cat.Resources["currency"], table)
+		if err != nil || len(with.Rows) != 1 {
+			t.Errorf("%s: the table of a Global resource that reads a partitioned one holds %d rows, err %v: want its own, no stop row", s.name, len(with.Rows), err)
+			continue
+		}
+		guarded := strings.Contains(string(with.Inputs), `"ne":null`) && strings.Contains(string(with.Inputs), `"in":{"ref":"`+listRef+`"}`)
+		if s.name != "the second input only" && s.name != "the input a row never reads" && !guarded || strings.Contains(string(with.Inputs), "z0_entitled") {
+			t.Errorf("%s: the aggregates are not guarded by the list of the request: %s", s.name, with.Inputs)
+		}
+		if p := Compile(cat, cat.Resources["currency"], table); p.Closed != "" {
+			t.Errorf("%s: the plan is closed: %s", s.name, p.Closed)
+		}
+	}
+	// the same shapes on the partitioned resource itself: its own row comes last, and nothing is first
+	for _, s := range aggShapes[:3] {
+		with, err := cat.withPartition(cat.Resources["invoice"], tableOf(t, cat, "invoice", s))
+		if err != nil || len(with.Rows) != 2 || with.Rows[1].Key != PartitionRow {
+			t.Errorf("%s on invoice: %d rows, last %v, err %v: want the table's own and the partition row last", s.name, len(with.Rows), with.Rows, err)
+		}
+	}
+}
+
+// An agent acting for a person has the meet of both as its list, and an aggregate of the table reads it: the plan allows the agent as it does
+// the person (the stop row that refused an agent is gone). An absent list is not an empty one: the guard is NULL.
+func TestAnAgentViaAPersonIsNotRefusedByTheTable(t *testing.T) {
 	const lan, mai = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
 	cat := aggCatalogue()
 	at := time.Unix(1700000000, 0)
 	agent := model.Request{Resource: "currency", Op: model.OpGet, Actor: mai, Kind: model.KindAgent, Via: lan, At: at}
-	person := model.Request{Resource: "currency", Op: model.OpGet, Actor: lan, Kind: model.KindPerson, At: at}
-	for _, s := range aggShapes {
-		table := tableOf(t, cat, "currency", s)
-		with, err := cat.withPartition(cat.Resources["currency"], table)
-		if err != nil || len(with.Rows) != 2 || with.Rows[0].Key != StopRow {
-			t.Errorf("%s: the table of a Global resource that reads a partitioned one holds %d rows, first %v, err %v: want the stop row first", s.name, len(with.Rows), with.Rows, err)
-			continue
-		}
-		if !strings.HasPrefix(string(with.Inputs), `[{"name":"z0_entitled"`) {
-			t.Errorf("%s: the generated lists are not first: %s", s.name, with.Inputs)
-		}
-		p := Compile(cat, cat.Resources["currency"], table)
-		if p.Closed != "" {
-			t.Errorf("%s: the plan is closed: %s", s.name, p.Closed)
-			continue
-		}
-		if _, _, ok, tr, err := p.Scope(agent, Credential{}); err != nil || ok || !slices.Contains(tr.Deny, StopRow) {
-			t.Errorf("%s: the plan answers ok=%v deny=%v err=%v for an agent for a person, want the stop row to refuse", s.name, ok, tr.Deny, err)
-		}
-		if _, _, ok, _, err := p.Scope(person, Credential{}); err != nil || !ok {
-			t.Errorf("%s: a person is answered ok=%v err=%v, want allowed", s.name, ok, err)
-		}
-		// the reference judges the stop row first and reads no row: a store that fails is never asked
-		if v, err := table.Eval(cat, failReader{}, agent, Credential{}, map[string]any{"id": "x"}); err != nil || v.Allow || !slices.Contains(v.Rows, StopRow) {
-			t.Errorf("%s: the reference answers %+v err=%v on a store that fails, want the refusal of the stop row", s.name, v, err)
-		}
+	p := Compile(cat, cat.Resources["currency"], tableOf(t, cat, "currency", aggShapes[0]))
+	if p.Closed != "" {
+		t.Fatalf("the plan is closed: %s", p.Closed)
 	}
-	// the same shapes on the partitioned resource itself, which also holds the generated partition row
-	for _, s := range aggShapes[:3] {
-		table := tableOf(t, cat, "invoice", s)
-		p := Compile(cat, cat.Resources["invoice"], table)
-		req := agent
-		req.Resource = "invoice"
-		if _, _, ok, tr, err := p.Scope(req, Credential{}); err != nil || ok || !slices.Contains(tr.Deny, StopRow) {
-			t.Errorf("%s on invoice: ok=%v deny=%v err=%v, want the stop row to refuse", s.name, ok, tr.Deny, err)
-		}
+	if _, _, ok, tr, err := p.Scope(agent, Credential{}); err != nil || !ok || slices.Contains(tr.Deny, "z0-partition-aggregate") {
+		t.Errorf("the plan answers ok=%v deny=%v err=%v for an agent for a person, want it allowed as for a person", ok, tr.Deny, err)
 	}
 }
 
@@ -194,7 +182,7 @@ func TestAValueTableThatReadsAPartitionedResourceIsGuarded(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, marked, err := cat.guardValueTable(d.Table)
-	if err != nil || !marked || !strings.HasPrefix(string(got.Inputs), `[{"name":"z0_entitled"`) || len(got.Rows) != len(d.Rows) {
+	if err != nil || !marked || !strings.Contains(string(got.Inputs), `"in":{"ref":"`+listRef+`"}`) || len(got.Rows) != len(d.Rows) {
 		t.Errorf("a value table: marked %v err %v rows %d, inputs %s", marked, err, len(got.Rows), got.Inputs)
 	}
 }

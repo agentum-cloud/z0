@@ -84,6 +84,7 @@ type Cond struct {
 	op    Cmp
 	vals  []any
 	subs  []Cond // a node's conditions
+	array bool   // the list of an In or a NotIn is the list of the request: bound as one array, not bounded by MaxIn
 }
 
 // CondEq is the condition field = v.
@@ -104,6 +105,16 @@ func CondAll(cs ...Cond) Cond { return Cond{op: All, subs: slices.Clone(cs)} }
 // CondNotIn is the condition that field is none of vs; with a NULL among them it is never TRUE.
 func CondNotIn(field string, vs ...any) Cond {
 	return Cond{field: field, op: NotIn, vals: slices.Clone(vs)}
+}
+
+// CondInArray and CondNotInArray are CondIn and CondNotIn of the list of the request (the partitions it may enter): one to any number of
+// values with no NULL, which a Store binds as one array parameter, so no MaxIn bounds it.
+func CondInArray(field string, vs []any) Cond {
+	return Cond{field: field, op: In, vals: slices.Clone(vs), array: true}
+}
+
+func CondNotInArray(field string, vs []any) Cond {
+	return Cond{field: field, op: NotIn, vals: slices.Clone(vs), array: true}
 }
 
 // CondTri is the constant condition t: an All of none (TRUE), an Any of none (FALSE) or the Null node.
@@ -543,7 +554,7 @@ func (r Resource) scope(conds []Cond, depth int, size *scopeSize) ([]Where, erro
 		}
 		base, _ := c.op.Base()
 		list := Cmps[base].List
-		if list && (len(c.vals) == 0 && depth == 0 || len(c.vals) > MaxIn) { // inside a tree an empty In is FALSE, as in the Lean law; at the top it is a mistake of the caller
+		if list && (len(c.vals) == 0 && depth == 0 || len(c.vals) > MaxIn && !c.array) { // inside a tree an empty In is FALSE, as in the Lean law; at the top it is a mistake of the caller
 			return nil, fmt.Errorf("the scope asks %s.%s to be in a list of %d values: one to %d", r.Name, c.field, len(c.vals), MaxIn)
 		}
 		vals := make([]any, len(c.vals))
@@ -554,7 +565,7 @@ func (r Resource) scope(conds []Cond, depth int, size *scopeSize) ([]Where, erro
 			}
 			vals[i] = x
 		}
-		f := Where{Field: c.field, Type: t, Cmp: c.op}
+		f := Where{Field: c.field, Type: t, Cmp: c.op, Array: c.array && list}
 		if list {
 			f.Value = vals
 		} else {

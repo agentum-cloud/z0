@@ -105,11 +105,11 @@ func (s *Store) conds(t *table, alias string, up outerRef, fs []model.Where, arg
 			if err != nil {
 				return nil, err
 			}
-			d, err := s.conds(t, alias, up, f.Sub[1:], arg, n, true)
+			d, err := s.falseSide(t, alias, up, f.Sub[1], arg, n)
 			if err != nil {
 				return nil, err
 			}
-			out = append(out, "(("+a[0]+") AND (("+d[0]+") IS FALSE))")
+			out = append(out, "(("+a[0]+") AND "+d+")")
 			continue
 		case model.Null:
 			out = append(out, "NULL")
@@ -137,6 +137,83 @@ var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
 // likePrefix is the pattern of the values that start with the folded text s: s as letters, then %.
 func likePrefix(s string) string { return likeEscaper.Replace(s) + "%" }
+
+// arrayLeaf is the SQL of an In or a NotIn (neg) whose list is the one of the request (Where.Array): the whole list is ONE array parameter,
+// col = ANY($n) or col <> ALL($n), so a list of any length binds one value. positive writes col = ANY($n) for a NotIn too: it is the SQL of "the
+// NotIn is definitely FALSE", which holds only for a column that is NOT NULL and a list with no NULL (Cond3 isFalse_notInQ_eq_inQ); the caller
+// says so. fits is false for a value the column does not hold or a NULL member.
+func arrayLeaf(t *table, col string, f model.Where, vals []any, neg, positive bool, arg func(any) string) (sql string, fits bool) {
+	var ids [][16]byte
+	var texts []string
+	for _, x := range vals {
+		v, vok := t.r.ColumnValue(f.Field, x)
+		switch id := v.(type) {
+		case [16]byte:
+			ids = append(ids, id)
+		case string:
+			texts = append(texts, id)
+		default:
+			return "", false
+		}
+		if !vok || len(ids) > 0 && len(texts) > 0 {
+			return "", false
+		}
+	}
+	cmp := " = ANY("
+	if neg && !positive {
+		cmp = " <> ALL("
+	}
+	typ := model.Types[f.Type].SqlType + "[]"
+	if len(ids) > 0 {
+		return col + cmp + arg(ids) + "::" + typ + ")", true
+	}
+	return col + cmp + arg(texts) + "::" + typ + ")", true
+}
+
+// notNull says the column name of t is NOT NULL: the id, or a field that is not Optional (a Generated one is).
+func (t *table) notNull(name string) bool {
+	if name == "id" {
+		return true
+	}
+	f, found := t.r.Field(name)
+	return found && !f.Optional && !f.Generated
+}
+
+// falseSide is the SQL that the deny side w of an Unless is definitely FALSE (NULL denies). An Any is FALSE when each of its members is; the
+// list of the request on a NOT NULL column is written col = ANY($n), the positive form an index of the column serves (Cond3
+// isFalse_notInQ_eq_inQ), and any other side is (w) IS FALSE.
+func (s *Store) falseSide(t *table, alias string, up outerRef, w model.Where, arg func(any) string, n *laterals) (string, error) {
+	switch {
+	case w.Cmp == model.Any && w.Left == nil:
+		parts := make([]string, len(w.Sub))
+		for i, sub := range w.Sub {
+			p, err := s.falseSide(t, alias, up, sub, arg, n)
+			if err != nil {
+				return "", err
+			}
+			parts[i] = p
+		}
+		if len(parts) == 0 {
+			return "TRUE", nil
+		}
+		return "(" + strings.Join(parts, " AND ") + ")", nil
+	case w.Array && w.Cmp == model.NotIn && w.Left == nil && t.cols[w.Field] && t.notNull(w.Field):
+		if vals, _ := w.Value.([]any); len(vals) > 0 {
+			col := `"` + w.Field + `"`
+			if alias != "" {
+				col = alias + "." + col
+			}
+			if sql, fits := arrayLeaf(t, col, w, vals, true, true, arg); fits {
+				return sql, nil
+			}
+		}
+	}
+	c, err := s.conds(t, alias, up, []model.Where{w}, arg, n, true)
+	if err != nil {
+		return "", err
+	}
+	return "((" + c[0] + ") IS FALSE)", nil
+}
 
 // leaf is the SQL of a comparison of one column of t.
 func leaf(t *table, alias string, f model.Where, arg func(any) string, inTree bool) (string, error) {
@@ -175,6 +252,13 @@ func leaf(t *table, alias string, f model.Where, arg func(any) string, inTree bo
 	}
 	if ok && op.List && len(vals) == 0 && inTree && t.cols[f.Field] { // an empty In is FALSE inside a tree (at the top it is a mistake of the caller), an empty NotIn TRUE
 		return map[bool]string{false: "FALSE", true: "TRUE"}[neg], nil
+	}
+	if f.Array && ok && op.List && len(vals) > 0 && t.cols[f.Field] {
+		sql, fits := arrayLeaf(t, col, f, vals, neg, false, arg)
+		if !fits {
+			return "", cannot
+		}
+		return sql, nil
 	}
 	if !ok || len(vals) == 0 || len(vals) > model.MaxIn || !t.cols[f.Field] {
 		return "", cannot

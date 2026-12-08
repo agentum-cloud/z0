@@ -20,8 +20,6 @@ import (
 const (
 	// PartitionRow is the key of the generated row.
 	PartitionRow = "z0-partition"
-	// entitledInput is the input that lists the partitions the actor is entitled to: the aggregates over a partitioned resource read it.
-	entitledInput = "z0_entitled"
 )
 
 // partitionOf says how res is partitioned in the app: ok is false for a resource the row does not judge (no partitioning, Global, a
@@ -56,55 +54,17 @@ func (a App) partitionOf(res model.Resource) (col string, root, ok bool, err err
 // withPartition is t with the generated row and the inputs of the row after the author's own: t itself for a resource the row does not
 // judge. A resource whose partition the judge cannot read is an error, which closes the plan (fail closed).
 func (a App) withPartition(res model.Resource, t Table) (Table, error) {
-	t, marked, err := a.guardAggregates(t)
+	t, _, err := a.guardAggregates(t) // every aggregate and list over a partitioned resource reads the list of the request itself
 	if err != nil {
 		return t, err
 	}
 	col, root, ok, err := a.partitionOf(res)
-	if err != nil || !ok && !marked {
+	if err != nil || !ok {
 		return t, err
-	}
-	var in []json.RawMessage
-	if len(t.Inputs) > 0 {
-		if err := json.Unmarshal(t.Inputs, &in); err != nil {
-			return t, err
-		}
-	}
-	// the generated list comes first: the author's inputs (their aggregates are guarded by it) read it
-	in = append([]json.RawMessage{a.entitledList()}, in...)
-	raw, err := json.Marshal(in)
-	if err != nil {
-		return t, err
-	}
-	t.Inputs = raw
-	if !ok { // a table of a resource the row does not judge, that reads a partitioned one
-		t.Rows = append([]Row{stopRow}, t.Rows...)
-		return t, nil
 	}
 	// the column of the record against the one list of the request: the row is one atom and reads no input
 	t.Rows = append(slices.Clone(t.Rows), Row{Key: PartitionRow, When: columnWhen(col, root), Then: Then{Effect: deny}})
-	if marked {
-		t.Rows = append([]Row{stopRow}, t.Rows...)
-	}
 	return t, nil
-}
-
-// StopRow is the key of the row a table gets first when it reads an aggregate or a list of a partitioned resource: the actor's chain is
-// longer than itself (an agent acting for persons), and no aggregate answers for a chain of persons, so the request is refused on the
-// request alone, before any row is read.
-const StopRow = "z0-partition-aggregate"
-
-var stopRow = Row{Key: StopRow, Then: Then{Effect: deny}, When: json.RawMessage(`{"all":[{"field":"$actor.present","eq":true},{"field":"$actor.chain_len","ne":1}]}`)}
-
-// entitledList is the one list of the entitlement, the input z0_entitled: the partitions of the live rows of the actor; a row with no user is
-// inert. Every guarded aggregate reads this list.
-func (a App) entitledList() json.RawMessage {
-	er := a.Resources[a.Entitlement.Resource]
-	uf, _ := er.Member(a.Entitlement.User)
-	rf, _ := er.Member(a.Entitlement.Root)
-	return json.RawMessage(fmt.Sprintf(
-		`{"name":%q,"value":{"values":{"resource":%q,"field":%q,"where":{"all":[{"field":%q,"ne":null},{"field":%q,"eq":{"ref":"$actor.id"}}]}}}}`,
-		entitledInput, er.Name, rf.Name, uf.Name, uf.Name))
 }
 
 // guardAggregates is t with every aggregate and every list over a partitioned resource kept to the entitled view: its where becomes
@@ -194,15 +154,13 @@ func (g *guarder) guard(v *condition.Value) {
 	v.Where = &condition.Node{Atom: condition.Atom{Op: model.All}, Subs: subs}
 }
 
-// entitledAt is the conditions that the column col of a row is a partition the request is entitled to: not NULL; in the entitled list when
-// there is an actor; the bound partition when there is a bound; and not a request with neither (no entitlement). Each is an any whose
-// first member is the request alone, so they fold per request and a NULL column never makes the answer of another partition undetermined.
+// entitledAt is the conditions that the column col of a row is a partition the request may enter: not NULL, and in the list of the request
+// (the meet of the chain with the bound). The NOT NULL comes first, so a NULL column of another partition is FALSE and never makes the
+// answer undetermined. A request with no list makes the second NULL: the aggregate counts nothing it can answer for.
 func entitledAt(col string) []string {
 	return []string{
 		fmt.Sprintf(`{"field":%q,"ne":null}`, col),
-		fmt.Sprintf(`{"any":[{"field":"$actor.present","eq":false},{"field":%q,"in":{"ref":"$input.%s"}}]}`, col, entitledInput),
-		fmt.Sprintf(`{"any":[{"field":"$request.z0_bound_set","eq":false},{"field":%q,"eq":{"ref":"$request.z0_bound"}}]}`, col),
-		`{"any":[{"field":"$actor.present","eq":true},{"field":"$request.z0_bound_set","eq":true}]}`,
+		fmt.Sprintf(`{"field":%q,"in":{"ref":%q}}`, col, listRef),
 	}
 }
 
@@ -238,20 +196,9 @@ func (g *guarder) guardOf(name string) ([]condition.Node, bool) {
 	return conds, true
 }
 
-// guardValueTable is the inputs of a value table with its aggregates guarded, as a permission table's are, and the list first; marked says
-// it reads a partitioned resource. A value table has no row to add: the evaluate refuses a chain that is longer than the actor itself.
-func (a App) guardValueTable(t Table) (_ Table, marked bool, err error) {
-	t, marked, err = a.guardAggregates(t)
-	if err != nil || !marked {
-		return t, false, err
-	}
-	var in []json.RawMessage
-	if err = json.Unmarshal(t.Inputs, &in); err != nil {
-		return t, false, err
-	}
-	t.Inputs, err = json.Marshal(append([]json.RawMessage{a.entitledList()}, in...))
-	return t, true, err
-}
+// guardValueTable is the inputs of a value table with its aggregates guarded, as a permission table's are; marked says it reads a
+// partitioned resource, so it needs the list of the request.
+func (a App) guardValueTable(t Table) (_ Table, marked bool, err error) { return a.guardAggregates(t) }
 
 // listRef is the list of the partitions the request may enter, which core binds for every request (the meet of the chain, with the bound).
 const listRef = "$request.z0_partitions"

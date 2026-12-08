@@ -100,18 +100,20 @@ func TestValuesAndPathStayInside(t *testing.T) {
 	})
 }
 
-// An agent for a person has no aggregate over a partitioned resource: the table is refused before any row is read. A person, and an agent
-// with no one behind it, read as before.
-func TestAnAgentViaAPersonGetsNoAggregateOnTheWire(t *testing.T) {
+// An agent acting for a person counts the meet: what the agent and the person both hold, firm A of lan (2 invoices, 21), whatever the agent
+// alone could enter (mai holds A and B: 5). An agent with no one behind it counts its own view.
+func TestAnAgentViaAPersonCountsOnlyTheMeet(t *testing.T) {
 	aggEach(t, func(t *testing.T, w *aggWorld) {
-		w.putAllowWhen(`{"name":"n","value":{"count":{"resource":"invoice"}}}`, `{"field":"$input.n","gte":0}`)
 		viaLan, alone := "agent."+w.mai+"."+w.lan, "agent."+w.mai+"."
 		for _, c := range []struct {
 			who, tok string
-			want     bool
-		}{{"mai", w.mai, true}, {"lan", w.lan, true}, {"zed", w.zed, true}, {"an agent for lan", viaLan, false}, {"an agent for no one", alone, true}} {
-			if got := w.gets(c.tok); got != c.want {
-				t.Errorf("%s reads a currency with a count of the invoices: %v, want %v", c.who, got, c.want)
+			count    int
+		}{{"mai", w.mai, 5}, {"lan", w.lan, 2}, {"zed", w.zed, 0}, {"an agent for lan", viaLan, 2}, {"an agent for no one", alone, 5}} {
+			for k := range 6 {
+				w.putAllowWhen(`{"name":"n","value":{"count":{"resource":"invoice"}}}`, fmt.Sprintf(`{"field":"$input.n","eq":%d}`, k))
+				if got := w.gets(c.tok); got != (k == c.count) {
+					t.Errorf("%s: the count of the invoices is %d for the table that asks %d: allowed %v", c.who, c.count, k, got)
+				}
 			}
 		}
 	})
