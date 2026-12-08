@@ -321,16 +321,12 @@ CREATE TABLE "ui_themes" (
   "name" text NOT NULL,
   "tokens" jsonb NOT NULL,
   "warnings" jsonb NOT NULL,
-  "author_kind" text NOT NULL,
-  "author_via" text NOT NULL,
   PRIMARY KEY ("id")
 );
 
 CREATE INDEX "ui_themes_created_at_id_idx" ON "ui_themes" ("created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "ui_themes_updated_at_id_idx" ON "ui_themes" ("updated_at", "id") WHERE (deleted_at IS NULL);
-
-CREATE INDEX "ui_themes_author_kind_created_at_id_idx" ON "ui_themes" ("author_kind", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE TABLE "ui_appearances" (
   "id" uuid NOT NULL,

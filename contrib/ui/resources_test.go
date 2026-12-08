@@ -22,6 +22,7 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/ui"
+	"github.com/agentum-cloud/z0/contrib/ui/theme"
 )
 
 const aud = "https://api.test"
@@ -85,10 +86,17 @@ func each(t *testing.T, f func(t *testing.T, e *env)) {
 	}
 }
 
-func newEnv(t *testing.T, store string) *env {
+func newEnv(t *testing.T, store string) *env { return newEnvWith(t, store, ui.UITheme{}) }
+
+// newEnvWith is newEnv for an application whose theme type carries its own Base.
+func newEnvWith(t *testing.T, store string, th ui.UITheme) *env {
 	t.Helper()
 	heard := &events{}
-	opts := append(ui.Options(),
+	base, err := ui.Options(th)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := append(base,
 		z0.WithSeed(ui.Seed()),
 		z0.WithAuth(aud, verify, "https://idp.test"),
 		z0.WithHandler(z0.Handler{
@@ -104,7 +112,7 @@ func newEnv(t *testing.T, store string) *env {
 	} else {
 		newPG(t)
 	}
-	app, err := z0.New([]z0.Interface{ui.UITheme{}, ui.UIAppearance{}}, opts...)
+	app, err := z0.New([]z0.Interface{th, ui.UIAppearance{}}, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +222,7 @@ func (e *env) count(path string) int {
 	e.t.Helper()
 	code, body, _ := e.call("GET", path, "person", nil, "")
 	var page struct {
-		Items []json.RawMessage `json:"_items"`
+		Items []json.RawMessage `json:"items"`
 	}
 	if code != 200 || json.Unmarshal([]byte(body), &page) != nil {
 		e.t.Fatalf("list %s: %d %s", path, code, body)
@@ -377,12 +385,13 @@ func TestAWarningUnderAAIsWrittenToTheRecordAndNoClientSetsIt(t *testing.T) {
 		if !strings.Contains(clean, `"warnings":[]`) {
 			t.Errorf("a theme that changes nothing: %s", clean)
 		}
-		// the fields the module keeps are not the client's
-		for _, field := range []string{"warnings", "author_kind", "author_via"} {
-			c, b, _ := e.call("POST", "/ui_themes", "person", map[string]any{"name": "x", "tokens": map[string]any{}, field: "x"}, "")
-			if c != 400 {
-				t.Errorf("a body that names %s: %d %s", field, c, b)
-			}
+		// the field the module keeps is not the client's
+		if c, b, _ := e.call("POST", "/ui_themes", "person", map[string]any{"name": "x", "tokens": map[string]any{}, "warnings": []any{}}, ""); c != 400 {
+			t.Errorf("a body that names warnings: %d %s", c, b)
+		}
+		// the kind core stamps is not the client's either: a person who names `agent` is recorded as a person
+		if c, b, _ := e.call("POST", "/ui_themes", "person", map[string]any{"name": "x", "tokens": map[string]any{}, "created_kind": "agent"}, ""); c != 201 || !strings.Contains(b, `"created_kind":"person"`) {
+			t.Errorf("a body that names created_kind: %d %s", c, b)
 		}
 	})
 }
@@ -486,8 +495,11 @@ func TestThePointerRollsBackResetsAndKeepsTheThemeInUse(t *testing.T) {
 			t.Errorf("delete the theme not in force: %d %s", c, body)
 		}
 		// a pointer to a theme that is gone
-		if c, _, _ := e.call("PATCH", "/ui_appearances/"+ptr.ID, "person", map[string]any{"theme_id": b}, mustTag(e, ptr.ID)); c != 400 && c != 404 && c != 422 {
-			t.Errorf("point at a deleted theme: %d", c)
+		if c, body, _ := e.call("PATCH", "/ui_appearances/"+ptr.ID, "person", map[string]any{"theme_id": b}, mustTag(e, ptr.ID)); c != 400 || !strings.Contains(body, "unknown_reference") {
+			t.Errorf("point at a deleted theme: %d %s", c, body)
+		}
+		if _, body, _ := e.call("GET", "/ui_appearances/"+ptr.ID, "person", nil, ""); !strings.Contains(body, `"theme_id":"`+a+`"`) {
+			t.Errorf("the pointer moved to a deleted theme: %s", body)
 		}
 		// reset: delete the pointer; then the theme can go and a new pointer can be made
 		if c, body, _ := e.call("DELETE", "/ui_appearances/"+ptr.ID, "person", nil, mustTag(e, ptr.ID)); c != 204 {
@@ -515,7 +527,7 @@ func TestAnAgentSavesAThemeAndPointsAtItUnderTheSameGuardsAndTheKindIsRecorded(t
 	each(t, func(t *testing.T, e *env) {
 		id := e.mustSave("agent", "by the agent", communityLike["hex"])
 		_, body, _ := e.call("GET", "/ui_themes/"+id, "person", nil, "")
-		if !strings.Contains(body, `"author_kind":"agent"`) || !strings.Contains(body, `"author_via":"key-1"`) {
+		if !strings.Contains(body, `"created_kind":"agent"`) || !strings.Contains(body, `"created_via":"key-1"`) {
 			t.Errorf("the record does not say who: %s", body)
 		}
 		// the outbox row: the actor, and the kind and the agent as the handler's Match tags them
@@ -531,12 +543,20 @@ func TestAnAgentSavesAThemeAndPointsAtItUnderTheSameGuardsAndTheKindIsRecorded(t
 		}
 		// the agent writes the pointer, the record says the kind
 		code, body, _ := e.call("POST", "/ui_appearances", "agent", map[string]any{"theme_id": id}, "")
-		if code != 201 || !strings.Contains(body, `"set_kind":"agent"`) {
+		if code != 201 || !strings.Contains(body, `"set_kind":"agent"`) || !strings.Contains(body, `"created_kind":"agent"`) || !strings.Contains(body, `"set_via":"key-1"`) {
 			t.Errorf("the agent points: %d %s", code, body)
+		}
+		// a person moves the pointer: the kind of the last writer is the person's (the record keeps who created it)
+		var ptr struct{ ID string }
+		_ = json.Unmarshal([]byte(body), &ptr)
+		other := e.mustSave("person", "other", map[string]any{})
+		_, _, h := e.call("GET", "/ui_appearances/"+ptr.ID, "person", nil, "")
+		if c, b, _ := e.call("PATCH", "/ui_appearances/"+ptr.ID, "person", map[string]any{"theme_id": other}, h.Get("ETag")); c != 200 || !strings.Contains(b, `"set_kind":"person"`) || !strings.Contains(b, `"created_kind":"agent"`) {
+			t.Errorf("a person moves the pointer: %d %s", c, b)
 		}
 		// the person's own write says person, with no agent
 		pid := e.mustSave("person", "by a person", map[string]any{})
-		if _, b, _ := e.call("GET", "/ui_themes/"+pid, "person", nil, ""); !strings.Contains(b, `"author_kind":"person"`) || !strings.Contains(b, `"author_via":""`) {
+		if _, b, _ := e.call("GET", "/ui_themes/"+pid, "person", nil, ""); !strings.Contains(b, `"created_kind":"person"`) || strings.Contains(b, `"created_via":"key`) {
 			t.Errorf("the person's record: %s", b)
 		}
 		// the same guards: an agent's hostile theme and a theme under the floor are refused as a person's are
@@ -598,10 +618,51 @@ func TestAThemeNeverChanges(t *testing.T) {
 
 func TestTheOpenAPIAndTheCatalogueCarryTheTwoResources(t *testing.T) {
 	e := newEnv(t, "memory")
-	_, doc, _ := e.call("GET", "/openapi.json", "", nil, "")
-	for _, want := range []string{"/ui_themes", "/ui_appearances", "warnings", "author_kind"} {
+	_, doc, _ := e.call("GET", "/openapi.json", "person", nil, "")
+	for _, want := range []string{"/ui_themes", "/ui_appearances", "warnings", "set_kind", "created_kind"} {
 		if !strings.Contains(doc, want) {
 			t.Errorf("openapi.json lacks %s", want)
 		}
+	}
+}
+
+// The base theme the application writes in code is checked when the application is built, by the grammar and the floor a stored theme meets.
+func TestABadBaseThemeIsAnErrorWhenTheModuleIsBuilt(t *testing.T) {
+	for name, th := range map[string]ui.UITheme{
+		"an injection in a colour":      {Base: theme.Theme{Light: theme.Tokens{"primary": injections[0]}}},
+		"a font that is not hosted":     {Base: theme.Theme{Shared: theme.Tokens{"font-sans": "Evil, sans-serif"}}},
+		"text the colour of the ground": {Base: theme.Theme{Light: theme.Tokens{"foreground": "#ffffff", "background": "#ffffff"}}},
+	} {
+		if opts, err := ui.Options(th); err == nil || opts != nil {
+			t.Errorf("%s: %v %v", name, opts, err)
+		}
+	}
+	if _, err := ui.Options(ui.UITheme{Base: theme.Theme{Shared: theme.Tokens{"font-sans": "Evil, sans-serif"}}, Fonts: []string{"Evil"}}); err != nil {
+		t.Errorf("a font the application hosts: %v", err)
+	}
+	if _, err := ui.Options(ui.UITheme{}); err != nil {
+		t.Errorf("no base: %v", err)
+	}
+}
+
+// The floor is read on the merge over the application's own tokens: a Base with a near black ground and light text, and a stored theme whose
+// text is the colour of that ground. Over the default alone (a white ground) that text is readable, so only the merge refuses it.
+func TestTheFloorIsReadOverTheBaseTheTypeCarries(t *testing.T) {
+	const ink, paper = "#101010", "#f5f5f5"
+	base := ui.UITheme{Base: theme.Theme{Light: theme.Tokens{
+		"background": ink, "foreground": paper, "card": ink, "card-foreground": paper, "popover": ink, "popover-foreground": paper,
+		"primary": paper, "primary-foreground": ink, "ring": paper, "destructive": "#d00000",
+	}}}
+	for _, store := range stores {
+		t.Run(store, func(t *testing.T) {
+			e := newEnvWith(t, store, base)
+			if code, body, _ := e.save("person", "same as the base", map[string]any{}); code != 201 {
+				t.Errorf("a theme that changes nothing: %d %s", code, body)
+			}
+			code, body, _ := e.save("person", "ink on ink", map[string]any{"light": map[string]any{"foreground": ink}})
+			if code != 422 || !strings.Contains(body, "light mode: foreground on background is 1.00:1") {
+				t.Errorf("text the colour of the base's ground: %d %s", code, body)
+			}
+		})
 	}
 }

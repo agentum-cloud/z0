@@ -47,15 +47,14 @@ func (UITheme) Fields() []z0.Field {
 		z0.String("name").MaxLen(80).Title().Comment("What the theme is called."),
 		z0.JSON("tokens").Comment("The tokens the theme changes: an object with light, dark and shared, each a map from a token name to its value. A token not named takes the application's value, then z0's. A value is checked against a closed grammar and answered in its normal form."),
 		z0.JSON("warnings").HookSet().Comment("The pairs of the merged theme under WCAG AA (mode, token, on, ratio). Kept by the module; a client never sets it."),
-		z0.Enum("author_kind").Values(kinds...).HookSet().Filter().Comment("The kind of caller that saved the theme: person, agent, service or unknown. Kept by the module; a client never sets it."),
-		z0.String("author_via").MaxLen(255).HookSet().Comment("The agent that saved the theme for the author, empty when none. Kept by the module; a client never sets it."),
 	}
 }
 
-// kinds are the values of a kind of caller as the two resources record it.
+// kinds are the values of a kind of caller as the pointer records it.
 var kinds = []string{"person", "agent", "service", "unknown"}
 
-// author is who the write is made by: the kind of the caller (unknown when z0 does not know) and the agent behind it.
+// author is who writes the pointer: the kind of the caller (unknown when z0 does not know) and the agent behind it. The theme needs no such
+// field: core records created_kind and created_via on every record.
 func author(req z0.Request) (kind, via string) {
 	if k := string(req.Kind); slices.Contains(kinds, k) {
 		return k, req.Via
@@ -84,8 +83,27 @@ func (UIAppearance) Edges() []z0.Edge {
 	return []z0.Edge{z0.To("theme", UITheme{})}
 }
 
-// Options is what an application gives z0.Run next to the schemas: it names the scope of [Seed] to the policy.
-func Options() []z0.Option { return []z0.Option{z0.WithDecisionTables(nil, Scope)} }
+// Options is what an application gives z0.Run next to the schemas: it names the scope of [Seed] to the policy. t is the UITheme the application
+// lists in its schemas: its Base (the application's own tokens, written in code) is checked here, once, by the same grammar and contrast floor
+// the Hook applies to a stored theme, so a bad Base is an error when the application is built and not a refusal of every later write.
+func Options(t UITheme) ([]z0.Option, error) {
+	clean, problems := theme.Check(t.Base, t.Fonts...)
+	var errs []error
+	for _, p := range problems {
+		errs = append(errs, fmt.Errorf("ui: the base theme %s: %s", p.Path, p.Reason))
+	}
+	if len(errs) == 0 {
+		for _, f := range theme.Contrast(theme.Merge(theme.Theme{}, clean, theme.Default())) {
+			if f.Level == theme.Refuse {
+				errs = append(errs, fmt.Errorf("ui: the base theme: %s", describe(f)))
+			}
+		}
+	}
+	if err := errors.Join(errs...); err != nil {
+		return nil, err
+	}
+	return []z0.Option{z0.WithDecisionTables(nil, Scope)}, nil
+}
 
 //go:embed seed.json
 var seed []byte
@@ -131,7 +149,6 @@ func (t UITheme) Hook() z0.Hook {
 			warns = []any{}
 		}
 		rec["tokens"], rec["warnings"] = encode(clean), warns
-		rec["author_kind"], rec["author_via"] = author(req)
 		return nil
 	}
 }

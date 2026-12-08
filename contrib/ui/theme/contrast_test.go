@@ -200,3 +200,22 @@ func TestThePresetsKeepTheirClaimsOfContrast(t *testing.T) {
 		}
 	}
 }
+
+// A finding says the ratio it had to reach: the floor of a refusal, WCAG AA of a warning, and for a pair that is no pair of the rule, 0.
+func TestFindingNeed(t *testing.T) {
+	for _, c := range []struct {
+		f    Finding
+		want float64
+	}{
+		{Finding{Token: "foreground", On: "background", Level: Refuse}, 3},
+		{Finding{Token: "foreground", On: "background", Level: Warn}, 4.5},
+		{Finding{Token: "ring", On: "background", Level: Refuse}, 2},
+		{Finding{Token: "ring", On: "background", Level: Warn}, 3},
+		{Finding{Token: "input", On: "background", Level: Warn}, 3},
+		{Finding{Token: "primary", On: "card", Level: Warn}, 0},
+	} {
+		if got := c.f.Need(); got != c.want {
+			t.Errorf("%+v: Need %v, want %v", c.f, got, c.want)
+		}
+	}
+}
