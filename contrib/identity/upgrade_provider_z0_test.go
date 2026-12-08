@@ -45,6 +45,18 @@ func TestTheProviderMigrationsKeepTheLiveTokensOfTheOldSchema(t *testing.T) {
 		t.Fatalf("New with no id_token_alg column: %v", err)
 	}
 	r.exec(t, `ALTER TABLE public.oauth_clients ADD COLUMN id_token_alg text NULL, ADD COLUMN post_logout_redirect_uris jsonb NULL`) // what z0 migrate diff writes for the new members of OAuthClient
+	// the trigger function of the file 20261204000000 still ends the grants of a deleted client in SQL: no row of the application judges that
+	const clientFile = "20261221000000_identity_client_deleted_tokens.sql"
+	if _, err := identity.New(ctx, r.pool, identity.Config{Prefix: "/auth", Resource: resource, Issuer: "https://id.example.com"}, identity.WithKeyEncryptionKey(bytes.Repeat([]byte{7}, 32))); err == nil || !strings.Contains(err.Error(), clientFile) {
+		t.Fatalf("New with the trigger of a client's delete that ends grants: %v, want a refusal naming %s", err, clientFile)
+	}
+	sql, err := fs.ReadFile(identity.Migrations(), clientFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.pool.Exec(ctx, string(sql)); err != nil {
+		t.Fatalf("%s: %v", clientFile, err)
+	}
 	m, err := identity.New(ctx, r.pool, identity.Config{Prefix: "/auth", Resource: resource, Issuer: "https://id.example.com"}, identity.WithKeyEncryptionKey(bytes.Repeat([]byte{7}, 32)))
 	if err != nil {
 		t.Fatalf("New after the files: %v", err)
