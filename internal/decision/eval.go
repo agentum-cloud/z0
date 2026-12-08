@@ -74,7 +74,8 @@ type Facts struct {
 	at                  time.Time
 	ids, writers        []string
 	via                 []string // the chain of a present actor: known, empty when direct; NULL (unknown) when there is no actor
-	chainLen            int      // the distinct ids of the actor and, for an agent, its Via ([chainLen]); 0 (NULL) when there is no actor
+	chain               []string // $actor.chain: the members of the actor's chain that are ids ([chainOf])
+	chainLen            int      // $actor.chain_len: the distinct members of the chain, ids or not; 0 (NULL) when there is no actor
 	bound               string   // the one partition the request is bound to by core, "" for none (never set from a request: P4a)
 	token               string   // "" is NULL: no token, or a kind outside TokenKinds
 	scopes              []string // known when held
@@ -91,7 +92,7 @@ func FactsOf(req model.Request, cr Credential) Facts {
 	if f.present && req.Via != "" {
 		f.via = model.ViaIDs(req.Via)
 	}
-	f.chainLen = chainLen(req)
+	f.chain, f.chainLen = chainOf(req)
 	if cr.Held && slices.Contains(TokenKinds, cr.Kind) {
 		f.token = cr.Kind
 	}
@@ -158,7 +159,7 @@ func (f Facts) env(res model.Resource) condition.Env {
 	}
 	set(actor, "id", f.actor)
 	if f.chainLen > 0 {
-		actor["chain_len"] = int64(f.chainLen)
+		actor["chain_len"], actor["chain"] = int64(f.chainLen), f.chain
 	}
 	request["z0_bound_set"] = f.bound != "" // known: false for a request core bound to no partition
 	set(request, "z0_bound", f.bound)
@@ -193,7 +194,7 @@ func (f Facts) env(res model.Resource) condition.Env {
 		"old":             {Fields: FieldsOf(res), Rec: f.old},
 		"new":             {Fields: FieldsOf(res), Rec: f.new},
 		"actor": {Rec: actor, Fields: []condition.Field{field("id", "string"), field("present", "bool"), field("direct", "bool"), field("via", "[]string"),
-			field("writer", "string"), field("writer_via", "string"), field("chain_len", "int")}},
+			field("writer", "string"), field("writer_via", "string"), field("chain_len", "int"), field("chain", "[]"+model.Types[model.Ref].Name)}},
 		"request": {Rec: request, Fields: []condition.Field{field("action", "string"), field("kind", "string"), field("anonymous", "bool"), field("internal", "bool"),
 			field("handler", "string"), field(handlerRef, "string"), field("token", "string"), field("at", "time"), field("scopes", "[]string"),
 			field("writers", "[]string"), field("amr", "[]string"), field("auth_age", "int"), field("z0_bound", model.Types[model.Ref].Name), field("z0_bound_set", "bool")}},

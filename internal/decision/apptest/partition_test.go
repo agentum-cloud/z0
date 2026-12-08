@@ -130,6 +130,17 @@ func (w *ptWorld) listed(tok, path string) []string {
 
 func sortedIDs(ids ...string) []string { slices.Sort(ids); return ids }
 
+// viaAlso makes every request to the invoices act through the ids too, as a chain of accounts made by z0 itself does (a token's Via holds
+// one id).
+func (w *ptWorld) viaAlso(ids ...string) {
+	w.Spy("invoice", func(next model.Rule) model.Rule {
+		return func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
+			req.Via = model.Chain(append([]string{req.Via}, ids...)...)
+			return next(ctx, rd, req)
+		}
+	})
+}
+
 func TestGetOfAnotherPartitionIs404(t *testing.T) {
 	ptEach(t, func(t *testing.T, w *ptWorld) {
 		for _, c := range []struct {
@@ -326,16 +337,20 @@ func TestThePartitionRowAgreesWithTheReference(t *testing.T) {
 					if err != nil {
 						return model.Deny(), fmt.Errorf("eval: %v", err)
 					}
-					eval[req.Actor+"/"+req.Old["id"].(string)] = a.Allow
+					eval[req.Actor+"."+req.Via+"/"+req.Old["id"].(string)] = a.Allow // the token of an agent is agent.<actor>.<via>, a person's the actor
 				}
 				return next(ctx, rd, req)
 			}
 		})
-		for _, tok := range []string{w.lan, w.mai, w.bea, w.zed} {
+		for _, tok := range []string{w.lan, w.mai, w.bea, w.zed, "agent." + w.mai + "." + w.lan, "agent." + w.lan + "." + w.mai, "agent." + w.bea + "." + w.mai, "agent.cli." + w.mai} {
 			for _, inv := range []string{w.invA, w.invB} {
 				_, _, hdr := w.Do(w.mai, "GET", "/invoices/"+inv, "")
 				code := w.status(tok, "PATCH", "/invoices/"+inv, `{"total":5}`, "If-Match", hdr.Get("ETag"))
-				if got, ok := eval[tok+"/"+inv]; ok && got != (code == 200) {
+				key := strings.TrimPrefix(tok, "agent.")
+				if key == tok {
+					key += "."
+				}
+				if got, ok := eval[key+"/"+inv]; ok && got != (code == 200) {
 					t.Errorf("%s patches %s: the plan answers %d, the reference %v", tok, inv, code, got)
 				} else if !ok && code != 404 {
 					t.Errorf("%s patches %s: %d, and the reference was never asked", tok, inv, code)
@@ -345,22 +360,84 @@ func TestThePartitionRowAgreesWithTheReference(t *testing.T) {
 	})
 }
 
-// An agent with its own account and no one behind it is judged by its own seats. An agent acting for persons has a chain longer than itself:
-// until the meet of the chain is read (the next phase) it is entitled to nothing, so it never sees more than a person of its chain would.
-func TestAnAgentActingForPersonsIsClosedUntilTheMeet(t *testing.T) {
+// An agent is entitled to what its own seats and the seats of every person it acts for hold together: the meet of its chain.
+func TestAnAgentViaLanHasTheMeet(t *testing.T) {
 	ptEach(t, func(t *testing.T, w *ptWorld) {
-		alone, viaLan := "agent."+w.mai+".", "agent."+w.mai+"."+w.lan
-		// the deny row fires on the request alone (the chain of the actor), so every read is the 403 of that row, as with no actor
 		for _, c := range []struct {
-			tok, id string
-			want    int
-		}{{alone, w.invA, 200}, {alone, w.invB, 200}, {viaLan, w.invA, 403}, {viaLan, w.invB, 403}} {
+			name, tok, id string
+			want          int
+		}{
+			{"alone, no one behind it: its own seats", "agent." + w.mai + ".", w.invB, 200},
+			{"both hold A", "agent." + w.mai + "." + w.lan, w.invA, 200},
+			{"the agent holds B, the person does not", "agent." + w.mai + "." + w.lan, w.invB, 404},
+			{"the person holds B, the agent does not", "agent." + w.lan + "." + w.mai, w.invB, 404},
+			{"the person holds A, the agent does not", "agent." + w.bea + "." + w.lan, w.invA, 404},
+			{"the same account twice is one", "agent." + w.mai + "." + w.mai, w.invB, 200},
+			{"a person with no seat", "agent." + w.mai + "." + w.zed, w.invA, 404},
+		} {
 			if got := w.status(c.tok, "GET", "/invoices/"+c.id, ""); got != c.want {
-				t.Errorf("%s gets %s: %d, want %d", c.tok, c.id, got, c.want)
+				t.Errorf("%s: %d, want %d", c.name, got, c.want)
 			}
 		}
-		if got := w.status(viaLan, "GET", "/invoices", ""); got != 403 {
-			t.Errorf("mai for lan lists: %d, want 403", got)
+		viaLan := "agent." + w.mai + "." + w.lan
+		if got := w.listed(viaLan, "/invoices"); !slices.Equal(got, []string{w.invA}) {
+			t.Errorf("mai for lan lists %v, want only %s", got, w.invA)
+		}
+		if got := w.status(viaLan, "POST", "/invoices", fmt.Sprintf(`{"total":1,"firm_id":%q}`, w.B)); got != 403 {
+			t.Errorf("mai for lan creates in B: %d, want 403", got)
+		}
+		if got := w.status(viaLan, "POST", "/invoices", fmt.Sprintf(`{"total":1,"firm_id":%q}`, w.A)); got != 201 {
+			t.Errorf("mai for lan creates in A: %d, want 201", got)
+		}
+	})
+}
+
+// A Via of several persons: the agent is entitled to a firm only when every one of them is.
+func TestAViaOfTwoPersonsNeedsAll(t *testing.T) {
+	ptEach(t, func(t *testing.T, w *ptWorld) {
+		kim := w.create(worldOwner, "/people", `{"name":"kim"}`)
+		w.seat(kim, w.A)
+		w.seat(kim, w.B)
+		for _, c := range []struct {
+			via     []string
+			a, b    int
+			comment string
+		}{
+			{[]string{w.mai}, 200, 200, "one person who holds both"},
+			{[]string{w.mai, w.lan}, 200, 404, "lan holds A only"},
+			{[]string{w.mai, w.bea}, 404, 200, "bea holds B only"},
+			{[]string{w.lan, w.bea}, 404, 404, "no firm both hold"},
+			{[]string{w.mai, w.lan, w.bea}, 404, 404, "three persons"},
+			{[]string{w.mai, w.lan, "auth0-5f7c"}, 404, 404, "an outside subject is counted and holds nothing"},
+		} {
+			// a verifier's Via is one id (the admission refuses a chain): the chain of several is made by code of z0, which the spy plays
+			tok := "agent." + kim + "." + c.via[0]
+			w.viaAlso(c.via[1:]...)
+			for id, want := range map[string]int{w.invA: c.a, w.invB: c.b} {
+				if got := w.status(tok, "GET", "/invoices/"+id, ""); got != want {
+					t.Errorf("%s (%s) gets %s: %d, want %d", strings.Join(c.via, ","), c.comment, id, got, want)
+				}
+			}
+		}
+	})
+}
+
+// A member of the chain that is no id (an actor named cli, a subject of an outside issuer) holds no seat: it is left out of the list but
+// counted, so the agent is entitled to nothing, and never to more than the others hold.
+func TestAChainMemberThatIsNoIdFailsClosed(t *testing.T) {
+	ptEach(t, func(t *testing.T, w *ptWorld) {
+		for _, tok := range []string{"agent.cli." + w.mai, "agent.cli." + w.lan, "agent." + w.mai + ".cli", "agent." + w.lan + ".auth0-5f7c", "agent." + w.mai + ".google-oauth2-1"} {
+			for _, id := range []string{w.invA, w.invB} {
+				if got := w.status(tok, "GET", "/invoices/"+id, ""); got != 404 {
+					t.Errorf("%s gets %s: %d, want 404", tok, id, got)
+				}
+			}
+			if got := w.listed(tok, "/invoices"); len(got) != 0 {
+				t.Errorf("%s lists %v, want none", tok, got)
+			}
+		}
+		if got := w.status("service.cli."+w.lan, "GET", "/invoices/"+w.invA, ""); got != 404 {
+			t.Errorf("a service named cli: %d, want 404", got)
 		}
 	})
 }
