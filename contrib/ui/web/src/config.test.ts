@@ -50,6 +50,24 @@ describe('parseConfig', () => {
   it('refuses text that is not an object', () => {
     for (const bad of ['', 'nope', '[]', 'null', '1']) expect(() => parseConfig(bad), bad).toThrow(ConfigError)
   })
+
+  it('keeps its maps free of Object.prototype: a name the document does not have is absent, one it has is kept', () => {
+    const config = parseConfig(
+      changed((c) => {
+        c['labels'] = JSON.parse('{"constructor":"C","__proto__":"P"}') as unknown
+        c['resources'] = JSON.parse(JSON.stringify({ constructor: typed.resources.purchase_order })) as unknown
+      }),
+    )
+    expect(config.labels['constructor']).toBe('C')
+    expect(config.labels['__proto__']).toBe('P')
+    expect(config.resources['constructor']?.columns).toEqual(typed.resources.purchase_order.columns)
+    for (const name of ['toString', 'valueOf', 'hasOwnProperty']) {
+      expect(config.labels[name], name).toBeUndefined()
+      expect(config.resources[name], name).toBeUndefined()
+    }
+    const maps = [config.labels, config.resources, ...Object.values(parseConfig(source).resources).map((r) => r.widgets)]
+    for (const map of maps) expect(Object.getPrototypeOf(map)).toBeNull()
+  })
 })
 
 describe('readConfig', () => {

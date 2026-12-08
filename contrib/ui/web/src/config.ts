@@ -70,9 +70,16 @@ export class ConfigError extends Error {
   }
 }
 
+/** A map keyed by names the document chose: with no prototype, so `constructor` or `toString` is absent unless the document has it. */
+function table<T>(entries: Iterable<readonly [string, T]>): Record<string, T> {
+  const map = Object.create(null) as Record<string, T>
+  for (const [key, entry] of entries) map[key] = entry
+  return map
+}
+
 function object(value: unknown, at: string): Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new ConfigError(at, 'an object')
-  return Object.fromEntries(Object.entries(value))
+  return table(Object.entries(value))
 }
 
 function list<T>(value: unknown, at: string, item: (element: unknown, at: string) => T): T[] {
@@ -95,7 +102,7 @@ function texts(value: unknown, at: string): string[] {
 }
 
 function textMap(value: unknown, at: string): Record<string, string> {
-  return Object.fromEntries(Object.entries(object(value, at)).map(([key, entry]) => [key, text(entry, `${at}.${key}`)]))
+  return table(Object.entries(object(value, at)).map(([key, entry]) => [key, text(entry, `${at}.${key}`)] as const))
 }
 
 function group(value: unknown, at: string): GroupConfig {
@@ -161,7 +168,7 @@ export function parseConfig(source: string): UIConfig {
     prefix: text(o['prefix'], 'prefix'),
     api: text(o['api'], 'api'),
     assets: texts(o['assets'], 'assets'),
-    resources: Object.fromEntries(Object.entries(object(o['resources'], 'resources')).map(([name, entry]) => [name, resource(entry, `resources.${name}`)])),
+    resources: table(Object.entries(object(o['resources'], 'resources')).map(([name, entry]) => [name, resource(entry, `resources.${name}`)] as const)),
     menus: list(o['menus'], 'menus', menu),
     pages: list(o['pages'], 'pages', page),
     slots: list(o['slots'], 'slots', slot),
