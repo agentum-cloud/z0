@@ -1,0 +1,34 @@
+# The theme of the interface
+
+`contrib/ui` is a module of its own (`github.com/agentum-cloud/z0/contrib/ui`, Experimental, [stability](stability.md)). It gives an application the theme of its interface as two resources like any other: the API, OpenAPI, hypermedia, MCP, events and the permission table are the ones every resource has, so an agent uses the same endpoints as a person. The module writes no SQL and has no writer of its own: it declares two `z0.Schema` types and a Hook.
+
+```go
+th := ui.UITheme{Base: myTokens} // Base: the application's own tokens, in code (may be empty)
+opts, err := ui.Options(th)      // checks Base now; the error stops the build of the app
+if err != nil { /* ... */ }
+app, err := z0.New([]z0.Interface{th, ui.UIAppearance{}, /* the app's own */},
+	append(opts, z0.WithSeed(ui.Seed()), /* WithAuth, a store ... */)...)
+```
+
+## The resources
+
+| Resource | What it is |
+|---|---|
+| `ui_theme` (`/ui_themes`) | a name and `tokens`: an object `{light, dark, shared}`, each a map from a token name to its value. It holds only what it changes. Immutable: a change is a new theme. `warnings` is kept by the module. |
+| `ui_appearance` (`/ui_appearances`) | the pointer to the theme in force, an edge `theme` (`theme_id`). One live record for the application (the unique field `slot`: a second one is 409). `PATCH` moves it, and an older theme is the rollback; `DELETE` resets to the application's own theme and z0's default. The theme it names cannot be deleted (409 `referenced`). |
+
+A token is one of a closed set: the colours of a mode (the Design System's semantic pairs, the chart, the sidebar and the shadow colour) and the tokens both modes share (the radius, the letter spacing, four shadow lengths and the shadow opacity, three font stacks). The value is checked by a closed grammar and answered in its normal form: a colour is hex, `oklch()`, `hsl()` or `rgb()` (a bare `0 0 0` triple and a hex without `#` are normalised); a length and a number have their own forms; a font stack names Inter, JetBrains Mono, the system families of the default and the families the application hosts (`UITheme.Fonts`). Anything else, and every form that would end a declaration or open a rule (`};`, `@import`, `url(`, a comment), is a 422 `hook_refused` naming the member. A value is never copied into a stylesheet: the grammar parses it and the output is built again from what was parsed. The shape is limited too: the groups `light`, `dark` and `shared`, at most 50 tokens in each, at most 16 KiB.
+
+## The contrast floor
+
+The Hook merges the stored tokens over the application's `Base`, then over z0's default, and reads the contrast of the result, mode by mode, never of the stored part alone. Text under 3:1 on its surface, and the primary, the destructive colour and the focus ring under 2:1 on the background, are refused (422, code `below_floor`, the detail names the pair and both ratios). A pair under WCAG AA (4.5:1 for text, 3:1 for the others) is accepted and written to `warnings` (mode, token, on, ratio, need).
+
+## Who may write
+
+`ui.Seed()` is the first permission table of both resources, and `ui.Options` names its scope `ui:theme`. A signed-in caller reads. A person or an agent that holds `ui:theme` creates a theme and writes the pointer, under the same guards: there is no "a person applies" step. Only a person that holds the scope deletes a theme. An application that wants other rows writes its own tables and does not give this seed.
+
+The record says who: every record has `created_kind` (`person`, `agent`, `service`, `unknown`) and `created_via` (the agent behind the caller). Core stamps no kind on a later write, so the pointer keeps its own `set_kind` and `set_via`, filled by its Hook at each write; this is the documented way until core records them. The outbox row carries the actor; a handler that wants the kind of the caller in the row selects it with `Handler.Match` (`Request.Kind`, `Request.Via`).
+
+## What the module does not do
+
+It does not serve a stylesheet, a screen or a cookie; those are other parts of the interface. It does not check that a theme is beautiful, only that it is safe and readable.

