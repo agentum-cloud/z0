@@ -26,7 +26,7 @@ type moduleMark struct {
 }
 
 // A Need is one kind of write a module makes: the start of the app refuses to run unless the table in force of Resource has a row that
-// admits Op for $request.handler = the module's name (Experimental).
+// admits Op for $request.handler = the module's name (Experimental). Op is a write operation or the name of a move of the resource.
 type Need struct {
 	Resource string
 	Op       Op
@@ -43,7 +43,8 @@ type Need struct {
 // PostgreSQL"), so such an app does not start.
 //
 // The name must match [a-z][a-z0-9_]* with at most 40 characters, differs from every [Handler]'s and every other module's (a second WithModule of
-// one name is refused by New and Run, exit 2), and is not the flow engine's own. A Need names a resource of the app and a write operation.
+// one name is refused by New and Run, exit 2), and is not the flow engine's own. A Need names a resource of the app and a write operation or the
+// name of a move the resource declares (the row asks a move by its name, as a client's POST of it is asked).
 func WithModule(name string, needs ...Need) (Module, Option) {
 	m := &moduleMark{name: name, needs: slices.Clone(needs)}
 	return Module{m}, func(c *config) { c.modules = append(c.modules, m) }
@@ -90,11 +91,14 @@ func (c config) moduleFault(rs []model.Resource) error {
 		}
 		seen[m.name] = true
 		for _, n := range m.needs {
+			i := slices.IndexFunc(rs, func(r model.Resource) bool { return r.Name == n.Resource })
 			switch {
-			case !slices.ContainsFunc(rs, func(r model.Resource) bool { return r.Name == n.Resource }):
+			case i < 0:
 				errs = append(errs, fmt.Errorf("WithModule %q: the Need names %q, which is no resource of the app", m.name, n.Resource))
 			case !slices.Contains([]Op{OpCreate, OpUpdate, OpPatch, OpDelete, OpRestore}, n.Op):
-				errs = append(errs, fmt.Errorf("WithModule %q: the Need of %q names the operation %q, which is not a write", m.name, n.Resource, n.Op))
+				if _, ok := rs[i].MoveByName(string(n.Op)); !ok {
+					errs = append(errs, fmt.Errorf("WithModule %q: the Need of %q names %q, which is neither a write operation nor a move of the resource", m.name, n.Resource, n.Op))
+				}
 			}
 		}
 	}

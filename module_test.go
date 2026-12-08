@@ -220,7 +220,7 @@ func TestAModuleNameIsRefusedWhenItWouldBeAmbiguous(t *testing.T) {
 		"bad":     {[]Option{bad}, "must match"},
 		"flow":    {[]Option{flow}, "flow engine's own"},
 		"no res":  {[]Option{noRes}, "no resource of the app"},
-		"no op":   {[]Option{noOp}, "not a write"},
+		"no op":   {[]Option{noOp}, "neither a write operation nor a move"},
 	} {
 		_, err := New([]Interface{ModNote{}}, append([]Option{InMemory()}, c.opts...)...)
 		if err == nil || !strings.Contains(err.Error(), c.want) {
