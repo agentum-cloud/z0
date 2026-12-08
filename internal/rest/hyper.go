@@ -164,6 +164,23 @@ func searchDocs(r model.Resource) []map[string]any {
 	return out
 }
 
+// searchFields is the fields of the search control for an actor whose rows show the fields of hidden on no record: no prefix parameter on
+// them (the list still answers one, an empty page, as it does for a field that is NULL everywhere).
+func (h resourceHandler) searchFields(hidden map[string]bool) []map[string]any {
+	if len(hidden) == 0 {
+		return h.searchDocs
+	}
+	out := make([]map[string]any, 0, len(h.searchDocs))
+	for _, d := range h.searchDocs {
+		name, _ := d["name"].(string)
+		if p := h.params[name]; p.Op == model.Prefix && hidden[p.Field] {
+			continue
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
 // pageLinks are the hrefs of a page of the list: its own, the first, and the next ("" on the last
 // page). The query of the request is kept, except for the cursor, which is the page's own.
 func (h resourceHandler) pageLinks(req *http.Request, next string) (self, first, nextHref string) {
@@ -223,7 +240,7 @@ func (h resourceHandler) collectionDoc(req *http.Request, recs []model.Record, e
 			c["type"] = t
 		}
 		if op.Result == model.ResultPage {
-			c["fields"] = h.searchDocs
+			c["fields"] = h.searchFields(emb.Hidden)
 		}
 		controls[controlName(op)] = c
 	}

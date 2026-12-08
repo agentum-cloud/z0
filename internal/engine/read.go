@@ -195,7 +195,7 @@ func ListExpand(ctx context.Context, s model.Store, r model.Resource, q model.Qu
 		if len(edges) > 0 {
 			emb, err = embed(ctx, tx, r, page, edges, p)
 		}
-		emb.Denied = p.result()
+		emb.Denied, emb.Hidden = p.result(), neverShown(r, shown)
 		return err
 	})
 	return

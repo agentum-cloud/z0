@@ -75,6 +75,21 @@ func shownWhere(r model.Resource, c model.Cond) []model.Where {
 	return w
 }
 
+// neverShown is the fields of shown whose condition core judges FALSE for every record (an Any of none, as shownWhere makes it): the field
+// is shown on no record, so a control does not offer a parameter on it.
+func neverShown(r model.Resource, shown map[string]model.Cond) map[string]bool {
+	var out map[string]bool
+	for name, c := range shown {
+		if w := shownWhere(r, c); len(w) == 1 && w[0].Cmp == model.Any && len(w[0].Sub) == 0 {
+			if out == nil {
+				out = map[string]bool{}
+			}
+			out[name] = true
+		}
+	}
+	return out
+}
+
 // maskQuery makes the client's filters of q and its sort read a masked field as empty (draft §6): a filter on a field of shown holds
 // only where the field is shown (every Cmp of a client's filter is NULL on an empty field, so it is the filter of the masked value),
 // and the sort value is NULL where it is hidden (Query.SortMask). The store returns the records masked (Query.Mask), so the cursor is

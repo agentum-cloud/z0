@@ -276,3 +276,38 @@ func normalizeIDs(body string) string {
 	b, _ := json.Marshal(p)
 	return string(b)
 }
+
+// TestPrefixControlOffersWhatIsShown: the search control of a list names a prefix parameter for a field some record shows to the person,
+// and none for a field their rows show on no record; the list still answers the parameter (200, an empty page) as before.
+func TestPrefixControlOffersWhatIsShown(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		names := func(rows []string) []string {
+			base, _ := mugs(t, mk, rows, []mug{{"shut", "ngu", 1}})
+			code, _, body := hdo(t, "GET", base, "", append(bearerOf("person"), "Accept", "application/vnd.z0+json")...)
+			var doc struct {
+				Controls struct {
+					Search struct{ Fields []struct{ Name string } }
+				} `json:"_controls"`
+			}
+			if err := json.Unmarshal([]byte(body), &doc); err != nil || code != 200 {
+				t.Fatalf("%d %s", code, body)
+			}
+			var out []string
+			for _, f := range doc.Controls.Search.Fields {
+				if strings.HasSuffix(f.Name, "_prefix") {
+					out = append(out, f.Name)
+				}
+			}
+			if p, _ := listMugs(t, base, "note_prefix=ngu"); len(p.Items) != 0 {
+				t.Errorf("a note the rows never show was found: %v", p.Items)
+			}
+			return sorted(out)
+		}
+		if got := names(openMugs); !slices.Equal(got, []string{"name_prefix", "note_prefix"}) {
+			t.Errorf("a note shown on some records: %v", got)
+		}
+		if got := names([]string{personCreates, mugReaders}); !slices.Equal(got, []string{"name_prefix"}) {
+			t.Errorf("a note shown on none: %v", got)
+		}
+	})
+}

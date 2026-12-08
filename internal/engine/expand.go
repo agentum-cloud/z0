@@ -15,11 +15,13 @@ import (
 // many of the first records of the read have every target read: a store stops a read at 8 MiB, so the targets of a page of large
 // ones are not all read, and the page ends before the first record whose target is not (at least one record is kept).
 //
-// Denied is what the probe found (see Offers) for the records of the read and for these targets.
+// Denied is what the probe found (see Offers) for the records of the read and for these targets. Hidden is the fields of a list the actor's
+// rows show on no record: the search control does not offer a prefix on them.
 type Embedded struct {
 	Targets map[string]map[string]model.Record
 	Rows    int
 	Denied  Denied
+	Hidden  map[string]bool
 }
 
 // embed reads the targets of edges for recs (at most model.MaxLimit records), in the transaction tx of the read. Each edge
