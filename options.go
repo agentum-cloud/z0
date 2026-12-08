@@ -422,6 +422,9 @@ func InMemory() Option { return func(c *config) { c.memory = true } }
 
 // check is every fault of the options that needs no environment and no store, in the order they are told: the one place that
 // refuses a wrong option, for every command that takes them (serve, mcp, ddl, migrate) and for [New]. A fault is a setup error (exit 2).
+// It returns the resources the start serves: rs itself, or, for an app that partitions, rs with the partition column added to each
+// partitioned resource ([model.AddPartitionEdges], run first so every later check, the migration, the documents and the judge read one
+// list). Every caller uses the returned list and never rs.
 func (c config) check(rs []model.Resource) ([]model.Resource, error) {
 	if ent := c.partitionEntitlement(); ent != nil { // the partition column, before anything reads the resources
 		rs = model.AddPartitionEdges(rs, ent)

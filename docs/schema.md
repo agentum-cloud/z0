@@ -558,6 +558,44 @@ A move may say what it is for: `z0.MoveTo(...).Comment("Mark the order as paid")
 
 How the status, the moves, the controls, anonymous reads, the retry and the outbox fit together is told in [lifecycle.md](lifecycle.md).
 
+### Partitions
+
+One database can serve several owners of data (companies, branches, tenants; this is not PostgreSQL's table partitioning), each person
+seeing only the partitions they are entitled to. It is Experimental and it is opt-in: an app that does not give the option behaves as
+before, with no added column and no changed constraint. The example is an app with a `Company` (the root), a `Membership` (a user
+may enter a company) and a `Currency` that every company shares:
+
+```text
+z0.Run(schema.All, z0.WithPartitioning(z0.Entitled("membership", "user", "company")))
+
+func (Currency) Global() bool { return true }
+```
+
+`Entitled(resource, user, rootEdge)` names the resource that holds who may enter which partition, its edge to the user and its edge to the
+root, here the edge `company` to `Company`. The root is the target of that edge: it declares nothing and its records are partitioned by
+their own id. The `Membership` resource and its user resource must be `Global()`, both edges required, and `z0.Unique("user", "company")`
+declared; the start (exit 2) names what is missing.
+
+- **Every other resource is partitioned**, unless its schema has the method `Global() bool` returning true (a currency, a country, a
+  user). A forgotten declaration means partitioned: fail closed, never open. `Global()` on the root is refused at start.
+- **The column.** z0 adds to each partitioned resource one required, `Immutable` edge to the root, named like the root edge of the
+  entitlement: `company` is the column `company_id`, indexed like every edge. A developer's own edge of that name to the root is that
+  column and no second one is made; it must be required and `Immutable`, or the start is refused. A field of the column's name that is
+  not an edge (`company_id` as a String) is refused too, the message naming the fix. Any other edge to the root (`partner`, a counterparty)
+  is an ordinary reference. A required edge to the root under another name only warns at start: "rename it, or it is an ordinary
+  reference". A record is never without a partition and never changes it. For now a create names the column in its body, as it names any
+  required edge; the judge refuses a partition the person is not entitled to.
+- **Unique means unique within the partition.** On a partitioned resource every `Unique()` field and `z0.Unique(...)` tuple gets the
+  column first, so two companies may both hold the invoice number `1001`, and the index is `invoices_company_id_number_key`. A value
+  that must be unique across the whole app (an external id a webhook looks up) belongs on a `Global()` resource.
+- **A Global resource may not name a partitioned one** (its edge to the root excepted): it would be a way round the partition. A
+  partitioned resource names a Global one freely.
+- **An Unstored resource** has no table. Partitioned, it gets a field `company_id` of the kind of an id, with no edge, no key and no
+  inbound link on the root; the record a module hands to `z0.Allowed` must hold it, and a record with no value or another company's is
+  refused. This field has no edge behind it, which is accepted.
+- **One dimension only.** There is one root and one column per resource. A document between two companies is two records, one per company,
+  linked by an edge ([relations.md](relations.md), "Tenancy through an edge").
+
 ## 3. Run
 
 `z0.Run(schema.All, options...)` is the whole program: it reads `os.Args`, runs a command and exits.

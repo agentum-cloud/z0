@@ -181,6 +181,12 @@ The `Enum` keeps the example short, but each new tenant is then a code change an
 resource, give each record an edge `z0.To("company", Company{}).Immutable()` and give its table a row on `company_id` (`in` a list of ids).
 An `in` takes at most 200 values: a user of more than 200 companies does not fit one row, so let your middleware set one company for each request.
 
+An app that serves many companies in one database can let z0 do this part: with `z0.WithPartitioning` z0 adds the required `Immutable` edge to
+the root to every resource, and the judge keeps each person to the companies they are entitled to ([schema.md](schema.md), "Partitions").
+A document between two companies (an intercompany invoice) is then one record in each company, linked by an edge to the root of its own
+company, and the two may name each other by an ordinary edge to the counterpart. A polymorphic
+reference (one field that names a record of any resource) has no key, so z0 cannot partition it: use one edge for each target.
+
 ## What z0 does not do, on purpose
 
 - **Nested routes** (`/customers/{id}/orders`): follow the link; a client that follows links never builds a URL, and a second URL space is one more thing to keep stable and to guard.

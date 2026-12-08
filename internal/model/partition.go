@@ -66,9 +66,11 @@ func rootOf(byName map[string]Resource, ent Entitlement) string {
 // AddPartitionEdges returns rs, linked, with the partition column of an app that partitions: every resource that says nothing and is
 // neither the root, the entitlement nor its user is partitioned, and gets one required Immutable edge to the root, named like the root
 // edge of the entitlement (the column company_id for the edge company), unless it declares an edge of that name already (that one is
-// the column; CheckPartition says what it must be). A partitioned Unstored resource has no table, so it gets a field of the column's
-// name, of the kind of an id and no edge. A field of the column's name that is no edge is left alone, and CheckPartition refuses it. It leaves rs alone, and
-// returns it as it is for an app with no entitlement or whose entitlement names no root.
+// the column; CheckPartition says what it must be). A partitioned Unstored resource has no table, so it gets the column as a field of
+// the kind of a reference to the root with no edge behind it (Link leaves it out of the inbound links of the root, and no key is
+// made): the judge compares it with the seats of the asker like a stored column, and nothing else reads it; this is accepted. A field
+// of the column's name that is no edge is left alone, and CheckPartition refuses it. It leaves rs alone, and returns it as it is for an
+// app with no entitlement or whose entitlement names no root.
 func AddPartitionEdges(rs []Resource, ent *Entitlement) []Resource {
 	if ent == nil {
 		return rs
