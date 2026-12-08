@@ -69,6 +69,15 @@
             {"field": "$request.kind", "eq": "person"},
             {"field": "id", "eq": {"ref": "$actor.id"}}
           ]}
+        },
+        {
+          "key": "operator-patches-user",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.action", "eq": "patch"},
+            {"field": "$request.kind", "eq": "person"},
+            {"field": "$actor.id", "eq": "cli"}
+          ]}
         }
       ]
     }

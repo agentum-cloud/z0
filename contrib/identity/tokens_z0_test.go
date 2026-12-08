@@ -628,7 +628,10 @@ func (SettingRow) Fields() []z0.Field {
 func TestStoredReuseGraceAboveTheCap(t *testing.T) {
 	for stored, revoked := range map[string]bool{"3600000": true, "61000": true, "60000": false} {
 		t.Run(stored, func(t *testing.T) {
-			r := newAppRig(t, nil, nil, seedOf(userTable, keyTable, noteTable, tableOf("oauth_client", "", seededClientRows))) // the rows of the operator's AddClient below
+			kek := make([]byte, 32)
+			_, _ = rand.Read(kek)
+			// a provider: its seed has the operator's rows for the AddClient below
+			r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, providerSeed(noteTable), identity.WithKeyEncryptionKey(kek))
 			ctx := context.Background()
 			if _, err := r.pool.Exec(ctx, `CREATE TABLE setting_rows (id uuid PRIMARY KEY, version bigint NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL,
 				created_by text, created_kind text, created_via text, updated_by text, deleted_at timestamptz, deleted_by text, key text NOT NULL, value text NOT NULL, status text NOT NULL);
