@@ -89,6 +89,52 @@ func TestTheBundleIsTheBuildOfTheSources(t *testing.T) {
 	}
 }
 
+// distSums is what web/scripts/source-hash.mjs writes to dist.sums: the SHA-256 of each file of the bundle, `<hex>  <path>` newline, in the
+// order of the paths, with no name that starts with . or _ (go:embed leaves those out).
+func distSums(fsys fs.FS) (string, error) {
+	var lines []string
+	err := fs.WalkDir(fsys, ".", func(name string, d fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return err
+		case name != "." && (strings.HasPrefix(d.Name(), ".") || strings.HasPrefix(d.Name(), "_")):
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+		case !d.IsDir():
+			b, err := fs.ReadFile(fsys, name)
+			lines = append(lines, fmt.Sprintf("%x  %s\n", sha256.Sum256(b), name))
+			return err
+		}
+		return nil
+	})
+	sort.Slice(lines, func(i, j int) bool { return lines[i][66:] < lines[j][66:] })
+	return strings.Join(lines, ""), err
+}
+
+// dist.hash binds the sources and not the files of dist: this binds the files. The bundle this module embeds is what the build wrote, byte
+// for byte; a dist edited by hand, or built from packages other than the lockfile's, fails here with no Node.
+func TestTheEmbeddedBundleIsTheFilesTheBuildWrote(t *testing.T) {
+	want, err := os.ReadFile("dist.sums")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub, err := fs.Sub(distFiles, "dist")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := distSums(sub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != string(want) {
+		t.Fatalf("dist.sums is\n%sthe embedded bundle hashes to\n%s: run `pnpm run build` in contrib/ui/web and commit dist/ and dist.sums", want, got)
+	}
+	if strings.Count(got, "\n") < 3 || !strings.Contains(got, "  index.html\n") || !strings.Contains(got, "  manifest.json\n") {
+		t.Errorf("the bundle holds too little: %s", got)
+	}
+}
+
 // webTree writes the files a build reads, with the content of extra over them, into a folder of its own, and returns it.
 func webTree(t *testing.T, extra map[string]string) string {
 	t.Helper()

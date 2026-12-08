@@ -1,7 +1,7 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// scripts/source-hash.mjs: writes ../dist.hash, the hash of everything the build reads (src, index.html, vite.config.ts, tsconfig.json,
+// scripts/source-hash.mjs: writes ../dist.sums (the SHA-256 of each file of dist, below) and ../dist.hash, the hash of everything the build reads (src, index.html, vite.config.ts, tsconfig.json,
 // package.json, the lockfile, pnpm-workspace.yaml and any .env* file), so that the Go module can tell, with no Node, that the committed `dist/` is
 // the build of these sources (contrib/ui/dist_test.go computes the same hash). `pnpm run build` writes it after the build; `--check` only
 // compares and exits 1; `--print --root=<web folder>` prints the hash of another folder (scripts/repro.sh tries it on copies).
@@ -44,10 +44,26 @@ for (const file of files) {
 }
 const sum = `${hash.digest('hex')}\n`
 
+// dist.sums: the SHA-256 of each file of dist, `<hex>  <path>` newline, in the order of the paths; a name that starts with . or _ is left out, as
+// go:embed leaves it out. The Go test hashes the files it embeds and compares, so a dist that was edited by hand, or built from packages that
+// are not the lockfile's, fails the Go gate even where nobody ran this script.
+const dist = resolve(root, '../dist')
+const distSums = () =>
+  readdirSync(dist, { recursive: true, withFileTypes: true })
+    .filter((e) => e.isFile())
+    .map((e) => `${e.parentPath.slice(dist.length + 1).split(sep).join('/')}/${e.name}`.replace(/^\//, ''))
+    .filter((path) => !path.split('/').some((part) => part.startsWith('.') || part.startsWith('_')))
+    .sort()
+    .map((path) => `${createHash('sha256').update(readFileSync(resolve(dist, path))).digest('hex')}  ${path}\n`)
+    .join('')
+const sumsFile = resolve(root, '../dist.sums')
+
 if (process.argv.includes('--print')) {
   process.stdout.write(sum)
 } else if (process.argv.includes('--check')) {
   if (readFileSync(target, 'utf8') !== sum) die('contrib/ui/dist.hash is not the hash of the sources: run pnpm run build and commit dist and dist.hash')
+  if (readFileSync(sumsFile, 'utf8') !== distSums()) die('contrib/ui/dist.sums is not the hash of the files of dist: run pnpm run build and commit dist and dist.sums')
 } else {
   writeFileSync(target, sum)
+  writeFileSync(sumsFile, distSums())
 }

@@ -54,7 +54,7 @@ The prefix (`ui.WithPrefix`) is a clean path of slash-separated segments of lett
 
 The page carries one JSON document, `<script type="application/json" id="z0-ui">`, which the bundle reads once: the version of the config (`1`; a bundle refuses another), the prefix, the API path, the files, and one entry for each resource with the columns, groups, lines and widgets declared for it, the menus, pages, slots and labels. For now an application declares none of these (the bundle draws every resource from the documents of the API), so each list is empty. The shape is pinned on both sides by `contrib/ui/testdata/config.golden.json`.
 
-The built bundle is committed (`contrib/ui/dist`), so a Go developer needs no Node; `dist.hash` holds the hash of the sources it was built from, and the module's tests fail when `web/` changed without a new build (`pnpm run build` in `contrib/ui/web` rebuilds both; `bin/check --web` builds again and compares).
+The built bundle is committed (`contrib/ui/dist`), so a Go developer needs no Node; `dist.hash` holds the hash of the sources it was built from and `dist.sums` the SHA-256 of each file of `dist/`, and the module's tests fail when `web/` changed without a new build or when a file of `dist/` was edited by hand (`pnpm run build` in `contrib/ui/web` rebuilds both; `bin/check --web` builds again and compares).
 
 ## What the module does not do
 

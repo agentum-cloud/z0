@@ -4,3 +4,4 @@
 /contrib/ui/web/** -text
 /contrib/ui/dist/** -text
 /contrib/ui/dist.hash -text
+/contrib/ui/dist.sums -text
