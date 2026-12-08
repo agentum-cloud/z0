@@ -57,6 +57,13 @@ function isRedirect(response: Response): boolean {
   return response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)
 }
 
+const isHtml = (response: Response): boolean => /\btext\/html\b/i.test(response.headers.get('Content-Type') ?? '')
+
+/** Something in front of the service answered instead of it: a redirect, or a page of HTML where JSON was owed (the sign-in of the person). */
+export function isSignInResponse(response: Response): boolean {
+  return isRedirect(response) || (response.ok && isHtml(response))
+}
+
 /** The service did not answer: a page or a redirect of something in front of it, usually the sign-in of the person. */
 function notSignedIn(response: Response): Unauthorized {
   const problem: Problem = { code: 'unreadable', status: response.status, title: response.statusText }
@@ -90,7 +97,7 @@ export function failure(response: Response, text: string): Failure {
 
 /** A success status with a body that is no document of the service: a page of HTML is a sign-in page, anything else is unreadable. */
 export function unreadable(response: Response): Failure {
-  return /\btext\/html\b/i.test(response.headers.get('Content-Type') ?? '') ? notSignedIn(response) : failure(response, '')
+  return isHtml(response) ? notSignedIn(response) : failure(response, '')
 }
 
 export function success<T>(response: Response, data: T): Success<T> {

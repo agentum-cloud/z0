@@ -22,7 +22,8 @@ The only module of the UI that talks to the API. A screen never calls `fetch` an
   - `unauthorized` (any other 401, a redirect the SDK did not follow, a 200 page of HTML in front of the service): no session; the shell reloads to the login.
   - `problem`: every other refusal, and an answer that is no document of the service (`code` `unreadable`); branch on `problem.code`
     (`KNOWN_CODES` is a hint, a service may send others). `fields` holds the faults of the body by JSON Pointer, several for one field; `pointer('total')` is `/total`.
-  A success with no body (a 204) has `data` undefined, and `run` types it so.
+  A success with no body (a 204) has `data` undefined, and `run` types it so. The typed client answers the same cases the same way: a redirect or a
+  page of HTML becomes a 401 whose `error` is a problem with `code` `unreadable` (`response.status` 401), never a throw.
 - **Errors the SDK throws.** What the server never answers, so a bug or an offline browser, not a result: `ForeignHrefError` (an href that is not a path
   under the base), `DraftChangedError` (a draft sent twice with another body), `UnsupportedMethodError` (`run` of a control that is no POST, PUT,
   PATCH or DELETE), `HighImpactNotConfirmedError` (see High impact below), `RangeError` (`pages` is not a whole number from 1 to `MAX_PAGES`), and the

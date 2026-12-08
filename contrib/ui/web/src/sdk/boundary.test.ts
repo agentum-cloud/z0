@@ -184,6 +184,30 @@ describe('a login page and a redirect', () => {
     expect(!hidden.ok && hidden.kind).toBe('unauthorized')
   })
 
+  it('are the same 401 for the typed client: a problem the caller reads, never a throw or an empty error', async () => {
+    const opaque = new Response(null, { status: 200 })
+    Object.defineProperty(opaque, 'type', { value: 'opaqueredirect' })
+    const answers = [
+      new Response('<html>log in</html>', { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } }),
+      new Response(null, { status: 307, headers: { Location: 'https://idp.test/login' } }),
+      opaque,
+    ]
+    for (const answer of answers) {
+      const api = createApiClient<paths>(createTransport({ baseUrl: BASE, fetch: () => Promise.resolve(answer) }))
+      const r = await api.GET('/orders/{id}', { params: { path: { id: 'x' } } })
+      expect(r.response.status).toBe(401)
+      expect(r.data).toBeUndefined()
+      expect(r.error).toMatchObject({ code: 'unreadable', status: 401 })
+    }
+  })
+
+  it('leave an answer of the service alone for the typed client', async () => {
+    const answer = () => Promise.resolve(new Response('{"code":"not_found","status":404,"title":"Not Found"}', { status: 404, headers: { 'Content-Type': 'application/problem+json' } }))
+    const r = await createApiClient<paths>(createTransport({ baseUrl: BASE, fetch: answer })).GET('/orders/{id}', { params: { path: { id: 'x' } } })
+    expect(r.response.status).toBe(404)
+    expect(r.error).toMatchObject({ code: 'not_found' })
+  })
+
   it('are never followed: every call asks for redirect manual and the session cookie of its own origin', async () => {
     const seen: RequestInit[] = []
     const fetch: typeof globalThis.fetch = (_input, init) => {
