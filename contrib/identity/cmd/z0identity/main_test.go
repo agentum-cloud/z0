@@ -51,7 +51,10 @@ func TestAPasswordIsNeverAnArgumentAndNothingSecretIsPrinted(t *testing.T) {
 
 // cmdDB makes a database of its own for a test (skipped when no PostgreSQL answers), with the schema and the migrations of the module,
 // and returns a connection to it and its address.
-func cmdDB(t *testing.T) (db *pgx.Conn, url string) {
+func cmdDB(t *testing.T) (db *pgx.Conn, url string) { return cmdDBRows(t, operatorRows) }
+
+// cmdDBRows is cmdDB with the rows the application writes for the operator given (a resource's rows, as operatorRows has them).
+func cmdDBRows(t *testing.T, rows map[string]string) (db *pgx.Conn, url string) {
 	t.Helper()
 	ctx := context.Background()
 	base := os.Getenv("Z0_TEST_PG")
@@ -90,7 +93,7 @@ func cmdDB(t *testing.T) (db *pgx.Conn, url string) {
 		}
 	}
 	url = strings.Replace(base, "/postgres?", "/"+name+"?", 1)
-	rowsInForce(t, url, strings.Repeat("ab", 32))                          // the commands write through the engine: the rows the application writes judge them
+	rowsInForce(t, url, strings.Repeat("ab", 32), rows)                    // the commands write through the engine: the rows the application writes judge them
 	if _, err := db.Exec(ctx, `DELETE FROM z0_operator_log`); err != nil { // the rows' own start logged itself: the tests count what the commands log
 		t.Fatal(err)
 	}
@@ -342,12 +345,13 @@ func TestTheCommandsRunOnADatabase(t *testing.T) {
 // rowsInForce puts the rows an application writes for the module and for the operator in force in the database of url (a seed is taken at the
 // first start of a database), by a start of the module's app that makes no key. The commands judge by these rows; docs/identity.md
 // "The rows the module needs" lists them.
-func rowsInForce(t *testing.T, url, kekHex string) {
+// The operator's rows are given (rows, as operatorRows has them).
+func rowsInForce(t *testing.T, url, kekHex string, rows map[string]string) {
 	t.Helper()
 	ctx := context.Background()
 	moduleRow := func(resource, actions string) string { // the module's one row of a table
 		return `{"name":"` + resource + `","resource":"` + resource + `","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` +
-			`{"key":"module","when":{"all":[{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","in":[` + actions + `]}]},"then":{"effect":"allow"}}` + operatorRows[resource] + `]}}`
+			`{"key":"module","when":{"all":[{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","in":[` + actions + `]}]},"then":{"effect":"allow"}}` + rows[resource] + `]}}`
 	}
 	tables := []byte(`[` + moduleRow("oauth_grant", `"delete"`) + `,` + moduleRow("oauth_client", `"delete"`) + `,` + moduleRow("signing_key", `"create","rotate","retire","patch"`) + `,` + moduleRow("api_key", `"delete"`) + `,` + moduleRow("user", `"get"`) + `]`)
 	pool, err := pgxpool.New(ctx, url)
@@ -367,6 +371,44 @@ func rowsInForce(t *testing.T, url, kekHex string) {
 		t.Fatal(err)
 	}
 	app.Close()
+}
+
+// A patch the rows do not let the operator make reads "no such record" in the engine (a caller who may not read a record is not told it exists);
+// the command line says the other cause too, and nothing is written.
+func TestADeniedOperatorPatchSaysTheRowsMayBeTheCause(t *testing.T) {
+	ctx := context.Background()
+	db, url := cmdDBRows(t, map[string]string{
+		"user":         operatorRows["user"][:strings.Index(operatorRows["user"], `,{"key":"operator-patches-user"`)], // a person creates a user: nobody patches one
+		"oauth_client": `,{"key":"operator-creates-clients","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","eq":"person"},{"field":"$actor.id","eq":"cli"}]},"then":{"effect":"allow"}}`,
+	})
+	env := map[string]string{"DATABASE_URL": url}
+	step := func(args []string, stdin string) string {
+		t.Helper()
+		code, out, errs := runCmd(args, stdin, env)
+		if code != 0 {
+			t.Fatalf("%v: exit %d, %q %q", args, code, out, errs)
+		}
+		return out
+	}
+	step([]string{"user", "add", "--email", "first@example.com", "--password-stdin"}, "hunter2hunter2\n")
+	if _, err := db.Exec(ctx, `INSERT INTO identity.mfa (user_id, sealed, confirmed_at) SELECT id, 'x', now() FROM users; UPDATE users SET mfa_confirmed_at = now()`); err != nil {
+		t.Fatal(err)
+	}
+	id := strings.Fields(step([]string{"client", "add", "--name", "c", "--redirect", "https://app.example.com/cb", "--scope", "a", "--confidential"}, ""))[2]
+	const want = "not found, or the rows do not allow the operator"
+	for name, args := range map[string][]string{
+		"client set":    {"client", "set", "--id", id, "--trusted"},
+		"client secret": {"client", "secret", "--id", id},
+		"mfa reset":     {"mfa", "reset", "--email", "first@example.com"},
+	} {
+		if code, out, errs := runCmd(args, "", env); code != 1 || !strings.Contains(errs, want) || strings.Contains(errs, "z0: no such record") {
+			t.Errorf("%s: exit %d, %q %q, want the line %q", name, code, out, errs, want)
+		}
+	}
+	var n int
+	if err := db.QueryRow(ctx, `SELECT (SELECT count(*) FROM oauth_clients WHERE trusted OR version > 1) + (SELECT count(*) FROM users WHERE version > 1) + (SELECT count(*) FROM identity.mfa) - 1`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("a refused command wrote: %d %v", n, err)
+	}
 }
 
 // operatorRows are the rows the application writes for the operator (the principal of the command line: a person named cli), per resource:

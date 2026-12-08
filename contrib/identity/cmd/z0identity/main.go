@@ -114,7 +114,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	defer pool.Close()
 	if cmd == "client add" {
 		if err := addClient(ctx, pool, *confidential, identity.ClientSpec{Name: *name, RedirectURIs: redirects, PostLogoutRedirectURIs: postLogout, Scopes: strings.Fields(*scope), Ceiling: *ceiling, Method: *auth, Trusted: *trusted, NoPKCE: *noPKCE, NoPKCEReason: *reason, Resource: *resource, Actor: *actor}, stdout); err != nil {
-			return fail(err)
+			return fail(operatorError(err))
 		}
 		return 0
 	}
@@ -126,13 +126,13 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 			err = setClient(ctx, pool, *cid, clientChange(fs, trusted, noPKCE, ceiling, resource, *reason), stdout)
 		}
 		if err != nil {
-			return fail(err)
+			return fail(operatorError(err))
 		}
 		return 0
 	}
 	if cmd == "user add" || cmd == "mfa reset" || cmd == "session end" {
 		if err := userCommand(ctx, pool, cmd, *email, password, stdout, stderr); err != nil {
-			return fail(err)
+			return fail(operatorError(err))
 		}
 		return 0
 	}
@@ -147,6 +147,16 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return fail(err)
 	}
 	return 0
+}
+
+// operatorError is the error a command of the operator prints. The engine answers "no such record" for a patch the rows do not let the
+// operator make (z0's rule: a caller who may not read a record is not told it exists); the operator is told the other cause too, and the
+// engine's error stays as it is for every other caller.
+func operatorError(err error) error {
+	if errors.Is(err, z0.ErrNotFound) {
+		return errors.New("not found, or the rows do not allow the operator (docs/identity.md, \"The rows the module needs\")")
+	}
+	return err
 }
 
 // keyCommand is key add-next or key rotate. The application makes the first key of an algorithm at its start and a command must not make one
