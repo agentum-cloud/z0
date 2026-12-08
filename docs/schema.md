@@ -322,6 +322,13 @@ text of every record of that resource again, in batches and while the app serves
 of the list, and a cursor holds the sort key and id of the last record; a write between two pages may repeat a record already given or
 skip one whose text or sort key moved, as in any list.
 
+The filter of an edge (`customer_id`, `customer_id_in`) in the search control says where its choices are: `options` is `{"href", "value", "search"}`,
+the list of the target, the member to send (`id`) and, when the target has a `Title()` field that is `Search()`, its prefix parameter (`name_prefix`), so
+a client searches the target by what a person types and pages it otherwise. A person who cannot list the target gets no `options` on that filter (the
+same decision as a list of it, once for each target), and one whose list masks the title gets no `search`. The catalogue (`Operations`) has no person: the
+`Query` of an operation that answers a page is the fields of its search control, the options of every target present, and `List`, `MinItems` and `MaxItems`
+of a field say that a value is a comma list. The OpenAPI document gives the same as `x-z0-options` on the parameter. Experimental.
+
 ### Edges
 
 An edge is a reference from one resource to another. The resource that holds the key declares it in an optional `Edges` method (the example's `Order` above):
