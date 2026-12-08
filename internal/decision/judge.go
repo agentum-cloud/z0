@@ -272,8 +272,11 @@ func (p *Plan) answer(rd model.Reader, in source, req model.Request, cr Credenti
 		}
 	}
 	var holds func(model.Cond) (bool, error)
-	if id != "" {
+	switch {
+	case id != "":
 		holds = onStored(rd, req.Resource, id)
+	case req.Op == model.OpCreate && req.New != nil: // a create has no stored record: the record in hand is judged, so the re-ask of a step-up is told the partition row holds for it
+		holds = onRecord(p.res, req.New)
 	}
 	return p.refuse(in, req, cr, holds)
 }

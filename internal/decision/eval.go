@@ -392,6 +392,23 @@ func onStored(rd model.Reader, resource, id string) func(model.Cond) (bool, erro
 	}
 }
 
+// onRecord says whether the record in hand (a create's) meets a condition, in memory. A condition that reads the store (an aggregate, an
+// Exists) has no transaction here: it says nothing, so the row stays undecided, never admitted.
+func onRecord(r model.Resource, rec model.Record) func(model.Cond) (bool, error) {
+	return func(c model.Cond) (in bool, err error) {
+		defer func() {
+			if recover() != nil {
+				in, err = false, nil
+			}
+		}()
+		fs, err := r.Scope([]model.Cond{c})
+		if err != nil {
+			return false, nil
+		}
+		return model.Matches(nil, fs, rec)
+	}
+}
+
 // triOn judges a bound condition on one record: true when it meets it, false when it meets its negation, else unknown.
 func triOn(holds func(model.Cond) (bool, error), filter model.Cond) (model.Tri, error) {
 	if in, err := holds(filter); err != nil || in {

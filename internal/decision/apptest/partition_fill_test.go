@@ -258,7 +258,6 @@ func TestABatchChildTakesTheParentCreatedBeforeIt(t *testing.T) {
 
 // A create that a stronger login would allow is told to step up, with the firm named or filled: the probe asks about the record with its firm.
 func TestACreateNeedingAStepUpAnswers401NotForbidden(t *testing.T) {
-	t.Skip("open: a create is told to step up only when the judge can show the partition row holds for a record it was not given; with the fill in place a create naming its firm is still a plain 403")
 	ptEach(t, func(t *testing.T, w *ptWorld) {
 		w.Put("invoice", TableJSON("", RowJSON("mfa", "deny", `{"all":[{"field":"$request.action","in":["create"]},{"field":"$request.amr","lacks":"mfa"}]}`),
 			RowJSON("all", "allow", `{"field":"$request.action","ne":null}`)))
@@ -273,6 +272,27 @@ func TestACreateNeedingAStepUpAnswers401NotForbidden(t *testing.T) {
 		// another firm is still no step-up: no login would help
 		if code, _, hdr := w.Do("pwd."+w.lan, "POST", "/invoices", fmt.Sprintf(`{"total":1,"firm_id":%q}`, w.B)); code != 403 || len(hdr["Www-Authenticate"]) != 0 {
 			t.Errorf("lan creates in B with a password: %d %v, want a plain 403", code, hdr)
+		}
+	})
+}
+
+// A step-up never widens what is admitted: a create that a stronger login could not make anyway, because the actor may not enter the
+// partition, is a plain 403 with no challenge, whichever firm it names (a firm of another, one that does not exist).
+func TestAStepUpAnsweredCreateIntoAForeignPartitionIsStill403(t *testing.T) {
+	ptEach(t, func(t *testing.T, w *ptWorld) {
+		w.Put("invoice", TableJSON("", RowJSON("mfa", "deny", `{"all":[{"field":"$request.action","in":["create"]},{"field":"$request.amr","lacks":"mfa"}]}`),
+			RowJSON("all", "allow", `{"field":"$request.action","ne":null}`)))
+		for _, c := range []struct{ who, tok, firm string }{
+			{"lan in B", "pwd." + w.lan, w.B}, {"bea in A", "pwd." + w.bea, w.A}, {"zed, who holds none, in A", "pwd." + w.zed, w.A},
+			{"lan in a firm that does not exist", "pwd." + w.lan, model.NewID()}, {"mai in a firm that does not exist", "pwd." + w.mai, model.NewID()},
+		} {
+			code, out, hdr := w.Do(c.tok, "POST", "/invoices", fmt.Sprintf(`{"total":1,"firm_id":%q}`, c.firm))
+			if code != 403 || len(hdr["Www-Authenticate"]) != 0 {
+				t.Errorf("%s with a password: %d %s %v, want a plain 403 with no challenge", c.who, code, out, hdr)
+			}
+		}
+		if got := w.listed(w.lan, "/invoices"); len(got) != 1 {
+			t.Errorf("a refused create was kept: %v", got)
 		}
 	})
 }
