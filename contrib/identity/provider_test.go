@@ -427,9 +427,7 @@ func TestACodeIsOfOneClientAndDiesWithTheGrantAndTheUser_Spec_RFC6749_4_1_3(t *t
 			}
 		},
 		"reset": func(string) {
-			if err := z0.Do(appCtx(m), z0.AsModule(m.self), func(tx z0.Tx) error { return revokeAllOf(tx.Context(), tx, uid) }); err != nil {
-				t.Fatal(err)
-			}
+			resetOf(t, m, uid)
 		},
 		"user disabled": func(string) { exec(t, pool, `UPDATE users SET disabled_at = now() WHERE id = $1`, uid) },
 	} {
@@ -951,9 +949,7 @@ func TestAPasswordChangeKeepsClientFamiliesAndAResetEndsThemAndTheirCodes(t *tes
 	if code, _ := a.code(c, "ann@example.com", chal); code == "" {
 		t.Fatal("no code")
 	}
-	if err := z0.Do(appCtx(m), z0.AsModule(m.self), func(tx z0.Tx) error { return revokeAllOf(tx.Context(), tx, uid) }); err != nil {
-		t.Fatal(err)
-	}
+	resetOf(t, m, uid)
 	if n := countWhere(t, pool, "identity.token", "actor = $1::uuid AND revoked_at IS NULL", uid); n != 0 {
 		t.Errorf("a reset left %d rows live", n)
 	}

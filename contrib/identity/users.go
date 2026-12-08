@@ -6,6 +6,7 @@ package identity
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -47,13 +48,39 @@ type userPurpose string
 const (
 	writeSignup userPurpose = "signup" // the new user makes itself: no verification
 	writeCreate userPurpose = "create" // CreateUser: the application makes a user, verified or not
+	writeProof  userPurpose = "proof"  // a code proved (verify, reset): the address verified and the instant of a credential change
+	writeChange userPurpose = "change" // the address swapped for the one a code proved
+	writeFactor userPurpose = "factor" // a second factor confirmed or removed
 )
 
-// userWrite is the value of [userWriteKey]: the purpose and the actor the write is for (the Hook refuses a request of another actor).
+// members are the members of a user a patch of the purpose may change (the Hook keeps every other frozen).
+var members = map[userPurpose][]string{
+	writeProof:  {"email_verified_at", "credentials_changed_at"},
+	writeChange: {"email", "email_key", "email_verified_at"},
+	writeFactor: {"mfa_confirmed_at"},
+}
+
+// userWrite is the value of [userWriteKey]: the purpose and the actor the write is for (the Hook refuses a request of another actor, and a
+// patch of another user's record).
 type userWrite struct {
 	purpose userPurpose
 	actor   string
 }
+
+// asPerson runs fn in one [z0.Do] as the person id (the user the write is for), under the Hook's key of purpose: the rows of the application judge
+// every write of fn as that person's own, and the Hook admits the members of the purpose and no others.
+func (m *Module) asPerson(ctx context.Context, purpose userPurpose, id string, fn func(tx z0.Tx) error) error {
+	return z0.Do(withUserWrite(ctx, purpose, id), z0.As(z0.Principal{Actor: id, Kind: z0.KindPerson}), fn)
+}
+
+// patchUser patches the user id as the person of the Do: the members named (a time as the instant of the Do).
+func patchUser(tx z0.Tx, id string, set map[string]any) error {
+	_, err := tx.Patch("user", id, set)
+	return err
+}
+
+// instant is the instant of the Do as a member of a record.
+func instant(tx z0.Tx) string { return z0.At(tx.Context()).UTC().Format(time.RFC3339Nano) }
 
 // withUserWrite is ctx marked for the Do of a person's write of a user of purpose, for actor.
 func withUserWrite(ctx context.Context, purpose userPurpose, actor string) context.Context {
@@ -83,12 +110,17 @@ func (User) Hook() z0.Hook {
 		case z0.OpRestore:
 			return errors.New("a user that was deleted is not restored")
 		case z0.OpUpdate, z0.OpPatch:
-			frozen := []string{"email", "email_key", "email_verified_at", "disabled_at", "mfa_confirmed_at"}
-			if !req.Internal || req.Handler != moduleName { // the module's own write stamps the instant of a credential change: nobody else does
-				frozen = append(frozen, "credentials_changed_at")
+			var free []string // the members this write is for: the module's key, for the person's own record only
+			if keyed && rec["id"] == w.actor {
+				free = members[w.purpose]
 			}
-			for _, f := range frozen {
-				if !same(req.Old[f], rec[f]) {
+			if slices.Contains(free, "email_key") {
+				if k, err := EmailKey(asString(rec["email"])); err != nil || rec["email_key"] != k {
+					return errors.New("the address of a user is changed to one that is not its key")
+				}
+			}
+			for _, f := range []string{"email", "email_key", "email_verified_at", "disabled_at", "mfa_confirmed_at", "credentials_changed_at"} {
+				if !slices.Contains(free, f) && !same(req.Old[f], rec[f]) {
 					return errors.New("the member " + f + " of a user does not change")
 				}
 			}
@@ -96,6 +128,9 @@ func (User) Hook() z0.Hook {
 		return nil
 	}
 }
+
+// asString is v when it is a string, else "".
+func asString(v any) string { s, _ := v.(string); return s }
 
 // same reports whether a member holds the same value before and after a write (a time by its instant, so a record sent back whole is not a change).
 func same(a, b any) bool {
@@ -271,37 +306,29 @@ func conflict(err error) bool {
 	return errors.As(err, &pg) && (pg.Code == "23505" || pg.Code == "23P01")
 }
 
-// markVerified, in tx, sets email_verified_at of a user whose address is not verified yet (and bumps the version like any write). A password
-// that was set before the address was verified may be a stranger's (an account pre-hijack: signing up with another person's address), so
-// it is deleted and every token and key of the user revoked in the same transaction: the owner who proved the address sets a password of
-// their own. The one exception is signup: the proof made through the challenge the sign-up answered comes from the one who holds that
-// challenge, who set the password. The open challenges of the user go too, as for a reset. It reports whether it changed a row (and then leaves
-// the outbox rows of a patch of the user); for a verified user it does nothing.
-func (m *Module) markVerified(ctx context.Context, dtx z0.Tx, userID string, signup bool) (changed bool, err error) {
-	tx := dtx.SQL()
-	var old []byte
-	err = tx.QueryRow(ctx, `WITH o AS (SELECT to_jsonb(u) AS j FROM users u WHERE id = $1)
-		UPDATE users SET email_verified_at = now(), version = version + 1, updated_at = now()
-		WHERE id = $1 AND email_verified_at IS NULL AND deleted_at IS NULL RETURNING (SELECT j FROM o)`, userID).Scan(&old)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	if err = m.wroteUser(ctx, tx, z0.OpPatch, userID, old, userID); err != nil {
-		return false, err
-	}
+// markVerified, in the Do of the person userID (key [writeProof]), sets email_verified_at of a user whose address is not verified yet (the
+// caller read it so). A password that was set before the address was verified may be a stranger's (an account pre-hijack: signing up with
+// another person's address), so it is deleted and every token of the user revoked in the same transaction, and the user is patched ONCE with the
+// address verified and the instant of the credential change (credentials_changed_at: every key made before it stops authenticating at the commit; the
+// keys are deleted after it, see [Module.endLeftKeys]): the owner who proved the address sets a password of their own. The one exception is
+// signup: the proof made through the challenge the sign-up answered comes from the one who holds that challenge, who set the password, so only
+// the address is verified. The open challenges of the user go too, as for a reset.
+func (m *Module) markVerified(ctx context.Context, dtx z0.Tx, userID string, signup bool) error {
+	at := instant(dtx)
 	if signup {
-		return true, nil
+		return patchUser(dtx, userID, map[string]any{"email_verified_at": at})
 	}
-	if _, err = tx.Exec(ctx, `DELETE FROM identity.password WHERE user_id = $1`, userID); err != nil {
-		return false, err
+	if err := patchUser(dtx, userID, map[string]any{"email_verified_at": at, "credentials_changed_at": at}); err != nil {
+		return err
 	}
-	if err = revokeAllOf(ctx, dtx, userID); err != nil {
-		return false, err
+	tx := dtx.SQL()
+	if _, err := tx.Exec(ctx, `DELETE FROM identity.password WHERE user_id = $1`, userID); err != nil {
+		return err
 	}
-	return true, deleteOpenCodes(ctx, tx, userID)
+	if err := revokeTokensOf(ctx, tx, userID); err != nil {
+		return err
+	}
+	return deleteOpenCodes(ctx, tx, userID)
 }
 
 // deleteOpenCodes deletes the open challenges of a user, in tx: a reset, a change of password or of address, and the proof of an address

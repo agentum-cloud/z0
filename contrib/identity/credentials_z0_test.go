@@ -240,7 +240,7 @@ func TestARefusedDeleteOrStampFailsTheResetLoudly(t *testing.T) {
 			if tc.res == "api_key" {
 				setTable(t, c.r.srv.URL, "api_key", rowsTable("", deny, ownKeyReads, ownKeyWrites, personMints, personActivates, loginRequiredKeyRow, moduleEndsKeys))
 			} else {
-				setTable(t, c.r.srv.URL, "user", rowsTable("", deny, ownUserRow, moduleUserRow))
+				setTable(t, c.r.srv.URL, "user", rowsTable("", deny, ownUserRow, personPatchesUser))
 			}
 			if code, body := c.reset(t, "a brand new password"); code != 503 {
 				t.Errorf("the reset under a deny row for the module: %d %v, want 503", code, body)
@@ -360,7 +360,7 @@ func TestTheUseOfAKeyRacingItsRevoke(t *testing.T) {
 // body names it, on a patch and on a create, and the column stays empty.
 func TestNoWriteThroughTheApiSetsTheStamp(t *testing.T) {
 	t.Parallel()
-	c := newCreds(t, 0, seedOf(tableOf("user", "", allowAllRow, moduleUserRow), keyTable, noteTable))
+	c := newCreds(t, 0, seedOf(tableOf("user", "", allowAllRow, personPatchesUser), keyTable, noteTable))
 	acc := s(c.tk, "access_token")
 	_, _, h := c.r.do(t, "GET", "/users/"+c.id, acc, "")
 	code, body, _ := c.r.do(t, "PATCH", "/users/"+c.id, acc, `{"credentials_changed_at":"2020-01-01T00:00:00Z"}`, "If-Match", h.Get("ETag"))

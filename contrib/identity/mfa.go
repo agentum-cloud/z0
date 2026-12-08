@@ -17,6 +17,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/agentum-cloud/z0"
 )
 
 // The second factor of a person: a TOTP authenticator and its recovery codes. What may touch it is a fact about the credential (an access
@@ -78,14 +80,15 @@ var (
 
 const factorLockedDetail = "too many codes of the authenticator were wrong: use a recovery code"
 
-// factorTx runs fn at SERIALIZABLE with the caller's token judged in the same transaction (needFresh: a login within reauthWindow, unless the
-// current password already proved the caller). It answers every refusal itself and returns true when fn did its work.
-func (m *Module) factorTx(w http.ResponseWriter, r *http.Request, c caller, needFresh bool, fn func(pgx.Tx) (*factorNo, error)) bool {
+// factorTx runs fn in one [z0.Do] (SERIALIZABLE) as the person c, with the caller's token judged in the same transaction (needFresh: a login within
+// reauthWindow, unless the current password already proved the caller). The patch of the user that goes with a factor is the person's own, under the
+// module's key. It answers every refusal itself and returns true when fn did its work.
+func (m *Module) factorTx(w http.ResponseWriter, r *http.Request, c caller, needFresh bool, fn func(z0.Tx) (*factorNo, error)) bool {
 	var gone, stale bool
 	var no *factorNo
-	err := m.serializable(r.Context(), false, func(tx pgx.Tx) error {
+	err := m.asPerson(r.Context(), writeFactor, c.id, func(dtx z0.Tx) error {
 		gone, stale, no = false, false, nil
-		_, fresh, found, err := callerToken(r.Context(), tx, c.tokenID, c.id)
+		_, fresh, found, err := callerToken(r.Context(), dtx.SQL(), c.tokenID, c.id)
 		switch {
 		case err != nil:
 			return err
@@ -94,7 +97,7 @@ func (m *Module) factorTx(w http.ResponseWriter, r *http.Request, c caller, need
 		case needFresh && !c.viaCurrent && !fresh:
 			stale = true
 		default:
-			no, err = fn(tx)
+			no, err = fn(dtx)
 		}
 		return err
 	})
@@ -197,8 +200,8 @@ func (m *Module) mfaEnroll(w http.ResponseWriter, r *http.Request) {
 		busy(w, "sealing the secret failed", err)
 		return
 	}
-	if !m.factorTx(w, r, c, true, func(tx pgx.Tx) (*factorNo, error) {
-		tag, err := tx.Exec(r.Context(), `INSERT INTO identity.mfa AS f (user_id, sealed) VALUES ($1, $2)
+	if !m.factorTx(w, r, c, true, func(dtx z0.Tx) (*factorNo, error) {
+		tag, err := dtx.SQL().Exec(r.Context(), `INSERT INTO identity.mfa AS f (user_id, sealed) VALUES ($1, $2)
 			ON CONFLICT (user_id) DO UPDATE SET sealed = excluded.sealed, last_step = 0, created_at = now(), challenge = NULL WHERE f.confirmed_at IS NULL`, c.id, sealed)
 		if err == nil && tag.RowsAffected() == 0 {
 			return factorEnabled, nil
@@ -357,7 +360,8 @@ func (m *Module) mfaConfirm(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	var email string
-	if !m.factorTx(w, r, caller{id: p.Actor, tokenID: tokenID}, false, func(tx pgx.Tx) (*factorNo, error) {
+	if !m.factorTx(w, r, caller{id: p.Actor, tokenID: tokenID}, false, func(dtx z0.Tx) (*factorNo, error) {
+		tx := dtx.SQL()
 		step, ok, _, err := m.matchFactor(ctx, tx, p.Actor, b.Code, `confirmed_at IS NULL AND created_at > now() - interval '1 second' * `+strconv.Itoa(int(m.acct.confirmTTL.Get(ctx).Seconds())))
 		if err != nil || !ok {
 			return factorBadCode, err
@@ -374,7 +378,7 @@ func (m *Module) mfaConfirm(w http.ResponseWriter, r *http.Request) {
 		if err = replaceRecovery(ctx, tx, p.Actor, digests); err != nil {
 			return nil, err
 		}
-		return nil, m.markFactor(ctx, tx, p.Actor, true)
+		return nil, m.markFactor(ctx, dtx, p.Actor, true)
 	}) {
 		return
 	}
@@ -404,7 +408,8 @@ func (m *Module) mfaRegenerate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	shown, digests := newRecovery()
-	if !m.factorTx(w, r, c, true, func(tx pgx.Tx) (*factorNo, error) {
+	if !m.factorTx(w, r, c, true, func(dtx z0.Tx) (*factorNo, error) {
+		tx := dtx.SQL()
 		var on bool
 		if err := tx.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM identity.mfa WHERE user_id = $1 AND confirmed_at IS NOT NULL)`, c.id).Scan(&on); err != nil || !on {
 			return factorNotEnabled, err
@@ -444,7 +449,8 @@ func (m *Module) mfaRemove(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	var judgment *judged // nil until a code was judged
-	removed := m.factorTx(w, r, c, true, func(tx pgx.Tx) (*factorNo, error) {
+	removed := m.factorTx(w, r, c, true, func(dtx z0.Tx) (*factorNo, error) {
+		tx := dtx.SQL()
 		j, err := m.secondFactor(ctx, tx, c.id, b.Code, b.Recovery)
 		judgment = &j
 		switch {
@@ -463,7 +469,7 @@ func (m *Module) mfaRemove(w http.ResponseWriter, r *http.Request) {
 		if _, err = tx.Exec(ctx, `DELETE FROM identity.mfa WHERE user_id = $1`, c.id); err != nil {
 			return nil, err
 		}
-		return nil, m.markFactor(ctx, tx, c.id, false)
+		return nil, m.markFactor(ctx, dtx, c.id, false)
 	})
 	if judgment != nil && (removed || !judgment.ok) { // an accepted code whose transaction did not commit is no event
 		o := "refused"

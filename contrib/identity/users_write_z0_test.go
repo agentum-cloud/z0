@@ -39,7 +39,7 @@ func TestAPersonsDirectCreateOfAUserIsRefusedByTheHook(t *testing.T) {
 // tells nothing of who exists, and nothing is made.
 func TestADenyRowMakesSignupFailLoudly(t *testing.T) {
 	t.Parallel()
-	r := newAppRig(t, nil, nil, seedOf(tableOf("user", "", ownUserRow, moduleUserRow), keyTable, noteTable))
+	r := newAppRig(t, nil, nil, seedOf(tableOf("user", "", ownUserRow, personPatchesUser), keyTable, noteTable))
 	r.sql(t, `INSERT INTO users (id, version, created_at, updated_at, email, email_key) VALUES (gen_random_uuid(), 1, now(), now(), 'taken@example.com', 'taken@example.com')`)
 	users := r.count(t, `SELECT count(*) FROM users`)
 	var codes [2]int

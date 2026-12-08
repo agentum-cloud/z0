@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -33,24 +34,43 @@ type Note struct{ z0.Schema }
 
 func (Note) Fields() []z0.Field { return []z0.Field{z0.String("name").MaxLen(20)} }
 
-// Hook is the test's double: it records who writes each note (seen) and, for a note named as a key of makers, makes that user with the
-// request's context.
+// Hook is the test's double: it records who writes each note (seen).
 func (Note) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
 		n, _ := rec["name"].(string)
 		if p, ok := z0.PrincipalFrom(ctx); ok && n != "" && req.Op == z0.OpCreate { // who wrote, by the name of the note (see TestKindOfAToken)
 			seen.Store(n, string(p.Kind)+"|"+p.Via+"|"+p.Actor)
 		}
-		if m, ok := makers.Load(n); ok {
-			_, err := m.(*identity.Module).CreateUser(ctx, strings.TrimPrefix(n, "mk:"), false)
-			return err
-		}
 		return nil
 	}
 }
 
-// seen is who wrote each note: "kind|via|actor", by the name of the note; makers are the modules that make a user for a note "mk:<address>" (one address per test: the map is global and the tests run in parallel).
-var seen, makers sync.Map
+// seen is who wrote each note: "kind|via|actor", by the name of the note.
+var seen sync.Map
+
+// makeRoute is POST /mk?email=<address>, a route of the application that makes that user with CreateUser in the context of the request (a handler's
+// context, with the principal of its token), as the application's own code does; mod is the module of the rig, given once the rig is built. It answers
+// 201, or 409 for an address a user has, 403 for a refusal of the rows.
+func makeRoute(mod *atomic.Pointer[identity.Module]) z0.Option {
+	return z0.WithMiddleware(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			if req.URL.Path != "/mk" {
+				next.ServeHTTP(w, req)
+				return
+			}
+			switch _, err := mod.Load().CreateUser(req.Context(), req.URL.Query().Get("email"), false); {
+			case err == nil:
+				w.WriteHeader(http.StatusCreated)
+			case errors.Is(err, identity.ErrEmailTaken):
+				w.WriteHeader(http.StatusConflict)
+			case errors.Is(err, z0.ErrForbidden):
+				w.WriteHeader(http.StatusForbidden)
+			default:
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+			}
+		})
+	})
+}
 
 type tokRig struct {
 	pool *pgxpool.Pool

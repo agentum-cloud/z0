@@ -88,9 +88,9 @@ func keysEntry(actions string) string {
 // moduleKeyRow is the row the app writes for the module's own delete of a key (a revoke of a key, a password reset, Prune of the keys that expired).
 const moduleKeyRow = `{"key":"module-ends-keys","when":{"all":[{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
 
-// moduleUserRow is the row the app writes for the module's own patch of a user (the stamp of credentials_changed_at at a password reset): every app
-// of the module needs one.
-const moduleUserRow = `{"key":"module-stamps-users","when":{"all":[{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","eq":"patch"}]},"then":{"effect":"allow"}}`
+// personPatchesUser is the row the app writes so that a person's own patch of their user (a proof of the address or of a password reset, a new
+// address, a second factor) passes the engine's judge; the Hook of User admits the members of each only under the module's key.
+const personPatchesUser = `{"key":"person-patches-own-user","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"$request.kind","eq":"person"},{"field":"id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
 
 // personCreatesUser is the row the app writes so that a person's sign-up and CreateUser pass the engine's judge (the Hook of User admits them only
 // under the module's key).
@@ -98,7 +98,7 @@ const personCreatesUser = `{"key":"person-creates-user","when":{"all":[{"field":
 
 // keyEntry is the seed entries of the table of api_key with the rows given, and of the table of user with the row of the module and the person's.
 func keyEntry(rows ...string) string {
-	return `{"name":"api_key","resource":"api_key","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + strings.Join(rows, ",") + `]}},` + userEntry(moduleUserRow, personCreatesUser)
+	return `{"name":"api_key","resource":"api_key","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + strings.Join(rows, ",") + `]}},` + userEntry(personPatchesUser, personCreatesUser)
 }
 
 // userEntry is the seed entry of the table of user with the rows given.

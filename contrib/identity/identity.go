@@ -76,9 +76,7 @@ type Module struct {
 	opened    sync.Map                                       // kid -> *jose.Private: the private keys opened with the key encryption key
 	live      atomic.Bool
 	allowed   func(context.Context, z0.Request, z0.Principal) error // z0.Allowed: the question of an issue to the table of session; a unit test with no app sets a double
-	wrote     func(context.Context, pgx.Tx, z0.Request) error       // z0.Wrote: the outbox rows of a write of users (users_events.go); nil leaves none (AddUser, a unit test with no app)
-	pad       func(context.Context, pgx.Tx, z0.Request) error       // z0.PadWrote: what a sign-up of a taken address does in place of the write (used only when wrote is not nil)
-	bg        context.Context                                       // ends at Close: the context of a Sender call
+	bg      context.Context                                       // ends at Close: the context of a Sender call
 	slots     chan struct{}                                         // the Sender calls in flight
 	self      z0.Module                                             // the handle of z0.WithModule: the module's writes as itself (z0.AsModule(m.self)); selfOpt registers it
 	selfOpt   z0.Option
@@ -160,7 +158,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 			return nil, errors.New("identity: the trigger identity.client_deleted still ends the grants of a deleted client in SQL, which no row of the application judges: apply " + clientDeletedMigration + " of identity.Migrations() (the delete of a client then ends them through the engine)")
 		}
 	}
-	m := &Module{pool: pool, cfg: cfg, opt: opt, life: newLifetimes(opt), keys: newKeySettings(opt), thrSet: newThrottleSettings(), acct: newAccountSettings(cfg, opt), prov: newProviderSettings(), reg: newRegistrationSettings(), fetch: newFetcher(), cimdSlots: make(chan struct{}, 8), consent: allowedConsent{}, allowed: z0.Allowed, wrote: z0.Wrote, pad: z0.PadWrote, hash: newHasher(), slots: make(chan struct{}, mailSlots), leftKeys: 30 * time.Second}
+	m := &Module{pool: pool, cfg: cfg, opt: opt, life: newLifetimes(opt), keys: newKeySettings(opt), thrSet: newThrottleSettings(), acct: newAccountSettings(cfg, opt), prov: newProviderSettings(), reg: newRegistrationSettings(), fetch: newFetcher(), cimdSlots: make(chan struct{}, 8), consent: allowedConsent{}, allowed: z0.Allowed, hash: newHasher(), slots: make(chan struct{}, mailSlots), leftKeys: 30 * time.Second}
 	m.thr = &throttle{m: m}
 	m.self, m.selfOpt = z0.WithModule(moduleName, m.needs()...)
 	dummy, err := m.hash.make(ctx, "dummy password never matched")
@@ -205,14 +203,12 @@ func (m *Module) Resources() []z0.Interface {
 // app refuses naming the missing one; docs/identity.md "The rows the module needs"). A write of the module that goes through the
 // engine as the module itself adds its Need here.
 func (m *Module) needs() []z0.Need {
-	keys := z0.Need{Resource: "api_key", Op: z0.OpDelete} // a revoked key, a password reset, Prune of the keys that expired
-	user := z0.Need{Resource: "user", Op: z0.OpPatch}     // a password reset and a logout of everything stamp users.credentials_changed_at
+	keys := z0.Need{Resource: "api_key", Op: z0.OpDelete} // a revoked key, the keys a password reset ends after its commit, Prune of the keys that expired
 	if !m.provider() {
-		return []z0.Need{keys, user} // the grants and the rest are the provider's
+		return []z0.Need{keys} // the grants and the rest are the provider's
 	}
 	return []z0.Need{
 		keys,
-		user,
 		{Resource: "oauth_grant", Op: z0.OpDelete},  // RevokeGrant: the operator or the host ends a grant, no end user acting
 		{Resource: "oauth_client", Op: z0.OpDelete}, // a registration that makes room, and Prune: a registered client nobody holds a consent for goes
 		{Resource: "signing_key", Op: z0.OpCreate},  // AddNextKey

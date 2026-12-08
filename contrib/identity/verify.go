@@ -30,8 +30,21 @@ func judgeable(attempts string) string {
 // for at most identity.otp.attempts guesses a challenge; closing that needs a lock that is not a row, which the project's rules do not allow.
 // $4 is the attempts.
 var lockSQL = `
-SELECT FROM users WHERE id = (SELECT coalesce(o.user_id, (SELECT t.actor FROM identity.token t WHERE t.family = o.family LIMIT 1))
-  FROM identity.otp o WHERE ` + judgeable("$4::int") + `) FOR NO KEY UPDATE`
+SELECT FROM users WHERE id = (SELECT ` + ownerExpr + ownerFrom + `) FOR NO KEY UPDATE`
+
+// ownerSQL reads, before the transaction, the user a judgeable challenge is for (the person the transaction acts as: the engine needs the actor of
+// a Do before the code is judged); NULL for a challenge that cannot be judged, which says nothing of who is known. The transaction judges again and
+// refuses a challenge of another user. Same parameters as lockSQL.
+var ownerSQL = `SELECT (` + ownerExpr + `)::text` + ownerFrom
+
+// ownerExpr is the user of a challenge: its own, or, for a change whose new address is taken (no user_id), the asker's (the family's).
+const ownerExpr = `coalesce(o.user_id, (SELECT t.actor FROM identity.token t WHERE t.family = o.family LIMIT 1))`
+
+var ownerFrom = `
+  FROM identity.otp o WHERE ` + judgeable("$4::int")
+
+// errOtherPerson is a challenge that was of one user when the transaction was started as that person and is of another when it is judged.
+var errOtherPerson = errors.New("identity: the challenge is no more of the user the transaction acts as")
 
 // judgeSQL counts and judges a guess ($4 the digest of the code) in ONE statement: a judgeable challenge has its attempts counted and is
 // spent when the code is right. Of any number of guesses at once at most identity.otp.attempts are judged and at most one succeeds: they all update the one
@@ -105,7 +118,22 @@ func (m *Module) otpVerify(w http.ResponseWriter, r *http.Request) {
 		right  bool
 	)
 	attempts := m.acct.otpAttempts.Get(r.Context())
-	err = z0.Do(r.Context(), z0.AsModule(m.self), func(dtx z0.Tx) error { // the keys a reset ends are the module's deletes through the engine
+	// The writes of a proof are the person's own (the rows of the app judge them as the user the code is for; the Hook admits the members of the
+	// purpose under the module's key): the user is read before the Do, from the challenge, and the Do judges the challenge again and refuses
+	// another user. A challenge that cannot be judged has no user: the Do acts as a stranger and writes nothing.
+	var person *string
+	if e := m.pool.QueryRow(r.Context(), ownerSQL, idDigest(b.Challenge), key, b.Purpose, attempts).Scan(&person); e != nil && !errors.Is(e, pgx.ErrNoRows) {
+		busy(w, "the database could not answer", e)
+		return
+	}
+	actor, purpose := newUUID(), writeProof
+	if person != nil {
+		actor = *person
+	}
+	if b.Purpose == purposeChange {
+		purpose = writeChange
+	}
+	err = m.asPerson(r.Context(), purpose, actor, func(dtx z0.Tx) error {
 		tx := dtx.SQL()
 		out, userID, old, right = refusedCode, "", "", false
 		var signup bool
@@ -120,6 +148,9 @@ func (m *Module) otpVerify(w http.ResponseWriter, r *http.Request) {
 		}
 		if e != nil || !right || uid == nil || !valid {
 			return e
+		}
+		if *uid != actor {
+			return errOtherPerson
 		}
 		userID = *uid
 		out, old, e = m.win(r.Context(), dtx, b.Purpose, key, userID, signup, hash, typed)
@@ -136,6 +167,8 @@ func (m *Module) otpVerify(w http.ResponseWriter, r *http.Request) {
 		m.event(r, "otp", o, "user", userID, "purpose", b.Purpose)
 	}
 	switch {
+	case errors.Is(err, errOtherPerson): // nothing is kept: the code stays as it was
+		badCode(w)
 	case err != nil:
 		busy(w, "the database could not answer", err)
 	case !right || out == refusedCode:
@@ -170,23 +203,27 @@ func (m *Module) win(ctx context.Context, dtx z0.Tx, purpose, key, userID string
 		if v != nil || emailKey != key { // a code never logs a verified user in; and the address of the code is the user's own
 			return refusedCode, "", nil
 		}
-		_, err = m.markVerified(ctx, dtx, userID, signup)
+		err = m.markVerified(ctx, dtx, userID, signup)
 	case PurposeReset:
 		if emailKey != key {
 			return refusedCode, "", nil
 		}
-		revoked, e := m.markVerified(ctx, dtx, userID, false) // an address not verified yet: this revokes everything of the user already
-		if e != nil {
-			return refusedCode, "", e
+		// ONE patch of the user (a record is written once in a Do): the instant of the credential change, which stops every older key at the
+		// commit, and the address verified when it was not
+		at := instant(dtx)
+		set := map[string]any{"credentials_changed_at": at}
+		if v == nil {
+			set["email_verified_at"] = at
+		}
+		if err = patchUser(dtx, userID, set); err != nil {
+			return refusedCode, "", err
 		}
 		if _, err = tx.Exec(ctx, `INSERT INTO identity.password (user_id, hash, changed_at) VALUES ($1, $2, now())
 			ON CONFLICT (user_id) DO UPDATE SET hash = EXCLUDED.hash, changed_at = now()`, userID, hash); err != nil {
 			return refusedCode, "", err
 		}
-		if !revoked { // the stamp and the deletes of the keys once in a Do: a record is written once
-			if err = revokeAllOf(ctx, dtx, userID); err != nil {
-				return refusedCode, "", err
-			}
+		if err = revokeTokensOf(ctx, tx, userID); err != nil {
+			return refusedCode, "", err
 		}
 		err = deleteOpenCodes(ctx, tx, userID)
 	case purposeChange:
@@ -198,17 +235,7 @@ func (m *Module) win(ctx context.Context, dtx z0.Tx, purpose, key, userID string
 		if err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE email_key = $1 AND deleted_at IS NULL)`, key).Scan(&exists); err != nil || exists {
 			return taken, "", err
 		}
-		var before []byte
-		err = tx.QueryRow(ctx, `WITH o AS (SELECT to_jsonb(u) AS j FROM users u WHERE id = $1)
-			UPDATE users SET email = $3, email_key = $2, email_verified_at = now(), version = version + 1, updated_at = now() WHERE id = $1 RETURNING (SELECT j FROM o)`,
-			userID, key, address).Scan(&before)
-		if errors.Is(err, pgx.ErrNoRows) { // the user was read live in this transaction: not reached
-			return refusedCode, "", nil
-		}
-		if err == nil {
-			err = m.wroteUser(ctx, tx, z0.OpPatch, userID, before, userID)
-		}
-		if err != nil {
+		if err = patchUser(dtx, userID, map[string]any{"email": address, "email_key": key, "email_verified_at": instant(dtx)}); err != nil {
 			return refusedCode, "", err
 		}
 		err = deleteOpenCodes(ctx, tx, userID)

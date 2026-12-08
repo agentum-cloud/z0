@@ -27,11 +27,7 @@ func (m *Module) OptionsWithoutSeed() []z0.Option { return m.options() }
 // allowIssues is the double of the question of an issue to the table of session, for a module a unit test calls with no app: it says yes.
 func allowIssues(m *Module) {
 	m.allowed = func(context.Context, z0.Request, z0.Principal) error { return nil }
-	m.wrote = nil // no app: no event
 }
-
-// NoEvents makes the writes of users leave no outbox row: for a test that makes users with a context that is no app's.
-func (m *Module) NoEvents() { m.wrote = nil }
 
 // SpyConsent tells f of who asks each question about the grants (the connected applications), then asks the rows as the module does.
 func (m *Module) SpyConsent(f func(z0.Principal)) { m.consent = spyConsent{f} }
@@ -85,9 +81,22 @@ func CountKeyDraws(t interface{ Cleanup(func()) }) *atomic.Int64 {
 	return n
 }
 
-// MarkVerified runs markVerified in a transaction of its own.
+// MarkVerified is the proof of the address of the user id as the code of a verify makes it (win), in a transaction of its own, then the deletes of
+// the keys after the commit: it reports whether the address was proved (a verified or an unknown user: no).
 func (m *Module) MarkVerified(ctx context.Context, id string, signup bool) (changed bool, err error) {
-	err = z0.Do(ctx, z0.AsModule(m.self), func(tx z0.Tx) (e error) { changed, e = m.markVerified(ctx, tx, id, signup); return e })
+	err = m.asPerson(ctx, writeProof, id, func(tx z0.Tx) error {
+		changed = false
+		var key string
+		if e := tx.SQL().QueryRow(ctx, `SELECT email_key FROM users WHERE id = $1`, id).Scan(&key); e != nil {
+			return nil
+		}
+		out, _, e := m.win(ctx, tx, PurposeVerify, key, id, signup, "", nil)
+		changed = out == proved
+		return e
+	})
+	if err == nil && changed && !signup {
+		m.endLeftKeys(ctx, id)
+	}
 	return changed, err
 }
 

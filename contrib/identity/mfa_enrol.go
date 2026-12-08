@@ -212,7 +212,8 @@ func (m *Module) confirmEnrol(r *http.Request, challenge, code string, issue fun
 	shown, digests := newRecovery()
 	var email string
 	var done bool
-	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
+	err = m.asPerson(ctx, writeFactor, userID, func(dtx z0.Tx) error { // the patch of the user is the person's own
+		tx := dtx.SQL()
 		email, done = "", false
 		var amr []string
 		e := tx.QueryRow(ctx, `SELECT amr FROM identity.token t WHERE digest = $1 AND`+liveEnrol+`
@@ -247,7 +248,7 @@ func (m *Module) confirmEnrol(r *http.Request, challenge, code string, issue fun
 		if e = replaceRecovery(ctx, tx, userID, digests); e != nil {
 			return e
 		}
-		if e = m.markFactor(ctx, tx, userID, true); e != nil {
+		if e = m.markFactor(ctx, dtx, userID, true); e != nil {
 			return e
 		}
 		if e = issue(tx, userID, joinedAMR(amr)); e != nil { // the rows may have changed since the challenge: nothing above is kept

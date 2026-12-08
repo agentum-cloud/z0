@@ -442,26 +442,20 @@ func endKeys(tx z0.Tx, cond string, args ...any) (n int64, more bool, err error)
 	return int64(len(ids)), more, nil
 }
 
-// revokeAllOf revokes every token of a user, access, refresh and keys, in tx: a password reset (the lost password may have been used). The
-// pending rows of the user (a second step, an enrolment) are tokens of the actor and go with them. It first stamps users.credentials_changed_at
-// (the module's patch of the user through the engine), which the verifier of a key reads: at the commit EVERY key made before the stamp stops
-// authenticating, whatever their number. The keys are then the engine's delete as the module: a row of the app that refuses the stamp or a delete
-// fails the reset, and the keys of one Do are at most keysPerDo (endLeftKeys ends the rest after the commit; Prune ends what that leaves).
-func revokeAllOf(ctx context.Context, tx z0.Tx, userID string) error {
-	if _, err := tx.Patch("user", userID, map[string]any{"credentials_changed_at": z0.At(tx.Context()).UTC().Format(time.RFC3339Nano)}); err != nil {
-		return err
-	}
-	if _, err := tx.SQL().Exec(ctx, `UPDATE identity.token SET revoked_at = now() WHERE actor = $1 AND revoked_at IS NULL`, userID); err != nil {
-		return err
-	}
-	_, _, err := endKeys(tx, `actor = $1`, userID)
+// revokeTokensOf revokes every access and refresh token of a user, in tx: a password reset (the lost password may have been used). The pending rows
+// of the user (a second step, an enrolment) are tokens of the actor and go with them. The keys are not here: the patch of the user that stamps
+// credentials_changed_at, in the same transaction, stops every key made before it at the commit, whatever their number, and [Module.endLeftKeys]
+// deletes them after it.
+func revokeTokensOf(ctx context.Context, tx pgx.Tx, userID string) error {
+	_, err := tx.Exec(ctx, `UPDATE identity.token SET revoked_at = now() WHERE actor = $1 AND revoked_at IS NULL`, userID)
 	return err
 }
 
-// endLeftKeys ends, after the commit of a reset that ended keysPerDo of them, the live keys of a user that are left, keysPerDo a Do. The keys
-// stopped authenticating at that commit (credentials_changed_at), so this only deletes them: it runs on a context that outlives the request
-// (its values kept, its cancellation not) with a deadline, and a failure is logged at error level with the user and the count of live keys left,
-// never answered: the reset has committed. What is left is ended by the next Prune.
+// endLeftKeys deletes, after the commit of a reset (or of the proof of an address that had a password), the live keys of the user, keysPerDo a Do, as
+// the module through the engine (the Hook, the app's row for the module, one outbox row each). The keys stopped authenticating at that commit
+// (credentials_changed_at), so this only deletes them: it runs on a context that outlives the request (its values kept, its cancellation not)
+// with a deadline, and a failure (a row of the app that refuses the delete, a crash, the deadline) is logged at error level with the user and the
+// count of live keys left, never answered: the reset has committed. What is left is ended by the next Prune.
 func (m *Module) endLeftKeys(ctx context.Context, userID string) {
 	ctx = context.WithoutCancel(ctx)
 	var live bool

@@ -67,7 +67,7 @@ const personCreatesUser = `{"key":"person-creates-user","when":{"all":[{"field":
 
 // userTable, keyTable and noteTable are the tables of ownRows.
 var (
-	userTable = tableOf("user", "", ownUserRow, moduleUserRow, personCreatesUser)
+	userTable = tableOf("user", "", ownUserRow, personPatchesUser, personCreatesUser)
 	keyTable  = tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, personActivates, loginRequiredKeyRow, moduleEndsKeys)
 	noteTable = tableOf("note", "", noteRows...)
 )
@@ -80,9 +80,10 @@ const moduleEndsGrants = `{"key":"module-ends-grants","when":{"all":[{"field":"$
 // every app of the module needs one.
 const moduleEndsKeys = `{"key":"module-ends-keys","when":{"all":[{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
 
-// moduleUserRow is the row the app writes for the module's own patch of a user (the stamp of credentials_changed_at at a password reset): every app
-// of the module needs one.
-const moduleUserRow = `{"key":"module-stamps-users","when":{"all":[{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","eq":"patch"}]},"then":{"effect":"allow"}}`
+// personPatchesUser is the row the app writes so that a person's own patch of their user (a proof of the address or of a password reset, a new
+// address, a second factor: the module's Do, as that person) passes the engine's judge; the Hook of User admits the members of each only under the
+// key the module sets around its Do.
+const personPatchesUser = `{"key":"person-patches-own-user","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"$request.kind","eq":"person"},{"field":"id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
 
 // moduleDeletesClients is the row the app writes for the module's own delete of a registered client (a registration that makes room, Prune): the
 // start of a provider's app refuses to run without one.
