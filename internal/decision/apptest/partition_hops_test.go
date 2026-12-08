@@ -20,8 +20,8 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// hopRows are the records of one firm's invoice down every path the fixture declares: a line (one hop to the firm), an entry (two), a note
-// (three), a mark (four), and a shipment from a region, a Global resource the path runs through.
+// hopRows are the records of one firm's invoice down every chain of parents the fixture declares: a line (one parent deep), an entry (two),
+// a note (three), a mark (four), and a shipment of a region, a Global resource. Each holds its own firm_id.
 type hopRows struct{ firm, inv, line, entry, note, mark, region, ship string }
 
 // hopWorld is a partition world with the records of firm A (written by lan) and of firm B (written by bea) down every path.
@@ -48,7 +48,7 @@ func hopEach(t *testing.T, f func(t *testing.T, w *hopWorld)) {
 	})
 }
 
-// A pathKind is a resource of the fixture whose partition is found along a path: the collection, how many hops it has, the record of a
+// A pathKind is a resource of the fixture that names a parent of its own: the collection, how many parents deep it is, the record of a
 // firm's rows, and the body of a create whose parent is in that firm.
 type pathKind struct {
 	name, coll string
@@ -109,25 +109,19 @@ func (w *hopWorld) isolated(t *testing.T, k pathKind) {
 	}
 }
 
-func TestAChildThroughAOneHopPathIsIsolated(t *testing.T) {
+// A child and a grandchild each hold their own partition in their own column, whatever the depth of the parents they name: the judge reads
+// the column, no parent.
+func TestAChildIsIsolatedByItsOwnColumn(t *testing.T) {
 	hopEach(t, func(t *testing.T, w *hopWorld) { w.isolated(t, pathKinds[0]) })
 }
 
-func TestTheChildThroughATwoHopPathIsIsolated(t *testing.T) {
+func TestAGrandchildIsIsolatedByItsOwnColumn(t *testing.T) {
 	hopEach(t, func(t *testing.T, w *hopWorld) { w.isolated(t, pathKinds[1]) })
 }
 
-func TestAChildThroughAThreeHopPathIsIsolated(t *testing.T) {
-	hopEach(t, func(t *testing.T, w *hopWorld) { w.isolated(t, pathKinds[2]) })
-}
-
-func TestAChildThroughAFourHopPathIsIsolated(t *testing.T) {
-	hopEach(t, func(t *testing.T, w *hopWorld) { w.isolated(t, pathKinds[3]) })
-}
-
-// A path may run through a Global resource: the walk reads its edge as it reads any hop, and the child stays in the firm that edge names. The
-// Global resource itself is shared as any Global is (a person of no firm reads it).
-func TestAHopThroughAGlobalResourceStaysIsolated(t *testing.T) {
+// A child of a Global resource is in the firm of its own column, and the Global resource itself is shared as any Global is (a person of no
+// firm reads it).
+func TestAChildOfAGlobalParentStaysIsolated(t *testing.T) {
 	hopEach(t, func(t *testing.T, w *hopWorld) {
 		w.isolated(t, pathKinds[4])
 		if got := w.status(w.zed, "GET", "/regions/"+w.hB.region, ""); got != 200 {
@@ -139,8 +133,8 @@ func TestAHopThroughAGlobalResourceStaysIsolated(t *testing.T) {
 	})
 }
 
-// A person of two firms sees the children of both, through every path, and lists them together.
-func TestAnActorOfTwoPartitionsSeesBothThroughHops(t *testing.T) {
+// A person of two firms sees the children of both, on every resource, and lists them together.
+func TestAnActorOfTwoPartitionsSeesBothOnEveryResource(t *testing.T) {
 	hopEach(t, func(t *testing.T, w *hopWorld) {
 		for _, k := range pathKinds {
 			if got, want := w.listed(w.mai, k.coll), sortedIDs(k.id(w.hA), k.id(w.hB)); !slices.Equal(got, want) {
@@ -150,9 +144,9 @@ func TestAnActorOfTwoPartitionsSeesBothThroughHops(t *testing.T) {
 	})
 }
 
-// The meet of an agent's chain on every kind of path: the root, a direct edge, one to four hops, a hop through a Global resource. The
-// agent of mai acting for lan holds the firm both hold and nothing else; alone it holds mai's.
-func TestAnAgentViaLanHasTheMeetOnEveryPathKind(t *testing.T) {
+// The meet of an agent's chain on every kind of resource: the root, one named by its own column, a child of one to four parents deep, a child
+// of a Global resource. The agent of mai acting for lan holds the firm both hold and nothing else; alone it holds mai's.
+func TestAnAgentViaLanHasTheMeetOnEveryResource(t *testing.T) {
 	hopEach(t, func(t *testing.T, w *hopWorld) {
 		kinds := append([]pathKind{
 			{"the root", "/firms", 0, func(h hopRows) string { return map[string]string{w.hA.inv: w.A, w.hB.inv: w.B}[h.inv] }, nil},
@@ -238,9 +232,8 @@ func TestADeletedParentLeavesItsChildrenInTheirPartition(t *testing.T) {
 	}
 }
 
-// The key of every hop is NOT NULL in the database: a child with no parent cannot be stored, so the walk never meets a NULL where it reads
-// a key (a path edge is required, and the column says so).
-func TestAHopKeyCannotBeNull(t *testing.T) {
+// The key of every required edge is NOT NULL in the database: a child with no parent, and no partition, cannot be stored.
+func TestARequiredEdgeCannotBeNull(t *testing.T) {
 	hopEach(t, func(t *testing.T, w *hopWorld) {
 		for _, c := range []struct{ table, key string }{{"invoices", "firm_id"}, {"lines", "invoice_id"}, {"entries", "line_id"}, {"notes", "entry_id"}, {"marks", "note_id"}, {"regions", "firm_id"}, {"shipments", "region_id"}} {
 			cols, vals := "total", "1"
@@ -262,7 +255,7 @@ func TestAHopKeyCannotBeNull(t *testing.T) {
 // What saves is never refused at run time for its size, for the generated row too: the count of the save of a partitioned resource bounds
 // the count of the scope of every request, whatever its asker (a person, an agent for a person, a service) and whatever it asks, in nodes and
 // in correlated reads. The row reads the meet of the chain for an agent, which a person's request never binds.
-func TestBoundsTheSaveCountBoundsTheRunCountOnPartitionedPaths(t *testing.T) {
+func TestBoundsTheSaveCountBoundsTheRunCountOnPartitionedResources(t *testing.T) {
 	w := newPartitionWorld(t, "memory")
 	const a, b = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
 	at := time.Unix(1700000000, 0)

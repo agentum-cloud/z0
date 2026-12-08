@@ -15,8 +15,7 @@ const (
 	// PartitionUndeclared is a resource that declares nothing: in an app that partitions, [AddPartitionEdges] makes it PartitionPath
 	// (the root, the entitlement and its user stay as they are).
 	PartitionUndeclared PartitionKind = iota
-	// PartitionPath is a resource partitioned by the root its path of edges leads to: since the app gives the column, the path is its one
-	// edge to the root.
+	// PartitionPath is a resource partitioned by its one edge to the root, its own column (Partition.Path names the edge).
 	PartitionPath
 	// PartitionGlobal is a resource that belongs to no partition.
 	PartitionGlobal
