@@ -1,7 +1,9 @@
 <!doctype html>
 <!-- Copyright 2026 Agentum Cloud, LLC
      SPDX-License-Identifier: Apache-2.0 -->
-<html lang="en">
+<!-- The Go handler writes three things per request: the nonce (__Z0_NONCE__, below), the language of the page over `__Z0_LANG__` (from the
+     locale of the request; no language is written in code), and the content of the config script. -->
+<html lang="__Z0_LANG__">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />

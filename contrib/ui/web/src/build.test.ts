@@ -1,0 +1,55 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+import { build } from 'vite'
+import { describe, expect, it } from 'vitest'
+
+/** The production build of the package, built the way `pnpm run build` builds it, kept in memory: file name to text. */
+async function productionBuild(): Promise<Map<string, string>> {
+  const result = await build({ root: new URL('..', import.meta.url).pathname, logLevel: 'silent', build: { write: false } })
+  const files = new Map<string, string>()
+  for (const one of Array.isArray(result) ? result : [result]) {
+    if (!('output' in one)) continue
+    for (const file of one.output) {
+      const source = file.type === 'asset' ? file.source : file.code
+      files.set(file.fileName, typeof source === 'string' ? source : new TextDecoder().decode(source))
+    }
+  }
+  return files
+}
+
+const built = productionBuild()
+const text = async (extension: string): Promise<string> =>
+  [...(await built).entries()].flatMap(([name, source]) => (name.endsWith(extension) ? [source] : [])).join('\n')
+
+// Tailwind compiles every class it finds in the sources, and this file is one of them: `bg-primary` is a token of the theme (it must
+// compile); `bg-red-500` is the default palette (it must not exist), so a class can name no colour but the theme's.
+describe('the production CSS', () => {
+  it('has the theme tokens, not the default palette', async () => {
+    expect(await text('.css')).toContain('.bg-primary')
+    expect(await text('.css')).not.toContain('bg-red-500')
+  }, 60_000)
+
+  it('reads no class from the lint rule tests (they hold classes with colour literals)', async () => {
+    expect(await text('.css')).not.toContain('ff0000')
+  }, 60_000)
+})
+
+// The Go handler embeds `dist/` and serves it under `/app-assets/`: a flat folder (a dot directory such as `.vite` is skipped by go:embed),
+// and a page whose language and nonce the handler writes.
+describe('the production files', () => {
+  it('are flat, with the manifest in a plain file, and the page names them under /app-assets/', async () => {
+    const files = await built
+    expect([...files.keys()].filter((name) => name.includes('/'))).toEqual([])
+    expect(files.has('manifest.json')).toBe(true)
+    const page = files.get('index.html') ?? ''
+    expect(page).toMatch(/src="\/app-assets\/index-[\w-]+\.js"/)
+    expect(page).not.toContain('/app-assets/assets/')
+  }, 60_000)
+
+  it('leave the language of the page to the handler', async () => {
+    const page = (await built).get('index.html') ?? ''
+    expect(page).toContain('lang="__Z0_LANG__"')
+    expect(page).not.toMatch(/lang="(?!__Z0_LANG__)/)
+  }, 60_000)
+})
