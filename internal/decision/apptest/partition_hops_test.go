@@ -22,7 +22,7 @@ import (
 
 // hopRows are the records of one firm's invoice down every path the fixture declares: a line (one hop to the firm), an entry (two), a note
 // (three), a mark (four), and a shipment from a region, a Global resource the path runs through.
-type hopRows struct{ inv, line, entry, note, mark, region, ship string }
+type hopRows struct{ firm, inv, line, entry, note, mark, region, ship string }
 
 // hopWorld is a partition world with the records of firm A (written by lan) and of firm B (written by bea) down every path.
 type hopWorld struct {
@@ -31,13 +31,13 @@ type hopWorld struct {
 }
 
 func (w *ptWorld) hopRows(tok, firm, inv string) hopRows {
-	h := hopRows{inv: inv}
-	h.line = w.create(tok, "/lines", fmt.Sprintf(`{"text":"l","invoice_id":%q}`, h.inv))
-	h.entry = w.create(tok, "/entries", fmt.Sprintf(`{"text":"e","line_id":%q}`, h.line))
-	h.note = w.create(tok, "/notes", fmt.Sprintf(`{"text":"n","entry_id":%q}`, h.entry))
-	h.mark = w.create(tok, "/marks", fmt.Sprintf(`{"text":"m","note_id":%q}`, h.note))
+	h := hopRows{firm: firm, inv: inv}
+	h.line = w.create(tok, "/lines", fmt.Sprintf(`{"text":"l","firm_id":%q,"invoice_id":%q}`, firm, h.inv))
+	h.entry = w.create(tok, "/entries", fmt.Sprintf(`{"text":"e","firm_id":%q,"line_id":%q}`, firm, h.line))
+	h.note = w.create(tok, "/notes", fmt.Sprintf(`{"text":"n","firm_id":%q,"entry_id":%q}`, firm, h.entry))
+	h.mark = w.create(tok, "/marks", fmt.Sprintf(`{"text":"m","firm_id":%q,"note_id":%q}`, firm, h.note))
 	h.region = w.create(tok, "/regions", fmt.Sprintf(`{"name":"r","firm_id":%q}`, firm))
-	h.ship = w.create(tok, "/shipments", fmt.Sprintf(`{"text":"s","region_id":%q}`, h.region))
+	h.ship = w.create(tok, "/shipments", fmt.Sprintf(`{"text":"s","firm_id":%q,"region_id":%q}`, firm, h.region))
 	return h
 }
 
@@ -58,11 +58,11 @@ type pathKind struct {
 }
 
 var pathKinds = []pathKind{
-	{"one hop", "/lines", 1, func(h hopRows) string { return h.line }, func(h hopRows) string { return fmt.Sprintf(`{"text":"x","invoice_id":%q}`, h.inv) }},
-	{"two hops", "/entries", 2, func(h hopRows) string { return h.entry }, func(h hopRows) string { return fmt.Sprintf(`{"text":"x","line_id":%q}`, h.line) }},
-	{"three hops", "/notes", 3, func(h hopRows) string { return h.note }, func(h hopRows) string { return fmt.Sprintf(`{"text":"x","entry_id":%q}`, h.entry) }},
-	{"four hops", "/marks", 4, func(h hopRows) string { return h.mark }, func(h hopRows) string { return fmt.Sprintf(`{"text":"x","note_id":%q}`, h.note) }},
-	{"a hop through a Global resource", "/shipments", 1, func(h hopRows) string { return h.ship }, func(h hopRows) string { return fmt.Sprintf(`{"text":"x","region_id":%q}`, h.region) }},
+	{"one hop", "/lines", 1, func(h hopRows) string { return h.line }, func(h hopRows) string { return fmt.Sprintf(`{"text":"x","firm_id":%q,"invoice_id":%q}`, h.firm, h.inv) }},
+	{"two hops", "/entries", 2, func(h hopRows) string { return h.entry }, func(h hopRows) string { return fmt.Sprintf(`{"text":"x","firm_id":%q,"line_id":%q}`, h.firm, h.line) }},
+	{"three hops", "/notes", 3, func(h hopRows) string { return h.note }, func(h hopRows) string { return fmt.Sprintf(`{"text":"x","firm_id":%q,"entry_id":%q}`, h.firm, h.entry) }},
+	{"four hops", "/marks", 4, func(h hopRows) string { return h.mark }, func(h hopRows) string { return fmt.Sprintf(`{"text":"x","firm_id":%q,"note_id":%q}`, h.firm, h.note) }},
+	{"a hop through a Global resource", "/shipments", 1, func(h hopRows) string { return h.ship }, func(h hopRows) string { return fmt.Sprintf(`{"text":"x","firm_id":%q,"region_id":%q}`, h.firm, h.region) }},
 }
 
 // isolated checks the child of k in two firms as the invoice is: get, list, create, patch and delete, for a person of each firm, of both and
@@ -193,18 +193,18 @@ func (w *hopWorld) pgDo(sql string, args ...any) error {
 	return err
 }
 
-// A row of a hop that is gone (deleted behind the API: no request does it while a child holds it) leaves its children in no partition:
-// fail closed, they are read by no one, whatever the firm they were in. The row of the same hop in another record is untouched.
-func TestAHopRowThatIsDeletedFailsClosed(t *testing.T) {
+// A parent that is gone (deleted behind the API: no request does it while a child holds it) leaves its children where they are: each holds
+// its own partition in its own column, so they are read as before, by the firm they were in and by no other. The parent of another
+// record is untouched.
+func TestADeletedParentLeavesItsChildrenInTheirPartition(t *testing.T) {
 	for _, c := range []struct {
 		name, table string
 		row         func(hopRows) string
-		hidden      []string // the collections whose path walks the deleted row (or is it)
 	}{
-		{"a line", "lines", func(h hopRows) string { return h.line }, []string{"/lines", "/entries", "/notes", "/marks"}},
-		{"an invoice, the last hop", "invoices", func(h hopRows) string { return h.inv }, []string{"/lines", "/entries", "/notes", "/marks"}},
-		{"an entry, a middle hop", "entries", func(h hopRows) string { return h.entry }, []string{"/entries", "/notes", "/marks"}},
-		{"a region, a Global resource on the path", "regions", func(h hopRows) string { return h.region }, []string{"/shipments"}},
+		{"a line", "lines", func(h hopRows) string { return h.line }},
+		{"an invoice", "invoices", func(h hopRows) string { return h.inv }},
+		{"an entry", "entries", func(h hopRows) string { return h.entry }},
+		{"a region, a Global resource", "regions", func(h hopRows) string { return h.region }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			hopEach(t, func(t *testing.T, w *hopWorld) {
@@ -218,7 +218,7 @@ func TestAHopRowThatIsDeletedFailsClosed(t *testing.T) {
 				}
 				for _, k := range pathKinds {
 					want := 200
-					if slices.Contains(c.hidden, k.coll) {
+					if k.coll == "/"+c.table { // the deleted row itself is gone
 						want = 404
 					}
 					if got := w.status(w.lan, "GET", k.coll+"/"+k.id(w.hA), ""); got != want {
@@ -227,8 +227,8 @@ func TestAHopRowThatIsDeletedFailsClosed(t *testing.T) {
 					if got := w.status(w.bea, "GET", k.coll+"/"+k.id(w.hB), ""); got != 200 {
 						t.Errorf("deleted %s: bea gets her own %s: %d, want 200", c.name, k.coll, got)
 					}
-					if slices.Contains(c.hidden, k.coll) && slices.Contains(w.listed(w.lan, k.coll), k.id(w.hA)) {
-						t.Errorf("deleted %s: lan lists %s of A", c.name, k.coll)
+					if got := w.status(w.bea, "GET", k.coll+"/"+k.id(w.hA), ""); got != 404 {
+						t.Errorf("deleted %s: bea gets A's %s: %d, want 404", c.name, k.coll, got)
 					}
 				}
 			})
@@ -253,41 +253,6 @@ func TestAHopKeyCannotBeNull(t *testing.T) {
 			if !errors.As(err, &pe) || pe.Code != "23502" || pe.ColumnName != c.key {
 				t.Errorf("%s with no %s: %v, want a not-null violation of the column", c.table, c.key, err)
 			}
-		}
-	})
-}
-
-// A table near the ceiling of the core is closed and named when the generated row and its inputs take it over: refused at save with the
-// action, and a version already in force (saved before the app partitioned) is a closed plan that names the resource. The generated inputs
-// of a four-hop path are counted in the bound, not left out of it.
-func TestAnOverBoundTableIsClosedAndNamed(t *testing.T) {
-	ptEach(t, func(t *testing.T, w *ptWorld) {
-		var inputs, reads []string
-		for i := range 10 { // ten distinct correlated reads of a Global resource: under the 16 of the ceiling by themselves, over it with the seven of a four-hop path (a read of a partitioned resource makes a table refuse a chain of persons, counted for a chain of one)
-			inputs = append(inputs, fmt.Sprintf(`{"name":"c%d","value":{"count":{"resource":"region","where":{"all":[{"field":"id","eq":{"ref":"$record.note_id"}},{"field":"name","eq":"v%d"}]}}}}`, i, i))
-			reads = append(reads, fmt.Sprintf(`{"field":"$input.c%d","gte":0}`, i))
-		}
-		table := `{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"inputs":[` + strings.Join(inputs, ",") +
-			`],"rows":[{"key":"r","when":{"all":[` + strings.Join(reads, ",") + `]},"then":{"effect":"allow"}}]}`
-		plain := w.Cat
-		plain.Entitlement = nil // the same app with no partitioning: no generated row
-		if err := CheckOnly(plain, "mark", table); err != nil {
-			t.Fatalf("the table saves in an app that does not partition: %v", err)
-		}
-		if p := decision.PlanOf(plain, "mark", []byte(table)); p.Closed != "" {
-			t.Fatalf("the plan is closed with no partitioning: %s", p.Closed)
-		}
-		err := CheckOnly(w.Cat, "mark", table)
-		if err == nil || !strings.Contains(err.Error(), "the action ") {
-			t.Errorf("the save of a table the generated inputs take over the ceiling: %v, want a refusal that names the action", err)
-		}
-		p := decision.PlanOf(w.Cat, "mark", []byte(table))
-		if p.Closed == "" || !strings.Contains(p.Closed, "mark") {
-			t.Errorf("the plan of a table in force that the generated inputs take over the ceiling: closed %q, want it closed and naming the resource", p.Closed)
-		}
-		// the four-hop path alone, and the longest path of the fixture with an allow-all table, are within the ceiling
-		if err := CheckOnly(w.Cat, "mark", allowAllTable); err != nil {
-			t.Errorf("an allow-all table of a four-hop path: %v", err)
 		}
 	})
 }

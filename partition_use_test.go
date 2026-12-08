@@ -32,7 +32,8 @@ func TestTheBypassesTouchNoPartitionedResource(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := newConfig([]Option{ptStrict()})
-	if err := c.check(rs); err != nil {
+	rs, err = c.check(rs)
+	if err != nil {
 		t.Fatalf("a sound app: %v", err)
 	}
 	for _, b := range judgeBypasses {
@@ -43,7 +44,7 @@ func TestTheBypassesTouchNoPartitionedResource(t *testing.T) {
 				}
 			}
 			bad := append(ptBase(), ptRes(name, byPath("firm"), ptEdge("firm", "firm")))
-			hand := newConfig([]Option{WithPartitioning(Strict, Entitled("seat", "user", "firm"))})
+			hand := newConfig([]Option{WithPartitioning(Entitled("seat", "user", "firm"))})
 			wantFault(t, hand.partitionedUseFault(bad), `"`+name+`"`, b.what)
 		}
 	}

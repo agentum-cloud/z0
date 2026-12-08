@@ -11,9 +11,9 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// A unique over one edge to a record of a partition (an invoice has one receipt) holds the partition only because a receipt cannot name an
-// invoice of another firm: the write is refused first, with the answer for an id that names nothing, so the clash of the unique never says
-// that a record of another partition exists.
+// A unique over one edge to a record of a partition (an invoice has one receipt) is within the firm, as every unique of a partitioned
+// resource is: a receipt of B cannot name an invoice of A, the write is refused first, with the answer for an id that names nothing, and
+// the unique, which starts with the firm, could not clash with a record of another partition anyway.
 
 // receipt posts a receipt of the firm for the invoice as tok.
 func (w *ptWorld) receipt(tok, firm, invoice, number string) (int, []byte) {
@@ -66,12 +66,6 @@ func TestAOneToOneUniqueIsNoExistenceOracle(t *testing.T) {
 		}
 		if got := w.listed(w.bea, "/receipts"); len(got) != 1 {
 			t.Errorf("bea lists the receipts %v after the refused ones, want its own", got)
-		}
-		if strings.HasSuffix(t.Name(), "/postgres") { // the index of the database is over every partition: only the write above keeps it from saying so
-			err := execSQL(t, fmt.Sprintf(`INSERT INTO receipts (id, version, created_at, updated_at, number, firm_id, invoice_id) VALUES (gen_random_uuid(), 1, now(), now(), 'raw', '%s', '%s')`, w.B, w.invA))
-			if err == nil || !strings.Contains(err.Error(), "receipts_invoice_id_key") {
-				t.Errorf("a receipt of B for the invoice of A, around the API: %v, want the unique index of the invoice", err)
-			}
 		}
 	})
 }

@@ -30,8 +30,8 @@ func aggEach(t *testing.T, f func(t *testing.T, w *aggWorld)) {
 		w.create(w.lan, "/invoices", fmt.Sprintf(`{"total":11,"firm_id":%q}`, w.A))
 		w.create(w.bea, "/invoices", fmt.Sprintf(`{"total":5,"firm_id":%q}`, w.B))
 		w.create(w.bea, "/invoices", fmt.Sprintf(`{"total":6,"firm_id":%q}`, w.B))
-		w.create(w.lan, "/lines", fmt.Sprintf(`{"text":"xyz","invoice_id":%q}`, w.invA))
-		w.create(w.bea, "/lines", fmt.Sprintf(`{"text":"abc","invoice_id":%q}`, w.invB))
+		w.create(w.lan, "/lines", fmt.Sprintf(`{"text":"xyz","firm_id":%q,"invoice_id":%q}`, w.A, w.invA))
+		w.create(w.bea, "/lines", fmt.Sprintf(`{"text":"abc","firm_id":%q,"invoice_id":%q}`, w.B, w.invB))
 		a.cur = w.create(w.zed, "/currencies", `{"code":"cur"}`)
 		f(t, a)
 	})
@@ -161,7 +161,7 @@ func TestAValueTableEvaluateCountsOnlyEntitled(t *testing.T) {
 func TestANullInAnotherPartitionDoesNotUndetermine(t *testing.T) {
 	aggEach(t, func(t *testing.T, w *aggWorld) {
 		e := w.edgeRecords()
-		lineA2 := w.create(w.lan, "/lines", fmt.Sprintf(`{"text":"a2","invoice_id":%q}`, w.invA))
+		lineA2 := w.create(w.lan, "/lines", fmt.Sprintf(`{"text":"a2","firm_id":%q,"invoice_id":%q}`, w.A, w.invA))
 		for i, line := range []string{e.lineA, lineA2} { // both credits of A have a line: A holds no NULL
 			if code, out := w.credit(w.lan, w.A, map[string]string{"line_id": line, "ref": fmt.Sprint("a", i)}); code != 201 {
 				t.Fatalf("a credit of A: %d %s", code, out)

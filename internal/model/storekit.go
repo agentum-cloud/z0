@@ -333,9 +333,16 @@ func (r Resource) columnsOf(names []string) []string {
 	return cols
 }
 
+// UniqueIndexes are the unique constraints of r. On a partitioned resource each starts with the partition column, so a value is unique
+// within a partition (two companies may each have an invoice number 1) and never across them (a clash would tell a company that another
+// holds the value).
 func (r Resource) UniqueIndexes() []UniqueIndex {
 	var out []UniqueIndex
+	part := r.PartitionColumn()
 	add := func(u UniqueIndex) {
+		if part != "" && !slices.Contains(u.Columns, part) {
+			u.Columns = slices.Insert(slices.Clone(u.Columns), 0, part)
+		}
 		same := func(o UniqueIndex) bool { // the same constraint in another order of its members
 			return slices.Equal(slices.Sorted(slices.Values(o.Columns)), slices.Sorted(slices.Values(u.Columns))) && o.Where == u.Where && o.Deferred == u.Deferred
 		}

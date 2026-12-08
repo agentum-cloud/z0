@@ -422,7 +422,13 @@ func InMemory() Option { return func(c *config) { c.memory = true } }
 
 // check is every fault of the options that needs no environment and no store, in the order they are told: the one place that
 // refuses a wrong option, for every command that takes them (serve, mcp, ddl, migrate) and for [New]. A fault is a setup error (exit 2).
-func (c config) check(rs []model.Resource) error {
+func (c config) check(rs []model.Resource) ([]model.Resource, error) {
+	if ent := c.partitionEntitlement(); ent != nil { // the partition column, before anything reads the resources
+		rs = model.AddPartitionEdges(rs, ent)
+		if err := model.ValidateAll(rs); err != nil { // the input was valid: the fault is what the column added
+			return nil, wrongSetup(err)
+		}
+	}
 	faults := []func() error{
 		c.authErr,
 		c.scopesErr,
@@ -466,8 +472,8 @@ func (c config) check(rs []model.Resource) error {
 	}
 	for _, f := range faults {
 		if err := f(); err != nil {
-			return wrongSetup(err)
+			return nil, wrongSetup(err)
 		}
 	}
-	return nil
+	return rs, nil
 }

@@ -24,6 +24,25 @@ CREATE TABLE "z0_outbox" (
 
 CREATE INDEX "z0_outbox_due_idx" ON "z0_outbox" ("handler", "due_at", "id") WHERE (status = ANY (ARRAY['pending'::text, 'claimed'::text]));
 
+CREATE TABLE "z0_files" (
+  "id" uuid NOT NULL,
+  "name" text NOT NULL,
+  "content_type" text NOT NULL,
+  "size" bigint NOT NULL,
+  "sha256" text NOT NULL,
+  "created_by" text NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "state" text NOT NULL,
+  "owner_resource" text NULL,
+  "owner_id" uuid NULL,
+  "owner_field" text NULL,
+  "released_at" timestamptz NULL,
+  PRIMARY KEY ("id"),
+  CONSTRAINT "z0_files_check" CHECK (state = ANY (ARRAY['pending'::text, 'stored'::text, 'doomed'::text]))
+);
+
+CREATE INDEX "z0_files_state_created_at_idx" ON "z0_files" ("state", "created_at");
+
 CREATE TABLE "z0_operator_log" (
   "id" uuid NOT NULL,
   "at" timestamptz NOT NULL,
@@ -39,6 +58,17 @@ CREATE TABLE "z0_operator_log" (
 );
 
 CREATE INDEX "z0_operator_log_at_idx" ON "z0_operator_log" ("at", "id");
+
+CREATE TABLE "z0_idempotency" (
+  "actor" text NOT NULL,
+  "key" text NOT NULL,
+  "fingerprint" bytea NOT NULL,
+  "value" bytea NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  PRIMARY KEY ("actor", "key")
+);
+
+CREATE INDEX "z0_idempotency_created_at_idx" ON "z0_idempotency" ("created_at");
 
 CREATE TABLE "firms" (
   "id" uuid NOT NULL,
@@ -58,36 +88,6 @@ CREATE TABLE "firms" (
 CREATE INDEX "firms_created_at_id_idx" ON "firms" ("created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "firms_updated_at_id_idx" ON "firms" ("updated_at", "id") WHERE (deleted_at IS NULL);
-
-CREATE TABLE "z0_idempotency" (
-  "actor" text NOT NULL,
-  "key" text NOT NULL,
-  "fingerprint" bytea NOT NULL,
-  "value" bytea NOT NULL,
-  "created_at" timestamptz NOT NULL,
-  PRIMARY KEY ("actor", "key")
-);
-
-CREATE INDEX "z0_idempotency_created_at_idx" ON "z0_idempotency" ("created_at");
-
-CREATE TABLE "z0_files" (
-  "id" uuid NOT NULL,
-  "name" text NOT NULL,
-  "content_type" text NOT NULL,
-  "size" bigint NOT NULL,
-  "sha256" text NOT NULL,
-  "created_by" text NOT NULL,
-  "created_at" timestamptz NOT NULL,
-  "state" text NOT NULL,
-  "owner_resource" text NULL,
-  "owner_id" uuid NULL,
-  "owner_field" text NULL,
-  "released_at" timestamptz NULL,
-  PRIMARY KEY ("id"),
-  CONSTRAINT "z0_files_check" CHECK (state = ANY (ARRAY['pending'::text, 'stored'::text, 'doomed'::text]))
-);
-
-CREATE INDEX "z0_files_state_created_at_idx" ON "z0_files" ("state", "created_at");
 
 CREATE TABLE "invoices" (
   "id" uuid NOT NULL,
@@ -127,8 +127,10 @@ CREATE TABLE "lines" (
   "deleted_by" text NULL,
   "text" text NOT NULL,
   "invoice_id" uuid NOT NULL,
+  "firm_id" uuid NOT NULL,
   PRIMARY KEY ("id"),
-  CONSTRAINT "lines_invoice_id_fkey" FOREIGN KEY ("invoice_id") REFERENCES "invoices" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
+  CONSTRAINT "lines_invoice_id_fkey" FOREIGN KEY ("invoice_id") REFERENCES "invoices" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION,
+  CONSTRAINT "lines_firm_id_fkey" FOREIGN KEY ("firm_id") REFERENCES "firms" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
 );
 
 CREATE INDEX "lines_created_at_id_idx" ON "lines" ("created_at", "id") WHERE (deleted_at IS NULL);
@@ -136,6 +138,8 @@ CREATE INDEX "lines_created_at_id_idx" ON "lines" ("created_at", "id") WHERE (de
 CREATE INDEX "lines_updated_at_id_idx" ON "lines" ("updated_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "lines_invoice_id_created_at_id_idx" ON "lines" ("invoice_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "lines_firm_id_created_at_id_idx" ON "lines" ("firm_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE TABLE "entries" (
   "id" uuid NOT NULL,
@@ -150,8 +154,10 @@ CREATE TABLE "entries" (
   "deleted_by" text NULL,
   "text" text NOT NULL,
   "line_id" uuid NOT NULL,
+  "firm_id" uuid NOT NULL,
   PRIMARY KEY ("id"),
-  CONSTRAINT "entries_line_id_fkey" FOREIGN KEY ("line_id") REFERENCES "lines" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
+  CONSTRAINT "entries_line_id_fkey" FOREIGN KEY ("line_id") REFERENCES "lines" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION,
+  CONSTRAINT "entries_firm_id_fkey" FOREIGN KEY ("firm_id") REFERENCES "firms" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
 );
 
 CREATE INDEX "entries_created_at_id_idx" ON "entries" ("created_at", "id") WHERE (deleted_at IS NULL);
@@ -159,6 +165,8 @@ CREATE INDEX "entries_created_at_id_idx" ON "entries" ("created_at", "id") WHERE
 CREATE INDEX "entries_updated_at_id_idx" ON "entries" ("updated_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "entries_line_id_created_at_id_idx" ON "entries" ("line_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "entries_firm_id_created_at_id_idx" ON "entries" ("firm_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE TABLE "currencies" (
   "id" uuid NOT NULL,
@@ -191,19 +199,19 @@ CREATE TABLE "credits" (
   "deleted_at" timestamptz NULL,
   "deleted_by" text NULL,
   "ref" text NOT NULL,
-  "firm_id" uuid NOT NULL,
   "invoice_id" uuid NOT NULL,
   "line_id" uuid NULL,
   "entry_id" uuid NULL,
   "partner_id" uuid NULL,
   "currency_id" uuid NULL,
+  "firm_id" uuid NOT NULL,
   PRIMARY KEY ("id"),
-  CONSTRAINT "credits_firm_id_fkey" FOREIGN KEY ("firm_id") REFERENCES "firms" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION,
   CONSTRAINT "credits_invoice_id_fkey" FOREIGN KEY ("invoice_id") REFERENCES "invoices" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION,
   CONSTRAINT "credits_line_id_fkey" FOREIGN KEY ("line_id") REFERENCES "lines" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION,
   CONSTRAINT "credits_entry_id_fkey" FOREIGN KEY ("entry_id") REFERENCES "entries" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION,
   CONSTRAINT "credits_partner_id_fkey" FOREIGN KEY ("partner_id") REFERENCES "firms" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION,
-  CONSTRAINT "credits_currency_id_fkey" FOREIGN KEY ("currency_id") REFERENCES "currencies" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
+  CONSTRAINT "credits_currency_id_fkey" FOREIGN KEY ("currency_id") REFERENCES "currencies" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION,
+  CONSTRAINT "credits_firm_id_fkey" FOREIGN KEY ("firm_id") REFERENCES "firms" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
 );
 
 CREATE UNIQUE INDEX "credits_firm_id_ref_key" ON "credits" ("firm_id", "ref") WHERE (deleted_at IS NULL);
@@ -211,8 +219,6 @@ CREATE UNIQUE INDEX "credits_firm_id_ref_key" ON "credits" ("firm_id", "ref") WH
 CREATE INDEX "credits_created_at_id_idx" ON "credits" ("created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "credits_updated_at_id_idx" ON "credits" ("updated_at", "id") WHERE (deleted_at IS NULL);
-
-CREATE INDEX "credits_firm_id_created_at_id_idx" ON "credits" ("firm_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "credits_invoice_id_created_at_id_idx" ON "credits" ("invoice_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
@@ -223,6 +229,8 @@ CREATE INDEX "credits_entry_id_created_at_id_idx" ON "credits" ("entry_id", "cre
 CREATE INDEX "credits_partner_id_created_at_id_idx" ON "credits" ("partner_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "credits_currency_id_created_at_id_idx" ON "credits" ("currency_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "credits_firm_id_created_at_id_idx" ON "credits" ("firm_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE TABLE "decisions" (
   "id" uuid NOT NULL,
@@ -493,8 +501,10 @@ CREATE TABLE "notes" (
   "deleted_by" text NULL,
   "text" text NOT NULL,
   "entry_id" uuid NOT NULL,
+  "firm_id" uuid NOT NULL,
   PRIMARY KEY ("id"),
-  CONSTRAINT "notes_entry_id_fkey" FOREIGN KEY ("entry_id") REFERENCES "entries" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
+  CONSTRAINT "notes_entry_id_fkey" FOREIGN KEY ("entry_id") REFERENCES "entries" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION,
+  CONSTRAINT "notes_firm_id_fkey" FOREIGN KEY ("firm_id") REFERENCES "firms" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
 );
 
 CREATE INDEX "notes_created_at_id_idx" ON "notes" ("created_at", "id") WHERE (deleted_at IS NULL);
@@ -502,6 +512,8 @@ CREATE INDEX "notes_created_at_id_idx" ON "notes" ("created_at", "id") WHERE (de
 CREATE INDEX "notes_updated_at_id_idx" ON "notes" ("updated_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "notes_entry_id_created_at_id_idx" ON "notes" ("entry_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "notes_firm_id_created_at_id_idx" ON "notes" ("firm_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE TABLE "marks" (
   "id" uuid NOT NULL,
@@ -516,8 +528,10 @@ CREATE TABLE "marks" (
   "deleted_by" text NULL,
   "text" text NOT NULL,
   "note_id" uuid NOT NULL,
+  "firm_id" uuid NOT NULL,
   PRIMARY KEY ("id"),
-  CONSTRAINT "marks_note_id_fkey" FOREIGN KEY ("note_id") REFERENCES "notes" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
+  CONSTRAINT "marks_note_id_fkey" FOREIGN KEY ("note_id") REFERENCES "notes" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION,
+  CONSTRAINT "marks_firm_id_fkey" FOREIGN KEY ("firm_id") REFERENCES "firms" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
 );
 
 CREATE INDEX "marks_created_at_id_idx" ON "marks" ("created_at", "id") WHERE (deleted_at IS NULL);
@@ -525,6 +539,8 @@ CREATE INDEX "marks_created_at_id_idx" ON "marks" ("created_at", "id") WHERE (de
 CREATE INDEX "marks_updated_at_id_idx" ON "marks" ("updated_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "marks_note_id_created_at_id_idx" ON "marks" ("note_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "marks_firm_id_created_at_id_idx" ON "marks" ("firm_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE TABLE "receipts" (
   "id" uuid NOT NULL,
@@ -538,22 +554,22 @@ CREATE TABLE "receipts" (
   "deleted_at" timestamptz NULL,
   "deleted_by" text NULL,
   "number" text NOT NULL,
-  "firm_id" uuid NOT NULL,
   "invoice_id" uuid NOT NULL,
+  "firm_id" uuid NOT NULL,
   PRIMARY KEY ("id"),
-  CONSTRAINT "receipts_firm_id_fkey" FOREIGN KEY ("firm_id") REFERENCES "firms" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION,
-  CONSTRAINT "receipts_invoice_id_fkey" FOREIGN KEY ("invoice_id") REFERENCES "invoices" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
+  CONSTRAINT "receipts_invoice_id_fkey" FOREIGN KEY ("invoice_id") REFERENCES "invoices" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION,
+  CONSTRAINT "receipts_firm_id_fkey" FOREIGN KEY ("firm_id") REFERENCES "firms" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
 );
 
-CREATE UNIQUE INDEX "receipts_invoice_id_key" ON "receipts" ("invoice_id") WHERE (deleted_at IS NULL);
+CREATE UNIQUE INDEX "receipts_firm_id_invoice_id_key" ON "receipts" ("firm_id", "invoice_id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "receipts_created_at_id_idx" ON "receipts" ("created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "receipts_updated_at_id_idx" ON "receipts" ("updated_at", "id") WHERE (deleted_at IS NULL);
 
-CREATE INDEX "receipts_firm_id_created_at_id_idx" ON "receipts" ("firm_id", "created_at", "id") WHERE (deleted_at IS NULL);
-
 CREATE INDEX "receipts_invoice_id_created_at_id_idx" ON "receipts" ("invoice_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "receipts_firm_id_created_at_id_idx" ON "receipts" ("firm_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE TABLE "regions" (
   "id" uuid NOT NULL,
@@ -639,8 +655,10 @@ CREATE TABLE "shipments" (
   "deleted_by" text NULL,
   "text" text NOT NULL,
   "region_id" uuid NOT NULL,
+  "firm_id" uuid NOT NULL,
   PRIMARY KEY ("id"),
-  CONSTRAINT "shipments_region_id_fkey" FOREIGN KEY ("region_id") REFERENCES "regions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
+  CONSTRAINT "shipments_region_id_fkey" FOREIGN KEY ("region_id") REFERENCES "regions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION,
+  CONSTRAINT "shipments_firm_id_fkey" FOREIGN KEY ("firm_id") REFERENCES "firms" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
 );
 
 CREATE INDEX "shipments_created_at_id_idx" ON "shipments" ("created_at", "id") WHERE (deleted_at IS NULL);
@@ -648,6 +666,8 @@ CREATE INDEX "shipments_created_at_id_idx" ON "shipments" ("created_at", "id") W
 CREATE INDEX "shipments_updated_at_id_idx" ON "shipments" ("updated_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "shipments_region_id_created_at_id_idx" ON "shipments" ("region_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "shipments_firm_id_created_at_id_idx" ON "shipments" ("firm_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE TABLE "z0_file_chunks" (
   "file_id" uuid NOT NULL,

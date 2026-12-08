@@ -45,10 +45,10 @@ type edgeRecords struct{ lineA, lineB, entryA, entryB string }
 func (w *ptWorld) edgeRecords() edgeRecords {
 	w.T.Helper()
 	var e edgeRecords
-	e.lineA = w.create(w.lan, "/lines", fmt.Sprintf(`{"text":"a","invoice_id":%q}`, w.invA))
-	e.lineB = w.create(w.bea, "/lines", fmt.Sprintf(`{"text":"b","invoice_id":%q}`, w.invB))
-	e.entryA = w.create(w.lan, "/entries", fmt.Sprintf(`{"text":"a","line_id":%q}`, e.lineA))
-	e.entryB = w.create(w.bea, "/entries", fmt.Sprintf(`{"text":"b","line_id":%q}`, e.lineB))
+	e.lineA = w.create(w.lan, "/lines", fmt.Sprintf(`{"text":"a","firm_id":%q,"invoice_id":%q}`, w.A, w.invA))
+	e.lineB = w.create(w.bea, "/lines", fmt.Sprintf(`{"text":"b","firm_id":%q,"invoice_id":%q}`, w.B, w.invB))
+	e.entryA = w.create(w.lan, "/entries", fmt.Sprintf(`{"text":"a","firm_id":%q,"line_id":%q}`, w.A, e.lineA))
+	e.entryB = w.create(w.bea, "/entries", fmt.Sprintf(`{"text":"b","firm_id":%q,"line_id":%q}`, w.B, e.lineB))
 	return e
 }
 

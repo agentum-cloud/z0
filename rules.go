@@ -52,7 +52,7 @@ func policyCommand(ctx context.Context, args []string, getenv func(string) strin
 	}
 	rs, err := resources(schemas)
 	if err == nil {
-		err = c.check(rs)
+		rs, err = c.check(rs)
 	}
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "z0:", err)

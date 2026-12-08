@@ -3,10 +3,8 @@
 
 package ui
 
-import "github.com/agentum-cloud/z0"
+// Global makes the themes Global: one look for the whole app (a theme for each partition is a later story).
+func (UITheme) Global() bool { return true }
 
-// Partition makes the themes Global: one look for the whole app (a theme for each partition is a later story).
-func (UITheme) Partition() z0.Partition { return z0.Global() }
-
-// Partition makes the pointer to the theme in force Global, as the themes it names.
-func (UIAppearance) Partition() z0.Partition { return z0.Global() }
+// Global makes the pointer to the theme in force Global, as the themes it names.
+func (UIAppearance) Global() bool { return true }

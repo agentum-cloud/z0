@@ -12,35 +12,6 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// Partition is what a schema's method Partition() says of where its records belong when one app serves several companies, branches or
-// other owners of data (not PostgreSQL's table partitioning). It is made by [PartitionBy] or [Global]; the zero value declares nothing.
-// Experimental.
-//
-//	func (InvoiceItem) Partition() z0.Partition { return z0.PartitionBy("invoice.company") }
-//	func (Currency) Partition() z0.Partition    { return z0.Global() }
-type Partition struct{ p model.Partition }
-
-// PartitionBy declares that a record of the resource belongs to the partition of the root its path leads to: the names of edges, from
-// the resource to the root, separated by dots ("invoice.company": the item's edge invoice, then the invoice's edge company, which is
-// the root). Every edge of the path must be required and Immutable, the path has at most 4 hops (5 edges), never returns to a resource
-// and ends at the root; the app must give [WithPartitioning]. Experimental.
-func PartitionBy(path string) Partition {
-	return Partition{model.Partition{Kind: model.PartitionPath, Path: path}}
-}
-
-// Global declares that a record of the resource belongs to no partition (a currency, a user): it lifts the partition constraint only,
-// it is not public, and the resource may not hold an edge to a partitioned resource other than the root. Experimental.
-func Global() Partition { return Partition{model.Partition{Kind: model.PartitionGlobal}} }
-
-// PartitionMode is how an app partitions its data. Experimental.
-type PartitionMode uint8
-
-const (
-	// Strict makes every resource declare [PartitionBy] or [Global]: a resource that declares nothing stops the start. The mode is
-	// always given by [WithPartitioning], never inferred, so removing the last Partition() method does not turn isolation off.
-	Strict PartitionMode = iota + 1
-)
-
 // Entitlement says which resource holds who may enter which partition: [Entitled]. Experimental.
 type Entitlement struct{ e model.Entitlement }
 
@@ -52,26 +23,37 @@ func Entitled(resource, user, root string) Entitlement {
 	return Entitlement{model.Entitlement{Resource: resource, User: user, Root: root}}
 }
 
-// WithPartitioning makes the app serve several partitions of data in one database (Experimental): mode is [Strict], e says who may
-// enter which partition ([Entitled]). It stops the start (exit 2) while a resource declares no partition, a path is wrong, or the
-// entitlement is not what Entitled says. Without it an app runs as before, and a resource that declares [PartitionBy] stops the start.
-func WithPartitioning(mode PartitionMode, e Entitlement) Option {
-	return func(c *config) { c.partitioning = &partitioning{mode, e} }
+// WithPartitioning makes the app serve several partitions of data (companies, branches, other owners; not PostgreSQL's table
+// partitioning) in one database, each person seeing the partitions it is entitled to (Experimental). e says who may enter which
+// ([Entitled]). Every resource is partitioned unless its schema says `func (T) Global() bool { return true }` (a currency, a user,
+// the entitlement itself), and the root, which is partitioned by its own id. z0 adds to each partitioned resource one required
+// Immutable edge to the root, named like the root edge of e (the edge company is the column company_id), unless the resource
+// declares an edge of that name already; a field named like the column is refused. On a partitioned resource Unique means unique
+// within the partition: z0 puts the column first in each unique constraint, and a value that is unique across the app (an
+// external id a webhook looks up) lives on a Global resource. It stops the start (exit 2) while the entitlement is not what Entitled
+// says, a partition edge is optional or not Immutable, or a Global resource names a partitioned one. Without it an app runs as
+// before. Experimental.
+func WithPartitioning(e Entitlement) Option {
+	return func(c *config) { c.partitioning = &partitioning{e} }
 }
 
 // partitioning is what WithPartitioning gave.
 type partitioning struct {
-	mode PartitionMode
-	ent  Entitlement
+	ent Entitlement
 }
 
-// partitionFault is the declaration error of the partitions of rs against the option, nil when there is none.
+// partitionEntitlement is the entitlement of the app, nil when it does not partition.
+func (c config) partitionEntitlement() *model.Entitlement {
+	if c.partitioning == nil {
+		return nil
+	}
+	return &c.partitioning.ent.e
+}
+
+// partitionFault is the declaration error of the partitions of rs (with the partition edges added) against the option, nil when there is none.
 func (c config) partitionFault(rs []model.Resource) error {
 	if c.partitioning == nil {
-		return model.CheckPartition(rs, nil)
-	}
-	if c.partitioning.mode != Strict {
-		return errors.New("WithPartitioning: the mode must be z0.Strict")
+		return nil
 	}
 	return errors.Join(model.CheckPartition(rs, &c.partitioning.ent.e), c.partitionedUseFault(rs))
 }
@@ -107,7 +89,7 @@ func (c config) partitionedUseFault(rs []model.Resource) error {
 	for _, b := range judgeBypasses {
 		for _, name := range b.writes {
 			if part[name] {
-				errs = append(errs, fmt.Errorf("resource %q is partitioned, and %s writes it round the judge: declare it z0.Global()", name, b.what))
+				errs = append(errs, fmt.Errorf("resource %q is partitioned, and %s writes it round the judge: give it the method Global() bool returning true", name, b.what))
 			}
 		}
 	}

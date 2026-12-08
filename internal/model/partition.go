@@ -6,17 +6,17 @@ package model
 import (
 	"errors"
 	"slices"
-	"strconv"
-	"strings"
 )
 
 // PartitionKind says how a resource is declared in the partitioning of an app.
 type PartitionKind uint8
 
 const (
-	// PartitionUndeclared is a resource that declares nothing.
+	// PartitionUndeclared is a resource that declares nothing: in an app that partitions, [AddPartitionEdges] makes it PartitionPath
+	// (the root, the entitlement and its user stay as they are).
 	PartitionUndeclared PartitionKind = iota
-	// PartitionPath is a resource partitioned by the root its path of edges leads to.
+	// PartitionPath is a resource partitioned by the root its path of edges leads to: since the app gives the column, the path is its one
+	// edge to the root.
 	PartitionPath
 	// PartitionGlobal is a resource that belongs to no partition.
 	PartitionGlobal
@@ -24,11 +24,11 @@ const (
 	PartitionStamp
 )
 
-// Partition is what a resource declares of its partition: a path of edge names from the resource to the root, separated by dots,
-// or Global, or (core's flow tables only) a stamp column.
+// Partition is what a resource says of its partition: Global, or the name of its one edge to the root (the column), or (core's flow
+// tables only) a stamp column. The assembly sets it; a schema says only Global.
 type Partition struct {
 	Kind  PartitionKind
-	Path  string // PartitionPath: "invoice.company"
+	Path  string // PartitionPath: the edge to the root, "company"
 	Field string // PartitionStamp: "partition_id"
 	// RootEdge is set by the assembly on the entitlement resource alone, to the field that holds its edge to the root. A reference through it
 	// is checked for the existence of the root and nothing more (the engine's checkTargets), so a creator with no seat yet can write the
@@ -44,34 +44,105 @@ type Partition struct {
 // to the root, as edge names.
 type Entitlement struct{ Resource, User, Root string }
 
-// CheckPartition returns every fault of the partition declarations of rs as an errors.Join of *Problem, or nil. ent is the app's
-// entitlement: nil when the app has no partitioning, in which case a path is refused (Global alone is allowed).
-func CheckPartition(rs []Resource, ent *Entitlement) error {
-	var ps []*Problem
+// PartitionColumn is the column that holds the partition of a record of r, "" for a resource that is not partitioned by an edge: every
+// unique constraint of r starts with it.
+func (r Resource) PartitionColumn() string {
+	if r.Partition.Kind != PartitionPath {
+		return ""
+	}
+	f, _ := r.Member(r.Partition.Path)
+	return f.Name
+}
+
+// rootOf is the name of the root of the partitioning: the target of the root edge of the entitlement resource, "" when it cannot be told
+// (CheckPartition names the fault).
+func rootOf(byName map[string]Resource, ent Entitlement) string {
+	if f, ok := byName[ent.Resource].Member(ent.Root); ok && f.Type == Ref {
+		return f.Target
+	}
+	return ""
+}
+
+// AddPartitionEdges returns rs, linked, with the partition column of an app that partitions: every resource that says nothing and is
+// neither the root, the entitlement nor its user is partitioned, and gets one required Immutable edge to the root, named like the root
+// edge of the entitlement (the column company_id for the edge company), unless it declares an edge of that name already (that one is
+// the column; CheckPartition says what it must be). A partitioned Unstored resource has no table, so it gets a plain text field of the
+// column's name. A field of the column's name that is no edge is left alone, and CheckPartition refuses it. It leaves rs alone, and
+// returns it as it is for an app with no entitlement or whose entitlement names no root.
+func AddPartitionEdges(rs []Resource, ent *Entitlement) []Resource {
 	if ent == nil {
-		for _, r := range rs {
-			if r.Partition.Kind == PartitionPath {
-				ps = append(ps, bad(r.Name, "", "resource %q declares PartitionBy(%q) but the app has no WithPartitioning: give the option, or drop the declaration", r.Name, r.Partition.Path))
-			}
-		}
-		return joinProblems(ps)
+		return rs
 	}
 	byName := make(map[string]Resource, len(rs))
 	for _, r := range rs {
 		byName[r.Name] = r
 	}
-	root, eps := checkEntitlement(byName, *ent)
-	ps = append(ps, eps...)
+	root := rootOf(byName, *ent)
+	if root == "" {
+		return rs
+	}
+	rf, _ := byName[ent.Resource].Member(ent.Root)
+	uf, _ := byName[ent.Resource].Member(ent.User)
+	edge := EdgeName(rf)
+	out := slices.Clone(rs)
+	for i, r := range out {
+		if r.Partition.Kind != PartitionUndeclared || r.Name == root || r.Name == ent.Resource || r.Name == uf.Target {
+			continue
+		}
+		out[i].Partition = Partition{Kind: PartitionPath, Path: edge}
+		column := Field{Name: edge + "_id", Type: Ref, Target: root, Filter: true, Immutable: true}
+		if r.Unstored {
+			column = Field{Name: edge + "_id", Type: String, MaxLength: 36, Comment: "The partition of the record: the id of its root."}
+			out[i].Partition.Path = column.Name
+		}
+		if _, taken := r.Member(edge); !taken && !slices.ContainsFunc(r.Fields, func(f Field) bool { return f.Name == column.Name }) {
+			out[i].Fields = append(slices.Clone(r.Fields), column)
+		}
+	}
+	return Link(out)
+}
+
+// PartitionWarnings are what the start says of the partitioned resources that are not wrong: a required edge to the root under another name
+// than the partition edge (it is an ordinary reference, beside a second column the app did not mean).
+func PartitionWarnings(rs []Resource, ent *Entitlement) (ws []string) {
+	if ent == nil {
+		return nil
+	}
+	byName := make(map[string]Resource, len(rs))
+	for _, r := range rs {
+		byName[r.Name] = r
+	}
+	root := rootOf(byName, *ent)
+	for _, r := range rs {
+		if r.Partition.Kind != PartitionPath || r.Unstored {
+			continue
+		}
+		for _, f := range r.Fields {
+			if f.Type == Ref && f.Target == root && !f.Optional && EdgeName(f) != r.Partition.Path {
+				ws = append(ws, bad(r.Name, f.Name, "resource %q: the required edge %q goes to the root %q, and the partition edge is %q: rename it to %q, or it is an ordinary reference", r.Name, EdgeName(f), root, r.Partition.Path, r.Partition.Path).Msg)
+			}
+		}
+	}
+	return ws
+}
+
+// CheckPartition returns every fault of the partition declarations of rs (after [AddPartitionEdges]) as an errors.Join of *Problem, or
+// nil. ent is the app's entitlement: nil when the app has no partitioning.
+func CheckPartition(rs []Resource, ent *Entitlement) error {
+	if ent == nil {
+		return nil
+	}
+	byName := make(map[string]Resource, len(rs))
+	for _, r := range rs {
+		byName[r.Name] = r
+	}
+	root, ps := checkEntitlement(byName, *ent)
 	for _, r := range rs {
 		if r.Name == root {
 			continue
 		}
-		if r.Partition.Kind == PartitionUndeclared {
-			ps = append(ps, bad(r.Name, "", "resource %q declares no partition, and the app is Strict: write Partition() returning z0.PartitionBy(path to the root) or z0.Global()", r.Name))
-		}
 		if r.Partition.Kind == PartitionPath && root != "" {
-			ps = append(ps, pathProblems(byName, r, root)...)
-			ps = append(ps, uniqueProblems(byName, r)...)
+			ps = append(ps, columnProblems(r, root)...)
 		}
 		if r.Partition.Kind == PartitionGlobal {
 			for _, f := range r.Fields {
@@ -84,84 +155,31 @@ func CheckPartition(rs []Resource, ent *Entitlement) error {
 	return joinProblems(ps)
 }
 
-// MaxPartitionHops is the most hops of a path: its edges less the first, which is the record's own.
-const MaxPartitionHops = 4
-
-// pathProblems is the faults of the path of r: edges that are no edge, optional or mutable, too many hops, a return to a resource, and an
-// end that is not the root.
-func pathProblems(byName map[string]Resource, r Resource, root string) (ps []*Problem) {
-	path := r.Partition.Path
-	fault := func(format string, args ...any) []*Problem {
-		return append(ps, bad(r.Name, "", "resource %q: PartitionBy(%q): "+format, append([]any{r.Name, path}, args...)...))
+// columnProblems is the faults of the partition column of r, a partitioned resource: a field of its name that is no edge, an edge of
+// that name that does not go to the root, is optional or is not Immutable. An Unstored resource has the plain field and no more to say.
+func columnProblems(r Resource, root string) (ps []*Problem) {
+	edge, column := r.Partition.Path, r.Partition.Path+"_id"
+	if r.Unstored {
+		return nil
 	}
-	edges := strings.Split(path, ".")
-	if slices.Contains(edges, "") {
-		return fault("a path is edge names separated by dots, such as \"invoice.company\"")
+	f, ok := r.Member(edge)
+	switch {
+	case !ok:
+		return append(ps, bad(r.Name, column, "resource %q: the field %q is the partition column, which z0 adds: rename the field, or declare the edge %q to %q (required, Immutable) in its place", r.Name, column, edge, root))
+	case f.Type != Ref || f.Target != root:
+		return append(ps, bad(r.Name, f.Name, "resource %q: %q is the name of the partition edge, and it is not an edge to the root %q: rename it", r.Name, edge, root))
 	}
-	if len(edges)-1 > MaxPartitionHops {
-		return fault("%d edges are %d hops: at most %d hops (%d edges) are allowed", len(edges), len(edges)-1, MaxPartitionHops, MaxPartitionHops+1)
+	if f.Optional {
+		ps = append(ps, bad(r.Name, f.Name, "resource %q: the partition edge %q is Optional: a record would have no partition; it must be required", r.Name, edge))
 	}
-	visited := map[string]bool{r.Name: true}
-	cur := r
-	for i, name := range edges {
-		f, ok := cur.Member(name)
-		if !ok || f.Type != Ref {
-			return fault("%q is no edge of %q", name, cur.Name)
-		}
-		if f.Optional {
-			ps = fault("edge %q of %q is Optional: every edge of a path must be required", name, cur.Name)
-		}
-		if !f.Immutable {
-			ps = fault("edge %q of %q is not Immutable(): a record would change partition with it", name, cur.Name)
-		}
-		next, ok := byName[f.Target]
-		if !ok {
-			return ps // ValidateAll names a target that is no resource
-		}
-		switch {
-		case next.Name == root && i < len(edges)-1:
-			return fault("the path passes through the root %q before its end", root)
-		case next.Name == root:
-			return ps
-		case visited[next.Name]:
-			return fault("the path is a cycle: it returns to %q", next.Name)
-		}
-		visited[next.Name], cur = true, next
-	}
-	return fault("the path does not end at the root %q (it ends at %q)", root, cur.Name)
-}
-
-// uniqueProblems is the faults of the unique constraints of r, a resource partitioned by a path: each must hold the first edge of the
-// path (two partitions may each have an invoice number 1), or be one edge that is one-to-one with a partitioned resource. Any other one
-// would let a partition learn, by a 409, that another holds a value. Each fault names the constraint and the Unique to write.
-func uniqueProblems(byName map[string]Resource, r Resource) (ps []*Problem) {
-	first, ok := r.Member(strings.Split(r.Partition.Path, ".")[0])
-	if !ok {
-		return nil // pathProblems says the edge is none
-	}
-	check := func(names []string) {
-		held := slices.ContainsFunc(names, func(n string) bool { f, ok := r.Member(n); return ok && f.Name == first.Name })
-		if !held && len(names) == 1 {
-			f, ok := r.Member(names[0])
-			t := byName[f.Target]
-			held = ok && f.Type == Ref && t.Partition.Kind == PartitionPath // one-to-one with a record of a partition: the same partition
-		}
-		if held {
-			return
-		}
-		fix := `z0.Unique(` + strconv.Quote(EdgeName(first)) + `, "` + strings.Join(names, `", "`) + `")`
-		ps = append(ps, bad(r.Name, "", "resource %q: Unique(%s) is over every partition: a record of another partition would clash with it; write %s", r.Name, strconv.Quote(strings.Join(names, ", ")), fix))
-	}
-	for _, f := range r.Fields {
-		if f.Unique {
-			check([]string{f.Name})
-		}
-	}
-	for _, u := range r.Uniques {
-		check(u.Names)
+	if !f.Immutable {
+		ps = append(ps, bad(r.Name, f.Name, "resource %q: the partition edge %q is not Immutable(): a record would change partition with it", r.Name, edge))
 	}
 	return ps
 }
+
+// MaxPartitionHops is the most hops of a path: its edges less the first, which is the record's own.
+const MaxPartitionHops = 4
 
 // checkEntitlement is the faults of the entitlement resource of the app and the name of the root, "" when it cannot be told.
 func checkEntitlement(byName map[string]Resource, ent Entitlement) (root string, ps []*Problem) {
@@ -196,7 +214,7 @@ func checkEntitlement(byName map[string]Resource, ent Entitlement) (root string,
 		return "", ps
 	}
 	if r, ok := byName[rf.Target]; ok && r.Partition.Kind != PartitionUndeclared {
-		ps = append(ps, bad(r.Name, "", "resource %q is the root of the partitioning and declares nothing (its records are partitioned by their own id): drop its Partition()", r.Name))
+		ps = append(ps, bad(r.Name, "", "resource %q is the root of the partitioning and declares nothing (its records are partitioned by their own id): drop its Global()", r.Name))
 	}
 	if !e.hasUniquePair(ent.User, ent.Root) {
 		fault("a record for a user and a root is unique: declare Unique(%s, %s) with no WhereNull, WhereIn or Deferred", ent.User, ent.Root)

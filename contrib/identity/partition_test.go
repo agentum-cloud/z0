@@ -19,13 +19,9 @@ func TestEveryModuleResourceIsGlobal(t *testing.T) {
 		t.Fatalf("the provider declares %d resources, want at least 6", len(rs))
 	}
 	for _, s := range rs {
-		p, ok := s.(interface{ Partition() z0.Partition })
-		if !ok {
-			t.Errorf("%T declares no Partition(): a Strict app would refuse to start", s)
-			continue
-		}
-		if p.Partition() != z0.Global() {
-			t.Errorf("%T is not Global()", s)
+		g, ok := s.(interface{ Global() bool })
+		if !ok || !g.Global() {
+			t.Errorf("%T is not Global(): an app that partitions its data would partition it", s)
 		}
 	}
 }
