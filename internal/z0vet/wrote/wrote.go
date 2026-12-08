@@ -45,9 +45,8 @@ var tables = map[string]string{
 
 // exceptions are the writes that go round the engine today.
 var exceptions = map[string]exception{
-	"contrib/identity/users.go: (package): users":                        {"users", "insertUser: CreateUser; becomes tx.CreateIfAbsent"},
+	"contrib/identity/users.go: (package): users":                        {"CLI", "insertUser: AddUser and `init --owner`, a script with no app; writes through App.Context"},
 	"contrib/identity/users.go: markVerified: users":                     {"users", "the address verified (verify and reset); becomes tx.Patch"},
-	"contrib/identity/otp.go: (package): users":                          {"users", "signupSQL: the sign-up; becomes tx.CreateIfAbsent"},
 	"contrib/identity/users_events.go: markFactor: users":                {"users", "a second factor confirmed or removed; becomes tx.Patch"},
 	"contrib/identity/verify.go: win: users":                             {"users", "the change of address; becomes tx.Patch"},
 	"contrib/identity/mfa.go: ResetSecondFactor: users":                  {"users", "the operator resets the second factor; becomes tx.Patch as the module"},

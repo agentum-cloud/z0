@@ -70,7 +70,7 @@ func TestSignupLeavesAnUnverifiedUser(t *testing.T) {
 // A user the application makes has no password: no login, whatever the password, until a reset sets one.
 func TestCreateUserVerifiedOption(t *testing.T) {
 	m := newModule(t, newDB(t, nil), nil)
-	ctx := context.Background()
+	ctx := appCtx(m) // CreateUser writes through z0.Do: the context of the app
 	u, err := m.CreateUser(ctx, "ann@example.com", true)
 	if err != nil || u.EmailVerifiedAt == nil {
 		t.Fatalf("%+v %v", u, err)

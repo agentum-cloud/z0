@@ -4,7 +4,6 @@
 package identity
 
 import (
-	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -64,7 +63,7 @@ func TestEmailKey(t *testing.T) {
 
 func TestCreateUser(t *testing.T) {
 	m := newModule(t, newDB(t, nil), nil)
-	ctx := context.Background()
+	ctx := appCtx(m) // CreateUser writes through z0.Do: the context of the app
 	u, err := m.CreateUser(ctx, "Ann@Example.com", false)
 	if err != nil || u.ID == "" || u.EmailKey != "ann@example.com" || u.Email != "Ann@Example.com" {
 		t.Fatalf("CreateUser: %+v %v", u, err)
@@ -87,7 +86,7 @@ func TestCreateUser(t *testing.T) {
 // TestCreateUserVerifiedBool: the verified flag is a plain bool; true stores email_verified_at, false leaves it NULL.
 func TestCreateUserVerifiedBool(t *testing.T) {
 	m := newModule(t, newDB(t, nil), nil)
-	ctx := context.Background()
+	ctx := appCtx(m) // CreateUser writes through z0.Do: the context of the app
 	for _, c := range []struct {
 		email    string
 		verified bool

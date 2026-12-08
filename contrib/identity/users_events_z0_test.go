@@ -320,7 +320,7 @@ func (l *stmtLog) txOf(t *testing.T, marker string) (stmts []string) {
 		pid uint32
 		sql string
 	}) bool {
-		return strings.Contains(s.sql, marker)
+		return strings.Contains(strings.ReplaceAll(s.sql, `"users"`, "users"), marker) // the engine quotes its table names
 	})
 	if at < 0 {
 		t.Fatalf("no statement holds %q", marker)
@@ -353,35 +353,36 @@ func TestSignupMatchPanicSameAnswer(t *testing.T) {
 	ev := &userEvents{}
 	log := &stmtLog{}
 	r := eventRig(t, ev, log, panicking())
+	// the one user exists already (made by the script's statement: the engine's sign-up of a handler that fails makes none)
+	r.sql(t, `INSERT INTO users (id, version, created_at, updated_at, email, email_key) VALUES (gen_random_uuid(), 1, now(), now(), 'taken@example.com', 'taken@example.com')`)
 	body := `{"email":"ann@example.com","password":"my own password 1"}`
+	taken := `{"email":"taken@example.com","password":"my own password 1"}`
 
 	log.reset()
 	cNew, outNew, _ := r.do(t, "POST", "/auth/signup", "", body)
 	newTx := log.txOf(t, "INSERT INTO users")
 	rowsNew := len(r.userRows(t))
 	log.reset()
-	cTaken, outTaken, _ := r.do(t, "POST", "/auth/signup", "", body)
+	cTaken, outTaken, _ := r.do(t, "POST", "/auth/signup", "", taken)
 	takenTx := log.txOf(t, "INSERT INTO users")
 	rowsTaken := len(r.userRows(t))
 
-	if cNew != 202 || cTaken != 202 {
-		t.Fatalf("the sign-up of a new address answered %d %v, of a taken one %d %v: want 202 for both", cNew, outNew, cTaken, outTaken)
+	// The sign-up is a write through the engine, which refuses a write whose Match fails, as it does for every write of the API: the sign-up fails,
+	// loudly, and it fails the same for the new and the taken address (the Match runs for both), so the failure says nothing of who exists.
+	if cNew != 503 || cTaken != 503 {
+		t.Fatalf("the sign-up of a new address answered %d %v, of a taken one %d %v: want 503 for both", cNew, outNew, cTaken, outTaken)
 	}
-	if len(outNew) != len(outTaken) || outNew["expires_in"] != outTaken["expires_in"] || len(s(outNew, "challenge")) != len(s(outTaken, "challenge")) {
+	if len(outNew) != len(outTaken) || outNew["code"] != outTaken["code"] || outNew["detail"] != outTaken["detail"] {
 		t.Errorf("the bodies differ: %v and %v", outNew, outTaken)
 	}
 	if len(newTx) != len(takenTx) || len(newTx) < 2 {
 		t.Errorf("the transaction of a new address ran %d statements, of a taken one %d", len(newTx), len(takenTx))
 	}
-	if rowsNew != 2 || rowsTaken != 2 {
-		t.Errorf("rows of users in the outbox: %d after the new address, %d after the taken one, want two (the working handler's, and the one born dead) and none more", rowsNew, rowsTaken)
+	if rowsNew != 0 || rowsTaken != 0 {
+		t.Errorf("rows of users in the outbox: %d after the new address, %d after the taken one, want none (nothing was committed)", rowsNew, rowsTaken)
 	}
-	// the panicking handler left ONE row, born dead and marked, with no tags and no attempt, in the same single INSERT; the other handler's is pending and tagged
-	if n := r.count(t, `SELECT count(*) FROM z0_outbox WHERE handler = 'boom' AND status = 'dead' AND last_error = 'match_failed' AND tags IS NULL AND attempts = 0`); n != 1 {
-		t.Errorf("%d dead match_failed rows of the panicking handler, want 1", n)
-	}
-	if n := r.count(t, `SELECT count(*) FROM z0_outbox WHERE handler = 'people' AND status IN ('pending', 'claimed', 'delivered') AND tags = ARRAY['heard']`); n != 1 {
-		t.Errorf("%d rows of the working handler, want 1", n)
+	if n := r.count(t, `SELECT count(*) FROM users`); n != 1 {
+		t.Errorf("%d users after a sign-up that failed, want the one that was there", n)
 	}
 }
 

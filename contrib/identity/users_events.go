@@ -36,21 +36,6 @@ func (m *Module) wroteUser(ctx context.Context, tx pgx.Tx, op z0.Op, id string, 
 	return m.wrote(ctx, tx, req)
 }
 
-// wroteSignup is the event of a sign-up's one statement: the create of the user it made, and for a taken address (made nil) the same call
-// of z0.PadWrote, which runs the same read and the same Matches on a made-up user and leaves no row, so that the transaction of a new address and of
-// a taken one cannot be told apart by what it asks of the database, whatever a Match reads (with no handler it asks nothing, in both). The made-up
-// user has the two fields the sign-up's INSERT sets (the address as typed and its key, as the INSERT stores them), no key for the fields it leaves
-// NULL (email_verified_at, disabled_at, external_id, mfa_confirmed_at), and a placeholder for a required field it does not set.
-func (m *Module) wroteSignup(ctx context.Context, tx pgx.Tx, made *string, email, key string) error {
-	if m.wrote == nil {
-		return nil
-	}
-	if made != nil {
-		return m.wroteUser(ctx, tx, z0.OpCreate, *made, nil, *made)
-	}
-	return m.pad(ctx, tx, z0.Request{Resource: "user", Op: z0.OpCreate, New: map[string]any{"email": email, "email_key": key}, Actor: newUUID()})
-}
-
 // markFactor sets mfa_confirmed_at of a user to now() (on) or to NULL, in tx, with the rows of a patch of the user: the write that goes with the
 // row of identity.mfa that was confirmed or deleted in the same transaction. It writes nothing when the field is already so.
 func (m *Module) markFactor(ctx context.Context, tx pgx.Tx, userID string, on bool) error {

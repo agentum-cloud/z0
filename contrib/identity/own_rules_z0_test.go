@@ -61,9 +61,13 @@ func seedOf(tables ...string) []z0.Option {
 	return []z0.Option{z0.WithDecisionTables([]string{ownerID}, "notes:read", "notes:write", "identity:keys"), z0.WithSeed([]byte("[" + strings.Join(tables, ",") + "]"))}
 }
 
+// personCreatesUser is the row the app writes so that a person's sign-up (the new user as the actor) and CreateUser (the principal of the caller)
+// pass the engine's judge: the Hook of User then admits them only under the key the module sets around its Do.
+const personCreatesUser = `{"key":"person-creates-user","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}`
+
 // userTable, keyTable and noteTable are the tables of ownRows.
 var (
-	userTable = tableOf("user", "", ownUserRow, moduleUserRow)
+	userTable = tableOf("user", "", ownUserRow, moduleUserRow, personCreatesUser)
 	keyTable  = tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, personActivates, loginRequiredKeyRow, moduleEndsKeys)
 	noteTable = tableOf("note", "", noteRows...)
 )

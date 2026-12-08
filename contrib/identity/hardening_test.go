@@ -157,9 +157,9 @@ func TestInvalidEmailIsThrottled(t *testing.T) {
 	}
 }
 
-// What the module does not do (docs/identity.md): it writes users with its own SQL, which knows only the columns of the module's User. An
-// app that adds a column that is NOT NULL and has no default (a required z0 field) to it makes every signup and CreateUser fail, as a 503,
-// until the column has a default.
+// A sign-up and CreateUser write through the engine, which knows the columns of the User the app declares. An app whose table has a column that
+// is NOT NULL and has no default and that User does not declare cannot create a user at all: the app refuses to start, naming the column (it was
+// a 503 at every sign-up before), until the field is declared or the column has a default.
 func TestARequiredFieldOfTheAppBreaksSignupUntilItHasADefault(t *testing.T) {
 	pool := newDB(t, nil)
 	m := newModule(t, pool, nil)
@@ -167,20 +167,22 @@ func TestARequiredFieldOfTheAppBreaksSignupUntilItHasADefault(t *testing.T) {
 	if _, err := pool.Exec(ctx, `ALTER TABLE users ADD COLUMN display_name text NOT NULL DEFAULT 'x'; ALTER TABLE users ALTER COLUMN display_name DROP DEFAULT`); err != nil {
 		t.Fatal(err)
 	}
-	body := cr("ann@example.com", goodPassword)
-	if c, b, _ := post(m, "/auth/signup", "192.0.2.1:1", body); c != 503 {
-		t.Errorf("signup with a required field of the app: %d %s, want 503", c, b)
-	}
-	if _, err := m.CreateUser(ctx, "bob@example.com", false); err == nil {
-		t.Error("CreateUser with a required field of the app succeeded")
-	}
+	func() {
+		defer func() {
+			if v := fmt.Sprint(recover()); !strings.Contains(v, "display_name") {
+				t.Errorf("the app started, or did not name the column: %q", v)
+			}
+		}()
+		served(m)
+	}()
 	if _, err := pool.Exec(ctx, `ALTER TABLE users ALTER COLUMN display_name SET DEFAULT ''`); err != nil {
 		t.Fatal(err)
 	}
+	body := cr("ann@example.com", goodPassword)
 	if c, b, _ := post(m, "/auth/signup", "192.0.2.2:1", body); c != 202 {
 		t.Errorf("signup once the field has a default: %d %s, want 202", c, b)
 	}
-	if _, err := m.CreateUser(ctx, "bob@example.com", false); err != nil {
+	if _, err := m.CreateUser(appCtx(m), "bob@example.com", false); err != nil {
 		t.Errorf("CreateUser once the field has a default: %v", err)
 	}
 }

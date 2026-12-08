@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -28,9 +29,13 @@ type recorder struct {
 	sql []string
 }
 
+// actorLiteral is the hex of the actor the engine's transaction start sets as a text literal (set_config('z0.actor', ...)): one request's own id,
+// so it is masked, and the statements of two requests of different actors are compared by their shape.
+var actorLiteral = regexp.MustCompile(`decode\('[0-9a-f]*', 'hex'\)`)
+
 func (r *recorder) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
 	r.mu.Lock()
-	r.sql = append(r.sql, d.SQL)
+	r.sql = append(r.sql, actorLiteral.ReplaceAllString(d.SQL, `decode('<actor>', 'hex')`))
 	r.mu.Unlock()
 	return ctx
 }
@@ -137,7 +142,26 @@ func newModule(t *testing.T, pool *pgxpool.Pool, edit func(*Config)) *Module {
 	t.Cleanup(m.Close)
 	t.Cleanup(func() { closeServed(m) }) // before m.Close and the pool's cleanup
 	allowIssues(m)
+	if rec, ok := pool.Config().ConnConfig.Tracer.(*recorder); ok { // a test that counts statements counts the module's, not the start of the app a write needs
+		warm(t, m)
+		rec.take()
+	}
 	return m
+}
+
+// warm makes the app of m and runs one sign-up through it, so that what the first write of an app reads once (the policy in force, the flows
+// that match) is read before a test counts statements; the user it made is removed, with its code and password.
+func warm(t *testing.T, m *Module) {
+	t.Helper()
+	const warmed = "warm-up@example.net"
+	if m.cfg.SignupOpen {
+		post(m, "/auth/signup", "192.0.2.254:1", cr(warmed, goodPassword))
+	}
+	for _, q := range []string{`DELETE FROM identity.otp WHERE email = $1`, `DELETE FROM identity.password WHERE user_id IN (SELECT id FROM users WHERE email_key = $1)`, `DELETE FROM users WHERE email_key = $1`} {
+		if _, err := m.pool.Exec(context.Background(), q, warmed); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 // post sends a JSON body to the public handler of m, as if from remote.
@@ -151,7 +175,7 @@ func post(m *Module, path, remote string, body any, hdr ...string) (int, string,
 	for i := 0; i+1 < len(hdr); i += 2 {
 		req.Header.Set(hdr[i], hdr[i+1])
 	}
-	if strings.HasSuffix(path, "/otp/verify") { // a proof ends keys as the module (z0.Do): its request has the app in it
+	if strings.HasSuffix(path, "/otp/verify") || strings.HasSuffix(path, "/signup") { // a proof and a sign-up write as z0.Do: the request has the app in it
 		req = req.WithContext(appCtx(m))
 	}
 	w := httptest.NewRecorder()
@@ -202,7 +226,7 @@ func signed(t *testing.T, m *Module, email, password string, verified bool) stri
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, made, err := m.insertUser(context.Background(), email, key, hashedOnce(t, m, password), verified, nil, false)
+	id, made, err := m.insertUser(context.Background(), email, key, hashedOnce(t, m, password), verified)
 	if err != nil || !made {
 		t.Fatalf("insertUser: %v %v", made, err)
 	}

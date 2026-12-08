@@ -30,7 +30,7 @@ func AddUser(ctx context.Context, pool *pgxpool.Pool, email, password string) (A
 	if err != nil {
 		return Account{}, err
 	}
-	id, made, err := m.insertUser(ctx, email, key, hash, true, nil, false) // no event: no app in ctx
+	id, made, err := m.insertUser(ctx, email, key, hash, true) // the script's statement: no app in ctx, no engine, no event (the CLI moves with its own App)
 	if err != nil {
 		return Account{}, err
 	}

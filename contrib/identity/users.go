@@ -37,18 +37,47 @@ func (User) Fields() []z0.Field {
 	}
 }
 
+// userWriteKey is the context key of the module's writes of a user as the person: its value is a [userWrite]. Only the module sets it, around
+// the Do of a sign-up or a CreateUser, so a request of the API never carries it, whatever rows the application wrote for the person.
+type userWriteKey struct{}
+
+// userPurpose is what a person's write of a user is for: the Hook admits the members of that purpose and no others.
+type userPurpose string
+
+const (
+	writeSignup userPurpose = "signup" // the new user makes itself: no verification
+	writeCreate userPurpose = "create" // CreateUser: the application makes a user, verified or not
+)
+
+// userWrite is the value of [userWriteKey]: the purpose and the actor the write is for (the Hook refuses a request of another actor).
+type userWrite struct {
+	purpose userPurpose
+	actor   string
+}
+
+// withUserWrite is ctx marked for the Do of a person's write of a user of purpose, for actor.
+func withUserWrite(ctx context.Context, purpose userPurpose, actor string) context.Context {
+	return context.WithValue(ctx, userWriteKey{}, userWrite{purpose, actor})
+}
+
 // Hook keeps the members of an account to the module: no write through the API changes email, email_key, email_verified_at, disabled_at,
 // mfa_confirmed_at or credentials_changed_at (the address changes at POST {Prefix}/email, an address is verified by a code, an account is disabled
 // by the application's own SQL, a second factor is confirmed and removed at {Prefix}/mfa, and the instant of a credential change is stamped by a
 // password reset and by the proof of an address that was not verified, as the module: the one write of that member the Hook admits), and none
-// restores a deleted user, whoever rules the users: the module writes the others through its own pool, which runs no Hook. A create must carry
-// the key of its address, no verification, no second factor and no credential change. Members an application adds are open to the rows.
+// restores a deleted user, whoever rules the users. The module's own writes of the person (a sign-up, CreateUser) pass the rows of the person and
+// then this Hook only under the context key it sets around its Do, for the actor of the request and for the purpose of the write: a person's
+// direct POST of a user is refused whatever the rows say. A create must carry the key of its address, no second factor and no credential change,
+// and no verification unless it is CreateUser's. Members an application adds are open to the rows.
 func (User) Hook() z0.Hook {
-	return func(_ context.Context, req z0.Request, rec map[string]any) error {
+	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
+		w, keyed := ctx.Value(userWriteKey{}).(userWrite)
+		keyed = keyed && w.actor != "" && req.Actor == w.actor
 		switch req.Op {
 		case z0.OpCreate:
 			email, _ := rec["email"].(string)
-			if key, err := EmailKey(email); err != nil || rec["email_key"] != key || rec["email_verified_at"] != nil || rec["mfa_confirmed_at"] != nil || rec["credentials_changed_at"] != nil {
+			key, err := EmailKey(email)
+			if err != nil || rec["email_key"] != key || rec["mfa_confirmed_at"] != nil || rec["credentials_changed_at"] != nil || !keyed ||
+				(w.purpose != writeSignup && w.purpose != writeCreate) || (rec["email_verified_at"] != nil && w.purpose != writeCreate) {
 				return errors.New("a user is made by the identity module")
 			}
 		case z0.OpRestore:
@@ -130,14 +159,13 @@ func EmailKey(email string) (string, error) {
 	return strings.ToLower(email), nil
 }
 
-// insertUser is one statement whatever the answer: the user and the password row appear together, or, for a taken key, nothing
-// does (ON CONFLICT DO NOTHING), so a signup of a known and of an unknown address run the same statements. hash may be empty (no
-// password row); $4 says the address is already verified; $5, $6 and $7 are created_by, created_kind and created_via (NULL: unknown). It
-// reports whether a user was made.
+// insertUser is the script's one statement (AddUser, `init --owner`: no app, so no engine): the user and the password row appear together, or,
+// for a taken key, nothing does (ON CONFLICT DO NOTHING). hash may be empty (no password row); $4 says the address is already verified. The
+// user has no creator and leaves no outbox row. It reports whether a user was made.
 const insertUser = `
 WITH u AS (
-  INSERT INTO users (id, version, created_at, updated_at, created_by, created_kind, created_via, email, email_key, email_verified_at)
-  VALUES (gen_random_uuid(), 1, now(), now(), $5::text, $6::text, $7::text, $1, $2, CASE WHEN $4 THEN now() END)
+  INSERT INTO users (id, version, created_at, updated_at, email, email_key, email_verified_at)
+  VALUES (gen_random_uuid(), 1, now(), now(), $1, $2, CASE WHEN $4 THEN now() END)
   ON CONFLICT DO NOTHING
   RETURNING id)
 , p AS (
@@ -149,26 +177,30 @@ SELECT id FROM u`
 // cannot log in with a password (see [Config.AllowUnverifiedLogin]) until the address is verified. A user the application
 // makes has no way to log in with a password until the reset flow sets one, which also verifies the address. It fills the system columns of the resource itself (a
 // UUID v4 id, version 1, created_at and updated_at): the API reads such a row like any other. The write leaves the outbox rows of a create of
-// the resource user, by [z0.Wrote], in its transaction, with the principal of ctx as the actor: ctx must be the context of a request of the
-// app (a handler's, a Hook's, a public path's), else the user is not made and the error is that of z0.Wrote. A script with no app makes users
-// with [AddUser] and `init --owner`, which leave no event.
+// the resource user, in one [z0.Do] as the principal of ctx (the new user itself when ctx has none): the rows of the application for that
+// principal judge the create (an application that does not let it create a user gets [z0.ErrForbidden]), the Hook of User admits it under the
+// module's key, and the outbox rows of the create carry that actor. ctx must be the context of a request of the app (a handler's, a Hook's, a
+// public path's, [z0.App.Context]), else the user is not made. A script with no app makes users with [AddUser] and `init --owner`, which
+// leave no event.
 // ErrInvalidEmail is returned for an address [EmailKey] refuses, ErrEmailTaken for one a live user has.
 func (m *Module) CreateUser(ctx context.Context, email string, verified bool) (Account, error) {
 	return m.createUser(ctx, email, verified, true)
 }
 
-// createUser is CreateUser; event false leaves no outbox row (`init --owner`: the first owner is made before any handler can match, and there is
-// no app in its context).
+// createUser is CreateUser; event false is the script's statement (`init --owner`: the first owner is made before any handler can match, and
+// there is no app in its context).
 func (m *Module) createUser(ctx context.Context, email string, verified, event bool) (Account, error) {
 	key, err := EmailKey(email)
 	if err != nil {
 		return Account{}, err
 	}
-	var by *z0.Principal
-	if p, ok := z0.PrincipalFrom(ctx); ok {
-		by = &p
+	var id string
+	var made bool
+	if !event {
+		id, made, err = m.insertUser(ctx, email, key, "", verified)
+	} else {
+		id, made, err = m.engineUser(ctx, email, key, verified)
 	}
-	id, made, err := m.insertUser(ctx, email, key, "", verified, by, event)
 	if err != nil {
 		return Account{}, err
 	}
@@ -183,22 +215,34 @@ func (m *Module) createUser(ctx context.Context, email string, verified, event b
 	return a, nil
 }
 
-// insertUser's by is the principal that made the user, nil for none; event says the create leaves its outbox rows (an m with no wrote leaves none).
-func (m *Module) insertUser(ctx context.Context, email, key, hash string, verified bool, by *z0.Principal, event bool) (id string, made bool, err error) {
-	var who, kind, via *string // NULL: unknown
-	if by != nil {
-		who, kind, via = nullable(by.Actor), nullable(string(by.Kind)), nullable(by.Via)
+// engineUser makes the user through the engine, as the principal of ctx (the new user itself when ctx has none).
+func (m *Module) engineUser(ctx context.Context, email, key string, verified bool) (id string, made bool, err error) {
+	newID := newUUID()
+	p, ok := z0.PrincipalFrom(ctx)
+	if !ok || p.Actor == "" {
+		p = z0.Principal{Actor: newID, Kind: z0.KindPerson}
 	}
+	err = z0.Do(withUserWrite(ctx, writeCreate, p.Actor), z0.As(p), func(tx z0.Tx) error {
+		rec := map[string]any{"id": newID, "email": email, "email_key": key}
+		if verified {
+			rec["email_verified_at"] = z0.At(tx.Context()).UTC().Format(time.RFC3339Nano)
+		}
+		var e error
+		id, made, e = tx.CreateIfAbsentOn("user", "email_key", rec)
+		return e
+	})
+	return id, made, err
+}
+
+// insertUser makes a user by the script's statement, with no engine: AddUser and `init --owner`.
+func (m *Module) insertUser(ctx context.Context, email, key, hash string, verified bool) (id string, made bool, err error) {
 	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
 		id, made = "", false
-		e := tx.QueryRow(ctx, insertUser, email, key, hash, verified, who, kind, via).Scan(&id)
+		e := tx.QueryRow(ctx, insertUser, email, key, hash, verified).Scan(&id)
 		if errors.Is(e, pgx.ErrNoRows) {
 			return nil
 		}
 		made = e == nil
-		if e == nil && event {
-			e = m.wroteUser(ctx, tx, z0.OpCreate, id, nil, "")
-		}
 		return e
 	})
 	return id, made, err
@@ -219,13 +263,6 @@ func (m *Module) account(ctx context.Context, key string) (a Account, hash strin
 		return e
 	})
 	return a, hash, ok, err
-}
-
-func nullable(s string) *string {
-	if s == "" {
-		return nil
-	}
-	return &s
 }
 
 // conflict says a unique or an exclusion constraint refused the write, still there after the one run again that z0.Serializable makes.

@@ -92,9 +92,13 @@ const moduleKeyRow = `{"key":"module-ends-keys","when":{"all":[{"field":"$reques
 // of the module needs one.
 const moduleUserRow = `{"key":"module-stamps-users","when":{"all":[{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","eq":"patch"}]},"then":{"effect":"allow"}}`
 
-// keyEntry is the seed entries of the table of api_key with the rows given, and of the table of user with the one row of the module.
+// personCreatesUser is the row the app writes so that a person's sign-up and CreateUser pass the engine's judge (the Hook of User admits them only
+// under the module's key).
+const personCreatesUser = `{"key":"person-creates-user","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}`
+
+// keyEntry is the seed entries of the table of api_key with the rows given, and of the table of user with the row of the module and the person's.
 func keyEntry(rows ...string) string {
-	return `{"name":"api_key","resource":"api_key","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + strings.Join(rows, ",") + `]}},` + userEntry(moduleUserRow)
+	return `{"name":"api_key","resource":"api_key","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + strings.Join(rows, ",") + `]}},` + userEntry(moduleUserRow, personCreatesUser)
 }
 
 // userEntry is the seed entry of the table of user with the rows given.

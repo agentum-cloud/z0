@@ -432,6 +432,14 @@
       "default": {"effect": "deny"},
       "rows": [
         {
+          "key": "person-creates-user",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.action", "eq": "create"},
+            {"field": "$request.kind", "eq": "person"}
+          ]}
+        },
+        {
           "key": "module-stamps-users",
           "then": {"effect": "allow"},
           "when": {"all": [

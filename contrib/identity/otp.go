@@ -71,19 +71,14 @@ func (c challenge) answer(w http.ResponseWriter) {
 	writeJSON(w, http.StatusAccepted, map[string]any{"challenge": c.text, "expires_in": int(c.ttl / time.Second)})
 }
 
-// signupSQL is one statement whatever the address is: a new user with its password row and a verify challenge for it, or, for a taken
-// key, nothing but a challenge with no user. The new user made itself: created_by is its own id, created_kind person. It returns the id of the new user and the address a taken key has (the one that is told).
+// signupSQL is one statement whatever the address is, run after the engine's create-if-absent of the user ($1 the id of the user that has the
+// key, the new one or the one that held it; $3 whether it was made): the password row of a new user and a verify challenge for it, or, for a
+// taken key, nothing but a challenge with no user. It returns the address of the user $1 (the one a taken key's message is told to).
 const signupSQL = `
-WITH n AS (SELECT gen_random_uuid() AS id)
-, u AS (
-  INSERT INTO users (id, version, created_at, updated_at, created_by, created_kind, email, email_key, email_verified_at)
-  SELECT n.id, 1, now(), now(), n.id::text, 'person', $1, $2, NULL FROM n
-  ON CONFLICT DO NOTHING
-  RETURNING id)
-, p AS (INSERT INTO identity.password (user_id, hash, changed_at) SELECT id, $3, now() FROM u RETURNING 1)
+WITH p AS (INSERT INTO identity.password (user_id, hash, changed_at) SELECT $1::uuid, $2, now() WHERE $3::bool RETURNING 1)
 , o AS (INSERT INTO identity.otp (id_digest, code_digest, user_id, email, purpose, signup, expires_at)
-        SELECT $4, $5, (SELECT id FROM u), $2, 'verify', EXISTS (SELECT 1 FROM u), now() + $6::float8 * interval '1 second' RETURNING 1)
-SELECT (SELECT id::text FROM u), (SELECT email FROM users WHERE email_key = $2 AND deleted_at IS NULL)`
+        SELECT $4, $5, CASE WHEN $3::bool THEN $1::uuid END, $6, 'verify', $3::bool, now() + $7::float8 * interval '1 second' RETURNING 1)
+SELECT email FROM users WHERE id = $1::uuid`
 
 // otpSQL makes a challenge for an address, bound to the purpose: a user it is for (a live one: for a verify, an unverified one; for a
 // reset, any), or none, in the same one statement. It returns the user and the address to mail, NULL for none.

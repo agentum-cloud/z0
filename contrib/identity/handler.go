@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/agentum-cloud/z0"
 )
 
 // maxBody is the largest body of a JSON route: a password of 1024 bytes escaped as \uXXXX is 6 KiB.
@@ -142,23 +144,31 @@ func (m *Module) signup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ch := m.challenge(r.Context())
-	var made, taken *string
-	err = m.serializable(r.Context(), false, func(tx pgx.Tx) error {
-		made, taken = nil, nil
-		if e := tx.QueryRow(r.Context(), signupSQL, c.Email, key, hash, ch.id, ch.digest, ch.ttl.Seconds()).Scan(&made, &taken); e != nil {
+	// One Do as the new user itself (the person of the event): create-if-absent through the engine, then the one statement of signupSQL, the same
+	// for a new and a taken address, so what the transaction asks of the database does not tell them apart. Only the module learns made.
+	newID := newUUID()
+	var made bool
+	var to string
+	err = z0.Do(withUserWrite(r.Context(), writeSignup, newID), z0.As(z0.Principal{Actor: newID, Kind: z0.KindPerson}), func(tx z0.Tx) error {
+		made, to = false, ""
+		id, ok, e := tx.CreateIfAbsentOn("user", "email_key", map[string]any{"id": newID, "email": c.Email, "email_key": key})
+		if e != nil {
 			return e
 		}
-		return m.wroteSignup(r.Context(), tx, made, c.Email, key) // the same statements for a new and a taken address
+		made = ok
+		return tx.SQL().QueryRow(tx.Context(), signupSQL, id, hash, made, ch.id, ch.digest, key, ch.ttl.Seconds()).Scan(&to)
 	})
 	if err != nil {
+		if errors.Is(err, z0.ErrForbidden) { // the rows refuse a person's sign-up: it fails the same for every address, and says nothing of who exists
+			slog.Error("identity: the rows of the application do not let a person create a user: sign-up fails", "error", err)
+		}
 		busy(w, "signup failed", err)
 		return
 	}
-	switch {
-	case made != nil:
+	if made {
 		m.mail(Message{To: c.Email, Purpose: PurposeVerify, Code: ch.code, ExpiresIn: ch.ttl, Locale: locale(r)})
-	case taken != nil:
-		m.mail(Message{To: *taken, Purpose: PurposeAccountExists, ExpiresIn: ch.ttl, Locale: locale(r)})
+	} else {
+		m.mail(Message{To: to, Purpose: PurposeAccountExists, ExpiresIn: ch.ttl, Locale: locale(r)})
 	}
 	ch.answer(w)
 }
