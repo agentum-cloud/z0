@@ -214,6 +214,9 @@ func TestABundleIsReadFromItsManifestAndNothingElseIsServed(t *testing.T) {
 		}
 		return m
 	}
+	// the notices file is there, so only the rule that a manifest may not name it can refuse this bundle
+	naming := with("manifest.json", &fstest.MapFile{Data: []byte(`{"e":{"file":"` + noticesName + `"}}`)})
+	naming[noticesName] = &fstest.MapFile{Data: []byte("licences")}
 	bad := map[string]fstest.MapFS{
 		"no manifest":            with("manifest.json", nil),
 		"no page":                with("index.html", nil),
@@ -224,7 +227,7 @@ func TestABundleIsReadFromItsManifestAndNothingElseIsServed(t *testing.T) {
 		"a file that climbs":     with("manifest.json", &fstest.MapFile{Data: []byte(`{"e":{"file":"../a.js"}}`)}),
 		"the page as a file":     with("manifest.json", &fstest.MapFile{Data: []byte(`{"e":{"file":"index.html"}}`)}),
 		"the manifest as a file": with("manifest.json", &fstest.MapFile{Data: []byte(`{"e":{"file":"manifest.json"}}`)}),
-		"the notices as a file":  with("manifest.json", &fstest.MapFile{Data: []byte(`{"e":{"file":"` + noticesName + `"}}`)}),
+		"the notices as a file":  naming,
 	}
 	withNotices, err := loadBundle(with(noticesName, &fstest.MapFile{Data: []byte("licences")}))
 	if err != nil || !withNotices.notices || !reflect.DeepEqual(withNotices.paths, want) || !slices.Contains(withNotices.served(), noticesPath) || len(withNotices.served()) != len(want)+1 {
