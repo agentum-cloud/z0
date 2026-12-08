@@ -4,8 +4,11 @@
 package engine_test
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -250,6 +253,32 @@ func TestTheSponsorOfASeatIsNotItsMember(t *testing.T) {
 			t.Errorf("mai's seat is revoked and she sponsors a seat in A: her list is %v, want none", got)
 		}
 	})
+}
+
+// A member of more seats than the cap holds nothing (every request of it is refused, fail closed), and the log says so by name: the one
+// who owns the app finds why an account is locked out. A member under the cap is read as before and logs nothing.
+func TestAnAccountOverTheSeatCapIsLoggedAndHoldsNothing(t *testing.T) {
+	w := newListWorld(t)
+	a, _, lan, mai, _ := w.world() // lan holds one seat, mai two
+	var logged bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	defer slog.SetDefault(old)
+	w.do(model.Actor{ID: lan, Kind: model.KindPerson}, func(_ context.Context, tx model.Tx) {
+		got, err := engine.MeetUpTo(tx, w.res("seat"), "user_id", "firm_id", []string{lan}, 1, 1)
+		if err != nil || !slices.Equal(got, []string{a}) || logged.Len() != 0 {
+			t.Errorf("a member at the cap: the list is %v (%v), the log %q, want [%s] and no log", got, err, logged.String(), a)
+		}
+	})
+	w.do(model.Actor{ID: mai, Kind: model.KindPerson}, func(_ context.Context, tx model.Tx) {
+		got, err := engine.MeetUpTo(tx, w.res("seat"), "user_id", "firm_id", []string{mai}, 1, 1)
+		if err != nil || got == nil || len(got) != 0 {
+			t.Errorf("a member over the cap: the list is %#v (%v), want the empty list", got, err)
+		}
+	})
+	if out := logged.String(); !strings.Contains(out, mai) || !strings.Contains(out, "seat") || !strings.Contains(out, "refused") {
+		t.Errorf("the log of a member over the cap: %q, want it to name the resource and the member", out)
+	}
 }
 
 // C14: the memo is keyed by the whole chain and the bound: an agent acting WithPrincipal inside a transaction reads its own list, never
