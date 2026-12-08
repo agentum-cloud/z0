@@ -64,6 +64,8 @@ type Resource struct {
 	// Immutable says a record of the resource is never changed once created: it may be deleted, but the catalogue has no update,
 	// patch or restore row, so no route (a request answers 405), no OpenAPI path, no control and no /mcp reach for them.
 	Immutable bool
+	// Partition is what the resource declares of its partition (see Partition); the zero value declares nothing.
+	Partition Partition
 
 	vocab *vocab // set by Link: see Vocabulary
 }

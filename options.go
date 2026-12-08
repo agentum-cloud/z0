@@ -63,6 +63,8 @@ type config struct {
 
 	searchFold func(string) string // WithSearchFold; nil is Unicode's
 
+	partitioning *partitioning // WithPartitioning; nil when the app does not partition
+
 	// spy is told of each request a rule is asked, before it answers: set only by the tests (withSpy, export_test.go)
 	spy func(context.Context, model.Request)
 }
@@ -447,6 +449,7 @@ func (c config) check(rs []model.Resource) error {
 		func() error { return c.moduleFault(rs) },
 		c.settingsFault,
 		func() error { return c.settingsResFault(rs) },
+		func() error { return c.partitionFault(rs) },
 		func() error { // a handler names a resource of the app: the tables of the outbox are built from them
 			if len(c.handlers) == 0 {
 				return nil

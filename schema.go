@@ -247,6 +247,12 @@ func resourceOf(s Interface) (model.Resource, where, error) {
 	if p, ok := v.(interface{ partials() []model.Partial }); ok { // unexported: only a core schema has them
 		r.Partials = p.partials()
 	}
+	if p, ok := v.(interface{ Partition() Partition }); ok {
+		r.Partition = p.Partition().p
+	}
+	if p, ok := v.(interface{ partition() model.Partition }); ok { // unexported: only a core schema has it, and it wins
+		r.Partition = p.partition()
+	}
 	return r, w, errors.Join(errs...)
 }
 
@@ -301,6 +307,7 @@ var optionalMethods = []struct {
 	{"Moves", "Moves() []z0.Move", hasMethod[interface{ Moves() []Move }]},
 	{"Hook", "Hook() z0.Hook", hasMethod[interface{ Hook() Hook }]},
 	{"Indexes", "Indexes() []z0.Index", hasMethod[interface{ Indexes() []Index }]},
+	{"Partition", "Partition() z0.Partition", hasMethod[interface{ Partition() Partition }]},
 }
 
 func hasMethod[T any](v any) bool { _, ok := v.(T); return ok }
