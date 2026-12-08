@@ -75,7 +75,7 @@ type Facts struct {
 	ids, writers        []string
 	via                 []string // the chain of a present actor: known, empty when direct; NULL (unknown) when there is no actor
 	chain               []string // $actor.chain: the members of the actor's chain that are ids ([chainOf])
-	chainLen            int      // $actor.chain_len: the distinct members of the chain, ids or not; 0 (NULL) when there is no actor
+	chainLen            int      // $actor.chain_len: the distinct members of the chain, ids or not; NULL (not bound) when there is no actor
 	bound               string   // the one partition the request is bound to by core, "" for none (never set from a request: P4a)
 	token               string   // "" is NULL: no token, or a kind outside TokenKinds
 	scopes              []string // known when held
@@ -158,8 +158,11 @@ func (f Facts) env(res model.Resource) condition.Env {
 		}
 	}
 	set(actor, "id", f.actor)
-	actor["chain_len"], actor["chain"] = int64(f.chainLen), f.chain // a known value for every request: [] and 0 with no actor
-	request["z0_bound_set"] = f.bound != ""                         // known: false for a request core bound to no partition
+	actor["chain"] = f.chain // known for every request: [] with no actor, a list that matches nothing
+	if f.present {
+		actor["chain_len"] = int64(f.chainLen) // NULL with no actor: every comparison on the chain of nobody is unknown, and the row denies
+	}
+	request["z0_bound_set"] = f.bound != "" // known: false for a request core bound to no partition
 	set(request, "z0_bound", f.bound)
 	if f.present { // the chain of a present actor is known; direct is an allow list: an empty chain AND the token of a person's login (a run, the trigger's pre-read and a request with no kind have an empty chain too and are not direct)
 		actor["direct"], actor["via"] = len(f.via) == 0 && slices.Contains(loginKinds, f.token), f.via

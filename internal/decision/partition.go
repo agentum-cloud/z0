@@ -94,7 +94,7 @@ func (a App) withPartition(res model.Resource, t Table) (Table, error) {
 // own id and the row leaves its create alone: who may create one is the root's table. The atoms that read the request alone fold when
 // the request is bound, as the plan does for every row.
 func partitionWhen(col string, root bool) json.RawMessage {
-	// the row is any of four cases, each an all (two levels: the groups of a condition nest at most four deep, and the root's guard
+	// the row is any of five cases, each an all (two levels: the groups of a condition nest at most four deep, and the root's guard
 	// is a conjunct of each case, not a level above them)
 	guard := ""
 	if root {
@@ -108,6 +108,10 @@ func partitionWhen(col string, root bool) json.RawMessage {
 		fmt.Sprintf(`{"field":"$actor.present","eq":true},{"field":"$actor.chain_len","gt":1},{"field":"$input.%s","lt":{"ref":"$actor.chain_len"}}`, meetInput),
 		fmt.Sprintf(`{"field":"$request.z0_bound_set","eq":true},{"field":%q,"ne":{"ref":"$request.z0_bound"}}`, col),
 		`{"field":"$actor.present","eq":false},{"field":"$request.z0_bound_set","eq":false}`,
+		// the same request again, by another fact: an unbound request whose chain has no length (NULL: nobody asks) is unknown here, and a
+		// deny row that cannot be judged denies, so the case above is not the only thing between nobody and a record. Every actor's chain
+		// holds itself (a length of at least one), so this never fires for a person, an agent or a service
+		`{"field":"$request.z0_bound_set","eq":false},{"field":"$actor.chain_len","lt":1}`,
 	}
 	for i, c := range cases {
 		cases[i] = `{"all":[` + guard + c + `]}`
