@@ -138,8 +138,10 @@ func (p *prober) ops(ctx context.Context, r model.Resource, id string, old model
 // stays and offers no field). An error of the rule, an InsufficientScope, a token that lacks the scope (the check of `Principal.CheckScopes`) and a refusal a stronger login lifts (Why.StepUp) say no: the
 // control stays, so that a client that sends the request gets the 403 or the 401 that carries the step-up. An error of the database is the
 // read's error. For a patch the same ask also gives writable, the `writable` member of its control (see [Denied.Writable]): the fields
-// the person may change, from the one evaluation of the rule; the empty list, never none, when the control stays and no verdict came
-// (an error of the rule, a missing scope, a step-up); nil for every other operation and when the rule says nothing of fields.
+// a patch body may name that the person may change, from the one evaluation of the rule: no extra rule call, and at most one read per
+// distinct limiting-row or mask condition that reads data, per record, through the memo; the empty list, never none, when the control
+// stays and no verdict came (an error of the rule, a missing scope, a step-up, a row no row decided); nil for every other operation, when
+// the rule says nothing of fields, and when nothing limits a field and the mask hides nothing on the record.
 func (p *prober) denies(ctx context.Context, r model.Resource, op model.Op, old model.Record) (denied bool, writable []string, err error) {
 	var rec model.Record
 	if op == model.OpPatch {
@@ -192,10 +194,12 @@ func (p *prober) denies(ctx context.Context, r model.Resource, op model.Op, old 
 	return false, writable, err
 }
 
-// writableOf is the `writable` member of the patch control of rec, which the rule allowed: nil (no member) when a true allow row of
-// the patch and one of the get list no fields, or the rule said nothing of fields; else the declared fields, in the order of the schema,
-// that a true allow row of the patch gives and the get shows (rd.mask, the mask of the same decision). A condition core cannot test
-// lists nothing. The conditions are the ones the rule's single evaluation made; they read through the memo of the probe.
+// writableOf is the `writable` member of the patch control of rec, which the rule allowed: nil (no member) when the rule said nothing of
+// fields, or when a true allow row of the patch and one of the get list no fields and the mask hides no field a patch may name on rec;
+// else the fields a patch body may name (model.Field.Patchable), in the order of the schema, that a true allow row of the patch gives and
+// the get shows (rd.mask, the mask of the same decision). A condition core cannot test lists nothing. The conditions are the ones the
+// rule's single evaluation made: no extra rule call, and at most one read per distinct condition that reads data, through the memo of the
+// probe.
 func writableOf(r model.Resource, rd *reader, rec model.Record) ([]string, error) {
 	w := rd.writes
 	if w == nil {

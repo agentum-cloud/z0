@@ -363,9 +363,10 @@ func (p *Plan) getRows(req model.Request, cr Credential, as, ds []match) (gas, g
 	return gas, gds, err
 }
 
-// writes is what a patch of a record may change, from the rows of the patch and of the get that shows it: for each declared field the
-// union of the patch's allow rows that give it (a field no row limits is in no group), and where a true allow row of each lists no
-// fields. A field the get hides is the mask's to leave out. Nothing is judged again: these are the conditions of the one Gather.
+// writes is what a patch of a record may change, from the rows of the patch and of the get that shows it: for each field a patch body may
+// name (Field.Patchable) the union of the patch's allow rows that give it (a field no row limits is in no group), and where a true allow
+// row of each lists no fields. A field the get hides is the mask's to leave out. Nothing is judged again: these are the conditions of the
+// one Gather, so the rule costs no extra call and a condition that reads data at most one read per record, through the probe's memo.
 func (p *Plan) writes(as, gas []match) *model.Writes {
 	w := &model.Writes{}
 	at := map[string]int{} // the rows that give a field, by identity: fields they give alike share one group

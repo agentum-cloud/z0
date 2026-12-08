@@ -182,8 +182,9 @@ func Mask(d Decision, mask map[string]Cond) Decision {
 // MaskOf is the field mask of d, nil when it masks nothing.
 func MaskOf(d Decision) map[string]Cond { return d.mask }
 
-// Writes is what the one evaluation of a patch says of the fields it may change, as conditions on the record: Gives are the declared
-// fields the patch's allow rows give on some records only (a field not in any is given on every record the scope allows), and Free holds
+// Writes is what the one evaluation of a patch says of the fields it may change, as conditions on the record: Gives are the fields a patch
+// body may name ([Field.Patchable]) that the patch's allow rows give on some records only (a field not in any is given on every record
+// the scope allows), and Free holds
 // where a true allow row of the patch and a true allow row of a get both list no fields. It is a hint for a form; the write is judged anew.
 type Writes struct {
 	Gives []Gives
