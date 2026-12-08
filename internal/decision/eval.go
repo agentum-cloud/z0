@@ -94,8 +94,8 @@ func FactsOf(req model.Request, cr Credential) Facts {
 		f.via = model.ViaIDs(req.Via)
 	}
 	f.chain, f.chainLen = model.ChainOf(req)
-	if req.PartitionsSet { // an explicit list, empty or not; the facts keep it non-nil, and nil stays NULL
-		f.partitions = append([]string{}, req.Partitions...)
+	if req.Partitions.Set() { // an explicit list, empty or not; the facts keep it non-nil, and nil stays NULL
+		f.partitions = append([]string{}, req.Partitions.IDs()...)
 	}
 	if cr.Held && slices.Contains(TokenKinds, cr.Kind) {
 		f.token = cr.Kind

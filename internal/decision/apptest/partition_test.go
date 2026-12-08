@@ -142,7 +142,7 @@ func (w *ptWorld) viaAlso(ids ...string) {
 		return func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
 			req.Via = model.Chain(append([]string{req.Via}, ids...)...)
 			// the engine read the list for the request as it came; the chain made here is longer, so its list is read again, as the engine does
-			req.Partitions, req.PartitionsSet = []string{}, true
+			req.Partitions = model.NewPartitionList([]string{}, true)
 			if chain, n := model.ChainOf(req); len(chain) == n {
 				var held map[string]bool
 				for _, id := range chain {
@@ -163,7 +163,7 @@ func (w *ptWorld) viaAlso(ids ...string) {
 						}
 					}
 				}
-				req.Partitions = slices.AppendSeq([]string{}, maps.Keys(held))
+				req.Partitions = model.NewPartitionList(slices.AppendSeq([]string{}, maps.Keys(held)), true)
 			}
 			return next(ctx, rd, req)
 		}
@@ -253,7 +253,7 @@ func TestNoActorNoBoundSeesNothing(t *testing.T) {
 	}
 	for _, actor := range []string{"", w.lan} {
 		for _, parts := range [][]string{nil, {w.A}} {
-			_, _, ok, tr, err := onPlan(p).Scope(model.Request{Resource: "invoice", Op: model.OpList, Actor: actor, Kind: model.KindPerson, Partitions: parts, PartitionsSet: parts != nil}, decision.Credential{})
+			_, _, ok, tr, err := onPlan(p).Scope(model.Request{Resource: "invoice", Op: model.OpList, Actor: actor, Kind: model.KindPerson, Partitions: model.NewPartitionList(parts, parts != nil)}, decision.Credential{})
 			if err != nil {
 				t.Fatal(err)
 			}

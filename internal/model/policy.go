@@ -68,12 +68,27 @@ type Request struct {
 	Internal bool
 	Handler  string
 	// Partitions are the partitions this request may enter, the meet of the actor's chain (ChainOf) with the bound, which the judge reads as
-	// $request.z0_partitions: set by the engine for every rule it asks of a resource the judge partitions. PartitionsSet is false for NO list
-	// (a request made by a caller that gave none): the generated partition row cannot be judged then and refuses. PartitionsSet true with
-	// an empty (or nil) Partitions is a list that holds nothing. Every constructor of a list sets both.
-	Partitions    []string
-	PartitionsSet bool
+	// $request.z0_partitions: made by the engine for every rule it asks of a resource the judge partitions, and by nothing a caller can
+	// call (see PartitionList). A request that carries no list is judged by the generated partition row as one that may enter nothing.
+	Partitions PartitionList
 }
+
+// PartitionList is the list of partitions of a Request: the roots the request may enter, and whether there is a list at all. Its members are
+// not exported and NewPartitionList is internal, so a caller of z0 can read a list a request carries and cannot make one: no value of this
+// type but the zero one (no list: the generated partition row refuses) exists outside z0.
+type PartitionList struct {
+	ids []string
+	set bool
+}
+
+// NewPartitionList is the list ids; set false is no list, set true with no ids a list that holds nothing.
+func NewPartitionList(ids []string, set bool) PartitionList { return PartitionList{ids: ids, set: set} }
+
+// IDs are the roots of the list, nil for none.
+func (l PartitionList) IDs() []string { return l.ids }
+
+// Set says there is a list (empty or not): false for a request made by a caller that gave none.
+func (l PartitionList) Set() bool { return l.set }
 
 // Cond is one condition of a scope, as a rule states it: a field and the value (or values) it must have, or a node of the
 // tree (Any, All, Exists) with its own conditions. Its members are not exported, so it can be made only by the Cond functions;

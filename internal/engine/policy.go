@@ -218,12 +218,12 @@ func ask(ctx context.Context, r model.Resource, rd *reader, req model.Request) (
 		}
 		return ps, set, err
 	}
-	if !req.PartitionsSet && r.Partition.Judged {
+	if !req.Partitions.Set() && r.Partition.Judged {
 		ps, set, err := load(req)
 		if err != nil {
 			return model.Decision{}, err
 		}
-		req.Partitions, req.PartitionsSet = ps, set
+		req.Partitions = model.NewPartitionList(ps, set)
 	}
 	return r.Policy(model.WithPartitionLoader(ctx, load), rd, req)
 }

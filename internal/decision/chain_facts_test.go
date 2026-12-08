@@ -143,7 +143,7 @@ func TestAConstructorWithoutTheListRefuses(t *testing.T) {
 		"the records's firm":             {[]string{chainB, chainA}, true, true},
 		"the records's firm, list unset": {[]string{chainA}, false, false},
 	} {
-		req := model.Request{Resource: "invoice", Op: model.OpGet, At: at, Actor: chainA, Kind: model.KindPerson, Partitions: c.parts, PartitionsSet: c.set}
+		req := model.Request{Resource: "invoice", Op: model.OpGet, At: at, Actor: chainA, Kind: model.KindPerson, Partitions: model.NewPartitionList(c.parts, c.set)}
 		// a list that is there (an empty one too) leaves a filter on the column, so the plan answers for the records it holds; none refuses the
 		// whole request
 		_, _, ok, tr, err := Compile(plain, inv, whole).Scope(req, Credential{})

@@ -151,10 +151,12 @@ func (j *Judge) Rules(resource string) model.Rule {
 		case p == nil || p.Closed != "": // no table in force: closed
 			return model.Undecided(model.Deny()), nil
 		}
-		if load := model.PartitionLoaderFrom(ctx); load != nil && p.readsList && !req.PartitionsSet { // the list, for a plan that reads it
-			if req.Partitions, req.PartitionsSet, err = load(req); err != nil {
-				return model.Deny(), err
+		if load := model.PartitionLoaderFrom(ctx); load != nil && p.readsList && !req.Partitions.Set() { // the list, for a plan that reads it
+			ps, set, lerr := load(req)
+			if lerr != nil {
+				return model.Deny(), lerr
 			}
+			req.Partitions = model.NewPartitionList(ps, set)
 		}
 		return p.answer(rd, in, req, j.CredentialFrom(ctx), model.WritesAsked(ctx) && req.Op == model.OpPatch)
 	}

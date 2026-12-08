@@ -64,11 +64,11 @@ func newListWorldWith(t *testing.T, seatHook model.Hook) *listWorld {
 		{Name: "seat", Plural: "seats", Fields: []model.Field{ref("user_id", "person"), ref("firm_id", "firm"), {Name: "sponsor_id", Type: model.Ref, Target: "person", Optional: true, Immutable: true}}, Policy: allow, Hook: seatHook,
 			Uniques: []model.Unique{{Names: []string{"firm_id", "sponsor_id"}}, {Names: []string{"user_id", "firm_id"}}}, Partition: model.Partition{Kind: model.PartitionGlobal, RootEdge: "firm_id", UserEdge: "user_id"}},
 		{Name: "doc", Plural: "docs", Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
-			w.seen, w.none = req.Partitions, !req.PartitionsSet
+			w.seen, w.none = req.Partitions.IDs(), !req.Partitions.Set()
 			return model.Allow(), nil
 		}, Partition: model.Partition{Judged: true}},
 		{Name: "glob", Plural: "globs", Policy: func(ctx context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
-			w.globSet = req.PartitionsSet
+			w.globSet = req.Partitions.Set()
 			if w.load {
 				load := model.PartitionLoaderFrom(ctx)
 				if load == nil {
