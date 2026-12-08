@@ -1,0 +1,38 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package model
+
+import (
+	"slices"
+	"testing"
+)
+
+func requiredOf(s map[string]any) []string {
+	req, _ := s["required"].([]string)
+	return req
+}
+
+// A read policy may hide any declared field of an answer (and created_by, updated_by), and the document cannot know the person: the
+// schema of an answer requires none of the declared fields, only the stamps no mask can hide (the system fields that are never null). A
+// body that sets the record still requires what was declared required.
+func TestAMaskableFieldIsNeverRequiredInAnAnswer(t *testing.T) {
+	r := Resource{Name: "order", Plural: "orders", Fields: []Field{
+		{Name: "number", Type: String},
+		{Name: "total", Type: Int, Optional: true},
+		{Name: "pin", Type: String, Secret: true},
+		digestField(),
+	}}
+	stamps := []string{"id", "version", "created_at", "updated_at"}
+	for name, s := range map[string]map[string]any{"Schema": Schema(r), "IssuedSchema": IssuedSchema(r)} {
+		if got := requiredOf(s); !slices.Equal(got, stamps) {
+			t.Errorf("%s requires %v, want only the stamps %v", name, got, stamps)
+		}
+	}
+	if got := requiredOf(ReplaceSchema(r)); !slices.Equal(got, []string{"number"}) {
+		t.Errorf("ReplaceSchema requires %v, want [number]", got)
+	}
+	if got := requiredOf(CreateSchema(r)); !slices.Equal(got, []string{"number", "pin"}) {
+		t.Errorf("CreateSchema requires %v, want [number pin]", got)
+	}
+}

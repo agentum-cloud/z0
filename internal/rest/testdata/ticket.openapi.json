@@ -226,7 +226,10 @@
           }
         },
         "required": [
-          "title"
+          "id",
+          "version",
+          "created_at",
+          "updated_at"
         ],
         "type": "object"
       },
@@ -381,6 +384,98 @@
         },
         "type": "object"
       },
+      "ticket_replace": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_kind": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_via": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "done": {
+            "default": false,
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "readOnly": true,
+            "type": "string"
+          },
+          "points": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "priority": {
+            "default": 3,
+            "format": "int64",
+            "maximum": 5,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "reporter": {
+            "description": "kept in lower case",
+            "format": "email",
+            "maxLength": 30,
+            "type": "string"
+          },
+          "status": {
+            "default": "open",
+            "enum": [
+              "open",
+              "closed"
+            ],
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 20,
+            "minLength": 3,
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "updated_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "readOnly": true,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "type": "object"
+      },
       "z0_document": {
         "description": "a z0 Hypermedia document (docs/hypermedia.md): the members of a record, then _links, _fields and _controls",
         "properties": {
@@ -502,7 +597,7 @@
                           "additionalProperties": false,
                           "properties": {
                             "body": {
-                              "$ref": "#/components/schemas/ticket"
+                              "$ref": "#/components/schemas/ticket_replace"
                             },
                             "id": {
                               "format": "uuid",
@@ -1535,7 +1630,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ticket"
+                "$ref": "#/components/schemas/ticket_replace"
               }
             }
           },

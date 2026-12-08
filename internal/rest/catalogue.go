@@ -26,7 +26,8 @@ func Nodes(rs []model.Resource) (map[string]Node, error) {
 	plurals, comps := map[string]string{}, map[string]any{}
 	for _, r := range rs {
 		plurals[r.Name] = r.Plural
-		comps[r.Name], comps[r.Name+"_patch"], comps[r.Name+"_create"] = model.Schema(r), model.PatchSchema(r), model.CreateSchema(r)
+		comps[r.Name], comps[r.Name+"_replace"] = model.Schema(r), model.ReplaceSchema(r)
+		comps[r.Name+"_patch"], comps[r.Name+"_create"] = model.PatchSchema(r), model.CreateSchema(r)
 		for _, q := range r.Reads {
 			maps.Copy(comps, q.Schemas)
 		}
@@ -39,7 +40,7 @@ func Nodes(rs []model.Resource) (map[string]Node, error) {
 			var in, res any
 			switch op.Body {
 			case model.BodyRecord:
-				in, n.Fields = comps[r.Name], docs
+				in, n.Fields = comps[r.Name+"_replace"], docs
 			case model.BodyCreate:
 				in, n.Fields = comps[r.Name+"_create"], docs
 			case model.BodyPatch:

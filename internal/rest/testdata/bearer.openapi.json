@@ -110,7 +110,10 @@
           }
         },
         "required": [
-          "number"
+          "id",
+          "version",
+          "created_at",
+          "updated_at"
         ],
         "type": "object"
       },
@@ -273,6 +276,99 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "order_replace": {
+        "additionalProperties": false,
+        "properties": {
+          "contact": {
+            "description": "kept in lower case",
+            "format": "email",
+            "maxLength": 254,
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_kind": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_via": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "domain": {
+            "format": "hostname",
+            "maxLength": 253,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "readOnly": true,
+            "type": "string"
+          },
+          "number": {
+            "maxLength": 100,
+            "type": "string"
+          },
+          "paid": {
+            "type": "boolean"
+          },
+          "phone": {
+            "pattern": "^\\+[1-9][0-9]{1,14}$",
+            "type": "string"
+          },
+          "placed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "total": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "updated_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "readOnly": true,
+            "type": "integer"
+          },
+          "website": {
+            "format": "uri",
+            "maxLength": 2048,
+            "type": "string"
+          }
+        },
+        "required": [
+          "number"
+        ],
         "type": "object"
       },
       "problem": {
@@ -547,7 +643,7 @@
                           "additionalProperties": false,
                           "properties": {
                             "body": {
-                              "$ref": "#/components/schemas/order"
+                              "$ref": "#/components/schemas/order_replace"
                             },
                             "id": {
                               "format": "uuid",
@@ -1742,7 +1838,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/order"
+                "$ref": "#/components/schemas/order_replace"
               }
             }
           },

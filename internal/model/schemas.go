@@ -14,8 +14,24 @@ import (
 // The JSON Schemas of a body and the entries of _fields, written once: the OpenAPI description, the forms of the hypermedia documents
 // and the catalogue all call them, so they cannot disagree on what a field is.
 
-// Schema is the JSON Schema of a record: the fields, and the system fields, which z0 adds and are read-only.
+// Schema is the JSON Schema of a record as an answer has it: the fields, and the system fields, which z0 adds and are read-only. A read
+// policy may hide any declared field (and created_by and updated_by) from the person who asks, and the document cannot know who asks:
+// no declared field is required, only the system fields that are never null, which no mask can hide.
 func Schema(r Resource) map[string]any {
+	s := ReplaceSchema(r)
+	var required []string
+	for _, sf := range SystemFields {
+		if !sf.null {
+			required = append(required, sf.Name)
+		}
+	}
+	s["required"] = required
+	return s
+}
+
+// ReplaceSchema is the JSON Schema of the body that sets a whole record (a replace, and the base of a create): the fields as declared, the
+// system fields read-only, and each field that is not Optional required.
+func ReplaceSchema(r Resource) map[string]any {
 	props := map[string]any{}
 	for _, sf := range SystemFields {
 		c := map[string]any{"readOnly": true}
@@ -56,7 +72,7 @@ func IssuedSchema(r Resource) map[string]any {
 
 // CreateSchema is the body of a create: the record, whose id the client may choose.
 func CreateSchema(r Resource) map[string]any {
-	s := Schema(r)
+	s := ReplaceSchema(r)
 	delete(s, "description") // the record's, not the body's: as OpenAPI has always had it
 	s["properties"].(map[string]any)["id"] = map[string]any{"type": "string", "format": "uuid", "pattern": ClientIDPattern,
 		"description": "optional: the id of the new record, a UUID version 4; a taken id (a deleted record keeps its id) answers 409"}

@@ -492,13 +492,13 @@ func unstoredProblems(rs []Resource) (ps []*Problem) {
 	return ps
 }
 
-// schemaIDProblems finds the resources whose OpenAPI schemas would overwrite another's: every resource owns n, n_create and n_patch
+// schemaIDProblems finds the resources whose OpenAPI schemas would overwrite another's: every resource owns n, n_replace, n_create and n_patch
 // (a Digest resource also n_issued) in the one namespace of the document, with problem and z0_document, which are z0's own (the operationIds cannot clash: each starts
 // with a verb, and list_ is the only one that holds a plural). A name that is taken is refused where it is declared.
 func schemaIDProblems(rs []Resource) (ps []*Problem) {
 	owner := map[string]string{"problem": "", "z0_document": ""} // "" is z0
 	for _, r := range rs {
-		ids := []string{r.Name, r.Name + "_create", r.Name + "_patch"}
+		ids := []string{r.Name, r.Name + "_replace", r.Name + "_create", r.Name + "_patch"}
 		if _, digest := r.DigestField(); digest {
 			ids = append(ids, r.Name+"_issued") // the answer that holds the value
 		}

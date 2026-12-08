@@ -161,7 +161,7 @@ func TestTheOpenAPINamesOfOneResource(t *testing.T) {
 		names = append(names, n)
 	}
 	slices.Sort(names)
-	if got := strings.Join(names, " "); got != "order order_create order_patch problem z0_document" || !strings.HasPrefix(d.OpenAPI, "3.1") {
+	if got := strings.Join(names, " "); got != "order order_create order_patch order_replace problem z0_document" || !strings.HasPrefix(d.OpenAPI, "3.1") {
 		t.Errorf("OpenAPI %s, the schemas: %s", d.OpenAPI, got)
 	}
 }

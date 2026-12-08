@@ -21,6 +21,7 @@ func TestAResourceWhoseOpenAPISchemaIsTakenIsRefused(t *testing.T) {
 		{[]string{"problem"}, `resource "problem": the OpenAPI schema "problem" is one of z0's own`},
 		{[]string{"z0_document"}, `the OpenAPI schema "z0_document" is one of z0's own`},
 		{[]string{"order", "order_create"}, `resource "order_create": the OpenAPI schema "order_create" is also a schema of resource "order"`},
+		{[]string{"order", "order_replace"}, `resource "order_replace": the OpenAPI schema "order_replace" is also a schema of resource "order"`},
 		{[]string{"order_patch", "order"}, `resource "order": the OpenAPI schema "order_patch" is also a schema of resource "order_patch"`},
 		{[]string{"order", "customer", "batch", "entry", "problems", "order_item"}, ""}, // batch and entry are operationIds, which cannot clash
 	} {

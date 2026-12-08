@@ -70,6 +70,7 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 			continue
 		}
 		schemas[r.Name] = model.Schema(r)
+		schemas[r.Name+"_replace"] = model.ReplaceSchema(r)
 		schemas[r.Name+"_patch"] = model.PatchSchema(r)
 		schemas[r.Name+"_create"] = model.CreateSchema(r)
 		if _, digest := r.DigestField(); digest {
@@ -214,7 +215,8 @@ func specOperation(r model.Resource, op operation) obj {
 	ref := obj{"$ref": "#/components/schemas/" + r.Name}
 	switch op.Body {
 	case model.BodyRecord:
-		o["requestBody"] = obj{"required": true, "content": obj{"application/json": obj{"schema": ref}}}
+		replace := obj{"$ref": "#/components/schemas/" + r.Name + "_replace"}
+		o["requestBody"] = obj{"required": true, "content": obj{"application/json": obj{"schema": replace}}}
 	case model.BodyCreate: // the one write that may carry an id
 		create := obj{"$ref": "#/components/schemas/" + r.Name + "_create"}
 		o["requestBody"] = obj{"required": true, "content": obj{"application/json": obj{"schema": create}}}

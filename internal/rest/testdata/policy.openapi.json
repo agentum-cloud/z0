@@ -56,6 +56,12 @@
             "type": "integer"
           }
         },
+        "required": [
+          "id",
+          "version",
+          "created_at",
+          "updated_at"
+        ],
         "type": "object"
       },
       "note_create": {
@@ -125,6 +131,63 @@
               "string",
               "null"
             ]
+          }
+        },
+        "type": "object"
+      },
+      "note_replace": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_kind": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_via": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "readOnly": true,
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 50,
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "updated_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "readOnly": true,
+            "type": "integer"
           }
         },
         "type": "object"
@@ -321,6 +384,12 @@
             "type": "integer"
           }
         },
+        "required": [
+          "id",
+          "version",
+          "created_at",
+          "updated_at"
+        ],
         "type": "object"
       },
       "tag_create": {
@@ -390,6 +459,63 @@
               "string",
               "null"
             ]
+          }
+        },
+        "type": "object"
+      },
+      "tag_replace": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_kind": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_via": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "readOnly": true,
+            "type": "string"
+          },
+          "label": {
+            "maxLength": 50,
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "updated_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "readOnly": true,
+            "type": "integer"
           }
         },
         "type": "object"
@@ -515,7 +641,7 @@
                           "additionalProperties": false,
                           "properties": {
                             "body": {
-                              "$ref": "#/components/schemas/note"
+                              "$ref": "#/components/schemas/note_replace"
                             },
                             "id": {
                               "format": "uuid",
@@ -651,7 +777,7 @@
                           "additionalProperties": false,
                           "properties": {
                             "body": {
-                              "$ref": "#/components/schemas/tag"
+                              "$ref": "#/components/schemas/tag_replace"
                             },
                             "id": {
                               "format": "uuid",
@@ -1656,7 +1782,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/note"
+                "$ref": "#/components/schemas/note_replace"
               }
             }
           },
@@ -2643,7 +2769,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/tag"
+                "$ref": "#/components/schemas/tag_replace"
               }
             }
           },

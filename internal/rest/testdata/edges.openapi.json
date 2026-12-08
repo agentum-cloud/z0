@@ -57,7 +57,10 @@
           }
         },
         "required": [
-          "name"
+          "id",
+          "version",
+          "created_at",
+          "updated_at"
         ],
         "type": "object"
       },
@@ -133,6 +136,66 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "customer_replace": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_kind": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_via": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "readOnly": true,
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 4000,
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "updated_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "readOnly": true,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name"
+        ],
         "type": "object"
       },
       "problem": {
@@ -336,7 +399,10 @@
           }
         },
         "required": [
-          "customer_id"
+          "id",
+          "version",
+          "created_at",
+          "updated_at"
         ],
         "type": "object"
       },
@@ -423,6 +489,70 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "purchase_replace": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_kind": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_via": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "customer_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "deleted_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "readOnly": true,
+            "type": "string"
+          },
+          "note": {
+            "maxLength": 4000,
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "updated_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "readOnly": true,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "customer_id"
+        ],
         "type": "object"
       },
       "z0_document": {
@@ -546,7 +676,7 @@
                           "additionalProperties": false,
                           "properties": {
                             "body": {
-                              "$ref": "#/components/schemas/customer"
+                              "$ref": "#/components/schemas/customer_replace"
                             },
                             "id": {
                               "format": "uuid",
@@ -682,7 +812,7 @@
                           "additionalProperties": false,
                           "properties": {
                             "body": {
-                              "$ref": "#/components/schemas/purchase"
+                              "$ref": "#/components/schemas/purchase_replace"
                             },
                             "id": {
                               "format": "uuid",
@@ -1721,7 +1851,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/customer"
+                "$ref": "#/components/schemas/customer_replace"
               }
             }
           },
@@ -2823,7 +2953,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/purchase"
+                "$ref": "#/components/schemas/purchase_replace"
               }
             }
           },

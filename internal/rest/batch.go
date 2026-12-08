@@ -311,7 +311,7 @@ func batchRequestBody(rs []model.Resource) obj {
 			case model.BodyCreate:
 				props["body"] = obj{"$ref": "#/components/schemas/" + r.Name + "_create"}
 			case model.BodyRecord:
-				props["body"] = obj{"$ref": "#/components/schemas/" + r.Name}
+				props["body"] = obj{"$ref": "#/components/schemas/" + r.Name + "_replace"}
 			case model.BodyPatch:
 				props["body"] = obj{"$ref": "#/components/schemas/" + r.Name + "_patch"}
 			case model.BodyMove:
