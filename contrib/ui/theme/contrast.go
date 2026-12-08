@@ -31,6 +31,19 @@ type Finding struct {
 	Level Level
 }
 
+// Need is the ratio the pair has to reach at the level of the finding: the floor of a Refuse, WCAG AA of a Warn.
+func (f Finding) Need() float64 {
+	for _, p := range pairs {
+		if p.fg == f.Token && p.bg == f.On {
+			if f.Level == Refuse {
+				return p.floor
+			}
+			return p.aa
+		}
+	}
+	return 0
+}
+
 type pair struct {
 	fg, bg    string
 	floor, aa float64 // floor 0: only a warning

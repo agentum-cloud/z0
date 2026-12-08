@@ -1,0 +1,67 @@
+[
+  {
+    "name": "ui-theme",
+    "resource": "ui_theme",
+    "table": {
+      "hit": "PRIORITY",
+      "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
+      "default": {"effect": "deny"},
+      "rows": [
+        {
+          "key": "signed-in-reads",
+          "when": {"all": [
+            {"field": "$actor.present", "eq": true},
+            {"field": "$request.action", "in": ["get", "list"]}
+          ]},
+          "then": {"effect": "allow"}
+        },
+        {
+          "key": "a-person-or-an-agent-with-the-scope-creates",
+          "when": {"all": [
+            {"field": "$request.action", "eq": "create"},
+            {"field": "$request.kind", "in": ["person", "agent"]},
+            {"field": "$request.scopes", "has": "ui:theme"}
+          ]},
+          "then": {"effect": "allow"}
+        },
+        {
+          "key": "a-person-with-the-scope-deletes",
+          "when": {"all": [
+            {"field": "$request.action", "eq": "delete"},
+            {"field": "$request.kind", "eq": "person"},
+            {"field": "$request.scopes", "has": "ui:theme"}
+          ]},
+          "then": {"effect": "allow"}
+        }
+      ]
+    }
+  },
+  {
+    "name": "ui-appearance",
+    "resource": "ui_appearance",
+    "table": {
+      "hit": "PRIORITY",
+      "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
+      "default": {"effect": "deny"},
+      "rows": [
+        {
+          "key": "signed-in-reads",
+          "when": {"all": [
+            {"field": "$actor.present", "eq": true},
+            {"field": "$request.action", "in": ["get", "list"]}
+          ]},
+          "then": {"effect": "allow"}
+        },
+        {
+          "key": "a-person-or-an-agent-with-the-scope-writes",
+          "when": {"all": [
+            {"field": "$request.action", "in": ["create", "update", "patch", "delete"]},
+            {"field": "$request.kind", "in": ["person", "agent"]},
+            {"field": "$request.scopes", "has": "ui:theme"}
+          ]},
+          "then": {"effect": "allow"}
+        }
+      ]
+    }
+  }
+]
