@@ -315,7 +315,7 @@ func TestTheRowForARegistrationSeesAnAnonymousCaller_Spec_RFC7591_1_2(t *testing
 	// the row admits only what it was asked: a visitor (no actor, the kind unknown) creating a client with no trust, the agent ceiling, no owner
 	seen := `{"key":"seen","when":{"all":[{"field":"$request.kind","eq":"unknown"},{"field":"$actor.present","eq":false},{"field":"$request.anonymous","eq":true},` +
 		`{"field":"$request.action","eq":"create"},{"field":"trusted","eq":false},{"field":"kind_ceiling","eq":"agent"},{"field":"source","eq":"dynamic"},` +
-		`{"field":"owner","eq":""},{"field":"token_endpoint_auth_method","eq":"none"}]},"then":{"effect":"allow"}}`
+		`{"field":"owner","eq":null},{"field":"token_endpoint_auth_method","eq":"none"}]},"then":{"effect":"allow"}}`
 	r = newSeededRegRig(t, 100, 100, seen)
 	_, tok = r.person(t, "ann@example.com")
 	headers[1][1] = "Bearer " + tok
