@@ -135,7 +135,8 @@ func (t UITheme) checkBase() (theme.Theme, error) {
 var seed []byte
 
 // Seed returns the first permission tables of the two resources, for z0.WithSeed: a signed-in caller reads them; a person and an agent
-// that hold [Scope] create and delete a theme and write the pointer (the theme the pointer names cannot be deleted: 409). An application that gives no seed
+// that hold [Scope] create and delete a theme and write the pointer (the theme the pointer names cannot be deleted: 409); a create is
+// denied (403) while 50 live themes exist, the application's row (an immutable theme is never edited, so a loop would fill the store). An application that gives no seed
 // has both resources closed; one that wants other rows writes its own tables and does not give this one.
 func Seed() []byte { return slices.Clone(seed) }
 

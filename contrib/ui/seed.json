@@ -6,6 +6,7 @@
       "hit": "PRIORITY",
       "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
       "default": {"effect": "deny"},
+      "inputs": [{"name": "themes", "value": {"count": {"resource": "ui_theme", "where": {"field": "id", "ne": null}}}}],
       "rows": [
         {
           "key": "signed-in-reads",
@@ -14,6 +15,14 @@
             {"field": "$request.action", "in": ["get", "list"]}
           ]},
           "then": {"effect": "allow"}
+        },
+        {
+          "key": "no-create-at-50-live-themes",
+          "when": {"all": [
+            {"field": "$request.action", "eq": "create"},
+            {"field": "$input.themes", "gte": 50}
+          ]},
+          "then": {"effect": "deny"}
         },
         {
           "key": "a-person-or-an-agent-with-the-scope-creates",

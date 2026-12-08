@@ -615,6 +615,34 @@ func TestAnAgentSavesAThemeAndPointsAtItUnderTheSameGuardsAndTheKindIsRecorded(t
 	})
 }
 
+// The shipped row that denies a create at 50 live themes is the application's: a theme is immutable, so an agent that loops would otherwise
+// fill the store. A deleted theme counts no more.
+func TestTheFiftyFirstThemeIsRefusedUntilOneIsDeleted(t *testing.T) {
+	each(t, func(t *testing.T, e *env) {
+		var first string
+		for i := range 50 {
+			id := e.mustSave("agent", fmt.Sprintf("t%d", i), map[string]any{})
+			if i == 0 {
+				first = id
+			}
+		}
+		for _, tok := range []string{"agent", "person"} {
+			if code, body, _ := e.save(tok, "one too many", map[string]any{}); code != 403 {
+				t.Errorf("the 51st theme as %s: %d %s", tok, code, body)
+			}
+		}
+		if n := e.count("/ui_themes?limit=100"); n != 50 {
+			t.Errorf("%d themes are stored, want 50", n)
+		}
+		if c, b, _ := e.call("DELETE", "/ui_themes/"+first, "agent", nil, ""); c != 204 {
+			t.Fatalf("delete: %d %s", c, b)
+		}
+		if code, body, _ := e.save("agent", "room again", map[string]any{}); code != 201 {
+			t.Errorf("a create after a delete: %d %s", code, body)
+		}
+	})
+}
+
 // set_via holds 255 characters; the name of an agent may be longer. The pointer keeps the first 255 characters (a whole character is never
 // cut), so a long name does not refuse the write.
 func TestALongAgentNameIsCutAtARuneBoundaryAndTheWritesStillWork(t *testing.T) {
