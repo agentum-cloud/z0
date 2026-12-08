@@ -120,8 +120,9 @@ func (r Resource) Columns() []Column {
 	for _, f := range r.Fields {
 		cs = append(cs, Column{f.Name, columnType(f), f.Optional})
 	}
-	for _, f := range r.searchFields() { // the folded text, last: a store writes it and never reads it into a record
-		cs = append(cs, Column{f.Name + FoldSuffix, "text", f.Optional})
+	for _, f := range r.searchFields() { // the folded text, last: a store writes it and never reads it into a record. Always NULL-able: a
+		// column added to a table that has rows cannot be NOT NULL, and the rows it finds NULL are the ones the start backfills.
+		cs = append(cs, Column{f.Name + FoldSuffix, "text", true})
 	}
 	return cs
 }
