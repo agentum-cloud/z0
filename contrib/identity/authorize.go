@@ -529,6 +529,16 @@ func (m *Module) writeGrant(ctx context.Context, bs bsession, c client, scopes, 
 	who := z0.Principal{Actor: actor, Kind: kind, Claims: bs.claims()}
 	op := z0.OpCreate
 	err := z0.Do(context.WithValue(ctx, consentingKey{}, actor), z0.As(who), func(tx z0.Tx) error {
+		// the client is read live, in this transaction (a client's row is a Hook-ended record: the delete of the client ends every grant it can see, and a
+		// consent racing it conflicts with it at SERIALIZABLE and runs again, finding the client gone); a document client is no row
+		if c.source != sourceCIMD {
+			switch _, found, err := readClient(tx.Context(), tx.SQL(), clientID); {
+			case err != nil:
+				return err
+			case !found:
+				return errNotAllowed
+			}
+		}
 		var gid, gs string
 		switch err := tx.SQL().QueryRow(tx.Context(), `SELECT id::text, scopes FROM oauth_grants WHERE actor = $1 AND client_id = $2 AND audience = $3 AND revoked_at IS NULL AND deleted_at IS NULL`,
 			actor, clientID, audience).Scan(&gid, &gs); {

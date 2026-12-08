@@ -71,19 +71,7 @@ func (m *Module) register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := randomID(24)
-	redirects := make([]any, len(rm.redirects))
-	for i, u := range rm.redirects {
-		redirects[i] = u
-	}
-	rec := map[string]any{"client_id": id, "name": rm.name, "redirect_uris": redirects, "allowed_scopes": strings.Join(rm.scopes, " "), "kind_ceiling": "agent",
-		"token_endpoint_auth_method": authNone, "pkce_required": true, "trusted": false, "source": sourceDynamic, "owner": "", "id_token_alg": rm.idAlg}
-	if rm.postLogout != nil {
-		l := make([]any, len(rm.postLogout))
-		for i, u := range rm.postLogout {
-			l[i] = u
-		}
-		rec["post_logout_redirect_uris"] = l
-	}
+	rec := registrationRecord(id, rm)
 	if f := m.spy.Load(); f != nil {
 		(*f)(z0.Request{Resource: "oauth_client", Op: z0.OpCreate, New: rec, Actor: who.Actor, Kind: who.Kind}, who)
 	}
@@ -113,6 +101,24 @@ func (m *Module) register(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Pragma", "no-cache") // Cache-Control: no-store is set by secure() on every route of the provider
 	w.WriteHeader(http.StatusCreated)
 	_ = json.NewEncoder(w).Encode(out)
+}
+
+// registrationRecord is the client a registration asks the engine to create: public, PKCE-bound, untrusted, the agent ceiling, whatever the body said.
+func registrationRecord(id string, rm regMeta) map[string]any {
+	redirects := make([]any, len(rm.redirects))
+	for i, u := range rm.redirects {
+		redirects[i] = u
+	}
+	rec := map[string]any{"client_id": id, "name": rm.name, "redirect_uris": redirects, "allowed_scopes": strings.Join(rm.scopes, " "), "kind_ceiling": "agent",
+		"token_endpoint_auth_method": authNone, "pkce_required": true, "trusted": false, "source": sourceDynamic, "owner": "", "id_token_alg": rm.idAlg}
+	if rm.postLogout != nil {
+		l := make([]any, len(rm.postLogout))
+		for i, u := range rm.postLogout {
+			l[i] = u
+		}
+		rec["post_logout_redirect_uris"] = l
+	}
+	return rec
 }
 
 var (

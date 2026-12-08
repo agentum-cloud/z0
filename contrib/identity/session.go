@@ -421,7 +421,9 @@ const (
 // Prune deletes the tokens that have expired, found by their expiry (an index), the authorization requests that have expired (consumed or not), and soft-deletes (deleted_at, a new version, as a z0 delete does; the rows stay) the keys that have expired and the registered clients nobody uses, pruneBatch rows a
 // statement with a short pause after a full one, and returns how many. It never deletes a live token: a token is live until its
 // expires_at, a refresh token that was used stays until then so that its reuse is still seen, and a revoked token stays until its own
-// expiry. Call it now and then (a cron, a timer): nothing runs it for you.
+// expiry. Call it now and then (a cron, a timer): nothing runs it for you. A provider's registered clients go through the engine, as the module
+// (z0.Do, one outbox row each, the app's row for $request.handler = z0_identity): its ctx is the app's ([z0.App.Context]), and a row of the app that
+// refuses the delete makes Prune return the error with the clients left.
 func (m *Module) Prune(ctx context.Context) (int64, error) {
 	var total int64
 	for _, q := range []string{
@@ -467,9 +469,12 @@ const pruneClientsBatch = 500
 // pruneClients deletes, as the module (z0.AsModule: the Hook, the row of the app for $request.handler = z0_identity, the outbox row of each delete),
 // the registered clients nobody holds a consent for, after the time the setting gives, pruneClientsBatch a Do with the pause of the other
 // statements after a full one, and returns how many. The delete is a soft delete, as any delete of the engine (the row stays as the record of who the
-// client was) and the trigger revokes what tokens are left. A refusal of the rows is an error, logged by z0, and the clients stay. ctx must be one of
-// an app ([App.Context]).
+// client was) and the trigger revokes what tokens are left. A refusal of the rows is an error, logged by z0, and the clients stay. A provider's Prune
+// needs a ctx that is one of an app ([App.Context]); a module that is no provider has no clients to delete.
 func (m *Module) pruneClients(ctx context.Context) (int64, error) {
+	if !m.provider() {
+		return 0, nil // the clients are the provider's: a module without an issuer has none, and its Prune needs no app's context
+	}
 	var total int64
 	unused := m.reg.dcrUnused.Get(ctx).Seconds()
 	for {

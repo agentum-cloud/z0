@@ -621,7 +621,7 @@ func TestTheDocumentLimitCountsLiveRowsAndPruneKeepsWhatAGrantStandsOn(t *testin
 	}
 	prune := func(want int, what string) {
 		t.Helper()
-		if _, err := r.m.Prune(context.Background()); err != nil {
+		if _, err := r.m.Prune(appCtx(r.m)); err != nil {
 			t.Fatal(err)
 		}
 		if n := countWhere(t, r.pool, "identity.client_metadata", "url = $1", r.id); n != want {

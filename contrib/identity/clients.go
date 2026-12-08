@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/url"
 	"slices"
 	"strings"
@@ -113,10 +114,10 @@ func (o OAuthClient) Hook() z0.Hook {
 			}
 		}
 		switch {
-		case registering: // POST /register: the module chose the id and the source, the requester owns nothing (a visitor: no actor)
-			rec["owner"] = req.Actor
+		case registering: // POST /register: the module chose the id and the source; the owner is the requester, none for a visitor
+			rec["owner"] = ownerOf(req.Actor)
 		case create:
-			rec["client_id"], rec["owner"] = randomID(24), req.Actor
+			rec["client_id"], rec["owner"] = randomID(24), ownerOf(req.Actor)
 			rec["source"] = sourceAPI // whatever the body says: static is the operator's alone (z0identity), dynamic is made by POST /register
 		}
 		// Three values widen a client past what any registrant should give it: trusted, pkce_required false and kind_ceiling person. No row of the
@@ -176,6 +177,14 @@ func (o OAuthClient) Hook() z0.Hook {
 	}
 }
 
+// ownerOf is the owner a client is stored with: the requester's id, or none (NULL) when nobody is signed in (a registration).
+func ownerOf(actor string) any {
+	if actor == "" {
+		return nil
+	}
+	return actor
+}
+
 // registeringKey is the context key of a registration (POST /register): its value is the client_id the module made. Only the module sets it,
 // around the Do of insertDynamic, so a request of the API never carries it and its create of a client is still an api client with an id of
 // the engine's choosing.
@@ -186,12 +195,14 @@ const grantsPage = 200 // the most the Reader of a Hook lists at once
 // endGrantsOfClient asks the Writer of the Hook of a client's delete to delete EVERY live grant of the client (deleted_at NULL: the Reader is raw, so no
 // row of the app hides one from the list). Each is judged as the delete is, with the delete as Outer, so a row of the app that refuses the grant's
 // delete fails the client's delete, loudly, and leaves the client and every grant as they were. The trigger of the grant ends its tokens; the
-// trigger of the client revokes the rest. At most 1000 grants (the writes of one chain): more fails the delete, naming the cap.
+// trigger of the client revokes the rest. A delete ends at most grantsPerDelete grants (the writes one chain may queue): a client with more is
+// refused, before anything is queued, with an error that says to end the grants first with [Module.EndGrantsOf], which does it in batches.
 func endGrantsOfClient(ctx context.Context, clientID string) error {
 	if clientID == "" {
 		return nil
 	}
 	rd, w := z0.ReaderFrom(ctx), z0.WriterFrom(ctx)
+	var ids []string
 	seen := map[string]bool{}
 	var after any
 	for {
@@ -209,19 +220,27 @@ func endGrantsOfClient(ctx context.Context, clientID string) error {
 			if id, _ := g["id"].(string); !seen[id] {
 				seen[id] = true
 				fresh++
+				ids = append(ids, id)
+			}
+		}
+		switch {
+		case len(ids) > grantsPerDelete:
+			return fmt.Errorf("the client has more than %d live grants, more than one delete ends: end its grants first with the identity module's EndGrantsOf, which ends them in batches, then delete the client", grantsPerDelete)
+		case len(page) < grantsPage:
+			for _, id := range ids {
 				if err := w.Delete("oauth_grant", id); err != nil {
 					return err
 				}
 			}
-		}
-		switch {
-		case len(page) < grantsPage:
 			return nil
 		case fresh == 0:
-			return errors.New("the client has more than 200 grants made at one instant: end them first")
+			return errors.New("the client has more than 200 grants made at one instant: end them first with the identity module's EndGrantsOf")
 		}
 	}
 }
+
+// grantsPerDelete is the most grants one delete of a client ends: z0 caps the writes the Hooks of one write queue (a thousand).
+const grantsPerDelete = 1000
 
 // elevating reports whether v is the value of field f that only the operator sets.
 func elevating(f string, v any) bool {

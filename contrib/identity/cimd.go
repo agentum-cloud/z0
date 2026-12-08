@@ -349,6 +349,16 @@ func (m *Module) storeDocument(ctx context.Context, id string, changed func(pgx.
 	return nil
 }
 
+// EndGrantsOf ends every live consent given to the client with this id, as the module (z0.AsModule): each grant is deleted by the engine (the
+// Hook, the row of the app for $request.handler = z0_identity, the outbox row of the delete) in batches of 500 a transaction, every token that carries
+// the client_id is revoked in the last, and the client itself stays. It is the way to a delete of a client that has more live grants than one delete
+// of the API ends (a thousand): end them here, then delete the client. ctx is one of an app ([z0.App.Context]). A refusal of the rows, or a grant they
+// hide from the module, is an error that matches z0.ErrForbidden or z0.ErrNotFound, logged: the grants of the batch that failed are still live, and
+// the batches before it stay ended.
+func (m *Module) EndGrantsOf(ctx context.Context, clientID string) error {
+	return m.storeDocument(ctx, clientID, func(pgx.Tx) (bool, error) { return true, nil }, func(pgx.Tx) error { return nil })
+}
+
 // endClientGrants deletes, in tx, up to clientGrantsBatch live grants of a client through the engine and reports whether more may be left; when
 // none is it also revokes every token that carries the client_id (a code, an access and a refresh token), the same statements as the trigger
 // identity.client_deleted (the trigger identity.grant_ended revokes the tokens of each grant at its delete).

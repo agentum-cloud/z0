@@ -150,7 +150,7 @@ func (r *regRig) register(t *testing.T, body string, hdr ...string) (int, map[st
 func (r *regRig) dynamic(t *testing.T) int {
 	t.Helper()
 	var n int
-	if err := r.pool.QueryRow(context.Background(), `SELECT count(*) FROM oauth_clients WHERE source = 'dynamic'`).Scan(&n); err != nil {
+	if err := r.pool.QueryRow(context.Background(), `SELECT count(*) FROM oauth_clients WHERE source = 'dynamic' AND deleted_at IS NULL`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	return n
@@ -373,7 +373,7 @@ func TestOneAddressMayRegisterOnlySoManyClients(t *testing.T) {
 	second := made("2001:db8:0:7::2") // the same /64
 	third := made("2001:db8:0:7::3")
 	has := func(id string) (n int) {
-		if err := r.pool.QueryRow(context.Background(), `SELECT count(*) FROM oauth_clients WHERE client_id = $1`, id).Scan(&n); err != nil {
+		if err := r.pool.QueryRow(context.Background(), `SELECT count(*) FROM oauth_clients WHERE client_id = $1 AND deleted_at IS NULL`, id).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		return n

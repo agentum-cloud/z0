@@ -329,7 +329,7 @@ func TestAuthorizeStoresBoundedRowsThatPruneDeletesAndRateLimitsAnAddress_Spec_R
 		t.Errorf("20 requests are %d bytes (%v)", size, err)
 	}
 	exec(t, pool, `UPDATE identity.auth_request SET expires_at = now() - interval '1 second'`)
-	if n, err := m.Prune(context.Background()); err != nil || n < 20 {
+	if n, err := m.Prune(appCtx(m)); err != nil || n < 20 {
 		t.Errorf("Prune: %d %v", n, err)
 	}
 	if n := countWhere(t, pool, "identity.auth_request", "true"); n != 0 {
@@ -489,11 +489,13 @@ func TestDeletingAClientRevokesItsGrantsAndTokens_Spec_RFC7009_RFC6749_6(t *test
 	if _, err := m.Verify(ctx, s2(out["access_token"])); err != nil {
 		t.Fatalf("before: %v", err)
 	}
-	exec(t, pool, `UPDATE oauth_clients SET deleted_at = now() WHERE client_id = $1`, c.id)
+	if err := deleteClientAsModule(t, m, c.id); err != nil { // the engine's delete: the Hook ends each grant, the trigger revokes the tokens
+		t.Fatal(err)
+	}
 	if _, err := m.Verify(ctx, s2(out["access_token"])); err == nil {
 		t.Error("the access token of a deleted client is still valid")
 	}
-	if n := countWhere(t, pool, "oauth_grants", "client_id = $1 AND revoked_at IS NULL", c.id); n != 0 {
+	if n := countWhere(t, pool, "oauth_grants", "client_id = $1 AND revoked_at IS NULL AND deleted_at IS NULL", c.id); n != 0 {
 		t.Errorf("%d grants of a deleted client are live", n)
 	}
 	if n := countWhere(t, pool, "identity.token", "client_id = $1 AND revoked_at IS NULL", c.id); n != 0 {
@@ -503,13 +505,39 @@ func TestDeletingAClientRevokesItsGrantsAndTokens_Spec_RFC7009_RFC6749_6(t *test
 	if st != http.StatusUnauthorized || body["error"] != "invalid_client" { // the client no longer exists
 		t.Errorf("refresh of a deleted client: %d %v", st, body)
 	}
-	exec(t, pool, `UPDATE oauth_clients SET deleted_at = NULL WHERE client_id = $1`, c.id)
+	exec(t, pool, `UPDATE oauth_clients SET deleted_at = NULL WHERE client_id = $1`, c.id) // a restore by SQL
 	if _, err := m.Verify(ctx, s2(out["access_token"])); err == nil {
 		t.Error("a restore brought a token back")
 	}
+	if n := countWhere(t, pool, "oauth_grants", "client_id = $1 AND revoked_at IS NULL AND deleted_at IS NULL", c.id); n != 0 {
+		t.Errorf("a restore brought %d grants back", n)
+	}
 }
 
-// A hard DELETE of the row (SQL, or a purge) does the same as the soft one: no grant and no token of the client stays live.
+// A soft delete of the row by SQL (not the engine's delete) revokes the tokens of the client in its own transaction and leaves the grants: they end in the
+// Hook of the engine's delete, one write each. A grant that stays is no consent of a client that is gone: the client is not found.
+func TestARawSoftDeleteOfAClientRevokesItsTokensAndLeavesTheGrants_Spec_RFC7009_RFC6749_6(t *testing.T) {
+	m, pool, _ := pm(t)
+	signed(t, m, "ann@example.com", goodPassword, true)
+	c := newClient(t, pool, nil)
+	out := issued(t, m, c, "ann@example.com", "scope", "notes:read offline_access")
+	exec(t, pool, `UPDATE oauth_clients SET deleted_at = now() WHERE client_id = $1`, c.id)
+	if _, err := m.Verify(context.Background(), s2(out["access_token"])); err == nil {
+		t.Error("the access token of a deleted client is still valid")
+	}
+	if n := countWhere(t, pool, "identity.token", "client_id = $1 AND revoked_at IS NULL", c.id); n != 0 {
+		t.Errorf("%d tokens of a deleted client are live", n)
+	}
+	if n := countWhere(t, pool, "oauth_grants", "client_id = $1 AND revoked_at IS NULL AND deleted_at IS NULL", c.id); n != 1 {
+		t.Errorf("the trigger no longer ends grants: %d live, want 1", n)
+	}
+	if st, body, _ := newAgent(t, m).token(url.Values{"grant_type": {"refresh_token"}, "refresh_token": {s2(out["refresh_token"])}, "client_id": {c.id}}); st != http.StatusUnauthorized || body["error"] != "invalid_client" {
+		t.Errorf("refresh of a deleted client: %d %v", st, body)
+	}
+}
+
+// A hard DELETE of the row (SQL, or a purge) revokes the tokens of the client the same way and leaves its grants, which are no consent of a client that
+// is gone: nothing is issued on one.
 func TestAHardDeleteOfAClientRevokesItsGrantsAndTokens_Spec_RFC7009_RFC6749_6(t *testing.T) {
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
@@ -523,8 +551,12 @@ func TestAHardDeleteOfAClientRevokesItsGrantsAndTokens_Spec_RFC7009_RFC6749_6(t 
 	if _, err := m.Verify(ctx, s2(out["access_token"])); err == nil {
 		t.Error("the access token of a client that was deleted from the table is still valid")
 	}
-	if n := countWhere(t, pool, "oauth_grants", "client_id = $1 AND revoked_at IS NULL", c.id); n != 0 {
-		t.Errorf("%d grants of a removed client are live", n)
+	if n := countWhere(t, pool, "oauth_grants", "client_id = $1 AND revoked_at IS NULL AND deleted_at IS NULL", c.id); n != 1 {
+		t.Errorf("the trigger no longer ends grants: %d live, want 1", n)
+	}
+	_, chal := pkce()
+	if w := get(m, authz(c, chal)); w.Code != http.StatusBadRequest || w.Header().Get("Location") != "" {
+		t.Errorf("the authorization endpoint knows a removed client: %d %v", w.Code, w.Header().Get("Location"))
 	}
 	if n := countWhere(t, pool, "identity.token", "client_id = $1 AND revoked_at IS NULL", c.id); n != 0 {
 		t.Errorf("%d tokens of a removed client are live", n)

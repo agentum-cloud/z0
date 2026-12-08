@@ -27,7 +27,7 @@ func dynamicClient(t *testing.T, m *Module, name string, redirects ...string) cf
 		t.Fatal(merr)
 	}
 	id := randomID(24)
-	if _, err := m.insertDynamic(context.Background(), z0.Principal{}, "test", map[string]any{"client_id": id, "owner": ""}, rm); err != nil {
+	if _, err := m.insertDynamic(appCtx(m), z0.Principal{}, "test", registrationRecord(id, rm), rm); err != nil {
 		t.Fatal(err)
 	}
 	return cfx{id: id}
@@ -136,7 +136,7 @@ func TestPruneRemovesRegisteredClientsNobodyUses_Spec_ASVS_V4_2_5(t *testing.T) 
 		return v
 	}
 	idleVersion := versionOf(idle.id)
-	if _, err := m.Prune(context.Background()); err != nil {
+	if _, err := m.Prune(appCtx(m)); err != nil {
 		t.Fatal(err)
 	}
 	for c, want := range map[cfx]int{used: 1, idle: 0, fresh: 1, stat: 1} {
@@ -266,7 +266,7 @@ func TestARegistrationDeletesTheOldestUnusedClientAndNeverOneWithAConsent(t *tes
 	add := func(requester string) (string, error) {
 		rm, _ := m.checkMeta(map[string]any{"redirect_uris": []any{cb}, "client_name": "Notes"}, false)
 		id := randomID(24)
-		_, err := m.insertDynamic(context.Background(), z0.Principal{}, requester, map[string]any{"client_id": id, "owner": ""}, rm)
+		_, err := m.insertDynamic(appCtx(m), z0.Principal{}, requester, registrationRecord(id, rm), rm)
 		return id, err
 	}
 	used := dynamicClient(t, m, "Used", cb)
@@ -279,14 +279,14 @@ func TestARegistrationDeletesTheOldestUnusedClientAndNeverOneWithAConsent(t *tes
 		t.Fatal(err)
 	}
 	for id, want := range map[string]int{used.id: 1, idleA: 0, idleB: 1, newest: 1} {
-		if n := countWhere(t, pool, "oauth_clients", "client_id = $1", id); n != want {
-			t.Errorf("%s: %d rows, want %d", id, n, want)
+		if n := countWhere(t, pool, "oauth_clients", "client_id = $1 AND deleted_at IS NULL", id); n != want {
+			t.Errorf("%s: %d live rows, want %d", id, n, want)
 		}
 	}
 	if n := countWhere(t, pool, "identity.registration", "client_id = $1", idleA); n != 1 {
 		t.Errorf("the record of who made the deleted client is left for the prune: %d", n)
 	}
-	if _, err := m.Prune(context.Background()); err != nil {
+	if _, err := m.Prune(appCtx(m)); err != nil {
 		t.Fatal(err)
 	}
 	if n := countWhere(t, pool, "identity.registration", "client_id = $1", idleA); n != 0 {

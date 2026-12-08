@@ -73,15 +73,27 @@ const moduleKeysActions = `"create","rotate","retire","patch"`
 // moduleClientRow is the row the app writes for the module's own delete of a registered client (a registration that makes room, Prune).
 const moduleClientRow = `{"key":"module-deletes-clients","when":{"all":[{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
 
+// openRegistrationRow is the row an operator writes to open dynamic registration: a visitor (nobody signed in) creates a client.
+const openRegistrationRow = `{"key":"visitors-register","when":{"all":[{"field":"$request.anonymous","eq":true},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
+
 // keysEntry is the seed entries of the module's own tables beside the grants: the table of signing_key whose one row admits the module to actions (a
-// list of quoted names, none: no row), and the table of oauth_client whose one row admits its delete.
+// list of quoted names, none: no row), and the table of oauth_client whose rows admit the module's delete and a visitor's registration.
 func keysEntry(actions string) string {
+	return signingEntry(actions) + `,` + clientEntry(moduleClientRow, openRegistrationRow)
+}
+
+// signingEntry is the seed entry of the table of signing_key whose one row admits the module to actions.
+func signingEntry(actions string) string {
 	rows := ""
 	if actions != "" {
 		rows = `{"key":"module-signs","when":{"all":[{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","in":[` + actions + `]}]},"then":{"effect":"allow"}}`
 	}
-	return `{"name":"signing_key","resource":"signing_key","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + rows + `]}},` +
-		`{"name":"oauth_client","resource":"oauth_client","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + moduleClientRow + `]}}`
+	return `{"name":"signing_key","resource":"signing_key","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + rows + `]}}`
+}
+
+// clientEntry is the seed entry of the table of oauth_client with the rows given.
+func clientEntry(rows ...string) string {
+	return `{"name":"oauth_client","resource":"oauth_client","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + strings.Join(rows, ",") + `]}}`
 }
 
 // grantEntry is the seed entry of the table of oauth_grant of the app served(m) makes when the test gives no seed: a person gives a consent of their
