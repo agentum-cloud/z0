@@ -26,13 +26,14 @@ import (
 // A phase names the part of the identity module that moves its writes through the engine and so drops or reshapes the trigger: the key mint,
 // grants, clients, keys, signing keys, users, the CLI; "stays" is for a guard or a revoke that the database keeps for good.
 var fencedTriggers = map[string]struct{ Phase, Why string }{
-	"oauth_clients_deleted": {"clients", "a soft delete of a client ends its grants and revokes its tokens in SQL; the move of the clients keeps the trigger and changes its function: the grants end in the OAuthClient delete Hook and the trigger keeps the token revoke"},
-	"oauth_clients_removed": {"clients", "the hard delete of a client does the same as oauth_clients_deleted; the move of the clients keeps this trigger too and changes its function the same way"},
-	"oauth_grants_revoked":  {"stays", "revokes the tokens of a grant in the engine's transaction: they are a private table of identity, not a resource"},
-	"oauth_grants_deleted":  {"stays", "the same on a soft delete (the engine's delete of a grant)"},
-	"signing_key_life":      {"stays", "the guard of the life of a key (never back, never a new retire_at): the JWKS timing needs the database to hold it"},
-	"signing_key_kept":      {"stays", "a key is never deleted; the same guard"},
-	"api_keys_digest_move":  {"key mint", "moves a key's digest out of the row on insert; the new mint of keys leaves nothing for it to do"},
+	"oauth_clients_deleted":    {"clients", "a soft delete of a client ends its grants and revokes its tokens in SQL; the move of the clients keeps the trigger and changes its function: the grants end in the OAuthClient delete Hook and the trigger keeps the token revoke"},
+	"oauth_clients_removed":    {"clients", "the hard delete of a client does the same as oauth_clients_deleted; the move of the clients keeps this trigger too and changes its function the same way"},
+	"oauth_grants_revoked":     {"stays", "revokes the tokens of a grant in the engine's transaction: they are a private table of identity, not a resource"},
+	"oauth_grants_deleted":     {"stays", "the same on a soft delete (the engine's delete of a grant)"},
+	"signing_key_life":         {"stays", "the guard of the life of a key (never back, never a new retire_at): the JWKS timing needs the database to hold it"},
+	"signing_key_kept":         {"stays", "a key is never deleted; the same guard"},
+	"api_keys_minter_check":    {"key mint", "locks the minting token in the transaction of the insert and refuses a token that is gone; the mint through the engine re-reads the token in its own transaction and leaves nothing for it to do"},
+	"api_keys_activator_check": {"key mint", "the same check on the move of a key from pending to active; the activate through the engine re-reads the token in its own transaction and leaves nothing for it to do"},
 }
 
 var fencePhases = []string{"key mint", "grants", "clients", "keys", "signing keys", "users", "CLI", "stays"}
