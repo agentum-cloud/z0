@@ -89,6 +89,23 @@ func (decisionApproval) Indexes() []Index {
 // coreSchemas are the schema types core declares for every app, after the app's own.
 var coreSchemas = []Interface{decision{}, decisionVersion{}, decisionApproval{}, flow{}, flowVersion{}, flowRun{}, flowStep{}, flowWait{}}
 
+// The partition marks of the core schemas are unexported methods (like partials), so no app can set or change one: the definition tables
+// belong to no partition, and the tables of the runs are partitioned by the stamp the engine writes once into their column partition_id.
+func (decision) partition() model.Partition { return model.Partition{Kind: model.PartitionGlobal} }
+func (decisionVersion) partition() model.Partition {
+	return model.Partition{Kind: model.PartitionGlobal}
+}
+func (decisionApproval) partition() model.Partition {
+	return model.Partition{Kind: model.PartitionGlobal}
+}
+func (flow) partition() model.Partition        { return model.Partition{Kind: model.PartitionGlobal} }
+func (flowVersion) partition() model.Partition { return model.Partition{Kind: model.PartitionGlobal} }
+func (flowRun) partition() model.Partition     { return stampMark }
+func (flowStep) partition() model.Partition    { return stampMark }
+func (flowWait) partition() model.Partition    { return stampMark }
+
+var stampMark = model.Partition{Kind: model.PartitionStamp, Field: "partition_id"}
+
 // WithDecisionTables wires what core does not yet do itself of the decision tables (Experimental): at start,
 // while the app has never had a decision, the first tables of the three decision resources for the actor ids owners (empty ids are
 // dropped) and those of [WithSeed]; `policy force-activate -reason TEXT seed`, which puts the same tables back; and scopes no operation names, which a $request.scopes cell may then test (one word of at most 255 bytes).
