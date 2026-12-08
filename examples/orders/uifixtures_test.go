@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -143,9 +146,63 @@ func indent(t *testing.T, raw []byte) []byte {
 	return b.Bytes()
 }
 
-// TestTheUIFixturesAreTheAnswersOfThisApp keeps contrib/ui/web/src/sdk/__fixtures__ true. The OpenAPI document there is the one this app
-// answers now (the TypeScript types are generated from it): the test fails when they differ. Z0_UI_FIXTURES=1 writes the document and records
-// the exchanges again (ids and times change at every recording).
+var (
+	idPattern     = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+	cursorPattern = regexp.MustCompile(`cursor=[^&"]*`)
+)
+
+// shape is what an exchange keeps from one recording to the next: its request with ids and cursors masked, its status, the names of the
+// headers it answers, the codes in its body and every path of keys of its body. Ids, times, cursors and versions are not in it.
+type shape struct {
+	Method  string   `json:"method"`
+	Path    string   `json:"path"`
+	Status  int      `json:"status"`
+	Headers []string `json:"headers"`
+	Codes   []string `json:"codes"`
+	Keys    []string `json:"keys"`
+}
+
+func shapeOf(t *testing.T, ex exchange) shape {
+	t.Helper()
+	s := shape{Method: ex.Request.Method, Status: ex.Response.Status, Headers: []string{}, Codes: []string{}, Keys: []string{}}
+	s.Path = cursorPattern.ReplaceAllString(idPattern.ReplaceAllString(ex.Request.Path, "<id>"), "cursor=<cursor>")
+	for h := range ex.Response.Headers {
+		s.Headers = append(s.Headers, h)
+	}
+	if len(ex.Response.Body) > 0 {
+		var body any
+		if err := json.Unmarshal(ex.Response.Body, &body); err != nil {
+			t.Fatalf("an answer that is not JSON: %v: %s", err, ex.Response.Body)
+		}
+		keys, codes := map[string]bool{}, map[string]bool{}
+		var walk func(v any, path string)
+		walk = func(v any, path string) {
+			switch x := v.(type) {
+			case map[string]any:
+				for k, y := range x {
+					keys[path+"."+k] = true
+					if c, ok := y.(string); ok && k == "code" {
+						codes[c] = true
+					}
+					walk(y, path+"."+k)
+				}
+			case []any:
+				for _, y := range x {
+					walk(y, path+"[]")
+				}
+			}
+		}
+		walk(body, "")
+		s.Keys, s.Codes = slices.Sorted(maps.Keys(keys)), slices.Sorted(maps.Keys(codes))
+	}
+	slices.Sort(s.Headers)
+	return s
+}
+
+// TestTheUIFixturesAreTheAnswersOfThisApp keeps contrib/ui/web/src/sdk/__fixtures__ true. The app is run and every exchange recorded in
+// memory on every run. The OpenAPI document there is the one this app answers now (the TypeScript types are generated from it), and each
+// recorded exchange has the shape of the committed one: its status, the codes and the paths of keys of its body (ids, times and cursors
+// change at every recording and are not compared). The test fails when one differs. Z0_UI_FIXTURES=1 writes the document and the exchanges.
 func TestTheUIFixturesAreTheAnswersOfThisApp(t *testing.T) {
 	pool := database(t)
 	app, err := z0.New(schema.All, z0.WithDecisionTables([]string{"alice", "bob"}), z0.WithSeed(uiSeed(t)), z0.WithPool(pool), z0.WithAuth(aud, verify, "https://idp.test"))
@@ -158,13 +215,6 @@ func TestTheUIFixturesAreTheAnswersOfThisApp(t *testing.T) {
 	r := &recorder{t: t, base: ts.URL, out: map[string]exchange{}}
 
 	rec := os.Getenv("Z0_UI_FIXTURES") != ""
-	name := func(n string) string {
-		if rec {
-			return n
-		}
-		return ""
-	}
-
 	code, doc := r.do("", "ann", "GET", "/openapi.json", "", "Accept", "application/json")
 	if code != 200 {
 		t.Fatalf("/openapi.json: %d", code)
@@ -177,13 +227,12 @@ func TestTheUIFixturesAreTheAnswersOfThisApp(t *testing.T) {
 			t.Fatal(err)
 		}
 		if !bytes.Equal(want, doc) {
-			t.Fatalf("%s differs from the OpenAPI document of this app: run Z0_UI_FIXTURES=1 go test -run TestTheUIFixtures . here, then `pnpm run types` in contrib/ui/web", file)
+			t.Errorf("%s differs from the OpenAPI document of this app: run Z0_UI_FIXTURES=1 go test -run TestTheUIFixtures . here, then `pnpm run types` in contrib/ui/web", file)
 		}
-		return
 	}
 
-	r.do(name("entry"), "ann", "GET", "/", "")
-	_, out := r.do(name("customer-created"), "ann", "POST", "/customers", `{"name":"Ada","email":"ada@example.com"}`, "Idempotency-Key", "6f1c1e0a-3b0e-4a57-9d5c-0b1a2c3d4e50")
+	r.do("entry", "ann", "GET", "/", "")
+	_, out := r.do("customer-created", "ann", "POST", "/customers", `{"name":"Ada","email":"ada@example.com"}`, "Idempotency-Key", "6f1c1e0a-3b0e-4a57-9d5c-0b1a2c3d4e50")
 	cust := idOf(t, out)
 	ids := make([]string, 5)
 	for i, n := range []string{"SO-1", "SO-2", "SO-3", "SO-4", "SO-5"} {
@@ -192,13 +241,13 @@ func TestTheUIFixturesAreTheAnswersOfThisApp(t *testing.T) {
 		if i == 0 {
 			nm = "order-created"
 		}
-		_, out := r.do(name(nm), "ann", "POST", "/orders", body, "Idempotency-Key", "9a3b0f1e-6c2d-4e8f-8a41-5d7e9c1b2a3"+string(rune('0'+i)))
+		_, out := r.do(nm, "ann", "POST", "/orders", body, "Idempotency-Key", "9a3b0f1e-6c2d-4e8f-8a41-5d7e9c1b2a3"+string(rune('0'+i)))
 		ids[i] = idOf(t, out)
 	}
-	r.do(name("order-created-replay"), "ann", "POST", "/orders",
+	r.do("order-created-replay", "ann", "POST", "/orders",
 		`{"number":"SO-1","customer_id":"`+cust+`","total":10,"contact":"ada@example.com","status":"new"}`, "Idempotency-Key", "9a3b0f1e-6c2d-4e8f-8a41-5d7e9c1b2a30")
 
-	_, p1 := r.do(name("list-page-1"), "ann", "GET", "/orders?limit=2&sort=created_at", "")
+	_, p1 := r.do("list-page-1", "ann", "GET", "/orders?limit=2&sort=created_at", "")
 	next := func(page []byte) string {
 		var d struct {
 			Links struct {
@@ -211,10 +260,10 @@ func TestTheUIFixturesAreTheAnswersOfThisApp(t *testing.T) {
 		return d.Links.Next.Href
 	}
 	n2 := next(p1)
-	_, p2 := r.do(name("list-page-2"), "ann", "GET", n2, "")
-	r.do(name("list-page-3"), "ann", "GET", next(p2), "")
+	_, p2 := r.do("list-page-2", "ann", "GET", n2, "")
+	r.do("list-page-3", "ann", "GET", next(p2), "")
 
-	_, got := r.do(name("record"), "ann", "GET", "/orders/"+ids[0], "")
+	_, got := r.do("record", "ann", "GET", "/orders/"+ids[0], "")
 	var rcd struct {
 		Controls map[string]struct{ Headers map[string]string } `json:"_controls"`
 	}
@@ -222,25 +271,61 @@ func TestTheUIFixturesAreTheAnswersOfThisApp(t *testing.T) {
 		t.Fatal(err)
 	}
 	stale := rcd.Controls["patch"].Headers["If-Match"]
-	r.do(name("patch-ok"), "ann", "PATCH", "/orders/"+ids[0], `{"status":"paid","total":15}`, "If-Match", stale, "Idempotency-Key", "1d2c3b4a-5e6f-4a7b-8c9d-0e1f2a3b4c5d")
-	r.do(name("patch-replay"), "ann", "PATCH", "/orders/"+ids[0], `{"status":"paid","total":15}`, "If-Match", stale, "Idempotency-Key", "1d2c3b4a-5e6f-4a7b-8c9d-0e1f2a3b4c5d")
-	r.do(name("patch-412"), "ann", "PATCH", "/orders/"+ids[0], `{"total":16}`, "If-Match", stale, "Idempotency-Key", "2e3d4c5b-6f7a-4b8c-9d0e-1f2a3b4c5d6e")
-	r.do(name("create-invalid"), "ann", "POST", "/orders", `{"customer_id":"`+cust+`","total":-1,"contact":"nope","status":"lost"}`)
-	r.do(name("masked-record"), "bob", "GET", "/orders/"+ids[0], "")
-	r.do(name("masked-list"), "bob", "GET", "/orders?limit=2&sort=created_at", "")
-	r.do(name("no-token"), "", "GET", "/orders", "")
+	r.do("patch-ok", "ann", "PATCH", "/orders/"+ids[0], `{"status":"paid","total":15}`, "If-Match", stale, "Idempotency-Key", "1d2c3b4a-5e6f-4a7b-8c9d-0e1f2a3b4c5d")
+	r.do("patch-replay", "ann", "PATCH", "/orders/"+ids[0], `{"status":"paid","total":15}`, "If-Match", stale, "Idempotency-Key", "1d2c3b4a-5e6f-4a7b-8c9d-0e1f2a3b4c5d")
+	r.do("patch-412", "ann", "PATCH", "/orders/"+ids[0], `{"total":16}`, "If-Match", stale, "Idempotency-Key", "2e3d4c5b-6f7a-4b8c-9d0e-1f2a3b4c5d6e")
+	r.do("create-invalid", "ann", "POST", "/orders", `{"customer_id":"`+cust+`","total":-1,"contact":"nope","status":"lost"}`)
+	r.do("masked-record", "bob", "GET", "/orders/"+ids[0], "")
+	r.do("masked-list", "bob", "GET", "/orders?limit=2&sort=created_at", "")
+	r.do("no-token", "", "GET", "/orders", "")
 
-	if err := os.MkdirAll(fixtureDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(file, doc, 0o644); err != nil {
-		t.Fatal(err)
-	}
 	b, err := json.Marshal(r.out)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(fixtureDir, "exchanges.json"), indent(t, b), 0o644); err != nil {
+	if rec {
+		if err := os.MkdirAll(fixtureDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, doc, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(fixtureDir, "exchanges.json"), indent(t, b), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	raw, err := os.ReadFile(filepath.Join(fixtureDir, "exchanges.json"))
+	if err != nil {
 		t.Fatal(err)
 	}
+	var committed map[string]exchange
+	if err := json.Unmarshal(raw, &committed); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range slices.Sorted(maps.Keys(r.out)) {
+		want, ok := committed[name]
+		if !ok {
+			t.Errorf("exchange %s: this app answers it, exchanges.json has none: run Z0_UI_FIXTURES=1 go test -run TestTheUIFixtures . here", name)
+			continue
+		}
+		got, was := shapeOf(t, r.out[name]), shapeOf(t, want)
+		if g, w := mustJSON(t, got), mustJSON(t, was); g != w {
+			t.Errorf("exchange %s: the app now answers\n%s\nexchanges.json holds\n%s\nrun Z0_UI_FIXTURES=1 go test -run TestTheUIFixtures . here, then the web tests", name, g, w)
+		}
+	}
+	for name := range committed {
+		if _, ok := r.out[name]; !ok {
+			t.Errorf("exchange %s is in exchanges.json and this test no longer makes it", name)
+		}
+	}
+}
+
+func mustJSON(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }
