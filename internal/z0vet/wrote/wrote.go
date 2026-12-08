@@ -45,13 +45,9 @@ var tables = map[string]string{
 
 // exceptions are the writes that go round the engine today.
 var exceptions = map[string]exception{
-	"contrib/identity/users.go: (package): users":                        {"CLI", "insertUser: AddUser and `init --owner`, a script with no app; writes through App.Context"},
-	"contrib/identity/mfa.go: ResetSecondFactor: users":                  {"users", "the operator resets the second factor; becomes tx.Patch as the module"},
-	"contrib/identity/users_guard.go: probeMember: users":                {"stays", "the start probe puts a probe user in the table in a transaction that is rolled back: a create through the engine would run the handlers and leave an outbox row"},
-	"contrib/identity/clientadmin.go: AddClient: oauth_clients":          {"CLI", "the CLI registers a client; writes through App.Context"},
-	"contrib/identity/clientadmin.go: RotateClientSecret: oauth_clients": {"CLI", "the CLI sets the secret of a client; writes through App.Context"},
-	"contrib/identity/clientadmin.go: SetClient: oauth_clients":          {"CLI", "the CLI sets the PKCE rule and the trust of a client; writes through App.Context"},
-	"contrib/identity/tokens.go: (package): api_keys":                    {"stays", "touchKey: the usage tracking of a key (last_used_at), one statement on the path of every request, not a write of a person's"},
+	"contrib/identity/users.go: (package): users":         {"stays", "insertUser: `init --owner` makes the first owner before any table is in force, so no row can judge the create, and there is no app: it leaves no event"},
+	"contrib/identity/users_guard.go: probeMember: users": {"stays", "the start probe puts a probe user in the table in a transaction that is rolled back: a create through the engine would run the handlers and leave an outbox row"},
+	"contrib/identity/tokens.go: (package): api_keys":     {"stays", "touchKey: the usage tracking of a key (last_used_at), one statement on the path of every request, not a write of a person's"},
 }
 
 // write finds the statements: the verb, then the table, with the schema public or none.

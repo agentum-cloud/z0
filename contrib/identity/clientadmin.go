@@ -12,14 +12,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
 )
 
-// The operator's author in the ghost fields and in created_by and updated_by.
+// The operator's author in the ghost fields and in created_by and updated_by: the principal of the command line ([operator]) is the actor, the
+// ghost fields of a client say operator as the kind.
 const (
 	operatorKind  = "operator"
 	operatorActor = "cli"
@@ -31,7 +30,7 @@ const resourceRule = "a resource is an absolute https address with no fragment, 
 var ErrNoClient = errors.New("identity: there is no static client with this id")
 
 // ClientSpec is a client the operator registers with [AddClient]. Trusted, NoPKCE and a person Ceiling are the three values the API refuses to
-// anyone: they are given here, by whoever holds the database credentials, like AddUser.
+// anyone: they are given here, by the operator, like AddUser.
 type ClientSpec struct {
 	Name         string
 	RedirectURIs []string
@@ -50,8 +49,11 @@ type ClientSpec struct {
 }
 
 // AddClient registers a static client and returns its id and, for a client that authenticates, its secret, which is shown this once (only a
-// digest is kept). The secret is made here: 32 random bytes. It writes through pool and records operator in every ghost field.
-func AddClient(ctx context.Context, pool *pgxpool.Pool, s ClientSpec) (id, secret string, err error) {
+// digest is kept). The secret is made here: 32 random bytes. It writes through the engine as the operator ([z0.Do] with the principal of the
+// command line, a person named cli: the Hook of OAuthClient admits the three values only the operator gives under that principal alone, and
+// records operator in every ghost field), so the rows of the application judge the create and it leaves its outbox rows. ctx must be the
+// context of an app ([z0.App.Context]); a client the rows refuse is [z0.ErrForbidden] and nothing is written.
+func AddClient(ctx context.Context, s ClientSpec) (id, secret string, err error) {
 	if s.Ceiling == "" {
 		s.Ceiling = "agent"
 	}
@@ -85,7 +87,7 @@ func AddClient(ctx context.Context, pool *pgxpool.Pool, s ClientSpec) (id, secre
 		if err := checkRedirects(redirects); err != nil {
 			return "", "", err
 		}
-	} else if err := checkMachine(ctx, pool, s); err != nil {
+	} else if err := checkMachine(s); err != nil {
 		return "", "", err
 	}
 	postLogout := make([]any, len(s.PostLogoutRedirectURIs))
@@ -96,56 +98,68 @@ func AddClient(ctx context.Context, pool *pgxpool.Pool, s ClientSpec) (id, secre
 		return "", "", err
 	}
 	id = randomID(24)
-	var digest *string
+	rec := map[string]any{
+		"client_id": id, "name": s.Name, "redirect_uris": redirects, "allowed_scopes": strings.Join(s.Scopes, " "), "kind_ceiling": s.Ceiling,
+		"token_endpoint_auth_method": s.Method, "pkce_required": !s.NoPKCE, "trusted": s.Trusted, "source": sourceStatic, "post_logout_redirect_uris": postLogout,
+	}
 	if s.Method != authNone {
 		secret = randomID(32)
-		d := secretDigestP + hex.EncodeToString(digestOf(secret))
-		digest = &d
+		rec["secret"] = secretDigestP + hex.EncodeToString(digestOf(secret))
+	}
+	if s.Resource != "" {
+		rec["resource"] = s.Resource
+	}
+	if s.Actor != "" {
+		rec["actor"] = s.Actor
 	}
 	why := ""
 	if s.NoPKCE {
 		why = s.NoPKCEReason
 	}
-	_, err = pkceWrite(ctx, pool, id, why, `INSERT INTO oauth_clients (id, version, created_at, updated_at, created_by, updated_by, client_id, name, redirect_uris, allowed_scopes,
-		kind_ceiling, token_endpoint_auth_method, pkce_required, trusted, source, secret,
-		ceiling_set_by_kind, ceiling_set_by_actor, trusted_set_by_kind, trusted_set_by_actor, pkce_set_by_kind, pkce_set_by_actor, post_logout_redirect_uris, resource, actor)
-		VALUES (gen_random_uuid(), 1, now(), now(), $1, $1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, 'static', $10, $11, $1, $11, $1, $11, $1, $12::jsonb, NULLIF($13, ''), NULLIF($14, ''))`,
-		operatorActor, id, s.Name, jsonList(s.RedirectURIs), strings.Join(s.Scopes, " "), s.Ceiling, s.Method, !s.NoPKCE, s.Trusted, digest, operatorKind, jsonList(s.PostLogoutRedirectURIs), s.Resource, s.Actor)
+	err = operate(ctx, "", func(tx z0.Tx) error {
+		if s.Actor != "" { // the actor is a live user: read in the transaction that writes the client
+			var live bool
+			if e := tx.SQL().QueryRow(tx.Context(), `SELECT EXISTS (SELECT 1 FROM users WHERE id::text = $1 AND disabled_at IS NULL AND deleted_at IS NULL)`, s.Actor).Scan(&live); e != nil {
+				return e
+			}
+			if !live {
+				return errActorNotLive
+			}
+		}
+		if _, e := tx.Create("oauth_client", rec); e != nil {
+			return e
+		}
+		return logNoPKCE(tx, id, why)
+	})
 	if err != nil {
 		return "", "", err
 	}
 	return id, secret, nil
 }
 
-// operatorWrite runs one write of the operator at SERIALIZABLE, as every write of the module runs.
-func operatorWrite(ctx context.Context, pool *pgxpool.Pool, sql string, args ...any) (pgconn.CommandTag, error) {
-	return pkceWrite(ctx, pool, "", "", sql, args...)
-}
-
 var errNoPKCEReason = errors.New("identity: turning PKCE off for a client needs a reason (--reason TEXT; a client with pkce_required false does not meet ASVS 5.0 V10.4.6 L2: use it for a conformance client only)")
 
 var errPublicPKCE = errors.New("identity: PKCE is never turned off for a public client (auth method none): it has no secret, so the challenge is all that proves it is the one that asked (add --confidential for a client that may do without)")
 
-// pkceWrite is operatorWrite, and with a reason it also appends one row of z0_operator_log (the client and the reason, no secret) in the
-// same transaction, when the statement changed a row. The table belongs to an app with a settings resource; without it PKCE would go off
-// with no trace, so the write is refused and nothing is written.
-func pkceWrite(ctx context.Context, pool *pgxpool.Pool, clientID, reason, sql string, args ...any) (tag pgconn.CommandTag, err error) {
-	err = (&Module{pool: pool}).serializable(ctx, false, func(tx pgx.Tx) (e error) {
-		if tag, e = tx.Exec(ctx, sql, args...); e != nil || reason == "" || tag.RowsAffected() == 0 {
-			return e
-		}
-		_, e = tx.Exec(ctx, `INSERT INTO z0_operator_log (id, at, actor, kind, action, key, reason) VALUES (gen_random_uuid(), now(), 'operator', 'system', 'identity.client.no_pkce', $1, $2)`, clientID, reason)
-		var pg *pgconn.PgError
-		if errors.As(e, &pg) && pg.Code == "42P01" {
-			return errors.New("identity: the table z0_operator_log does not exist (the application has no settings resource): PKCE is not turned off, since it would leave no trace")
-		}
-		return e
-	})
-	return tag, err
+var errActorNotLive = errors.New("identity: the actor is the id of a live user")
+
+// logNoPKCE appends, in the transaction of the write, one row of z0_operator_log (the client and the reason, no secret) when a reason is given.
+// The table belongs to an app with a settings resource; without it PKCE would go off with no trace, so the write is refused and nothing is
+// written.
+func logNoPKCE(tx z0.Tx, clientID, reason string) error {
+	if reason == "" {
+		return nil
+	}
+	_, e := tx.SQL().Exec(tx.Context(), `INSERT INTO z0_operator_log (id, at, actor, kind, action, key, reason) VALUES (gen_random_uuid(), now(), 'operator', 'system', 'identity.client.no_pkce', $1, $2)`, clientID, reason)
+	var pg *pgconn.PgError
+	if errors.As(e, &pg) && pg.Code == "42P01" {
+		return errors.New("identity: the table z0_operator_log does not exist (the application has no settings resource): PKCE is not turned off, since it would leave no trace")
+	}
+	return e
 }
 
-// checkMachine judges a client with an actor.
-func checkMachine(ctx context.Context, pool *pgxpool.Pool, s ClientSpec) error {
+// checkMachine judges a client with an actor, before any read.
+func checkMachine(s ClientSpec) error {
 	switch {
 	case s.Method == authNone:
 		return errors.New("identity: a client with an actor is confidential: it signs in with its secret")
@@ -156,34 +170,44 @@ func checkMachine(ctx context.Context, pool *pgxpool.Pool, s ClientSpec) error {
 	case slices.Contains(s.Scopes, "openid") || slices.Contains(s.Scopes, "offline_access"):
 		return errors.New("identity: a client with an actor gets no ID token and no refresh token: neither openid nor offline_access")
 	}
-	var live bool
-	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE id::text = $1 AND disabled_at IS NULL AND deleted_at IS NULL)`, s.Actor).Scan(&live); err != nil {
-		return err
-	}
-	if !live {
-		return errors.New("identity: the actor is the id of a live user")
-	}
 	return nil
 }
 
+// clientOf reads the live client with this client_id in the Do: nil when there is none.
+func clientOf(tx z0.Tx, id string) (map[string]any, error) {
+	rows, err := tx.List("oauth_client", 1, z0.Eq("client_id", id))
+	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	return rows[0], nil
+}
+
 // RotateClientSecret gives a confidential static client a new secret, shown this once, and keeps the one it replaces valid for overlap (by
-// the database clock; 0 ends it now). At most two secrets work: a second rotation ends the older at once. Tokens already issued live on.
-func RotateClientSecret(ctx context.Context, pool *pgxpool.Pool, id string, overlap time.Duration) (secret string, err error) {
+// the clock of the Do; 0 ends it now). At most two secrets work: a second rotation ends the older at once. Tokens already issued live on. It
+// writes as the operator, as [AddClient] does; ctx must be the context of an app.
+func RotateClientSecret(ctx context.Context, id string, overlap time.Duration) (secret string, err error) {
 	if overlap < 0 {
 		return "", errors.New("identity: the overlap is not negative")
 	}
 	secret = randomID(32)
-	// the right sides read the row as it was: secret_previous takes the secret this statement replaces
-	tag, err := operatorWrite(ctx, pool, `UPDATE oauth_clients SET version = version + 1, updated_at = now(), updated_by = $1, secret = $3,
-		secret_previous = CASE WHEN $4::float8 > 0 THEN secret END,
-		secret_previous_until = CASE WHEN $4::float8 > 0 THEN now() + $4::float8 * interval '1 second' END
-		WHERE client_id = $2 AND source = 'static' AND token_endpoint_auth_method <> 'none' AND deleted_at IS NULL`,
-		operatorActor, id, secretDigestP+hex.EncodeToString(digestOf(secret)), overlap.Seconds())
+	err = operate(ctx, "", func(tx z0.Tx) error {
+		c, e := clientOf(tx, id)
+		if e != nil {
+			return e
+		}
+		if c == nil || c["source"] != sourceStatic || c["token_endpoint_auth_method"] == authNone {
+			return fmt.Errorf("%w that has a secret", ErrNoClient)
+		}
+		patch := map[string]any{"secret": secretDigestP + hex.EncodeToString(digestOf(secret)), "secret_previous": nil, "secret_previous_until": nil}
+		if overlap > 0 { // the secret this write replaces still proves the client until the overlap ends
+			patch["secret_previous"] = c["secret"]
+			patch["secret_previous_until"] = z0.At(tx.Context()).Add(overlap).UTC().Format(time.RFC3339Nano)
+		}
+		_, e = tx.Patch("oauth_client", fmt.Sprint(c["id"]), patch)
+		return e
+	})
 	if err != nil {
 		return "", err
-	}
-	if tag.RowsAffected() == 0 {
-		return "", fmt.Errorf("%w that has a secret", ErrNoClient)
 	}
 	return secret, nil
 }
@@ -201,8 +225,8 @@ type ClientChange struct {
 
 // SetClient sets trusted, pkce_required, the ceiling or the resource of a client of the operator (static) or one made through the API (api) as the operator, and
 // records operator as who set each. A client that is dynamic never carries these values, so it is not found here; PKCE is changed on a
-// static client only.
-func SetClient(ctx context.Context, pool *pgxpool.Pool, id string, c ClientChange) error {
+// static client only. It writes as the operator, as [AddClient] does; ctx must be the context of an app.
+func SetClient(ctx context.Context, id string, c ClientChange) error {
 	if c.Ceiling != nil {
 		if k := z0.ParseKind(*c.Ceiling); k != z0.KindPerson && k != z0.KindAgent && k != z0.KindService {
 			return errors.New("identity: the ceiling is person, agent or service")
@@ -215,15 +239,6 @@ func SetClient(ctx context.Context, pool *pgxpool.Pool, id string, c ClientChang
 		}
 		c.Resource = &res // c is a copy: the caller's string stays
 	}
-	if c.Ceiling != nil && z0.ParseKind(*c.Ceiling) == z0.KindPerson { // actor never changes, so this read cannot be stale
-		var machine bool
-		if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM oauth_clients WHERE client_id = $1 AND actor IS NOT NULL)`, id).Scan(&machine); err != nil {
-			return err
-		}
-		if machine {
-			return errors.New("identity: a client with an actor is an agent or a service, never a person")
-		}
-	}
 	var pkce *bool
 	why := ""
 	if c.NoPKCE != nil {
@@ -233,36 +248,55 @@ func SetClient(ctx context.Context, pool *pgxpool.Pool, id string, c ClientChang
 			if why = strings.TrimSpace(c.NoPKCEReason); why == "" {
 				return errNoPKCEReason
 			}
-			var public bool // the auth method of a client never changes (its Hook), so this read cannot be stale; the UPDATE below says the same
-			if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM oauth_clients WHERE client_id = $1 AND token_endpoint_auth_method = 'none' AND deleted_at IS NULL)`, id).Scan(&public); err != nil {
-				return err
-			}
-			if public {
-				return errPublicPKCE
-			}
 		}
 	}
-	// a field that is nil keeps its column and its ghosts (CASE on the parameter), the others take the operator
-	tag, err := pkceWrite(ctx, pool, id, why, `UPDATE oauth_clients SET version = version + 1, updated_at = now(), updated_by = $1,
-		trusted = coalesce($3, trusted), pkce_required = coalesce($4, pkce_required), kind_ceiling = coalesce($5, kind_ceiling),
-		trusted_set_by_kind = CASE WHEN $3::boolean IS NULL THEN trusted_set_by_kind ELSE $6 END, trusted_set_by_actor = CASE WHEN $3::boolean IS NULL THEN trusted_set_by_actor ELSE $1 END,
-		pkce_set_by_kind = CASE WHEN $4::boolean IS NULL THEN pkce_set_by_kind ELSE $6 END, pkce_set_by_actor = CASE WHEN $4::boolean IS NULL THEN pkce_set_by_actor ELSE $1 END,
-		ceiling_set_by_kind = CASE WHEN $5::text IS NULL THEN ceiling_set_by_kind ELSE $6 END, ceiling_set_by_actor = CASE WHEN $5::text IS NULL THEN ceiling_set_by_actor ELSE $1 END,
-		resource = coalesce($7, resource)
-		WHERE client_id = $2 AND source IN ('static', 'api') AND deleted_at IS NULL
-		  AND ($7::text IS NULL OR source = 'static' AND token_endpoint_auth_method <> 'none')
-		  AND ($4::boolean IS NULL OR source = 'static' AND ($4 OR token_endpoint_auth_method <> 'none'))`, operatorActor, id, c.Trusted, pkce, c.Ceiling, operatorKind, c.Resource)
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() == 0 {
-		if c.Resource != nil {
-			return fmt.Errorf("%w that has a secret (%s)", ErrNoClient, resourceRule)
+	return operate(ctx, "", func(tx z0.Tx) error {
+		cl, e := clientOf(tx, id)
+		if e != nil {
+			return e
+		}
+		if cl == nil || cl["source"] != sourceStatic && cl["source"] != sourceAPI {
+			return notSet(c, pkce)
+		}
+		static, public := cl["source"] == sourceStatic, cl["token_endpoint_auth_method"] == authNone
+		if actor, _ := cl["actor"].(string); actor != "" && c.Ceiling != nil && z0.ParseKind(*c.Ceiling) == z0.KindPerson {
+			return errors.New("identity: a client with an actor is an agent or a service, never a person")
+		}
+		if pkce != nil && !*pkce && public { // turned off for a public client
+			return errPublicPKCE
+		}
+		if c.Resource != nil && !(static && !public) || pkce != nil && !(static && (*pkce || !public)) {
+			return notSet(c, pkce)
+		}
+		patch := map[string]any{}
+		if c.Trusted != nil {
+			patch["trusted"] = *c.Trusted
 		}
 		if pkce != nil {
-			return fmt.Errorf("%w (PKCE is changed on a static client only)", ErrNoClient)
+			patch["pkce_required"] = *pkce
 		}
-		return ErrNoClient
+		if c.Ceiling != nil {
+			patch["kind_ceiling"] = *c.Ceiling
+		}
+		if c.Resource != nil {
+			patch["resource"] = *c.Resource
+		}
+		if len(patch) > 0 {
+			if _, e = tx.Patch("oauth_client", fmt.Sprint(cl["id"]), patch); e != nil {
+				return e
+			}
+		}
+		return logNoPKCE(tx, id, why)
+	})
+}
+
+// notSet is the refusal of SetClient for a client it cannot set: absent, dynamic, or without the secret a resource or a PKCE change needs.
+func notSet(c ClientChange, pkce *bool) error {
+	if c.Resource != nil {
+		return fmt.Errorf("%w that has a secret (%s)", ErrNoClient, resourceRule)
 	}
-	return nil
+	if pkce != nil {
+		return fmt.Errorf("%w (PKCE is changed on a static client only)", ErrNoClient)
+	}
+	return ErrNoClient
 }

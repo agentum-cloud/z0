@@ -51,6 +51,7 @@ const (
 	writeProof  userPurpose = "proof"  // a code proved (verify, reset): the address verified and the instant of a credential change
 	writeChange userPurpose = "change" // the address swapped for the one a code proved
 	writeFactor userPurpose = "factor" // a second factor confirmed or removed
+	writeReset  userPurpose = "reset"  // the operator removes the second factor of any user ([ResetSecondFactor]): the one purpose of another user's record
 )
 
 // members are the members of a user a patch of the purpose may change (the Hook keeps every other frozen).
@@ -58,6 +59,7 @@ var members = map[userPurpose][]string{
 	writeProof:  {"email_verified_at", "credentials_changed_at"},
 	writeChange: {"email", "email_key", "email_verified_at"},
 	writeFactor: {"mfa_confirmed_at"},
+	writeReset:  {"mfa_confirmed_at"},
 }
 
 // userWrite is the value of [userWriteKey]: the purpose and the actor the write is for (the Hook refuses a request of another actor, and a
@@ -114,8 +116,8 @@ func (User) Hook() z0.Hook {
 		case z0.OpRestore:
 			return errors.New("a user that was deleted is not restored")
 		case z0.OpUpdate, z0.OpPatch:
-			var free []string // the members this write is for: the module's key, for the person's own record only
-			if keyed && rec["id"] == w.actor {
+			var free []string                                               // the members this write is for: the module's key, for the person's own record only
+			if keyed && (rec["id"] == w.actor || w.purpose == writeReset) { // the operator's reset is for the record of another
 				free = members[w.purpose]
 			}
 			if slices.Contains(free, "email_key") {

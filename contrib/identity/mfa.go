@@ -16,7 +16,6 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
 )
@@ -495,29 +494,41 @@ func (m *Module) mfaRemove(w http.ResponseWriter, r *http.Request) {
 var ErrNoSecondFactor = errors.New("identity: no user of this address has a second factor")
 
 // ResetSecondFactor deletes the factor and the recovery codes of the user of an address, for a person who lost both: the next login needs
-// no second step. It returns the user's id. It writes through pool, as [AddUser] does: whoever holds the database credentials may call it
-// (the command z0identity mfa reset, which logs who did). It clears mfa_confirmed_at of the user (a write of the resource user) and leaves no
-// outbox row: it runs with no app, where no handler is.
+// no second step. It returns the user's id. It writes as the operator, as [AddUser] does (the command z0identity mfa reset, which logs who
+// did): the codes and the factor are the module's own tables, in the Do of the patch that clears mfa_confirmed_at of the user, which the
+// rows of the application judge (a row for the operator on a patch of a user: docs/identity.md) and which leaves its outbox rows, naming the
+// operator. A refusal is the error of the call and nothing changed. The Do is the one of [AddUser]: the module's resources over pool.
 func ResetSecondFactor(ctx context.Context, pool *pgxpool.Pool, email string) (userID string, err error) {
 	key, err := EmailKey(email)
 	if err != nil {
 		return "", err
 	}
-	m := &Module{pool: pool}
-	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
+	err = operate(ctx, pool, writeReset, func(tx z0.Tx) error {
 		userID = ""
-		if _, e := tx.Exec(ctx, `DELETE FROM identity.recovery r USING users u WHERE u.id = r.user_id AND u.email_key = $1 AND u.deleted_at IS NULL`, key); e != nil {
-			return e
-		}
-		e := tx.QueryRow(ctx, `DELETE FROM identity.mfa f USING users u WHERE u.id = f.user_id AND u.email_key = $1 AND u.deleted_at IS NULL RETURNING f.user_id::text`, key).Scan(&userID)
-		if errors.Is(e, pgx.ErrNoRows) {
-			return ErrNoSecondFactor
-		}
+		users, e := tx.List("user", 1, z0.Eq("email_key", key))
 		if e != nil {
 			return e
 		}
-		_, e = tx.Exec(ctx, `UPDATE users SET mfa_confirmed_at = NULL, version = version + 1, updated_at = now() WHERE id = $1 AND mfa_confirmed_at IS NOT NULL`, userID) // no event: no app
-		return e
+		if len(users) == 0 {
+			return ErrNoSecondFactor
+		}
+		id, _ := users[0]["id"].(string)
+		sql := tx.SQL()
+		if _, e := sql.Exec(tx.Context(), `DELETE FROM identity.recovery WHERE user_id = $1`, id); e != nil {
+			return e
+		}
+		tag, e := sql.Exec(tx.Context(), `DELETE FROM identity.mfa WHERE user_id = $1`, id)
+		if e != nil {
+			return e
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrNoSecondFactor
+		}
+		userID = id
+		if users[0]["mfa_confirmed_at"] == nil {
+			return nil
+		}
+		return patchUser(tx, id, map[string]any{"mfa_confirmed_at": nil})
 	})
 	return userID, err
 }

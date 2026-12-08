@@ -108,6 +108,10 @@ func (o OAuthClient) Hook() z0.Hook {
 			return errors.New("a registration makes the one dynamic client it was given")
 		}
 		create := req.Op == z0.OpCreate
+		operated := operating(ctx, req) // the operator's own write (AddClient, SetClient, RotateClientSecret): the values only it gives are its word
+		if operated && (registering || create && (rec["client_id"] == nil || !same(rec["source"], sourceStatic))) {
+			return errors.New("the operator makes a static client with the id it gives")
+		}
 		// the way a client authenticates never flips (confidential or public): PKCE may be off only for a confidential client, so a client that
 		// turned public would take a code issued with no challenge
 		for _, f := range []string{"client_id", "owner", "token_endpoint_auth_method"} {
@@ -118,6 +122,7 @@ func (o OAuthClient) Hook() z0.Hook {
 		switch {
 		case registering: // POST /register: the module chose the id and the source; the owner is the requester, none for a visitor
 			rec["owner"] = ownerOf(req.Actor)
+		case operated: // the operator made the client_id and the source (static), and is no owner
 		case create:
 			rec["client_id"], rec["owner"] = randomID(24), ownerOf(req.Actor)
 			rec["source"] = sourceAPI // whatever the body says: static is the operator's alone (z0identity), dynamic is made by POST /register
@@ -128,12 +133,15 @@ func (o OAuthClient) Hook() z0.Hook {
 		// lowered. Who set each of the three is kept in its pair of ghost fields, written here and never taken from the request.
 		for _, g := range []struct{ f, kind, actor string }{{"kind_ceiling", "ceiling_set_by_kind", "ceiling_set_by_actor"}, {"trusted", "trusted_set_by_kind", "trusted_set_by_actor"},
 			{"pkce_required", "pkce_set_by_kind", "pkce_set_by_actor"}} {
-			if elevating(g.f, rec[g.f]) && (create || !same(req.Old[g.f], rec[g.f])) {
+			if elevating(g.f, rec[g.f]) && (create || !same(req.Old[g.f], rec[g.f])) && !operated {
 				return z0.FieldError{Field: "/" + g.f, Code: "operator_only", Detail: "this value is set by the operator with z0identity client, never through the API"}
 			}
-			if create || !same(req.Old[g.f], rec[g.f]) {
+			switch {
+			case operated && (create || !same(req.Old[g.f], rec[g.f])):
+				rec[g.kind], rec[g.actor] = operatorKind, req.Actor
+			case create || !same(req.Old[g.f], rec[g.f]):
 				rec[g.kind], rec[g.actor] = string(req.Kind), req.Actor
-			} else {
+			default:
 				rec[g.kind], rec[g.actor] = req.Old[g.kind], req.Old[g.actor]
 			}
 		}
@@ -146,7 +154,7 @@ func (o OAuthClient) Hook() z0.Hook {
 		// A resource server asks about other clients' tokens, and a machine acts as a user: which one, and which replaced secret still proves it,
 		// is the operator's word alone.
 		for _, f := range []string{"resource", "actor", "secret_previous", "secret_previous_until"} {
-			if create && rec[f] != nil || !create && !same(req.Old[f], rec[f]) {
+			if !operated && (create && rec[f] != nil || !create && !same(req.Old[f], rec[f])) {
 				if _, ok := rec[f]; !ok {
 					rec[f] = nil // a member the write removed: the pointer of the refusal must resolve
 				}
@@ -169,10 +177,10 @@ func (o OAuthClient) Hook() z0.Hook {
 		}
 		// A secret is never a registrant's choice (RFC 6749 2.3.1, 10.10): the API makes public clients only, and a confidential client (a
 		// secret of 256 random bits, kept as a digest, shown once) is made by the operator with z0identity client add --confidential.
-		if s, _ := rec["secret"].(string); s != "" && (create || !same(req.Old["secret"], s)) {
+		if s, _ := rec["secret"].(string); s != "" && (create || !same(req.Old["secret"], s)) && !operated {
 			return z0.FieldError{Field: "/secret", Code: "operator_only", Detail: "a client secret is made by the operator with z0identity client add --confidential, never chosen through the API"}
 		}
-		if m := rec["token_endpoint_auth_method"]; (m != authNone || actor != "") && (create || !same(req.Old["token_endpoint_auth_method"], m)) { // a machine keeps its secret
+		if m := rec["token_endpoint_auth_method"]; (m != authNone || actor != "") && (create || !same(req.Old["token_endpoint_auth_method"], m)) && !operated { // a machine keeps its secret
 			return z0.FieldError{Field: "/token_endpoint_auth_method", Code: "operator_only", Detail: "a client made through the API is public (none, with PKCE): a confidential client is made by the operator with z0identity client add --confidential"}
 		}
 		return nil

@@ -89,7 +89,12 @@ func cmdDB(t *testing.T) (db *pgx.Conn, url string) {
 			t.Fatalf("%s: %v", f, err)
 		}
 	}
-	return db, strings.Replace(base, "/postgres?", "/"+name+"?", 1)
+	url = strings.Replace(base, "/postgres?", "/"+name+"?", 1)
+	rowsInForce(t, url, strings.Repeat("ab", 32)) // the commands write through the engine: the rows the application writes judge them
+	if _, err := db.Exec(ctx, `DELETE FROM z0_operator_log`); err != nil { // the rows' own start logged itself: the tests count what the commands log
+		t.Fatal(err)
+	}
+	return db, url
 }
 
 // TestTheCommandsRunOnADatabase makes a database of its own (skipped when none answers), runs user add and the two key commands on it.
@@ -189,13 +194,8 @@ func TestTheCommandsRunOnADatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer app.Close()
-	row := func(resource, actions string) string { // the module's one row of a table: the app writes it (docs/identity.md "The rows the module needs")
-		return `{"name":"` + resource + `","resource":"` + resource + `","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` +
-			`{"key":"module","when":{"all":[{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","in":[` + actions + `]}]},"then":{"effect":"allow"}}]}}`
-	}
-	tables := []byte(`[` + row("oauth_grant", `"delete"`) + `,` + row("oauth_client", `"delete"`) + `,` + row("signing_key", `"create","rotate","retire","patch"`) + `,` + row("api_key", `"delete"`) + `]`)
 	verify := func(context.Context, string) (z0.Principal, error) { return z0.Principal{}, z0.ErrInvalidToken }
-	served, err := z0.New(app.Resources(), append(app.Options(), z0.WithSeed(tables), z0.WithPool(pool), z0.WithAuth("https://id.example.com", verify, app.Issuer()))...)
+	served, err := z0.New(app.Resources(), append(app.Options(), z0.WithPool(pool), z0.WithAuth("https://id.example.com", verify, app.Issuer()))...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -337,4 +337,42 @@ func TestTheCommandsRunOnADatabase(t *testing.T) {
 		t.Errorf("rotate of the late algorithm before its time: %d %q %q", code, out, errs)
 	}
 	step([]string{"key", "add-next", "--alg", "ES256"}, "", 1) // one next key at a time
+}
+
+// rowsInForce puts the rows an application writes for the module and for the operator in force in the database of url (a seed is taken at the
+// first start of a database), by a start of the module's app that makes no key. The commands judge by these rows; docs/identity.md
+// "The rows the module needs" lists them.
+func rowsInForce(t *testing.T, url, kekHex string) {
+	t.Helper()
+	ctx := context.Background()
+	moduleRow := func(resource, actions string) string { // the module's one row of a table
+		return `{"name":"` + resource + `","resource":"` + resource + `","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` +
+			`{"key":"module","when":{"all":[{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","in":[` + actions + `]}]},"then":{"effect":"allow"}}` + operatorRows[resource] + `]}}`
+	}
+	tables := []byte(`[` + moduleRow("oauth_grant", `"delete"`) + `,` + moduleRow("oauth_client", `"delete"`) + `,` + moduleRow("signing_key", `"create","rotate","retire","patch"`) + `,` + moduleRow("api_key", `"delete"`) + `,` + moduleRow("user", `"get"`) + `]`)
+	pool, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	kek, _ := hex.DecodeString(kekHex)
+	m, err := identity.New(ctx, pool, identity.Config{Prefix: "/auth", Resource: "https://id.example.com", Issuer: "https://id.example.com"}, identity.WithKeyEncryptionKey(kek), identity.WithoutFirstKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	verify := func(context.Context, string) (z0.Principal, error) { return z0.Principal{}, z0.ErrInvalidToken }
+	app, err := z0.New(m.Resources(), append(m.Options(), z0.WithSeed(tables), z0.WithPool(pool), z0.WithAuth("https://id.example.com", verify, m.Issuer()))...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.Close()
+}
+
+// operatorRows are the rows the application writes for the operator (the principal of the command line: a person named cli), per resource:
+// a person's create of a user, the operator's patch of a user (the reset of a second factor), the operator's create and patch of a client.
+var operatorRows = map[string]string{
+	"user": `,{"key":"person-creates-user","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}` +
+		`,{"key":"operator-patches-user","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"$request.kind","eq":"person"},{"field":"$actor.id","eq":"cli"}]},"then":{"effect":"allow"}}`,
+	"oauth_client": `,{"key":"operator-writes-clients","when":{"all":[{"field":"$request.action","in":["create","patch"]},{"field":"$request.kind","eq":"person"},{"field":"$actor.id","eq":"cli"}]},"then":{"effect":"allow"}}`,
 }
