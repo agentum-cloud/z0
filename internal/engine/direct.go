@@ -113,14 +113,14 @@ func (d *Direct) Create(resource string, rec map[string]any) (model.Record, erro
 	})
 }
 
-// CreateIfAbsent is Create that makes the record only when no live record holds its unique key (the one the resource declares: see
-// uniqueKeyOf); else it makes nothing and answers the id of the record that holds it. The judge, the Hook, the checks of the record and the
-// statements to the database are the same for a taken and a free key; made is true when it was made.
-func (d *Direct) CreateIfAbsent(resource string, rec map[string]any) (id string, made bool, err error) {
+// CreateIfAbsent is Create that makes the record only when no live record holds its unique key (key names it, "" for the one the resource
+// declares: see uniqueKeyOf); else it makes nothing and answers the id of the record that holds it. The judge, the Hook, the checks of the
+// record and the statements to the database are the same for a taken and a free key; made is true when it was made.
+func (d *Direct) CreateIfAbsent(resource, key string, rec map[string]any) (id string, made bool, err error) {
 	a := &absentRun{}
 	_, err = d.write(resource, "", func(r model.Resource) (string, error) {
 		var err error
-		if a.key, err = uniqueKeyOf(r); err != nil {
+		if a.key, err = uniqueKeyOf(r, key); err != nil {
 			return "", err
 		}
 		return prepCreate(r, &rec)

@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -26,17 +28,33 @@ type absentRun struct {
 	made bool
 }
 
-// uniqueKeyOf is the unique key a create-if-absent of r goes by: the one unique constraint r declares. A resource with none, with more than
-// one (the call names none), a tuple checked at COMMIT, a Part edge (a create bumps the record it is part of, which a key that is taken must not),
-// or a File field (a create claims the file before the insert) is refused, loudly, at the first call.
-func uniqueKeyOf(r model.Resource) (model.UniqueIndex, error) {
+// uniqueKeyOf is the unique key a create-if-absent of r goes by: the one unique constraint r declares when key is "" (a resource with more
+// than one is refused: the call must name one), else the constraint whose columns are the names in key, comma separated, in any order. A
+// resource with no key, a key that is none of its, a tuple checked at COMMIT, a Part edge (a create bumps the record it is part of, which a
+// key that is taken must not), or a File field (a create claims the file before the insert) is refused, loudly, at the first call.
+func uniqueKeyOf(r model.Resource, key string) (model.UniqueIndex, error) {
 	keys := r.UniqueIndexes()
+	var u model.UniqueIndex
 	switch {
 	case len(keys) == 0:
 		return model.UniqueIndex{}, fmt.Errorf("z0.Do: CreateIfAbsent of %q: the resource declares no unique key", r.Name)
-	case len(keys) > 1:
-		return model.UniqueIndex{}, fmt.Errorf("z0.Do: CreateIfAbsent of %q: the resource declares %d unique keys, and the call names none of them", r.Name, len(keys))
-	case keys[0].Deferred:
+	case key == "" && len(keys) > 1:
+		return model.UniqueIndex{}, fmt.Errorf("z0.Do: CreateIfAbsent of %q: the resource declares %d unique keys, and the call names none of them (use CreateIfAbsentOn)", r.Name, len(keys))
+	case key == "":
+		u = keys[0]
+	default:
+		want := slices.Sorted(slices.Values(strings.Split(key, ",")))
+		i := slices.IndexFunc(keys, func(k model.UniqueIndex) bool { return slices.Equal(slices.Sorted(slices.Values(k.Columns)), want) })
+		if i < 0 {
+			names := make([]string, len(keys))
+			for j, k := range keys {
+				names[j] = strings.Join(k.Columns, ",")
+			}
+			return model.UniqueIndex{}, fmt.Errorf("z0.Do: CreateIfAbsentOn of %q: %q is none of its unique keys (%s)", r.Name, key, strings.Join(names, "; "))
+		}
+		u = keys[i]
+	}
+	if u.Deferred {
 		return model.UniqueIndex{}, fmt.Errorf("z0.Do: CreateIfAbsent of %q: its unique key is checked at the commit, which cannot tell a taken key at the insert", r.Name)
 	}
 	for _, f := range r.Fields {
@@ -44,7 +62,7 @@ func uniqueKeyOf(r model.Resource) (model.UniqueIndex, error) {
 			return model.UniqueIndex{}, fmt.Errorf("z0.Do: CreateIfAbsent of %q: the field %q is a Part edge or a File, whose create writes beyond the record", r.Name, f.Name)
 		}
 	}
-	return keys[0], nil
+	return u, nil
 }
 
 // commitAbsent is commit's end of a create-if-absent: ONE statement inserts the record or finds the live one that holds its key, then the

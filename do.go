@@ -195,7 +195,15 @@ func (t Tx) Create(resource string, rec map[string]any) (map[string]any, error) 
 // would let it read: write no row of the module that reads a record of such a resource. The Hook may not ask for a write: the record may not be made. Under
 // SERIALIZABLE a concurrent uncommitted insert of the same key ends the run in 40001 and the Do runs again.
 func (t Tx) CreateIfAbsent(resource string, rec map[string]any) (id string, made bool, err error) {
-	id, made, err = t.d.CreateIfAbsent(resource, rec)
+	return t.CreateIfAbsentOn(resource, "", rec)
+}
+
+// CreateIfAbsentOn is [Tx.CreateIfAbsent] for a resource that declares several unique keys: key names the one the call goes by, by the names of
+// its columns, comma separated, in any order (Experimental). A field with Unique is its own name ("email_key"), a tuple its fields' ("a,b"); a
+// name that is none of the resource's keys is refused at the first call, with the keys it has, and key "" is CreateIfAbsent. The other keys are
+// not looked at by the call: a record whose other key is taken ends the Do with the database's unique violation, as a [Tx.Create] does.
+func (t Tx) CreateIfAbsentOn(resource, key string, rec map[string]any) (id string, made bool, err error) {
+	id, made, err = t.d.CreateIfAbsent(resource, key, rec)
 	_, err = t.answer(resource, "create", nil, err)
 	return id, made, err
 }

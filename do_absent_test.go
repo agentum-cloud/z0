@@ -270,6 +270,38 @@ func TestCreateIfAbsentRefusals(t *testing.T) {
 	}
 }
 
+// A resource with two unique keys: CreateIfAbsentOn goes by the one it names (a key of its own, in any order of a tuple's columns), answers the holder of
+// that key whatever the other key says, refuses a name that is none of its keys with the ones it has, and a record whose other key is taken ends the Do.
+func TestCreateIfAbsentOnNamesTheKey(t *testing.T) {
+	a, _, _ := absentApp(t)
+	ctx := a.carry(t.Context())
+	on := func(key string, rec map[string]any) (id string, made bool, err error) {
+		err = Do(ctx, As(ann), func(tx Tx) (err error) { id, made, err = tx.CreateIfAbsentOn("absent_two", key, rec); return err })
+		return id, made, err
+	}
+	first, made, err := on("a", map[string]any{"a": "1", "b": "x"})
+	if err != nil || !made {
+		t.Fatalf("a free key a: %q %v %v", first, made, err)
+	}
+	if id, made, err := on("a", map[string]any{"a": "1", "b": "y"}); err != nil || made || id != first {
+		t.Errorf("the key a taken: %q %v %v, want %q and made false", id, made, err, first)
+	}
+	if id, made, err := on("b", map[string]any{"a": "2", "b": "x"}); err != nil || made || id != first {
+		t.Errorf("the key b taken: %q %v %v, want %q and made false (the key b, not a)", id, made, err, first)
+	}
+	if id, made, err := on("b", map[string]any{"a": "2", "b": "y"}); err != nil || !made || id == first {
+		t.Errorf("a free key b: %q %v %v", id, made, err)
+	}
+	if _, _, err := on("b", map[string]any{"a": "1", "b": "z"}); err == nil {
+		t.Error("the key b free and the key a taken: want the unique violation of a")
+	}
+	for _, key := range []string{"", "c", "a,b"} {
+		if _, _, err := on(key, map[string]any{"a": "9", "b": "9"}); err == nil || !strings.Contains(err.Error(), "unique key") {
+			t.Errorf("the key %q: %v, want a refusal that names the keys", key, err)
+		}
+	}
+}
+
 // Two Dos that make the same key: the second one waits for the first, and when the first commits it ends in 40001 and runs again, and its
 // second run finds the key taken (made false, the first one's id).
 func TestCreateIfAbsentTwoTransactionsOneKey(t *testing.T) {
