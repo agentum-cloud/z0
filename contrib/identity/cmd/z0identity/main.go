@@ -149,15 +149,16 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	return 0
 }
 
-// keyCommand is key add-next or key rotate. The module makes a first key for an algorithm that has none: a command must not make keys as
-// a side effect, so the algorithm has to be one the application already signs with.
+// keyCommand is key add-next or key rotate. The application makes the first key of an algorithm at its start and a command must not make one
+// as a side effect, so the algorithm has to be one the application already has a key of: an active one, or the next one of an algorithm added
+// to a running application, which waits for its publication time and which key rotate then makes active.
 func keyCommand(ctx context.Context, pool *pgxpool.Pool, cmd string, fs *flag.FlagSet, alg string, age time.Duration, reason, issuer string, kek []byte, previous [][]byte, stdout io.Writer) error {
 	var has bool
-	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM signing_keys WHERE alg = $1 AND status = 'active' AND deleted_at IS NULL)`, alg).Scan(&has); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM signing_keys WHERE alg = $1 AND status IN ('active', 'next') AND deleted_at IS NULL)`, alg).Scan(&has); err != nil {
 		return fmt.Errorf("the keys cannot be read: %w", err)
 	}
 	if !has {
-		return fmt.Errorf("there is no active key of %s: the application makes the first one at its start (WithSigningAlgorithms)", alg)
+		return fmt.Errorf("there is no key of %s: the application makes the first one at its start (WithSigningAlgorithms)", alg)
 	}
 	if cmd == "key add-next" && flagGiven(fs, "jwks-max-age") && age == 0 { // the operator's override of the horizon
 		if err := resetHorizon(ctx, pool, reason, stdout); err != nil {
@@ -316,7 +317,11 @@ func rotateSecret(ctx context.Context, pool *pgxpool.Pool, id string, overlap ti
 // module lacks stops the command, naming it. What the application's own code adds (a Hook on its own User) does not run here: the app holds the
 // module's resources only.
 func openApp(ctx context.Context, pool *pgxpool.Pool, issuer string, kek []byte, previous [][]byte, alg string, age time.Duration) (*identity.Module, *z0.App, error) {
-	m, err := identity.New(ctx, pool, identity.Config{Prefix: "/auth", Resource: issuer, Issuer: issuer}, identity.WithKeyEncryptionKey(kek), identity.WithPreviousKeyEncryptionKeys(previous...), identity.WithSigningAlgorithms(alg), identity.WithJWKSMaxAge(age), identity.WithoutFirstKey())
+	algs := []string{"RS256"} // the module signs with RS256 always (OpenID Connect requires it); the command works on alg
+	if alg != "RS256" {
+		algs = append(algs, alg)
+	}
+	m, err := identity.New(ctx, pool, identity.Config{Prefix: "/auth", Resource: issuer, Issuer: issuer}, identity.WithKeyEncryptionKey(kek), identity.WithPreviousKeyEncryptionKeys(previous...), identity.WithSigningAlgorithms(algs...), identity.WithJWKSMaxAge(age), identity.WithoutFirstKey())
 	if err != nil {
 		return nil, nil, err
 	}

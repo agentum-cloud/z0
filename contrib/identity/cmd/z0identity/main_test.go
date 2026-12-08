@@ -225,7 +225,7 @@ func TestTheCommandsRunOnADatabase(t *testing.T) {
 		}
 	}
 	// The application stored an hour for identity.keys.jwks_max_age: without the flag the command takes it (milliseconds, as stored).
-	if _, err := db.Exec(ctx, `DROP TABLE IF EXISTS z0_operator_log; CREATE TABLE settings (key text, value text, status text, deleted_at timestamptz);
+	if _, err := db.Exec(ctx, `CREATE TABLE settings (key text, value text, status text, deleted_at timestamptz);
 		INSERT INTO settings VALUES ('identity.keys.jwks_max_age', '3600000', 'active', NULL)`); err != nil {
 		t.Fatal(err)
 	}
@@ -243,14 +243,18 @@ func TestTheCommandsRunOnADatabase(t *testing.T) {
 	}
 	step([]string{"key", "rotate"}, "", 1) // ... but the horizon holds
 	drop()
-	// 0s is the operator's override: it needs a reason, and with no z0_operator_log (an app with no settings resource) it writes nothing.
+	// 0s is the operator's override: it needs a reason, and with no z0_operator_log it writes nothing (it refuses before the command builds its app,
+	// whose schema check wants the table).
+	if _, err := db.Exec(ctx, `ALTER TABLE z0_operator_log RENAME TO z0_operator_log_kept`); err != nil {
+		t.Fatal(err)
+	}
 	step([]string{"key", "add-next", "--jwks-max-age", "0s"}, "", 1)
 	step([]string{"key", "add-next", "--jwks-max-age", "0s", "--reason", "conformance run"}, "", 1)
 	var h0 bool
 	if err := db.QueryRow(ctx, `SELECT horizon > now() + interval '55 minutes' AND max_age_ms = 60000 FROM identity.signing_horizon`).Scan(&h0); err != nil || !h0 {
 		t.Errorf("a refused override touched the horizon: %v %v", h0, err)
 	}
-	if _, err := db.Exec(ctx, `CREATE TABLE z0_operator_log (id uuid PRIMARY KEY, at timestamptz NOT NULL, actor text NOT NULL, kind text NOT NULL, action text NOT NULL, key text NOT NULL, old_digest text, new_digest text, reason text NOT NULL, request_id text)`); err != nil {
+	if _, err := db.Exec(ctx, `ALTER TABLE z0_operator_log_kept RENAME TO z0_operator_log`); err != nil {
 		t.Fatal(err)
 	}
 	if out := step([]string{"key", "add-next", "--jwks-max-age", "0s", "--reason", "conformance run"}, "", 0); !strings.Contains(out, "horizon reset") || !strings.Contains(out, "refetch") {
@@ -310,4 +314,27 @@ func TestTheCommandsRunOnADatabase(t *testing.T) {
 	if out := step([]string{"kek", "rewrap"}, "", 1); !strings.Contains(out, "identity.mfa user "+uid) || !strings.Contains(out, "1 open with no key given") {
 		t.Errorf("a row that does not open: %q", out)
 	}
+	// An algorithm added to the running application: its start left the first key as `next`, waiting for the publication time. The command knows
+	// the algorithm (it has a key) and the database holds the rotate until its time, so the command says that and not "no key".
+	if _, err := db.Exec(ctx, `UPDATE identity.signing_horizon SET max_age_ms = 3600000, horizon = now() + interval '1 hour'`); err != nil {
+		t.Fatal(err)
+	}
+	newKEK, _ := hex.DecodeString(env["Z0_IDENTITY_KEK"])
+	added, err := identity.New(ctx, pool, identity.Config{Prefix: "/auth", Resource: "https://id.example.com", Issuer: "https://id.example.com"}, identity.WithKeyEncryptionKey(newKEK), identity.WithSigningAlgorithms("RS256", "ES256"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer added.Close()
+	lateApp, err := z0.New(added.Resources(), append(added.Options(), z0.WithPool(pool), z0.WithAuth("https://id.example.com", verify, added.Issuer()))...)
+	if err != nil {
+		t.Fatalf("the application with an algorithm added later did not start: %v", err)
+	}
+	defer lateApp.Close()
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM signing_keys WHERE alg = 'ES256' AND status = 'next'`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("%d next keys of the late algorithm, %v", n, err)
+	}
+	if code, out, errs := runCmd([]string{"key", "rotate", "--alg", "ES256"}, "", env); code != 1 || !strings.Contains(out+errs, "published long enough") {
+		t.Errorf("rotate of the late algorithm before its time: %d %q %q", code, out, errs)
+	}
+	step([]string{"key", "add-next", "--alg", "ES256"}, "", 1) // one next key at a time
 }
