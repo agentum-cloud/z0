@@ -36,6 +36,10 @@ func deleteClientAsModule(t *testing.T, m *Module, clientID string) error {
 // personDeletesClients is the row of oauth_client that lets a person delete a client; the grants of it end only as the rows of oauth_grant let that person.
 const personDeletesClients = `{"key":"person-deletes-clients","when":{"all":[{"field":"$request.action","eq":"delete"},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}`
 
+// personReadsClients lets a person read a client: a refusal of the Hook of a delete is told (a 422 with its text) to a person who may get the client, and is
+// the answer of a missing record to one who may not.
+const personReadsClients = `{"key":"person-reads-clients","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}`
+
 // personEndsAnyGrant is the row of oauth_grant that lets a person end any grant: the row a person who deletes a client needs (the grants of the
 // client are theirs to end: `Outer` is no atom of a row).
 const personEndsAnyGrant = `{"key":"person-ends-any-grant","when":{"all":[{"field":"$request.action","eq":"delete"},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}`
@@ -70,7 +74,7 @@ func deleteRig(t *testing.T, rows ...string) (m *Module, pool *pgxpool.Pool, c c
 	for i := range rows {
 		rows[i] = strings.ReplaceAll(rows[i], "BOB", bob) // a row names bob's id as BOB
 	}
-	seed := strings.Replace(grantRows(append(rows, personCreates, personPatches)...), moduleClientRow, moduleClientRow+","+personDeletesClients, 1)
+	seed := strings.Replace(grantRows(append(rows, personCreates, personPatches)...), moduleClientRow, moduleClientRow+","+personDeletesClients+","+personReadsClients, 1)
 	servedWith(m, z0.WithSeed([]byte(seed)), grantsHeard())
 	c = newClient(t, pool, nil)
 	issued(t, m, c, "ann@example.com")
@@ -251,7 +255,7 @@ func TestAClientWithMoreGrantsThanOneDeleteEndsIsRefusedUntilTheyAreEnded(t *tes
 	if n := countWhere(t, pool, "oauth_clients", "client_id = $1 AND deleted_at IS NULL", c.id); n != 1 {
 		t.Errorf("EndGrantsOf deleted the client (%d live rows)", n)
 	}
-	if err := deleteClientAsModule(t, m, c.id); err != nil {
+	if err := deleteClientAsPerson(t, m, ann, c.id); err != nil {
 		t.Errorf("the delete after the grants ended: %v", err)
 	}
 }
@@ -375,7 +379,7 @@ func TestARowThatRefusesTheModulesDeleteOfAClientFailsTheEvictionAndPrune(t *tes
 	if n := countWhere(t, pool, "oauth_clients", "source = 'dynamic' AND deleted_at IS NULL"); n != 1 {
 		t.Errorf("%d live registered clients, want the protected one only", n)
 	}
-	if _, err := m.Prune(appCtx(m)); !errors.Is(err, z0.ErrForbidden) {
+	if _, err := m.Prune(appCtx(m)); !errors.Is(err, z0.ErrForbidden) && !errors.Is(err, z0.ErrNotFound) { // a module is given the answer of a missing record
 		t.Errorf("Prune: %v, want the refusal", err)
 	}
 	if n := countWhere(t, pool, "oauth_clients", "client_id = $1 AND deleted_at IS NULL", kept.id); n != 1 {
