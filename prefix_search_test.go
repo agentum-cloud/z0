@@ -231,6 +231,9 @@ func TestPrefixBounds(t *testing.T) {
 		if c := get("name_prefix=a&name_prefix=b"); c != 400 {
 			t.Errorf("twice: %d", c)
 		}
+		if p, _ := listMugs(t, base, "note_prefix=NGU"); len(p.Items) != 1 { // shown on this record: the hidden-note tests find none because it is hidden
+			t.Errorf("a shown note: %v", idsOf(p))
+		}
 		_, body := listMugs(t, base, "name_prefix=o")
 		if strings.Contains(body, "_fold") {
 			t.Errorf("a list holds the folded column: %s", body)
