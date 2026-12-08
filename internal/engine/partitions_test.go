@@ -1,0 +1,198 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package engine_test
+
+import (
+	"context"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/agentum-cloud/z0/internal/engine"
+	"github.com/agentum-cloud/z0/internal/memstore"
+	"github.com/agentum-cloud/z0/internal/model"
+)
+
+// listWorld is firms, persons and seats of an app with an entitlement, and a resource `doc` the judge partitions: a create of a doc is asked
+// of its rule, which keeps the list of partitions the request carried, so a test reads the list the engine gave it.
+type listWorld struct {
+	t    *testing.T
+	s    model.Store
+	rs   []model.Resource
+	seen []string // the list of the last rule asked of a doc
+	none bool     // that list was nil: no list
+}
+
+func newListWorld(t *testing.T) *listWorld {
+	t.Helper()
+	w := &listWorld{t: t}
+	allow := func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Allow(), nil }
+	ref := func(name, target string) model.Field {
+		return model.Field{Name: name, Type: model.Ref, Target: target, Immutable: true}
+	}
+	rs := []model.Resource{
+		{Name: "firm", Plural: "firms", Fields: []model.Field{{Name: "name", Type: model.String, MaxLength: 20, Optional: true}}},
+		{Name: "person", Plural: "persons", Fields: []model.Field{{Name: "name", Type: model.String, MaxLength: 20, Optional: true}}},
+		{Name: "seat", Plural: "seats", Fields: []model.Field{ref("user_id", "person"), ref("firm_id", "firm")}, Policy: allow,
+			Uniques: []model.Unique{{Names: []string{"user_id", "firm_id"}}}, Partition: model.Partition{Kind: model.PartitionGlobal, RootEdge: "firm_id"}},
+		{Name: "doc", Plural: "docs", Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+			w.seen, w.none = req.Partitions, req.Partitions == nil
+			return model.Allow(), nil
+		}, Partition: model.Partition{Judged: true}},
+	}
+	peers := map[string]model.Resource{}
+	for _, r := range rs {
+		peers[r.Name] = r
+	}
+	for i := range rs {
+		rs[i].Peers = peers
+	}
+	w.rs, w.s = rs, memstore.New(rs...)
+	return w
+}
+
+func (w *listWorld) res(name string) model.Resource {
+	i := slices.IndexFunc(w.rs, func(r model.Resource) bool { return r.Name == name })
+	return w.rs[i]
+}
+
+var listAt = time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+
+// do runs fn in one transaction as the actor.
+func (w *listWorld) do(a model.Actor, fn func(ctx context.Context, tx model.Tx)) {
+	w.t.Helper()
+	ctx := model.WithActor(w.t.Context(), a)
+	if err := w.s.Do(ctx, func(tx model.Tx) error { fn(ctx, tx); return nil }); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+func (w *listWorld) create(ctx context.Context, tx model.Tx, resource string, rec model.Record) string {
+	w.t.Helper()
+	out, err := engine.OpCreate(ctx, tx, w.res(resource), rec, model.Stamp{At: listAt, By: model.ActorFrom(ctx).ID})
+	if err != nil {
+		w.t.Fatalf("create %s: %v", resource, err)
+	}
+	return out["id"].(string)
+}
+
+// list is the list of partitions the engine gives a request of ctx.
+func (w *listWorld) list(ctx context.Context, tx model.Tx) []string {
+	w.t.Helper()
+	w.create(ctx, tx, "doc", model.Record{})
+	if w.none {
+		w.t.Fatal("the engine gave the rule no list")
+	}
+	return w.seen
+}
+
+// world is two firms and three persons: lan holds A, mai holds A and B, zed none.
+func (w *listWorld) world() (a, b, lan, mai, zed string) {
+	w.do(model.Actor{ID: "owner"}, func(ctx context.Context, tx model.Tx) {
+		a, b = w.create(ctx, tx, "firm", model.Record{}), w.create(ctx, tx, "firm", model.Record{})
+		lan, mai, zed = w.create(ctx, tx, "person", model.Record{}), w.create(ctx, tx, "person", model.Record{}), w.create(ctx, tx, "person", model.Record{})
+		for _, s := range [][2]string{{lan, a}, {mai, a}, {mai, b}} {
+			w.create(ctx, tx, "seat", model.Record{"user_id": s[0], "firm_id": s[1]})
+		}
+	})
+	return
+}
+
+// C10, C11: the list is the meet of the chain, built from the DISTINCT ids; a member that is no id holds nothing, so the list is empty (and
+// not nil); a request with no actor has the empty list.
+func TestAChainMemberWithNoIdEmptiesTheList(t *testing.T) {
+	w := newListWorld(t)
+	a, b, lan, mai, _ := w.world()
+	for _, c := range []struct {
+		name string
+		who  model.Actor
+		want []string
+	}{
+		{"a person of two firms", model.Actor{ID: mai, Kind: model.KindPerson}, sortedPair(a, b)},
+		{"an agent for a person: the meet", model.Actor{ID: mai, Kind: model.KindAgent, Via: lan}, []string{a}},
+		{"the same account twice is one member", model.Actor{ID: mai, Kind: model.KindAgent, Via: mai}, sortedPair(a, b)},
+		{"a member that is no id holds nothing", model.Actor{ID: mai, Kind: model.KindAgent, Via: "cli"}, []string{}},
+		{"no actor and no bound: empty", model.Actor{}, []string{}},
+	} {
+		w.do(c.who, func(ctx context.Context, tx model.Tx) {
+			if got := w.list(ctx, tx); got == nil || !slices.Equal(got, c.want) {
+				t.Errorf("%s: the list is %#v, want %#v", c.name, got, c.want)
+			}
+		})
+	}
+}
+
+func sortedPair(x, y string) []string { return slices.Sorted(slices.Values([]string{x, y})) }
+
+// C13: the list is kept for the attempt and DROPPED by a write of the entitlement, whichever way it goes: a seat written after a read is seen
+// by the next read, and a seat deleted after a read is gone from it, in the one transaction.
+func TestASeatDeletedAfterAReadInTheTransactionRefusesTheNextItem(t *testing.T) {
+	w := newListWorld(t)
+	a, _, _, _, zed := w.world()
+	w.do(model.Actor{ID: zed, Kind: model.KindPerson}, func(ctx context.Context, tx model.Tx) {
+		if got := w.list(ctx, tx); len(got) != 0 {
+			t.Fatalf("zed holds no seat: the list is %v", got)
+		}
+		// the owner writes zed's seat in this transaction: the next read of zed's list sees it
+		owner := model.WithActor(ctx, model.Actor{ID: "owner"})
+		seat := w.create(owner, tx, "seat", model.Record{"user_id": zed, "firm_id": a})
+		if got := w.list(ctx, tx); !slices.Equal(got, []string{a}) {
+			t.Errorf("a seat written earlier in the transaction: the list is %v, want [%s]", got, a)
+		}
+		if _, ok, err := engine.OpDelete(owner, tx, w.res("seat"), seat, model.Stamp{At: listAt, By: "owner"}, 0); err != nil || !ok {
+			t.Fatalf("delete the seat: %v %v", ok, err)
+		}
+		if got := w.list(ctx, tx); len(got) != 0 {
+			t.Errorf("a seat deleted after a read: the list is %v, want none", got)
+		}
+	})
+}
+
+// C14: the memo is keyed by the whole chain and the bound: an agent acting WithPrincipal inside a transaction reads its own list, never
+// the one of the person whose list was read before, and a nested write by another actor does not take the list of the actor around it.
+func TestAWithPrincipalInsideATransactionReadsItsOwnList(t *testing.T) {
+	w := newListWorld(t)
+	a, b, lan, mai, _ := w.world()
+	w.do(model.Actor{ID: mai, Kind: model.KindPerson}, func(ctx context.Context, tx model.Tx) {
+		if got := w.list(ctx, tx); !slices.Equal(got, sortedPair(a, b)) {
+			t.Fatalf("mai's list is %v", got)
+		}
+		agent := model.WithActor(ctx, model.Actor{ID: mai, Kind: model.KindAgent, Via: lan})
+		if got := w.list(agent, tx); !slices.Equal(got, []string{a}) {
+			t.Errorf("an agent of mai for lan reads %v, want [%s]: lan's seats narrow it", got, a)
+		}
+		svc := model.WithActor(ctx, model.Actor{ID: lan, Kind: model.KindService})
+		if got := w.list(svc, tx); !slices.Equal(got, []string{a}) {
+			t.Errorf("a service of lan reads %v, want [%s]", got, a)
+		}
+		if got := w.list(ctx, tx); !slices.Equal(got, sortedPair(a, b)) {
+			t.Errorf("mai reads %v again, want her own list", got)
+		}
+	})
+}
+
+// C22: a retried attempt is a new transaction and starts with no list: a seat deleted between two attempts is not seen as held.
+func TestARetriedTransactionReadsTheListAgain(t *testing.T) {
+	w := newListWorld(t)
+	a, _, lan, _, _ := w.world()
+	w.do(model.Actor{ID: lan, Kind: model.KindPerson}, func(ctx context.Context, tx model.Tx) {
+		if got := w.list(ctx, tx); !slices.Equal(got, []string{a}) {
+			t.Fatalf("first attempt: %v", got)
+		}
+	})
+	w.do(model.Actor{ID: "owner"}, func(ctx context.Context, tx model.Tx) {
+		seats, err := tx.List("seat", model.Query{Filters: []model.Where{{Field: "user_id", Type: model.Ref, Cmp: model.Eq, Value: lan}}, SortField: "created_at", SortType: model.Time, Limit: 10})
+		if err != nil || len(seats) != 1 {
+			t.Fatalf("lan's seat: %v %v", seats, err)
+		}
+		if _, ok, err := engine.OpDelete(ctx, tx, w.res("seat"), seats[0]["id"].(string), model.Stamp{At: listAt, By: "owner"}, 0); err != nil || !ok {
+			t.Fatalf("delete: %v %v", ok, err)
+		}
+	})
+	w.do(model.Actor{ID: lan, Kind: model.KindPerson}, func(ctx context.Context, tx model.Tx) {
+		if got := w.list(ctx, tx); len(got) != 0 {
+			t.Errorf("second attempt: the list is %v, want none (a new transaction keeps nothing)", got)
+		}
+	})
+}

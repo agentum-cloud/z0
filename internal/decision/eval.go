@@ -77,6 +77,7 @@ type Facts struct {
 	chain               []string // $actor.chain: the members of the actor's chain that are ids ([chainOf])
 	chainLen            int      // $actor.chain_len: the distinct members of the chain, ids or not; NULL (not bound) when there is no actor
 	bound               string   // the one partition the request is bound to by core, "" for none (never set from a request: P4a)
+	partitions          []string // $request.z0_partitions: the partitions the request may enter; nil is NULL (the caller gave no list)
 	token               string   // "" is NULL: no token, or a kind outside TokenKinds
 	scopes              []string // known when held
 	held                bool
@@ -92,7 +93,8 @@ func FactsOf(req model.Request, cr Credential) Facts {
 	if f.present && req.Via != "" {
 		f.via = model.ViaIDs(req.Via)
 	}
-	f.chain, f.chainLen = chainOf(req)
+	f.chain, f.chainLen = model.ChainOf(req)
+	f.partitions = req.Partitions
 	if cr.Held && slices.Contains(TokenKinds, cr.Kind) {
 		f.token = cr.Kind
 	}
@@ -164,6 +166,9 @@ func (f Facts) env(res model.Resource) condition.Env {
 	}
 	request["z0_bound_set"] = f.bound != "" // known: false for a request core bound to no partition
 	set(request, "z0_bound", f.bound)
+	if f.partitions != nil { // a list the caller did not give is NULL, never an empty one: the partition row is then undetermined and refuses
+		request["z0_partitions"] = f.partitions
+	}
 	if f.present { // the chain of a present actor is known; direct is an allow list: an empty chain AND the token of a person's login (a run, the trigger's pre-read and a request with no kind have an empty chain too and are not direct)
 		actor["direct"], actor["via"] = len(f.via) == 0 && slices.Contains(loginKinds, f.token), f.via
 	}
@@ -198,7 +203,8 @@ func (f Facts) env(res model.Resource) condition.Env {
 			field("writer", "string"), field("writer_via", "string"), field("chain_len", "int"), field("chain", "[]"+model.Types[model.Ref].Name)}},
 		"request": {Rec: request, Fields: []condition.Field{field("action", "string"), field("kind", "string"), field("anonymous", "bool"), field("internal", "bool"),
 			field("handler", "string"), field(handlerRef, "string"), field("token", "string"), field("at", "time"), field("scopes", "[]string"),
-			field("writers", "[]string"), field("amr", "[]string"), field("auth_age", "int"), field("z0_bound", model.Types[model.Ref].Name), field("z0_bound_set", "bool")}},
+			field("writers", "[]string"), field("amr", "[]string"), field("auth_age", "int"), field("z0_bound", model.Types[model.Ref].Name), field("z0_bound_set", "bool"),
+			field("z0_partitions", "[]"+model.Types[model.Ref].Name)}},
 	}}
 }
 

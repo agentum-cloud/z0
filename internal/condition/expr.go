@@ -243,6 +243,12 @@ func (w *walker) exprAtom(n Node, ctx string) model.Cond {
 		return inConstants(column, left, n.Op, w.viaList())
 	case listed && isChain(n.Vals[0]):
 		return inConstants(column, left, n.Op, w.chainList())
+	case listed && isParts(n.Vals[0]):
+		ids, given := w.partsList()
+		if !given {
+			return model.CondTri(model.TriUnknown) // the caller gave no list: NULL, never an empty one
+		}
+		return inConstants(column, left, n.Op, ids)
 	case listed && vals[0] == &failed:
 		return model.CondTri(model.TriUnknown)
 	case listed:
@@ -321,6 +327,37 @@ func inConstants(column string, left *model.Expr, op model.Cmp, members []*model
 // isChain says v is {"ref": "$actor.chain"}: the second list an in reads that is no input.
 func isChain(v Value) bool { return v.Kind == Ref && v.Slot == actorSlot && v.Field == "chain" }
 
+// isParts says v is {"ref": "$request.z0_partitions"}: the list of the partitions the request may enter, the third list an in reads that is
+// no input. Unlike the chain it can be NULL: a request whose caller gave none.
+func isParts(v Value) bool { return v.Kind == Ref && v.Slot == "request" && v.Field == "z0_partitions" }
+
+// partsList is $request.z0_partitions as the list of an in or a not_in, as constants of the id kind; given is false when the request holds
+// none (NULL). The count at save (Env.Worst) binds it as one member.
+func (w *walker) partsList() (list []*model.Expr, given bool) {
+	var ids []string
+	switch x := w.slots["request"].Rec["z0_partitions"].(type) {
+	case []string:
+		ids, given = x, true
+	case []any:
+		given = true
+		for _, v := range x {
+			s, _ := v.(string)
+			ids = append(ids, s)
+		}
+	}
+	if w.worst || given && len(ids) == 0 {
+		// an empty list holds the id of no record, so the atom stays a test of the column (a get of a record of another partition is a 404 and a
+		// list is empty, as for any list that does not hold it) and does not fold to a refusal of the whole request, which only a list that was
+		// not given is
+		ids, given = []string{noRecordID}, true
+	}
+	list = make([]*model.Expr, len(ids))
+	for i, id := range ids {
+		list[i] = constant(model.Types[model.Ref].Name, id)
+	}
+	return list, given
+}
+
 // chainList is $actor.chain as the list of an in or a not_in: the ids of the actor and, for an agent, of the accounts it acts through, as
 // constants of the id kind, so it compares with a reference or an id. The request keeps out of it a member that is no id (an actor named
 // "cli", an outside subject): it holds nothing, and $actor.chain_len still counts it. Never NULL: [] with no actor. The count at save
@@ -364,6 +401,9 @@ func (w *walker) listRef(v Value) (operand, bool) {
 	// the chain is a field of the actor slot like any other: a slot that does not declare it refuses the reference here (it falls to the
 	// fault below), so no caller that forgot to fill it can make it an empty list
 	if isChain(v) && slices.ContainsFunc(w.slots[actorSlot].Fields, func(f Field) bool { return f.Name == "chain" }) {
+		return operand{kind: model.Types[model.Ref].Name, list: true}, true
+	}
+	if isParts(v) && slices.ContainsFunc(w.slots["request"].Fields, func(f Field) bool { return f.Name == "z0_partitions" }) {
 		return operand{kind: model.Types[model.Ref].Name, list: true}, true
 	}
 	if w.isInput(v.Slot) {

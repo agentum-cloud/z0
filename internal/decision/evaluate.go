@@ -240,7 +240,7 @@ func (j *Judge) run(ctx context.Context, rd model.Reader, q model.Request, ev *E
 			ev.undetermined(rowDefault, vid)
 			return nil
 		}
-		if _, n := chainOf(q); reads && n > 1 {
+		if _, n := model.ChainOf(q); reads && n > 1 {
 			ev.undetermined(rowDefault, vid)
 			return nil
 		}

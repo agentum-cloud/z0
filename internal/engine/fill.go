@@ -4,10 +4,7 @@
 package engine
 
 import (
-	"cmp"
 	"context"
-	"maps"
-	"slices"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -22,6 +19,7 @@ import (
 // targets is what the actor can get of the records a write names, found once for the write: the fill reads the parents through it and
 // checkTargets reuses what it read, one read of each target.
 type targets struct {
+	who   string                // the actor (and the agent behind it) the reads are for: another actor never reads them
 	views map[string]targetView // by target resource, asked once
 	seen  map[[2]string]seenTarget
 }
@@ -40,14 +38,21 @@ type seenTarget struct {
 
 type targetsKey struct{}
 
-// withTargets is ctx with a fresh targets for the one write that runs in it.
-func withTargets(ctx context.Context) context.Context {
-	return context.WithValue(ctx, targetsKey{}, &targets{})
+// whoOf names the actor of ctx as the reads of targets depend on it: the id, the kind and the agent behind it.
+func whoOf(ctx context.Context) string {
+	a := model.ActorFrom(ctx)
+	return string(a.Kind) + "|" + a.ID + "|" + a.Via
 }
 
-// targetsFrom is the targets of the write, a fresh one when the write made none.
+// withTargets is ctx with a fresh targets for the one write that runs in it, whose actor is the one of ctx. Every operation makes its own, so
+// a write made inside another (a Hook's, a handler's, a flow step's) never reads what the write around it found.
+func withTargets(ctx context.Context) context.Context {
+	return context.WithValue(ctx, targetsKey{}, &targets{who: whoOf(ctx)})
+}
+
+// targetsFrom is the targets of the write, a fresh one when the write made none or when ctx now holds another actor (WithPrincipal).
 func targetsFrom(ctx context.Context) *targets {
-	if t, ok := ctx.Value(targetsKey{}).(*targets); ok {
+	if t, ok := ctx.Value(targetsKey{}).(*targets); ok && t.who == whoOf(ctx) {
 		return t
 	}
 	return &targets{}
@@ -124,7 +129,7 @@ func fillPartition(ctx context.Context, tx model.Tx, r model.Resource, rec model
 		}
 	}
 	// ponytail: the request's bound (a handler's or a flow step's create) is the next source here when core binds a request.
-	roots, err := entitledRoots(ctx, tx, r)
+	roots, err := partitionsOf(tx, r.Peers, request(ctx, r, model.OpCreate), "") // the list the judge reads, from the same memo
 	if err != nil {
 		return err
 	}
@@ -133,67 +138,6 @@ func fillPartition(ctx context.Context, tx model.Tx, r model.Resource, rec model
 		return nil
 	}
 	return newInvalid([]FieldError{{Field: "/" + col, Code: model.CodeRequired, Detail: "name the partition: this actor may enter several, or none"}})
-}
-
-// maxSeats is the most entitlement rows of one member of the chain that entitledRoots reads: an actor with more than that holds many
-// partitions and must name the one, as any actor of several does.
-const maxSeats = 1000
-
-// entitledRoots are the partitions the actor of ctx may enter, found from the entitlement rows: the roots every member of the chain holds
-// (the actor, and for an agent the accounts it acts for). A member that is no id holds nothing, so the list is empty. It is the list the
-// judge's partition row reads, as the entitlement rows are now.
-func entitledRoots(ctx context.Context, tx model.Tx, r model.Resource) ([]string, error) {
-	a := model.ActorFrom(ctx)
-	members := []string{a.ID}
-	if a.Kind == model.KindAgent {
-		members = append(members, model.ViaIDs(a.Via)...)
-	}
-	var ids []string
-	n, seen := 0, map[string]bool{}
-	for _, m := range members {
-		id := model.CanonicalID(m)
-		if m == "" || seen[cmp.Or(id, m)] {
-			continue
-		}
-		seen[cmp.Or(id, m)] = true
-		n++
-		if id != "" {
-			ids = append(ids, id)
-		}
-	}
-	e, user, root, ok := entitlement(r.Peers)
-	if !ok || n == 0 || len(ids) < n {
-		return nil, nil
-	}
-	var meet map[string]bool
-	for _, id := range ids {
-		seats, err := tx.List(e.Name, model.Query{
-			Filters:   []model.Where{{Field: user, Type: model.Ref, Cmp: model.Eq, Value: id}},
-			SortField: "created_at", SortType: model.Time, Limit: maxSeats + 1,
-		})
-		if err != nil {
-			return nil, err
-		}
-		if len(seats) > maxSeats {
-			return nil, nil
-		}
-		held := map[string]bool{}
-		for _, s := range seats {
-			if v, _ := s[root].(string); v != "" && model.IsLive(s) {
-				held[v] = true
-			}
-		}
-		if meet == nil {
-			meet = held
-			continue
-		}
-		for k := range meet {
-			if !held[k] {
-				delete(meet, k)
-			}
-		}
-	}
-	return slices.Sorted(maps.Keys(meet)), nil
 }
 
 // entitlement is the resource that says which partitions a user may enter, with the names of the fields that hold the user and the root: the

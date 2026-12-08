@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -140,6 +141,30 @@ func (w *ptWorld) viaAlso(ids ...string) {
 	w.Spy("invoice", func(next model.Rule) model.Rule {
 		return func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
 			req.Via = model.Chain(append([]string{req.Via}, ids...)...)
+			// the engine read the list for the request as it came; the chain made here is longer, so its list is read again, as the engine does
+			req.Partitions = []string{}
+			if chain, n := model.ChainOf(req); len(chain) == n {
+				var held map[string]bool
+				for _, id := range chain {
+					seats, err := rd.List("seat", model.MaxLimit, model.CondEq("user_id", id))
+					if err != nil {
+						return model.Decision{}, err
+					}
+					mine := map[string]bool{}
+					for _, s := range seats {
+						mine[s["firm_id"].(string)] = true
+					}
+					if held == nil {
+						held = mine
+					}
+					for k := range held {
+						if !mine[k] {
+							delete(held, k)
+						}
+					}
+				}
+				req.Partitions = slices.AppendSeq([]string{}, maps.Keys(held)) // never nil: nil is no list
+			}
 			return next(ctx, rd, req)
 		}
 	})
@@ -218,7 +243,8 @@ func TestAnActorOfTwoPartitionsSeesBoth(t *testing.T) {
 	})
 }
 
-// A request with no actor and no bound is entitled to nothing: no plan answers it, whatever the table says.
+// A request that carries no list of partitions (no list is NULL, never an empty one) is entitled to nothing: no plan answers it, whatever
+// the table says, and the trace names the generated row; the same request with its list is answered.
 func TestNoActorNoBoundSeesNothing(t *testing.T) {
 	w := newPartition(t, "memory")
 	p := decision.PlanOf(w.Cat, "invoice", []byte(allowAllTable))
@@ -226,17 +252,19 @@ func TestNoActorNoBoundSeesNothing(t *testing.T) {
 		t.Fatal(p.Closed)
 	}
 	for _, actor := range []string{"", w.lan} {
-		_, _, ok, tr, err := onPlan(p).Scope(model.Request{Resource: "invoice", Op: model.OpList, Actor: actor, Kind: model.KindPerson}, decision.Credential{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		switch {
-		case actor == "" && ok:
-			t.Errorf("no actor: the list is allowed")
-		case actor == "" && !slices.Contains(tr.Deny, decision.PartitionRow):
-			t.Errorf("no actor: the trace names %v, not the generated row", tr.Deny)
-		case actor != "" && !ok:
-			t.Errorf("an actor: the list is refused")
+		for _, parts := range [][]string{nil, {w.A}} {
+			_, _, ok, tr, err := onPlan(p).Scope(model.Request{Resource: "invoice", Op: model.OpList, Actor: actor, Kind: model.KindPerson, Partitions: parts}, decision.Credential{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch {
+			case parts == nil && ok:
+				t.Errorf("actor %q, no list: the list is allowed", actor)
+			case parts == nil && !slices.Contains(tr.Deny, decision.PartitionRow):
+				t.Errorf("actor %q, no list: the trace names %v, not the generated row", actor, tr.Deny)
+			case parts != nil && !ok:
+				t.Errorf("actor %q, a list: the request is refused", actor)
+			}
 		}
 	}
 }
@@ -372,17 +400,17 @@ func TestEvaluateOfAVersionShowsTheGeneratedRow(t *testing.T) {
 			name, inputs string
 			allow        bool
 		}{
-			{"the entitled partitions hold the record's", fmt.Sprintf(`{"z0_entitled":[%q],"z0_meet":1}`, w.A), true},
-			{"the entitled partitions are another's", fmt.Sprintf(`{"z0_entitled":[%q],"z0_meet":1}`, w.B), false},
-			{"no entitled partition", `{"z0_entitled":[],"z0_meet":1}`, false},
+			// the row reads the list of the request, which evaluate does not carry (ponytail: a way to give evaluate one is a question for the lead)
+			{"no list is given", `{}`, false},
 		} {
 			code, out := w.Call(worldOwner, "POST", "/decisions/"+ds.Items[0].ID+"/evaluate",
 				fmt.Sprintf(`{"version_id":%q,"action":"get","record":{"id":%q,"firm_id":%q,"total":10},"inputs":%s}`, v.ID, w.invA, w.A, c.inputs))
 			var a struct{ Effect, Row string }
 			_ = json.Unmarshal(out, &a)
 			switch {
-			case code != 200:
-				t.Errorf("%s: evaluate answers %d %s", c.name, code, out)
+			case code != 422 || !strings.Contains(string(out), `"undetermined"`):
+				t.Errorf("%s: evaluate answers %d %s, want undetermined", c.name, code, out)
+			case code == 422: // no list: the generated row cannot be judged and nothing is allowed
 			case (a.Effect == "allow") != c.allow:
 				t.Errorf("%s: evaluate answers the effect %q, want allow=%v: %s", c.name, a.Effect, c.allow, out)
 			case !c.allow && a.Row != decision.PartitionRow:

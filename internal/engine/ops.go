@@ -191,6 +191,9 @@ func bumpParents(tx model.Tx, peers map[string]model.Resource, r model.Resource,
 // the record as stored, nil for a create. The scope has been tested by then: by OpCreate for a create, by target for the others.
 // shown is the field mask of the decision that allowed the write: the answer shows what a get of the record would.
 func commit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old, rec model.Record, by model.Stamp, shown map[string]model.Cond) (model.Record, error) {
+	if r.Partition.RootEdge != "" { // a write of the entitlement changes who may enter which partition: the lists kept in this attempt are stale from the write on
+		defer dropPartitions(tx)
+	}
 	if op != model.OpDelete {
 		if err := checkTargets(ctx, tx, r, rec); err != nil {
 			return nil, err
@@ -443,7 +446,7 @@ func stored(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, by 
 // OpUpdate makes rec (the new user fields) the record id; ok is false when
 // there is no live record the actor can see.
 func OpUpdate(ctx context.Context, tx model.Tx, r model.Resource, id string, rec model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
-	ctx = begin(ctx, by)
+	ctx = withTargets(begin(ctx, by)) // each operation reads its own targets
 	return finish(ctx, tx, r, model.OpUpdate, id, ifMatch, func(old model.Record) (model.Record, error) {
 		if err := checkGenerated(r, old, rec); err != nil {
 			return nil, err
@@ -455,7 +458,7 @@ func OpUpdate(ctx context.Context, tx model.Tx, r model.Resource, id string, rec
 // OpPatch applies a merge patch to the live record id. The merged record
 // is tested by Check, the way a whole record is; its error is an *Invalid.
 func OpPatch(ctx context.Context, tx model.Tx, r model.Resource, id string, patch model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
-	ctx = begin(ctx, by)
+	ctx = withTargets(begin(ctx, by)) // each operation reads its own targets
 	return finish(ctx, tx, r, model.OpPatch, id, ifMatch, func(old model.Record) (model.Record, error) {
 		if err := checkGenerated(r, old, patch); err != nil {
 			return nil, err
@@ -482,7 +485,7 @@ func mergeChecked(r model.Resource, old, patch model.Record, by model.Stamp) (mo
 
 // OpDelete hides the live record id.
 func OpDelete(ctx context.Context, tx model.Tx, r model.Resource, id string, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
-	ctx = begin(ctx, by)
+	ctx = withTargets(begin(ctx, by)) // each operation reads its own targets
 	return finish(ctx, tx, r, model.OpDelete, id, ifMatch, nil, func(old, _ model.Record, shown map[string]model.Cond) (model.Record, bool, error) {
 		if err := checkNotNamed(tx, r, id); err != nil {
 			return nil, false, err
@@ -495,7 +498,7 @@ func OpDelete(ctx context.Context, tx model.Tx, r model.Resource, id string, by 
 // returned as it is: asking again for what is already so is not an error. The record it makes live
 // is not tested against the scope: the actor has to see the deleted one.
 func OpRestore(ctx context.Context, tx model.Tx, r model.Resource, id string, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
-	ctx = begin(ctx, by)
+	ctx = withTargets(begin(ctx, by)) // each operation reads its own targets
 	return finish(ctx, tx, r, model.OpRestore, id, ifMatch, nil, func(old, _ model.Record, shown map[string]model.Cond) (model.Record, bool, error) {
 		if model.IsLive(old) {
 			out, err := masked(tx, r, old, shown)

@@ -203,6 +203,14 @@ func ask(ctx context.Context, r model.Resource, rd *reader, req model.Request) (
 	// a question (z0.Allowed) from the rule reads through the transaction the rule is asked in, never a second one: a request that holds a
 	// connection and waits for another would block a pool smaller than its callers
 	ctx = model.WithAsker(ctx, func(c context.Context, q model.Request) error { return allowed(c, rd, rd.peers, q) })
+	if r.Partition.Judged && req.Partitions == nil { // the judge's partition row reads the list: the one of this attempt, read once
+		ps, err := partitionsOf(rd.tx, rd.peers, req, "") // ponytail: the request's bound is the next argument when core binds a request (P4a)
+		if err != nil {
+			rd.fail(err)
+			return model.Decision{}, err
+		}
+		req.Partitions = ps
+	}
 	return r.Policy(ctx, rd, req)
 }
 

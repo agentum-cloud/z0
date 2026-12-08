@@ -140,6 +140,18 @@ func (a App) withPartition(res model.Resource, t Table) (Table, error) {
 		t.Rows = append([]Row{stopRow}, t.Rows...)
 		return t, err
 	}
+	if len(hops) == 0 { // the column of the record against the one list of the request: the row is one atom and reads no input
+		raw, err := json.Marshal(in)
+		if err != nil {
+			return t, err
+		}
+		t.Inputs = raw
+		t.Rows = append(slices.Clone(t.Rows), Row{Key: PartitionRow, When: columnWhen(col, root), Then: Then{Effect: deny}})
+		if marked {
+			t.Rows = append([]Row{stopRow}, t.Rows...)
+		}
+		return t, nil
+	}
 	er := a.Resources[a.Entitlement.Resource]
 	uf, _ := er.Member(a.Entitlement.User)
 	rf, _ := er.Member(a.Entitlement.Root)
@@ -348,7 +360,21 @@ func (a App) guardValueTable(t Table) (_ Table, marked bool, err error) {
 	return t, true, err
 }
 
-// partitionWhen is the condition of the generated row: it fires (a deny) when the request has an actor and the partition of the record is
+// listRef is the list of the partitions the request may enter, which core binds for every request (the meet of the chain, with the bound).
+const listRef = "$request.z0_partitions"
+
+// columnWhen is the condition of the generated row of a resource partitioned by its own column: it fires (a deny) unless the column is in the
+// list of the request, so a NULL column, a NULL list (a caller that gave none) and a column outside the list all deny. The root of the
+// partitioning is judged on its own id and the row leaves its create alone: who may create one is the root's table.
+func columnWhen(col string, root bool) json.RawMessage {
+	atom := fmt.Sprintf(`{"field":%q,"not_in":{"ref":%q}}`, col, listRef)
+	if root {
+		return json.RawMessage(`{"all":[{"field":"$request.action","ne":"create"},` + atom + `]}`)
+	}
+	return json.RawMessage(atom)
+}
+
+// partitionWhen is the condition of the generated row of a path with hops (retires with them): it fires (a deny) when the request has an actor and the partition of the record is
 // none the actor is entitled to, or the actor's chain is longer than one and some member of it is entitled to none (the meet of the
 // chain); or the request has a bound and the record is not in it; or the request has neither (no entitlement: closed). The root of the partitioning is judged on its
 // own id and the row leaves its create alone: who may create one is the root's table. The atoms that read the request alone fold when
@@ -383,35 +409,4 @@ func partitionWhen(col string, hops, root bool) json.RawMessage {
 		cases[i] = `{"all":[` + guard + c + `]}`
 	}
 	return json.RawMessage(`{"any":[` + strings.Join(cases, ",") + `]}`)
-}
-
-// chainOf is the chain of the actor of req ($actor.chain): the actor, and for an agent the ids of its Via, which are the accounts it acts
-// for (a Via holds no kinds, so every one of them counts as a person: the meet only narrows); the actor alone for a person and for a
-// service, whose Via is provenance and never a delegation. n is the number of distinct members (the actor alone is one); ids are the
-// members that are ids, in the form a reference is written, which the entitlement rows can hold: a member that is none (an actor named
-// cli, a subject of an outside issuer) is counted in n and left out of ids, so the count of members that hold a partition falls short of
-// n and the actor is entitled to nothing. A request with no actor has the empty chain ([] and 0, never an absent one). This is the one
-// place the chain is made: Facts.env reads it for the reference and the plan binds it from the same facts.
-func chainOf(req model.Request) (ids []string, n int) {
-	if req.Actor == "" {
-		return []string{}, 0
-	}
-	members := []string{req.Actor}
-	if req.Kind == model.KindAgent {
-		members = append(members, model.ViaIDs(req.Via)...)
-	}
-	ids, seen := []string{}, map[string]bool{}
-	for _, m := range members {
-		id := model.CanonicalID(m)
-		key := cmp.Or(id, m)
-		if m == "" || seen[key] {
-			continue
-		}
-		seen[key] = true
-		n++
-		if id != "" {
-			ids = append(ids, id)
-		}
-	}
-	return ids, n
 }

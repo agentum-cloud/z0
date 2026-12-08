@@ -111,7 +111,12 @@ type memTx struct {
 	ctx   context.Context
 	write bool
 	undos []func() // take back the changes of the transaction, last first
+	// scratch is what the engine keeps for this transaction only (model.Scratcher)
+	scratch model.Scratch
 }
+
+// Scratch is the memory of this transaction (model.Scratcher).
+func (t *memTx) Scratch() *model.Scratch { return &t.scratch }
 
 func (s *memStore) Do(ctx context.Context, fn func(tx model.Tx) error) (err error) {
 	s.mu.Lock()

@@ -161,7 +161,12 @@ type pgTx struct {
 	s     *Store
 	q     db
 	write bool
+	// scratch is what the engine keeps for this attempt only: every attempt of a retried transaction makes a new pgTx
+	scratch model.Scratch
 }
+
+// Scratch is the memory of this attempt of the transaction (model.Scratcher).
+func (t *pgTx) Scratch() *model.Scratch { return &t.scratch }
 
 // Wrap is the model.Tx of tx, a transaction of the caller's own on the database of s, which z0.Wrote writes the outbox rows through. The
 // caller begins, retries and ends it.
