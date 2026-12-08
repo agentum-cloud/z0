@@ -292,7 +292,8 @@ Every text field (String, Text, Email, Phone, URL, Domain, Enum) follows these r
 ### Search
 
 `Search()` on a String that is `Filter()` lets a list be searched by the first letters of the field: `?name_prefix=ngu` lists the records
-whose `name` starts with them, in the case and accents the fold ignores. It is an error of the schema on a Secret, an Enum, a Digest or
+whose `name` starts with them, in the case and accents the fold ignores. It is an error of the schema on a Secret, an Enum, a Digest, a Generated field (the database gives its value after z0 has folded
+what it writes, as a trigger of your own that rewrites a searched field would too: its folded text is that of the value z0 wrote) or
 a field that is not `Filter()`, and a field cannot be named `name_fold` beside a searched `name`. Experimental.
 
 The table keeps the folded text of the value in a column `name_fold` (text, always NULL-able, last) with an index over the live rows
@@ -305,8 +306,17 @@ search control of an actor whose rows show the field on no record offers no pref
 The fold is one function, applied to the value when it is written and to the typed text. It is a function of its text alone. The default
 is no language's: the compatibility decomposition of Unicode, full case folding, the combining marks removed and the composed form, so
 `NGUYỄN`, `Nguyễn` and `nguyen` are one text; a letter that is no base letter plus a mark (`đ`) stays as it is. An app whose language
-needs another rule gives `WithSearchFold(func(string) string)`, with its own table as data: z0 ships the table of no language. After a
-change of the function the stored texts are the old ones until each record is written again. The text is at most 256 bytes (400 above),
+needs another rule gives `WithSearchFold(func(string) string)`, with its own table as data: z0 ships the table of no language. The default
+is the Unicode simple case folding of `golang.org/x/text`, and its choice for a script such as Cherokee, whose letters it does not fold
+to one case, is the library's: an app with other needs replaces the fold. z0 runs an app's fold on a few fixed texts at start and refuses
+(naming `WithSearchFold`) one that panics, changes between calls, gives invalid text, is not its own fold or empties a word.
+
+The folded text is stored, so the app that writes it must be the app that searches it. Every replica must run a release that declares the
+`Search()` before the filled column is trusted: a release that does not know the column leaves it NULL on a record it creates (the record is
+missing from every prefix answer until a later start fills it) and keeps the old text when it changes the value (the record answers to its
+old first letters). The same holds after a change of the function given to `WithSearchFold`, or of the version of `golang.org/x/text` the
+default comes from: the stored texts are the old ones. Once every replica runs the new release, `App.RefoldSearch(ctx, "mug")` writes the folded
+text of every record of that resource again, in batches and while the app serves; it is safe to run twice. The text is at most 256 bytes (400 above),
 `name_prefix` is given once, may go with `name=` (both hold) and is no filter when it folds to nothing. A page of a search is in the order
 of the list, and a cursor holds the sort key and id of the last record; a write between two pages may repeat a record already given or
 skip one whose text or sort key moved, as in any list.

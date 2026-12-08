@@ -357,6 +357,29 @@ func (a *App) Close() {
 	})
 }
 
+// RefoldSearch writes again the folded text of every record of the resource named (its Go name, "mug" for Mug), of every field that declares
+// [FieldBuilder.Search]: the records that hold a folded text already included. Run it once after a change of [WithSearchFold], or of the
+// version of golang.org/x/text the default fold comes from, and once every replica runs the release that made the change: until then the
+// stored texts are the old ones and a prefix search finds by the old rule. It runs in batches of records, never under a lock on the table, is
+// safe to run again and while the app serves (a record written meanwhile is folded by its own write), and does nothing for the in-memory
+// store, which keeps no folded text. Experimental.
+func (a *App) RefoldSearch(ctx context.Context, resource string) error {
+	r, ok := a.peers[resource]
+	if !ok {
+		return fmt.Errorf("RefoldSearch: no resource %q", resource)
+	}
+	if !slices.ContainsFunc(r.Fields, func(f model.Field) bool { return f.Search }) {
+		return fmt.Errorf("RefoldSearch: the resource %q declares no Search field", resource)
+	}
+	s, ok := a.store.(interface {
+		RefoldFolds(ctx context.Context, resource string) error
+	})
+	if !ok {
+		return nil
+	}
+	return s.RefoldFolds(ctx, resource)
+}
+
 // WithActor returns a context that names who is acting. A handler in front of the [App] that has authenticated the request calls
 // it, and passes the request on with the new context. An id that is not valid text (a NUL byte, invalid UTF-8) is refused with
 // 400 invalid_header before any rule runs; the id is never changed.

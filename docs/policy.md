@@ -174,7 +174,9 @@ judged, a token without the scope, a step-up, a rule that failed): the control s
 sure is left out, with no member; a table that leaves a row undecided on the record keeps the control, with `[]`.
 
 A hidden field reads as empty wherever a client names it, so neither a filter, a sort nor a cursor tests its value: a filter on it
-matches no record that hides it (`?rank=3` finds none of them; nor does a prefix, `?name_prefix=a` on a `Search()` field: an empty page), a sort places such a record as NULL (last ascending, first descending,
+matches no record that hides it (`?rank=3` finds none of them; nor does a prefix, `?name_prefix=a` on a `Search()` field: an empty page; the
+filters on a hidden field are byte-safe, not timing-safe: the time of an answer may grow with the hidden records whose value starts with the
+prefix), a sort places such a record as NULL (last ascending, first descending,
 records of one value by id, on both stores), and a cursor made on such a record holds `null`, never the value. The mask is the same
 condition in the statement of the list and in the answer, so pages over hidden values return every record once. A page's byte bound
 weighs each record as masked, so how many records a page holds does not depend on a hidden value either. On PostgreSQL the list selects

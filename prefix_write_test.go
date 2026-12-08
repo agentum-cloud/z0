@@ -390,6 +390,39 @@ func TestPrefixBackfillTogether(t *testing.T) {
 	})
 }
 
+// TestRefoldSearch: after the app's fold changes, the stored texts are the old ones until RefoldSearch writes them again; it is safe to run
+// twice, refuses a resource that is unknown or has no Search field, and does nothing in memory.
+func TestRefoldSearch(t *testing.T) {
+	mugStores(t, func(t *testing.T, a *App, ts *httptest.Server, pool *pgxpool.Pool) {
+		ctx := t.Context()
+		if err := a.RefoldSearch(ctx, "nothing"); err == nil {
+			t.Error("an unknown resource was accepted")
+		}
+		if err := a.RefoldSearch(ctx, "scribe"); err == nil {
+			t.Error("a resource with no Search field was accepted")
+		}
+		if err := a.RefoldSearch(ctx, "mug"); err != nil {
+			t.Errorf("mug: %v", err)
+		}
+		if pool == nil {
+			return
+		}
+		id := idOf(t, asPerson(t, "POST", ts.URL+"/mugs", `{"name":"Đức","rank":1}`, 201))
+		own := func(s string) string { return strings.NewReplacer("đ", "d").Replace(model.DefaultFold(s)) }
+		a2, ts2, err := restartOn(t, pool, WithSearchFold(own))
+		if err != nil {
+			t.Fatal(err)
+		}
+		prefixIs(t, ts2.URL+"/mugs", "before the refold", "duc") // the stored text is "đuc"
+		for range 2 {
+			if err := a2.RefoldSearch(ctx, "mug"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		prefixIs(t, ts2.URL+"/mugs", "after the refold", "duc", id)
+	})
+}
+
 // TestPrefixFoldIsInNoEvent: the folded column is no part of a record, so no event a handler gets and no row of the outbox holds it (the
 // REST documents, which the MCP tools carry, are held to the same by the list and OpenAPI tests).
 func TestPrefixFoldIsInNoEvent(t *testing.T) {

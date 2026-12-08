@@ -18,6 +18,8 @@ func (a *App) Close()
 
 func (a *App) Context(ctx context.Context) context.Context
 
+func (a *App) RefoldSearch(ctx context.Context, resource string) error
+
 func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request)
 
 func As(p Principal) Authority

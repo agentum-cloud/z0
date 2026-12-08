@@ -110,9 +110,10 @@ func WithBasePath(path string) Option { return func(c *config) { c.basePath = pa
 // when the field is written, and to the text of every ?name_prefix= of a request. The default is no language's: Unicode's compatibility
 // decomposition, full case folding, the combining marks removed and the composed form, so "NGUYỄN" and "nguyen" are one text. An app whose
 // language needs another rule (a letter that is no base letter and a mark, such as đ; accents that must count) gives its own, with its own
-// table as data; z0 ships none. The function must depend on its text alone, give the same text on every call, and never panic. The folded
-// text is stored: after a change of the fold, the stored texts of a field are the old ones until each record is written again, so a search
-// finds by the old rule. A nil fold keeps the default. Experimental.
+// table as data; z0 ships none. The function must depend on its text alone, give the same text on every call, be its own fold, give valid UTF-8
+// with no NUL, and never panic: New runs it on a few fixed texts and refuses one that does not. The folded text is stored: after a change of
+// the fold the stored texts of a field are the old ones, so a search finds by the old rule, until [App.RefoldSearch] writes them again (once
+// every replica runs the new release). A nil fold keeps the default. Experimental.
 func WithSearchFold(fold func(string) string) Option { return func(c *config) { c.searchFold = fold } }
 
 // searchFoldFault runs the fold of WithSearchFold on a few fixed texts and says what it does that a stored fold cannot be: a panic, a text
