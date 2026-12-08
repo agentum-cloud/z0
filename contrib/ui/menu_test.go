@@ -191,7 +191,7 @@ func TestWithLogoutTakesAPathOfTheApplicationOnly(t *testing.T) {
 	} {
 		u, err := ui.New([]z0.Interface{ui.UITheme{}}, session, ui.WithLogout(href))
 		if err == nil || u != nil || !strings.Contains(err.Error(), "the logout") {
-			t.Errorf("WithLogout(%q): New = %v, %v; want an error naming the logout", href, u, err)
+			t.Errorf("WithLogout(%q): New gave a page (%t) and the error %v; want no page and an error naming the logout", href, u != nil, err)
 		}
 	}
 	for _, href := range []string{"/end_session", "/oauth/end_session", "/a:b@c"} {
