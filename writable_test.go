@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	decide "github.com/agentum-cloud/z0/internal/decision"
@@ -19,7 +20,7 @@ import (
 type Wslip struct{ Schema }
 
 func (Wslip) Fields() []Field {
-	return []Field{String("title").MaxLen(20), String("note").MaxLen(20).Default(""), Int("amount"), Int("rank").Default(0), String("memo").MaxLen(20).Optional()}
+	return []Field{String("title").MaxLen(20), String("note").MaxLen(20).Default(""), Int("amount"), Int("rank").Default(0).Filter(), String("memo").MaxLen(20).Optional()}
 }
 
 // wRow is a row of the table of wslips: on these actions (a JSON list), with the conditions conds, giving fields (a JSON list, "" for none listed).
@@ -303,6 +304,66 @@ func TestWritableFailClosed(t *testing.T) {
 		present, writable, names = patchOf(t, ts, newWslip(t, ts, wBody, bearer...), bearer...)
 		if !present || !writable || len(names) != 0 {
 			t.Errorf("a token without the scope: patch offered %v, member %v %v, want the control with writable []", present, writable, names)
+		}
+	})
+}
+
+// readCount counts the reads of the read-only transactions of a store: the document of a get and the probe of its controls.
+type readCount struct {
+	model.Store
+	n *atomic.Int64
+}
+
+func (s readCount) View(ctx context.Context, fn func(model.Tx) error) error {
+	return s.Store.View(ctx, func(tx model.Tx) error { return fn(countedTx{tx, s.n}) })
+}
+
+type countedTx struct {
+	model.Tx
+	n *atomic.Int64
+}
+
+func (t countedTx) Get(resource, id string) (model.Record, bool, error) {
+	t.n.Add(1)
+	return t.Tx.Get(resource, id)
+}
+
+func (t countedTx) List(resource string, q model.Query) ([]model.Record, error) {
+	t.n.Add(1)
+	return t.Tx.List(resource, q)
+}
+
+func (t countedTx) Aggregate(resource string, g model.Agg, field string, fs []model.Where) (string, bool, error) {
+	t.n.Add(1)
+	return t.Tx.Aggregate(resource, g, field, fs)
+}
+
+// The list costs no rule call and at most one read for each distinct condition that reads data (through the memo of the probe): with rows
+// that give fields on a count of the records of the same rank (two groups of fields on the one aggregate) the get of the document reads
+// once more than with rows that list none, and that read serves both.
+func TestWritableReadsThroughTheMemo(t *testing.T) {
+	const inputs = `[{"name":"n","value":{"count":{"resource":"wslip","where":{"field":"rank","eq":{"ref":"$record.rank"}}}}}]`
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		run := func(titleFields, rankFields, amountFields string) (reads int64, names []string) {
+			var n atomic.Int64
+			wrap := func(s model.Store) model.Store { return readCount{s, &n} }
+			wrapStore.Store(&wrap)
+			defer wrapStore.Store(nil)
+			rows := []string{wRow("read", "allow", readA, ""),
+				wRow("edit", "allow", patchA, titleFields, `{"field":"title","eq":"t"}`),
+				wRow("edit-n", "allow", patchA, rankFields, `{"field":"$input.n","gte":1}`),
+				wRow("edit-m", "allow", patchA, amountFields, `{"field":"$input.n","gte":2}`)}
+			seed := strings.Replace(wTable, `"table":{`, `"table":{"inputs":`+inputs+`,`, 1) + strings.Join(rows, ",") + `]}}]`
+			_, ts := mk(t, []Interface{Wslip{}}, WithSeed([]byte(seed)))
+			id := newWslip(t, ts, wBody)
+			n.Store(0)
+			_, _, names = patchOf(t, ts, id)
+			return n.Load(), names
+		}
+		without, _ := run("", "", "")
+		with, names := run(`["title"]`, `["rank"]`, `["amount"]`)
+		if with != without+1 || !slices.Equal(names, []string{"title", "rank"}) {
+			t.Errorf("reads of a get: %d without fields, %d with (want one more); list %v, want [title rank]", without, with, names)
 		}
 	})
 }
