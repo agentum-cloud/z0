@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strconv"
@@ -360,7 +361,10 @@ func (m *Module) start(ctx context.Context) error {
 // (the trigger of 20261216000000 compares not_before with the now() of the moving transaction), so the two cannot be one. Replicas that start
 // together queue on the advisory lock of the constraint (one active and one next key for each algorithm) and the later ones find the key made: a
 // next key left by a replica that stopped between the two is the one the move takes, and a key that is already active ends the start as it is.
-// A key that cannot sign yet (the wait of a max-age already announced) ends it with the error of the database.
+// The first key of an algorithm added to an app that runs (the horizon row exists) cannot sign yet: the wait of the max-age already announced
+// holds the move. The start then ends OK with that key made and published as `next`, as every next key is before it signs, and logs the algorithm
+// and the instant it can sign; an issue with the algorithm fails with [ErrNoSigningKey] until the rotation (the operator's or the schedule's) makes
+// the key active. Nothing falls back to another algorithm's key.
 func (m *Module) firstKey(ctx context.Context, alg string) error {
 	lock := func(tx z0.Tx) error {
 		// The writers of this key queue on the transaction-scoped advisory lock of its constraint, taken before any other lock, so they cannot form a
@@ -394,7 +398,7 @@ func (m *Module) firstKey(ctx context.Context, alg string) error {
 	if err != nil || active {
 		return err
 	}
-	return z0.Do(ctx, z0.AsModule(m.self), func(tx z0.Tx) error {
+	err = z0.Do(ctx, z0.AsModule(m.self), func(tx z0.Tx) error {
 		if err := lock(tx); err != nil {
 			return err
 		}
@@ -411,6 +415,17 @@ func (m *Module) firstKey(ctx context.Context, alg string) error {
 		_, err = tx.Move("signing_key", id, "rotate", nil)
 		return err
 	}, z0.RetryFor(startupBudget))
+	if pe, ok := errors.AsType[*pgconn.PgError](err); ok && pe.Code == "P0001" && pe.Message == ErrKeyNotPublished.Error() {
+		var at time.Time // what the trigger compares the move with: the later of the key's not_before and the horizon
+		if err := m.pool.QueryRow(ctx, `SELECT GREATEST(k.not_before, coalesce(h.horizon, k.not_before)) FROM signing_keys k LEFT JOIN identity.signing_horizon h ON true
+			WHERE k.alg = $1 AND k.status = 'next' AND k.deleted_at IS NULL`, alg).Scan(&at); err != nil {
+			return err
+		}
+		slog.Warn("identity: the first key of a signing algorithm is published and cannot sign yet: tokens of that algorithm are refused until it is rotated in",
+			"alg", alg, "can_sign_at", at.UTC())
+		return nil
+	}
+	return err
 }
 
 // horizon is the instant before which no next key may sign (nil: none), after it has seen the stored max-age as the JWKS is about to

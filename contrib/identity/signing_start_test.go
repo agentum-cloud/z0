@@ -5,8 +5,10 @@ package identity
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -246,6 +248,75 @@ func TestFirstKeyStartSurvivesSlowDeadlocks(t *testing.T) {
 	var tries int64
 	if err := pool.QueryRow(ctx, `SELECT last_value FROM slow_deadlocks`).Scan(&tries); err != nil || tries != 3 {
 		t.Errorf("the insert was tried %d times (%v), want 3: two deadlocks and the one that wrote", tries, err)
+	}
+}
+
+// An algorithm added to a running app (the horizon row exists, so a new key waits for the max-age the JWKS announced): the start ends OK with the
+// next key made and published, logs the algorithm and the instant it can sign, and an issue with that algorithm fails loudly with the error of no
+// active key, never with another algorithm's key; a start again changes nothing, and the key is not rotated before its time.
+func TestAnAlgorithmAddedLaterStartsWithItsNextKeyPublishedAndUnsigned(t *testing.T) {
+	pool := newDB(t, nil)
+	ctx := context.Background()
+	k := kek(t)
+	first := provider(t, pool, "https://id.example.com", WithKeyEncryptionKey(k)) // RS256 alone, its key active
+	if w := get(first, "/.well-known/jwks.json"); w.Code != 200 {                 // the first sight of the max-age: the horizon row is written
+		t.Fatalf("the JWKS answers %d", w.Code)
+	}
+	logs := logInto(t)
+	late, err := New(ctx, pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"}, WithKeyEncryptionKey(k), WithSigningAlgorithms("RS256", "ES256"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(late.Close)
+	app, err := startApp(late)
+	if err != nil {
+		t.Fatalf("the start with an algorithm added later failed: %v", err)
+	}
+	t.Cleanup(app.Close)
+	if n := keysWhere(t, pool, "alg = 'ES256' AND status = 'next'"); n != 1 {
+		t.Fatalf("%d next keys of the new algorithm after the start", n)
+	}
+	if n := keysWhere(t, pool, "alg = 'RS256' AND status = 'active'"); n != 1 || keysWhere(t, pool, "true") != 2 {
+		t.Errorf("the key of the first algorithm changed, or a key was left over")
+	}
+	var kid string
+	var notBefore time.Time
+	if err := pool.QueryRow(ctx, `SELECT kid, not_before FROM signing_keys WHERE alg = 'ES256'`).Scan(&kid, &notBefore); err != nil {
+		t.Fatal(err)
+	}
+	if !notBefore.After(time.Now().Add(time.Minute)) {
+		t.Fatalf("the late key can sign at %v: the test needs a wait", notBefore)
+	}
+	m := regexp.MustCompile(`can_sign_at=(\S+)`).FindStringSubmatch(logs.String())
+	if !strings.Contains(logs.String(), "level=WARN") || !strings.Contains(logs.String(), "alg=ES256") || m == nil {
+		t.Fatalf("the start did not warn naming the algorithm and the instant: %q", logs.String())
+	}
+	if at, err := time.Parse(time.RFC3339, m[1]); err != nil || at.Sub(notBefore).Abs() > time.Second {
+		t.Errorf("the logged instant %s is not the key's not_before %v: %v", m[1], notBefore, err)
+	}
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("GET", "/.well-known/jwks.json", nil)
+	r.Host = "localhost"
+	app.ServeHTTP(w, r)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), kid) {
+		t.Errorf("the next key is not published in the JWKS: %d %s", w.Code, w.Body)
+	}
+	if _, err := late.signWith(ctx, "ES256", []byte(`{}`), "at+jwt"); !errors.Is(err, ErrNoSigningKey) {
+		t.Errorf("an issue with the algorithm that cannot sign yet: %v, want ErrNoSigningKey", err)
+	}
+	if _, err := late.signWith(ctx, "RS256", []byte(`{}`), "at+jwt"); err != nil {
+		t.Errorf("the first algorithm stopped signing: %v", err)
+	}
+	if _, err := late.Rotate(app.Context(ctx), "ES256"); !errors.Is(err, ErrKeyNotPublished) {
+		t.Errorf("the rotate before its time: %v, want ErrKeyNotPublished", err)
+	}
+	again, err := startApp(late) // a restart while the key still waits
+	if err != nil {
+		t.Fatalf("a restart with the late key still waiting failed: %v", err)
+	}
+	again.Close()
+	if n := keysWhere(t, pool, "alg = 'ES256'"); n != 1 {
+		t.Errorf("%d keys of the new algorithm after a restart", n)
 	}
 }
 
