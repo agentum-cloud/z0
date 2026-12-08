@@ -30,7 +30,8 @@ func Schema(r Resource) map[string]any {
 }
 
 // ReplaceSchema is the JSON Schema of the body that sets a whole record (a replace, and the base of a create): the fields as declared, the
-// system fields read-only, and each field that is not Optional required.
+// system fields read-only, and each field the server needs from the body required: not Optional, Secret (a replace that leaves it out keeps
+// it), HookSet (the Hook gives it) or with a Default (the server fills it).
 func ReplaceSchema(r Resource) map[string]any {
 	props := map[string]any{}
 	for _, sf := range SystemFields {
@@ -44,7 +45,7 @@ func ReplaceSchema(r Resource) map[string]any {
 			continue
 		}
 		props[f.Name] = JSONSchema(f, false)
-		if !f.Optional && !f.Secret { // an answer never holds a Secret, and a replace that leaves it out keeps it
+		if !f.Optional && !f.Secret && !f.HookSet && f.Default == nil {
 			required = append(required, f.Name)
 		}
 	}

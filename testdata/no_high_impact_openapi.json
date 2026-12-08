@@ -786,7 +786,6 @@
         },
         "required": [
           "table",
-          "status",
           "decision_id"
         ],
         "type": "object"
@@ -917,7 +916,6 @@
         },
         "required": [
           "table",
-          "status",
           "decision_id"
         ],
         "type": "object"
@@ -1516,13 +1514,6 @@
             "type": "integer"
           }
         },
-        "required": [
-          "one_per_record",
-          "status",
-          "try",
-          "planned",
-          "undoing"
-        ],
         "type": "object"
       },
       "flow_run_patch": {
@@ -1793,13 +1784,6 @@
             "type": "integer"
           }
         },
-        "required": [
-          "one_per_record",
-          "status",
-          "try",
-          "planned",
-          "undoing"
-        ],
         "type": "object"
       },
       "flow_step": {
@@ -1986,7 +1970,6 @@
         "required": [
           "node",
           "try",
-          "status",
           "flow_run_id"
         ],
         "type": "object"
@@ -2136,7 +2119,6 @@
         "required": [
           "node",
           "try",
-          "status",
           "flow_run_id"
         ],
         "type": "object"
@@ -2314,7 +2296,6 @@
         },
         "required": [
           "definition",
-          "status",
           "flow_id"
         ],
         "type": "object"
@@ -2450,7 +2431,6 @@
         },
         "required": [
           "definition",
-          "status",
           "flow_id"
         ],
         "type": "object"
@@ -2698,7 +2678,6 @@
           "until",
           "deadline",
           "deadline_kind",
-          "status",
           "flow_run_id"
         ],
         "type": "object"
@@ -2923,7 +2902,6 @@
           "until",
           "deadline",
           "deadline_kind",
-          "status",
           "flow_run_id"
         ],
         "type": "object"
@@ -3065,9 +3043,6 @@
             "type": "integer"
           }
         },
-        "required": [
-          "status"
-        ],
         "type": "object"
       },
       "plain_patch": {
@@ -3159,9 +3134,6 @@
             "type": "integer"
           }
         },
-        "required": [
-          "status"
-        ],
         "type": "object"
       },
       "problem": {

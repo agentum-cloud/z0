@@ -1,0 +1,105 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package z0
+
+import (
+	"encoding/json"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/google/jsonschema-go/jsonschema"
+)
+
+// bodyChecker returns a func that says whether a JSON body satisfies the component of the OpenAPI document.
+func bodyChecker(t *testing.T, doc []byte) func(component, body string) error {
+	t.Helper()
+	var d struct {
+		Components struct{ Schemas map[string]json.RawMessage }
+	}
+	if err := json.Unmarshal(doc, &d); err != nil {
+		t.Fatalf("%v: %s", err, doc)
+	}
+	return func(component, body string) error {
+		raw, ok := d.Components.Schemas[component]
+		if !ok {
+			t.Fatalf("no schema %s", component)
+		}
+		var s jsonschema.Schema
+		if err := json.Unmarshal(raw, &s); err != nil {
+			t.Fatalf("%s: %v", component, err)
+		}
+		rs, err := s.Resolve(nil)
+		if err != nil {
+			t.Fatalf("%s: %v", component, err)
+		}
+		var v map[string]any
+		if err := json.Unmarshal([]byte(body), &v); err != nil {
+			t.Fatalf("%s: %v", body, err)
+		}
+		return rs.Validate(v)
+	}
+}
+
+// A body is valid against its schema exactly when the server takes it: a field with a Default is filled by the server, so a create and a
+// replace that leave it out are valid, and a field with none that a body leaves out is still invalid.
+func TestTheBodySchemasRequireWhatTheServerRequires(t *testing.T) {
+	f := maskApp(t, personCreates, `{"key":"person-writes","when":{"all":[{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}`)
+	w := f.do("GET", "/openapi.json", bearerOf("person")...)
+	if w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	valid := bodyChecker(t, w.Body.Bytes())
+	if c := f.send(t, "/notices", `{"title":"no-note"}`, bearerOf("person")...); c.Code != 201 { // the server fills the note
+		t.Fatalf("a create without the Default field: %d %s", c.Code, c.Body)
+	}
+	if err := valid("notice_create", `{"title":"no-note"}`); err != nil {
+		t.Errorf("the create body the server takes is invalid: %v", err)
+	}
+	id := f.newNotice(t, "closed")
+	req := httptest.NewRequest("PUT", "/notices/"+id, strings.NewReader(`{"title":"x"}`))
+	req.Host = "localhost"
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("If-Match", `"1"`)
+	req.Header.Set("Authorization", "Bearer person")
+	u := httptest.NewRecorder()
+	f.app.ServeHTTP(u, req)
+	if u.Code != 200 {
+		t.Fatalf("a replace without the Default field: %d %s", u.Code, u.Body)
+	}
+	if err := valid("notice_replace", `{"title":"x"}`); err != nil {
+		t.Errorf("the replace body the server takes is invalid: %v", err)
+	}
+	for _, c := range []string{"notice_create", "notice_replace"} {
+		if err := valid(c, `{"note":"n"}`); err == nil { // the title has no Default
+			t.Errorf("%s accepts a body with no title", c)
+		}
+	}
+	if c := f.send(t, "/notices", `{"note":"n"}`, bearerOf("person")...); c.Code != 400 {
+		t.Errorf("a create with no title: %d %s", c.Code, c.Body)
+	}
+}
+
+// A HookSet field is given by the module: a create that names it is refused and a replace that leaves it out keeps it, so no body schema
+// requires it.
+func TestTheBodySchemasDoNotRequireAHookSetField(t *testing.T) {
+	a, err := New([]Interface{Stamped{}}, append(allowAllSeed([]Interface{Stamped{}}), InMemory())...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { a.Close() })
+	c, doc := asUser(a, "", "GET", "/openapi.json", "")
+	if c != 200 {
+		t.Fatalf("%d %s", c, doc)
+	}
+	valid := bodyChecker(t, []byte(doc))
+	for _, s := range []string{"stamped_create", "stamped_replace"} {
+		if err := valid(s, `{"name":"x"}`); err != nil {
+			t.Errorf("%s refuses the body the server takes: %v", s, err)
+		}
+		if err := valid(s, `{}`); err == nil {
+			t.Errorf("%s accepts a body with no name", s)
+		}
+	}
+}

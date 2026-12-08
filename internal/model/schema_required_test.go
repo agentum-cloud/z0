@@ -36,3 +36,17 @@ func TestAMaskableFieldIsNeverRequiredInAnAnswer(t *testing.T) {
 		t.Errorf("CreateSchema requires %v, want [number pin]", got)
 	}
 }
+
+// The server fills a field with a Default and a HookSet field, so a body that leaves them out is a good one: neither body schema requires them.
+func TestABodyDoesNotRequireWhatTheServerFills(t *testing.T) {
+	r := Resource{Name: "order", Plural: "orders", Fields: []Field{
+		{Name: "number", Type: String},
+		{Name: "note", Type: String, Default: ""},
+		{Name: "serial", Type: String, HookSet: true},
+	}}
+	for name, s := range map[string]map[string]any{"ReplaceSchema": ReplaceSchema(r), "CreateSchema": CreateSchema(r)} {
+		if got := requiredOf(s); !slices.Equal(got, []string{"number"}) {
+			t.Errorf("%s requires %v, want [number]", name, got)
+		}
+	}
+}
