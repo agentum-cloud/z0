@@ -1,0 +1,127 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+// The layers of the web package (CONVENTIONS.md): sdk < logic < components < pages. A layer imports itself and the layers below it.
+// `lib` and `config` are the base under all of them and import nothing of ours; `app` and `main` assemble the page and nothing but `main`
+// imports them. `registry` is the one place that wires pages (it imports them by name, so a page is reached through it); `sdk`, `logic`,
+// `lib` and `config` never import it. Every file of `src` is in one of these places, so a new place is named here and in CONVENTIONS.md
+// before it is used.
+const TESTS = '\\.test\\.tsx?$|/__fixtures__/'
+const BASE = '^src/(lib/|locales/|config\\.ts$|i18n\\.ts$|router\\.ts$)'
+const PLACES = [BASE, '^src/(sdk|logic|components|shell|pages)/', '^src/(app|main|registry)\\.tsx?$', '^src/[^/]+\\.test\\.tsx?$', '^src/(index|theme)\\.css$']
+
+/** @type {import('dependency-cruiser').IConfiguration} */
+module.exports = {
+  forbidden: [
+    {
+      name: 'sdk-imports-nothing-of-ours',
+      comment: 'The SDK is the bottom layer: it imports no other folder of src.',
+      severity: 'error',
+      from: { path: '^src/sdk/', pathNot: TESTS },
+      to: { path: '^src/', pathNot: '^src/sdk/' },
+    },
+    {
+      name: 'transport-only-in-sdk',
+      comment: 'The HTTP client package is imported by the SDK alone: a second client elsewhere skips its base, headers and rules.',
+      severity: 'error',
+      from: { path: '^src/', pathNot: '^src/sdk/' },
+      to: { path: 'node_modules/openapi-fetch/' },
+    },
+    {
+      name: 'logic-imports-only-sdk',
+      severity: 'error',
+      from: { path: '^src/logic/', pathNot: TESTS },
+      to: { path: '^src/(components|pages)/' },
+    },
+    {
+      name: 'shell-is-above-the-components',
+      comment: 'The shell (menu, layouts) draws the pages and the components; none of them imports it. app.tsx mounts it.',
+      severity: 'error',
+      from: { path: '^src/(sdk|logic|components|lib)/', pathNot: TESTS },
+      to: { path: '^src/shell/' },
+    },
+    {
+      name: 'components-do-not-import-pages',
+      severity: 'error',
+      from: { path: '^src/components/', pathNot: TESTS },
+      to: { path: '^src/pages/' },
+    },
+    {
+      name: 'nothing-imports-pages',
+      comment: 'A page is reached by name through the registry, the one place that imports pages; the entry files assemble the app.',
+      severity: 'error',
+      from: { path: '^src/', pathNot: ['^src/pages/', '^src/(main|app|registry)\\.tsx?$'] },
+      to: { path: '^src/pages/' },
+    },
+    {
+      name: 'registry-is-above-the-base-and-the-logic',
+      comment: 'The registry imports pages, so what a page may not reach must not import the registry: sdk, logic, lib and config.',
+      severity: 'error',
+      from: { path: '^src/(sdk/|logic/|lib/|config\\.ts$)', pathNot: TESTS },
+      to: { path: '^src/registry\\.ts$' },
+    },
+    {
+      name: 'base-imports-nothing-of-ours',
+      comment: 'lib and config are under every layer: they import no other file of src.',
+      severity: 'error',
+      from: { path: BASE, pathNot: TESTS },
+      to: { path: '^src/', pathNot: BASE },
+    },
+    {
+      name: 'only-main-imports-app',
+      comment: 'app.tsx is the root component: main.tsx mounts it, nothing else reaches up to it.',
+      severity: 'error',
+      from: { path: '^src/', pathNot: ['^src/main\\.tsx$', TESTS] },
+      to: { path: '^src/app\\.tsx$' },
+    },
+    {
+      name: 'nothing-imports-main',
+      comment: 'main.tsx is the entry of the bundle.',
+      severity: 'error',
+      from: { path: '^src/' },
+      to: { path: '^src/main\\.tsx$' },
+    },
+    {
+      name: 'importer-is-in-a-place',
+      comment: 'Every file of src that imports is in a layer or one of the named places (PLACES).',
+      severity: 'error',
+      from: { path: '^src/', pathNot: PLACES },
+      to: {},
+    },
+    {
+      name: 'imported-file-is-in-a-place',
+      comment: 'Every file of src that is imported is in a layer or one of the named places (PLACES).',
+      severity: 'error',
+      from: { path: '^src/' },
+      to: { path: '^src/', pathNot: PLACES },
+    },
+    {
+      name: 'no-node-builtin-in-src',
+      comment: 'The bundle runs in a browser; only tests and fixtures read files.',
+      severity: 'error',
+      from: { path: '^src/', pathNot: TESTS },
+      to: { dependencyTypes: ['core'] },
+    },
+    {
+      name: 'no-dev-dependency-in-shipped-code',
+      severity: 'error',
+      from: { path: '^src/', pathNot: TESTS },
+      to: { dependencyTypes: ['npm-dev'] },
+    },
+    {
+      name: 'no-undeclared-package',
+      comment: 'Every package imported is in package.json.',
+      severity: 'error',
+      from: {},
+      to: { dependencyTypes: ['npm-no-pkg', 'npm-unknown'] },
+    },
+    { name: 'no-circular', severity: 'error', from: {}, to: { circular: true } },
+    { name: 'no-unresolvable', severity: 'error', from: {}, to: { couldNotResolve: true } },
+  ],
+  options: {
+    doNotFollow: { path: 'node_modules' },
+    tsPreCompilationDeps: true,
+    tsConfig: { fileName: 'tsconfig.json' },
+    enhancedResolveOptions: { exportsFields: ['exports'], conditionNames: ['import', 'require', 'node', 'default', 'types'] },
+  },
+}

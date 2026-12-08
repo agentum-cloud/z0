@@ -6,10 +6,12 @@ The only module of the UI that talks to the API. A screen never calls `fetch` an
 |---|---|
 | `__fixtures__/` | The documents the tests run on, recorded from the running service: `openapi.json` and `exchanges.json` (the orders example, by `go test -run TestTheUIFixtures` in `examples/orders`), `members.json` (a resource that declares every member, by `go test -run TestTheMembersOfFieldsAndControlsArePinned` in the root module), all written under `Z0_UI_FIXTURES=1`. `api.d.ts` is the types of `openapi.json` (`pnpm run types`), for the tests only: the library exports no types of any app. `replay.ts` plays the exchanges back. |
 | `transport.ts` | `createTransport({baseUrl, fetch?})`: where the API is (`/app/api` in the browser) and the injected `fetch`; every call goes out with `credentials: 'same-origin'` and `redirect: 'manual'`. `resolveHref` puts a document's `href` behind the base and refuses anything that is not a path of the service. |
-| `client.ts` | `createApiClient<paths>(transport)`: the typed client over the plain JSON (`openapi-fetch`). Paths, parameters and answers are checked by the compiler, against the `paths` the app generated from its own `/openapi.json`. |
-| `hypermedia.ts`, `documents.ts` | `createHypermedia(transport)`: `get`, `list` (follows `next`, stops at a page cap), `run(control, body, draft, {confirmed})`. The documents of `application/vnd.z0+json`: `Doc`, `Control`, `FieldDoc`, `searchHref`. |
+| `client.ts` | `createApiClient<paths>(transport, {onUnauthorized?})`: the typed client over the plain JSON (`openapi-fetch`). Paths, parameters and answers are checked by the compiler, against the `paths` the app generated from its own `/openapi.json`. `onUnauthorized` is called once for each answer that is the `unauthorized` case below (the same decision as the hypermedia client's), so the shell can send the person to the login. |
+| `hypermedia.ts`, `documents.ts` | `createHypermedia(transport, {onUnauthorized?})`: `get`, `list` (follows `next`, stops at a page cap), `run(control, body, draft, {confirmed})`; `onUnauthorized` is called when a call's result is `unauthorized`, whatever the call. The documents of `application/vnd.z0+json`: `Doc`, `Control`, `FieldDoc`, `searchHref`. |
 | `draft.ts` | `newDraft()`: one intended change and its `Idempotency-Key`. |
 | `result.ts`, `problem.ts` | What a call gives back and the problem it can be refused with. |
+
+When `onUnauthorized` is wired to `location.reload()`, it needs a loop guard: a navigation that is admitted while the API keeps answering 401 would otherwise reload the page forever.
 
 ## Rules
 
@@ -22,7 +24,8 @@ The only module of the UI that talks to the API. A screen never calls `fetch` an
   - `unauthorized` (any other 401, a redirect the SDK did not follow, a 200 page of HTML in front of the service): no session; the shell reloads to the login.
   - `problem`: every other refusal, and an answer that is no document of the service (`code` `unreadable`); branch on `problem.code`
     (`KNOWN_CODES` is a hint, a service may send others). `fields` holds the faults of the body by JSON Pointer, several for one field; `pointer('total')` is `/total`.
-  A success with no body (a 204) has `data` undefined, and `run` types it so.
+  A success with no body (a 204) has `data` undefined, and `run` types it so. The typed client answers the same cases the same way: a redirect or a
+  page of HTML becomes a 401 whose `error` is a problem with `code` `unreadable` (`response.status` 401), never a throw.
 - **Errors the SDK throws.** What the server never answers, so a bug or an offline browser, not a result: `ForeignHrefError` (an href that is not a path
   under the base), `DraftChangedError` (a draft sent twice with another body), `UnsupportedMethodError` (`run` of a control that is no POST, PUT,
   PATCH or DELETE), `HighImpactNotConfirmedError` (see High impact below), `RangeError` (`pages` is not a whole number from 1 to `MAX_PAGES`), and the

@@ -10,6 +10,12 @@ A module of its own (`github.com/agentum-cloud/z0/contrib/ui`) so that z0 core g
 | `Options()` | what the application gives `z0.New` next to the schemas: it names the scope `ui:theme` to the policy. |
 | `Seed()` | the first permission tables of both resources, for `z0.WithSeed`. A person or an agent that holds `ui:theme` creates and deletes a theme and writes the pointer (the theme in force cannot be deleted). |
 | `Scope` | the string `ui:theme`. |
+| `New(schemas, opts...)` | the `*UI` of an application: it checks the session, the prefix and the schemas and reads the embedded bundle (no I/O). |
+| `WithSession(s)`, `WithPrefix(p)` | the session of a browser (required) and the prefix of the pages (default `/app`). |
+| `WithLogout(href)` | the path of the application that a GET opens to sign out (identity's `/end_session`); the shell draws it as a plain link. None by default; `New` refuses a value that is not an absolute clean path of the application. |
+| `(*UI).Options()` | what the application gives `z0.New`: `z0.WithPages` at the prefix, `z0.WithPublic` for the files of the bundle under `/app-assets/`, and `Options()`. |
+
+The bundle is `dist/` (the build of `web/`, committed; `dist.hash` is the hash of its sources and `TestTheBundleIsTheBuildOfTheSources` fails when they moved on; `dist.sums` is the SHA-256 of each file, and `dist/THIRD-PARTY-NOTICES.txt`, written by the build from the lockfile, carries the licences of the code the bundle ships and is served at `/app-assets/THIRD-PARTY-NOTICES.txt`). The config of the page is `testdata/config.golden.json` on both sides. See [docs/ui.md](../../docs/ui.md), "The pages".
 
 | Package | What it holds |
 |---|---|

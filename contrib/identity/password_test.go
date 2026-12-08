@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -165,7 +166,12 @@ func TestHashRunsOutsideTransactions(t *testing.T) {
 			c, _, _ := post(m, path, "192.0.2.9:1", cr("ann@example.com", goodPassword))
 			done <- c
 		}()
-		time.Sleep(300 * time.Millisecond) // the request waits for a slot
+		// the request is at the wait for a slot: observed, not slept for (under load it may still be in an earlier statement)
+		for end := time.Now().Add(5 * time.Second); m.hash.waiting.Load() != 1; time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("%s: the request never reached the hash wait", name)
+			}
+		}
 		var open int
 		if err := m.pool.QueryRow(context.Background(), `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND state LIKE 'idle in transaction%'`).Scan(&open); err != nil {
 			t.Fatal(err)
@@ -224,13 +230,14 @@ func TestLoginAnswersAreAlike(t *testing.T) {
 		"bad email": cr("not an email", goodPassword),
 	}
 	var ref string
-	times := map[string]time.Duration{}
-	for _, name := range []string{"wrong", "unknown", "disabled", "no row", "bad email"} {
-		var total time.Duration
-		for i := 0; i < 3; i++ {
+	names := []string{"wrong", "unknown", "disabled", "no row", "bad email"}
+	const rounds = 9
+	samples := map[string][]time.Duration{}
+	for i := 0; i < rounds; i++ { // interleaved, so a slow moment of the machine is paid by every case alike
+		for _, name := range names {
 			start := time.Now()
 			c, body, _ := post(m, "/auth/login", fmt.Sprintf("192.0.2.%d:1", 10+i), cases[name])
-			total += time.Since(start)
+			samples[name] = append(samples[name], time.Since(start))
 			if c != 401 {
 				t.Fatalf("%s: %d %s", name, c, body)
 			}
@@ -241,13 +248,18 @@ func TestLoginAnswersAreAlike(t *testing.T) {
 				t.Errorf("%s: body %q differs from %q", name, body, ref)
 			}
 		}
-		times[name] = total / 3
 	}
-	// timing class: every case pays one argon2id (about 20 ms); a case that skips it takes under 2 ms. Within a factor of 3 of the wrong
-	// password is a generous bound that still fails when the dummy hash is missing.
-	for name, d := range times {
-		if d*3 < times["wrong"] || d > times["wrong"]*3 {
-			t.Errorf("%s took %v against %v for a wrong password", name, d, times["wrong"])
+	// timing class: every case pays one argon2id (about 20 ms); a case that skips it takes under 2 ms. The median of the samples, not their mean or
+	// one of them: a machine under load makes a few of the samples several times slower, and the median of nine ignores up to four of them. Within a
+	// factor of 3 of the wrong password is a generous bound that still fails when the dummy hash is missing.
+	median := func(name string) time.Duration {
+		s := slices.Clone(samples[name])
+		slices.Sort(s)
+		return s[len(s)/2]
+	}
+	for _, name := range names {
+		if d, w := median(name), median("wrong"); d*3 < w || d > w*3 {
+			t.Errorf("%s took %v (median of %d) against %v for a wrong password", name, d, rounds, w)
 		}
 	}
 }

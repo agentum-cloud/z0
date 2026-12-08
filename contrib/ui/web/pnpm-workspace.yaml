@@ -1,0 +1,15 @@
+# Copyright 2026 Agentum Cloud, LLC
+# SPDX-License-Identifier: Apache-2.0
+
+# pnpm settings of the package (it is no workspace of several packages). The supply chain, CONVENTIONS.md "Process":
+# - a version published less than three days ago is not resolved (a hijacked release is usually pulled within hours);
+# - no package runs an install script: the allow list is empty and a package that wants one fails the install;
+# - `pnpm add` writes an exact version.
+minimumReleaseAge: 4320
+onlyBuiltDependencies: []
+strictDepBuilds: true
+savePrefix: ''
+# an install that does not match the lockfile fails, and a run first checks the dependencies are installed;
+# the engine in package.json is enforced (no silently different node).
+verifyDepsBeforeRun: error
+engineStrict: true

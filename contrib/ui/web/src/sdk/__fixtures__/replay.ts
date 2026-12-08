@@ -29,6 +29,18 @@ export function exchange(name: string): Exchange {
   return e
 }
 
+/** The body of the recorded answer; the tests that read a body name an exchange that has one. */
+export function bodyOf(name: string): unknown {
+  const { body } = exchange(name).response
+  if (body === undefined) throw new Error(`the recorded exchange ${name} has no body`)
+  return body
+}
+
+/** The URL a fake `fetch` was asked for: a string, a URL or a Request. */
+export function urlOf(input: RequestInfo | URL): string {
+  return input instanceof Request ? input.url : String(input)
+}
+
 export const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
 export interface Seen {
@@ -44,7 +56,7 @@ export function replayFetch(baseUrl: string, names: readonly string[]): { fetch:
   const fetch: typeof globalThis.fetch = (input, init = {}) => {
     const next = queue.shift()
     if (next === undefined) throw new Error(`an unexpected call: ${String(input)}`)
-    const url = String(input)
+    const url = urlOf(input)
     const headers = new Headers(init.headers)
     seen.push({ url, init, headers })
     expect(url).toBe(baseUrl + next.request.path)

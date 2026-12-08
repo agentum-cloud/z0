@@ -6,6 +6,7 @@ package z0
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -30,8 +31,18 @@ func (Dossier) Fields() []Field {
 		Int("seq").Generated(),
 		String("token").MaxLen(40).Secret().Optional(),
 		String("note").MaxLen(50).Optional(),
+		Bool("urgent").Optional(),
+		Time("due_at").Optional(),
 	}
 }
+
+// Edges gives the dossier a Ref field (`owner_id`, whose `options` are a list and the member that is the value).
+func (Dossier) Edges() []Edge { return []Edge{To("owner", DossierOwner{}).Optional()} }
+
+// DossierOwner is what a dossier names.
+type DossierOwner struct{ Schema }
+
+func (DossierOwner) Fields() []Field { return []Field{String("name").Title()} }
 
 func (Dossier) Moves() []Move {
 	return []Move{
@@ -102,7 +113,7 @@ func TestTheMembersOfFieldsAndControlsArePinned(t *testing.T) {
 		wRow("edit", "allow", patchA, `["qty","price","note"]`),
 		wRow("rest", "allow", `["update","delete","restore","pay","void"]`, ""),
 	}, ",") + `]}}]`
-	_, ts := memoryApp(t, []Interface{Dossier{}}, WithSeed([]byte(seed)))
+	_, ts := memoryApp(t, []Interface{Dossier{}, DossierOwner{}}, WithSeed([]byte(seed)))
 	code, _, out := hdo(t, "POST", ts.URL+"/dossiers", `{"name":"A","code":"c1","price":"12.50"}`)
 	if code != 201 {
 		t.Fatalf("create: %d %s", code, out)
@@ -176,14 +187,40 @@ func TestTheMembersOfFieldsAndControlsArePinned(t *testing.T) {
 	if !slices.Equal(got.ControlMembers, want.ControlMembers) {
 		t.Errorf("the members of a control are %q, the file holds %q", got.ControlMembers, want.ControlMembers)
 	}
+	// The two documents are compared whole, values included: a member the server writes with another value than the file holds (a flag, a
+	// type, a media type) leaves the file stale, and the tests of the client would still pass on it.
 	for name, pair := range map[string][2]any{"record": {got.Record, want.Record}, "collection": {got.Collection, want.Collection}} {
+		now, was := indented(t, pair[0]), indented(t, pair[1])
+		if now == was {
+			continue
+		}
 		a, b := map[string]bool{}, map[string]bool{}
 		keyPaths(pair[0], "", a)
 		keyPaths(pair[1], "", b)
-		if !maps.Equal(a, b) {
-			t.Errorf("the keys of the %s document differ from the file: now only %q, file only %q", name, onlyIn(a, b), onlyIn(b, a))
+		t.Errorf("the %s document differs from the file (%s); keys now only %q, file only %q: run Z0_UI_FIXTURES=1 go test -run TestTheMembersOfFieldsAndControlsArePinned . here, then the web tests",
+			name, firstDifference(now, was), onlyIn(a, b), onlyIn(b, a))
+	}
+}
+
+// indented is v as JSON, one member to a line, the keys of every object in order.
+func indented(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.MarshalIndent(v, "", " ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// firstDifference names the first line of two texts that differ.
+func firstDifference(now, was string) string {
+	a, b := strings.Split(now, "\n"), strings.Split(was, "\n")
+	for i := range min(len(a), len(b)) {
+		if a[i] != b[i] {
+			return fmt.Sprintf("line %d: now %s, file %s", i+1, strings.TrimSpace(a[i]), strings.TrimSpace(b[i]))
 		}
 	}
+	return "one is longer than the other"
 }
 
 // onlyIn lists the paths of a that b lacks.

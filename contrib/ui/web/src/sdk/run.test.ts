@@ -6,6 +6,7 @@ import {
   type Control,
   type WriteMethod,
   DraftChangedError,
+  ForeignHrefError,
   HighImpactNotConfirmedError,
   MAX_PAGES,
   UnsupportedMethodError,
@@ -15,7 +16,7 @@ import {
   newDraft,
   searchHref,
 } from './index'
-import { UUID_V4, replayFetch } from './__fixtures__/replay'
+import { UUID_V4, replayFetch, urlOf } from './__fixtures__/replay'
 
 // What `run` and `list` hold the screens to: the SDK is the one chokepoint of every screen, an AI-written one included.
 
@@ -26,7 +27,7 @@ const VND = { 'Content-Type': 'application/vnd.z0+json' }
 function service(answer: (n: number) => Response) {
   const seen: { url: string; init: RequestInit; headers: Headers }[] = []
   const fetch: typeof globalThis.fetch = (input, init = {}) => {
-    seen.push({ url: String(input), init, headers: new Headers(init.headers) })
+    seen.push({ url: urlOf(input), init, headers: new Headers(init.headers) })
     return Promise.resolve(answer(seen.length))
   }
   return { hm: createHypermedia(createTransport({ baseUrl: BASE, fetch })), seen }
@@ -52,11 +53,29 @@ describe('a high-impact control', () => {
   })
 })
 
+describe('a run that is refused before it is sent', () => {
+  it('binds no draft: the right request afterwards is not a changed request', async () => {
+    const { hm, seen } = service(ok)
+    const draft = newDraft()
+    await expect(hm.run({ method: 'POST', href: '//evil.test/x' }, { a: 1 }, draft)).rejects.toBeInstanceOf(ForeignHrefError)
+    expect((await hm.run({ method: 'POST', href: '/orders' }, { a: 2 }, draft)).ok).toBe(true)
+    expect(seen).toHaveLength(1)
+  })
+
+  it('binds no draft for a high-impact control that was not confirmed', async () => {
+    const { hm, seen } = service(ok)
+    const draft = newDraft()
+    await expect(hm.run({ method: 'POST', href: '/orders/1/pay', high_impact: true }, { a: 1 }, draft)).rejects.toBeInstanceOf(HighImpactNotConfirmedError)
+    expect((await hm.run({ method: 'POST', href: '/orders/1/pay', high_impact: true }, { a: 2 }, draft, { confirmed: true })).ok).toBe(true)
+    expect(seen).toHaveLength(1)
+  })
+})
+
 describe('the method of a control', () => {
   it('must be a write, checked at run time', async () => {
     const { hm, seen } = service(ok)
     for (const method of ['GET', 'TRACE', 'CONNECT', 'post', '']) {
-      const loose: Control<WriteMethod> = JSON.parse(JSON.stringify({ method, href: '/orders/1' })) // a document the types did not see
+      const loose = JSON.parse(JSON.stringify({ method, href: '/orders/1' })) as Control<WriteMethod> // a document the types did not see
       await expect(hm.run(loose, undefined, newDraft()), method).rejects.toBeInstanceOf(UnsupportedMethodError)
     }
     expect(seen).toHaveLength(0)

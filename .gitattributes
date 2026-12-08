@@ -1,0 +1,7 @@
+# The sources of the app interface and its bundle are read byte for byte: contrib/ui/dist.hash is the hash of the sources, and the bundle is
+# embedded as it is. No checkout converts a line ending in them (a Windows checkout with core.autocrlf would otherwise fail the Go test on a
+# clean tree and write another bundle).
+/contrib/ui/web/** -text
+/contrib/ui/dist/** -text
+/contrib/ui/dist.hash -text
+/contrib/ui/dist.sums -text

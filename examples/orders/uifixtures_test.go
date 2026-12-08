@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -148,55 +149,39 @@ func indent(t *testing.T, raw []byte) []byte {
 
 var (
 	idPattern     = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
-	cursorPattern = regexp.MustCompile(`cursor=[^&"]*`)
+	timePattern   = regexp.MustCompile(`\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)`)
+	cursorPattern = regexp.MustCompile(`cursor=[^&"\\]*`)
 )
 
-// shape is what an exchange keeps from one recording to the next: its request with ids and cursors masked, its status, the names of the
-// headers it answers, the codes in its body and every path of keys of its body. Ids, times, cursors and versions are not in it.
-type shape struct {
-	Method  string   `json:"method"`
-	Path    string   `json:"path"`
-	Status  int      `json:"status"`
-	Headers []string `json:"headers"`
-	Codes   []string `json:"codes"`
-	Keys    []string `json:"keys"`
+// masked is one exchange as indented JSON, the keys of every object in order, with what changes from one recording to the next replaced:
+// the cursors, then the ids (of a record, of a Location) and the times. Every other value is kept, so a status, a header value (the ETag is
+// the version, which a recording repeats), a media type, a flag or a type that changes is a difference. The recorder keeps no Date header.
+func masked(t *testing.T, ex exchange) string {
+	t.Helper()
+	raw, err := json.Marshal(ex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v any
+	if err := json.Unmarshal(raw, &v); err != nil { // the bodies become values, so their escaping and key order are not compared
+		t.Fatal(err)
+	}
+	if raw, err = json.MarshalIndent(v, "", " "); err != nil {
+		t.Fatal(err)
+	}
+	s := cursorPattern.ReplaceAllString(string(raw), "cursor=<cursor>")
+	return timePattern.ReplaceAllString(idPattern.ReplaceAllString(s, "<id>"), "<time>")
 }
 
-func shapeOf(t *testing.T, ex exchange) shape {
-	t.Helper()
-	s := shape{Method: ex.Request.Method, Status: ex.Response.Status, Headers: []string{}, Codes: []string{}, Keys: []string{}}
-	s.Path = cursorPattern.ReplaceAllString(idPattern.ReplaceAllString(ex.Request.Path, "<id>"), "cursor=<cursor>")
-	for h := range ex.Response.Headers {
-		s.Headers = append(s.Headers, h)
-	}
-	if len(ex.Response.Body) > 0 {
-		var body any
-		if err := json.Unmarshal(ex.Response.Body, &body); err != nil {
-			t.Fatalf("an answer that is not JSON: %v: %s", err, ex.Response.Body)
+// firstDifference names the first line of two texts that differ.
+func firstDifference(now, was string) string {
+	a, b := strings.Split(now, "\n"), strings.Split(was, "\n")
+	for i := range min(len(a), len(b)) {
+		if a[i] != b[i] {
+			return "line " + strconv.Itoa(i+1) + ": now " + strings.TrimSpace(a[i]) + ", file " + strings.TrimSpace(b[i])
 		}
-		keys, codes := map[string]bool{}, map[string]bool{}
-		var walk func(v any, path string)
-		walk = func(v any, path string) {
-			switch x := v.(type) {
-			case map[string]any:
-				for k, y := range x {
-					keys[path+"."+k] = true
-					if c, ok := y.(string); ok && k == "code" {
-						codes[c] = true
-					}
-					walk(y, path+"."+k)
-				}
-			case []any:
-				for _, y := range x {
-					walk(y, path+"[]")
-				}
-			}
-		}
-		walk(body, "")
-		s.Keys, s.Codes = slices.Sorted(maps.Keys(keys)), slices.Sorted(maps.Keys(codes))
 	}
-	slices.Sort(s.Headers)
-	return s
+	return "one is longer than the other"
 }
 
 // TestTheUIFixturesAreTheAnswersOfThisApp keeps contrib/ui/web/src/sdk/__fixtures__ true. The app is run and every exchange recorded in
@@ -309,9 +294,8 @@ func TestTheUIFixturesAreTheAnswersOfThisApp(t *testing.T) {
 			t.Errorf("exchange %s: this app answers it, exchanges.json has none: run Z0_UI_FIXTURES=1 go test -run TestTheUIFixtures . here", name)
 			continue
 		}
-		got, was := shapeOf(t, r.out[name]), shapeOf(t, want)
-		if g, w := mustJSON(t, got), mustJSON(t, was); g != w {
-			t.Errorf("exchange %s: the app now answers\n%s\nexchanges.json holds\n%s\nrun Z0_UI_FIXTURES=1 go test -run TestTheUIFixtures . here, then the web tests", name, g, w)
+		if now, was := masked(t, r.out[name]), masked(t, want); now != was {
+			t.Errorf("exchange %s differs from exchanges.json (%s): run Z0_UI_FIXTURES=1 go test -run TestTheUIFixtures . here, then the web tests", name, firstDifference(now, was))
 		}
 	}
 	for name := range committed {
@@ -319,13 +303,4 @@ func TestTheUIFixturesAreTheAnswersOfThisApp(t *testing.T) {
 			t.Errorf("exchange %s is in exchanges.json and this test no longer makes it", name)
 		}
 	}
-}
-
-func mustJSON(t *testing.T, v any) string {
-	t.Helper()
-	b, err := json.Marshal(v)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(b)
 }

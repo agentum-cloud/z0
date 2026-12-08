@@ -316,6 +316,7 @@ func TestWritableFailClosed(t *testing.T) {
 // 401 that carries the step-up).
 func TestWritableWithNoVerdict(t *testing.T) {
 	onBothStores(t, func(t *testing.T, mk appMaker) {
+		t.Cleanup(func() { decide.Assembled = nil }) // the postgres half is skipped inside wApp, before the reset below: the hook must not outlive the subtest
 		decide.Assembled = func(j *decide.Judge) {
 			j.Around = func(_ string, rule model.Rule) model.Rule {
 				return func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {

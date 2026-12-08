@@ -4,7 +4,7 @@
 import { describe, expect, expectTypeOf, it } from 'vitest'
 import { type Control, type WriteMethod, DraftChangedError, createHypermedia, createTransport, fieldProblems, link, newDraft, pointer } from './index'
 import type { components } from './__fixtures__/api'
-import { UUID_V4, exchange, replayFetch } from './__fixtures__/replay'
+import { UUID_V4, bodyOf, exchange, replayFetch, urlOf } from './__fixtures__/replay'
 
 type Order = components['schemas']['order']
 
@@ -17,7 +17,7 @@ function client(...names: string[]) {
 
 /** The recorded record's control of this name: the document the client would be holding. */
 function controlOf(exchangeName: string, control: string): Control<WriteMethod> {
-  const c = (exchange(exchangeName).response.body as { _controls: Record<string, Control> })._controls[control]
+  const c = (bodyOf(exchangeName) as { _controls: Record<string, Control> })._controls[control]
   if (c === undefined || c.method === 'GET') throw new Error(`no write control ${control} in ${exchangeName}`)
   return c
 }
@@ -94,7 +94,7 @@ describe('run', () => {
 
   it('sends a delete with no body and no content type', async () => {
     const fetch: typeof globalThis.fetch = (input, init) => {
-      expect(String(input)).toBe(BASE + '/orders/1')
+      expect(urlOf(input)).toBe(BASE + '/orders/1')
       expect(init?.method).toBe('DELETE')
       expect(init?.body).toBeUndefined()
       const h = new Headers(init?.headers)
@@ -158,7 +158,7 @@ describe('run', () => {
     const r = await hm.run<Order>({ method: 'POST', href: '/orders', type: 'application/json' }, body, newDraft())
     if (!r.ok) throw new Error('create failed')
     expect(r.status).toBe(201)
-    expect(r.location).toBe(`/orders/${r.data?.id}`)
+    expect(r.location).toBe(`/orders/${r.data?.id ?? ''}`)
   })
 })
 

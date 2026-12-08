@@ -1,0 +1,11 @@
+{
+  "path": ["src", "eslint-rules"],
+  "pattern": "**/*.{ts,tsx,js}",
+  "ignore": ["**/*.test.*", "**/__fixtures__/**", "**/fixtures/**"],
+  "minLines": 6,
+  "minTokens": 60,
+  "threshold": 0,
+  "reporters": ["console"],
+  "gitignore": true,
+  "silent": true
+}

@@ -1,0 +1,12 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": ["src/main.tsx", "src/sdk/index.ts", "src/**/*.test.{ts,tsx}", "eslint-rules/index.js", "eslint-rules/*.test.js"],
+  "project": ["src/**/*.{ts,tsx,css}", "eslint-rules/*.js"],
+  "ignoreExportsUsedInFile": { "interface": true, "type": true },
+  "ignoreDependencies": [
+    "@radix-ui/react-popover",
+    "@radix-ui/react-slot",
+    "class-variance-authority",
+    "lucide-react"
+  ]
+}

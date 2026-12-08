@@ -6,7 +6,7 @@ import openapiTS, { COMMENT_HEADER, astToString } from 'openapi-typescript'
 import { describe, expect, expectTypeOf, it } from 'vitest'
 import { createApiClient, createTransport, parseChallenge, searchHref } from './index'
 import type { components, paths } from './__fixtures__/api'
-import { exchange } from './__fixtures__/replay'
+import { bodyOf, exchange } from './__fixtures__/replay'
 
 type Schemas = components['schemas']
 
@@ -38,7 +38,7 @@ describe('the generated types', () => {
 describe('the typed client', () => {
   it('reads a record by its path parameters through the injected fetch, same-origin', async () => {
     const recorded = exchange('record')
-    const id = (recorded.response.body as { id: string }).id
+    const id = (bodyOf('record') as { id: string }).id
     let seen: Request | undefined
     const fetch: typeof globalThis.fetch = (input) => {
       seen = input as Request

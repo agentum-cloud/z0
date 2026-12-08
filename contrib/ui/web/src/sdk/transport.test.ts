@@ -27,6 +27,10 @@ const refused = [
   '/a\u0000b',
   '/a\u007fb',
   '/a\u001fb',
+  // An empty segment: the service's mux answers it with a clean-path 307, which the client would take for a sign-in.
+  '/orders//1',
+  '/orders//',
+  '/a//b?x=1',
 ]
 
 describe('hrefs', () => {
