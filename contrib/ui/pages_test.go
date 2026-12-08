@@ -4,6 +4,7 @@
 package ui_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -247,6 +248,36 @@ func TestTheAPIOfThePageAnswersThroughTheSessionAndRefusesWithout(t *testing.T) 
 	// the API is the person's own: what the session may not do is refused as the API refuses it
 	if a := s.do("DELETE", "/app/api/ui_themes/none", signedIn, fetch); a.status == 200 || a.status == 204 {
 		t.Errorf("DELETE of a theme that is not there = %d", a.status)
+	}
+}
+
+// Who may hold the cookie is the whole business of the session's Verify (z0.WithPages trusts it): this module adds no check of its own. A
+// verifier that admits every token the API admits lets a service's or an agent's token open the page as a cookie; one that admits browser-session
+// tokens only (the identity module's) refuses them.
+func TestTheCookieAdmitsWhatTheVerifierOfTheSessionAdmitsAndNothingMore(t *testing.T) {
+	browserOnly := func(ctx context.Context, tok string) (z0.Principal, error) {
+		p, err := verify(ctx, tok)
+		if err == nil && p.Kind != z0.KindPerson {
+			return z0.Principal{}, z0.ErrInvalidToken
+		}
+		return p, err
+	}
+	open := newSite(t) // its session verifier is the bearer verifier of the test: it admits a service and an agent
+	closed := newSite(t, ui.WithSession(z0.Session{Cookie: "__Host-z0_session", Verify: browserOnly, Login: "/login"}))
+	for _, kind := range []string{"service", "agent"} {
+		cookie := "__Host-z0_session=" + kind
+		if a := open.do("GET", "/app", cookie, navigation); a.status != 200 {
+			t.Errorf("a verifier that admits a %s: GET /app = %d; want 200 (the verifier is the only gate)", kind, a.status)
+		}
+		if a := closed.do("GET", "/app", cookie, navigation); a.status != 303 {
+			t.Errorf("a browser-only verifier: GET /app with a %s cookie = %d; want 303 to the login", kind, a.status)
+		}
+		if a := closed.do("GET", "/app/api/ui_themes", cookie, fetch); a.status != 401 {
+			t.Errorf("a browser-only verifier: the API with a %s cookie = %d; want 401", kind, a.status)
+		}
+	}
+	if a := closed.do("GET", "/app", signedIn, navigation); a.status != 200 {
+		t.Errorf("a browser-only verifier: a person's cookie = %d; want 200", a.status)
 	}
 }
 
