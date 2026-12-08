@@ -66,7 +66,11 @@ These rules have no check in the gate; the reviewer reads them, and a defect fou
 - English only in code, comments and messages;
 - no cast written to silence the compiler (the strict flags catch some, not all);
 - a colour literal in a `.css` file (`no-colour-literal` reads TypeScript strings only);
-- a user-visible string outside JSX (`document.title = '...'`, a toast message).
+- a user-visible string outside JSX (`document.title = '...'`, a toast message);
+- a rule config comment that turns a rule off, above all `/* eslint z0/disable-needs-reason: off, z0/no-web-storage: off */`, which the
+  rule that checks directives cannot see once it is off: the reviewer reads every `/* eslint ... */` comment of the diff;
+- a deliberate cast or alias that hides a global from the rules: `(window.opener as Window).localStorage`, `window.Function`,
+  `const g = globalThis; g.Function`, and `createElement('div', { style })` built from a props object held in a variable.
 The gate does check: the layers, unused files, exports and dependencies, strict types, the literal strings of JSX and its listed
 attributes, `eval`, `forwardRef` and an index as a list key, the `z0` rules above and copy-paste.
 
