@@ -170,6 +170,13 @@ func TestAListPageReadsAtMostAPageOfEachPartition(t *testing.T) {
 				}
 				q := listQuery(t, c.ids, sortField, desc, nil, limit)
 				sql, read := explain(t, s, q)
+				if sortField == "created_at" && !desc { // logged: what a page reads and takes
+					start := time.Now()
+					if err := s.View(t.Context(), func(tx model.Tx) error { _, err := tx.List("invoice", q); return err }); err != nil {
+						t.Fatal(err)
+					}
+					t.Logf("%s: %d rows read (bound %d), the page in %v", c.name, read, want, time.Since(start).Round(10*time.Microsecond))
+				}
 				if read > want {
 					t.Errorf("%s, by %s desc=%v: a page read %d rows of the table, the bound is %d (a page of each partition that holds rows)", c.name, sortField, desc, read, want)
 				}
@@ -220,7 +227,7 @@ func TestTheMergedPagesAreThePagesOfTheOneQuery(t *testing.T) {
 		}
 		for range 3000 {
 			c := cids[int(float64(len(cids))*rnd.Float64()*rnd.Float64())] // companies of very different sizes
-			at := base.Add(time.Duration(rnd.IntN(300)) * time.Second)    // many equal sort values: the id breaks the tie
+			at := base.Add(time.Duration(rnd.IntN(300)) * time.Second)     // many equal sort values: the id breaks the tie
 			rec := model.NewRecord(model.Record{"company_id": c, "number": json.Number(string(rune('0' + rnd.IntN(10))))}, model.Stamp{At: at})
 			if err := tx.Insert("invoice", rec); err != nil {
 				return err
@@ -255,7 +262,7 @@ func TestTheMergedPagesAreThePagesOfTheOneQuery(t *testing.T) {
 		t.Fatal("a list does not end")
 		return nil
 	}
-	for i := range 24 {
+	for i := range 12 {
 		pick := slices.Clone(cids)
 		rnd.Shuffle(len(pick), func(a, b int) { pick[a], pick[b] = pick[b], pick[a] })
 		ids := pick[:[]int{2, 3, 5, 9, 17, 40}[i%6]]

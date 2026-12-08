@@ -114,6 +114,8 @@ CREATE INDEX "invoices_updated_at_id_idx" ON "invoices" ("updated_at", "id") WHE
 
 CREATE INDEX "invoices_firm_id_created_at_id_idx" ON "invoices" ("firm_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
+CREATE INDEX "invoices_firm_id_updated_at_id_idx" ON "invoices" ("firm_id", "updated_at", "id") WHERE (deleted_at IS NULL);
+
 CREATE UNIQUE INDEX "invoices_firm_id_id_key" ON "invoices" ("firm_id", "id");
 
 CREATE TABLE "lines" (
@@ -143,6 +145,8 @@ CREATE INDEX "lines_invoice_id_created_at_id_idx" ON "lines" ("invoice_id", "cre
 
 CREATE INDEX "lines_firm_id_created_at_id_idx" ON "lines" ("firm_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
+CREATE INDEX "lines_firm_id_updated_at_id_idx" ON "lines" ("firm_id", "updated_at", "id") WHERE (deleted_at IS NULL);
+
 CREATE UNIQUE INDEX "lines_firm_id_id_key" ON "lines" ("firm_id", "id");
 
 CREATE TABLE "entries" (
@@ -171,6 +175,8 @@ CREATE INDEX "entries_updated_at_id_idx" ON "entries" ("updated_at", "id") WHERE
 CREATE INDEX "entries_line_id_created_at_id_idx" ON "entries" ("line_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "entries_firm_id_created_at_id_idx" ON "entries" ("firm_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "entries_firm_id_updated_at_id_idx" ON "entries" ("firm_id", "updated_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE UNIQUE INDEX "entries_firm_id_id_key" ON "entries" ("firm_id", "id");
 
@@ -237,6 +243,8 @@ CREATE INDEX "credits_partner_id_created_at_id_idx" ON "credits" ("partner_id", 
 CREATE INDEX "credits_currency_id_created_at_id_idx" ON "credits" ("currency_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "credits_firm_id_created_at_id_idx" ON "credits" ("firm_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "credits_firm_id_updated_at_id_idx" ON "credits" ("firm_id", "updated_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE TABLE "decisions" (
   "id" uuid NOT NULL,
@@ -521,6 +529,8 @@ CREATE INDEX "notes_entry_id_created_at_id_idx" ON "notes" ("entry_id", "created
 
 CREATE INDEX "notes_firm_id_created_at_id_idx" ON "notes" ("firm_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
+CREATE INDEX "notes_firm_id_updated_at_id_idx" ON "notes" ("firm_id", "updated_at", "id") WHERE (deleted_at IS NULL);
+
 CREATE UNIQUE INDEX "notes_firm_id_id_key" ON "notes" ("firm_id", "id");
 
 CREATE TABLE "marks" (
@@ -550,6 +560,8 @@ CREATE INDEX "marks_note_id_created_at_id_idx" ON "marks" ("note_id", "created_a
 
 CREATE INDEX "marks_firm_id_created_at_id_idx" ON "marks" ("firm_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
+CREATE INDEX "marks_firm_id_updated_at_id_idx" ON "marks" ("firm_id", "updated_at", "id") WHERE (deleted_at IS NULL);
+
 CREATE TABLE "receipts" (
   "id" uuid NOT NULL,
   "version" bigint NOT NULL,
@@ -578,6 +590,8 @@ CREATE INDEX "receipts_updated_at_id_idx" ON "receipts" ("updated_at", "id") WHE
 CREATE INDEX "receipts_invoice_id_created_at_id_idx" ON "receipts" ("invoice_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "receipts_firm_id_created_at_id_idx" ON "receipts" ("firm_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "receipts_firm_id_updated_at_id_idx" ON "receipts" ("firm_id", "updated_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE TABLE "regions" (
   "id" uuid NOT NULL,
@@ -682,6 +696,8 @@ CREATE INDEX "shipments_updated_at_id_idx" ON "shipments" ("updated_at", "id") W
 CREATE INDEX "shipments_region_id_created_at_id_idx" ON "shipments" ("region_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "shipments_firm_id_created_at_id_idx" ON "shipments" ("firm_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "shipments_firm_id_updated_at_id_idx" ON "shipments" ("firm_id", "updated_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE TABLE "z0_file_chunks" (
   "file_id" uuid NOT NULL,

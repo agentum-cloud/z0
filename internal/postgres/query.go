@@ -182,7 +182,7 @@ func arrayBind(t *table, f model.Where, vals []any) (bind any, typ string, fits 
 }
 
 // partitionAlias names the partitions of the list in the merge of a list page; no table or column is named so.
-const partitionAlias = "z0_p"
+const partitionAlias = `"the list"`
 
 // partitionList is a list page of a partitioned resource that is read one partition at a time: the distinct ids of the list of the request,
 // and the filters of the query without it.
