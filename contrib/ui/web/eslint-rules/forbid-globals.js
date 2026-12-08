@@ -101,7 +101,9 @@ export function forbidGlobals(names, messageId) {
         // Unresolved names, and the globals the parser or the config declares (they have no definition in the file).
         const declared = [...globalScope.set.values()].filter((variable) => variable.defs.length === 0)
         for (const reference of [...globalScope.through, ...declared.flatMap((variable) => variable.references)]) {
-          if (forbidden.has(reference.identifier.name)) report(reference.identifier)
+          // A name in a type (`WebSocket | null`, `typeof fetch`) reaches nothing.
+          const typeOnly = reference.isTypeReference || reference.identifier.parent?.type === 'TSTypeQuery'
+          if (forbidden.has(reference.identifier.name) && !typeOnly) report(reference.identifier)
         }
       },
       MemberExpression(node) {

@@ -17,6 +17,10 @@ tester().run('no-raw-network', rule, {
     { code: 'const self = { fetch: 1 }; self.fetch', filename: 'a.ts' }, // a name the file declares is not the global object
     { code: 'const { fetch } = sdk; fetch("/a")', filename: 'a.ts' },
     { code: 'const { onLine } = navigator', filename: 'a.ts' },
+    // A name in a type reaches nothing.
+    { code: 'export type Socket = WebSocket | null', filename: 'a.ts' },
+    { code: 'const fake = vi.fn<typeof fetch>()', filename: 'a.ts' },
+    { code: 'let x: XMLHttpRequest | undefined', filename: 'a.ts' },
   ],
   invalid: [
     { code: 'fetch("/a")', filename: 'a.ts', languageOptions: { globals }, errors: at(1) },

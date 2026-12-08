@@ -3,7 +3,10 @@
 
 import { hasKey, staticName } from './ast.js'
 
-const SINKS = new Set(['innerHTML', 'outerHTML', 'insertAdjacentHTML', 'setHTMLUnsafe', 'parseHTMLUnsafe', 'createContextualFragment', 'parseFromString'])
+// A member that is a sink when it is written (`el.innerHTML = x`); reading it (`expect(el.innerHTML)`) parses nothing.
+const SETTERS = new Set(['innerHTML', 'outerHTML'])
+// A member that is a sink whenever it is named: a method that parses its argument.
+const PARSERS = new Set(['insertAdjacentHTML', 'setHTMLUnsafe', 'parseHTMLUnsafe', 'createContextualFragment', 'parseFromString'])
 
 /**
  * Markup is built by React from values; a string is never parsed as HTML. The attribute is refused by name and, in an object (a spread, a
@@ -27,7 +30,9 @@ export default {
     },
     MemberExpression(node) {
       const name = staticName(node.property, node.computed)
-      if (name !== undefined && SINKS.has(name)) context.report({ node, messageId: 'html' })
+      if (name === undefined) return
+      const written = node.parent.type === 'AssignmentExpression' && node.parent.left === node
+      if (PARSERS.has(name) || (written && SETTERS.has(name))) context.report({ node, messageId: 'html' })
     },
   }),
 }

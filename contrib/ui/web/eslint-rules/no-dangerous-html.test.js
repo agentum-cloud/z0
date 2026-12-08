@@ -13,6 +13,10 @@ tester().run('no-dangerous-html', rule, {
     { code: 'const html = 1; use(html)', filename: 'a.tsx' },
     { code: 'const a = { html: { text: 1 } }', filename: 'a.tsx' },
     { code: 'el["textContent"] = text', filename: 'a.tsx' },
+    // Reading markup parses nothing.
+    { code: 'expect(container.innerHTML).toContain("A")', filename: 'a.tsx' },
+    { code: 'const h = el["outerHTML"]', filename: 'a.tsx' },
+    { code: 'const { innerHTML } = el', filename: 'a.tsx' },
     { code: 'const a = <div {...{ className: "p-2" }} />', filename: 'a.tsx' },
   ],
   invalid: [

@@ -15,12 +15,19 @@ export default {
     messages: { style: 'Use a Tailwind class or a token (cn(...)), not the style attribute.' },
     schema: [],
   },
-  create: (context) => ({
-    JSXAttribute(node) {
-      if (node.name.name === 'style') context.report({ node, messageId: 'style' })
-    },
-    JSXSpreadAttribute(node) {
-      if (node.argument.type === 'ObjectExpression' && hasKey(node.argument, 'style')) context.report({ node, messageId: 'style' })
-    },
-  }),
+  create: (context) => {
+    // `style` is the DOM's attribute on an element a browser knows (`<div>`); on a component (`<Panel style="card">`) it is the component's
+    // own prop, and TypeScript types it. A component that renders a name in a variable (`<Comp>`) is still refused when it is given a style
+    // object, the one thing no component prop is called `style` for.
+    const dom = (element) => element.name.type !== 'JSXMemberExpression' && /^[a-z]/.test(element.name.name?.name ?? element.name.name)
+    return {
+      JSXAttribute(node) {
+        if (node.name.name !== 'style') return
+        if (dom(node.parent) || node.value?.expression?.type === 'ObjectExpression') context.report({ node, messageId: 'style' })
+      },
+      JSXSpreadAttribute(node) {
+        if (node.argument.type === 'ObjectExpression' && hasKey(node.argument, 'style')) context.report({ node, messageId: 'style' })
+      },
+    }
+  },
 }
