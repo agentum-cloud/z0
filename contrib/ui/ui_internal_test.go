@@ -1,0 +1,181 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package ui
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"github.com/agentum-cloud/z0"
+)
+
+func session() z0.Session {
+	return z0.Session{
+		Cookie: "__Host-z0_session",
+		Verify: func(context.Context, string) (z0.Principal, error) { return z0.Principal{}, z0.ErrInvalidToken },
+		Login:  "/login",
+	}
+}
+
+func asValue(t *testing.T, b []byte) any {
+	t.Helper()
+	var v any
+	if err := json.Unmarshal(b, &v); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+// The shape of the page config is pinned twice: this file is read by the TypeScript side too (web/src/config.test.ts, `satisfies UIConfig`),
+// so a field one side adds or drops fails a gate on the other. Here the file is read into the Go types, refusing a member they do not have,
+// and written back: it must be the same document.
+func TestTheGoConfigIsTheGoldenFile(t *testing.T) {
+	golden, err := os.ReadFile("testdata/config.golden.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c config
+	dec := json.NewDecoder(bytes.NewReader(golden))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&c); err != nil {
+		t.Fatalf("the golden config has a member the Go side does not: %v", err)
+	}
+	again, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(asValue(t, again), asValue(t, golden)) {
+		t.Fatalf("the Go side writes a different document from the golden file:\n%s\n%s", again, golden)
+	}
+}
+
+func TestAnApplicationThatDeclaresNothingGetsOneEntryPerResourceAndNeverANull(t *testing.T) {
+	u, err := New([]z0.Interface{UITheme{}, UIAppearance{}}, WithSession(session()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(u.config, []byte("null")) {
+		t.Fatalf("the config holds a null: %s", u.config)
+	}
+	var c config
+	if err := json.Unmarshal(u.config, &c); err != nil {
+		t.Fatal(err)
+	}
+	want := resourceConfig{Columns: []string{}, Groups: []groupConfig{}, Lines: []linesConfig{}, Widgets: map[string]string{}}
+	if c.Version != 1 || c.Prefix != "/app" || c.API != "/app/api" || !reflect.DeepEqual(c.Resources, map[string]resourceConfig{"ui_theme": want, "ui_appearance": want}) {
+		t.Fatalf("the config is %s", u.config)
+	}
+	if len(c.Assets) != 2 || !strings.HasPrefix(c.Assets[0], assetsPrefix+"/index-") || !strings.HasSuffix(c.Assets[0], ".css") || !strings.HasSuffix(c.Assets[1], ".js") {
+		t.Fatalf("the assets are %v", c.Assets)
+	}
+}
+
+func TestNewRefusesWhatCannotWork(t *testing.T) {
+	schemas := []z0.Interface{UITheme{}}
+	cases := []struct {
+		name    string
+		schemas []z0.Interface
+		opts    []Option
+		want    string
+	}{
+		{"no session", schemas, nil, "WithSession is required"},
+		{"a session without a login", schemas, []Option{WithSession(z0.Session{Cookie: "__Host-s", Verify: session().Verify})}, "WithSession is required"},
+		{"a prefix that is not clean", schemas, []Option{WithSession(session()), WithPrefix("/app/")}, "must be a clean path"},
+		{"a prefix of a query", schemas, []Option{WithSession(session()), WithPrefix("/a?b")}, "must be a clean path"},
+		{"the prefix is the place of the files", schemas, []Option{WithSession(session()), WithPrefix(assetsPrefix)}, "where the files of the bundle are served"},
+		{"the prefix is under the place of the files", schemas, []Option{WithSession(session()), WithPrefix(assetsPrefix + "/x")}, "where the files of the bundle are served"},
+		{"a nil schema", []z0.Interface{UITheme{}, nil}, []Option{WithSession(session())}, "schemas[1] is nil"},
+		{"a schema twice", []z0.Interface{UITheme{}, UITheme{}}, []Option{WithSession(session())}, `two schemas are the resource "ui_theme"`},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			u, err := New(c.schemas, c.opts...)
+			if err == nil || u != nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("New = %v, %v; want an error with %q", u, err, c.want)
+			}
+		})
+	}
+}
+
+func TestNewNamesEveryFault(t *testing.T) {
+	_, err := New([]z0.Interface{nil}, WithPrefix("/"))
+	for _, want := range []string{"WithSession is required", "must be a clean path", "schemas[0] is nil"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("New: %v; want it to name %q", err, want)
+		}
+	}
+}
+
+func TestABundleIsReadFromItsManifestAndNothingElseIsServed(t *testing.T) {
+	page := []byte(`<html lang="__Z0_LANG__"><script nonce="__Z0_NONCE__"></script><script type="application/json" id="z0-ui">{}</script></html>`)
+	good := fstest.MapFS{
+		"manifest.json": {Data: []byte(`{"index.html":{"file":"a-1.js","css":["a-1.css"],"assets":["f-1.woff2"],"isEntry":true},"x.ts":{"file":"x-1.js"}}`)},
+		"index.html":    {Data: page},
+		"a-1.js":        {Data: []byte("1")}, "a-1.css": {Data: []byte("2")}, "f-1.woff2": {Data: []byte("3")}, "x-1.js": {Data: []byte("4")},
+		"left-over.js": {Data: []byte("5")}, "assets/a.js": {Data: []byte("6")},
+	}
+	b, err := loadBundle(good)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"/app-assets/a-1.js": "a-1.js", "/app-assets/a-1.css": "a-1.css", "/app-assets/f-1.woff2": "f-1.woff2", "/app-assets/x-1.js": "x-1.js"}
+	if !reflect.DeepEqual(b.paths, want) {
+		t.Fatalf("paths = %v", b.paths)
+	}
+
+	with := func(name string, f *fstest.MapFile) fstest.MapFS {
+		m := fstest.MapFS{}
+		for k, v := range good {
+			m[k] = v
+		}
+		if f == nil {
+			delete(m, name)
+		} else {
+			m[name] = f
+		}
+		return m
+	}
+	bad := map[string]fstest.MapFS{
+		"no manifest":            with("manifest.json", nil),
+		"no page":                with("index.html", nil),
+		"a manifest of nothing":  with("manifest.json", &fstest.MapFile{Data: []byte(`{}`)}),
+		"a manifest of no JSON":  with("manifest.json", &fstest.MapFile{Data: []byte(`nope`)}),
+		"a file that is missing": with("a-1.css", nil),
+		"a file in a folder":     with("manifest.json", &fstest.MapFile{Data: []byte(`{"e":{"file":"assets/a.js"}}`)}),
+		"a file that climbs":     with("manifest.json", &fstest.MapFile{Data: []byte(`{"e":{"file":"../a.js"}}`)}),
+		"the page as a file":     with("manifest.json", &fstest.MapFile{Data: []byte(`{"e":{"file":"index.html"}}`)}),
+		"the manifest as a file": with("manifest.json", &fstest.MapFile{Data: []byte(`{"e":{"file":"manifest.json"}}`)}),
+	}
+	for name, fsys := range bad {
+		if b, err := loadBundle(fsys); err == nil {
+			t.Errorf("%s: loadBundle accepted it: %v", name, b.paths)
+		}
+	}
+}
+
+func TestThePageIsCutAtTheEmptyConfigAndMustHoldTheMarks(t *testing.T) {
+	const slot = `<script type="application/json" id="z0-ui" nonce="__Z0_NONCE__">{}</script>`
+	p, err := newPageTemplate(`<html lang="__Z0_LANG__">` + slot + `</html>`)
+	if err != nil || p.before != `<html lang="__Z0_LANG__"><script type="application/json" id="z0-ui" nonce="__Z0_NONCE__">` || p.after != `</script></html>` {
+		t.Fatalf("the cut is %q, %q, %v", p.before, p.after, err)
+	}
+	for name, html := range map[string]string{
+		"no element":          `<html lang="__Z0_LANG__" nonce="__Z0_NONCE__"></html>`,
+		"not empty":           `<html lang="__Z0_LANG__"><script type="application/json" id="z0-ui" nonce="__Z0_NONCE__">{"a":1}</script></html>`,
+		"not closed":          `<html lang="__Z0_LANG__"><script type="application/json" id="z0-ui" nonce="__Z0_NONCE__">{}`,
+		"no nonce mark":       `<html lang="__Z0_LANG__"><script type="application/json" id="z0-ui">{}</script></html>`,
+		"no language mark":    `<html lang="en"><script type="application/json" id="z0-ui" nonce="__Z0_NONCE__">{}</script></html>`,
+		"the tag is not shut": `<html lang="__Z0_LANG__" nonce="__Z0_NONCE__"><script type="application/json" id="z0-ui"`,
+	} {
+		if _, err := newPageTemplate(html); err == nil {
+			t.Errorf("%s: the page was accepted", name)
+		}
+	}
+}

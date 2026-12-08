@@ -1,0 +1,93 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package ui
+
+import "slices"
+
+// protocol is the version of the page config this module writes and the bundle reads (PROTOCOL in web/src/config.ts): a bundle refuses a page
+// of another version.
+const protocol = 1
+
+// config is the one document the pages handler writes into the page, in `<script type="application/json" id="z0-ui">`, and the bundle reads
+// once at boot (web/src/config.ts). Its shape is pinned on both sides by testdata/config.golden.json: this side marshals the file back to
+// itself, and the TypeScript side checks the same file `satisfies UIConfig`. Every list and map is never nil, so the document never holds a
+// null (the bundle reads an array or an object there).
+type config struct {
+	Version   int                       `json:"version"`
+	Prefix    string                    `json:"prefix"`
+	API       string                    `json:"api"`
+	Assets    []string                  `json:"assets"`
+	Resources map[string]resourceConfig `json:"resources"`
+	Menus     []menuConfig              `json:"menus"`
+	Pages     []pageConfig              `json:"pages"`
+	Slots     []slotConfig              `json:"slots"`
+	Labels    map[string]string         `json:"labels"`
+}
+
+type resourceConfig struct {
+	Columns []string          `json:"columns"`
+	Groups  []groupConfig     `json:"groups"`
+	Lines   []linesConfig     `json:"lines"`
+	Widgets map[string]string `json:"widgets"`
+	Hidden  bool              `json:"hidden"`
+}
+
+type groupConfig struct {
+	Label   string   `json:"label"`
+	Members []string `json:"members"`
+}
+
+type linesConfig struct {
+	Edge    string   `json:"edge"`
+	Columns []string `json:"columns"`
+}
+
+type linkConfig struct {
+	Path  string `json:"path"`
+	Label string `json:"label"`
+}
+
+type menuConfig struct {
+	Group string       `json:"group"`
+	Links []linkConfig `json:"links"`
+}
+
+type needConfig struct {
+	Resource string `json:"resource"`
+	Action   string `json:"action"`
+}
+
+type pageConfig struct {
+	Path      string     `json:"path"`
+	Title     string     `json:"title"`
+	Need      needConfig `json:"need"`
+	Component string     `json:"component"`
+}
+
+type slotConfig struct {
+	Name       string   `json:"name"`
+	Components []string `json:"components"`
+}
+
+// newConfig is the config of an application that declares nothing: one entry for each resource, with the defaults the bundle draws from the
+// documents of the API.
+func newConfig(prefix string, assets []string, resources []string) config {
+	c := config{
+		Version:   protocol,
+		Prefix:    prefix,
+		API:       prefix + "/api",
+		Assets:    slices.Clone(assets),
+		Resources: make(map[string]resourceConfig, len(resources)),
+		Menus:     []menuConfig{},
+		Pages:     []pageConfig{},
+		Slots:     []slotConfig{},
+		Labels:    map[string]string{},
+	}
+	for _, name := range resources {
+		c.Resources[name] = resourceConfig{
+			Columns: []string{}, Groups: []groupConfig{}, Lines: []linesConfig{}, Widgets: map[string]string{},
+		}
+	}
+	return c
+}
