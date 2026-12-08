@@ -7,9 +7,9 @@ import { forbidGlobals } from './forbid-globals.js'
 export default {
   meta: {
     type: 'problem',
-    docs: { description: 'No fetch, XMLHttpRequest, EventSource, WebSocket or sendBeacon outside the SDK.' },
+    docs: { description: 'No fetch, XMLHttpRequest, EventSource, WebSocket, WebTransport, sendBeacon, BroadcastChannel or postMessage outside the SDK.' },
     messages: { network: 'Call the SDK (src/sdk): a request made here skips its base, its headers and its rules.' },
     schema: [],
   },
-  create: forbidGlobals(['fetch', 'XMLHttpRequest', 'EventSource', 'WebSocket', 'sendBeacon'], 'network'),
+  create: forbidGlobals(['fetch', 'XMLHttpRequest', 'EventSource', 'WebSocket', 'WebTransport', 'sendBeacon', 'BroadcastChannel', 'postMessage'], 'network'),
 }

@@ -7,9 +7,9 @@ import { forbidGlobals } from './forbid-globals.js'
 export default {
   meta: {
     type: 'problem',
-    docs: { description: 'No localStorage, sessionStorage or indexedDB.' },
+    docs: { description: 'No localStorage, sessionStorage, indexedDB, document.cookie, cookieStore, caches or navigator.storage (OPFS).' },
     messages: { storage: 'Keep it on the server: nothing is stored in the browser.' },
     schema: [],
   },
-  create: forbidGlobals(['localStorage', 'sessionStorage', 'indexedDB'], 'storage'),
+  create: forbidGlobals(['localStorage', 'sessionStorage', 'indexedDB', 'cookie', 'cookieStore', 'caches', 'storage'], 'storage'),
 }

@@ -12,7 +12,7 @@ tester().run('no-web-storage', rule, {
   valid: [
     { code: 'const localStorage = new Map(); localStorage.get("a")', filename: 'a.ts', languageOptions: { globals } },
     { code: 'const x = window.location', filename: 'a.ts', languageOptions: { globals } },
-    { code: 'cookieStore.get("a")', filename: 'a.ts' },
+    { code: 'const cookieStore = new Map(); cookieStore.get("a")', filename: 'a.ts' },
     { code: 'const window = { localStorage: 1 }; window.localStorage', filename: 'a.ts' }, // a name the file declares is not the global
     { code: 'function f(self: { sessionStorage: number }) { return self.sessionStorage }', filename: 'a.ts' },
     { code: 'const { localStorage } = cache', filename: 'a.ts' },

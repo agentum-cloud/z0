@@ -3,13 +3,20 @@
 
 // What the rules about the platform's globals share: a use of a global (`fetch`) or of the same name on a global object, however it is
 // reached. Names are resolved with the scope manager, so a name the file declares itself (an import, a parameter) is not the global.
-// A global object is `window`, `globalThis`, `self`, `navigator`, `document.defaultView`, a `.window` or `.self` of one, a `const` that holds
-// one (`const w = window`) and a name destructured from one (`const { navigator: n } = window`). A member of it is read as `.name`,
-// `['name']` or by destructuring (`const { name } = window`). A key computed from a value (`window[k]`) cannot be known and is not read.
+// A global object is `window`, `globalThis`, `self`, `navigator`, `document`, `top`, `parent`, `frames`, `document.defaultView`, a `.window`
+// or `.self` of one, a `const` or `let` that holds one (`const w = window`, `let w; w = window`, `(w = window) =>`), the last of a comma
+// expression and a name destructured from one (`const { navigator: n } = window`). A member of it is read as `.name`, `['name']` or by
+// destructuring (`const { name } = window`); `Reflect.get(window, 'name')` and `Object.getOwnPropertyDescriptor(window, 'name')` read it too.
+// A key computed from a value (`window[k]`) cannot be known and is not read.
+// When the compiler's types are there (the config runs the rule under the project), a value whose type is `Window`, `Navigator`, `Document`
+// or `typeof globalThis` is a global object whatever the expression is (`get().localStorage`, `el.ownerDocument.defaultView?.localStorage`,
+// `Navigator.prototype.sendBeacon`).
 import { staticName } from './ast.js'
 
-const GLOBAL_OBJECTS = new Set(['window', 'globalThis', 'self', 'navigator'])
+const GLOBAL_OBJECTS = new Set(['window', 'globalThis', 'self', 'navigator', 'document', 'top', 'parent', 'frames'])
+const GLOBAL_TYPES = new Set(['Window', 'Navigator', 'Document', 'WorkerGlobalScope', 'WorkerNavigator', 'globalThis'])
 const WRAPPERS = new Set(['TSAsExpression', 'TSNonNullExpression', 'TSTypeAssertion', 'TSSatisfiesExpression', 'ChainExpression'])
+const READERS = new Set(['Reflect.get', 'Reflect.has', 'Object.getOwnPropertyDescriptor'])
 
 function unwrap(node) {
   let current = node
@@ -49,6 +56,8 @@ export function forbidGlobals(names, messageId) {
   const forbidden = new Set(names)
   return (context) => {
     const { sourceCode } = context
+    const services = sourceCode.parserServices
+    const checker = services?.program?.getTypeChecker()
     const variableOf = (identifier) => {
       for (let scope = sourceCode.getScope(identifier); scope !== null; scope = scope.upper) {
         const variable = scope.set.get(identifier.name)
@@ -59,18 +68,36 @@ export function forbidGlobals(names, messageId) {
     /** Is this the global of that name (no declaration in the file hides it)? */
     const isGlobal = (node, name) => node.type === 'Identifier' && node.name === name && (variableOf(node)?.defs.length ?? 0) === 0
 
+    /** Is the type (or a part of a union or an intersection) a global object's? */
+    const typeIsGlobal = (type) => (type.isUnionOrIntersection() ? type.types.some(typeIsGlobal) : GLOBAL_TYPES.has(type.symbol?.getName() ?? ''))
+    const hasGlobalType = (node) => {
+      const tsNode = checker === undefined ? undefined : services.esTreeNodeToTSNodeMap.get(node)
+      return tsNode !== undefined && typeIsGlobal(checker.getTypeAtLocation(tsNode))
+    }
+
     const isGlobalObject = (expression, seen = new Set()) => {
       const node = unwrap(expression)
+      if (hasGlobalType(node)) return true
+      if (node.type === 'SequenceExpression') return isGlobalObject(node.expressions.at(-1), seen)
       if (node.type === 'Identifier') {
         const variable = variableOf(node)
         if (variable === undefined || variable.defs.length === 0) return GLOBAL_OBJECTS.has(node.name)
         if (seen.has(variable)) return false
         seen.add(variable)
-        return variable.defs.some((def) => {
-          if (def.type !== 'Variable' || def.node.init == null) return false
-          const path = pathTo(def.node.id, def.name)
-          return path !== undefined && path.every((key) => GLOBAL_OBJECTS.has(key)) && isGlobalObject(def.node.init, seen)
+        // Assigned later (`let w; w = window`) or defaulted (`(w = window) =>`): any value that is a global object makes the name one.
+        const assigned = variable.references.some((reference) => {
+          const { parent } = reference.identifier
+          const plain = (parent.type === 'AssignmentExpression' && parent.operator === '=' && parent.left === reference.identifier) || (parent.type === 'AssignmentPattern' && parent.left === reference.identifier)
+          return plain && reference.writeExpr != null && isGlobalObject(reference.writeExpr, seen)
         })
+        return (
+          assigned ||
+          variable.defs.some((def) => {
+            if (def.type !== 'Variable' || def.node.init == null) return false
+            const path = pathTo(def.node.id, def.name)
+            return path !== undefined && path.every((key) => GLOBAL_OBJECTS.has(key)) && isGlobalObject(def.node.init, seen)
+          })
+        )
       }
       if (node.type !== 'MemberExpression') return false
       const name = staticName(node.property, node.computed)
@@ -109,6 +136,12 @@ export function forbidGlobals(names, messageId) {
       MemberExpression(node) {
         const name = staticName(node.property, node.computed)
         if (name !== undefined && forbidden.has(name) && isGlobalObject(node.object)) report(node)
+      },
+      CallExpression(node) {
+        const [target, key] = node.arguments
+        const callee = node.callee.type === 'MemberExpression' && node.callee.object.type === 'Identifier' ? `${node.callee.object.name}.${staticName(node.callee.property, node.callee.computed) ?? ''}` : ''
+        const name = key === undefined ? undefined : staticName(key, true)
+        if (READERS.has(callee) && target !== undefined && name !== undefined && forbidden.has(name) && isGlobalObject(target)) report(node)
       },
       VariableDeclarator: (node) => checkUnpack(node.id, node.init),
       AssignmentExpression: (node) => checkUnpack(node.left, node.right),
