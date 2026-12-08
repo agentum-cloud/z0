@@ -29,6 +29,11 @@
 #                              a caller in another module. Run it between a story's own tests and --fast; never a merge gate.
 #   bin/check --pkg <dir>      one package, before asking for the gate: gofmt, vet, golangci-lint and the race test of <dir> in the module
 #                              that holds it (a <dir> with a go.mod of its own is the whole module; "." is the root package alone).
+#   bin/check --web            the web package (contrib/ui/web), no Go, no PostgreSQL: pnpm run web (tsc, oxlint, eslint, dependency-cruiser,
+#                              knip, jscpd, the tests), the production build made twice into temporary folders and compared byte for byte
+#                              (scripts/repro.sh), and the production licences against the list MIT, ISC, Apache-2.0, BSD-2/3, 0BSD
+#                              (scripts/licenses.mjs). It needs node_modules there (pnpm install --frozen-lockfile). The full gate runs
+#                              it too, when contrib/ui/web/node_modules exists or Z0_WEB=1 (CI sets it, and a missing node_modules then fails).
 #
 # Every step prints its name when it starts and its seconds when it ends, and the gate prints its total: the cheap static steps come first,
 # the tests last, so a failure shows as early as it can. The first failure stops the gate.
@@ -43,25 +48,42 @@ export Z0_REQUIRE_S3=1
 export Z0_REQUIRE_MAIL=1
 # PgBouncer in transaction mode in front of that PostgreSQL (compose.yaml); Z0_TEST_PGBOUNCER overrides its address.
 export Z0_TEST_PGBOUNCER="${Z0_TEST_PGBOUNCER:-127.0.0.1:6432}"
-fast=0 static=0 compile=0 preflight=0 base=origin/develop pkg=
+fast=0 static=0 compile=0 preflight=0 web=0 base=origin/develop pkg=
 case "${1:-}" in
 "") ;;
 --fast) fast=1; base=${2:-origin/develop} ;;
 --static) fast=1 static=1; base=${2:-origin/develop} ;; # --fast, stopped before the first test
 --compile) compile=1 ;;
 --preflight) preflight=1 ;;
+--web) web=1 ;;
 --pkg) pkg=${2:-}; [ -n "$pkg" ] || { echo "usage: bin/check --pkg <dir>"; exit 2; } ;;
-*) echo "usage: bin/check [--fast [<base>] | --static [<base>] | --preflight | --compile | --pkg <dir>]"; exit 2 ;;
+*) echo "usage: bin/check [--fast [<base>] | --static [<base>] | --preflight | --compile | --web | --pkg <dir>]"; exit 2 ;;
 esac
 cd "$(dirname "$0")/.."
 Z0_FAST_JOBS=${Z0_FAST_JOBS:-2}
-# the Go build cache fills the disk it is on, and a full disk shows as many different failures: stop when under 20 GiB are free
-free=$(df -k "$(go env GOCACHE)" | awk 'NR==2 {print int($4/1048576)}')
-[ "$free" -ge 20 ] || { echo "bin/check: only $free GiB are free where the Go cache is ($(go env GOCACHE)); run go clean -cache"; exit 1; }
+# the Go build cache fills the disk it is on, and a full disk shows as many different failures: stop when under 20 GiB are free (--web builds no Go)
+if [ "$web" = 0 ]; then
+	free=$(df -k "$(go env GOCACHE)" | awk 'NR==2 {print int($4/1048576)}')
+	[ "$free" -ge 20 ] || { echo "bin/check: only $free GiB are free where the Go cache is ($(go env GOCACHE)); run go clean -cache"; exit 1; }
+fi
 # step <name>: ends the step that runs (prints its seconds) and starts the next; step "" only ends it
 t0=$(date +%s) cur="" since=$(date +%s)
 step() { now=$(date +%s); [ -z "$cur" ] || echo "  $cur: $((now - since))s"; cur=$1 since=$now; [ -z "$1" ] || echo "$1"; }
 trap 'step ""; echo "bin/check: $(($(date +%s) - t0))s in all"' EXIT
+# web: the web package of the app UI. `pnpm run repro` is the production build (twice, into temporary folders, so the gate never writes
+# contrib/ui/dist); the node_modules come from pnpm install --frozen-lockfile, which the gate never runs.
+web() {
+	[ -d contrib/ui/web/node_modules ] || { echo "bin/check: contrib/ui/web/node_modules is missing: run pnpm install --frozen-lockfile in contrib/ui/web"; exit 1; }
+	step "web (tsc, oxlint, eslint, dependency-cruiser, knip, jscpd, tests)"; (cd contrib/ui/web && pnpm run web)
+	step "web build twice, byte compare";                                    (cd contrib/ui/web && pnpm run repro)
+	step "web production licences";                                          (cd contrib/ui/web && pnpm run licenses)
+}
+if [ "$web" = 1 ]; then
+	web
+	step ""
+	echo "bin/check --web: ok"
+	exit 0
+fi
 if [ -n "$pkg" ]; then
 	[ -d "$pkg" ] || { echo "bin/check --pkg: $pkg is not a directory of this tree"; exit 2; }
 	# resolve it against the tree: a directory outside it (or above it) has no go.mod of the tree to find
@@ -163,6 +185,8 @@ preflight
 step "deadcode";     out=$(deadcode -test ./...); test -z "$out" || { echo "$out"; exit 1; }
 step "licenses";      bin/licenses -check
 for m in storage-s3; do step "licenses contrib/$m"; bin/licenses -check "contrib/$m"; done
+# the web package: only in the full gate, and only where its node_modules exist (a machine that never ran pnpm) or Z0_WEB=1 (CI)
+if [ "$fast" = 0 ] && { [ -d contrib/ui/web/node_modules ] || [ "${Z0_WEB:-}" = 1 ]; }; then web; fi
 step "generate";      (cd examples/orders && go run github.com/agentum-cloud/z0/cmd/z0 generate -check ./z0/schema)
 # the example holds a copy of each migration of the module (the app owns its migrations): a copy that drifts from the module's file fails here
 step "examples/identity migrations"
