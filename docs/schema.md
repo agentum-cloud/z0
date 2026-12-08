@@ -307,9 +307,10 @@ The fold is one function, applied to the value when it is written and to the typ
 is no language's: the compatibility decomposition of Unicode, full case folding, the combining marks removed and the composed form, so
 `NGUYỄN`, `Nguyễn` and `nguyen` are one text; a letter that is no base letter plus a mark (`đ`) stays as it is. An app whose language
 needs another rule gives `WithSearchFold(func(string) string)`, with its own table as data: z0 ships the table of no language. The default
-is the Unicode simple case folding of `golang.org/x/text`, and its choice for a script such as Cherokee, whose letters it does not fold
-to one case, is the library's: an app with other needs replaces the fold. z0 runs an app's fold on a few fixed texts at start and refuses
-(naming `WithSearchFold`) one that panics, changes between calls, gives invalid text, is not its own fold or empties a word.
+is the Unicode full case folding of `golang.org/x/text` (`Straße` folds to `strasse`), and its choice for a script such as Cherokee, whose
+letters it does not fold to one case, is the library's: an app with other needs replaces the fold. z0 runs an app's fold on a few fixed texts
+at start and refuses (naming `WithSearchFold`) one that panics, changes between calls, gives invalid text, is not its own fold, empties a
+word or gives a text more than 32 times as long as its input (and 32 bytes more).
 
 The folded text is stored, so the app that writes it must be the app that searches it. Every replica must run a release that declares the
 `Search()` before the filled column is trusted: a release that does not know the column leaves it NULL on a record it creates (the record is

@@ -116,9 +116,13 @@ func WithBasePath(path string) Option { return func(c *config) { c.basePath = pa
 // every replica runs the new release). A nil fold keeps the default. Experimental.
 func WithSearchFold(fold func(string) string) Option { return func(c *config) { c.searchFold = fold } }
 
+// maxFoldGrowth is how much longer than its text a fold's answer may be: the widest growth of the default (one letter of Unicode
+// compatibility decomposition, U+FDFA, is 11 times as long) with a margin.
+const maxFoldGrowth = 32
+
 // searchFoldFault runs the fold of WithSearchFold on a few fixed texts and says what it does that a stored fold cannot be: a panic, a text
-// that differs between two calls, one that is not valid UTF-8 or holds a NUL (PostgreSQL refuses it), one that is not its own fold again, or
-// nothing for a text of ASCII letters. nil when the app gave none.
+// that differs between two calls, one that is not valid UTF-8 or holds a NUL (PostgreSQL refuses it), one that is not its own fold again,
+// nothing for a text of ASCII letters, or more than maxFoldGrowth times the text and as many bytes. nil when the app gave none.
 func (c config) searchFoldFault() (err error) {
 	if c.searchFold == nil {
 		return nil
@@ -139,6 +143,8 @@ func (c config) searchFoldFault() (err error) {
 			return fmt.Errorf("WithSearchFold: the fold of the fold of %q is %q, not %q: it must be its own fold", s, c.searchFold(a), a)
 		case a == "" && strings.ContainsAny(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"):
 			return fmt.Errorf("WithSearchFold: the fold of %q is empty: a text of letters must keep something to search by", s)
+		case len(a) > maxFoldGrowth*len(s)+maxFoldGrowth:
+			return fmt.Errorf("WithSearchFold: the fold of %q is %d bytes, more than %d times its text and %d bytes: a fold of a text is a text of about its size", s, len(a), maxFoldGrowth, maxFoldGrowth)
 		}
 	}
 	return nil

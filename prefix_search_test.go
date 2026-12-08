@@ -266,8 +266,8 @@ func TestSearchRefused(t *testing.T) {
 	}
 }
 
-// TestSearchFoldRefused: a fold that panics, changes between calls, gives invalid text, is not its own fold or empties a word is refused at
-// start, naming the option; a good one starts.
+// TestSearchFoldRefused: a fold that panics, changes between calls, gives invalid text, is not its own fold, empties a word or gives a text
+// far longer than its input is refused at start, naming the option; a good one starts.
 func TestSearchFoldRefused(t *testing.T) {
 	calls := 0
 	for name, fold := range map[string]func(string) string{
@@ -277,6 +277,7 @@ func TestSearchFoldRefused(t *testing.T) {
 		"utf8":       func(s string) string { return s + "\xff" },
 		"not itself": func(s string) string { return s + "x" },
 		"empty":      func(string) string { return "" },
+		"long":       func(string) string { return strings.Repeat("a", 8192) }, // deterministic and its own fold, but far longer than its text
 	} {
 		_, err := New([]Interface{Mug{}}, InMemory(), WithSearchFold(fold))
 		if err == nil || !strings.Contains(err.Error(), "WithSearchFold") {
