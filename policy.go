@@ -93,16 +93,17 @@ type Hook = model.Hook
 // retried.
 func ReaderFrom(ctx context.Context) Reader { return model.ReaderFrom(ctx) }
 
-// Writer is what a [Hook] of a create, an update or a patch writes other records through, as the actor of its own write:
+// Writer is what a [Hook] of a create, an update, a patch or a delete writes other records through, as the actor of its own write:
 // [Writer.Create], Update, Patch, Delete and Restore take the resource by name, as the [Reader] does. A call checks what it can at
 // once (the resource, the body, the caps) and queues the write; the queue runs, in order, after the write of the hook is stored and
 // in its transaction, each through the operation a client's write goes through, with its own Hook, table (which sees the outer write
-// as [Request].Outer), scopes, moves, outbox message and writers. The first fault of any of them fails the whole write, whatever the
-// hook did with the error, and nothing is committed.
+// as [Request].Outer: no row can tell that the write was asked for by another, so the actor of the outer write needs a row that
+// lets them make each inner one), scopes, moves, outbox message and writers. The first fault of any of them fails the whole write,
+// whatever the hook did with the error, and nothing is committed.
 type Writer = model.Writer
 
-// WriterFrom returns the [Writer] of the hook whose context ctx is. It is valid only inside the hook call of a create, an update or a
-// patch: the Writer of the hook of a delete or a restore, of a Rule, of any other context and one kept after the hook returned answers
+// WriterFrom returns the [Writer] of the hook whose context ctx is. It is valid only inside the hook call of a create, an update, a
+// patch or a delete: the Writer of the hook of a restore, of a Rule, of any other context and one kept after the hook returned answers
 // [ErrNoWriter] on every call.
 func WriterFrom(ctx context.Context) Writer { return model.WriterFrom(ctx) }
 

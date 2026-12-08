@@ -223,7 +223,9 @@ invariant holding.
 A Hook that writes other records through `z0.WriterFrom(ctx)` ([schema.md](schema.md#hooks)) makes each write be judged as a write of its own, by
 the table of its resource, for the actor of the write that asked for it: a person who may submit an invoice and may not write the ledger gets the 403
 of the line, and the submit writes nothing. No row can tell that a write was asked for by another (`z0.Request.Outer` is not an atom), and
-the action of the inner write is its operation unless it is itself a move.
+the action of the inner write is its operation unless it is itself a move. The delete of an OAuth client of `contrib/identity` is the example: its Hook
+deletes each grant of the client as an inner write, so a person who deletes a client needs a row of the grant's table that lets them delete those grants
+(the rows cannot tell that the delete of a client asked for it), and with no such row the delete of the client is refused ([identity.md](identity.md), "A client's delete ends every live grant of it").
 
 ## The move and the request id
 

@@ -50,7 +50,9 @@ const (
 // as it is. The module's Hook fills client_id (random), owner (the requester) and who set the ceiling, trusted and pkce_required, and
 // refuses the three values that only the operator gives (trusted, pkce_required false, a person ceiling: z0identity client add and set).
 // The secret is made by the operator (z0identity client add --confidential), kept as a sha256 digest and in no answer; the operator alone also
-// gives the resource and the actor, and rotates the secret.
+// gives the resource and the actor, and rotates the secret. The Hook of a delete ends every live grant of the client through the engine
+// (a delete of oauth_grant for each, as an inner write of the delete): the rows of oauth_grant must let the actor of the delete end them,
+// so a person who deletes a client needs a row for that; a client with more than 1000 grants is refused until [Module.EndGrantsOf].
 type OAuthClient struct {
 	z0.Schema
 	declared []string // the scopes the application declares (set by the module's Resources); nil: the Hook does not check them, issuance still does

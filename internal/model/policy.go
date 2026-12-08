@@ -919,8 +919,8 @@ func WithHookWriter(ctx context.Context, w Writer) context.Context {
 }
 
 // ErrNoWriter is what the Writer of a context that carries none answers: WriterFrom was called outside the hook of a create, an
-// update or a patch, or after the hook returned.
-var ErrNoWriter = errors.New("z0: WriterFrom is valid only inside the hook call of a create, an update or a patch")
+// update, a patch or a delete, or after the hook returned.
+var ErrNoWriter = errors.New("z0: WriterFrom is valid only inside the hook call of a create, an update, a patch or a delete")
 
 type noWriter struct{}
 
