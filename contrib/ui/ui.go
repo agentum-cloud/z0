@@ -35,7 +35,7 @@ type UI struct {
 	logout  string
 	entries []menuEntry // what the default menu may offer; the rules say which of them a person sees
 
-	langs  []language.Tag // the languages the page may be in; the first is the default
+	langs   []language.Tag // the languages the page may be in; the first is the default
 	matcher language.Matcher
 }
 
