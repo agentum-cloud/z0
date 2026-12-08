@@ -10,7 +10,7 @@ type LinkProps = Omit<ComponentProps<'a'>, 'href' | 'download'> & {
   /** A path of the app (`/orders/42`); the prefix is put in front of it. A path that leads out of the app makes an anchor with no address. */
   to: string
   /** Called after the app took the click over, for a menu that closes. */
-  onNavigate?: () => void
+  onNavigate?: (() => void) | undefined
 }
 
 /**
