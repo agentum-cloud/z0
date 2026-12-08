@@ -489,3 +489,89 @@ func TestWithNoRuleForGrantsEveryConsentIsRefused(t *testing.T) {
 		t.Errorf("%d grants without a rule", n)
 	}
 }
+
+// adminID is the person the shipped row admin-ends-grants names.
+const adminID = "00000000-0000-4000-8000-0000000000ad"
+
+// TestAPersonsDeleteOfTheirClientEndsEveryGrantOnlyWithTheRowThatLetsThem: the delete of a client ends every live grant of it as inner writes judged by the
+// rows of the grants, whoever's they are (a row cannot say "asked by the delete of a client", and the client is already deleted when the grants end, so no
+// row can ask whose client it was). The owner who is no admin, and an admin of an app whose rows lack admin-ends-grants, fail loudly and leave the client,
+// its grants and its tokens; the owner the shipped row names ends them all.
+func TestAPersonsDeleteOfTheirClientEndsEveryGrantOnlyWithTheRowThatLetsThem(t *testing.T) {
+	admin := false
+	deleteClient := func(r *rig, token, row string) (int, string) { // a write needs the ETag of the record, read by the owner
+		req := httptest.NewRequest("GET", "/oauth_clients/"+row, nil)
+		req.Header.Set("Authorization", "Bearer "+r.login(annMail))
+		etag := r.serve(req).Header().Get("ETag")
+		req = httptest.NewRequest("DELETE", "/oauth_clients/"+row, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("If-Match", etag)
+		w := r.serve(req)
+		return w.Code, w.Body.String()
+	}
+	setup := func(edit func([]any) []any) (r *rig, ann, row, id string) {
+		r = newRig(t, edit)
+		if admin { // ann is the person the row names
+			if _, err := r.pool.Exec(context.Background(), `WITH p AS (UPDATE identity.password SET user_id = $1::uuid WHERE user_id = (SELECT id FROM users WHERE email = $2)) UPDATE users SET id = $1::uuid WHERE email = $2`, adminID, annMail); err != nil {
+				t.Fatal(err)
+			}
+		}
+		ann = r.login(annMail)
+		st, out, id := r.apiClient(ann, "Ann's app", "agent")
+		if st != 201 {
+			t.Fatalf("register: %d %s", st, out)
+		}
+		for _, mail := range []string{annMail, bobMail} {
+			if o := r.try(mail, id); !o.code || o.grants == 0 {
+				t.Fatalf("%s consents: %+v", mail, o)
+			}
+		}
+		if n := r.count(`SELECT count(*) FROM oauth_grants WHERE client_id = $1 AND deleted_at IS NULL`, id); n != 2 {
+			t.Fatalf("%d live grants, want 2 (ann's and bob's)", n)
+		}
+		return r, ann, rowID(r, id), id
+	}
+	live := func(r *rig, id string) (clients, grants, tokens int) {
+		return r.count(`SELECT count(*) FROM oauth_clients WHERE client_id = $1 AND deleted_at IS NULL`, id),
+			r.count(`SELECT count(*) FROM oauth_grants WHERE client_id = $1 AND deleted_at IS NULL AND revoked_at IS NULL`, id),
+			r.count(`SELECT count(*) FROM identity.token WHERE client_id = $1 AND revoked_at IS NULL`, id)
+	}
+
+	withoutTheRow := func(tables []any) []any {
+		for _, e := range tables {
+			if e := e.(map[string]any); e["name"] == "consent-oauth_grant" {
+				tb := e["table"].(map[string]any)
+				tb["rows"] = slices.DeleteFunc(tb["rows"].([]any), func(x any) bool { return x.(map[string]any)["key"] == "admin-ends-grants" })
+			}
+		}
+		return tables
+	}
+	refused := func(what string, edit func([]any) []any, isAdmin bool) {
+		admin = isAdmin
+		r, ann, row, id := setup(edit)
+		_, _, tokens := live(r, id)
+		if st, out := deleteClient(r, ann, row); st < 400 || st == 428 {
+			t.Errorf("%s: a person's delete of a client that has another person's grant: %d %s", what, st, out)
+		}
+		if c, g, k := live(r, id); c != 1 || g != 2 || k != tokens {
+			t.Errorf("%s: a refused delete left %d clients, %d grants, %d tokens live; want 1, 2, %d", what, c, g, k, tokens)
+		}
+	}
+	refused("the owner is no admin", nil, false)
+	refused("the rows lack admin-ends-grants", withoutTheRow, true)
+
+	admin = true
+	r, ann, row, id := setup(nil)
+	if st, out := deleteClient(r, r.login(bobMail), row); st != 404 { // bob may not even get the client of another
+		t.Errorf("a person who is not the owner deletes the client: %d %s", st, out)
+	}
+	if c, g, _ := live(r, id); c != 1 || g != 2 {
+		t.Errorf("another person's delete left %d clients, %d grants live; want 1, 2", c, g)
+	}
+	if st, out := deleteClient(r, ann, row); st != 204 {
+		t.Fatalf("with the shipped rows the admin who owns the client deletes it: %d %s", st, out)
+	}
+	if c, g, k := live(r, id); c != 0 || g != 0 || k != 0 {
+		t.Errorf("the delete left %d clients, %d grants, %d tokens live", c, g, k)
+	}
+}

@@ -301,6 +301,36 @@
           }
         },
         {
+          "key": "admin-ends-grants",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.action",
+                "in": [
+                  "get",
+                  "list",
+                  "delete"
+                ]
+              },
+              {
+                "field": "$request.kind",
+                "eq": "person"
+              },
+              {
+                "field": "$actor.direct",
+                "eq": true
+              },
+              {
+                "field": "$actor.id",
+                "eq": "00000000-0000-4000-8000-0000000000ad"
+              }
+            ]
+          }
+        },
+        {
           "key": "module-ends-grants",
           "then": {
             "effect": "allow"
