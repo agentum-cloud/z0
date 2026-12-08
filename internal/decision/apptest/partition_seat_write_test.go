@@ -45,6 +45,31 @@ func TestASeatWrittenEarlierInABatchAdmitsTheNextItem(t *testing.T) {
 	})
 }
 
+// The member of a seat is the user edge Entitled names. A seat that names a sponsor beside its user (the fixture's first unique over the firm
+// is the sponsor's) grants the sponsor nothing, and a person whose own seat is revoked keeps nothing for being the sponsor of another's.
+func TestASponsorOfASeatIsNotAMemberOfItsFirm(t *testing.T) {
+	ptEach(t, func(t *testing.T, w *ptWorld) {
+		w.create(worldOwner, "/seats", fmt.Sprintf(`{"user_id":%q,"firm_id":%q,"sponsor_id":%q}`, w.zed, w.B, w.mai))
+		w.create(worldOwner, "/seats", fmt.Sprintf(`{"user_id":%q,"firm_id":%q,"sponsor_id":%q}`, w.zed, w.A, w.bea))
+		if got := w.status(w.bea, "GET", "/invoices/"+w.invA, ""); got != 404 {
+			t.Errorf("bea sponsors a seat in A and holds B: the invoice of A answers %d, want 404", got)
+		}
+		if got := w.status(w.bea, "GET", "/invoices/"+w.invB, ""); got != 200 {
+			t.Errorf("bea holds B: the invoice of B answers %d, want 200", got)
+		}
+		seat := w.seatOf(t, w.mai, w.B)
+		if code, out := w.Call(worldOwner, "DELETE", "/seats/"+seat, "", "If-Match", w.etagOf(worldOwner, "/seats/"+seat)); code != 204 && code != 200 {
+			t.Fatalf("revoke mai's seat in B: %d %s", code, out)
+		}
+		if got := w.status(w.mai, "GET", "/invoices/"+w.invB, ""); got != 404 {
+			t.Errorf("mai's seat in B is revoked and she sponsors another's seat there: the invoice of B answers %d, want 404", got)
+		}
+		if got := w.listed(w.mai, "/invoices"); len(got) != 1 || got[0] != w.invA {
+			t.Errorf("mai still holds A: her invoices are %v, want [%s]", got, w.invA)
+		}
+	})
+}
+
 // A seat deleted earlier in a batch is seen by the next item: it is refused, and the whole batch is undone.
 func TestASeatDeletedEarlierInABatchRefusesTheNextItem(t *testing.T) {
 	ptEach(t, func(t *testing.T, w *ptWorld) {

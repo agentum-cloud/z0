@@ -141,23 +141,11 @@ func fillPartition(ctx context.Context, tx model.Tx, r model.Resource, rec model
 }
 
 // entitlement is the resource that says which partitions a user may enter, with the names of the fields that hold the user and the root: the
-// assembly marks it by its root edge, and the unique of its user and root names the other.
+// assembly marks it with both, as Entitled declared them, and nothing here is guessed from its uniques.
 func entitlement(peers map[string]model.Resource) (e model.Resource, user, root string, ok bool) {
 	for _, p := range peers {
-		if p.Partition.RootEdge == "" {
-			continue
-		}
-		for _, u := range p.Uniques {
-			if u.Field != "" || len(u.In) != 0 || u.Deferred || len(u.Names) != 2 {
-				continue
-			}
-			for i, name := range u.Names {
-				if f, found := p.Member(name); found && f.Name == p.Partition.RootEdge {
-					if other, found := p.Member(u.Names[1-i]); found {
-						return p, other.Name, f.Name, true
-					}
-				}
-			}
+		if p.Partition.RootEdge != "" && p.Partition.UserEdge != "" {
+			return p, p.Partition.UserEdge, p.Partition.RootEdge, true
 		}
 	}
 	return model.Resource{}, "", "", false

@@ -60,8 +60,8 @@ func newListWorldWith(t *testing.T, seatHook model.Hook) *listWorld {
 	rs := []model.Resource{
 		{Name: "firm", Plural: "firms", Fields: []model.Field{{Name: "name", Type: model.String, MaxLength: 20, Optional: true}}},
 		{Name: "person", Plural: "persons", Fields: []model.Field{{Name: "name", Type: model.String, MaxLength: 20, Optional: true}}},
-		{Name: "seat", Plural: "seats", Fields: []model.Field{ref("user_id", "person"), ref("firm_id", "firm")}, Policy: allow, Hook: seatHook,
-			Uniques: []model.Unique{{Names: []string{"user_id", "firm_id"}}}, Partition: model.Partition{Kind: model.PartitionGlobal, RootEdge: "firm_id"}},
+		{Name: "seat", Plural: "seats", Fields: []model.Field{ref("user_id", "person"), ref("firm_id", "firm"), {Name: "sponsor_id", Type: model.Ref, Target: "person", Optional: true, Immutable: true}}, Policy: allow, Hook: seatHook,
+			Uniques: []model.Unique{{Names: []string{"firm_id", "sponsor_id"}}, {Names: []string{"user_id", "firm_id"}}}, Partition: model.Partition{Kind: model.PartitionGlobal, RootEdge: "firm_id", UserEdge: "user_id"}},
 		{Name: "doc", Plural: "docs", Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
 			w.seen, w.none = req.Partitions, !req.PartitionsSet
 			return model.Allow(), nil
@@ -214,6 +214,40 @@ func TestASeatDeletedAfterAReadInTheTransactionRefusesTheNextItem(t *testing.T) 
 		}
 		if got := w.list(ctx, tx); len(got) != 0 {
 			t.Errorf("a seat deleted after a read: the list is %v, want none", got)
+		}
+	})
+}
+
+// The user of the entitlement is the field Entitled names, not the first unique over the root that has two members: a seat that names a sponsor
+// beside its user, whose unique over the root and the sponsor is declared first, is the seat of its user alone. Mai holds B and sponsors
+// lan's seat in A: her list is [B], lan's is [A], and once mai's own seat is revoked her list is empty, whatever seat names her as sponsor.
+func TestTheSponsorOfASeatIsNotItsMember(t *testing.T) {
+	w := newListWorld(t)
+	var a, b, lan, mai, maiSeat string
+	w.do(model.Actor{ID: "owner"}, func(ctx context.Context, tx model.Tx) {
+		a, b = w.create(ctx, tx, "firm", model.Record{}), w.create(ctx, tx, "firm", model.Record{})
+		lan, mai = w.create(ctx, tx, "person", model.Record{}), w.create(ctx, tx, "person", model.Record{})
+		maiSeat = w.create(ctx, tx, "seat", model.Record{"user_id": mai, "firm_id": b})
+		w.create(ctx, tx, "seat", model.Record{"user_id": lan, "firm_id": a, "sponsor_id": mai})
+	})
+	w.do(model.Actor{ID: mai, Kind: model.KindPerson}, func(ctx context.Context, tx model.Tx) {
+		if got := w.list(ctx, tx); !slices.Equal(got, []string{b}) {
+			t.Errorf("mai holds B and sponsors a seat in A: her list is %v, want [%s]", got, b)
+		}
+	})
+	w.do(model.Actor{ID: lan, Kind: model.KindPerson}, func(ctx context.Context, tx model.Tx) {
+		if got := w.list(ctx, tx); !slices.Equal(got, []string{a}) {
+			t.Errorf("lan's list is %v, want [%s]", got, a)
+		}
+	})
+	w.do(model.Actor{ID: "owner"}, func(ctx context.Context, tx model.Tx) {
+		if _, ok, err := engine.OpDelete(ctx, tx, w.res("seat"), maiSeat, model.Stamp{At: listAt, By: "owner"}, 0); err != nil || !ok {
+			t.Fatalf("revoke mai's seat: %v %v", ok, err)
+		}
+	})
+	w.do(model.Actor{ID: mai, Kind: model.KindPerson}, func(ctx context.Context, tx model.Tx) {
+		if got := w.list(ctx, tx); len(got) != 0 {
+			t.Errorf("mai's seat is revoked and she sponsors a seat in A: her list is %v, want none", got)
 		}
 	})
 }

@@ -213,6 +213,9 @@ func (c *config) judged(rs []model.Resource) []model.Resource {
 			out[i].Partition.Judged = out[i].Partition.Kind == model.PartitionPath || out[i].Name == root // the judge adds its partition row to these
 			if f, ok := out[i].Member(ent.Root); ok && out[i].Name == ent.Resource {
 				out[i].Partition.RootEdge = f.Name // the one reference the engine checks for existence alone
+				if u, ok := out[i].Member(ent.User); ok {
+					out[i].Partition.UserEdge = u.Name // the user the list of partitions is read for: the declared one, never a guess
+				}
 			}
 		}
 	}

@@ -635,10 +635,14 @@ CREATE TABLE "seats" (
   "title" text NULL,
   "user_id" uuid NOT NULL,
   "firm_id" uuid NOT NULL,
+  "sponsor_id" uuid NULL,
   PRIMARY KEY ("id"),
   CONSTRAINT "seats_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "people" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION,
-  CONSTRAINT "seats_firm_id_fkey" FOREIGN KEY ("firm_id") REFERENCES "firms" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
+  CONSTRAINT "seats_firm_id_fkey" FOREIGN KEY ("firm_id") REFERENCES "firms" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION,
+  CONSTRAINT "seats_sponsor_id_fkey" FOREIGN KEY ("sponsor_id") REFERENCES "people" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
 );
+
+CREATE UNIQUE INDEX "seats_firm_id_sponsor_id_key" ON "seats" ("firm_id", "sponsor_id") WHERE (deleted_at IS NULL);
 
 CREATE UNIQUE INDEX "seats_user_id_firm_id_key" ON "seats" ("user_id", "firm_id") WHERE (deleted_at IS NULL);
 
@@ -649,6 +653,8 @@ CREATE INDEX "seats_updated_at_id_idx" ON "seats" ("updated_at", "id") WHERE (de
 CREATE INDEX "seats_user_id_created_at_id_idx" ON "seats" ("user_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "seats_firm_id_created_at_id_idx" ON "seats" ("firm_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "seats_sponsor_id_created_at_id_idx" ON "seats" ("sponsor_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE TABLE "shipments" (
   "id" uuid NOT NULL,

@@ -37,10 +37,16 @@ type Seat struct{ z0.Schema }
 func (Seat) Fields() []z0.Field { return []z0.Field{z0.String("title").MaxLen(40).Optional()} }
 
 // Edges of a seat.
-func (Seat) Edges() []z0.Edge { return []z0.Edge{z0.To("user", Person{}), z0.To("firm", Firm{})} }
+// The sponsor is another person the seat names: no seat of its own, and the first unique over the firm is theirs, declared before the
+// unique of the user and the firm, so a list of partitions that guessed the user from the uniques would read the sponsors.
+func (Seat) Edges() []z0.Edge {
+	return []z0.Edge{z0.To("user", Person{}), z0.To("firm", Firm{}), z0.To("sponsor", Person{}).Optional().Ref("sponsored_seats")}
+}
 
-// Indexes of a seat: one for a person and a firm.
-func (Seat) Indexes() []z0.Index { return []z0.Index{z0.Unique("user", "firm")} }
+// Indexes of a seat: one for a sponsor and a firm, then one for a person and a firm.
+func (Seat) Indexes() []z0.Index {
+	return []z0.Index{z0.Unique("firm", "sponsor"), z0.Unique("user", "firm")}
+}
 
 // Global makes a seat Global.
 func (Seat) Global() bool { return true }

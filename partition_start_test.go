@@ -365,6 +365,13 @@ func TestTheEntitlementMustBeGlobal(t *testing.T) {
 	wantFault(t, model.CheckPartition(model.AddPartitionEdges(rs, ptEnt), ptEnt), `"seat"`, "Global")
 }
 
+// TestTheUserEdgeOfTheEntitlementIsTheDeclaredOne: the user the list of partitions is read for is the edge Entitled names, so the start
+// refuses a declaration whose user edge is not an edge of the entitlement resource, or leads to no resource.
+func TestTheUserEdgeOfTheEntitlementIsTheDeclaredOne(t *testing.T) {
+	wantFault(t, ptMut(func(_, _, seat *model.Resource) { seat.Fields = seat.Fields[1:] }), `"seat"`, `"user"`, "no edge")
+	wantFault(t, ptMut(func(_, _, seat *model.Resource) { seat.Fields[0].Target = "ghost" }), `"seat"`, `"ghost"`, "no resource")
+}
+
 // TestTheEntitlementUserFieldMustBeRequired: a membership with no user or no root would be a row that admits nobody and blocks nothing; the
 // start refuses the optional edge, so a row of that kind cannot be written.
 func TestTheEntitlementUserFieldMustBeRequired(t *testing.T) {

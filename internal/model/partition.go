@@ -33,6 +33,9 @@ type Partition struct {
 	// is checked for the existence of the root and nothing more (the engine's checkTargets), so a creator with no seat yet can write the
 	// first one.
 	RootEdge string
+	// UserEdge is set by the assembly on the entitlement resource alone, to the field that holds its edge to the user, the one Entitled
+	// names: the list of the partitions of a user reads the seats whose UserEdge is the user, never another reference to a person.
+	UserEdge string
 	// Judged is set by the assembly on every resource the judge adds the partition row to (a resource of a path, and the root): the engine
 	// then asks the get scope of a record before it calls the app's Hook on it, so a record of another partition is not found and the Hook
 	// (raw Reader and Writer) never runs on it.
@@ -205,7 +208,11 @@ func checkEntitlement(byName map[string]Resource, ent Entitlement) (root string,
 		fault("the resource must be Global(): isolated, it would hide every membership from the person it admits")
 	}
 	if uf, ok := edge(ent.User, "user"); ok {
-		if u, ok := byName[uf.Target]; ok && u.Partition.Kind != PartitionGlobal {
+		u, found := byName[uf.Target]
+		switch {
+		case !found:
+			fault("the edge %q to the user goes to %q, which is no resource of the app", ent.User, uf.Target)
+		case u.Partition.Kind != PartitionGlobal:
 			ps = append(ps, bad(u.Name, "", "resource %q is the user of Entitled and must be Global()", u.Name))
 		}
 	}
