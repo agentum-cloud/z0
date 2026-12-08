@@ -595,23 +595,37 @@ func (m *Module) pruneClients(ctx context.Context) (int64, error) {
 	unused := m.reg.dcrUnused.Get(ctx).Seconds()
 	for {
 		var n int
+		var more bool
 		err := z0.Do(ctx, z0.AsModule(m.self), func(tx z0.Tx) error {
-			rows, err := tx.SQL().Query(tx.Context(), `SELECT c.id::text FROM public.oauth_clients c WHERE c.source = 'dynamic' AND c.deleted_at IS NULL
+			// The Hook of a client's delete ends every grant of it that is not deleted, a revoked one included (a release before the engine ended
+			// them left such grants), and those writes count against the cap of the Do: take clients while their deletes and grants fit.
+			rows, err := tx.SQL().Query(tx.Context(), `SELECT c.id::text, (SELECT count(*) FROM public.oauth_grants g WHERE g.client_id = c.client_id AND g.deleted_at IS NULL)
+				FROM public.oauth_clients c WHERE c.source = 'dynamic' AND c.deleted_at IS NULL
 				AND c.created_at < now() - make_interval(secs => $2)
 				AND NOT EXISTS (SELECT 1 FROM public.oauth_grants g WHERE g.client_id = c.client_id AND g.revoked_at IS NULL AND g.deleted_at IS NULL) ORDER BY c.created_at LIMIT $1`,
 				pruneClientsBatch, unused)
 			if err != nil {
 				return err
 			}
-			ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+			type candidate struct {
+				id     string
+				grants int
+			}
+			cands, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (c candidate, err error) { return c, r.Scan(&c.id, &c.grants) })
 			if err != nil {
 				return err
 			}
-			n = len(ids)
-			for _, id := range ids {
-				if _, err := tx.Delete("oauth_client", id); err != nil {
+			more = len(cands) == pruneClientsBatch
+			writes := 0
+			for _, c := range cands {
+				if writes += 1 + c.grants; writes > grantsPerDelete && n > 0 { // the first client always goes: one that alone is over the cap fails, loudly, naming EndGrantsOf
+					more = true
+					break
+				}
+				if _, err := tx.Delete("oauth_client", c.id); err != nil {
 					return err
 				}
+				n++
 			}
 			return nil
 		})
@@ -619,7 +633,7 @@ func (m *Module) pruneClients(ctx context.Context) (int64, error) {
 			return total, err
 		}
 		total += int64(n)
-		if n < pruneClientsBatch {
+		if !more {
 			return total, nil
 		}
 		select {

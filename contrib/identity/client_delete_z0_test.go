@@ -6,6 +6,7 @@ package identity
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -260,6 +261,34 @@ func TestAClientWithMoreGrantsThanOneDeleteEndsIsRefusedUntilTheyAreEnded(t *tes
 	}
 }
 
+// The cap is exact: the delete of the client is one of the writes a chain may queue, so a client with 999 live grants is ended by its delete, and one
+// with 1000 (the cap) or 1001 is refused with the error that names EndGrantsOf, not the engine's generic one. The rig makes two grants already.
+func TestAClientWithExactlyTheCapOfGrantsIsRefusedWithTheEndGrantsOfError(t *testing.T) {
+	for _, tc := range []struct {
+		more, live int
+		refused    bool
+	}{{997, 999, false}, {998, 1000, true}, {999, 1001, true}} {
+		t.Run(fmt.Sprint(tc.live), func(t *testing.T) {
+			m, pool, c, ann := deleteRig(t, personEndsAnyGrant)
+			manyGrants(t, pool, ann, c.id, tc.more)
+			err := deleteClientAsPerson(t, m, ann, c.id)
+			switch {
+			case !tc.refused && err != nil:
+				t.Fatalf("%d live grants: %v", tc.live, err)
+			case tc.refused && (err == nil || !strings.Contains(err.Error(), "EndGrantsOf")):
+				t.Fatalf("%d live grants: %v, want the error that names EndGrantsOf", tc.live, err)
+			}
+			want := tc.live
+			if !tc.refused {
+				want = 0
+			}
+			if n := countWhere(t, pool, "oauth_grants", clientLiveGrants, c.id); n != want {
+				t.Errorf("%d live grants after the delete, want %d", n, want)
+			}
+		})
+	}
+}
+
 // pausing is the consent double that holds the first question until the test lets it go.
 type pausing struct {
 	*asker
@@ -355,6 +384,35 @@ func TestARegistrationAnEvictionAndPruneLeaveOutboxRows(t *testing.T) {
 	}
 	if n := countWhere(t, pool, "oauth_clients", "source = 'dynamic' AND deleted_at IS NULL"); n != 0 {
 		t.Errorf("%d registered clients live after Prune", n)
+	}
+}
+
+// A registered client whose grants were revoked and not deleted (a release before the engine ended them) is pruned too, and the Hook of its delete
+// ends those grants: Prune takes as many clients a Do as the writes of their grants allow, so three clients with 400 such grants each (1203 writes) are
+// all deleted, not refused for ever on the same batch.
+func TestPruneDeletesClientsWhoseGrantsAreRevokedInBatchesThatFitTheCap(t *testing.T) {
+	m, pool, c, ann := deleteRig(t)
+	var ids []string
+	for range 3 {
+		x := newClient(t, pool, nil)
+		manyGrants(t, pool, ann, x.id, 400)
+		exec(t, pool, `UPDATE oauth_grants SET revoked_at = now() WHERE client_id = $1`, x.id)
+		exec(t, pool, `UPDATE oauth_clients SET source = 'dynamic', created_at = now() - interval '30 days' WHERE client_id = $1`, x.id)
+		ids = append(ids, x.id)
+	}
+	if n, err := m.Prune(appCtx(m)); err != nil || n != 3 {
+		t.Fatalf("Prune: %d %v, want 3 clients and no error", n, err)
+	}
+	for _, id := range ids {
+		if n := countWhere(t, pool, "oauth_clients", "client_id = $1 AND deleted_at IS NULL", id); n != 0 {
+			t.Errorf("client %s still live", id)
+		}
+		if n := countWhere(t, pool, "oauth_grants", "client_id = $1 AND deleted_at IS NULL", id); n != 0 {
+			t.Errorf("%d grants of client %s left undeleted", n, id)
+		}
+	}
+	if n := countWhere(t, pool, "oauth_clients", "client_id = $1 AND deleted_at IS NULL", c.id); n != 1 {
+		t.Errorf("Prune deleted the client that holds live grants")
 	}
 }
 

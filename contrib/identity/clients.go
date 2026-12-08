@@ -52,7 +52,7 @@ const (
 // The secret is made by the operator (z0identity client add --confidential), kept as a sha256 digest and in no answer; the operator alone also
 // gives the resource and the actor, and rotates the secret. The Hook of a delete ends every live grant of the client through the engine
 // (a delete of oauth_grant for each, as an inner write of the delete): the rows of oauth_grant must let the actor of the delete end them,
-// so a person who deletes a client needs a row for that; a client with more than 1000 grants is refused until [Module.EndGrantsOf].
+// so a person who deletes a client needs a row for that; a client with 1000 grants or more is refused until [Module.EndGrantsOf].
 type OAuthClient struct {
 	z0.Schema
 	declared []string // the scopes the application declares (set by the module's Resources); nil: the Hook does not check them, issuance still does
@@ -208,7 +208,7 @@ const grantsPage = 200 // the most the Reader of a Hook lists at once
 // endGrantsOfClient asks the Writer of the Hook of a client's delete to delete EVERY live grant of the client (deleted_at NULL: the Reader is raw, so no
 // row of the app hides one from the list). Each is judged as the delete is, with the delete as Outer, so a row of the app that refuses the grant's
 // delete fails the client's delete, loudly, and leaves the client and every grant as they were. The trigger of the grant ends its tokens; the
-// trigger of the client revokes the rest. A delete ends at most grantsPerDelete grants (the writes one chain may queue): a client with more is
+// trigger of the client revokes the rest. A delete ends fewer than grantsPerDelete grants (the writes one chain may queue, its own among them): a client with that many or more is
 // refused, before anything is queued, with an error that says to end the grants first with [Module.EndGrantsOf], which does it in batches.
 func endGrantsOfClient(ctx context.Context, clientID string) error {
 	if clientID == "" {
@@ -237,8 +237,8 @@ func endGrantsOfClient(ctx context.Context, clientID string) error {
 			}
 		}
 		switch {
-		case len(ids) > grantsPerDelete:
-			return fmt.Errorf("the client has more than %d live grants, more than one delete ends: end its grants first with the identity module's EndGrantsOf, which ends them in batches, then delete the client", grantsPerDelete)
+		case len(ids) >= grantsPerDelete:
+			return fmt.Errorf("the client has %d live grants or more, more than one delete ends: end its grants first with the identity module's EndGrantsOf, which ends them in batches, then delete the client", grantsPerDelete)
 		case len(page) < grantsPage:
 			for _, id := range ids {
 				if err := w.Delete("oauth_grant", id); err != nil {
@@ -252,7 +252,8 @@ func endGrantsOfClient(ctx context.Context, clientID string) error {
 	}
 }
 
-// grantsPerDelete is the most grants one delete of a client ends: z0 caps the writes the Hooks of one write queue (a thousand).
+// grantsPerDelete is the cap of the writes the Hooks of one write may queue (a thousand), and the client's own delete is one of them: a client with this
+// many live grants or more is refused, one with fewer has them ended by its delete.
 const grantsPerDelete = 1000
 
 // elevating reports whether v is the value of field f that only the operator sets.
