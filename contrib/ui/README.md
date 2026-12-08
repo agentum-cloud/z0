@@ -14,7 +14,7 @@ A module of its own (`github.com/agentum-cloud/z0/contrib/ui`) so that z0 core g
 | `WithSession(s)`, `WithPrefix(p)` | the session of a browser (required) and the prefix of the pages (default `/app`). |
 | `(*UI).Options()` | what the application gives `z0.New`: `z0.WithPages` at the prefix, `z0.WithPublic` for the files of the bundle under `/app-assets/`, and `Options()`. |
 
-The bundle is `dist/` (the build of `web/`, committed; `dist.hash` is the hash of its sources and `TestTheBundleIsTheBuildOfTheSources` fails when they moved on). The config of the page is `testdata/config.golden.json` on both sides. See [docs/ui.md](../../docs/ui.md), "The pages".
+The bundle is `dist/` (the build of `web/`, committed; `dist.hash` is the hash of its sources and `TestTheBundleIsTheBuildOfTheSources` fails when they moved on; `dist.sums` is the SHA-256 of each file, and `dist/THIRD-PARTY-NOTICES.txt`, written by the build from the lockfile, carries the licences of the code the bundle ships and is served at `/app-assets/THIRD-PARTY-NOTICES.txt`). The config of the page is `testdata/config.golden.json` on both sides. See [docs/ui.md](../../docs/ui.md), "The pages".
 
 | Package | What it holds |
 |---|---|

@@ -12,5 +12,5 @@
 //
 // Its second part is the page: [New] makes the [UI] of an application from its schemas and [WithSession], and [UI.Options] gives z0 the
 // page at the prefix ("/app" by default), the API for it as the person of the session, and the files of the embedded web app (React, built into
-// dist/) at /app-assets/. The page carries a nonce and the config, a document the web app reads at boot.
+// dist/) at /app-assets/, with the licences of the code it ships at /app-assets/THIRD-PARTY-NOTICES.txt. The page carries a nonce and the config, a document the web app reads at boot.
 package ui
