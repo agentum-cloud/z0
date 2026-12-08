@@ -233,6 +233,18 @@ func (j *Judge) run(ctx context.Context, rd model.Reader, q model.Request, ev *E
 			return nil
 		}
 	}
+	if resource == "" { // a value table that reads a partitioned resource: its aggregates are the asker's entitled view, and a chain of persons gets none
+		reads := false
+		if t.Table, reads, err = cat.guardValueTable(t.Table); err != nil {
+			slog.Warn("evaluate: the partition of the resources the table reads is not readable", "decision", Str(ev.decision, "name"), "version_id", vid, "error", err)
+			ev.undetermined(rowDefault, vid)
+			return nil
+		}
+		if _, n := chainOf(q); reads && n > 1 {
+			ev.undetermined(rowDefault, vid)
+			return nil
+		}
+	}
 	e := &Evaluator{cat: cat, t: t, res: model.Resource{Name: "value table"}, anchor: "decision_version", req: q, cr: j.CredentialFrom(ctx)}
 	if resource != "" {
 		e.res, e.anchor = cat.Resources[resource], resource

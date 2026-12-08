@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/agentum-cloud/z0/internal/condition"
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
@@ -117,23 +118,31 @@ func pathInputs(col string, hops []hop) (inputs []string) {
 // withPartition is t with the generated row and the inputs of the row after the author's own: t itself for a resource the row does not
 // judge. A resource whose partition the judge cannot read is an error, which closes the plan (fail closed).
 func (a App) withPartition(res model.Resource, t Table) (Table, error) {
-	col, hops, root, ok, err := a.partitionOf(res)
-	if err != nil || !ok {
+	t, lists, marked, err := a.guardAggregates(t)
+	if err != nil {
 		return t, err
 	}
-	er := a.Resources[a.Entitlement.Resource]
-	uf, _ := er.Member(a.Entitlement.User)
-	rf, _ := er.Member(a.Entitlement.Root)
+	col, hops, root, ok, err := a.partitionOf(res)
+	if err != nil || !ok && !marked {
+		return t, err
+	}
 	var in []json.RawMessage
 	if len(t.Inputs) > 0 {
 		if err := json.Unmarshal(t.Inputs, &in); err != nil {
 			return t, err
 		}
 	}
-	// the one list of the entitlement: the partitions of the live rows of the actor; a row with no user is inert
-	in = append(in, json.RawMessage(fmt.Sprintf(
-		`{"name":%q,"value":{"values":{"resource":%q,"field":%q,"where":{"all":[{"field":%q,"ne":null},{"field":%q,"eq":{"ref":"$actor.id"}}]}}}}`,
-		entitledInput, er.Name, rf.Name, uf.Name, uf.Name)))
+	// the generated lists come first: the author's inputs (their aggregates are guarded by them) and the row read them
+	in = append(append([]json.RawMessage{a.entitledList()}, lists...), in...)
+	if !ok { // a table of a resource the row does not judge, that reads a partitioned one
+		raw, err := json.Marshal(in)
+		t.Inputs = raw
+		t.Rows = append([]Row{stopRow}, t.Rows...)
+		return t, err
+	}
+	er := a.Resources[a.Entitlement.Resource]
+	uf, _ := er.Member(a.Entitlement.User)
+	rf, _ := er.Member(a.Entitlement.Root)
 	// the partition of the record, for the meet: its own edge, or what the last hop reaches (the lists of the hops come first)
 	holds := fmt.Sprintf(`{"field":%q,"eq":{"ref":"$record.%s"}}`, rf.Name, col)
 	if len(hops) > 0 {
@@ -152,7 +161,191 @@ func (a App) withPartition(res model.Resource, t Table) (Table, error) {
 	}
 	t.Inputs = raw
 	t.Rows = append(slices.Clone(t.Rows), Row{Key: PartitionRow, When: partitionWhen(col, len(hops) > 0, root), Then: Then{Effect: deny}})
+	if marked {
+		t.Rows = append([]Row{stopRow}, t.Rows...)
+	}
 	return t, nil
+}
+
+// StopRow is the key of the row a table gets first when it reads an aggregate or a list of a partitioned resource: the actor's chain is
+// longer than itself (an agent acting for persons), and no aggregate answers for a chain of persons, so the request is refused on the
+// request alone, before any row is read.
+const StopRow = "z0-partition-aggregate"
+
+var stopRow = Row{Key: StopRow, Then: Then{Effect: deny}, When: json.RawMessage(`{"all":[{"field":"$actor.present","eq":true},{"field":"$actor.chain_len","ne":1}]}`)}
+
+// entitledList is the one list of the entitlement, the input z0_entitled: the partitions of the live rows of the actor; a row with no user is
+// inert. The generated row and every guarded aggregate read this list.
+func (a App) entitledList() json.RawMessage {
+	er := a.Resources[a.Entitlement.Resource]
+	uf, _ := er.Member(a.Entitlement.User)
+	rf, _ := er.Member(a.Entitlement.Root)
+	return json.RawMessage(fmt.Sprintf(
+		`{"name":%q,"value":{"values":{"resource":%q,"field":%q,"where":{"all":[{"field":%q,"ne":null},{"field":%q,"eq":{"ref":"$actor.id"}}]}}}}`,
+		entitledInput, er.Name, rf.Name, uf.Name, uf.Name))
+}
+
+// aggInput is the prefix of the lists that guard the aggregates over a resource whose path has hops (z0_agg_<resource>_<hop>).
+const aggInput = "z0_agg"
+
+// guardAggregates is t with every aggregate and every list over a partitioned resource kept to the entitled view: its where becomes
+// all[the partition of the row is one the asker is entitled to, the author's where], the partition first, so a row of another partition
+// whose where is NULL is FALSE and not a NULL that makes the answer undetermined. It reads every shape an aggregate can have in an
+// input: at the top, as an operand of an arithmetic, in the where of another. lists are the uncorrelated lists the guards read (the
+// entitled ids of each hop of a path, the one nearest the root first), to be put before the author's inputs; marked says the table reads
+// a partitioned resource. A path input over a partitioned resource is an error (it is no aggregate and reads raw), so the plan is closed.
+// A table that reads none is returned as it is.
+func (a App) guardAggregates(t Table) (_ Table, lists []json.RawMessage, marked bool, err error) {
+	if a.Entitlement == nil || len(t.Inputs) == 0 {
+		return t, nil, false, nil
+	}
+	in, err := condition.ParseInputs(t.Inputs)
+	if err != nil {
+		return t, nil, false, err
+	}
+	g := &guarder{a: a, guards: map[string][]condition.Node{}}
+	for i := range in {
+		g.value(&in[i].Value)
+	}
+	if g.err != nil || !g.found {
+		return t, nil, false, g.err
+	}
+	if t.Inputs, err = json.Marshal(in); err != nil {
+		return t, nil, false, err
+	}
+	return t, g.lists, true, nil
+}
+
+// A guarder rewrites the aggregates of the inputs of one table: found says one read a partitioned resource.
+type guarder struct {
+	a      App
+	guards map[string][]condition.Node // by resource: the conditions that keep its rows to the entitled view, none for an unpartitioned one
+	lists  []json.RawMessage
+	found  bool
+	err    error
+}
+
+// value walks v and guards the aggregates inside it.
+func (g *guarder) value(v *condition.Value) {
+	switch v.Kind {
+	case condition.Arith:
+		for i := range v.Args {
+			g.value(&v.Args[i])
+		}
+	case condition.Aggregate, condition.Values:
+		if v.Where != nil {
+			g.node(v.Where)
+		}
+		g.guard(v)
+	case condition.Path:
+		if res, found := g.a.Resources[v.Resource]; found && g.err == nil {
+			if _, _, _, partitioned, err := g.a.partitionOf(res); err != nil || partitioned {
+				g.err = cmp.Or(err, fmt.Errorf("a path over %q, a partitioned resource, is not read: a path reads rows raw", v.Resource))
+			}
+		}
+		for i := range v.Args {
+			g.value(&v.Args[i])
+		}
+	}
+}
+
+// node walks a condition for the aggregates in the values of its atoms.
+func (g *guarder) node(n *condition.Node) {
+	for i := range n.Subs {
+		g.node(&n.Subs[i])
+	}
+	for i := range n.Vals {
+		g.value(&n.Vals[i])
+	}
+}
+
+// guard puts the conditions of the resource of the aggregate v before its where.
+func (g *guarder) guard(v *condition.Value) {
+	conds, ok := g.guardOf(v.Resource)
+	if !ok {
+		return
+	}
+	g.found = true
+	subs := slices.Clone(conds)
+	switch w := v.Where; {
+	case w == nil:
+	case w.Op == model.All: // spliced, so the guard costs no level of nesting
+		subs = append(subs, w.Subs...)
+	default:
+		subs = append(subs, *w)
+	}
+	v.Where = &condition.Node{Atom: condition.Atom{Op: model.All}, Subs: subs}
+}
+
+// entitledAt is the conditions that the column col of a row is a partition the request is entitled to: not NULL; in the entitled list when
+// there is an actor; the bound partition when there is a bound; and not a request with neither (no entitlement). Each is an any whose
+// first member is the request alone, so they fold per request and a NULL column never makes the answer of another partition undetermined.
+func entitledAt(col string) []string {
+	return []string{
+		fmt.Sprintf(`{"field":%q,"ne":null}`, col),
+		fmt.Sprintf(`{"any":[{"field":"$actor.present","eq":false},{"field":%q,"in":{"ref":"$input.%s"}}]}`, col, entitledInput),
+		fmt.Sprintf(`{"any":[{"field":"$request.z0_bound_set","eq":false},{"field":%q,"eq":{"ref":"$request.z0_bound"}}]}`, col),
+		`{"any":[{"field":"$actor.present","eq":true},{"field":"$request.z0_bound_set","eq":true}]}`,
+	}
+}
+
+// guardOf is the conditions that keep the rows of resource name to the entitled view, and false for a resource that is not partitioned. A
+// path with hops reads the lists of its hops, the nearest the root first: the ids of the rows of each hop whose edge reaches the one above.
+func (g *guarder) guardOf(name string) ([]condition.Node, bool) {
+	if c, done := g.guards[name]; done {
+		return c, c != nil
+	}
+	res, found := g.a.Resources[name]
+	if !found {
+		return nil, false
+	}
+	col, hops, _, ok, err := g.a.partitionOf(res)
+	if err != nil {
+		g.err = cmp.Or(g.err, err)
+		return nil, false
+	}
+	if !ok {
+		g.guards[name] = nil
+		return nil, false
+	}
+	texts := entitledAt(col)
+	if len(hops) > 0 {
+		list := func(i int) string { return fmt.Sprintf("%s_%s_%d", aggInput, name, i) }
+		for i := len(hops); i >= 1; i-- {
+			h, above := hops[i-1], entitledAt(hops[i-1].edge)
+			if i < len(hops) {
+				above = []string{fmt.Sprintf(`{"field":%q,"ne":null}`, h.edge), fmt.Sprintf(`{"field":%q,"in":{"ref":"$input.%s"}}`, h.edge, list(i+1))}
+			}
+			g.lists = append(g.lists, json.RawMessage(fmt.Sprintf(`{"name":%q,"value":{"values":{"resource":%q,"field":"id","where":{"all":[%s]}}}}`, list(i), h.res, strings.Join(above, ","))))
+		}
+		texts = []string{fmt.Sprintf(`{"field":%q,"ne":null}`, col), fmt.Sprintf(`{"field":%q,"in":{"ref":"$input.%s"}}`, col, list(1))}
+	}
+	conds := make([]condition.Node, len(texts))
+	for i, s := range texts {
+		n, err := condition.ParseNode([]byte(s))
+		if err != nil {
+			g.err = cmp.Or(g.err, err)
+			return nil, false
+		}
+		conds[i] = n
+	}
+	g.guards[name] = conds
+	return conds, true
+}
+
+// guardValueTable is the inputs of a value table with its aggregates guarded, as a permission table's are, and the lists first; marked says
+// it reads a partitioned resource. A value table has no row to add: the evaluate refuses a chain that is longer than the actor itself.
+func (a App) guardValueTable(t Table) (_ Table, marked bool, err error) {
+	t, lists, marked, err := a.guardAggregates(t)
+	if err != nil || !marked {
+		return t, false, err
+	}
+	var in []json.RawMessage
+	if err = json.Unmarshal(t.Inputs, &in); err != nil {
+		return t, false, err
+	}
+	t.Inputs, err = json.Marshal(append(append([]json.RawMessage{a.entitledList()}, lists...), in...))
+	return t, true, err
 }
 
 // partitionWhen is the condition of the generated row: it fires (a deny) when the request has an actor and the partition of the record is

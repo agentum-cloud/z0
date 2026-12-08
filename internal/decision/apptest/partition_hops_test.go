@@ -263,8 +263,8 @@ func TestAHopKeyCannotBeNull(t *testing.T) {
 func TestAnOverBoundTableIsClosedAndNamed(t *testing.T) {
 	ptEach(t, func(t *testing.T, w *ptWorld) {
 		var inputs, reads []string
-		for i := range 10 { // ten distinct correlated reads of the record's note: under the 16 of the ceiling by themselves, over it with the seven of a four-hop path
-			inputs = append(inputs, fmt.Sprintf(`{"name":"c%d","value":{"count":{"resource":"note","where":{"all":[{"field":"id","eq":{"ref":"$record.note_id"}},{"field":"text","eq":"v%d"}]}}}}`, i, i))
+		for i := range 10 { // ten distinct correlated reads of a Global resource: under the 16 of the ceiling by themselves, over it with the seven of a four-hop path (a read of a partitioned resource makes a table refuse a chain of persons, counted for a chain of one)
+			inputs = append(inputs, fmt.Sprintf(`{"name":"c%d","value":{"count":{"resource":"region","where":{"all":[{"field":"id","eq":{"ref":"$record.note_id"}},{"field":"name","eq":"v%d"}]}}}}`, i, i))
 			reads = append(reads, fmt.Sprintf(`{"field":"$input.c%d","gte":0}`, i))
 		}
 		table := `{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"inputs":[` + strings.Join(inputs, ",") +

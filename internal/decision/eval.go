@@ -253,7 +253,15 @@ func (t Table) Eval(cat App, rd model.Reader, req model.Request, cr Credential, 
 	env := withRelated(f.env(res), cat, in)
 	env.Inputs = in
 	inHand(env, res, rec)
-	s, err := sortRows(forRequest(t.Rows, req), func(r Row) (model.Tri, error) { return rowTri(env, r.When, res.Name, rec, rd) })
+	stopped := false // the row that refuses a chain of persons fired: no other row is judged (none is read), as the plan decides on the request alone
+	s, err := sortRows(forRequest(t.Rows, req), func(r Row) (model.Tri, error) {
+		if stopped {
+			return model.TriFalse, nil
+		}
+		v, err := rowTri(env, r.When, res.Name, rec, rd)
+		stopped = r.Key == StopRow && v == model.TriTrue
+		return v, err
+	})
 	if err != nil {
 		return Verdict{}, err
 	}
