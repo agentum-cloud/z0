@@ -27,6 +27,10 @@ func ptVerify(_ context.Context, tok string) (z0.Principal, error) {
 		p.Scopes = ownerScopes
 		return p, nil
 	}
+	if id, ok := strings.CutPrefix(tok, "eval."); ok && len(id) == 36 { // a person who holds the scopes of the owner: the table of the decisions says what it may do
+		p.Actor, p.Scopes = id, ownerScopes
+		return p, nil
+	}
 	if parts := strings.Split(tok, "."); len(parts) == 3 {
 		p.Actor, p.Via = parts[1], strings.Join(strings.Split(parts[2], ","), model.ViaSep)
 		p.Kind = map[string]z0.Kind{"agent": z0.KindAgent, "service": z0.KindService}[parts[0]]
