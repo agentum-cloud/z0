@@ -25,19 +25,24 @@ type Plan struct {
 
 // planRow is a row as parsed once: its condition (none: every request) and the inputs of its table.
 type planRow struct {
-	key    string
-	then   Then
-	when   *condition.Node
-	inputs []condition.Input
+	key       string
+	then      Then
+	when      *condition.Node
+	inputs    []condition.Input
+	generated bool // the row the compiler added ([App.withPartition]), not one of the table's
 }
 
 // Compile turns the checked table t of res into its plan, once. A table core cannot parse gives a CLOSED plan, which the judge denies.
 // It reads no head and no store; Compile of the same table and catalogue is the same plan.
 func Compile(cat App, res model.Resource, t Table) *Plan {
 	p := &Plan{res: res, cat: cat}
+	own := len(t.Rows)
 	t, err := cat.withPartition(res, t) // the generated row of a partitioned resource, after the table's own
 	if err == nil {
 		err = p.parse(t)
+	}
+	if err == nil && len(p.rows) > own {
+		p.rows[own].generated = true
 	}
 	if err != nil {
 		p.Closed = res.Name + ": " + err.Error()
@@ -169,11 +174,20 @@ func (p *Plan) worstRows(action string) (as, ds []match, err error) {
 	env.Worst = true
 	env.Slots["request"] = condition.Slot{Fields: env.Slots["request"].Fields, Rec: map[string]any{"action": action}}
 	env.Slots["actor"] = condition.Slot{Fields: env.Slots["actor"].Fields}
+	// the generated row is bound for the request that reads the most of it: an agent for another account (the meet of a chain of two), bound
+	// to a partition. Every other request leaves out some of what that one reads, never adds to it
+	const some = "00000000-0000-4000-8000-000000000001"
+	most := Facts{action: action, kind: string(model.KindAgent), actor: some, present: true, chain: []string{some}, chainLen: 2, bound: some}.env(p.res)
+	most.Worst = true
 	for i := range p.rows {
 		r := &p.rows[i]
 		m := match{row: r, always: r.when == nil}
 		if r.when != nil {
-			if m.f, err = p.bind(env, r); err != nil {
+			at := env
+			if r.generated {
+				at = most
+			}
+			if m.f, err = p.bind(at, r); err != nil {
 				return nil, nil, err
 			}
 			v, constant := model.ConstOf(m.f)

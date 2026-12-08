@@ -39,7 +39,7 @@ func ptVerify(_ context.Context, tok string) (z0.Principal, error) {
 }
 
 // ptTables are the resources of the fixture, every request allowed: the partition row is the only thing between a person and a record.
-var ptTables = []string{"firm", "person", "seat", "invoice", "currency"}
+var ptTables = []string{"firm", "person", "seat", "invoice", "currency", "line", "entry", "note", "mark", "region", "shipment"}
 
 func newPartitionWorld(t *testing.T, store string) *World {
 	t.Helper()

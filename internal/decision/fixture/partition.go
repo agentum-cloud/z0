@@ -59,9 +59,81 @@ func (Currency) Fields() []z0.Field { return []z0.Field{z0.String("code").MaxLen
 // Partition makes a currency Global.
 func (Currency) Partition() z0.Partition { return z0.Global() }
 
+// Line is a line of an invoice: one hop to its firm.
+type Line struct{ z0.Schema }
+
+// Fields of a line.
+func (Line) Fields() []z0.Field { return []z0.Field{z0.String("text").MaxLen(40)} }
+
+// Edges of a line: its invoice, which never changes.
+func (Line) Edges() []z0.Edge { return []z0.Edge{z0.To("invoice", Invoice{}).Immutable()} }
+
+// Partition puts a line in the partition of the firm of its invoice.
+func (Line) Partition() z0.Partition { return z0.PartitionBy("invoice.firm") }
+
+// Entry is an entry of a line: two hops to its firm.
+type Entry struct{ z0.Schema }
+
+// Fields of an entry.
+func (Entry) Fields() []z0.Field { return []z0.Field{z0.String("text").MaxLen(40)} }
+
+// Edges of an entry: its line, which never changes.
+func (Entry) Edges() []z0.Edge { return []z0.Edge{z0.To("line", Line{}).Immutable()} }
+
+// Partition puts an entry in the partition of the firm of the invoice of its line.
+func (Entry) Partition() z0.Partition { return z0.PartitionBy("line.invoice.firm") }
+
+// Note is a note of an entry: three hops to its firm.
+type Note struct{ z0.Schema }
+
+// Fields of a note.
+func (Note) Fields() []z0.Field { return []z0.Field{z0.String("text").MaxLen(40)} }
+
+// Edges of a note: its entry, which never changes.
+func (Note) Edges() []z0.Edge { return []z0.Edge{z0.To("entry", Entry{}).Immutable()} }
+
+// Partition puts a note in the partition of its path.
+func (Note) Partition() z0.Partition { return z0.PartitionBy("entry.line.invoice.firm") }
+
+// Mark is a mark of a note: four hops to its firm, the most a path may have.
+type Mark struct{ z0.Schema }
+
+// Fields of a mark.
+func (Mark) Fields() []z0.Field { return []z0.Field{z0.String("text").MaxLen(40)} }
+
+// Edges of a mark: its note, which never changes.
+func (Mark) Edges() []z0.Edge { return []z0.Edge{z0.To("note", Note{}).Immutable()} }
+
+// Partition puts a mark in the partition of its path.
+func (Mark) Partition() z0.Partition { return z0.PartitionBy("note.entry.line.invoice.firm") }
+
+// Region is a Global resource that names its firm: a path may run through it.
+type Region struct{ z0.Schema }
+
+// Fields of a region.
+func (Region) Fields() []z0.Field { return []z0.Field{z0.String("name").MaxLen(40)} }
+
+// Edges of a region: its firm (the root), which never changes.
+func (Region) Edges() []z0.Edge { return []z0.Edge{z0.To("firm", Firm{}).Immutable()} }
+
+// Partition makes a region Global.
+func (Region) Partition() z0.Partition { return z0.Global() }
+
+// Shipment is shipped from a region: one hop, through a Global resource, to its firm.
+type Shipment struct{ z0.Schema }
+
+// Fields of a shipment.
+func (Shipment) Fields() []z0.Field { return []z0.Field{z0.String("text").MaxLen(40)} }
+
+// Edges of a shipment: its region, which never changes.
+func (Shipment) Edges() []z0.Edge { return []z0.Edge{z0.To("region", Region{}).Immutable()} }
+
+// Partition puts a shipment in the partition of the firm of its region.
+func (Shipment) Partition() z0.Partition { return z0.PartitionBy("region.firm") }
+
 // PartitionSchemas are the schemas of the partitioning fixture.
 func PartitionSchemas() []z0.Interface {
-	return []z0.Interface{Firm{}, Person{}, Seat{}, Invoice{}, Currency{}}
+	return []z0.Interface{Firm{}, Person{}, Seat{}, Invoice{}, Currency{}, Line{}, Entry{}, Note{}, Mark{}, Region{}, Shipment{}}
 }
 
 // PartitionOption is the partitioning of the fixture: Strict, a person enters a firm through a seat.

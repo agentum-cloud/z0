@@ -42,17 +42,6 @@ CREATE TABLE "z0_outbox" (
 
 CREATE INDEX "z0_outbox_due_idx" ON "z0_outbox" ("handler", "due_at", "id") WHERE (status = ANY (ARRAY['pending'::text, 'claimed'::text]));
 
-CREATE TABLE "z0_idempotency" (
-  "actor" text NOT NULL,
-  "key" text NOT NULL,
-  "fingerprint" bytea NOT NULL,
-  "value" bytea NOT NULL,
-  "created_at" timestamptz NOT NULL,
-  PRIMARY KEY ("actor", "key")
-);
-
-CREATE INDEX "z0_idempotency_created_at_idx" ON "z0_idempotency" ("created_at");
-
 CREATE TABLE "currencies" (
   "id" uuid NOT NULL,
   "version" bigint NOT NULL,
@@ -71,6 +60,17 @@ CREATE TABLE "currencies" (
 CREATE INDEX "currencies_created_at_id_idx" ON "currencies" ("created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "currencies_updated_at_id_idx" ON "currencies" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "z0_idempotency" (
+  "actor" text NOT NULL,
+  "key" text NOT NULL,
+  "fingerprint" bytea NOT NULL,
+  "value" bytea NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  PRIMARY KEY ("actor", "key")
+);
+
+CREATE INDEX "z0_idempotency_created_at_idx" ON "z0_idempotency" ("created_at");
 
 CREATE TABLE "decisions" (
   "id" uuid NOT NULL,
@@ -152,6 +152,94 @@ CREATE INDEX "decision_approvals_created_at_id_idx" ON "decision_approvals" ("cr
 CREATE INDEX "decision_approvals_updated_at_id_idx" ON "decision_approvals" ("updated_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "decision_approvals_decision_version_id_created_at_id_idx" ON "decision_approvals" ("decision_version_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "firms" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "name" text NOT NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE INDEX "firms_created_at_id_idx" ON "firms" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "firms_updated_at_id_idx" ON "firms" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "invoices" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "total" bigint NOT NULL,
+  "firm_id" uuid NOT NULL,
+  PRIMARY KEY ("id"),
+  CONSTRAINT "invoices_firm_id_fkey" FOREIGN KEY ("firm_id") REFERENCES "firms" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
+);
+
+CREATE INDEX "invoices_created_at_id_idx" ON "invoices" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "invoices_updated_at_id_idx" ON "invoices" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "invoices_firm_id_created_at_id_idx" ON "invoices" ("firm_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "lines" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "text" text NOT NULL,
+  "invoice_id" uuid NOT NULL,
+  PRIMARY KEY ("id"),
+  CONSTRAINT "lines_invoice_id_fkey" FOREIGN KEY ("invoice_id") REFERENCES "invoices" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
+);
+
+CREATE INDEX "lines_created_at_id_idx" ON "lines" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "lines_updated_at_id_idx" ON "lines" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "lines_invoice_id_created_at_id_idx" ON "lines" ("invoice_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "entries" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "text" text NOT NULL,
+  "line_id" uuid NOT NULL,
+  PRIMARY KEY ("id"),
+  CONSTRAINT "entries_line_id_fkey" FOREIGN KEY ("line_id") REFERENCES "lines" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
+);
+
+CREATE INDEX "entries_created_at_id_idx" ON "entries" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "entries_updated_at_id_idx" ON "entries" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "entries_line_id_created_at_id_idx" ON "entries" ("line_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE TABLE "flows" (
   "id" uuid NOT NULL,
@@ -328,7 +416,53 @@ CREATE INDEX "flow_waits_status_created_at_id_idx" ON "flow_waits" ("status", "c
 
 CREATE INDEX "flow_waits_flow_run_id_created_at_id_idx" ON "flow_waits" ("flow_run_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
-CREATE TABLE "firms" (
+CREATE TABLE "notes" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "text" text NOT NULL,
+  "entry_id" uuid NOT NULL,
+  PRIMARY KEY ("id"),
+  CONSTRAINT "notes_entry_id_fkey" FOREIGN KEY ("entry_id") REFERENCES "entries" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
+);
+
+CREATE INDEX "notes_created_at_id_idx" ON "notes" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "notes_updated_at_id_idx" ON "notes" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "notes_entry_id_created_at_id_idx" ON "notes" ("entry_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "marks" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "text" text NOT NULL,
+  "note_id" uuid NOT NULL,
+  PRIMARY KEY ("id"),
+  CONSTRAINT "marks_note_id_fkey" FOREIGN KEY ("note_id") REFERENCES "notes" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
+);
+
+CREATE INDEX "marks_created_at_id_idx" ON "marks" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "marks_updated_at_id_idx" ON "marks" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "marks_note_id_created_at_id_idx" ON "marks" ("note_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "regions" (
   "id" uuid NOT NULL,
   "version" bigint NOT NULL,
   "created_at" timestamptz NOT NULL,
@@ -340,35 +474,16 @@ CREATE TABLE "firms" (
   "deleted_at" timestamptz NULL,
   "deleted_by" text NULL,
   "name" text NOT NULL,
-  PRIMARY KEY ("id")
-);
-
-CREATE INDEX "firms_created_at_id_idx" ON "firms" ("created_at", "id") WHERE (deleted_at IS NULL);
-
-CREATE INDEX "firms_updated_at_id_idx" ON "firms" ("updated_at", "id") WHERE (deleted_at IS NULL);
-
-CREATE TABLE "invoices" (
-  "id" uuid NOT NULL,
-  "version" bigint NOT NULL,
-  "created_at" timestamptz NOT NULL,
-  "updated_at" timestamptz NOT NULL,
-  "created_by" text NULL,
-  "created_kind" text NULL,
-  "created_via" text NULL,
-  "updated_by" text NULL,
-  "deleted_at" timestamptz NULL,
-  "deleted_by" text NULL,
-  "total" bigint NOT NULL,
   "firm_id" uuid NOT NULL,
   PRIMARY KEY ("id"),
-  CONSTRAINT "invoices_firm_id_fkey" FOREIGN KEY ("firm_id") REFERENCES "firms" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
+  CONSTRAINT "regions_firm_id_fkey" FOREIGN KEY ("firm_id") REFERENCES "firms" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
 );
 
-CREATE INDEX "invoices_created_at_id_idx" ON "invoices" ("created_at", "id") WHERE (deleted_at IS NULL);
+CREATE INDEX "regions_created_at_id_idx" ON "regions" ("created_at", "id") WHERE (deleted_at IS NULL);
 
-CREATE INDEX "invoices_updated_at_id_idx" ON "invoices" ("updated_at", "id") WHERE (deleted_at IS NULL);
+CREATE INDEX "regions_updated_at_id_idx" ON "regions" ("updated_at", "id") WHERE (deleted_at IS NULL);
 
-CREATE INDEX "invoices_firm_id_created_at_id_idx" ON "invoices" ("firm_id", "created_at", "id") WHERE (deleted_at IS NULL);
+CREATE INDEX "regions_firm_id_created_at_id_idx" ON "regions" ("firm_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE TABLE "people" (
   "id" uuid NOT NULL,
@@ -417,3 +532,26 @@ CREATE INDEX "seats_updated_at_id_idx" ON "seats" ("updated_at", "id") WHERE (de
 CREATE INDEX "seats_user_id_created_at_id_idx" ON "seats" ("user_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "seats_firm_id_created_at_id_idx" ON "seats" ("firm_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "shipments" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "text" text NOT NULL,
+  "region_id" uuid NOT NULL,
+  PRIMARY KEY ("id"),
+  CONSTRAINT "shipments_region_id_fkey" FOREIGN KEY ("region_id") REFERENCES "regions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
+);
+
+CREATE INDEX "shipments_created_at_id_idx" ON "shipments" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "shipments_updated_at_id_idx" ON "shipments" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "shipments_region_id_created_at_id_idx" ON "shipments" ("region_id", "created_at", "id") WHERE (deleted_at IS NULL);
