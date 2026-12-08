@@ -193,7 +193,7 @@ func TestTheCommandsRunOnADatabase(t *testing.T) {
 		return `{"name":"` + resource + `","resource":"` + resource + `","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` +
 			`{"key":"module","when":{"all":[{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","in":[` + actions + `]}]},"then":{"effect":"allow"}}]}}`
 	}
-	tables := []byte(`[` + row("oauth_grant", `"delete"`) + `,` + row("oauth_client", `"delete"`) + `,` + row("signing_key", `"create","rotate","retire","patch"`) + `,` + row("api_key", `"delete"`) + `,` + row("user", `"patch"`) + `]`)
+	tables := []byte(`[` + row("oauth_grant", `"delete"`) + `,` + row("oauth_client", `"delete"`) + `,` + row("signing_key", `"create","rotate","retire","patch"`) + `,` + row("api_key", `"delete"`) + `]`)
 	verify := func(context.Context, string) (z0.Principal, error) { return z0.Principal{}, z0.ErrInvalidToken }
 	served, err := z0.New(app.Resources(), append(app.Options(), z0.WithSeed(tables), z0.WithPool(pool), z0.WithAuth("https://id.example.com", verify, app.Issuer()))...)
 	if err != nil {

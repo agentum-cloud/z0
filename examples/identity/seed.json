@@ -54,12 +54,20 @@
           ]}
         },
         {
-          "key": "module-stamps-users",
+          "key": "person-creates-user",
           "then": {"effect": "allow"},
           "when": {"all": [
-            {"field": "$request.internal", "eq": true},
-            {"field": "$request.handler", "eq": "z0_identity"},
-            {"field": "$request.action", "eq": "patch"}
+            {"field": "$request.action", "eq": "create"},
+            {"field": "$request.kind", "eq": "person"}
+          ]}
+        },
+        {
+          "key": "person-patches-own-user",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.action", "eq": "patch"},
+            {"field": "$request.kind", "eq": "person"},
+            {"field": "id", "eq": {"ref": "$actor.id"}}
           ]}
         }
       ]
