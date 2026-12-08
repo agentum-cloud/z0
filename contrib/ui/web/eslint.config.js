@@ -10,6 +10,7 @@ import jsxA11y from 'eslint-plugin-jsx-a11y'
 import reactHooks from 'eslint-plugin-react-hooks'
 import tseslint from 'typescript-eslint'
 import z0 from './eslint-rules/index.js'
+import { restrictedImports, restrictedSyntax } from './eslint-rules/restrictions.js'
 
 const source = ['src/**/*.{ts,tsx}']
 
@@ -66,21 +67,9 @@ export default defineConfig(
       'z0/no-raw-network': 'error',
       'z0/no-response-promise-outside-sdk': 'error',
       'z0/no-web-storage': 'error',
-      // The HTTP client package is the SDK's alone (the dependency-cruiser rule `transport-only-in-sdk` says the same for the module graph).
-      'no-restricted-imports': [
-        'error',
-        {
-          paths: [
-            { name: 'openapi-fetch', message: 'Call the SDK (src/sdk): it owns the HTTP client.' },
-            { name: 'react', importNames: ['forwardRef'], message: 'The ref is a prop in React 19: take `ref` in the props.' },
-          ],
-          patterns: ['openapi-fetch/*'],
-        },
-      ],
-      'no-restricted-syntax': [
-        'error',
-        { selector: "MemberExpression[property.name='forwardRef']", message: 'The ref is a prop in React 19: take `ref` in the props.' },
-      ],
+      // What is refused by name: the HTTP client package outside the SDK, and forwardRef (eslint-rules/restrictions.js).
+      'no-restricted-imports': ['error', restrictedImports],
+      'no-restricted-syntax': ['error', ...restrictedSyntax],
     },
   },
 
