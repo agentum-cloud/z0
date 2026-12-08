@@ -266,6 +266,30 @@ func TestSearchRefused(t *testing.T) {
 	}
 }
 
+// TestSearchFoldRefused: a fold that panics, changes between calls, gives invalid text, is not its own fold or empties a word is refused at
+// start, naming the option; a good one starts.
+func TestSearchFoldRefused(t *testing.T) {
+	calls := 0
+	for name, fold := range map[string]func(string) string{
+		"panic":      func(string) string { panic("no") },
+		"changing":   func(s string) string { calls++; return fmt.Sprint(s, calls) },
+		"nul":        func(s string) string { return s + "\x00" },
+		"utf8":       func(s string) string { return s + "\xff" },
+		"not itself": func(s string) string { return s + "x" },
+		"empty":      func(string) string { return "" },
+	} {
+		_, err := New([]Interface{Mug{}}, InMemory(), WithSearchFold(fold))
+		if err == nil || !strings.Contains(err.Error(), "WithSearchFold") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	a, err := New([]Interface{Mug{}}, InMemory(), WithSearchFold(strings.ToLower))
+	if err != nil {
+		t.Fatalf("a good fold: %v", err)
+	}
+	a.Close()
+}
+
 func foldForTest(s string) string { return model.DefaultFold(s) }
 
 func modelResourceOf(f model.Field) model.Resource {

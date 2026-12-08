@@ -13,6 +13,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	dec "github.com/agentum-cloud/z0/internal/decision"
 	"github.com/agentum-cloud/z0/internal/model"
@@ -113,6 +114,34 @@ func WithBasePath(path string) Option { return func(c *config) { c.basePath = pa
 // text is stored: after a change of the fold, the stored texts of a field are the old ones until each record is written again, so a search
 // finds by the old rule. A nil fold keeps the default. Experimental.
 func WithSearchFold(fold func(string) string) Option { return func(c *config) { c.searchFold = fold } }
+
+// searchFoldFault runs the fold of WithSearchFold on a few fixed texts and says what it does that a stored fold cannot be: a panic, a text
+// that differs between two calls, one that is not valid UTF-8 or holds a NUL (PostgreSQL refuses it), one that is not its own fold again, or
+// nothing for a text of ASCII letters. nil when the app gave none.
+func (c config) searchFoldFault() (err error) {
+	if c.searchFold == nil {
+		return nil
+	}
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("WithSearchFold: the fold panics (%T): it must give a text for every text", p)
+		}
+	}()
+	for _, s := range []string{"", "Abc", "ABC xyz 123", "Nguyễn Văn", "Đức", "ﬁle Straße", "日本語", "a%b_c\\d", "́"} {
+		a, b := c.searchFold(s), c.searchFold(s)
+		switch {
+		case a != b:
+			return fmt.Errorf("WithSearchFold: the fold gives %q and then %q for %q: it must give the same text on every call", a, b, s)
+		case !utf8.ValidString(a) || strings.ContainsRune(a, 0):
+			return fmt.Errorf("WithSearchFold: the fold of %q is not valid text (invalid UTF-8 or a NUL byte)", s)
+		case c.searchFold(a) != a:
+			return fmt.Errorf("WithSearchFold: the fold of the fold of %q is %q, not %q: it must be its own fold", s, c.searchFold(a), a)
+		case a == "" && strings.ContainsAny(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"):
+			return fmt.Errorf("WithSearchFold: the fold of %q is empty: a text of letters must keep something to search by", s)
+		}
+	}
+	return nil
+}
 
 // WithRequestIDHeader makes the API take the id of a request from its X-Request-Id header when that is a UUID version 4 in lower
 // case, for a service behind a proxy that sets it; any other value is dropped, never logged, and replaced. Without it every request
@@ -407,6 +436,7 @@ func (c config) check(rs []model.Resource) error {
 			return nil
 		},
 		c.handlerFault,
+		c.searchFoldFault,
 		func() error { return c.moduleFault(rs) },
 		c.settingsFault,
 		func() error { return c.settingsResFault(rs) },
