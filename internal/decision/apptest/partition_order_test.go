@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/agentum-cloud/z0/internal/decision/fixture"
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
@@ -111,6 +112,67 @@ func TestAHookRefusalOnAnotherPartitionIs404Not422(t *testing.T) {
 		// a create is judged on the body alone: the hook of its own record is the 422, the other partition is the 403 after it
 		if got := w.status(w.lan, "POST", "/invoices", fmt.Sprintf(`{"total":13,"firm_id":%q}`, w.A)); got != 422 {
 			t.Errorf("lan creates 13 in A: %d, want 422", got)
+		}
+	})
+}
+
+// The hook of an invoice is app code that reads and writes raw: it is never called on a record of another partition. A write of such a
+// record is the 404 of an absent id before the hook, so the hook neither sees the record nor queues a write through its Writer. The hook
+// of the fixture counts its calls on the total 77 and writes a currency "HK".
+func TestAHookNeverRunsOnARecordOfAnotherPartition(t *testing.T) {
+	ptEach(t, func(t *testing.T, w *ptWorld) {
+		runs := func() int64 { return fixture.MarkedHookRuns.Load() }
+		hk := func() int { return len(w.listed(w.bea, "/currencies")) }
+		base := runs()
+		if hk() != 0 {
+			t.Fatalf("the world has %d currencies before the test", hk())
+		}
+		tag := w.etagOf(w.bea, "/invoices/"+w.invB)
+		// a patch and a put that would make the total 77: the hook is not called, nothing is written, the answer is an absent id's
+		for _, c := range []struct{ method, body string }{
+			{"PATCH", `{"total":77}`}, {"PUT", fmt.Sprintf(`{"total":77,"firm_id":%q}`, w.B)},
+		} {
+			code, out := w.Call(w.lan, c.method, "/invoices/"+w.invB, c.body, "If-Match", tag)
+			wantCode, _ := w.absent(w.lan, c.method, "/invoices/"+model.NewID(), "If-Match", tag)
+			if code != 404 || code != wantCode || !strings.Contains(string(out), "not_found") {
+				t.Errorf("lan %s of 77 in B: %d %s, want the answer of an absent id (%d)", c.method, code, out, wantCode)
+			}
+			if runs() != base || hk() != 0 {
+				t.Errorf("lan %s of 77 in B: the hook ran %d times and wrote %d currencies, want none", c.method, runs()-base, hk())
+			}
+		}
+		// the holder: the hook runs as before and its write is made
+		if got := w.status(w.bea, "PATCH", "/invoices/"+w.invB, `{"total":77}`, "If-Match", tag); got != 200 {
+			t.Fatalf("bea patches B's invoice to 77: %d", got)
+		}
+		tag = w.etagOf(w.bea, "/invoices/"+w.invB)
+		if runs() != base+1 || hk() != 1 {
+			t.Fatalf("bea patches B's invoice to 77: the hook ran %d times and wrote %d currencies, want 1 and 1", runs()-base, hk())
+		}
+		// a delete of the record that holds 77: not called either
+		code, out := w.Call(w.lan, "DELETE", "/invoices/"+w.invB, "", "If-Match", tag)
+		if wantCode, _ := w.absent(w.lan, "DELETE", "/invoices/"+model.NewID(), "If-Match", tag); code != 404 || code != wantCode || !strings.Contains(string(out), "not_found") {
+			t.Errorf("lan deletes B's invoice: %d %s, want the answer of an absent id (%d)", code, out, wantCode)
+		}
+		if runs() != base+1 || hk() != 1 {
+			t.Errorf("lan deletes B's invoice: the hook ran %d times in all and wrote %d currencies, want 1 and 1", runs()-base, hk())
+		}
+		if got := w.status(w.bea, "GET", "/invoices/"+w.invB, ""); got != 200 {
+			t.Errorf("bea gets B's invoice after the refused delete: %d, want 200", got)
+		}
+		if got := w.status(w.bea, "DELETE", "/invoices/"+w.invB, "", "If-Match", tag); got != 204 && got != 200 {
+			t.Fatalf("bea deletes B's invoice: %d", got)
+		}
+		if runs() != base+2 || hk() != 2 {
+			t.Errorf("bea deletes B's invoice: the hook ran %d times in all and wrote %d currencies, want 2 and 2", runs()-base, hk())
+		}
+		// a create that names another partition is judged on the record the hook leaves, so the hook runs: the answer is the 403, an error, and
+		// the write the hook queued is not made
+		if got := w.status(w.lan, "POST", "/invoices", fmt.Sprintf(`{"total":77,"firm_id":%q}`, w.B)); got != 403 {
+			t.Errorf("lan creates 77 in B: %d, want 403", got)
+		}
+		if hk() != 2 {
+			t.Errorf("a refused create of another partition left %d currencies, want 2", hk())
 		}
 	})
 }

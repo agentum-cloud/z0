@@ -33,6 +33,10 @@ type Partition struct {
 	// is checked for the existence of the root and nothing more (the engine's checkTargets), so a creator with no seat yet can write the
 	// first one.
 	RootEdge string
+	// Judged is set by the assembly on every resource the judge adds the partition row to (a resource of a path, and the root): the engine
+	// then asks the get scope of a record before it calls the app's Hook on it, so a record of another partition is not found and the Hook
+	// (raw Reader and Writer) never runs on it.
+	Judged bool
 }
 
 // Entitlement names the resource that says which partitions a user may enter: its edge to the user (a Global resource) and its edge

@@ -199,10 +199,19 @@ func (c *config) judged(rs []model.Resource) []model.Resource {
 		c.flow.ops = fl.NewOps(rs)
 	}
 	out := fl.Hooks(j.Hooks(rs), core.Allowed, readAsRun, flowWaitTimeout.Get)
+	root := "" // the root of the partitioning: the target of the root edge of the entitlement
+	if ent := opts.Entitlement; ent != nil {
+		for _, r := range out {
+			if f, ok := r.Member(ent.Root); ok && r.Name == ent.Resource {
+				root = f.Target
+			}
+		}
+	}
 	for i := range out {
 		out[i].Policy = j.Rules(out[i].Name)
-		if ent := opts.Entitlement; ent != nil && out[i].Name == ent.Resource {
-			if f, ok := out[i].Member(ent.Root); ok {
+		if ent := opts.Entitlement; ent != nil {
+			out[i].Partition.Judged = out[i].Partition.Kind == model.PartitionPath || out[i].Name == root // the judge adds its partition row to these
+			if f, ok := out[i].Member(ent.Root); ok && out[i].Name == ent.Resource {
 				out[i].Partition.RootEdge = f.Name // the one reference the engine checks for existence alone
 			}
 		}

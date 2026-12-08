@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync/atomic"
 
 	"github.com/agentum-cloud/z0"
 )
@@ -52,16 +53,25 @@ func (Invoice) Fields() []z0.Field {
 	return []z0.Field{z0.Int("total"), z0.File("scan").Optional().MaxSize(1 << 10).Accept("image/png")}
 }
 
+// MarkedHookRuns counts the calls of the hook of an invoice that holds the total 77 (see [Invoice.Hook]).
+var MarkedHookRuns atomic.Int64
+
 // Hook of an invoice refuses what it writes with the total 13, and a delete of one with the total 99: a hook that refuses is the 422 of a
-// record the actor can get.
+// record the actor can get. A call on the total 77 is counted (MarkedHookRuns) and writes a currency "HK" through its Writer: app code
+// that reads and writes raw, which must never run on a record of another partition.
 func (Invoice) Hook() z0.Hook {
-	return func(_ context.Context, req z0.Request, rec map[string]any) error {
+	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
 		bad := "13"
 		if req.Op == z0.OpDelete {
 			bad = "99"
 		}
-		if fmt.Sprint(rec["total"]) == bad {
+		switch fmt.Sprint(rec["total"]) {
+		case bad:
 			return errors.New("an unlucky total")
+		case "77":
+			MarkedHookRuns.Add(1)
+			_, err := z0.WriterFrom(ctx).Create("currency", map[string]any{"code": "HK"})
+			return err
 		}
 		return nil
 	}

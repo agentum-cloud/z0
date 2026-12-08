@@ -329,6 +329,15 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 	if err != nil || !ok {
 		return nil, nil, false, err
 	}
+	if r.Partition.Judged { // a record of another partition is not found before any code of the app sees it: the Hook (a raw Reader, a Writer) never runs on it
+		_, can, err := get(ctx, tx, r, id, !model.IsLive(old))
+		if _, refused := errors.AsType[*model.Refusal](err); refused {
+			err = nil
+		}
+		if err != nil || !can {
+			return nil, nil, false, err
+		}
+	}
 	req := request(ctx, r, op)
 	req.Old = old
 	hide := func(err error) (model.Record, model.Record, bool, error) { // the answer to a refusal of this record
