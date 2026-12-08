@@ -400,7 +400,7 @@ func TestEvaluateOfAVersionShowsTheGeneratedRow(t *testing.T) {
 			name, inputs string
 			allow        bool
 		}{
-			// the row reads the list of the request, which evaluate does not carry (ponytail: a way to give evaluate one is a question for the lead)
+			// the row reads the list of the request, which evaluate has no viewer to read: it stays undetermined, as docs/policy.md says
 			{"no list is given", `{}`, false},
 		} {
 			code, out := w.Call(worldOwner, "POST", "/decisions/"+ds.Items[0].ID+"/evaluate",
