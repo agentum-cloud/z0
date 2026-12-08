@@ -194,7 +194,7 @@ func ruleScope(ctx context.Context, rd *reader, r model.Resource, req model.Requ
 	if err != nil {
 		return nil, &model.Refusal{Cause: err, Resource: r.Name}
 	}
-	rd.mask = model.MaskOf(d)
+	rd.mask, rd.writes = model.MaskOf(d), model.WritesOf(d)
 	return fs, nil
 }
 
@@ -208,11 +208,12 @@ func ask(ctx context.Context, r model.Resource, rd *reader, req model.Request) (
 
 // reader is the model.Reader of a rule: it reads the transaction of the request, raw.
 type reader struct {
-	tx    model.Tx
-	peers map[string]model.Resource
-	dbErr error                 // the first error of the transaction
-	memo  *memo                 // the reads of a probe, shared by its rule calls; nil for a request that writes, whose reads must see its own writes
-	mask  map[string]model.Cond // the field mask of the last decision that allowed (model.MaskOf): what the answer of the request shows
+	tx     model.Tx
+	peers  map[string]model.Resource
+	dbErr  error                 // the first error of the transaction
+	memo   *memo                 // the reads of a probe, shared by its rule calls; nil for a request that writes, whose reads must see its own writes
+	mask   map[string]model.Cond // the field mask of the last decision that allowed (model.MaskOf): what the answer of the request shows
+	writes *model.Writes         // what the last decision that allowed said of the fields a patch may change (model.WritesOf); nil: it did not say
 }
 
 // memo holds what the rules of one probe read, in the read-only snapshot of its View: that snapshot cannot change under it.

@@ -6,6 +6,7 @@ package decision
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"slices"
 	"sync"
@@ -146,7 +147,7 @@ func (j *Judge) Rules(resource string) model.Rule {
 		case p == nil || p.Closed != "": // no table in force: closed
 			return model.Undecided(model.Deny()), nil
 		}
-		return p.answer(rd, in, req, j.CredentialFrom(ctx))
+		return p.answer(rd, in, req, j.CredentialFrom(ctx), model.WritesAsked(ctx) && req.Op == model.OpPatch)
 	}
 	if j.Around != nil {
 		return j.Around(resource, rule)
@@ -214,21 +215,29 @@ func PlanOf(cat App, resource string, raw []byte) *Plan {
 
 // answer is the compiled scope of the request, and when it refuses, the row that did. What the request alone decides and a write of a
 // stored record outside the scope are refused here; a record that is not stored (a create, the record a write leaves, a restore) is
-// core's to refuse, and it asks for the row then (z0.Explain).
-func (p *Plan) answer(rd model.Reader, in source, req model.Request, cr Credential) (model.Decision, error) {
+// core's to refuse, and it asks for the row then (z0.Explain). writes asks for the fields a patch may change beside the verdict: the
+// same Gather of the get that gives the mask gives them, so the rule is judged once.
+func (p *Plan) answer(rd model.Reader, in source, req model.Request, cr Credential, writes bool) (model.Decision, error) {
 	as, ds, changed, _, err := p.Gather(req, cr)
 	if err != nil {
 		return model.Deny(), err
 	}
 	f, all, ok, _ := scopeOf(as, ds, changed)
 	var mask map[string]model.Cond
+	var w *model.Writes
 	if ok {
-		if mask, err = p.mask(req, cr, as, ds); err != nil {
+		gas, gds, err := p.getRows(req, cr, as, ds)
+		if err != nil {
 			return model.Deny(), err
 		}
+		mask = p.maskOf(req.Op == model.OpGet, gas, gds)
+		if writes {
+			w = p.writes(as, gas)
+		}
 	}
+	shown := func(d model.Decision) model.Decision { return model.WithWrites(model.Mask(d, mask), w) }
 	if ok && all {
-		return model.Mask(model.Allow(), mask), nil
+		return shown(model.Allow()), nil
 	}
 	id := ""
 	if req.Op != model.OpRestore { // the Reader lists live records only
@@ -253,7 +262,7 @@ func (p *Plan) answer(rd model.Reader, in source, req model.Request, cr Credenti
 			}
 		}
 		if stored {
-			return model.Explain(model.Mask(model.Allow(f), mask), func(holds func(model.Cond) (bool, error)) (model.Decision, error) {
+			return model.Explain(shown(model.Allow(f)), func(holds func(model.Cond) (bool, error)) (model.Decision, error) {
 				return p.refuse(in, req, cr, holds)
 			}), nil
 		}
@@ -336,15 +345,66 @@ func (p *Plan) allows(req model.Request, cr Credential, holds func(model.Cond) (
 // mask of a get, whose record is in that scope. as and ds are the rows Gather gave req. The fields are the declared ones and the stamps
 // created_by and updated_by.
 func (p *Plan) mask(req model.Request, cr Credential, as, ds []match) (map[string]model.Cond, error) {
-	get := req.Op == model.OpGet
-	if !get { // a list and a write show what a get would
-		g := req
-		g.Op, g.Move, g.Old, g.New, g.Writers, g.IncludeDeleted = model.OpGet, "", nil, nil, nil, false
-		var err error
-		if as, ds, _, _, err = p.Gather(g, cr); err != nil {
-			return nil, err
-		}
+	as, ds, err := p.getRows(req, cr, as, ds)
+	if err != nil {
+		return nil, err
 	}
+	return p.maskOf(req.Op == model.OpGet, as, ds), nil
+}
+
+// getRows are the allow and the deny rows of the get that shows what req shows: as and ds for a get, else Gather of the get.
+func (p *Plan) getRows(req model.Request, cr Credential, as, ds []match) (gas, gds []match, err error) {
+	if req.Op == model.OpGet {
+		return as, ds, nil
+	}
+	g := req // a list and a write show what a get would
+	g.Op, g.Move, g.Old, g.New, g.Writers, g.IncludeDeleted = model.OpGet, "", nil, nil, nil, false
+	gas, gds, _, _, err = p.Gather(g, cr)
+	return gas, gds, err
+}
+
+// writes is what a patch of a record may change, from the rows of the patch and of the get that shows it: for each declared field the
+// union of the patch's allow rows that give it (a field no row limits is in no group), and where a true allow row of each lists no
+// fields. A field the get hides is the mask's to leave out. Nothing is judged again: these are the conditions of the one Gather.
+func (p *Plan) writes(as, gas []match) *model.Writes {
+	w := &model.Writes{}
+	at := map[string]int{} // the rows that give a field, by identity: fields they give alike share one group
+	for _, f := range p.res.Fields {
+		by := givers(as, f.Name)
+		c, always := union(by) // no row gives it: the empty Any, on no record
+		if always {
+			continue
+		}
+		key := ""
+		for _, m := range by {
+			key += fmt.Sprintf("%p ", m.row)
+		}
+		i, seen := at[key]
+		if !seen {
+			i = len(w.Gives)
+			at[key] = i
+			w.Gives = append(w.Gives, model.Gives{When: c})
+		}
+		w.Gives[i].Fields = append(w.Gives[i].Fields, f.Name)
+	}
+	free := func(ms []match) []match {
+		return slices.DeleteFunc(slices.Clone(ms), func(m match) bool { return m.row.then.HasFields })
+	}
+	w.Free = model.CondAny() // a side with no row that lists none: never free
+	if pf, gf := free(as), free(gas); len(pf) > 0 && len(gf) > 0 {
+		var cs []model.Cond
+		for _, side := range [][]match{pf, gf} {
+			if c, always := union(side); !always {
+				cs = append(cs, c)
+			}
+		}
+		w.Free = model.CondAll(cs...)
+	}
+	return w
+}
+
+// maskOf is the field mask of the get whose rows are as and ds ([Plan.mask]).
+func (p *Plan) maskOf(get bool, as, ds []match) map[string]model.Cond {
 	var out map[string]model.Cond
 	for _, name := range p.maskNames() {
 		by := givers(as, name)
@@ -363,7 +423,7 @@ func (p *Plan) mask(req model.Request, cr Credential, as, ds []match) (map[strin
 		}
 		out[name] = c
 	}
-	return out, nil
+	return out
 }
 
 // maskNames are the fields a mask may hide: the stamps created_by and updated_by, and the declared fields.

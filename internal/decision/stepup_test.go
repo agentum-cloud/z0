@@ -36,7 +36,7 @@ func TestStepUpReask(t *testing.T) {
 	pwd := Credential{AMR: []string{"pwd"}, AuthTime: old}
 	why := func(p *Plan, r model.Request, cr Credential) *model.Why {
 		t.Helper()
-		d, err := p.answer(nil, in, r, cr)
+		d, err := p.answer(nil, in, r, cr, false)
 		if err != nil {
 			t.Fatal(err)
 		}

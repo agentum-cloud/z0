@@ -154,12 +154,13 @@ func CondUnless(allow, deny Cond) Cond { return Cond{op: Unless, subs: []Cond{al
 // Decision is a rule's answer: a scope or a denial. The zero Decision is a denial, so a rule that returns it by mistake
 // refuses.
 type Decision struct {
-	allow bool
-	conds []Cond
-	why   *Why // of a Refuse
-	told  Explainer
-	mask  map[string]Cond // by field: the records the field is shown on; a field not in it is shown wherever the scope is
-	none  bool            // a denial because no row decided (or no table is in force), not because a row refused
+	allow  bool
+	conds  []Cond
+	why    *Why // of a Refuse
+	told   Explainer
+	mask   map[string]Cond // by field: the records the field is shown on; a field not in it is shown wherever the scope is
+	none   bool            // a denial because no row decided (or no table is in force), not because a row refused
+	writes *Writes         // the fields a patch may change, when the rule was asked for them
 }
 
 // Undecided is the denial d marked as no row decided: the refusal it makes matches [ErrUndetermined] as well as [ErrForbidden]. The
@@ -180,6 +181,42 @@ func Mask(d Decision, mask map[string]Cond) Decision {
 
 // MaskOf is the field mask of d, nil when it masks nothing.
 func MaskOf(d Decision) map[string]Cond { return d.mask }
+
+// Writes is what the one evaluation of a patch says of the fields it may change, as conditions on the record: Gives are the declared
+// fields the patch's allow rows give on some records only (a field not in any is given on every record the scope allows), and Free holds
+// where a true allow row of the patch and a true allow row of a get both list no fields. It is a hint for a form; the write is judged anew.
+type Writes struct {
+	Gives []Gives
+	Free  Cond
+}
+
+// Gives is a group of fields given by the same allow rows: on the records that meet When.
+type Gives struct {
+	Fields []string
+	When   Cond
+}
+
+// WithWrites is d with the writes of a patch it was asked for (nil: none were).
+func WithWrites(d Decision, w *Writes) Decision {
+	d.writes = w
+	return d
+}
+
+// WritesOf is what d says of the fields a patch may change, nil when the rule did not say (it was not asked, or is no judge).
+func WritesOf(d Decision) *Writes { return d.writes }
+
+type writesKey struct{}
+
+// WithWritesAsked is ctx asking the rule for the writes of the patch it judges: only the probe of a control asks.
+func WithWritesAsked(ctx context.Context) context.Context {
+	return context.WithValue(ctx, writesKey{}, true)
+}
+
+// WritesAsked says ctx asks the rule for the writes of a patch.
+func WritesAsked(ctx context.Context) bool {
+	v, _ := ctx.Value(writesKey{}).(bool)
+	return v
+}
 
 // Why is what a refusal of a decision table says of itself: the table, the row that refused and the code, which the client sees, and
 // the version of the table, which only the log does. StepUp says the same table allows the request with a stronger login (the re-ask,

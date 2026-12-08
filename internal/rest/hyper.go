@@ -96,6 +96,11 @@ func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFiel
 		if op.Version {
 			c["headers"] = map[string]any{"If-Match": etagOf(model.Version(rec), true)}
 		}
+		if model.Op(op.Name) == model.OpPatch { // the fields this person may change: a hint for a form, the write is judged anew
+			if w, ok := denied.Writable(h.r.Name, id); ok {
+				c["writable"] = w
+			}
+		}
 		if op.Effect == model.EffectHighImpact { // the catalogue row is the one source; the member is information, no permission
 			c["high_impact"] = true
 		}
@@ -317,11 +322,11 @@ func (h resourceHandler) offersFor(req *http.Request) engine.Offers {
 func (h resourceHandler) deniedAfterWrite(req *http.Request, res response) engine.Denied {
 	id, _ := res.rec["id"].(string)
 	if !wantsHyper(req) || res.rec["version"] == nil || id == "" {
-		return nil
+		return engine.Denied{}
 	}
 	d, err := engine.Probe(req.Context(), h.store, h.r, id, h.offers)
 	if err != nil {
-		return nil
+		return engine.Denied{}
 	}
 	return d
 }
