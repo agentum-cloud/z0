@@ -450,7 +450,7 @@ func (tx *pgTx) page(t *table, q model.Query, by *partitionList, walk int) ([]mo
 		sortBy = "CASE WHEN " + shown[0] + " THEN " + sortBy + " END"
 	}
 	if q.After != nil {
-		where = append(where, keyset(t, q, sortBy, after, arg))
+		where = append(where, keyset(t, q, sortBy, after, by, arg))
 		if where[len(where)-1] == "" {
 			return nil, fmt.Errorf("postgres: the position does not fit the sort")
 		}
@@ -516,8 +516,10 @@ func (tx *pgTx) page(t *table, q model.Query, by *partitionList, walk int) ([]mo
 // descending; "" when the position does not fit the sort. It is NULL-safe on v, the order of (v IS NULL, v, id): ascending, after a value
 // come the greater values and every NULL, after a NULL the NULLs of a greater id; descending, after a value the smaller values, after a
 // NULL the NULLs of a smaller id and every value. An unmasked sort column is NOT NULL (Sort needs a required field) and keeps the plain
-// row comparison, which its index answers.
-func keyset(t *table, q model.Query, v, op string, arg func(any) string) string {
+// row comparison, which its index answers. Inside the merge of the partitions (by) the row starts with the partition column, compared with
+// the id of the partition of the scan: the same rows (the scan holds that partition only), but the condition is a range of the index of the
+// partition, so the planner does not choose the index of the sort over the whole table when many rows share the value v.
+func keyset(t *table, q model.Query, v, op string, by *partitionList, arg func(any) string) string {
 	id, ok := model.UUIDBytes(q.After.ID)
 	if !ok {
 		return ""
@@ -533,7 +535,11 @@ func keyset(t *table, q model.Query, v, op string, arg func(any) string) string 
 	if !ok {
 		return ""
 	}
-	rows := fmt.Sprintf(`(%s, "id") %s (%s, %s)`, v, op, arg(val), arg(id))
+	lead, bound := "", ""
+	if by != nil {
+		lead, bound = `"`+by.col+`", `, partitionAlias+".id, "
+	}
+	rows := fmt.Sprintf(`(%s%s, "id") %s (%s%s, %s)`, lead, v, op, bound, arg(val), arg(id))
 	switch {
 	case q.SortMask == nil:
 		return rows
