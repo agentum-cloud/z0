@@ -7,8 +7,6 @@
     "@radix-ui/react-popover",
     "@radix-ui/react-slot",
     "class-variance-authority",
-    "lucide-react",
-    "@testing-library/react",
-    "@testing-library/dom"
+    "lucide-react"
   ]
 }

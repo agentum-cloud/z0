@@ -1,0 +1,79 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+// The one router: `history` and `popstate`, no library. A route is read from the path under the prefix of the app (`/app`); links stay real
+// anchors and this module only decides which clicks the app takes over (components/link.tsx) and where `navigate` may go.
+import { createContext, useSyncExternalStore } from 'react'
+
+export type Route =
+  | { readonly kind: 'home' }
+  | { readonly kind: 'list'; readonly plural: string }
+  | { readonly kind: 'new'; readonly plural: string }
+  | { readonly kind: 'record'; readonly plural: string; readonly id: string }
+  | { readonly kind: 'edit'; readonly plural: string; readonly id: string }
+  | { readonly kind: 'page'; readonly path: string }
+  | { readonly kind: 'missing' }
+
+// A plural or an id is a plain name. A percent sign is not in it, so `%2e%2e` and `%2f` are never read as a segment.
+const NAME = /^[A-Za-z0-9_-]+$/
+
+/** The path of the app a route is read from: `/app/orders` under `/app` is `/orders`; undefined outside the prefix. */
+export function appPath(pathname: string, prefix: string): string | undefined {
+  if (pathname === prefix) return '/'
+  return pathname.startsWith(`${prefix}/`) ? pathname.slice(prefix.length) : undefined
+}
+
+/** `pages` are the paths of the pages the app declared (`config.pages`); they win over a resource of the same name. */
+export function matchRoute(path: string, pages: readonly string[]): Route {
+  if (path === '/') return { kind: 'home' }
+  if (pages.includes(path)) return { kind: 'page', path }
+  const [, plural, id, tail, ...more] = path.split('/')
+  if (plural === undefined || !NAME.test(plural) || more.length > 0) return { kind: 'missing' }
+  if (id === undefined) return { kind: 'list', plural }
+  if (id === 'new' && tail === undefined) return { kind: 'new', plural }
+  if (!NAME.test(id)) return { kind: 'missing' }
+  if (tail === undefined) return { kind: 'record', plural, id }
+  return tail === 'edit' ? { kind: 'edit', plural, id } : { kind: 'missing' }
+}
+
+// What the URL parser of a browser drops or reads as something else: a C0 control, a space, DEL and a backslash (a slash to the parser).
+// eslint-disable-next-line no-control-regex -- the control characters are what this pattern refuses
+const FORBIDDEN = /[\u0000- \u007f\\]/
+const PLACEHOLDER = 'http://z0.invalid'
+
+/**
+ * The address of `to`, a path of the app (`/orders/42`), behind the prefix; undefined when it is not one. A `//host`, a scheme, a control
+ * character and a dot segment that climbs out of the prefix (`/../login`) are refused, so a path from a config, a menu or a record can
+ * never take the person to another place.
+ */
+export function toHref(prefix: string, to: string): string | undefined {
+  if (!to.startsWith('/') || to.startsWith('//') || FORBIDDEN.test(to)) return undefined
+  const url = new URL(prefix + to, PLACEHOLDER)
+  if (url.origin !== PLACEHOLDER || appPath(url.pathname, prefix) === undefined) return undefined
+  return url.pathname + url.search + url.hash
+}
+
+/** The prefix of the app (`config.prefix`), for the links under it. */
+export const PrefixContext = createContext('')
+
+const listeners = new Set<() => void>()
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener)
+  window.addEventListener('popstate', listener)
+  return () => {
+    listeners.delete(listener)
+    window.removeEventListener('popstate', listener)
+  }
+}
+
+/** Goes to `href`, an address `toHref` made: the history gets an entry and every `useLocation` reads again. */
+export function navigate(href: string): void {
+  window.history.pushState(null, '', href)
+  for (const listener of listeners) listener()
+}
+
+/** The path and the query of the page now, which changes with `navigate` and with the back and forward buttons. */
+export function useLocation(): string {
+  return useSyncExternalStore(subscribe, () => window.location.pathname + window.location.search)
+}

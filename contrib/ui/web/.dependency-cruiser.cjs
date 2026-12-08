@@ -7,8 +7,8 @@
 // `lib` and `config` never import it. Every file of `src` is in one of these places, so a new place is named here and in CONVENTIONS.md
 // before it is used.
 const TESTS = '\\.test\\.tsx?$|/__fixtures__/'
-const BASE = '^src/(lib/|config\\.ts$)'
-const PLACES = ['^src/(sdk|logic|components|pages|lib)/', '^src/(app|main|config|registry)\\.tsx?$', '^src/[^/]+\\.test\\.tsx?$', '^src/(index|theme)\\.css$']
+const BASE = '^src/(lib/|locales/|config\\.ts$|i18n\\.ts$|router\\.ts$)'
+const PLACES = [BASE, '^src/(sdk|logic|components|shell|pages)/', '^src/(app|main|registry)\\.tsx?$', '^src/[^/]+\\.test\\.tsx?$', '^src/(index|theme)\\.css$']
 
 /** @type {import('dependency-cruiser').IConfiguration} */
 module.exports = {
@@ -32,6 +32,13 @@ module.exports = {
       severity: 'error',
       from: { path: '^src/logic/', pathNot: TESTS },
       to: { path: '^src/(components|pages)/' },
+    },
+    {
+      name: 'shell-is-above-the-components',
+      comment: 'The shell (menu, layouts) draws the pages and the components; none of them imports it. app.tsx mounts it.',
+      severity: 'error',
+      from: { path: '^src/(sdk|logic|components|lib)/', pathNot: TESTS },
+      to: { path: '^src/shell/' },
     },
     {
       name: 'components-do-not-import-pages',
