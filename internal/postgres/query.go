@@ -203,22 +203,22 @@ func (t *table) partitionList(q model.Query) (partitionList, bool) {
 		return partitionList{}, false
 	}
 	at := -1
-	var rest model.Where
+	var rest, list model.Where
 	var vals []any
 	for i, f := range q.Filters {
 		if f.Left == nil && f.Field == col && f.Cmp != model.Unless && f.Cmp != model.Any && f.Cmp != model.All {
 			return partitionList{}, false // the client names the partition: the plain query reads its one index range
 		}
 		if at < 0 && f.Cmp == model.Unless && len(f.Sub) == 2 && f.Left == nil {
-			if r, v, ok := splitList(col, f.Sub[1]); ok {
-				at, rest, vals = i, r, v
+			if r, l, v, ok := splitList(col, f.Sub[1]); ok {
+				at, rest, list, vals = i, r, l, v
 			}
 		}
 	}
 	if at < 0 || len(vals) < 2 {
 		return partitionList{}, false
 	}
-	bind, typ, fits := arrayBind(t, q.Filters[at].Sub[1], vals)
+	bind, typ, fits := arrayBind(t, list, vals)
 	ids, isIDs := bind.([][16]byte)
 	if !fits || !isIDs {
 		return partitionList{}, false
@@ -235,22 +235,23 @@ func (t *table) partitionList(q model.Query) (partitionList, bool) {
 	return partitionList{col: col, ids: ids, typ: typ, filters: filters}, true
 }
 
-// splitList is the deny side w of an Unless without the list of the partition column col (an Any of the denies that held it, or none), and
-// the list; ok is false when w holds no such list as itself or as a member of its Any.
-func splitList(col string, w model.Where) (rest model.Where, vals []any, ok bool) {
+// splitList is the deny side w of an Unless without the list of the partition column col (an Any of the denies that held it, or none), the
+// list itself (its field and type bind the array) and its values; ok is false when w holds no such list as itself or as a member of its Any.
+func splitList(col string, w model.Where) (rest, list model.Where, vals []any, ok bool) {
 	isList := func(m model.Where) bool { return m.Array && m.Cmp == model.NotIn && m.Left == nil && m.Field == col }
 	if isList(w) {
 		vals, _ = w.Value.([]any)
-		return model.Where{Cmp: model.Any}, vals, true
+		return model.Where{Cmp: model.Any}, w, vals, true
 	}
 	i := slices.IndexFunc(w.Sub, isList)
 	if w.Cmp != model.Any || w.Left != nil || i < 0 {
-		return w, nil, false
+		return w, model.Where{}, nil, false
 	}
-	vals, _ = w.Sub[i].Value.([]any)
+	list = w.Sub[i]
+	vals, _ = list.Value.([]any)
 	rest = w
 	rest.Sub = slices.Delete(slices.Clone(w.Sub), i, i+1)
-	return rest, vals, true
+	return rest, list, vals, true
 }
 
 // partitionSorted says the sort of field has an index that leads with the partition column, (column, field, id): created_at and updated_at
