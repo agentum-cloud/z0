@@ -1,0 +1,12 @@
+import { forbidGlobals } from './forbid-globals.js'
+
+/** No draft, token or setting is kept in the browser: the server keeps state, so a second machine and a second tab see the same. */
+export default {
+  meta: {
+    type: 'problem',
+    docs: { description: 'No localStorage, sessionStorage or indexedDB.' },
+    messages: { storage: 'Keep it on the server: nothing is stored in the browser.' },
+    schema: [],
+  },
+  create: forbidGlobals(['localStorage', 'sessionStorage', 'indexedDB'], 'storage'),
+}
