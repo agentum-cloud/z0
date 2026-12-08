@@ -64,13 +64,17 @@ func seedOf(tables ...string) []z0.Option {
 // userTable, keyTable and noteTable are the tables of ownRows.
 var (
 	userTable = tableOf("user", "", ownUserRow)
-	keyTable  = tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, personActivates, loginRequiredKeyRow)
+	keyTable  = tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, personActivates, loginRequiredKeyRow, moduleEndsKeys)
 	noteTable = tableOf("note", "", noteRows...)
 )
 
 // moduleEndsGrants is the row the app writes for the module (docs/identity.md "The rows the module needs"): the operator's or the host's
 // revocation of a grant, no end user acting, is the module's own delete; a provider's start refuses to run without it.
 const moduleEndsGrants = `{"key":"module-ends-grants","when":{"all":[{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
+
+// moduleEndsKeys is the row the app writes for the module's own delete of a key (a revoke of a key, a password reset, Prune of the keys that expired):
+// every app of the module needs one.
+const moduleEndsKeys = `{"key":"module-ends-keys","when":{"all":[{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
 
 // moduleDeletesClients is the row the app writes for the module's own delete of a registered client (a registration that makes room, Prune): the
 // start of a provider's app refuses to run without one.

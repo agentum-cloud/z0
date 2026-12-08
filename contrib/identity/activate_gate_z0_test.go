@@ -21,7 +21,7 @@ import (
 func TestTheActivateOfAKeyHasTheGateOfTheMint(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	r := newAppRig(t, nil, nil, seedOf(userTable, tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints), noteTable)) // the person's create stays pending
+	r := newAppRig(t, nil, nil, seedOf(userTable, tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, moduleEndsKeys), noteTable)) // the person's create stays pending
 	annID, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
 	_, tk2 := r.user(t, "bob@example.com")
@@ -91,7 +91,7 @@ func TestTheActivateOfAKeyHasTheGateOfTheMint(t *testing.T) {
 // it stays pending (the key's audience is widened by SQL, as only the app's own SQL could: the API never changes it).
 func TestTheActivateOfAKeyForAnotherAudienceIsRefused(t *testing.T) {
 	t.Parallel()
-	r := newAppRig(t, nil, nil, seedOf(userTable, tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints), noteTable))
+	r := newAppRig(t, nil, nil, seedOf(userTable, tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, moduleEndsKeys), noteTable))
 	_, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
 	id := s(r.mint(t, acc, keyBody("agent"), 201), "id")
@@ -116,7 +116,7 @@ func TestTheActivateOfAKeyForAnotherAudienceIsRefused(t *testing.T) {
 func TestAKeyIsNotActivatedByATokenRevokedBeforeTheWriteEnds(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	r := newAppRig(t, nil, nil, seedOf(userTable, tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints), noteTable))
+	r := newAppRig(t, nil, nil, seedOf(userTable, tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, moduleEndsKeys), noteTable))
 	annID, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
 	id := s(r.mint(t, acc, keyBody("agent"), 201), "id")
@@ -168,7 +168,7 @@ func TestAKeyIsNotActivatedByATokenRevokedBeforeTheWriteEnds(t *testing.T) {
 func TestTheTriggerOfTheMinterChecksTheActivate(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	r := newAppRig(t, nil, nil, seedOf(userTable, tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints), noteTable))
+	r := newAppRig(t, nil, nil, seedOf(userTable, tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, moduleEndsKeys), noteTable))
 	annID, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
 	first, second := s(r.mint(t, acc, keyBody("agent"), 201), "id"), s(r.mint(t, acc, keyBody("agent"), 201), "id")

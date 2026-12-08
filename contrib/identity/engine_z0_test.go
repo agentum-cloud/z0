@@ -61,7 +61,7 @@ func (k *keyRules) tables() (user, key string) {
 			keys = append(keys, row("agents-mint", "allow", create, `{"field":"$request.kind","eq":"agent"}`))
 		}
 	}
-	return rowsTable("", users...), rowsTable("", keys...)
+	return rowsTable("", users...), rowsTable("", append(keys, moduleEndsKeys)...)
 }
 
 // seed is the option of the tables the flags say, and puts them in force at each change of a flag once the app of r runs.

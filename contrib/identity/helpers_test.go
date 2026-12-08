@@ -151,6 +151,9 @@ func post(m *Module, path, remote string, body any, hdr ...string) (int, string,
 	for i := 0; i+1 < len(hdr); i += 2 {
 		req.Header.Set(hdr[i], hdr[i+1])
 	}
+	if strings.HasSuffix(path, "/otp/verify") { // a proof ends keys as the module (z0.Do): its request has the app in it
+		req = req.WithContext(appCtx(m))
+	}
 	w := httptest.NewRecorder()
 	m.Public().ServeHTTP(w, req)
 	out, _ := io.ReadAll(w.Result().Body)

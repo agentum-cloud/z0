@@ -363,7 +363,7 @@ func TestARegistrationAnEvictionAndPruneLeaveOutboxRows(t *testing.T) {
 func TestARowThatRefusesTheModulesDeleteOfAClientFailsTheEvictionAndPrune(t *testing.T) {
 	m, pool, _ := pm(t)
 	refuse := `{"key":"keep","when":{"all":[{"field":"$request.action","eq":"delete"},{"field":"name","eq":"Protected"}]},"then":{"effect":"deny"}}`
-	servedWith(m, z0.WithSeed([]byte("["+grantEntry+","+signingEntry(moduleKeysActions)+","+clientEntry(refuse, moduleClientRow, openRegistrationRow)+"]")))
+	servedWith(m, z0.WithSeed([]byte("["+grantEntry+","+signingEntry(moduleKeysActions)+","+clientEntry(refuse, moduleClientRow, openRegistrationRow)+","+keyEntry(moduleKeyRow)+"]")))
 	m.reg.dcrMax.Default = 1
 	kept := dynamicClient(t, m, "Protected", cb)
 	exec(t, pool, `UPDATE oauth_clients SET created_at = now() - interval '30 days' WHERE client_id = $1`, kept.id)

@@ -50,6 +50,9 @@ func formPost(m *Module, path string, kv ...string) (int, map[string]any, http.H
 	}
 	req := httptest.NewRequest("POST", path, strings.NewReader(v.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if strings.HasSuffix(path, "/revoke") { // a key is revoked as the module (z0.Do): its request has the app in it
+		req = req.WithContext(appCtx(m))
+	}
 	w := httptest.NewRecorder()
 	m.Public().ServeHTTP(w, req)
 	var out map[string]any

@@ -546,7 +546,7 @@ func TestRowsSeeTheDefaultEndOfAKey(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var seen atomic.Pointer[string]
 			noEnd := `{"key":"no-end","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"expires_at","eq":null}]},"then":{"effect":"deny"}}`
-			r := newAppRig(t, nil, nil, seedOf(userTable, tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, personActivates, noEnd), noteTable), c.opts...)
+			r := newAppRig(t, nil, nil, seedOf(userTable, tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, personActivates, noEnd, moduleEndsKeys), noteTable), c.opts...)
 			r.m.Spy(func(req z0.Request, _ z0.Principal) {
 				if req.Resource == "api_key" && req.New["expires_at"] != nil {
 					b, _ := json.Marshal(req.New["expires_at"])
