@@ -90,10 +90,10 @@ type FormField struct {
 	Required    bool     `json:"required,omitempty"`
 	Default     any      `json:"default,omitempty"`
 	Options     any      `json:"options,omitempty"` // an Enum's values, or {"href", "value"} for the choices of an edge, and in a search field {"href", "value", "search"}: the list of the target, the member to send, the prefix parameter of its title (absent: none)
-	List        bool     `json:"list,omitempty"`     // of a search field: the client sends a comma list, minItems to maxItems values
+	List        bool     `json:"list,omitempty"`    // of a search field: the client sends a comma list, minItems to maxItems values
 	MinItems    int      `json:"minItems,omitempty"`
 	MaxItems    int      `json:"maxItems,omitempty"`
-	MinLength  *int     `json:"minLength,omitempty"`
+	MinLength   *int     `json:"minLength,omitempty"`
 	MaxLength   *int     `json:"maxLength,omitempty"`
 	Minimum     any      `json:"minimum,omitempty"`
 	Maximum     any      `json:"maximum,omitempty"`

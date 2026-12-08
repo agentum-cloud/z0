@@ -18,7 +18,7 @@ import (
 type Node struct {
 	Fields []map[string]any // the _fields entries of the operation's form, "" ref options with the href from the root of the service
 	Query  []map[string]any // of an operation that answers a page: the fields of the search control, for a person who may list every target
-	Input json.RawMessage  // the JSON Schema of the body; nil when it takes none
+	Input  json.RawMessage  // the JSON Schema of the body; nil when it takes none
 	Output json.RawMessage  // the JSON Schema of the success answer; nil when it answers with nothing
 }
 
