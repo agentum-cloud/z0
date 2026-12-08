@@ -132,6 +132,46 @@ describe('a success that is not a document', () => {
   })
 })
 
+describe('a document whose links, fields or controls are not what they promise', () => {
+  const json = { 'Content-Type': 'application/vnd.z0+json' }
+  const bad: [string, string][] = [
+    ['a null link', '{"_links":{"next":null}}'],
+    ['a link that is a string', '{"_links":{"next":"/a"}}'],
+    ['a link whose href is a number', '{"_links":{"next":{"href":5}}}'],
+    ['a list of links with a bad one', '{"_links":{"item":[{"href":"/a"},null]}}'],
+    ['a null field', '{"_links":{},"_fields":[null]}'],
+    ['a field with no type', '{"_links":{},"_fields":[{"name":"a"}]}'],
+    ['a null control', '{"_links":{},"_controls":{"create":null}}'],
+    ['a control with no method', '{"_links":{},"_controls":{"create":{"href":"/a"}}}'],
+    ['a control with no href', '{"_links":{},"_controls":{"create":{"method":"POST"}}}'],
+    ['a control whose fields are not fields', '{"_links":{},"_controls":{"search":{"method":"GET","href":"/a","fields":[5]}}}'],
+    ['an embedded record that is no document', '{"_links":{},"_embedded":{"lines":{}}}'],
+  ]
+  for (const [name, body] of bad) {
+    it(`is unreadable for a get: ${name}`, async () => {
+      const r = await hypermedia(() => new Response(body, { status: 200, headers: json })).get('/orders/1')
+      expect(!r.ok && r.problem.code).toBe('unreadable')
+    })
+  }
+  const pages: [string, string][] = [
+    ...bad.map(([name, body]): [string, string] => [name, JSON.stringify({ ...(JSON.parse(body) as object), _items: [] })]),
+    ['an item with no links', '{"_links":{},"_items":[{}]}'],
+    ['an item that is a bad document', '{"_links":{},"_items":[{"_links":{"self":null}}]}'],
+  ]
+  for (const [name, body] of pages) {
+    it(`is unreadable for a list: ${name}`, async () => {
+      const r = await hypermedia(() => new Response(body, { status: 200, headers: json })).list('/orders')
+      expect(!r.ok && r.problem.code).toBe('unreadable')
+    })
+  }
+
+  it('reads a document whose links, fields and controls are well formed', async () => {
+    const body = '{"_links":{"self":{"href":"/a"},"item":[{"href":"/a/1"}]},"_fields":[{"name":"a","type":"string"}],"_controls":{"create":{"method":"POST","href":"/a"}},"_items":[{"_links":{}}]}'
+    const r = await hypermedia(() => new Response(body, { status: 200, headers: json })).list('/a')
+    expect(r.ok).toBe(true)
+  })
+})
+
 describe('a login page and a redirect', () => {
   it('are a 401 for the person, not a problem or a document', async () => {
     const page = await hypermedia(() => new Response('<html>log in</html>', { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } })).get('/orders')

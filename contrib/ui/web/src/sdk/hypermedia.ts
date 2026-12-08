@@ -71,13 +71,26 @@ export interface Hypermedia {
   run: <R extends object = object>(control: Control<WriteMethod>, body: unknown, draft: Draft, options?: RunOptions) => Promise<Result<Doc<R> | undefined>>
 }
 
-// The envelope is checked; the record's own members are the caller's to declare (`R`) and the service's to keep.
+// The envelope is checked down to the members a screen reads without looking again (a link's `href`, a field's `name` and `type`, a control's
+// `method` and `href`); the record's own members are the caller's to declare (`R`) and the service's to keep.
+const isLink = (value: unknown): boolean => isRecord(value) && typeof value.href === 'string'
+const isField = (value: unknown): boolean => isRecord(value) && typeof value.name === 'string' && typeof value.type === 'string'
+const isFields = (value: unknown): boolean => Array.isArray(value) && value.every(isField)
+const isControl = (value: unknown): boolean => isRecord(value) && typeof value.method === 'string' && typeof value.href === 'string' && (value.fields === undefined || isFields(value.fields))
+const allMembers = (value: unknown, ok: (member: unknown) => boolean): boolean => isRecord(value) && Object.values(value).every(ok)
+
 function isDoc<R extends object>(value: unknown): value is Doc<R> {
-  return isRecord(value) && isRecord(value._links) && (value._fields === undefined || Array.isArray(value._fields)) && (value._controls === undefined || isRecord(value._controls))
+  return (
+    isRecord(value) &&
+    allMembers(value._links, (l) => (Array.isArray(l) ? l.every(isLink) : isLink(l))) &&
+    (value._fields === undefined || isFields(value._fields)) &&
+    (value._controls === undefined || allMembers(value._controls, isControl)) &&
+    (value._embedded === undefined || allMembers(value._embedded, (e) => isDoc(e)))
+  )
 }
 
 function isCollection<R extends object>(value: unknown): value is CollectionDoc<R> {
-  return isDoc(value) && '_items' in value && Array.isArray(value._items) && value._items.every(isRecord)
+  return isDoc(value) && '_items' in value && Array.isArray(value._items) && value._items.every((item) => isDoc(item))
 }
 
 /** The answer of a call as a result: a refusal, a document the guard accepts, or `unreadable`. */
