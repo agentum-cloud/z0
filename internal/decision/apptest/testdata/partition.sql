@@ -114,6 +114,8 @@ CREATE INDEX "invoices_updated_at_id_idx" ON "invoices" ("updated_at", "id") WHE
 
 CREATE INDEX "invoices_firm_id_created_at_id_idx" ON "invoices" ("firm_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
+CREATE UNIQUE INDEX "invoices_firm_id_id_key" ON "invoices" ("firm_id", "id");
+
 CREATE TABLE "lines" (
   "id" uuid NOT NULL,
   "version" bigint NOT NULL,
@@ -129,7 +131,7 @@ CREATE TABLE "lines" (
   "invoice_id" uuid NOT NULL,
   "firm_id" uuid NOT NULL,
   PRIMARY KEY ("id"),
-  CONSTRAINT "lines_invoice_id_fkey" FOREIGN KEY ("invoice_id") REFERENCES "invoices" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION,
+  CONSTRAINT "lines_invoice_id_fkey" FOREIGN KEY ("firm_id", "invoice_id") REFERENCES "invoices" ("firm_id", "id") ON UPDATE NO ACTION ON DELETE NO ACTION,
   CONSTRAINT "lines_firm_id_fkey" FOREIGN KEY ("firm_id") REFERENCES "firms" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
 );
 
@@ -140,6 +142,8 @@ CREATE INDEX "lines_updated_at_id_idx" ON "lines" ("updated_at", "id") WHERE (de
 CREATE INDEX "lines_invoice_id_created_at_id_idx" ON "lines" ("invoice_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "lines_firm_id_created_at_id_idx" ON "lines" ("firm_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE UNIQUE INDEX "lines_firm_id_id_key" ON "lines" ("firm_id", "id");
 
 CREATE TABLE "entries" (
   "id" uuid NOT NULL,
@@ -156,7 +160,7 @@ CREATE TABLE "entries" (
   "line_id" uuid NOT NULL,
   "firm_id" uuid NOT NULL,
   PRIMARY KEY ("id"),
-  CONSTRAINT "entries_line_id_fkey" FOREIGN KEY ("line_id") REFERENCES "lines" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION,
+  CONSTRAINT "entries_line_id_fkey" FOREIGN KEY ("firm_id", "line_id") REFERENCES "lines" ("firm_id", "id") ON UPDATE NO ACTION ON DELETE NO ACTION,
   CONSTRAINT "entries_firm_id_fkey" FOREIGN KEY ("firm_id") REFERENCES "firms" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
 );
 
@@ -167,6 +171,8 @@ CREATE INDEX "entries_updated_at_id_idx" ON "entries" ("updated_at", "id") WHERE
 CREATE INDEX "entries_line_id_created_at_id_idx" ON "entries" ("line_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "entries_firm_id_created_at_id_idx" ON "entries" ("firm_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE UNIQUE INDEX "entries_firm_id_id_key" ON "entries" ("firm_id", "id");
 
 CREATE TABLE "currencies" (
   "id" uuid NOT NULL,
@@ -206,9 +212,9 @@ CREATE TABLE "credits" (
   "currency_id" uuid NULL,
   "firm_id" uuid NOT NULL,
   PRIMARY KEY ("id"),
-  CONSTRAINT "credits_invoice_id_fkey" FOREIGN KEY ("invoice_id") REFERENCES "invoices" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION,
-  CONSTRAINT "credits_line_id_fkey" FOREIGN KEY ("line_id") REFERENCES "lines" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION,
-  CONSTRAINT "credits_entry_id_fkey" FOREIGN KEY ("entry_id") REFERENCES "entries" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION,
+  CONSTRAINT "credits_invoice_id_fkey" FOREIGN KEY ("firm_id", "invoice_id") REFERENCES "invoices" ("firm_id", "id") ON UPDATE NO ACTION ON DELETE NO ACTION,
+  CONSTRAINT "credits_line_id_fkey" FOREIGN KEY ("firm_id", "line_id") REFERENCES "lines" ("firm_id", "id") ON UPDATE NO ACTION ON DELETE NO ACTION,
+  CONSTRAINT "credits_entry_id_fkey" FOREIGN KEY ("firm_id", "entry_id") REFERENCES "entries" ("firm_id", "id") ON UPDATE NO ACTION ON DELETE NO ACTION,
   CONSTRAINT "credits_partner_id_fkey" FOREIGN KEY ("partner_id") REFERENCES "firms" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION,
   CONSTRAINT "credits_currency_id_fkey" FOREIGN KEY ("currency_id") REFERENCES "currencies" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION,
   CONSTRAINT "credits_firm_id_fkey" FOREIGN KEY ("firm_id") REFERENCES "firms" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
@@ -503,7 +509,7 @@ CREATE TABLE "notes" (
   "entry_id" uuid NOT NULL,
   "firm_id" uuid NOT NULL,
   PRIMARY KEY ("id"),
-  CONSTRAINT "notes_entry_id_fkey" FOREIGN KEY ("entry_id") REFERENCES "entries" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION,
+  CONSTRAINT "notes_entry_id_fkey" FOREIGN KEY ("firm_id", "entry_id") REFERENCES "entries" ("firm_id", "id") ON UPDATE NO ACTION ON DELETE NO ACTION,
   CONSTRAINT "notes_firm_id_fkey" FOREIGN KEY ("firm_id") REFERENCES "firms" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
 );
 
@@ -514,6 +520,8 @@ CREATE INDEX "notes_updated_at_id_idx" ON "notes" ("updated_at", "id") WHERE (de
 CREATE INDEX "notes_entry_id_created_at_id_idx" ON "notes" ("entry_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "notes_firm_id_created_at_id_idx" ON "notes" ("firm_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE UNIQUE INDEX "notes_firm_id_id_key" ON "notes" ("firm_id", "id");
 
 CREATE TABLE "marks" (
   "id" uuid NOT NULL,
@@ -530,7 +538,7 @@ CREATE TABLE "marks" (
   "note_id" uuid NOT NULL,
   "firm_id" uuid NOT NULL,
   PRIMARY KEY ("id"),
-  CONSTRAINT "marks_note_id_fkey" FOREIGN KEY ("note_id") REFERENCES "notes" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION,
+  CONSTRAINT "marks_note_id_fkey" FOREIGN KEY ("firm_id", "note_id") REFERENCES "notes" ("firm_id", "id") ON UPDATE NO ACTION ON DELETE NO ACTION,
   CONSTRAINT "marks_firm_id_fkey" FOREIGN KEY ("firm_id") REFERENCES "firms" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
 );
 
@@ -557,7 +565,7 @@ CREATE TABLE "receipts" (
   "invoice_id" uuid NOT NULL,
   "firm_id" uuid NOT NULL,
   PRIMARY KEY ("id"),
-  CONSTRAINT "receipts_invoice_id_fkey" FOREIGN KEY ("invoice_id") REFERENCES "invoices" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION,
+  CONSTRAINT "receipts_invoice_id_fkey" FOREIGN KEY ("firm_id", "invoice_id") REFERENCES "invoices" ("firm_id", "id") ON UPDATE NO ACTION ON DELETE NO ACTION,
   CONSTRAINT "receipts_firm_id_fkey" FOREIGN KEY ("firm_id") REFERENCES "firms" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
 );
 

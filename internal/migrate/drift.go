@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"fmt"
 	"slices"
+	"strings"
 
 	"ariga.io/atlas/sql/postgres"
 	"ariga.io/atlas/sql/schema"
@@ -350,6 +351,8 @@ func driftOf(table string, c schema.Change, domains map[string]bool) []Differenc
 		return []Difference{d(c.I.Name, IndexMissing, "index %q of table %q is missing", c.I.Name, table)}
 	case *schema.AddForeignKey:
 		return []Difference{d(c.F.Symbol, ForeignKeyMissing, "foreign key %q of table %q is missing: a reference to a record that is not there would be stored", c.F.Symbol, table)}
+	case *schema.ModifyForeignKey: // a plain key where the composite one of a partitioned edge is declared, or the reverse
+		return []Difference{d(c.From.Symbol, ForeignKeyMissing, "foreign key %q of table %q is over (%s) referencing (%s), declared over (%s) referencing (%s)", c.From.Symbol, table, columnNames(c.From.Columns), columnNames(c.From.RefColumns), columnNames(c.To.Columns), columnNames(c.To.RefColumns))}
 	case *schema.DropForeignKey:
 		return []Difference{d(c.F.Symbol, ForeignKeyExtra, "foreign key %q of table %q is not declared", c.F.Symbol, table)}
 	case *schema.DropIndex:
@@ -361,6 +364,14 @@ func driftOf(table string, c schema.Change, domains map[string]bool) []Differenc
 		return []Difference{d(c.From.Name, DifferenceOther, "index %q of table %q differs", c.From.Name, table)}
 	}
 	return []Difference{d("", DifferenceOther, "table %q differs: %T", table, c)}
+}
+
+func columnNames(cs []*schema.Column) string {
+	names := make([]string, len(cs))
+	for i, c := range cs {
+		names[i] = c.Name
+	}
+	return strings.Join(names, ", ")
 }
 
 func typeOf(c *schema.Column) string {

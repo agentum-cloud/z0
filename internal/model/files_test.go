@@ -53,7 +53,7 @@ func TestFileForeignKeyAndHasFile(t *testing.T) {
 		t.Error("HasFile")
 	}
 	fks := Tables([]Resource{r})[0].ForeignKeys
-	if len(fks) != 1 || fks[0].RefTable != "z0_files" || fks[0].Column != "receipt" {
+	if len(fks) != 1 || fks[0].RefTable != "z0_files" || fks[0].Columns[0] != "receipt" {
 		t.Errorf("foreign keys: %v", fks)
 	}
 }

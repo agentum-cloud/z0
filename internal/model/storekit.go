@@ -39,6 +39,10 @@ type Index struct {
 	// Ops is the operator class of the index's one column, "" for the default: text_pattern_ops lets a btree answer LIKE 'prefix%'
 	// whatever the collation of the database.
 	Ops string
+	// Key says the unique index is the target of a composite foreign key (partition column, id): it holds every row, deleted ones too,
+	// because PostgreSQL accepts no partial index as the target of a key. It is a kind of its own: no 409 names it, and a start check
+	// that wants the live predicate of a unique index does not apply to it.
+	Key bool
 }
 
 // Partial is an index over the rows that satisfy a predicate. Where is the predicate as PostgreSQL prints it, Holds the same predicate on
@@ -65,31 +69,50 @@ type Table struct {
 	Checks []string
 }
 
-// ForeignKey says that Column holds the id of a row of RefTable. It is the second line of defence: the engine checks a
-// reference first and answers a client; a violation of the key means the law was broken.
+// ForeignKey says that Columns hold the key RefColumns of a row of RefTable: the id alone, or for an edge between two partitioned
+// resources the partition column and the id, so the database itself refuses a record that names a parent of another partition. It is
+// the second line of defence: the engine checks a reference first and answers a client; a violation of the key means the law was broken.
 type ForeignKey struct {
-	Name, Column, RefTable string
-	Cascade                bool // ON DELETE CASCADE instead of NO ACTION
+	Name       string
+	Columns    []string
+	RefTable   string
+	RefColumns []string
+	Cascade    bool // ON DELETE CASCADE instead of NO ACTION
 }
 
-// Tables is the Table of each resource of rs that is not Unstored, with the foreign keys of its Ref fields.
+// Tables is the Table of each resource of rs that is not Unstored, with the foreign keys of its Ref fields. An edge from a partitioned
+// resource to another partitioned resource has the composite key (partition column, edge column) over (partition column, id), which
+// replaces the plain key on the edge column (it implies it); the target gets the Key index that PostgreSQL needs for it, and only then.
+// An edge to the root, which has no partition column, keeps its plain key.
 func Tables(rs []Resource) []Table {
-	plural := map[string]string{}
+	plural, column := map[string]string{}, map[string]string{}
 	for _, r := range rs {
-		plural[r.Name] = r.Plural
+		plural[r.Name], column[r.Name] = r.Plural, r.PartitionColumn()
 	}
 	rs = slices.DeleteFunc(slices.Clone(rs), func(r Resource) bool { return r.Unstored })
 	out := make([]Table, len(rs))
+	at := map[string]int{}
+	keyed := map[string]bool{}
 	for i, r := range rs {
-		out[i] = r.Table()
+		out[i], at[r.Name] = r.Table(), i
 		for _, f := range r.Fields {
 			ref := plural[f.Target] // "" for a field that names no resource
 			if f.Type == File {
 				ref = FilesTable.Name
 			}
 			if ref != "" && (f.Type == Ref || f.Type == File) {
-				out[i].ForeignKeys = append(out[i].ForeignKeys, ForeignKey{Name: indexName(r.Plural + "_" + f.Name + "_fkey"), Column: f.Name, RefTable: ref})
+				fk := ForeignKey{Name: indexName(r.Plural + "_" + f.Name + "_fkey"), Columns: []string{f.Name}, RefTable: ref, RefColumns: []string{"id"}}
+				if col := column[r.Name]; f.Type == Ref && col != "" && column[f.Target] == col {
+					fk.Columns, fk.RefColumns = []string{col, f.Name}, []string{col, "id"}
+					keyed[f.Target] = true
+				}
+				out[i].ForeignKeys = append(out[i].ForeignKeys, fk)
 			}
+		}
+	}
+	for _, r := range rs {
+		if col := column[r.Name]; keyed[r.Name] {
+			out[at[r.Name]].Indexes = append(out[at[r.Name]].Indexes, Index{Name: indexName(r.Plural + "_" + col + "_id_key"), Columns: []string{col, "id"}, Unique: true, Key: true})
 		}
 	}
 	return out

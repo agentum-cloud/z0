@@ -154,10 +154,13 @@ func (d concurrent) SchemaDiff(from, to *schema.Schema, opts ...schema.DiffOptio
 
 func (d concurrent) PlanChanges(ctx context.Context, name string, changes []schema.Change, opts ...migrate.PlanOption) (*migrate.Plan, error) {
 	deferExclusions(changes)
+	addKeys, dropKeys := keyIndexes(changes)
+	changes = keysAfterTables(changes)
 	p, err := d.Driver.PlanChanges(ctx, name, changes, opts...)
 	if err != nil {
 		return nil, err
 	}
+	keysInOrder(p, addKeys, dropKeys)
 	for _, c := range p.Changes {
 		if strings.HasPrefix(c.Cmd, "CREATE INDEX CONCURRENTLY") || strings.HasPrefix(c.Cmd, "CREATE UNIQUE INDEX CONCURRENTLY") {
 			p.AddDirectiveOnce("-- atlas:txmode none")

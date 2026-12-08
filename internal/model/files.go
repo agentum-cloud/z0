@@ -47,7 +47,7 @@ var FileChunksTable = Table{
 	Name:        "z0_file_chunks",
 	Columns:     []Column{{"file_id", "uuid", false}, {"seq", "integer", false}, {"data", "bytea", false}},
 	PrimaryKey:  []string{"file_id", "seq"},
-	ForeignKeys: []ForeignKey{{Name: "z0_file_chunks_file_id_fkey", Column: "file_id", RefTable: "z0_files", Cascade: true}},
+	ForeignKeys: []ForeignKey{{Name: "z0_file_chunks_file_id_fkey", Columns: []string{"file_id"}, RefTable: "z0_files", RefColumns: []string{"id"}, Cascade: true}},
 }
 
 // HasFile says some resource of rs has a File field, so the file tables exist.
