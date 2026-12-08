@@ -18,7 +18,7 @@ import (
 func mintSeed(inputs, rows string) []z0.Option {
 	allow := `{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}`
 	table := func(name, inputs, rows string) string {
-		return `{"name":"` + name + `","resource":"` + name + `","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],` +
+		return `{"name":"` + name + `","resource":"` + name + `","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],` +
 			`"default":{"effect":"deny"},"inputs":[` + inputs + `],"rows":[` + rows + `]}}`
 	}
 	if rows != "" {

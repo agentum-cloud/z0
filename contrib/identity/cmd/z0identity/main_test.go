@@ -350,7 +350,7 @@ func rowsInForce(t *testing.T, url, kekHex string, rows map[string]string) {
 	t.Helper()
 	ctx := context.Background()
 	moduleRow := func(resource, actions string) string { // the module's one row of a table
-		return `{"name":"` + resource + `","resource":"` + resource + `","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` +
+		return `{"name":"` + resource + `","resource":"` + resource + `","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[` +
 			`{"key":"module","when":{"all":[{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","in":[` + actions + `]}]},"then":{"effect":"allow"}}` + rows[resource] + `]}}`
 	}
 	tables := []byte(`[` + moduleRow("oauth_grant", `"delete"`) + `,` + moduleRow("oauth_client", `"delete"`) + `,` + moduleRow("signing_key", `"create","rotate","retire","patch"`) + `,` + moduleRow("api_key", `"delete"`) + `,` + moduleRow("user", `"get"`) + `]`)
@@ -415,6 +415,7 @@ func TestADeniedOperatorPatchSaysTheRowsMayBeTheCause(t *testing.T) {
 // a person's create of a user, the operator's patch of a user (the reset of a second factor), the operator's create and patch of a client.
 var operatorRows = map[string]string{
 	"user": `,{"key":"person-creates-user","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}` +
+		`,{"key":"person-patches-own-user","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"$request.kind","eq":"person"},{"field":"id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow","fields":["email","email_key","email_verified_at","mfa_confirmed_at","credentials_changed_at"]}}` +
 		`,{"key":"operator-patches-user","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"$request.kind","eq":"person"},{"field":"$actor.id","eq":"cli"}]},"then":{"effect":"allow"}}`,
 	"oauth_client": `,{"key":"operator-writes-clients","when":{"all":[{"field":"$request.action","in":["create","patch"]},{"field":"$request.kind","eq":"person"},{"field":"$actor.id","eq":"cli"}]},"then":{"effect":"allow"}}`,
 }

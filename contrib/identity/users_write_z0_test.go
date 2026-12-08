@@ -35,11 +35,13 @@ func TestAPersonsDirectCreateOfAUserIsRefusedByTheHook(t *testing.T) {
 	}
 }
 
-// Rows that do not let a person create a user make the sign-up fail LOUDLY (503, logged), the same for a new and a taken address, so the failure
-// tells nothing of who exists, and nothing is made.
+// A row that does not let a person create a user (here one that names both addresses: the start asks the rows with an address of its own, and a
+// table with no row for the create stops the start) makes the sign-up fail LOUDLY (503, logged), the same for a new and a taken address, so the
+// failure tells nothing of who exists, and nothing is made.
 func TestADenyRowMakesSignupFailLoudly(t *testing.T) {
 	t.Parallel()
-	r := newAppRig(t, nil, nil, seedOf(tableOf("user", "", ownUserRow, personPatchesUser), keyTable, noteTable))
+	const denySignups = `{"key":"no-signups","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"email","in":["taken@example.com","fresh@example.com"]}]},"then":{"effect":"deny"}}`
+	r := newAppRig(t, nil, nil, seedOf(tableOf("user", "", denySignups, ownUserRow, personPatchesUser, personCreatesUser), keyTable, noteTable))
 	r.sql(t, `INSERT INTO users (id, version, created_at, updated_at, email, email_key) VALUES (gen_random_uuid(), 1, now(), now(), 'taken@example.com', 'taken@example.com')`)
 	users := r.count(t, `SELECT count(*) FROM users`)
 	var codes [2]int
