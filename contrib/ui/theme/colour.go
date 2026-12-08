@@ -249,10 +249,10 @@ func (c *colour) oklchOf(f []string) error {
 	return nil
 }
 
-// gamutEps is how far a linear sRGB channel of an oklch colour may lie outside 0 to 1 before the colour is refused. The contrast floor clips
-// a channel to the gamut, a browser lowers the chroma instead, and the two agree to within this much of relative luminance: measured on 40
-// community themes of the shadcn kind, no oklch value is over it, while 24 of their 292 (the default destructive of shadcn among them) lie
-// outside the gamut by 0.0001 or more.
+// gamutEps is how far a linear sRGB channel of an oklch colour may lie outside 0 to 1 before the colour is refused. A screen clips a channel
+// to the gamut, lowers the chroma instead, or (wide gamut) shows it as it is; the contrast floor takes the worse of the clipped and the
+// unclipped reading (ratio), and these readings differ by this much at most: measured on 40 community themes of the shadcn kind, no oklch
+// value is over it, while 24 of their 292 (the default destructive of shadcn among them) lie outside the gamut by 0.0001 or more.
 const gamutEps = 0.02
 
 func (c *colour) hslOf(f []string) error {

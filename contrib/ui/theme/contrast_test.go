@@ -20,8 +20,9 @@ func TestRatio(t *testing.T) {
 		{"the order does not matter", "#ffffff", "#000000", 21, 1e-9},
 		{"grey 777 on white", "#777777", "#ffffff", 4.48, 0.005},
 		{"rgb", "rgb(0 0 0)", "rgb(100% 100% 100%)", 21, 1e-9},
-		// the default dark destructive of the shadcn kind of theme on its foreground: 2.77 by the formula of the other tools
-		{"destructive of tweakcn on its foreground", "oklch(0.704 0.191 22.216)", "oklch(0.985 0 0)", 2.77, 0.02},
+		// the default dark destructive of the shadcn kind of theme on its foreground: 2.77 by the formula of the other tools, which clip; the
+		// colour is a little outside the sRGB gamut and the unclipped reading, the worse one, is 2.75
+		{"destructive of tweakcn on its foreground", "oklch(0.704 0.191 22.216)", "oklch(0.985 0 0)", 2.75, 0.01},
 		// a green danger button with white text: 6.78 by the formula of the other tools
 		{"green with white text", "oklch(0.45 0.15 150)", "oklch(1 0 0)", 6.78, 0.05},
 		{"half transparent black over white", "#00000080", "#ffffff", 1.909, 0.05},
@@ -133,6 +134,30 @@ func TestTheBoundsOfTheFloor(t *testing.T) {
 	}
 	if f, ok := nontext("#bbbbbb", "border"); ok { // border is not a pair
 		t.Errorf("border: %+v", f)
+	}
+}
+
+// A colour a little outside the sRGB gamut (the grammar lets up to gamutEps through) is drawn by a screen either clipped or with its
+// chroma lowered, and a wide-gamut screen shows it unclipped: the floor takes the worst of what these show. This colour is 3.02:1 on white
+// clipped and 2.99:1 unclipped, so it is below the floor of text.
+func TestAColourOutsideTheGamutIsMeasuredAtItsWorst(t *testing.T) {
+	const out = "oklch(0.692 0.21 42)"
+	if x, err := Ratio(out, "#ffffff"); err != nil || x >= textFloor {
+		t.Fatalf("Ratio(%s, white) = %.4f (%v), want below %v", out, x, err, textFloor)
+	}
+	// the same pair the other way round, and with the colour as the ground
+	if x, err := Ratio("#ffffff", out); err != nil || x >= textFloor {
+		t.Fatalf("Ratio(white, %s) = %.4f (%v), want below %v", out, x, err, textFloor)
+	}
+	r := Resolved{Light: Tokens{"background": "#ffffff", "foreground": out}}
+	f, ok := find(Contrast(r), Light, "foreground", "background")
+	if !ok || f.Level != Refuse {
+		t.Errorf("%s on white: %+v, want a refusal", out, f)
+	}
+	// a colour inside the gamut is measured as before
+	inside := Resolved{Light: Tokens{"background": "#ffffff", "foreground": "oklch(0.45 0.1 42)"}}
+	if f, ok := find(Contrast(inside), Light, "foreground", "background"); ok {
+		t.Errorf("a colour inside the gamut has a finding: %+v", f)
 	}
 }
 

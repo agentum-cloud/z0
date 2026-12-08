@@ -98,9 +98,23 @@ func Ratio(fg, bg string) (float64, error) {
 	return ratio(f, b), nil
 }
 
+// ratio is the contrast of fg on bg: the worst of the readings of a colour a little outside the sRGB gamut (the grammar lets up to gamutEps
+// through). A screen draws such a colour clipped, or with its chroma lowered (within about 0.015 of the clip), or, on a wide-gamut display,
+// as it is; the unclipped reading is the farthest, and the floor holds for it. Inside the gamut the four readings are one.
 func ratio(fg, bg colour) float64 {
-	back := linear(bg)
-	front := linear(fg)
+	worst := math.Inf(1)
+	for _, clipFg := range []bool{true, false} {
+		for _, clipBg := range []bool{true, false} {
+			worst = math.Min(worst, ratioAs(fg, bg, clipFg, clipBg))
+		}
+	}
+	return worst
+}
+
+// ratioAs is the contrast of fg on bg with each oklch colour clipped to the gamut or not.
+func ratioAs(fg, bg colour, clipFg, clipBg bool) float64 {
+	back := linear(bg, clipBg)
+	front := linear(fg, clipFg)
 	if fg.hasA {
 		for i := range front {
 			front[i] = fg.a*front[i] + (1-fg.a)*back[i]
@@ -137,14 +151,18 @@ func Contrast(r Resolved) []Finding {
 	return out
 }
 
-// linear returns the colour as linear sRGB, each channel 0 to 1 (alpha ignored). A colour outside the sRGB gamut is clipped.
-func linear(c colour) [3]float64 {
+// linear returns the colour as linear sRGB (alpha ignored), each channel 0 to 1; an oklch colour outside the sRGB gamut is clipped when clip
+// is set and left as it is when not.
+func linear(c colour, clip bool) [3]float64 {
 	switch c.space {
 	case "hex", "rgb":
 		return [3]float64{lin(c.v[0] / 255), lin(c.v[1] / 255), lin(c.v[2] / 255)}
 	case "hsl":
 		r, g, b := hslToRGB(c.v[0], c.v[1]/100, c.v[2]/100)
 		return [3]float64{lin(r), lin(g), lin(b)}
+	}
+	if !clip {
+		return oklchRaw(c.v[0], c.v[1], c.v[2])
 	}
 	return oklchToLinear(c.v[0], c.v[1], c.v[2])
 }
