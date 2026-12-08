@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/postgres"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -298,6 +299,93 @@ func TestPrefixBackfill(t *testing.T) {
 		var nulls int
 		if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM mugs WHERE name_fold IS NULL`).Scan(&nulls); err != nil || nulls != 0 {
 			t.Errorf("rows left unfolded: %d (%v)", nulls, err)
+		}
+	})
+}
+
+// restartOn starts another app over the pool of mugStores, as a replica or a later start does, and returns it with its server.
+func restartOn(t *testing.T, pool *pgxpool.Pool, opts ...Option) (*App, *httptest.Server, error) {
+	t.Helper()
+	opts = append([]Option{WithPool(pool), WithAuth(authRes, kindVerifier, "https://idp.example.com"), WithSeed(writeSeed()), WithAnonymous()}, opts...)
+	a, err := New(mugSchemas, append(allowAllSeed(mugSchemas), opts...)...)
+	if err != nil {
+		return nil, nil, err
+	}
+	ts := httptest.NewServer(a)
+	t.Cleanup(func() { ts.Close(); a.Close() })
+	return a, ts, nil
+}
+
+// unfolded is how many rows of mugs hold a name and no folded name.
+func unfolded(t *testing.T, pool *pgxpool.Pool) (n int) {
+	t.Helper()
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM mugs WHERE name IS NOT NULL AND name_fold IS NULL`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// TestPrefixBackfillBatches (PostgreSQL): with a batch of 2, 9 rows take five transactions, each of which starts after the id the last one
+// ended on: every row is folded once, a prefix finds them all, and the version and update time stay.
+func TestPrefixBackfillBatches(t *testing.T) {
+	mugStores(t, func(t *testing.T, a *App, ts *httptest.Server, pool *pgxpool.Pool) {
+		if pool == nil {
+			return
+		}
+		var ids []string
+		for i := range 9 {
+			ids = append(ids, idOf(t, asPerson(t, "POST", ts.URL+"/mugs", fmt.Sprintf(`{"name":"Nguyễn %d","rank":1}`, i), 201)))
+		}
+		var stamp string
+		if err := pool.QueryRow(t.Context(), `SELECT string_agg(version::text || updated_at::text, ',' ORDER BY id) FROM mugs`).Scan(&stamp); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(t.Context(), `UPDATE mugs SET name_fold = NULL`); err != nil {
+			t.Fatal(err)
+		}
+		postgres.FoldBatch.Store(2)
+		t.Cleanup(func() { postgres.FoldBatch.Store(0) })
+		_, ts2, err := restartOn(t, pool)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := unfolded(t, pool); n != 0 {
+			t.Errorf("%d rows left unfolded with a batch of 2", n)
+		}
+		prefixIs(t, ts2.URL+"/mugs", "batches", "nguyen", ids...)
+		var after string
+		if err := pool.QueryRow(t.Context(), `SELECT string_agg(version::text || updated_at::text, ',' ORDER BY id) FROM mugs`).Scan(&after); err != nil || after != stamp {
+			t.Errorf("the backfill changed the version or the update time: %v", err)
+		}
+	})
+}
+
+// TestPrefixBackfillTogether (PostgreSQL): replicas that start at once, over rows none has folded, all start (no serialization failure
+// reaches New) and the rows end folded.
+func TestPrefixBackfillTogether(t *testing.T) {
+	mugStores(t, func(t *testing.T, a *App, ts *httptest.Server, pool *pgxpool.Pool) {
+		if pool == nil {
+			return
+		}
+		for i := range 60 {
+			asPerson(t, "POST", ts.URL+"/mugs", fmt.Sprintf(`{"name":"Nguyễn %d","rank":1}`, i), 201)
+		}
+		if _, err := pool.Exec(t.Context(), `UPDATE mugs SET name_fold = NULL`); err != nil {
+			t.Fatal(err)
+		}
+		postgres.FoldBatch.Store(3)
+		t.Cleanup(func() { postgres.FoldBatch.Store(0) })
+		errs := make(chan error, 4)
+		for range cap(errs) {
+			go func() { _, _, err := restartOn(t, pool); errs <- err }()
+		}
+		for range cap(errs) {
+			if err := <-errs; err != nil {
+				t.Errorf("a replica did not start: %v", err)
+			}
+		}
+		if n := unfolded(t, pool); n != 0 {
+			t.Errorf("%d rows left unfolded", n)
 		}
 	})
 }
