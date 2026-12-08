@@ -89,7 +89,7 @@ func explain(t *testing.T, s *postgres.Store, q model.Query) (sql string, read i
 			return sum, slack
 		}
 		sum, slack := walk(top[0].Plan)
-		read = int(math.Ceil(sum - slack))
+		read = int(math.Max(0, math.Ceil(sum-slack)))
 		return nil
 	}); err != nil {
 		t.Fatal(err)
