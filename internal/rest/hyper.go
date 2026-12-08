@@ -185,7 +185,8 @@ func refOptions(r model.Resource, p model.Param) map[string]any {
 
 // searchFields is the fields of the search control for an actor: no prefix parameter on a field their rows show on no record (the list still
 // answers one, an empty page, as it does for a field that is NULL everywhere); and the options of a Ref filter with the root in the href, none
-// when the actor cannot list the target and no search when the list masks its Title (emb.Picks, from the same snapshot as the page).
+// when the actor cannot list the target and no search when the list shows its Title on no record (emb.Picks, from the same snapshot as the
+// page); a Title hidden on some records keeps the search, which finds only the records that show it.
 func (h resourceHandler) searchFields(req *http.Request, emb engine.Embedded) []map[string]any {
 	out := make([]map[string]any, 0, len(h.searchDocs))
 	for _, d := range h.searchDocs {

@@ -126,7 +126,7 @@ func TestARefFilterOffersNoChoicesOfATargetThePersonCannotList(t *testing.T) {
 }
 
 // TestARefFilterNamesNoSearchOnAMaskedTitle: the supplier rows list the suppliers and show their phone and not their name, so the choices are
-// there and the search by name is not.
+// there and the search by name is not: the Title is hidden on every record.
 func TestARefFilterNamesNoSearchOnAMaskedTitle(t *testing.T) {
 	onBothStores(t, func(t *testing.T, mk appMaker) {
 		f := searchOf(t, refApp(t, mk, personCreates, refNoName))
@@ -226,18 +226,78 @@ func TestARefFilterToItsOwnResourceOffersTheListItself(t *testing.T) {
 	})
 }
 
+// The supplier rows of a tenant filter: a person lists and gets only the suppliers whose phone is "open" (the phone stands for the tenant
+// of the record), and sees the name of those.
+const (
+	refNarrow = `{"key":"narrow","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"phone","eq":"open"}]},"then":{"effect":"allow"}}`
+	// the name is shown only on the records whose phone is "open"; the phone on all
+	refOpenNames = `{"key":"open-names","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"phone","eq":"open"}]},"then":{"effect":"allow","fields":["name","phone"]}}`
+)
+
+// refSuppliers creates the suppliers [name, phone] as a person.
+func refSuppliers(t *testing.T, base string, rows ...[2]string) {
+	t.Helper()
+	for _, r := range rows {
+		if code, _, out := hdo(t, "POST", base+"/suppliers", `{"name":"`+r[0]+`","phone":"`+r[1]+`"}`, bearerOf("person")...); code != 201 {
+			t.Fatalf("create %v: %d %s", r, code, out)
+		}
+	}
+}
+
+// refFound asks the search of a Ref filter as a client that follows its options does: the href and the prefix parameter the control names,
+// from the root. It returns the items of the page as the person reads them.
+func refFound(t *testing.T, base string, options any, text string) []map[string]any {
+	t.Helper()
+	o, _ := options.(map[string]any)
+	href, _ := o["href"].(string)
+	param, _ := o["search"].(string)
+	if href == "" || param == "" {
+		t.Fatalf("the options name no search: %v", options)
+	}
+	code, _, body := hdo(t, "GET", base+href+"?"+param+"="+text, "", bearerOf("person")...)
+	var page struct{ Items []map[string]any }
+	if err := json.Unmarshal([]byte(body), &page); err != nil || code != 200 {
+		t.Fatalf("%d %s", code, body)
+	}
+	return page.Items
+}
+
 // TestARefFilterOffersTheListOfATargetTheActorReadsThroughANarrowerRow: the supplier rows let a person list only the suppliers whose phone is
-// "open": the list of the target is one the person may ask, and it filters itself, so the choices are offered (the href and the member). Whether
-// `search` stays is not pinned here: a row with a condition on the record gives the Title a mask condition on a list (see the handoff).
+// "open" (a tenant filter, a row condition on the record): the list of the target is one the person may ask, so the choices are offered, and
+// search with them: the offer is only an offer, the server finds by the title only the records the person may read. The search made through
+// the offered href does not find the other tenant's record, whose title matches.
 func TestARefFilterOffersTheListOfATargetTheActorReadsThroughANarrowerRow(t *testing.T) {
 	onBothStores(t, func(t *testing.T, mk appMaker) {
-		narrow := `{"key":"narrow","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"phone","eq":"open"}]},"then":{"effect":"allow"}}`
-		f := searchOf(t, refApp(t, mk, personCreates, narrow))
+		base := refApp(t, mk, personCreates, refNarrow)
+		refSuppliers(t, base, [2]string{"Acme Open", "open"}, [2]string{"Acme Shut", "shut"})
+		f := searchOf(t, base)
 		for _, name := range []string{"supplier_id", "supplier_id_in"} {
-			o, _ := optionsOf(f, name).(map[string]any)
-			if o["href"] != "/suppliers" || o["value"] != "id" {
-				t.Errorf("%s: options %v, want the list of the suppliers", name, optionsOf(f, name))
+			if got := optionsOf(f, name); !reflect.DeepEqual(got, supplierPick) {
+				t.Errorf("%s: options %v, want %v", name, got, supplierPick)
 			}
+		}
+		items := refFound(t, base, optionsOf(f, "supplier_id"), "acme")
+		if len(items) != 1 || items[0]["name"] != "Acme Open" {
+			t.Errorf("the search found %v, want only Acme Open", items)
+		}
+	})
+}
+
+// TestARefFilterKeepsSearchWhereTheTitleIsHiddenOnSomeRecords: the supplier rows list every supplier and show the name only on those whose
+// phone is "open" (a mask with a condition on the record): search is offered, and a record that hides its name never matches a prefix.
+func TestARefFilterKeepsSearchWhereTheTitleIsHiddenOnSomeRecords(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		base := refApp(t, mk, personCreates, refNoName, refOpenNames)
+		refSuppliers(t, base, [2]string{"Acme Open", "open"}, [2]string{"Acme Shut", "shut"})
+		f := searchOf(t, base)
+		for _, name := range []string{"supplier_id", "supplier_id_in"} {
+			if got := optionsOf(f, name); !reflect.DeepEqual(got, supplierPick) {
+				t.Errorf("%s: options %v, want %v", name, got, supplierPick)
+			}
+		}
+		items := refFound(t, base, optionsOf(f, "supplier_id"), "acme")
+		if len(items) != 1 || items[0]["name"] != "Acme Open" {
+			t.Errorf("the search found %v, want only Acme Open", items)
 		}
 	})
 }

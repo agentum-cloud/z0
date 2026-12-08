@@ -17,8 +17,8 @@ import (
 //
 // Denied is what the probe found (see Offers) for the records of the read and for these targets. Hidden is the fields of a list the actor's
 // rows show on no record: the search control does not offer a prefix on them. Picks is the targets of the Ref filters of the list that the actor
-// can list, by resource name (a target that is not in it offers no choices), and whether it shows them the Title of the target: a masked Title
-// offers no search by it. It is read only when offers is given, for a document with controls.
+// can list, by resource name (a target that is not in it offers no choices), and whether it shows them the Title of the target on some record: a
+// Title shown on none offers no search by it. It is read only when offers is given, for a document with controls.
 type Embedded struct {
 	Targets map[string]map[string]model.Record
 	Rows    int
@@ -29,7 +29,8 @@ type Embedded struct {
 
 // picks asks, for each target of a Ref filter of r, the list of the target as a client that follows the options of the search control would: a
 // refusal (a denial, an error of the rule, a token without the scope, none while another resource has one) leaves the target out. Its value
-// is whether the list shows the Title of the target: a Title the list's mask hides on some record is not offered as a search.
+// is whether the list can show the Title of the target on some record (not neverShown): a Title hidden on every record is not offered as a
+// search. A Title hidden on some records stays offered: a prefix search finds only the records that show it.
 func picks(ctx context.Context, tx model.Tx, r model.Resource) (map[string]bool, error) {
 	out := map[string]bool{}
 	for _, f := range r.Fields {
@@ -46,8 +47,7 @@ func picks(ctx context.Context, tx model.Tx, r model.Resource) (map[string]bool,
 			continue
 		}
 		title, _ := model.TitleSearch(t)
-		_, masked := shown[title]
-		out[f.Target] = !masked
+		out[f.Target] = !neverShown(t, shown)[title] // a condition on the record keeps it: the prefix search finds only what the mask shows
 	}
 	return out, nil
 }
