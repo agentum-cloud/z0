@@ -7,9 +7,11 @@ import (
 	"context"
 	"encoding/json"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/agentum-cloud/z0/internal/rest"
 	"github.com/google/jsonschema-go/jsonschema"
 )
 
@@ -127,6 +129,69 @@ func TestTheBodySchemasDoNotRequireAGeneratedField(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The server fills the partition column of a create and keeps it on a replace, so the OpenAPI body schemas, the form of the hypermedia
+// documents and the input of an MCP tool (all from rest.Nodes) leave it out of what a body requires, and still require the rest.
+func TestTheBodySchemasDoNotRequireThePartitionColumn(t *testing.T) {
+	schemas := ptApp()
+	a, err := New(schemas, append(allowAllSeed(schemas), ptStrict(), InMemory())...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { a.Close() })
+	c, doc := asUser(a, "", "GET", "/openapi.json", "")
+	if c != 200 {
+		t.Fatalf("%d %s", c, doc)
+	}
+	valid := bodyChecker(t, []byte(doc))
+	const bill = "7d2a8f3e-5b1c-4a6d-9e0f-1a2b3c4d5e6f"
+	for _, s := range []string{"pt_bill_create", "pt_bill_replace"} {
+		if err := valid(s, `{"total":1,"number":"n"}`); err != nil {
+			t.Errorf("%s refuses a body with no partition: %v", s, err)
+		}
+		if err := valid(s, `{"number":"n"}`); err == nil {
+			t.Errorf("%s accepts a body with no total", s)
+		}
+	}
+	for _, s := range []string{"pt_bill_line_create", "pt_bill_line_replace"} {
+		if err := valid(s, `{"qty":1,"bill_id":"`+bill+`"}`); err != nil {
+			t.Errorf("%s refuses a body with no partition: %v", s, err)
+		}
+		if err := valid(s, `{"qty":1}`); err == nil {
+			t.Errorf("%s accepts a body with no bill", s)
+		}
+	}
+	rs, err := ptAssembled(t, schemas, ptStrict())
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodes, err := rest.Nodes(rs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	for id, n := range nodes {
+		var in struct {
+			Properties map[string]json.RawMessage
+			Required   []string
+		}
+		if len(n.Input) == 0 || json.Unmarshal(n.Input, &in) != nil || in.Properties["firm_id"] == nil || strings.HasSuffix(id, "pt_seat") { // the entitlement's firm_id is the root edge it exists for: required
+			continue
+		}
+		seen++
+		if slices.Contains(in.Required, "firm_id") {
+			t.Errorf("the input of %s requires the partition column: %v", id, in.Required)
+		}
+		for _, d := range n.Fields {
+			if d["name"] == "firm_id" && d["required"] != nil {
+				t.Errorf("the form of %s requires the partition column", id)
+			}
+		}
+	}
+	if seen < 2 {
+		t.Errorf("only %d operation inputs carry the partition column", seen)
 	}
 }
 

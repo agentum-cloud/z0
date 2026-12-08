@@ -40,12 +40,13 @@ func ReplaceSchema(r Resource) map[string]any {
 		props[sf.Name] = c
 	}
 	var required []string
+	column := r.PartitionColumn() // the server fills it on a create and keeps it on a replace: a body may name it, none must
 	for _, f := range r.Fields {
 		if f.Digest { // z0 makes it and no answer holds it: it is in no schema (the 201 of a create adds it, see rest.send)
 			continue
 		}
 		props[f.Name] = JSONSchema(f, false)
-		if !f.Optional && !f.Secret && !f.HookSet && f.Default == nil {
+		if !f.Optional && !f.Secret && !f.HookSet && f.Default == nil && f.Name != column {
 			required = append(required, f.Name)
 		}
 	}
@@ -133,13 +134,14 @@ func MoveSchema(r Resource, m Move) map[string]any {
 // service; plurals gives the plural of each resource by name.
 func FieldDocs(r Resource, plurals map[string]string) []map[string]any {
 	out := make([]map[string]any, 0, len(r.Fields))
+	column := r.PartitionColumn() // filled by the server, so no form requires it
 	for _, f := range r.Fields {
 		if f.Digest {
 			continue
 		}
 		s := JSONSchema(f, false)
 		d := map[string]any{"name": f.Name, "type": f.Type.String()}
-		if !f.Optional {
+		if !f.Optional && f.Name != column {
 			d["required"] = true
 		}
 		for from, to := range map[string]string{"default": "default", "enum": "options", "minLength": "minLength",
