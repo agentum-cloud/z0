@@ -250,15 +250,18 @@ func TestPrefixBounds(t *testing.T) {
 // of another is refused.
 func TestSearchRefused(t *testing.T) {
 	for name, f := range map[string]*FieldBuilder{
-		"secret": String("k").Secret().Search(), "enum": Enum("k").Values("a").Filter().Search(), "nofilter": String("k").Search(),
-		"int": Int("k").Filter().Search(),
+		"secret": String("k").MaxLen(40).Secret().Search(), "enum": Enum("k").Values("a").Filter().Search(), "nofilter": String("k").MaxLen(40).Search(),
+		"int": Int("k").Filter().Search(), "generated": String("k").MaxLen(40).Filter().Search().Generated(),
 	} {
 		if _, _, err := f.build(); err != nil {
 			t.Fatalf("%s: the builder itself fails: %v", name, err)
 		}
 		fld, _, _ := f.build()
-		if err := (modelResourceOf(fld)).Validate(); err == nil {
+		err := (modelResourceOf(fld)).Validate()
+		if err == nil {
 			t.Errorf("%s: Search was accepted", name)
+		} else if name == "generated" && (!strings.Contains(err.Error(), `"k"`) || !strings.Contains(err.Error(), "Generated")) {
+			t.Errorf("generated: the message does not name the field and the cause: %v", err)
 		}
 	}
 }

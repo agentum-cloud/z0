@@ -312,6 +312,9 @@ func (f Field) searchFault() error {
 	if f.Search && (f.Type != String || f.Enum != nil || !f.Filter || f.Digest || f.Hint != "") {
 		return fmt.Errorf("a Search field is a plain String that is Filter (not an Enum, a Digest or a hint): the prefix is a filter of its value")
 	}
+	if f.Search && f.Generated { // the fold is written with the value, and the database gives a Generated value after z0 has written
+		return fmt.Errorf("the Search field %q cannot be Generated: z0 folds the value it writes, and the database gives this one after", f.Name)
+	}
 	return nil
 }
 
