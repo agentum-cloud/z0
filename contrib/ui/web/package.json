@@ -12,7 +12,13 @@
   "scripts": {
     "types": "openapi-typescript src/sdk/__fixtures__/openapi.json -o src/sdk/__fixtures__/api.d.ts --default-non-nullable false",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "lint": "eslint .",
+    "lint:fast": "oxlint src",
+    "deps": "depcruise src --config .dependency-cruiser.cjs",
+    "knip": "knip",
+    "dup": "jscpd",
+    "test": "vitest run",
+    "web": "pnpm run typecheck && pnpm run lint:fast && pnpm run lint && pnpm run deps && pnpm run knip && pnpm run dup && pnpm run test"
   },
   "dependencies": {
     "@radix-ui/react-popover": "1.3.4",
