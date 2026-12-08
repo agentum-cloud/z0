@@ -6,7 +6,8 @@ A module of its own (`github.com/agentum-cloud/z0/contrib/ui`) so that z0 core g
 |---|---|
 | `UITheme` | the resource `ui_theme`: a name, `tokens` (`light`, `dark`, `shared`) and `warnings`; Immutable. Its fields `Base` (the application's own tokens) and `Fonts` (the families the application hosts) are the application's, in code. |
 | `UIAppearance` | the resource `ui_appearance`: the pointer to the theme in force (one live record, the unique `slot`), an edge `theme`; `PATCH` rolls back, `DELETE` resets, the theme in use cannot be deleted. |
-| `Options(UITheme)` | what the application gives `z0.New` next to the schemas: it names the scope `ui:theme` to the policy, and checks `Base` by the grammar and the floor, returning the error when the application is built. |
+| `NewTheme(base, fonts...)` | the `UITheme` an application lists in its schemas: it checks `base` by the grammar and the floor and each family name, and returns the error when the application is built. |
+| `Options()` | what the application gives `z0.New` next to the schemas: it names the scope `ui:theme` to the policy. |
 | `Seed()` | the first permission tables of both resources, for `z0.WithSeed`. A person or an agent that holds `ui:theme` creates and deletes a theme and writes the pointer (the theme in force cannot be deleted). |
 | `Scope` | the string `ui:theme`. |
 
