@@ -547,8 +547,8 @@ func (m *Module) Prune(ctx context.Context) (int64, error) {
 }
 
 // keysToPrune picks the live keys Prune deletes: a key that has expired, and a key made before the last change of its owner's credentials (the
-// verifier refuses it already; a reset that had more keys than one Do ends leaves such keys).
-const keysToPrune = `(expires_at < now() OR EXISTS (SELECT 1 FROM users u WHERE u.id = api_keys.actor::uuid AND u.credentials_changed_at > api_keys.created_at))`
+// verifier refuses it already, at the stamp itself too; a reset that had more keys than one Do ends leaves such keys).
+const keysToPrune = `(expires_at < now() OR EXISTS (SELECT 1 FROM users u WHERE u.id = api_keys.actor::uuid AND u.credentials_changed_at >= api_keys.created_at))`
 
 // pruneKeys deletes, as the module (z0.Do, keysPerDo a Do with the pause of the other statements after a full one, the Hook, the app's row for
 // $request.handler = z0_identity, one outbox row each), the keys that have expired and the keys a credential change left (made before the

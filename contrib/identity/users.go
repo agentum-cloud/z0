@@ -84,6 +84,17 @@ func patchUser(tx z0.Tx, id string, set map[string]any) error {
 // instant is the instant of the Do as a member of a record.
 func instant(tx z0.Tx) string { return z0.At(tx.Context()).UTC().Format(time.RFC3339Nano) }
 
+// credentialsStamp is the instant a change of credentials stamps on the user (credentials_changed_at), in the Do of the change: after the instant of the
+// Do and after the creation instant of every live key of the user, so that the verifier of a key (which refuses a key made at or before the stamp) stops
+// every key of the user that the commit has, whatever the clock of the replica that made it. The keys are read through the Do's own transaction: a mint
+// that commits in between makes a cycle of SERIALIZABLE and one of the two aborts and runs again.
+func credentialsStamp(dtx z0.Tx, userID string) (string, error) {
+	var at time.Time
+	err := dtx.SQL().QueryRow(dtx.Context(), `SELECT greatest($2::timestamptz, coalesce(max(created_at), $2::timestamptz)) + interval '1 microsecond'
+		FROM api_keys WHERE actor = $1 AND deleted_at IS NULL`, userID, z0.At(dtx.Context())).Scan(&at)
+	return at.UTC().Format(time.RFC3339Nano), err
+}
+
 // withUserWrite is ctx marked for the Do of a person's write of a user of purpose, for actor.
 func withUserWrite(ctx context.Context, purpose userPurpose, actor string) context.Context {
 	return context.WithValue(ctx, userWriteKey{}, userWrite{purpose, actor})
@@ -331,7 +342,11 @@ func (m *Module) markVerified(ctx context.Context, dtx z0.Tx, userID string, sig
 	if signup {
 		return patchUser(dtx, userID, map[string]any{"email_verified_at": at})
 	}
-	if err := patchUser(dtx, userID, map[string]any{"email_verified_at": at, "credentials_changed_at": at}); err != nil {
+	stamp, err := credentialsStamp(dtx, userID)
+	if err != nil {
+		return err
+	}
+	if err := patchUser(dtx, userID, map[string]any{"email_verified_at": at, "credentials_changed_at": stamp}); err != nil {
 		return err
 	}
 	tx := dtx.SQL()

@@ -8,11 +8,16 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
@@ -35,8 +40,14 @@ const credEmail = "ann@example.com"
 
 func newCreds(t *testing.T, copies int, appOpts []z0.Option) *credRig {
 	t.Helper()
+	return newTracedCreds(t, copies, nil, appOpts)
+}
+
+// newTracedCreds is newCreds on a pool whose statements tr sees (nil: none).
+func newTracedCreds(t *testing.T, copies int, tr pgx.QueryTracer, appOpts []z0.Option) *credRig {
+	t.Helper()
 	mails := make(inbox, 20)
-	r := newAppRig(t, nil, mails.send, appOpts)
+	r := newTracedRig(t, tr, nil, mails.send, appOpts)
 	id, tk := r.user(t, credEmail)
 	<-mails
 	c := &credRig{r: r, mails: mails, id: id, tk: tk}
@@ -129,6 +140,151 @@ func TestAResetWhoseFollowUpFailsLeavesNoKeyAuthenticating(t *testing.T) {
 	}
 	if !c.works(t, fresh) {
 		t.Error("Prune ended the key made after the reset")
+	}
+}
+
+// onOtpLock runs fn once, at the first statement that locks the user of a challenge (the first of the Do of a proof), before it is sent: what fn
+// commits is in the snapshot of that Do.
+type onOtpLock struct {
+	fn   atomic.Value // func()
+	once sync.Once
+}
+
+func (o *onOtpLock) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
+	if strings.Contains(d.SQL, "FOR NO KEY UPDATE") && strings.Contains(d.SQL, "identity.otp") {
+		if f, _ := o.fn.Load().(func()); f != nil {
+			o.once.Do(f)
+		}
+	}
+	return ctx
+}
+
+func (*onOtpLock) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// insertKeyCopy inserts, on q, a copy of the first live key of the user with the digest of crafted and the creation instant createdAt (an SQL
+// expression): a key made by a replica whose clock is ahead, or by a mint that started after the reset started.
+func insertKeyCopy(ctx context.Context, q interface {
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+}, crafted, createdAt string) error {
+	sum := sha256.Sum256([]byte(crafted))
+	_, err := q.Exec(ctx, `INSERT INTO api_keys SELECT (jsonb_populate_record(NULL::api_keys, to_jsonb(k) || jsonb_build_object('id', gen_random_uuid(), 'digest', $1::text, 'created_at', to_jsonb(`+createdAt+`)))).*
+		FROM api_keys k WHERE k.id = (SELECT id FROM api_keys WHERE deleted_at IS NULL ORDER BY created_at, id LIMIT 1)`, hex.EncodeToString(sum[:]))
+	return err
+}
+
+// A key committed before the reset whose creation instant is after the reset's instant (a replica whose clock is ahead) stops at the commit of the
+// reset like the others, with the follow-up made to fail, and Prune ends it: the stamp is after every live key.
+func TestAKeyMadeAfterTheResetsInstantStopsAtTheResetAndIsPruned(t *testing.T) {
+	t.Parallel()
+	c := newCreds(t, 0, nil)
+	ctx := context.Background()
+	crafted := "z0k_B" + strings.Repeat("A", 42)
+	if err := insertKeyCopy(ctx, c.r.pool, crafted, `now() + interval '2 seconds'`); err != nil {
+		t.Fatal(err)
+	}
+	if !c.works(t, crafted) {
+		t.Fatal("the key made by the replica ahead does not authenticate before the reset")
+	}
+	c.r.m.SetLeftKeysDeadline(time.Nanosecond)
+	if code, body := c.reset(t, "a brand new password"); code != 200 {
+		t.Fatalf("the reset: %d %v", code, body)
+	}
+	if c.works(t, crafted) {
+		t.Error("a key made after the instant of the reset authenticates after it")
+	}
+	if _, err := c.r.m.Prune(c.r.app.Context(ctx)); err != nil {
+		t.Fatal(err)
+	}
+	if n := c.live(t); n != 0 {
+		t.Errorf("%d live keys after Prune, want none (the key of the clock ahead included)", n)
+	}
+}
+
+// A key minted, with the session of before, after the reset's Do started and committed before the reset's transaction takes its snapshot, is
+// read by the reset: it stops at the commit although its creation instant is after the reset's, and Prune ends it.
+func TestAKeyMintedWhileTheResetStartsStopsAtTheReset(t *testing.T) {
+	t.Parallel()
+	tr := &onOtpLock{}
+	c := newTracedCreds(t, 0, tr, nil)
+	ctx := context.Background()
+	c.r.m.SetLeftKeysDeadline(time.Nanosecond)
+	ch, code := c.r.ask(t, c.mails, credEmail, "reset")
+	minted := make(chan string, 1)
+	tr.fn.Store(func() {
+		_, out, _ := c.r.do(t, "POST", "/auth/keys", s(c.tk, "access_token"), `{"name":"racing","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`)
+		minted <- s(out, "key")
+	})
+	if status, body := c.r.prove(t, ch, credEmail, "reset", code, "a brand new password"); status != 200 {
+		t.Fatalf("the reset: %d %v", status, body)
+	}
+	var key string
+	select {
+	case key = <-minted:
+	default:
+	}
+	if !strings.HasPrefix(key, "z0k_") {
+		t.Fatal("the key was not minted while the reset ran")
+	}
+	if c.works(t, key) {
+		t.Error("a key minted while the reset ran authenticates after it")
+	}
+	if _, err := c.r.m.Prune(c.r.app.Context(ctx)); err != nil {
+		t.Fatal(err)
+	}
+	if n := c.live(t); n != 0 {
+		t.Errorf("%d live keys after Prune, want none", n)
+	}
+}
+
+// A mint that read the user before the reset and inserts its key after the reset's read of the keys of the user cannot commit: the reset reads
+// the keys through its transaction, so of the two one aborts (SERIALIZABLE), and no key of before the commit is left to authenticate after it.
+func TestAMintRacingTheResetAbortsOneOfTheTwo(t *testing.T) {
+	t.Parallel()
+	c := newCreds(t, 0, nil)
+	ctx := context.Background()
+	mint, err := c.r.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = mint.Rollback(ctx) }()
+	var stamp *time.Time
+	if err := mint.QueryRow(ctx, `SELECT credentials_changed_at FROM users WHERE id = $1`, c.id).Scan(&stamp); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := c.reset(t, "a brand new password"); code != 200 {
+		t.Fatalf("the reset: %d %v", code, body)
+	}
+	err = insertKeyCopy(ctx, mint, "z0k_C"+strings.Repeat("A", 42), `now()`)
+	if err == nil {
+		err = mint.Commit(ctx)
+	}
+	var pg *pgconn.PgError
+	if !errors.As(err, &pg) || pg.Code != "40001" {
+		t.Errorf("the mint that read the user before the reset and wrote its key after: %v, want a serialization failure", err)
+	}
+}
+
+// A key made at the very instant of the stamp is refused by the verifier, and Prune ends it.
+func TestAKeyMadeAtTheStampIsRefusedAndPruned(t *testing.T) {
+	t.Parallel()
+	c := newCreds(t, 0, nil)
+	ctx := context.Background()
+	if _, err := c.r.pool.Exec(ctx, `UPDATE users SET credentials_changed_at = (SELECT max(created_at) FROM api_keys WHERE actor = users.id::text) WHERE id = $1`, c.id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.r.pool.Exec(ctx, `UPDATE api_keys SET created_at = (SELECT credentials_changed_at FROM users WHERE id = actor::uuid) WHERE actor = $1::text`, c.id); err != nil {
+		t.Fatal(err)
+	}
+	for i, k := range c.keys {
+		if c.works(t, k) {
+			t.Errorf("key %d, made at the instant of the stamp, authenticates", i)
+		}
+	}
+	if _, err := c.r.m.Prune(c.r.app.Context(ctx)); err != nil {
+		t.Fatal(err)
+	}
+	if n := c.live(t); n != 0 {
+		t.Errorf("%d live keys after Prune, want the 3 made at the stamp ended", n)
 	}
 }
 

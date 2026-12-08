@@ -206,10 +206,13 @@ func (m *Module) win(ctx context.Context, dtx z0.Tx, purpose, key, userID string
 		}
 		// ONE patch of the user (a record is written once in a Do): the instant of the credential change, which stops every older key at the
 		// commit, and the address verified when it was not
-		at := instant(dtx)
-		set := map[string]any{"credentials_changed_at": at}
+		stamp, e := credentialsStamp(dtx, userID)
+		if e != nil {
+			return refusedCode, "", e
+		}
+		set := map[string]any{"credentials_changed_at": stamp}
 		if v == nil {
-			set["email_verified_at"] = at
+			set["email_verified_at"] = instant(dtx)
 		}
 		if err = patchUser(dtx, userID, set); err != nil {
 			return refusedCode, "", err
