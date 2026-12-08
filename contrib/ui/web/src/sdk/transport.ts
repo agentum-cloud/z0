@@ -48,7 +48,7 @@ const PLACEHOLDER = 'http://z0.invalid'
 export function resolveHref(baseUrl: string, href: string): string {
   if (!href.startsWith('/') || href.startsWith('//') || FORBIDDEN.test(href)) throw new ForeignHrefError(href)
   const path = href.split(/[?#]/, 1)[0] ?? ''
-  if (path.split('/').some((segment) => DOT_SEGMENT.test(segment))) throw new ForeignHrefError(href)
+  if (path.includes('//') || path.split('/').some((segment) => DOT_SEGMENT.test(segment))) throw new ForeignHrefError(href) // `//` is the mux's clean-path 307
   const base = new URL(baseUrl, PLACEHOLDER)
   const basePath = base.pathname.replace(/\/+$/, '')
   const url = new URL(basePath + href, base)
