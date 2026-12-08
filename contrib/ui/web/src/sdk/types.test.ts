@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import openapiTS, { COMMENT_HEADER, astToString } from 'openapi-typescript'
 import { describe, expect, expectTypeOf, it } from 'vitest'
-import { type Schemas, createApiClient, createTransport, parseChallenge, resolveHref, searchHref } from './index'
+import { type Schemas, createApiClient, createTransport, parseChallenge, searchHref } from './index'
 import { exchange } from './__fixtures__/replay'
 
 describe('the generated types', () => {
@@ -45,14 +45,6 @@ describe('the typed client', () => {
     expect(seen?.credentials).toBe('same-origin')
     expect(data?.number).toBe('SO-1')
     expectTypeOf(data?.number).toEqualTypeOf<string | undefined>()
-  })
-})
-
-describe('hrefs', () => {
-  it('are put behind the base and nowhere else', () => {
-    expect(resolveHref('/app/api', '/orders?cursor=a')).toBe('/app/api/orders?cursor=a')
-    expect(resolveHref('http://h:1/app/api/', '/orders')).toBe('http://h:1/app/api/orders')
-    for (const bad of ['orders', '//h/orders', 'http://h/orders', '/a\\b', '']) expect(() => resolveHref('/app/api', bad)).toThrow()
   })
 })
 

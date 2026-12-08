@@ -24,11 +24,26 @@ export class ForeignHrefError extends Error {
   }
 }
 
+// What the URL parser of a browser drops or reads as something else: a C0 control (TAB, LF and CR vanish, so `/\t/h` becomes `//h`), a space,
+// DEL and a backslash (a slash to the parser).
+const FORBIDDEN = /[\u0000- \u007f\\]/
+// A path segment that is a dot segment once percent-decoded: `.`, `..`, `%2e`, `%2E`, `.%2e` and so on.
+const DOT_SEGMENT = /^(?:\.|%2e){1,2}$/i
+// The origin a path-only base is resolved against, to look at what the parser makes of it; it is never part of the answer.
+const PLACEHOLDER = 'http://z0.invalid'
+
 /**
  * Puts an `href` of a document (a path beginning with `/`, relative to where the service is mounted) behind the base of the transport.
- * It is the only way a URL is made: a caller never joins strings, and a link to another origin is refused.
+ * It is the only way a URL is made: a caller never joins strings. The href is refused unless the URL it makes is on the base's origin and
+ * under the base's path: a link to another origin, a control character and a dot segment (`..`, `%2e%2e`) never get past it.
  */
 export function resolveHref(baseUrl: string, href: string): string {
-  if (!href.startsWith('/') || href.startsWith('//') || href.includes('\\')) throw new ForeignHrefError(href)
-  return baseUrl.replace(/\/+$/, '') + href
+  if (!href.startsWith('/') || href.startsWith('//') || FORBIDDEN.test(href)) throw new ForeignHrefError(href)
+  const path = href.split(/[?#]/, 1)[0] ?? ''
+  if (path.split('/').some((segment) => DOT_SEGMENT.test(segment))) throw new ForeignHrefError(href)
+  const base = new URL(baseUrl, PLACEHOLDER)
+  const basePath = base.pathname.replace(/\/+$/, '')
+  const url = new URL(basePath + href, base)
+  if (url.origin !== base.origin || !url.pathname.startsWith(basePath + '/')) throw new ForeignHrefError(href)
+  return /^[a-z][a-z0-9+.-]*:/i.test(baseUrl) ? url.href : url.pathname + url.search + url.hash
 }
