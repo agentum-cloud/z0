@@ -4,6 +4,9 @@
 package ui
 
 import (
+	"context"
+	"errors"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -50,18 +53,28 @@ func readable(plural string) string {
 }
 
 // menus is the menu of the person who asked: the entries whose resource the rules let them list, in groups. Each resource is asked once for
-// the request. A request with no principal (a page is never reached without one) and a question that cannot be answered show nothing.
+// the request. A request with no principal (a page is never reached without one) and a question that cannot be answered show nothing; a
+// question that fails for a reason other than a refusal (the database, a cancelled context) is logged, with the name of the resource only.
 func (u *UI) menus(r *http.Request) []menuConfig {
-	menus := []menuConfig{}
 	p, ok := z0.PrincipalFrom(r.Context())
 	if !ok {
-		return menus
+		return []menuConfig{}
 	}
+	return u.menusAs(r.Context(), p, z0.Allowed)
+}
+
+// menusAs is [UI.menus] for p, with the question to ask ([z0.Allowed]) given.
+func (u *UI) menusAs(ctx context.Context, p z0.Principal, ask func(context.Context, z0.Request, z0.Principal) error) []menuConfig {
+	menus := []menuConfig{}
 	may := map[string]bool{}
 	for _, e := range u.entries {
 		allowed, asked := may[e.resource]
 		if !asked {
-			allowed = z0.Allowed(r.Context(), z0.Request{Resource: e.resource, Op: z0.OpList}, p) == nil
+			err := ask(ctx, z0.Request{Resource: e.resource, Op: z0.OpList}, p)
+			if err != nil && !errors.Is(err, z0.ErrForbidden) {
+				slog.WarnContext(ctx, "ui: the menu could not ask whether a resource may be listed, so its entry is left out", "resource", e.resource)
+			}
+			allowed = err == nil
 			may[e.resource] = allowed
 		}
 		if !allowed {
