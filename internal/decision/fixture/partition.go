@@ -45,6 +45,19 @@ func (Seat) Indexes() []z0.Index { return []z0.Index{z0.Unique("user", "firm")} 
 // Global makes a seat Global.
 func (Seat) Global() bool { return true }
 
+// Hook of a seat: a seat titled "grant-writes" writes an invoice of its firm through the Writer when it is created, and one titled
+// "revoke-writes" does when it is deleted: the write is judged as the actor of the seat's own write, after the seat is stored.
+func (Seat) Hook() z0.Hook {
+	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
+		if (rec["title"] != "grant-writes" || req.Op != z0.OpCreate) && (rec["title"] != "revoke-writes" || req.Op != z0.OpDelete) {
+			return nil
+		}
+		firm, _ := rec["firm_id"].(string)
+		_, err := z0.WriterFrom(ctx).Create("invoice", map[string]any{"total": 5, "firm_id": firm})
+		return err
+	}
+}
+
 // Invoice belongs to the partition of its firm.
 type Invoice struct{ z0.Schema }
 

@@ -191,7 +191,7 @@ func bumpParents(tx model.Tx, peers map[string]model.Resource, r model.Resource,
 // the record as stored, nil for a create. The scope has been tested by then: by OpCreate for a create, by target for the others.
 // shown is the field mask of the decision that allowed the write: the answer shows what a get of the record would.
 func commit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old, rec model.Record, by model.Stamp, shown map[string]model.Cond) (model.Record, error) {
-	if r.Partition.RootEdge != "" { // a write of the entitlement changes who may enter which partition: the lists kept in this attempt are stale from the write on
+	if r.Partition.RootEdge != "" { // a write of the entitlement changes who may enter which partition: the lists kept in this attempt are stale from the write on: they are dropped at the write itself (below), and here again at the return as a second safeguard
 		defer dropPartitions(tx)
 	}
 	if op != model.OpDelete {
@@ -219,6 +219,9 @@ func commit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old
 		err = tx.Insert(r.Name, rec)
 	} else {
 		err = update(tx, r.Name, rec)
+	}
+	if r.Partition.RootEdge != "" { // at the write event, before the bump, the outbox and every Hook of this write: a Hook between sees the new seats
+		dropPartitions(tx)
 	}
 	if err == nil {
 		id, _ := rec["id"].(string)

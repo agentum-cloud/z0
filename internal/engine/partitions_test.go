@@ -24,7 +24,10 @@ type listWorld struct {
 	none bool     // that request had no list (PartitionsSet false)
 }
 
-func newListWorld(t *testing.T) *listWorld {
+func newListWorld(t *testing.T) *listWorld { return newListWorldWith(t, nil) }
+
+// newListWorldWith is the world with a Hook on the seat resource.
+func newListWorldWith(t *testing.T, seatHook model.Hook) *listWorld {
 	t.Helper()
 	w := &listWorld{t: t}
 	allow := func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Allow(), nil }
@@ -34,7 +37,7 @@ func newListWorld(t *testing.T) *listWorld {
 	rs := []model.Resource{
 		{Name: "firm", Plural: "firms", Fields: []model.Field{{Name: "name", Type: model.String, MaxLength: 20, Optional: true}}},
 		{Name: "person", Plural: "persons", Fields: []model.Field{{Name: "name", Type: model.String, MaxLength: 20, Optional: true}}},
-		{Name: "seat", Plural: "seats", Fields: []model.Field{ref("user_id", "person"), ref("firm_id", "firm")}, Policy: allow,
+		{Name: "seat", Plural: "seats", Fields: []model.Field{ref("user_id", "person"), ref("firm_id", "firm")}, Policy: allow, Hook: seatHook,
 			Uniques: []model.Unique{{Names: []string{"user_id", "firm_id"}}}, Partition: model.Partition{Kind: model.PartitionGlobal, RootEdge: "firm_id"}},
 		{Name: "doc", Plural: "docs", Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
 			w.seen, w.none = req.Partitions, !req.PartitionsSet
@@ -220,6 +223,55 @@ func TestARetriedTransactionReadsTheListAgain(t *testing.T) {
 	w.do(model.Actor{ID: lan, Kind: model.KindPerson}, func(ctx context.Context, tx model.Tx) {
 		if got := w.list(ctx, tx); len(got) != 0 {
 			t.Errorf("second attempt: the list is %v, want none (a new transaction keeps nothing)", got)
+		}
+	})
+}
+
+// docOfHook is a seat Hook that asks, while armed, for a doc to be created as the actor of the write: the doc is judged after the seat is
+// stored and before the seat's own operation returns, which is where a list kept from before the write would be read.
+func docOfHook(armed *bool) model.Hook {
+	return func(ctx context.Context, _ model.Request, _ map[string]any) error {
+		if !*armed {
+			return nil
+		}
+		_, err := model.WriterFrom(ctx).Create("doc", map[string]any{})
+		return err
+	}
+}
+
+// Plan 17: the list is dropped AT the write of the entitlement, not when its operation returns. A Hook of the seat resource that creates
+// a record in the partition whose seat was just revoked in the SAME write is judged with the list that no longer holds it, and a Hook
+// after a grant sees the new seat.
+func TestAHookOfTheSeatSeesTheListAfterThatWrite(t *testing.T) {
+	armed := false
+	w := newListWorldWith(t, docOfHook(&armed))
+	a, _, lan, _, zed := w.world()
+	stamp := func(by string) model.Stamp { return model.Stamp{At: listAt, By: by} }
+	w.do(model.Actor{ID: lan, Kind: model.KindPerson}, func(ctx context.Context, tx model.Tx) {
+		if got := w.list(ctx, tx); !slices.Equal(got, []string{a}) { // the list is read, and kept for the attempt
+			t.Fatalf("lan's list is %v", got)
+		}
+		seats, err := tx.List("seat", model.Query{Filters: []model.Where{{Field: "user_id", Type: model.Ref, Cmp: model.Eq, Value: lan}}, SortField: "created_at", SortType: model.Time, Limit: 10})
+		if err != nil || len(seats) != 1 {
+			t.Fatalf("lan's seat: %v %v", seats, err)
+		}
+		armed, w.seen = true, []string{"not asked"}
+		if _, ok, err := engine.OpDelete(ctx, tx, w.res("seat"), seats[0]["id"].(string), stamp(lan), 0); err != nil || !ok {
+			t.Fatalf("revoke: %v %v", ok, err)
+		}
+		if len(w.seen) != 0 {
+			t.Errorf("a Hook of the revoked seat creates a doc: the list it was judged with is %v, want none", w.seen)
+		}
+	})
+	w.do(model.Actor{ID: zed, Kind: model.KindPerson}, func(ctx context.Context, tx model.Tx) {
+		armed = false
+		if got := w.list(ctx, tx); len(got) != 0 {
+			t.Fatalf("zed holds no seat: the list is %v", got)
+		}
+		armed, w.seen = true, []string{"not asked"}
+		w.create(ctx, tx, "seat", model.Record{"user_id": zed, "firm_id": a})
+		if !slices.Equal(w.seen, []string{a}) {
+			t.Errorf("a Hook of the granted seat creates a doc: the list it was judged with is %v, want [%s]", w.seen, a)
 		}
 	})
 }
