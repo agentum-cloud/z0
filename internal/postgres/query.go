@@ -4,6 +4,7 @@
 package postgres
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"maps"
@@ -143,6 +144,20 @@ func likePrefix(s string) string { return likeEscaper.Replace(s) + "%" }
 // NotIn is definitely FALSE", which holds only for a column that is NOT NULL and a list with no NULL (Cond3 isFalse_notInQ_eq_inQ); the caller
 // says so. fits is false for a value the column does not hold or a NULL member.
 func arrayLeaf(t *table, col string, f model.Where, vals []any, neg, positive bool, arg func(any) string) (sql string, fits bool) {
+	bind, typ, fits := arrayBind(t, f, vals)
+	if !fits {
+		return "", false
+	}
+	cmp := " = ANY("
+	if neg && !positive {
+		cmp = " <> ALL("
+	}
+	return col + cmp + arg(bind) + "::" + typ + ")", true
+}
+
+// arrayBind is the value of the one array parameter of the list vals of the field of f (ids or texts) and the SQL type of the array; fits is
+// false for a value the column does not hold or a NULL member.
+func arrayBind(t *table, f model.Where, vals []any) (bind any, typ string, fits bool) {
 	var ids [][16]byte
 	var texts []string
 	for _, x := range vals {
@@ -153,21 +168,99 @@ func arrayLeaf(t *table, col string, f model.Where, vals []any, neg, positive bo
 		case string:
 			texts = append(texts, id)
 		default:
-			return "", false
+			return nil, "", false
 		}
 		if !vok || len(ids) > 0 && len(texts) > 0 {
-			return "", false
+			return nil, "", false
 		}
 	}
-	cmp := " = ANY("
-	if neg && !positive {
-		cmp = " <> ALL("
-	}
-	typ := model.Types[f.Type].SqlType + "[]"
+	typ = model.Types[f.Type].SqlType + "[]"
 	if len(ids) > 0 {
-		return col + cmp + arg(ids) + "::" + typ + ")", true
+		return ids, typ, true
 	}
-	return col + cmp + arg(texts) + "::" + typ + ")", true
+	return texts, typ, true
+}
+
+// partitionAlias names the partitions of the list in the merge of a list page; no table or column is named so.
+const partitionAlias = `"the list"`
+
+// partitionList is a list page of a partitioned resource that is read one partition at a time: the distinct ids of the list of the request,
+// and the filters of the query without it.
+type partitionList struct {
+	col     string
+	ids     [][16]byte
+	typ     string
+	filters []model.Where
+}
+
+// partitionList says the page q of t is read as the merge of one index scan for each partition of the list: the list of the request is a
+// deny of the scope on the partition column (a NOT NULL edge), it names more than one partition, the client names no partition itself, and
+// the sort has the index (column, sort, id). Any other page is read as one query, with the list as a filter.
+func (t *table) partitionList(q model.Query) (partitionList, bool) {
+	col := t.r.PartitionColumn()
+	_, hidden := q.Mask[q.SortField]
+	if col == "" || !t.cols[col] || !t.notNull(col) || q.IncludeDeleted || q.SortMask != nil || hidden || !t.partitionSorted(q.SortField) {
+		return partitionList{}, false
+	}
+	at := -1
+	var rest model.Where
+	var vals []any
+	for i, f := range q.Filters {
+		if f.Left == nil && f.Field == col && f.Cmp != model.Unless && f.Cmp != model.Any && f.Cmp != model.All {
+			return partitionList{}, false // the client names the partition: the plain query reads its one index range
+		}
+		if at < 0 && f.Cmp == model.Unless && len(f.Sub) == 2 && f.Left == nil {
+			if r, v, ok := splitList(col, f.Sub[1]); ok {
+				at, rest, vals = i, r, v
+			}
+		}
+	}
+	if at < 0 || len(vals) < 2 {
+		return partitionList{}, false
+	}
+	bind, typ, fits := arrayBind(t, q.Filters[at].Sub[1], vals)
+	ids, isIDs := bind.([][16]byte)
+	if !fits || !isIDs {
+		return partitionList{}, false
+	}
+	slices.SortFunc(ids, func(a, b [16]byte) int { return bytes.Compare(a[:], b[:]) })
+	ids = slices.Compact(ids)
+	if len(ids) < 2 {
+		return partitionList{}, false
+	}
+	unless := q.Filters[at]
+	unless.Sub = []model.Where{unless.Sub[0], rest}
+	filters := slices.Clone(q.Filters)
+	filters[at] = unless
+	return partitionList{col: col, ids: ids, typ: typ, filters: filters}, true
+}
+
+// splitList is the deny side w of an Unless without the list of the partition column col (an Any of the denies that held it, or none), and
+// the list; ok is false when w holds no such list as itself or as a member of its Any.
+func splitList(col string, w model.Where) (rest model.Where, vals []any, ok bool) {
+	isList := func(m model.Where) bool { return m.Array && m.Cmp == model.NotIn && m.Left == nil && m.Field == col }
+	if isList(w) {
+		vals, _ = w.Value.([]any)
+		return model.Where{Cmp: model.Any}, vals, true
+	}
+	i := slices.IndexFunc(w.Sub, isList)
+	if w.Cmp != model.Any || w.Left != nil || i < 0 {
+		return w, nil, false
+	}
+	vals, _ = w.Sub[i].Value.([]any)
+	rest = w
+	rest.Sub = slices.Delete(slices.Clone(w.Sub), i, i+1)
+	return rest, vals, true
+}
+
+// partitionSorted says the sort of field has an index that leads with the partition column, (column, field, id): created_at and updated_at
+// (every resource sorts by them) and a field that declares Sort.
+func (t *table) partitionSorted(field string) bool {
+	if field == "created_at" || field == "updated_at" {
+		return true
+	}
+	f, ok := t.r.Field(field)
+	return ok && f.Sort
 }
 
 // notNull says the column name of t is NOT NULL: the id, or a field that is not Optional (a Generated one is).
@@ -298,12 +391,17 @@ func (tx *pgTx) List(resource string, q model.Query) ([]model.Record, error) {
 		where = append(where, model.LiveSQL)
 	}
 	masked := slices.Sorted(maps.Keys(q.Mask))
-	all := slices.Concat(q.Filters, q.SortMask)
+	filters := q.Filters
+	byPartition, perPartition := t.partitionList(q) // a list of several partitions: one index scan for each, merged (the query is the inner one)
+	if perPartition {
+		filters = byPartition.filters
+	}
+	all := slices.Concat(filters, q.SortMask)
 	for _, name := range masked {
 		all = append(all, q.Mask[name]...)
 	}
 	n := hoisting(tx.s.depth(tx.ctx), all)
-	parts, err := tx.s.conds(t, "", outerRef{root: t}, q.Filters, arg, n, false)
+	parts, err := tx.s.conds(t, "", outerRef{root: t}, filters, arg, n, false)
 	if err != nil {
 		return nil, err
 	}
@@ -329,6 +427,9 @@ func (tx *pgTx) List(resource string, q model.Query) ([]model.Record, error) {
 			return nil, fmt.Errorf("postgres: the position does not fit the sort")
 		}
 	}
+	if perPartition {
+		where = append(where, `"`+byPartition.col+`" = `+partitionAlias+`.id`)
+	}
 	sel := t.sel
 	if len(masked) > 0 { // a masked field is NULL where it is hidden, so its value never leaves the database; then whether it is shown (rows)
 		cols := slices.Clone(t.all)
@@ -353,7 +454,12 @@ func (tx *pgTx) List(resource string, q model.Query) ([]model.Record, error) {
 		sql += " WHERE " + strings.Join(where, " AND ")
 	}
 	// NULL sorts last ascending and first descending (the default of PostgreSQL), as memstore does
-	sql += fmt.Sprintf(` ORDER BY %s %s, "id" %s LIMIT %s`, sortBy, dir, dir, arg(q.Limit))
+	limit := arg(q.Limit)
+	sql += fmt.Sprintf(` ORDER BY %s %s, "id" %s LIMIT %s`, sortBy, dir, dir, limit)
+	if perPartition { // the first page of the merge of the first pages: no row of a page is later than the limit-th of its own partition
+		sql = fmt.Sprintf(`SELECT x.* FROM unnest(%s::%s) AS %s(id) CROSS JOIN LATERAL (%s) AS x ORDER BY x.%s %s, x."id" %s LIMIT %s`,
+			arg(byPartition.ids), byPartition.typ, partitionAlias, sql, sortBy, dir, dir, limit)
+	}
 	recs, err := t.rows(tx.ctx, tx.q, q.Answer, masked, sql, args...)
 	if recs == nil {
 		recs = []model.Record{}

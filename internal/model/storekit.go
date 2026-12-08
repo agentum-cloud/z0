@@ -196,6 +196,19 @@ func (r Resource) Table() Table {
 			t.Indexes = append(t.Indexes, Index{Name: indexName(r.Plural + "_" + f.Name + "_idx"), Columns: []string{f.Name}})
 		}
 	}
+	if col := r.PartitionColumn(); col != "" { // a list of several partitions reads each one by its own index, in every order a list has
+		sorts := []string{"created_at", "updated_at"}
+		for _, f := range r.Fields {
+			if f.Sort {
+				sorts = append(sorts, f.Name)
+			}
+		}
+		for _, s := range sorts {
+			if !slices.ContainsFunc(t.Indexes, func(i Index) bool { return slices.Equal(i.Columns, []string{col, s, "id"}) }) {
+				index(col, s, "id")
+			}
+		}
+	}
 	for _, p := range r.Plain {
 		index(r.columnsOf(p)...)
 	}
