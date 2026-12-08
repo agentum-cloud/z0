@@ -8,5 +8,5 @@
     "no-underscore-dangle": "off",
     "react/react-in-jsx-scope": "off"
   },
-  "ignorePatterns": ["dist", "lib", "src/sdk/__fixtures__/api.d.ts"]
+  "ignorePatterns": ["/dist", "src/sdk/__fixtures__/api.d.ts"]
 }
