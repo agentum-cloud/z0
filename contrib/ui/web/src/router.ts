@@ -4,6 +4,7 @@
 // The one router: `history` and `popstate`, no library. A route is read from the path under the prefix of the app (`/app`); links stay real
 // anchors and this module only decides which clicks the app takes over (components/link.tsx) and where `navigate` may go.
 import { createContext, useSyncExternalStore } from 'react'
+import { isAppPath } from './config'
 
 export type Route =
   | { readonly kind: 'home' }
@@ -40,14 +41,19 @@ export function matchRoute(path: string, pages: readonly string[]): Route {
 // eslint-disable-next-line no-control-regex -- the control characters are what this pattern refuses
 const FORBIDDEN = /[\u0000- \u007f\\]/
 const PLACEHOLDER = 'http://z0.invalid'
+// A `.` or `..` segment of a path, plain or with its dots percent-encoded (`%2e`): the parser reads it as a step up, and what it leaves behind
+// (`/a/..//evil`) can be `//evil`, an address that leaves the site.
+const DOT_SEGMENT = /(?:^|\/)(?:\.|%2e){1,2}(?=\/|$)/i
 
 /**
- * The address of `to`, a path of the app (`/orders/42`), behind the prefix; undefined when it is not one. A `//host`, a scheme, a control
- * character and a dot segment that climbs out of the prefix (`/../login`) are refused, so a path from a config, a menu or a record can
- * never take the person to another place.
+ * The address of `to`, a path of the app (`/orders/42`), behind the prefix; undefined when it is not one or when the prefix is not a clean
+ * path of the application (an empty prefix would let `//host` through). A `//host`, a scheme, a control character and a dot segment, plain or
+ * percent-encoded, are refused before the URL is read, so a path from a config, a menu or a record can never take the person to another place.
  */
 export function toHref(prefix: string, to: string): string | undefined {
-  if (!to.startsWith('/') || to.startsWith('//') || FORBIDDEN.test(to)) return undefined
+  if (!isAppPath(prefix) || !to.startsWith('/') || to.startsWith('//') || FORBIDDEN.test(to)) return undefined
+  const [path = ''] = to.split(/[?#]/, 1)
+  if (DOT_SEGMENT.test(path)) return undefined
   const url = new URL(prefix + to, PLACEHOLDER)
   if (url.origin !== PLACEHOLDER || appPath(url.pathname, prefix) === undefined) return undefined
   return url.pathname + url.search + url.hash

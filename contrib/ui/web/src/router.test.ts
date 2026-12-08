@@ -84,6 +84,46 @@ describe('toHref', () => {
     ]
     for (const to of refused) expect(toHref('/app', to), JSON.stringify(to)).toBeUndefined()
   })
+
+  // A dot segment, plain or percent-encoded, is refused before the URL parser reads it: read as a path it can climb, and with an empty
+  // segment left behind it makes `//host`, an address that leaves the site.
+  const climbing = [
+    '/a/..//evil',
+    '/.//evil',
+    '/%2e%2e//evil',
+    '/%2E%2E//evil',
+    '/a/%2e%2e//evil',
+    '/.%2e/x',
+    '/%2e./x',
+    '/%2e/x',
+    '/a/./b',
+    '/a/..',
+    '/a/%2e%2E?x=1',
+    '/a/../b#h',
+  ]
+  const hostile = [...climbing, '//evil.example/x', '/\\evil', '/a\\b', '/a\tb', '/a\nb', '/a\rb', '/a b', '/a\u0000b', 'javascript:alert(1)', 'data:text/html,x', 'https://evil.example', '']
+
+  it('refuses a dot segment, plain or percent-encoded, and every hostile text, under any prefix', () => {
+    for (const prefix of ['/app', '/a/b', '', '/', 'app', '//evil', '/app/']) {
+      for (const to of hostile) expect(toHref(prefix, to), `${JSON.stringify(prefix)} ${JSON.stringify(to)}`).toBeUndefined()
+    }
+  })
+
+  it('does not build an address with no prefix, or with one that is not a clean path of the application', () => {
+    for (const prefix of ['', '/', 'app', '//evil', '/app/', '/a//b', '/a/../b', '/a b', '/a\\b']) {
+      expect(toHref(prefix, '/orders'), JSON.stringify(prefix)).toBeUndefined()
+    }
+  })
+
+  it('keeps what it makes inside the prefix: an escaped dot (double encoding) is a plain name, and a dot in the query is data', () => {
+    expect(toHref('/app', '/a/%252e%252e//evil')).toBe('/app/a/%252e%252e//evil')
+    expect(toHref('/app', '/a/...')).toBe('/app/a/...')
+    expect(toHref('/app', '/orders?next=/../x#/./y')).toBe('/app/orders?next=/../x#/./y')
+    for (const to of ['/a/%252e%252e//evil', '/a/%5c..', '/%u002e%u002e//x', '/　/x']) {
+      const href = toHref('/app', to)
+      expect(href?.startsWith('/app/'), to).toBe(true)
+    }
+  })
 })
 
 describe('navigate and useLocation', () => {

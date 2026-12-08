@@ -179,9 +179,11 @@ export function parseConfig(source: string): UIConfig {
   if (version !== PROTOCOL) throw new ConfigError('version', String(PROTOCOL))
   const logout = o['logout']
   if (logout !== undefined && !(typeof logout === 'string' && isAppPath(logout))) throw new ConfigError('logout', 'a path of the application')
+  const prefix = text(o['prefix'], 'prefix')
+  if (!isAppPath(prefix)) throw new ConfigError('prefix', 'a clean path of the application')
   return {
     version,
-    prefix: text(o['prefix'], 'prefix'),
+    prefix,
     api: text(o['api'], 'api'),
     ...(logout === undefined ? {} : { logout }),
     assets: texts(o['assets'], 'assets'),
