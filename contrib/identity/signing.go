@@ -213,13 +213,13 @@ var (
 // WithKeyEncryptionKey is the 32-byte key that seals the private signing keys at rest (AES-256-GCM). It is required when Config.Issuer is
 // set: the module refuses to start without it, and has no default. Keep it out of the database and out of the backups of it (an
 // environment variable, a file, a secret manager).
-// To change it, give the old one to [WithPreviousKeyEncryptionKeys] and run [Rewrap] (docs/identity.md, "Changing the key encryption key").
+// To change it, give the old one to [WithPreviousKeyEncryptionKeys] and run [Module.Rewrap] (docs/identity.md, "Changing the key encryption key").
 func WithKeyEncryptionKey(key []byte) Option {
 	return func(o *options) { o.kek = slices.Clone(key) }
 }
 
 // WithPreviousKeyEncryptionKeys are key encryption keys of 32 bytes that only open: what one of them sealed is still read, and everything
-// new is sealed with the key of [WithKeyEncryptionKey], which they need. Drop them once [Rewrap] reports nothing left.
+// new is sealed with the key of [WithKeyEncryptionKey], which they need. Drop them once [Module.Rewrap] reports nothing left.
 func WithPreviousKeyEncryptionKeys(keys ...[]byte) Option {
 	return func(o *options) {
 		for _, k := range keys {
