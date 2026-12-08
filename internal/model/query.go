@@ -30,6 +30,9 @@ type Where struct {
 	Resource string
 	// Left is the expression a comparison tests instead of Field; nil tests the column. A Value, or an element of a list, may be an *Expr.
 	Left *Expr
+	// Fold, of a Prefix, is the Fold the Value was made with: the memory store folds the stored value with it. PostgreSQL reads the column
+	// <Field>_fold, which was written with the same Fold, and ignores it. It is no part of a cursor's digest.
+	Fold TextFold
 }
 
 // Cmp is the comparison of a Where. Cmps is its one table: a Store, the filter parameters and OpenAPI all read it, so a
@@ -62,6 +65,9 @@ const (
 	IsNull  = Cmp("is_null")
 	NotNull = Cmp("not_null")
 	Null    = Cmp("null")
+	// Prefix is the comparison of ?name_prefix=: the stored value, folded, starts with the Value, a folded text that is not empty. A
+	// NULL value never does. It is no row of Cmps (no list of values, no range): a Store reads it here.
+	Prefix = Cmp("prefix")
 )
 
 // Base is the row of Cmps a comparison is judged by, and whether its answer is negated: ne is the not of eq, not_in of in. IsNull and

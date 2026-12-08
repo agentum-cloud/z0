@@ -67,6 +67,20 @@ func (h resourceHandler) parseQuery(req *http.Request) (model.Query, string, err
 			if !ok {
 				return q, "", fmt.Errorf("unknown query parameter %q", name)
 			}
+			if p.Op == model.Prefix { // the typed text, folded as the stored values are; text that folds to nothing is no filter
+				if len(v) > model.MaxPrefixBytes {
+					return q, "", fmt.Errorf("query parameter %q is longer than %d bytes", name, model.MaxPrefixBytes)
+				}
+				x, why := paramValue(p, v)
+				if why != "" {
+					return q, "", fmt.Errorf("query parameter %q: %q %s", name, v, why)
+				}
+				fold := h.r.FoldOf()
+				if text := fold(x.(string)); text != "" {
+					q.Filters = append(q.Filters, model.Where{Field: p.Field, Type: p.Type, Cmp: model.Prefix, Value: text, Fold: fold})
+				}
+				continue
+			}
 			var val any
 			if model.Cmps[p.Op].List {
 				items := strings.Split(v, ",")

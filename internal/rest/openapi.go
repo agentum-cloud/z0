@@ -407,6 +407,10 @@ func listParams(r model.Resource) []obj {
 			s["enum"] = p.Enum
 		}
 		q := obj{"name": p.Name, "in": "query", "description": p.Field + " " + model.Cmps[p.Op].Words + " the value", "schema": s}
+		if p.Op == model.Prefix {
+			q["description"] = p.Field + " starts with the text, case and accents aside as the service's fold says; at most " + strconv.Itoa(model.MaxPrefixBytes) + " bytes, and text that folds to nothing is no filter"
+			s["maxLength"] = model.MaxPrefixBytes
+		}
 		if model.Cmps[p.Op].List { // ?customer_id_in=a,b,c
 			q["description"] = p.Field + " " + model.Cmps[p.Op].Words + " the values"
 			q["schema"] = obj{"type": "array", "items": s, "minItems": 1, "maxItems": model.MaxIn}

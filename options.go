@@ -60,6 +60,8 @@ type config struct {
 	ownerLookup  func(ctx context.Context, arg string) (id string, created bool, err error)
 	ownerLookups int
 
+	searchFold func(string) string // WithSearchFold; nil is Unicode's
+
 	// spy is told of each request a rule is asked, before it answers: set only by the tests (withSpy, export_test.go)
 	spy func(context.Context, model.Request)
 }
@@ -102,6 +104,15 @@ func (c config) extra(rs []model.Resource) []model.Table {
 
 // WithBasePath says the service is reached under path, such as "/api", when a reverse proxy removes it before the request arrives.
 func WithBasePath(path string) Option { return func(c *config) { c.basePath = path } }
+
+// WithSearchFold replaces the fold of text search: the one function applied to the value of every field that declares [FieldBuilder.Search]
+// when the field is written, and to the text of every ?name_prefix= of a request. The default is no language's: Unicode's compatibility
+// decomposition, full case folding, the combining marks removed and the composed form, so "NGUYỄN" and "nguyen" are one text. An app whose
+// language needs another rule (a letter that is no base letter and a mark, such as đ; accents that must count) gives its own, with its own
+// table as data; z0 ships none. The function must depend on its text alone, give the same text on every call, and never panic. The folded
+// text is stored: after a change of the fold, the stored texts of a field are the old ones until each record is written again, so a search
+// finds by the old rule. A nil fold keeps the default. Experimental.
+func WithSearchFold(fold func(string) string) Option { return func(c *config) { c.searchFold = fold } }
 
 // WithRequestIDHeader makes the API take the id of a request from its X-Request-Id header when that is a UUID version 4 in lower
 // case, for a service behind a proxy that sets it; any other value is dropped, never logged, and replaced. Without it every request

@@ -132,6 +132,12 @@ func params(args *[]any) func(any) string {
 	}
 }
 
+// likeEscaper writes \, % and _ as letters of a LIKE pattern whose ESCAPE is \: in one pass, so a backslash is never escaped twice.
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+// likePrefix is the pattern of the values that start with the folded text s: s as letters, then %.
+func likePrefix(s string) string { return likeEscaper.Replace(s) + "%" }
+
 // leaf is the SQL of a comparison of one column of t.
 func leaf(t *table, alias string, f model.Where, arg func(any) string, inTree bool) (string, error) {
 	col := `"` + f.Field + `"`
@@ -148,6 +154,18 @@ func leaf(t *table, alias string, f model.Where, arg func(any) string, inTree bo
 			sql = " IS NOT NULL"
 		}
 		return col + sql, nil
+	}
+	if f.Cmp == model.Prefix { // the folded column of the field: the same text, folded by the same function, when the field was written
+		want, _ := f.Value.(string)
+		fold := f.Field + model.FoldSuffix
+		if want == "" || !t.r.IsFoldColumn(fold) || !t.cols[fold] {
+			return "", cannot
+		}
+		fcol := `"` + fold + `"`
+		if alias != "" {
+			fcol = alias + "." + fcol
+		}
+		return fcol + ` LIKE ` + arg(likePrefix(want)) + ` ESCAPE '\'`, nil
 	}
 	base, neg := f.Cmp.Base()
 	op, ok := model.Cmps[base]

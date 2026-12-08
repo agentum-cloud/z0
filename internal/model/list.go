@@ -112,6 +112,9 @@ func FilterParams(r Resource) []Param {
 			continue
 		}
 		ps = append(ps, Param{Name: f.Name, Field: f.Name, Type: f.Type, Op: Eq, Enum: f.Enum})
+		if f.Search {
+			ps = append(ps, Param{Name: f.Name + "_prefix", Field: f.Name, Type: String, Op: Prefix})
+		}
 		if Cmps[In].Allows(f.Type, f.Enum != nil, false) {
 			ps = append(ps, Param{Name: f.Name + "_in", Field: f.Name, Type: f.Type, Op: In, Enum: f.Enum})
 		}

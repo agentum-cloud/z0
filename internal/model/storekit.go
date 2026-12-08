@@ -36,6 +36,9 @@ type Index struct {
 	// Exclude says the index is a constraint, EXCLUDE USING btree with = on each column, DEFERRABLE INITIALLY DEFERRED: a unique tuple
 	// checked at COMMIT (an index cannot be deferred). It holds the same rows as a unique index of these columns and predicate.
 	Exclude bool
+	// Ops is the operator class of the index's one column, "" for the default: text_pattern_ops lets a btree answer LIKE 'prefix%'
+	// whatever the collation of the database.
+	Ops string
 }
 
 // Partial is an index over the rows that satisfy a predicate. Where is the predicate as PostgreSQL prints it, Holds the same predicate on
@@ -117,6 +120,9 @@ func (r Resource) Columns() []Column {
 	for _, f := range r.Fields {
 		cs = append(cs, Column{f.Name, columnType(f), f.Optional})
 	}
+	for _, f := range r.searchFields() { // the folded text, last: a store writes it and never reads it into a record
+		cs = append(cs, Column{f.Name + FoldSuffix, "text", f.Optional})
+	}
 	return cs
 }
 
@@ -158,6 +164,9 @@ func (r Resource) Table() Table {
 		}
 		if f.Filter && !f.Unique && !Types[f.Type].Unindexed { // the unique index answers name = x
 			index(f.Name, "created_at", "id") // name = x, in the default order
+		}
+		if f.Search { // fold LIKE 'text%', over the live rows the list reads
+			t.Indexes = append(t.Indexes, Index{Name: indexName(r.Plural + "_" + f.Name + FoldSuffix + "_idx"), Columns: []string{f.Name + FoldSuffix}, Live: true, Ops: "text_pattern_ops"})
 		}
 		if f.Type == Ref && f.Target == r.Name { // a walk down and the depth check of a write read deleted rows too: a full index
 			t.Indexes = append(t.Indexes, Index{Name: indexName(r.Plural + "_" + f.Name + "_idx"), Columns: []string{f.Name}})
@@ -211,6 +220,14 @@ func (r Resource) Values(rec Record) []any {
 	}
 	for _, f := range r.Fields {
 		put(f.Name, Types[f.Type].codec)
+	}
+	fold := r.FoldOf()
+	for _, f := range r.searchFields() { // the folded text of the value just written: the same write, so the same transaction
+		if s, ok := rec[f.Name].(string); ok {
+			out = append(out, fold(s))
+		} else {
+			out = append(out, nil)
+		}
 	}
 	return out
 }

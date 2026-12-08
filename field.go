@@ -199,6 +199,13 @@ func (b *FieldBuilder) Unique() *FieldBuilder { b.f.Unique = true; return b }
 // Filter lets a list be filtered by the field, and gives it an index.
 func (b *FieldBuilder) Filter() *FieldBuilder { b.f.Filter = true; return b }
 
+// Search, on a [String] that is Filter, lets a list be searched by the first letters of the field: ?name_prefix=ngu finds the records whose
+// name starts with them, in the case and the accents the app's fold ignores ([WithSearchFold]; by default Unicode's: "nguyen" finds
+// "Nguyễn"). The table keeps the folded text in a column of its own, name_fold, with an index, written in the transaction of every write of
+// the field; the folded text is in no answer, event, export or document. A prefix that folds to nothing is no filter, and a record that
+// hides the field (a mask) never matches. It is an error of the schema on a Secret, an [Enum] or any other type. Experimental.
+func (b *FieldBuilder) Search() *FieldBuilder { b.f.Search = true; return b }
+
 // Sort lets a list be sorted by the field, and gives it an index. Only a required Int, Time, Date or Decimal can be sorted.
 func (b *FieldBuilder) Sort() *FieldBuilder { b.f.Sort = true; return b }
 

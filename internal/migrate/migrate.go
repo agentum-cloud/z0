@@ -76,6 +76,11 @@ func table(mt model.Table) (*schema.Table, error) {
 		for _, name := range ix.Columns {
 			i.AddColumns(cols[name])
 		}
+		if ix.Ops != "" { // the operator class of the one column: text_pattern_ops, for LIKE 'text%'
+			for _, p := range i.Parts {
+				p.AddAttrs(&postgres.IndexOpClass{Name: ix.Ops})
+			}
+		}
 		if ix.Exclude { // EXCLUDE USING btree (a WITH =, b WITH =): the constraint that can be deferred
 			i.AddAttrs(postgres.ExcludeConstraint(ix.Name))
 			for _, p := range i.Parts {

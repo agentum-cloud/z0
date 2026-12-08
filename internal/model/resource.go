@@ -42,7 +42,10 @@ type Resource struct {
 	// PathDepth is K, the most steps a path walks along a self edge of this resource, asked with the context of the write (a setting
 	// of the app); nil is DefaultPathDepth. A write that sets a self edge is refused as TooDeep when it would pass K.
 	PathDepth func(context.Context) int
-	Peers     map[string]Resource
+	// Fold is the text a prefix search compares (see Fold): written into the column of each field that declares Search and applied to the
+	// prefix of a request. nil is DefaultFold; the app gives one with WithSearchFold.
+	Fold  TextFold
+	Peers map[string]Resource
 	// Outbox lists the handlers that hold this resource (name and Match), so every write of it enqueues one row for each in its transaction
 	// (set by EnableOutbox; Link keeps it). Without one the engine touches no outbox: an app with no handler has no
 	// table and pays nothing.
@@ -269,6 +272,11 @@ func (r Resource) check() (ps []*Problem) {
 		}
 		if d, ok := r.Member(f.Hint); f.Hint != "" && (!ok || !d.Digest) {
 			ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q is the hint of %q, which is no Digest field of the resource", r.Name, f.Name, f.Hint))
+		}
+	}
+	for _, f := range r.searchFields() {
+		if _, ok := r.Field(f.Name + FoldSuffix); ok {
+			ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q is Search, so its folded text is the column %q: a field of that name is refused", r.Name, f.Name, f.Name+FoldSuffix))
 		}
 	}
 	ps = append(ps, r.checkUniques()...)

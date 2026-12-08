@@ -110,9 +110,11 @@ func New(ctx context.Context, pool *pgxpool.Pool, rs []model.Resource, extra ...
 		for i, c := range r.Columns() {
 			t.cols[c.Name] = true
 			q := `"` + c.Name + `"`
-			if asText[c.Name] {
+			switch {
+			case r.IsFoldColumn(c.Name): // written with its field, never read into a record
+			case asText[c.Name]:
 				all = append(all, q+"::text")
-			} else {
+			default:
 				all = append(all, q)
 			}
 			if generated[c.Name] { // the database provides it: neither written nor, on a read-back, left out

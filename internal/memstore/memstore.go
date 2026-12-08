@@ -267,6 +267,11 @@ func (tx *memTx) check(fs []model.Where, inTree bool) error {
 			continue
 		case model.Null, model.IsNull, model.NotNull:
 			continue
+		case model.Prefix:
+			if s, _ := f.Value.(string); s == "" || f.Fold == nil {
+				return fmt.Errorf("memstore: cannot filter %q by %q: the text and the fold are needed", f.Field, f.Cmp)
+			}
+			continue
 		}
 		base, _ := f.Cmp.Base()
 		op, ok := model.Cmps[base]

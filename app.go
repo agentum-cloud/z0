@@ -150,6 +150,12 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 	}
 	rs = c.judged(rs)
 	rs = c.hideStale(withPathDepth(c.spied(rs)))
+	if c.searchFold != nil { // nil leaves each resource the default of the model
+		rs = slices.Clone(rs)
+		for i := range rs {
+			rs[i].Fold = c.searchFold
+		}
+	}
 	ers := rs // the resources with the tables of the handlers, which only the API serves
 	if len(c.handlers) > 0 {
 		var err error
@@ -629,6 +635,10 @@ func openStore(ctx context.Context, rs []model.Resource, getenv func(string) str
 	}
 	s.ListTimeout = listTimeout.Get // the context of a request carries the settings of the app
 	s.PathDepth = pathDepth.Get
+	if err := s.BackfillFolds(ctx); err != nil { // before the first request: a prefix search never misses a row that was there before its column
+		closePool()
+		return nil, nil, fmt.Errorf("the folded text of the Search fields cannot be filled: %w", err)
+	}
 	return s, closePool, nil
 }
 
