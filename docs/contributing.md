@@ -39,7 +39,8 @@ PostgreSQL, so it is quick, and it catches a changed signature that breaks a cal
 before `bin/check --fast`; it never replaces either.
 `bin/check --web` is the gate of the browser package `contrib/ui/web` and nothing else: no Go, no PostgreSQL, no queue, about half a minute.
 It runs `pnpm run web` (the TypeScript check, oxlint, ESLint with the local `z0` rules, dependency-cruiser, knip, jscpd and the Vitest
-tests), then builds the app twice into two temporary folders and compares them byte for byte (the build must be reproducible), then
+tests), then builds the app twice into two temporary folders and compares them byte for byte (the build must be reproducible), compares the
+build with the committed `contrib/ui/dist` and checks `contrib/ui/dist.hash` (a source change needs `pnpm run build` and a commit of both), then
 checks that every production dependency is under MIT, ISC, Apache-2.0, BSD-2-Clause, BSD-3-Clause or 0BSD. The full `bin/check` runs it
 as a step (after the licences) when `contrib/ui/web/node_modules` exists. A machine that never ran `pnpm install --frozen-lockfile` in that
 folder skips it and the gate prints `web: skipped (no contrib/ui/web/node_modules)`. The merge gate (`tools/pregate` of the hub harness)

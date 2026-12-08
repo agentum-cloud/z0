@@ -30,6 +30,30 @@ The Hook merges the stored tokens over the application's `Base`, then over z0's 
 
 The record says who: every record has `created_kind` (`person`, `agent`, `service`, `unknown`) and `created_via` (the agent behind the caller). Core stamps no kind on a later write, so the pointer keeps its own `set_kind` and `set_via`, filled by its Hook at each write (`set_via` holds 255 characters: the first 255 of a longer agent name, never a refused write); this is the documented way until core records them. The outbox row carries the actor; a handler that wants the kind of the caller in the row selects it with `Handler.Match` (`Request.Kind`, `Request.Via`).
 
+## The pages
+
+The module embeds a built web app (React, in `contrib/ui/web`) and serves it. An application that wants it adds three lines:
+
+```go
+u, err := ui.New(schema.All, ui.WithSession(sess)) // sess is a z0.Session: the cookie, its Verifier, the path of the login
+if err != nil { /* a missing session, a bad prefix, a nil or repeated schema */ }
+app, err := z0.New(schema.All, slices.Concat(auth, u.Options(), []z0.Option{ /* a store ... */})...)
+```
+
+`sess` comes from the identity module (a `Session` whose Verify admits only a token made for a browser session) or, for an application with its own identity provider, is built by hand; the login is a `z0.WithPublic` path of the application. `New` checks what it is given and reads the embedded bundle; it opens nothing and makes no request. `u.Options()` is the one thing to give z0 (it holds the theme options too, so do not add `ui.Options()` beside it).
+
+| Path | What answers |
+|---|---|
+| `GET /app` and every path under it but `/app/api` | the page (`index.html`): a browser with no session is sent to the login with 303, a call of a script gets 401. The page carries a fresh nonce on every script and link, a `Content-Security-Policy` without an inline source (`default-src 'self'; script-src 'self' 'nonce-…'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'`, and core adds `frame-ancestors 'none'`), `Cache-Control: no-store`, and `<html lang>` set to the best match of the request's `Accept-Language` among the languages the application has text for (English, the text the bundle ships, by default). Another method is 405. |
+| `/app/api/...` | the API of the application as the person of the session, from the same origin only; nothing is proxied or re-signed, and what a person may not do is refused as the API refuses it. The hypermedia hrefs (`/orders/…`) are prefixed with `/app/api` by the bundle. |
+| `/app-assets/<name>` | the files of the bundle, public, by their hashed names, `Cache-Control: public, max-age=31536000, immutable`. Only the files the build's manifest names are served. |
+
+The prefix (`ui.WithPrefix`) is a clean path; z0 refuses one that is equal to, under or over a resource, a name of z0 or a public path, and `New` refuses one that meets `/app-assets`.
+
+The page carries one JSON document, `<script type="application/json" id="z0-ui">`, which the bundle reads once: the version of the config (`1`; a bundle refuses another), the prefix, the API path, the files, and one entry for each resource with the columns, groups, lines and widgets declared for it, the menus, pages, slots and labels. For now an application declares none of these (the bundle draws every resource from the documents of the API), so each list is empty. The shape is pinned on both sides by `contrib/ui/testdata/config.golden.json`.
+
+The built bundle is committed (`contrib/ui/dist`), so a Go developer needs no Node; `dist.hash` holds the hash of the sources it was built from, and the module's tests fail when `web/` changed without a new build (`pnpm run build` in `contrib/ui/web` rebuilds both; `bin/check --web` builds again and compares).
+
 ## What the module does not do
 
-It does not serve a stylesheet, a screen or a cookie; those are other parts of the interface. It does not check that a theme is beautiful, only that it is safe and readable.
+It does not yet serve a stylesheet of the stored theme or the cookie of the light and dark mode, and it has no declarations for menus, pages and widgets; those are other parts of the interface. It does not check that a theme is beautiful, only that it is safe and readable.
