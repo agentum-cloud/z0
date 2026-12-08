@@ -23,6 +23,7 @@ export {
 export {
   type CallOptions,
   type Hypermedia,
+  type HypermediaOptions,
   type ListOptions,
   type Listing,
   type RunOptions,

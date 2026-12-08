@@ -105,7 +105,18 @@ function settle<T>(response: Response, text: string, isT: (value: unknown) => va
   return isT(value) ? success(response, value) : unreadable(response)
 }
 
-export function createHypermedia(transport: Transport): Hypermedia {
+export interface HypermediaOptions {
+  /** Called once for every call the service answered with a 401 that is no step-up: no session, or one that ended. The shell reloads to the login. */
+  readonly onUnauthorized?: () => void
+}
+
+export function createHypermedia(transport: Transport, hooks: HypermediaOptions = {}): Hypermedia {
+  /** The one place every answer passes: a call that found the person signed out says so, whoever made it. */
+  const seen = <T>(result: Result<T>): Result<T> => {
+    if (!result.ok && result.kind === 'unauthorized') hooks.onUnauthorized?.()
+    return result
+  }
+
   /** `url` comes from `resolveHref`: the one place an href of a document is put behind the base. */
   async function send(method: string, url: string, headers: Headers, body: string | undefined, options: CallOptions): Promise<{ response: Response; text: string }> {
     const init: RequestInit = { method, headers }
@@ -163,5 +174,9 @@ export function createHypermedia(transport: Transport): Hypermedia {
     return settle(response, answer, isDoc<R>)
   }
 
-  return { get, list, run }
+  return {
+    get: async <R extends object>(href: string, call?: CallOptions) => seen(await get<R>(href, call)),
+    list: async <R extends object>(href: string, call?: ListOptions) => seen(await list<R>(href, call)),
+    run: async <R extends object>(control: Control<WriteMethod>, body: unknown, draft: Draft, call?: RunOptions) => seen(await run<R>(control, body, draft, call)),
+  }
 }
