@@ -47,11 +47,11 @@ func ptVerify(_ context.Context, tok string) (z0.Principal, error) {
 }
 
 // ptTables are the resources of the fixture, every request allowed: the partition row is the only thing between a person and a record.
-var ptTables = []string{"firm", "person", "seat", "invoice", "currency", "line", "entry", "note", "mark", "region", "shipment", "credit", "receipt"}
+var ptTables = []string{"firm", "person", "seat", "invoice", "currency", "line", "entry", "note", "mark", "region", "shipment", "credit", "receipt", "memo"}
 
-func newPartitionWorld(t *testing.T, store string) *World {
+func newPartitionWorld(t *testing.T, store string, more ...z0.Option) *World {
 	t.Helper()
-	opts := []z0.Option{z0.WithAuth(itemAud, ptVerify, "https://idp.test"), z0.WithDecisionTables([]string{worldOwner}), seedAllow(ptTables...), fixture.PartitionOption()}
+	opts := append([]z0.Option{z0.WithAuth(itemAud, ptVerify, "https://idp.test"), z0.WithDecisionTables([]string{worldOwner}), seedAllow(ptTables...), fixture.PartitionOption()}, more...)
 	if store == "memory" {
 		opts = append(opts, z0.InMemory())
 	} else {
@@ -85,9 +85,9 @@ func (w *World) seat(person, firm string) {
 	w.create(worldOwner, "/seats", fmt.Sprintf(`{"user_id":%q,"firm_id":%q}`, person, firm))
 }
 
-func newPartition(t *testing.T, store string) *ptWorld {
+func newPartition(t *testing.T, store string, more ...z0.Option) *ptWorld {
 	t.Helper()
-	w := &ptWorld{World: newPartitionWorld(t, store)}
+	w := &ptWorld{World: newPartitionWorld(t, store, more...)}
 	w.A, w.B = w.create(worldOwner, "/firms", `{"name":"A"}`), w.create(worldOwner, "/firms", `{"name":"B"}`)
 	person := func(name string) string { return w.create(worldOwner, "/people", `{"name":"`+name+`"}`) }
 	w.lan, w.mai, w.bea, w.zed = person("lan"), person("mai"), person("bea"), person("zed")

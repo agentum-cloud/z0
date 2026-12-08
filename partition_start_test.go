@@ -301,8 +301,8 @@ func TestAFieldNamedLikeThePartitionColumnIsRefused(t *testing.T) {
 	}
 }
 
-// TestAnUnstoredPartitionedResourceGetsAPlainColumn: an Unstored resource has no table and no edge, so z0 gives it a text field firm_id, which
-// the record handed to Allowed must hold; the start asks nothing more of it.
+// TestAnUnstoredPartitionedResourceGetsAPlainColumn: an Unstored resource has no table and no edge, so z0 gives it a field firm_id of the
+// kind of an id (the root's), which the record handed to Allowed must hold; it is no edge: the root has no link back to the resource.
 func TestAnUnstoredPartitionedResourceGetsAPlainColumn(t *testing.T) {
 	rs, err := ptAssembled(t, ptApp(PtNote{}), ptStrict())
 	if err != nil {
@@ -310,8 +310,13 @@ func TestAnUnstoredPartitionedResourceGetsAPlainColumn(t *testing.T) {
 	}
 	r := resourceNamed(t, rs, "pt_note")
 	f, ok := r.Field("firm_id")
-	if !ok || f.Type != model.String || f.Optional {
+	if !ok || f.Type != model.Ref || f.Target != "pt_firm" || f.Optional {
 		t.Errorf("pt_note: the column is %+v", f)
+	}
+	for _, in := range resourceNamed(t, rs, "pt_firm").Inbound {
+		if in.From == "pt_note" {
+			t.Errorf("the root links back to the Unstored resource: %+v", in)
+		}
 	}
 	if r.Partition.Kind != model.PartitionPath || r.PartitionColumn() != "firm_id" {
 		t.Errorf("pt_note: partition %+v", r.Partition)

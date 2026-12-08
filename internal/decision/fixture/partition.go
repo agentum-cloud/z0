@@ -173,9 +173,19 @@ func (Receipt) Edges() []z0.Edge { return []z0.Edge{z0.To("invoice", Invoice{}).
 // Indexes of a receipt: an invoice has one.
 func (Receipt) Indexes() []z0.Index { return []z0.Index{z0.Unique("invoice")} }
 
+// Memo is a record that is never stored (no table, no route): a module asks z0.Allowed about one. It says nothing, so it is partitioned, and
+// the record handed to Allowed holds the text field firm_id that z0 adds.
+type Memo struct{ z0.Schema }
+
+// Fields of a memo.
+func (Memo) Fields() []z0.Field { return []z0.Field{z0.String("text").MaxLen(40)} }
+
+// Unstored makes a memo a record that is asked about and never stored.
+func (Memo) Unstored() bool { return true }
+
 // PartitionSchemas are the schemas of the partitioning fixture.
 func PartitionSchemas() []z0.Interface {
-	return []z0.Interface{Firm{}, Person{}, Seat{}, Invoice{}, Currency{}, Line{}, Entry{}, Note{}, Mark{}, Region{}, Shipment{}, Credit{}, Receipt{}}
+	return []z0.Interface{Firm{}, Person{}, Seat{}, Invoice{}, Currency{}, Line{}, Entry{}, Note{}, Mark{}, Region{}, Shipment{}, Credit{}, Receipt{}, Memo{}}
 }
 
 // PartitionOption is the partitioning of the fixture: a person enters a firm through a seat.

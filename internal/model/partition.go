@@ -66,8 +66,8 @@ func rootOf(byName map[string]Resource, ent Entitlement) string {
 // AddPartitionEdges returns rs, linked, with the partition column of an app that partitions: every resource that says nothing and is
 // neither the root, the entitlement nor its user is partitioned, and gets one required Immutable edge to the root, named like the root
 // edge of the entitlement (the column company_id for the edge company), unless it declares an edge of that name already (that one is
-// the column; CheckPartition says what it must be). A partitioned Unstored resource has no table, so it gets a plain text field of the
-// column's name. A field of the column's name that is no edge is left alone, and CheckPartition refuses it. It leaves rs alone, and
+// the column; CheckPartition says what it must be). A partitioned Unstored resource has no table, so it gets a field of the column's
+// name, of the kind of an id and no edge. A field of the column's name that is no edge is left alone, and CheckPartition refuses it. It leaves rs alone, and
 // returns it as it is for an app with no entitlement or whose entitlement names no root.
 func AddPartitionEdges(rs []Resource, ent *Entitlement) []Resource {
 	if ent == nil {
@@ -92,7 +92,9 @@ func AddPartitionEdges(rs []Resource, ent *Entitlement) []Resource {
 		out[i].Partition = Partition{Kind: PartitionPath, Path: edge}
 		column := Field{Name: edge + "_id", Type: Ref, Target: root, Filter: true, Immutable: true}
 		if r.Unstored {
-			column = Field{Name: edge + "_id", Type: String, MaxLength: 36, Comment: "The partition of the record: the id of its root."}
+			// the kind of an id, so the judge compares it with the seats of the actor as it does a stored column; no edge: Link leaves an
+			// Unstored resource out of the inbound links of the root, and unstoredProblems lets this field be
+			column = Field{Name: edge + "_id", Type: Ref, Target: root, Immutable: true, Comment: "The partition of the record: the id of its root."}
 			out[i].Partition.Path = column.Name
 		}
 		if _, taken := r.Member(edge); !taken && !slices.ContainsFunc(r.Fields, func(f Field) bool { return f.Name == column.Name }) {

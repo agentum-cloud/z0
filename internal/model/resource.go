@@ -103,7 +103,7 @@ func Link(rs []Resource) []Resource {
 	}
 	for _, r := range rs {
 		for _, f := range r.Fields {
-			if i, ok := at[f.Target]; ok && f.Type == Ref {
+			if i, ok := at[f.Target]; ok && f.Type == Ref && !r.Unstored { // an Unstored resource has no table to link back to
 				out[i].Inbound = append(out[i].Inbound, Inbound{cmpOr(f.Inverse, r.Plural), r.Name, r.Plural, f.Name})
 			}
 		}
@@ -477,6 +477,9 @@ func unstoredProblems(rs []Resource) (ps []*Problem) {
 		for _, f := range u.Fields {
 			switch f.Type {
 			case Ref:
+				if u.Partition.Kind == PartitionPath && f.Name == u.Partition.Path { // the column z0 adds: the id of the root, no edge
+					continue
+				}
 				what = append(what, "edge "+EdgeName(f))
 			case File:
 				what = append(what, "file "+f.Name)
