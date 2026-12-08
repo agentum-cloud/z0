@@ -301,3 +301,30 @@ func TestPrefixBackfill(t *testing.T) {
 		}
 	})
 }
+
+// TestPrefixFoldIsInNoEvent: the folded column is no part of a record, so no event a handler gets and no row of the outbox holds it (the
+// REST documents, which the MCP tools carry, are held to the same by the list and OpenAPI tests).
+func TestPrefixFoldIsInNoEvent(t *testing.T) {
+	s := &sink{}
+	mugStores(t, func(t *testing.T, a *App, ts *httptest.Server, pool *pgxpool.Pool) {
+		s.mu.Lock()
+		s.events = nil
+		s.mu.Unlock()
+		base := ts.URL + "/mugs"
+		id := idOf(t, asPerson(t, "POST", base, `{"name":"Nguyễn","note":"Ghi chú","rank":1}`, 201))
+		asPerson(t, "PATCH", base+"/"+id, `{"name":"Trần"}`, 200, "If-Match", `"1"`)
+		s.ops(t, "create", "patch")
+		s.mu.Lock()
+		b, _ := json.Marshal(s.events)
+		s.mu.Unlock()
+		if strings.Contains(string(b), "_fold") {
+			t.Errorf("the events: %s", b)
+		}
+		if pool != nil {
+			var n int
+			if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM z0_outbox o WHERE row_to_json(o)::text LIKE '%_fold%'`).Scan(&n); err != nil || n != 0 {
+				t.Errorf("outbox rows with a folded text: %d (%v)", n, err)
+			}
+		}
+	}, quick, WithHandler(Handler{Name: "rec", Func: s.handle, Resources: []string{"mug"}}))
+}
