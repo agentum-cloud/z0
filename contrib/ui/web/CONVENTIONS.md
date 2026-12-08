@@ -10,8 +10,9 @@ reviewer. A change that needs an exception writes the reason next to the code an
 - **A registry copy that breaks a z0 rule is rewritten, not exempted.** Some shadcn components break the `z0` rules as shipped (the chart
   writes a `<style>` with `dangerouslySetInnerHTML`; the sidebar and the progress bar pass `style`). The copy is rewritten to our tokens
   (CSS variables and classes, no inline style, no raw HTML) when it is added. Only when that is impossible is a reasoned
-  `eslint-disable -- <reason>` allowed: it names the rule and why, `z0/disable-needs-reason` checks that the reason is there, and the
-  handoff lists it. The lint rule `no-inline-style` is the only control of `style` (React applies `style` through the CSSOM, which the
+  `eslint-disable-next-line <rule> -- <reason>` allowed: it names the rule and why, `z0/disable-needs-reason` checks that the rule and
+  the reason are there (a directive with no rule name, and a rule config comment `/* eslint <rule>: off */`, are refused), and the
+  handoff lists it. A config comment that turns `z0/disable-needs-reason` itself off stops that check from running: the reviewer reads for it. The lint rule `no-inline-style` is the only control of `style` (React applies `style` through the CSSOM, which the
   CSP `style-src` does not block), so nothing else will catch a copy that slips one in.
 - **Variants with `cva`, class merging with `cn()`** (`src/lib/cn.ts`). Behaviour comes from Radix primitives, never from a hand-made
   focus trap, popover or listbox. Follow the shadcn version of the day for `data-slot` and refs (ref as a prop).
@@ -38,17 +39,22 @@ reviewer. A change that needs an exception writes the reason next to the code an
 
 ## Layers
 `sdk` < `logic` < `components` < `pages`. A layer imports itself and the layers to its left, never one to its right. Nothing imports
-`pages`. `src/lib` and `src/config.ts` are the base under every layer and import nothing else of ours. `src/app.tsx` is the root
-component and only `src/main.tsx` (the entry, imported by nothing) imports it. Every file of `src` is in one of these places or in a
+`pages`. `src/lib` and `src/config.ts` are the base under every layer and import nothing else of ours. `src/registry.ts` (widgets, pages
+and slots by name) is a place of its own. `src/app.tsx` is the root component and only `src/main.tsx` (the entry, imported by nothing)
+imports it. Every file of `src` is in one of these places or in a
 place named in `.dependency-cruiser.cjs` (`PLACES`) first. `src` imports no Node built-in and no package missing from `package.json`.
 dependency-cruiser enforces it.
 
 ## Forbidden in `src` (the `z0` ESLint rules and the gate)
 - a literal user-visible string (JSX text, `aria-label`, `title`, `placeholder`) outside the catalogue;
-- the `style` attribute, `dangerouslySetInnerHTML`, `eval` and `new Function`;
+- the `style` attribute of an element (and a style object given to a component); a component's own prop named `style` is its own;
+- `dangerouslySetInnerHTML`, `srcDoc`, `innerHTML` and `outerHTML` written, `document.write`, `setAttribute` of `srcdoc`, `style` or `on*`,
+  `eval` and `new Function` (or `Function` under another name);
 - a colour literal (hex, `rgb(`, `hsl(`, `oklch(`, a Tailwind `-[#...]`): use a token;
-- `fetch`, `XMLHttpRequest`, `EventSource`, `WebSocket` and any `Promise<Response>` outside `src/sdk`;
-- `localStorage` and `sessionStorage`: a draft or a token is never stored in the browser;
+- `fetch`, `XMLHttpRequest`, `EventSource`, `WebSocket`, `WebTransport`, `sendBeacon`, `BroadcastChannel`, `postMessage` and any
+  `Promise<Response>` outside `src/sdk` (a type such as `WebSocket | null` is fine);
+- `localStorage`, `sessionStorage`, `indexedDB`, `document.cookie`, `cookieStore`, `caches` and `navigator.storage`: a draft or a token is
+  never stored in the browser;
 - reading a field the API can mask without handling `undefined`.
 
 ## Read by the reviewer, checked by no tool

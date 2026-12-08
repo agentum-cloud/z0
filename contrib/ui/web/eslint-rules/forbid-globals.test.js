@@ -21,6 +21,7 @@ tester().run('no-web-storage: more ways to reach and more names', storage, {
     // A template key with an expression in it is a key computed from a value.
     { code: 'const x = "local"; window[`${x}Storage`]', filename: 'a.ts' },
     { code: 'const x = "Storage"; window[`local${x}`]', filename: 'a.ts' },
+    { code: 'const x = "a"; window[`localStorage${x}`]; window[`${x}localStorage`]', filename: 'a.ts' },
     { code: 'type T = typeof document.cookie', filename: 'a.ts' },
   ],
   invalid: [

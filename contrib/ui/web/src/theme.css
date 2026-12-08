@@ -6,6 +6,10 @@
 @theme {
   /* The default palette does not exist: `bg-red-500` compiles to nothing, so no class names a colour but the theme's. */
   --color-*: initial;
+  /* Nor do Tailwind's radii, shadows and fonts (`shadow-lg` is a literal colour): the theme names the ones it owns below. */
+  --radius-*: initial;
+  --shadow-*: initial;
+  --font-*: initial;
 }
 @theme inline {
   --color-background: var(--background);

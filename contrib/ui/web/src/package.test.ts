@@ -21,5 +21,9 @@ describe('the packages', () => {
     expect(settings).toMatch(/^minimumReleaseAge: [1-9]\d*$/m)
     expect(settings).toMatch(/^onlyBuiltDependencies: \[\]$/m)
     expect(settings).toMatch(/^strictDepBuilds: true$/m)
+    // `pnpm add` writes an exact version; a run first checks the install matches the lockfile; the engine of package.json is enforced.
+    expect(settings).toMatch(/^savePrefix: ''$/m)
+    expect(settings).toMatch(/^verifyDepsBeforeRun: error$/m)
+    expect(settings).toMatch(/^engineStrict: true$/m)
   })
 })

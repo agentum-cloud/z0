@@ -6,7 +6,7 @@
 // imports them. Every file of `src` is in one of these places, so a new place is named here and in CONVENTIONS.md before it is used.
 const TESTS = '\\.test\\.tsx?$|/__fixtures__/'
 const BASE = '^src/(lib/|config\\.ts$)'
-const PLACES = ['^src/(sdk|logic|components|pages|lib)/', '^src/(app|main|config)\\.tsx?$', '^src/[^/]+\\.test\\.tsx?$', '^src/(index|theme)\\.css$']
+const PLACES = ['^src/(sdk|logic|components|pages|lib)/', '^src/(app|main|config|registry)\\.tsx?$', '^src/[^/]+\\.test\\.tsx?$', '^src/(index|theme)\\.css$']
 
 /** @type {import('dependency-cruiser').IConfiguration} */
 module.exports = {

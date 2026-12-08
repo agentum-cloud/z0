@@ -30,6 +30,15 @@ describe('the production CSS', () => {
     expect(await text('.css')).not.toContain('bg-red-500')
   }, 60_000)
 
+  // Tailwind's own radii, shadows and fonts are literals too (`shadow-lg` is `0 10px 15px #0000001a`): they do not exist, only the theme's
+  // `rounded-md` and `font-sans` do. A class named in this file is compiled when the theme has it.
+  it('has the theme radius and font, not the default radii, shadows and fonts', async () => {
+    const css = await text('.css')
+    for (const owned of ['rounded-md', 'font-sans']) expect(css).toContain(`.${owned}`)
+    for (const default_ of ['rounded-xl', 'rounded-full', 'shadow-lg', 'shadow-sm', 'font-mono', 'font-serif']) expect(css).not.toContain(`.${default_}`)
+    expect(css).not.toContain('0000001a') // the colour of Tailwind's shadows
+  }, 60_000)
+
   it('reads no class from the lint rule tests (they hold classes with colour literals)', async () => {
     expect(await text('.css')).not.toContain('ff0000')
   }, 60_000)
