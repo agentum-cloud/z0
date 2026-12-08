@@ -145,9 +145,10 @@ func hslToRGB(h, s, l float64) (r, g, b float64) {
 func oklchToLinear(l, c, h float64) [3]float64 {
 	hr := h * math.Pi / 180
 	a, b := c*math.Cos(hr), c*math.Sin(hr)
-	l_ := math.Pow(l+0.3963377774*a+0.2158037573*b, 3)
-	m_ := math.Pow(l-0.1055613458*a-0.0638541728*b, 3)
-	s_ := math.Pow(l-0.0894841775*a-1.2914855480*b, 3)
+	cube := func(x float64) float64 { return x * x * x }
+	l_ := cube(l + 0.3963377774*a + 0.2158037573*b)
+	m_ := cube(l - 0.1055613458*a - 0.0638541728*b)
+	s_ := cube(l - 0.0894841775*a - 1.2914855480*b)
 	clip := func(x float64) float64 { return math.Max(0, math.Min(1, x)) }
 	return [3]float64{
 		clip(4.0767416621*l_ - 3.3077115913*m_ + 0.2309699292*s_),

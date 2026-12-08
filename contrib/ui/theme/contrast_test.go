@@ -20,9 +20,9 @@ func TestRatio(t *testing.T) {
 		{"the order does not matter", "#ffffff", "#000000", 21, 1e-9},
 		{"grey 777 on white", "#777777", "#ffffff", 4.48, 0.005},
 		{"rgb", "rgb(0 0 0)", "rgb(100% 100% 100%)", 21, 1e-9},
-		// the default dark destructive of tweakcn, 2.77 in docs/round-table-71/browse.md
+		// the default dark destructive of the shadcn kind of theme on its foreground: 2.77 by the formula of the other tools
 		{"destructive of tweakcn on its foreground", "oklch(0.704 0.191 22.216)", "oklch(0.985 0 0)", 2.77, 0.02},
-		// a green danger button with white text, 6.78 in docs/round-table-71/adversary.md (row 10)
+		// a green danger button with white text: 6.78 by the formula of the other tools
 		{"green with white text", "oklch(0.45 0.15 150)", "oklch(1 0 0)", 6.78, 0.05},
 		{"half transparent black over white", "#00000080", "#ffffff", 1.909, 0.05},
 		{"hex without hash", "000", "fff", 21, 1e-9},
@@ -66,7 +66,7 @@ func TestTheFloorRefusesWhatCannotBeRead(t *testing.T) {
 		token, on        string
 		level            Level
 	}{
-		// the rows 6, 7 and 8 of docs/round-table-71/adversary.md
+		// text the colour of its background, a destructive button and a focus ring that vanish
 		{"white on white", "foreground", "#f7f9fb", "foreground", "background", Refuse},
 		{"a destructive button that is the background", "destructive", "#f7f9fb", "destructive", "background", Refuse},
 		{"a ring that is the background", "ring", "#f7f9fb", "ring", "background", Refuse},
@@ -141,7 +141,7 @@ func TestAPairWithATokenMissingIsSkipped(t *testing.T) {
 	}
 }
 
-// Row 10 of adversary.md: a valid theme that deceives (a dangerous button in green) passes the contrast check. This is why a button never
+// A valid theme that deceives (a dangerous button in green) passes the contrast check. This is why a button never
 // relies on its colour alone, and it is the limit of this check.
 func TestContrastDoesNotSeeTheHue(t *testing.T) {
 	r := Resolved{Light: Tokens{"background": "#ffffff", "destructive": "oklch(0.45 0.15 150)", "destructive-foreground": "#ffffff"}}
