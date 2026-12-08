@@ -202,9 +202,18 @@ func (Memo) Fields() []z0.Field { return []z0.Field{z0.String("text").MaxLen(40)
 // Unstored makes a memo a record that is asked about and never stored.
 func (Memo) Unstored() bool { return true }
 
+// Node is a node of a tree of a firm: its parent is another node, so the edge is a self edge, and it may change.
+type Node struct{ z0.Schema }
+
+// Fields of a node.
+func (Node) Fields() []z0.Field { return []z0.Field{z0.String("name").MaxLen(40)} }
+
+// Edges of a node: its parent, a node.
+func (Node) Edges() []z0.Edge { return []z0.Edge{z0.To("parent", Node{}).Optional().Ref("children")} }
+
 // PartitionSchemas are the schemas of the partitioning fixture.
 func PartitionSchemas() []z0.Interface {
-	return []z0.Interface{Firm{}, Person{}, Seat{}, Invoice{}, Currency{}, Line{}, Entry{}, Note{}, Mark{}, Region{}, Shipment{}, Credit{}, Receipt{}, Memo{}}
+	return []z0.Interface{Firm{}, Person{}, Seat{}, Invoice{}, Currency{}, Line{}, Entry{}, Note{}, Mark{}, Region{}, Shipment{}, Credit{}, Receipt{}, Memo{}, Node{}}
 }
 
 // PartitionOption is the partitioning of the fixture: a person enters a firm through a seat.

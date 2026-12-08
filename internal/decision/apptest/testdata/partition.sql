@@ -706,3 +706,38 @@ CREATE TABLE "z0_file_chunks" (
   PRIMARY KEY ("file_id", "seq"),
   CONSTRAINT "z0_file_chunks_file_id_fkey" FOREIGN KEY ("file_id") REFERENCES "z0_files" ("id") ON UPDATE NO ACTION ON DELETE CASCADE
 );
+
+CREATE TABLE "nodes" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "name" text NOT NULL,
+  "parent_id" uuid NULL,
+  "firm_id" uuid NOT NULL,
+  PRIMARY KEY ("id"),
+  CONSTRAINT "nodes_firm_id_fkey" FOREIGN KEY ("firm_id") REFERENCES "firms" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
+);
+
+CREATE INDEX "nodes_created_at_id_idx" ON "nodes" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "nodes_updated_at_id_idx" ON "nodes" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "nodes_parent_id_created_at_id_idx" ON "nodes" ("parent_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "nodes_parent_id_idx" ON "nodes" ("parent_id");
+
+CREATE INDEX "nodes_firm_id_created_at_id_idx" ON "nodes" ("firm_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "nodes_firm_id_updated_at_id_idx" ON "nodes" ("firm_id", "updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE UNIQUE INDEX "nodes_firm_id_id_key" ON "nodes" ("firm_id", "id");
+
+ALTER TABLE "nodes" ADD
+CONSTRAINT "nodes_parent_id_fkey" FOREIGN KEY ("firm_id", "parent_id") REFERENCES "nodes" ("firm_id", "id") ON UPDATE NO ACTION ON DELETE NO ACTION;
