@@ -1,0 +1,106 @@
+// The documents of `application/vnd.z0+json` (docs/hypermedia.md). A record's own members come from the generated types
+// (`Schemas['order']`): every member but the stamps is optional there because a mask can hide it; `Doc` adds what the type adds.
+
+export type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+export type WriteMethod = Exclude<Method, 'GET'>
+
+export interface Link {
+  readonly href: string
+}
+
+/** `item` of an entry is a list; every other relation is one link. */
+export type Links = Readonly<Record<string, Link | readonly Link[]>>
+
+/** The `options` of a `ref` field: the list the choices are in and the member of its items that is the value. */
+export interface RefOptions {
+  readonly href: string
+  readonly value: string
+}
+
+/** One entry of `_fields` (section 5), or of a `search` control's `fields` (section 6.1). */
+export interface FieldDoc {
+  readonly name: string
+  /** One of section 5.1; a type this client does not know is shown and sent as the JSON value it has. */
+  readonly type: string
+  readonly required?: boolean
+  readonly default?: unknown
+  readonly options?: readonly (string | number | boolean)[] | RefOptions
+  readonly minLength?: number
+  readonly maxLength?: number
+  readonly minimum?: number
+  readonly maximum?: number
+  readonly description?: string
+  readonly immutable?: boolean
+  readonly strict?: boolean
+  readonly precision?: number
+  readonly scale?: number
+  readonly accept?: readonly string[]
+  readonly maxSize?: number
+  readonly label?: string
+  /** True on the field that names a record. */
+  readonly title?: boolean
+  /** Of a search field: its value is a comma list. */
+  readonly list?: boolean
+  readonly minItems?: number
+  readonly maxItems?: number
+}
+
+export interface Control<M extends Method = Method> {
+  readonly method: M
+  readonly href: string
+  /** The media type of the body. */
+  readonly type?: string
+  /** Every header here is sent, whether or not the client knows its name (section 2, rule 3). */
+  readonly headers?: Readonly<Record<string, string>>
+  readonly fields?: readonly FieldDoc[]
+  readonly high_impact?: boolean
+  /** Of `patch`: the fields a patch body may name; absent when nothing limits a field. A hint, never a permission. */
+  readonly writable?: readonly string[]
+  readonly move_field?: string
+}
+
+export type Controls = Readonly<Record<string, Control>>
+
+/** A record or an embedded record as a document: the resource's members, then the reserved ones. */
+export type Doc<R extends object = object> = R & {
+  readonly _links: Links
+  readonly _fields?: readonly FieldDoc[]
+  readonly _controls?: Controls
+  readonly _embedded?: Readonly<Record<string, Doc>>
+}
+
+/** A collection document (section 3.3). */
+export interface CollectionDoc<R extends object = object> {
+  readonly _links: Links
+  readonly _fields?: readonly FieldDoc[]
+  readonly _items: readonly Doc<R>[]
+  readonly _controls?: Controls
+}
+
+/** The `href` of a relation that is one link (`self`, `next`, `collection`, an edge), or undefined. */
+export function link(doc: { readonly _links: Links }, rel: string): string | undefined {
+  const l = doc._links[rel]
+  return l === undefined || Array.isArray(l) ? undefined : (l as Link).href
+}
+
+export function isWrite(control: Control): control is Control<WriteMethod> {
+  return control.method !== 'GET'
+}
+
+/** A value of a search field: a list is sent as a comma list (section 6.1). */
+export type SearchValue = string | number | boolean | readonly (string | number | boolean)[] | undefined
+
+/**
+ * The address of a `search` control with the values the client holds: `name=value`, form-urlencoded, a field without a value left out,
+ * no name twice. The result goes to `list`, which prefixes it; the control's own `href` already holds nothing but the path.
+ */
+export function searchHref(control: Control<'GET'>, values: Readonly<Record<string, SearchValue>>): string {
+  const query = new URLSearchParams()
+  for (const field of control.fields ?? []) {
+    const value = values[field.name]
+    if (value === undefined || (Array.isArray(value) && value.length === 0)) continue
+    query.set(field.name, Array.isArray(value) ? value.join(',') : String(value))
+  }
+  const q = query.toString()
+  return q === '' ? control.href : `${control.href}?${q}`
+}

@@ -1,0 +1,30 @@
+// One intended change, and the one Idempotency-Key it may carry (docs/hypermedia.md section 6: a request sent again with the same key and
+// If-Match gets the first answer and writes nothing).
+
+/** A request that is not the one this draft was made for: the server would refuse the key (`key_reused`), so the client does first. */
+export class DraftChangedError extends Error {
+  constructor() {
+    super('a draft carries one request; a changed request needs a new draft')
+    this.name = 'DraftChangedError'
+  }
+}
+
+export class Draft {
+  /** A UUID version 4, made once when the draft is made and sent with every try of its request. */
+  readonly key: string = crypto.randomUUID()
+  #request: string | undefined
+
+  /** Fixes the request of the draft at its first use; a different request afterwards throws. */
+  bind(request: string): void {
+    this.#request ??= request
+    if (this.#request !== request) throw new DraftChangedError()
+  }
+}
+
+/**
+ * Make one when the form is drawn (or a button is pressed) and keep it until the change is saved or the person changes the draft:
+ * a double click or a resend after a lost answer then writes once. After any change of the body, make a new one.
+ */
+export function newDraft(): Draft {
+  return new Draft()
+}

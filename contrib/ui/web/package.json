@@ -1,0 +1,26 @@
+{
+  "name": "@z0/ui",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The React library and default screens of the z0 app UI.",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "packageManager": "pnpm@10.18.3",
+  "scripts": {
+    "types": "openapi-typescript src/sdk/__fixtures__/openapi.json -o src/sdk/api.d.ts --default-non-nullable false",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "openapi-fetch": "0.17.0"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "openapi-typescript": "7.13.0",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
+  }
+}
