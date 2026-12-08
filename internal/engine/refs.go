@@ -6,6 +6,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -41,6 +42,7 @@ func checkTargets(ctx context.Context, tx model.Tx, r model.Resource, rec model.
 		can bool
 	}
 	views := map[string]view{} // asked once for each target resource
+	var rowp rowPartition      // the partition of the record, found when an edge needs it
 	for _, f := range r.Fields {
 		id, _ := rec[f.Name].(string)
 		if f.Type != model.Ref || id == "" {
@@ -83,6 +85,11 @@ func checkTargets(ctx context.Context, tx model.Tx, r model.Resource, rec model.
 				if seen, err = model.Matches(tx, v.fs, target); err != nil {
 					return err
 				}
+				if seen && sameRowRequired(r, f) { // an actor of several partitions gets the target through its scope: the edge must still stay inside
+					if seen, err = rowp.sameAs(tx, r, rec, r.Peers[f.Target], target); err != nil {
+						return err
+					}
+				}
 			}
 		}
 		if !seen {
@@ -95,6 +102,80 @@ func checkTargets(ctx context.Context, tx model.Tx, r model.Resource, rec model.
 	inv := newInvalid(errs)
 	inv.Code = model.CodeUnknownReference
 	return inv
+}
+
+// An edge stays inside the partition. A record of a partitioned resource (a path, or the root) that names a record of another partitioned
+// resource must name one of its own partition, whatever the actor may enter: a record of another partition is answered as one that does
+// not exist (unknown_reference, the same body). The edges that are no concern: to a Global resource (reachable from every partition), to
+// the root (an ordinary reference, read through the root's get scope), and the first edge of the record's own path (the partition is
+// defined through it). A Global resource that names a partitioned one never starts, and the flow tables have a stamp of their own.
+
+// sameRowRequired says the edge f of a record of r is held to the partition of the record: r is partitioned, f is no edge of its own
+// path, and its target is a partitioned resource other than the root.
+func sameRowRequired(r model.Resource, f model.Field) bool {
+	if r.Partition.Kind != model.PartitionPath && !r.Partition.Judged {
+		return false
+	}
+	t := r.Peers[f.Target]
+	if t.Partition.Kind != model.PartitionPath {
+		return false
+	}
+	first, _, _ := strings.Cut(r.Partition.Path, ".")
+	own, isPath := r.Member(first)
+	return r.Partition.Kind != model.PartitionPath || !isPath || own.Name != f.Name
+}
+
+// rowPartition is the partition of the record that is written, found once.
+type rowPartition struct {
+	id    string
+	known bool // the partition is a root id
+	asked bool
+}
+
+// sameAs says target, a record of t, is in the partition of rec, a record of r: both are known and they are one root. A record whose
+// partition cannot be told (an empty edge, a parent that is gone) is in none.
+func (p *rowPartition) sameAs(tx model.Tx, r model.Resource, rec model.Record, t model.Resource, target model.Record) (bool, error) {
+	if !p.asked {
+		p.asked = true
+		var err error
+		if r.Partition.Kind == model.PartitionPath {
+			p.id, p.known, err = partitionOf(tx, r.Peers, r, rec)
+		} else { // the root: its own id
+			p.id, p.known = rec["id"].(string)
+		}
+		if err != nil {
+			return false, err
+		}
+	}
+	if !p.known {
+		return false, nil
+	}
+	id, known, err := partitionOf(tx, r.Peers, t, target)
+	return known && id == p.id, err
+}
+
+// partitionOf is the root that rec, a record of r with a path, reaches: the last edge of its path, after the records the other edges name.
+// known is false when an edge is empty or a record of the path is gone.
+func partitionOf(tx model.Tx, peers map[string]model.Resource, r model.Resource, rec model.Record) (id string, known bool, err error) {
+	edges := strings.Split(r.Partition.Path, ".")
+	for i, name := range edges {
+		f, ok := r.Member(name)
+		if !ok {
+			return "", false, nil
+		}
+		id, _ = rec[f.Name].(string)
+		if id == "" {
+			return "", false, nil
+		}
+		if i == len(edges)-1 {
+			return id, true, nil
+		}
+		if rec, ok, err = tx.Get(f.Target, id); err != nil || !ok {
+			return "", false, err
+		}
+		r = peers[f.Target]
+	}
+	return "", false, nil
 }
 
 func unknownReference(f model.Field) FieldError {

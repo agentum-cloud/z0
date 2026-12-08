@@ -164,9 +164,35 @@ func (Shipment) Edges() []z0.Edge { return []z0.Edge{z0.To("region", Region{}).I
 // Partition puts a shipment in the partition of the firm of its region.
 func (Shipment) Partition() z0.Partition { return z0.PartitionBy("region.firm") }
 
+// Credit is a credit note of a firm. Its partition is its own firm (direct path). Its other edges are off the path: a required one to an
+// invoice, optional ones to a line (one hop to a firm) and to an entry (two hops), and one to a partner firm (the root: an intercompany
+// credit). Its reference is unique within a firm.
+type Credit struct{ z0.Schema }
+
+// Fields of a credit.
+func (Credit) Fields() []z0.Field { return []z0.Field{z0.String("ref").MaxLen(20)} }
+
+// Edges of a credit: its firm, which never changes, and the rest, which may.
+func (Credit) Edges() []z0.Edge {
+	return []z0.Edge{
+		z0.To("firm", Firm{}).Immutable(),
+		z0.To("invoice", Invoice{}),
+		z0.To("line", Line{}).Optional(),
+		z0.To("entry", Entry{}).Optional(),
+		z0.To("partner", Firm{}).Optional().Ref("partner_credits"),
+		z0.To("currency", Currency{}).Optional(),
+	}
+}
+
+// Indexes of a credit: the reference is unique within a firm.
+func (Credit) Indexes() []z0.Index { return []z0.Index{z0.Unique("firm", "ref")} }
+
+// Partition puts a credit in the partition of its firm.
+func (Credit) Partition() z0.Partition { return z0.PartitionBy("firm") }
+
 // PartitionSchemas are the schemas of the partitioning fixture.
 func PartitionSchemas() []z0.Interface {
-	return []z0.Interface{Firm{}, Person{}, Seat{}, Invoice{}, Currency{}, Line{}, Entry{}, Note{}, Mark{}, Region{}, Shipment{}}
+	return []z0.Interface{Firm{}, Person{}, Seat{}, Invoice{}, Currency{}, Line{}, Entry{}, Note{}, Mark{}, Region{}, Shipment{}, Credit{}}
 }
 
 // PartitionOption is the partitioning of the fixture: Strict, a person enters a firm through a seat.

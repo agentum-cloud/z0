@@ -194,7 +194,7 @@ func TestAValueTableThatReadsAPartitionedResourceIsGuarded(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, marked, err := cat.guardValueTable(d.Table)
-	if err != nil || !marked || !strings.HasPrefix(string(got.Inputs), `[{"name":"z0_entitled"`) || len(got.Rows) != len(d.Table.Rows) {
+	if err != nil || !marked || !strings.HasPrefix(string(got.Inputs), `[{"name":"z0_entitled"`) || len(got.Rows) != len(d.Rows) {
 		t.Errorf("a value table: marked %v err %v rows %d, inputs %s", marked, err, len(got.Rows), got.Inputs)
 	}
 }
