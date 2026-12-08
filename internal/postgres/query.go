@@ -199,7 +199,7 @@ type partitionList struct {
 func (t *table) partitionList(q model.Query) (partitionList, bool) {
 	col := t.r.PartitionColumn()
 	_, hidden := q.Mask[q.SortField]
-	if col == "" || !t.cols[col] || !t.notNull(col) || q.IncludeDeleted || q.SortMask != nil || hidden || !t.partitionSorted(q.SortField) {
+	if col == "" || !t.cols[col] || !t.notNull(col) || q.SortMask != nil || hidden || !t.partitionSorted(q.SortField) {
 		return partitionList{}, false
 	}
 	at := -1
@@ -399,6 +399,9 @@ func (tx *pgTx) List(resource string, q model.Query) ([]model.Record, error) {
 	if !several {
 		return tx.page(t, q, nil, 0)
 	}
+	if q.IncludeDeleted { // the walk reads the live index of the sort: the merge only, which reads the deleted rows of each partition too
+		return tx.page(t, q, &by, 0)
+	}
 	recs, err := tx.page(t, q, nil, walkPages*max(q.Limit, 1))
 	if err != nil || len(recs) >= q.Limit {
 		return recs, err
@@ -483,13 +486,21 @@ func (tx *pgTx) page(t *table, q model.Query, by *partitionList, walk int) ([]mo
 		sel = fmt.Sprintf(`%s FROM (SELECT * FROM %s WHERE %s ORDER BY %s %s, "id" %s LIMIT %s) %s`,
 			from, t.name, strings.Join(base, " AND "), sortBy, dir, dir, arg(walk), t.name)
 	}
-	sql := n.with() + sel + n.joins.String()
+	from := n.with() + sel + n.joins.String()
+	sql := from
 	if len(where) > 0 {
 		sql += " WHERE " + strings.Join(where, " AND ")
 	}
 	// NULL sorts last ascending and first descending (the default of PostgreSQL), as memstore does
 	limit := arg(q.Limit)
-	sql += fmt.Sprintf(` ORDER BY %s %s, "id" %s LIMIT %s`, sortBy, dir, dir, limit)
+	tail := fmt.Sprintf(` ORDER BY %s %s, "id" %s LIMIT %s`, sortBy, dir, dir, limit)
+	sql += tail
+	if by != nil && q.IncludeDeleted { // the live rows and the deleted rows of the partition, each by its own index: at most a page of each
+		one := func(rows string) string {
+			return "(" + from + " WHERE " + strings.Join(append([]string{rows}, where...), " AND ") + tail + ")"
+		}
+		sql = one(model.LiveSQL) + " UNION ALL " + one("deleted_at IS NOT NULL")
+	}
 	if by != nil { // the first page of the merge of the first pages: no row of a page is later than the limit-th of its own partition
 		sql = fmt.Sprintf(`SELECT x.* FROM unnest(%s::%s) AS %s(id) CROSS JOIN LATERAL (%s) AS x ORDER BY x.%s %s, x."id" %s LIMIT %s`,
 			arg(by.ids), by.typ, partitionAlias, sql, sortBy, dir, dir, limit)

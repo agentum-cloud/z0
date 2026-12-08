@@ -22,7 +22,7 @@ func skewedTable(t *testing.T) (s *postgres.Store, tiny []any) {
 			`INSERT INTO companies (id, version, created_at, updated_at) SELECT gen_random_uuid(), 1, '2026-01-01', '2026-01-01' FROM generate_series(1, 2005)`,
 			`WITH c AS (SELECT id, row_number() OVER (ORDER BY id) AS k FROM companies)
 			 INSERT INTO invoices (id, version, created_at, updated_at, company_id, number)
-			 SELECT gen_random_uuid(), 1, timestamptz '2026-01-01' + ((c.k-1)*100 + g) * interval '1 second', '2026-01-01', c.id, g
+			 SELECT gen_random_uuid(), 1, timestamptz '2026-01-01' + ((c.k-1)*100 + g) * interval '1 second', timestamptz '2026-01-01' + ((c.k-1)*100 + g) * interval '1 second', c.id, g
 			 FROM c, generate_series(1, CASE WHEN c.k <= 2000 THEN 100 ELSE 1 END) g`,
 			`ANALYZE invoices`,
 		} {

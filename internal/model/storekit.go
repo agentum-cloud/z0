@@ -164,7 +164,8 @@ func columnType(f Field) string {
 // its columns and "_idx", or for a unique index the table, the field and "_key"
 // (as PostgreSQL would name them), cut and hashed to 63 bytes.
 //
-// ponytail: a list with include_deleted does not use these indexes; add partial indexes for it when such a list is slow in a service.
+// ponytail: a list with include_deleted does not use these indexes, but for a list of several partitions (below); add partial indexes for
+// it when such a list is slow in a service.
 func (r Resource) Table() Table {
 	t := Table{Name: r.Plural, Columns: r.Columns(), PrimaryKey: []string{"id"}}
 	for _, u := range r.UniqueIndexes() {
@@ -207,6 +208,9 @@ func (r Resource) Table() Table {
 			if !slices.ContainsFunc(t.Indexes, func(i Index) bool { return slices.Equal(i.Columns, []string{col, s, "id"}) }) {
 				index(col, s, "id")
 			}
+			// the deleted rows of a partition, by the same order: a list of several partitions with include_deleted reads the live and the
+			// deleted rows of each partition by its own index (the deleted rows are few, so the index is small)
+			t.Indexes = append(t.Indexes, Index{Name: indexName(r.Plural + "_" + col + "_" + s + "_id_deleted_idx"), Columns: []string{col, s, "id"}, Where: "(deleted_at IS NOT NULL)"})
 		}
 	}
 	for _, p := range r.Plain {
