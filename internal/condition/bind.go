@@ -569,7 +569,7 @@ func scalar(t model.Type, v any) (string, bool) {
 }
 
 // computed says a list operator of n has a member that is not a literal: a reference, a null, a computed value or a list input.
-// $actor.via is none: it binds to string literals, never NULL.
+// $actor.via and $actor.chain are none: they bind to literals, never NULL.
 func computed(n Node) bool {
-	return isList(n.Op) && slices.ContainsFunc(n.Vals, func(v Value) bool { return v.Kind != Literal && !isVia(v) })
+	return isList(n.Op) && slices.ContainsFunc(n.Vals, func(v Value) bool { return v.Kind != Literal && !isVia(v) && !isChain(v) })
 }

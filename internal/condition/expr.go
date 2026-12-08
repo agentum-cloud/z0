@@ -240,21 +240,9 @@ func (w *walker) exprAtom(n Node, ctx string) model.Cond {
 	case !ok || w.check:
 		return model.Cond{}
 	case listed && isVia(n.Vals[0]):
-		members := w.viaList()
-		switch {
-		case len(members) == 0: // in [] is FALSE and not_in [] TRUE, a NULL left too (Cond3 inVia): never the NULL of a list not computed
-			return model.CondTri(tri(n.Op == model.NotIn))
-		case left != nil:
-			return compare(column, left, n.Op, members)
-		}
-		ids := make([]any, len(members)) // a column: the atom of a list of literals (Cond3 via_slot_agrees)
-		for i, m := range members {
-			ids[i] = m.Value
-		}
-		if n.Op == model.NotIn {
-			return model.CondNotIn(column, ids...)
-		}
-		return model.CondIn(column, ids...)
+		return inConstants(column, left, n.Op, w.viaList())
+	case listed && isChain(n.Vals[0]):
+		return inConstants(column, left, n.Op, w.chainList())
 	case listed && vals[0] == &failed:
 		return model.CondTri(model.TriUnknown)
 	case listed:
@@ -312,12 +300,37 @@ func compare(column string, left *model.Expr, op model.Cmp, vals []*model.Expr) 
 // isVia says v is {"ref": "$actor.via"}, the one list an in reads that is no input.
 func isVia(v Value) bool { return v.Kind == Ref && v.Slot == actorSlot && v.Field == "via" }
 
-// viaList is $actor.via as the list of an in or a not_in (Cond3 inVia): the ids of the agents the request came through, as constants.
-// It is never NULL: [] when the request came through none and when there is no actor (has and lacks read the same field as a set, NULL
-// with no actor). The count at save (Env.Worst) binds it as one member: [] folds the atom to a constant, which keeps fewer nodes.
-func (w *walker) viaList() []*model.Expr {
+// inConstants is an in or a not_in of the column (or of left) with a list of constants the request holds (Cond3 inVia).
+func inConstants(column string, left *model.Expr, op model.Cmp, members []*model.Expr) model.Cond {
+	switch {
+	case len(members) == 0: // in [] is FALSE and not_in [] TRUE, a NULL left too: never the NULL of a list not computed
+		return model.CondTri(tri(op == model.NotIn))
+	case left != nil:
+		return compare(column, left, op, members)
+	}
+	ids := make([]any, len(members)) // a column: the atom of a list of literals (Cond3 via_slot_agrees)
+	for i, m := range members {
+		ids[i] = m.Value
+	}
+	if op == model.NotIn {
+		return model.CondNotIn(column, ids...)
+	}
+	return model.CondIn(column, ids...)
+}
+
+// isChain says v is {"ref": "$actor.chain"}: the second list an in reads that is no input.
+func isChain(v Value) bool { return v.Kind == Ref && v.Slot == actorSlot && v.Field == "chain" }
+
+// chainList is $actor.chain as the list of an in or a not_in: the ids of the actor and, for an agent, of the accounts it acts through, as
+// constants of the id kind, so it compares with a reference or an id. The request keeps out of it a member that is no id (an actor named
+// "cli", an outside subject): it holds nothing, and $actor.chain_len still counts it. Never NULL: [] with no actor. The count at save
+// (Env.Worst) binds it as one member.
+func (w *walker) chainList() []*model.Expr { return w.actorList("chain", model.Types[model.Ref].Name) }
+
+// actorList is the list field of the actor as constants of kind; one member at save.
+func (w *walker) actorList(field, kind string) []*model.Expr {
 	var ids []string
-	switch x := w.slots[actorSlot].Rec["via"].(type) {
+	switch x := w.slots[actorSlot].Rec[field].(type) {
 	case []string:
 		ids = x
 	case []any:
@@ -331,10 +344,15 @@ func (w *walker) viaList() []*model.Expr {
 	}
 	out := make([]*model.Expr, len(ids))
 	for i, id := range ids {
-		out[i] = constant(model.Types[model.String].Name, id)
+		out[i] = constant(kind, id)
 	}
 	return out
 }
+
+// viaList is $actor.via as the list of an in or a not_in (Cond3 inVia): the ids of the agents the request came through, as constants.
+// It is never NULL: [] when the request came through none and when there is no actor (has and lacks read the same field as a set, NULL
+// with no actor). The count at save (Env.Worst) binds it as one member: [] folds the atom to a constant, which keeps fewer nodes.
+func (w *walker) viaList() []*model.Expr { return w.actorList("via", model.Types[model.String].Name) }
 
 // listRef reads the right side of an in that is {"ref": "$input.x"}: a list input, or one that cannot be computed (declared later,
 // or refused); or {"ref": "$actor.via"}, a list of strings.
@@ -342,6 +360,9 @@ func (w *walker) listRef(v Value) (operand, bool) {
 	var o operand
 	if _, declared := w.slots[actorSlot]; declared && isVia(v) {
 		return operand{kind: model.Types[model.String].Name, list: true}, true
+	}
+	if _, declared := w.slots[actorSlot]; declared && isChain(v) {
+		return operand{kind: model.Types[model.Ref].Name, list: true}, true
 	}
 	if w.isInput(v.Slot) {
 		var ok bool
