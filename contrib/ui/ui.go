@@ -130,7 +130,10 @@ func cleanPrefix(p string) bool {
 	if !strings.HasPrefix(p, "/") || p == "/" || strings.HasSuffix(p, "/") || path.Clean(p) != p {
 		return false
 	}
-	return !strings.ContainsFunc(p, func(r rune) bool {
-		return r != '/' && !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r < 0x80 && strings.ContainsRune("-._~!$&'()*+,;=:@", r))
-	})
+	return !strings.ContainsFunc(p, func(r rune) bool { return r != '/' && !pchar(r) })
+}
+
+// pchar says r is an unreserved or sub-delimiter character of RFC 3986, or ":" or "@" (a "%" escape is not one: a prefix has none).
+func pchar(r rune) bool {
+	return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r < 0x80 && strings.ContainsRune("-._~!$&'()*+,;=:@", r)
 }
