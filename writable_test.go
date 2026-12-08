@@ -66,11 +66,20 @@ func newWslip(t *testing.T, ts *httptest.Server, body string, hdr ...string) str
 func patchOf(t *testing.T, ts *httptest.Server, id string, hdr ...string) (present, writable bool, names []string) {
 	t.Helper()
 	code, _, out := hdo(t, "GET", ts.URL+"/wslips/"+id, "", append([]string{"Accept", "application/vnd.z0+json"}, hdr...)...)
+	if code != 200 {
+		t.Fatalf("get: %d %s", code, out)
+	}
+	return patchControl(t, out)
+}
+
+// patchControl is patchOf of a document: the answer of a get, or of a write that asked for the hypermedia type.
+func patchControl(t *testing.T, out string) (present, writable bool, names []string) {
+	t.Helper()
 	var d struct {
 		Controls map[string]map[string]json.RawMessage `json:"_controls"`
 	}
-	if code != 200 || json.Unmarshal([]byte(out), &d) != nil {
-		t.Fatalf("get: %d %s", code, out)
+	if json.Unmarshal([]byte(out), &d) != nil {
+		t.Fatalf("not a document: %s", out)
 	}
 	c, present := d.Controls["patch"]
 	raw, writable := c["writable"]
@@ -182,6 +191,55 @@ func TestWritableFree(t *testing.T) {
 			}
 			if t.Failed() {
 				t.Fatalf("case %q", c.name)
+			}
+		}
+	})
+}
+
+// An absent member says "every field", so it never stands beside a mask that hides a field on this record: a get deny row on `rank gt 5`
+// hides every field of a record it is true on (the record is no longer a get's), and the patch that makes it so answers a control that
+// lists none; the same patch to a record the deny row leaves alone has no member.
+func TestWritableAbsentBesideAMask(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		ts := wApp(t, mk, wRow("read", "allow", readA, ""), wRow("hide", "deny", readA, "", `{"field":"rank","gt":5}`), wRow("edit", "allow", patchA, ""))
+		for _, c := range []struct {
+			rank      string
+			wantNames []string // nil: no member
+		}{{"3", nil}, {"9", []string{}}} {
+			id := newWslip(t, ts, wBody)
+			_, h, _ := hdo(t, "GET", ts.URL+"/wslips/"+id, "")
+			code, _, out := hdo(t, "PATCH", ts.URL+"/wslips/"+id, `{"rank":`+c.rank+`}`, "Content-Type", "application/merge-patch+json", "If-Match", h.Get("ETag"), "Accept", "application/vnd.z0+json")
+			if code != 200 {
+				t.Fatalf("patch: %d %s", code, out)
+			}
+			present, writable, names := patchControl(t, out)
+			if !present || writable != (c.wantNames != nil) || len(names) != len(c.wantNames) {
+				t.Errorf("rank %s: patch offered %v, member %v %v, want %v", c.rank, present, writable, names, c.wantNames)
+			}
+		}
+	})
+}
+
+// The mask a wrapper adds after the table counts too: under a table that lists no field, the row of a Redacted setting (stamped open by an
+// older release) shows no value, so its patch control lists the fields but the value; the row of an open key has no member.
+func TestWritableOfARedactedSetting(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		hidden := &Setting[string]{Key: "t.net.hosts", Default: "a", OneOf: []string{"a", "b"}, Live: true, Redacted: true}
+		open := &Setting[string]{Key: "t.net.port", Default: "a", OneOf: []string{"a", "b"}, Live: true}
+		_, ts := mk(t, []Interface{HidOvr{}}, WithSettingsResource("hid_ovrs"), WithSettings(hidden, open))
+		for key, want := range map[string][]string{"t.net.hosts": {"key", "status", "redacted"}, "t.net.port": nil} {
+			code, _, out := hdo(t, "POST", ts.URL+"/hid_ovrs", `{"key":"`+key+`","value":"\"b\"","redacted":false}`)
+			var rec struct{ ID string }
+			if err := json.Unmarshal([]byte(out), &rec); code != 201 || err != nil {
+				t.Fatalf("create %s: %d %s", key, code, out)
+			}
+			code, _, out = hdo(t, "GET", ts.URL+"/hid_ovrs/"+rec.ID, "", "Accept", "application/vnd.z0+json")
+			if code != 200 {
+				t.Fatalf("get %s: %d %s", key, code, out)
+			}
+			present, writable, names := patchControl(t, out)
+			if !present || writable != (want != nil) || !slices.Equal(names, want) {
+				t.Errorf("%s: patch offered %v, member %v %v, want %v", key, present, writable, names, want)
 			}
 		}
 	})
