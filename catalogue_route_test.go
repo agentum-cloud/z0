@@ -57,6 +57,9 @@ func TestTheCatalogueRouteServesTheOperationsInOrder(t *testing.T) {
 	if len(d.Resources) != 2+3+5 || len(d.Problems) == 0 { // with core's three decision resources and five flow resources
 		t.Errorf("resources %d, problems %d", len(d.Resources), len(d.Problems))
 	}
+	if strings.Contains(body, `"partitioning"`) { // an app with no partitioning has no such member
+		t.Errorf("the catalogue of an app that does not partition has a partitioning member: %.300s", body)
+	}
 	if strings.Contains(body, `"implies"`) { // a scope gives only its exact name (round table 56 #7)
 		t.Errorf("the catalogue lists implications: %.300s", body)
 	}

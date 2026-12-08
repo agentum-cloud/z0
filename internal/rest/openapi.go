@@ -342,6 +342,9 @@ func specLinks(r model.Resource) obj {
 		}
 	}
 	for _, in := range r.Inbound {
+		if in.Partition { // no link for the partition column: the catalogue says it once
+			continue
+		}
 		links[in.Name] = obj{"operationId": "list_" + in.Plural, "parameters": obj{in.Field: "$response.body#/id"}}
 	}
 	if len(links) == 0 {

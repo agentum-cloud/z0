@@ -76,6 +76,9 @@ func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFiel
 		}
 	}
 	for _, in := range h.r.Inbound {
+		if in.Partition { // every record of the app names the root by this column: no link, the catalogue says it once
+			continue
+		}
 		links[in.Name] = link(h.root(req) + "/" + in.Plural + "?" + url.QueryEscape(in.Field) + "=" + id)
 	}
 	controls := map[string]any{}

@@ -114,6 +114,25 @@ type resourceDoc struct {
 	Fields  []model.FieldVocab `json:"fields"`  // the fields a Where accepts, with the comparisons each takes
 }
 
+// partitioning says once what every partitioned resource has: Root is the resource that is the root of the partitions and Edge the name
+// of the edge each of them has to it, the column <edge>_id. The root has no link and no list of its own for that column, so this is
+// the only place that names it.
+type partitioning struct {
+	Root string `json:"root"`
+	Edge string `json:"edge"`
+}
+
+// partitioningOf is the member of the catalogue for rs: nil when no resource is partitioned. The column is the same edge in every
+// partitioned resource (Partition of the declaration), so the first one says it.
+func partitioningOf(rs []model.Resource) *partitioning {
+	for _, r := range rs {
+		if f, ok := r.Field(r.PartitionColumn()); ok && f.Type == model.Ref {
+			return &partitioning{Root: f.Target, Edge: model.EdgeName(f)}
+		}
+	}
+	return nil
+}
+
 // CataloguePage serves GET /catalogue.json: ops, the operations of rs in the order given (resourceOf names the resource of one, "" for
 // the batch), the problem codes, and the vocabulary of every resource. ?resource=<name> keeps one resource's rows and vocabulary; an
 // unknown name, a repeated parameter or another parameter is 400 invalid_query. It is served as /openapi.json is, beside the routes,
@@ -127,10 +146,11 @@ func CataloguePage[T any](rs []model.Resource, ops []T, resourceOf func(T) strin
 			return
 		}
 		doc := struct {
-			Operations []T           `json:"operations"`
-			Problems   []Problem     `json:"problems"`
-			Resources  []resourceDoc `json:"resources"`
-		}{Operations: []T{}, Problems: problemTable, Resources: []resourceDoc{}}
+			Operations   []T           `json:"operations"`
+			Problems     []Problem     `json:"problems"`
+			Resources    []resourceDoc `json:"resources"`
+			Partitioning *partitioning `json:"partitioning,omitempty"`
+		}{Operations: []T{}, Problems: problemTable, Resources: []resourceDoc{}, Partitioning: partitioningOf(rs)}
 		if _, ok := q["resource"]; ok && !slices.ContainsFunc(rs, func(r model.Resource) bool { return r.Name == name }) {
 			problem(w, http.StatusBadRequest, codeInvalidQuery, "resource "+name+" is not a resource of the service")
 			return

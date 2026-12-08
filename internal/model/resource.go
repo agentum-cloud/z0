@@ -81,8 +81,13 @@ type Unique struct {
 }
 
 // Inbound is a Ref field of another resource that names this one: the record of From, in its field Field, holds this record's id.
-// Name is the name of the link back (the Inverse of the field, else the plural of From); Plural is that plural.
-type Inbound struct{ Name, From, Plural, Field string }
+// Name is the name of the link back (the Inverse of the field, else the plural of From); Plural is that plural. Partition says the field
+// is From's partition column: the root has no link and no list for it (the catalogue's partitioning member says it once), yet the
+// probes of a delete still read it.
+type Inbound struct {
+	Name, From, Plural, Field string
+	Partition                 bool
+}
 
 // reserved are the names of links every record has.
 var reserved = []string{"self", "collection"}
@@ -104,7 +109,7 @@ func Link(rs []Resource) []Resource {
 	for _, r := range rs {
 		for _, f := range r.Fields {
 			if i, ok := at[f.Target]; ok && f.Type == Ref && !r.Unstored { // an Unstored resource has no table to link back to
-				out[i].Inbound = append(out[i].Inbound, Inbound{cmpOr(f.Inverse, r.Plural), r.Name, r.Plural, f.Name})
+				out[i].Inbound = append(out[i].Inbound, Inbound{cmpOr(f.Inverse, r.Plural), r.Name, r.Plural, f.Name, r.PartitionColumn() == f.Name})
 			}
 		}
 	}
