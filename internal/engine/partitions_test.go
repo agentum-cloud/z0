@@ -172,6 +172,29 @@ func TestAWithPrincipalInsideATransactionReadsItsOwnList(t *testing.T) {
 	})
 }
 
+// C24: the list holds no NULL (and no empty id): a seat whose root is NULL holds nothing, so the list of its member has the other roots only.
+func TestTheListHasNoNull(t *testing.T) {
+	w := newListWorld(t)
+	a, b, lan, _, _ := w.world()
+	w.do(model.Actor{ID: "owner"}, func(ctx context.Context, tx model.Tx) {
+		w.create(ctx, tx, "seat", model.Record{"user_id": lan, "firm_id": b})
+		seats, err := tx.List("seat", model.Query{Filters: []model.Where{{Field: "firm_id", Type: model.Ref, Cmp: model.Eq, Value: b}, {Field: "user_id", Type: model.Ref, Cmp: model.Eq, Value: lan}}, SortField: "created_at", SortType: model.Time, Limit: 10})
+		if err != nil || len(seats) != 1 {
+			t.Fatalf("lan's second seat: %v %v", seats, err)
+		}
+		seat := seats[0]
+		seat["firm_id"] = nil // a raw row with no root, which the engine would refuse to write
+		if err := tx.Update("seat", seat); err != nil {
+			t.Fatalf("null the root: %v", err)
+		}
+	})
+	w.do(model.Actor{ID: lan, Kind: model.KindPerson}, func(ctx context.Context, tx model.Tx) {
+		if got := w.list(ctx, tx); !slices.Equal(got, []string{a}) {
+			t.Errorf("the list is %#v, want [%s] and no empty member", got, a)
+		}
+	})
+}
+
 // C22: a retried attempt is a new transaction and starts with no list: a seat deleted between two attempts is not seen as held.
 func TestARetriedTransactionReadsTheListAgain(t *testing.T) {
 	w := newListWorld(t)

@@ -83,6 +83,23 @@ func TestThePresentAndBoundFlagsAreZeroOrOne(t *testing.T) {
 	}
 }
 
+// TestTheActorIsPresentExactlyWhenTheChainIsNotEmpty (delta d1, the Canon of the memo key): for every request core binds, the request has an
+// actor exactly when its chain holds a member, so the key (the chain, the bound) tells every two requests with different lists apart.
+func TestTheActorIsPresentExactlyWhenTheChainIsNotEmpty(t *testing.T) {
+	for _, req := range []model.Request{
+		{}, {Anonymous: true},
+		{Actor: chainA, Kind: model.KindPerson},
+		{Actor: chainA, Kind: model.KindAgent, Via: chainB},
+		{Actor: chainA, Kind: model.KindAgent, Via: "cli"},
+	} {
+		ids, n := model.ChainOf(req)
+		f := FactsOf(req, Credential{})
+		if (n > 0) != f.present || (len(ids) > 0 && n == 0) {
+			t.Errorf("%+v: the chain has %d members (%v) and present is %v", req, n, ids, f.present)
+		}
+	}
+}
+
 // emptyReader reads no record: the store of an app with no membership.
 type emptyReader struct{}
 
