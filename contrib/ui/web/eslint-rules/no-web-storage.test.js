@@ -15,6 +15,15 @@ tester().run('no-web-storage', rule, {
     { code: 'const { localStorage } = cache', filename: 'a.ts' },
     { code: 'const { location } = window', filename: 'a.ts' },
     { code: 'const w = {}; const { navigator: n } = w; n.indexedDB', filename: 'a.ts' },
+    { code: 'var localStorage = new Map(); localStorage.get("a")', filename: 'a.js', languageOptions: { sourceType: 'script' } }, // declared in the global scope
+    { code: 'const localStorage = "a"; window[localStorage]', filename: 'a.ts' }, // a key computed from a value is not read
+    { code: 'const { cache: c } = window; c.localStorage', filename: 'a.ts' },
+    { code: 'const { cache: { localStorage } } = window', filename: 'a.ts' },
+    { code: 'other.defaultView.localStorage', filename: 'a.ts' },
+    { code: 'const document = {}; document.defaultView.localStorage', filename: 'a.ts' },
+    { code: 'for (const { localStorage } of stores) use(localStorage)', filename: 'a.ts' },
+    { code: 'for (const w of ws) w.localStorage', filename: 'a.ts' },
+    { code: 'const a = b; const b = a; a.localStorage', filename: 'a.ts' }, // two names that hold each other end the search
   ],
   invalid: [
     { code: 'localStorage.setItem("a", "b")', filename: 'a.ts', languageOptions: { globals }, errors: at(1) },
@@ -28,6 +37,11 @@ tester().run('no-web-storage', rule, {
     bad('globalThis.self.window.indexedDB', 1),
     bad('(window as Window)["localStorage"]', 1),
     bad('document.defaultView?.localStorage', 1),
+    bad('window!.localStorage', 1),
+    bad('(window satisfies Window).localStorage', 1),
+    bad('(<Window>window).localStorage', 1),
+    bad('(window?.self).localStorage', 1),
+    bad('const { window: w = other } = globalThis; w.localStorage', 43),
     bad('const w = window; w.localStorage', 19),
     bad('const { localStorage } = window', 9),
     bad('const { localStorage: s } = window', 9),
