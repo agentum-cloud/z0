@@ -3,7 +3,13 @@
 
 package fixture
 
-import "github.com/agentum-cloud/z0"
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/agentum-cloud/z0"
+)
 
 // The partitioning fixture: firms share one app. A person enters a firm through a seat; an invoice belongs to the firm of its edge; a
 // currency belongs to none.
@@ -41,8 +47,25 @@ func (Seat) Partition() z0.Partition { return z0.Global() }
 // Invoice belongs to the partition of its firm.
 type Invoice struct{ z0.Schema }
 
-// Fields of an invoice.
-func (Invoice) Fields() []z0.Field { return []z0.Field{z0.Int("total")} }
+// Fields of an invoice: its total, and a scan of the paper.
+func (Invoice) Fields() []z0.Field {
+	return []z0.Field{z0.Int("total"), z0.File("scan").Optional().MaxSize(1 << 10).Accept("image/png")}
+}
+
+// Hook of an invoice refuses what it writes with the total 13, and a delete of one with the total 99: a hook that refuses is the 422 of a
+// record the actor can get.
+func (Invoice) Hook() z0.Hook {
+	return func(_ context.Context, req z0.Request, rec map[string]any) error {
+		bad := "13"
+		if req.Op == z0.OpDelete {
+			bad = "99"
+		}
+		if fmt.Sprint(rec["total"]) == bad {
+			return errors.New("an unlucky total")
+		}
+		return nil
+	}
+}
 
 // Edges of an invoice: its firm, which never changes.
 func (Invoice) Edges() []z0.Edge { return []z0.Edge{z0.To("firm", Firm{}).Immutable()} }
