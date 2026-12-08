@@ -57,7 +57,7 @@ func totpNow(t *testing.T, pool *pgxpool.Pool, secret []byte) string {
 func TestMFALoginPageAsksTheSecondStep(t *testing.T) {
 	m, pool, _ := pm(t)
 	servedWith(m, z0.WithSeed([]byte(`[{"name":"oauth_grant","resource":"oauth_grant","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],`+
-		`"default":{"effect":"deny"},"rows":[{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}]}}]`))) // first app: it carries the table the consent question meets
+		`"default":{"effect":"deny"},"rows":[{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}]}},`+keysEntry(moduleKeysActions)+`]`))) // first app: it carries the table the consent question meets
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	recovery := strings.Repeat("B", recoveryChars)
 	secret := factorOf(t, m, pool, uid, true, recovery)

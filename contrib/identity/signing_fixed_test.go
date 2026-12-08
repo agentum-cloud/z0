@@ -4,7 +4,6 @@
 package identity
 
 import (
-	"context"
 	"testing"
 	"time"
 )
@@ -13,7 +12,7 @@ import (
 func TestARetiredKeyKeepsItsEndAndNoKeyIsDeleted(t *testing.T) {
 	pool := newDB(t, nil)
 	m := provider(t, pool, "https://id.example.com", WithJWKSMaxAge(0), WithRetiredKeyWindow(time.Hour))
-	ctx := context.Background()
+	ctx := appCtx(m)
 	if _, err := m.AddNextKey(ctx, "RS256"); err != nil {
 		t.Fatal(err)
 	}

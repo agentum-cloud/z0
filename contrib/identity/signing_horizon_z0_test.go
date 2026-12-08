@@ -29,7 +29,7 @@ func TestTheFirstSightStartsTheHorizon(t *testing.T) {
 // Rotate asks the horizon again in its own transaction: a next key past its not_before still waits for a horizon that is later.
 func TestRotateWaitsForTheHorizon(t *testing.T) {
 	r, _, _ := keysRig(t)
-	ctx := context.Background()
+	ctx := r.app.Context(context.Background())
 	if _, err := r.m.AddNextKey(ctx, "RS256"); err != nil {
 		t.Fatal(err)
 	}

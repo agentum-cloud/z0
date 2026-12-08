@@ -258,7 +258,7 @@ func TestTheJWKSListsPublicKeysOnlyAndIsCacheable(t *testing.T) {
 func TestANextKeyIsPublishedBeforeItSignsAndOnlyOneAtATime(t *testing.T) {
 	pool := newDB(t, nil)
 	m := provider(t, pool, "https://id.example.com") // the default 10 minutes
-	ctx := context.Background()
+	ctx := appCtx(m)                                 // the module's own write of a key needs the app's context
 	if _, err := m.Rotate(ctx, "RS256"); !errors.Is(err, ErrNoNextKey) {
 		t.Fatalf("no next key: %v", err)
 	}
@@ -290,7 +290,7 @@ func TestANextKeyIsPublishedBeforeItSignsAndOnlyOneAtATime(t *testing.T) {
 func TestARotationUnderASigningLoopNeverSignsWithAKeyThatWasNotPublished(t *testing.T) {
 	pool := newDB(t, nil)
 	m := provider(t, pool, "https://id.example.com", WithJWKSMaxAge(150*time.Millisecond), WithRetiredKeyWindow(time.Hour))
-	ctx := context.Background()
+	ctx := appCtx(m)
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
 	var mu sync.Mutex
@@ -373,7 +373,7 @@ func TestARotationUnderASigningLoopNeverSignsWithAKeyThatWasNotPublished(t *test
 func TestARetiredKeyLeavesTheJWKSOnlyAfterItsWindow(t *testing.T) {
 	pool := newDB(t, nil)
 	m := provider(t, pool, "https://id.example.com", WithJWKSMaxAge(0), WithRetiredKeyWindow(1200*time.Millisecond))
-	ctx := context.Background()
+	ctx := appCtx(m)
 	var old string
 	_ = pool.QueryRow(ctx, `SELECT kid FROM signing_keys WHERE status = 'active'`).Scan(&old)
 	tok, _ := m.Sign(ctx, []byte(`{}`), "at+jwt")
@@ -483,7 +483,7 @@ func TestAWrongKeyEncryptionKeyRefusesTheStartAndWritesNoKey(t *testing.T) {
 	pool := newDB(t, nil)
 	right := kek(t)
 	first := provider(t, pool, "https://id.example.com", WithKeyEncryptionKey(right))
-	if _, err := first.AddNextKey(context.Background(), "RS256"); err != nil {
+	if _, err := first.AddNextKey(appCtx(first), "RS256"); err != nil {
 		t.Fatal(err)
 	}
 	before := keysWhere(t, pool, "true")

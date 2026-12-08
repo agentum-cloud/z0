@@ -82,7 +82,7 @@ func TestIdentityDeclaresEveryMethodItWrites(t *testing.T) {
 func TestIdentitySeedsStillCheck(t *testing.T) {
 	grants := func(method string) z0.Option {
 		return z0.WithSeed([]byte(`[{"name":"grants","resource":"oauth_grant","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],` +
-			`"default":{"effect":"deny"},"rows":[{"key":"m","when":{"field":"$request.amr","has":"` + method + `"},"then":{"effect":"allow"}},` + moduleRow + `]}}]`))
+			`"default":{"effect":"deny"},"rows":[{"key":"m","when":{"field":"$request.amr","has":"` + method + `"},"then":{"effect":"allow"}},` + moduleRow + `]}},` + keysEntry(moduleKeysActions) + `]`))
 	}
 	start := func(seed z0.Option) error {
 		m, _, _ := pm(t) // a fresh database: a seed is taken at the first start only

@@ -95,7 +95,7 @@ func TestThePostLogoutAddressesOfAClient_Spec_OIDC_RPI_3_1(t *testing.T) {
 // and not after.
 func TestTheHintOfARetiredKeyHoldsOnlyInsideItsWindow_Spec_RFC8725_3_8(t *testing.T) {
 	m, pool, _, a, idt := logoutRig(t, nil)
-	ctx := context.Background()
+	ctx := appCtx(m)
 	if _, err := m.AddNextKey(ctx, rs256); err != nil {
 		t.Fatal(err)
 	}

@@ -102,14 +102,14 @@ func TestRewrapMovesEveryRowToTheNewKey(t *testing.T) {
 	older, newer := kek(t), kek(t)
 	first := provider(t, pool, kekIssuer, WithKeyEncryptionKey(older), WithJWKSMaxAge(0))
 	for range 2 { // retired, then active
-		if _, err := first.AddNextKey(ctx, "RS256"); err != nil {
+		if _, err := first.AddNextKey(appCtx(first), "RS256"); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := first.Rotate(ctx, "RS256"); err != nil {
+		if _, err := first.Rotate(appCtx(first), "RS256"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := first.AddNextKey(ctx, "RS256"); err != nil {
+	if _, err := first.AddNextKey(appCtx(first), "RS256"); err != nil {
 		t.Fatal(err)
 	}
 	exec(t, pool, `ALTER TABLE signing_keys DISABLE TRIGGER USER; UPDATE signing_keys SET deleted_at = now() WHERE kid = (SELECT kid FROM signing_keys WHERE status = 'retired' LIMIT 1); ALTER TABLE signing_keys ENABLE TRIGGER USER`)
@@ -281,12 +281,12 @@ func TestRewrapRacingARotationLosesNeither(t *testing.T) {
 	pool := newDB(t, tr)
 	provider(t, pool, kekIssuer, WithKeyEncryptionKey(older), WithJWKSMaxAge(0))
 	both := provider(t, pool, kekIssuer, WithKeyEncryptionKey(newer), WithPreviousKeyEncryptionKeys(older), WithJWKSMaxAge(0))
-	next, err := both.AddNextKey(ctx, "RS256") // sealed with the new key
+	next, err := both.AddNextKey(appCtx(both), "RS256") // sealed with the new key
 	if err != nil {
 		t.Fatal(err)
 	}
 	var rotated error
-	tr.f = func() { _, rotated = both.Rotate(ctx, "RS256") }
+	tr.f = func() { _, rotated = both.Rotate(appCtx(both), "RS256") }
 	tr.on.Store(true)
 	n, unopened, err := Rewrap(ctx, pool, newer, older)
 	if err != nil || rotated != nil || n != 1 || len(unopened) != 0 || tr.on.Load() {

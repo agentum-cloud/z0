@@ -224,7 +224,11 @@ func TestConsentAskedWithTheMergedRecord(t *testing.T) {
 // servedWithRows is served(m) with the table of resource res in force, made of rows.
 func servedWithRows(t *testing.T, m *Module, res string, rows ...string) http.Handler {
 	t.Helper()
-	seed := `[{"name":"` + res + `","resource":"` + res + `","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + strings.Join(rows, ",") + `]}}]`
+	seed := `[{"name":"` + res + `","resource":"` + res + `","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + strings.Join(rows, ",") + `]}}`
+	if m.provider() && res != "signing_key" { // the module's own rows of the signing keys: the start of a provider's app refuses without them
+		seed += "," + keysEntry(moduleKeysActions)
+	}
+	seed += "]"
 	verify := func(context.Context, string) (z0.Principal, error) { return z0.Principal{}, z0.ErrInvalidToken }
 	app, err := z0.New(m.Resources(), append(m.Options(), z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"),
 		z0.WithDecisionTables(nil, "notes:read", "notes:write"), z0.WithSeed([]byte(seed)))...)

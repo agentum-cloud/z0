@@ -68,7 +68,7 @@ func grantsHeard() z0.Option {
 func grantRows(first ...string) string {
 	rows := append(first, `{"key":"own-delete","when":{"all":[{"field":"$request.action","eq":"delete"},{"field":"actor","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`, moduleRow)
 	return `[{"name":"oauth_grant","resource":"oauth_grant","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` +
-		strings.Join(rows, ",") + `]}}]`
+		strings.Join(rows, ",") + `]}},` + keysEntry(moduleKeysActions) + `]`
 }
 
 // changedDoc makes a consent to a document client under seed, then changes the document and ends its freshness: the next /authorize fetches it.
