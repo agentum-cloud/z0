@@ -1,0 +1,63 @@
+# Conventions of `@z0/ui`
+
+Binding for every change under `contrib/ui/web`. A rule that a tool can check is checked (`pnpm run web`); the rest is read by the
+reviewer. A change that needs an exception writes the reason next to the code and in the handoff.
+
+## Components
+- **shadcn/ui is the component base.** A component is added from the shadcn registry into `src/components/ui/` and edited only to bind
+  our tokens (a CSS variable instead of a literal, a variant name). A copy with any other local change is refused: the registry takes it
+  as a prop or a variant, or the component is new and says why.
+- **Variants with `cva`, class merging with `cn()`** (`src/lib/cn.ts`). Behaviour comes from Radix primitives, never from a hand-made
+  focus trap, popover or listbox. Follow the shadcn version of the day for `data-slot` and refs (ref as a prop).
+- **Composition over props.** A part that varies is a child (`<Card><CardHeader/></Card>`), not a ten-prop switch. A prop that is a
+  flag for one caller is a sign the caller wants its own component.
+- **Accessibility by role and name first**, ARIA attributes only where no element says it. Every control has a name; focus returns to the
+  trigger when a dialog closes; motion respects `prefers-reduced-motion`.
+
+## React
+- State lives where it is used; lift it only as far as two readers need. No global store.
+- Server state comes through the SDK only. An effect synchronises with something outside React (a subscription, the DOM, a timer), never
+  derives state or reacts to a click ("You Might Not Need an Effect").
+- Keys are the record id or the name, never an index of a list that can change. An input is controlled or uncontrolled for its whole life.
+
+## One place per concern
+| Concern | Place |
+|---|---|
+| network, hypermedia, drafts, problems | `src/sdk` (the only code that calls `fetch`; imports nothing of ours) |
+| widgets, pages and slots by name | the registry (`src/registry.ts`) |
+| colours, radii, fonts, spacing | the theme: CSS variables (tokens) and Tailwind's names for them |
+| text the person reads | the i18n catalogue (`t(key)`); English is the default; no language is written in code |
+| routing, layout, menus | one router, one shell, menus from the page config |
+| the config of the page | `src/config.ts` reads and validates it once |
+
+## Layers
+`sdk` < `logic` < `components` < `pages`. A layer imports itself and the layers to its left, never one to its right. Nothing imports
+`pages`. `src` imports no Node built-in and no package missing from `package.json`. dependency-cruiser enforces it.
+
+## Forbidden in `src` (the `z0` ESLint rules and the gate)
+- a literal user-visible string (JSX text, `aria-label`, `title`, `placeholder`) outside the catalogue;
+- the `style` attribute, `dangerouslySetInnerHTML`, `eval` and `new Function`;
+- a colour literal (hex, `rgb(`, `hsl(`, `oklch(`, a Tailwind `-[#...]`): use a token;
+- `fetch`, `XMLHttpRequest`, `EventSource`, `WebSocket` and any `Promise<Response>` outside `src/sdk`;
+- `localStorage` and `sessionStorage`: a draft or a token is never stored in the browser;
+- reading a field the API can mask without handling `undefined`.
+
+## How an AI (or a person) writes a screen
+Through the registry and the SDK only. Read `src/sdk/README.md`, take the documents the SDK returns (`_fields`, `_controls`,
+`writable`), draw them with the existing widgets, and register a new widget or page by name in the registry. Do not call the network,
+do not branch on a resource name in generic code, do not add a style. A bug in a shared part is fixed in that part.
+
+## Reuse audit
+Before a component, hook or helper is written, search `src` and the shadcn registry for what could serve. The commit message or the
+handoff lists each new unit as "reused X", "extended X by Y" or "new because Z". A second unit that does what an existing one does is a
+defect. `jscpd` (copy-paste), `knip` (unused files, exports and dependencies) and dependency-cruiser (layers) run in the gate; a change
+does not add a warning.
+
+## Process
+- Every change is tested; a new rule or check is seen failing once on a deliberate violation before it is trusted.
+- A cause is fixed at the cause: no special case in a caller, no cast to silence the compiler, no `eslint-disable` without a written
+  reason.
+- Dependencies are pinned exact and installed from the lockfile only. A new one is requested, with its licence (MIT, ISC, Apache-2.0,
+  BSD-2/3, 0BSD).
+- Every TypeScript and JavaScript file carries the copyright header (`bin/headers`).
+- English only: code, comments, messages and docs.
