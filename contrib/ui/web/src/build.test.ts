@@ -35,7 +35,9 @@ describe('the production CSS', () => {
   it('has the theme radius and font, not the default radii, shadows and fonts', async () => {
     const css = await text('.css')
     for (const owned of ['rounded-md', 'font-sans']) expect(css).toContain(`.${owned}`)
-    for (const default_ of ['rounded-xl', 'rounded-full', 'shadow-lg', 'shadow-sm', 'font-mono', 'font-serif']) expect(css).not.toContain(`.${default_}`)
+    // `rounded-full` is left out on purpose: it does not read a theme radius (it is a fixed `calc(infinity * 1px)`), so it compiles
+    // whenever a file names it, and this file does.
+    for (const default_ of ['rounded-xl', 'shadow-lg', 'shadow-sm', 'font-mono', 'font-serif']) expect(css).not.toContain(`.${default_}`)
     expect(css).not.toContain('0000001a') // the colour of Tailwind's shadows
   }, 60_000)
 
