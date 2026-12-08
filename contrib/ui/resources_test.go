@@ -92,11 +92,7 @@ func newEnv(t *testing.T, store string) *env { return newEnvWith(t, store, ui.UI
 func newEnvWith(t *testing.T, store string, th ui.UITheme) *env {
 	t.Helper()
 	heard := &events{}
-	base, err := ui.Options(th)
-	if err != nil {
-		t.Fatal(err)
-	}
-	opts := append(base,
+	opts := append(ui.Options(),
 		z0.WithSeed(ui.Seed()),
 		z0.WithAuth(aud, verify, "https://idp.test"),
 		z0.WithHandler(z0.Handler{
@@ -705,22 +701,63 @@ func TestTheOpenAPIAndTheCatalogueCarryTheTwoResources(t *testing.T) {
 	}
 }
 
-// The base theme the application writes in code is checked when the application is built, by the grammar and the floor a stored theme meets.
-func TestABadBaseThemeIsAnErrorWhenTheModuleIsBuilt(t *testing.T) {
-	for name, th := range map[string]ui.UITheme{
-		"an injection in a colour":      {Base: theme.Theme{Light: theme.Tokens{"primary": injections[0]}}},
-		"a font that is not hosted":     {Base: theme.Theme{Shared: theme.Tokens{"font-sans": "Evil, sans-serif"}}},
-		"text the colour of the ground": {Base: theme.Theme{Light: theme.Tokens{"foreground": "#ffffff", "background": "#ffffff"}}},
+// The base theme the application writes in code is checked when the theme type is made, by the grammar and the floor a stored theme meets,
+// and so is each family the application hosts.
+func TestABadBaseThemeIsAnErrorWhenTheThemeIsMade(t *testing.T) {
+	for name, c := range map[string]struct {
+		base  theme.Theme
+		fonts []string
+	}{
+		"an injection in a colour":      {base: theme.Theme{Light: theme.Tokens{"primary": injections[0]}}},
+		"a font that is not hosted":     {base: theme.Theme{Shared: theme.Tokens{"font-sans": "Evil, sans-serif"}}},
+		"text the colour of the ground": {base: theme.Theme{Light: theme.Tokens{"foreground": "#ffffff", "background": "#ffffff"}}},
+		"a translucent ground":          {base: theme.Theme{Dark: theme.Tokens{"card": "#ffffff00"}}},
+		"a family that breaks out":      {fonts: []string{`Evil";}body{display:none`}},
+		"a family with a quote":         {fonts: []string{`Evil"`}},
+		"a family that is empty":        {fonts: []string{""}},
+		"a family with two spaces":      {fonts: []string{"Plus  Jakarta"}},
+		"a family of 41 characters":     {fonts: []string{strings.Repeat("a", 41)}},
+		"a family that starts with -":   {fonts: []string{"-Evil"}},
+		"a good family beside a bad":    {fonts: []string{"Outfit", "Bad;"}},
 	} {
-		if opts, err := ui.Options(th); err == nil || opts != nil {
-			t.Errorf("%s: %v %v", name, opts, err)
+		if got, err := ui.NewTheme(c.base, c.fonts...); err == nil || len(got.Fonts) != 0 || len(got.Base.Light)+len(got.Base.Dark)+len(got.Base.Shared) != 0 {
+			t.Errorf("%s: %+v %v", name, got, err)
 		}
 	}
-	if _, err := ui.Options(ui.UITheme{Base: theme.Theme{Shared: theme.Tokens{"font-sans": "Evil, sans-serif"}}, Fonts: []string{"Evil"}}); err != nil {
-		t.Errorf("a font the application hosts: %v", err)
+	th, err := ui.NewTheme(theme.Theme{Light: theme.Tokens{"border": "F7F6F2"}, Shared: theme.Tokens{"font-sans": "Evil, 1abc, sans-serif"}}, "Evil", "1abc", "Plus Jakarta Sans")
+	if err != nil {
+		t.Fatalf("a font the application hosts: %v", err)
 	}
-	if _, err := ui.Options(ui.UITheme{}); err != nil {
+	// the value the app lists holds the base in its normal form (a digit at the start of a family is quoted)
+	if th.Base.Light["border"] != "#f7f6f2" || th.Base.Shared["font-sans"] != `Evil, "1abc", sans-serif` || len(th.Fonts) != 3 {
+		t.Errorf("the checked theme: %+v", th)
+	}
+	if _, err := ui.NewTheme(theme.Theme{}); err != nil {
 		t.Errorf("no base: %v", err)
+	}
+}
+
+// A theme type that did not go through NewTheme is still judged: while its Base is unfit no theme is saved, and the refusal names the base.
+func TestAnUnfitBaseRefusesEveryWrite(t *testing.T) {
+	for name, th := range map[string]ui.UITheme{
+		"an injection in a colour": {Base: theme.Theme{Light: theme.Tokens{"primary": injections[0]}}},
+		"a bad font name":          {Fonts: []string{"Evil;"}},
+		"text under the floor":     {Base: theme.Theme{Light: theme.Tokens{"foreground": "#ffffff", "background": "#ffffff"}}},
+	} {
+		for _, store := range stores {
+			t.Run(name+"/"+store, func(t *testing.T) {
+				e := newEnvWith(t, store, th)
+				for _, tok := range []string{"person", "agent"} {
+					code, body, _ := e.save(tok, "fine", map[string]any{})
+					if code < 400 || !strings.Contains(body, "the base theme") {
+						t.Errorf("as %s: %d %s", tok, code, body)
+					}
+				}
+				if n := e.count("/ui_themes"); n != 0 {
+					t.Errorf("%d themes are stored", n)
+				}
+			})
+		}
 	}
 }
 
@@ -728,10 +765,13 @@ func TestABadBaseThemeIsAnErrorWhenTheModuleIsBuilt(t *testing.T) {
 // text is the colour of that ground. Over the default alone (a white ground) that text is readable, so only the merge refuses it.
 func TestTheFloorIsReadOverTheBaseTheTypeCarries(t *testing.T) {
 	const ink, paper = "#101010", "#f5f5f5"
-	base := ui.UITheme{Base: theme.Theme{Light: theme.Tokens{
+	base, err := ui.NewTheme(theme.Theme{Light: theme.Tokens{
 		"background": ink, "foreground": paper, "card": ink, "card-foreground": paper, "popover": ink, "popover-foreground": paper,
 		"primary": paper, "primary-foreground": ink, "ring": paper, "destructive": "#d00000",
-	}}}
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, store := range stores {
 		t.Run(store, func(t *testing.T) {
 			e := newEnvWith(t, store, base)

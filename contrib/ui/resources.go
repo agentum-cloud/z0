@@ -36,8 +36,10 @@ const (
 type UITheme struct {
 	z0.Schema
 	// Base is the theme the application sets in code: the stored theme is merged over it, then over the default of z0. Nil is the default alone.
+	// Make the value with [NewTheme], which checks it; the Hook checks it again at each write and refuses the write while it is unfit.
 	Base theme.Theme
-	// Fonts are the font families the application hosts besides Inter and JetBrains Mono: a stack may name them.
+	// Fonts are the font families the application hosts besides Inter and JetBrains Mono: a stack may name them. Each name passes
+	// [theme.CheckFont].
 	Fonts []string
 }
 
@@ -83,12 +85,34 @@ func (UIAppearance) Edges() []z0.Edge {
 	return []z0.Edge{z0.To("theme", UITheme{})}
 }
 
-// Options is what an application gives z0.Run next to the schemas: it names the scope of [Seed] to the policy. t is the UITheme the application
-// lists in its schemas: its Base (the application's own tokens, written in code) is checked here, once, by the same grammar and contrast floor
-// the Hook applies to a stored theme, so a bad Base is an error when the application is built and not a refusal of every later write.
-func Options(t UITheme) ([]z0.Option, error) {
-	clean, problems := theme.Check(t.Base, t.Fonts...)
+// Options is what an application gives z0.Run next to the schemas: it names the scope of [Seed] to the policy.
+func Options() []z0.Option { return []z0.Option{z0.WithDecisionTables(nil, Scope)} }
+
+// NewTheme is the UITheme an application lists in its schemas. base is the application's own tokens, written in code, and fonts the families
+// it hosts besides Inter and JetBrains Mono (see [theme.CheckFont]). Both are checked here, by the grammar and the contrast floor a stored
+// theme meets (the merge of base over z0's default), so a bad base or a bad family name is an error when the application is built; the value
+// returned holds the base in its normal form. A UITheme made some other way is not checked here: its Hook refuses every write, naming the base,
+// while the base is unfit.
+func NewTheme(base theme.Theme, fonts ...string) (UITheme, error) {
+	t := UITheme{Base: base, Fonts: slices.Clone(fonts)}
+	clean, err := t.checkBase()
+	if err != nil {
+		return UITheme{}, err
+	}
+	t.Base = clean
+	return t, nil
+}
+
+// checkBase checks the application's own tokens: each family name of Fonts, the grammar on Base, and the floor on the merge of Base over the
+// default. It returns Base in its normal form, and the errors joined (each names the base).
+func (t UITheme) checkBase() (theme.Theme, error) {
 	var errs []error
+	for _, f := range t.Fonts {
+		if err := theme.CheckFont(f); err != nil {
+			errs = append(errs, fmt.Errorf("ui: the base theme: Fonts: %w", err))
+		}
+	}
+	clean, problems := theme.Check(t.Base, t.Fonts...)
 	for _, p := range problems {
 		errs = append(errs, fmt.Errorf("ui: the base theme %s: %s", p.Path, p.Reason))
 	}
@@ -99,10 +123,7 @@ func Options(t UITheme) ([]z0.Option, error) {
 			}
 		}
 	}
-	if err := errors.Join(errs...); err != nil {
-		return nil, err
-	}
-	return []z0.Option{z0.WithDecisionTables(nil, Scope)}, nil
+	return clean, errors.Join(errs...)
 }
 
 //go:embed seed.json
@@ -120,6 +141,10 @@ func (t UITheme) Hook() z0.Hook {
 		if req.Op == z0.OpDelete {
 			return nil
 		}
+		base, err := t.checkBase() // the application's own tokens come first: while they are unfit no theme is judged on them
+		if err != nil {
+			return err
+		}
 		stored, errs := readTokens(rec["tokens"])
 		if len(errs) > 0 {
 			return errors.Join(errs...)
@@ -132,7 +157,7 @@ func (t UITheme) Hook() z0.Hook {
 			return errors.Join(errs...)
 		}
 		var warns []any
-		for _, f := range theme.Contrast(theme.Merge(clean, t.Base, theme.Default())) {
+		for _, f := range theme.Contrast(theme.Merge(clean, base, theme.Default())) {
 			if f.Level == theme.Refuse {
 				errs = append(errs, z0.FieldError{Field: "/tokens", Code: "below_floor", Detail: describe(f)})
 				continue

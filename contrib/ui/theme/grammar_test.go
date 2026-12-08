@@ -283,7 +283,13 @@ func TestFonts(t *testing.T) {
 			{"extra hosted", "shared", "font-sans", "Outfit, Inter, sans-serif", "Outfit, Inter, sans-serif"},
 			{"extra with a space", "shared", "font-sans", "plus jakarta sans, serif", `"Plus Jakarta Sans", serif`},
 			{"still refuses another", "shared", "font-sans", "Poppins, serif", ""},
-		}, "Outfit", "Plus Jakarta Sans", `bad";}`)
+			// a name that is no CSS identifier is written in quotes, one that is stays bare
+			{"a digit at the start is quoted", "shared", "font-sans", "1abc, serif", `"1abc", serif`},
+			{"a digit at the start, quoted by the client", "shared", "font-sans", `'1abc'`, `"1abc"`},
+			{"a digit later is bare", "shared", "font-sans", "Exo2, serif", "Exo2, serif"},
+			{"a hyphen inside is bare", "shared", "font-sans", "Fira-Code", "Fira-Code"},
+			{"digits and a space", "shared", "font-sans", "2 Fast", `"2 Fast"`},
+		}, "Outfit", "Plus Jakarta Sans", `bad";}`, "1abc", "Exo2", "Fira-Code", "2 Fast")
 	})
 	t.Run("the reason names the family", func(t *testing.T) {
 		_, err := CheckToken("shared", "font-sans", "Inter, Poppins, serif")
@@ -291,6 +297,19 @@ func TestFonts(t *testing.T) {
 			t.Fatalf("err = %v, want the family named", err)
 		}
 	})
+}
+
+func TestCheckFont(t *testing.T) {
+	for _, ok := range []string{"Outfit", "Plus Jakarta Sans", "1abc", "Fira-Code", "a", strings.Repeat("a", 40)} {
+		if err := CheckFont(ok); err != nil {
+			t.Errorf("CheckFont(%q): %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"", " ", "Outfit ", " Outfit", "Plus  Jakarta", "-Evil", `a"b`, "a;b", "a}b", "Intér", "a\tb", strings.Repeat("a", 41)} {
+		if err := CheckFont(bad); err == nil {
+			t.Errorf("CheckFont(%q) passed", bad)
+		}
+	}
 }
 
 func TestTheKeysOfEachGroup(t *testing.T) {

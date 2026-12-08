@@ -231,13 +231,27 @@ func parseFonts(raw string, extra []string) (string, error) {
 		if f.quoted && slices.Contains(genericFonts, hosted[i]) {
 			return "", fmt.Errorf("%q is a generic family: write it without quotes", name)
 		}
-		if strings.Contains(hosted[i], " ") {
-			out = append(out, `"`+hosted[i]+`"`)
-		} else {
-			out = append(out, hosted[i])
-		}
+		out = append(out, cssFamily(hosted[i]))
 	}
 	return strings.Join(out, ", "), nil
+}
+
+// cssFamily writes a family the way a stylesheet needs it: in double quotes when it holds a space or starts with a digit (neither is a CSS
+// identifier, and a browser drops the whole declaration for it), bare otherwise.
+func cssFamily(name string) string {
+	if strings.Contains(name, " ") || (name[0] >= '0' && name[0] <= '9') {
+		return `"` + name + `"`
+	}
+	return name
+}
+
+// CheckFont says why name cannot be a family the application hosts (UITheme.Fonts): 1 to 40 ASCII letters, digits, single spaces and hyphens,
+// starting with a letter or a digit. A name that fails it is an error, never dropped.
+func CheckFont(name string) error {
+	if !fontNameRe.MatchString(name) || name != strings.Join(strings.Fields(name), " ") {
+		return fmt.Errorf("%q is not a font family: 1 to 40 ASCII letters, digits, single spaces and hyphens, starting with a letter or a digit", name)
+	}
+	return nil
 }
 
 type family struct {
