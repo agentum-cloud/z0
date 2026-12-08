@@ -37,16 +37,22 @@ func TestAMaskableFieldIsNeverRequiredInAnAnswer(t *testing.T) {
 	}
 }
 
-// The server fills a field with a Default and a HookSet field, so a body that leaves them out is a good one: neither body schema requires them.
+// The server fills a field with a Default, a HookSet field and a Generated field (a body that names it is refused), so a body that leaves
+// them out is a good one: neither body schema requires them. A Generated field stays a readOnly property, as the system fields are, so a
+// client may still send back what it read.
 func TestABodyDoesNotRequireWhatTheServerFills(t *testing.T) {
 	r := Resource{Name: "order", Plural: "orders", Fields: []Field{
 		{Name: "number", Type: String},
 		{Name: "note", Type: String, Default: ""},
 		{Name: "serial", Type: String, HookSet: true},
+		{Name: "total", Type: Int, Generated: true, Optional: true}, // the builder makes a Generated field Optional
 	}}
 	for name, s := range map[string]map[string]any{"ReplaceSchema": ReplaceSchema(r), "CreateSchema": CreateSchema(r)} {
 		if got := requiredOf(s); !slices.Equal(got, []string{"number"}) {
 			t.Errorf("%s requires %v, want [number]", name, got)
+		}
+		if p := s["properties"].(map[string]any)["total"].(map[string]any); p["readOnly"] != true {
+			t.Errorf("%s: total is %v, want readOnly", name, p)
 		}
 	}
 }

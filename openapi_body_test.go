@@ -81,6 +81,54 @@ func TestTheBodySchemasRequireWhatTheServerRequires(t *testing.T) {
 	}
 }
 
+// A Generated field is given by the database and a body that names it with another value is a 400, so a typed client must be able to
+// create and replace without it: neither body schema requires it, and both list it readOnly (as the system fields are).
+func TestTheBodySchemasDoNotRequireAGeneratedField(t *testing.T) {
+	for _, pg := range []bool{false, true} {
+		t.Run(map[bool]string{false: "memory", true: "postgres"}[pg], func(t *testing.T) {
+			url := saleServer(t, pg)
+			c, _, doc := saleCall(t, "GET", url+"/openapi.json", "", "")
+			if c != 200 {
+				t.Fatalf("%d %s", c, doc)
+			}
+			valid := bodyChecker(t, []byte(doc))
+			body := `{"customer":"Ann","qty":3}`
+			c, etag, b := saleCall(t, "POST", url+"/sales", "", body)
+			if c != 201 {
+				t.Fatalf("a create that names no Generated field: %d %s", c, b)
+			}
+			if c, _, b := saleCall(t, "PUT", url+"/sales/"+idOf(t, b), etag, body); c != 200 {
+				t.Fatalf("a replace that names no Generated field: %d %s", c, b)
+			}
+			for _, s := range []string{"sale_create", "sale_replace"} {
+				if err := valid(s, body); err != nil {
+					t.Errorf("%s refuses the body the server takes: %v", s, err)
+				}
+				if err := valid(s, `{"customer":"Ann"}`); err == nil {
+					t.Errorf("%s accepts a body with no qty", s)
+				}
+			}
+			var d struct {
+				Components struct {
+					Schemas map[string]struct {
+						Properties map[string]map[string]any
+					}
+				}
+			}
+			if err := json.Unmarshal([]byte(doc), &d); err != nil {
+				t.Fatal(err)
+			}
+			for _, s := range []string{"sale_create", "sale_replace"} {
+				for _, f := range []string{"number", "total", "region"} {
+					if d.Components.Schemas[s].Properties[f]["readOnly"] != true {
+						t.Errorf("%s.%s: %v, want a readOnly property", s, f, d.Components.Schemas[s].Properties[f])
+					}
+				}
+			}
+		})
+	}
+}
+
 // A HookSet field is given by the module: a create that names it is refused and a replace that leaves it out keeps it, so no body schema
 // requires it.
 func TestTheBodySchemasDoNotRequireAHookSetField(t *testing.T) {
