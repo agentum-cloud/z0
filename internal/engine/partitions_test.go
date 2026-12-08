@@ -186,8 +186,12 @@ func TestARetriedTransactionReadsTheListAgain(t *testing.T) {
 		if err != nil || len(seats) != 1 {
 			t.Fatalf("lan's seat: %v %v", seats, err)
 		}
-		if _, ok, err := engine.OpDelete(ctx, tx, w.res("seat"), seats[0]["id"].(string), model.Stamp{At: listAt, By: "owner"}, 0); err != nil || !ok {
-			t.Fatalf("delete: %v %v", ok, err)
+		// the seat goes behind the engine's back (a raw update of the row, as another connection's commit would): the engine's own delete
+		// drops the lists of its attempt, so only a new attempt that reads again can see it gone
+		seat := seats[0]
+		seat["deleted_at"] = model.TimeText(listAt)
+		if err := tx.Update("seat", seat); err != nil {
+			t.Fatalf("delete: %v", err)
 		}
 	})
 	w.do(model.Actor{ID: lan, Kind: model.KindPerson}, func(ctx context.Context, tx model.Tx) {
