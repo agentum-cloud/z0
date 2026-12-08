@@ -1,3 +1,6 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
 // The typed client over the plain JSON of the API: paths, parameters and answers come from the OpenAPI document of the service. The app brings
 // its own types, generated from the `/openapi.json` of its assembled service (`openapi-typescript`), and gives them as `Paths`:
 //

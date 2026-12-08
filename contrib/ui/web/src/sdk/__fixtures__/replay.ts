@@ -1,3 +1,6 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
 // Test support: the answers recorded from the running orders example (exchanges.json) played back through a fake `fetch`.
 // Each call is checked against the request that was recorded with the answer, so the SDK is shown to send what the server answered.
 import { readFileSync } from 'node:fs'

@@ -1,3 +1,6 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
 // What the SDK needs to look at a JSON value it was given and has not yet checked.
 
 /** A JSON object: not null, not an array. */

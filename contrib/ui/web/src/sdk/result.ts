@@ -1,3 +1,6 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
 // What a call gives back: a value, never a thrown error for what the server may answer (a refusal, a stale version, a step-up).
 // A network failure still throws (the transport's own error), and so does a call that breaks a rule of the SDK (a foreign href, a changed draft).
 import { type Challenge, type FieldProblem, type Problem, fieldProblems, nonNegativeInt, parseChallenge, parseProblem } from './problem'

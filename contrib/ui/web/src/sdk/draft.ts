@@ -1,3 +1,6 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
 // One intended change, and the one Idempotency-Key it may carry (docs/hypermedia.md section 6: a request sent again with the same key and
 // If-Match gets the first answer and writes nothing).
 

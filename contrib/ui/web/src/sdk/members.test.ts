@@ -1,3 +1,6 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { type Control, type FieldDoc, createHypermedia, createTransport } from './index'

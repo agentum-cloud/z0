@@ -1,3 +1,6 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
 import { readFileSync } from 'node:fs'
 import openapiTS, { COMMENT_HEADER, astToString } from 'openapi-typescript'
 import { describe, expect, expectTypeOf, it } from 'vitest'

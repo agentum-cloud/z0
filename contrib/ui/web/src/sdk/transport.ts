@@ -1,3 +1,6 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
 // The one place a request leaves the browser: every other module of the UI calls the SDK, never `fetch`.
 
 /** Where the API is and how to reach it. `baseUrl` is `/app/api` in the browser, an absolute URL in a test; `fetch` is injected by a test. */

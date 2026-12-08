@@ -1,3 +1,6 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
 // The documents of `application/vnd.z0+json` (docs/hypermedia.md). A record's own members come from the types an app generates from its
 // OpenAPI document (`components['schemas']['order']`): every member but the stamps is optional there because a mask can hide it; `Doc` adds
 // what the document adds.
