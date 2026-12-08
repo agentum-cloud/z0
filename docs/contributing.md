@@ -41,8 +41,9 @@ before `bin/check --fast`; it never replaces either.
 It runs `pnpm run web` (the TypeScript check, oxlint, ESLint with the local `z0` rules, dependency-cruiser, knip, jscpd and the Vitest
 tests), then builds the app twice into two temporary folders and compares them byte for byte (the build must be reproducible), then
 checks that every production dependency is under MIT, ISC, Apache-2.0, BSD-2-Clause, BSD-3-Clause or 0BSD. The full `bin/check` runs it
-as a step (after the licences) when `contrib/ui/web/node_modules` exists or `Z0_WEB=1` is set (CI sets it, and a missing `node_modules` then fails); a
-machine that never ran `pnpm install --frozen-lockfile` in that folder skips it. `--fast` and `--static` never run it.
+as a step (after the licences) when `contrib/ui/web/node_modules` exists. A machine that never ran `pnpm install --frozen-lockfile` in that
+folder skips it and the gate prints `web: skipped (no contrib/ui/web/node_modules)`. The merge gate (`tools/pregate` of the hub harness)
+installs the lockfile and sets `Z0_WEB=1`, which makes a missing `node_modules` a failure, not a skip. `--fast` and `--static` never run it.
 
 ## The scanners
 

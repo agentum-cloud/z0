@@ -33,7 +33,8 @@
 #                              knip, jscpd, the tests), the production build made twice into temporary folders and compared byte for byte
 #                              (scripts/repro.sh), and the production licences against the list MIT, ISC, Apache-2.0, BSD-2/3, 0BSD
 #                              (scripts/licenses.mjs). It needs node_modules there (pnpm install --frozen-lockfile). The full gate runs
-#                              it too, when contrib/ui/web/node_modules exists or Z0_WEB=1 (CI sets it, and a missing node_modules then fails).
+#                              it too, when contrib/ui/web/node_modules exists, and prints "web: skipped" when it does not. Z0_WEB=1 (the merge
+#                              gate of the hub's harness sets it) makes a missing node_modules a failure, not a skip.
 #
 # Every step prints its name when it starts and its seconds when it ends, and the gate prints its total: the cheap static steps come first,
 # the tests last, so a failure shows as early as it can. The first failure stops the gate.
@@ -185,8 +186,11 @@ preflight
 step "deadcode";     out=$(deadcode -test ./...); test -z "$out" || { echo "$out"; exit 1; }
 step "licenses";      bin/licenses -check
 for m in storage-s3; do step "licenses contrib/$m"; bin/licenses -check "contrib/$m"; done
-# the web package: only in the full gate, and only where its node_modules exist (a machine that never ran pnpm) or Z0_WEB=1 (CI)
-if [ "$fast" = 0 ] && { [ -d contrib/ui/web/node_modules ] || [ "${Z0_WEB:-}" = 1 ]; }; then web; fi
+# the web package: only in the full gate. Where its node_modules are missing (a machine that never ran pnpm) the gate says it skips it, unless
+# Z0_WEB=1 (the merge gate of the hub's harness sets it): then web() fails on the missing node_modules.
+if [ "$fast" = 0 ]; then
+	if [ -d contrib/ui/web/node_modules ] || [ "${Z0_WEB:-}" = 1 ]; then web; else echo "web: skipped (no contrib/ui/web/node_modules)"; fi
+fi
 step "generate";      (cd examples/orders && go run github.com/agentum-cloud/z0/cmd/z0 generate -check ./z0/schema)
 # the example holds a copy of each migration of the module (the app owns its migrations): a copy that drifts from the module's file fails here
 step "examples/identity migrations"
