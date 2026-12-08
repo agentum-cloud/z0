@@ -1,0 +1,445 @@
+{
+  "fieldMembers": [
+    "accept",
+    "default",
+    "description",
+    "immutable",
+    "label",
+    "list",
+    "maxItems",
+    "maxLength",
+    "maxSize",
+    "maximum",
+    "minItems",
+    "minLength",
+    "minimum",
+    "name",
+    "options",
+    "precision",
+    "readOnly",
+    "required",
+    "scale",
+    "strict",
+    "title",
+    "type",
+    "writeOnly"
+  ],
+  "controlMembers": [
+    "fields",
+    "headers",
+    "high_impact",
+    "href",
+    "method",
+    "move_field",
+    "type",
+    "writable"
+  ],
+  "record": {
+    "_controls": {
+      "delete": {
+        "headers": {
+          "If-Match": "\"1.z0\""
+        },
+        "href": "/dossiers/<id>",
+        "method": "DELETE"
+      },
+      "patch": {
+        "headers": {
+          "If-Match": "\"1.z0\""
+        },
+        "href": "/dossiers/<id>",
+        "method": "PATCH",
+        "type": "application/merge-patch+json",
+        "writable": [
+          "qty",
+          "price",
+          "note"
+        ]
+      },
+      "pay": {
+        "headers": {
+          "If-Match": "\"1.z0\""
+        },
+        "high_impact": true,
+        "href": "/dossiers/<id>/pay",
+        "method": "POST",
+        "move_field": "status"
+      },
+      "update": {
+        "headers": {
+          "If-Match": "\"1.z0\""
+        },
+        "href": "/dossiers/<id>",
+        "method": "PUT",
+        "type": "application/json"
+      },
+      "void": {
+        "fields": [
+          {
+            "maxLength": 50,
+            "name": "note",
+            "type": "string"
+          }
+        ],
+        "headers": {
+          "If-Match": "\"1.z0\""
+        },
+        "href": "/dossiers/<id>/void",
+        "method": "POST",
+        "move_field": "status",
+        "type": "application/json"
+      }
+    },
+    "_fields": [
+      {
+        "default": "open",
+        "label": "Status",
+        "name": "status",
+        "options": [
+          "open",
+          "paid",
+          "void"
+        ],
+        "required": true,
+        "strict": true,
+        "type": "string"
+      },
+      {
+        "description": "What the dossier is called",
+        "label": "Name",
+        "maxLength": 40,
+        "minLength": 1,
+        "name": "name",
+        "required": true,
+        "title": true,
+        "type": "string"
+      },
+      {
+        "immutable": true,
+        "maxLength": 8,
+        "name": "code",
+        "required": true,
+        "type": "string"
+      },
+      {
+        "default": 1,
+        "maximum": 100,
+        "minimum": 0,
+        "name": "qty",
+        "required": true,
+        "type": "int"
+      },
+      {
+        "maxLength": 1003,
+        "name": "price",
+        "precision": 10,
+        "required": true,
+        "scale": 2,
+        "type": "decimal"
+      },
+      {
+        "accept": [
+          "application/pdf"
+        ],
+        "maxSize": 1048576,
+        "name": "scan",
+        "type": "file"
+      },
+      {
+        "maximum": 9007199254740991,
+        "minimum": -9007199254740991,
+        "name": "seq",
+        "readOnly": true,
+        "type": "int"
+      },
+      {
+        "maxLength": 40,
+        "name": "token",
+        "type": "string",
+        "writeOnly": true
+      },
+      {
+        "maxLength": 50,
+        "name": "note",
+        "type": "string"
+      }
+    ],
+    "_links": {
+      "collection": {
+        "href": "/dossiers"
+      },
+      "self": {
+        "href": "/dossiers/<id>"
+      }
+    },
+    "code": "c1",
+    "created_at": "<time>",
+    "id": "<id>",
+    "name": "A",
+    "price": "12.50",
+    "qty": 1,
+    "status": "open",
+    "updated_at": "<time>",
+    "version": 1
+  },
+  "collection": {
+    "_controls": {
+      "create": {
+        "href": "/dossiers",
+        "method": "POST",
+        "type": "application/json"
+      },
+      "search": {
+        "fields": [
+          {
+            "list": true,
+            "maxItems": 200,
+            "minItems": 1,
+            "name": "id_in",
+            "type": "ref"
+          },
+          {
+            "name": "created_at_gt",
+            "type": "time"
+          },
+          {
+            "name": "created_at_gte",
+            "type": "time"
+          },
+          {
+            "name": "created_at_lt",
+            "type": "time"
+          },
+          {
+            "name": "created_at_lte",
+            "type": "time"
+          },
+          {
+            "name": "updated_at_gt",
+            "type": "time"
+          },
+          {
+            "name": "updated_at_gte",
+            "type": "time"
+          },
+          {
+            "name": "updated_at_lt",
+            "type": "time"
+          },
+          {
+            "name": "updated_at_lte",
+            "type": "time"
+          },
+          {
+            "name": "status",
+            "options": [
+              "open",
+              "paid",
+              "void"
+            ],
+            "type": "string"
+          },
+          {
+            "list": true,
+            "maxItems": 200,
+            "minItems": 1,
+            "name": "status_in",
+            "options": [
+              "open",
+              "paid",
+              "void"
+            ],
+            "type": "string"
+          },
+          {
+            "default": 50,
+            "maximum": 200,
+            "minimum": 1,
+            "name": "limit",
+            "type": "int"
+          },
+          {
+            "default": "created_at",
+            "name": "sort",
+            "options": [
+              "created_at",
+              "-created_at",
+              "updated_at",
+              "-updated_at"
+            ],
+            "type": "string"
+          },
+          {
+            "default": false,
+            "name": "include_deleted",
+            "type": "bool"
+          }
+        ],
+        "href": "/dossiers",
+        "method": "GET"
+      },
+      "upload_scan": {
+        "href": "/dossiers/scan/upload",
+        "method": "POST"
+      }
+    },
+    "_fields": [
+      {
+        "default": "open",
+        "label": "Status",
+        "name": "status",
+        "options": [
+          "open",
+          "paid",
+          "void"
+        ],
+        "required": true,
+        "strict": true,
+        "type": "string"
+      },
+      {
+        "description": "What the dossier is called",
+        "label": "Name",
+        "maxLength": 40,
+        "minLength": 1,
+        "name": "name",
+        "required": true,
+        "title": true,
+        "type": "string"
+      },
+      {
+        "immutable": true,
+        "maxLength": 8,
+        "name": "code",
+        "required": true,
+        "type": "string"
+      },
+      {
+        "default": 1,
+        "maximum": 100,
+        "minimum": 0,
+        "name": "qty",
+        "required": true,
+        "type": "int"
+      },
+      {
+        "maxLength": 1003,
+        "name": "price",
+        "precision": 10,
+        "required": true,
+        "scale": 2,
+        "type": "decimal"
+      },
+      {
+        "accept": [
+          "application/pdf"
+        ],
+        "maxSize": 1048576,
+        "name": "scan",
+        "type": "file"
+      },
+      {
+        "maximum": 9007199254740991,
+        "minimum": -9007199254740991,
+        "name": "seq",
+        "readOnly": true,
+        "type": "int"
+      },
+      {
+        "maxLength": 40,
+        "name": "token",
+        "type": "string",
+        "writeOnly": true
+      },
+      {
+        "maxLength": 50,
+        "name": "note",
+        "type": "string"
+      }
+    ],
+    "_items": [
+      {
+        "_controls": {
+          "delete": {
+            "headers": {
+              "If-Match": "\"1.z0\""
+            },
+            "href": "/dossiers/<id>",
+            "method": "DELETE"
+          },
+          "patch": {
+            "headers": {
+              "If-Match": "\"1.z0\""
+            },
+            "href": "/dossiers/<id>",
+            "method": "PATCH",
+            "type": "application/merge-patch+json",
+            "writable": [
+              "qty",
+              "price",
+              "note"
+            ]
+          },
+          "pay": {
+            "headers": {
+              "If-Match": "\"1.z0\""
+            },
+            "high_impact": true,
+            "href": "/dossiers/<id>/pay",
+            "method": "POST",
+            "move_field": "status"
+          },
+          "update": {
+            "headers": {
+              "If-Match": "\"1.z0\""
+            },
+            "href": "/dossiers/<id>",
+            "method": "PUT",
+            "type": "application/json"
+          },
+          "void": {
+            "fields": [
+              {
+                "maxLength": 50,
+                "name": "note",
+                "type": "string"
+              }
+            ],
+            "headers": {
+              "If-Match": "\"1.z0\""
+            },
+            "href": "/dossiers/<id>/void",
+            "method": "POST",
+            "move_field": "status",
+            "type": "application/json"
+          }
+        },
+        "_links": {
+          "collection": {
+            "href": "/dossiers"
+          },
+          "self": {
+            "href": "/dossiers/<id>"
+          }
+        },
+        "code": "c1",
+        "created_at": "<time>",
+        "id": "<id>",
+        "name": "A",
+        "price": "12.50",
+        "qty": 1,
+        "status": "open",
+        "updated_at": "<time>",
+        "version": 1
+      }
+    ],
+    "_links": {
+      "first": {
+        "href": "/dossiers"
+      },
+      "self": {
+        "href": "/dossiers"
+      }
+    }
+  }
+}
