@@ -353,13 +353,33 @@ func TestEvaluateOfAVersionShowsTheGeneratedRow(t *testing.T) {
 		if len(ds.Items) != 1 {
 			t.Fatalf("the decision of invoice: %s", out)
 		}
-		// evaluate is asked as the owner of the tables, who is entitled to no firm: the row refuses the record whatever the table says
-		code, out := w.Call(worldOwner, "POST", "/decisions/"+ds.Items[0].ID+"/evaluate", fmt.Sprintf(`{"record_id":%q,"action":"get"}`, w.invA))
-		if code == 200 && !strings.Contains(string(out), `"row":"`+decision.PartitionRow+`"`) {
-			t.Errorf("evaluate answers %d %s: want the row %s", code, out, decision.PartitionRow)
+		// a draft that allows everything: the table says yes, the generated row is the only thing that can say no
+		code, out := w.Call(worldOwner, "POST", "/decision_versions", `{"decision_id":"`+ds.Items[0].ID+`","table":`+allowAllTable+`}`)
+		var v struct{ ID string }
+		if err := json.Unmarshal(out, &v); code != 201 || err != nil {
+			t.Fatalf("a draft version: %d %s", code, out)
 		}
-		if code != 200 && code != 404 {
-			t.Errorf("evaluate answers %d %s", code, out)
+		// evaluate is asked by the version, as the owner of the tables, who is entitled to no firm: what the row says follows the inputs
+		for _, c := range []struct {
+			name, inputs string
+			allow        bool
+		}{
+			{"the entitled partitions hold the record's", fmt.Sprintf(`{"z0_entitled":[%q],"z0_meet":1}`, w.A), true},
+			{"the entitled partitions are another's", fmt.Sprintf(`{"z0_entitled":[%q],"z0_meet":1}`, w.B), false},
+			{"no entitled partition", `{"z0_entitled":[],"z0_meet":1}`, false},
+		} {
+			code, out := w.Call(worldOwner, "POST", "/decisions/"+ds.Items[0].ID+"/evaluate",
+				fmt.Sprintf(`{"version_id":%q,"action":"get","record":{"id":%q,"firm_id":%q,"total":10},"inputs":%s}`, v.ID, w.invA, w.A, c.inputs))
+			var a struct{ Effect, Row string }
+			_ = json.Unmarshal(out, &a)
+			switch {
+			case code != 200:
+				t.Errorf("%s: evaluate answers %d %s", c.name, code, out)
+			case (a.Effect == "allow") != c.allow:
+				t.Errorf("%s: evaluate answers the effect %q, want allow=%v: %s", c.name, a.Effect, c.allow, out)
+			case !c.allow && a.Row != decision.PartitionRow:
+				t.Errorf("%s: evaluate names the row %q, want %s: %s", c.name, a.Row, decision.PartitionRow, out)
+			}
 		}
 	})
 }
