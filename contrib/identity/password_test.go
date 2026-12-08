@@ -166,7 +166,12 @@ func TestHashRunsOutsideTransactions(t *testing.T) {
 			c, _, _ := post(m, path, "192.0.2.9:1", cr("ann@example.com", goodPassword))
 			done <- c
 		}()
-		time.Sleep(300 * time.Millisecond) // the request waits for a slot
+		// the request is at the wait for a slot: observed, not slept for (under load it may still be in an earlier statement)
+		for end := time.Now().Add(5 * time.Second); m.hash.waiting.Load() != 1; time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("%s: the request never reached the hash wait", name)
+			}
+		}
 		var open int
 		if err := m.pool.QueryRow(context.Background(), `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND state LIKE 'idle in transaction%'`).Scan(&open); err != nil {
 			t.Fatal(err)

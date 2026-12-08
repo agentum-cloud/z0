@@ -144,6 +144,8 @@ type hasher struct {
 	slots  chan struct{}
 	active atomic.Int32
 	peak   atomic.Int32
+	// waiting counts the callers blocked in acquire: a test that holds every slot reads it to know a request is at the wait.
+	waiting atomic.Int32
 }
 
 func newHasher() *hasher { return &hasher{slots: make(chan struct{}, hashSlots)} }
@@ -151,11 +153,15 @@ func newHasher() *hasher { return &hasher{slots: make(chan struct{}, hashSlots)}
 func (h *hasher) acquire(ctx context.Context) error {
 	t := time.NewTimer(hashWait)
 	defer t.Stop()
+	h.waiting.Add(1)
 	select {
 	case h.slots <- struct{}{}:
+		h.waiting.Add(-1)
 	case <-t.C:
+		h.waiting.Add(-1)
 		return errBusy
 	case <-ctx.Done():
+		h.waiting.Add(-1)
 		return ctx.Err()
 	}
 	n := h.active.Add(1)
