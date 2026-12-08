@@ -1,5 +1,6 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
+
 interface Row { id: string; name: string; note?: string }
 export function List({ rows, empty }: { rows: Row[]; empty: string }) {
   if (rows.length === 0) return <p>{empty}</p>

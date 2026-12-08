@@ -1,5 +1,6 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
+
 import { useId, useState, type ChangeEvent } from 'react'
 
 const catalogue: Record<string, string> = { 'field.clear': 'Clear', 'field.search': 'Search' }
