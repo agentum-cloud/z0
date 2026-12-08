@@ -63,7 +63,7 @@ func New(schemas []z0.Interface, opts ...Option) (*UI, error) {
 		errs = append(errs, errors.New("ui.New: WithSession is required, with a Cookie, a Verify and a Login"))
 	}
 	if !cleanPrefix(u.prefix) {
-		errs = append(errs, fmt.Errorf("ui.New: the prefix %q must be a clean path with no ?, # or %%, start with / and not end with one, and not be /", u.prefix))
+		errs = append(errs, fmt.Errorf("ui.New: the prefix %q must be a clean path of segments of letters, digits and -._~!$&'()*+,;=:@ (no escape), start with / and not end with one, and not be /", u.prefix))
 	} else if u.prefix == assetsPrefix || strings.HasPrefix(u.prefix, assetsPrefix+"/") || strings.HasPrefix(assetsPrefix, u.prefix+"/") {
 		errs = append(errs, fmt.Errorf("ui.New: the prefix %q is equal to, under or over %q, where the files of the bundle are served", u.prefix, assetsPrefix))
 	}
@@ -124,8 +124,13 @@ func (u *UI) language(r *http.Request) string {
 	return u.langs[i].String()
 }
 
-// cleanPrefix says p is a path that starts with "/", is not "/", does not end with "/", is clean and has no ?, # or %: the prefix z0.WithPages
-// takes.
+// cleanPrefix says p is a path that starts with "/", is not "/", does not end with "/", is clean and is made of segments of the characters of
+// RFC 3986 pchar with no escape: the prefix z0.WithPages takes, and the same text in the config and in the URL the browser asks.
 func cleanPrefix(p string) bool {
-	return strings.HasPrefix(p, "/") && p != "/" && !strings.HasSuffix(p, "/") && path.Clean(p) == p && !strings.ContainsAny(p, "?#%")
+	if !strings.HasPrefix(p, "/") || p == "/" || strings.HasSuffix(p, "/") || path.Clean(p) != p {
+		return false
+	}
+	return !strings.ContainsFunc(p, func(r rune) bool {
+		return r != '/' && !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r < 0x80 && strings.ContainsRune("-._~!$&'()*+,;=:@", r))
+	})
 }

@@ -50,7 +50,7 @@ app, err := z0.New(schema.All, slices.Concat(auth, u.Options(), []z0.Option{ /* 
 
 A script runs only with the nonce of the request, never because it is of the same origin: the origin serves what people stored (a file field's download is a URL of the same origin), so `'self'` is not in `script-src`; `'strict-dynamic'` lets the script that has the nonce load the others. The policy sets no `require-trusted-types-for`: the one way a React 19 page turns a string into markup is `dangerouslySetInnerHTML`, which the web gate forbids, and the `innerHTML` uses in the bundle are React DOM's own.
 
-The prefix (`ui.WithPrefix`) is a clean path; z0 refuses one that is equal to, under or over a resource, a name of z0 or a public path, and `New` refuses one that meets `/app-assets`.
+The prefix (`ui.WithPrefix`) is a clean path of slash-separated segments of letters, digits and `-._~!$&'()*+,;=:@` (no escape, no space, no non-ASCII), so it is the same text in the page config and in the URL the browser asks; z0 refuses one that is equal to, under or over a resource, a name of z0 or a public path, and `New` refuses one that meets `/app-assets`.
 
 The page carries one JSON document, `<script type="application/json" id="z0-ui">`, which the bundle reads once: the version of the config (`1`; a bundle refuses another), the prefix, the API path, the files, and one entry for each resource with the columns, groups, lines and widgets declared for it, the menus, pages, slots and labels. For now an application declares none of these (the bundle draws every resource from the documents of the API), so each list is empty. The shape is pinned on both sides by `contrib/ui/testdata/config.golden.json`.
 

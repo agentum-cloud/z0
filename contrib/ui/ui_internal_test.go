@@ -141,6 +141,15 @@ func TestNewRefusesWhatCannotWork(t *testing.T) {
 		{"a session without a login", schemas, []Option{WithSession(z0.Session{Cookie: "__Host-s", Verify: session().Verify})}, "WithSession is required"},
 		{"a prefix that is not clean", schemas, []Option{WithSession(session()), WithPrefix("/app/")}, "must be a clean path"},
 		{"a prefix of a query", schemas, []Option{WithSession(session()), WithPrefix("/a?b")}, "must be a clean path"},
+		{"a prefix with a space", schemas, []Option{WithSession(session()), WithPrefix("/my app")}, "must be a clean path"},
+		{"a prefix with a quote", schemas, []Option{WithSession(session()), WithPrefix(`/a"b`)}, "must be a clean path"},
+		{"a prefix with a tag", schemas, []Option{WithSession(session()), WithPrefix("/a<b")}, "must be a clean path"},
+		{"a prefix with a control byte", schemas, []Option{WithSession(session()), WithPrefix("/a\x00b")}, "must be a clean path"},
+		{"a prefix with a newline", schemas, []Option{WithSession(session()), WithPrefix("/a\nb")}, "must be a clean path"},
+		{"a prefix that is not ASCII", schemas, []Option{WithSession(session()), WithPrefix("/ứng-dụng")}, "must be a clean path"},
+		{"a prefix with a backslash", schemas, []Option{WithSession(session()), WithPrefix(`/a\b`)}, "must be a clean path"},
+		{"a prefix with an empty segment", schemas, []Option{WithSession(session()), WithPrefix("/a//b")}, "must be a clean path"},
+		{"a prefix with a dot segment", schemas, []Option{WithSession(session()), WithPrefix("/a/../b")}, "must be a clean path"},
 		{"the prefix is the place of the files", schemas, []Option{WithSession(session()), WithPrefix(assetsPrefix)}, "where the files of the bundle are served"},
 		{"the prefix is under the place of the files", schemas, []Option{WithSession(session()), WithPrefix(assetsPrefix + "/x")}, "where the files of the bundle are served"},
 		{"a nil schema", []z0.Interface{UITheme{}, nil}, []Option{WithSession(session())}, "schemas[1] is nil"},
@@ -153,6 +162,16 @@ func TestNewRefusesWhatCannotWork(t *testing.T) {
 				t.Fatalf("New = %v, %v; want an error with %q", u, err, c.want)
 			}
 		})
+	}
+}
+
+// A prefix is the same text in the config and in the URL the browser asks: slash-separated segments of RFC 3986 pchar, with no escape.
+func TestNewTakesAPrefixOfPlainSegments(t *testing.T) {
+	for _, p := range []string{"/app", "/console", "/a/b", "/my-app_v1.0~x", "/a:b@c", "/a+b,c;d=e", "/(a)!$&'*"} {
+		u, err := New([]z0.Interface{UITheme{}}, WithSession(session()), WithPrefix(p))
+		if err != nil || u.prefix != p {
+			t.Errorf("New with the prefix %q = %v", p, err)
+		}
 	}
 }
 
