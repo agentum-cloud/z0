@@ -4,7 +4,10 @@
 package z0
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
+	"fmt"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -70,5 +73,78 @@ func (c config) partitionFault(rs []model.Resource) error {
 	if c.partitioning.mode != Strict {
 		return errors.New("WithPartitioning: the mode must be z0.Strict")
 	}
-	return model.CheckPartition(rs, &c.partitioning.ent.e)
+	return errors.Join(model.CheckPartition(rs, &c.partitioning.ent.e), c.partitionedUseFault(rs))
+}
+
+// judgeBypasses are the writes that go round the judge, each with the names of the resources or tables it writes. A resource of one of
+// these names that is partitioned stops the start: the write has no actor and no partition, so it would either skip the partition row
+// (a leak) or be refused by it. The list is the SQL exceptions of internal/z0vet/wrote (identity's insertUser and the probe user on the
+// users, touchKey on the keys) with core's own: the activation and stop steps that the judge allows without the table, the outbox and the
+// sweeps of the files, whose tables are no resource.
+var judgeBypasses = []struct {
+	what   string
+	writes []string
+}{
+	{"the activation and the stop step of a decision version, which the judge allows without the table in force", []string{"decision", "decision_version"}},
+	{"identity's insertUser and its start probe, SQL on the users", []string{"user"}},
+	{"identity's touchKey, SQL on the keys", []string{"api_key"}},
+	{"the outbox, claimed and purged outside every transaction of a request", []string{"z0_outbox"}},
+	{"the sweeps of the files", []string{"z0_files", "z0_file_chunks"}},
+}
+
+// partitionedUseFault is the faults of what a partitioned app does with its partitioned resources outside the judge's reach: a module's
+// Need, a bypass of the judge, a first table that lets a visitor in.
+func (c config) partitionedUseFault(rs []model.Resource) error {
+	part := c.partitioned(rs)
+	var errs []error
+	for _, m := range c.modules {
+		for _, n := range m.needs {
+			if part[n.Resource] {
+				errs = append(errs, fmt.Errorf("WithModule %q: the Need of %q is on a resource of a partition: the module writes with no actor and no partition, which the partition row refuses: make %q Global(), or drop the Need", m.name, n.Resource, n.Resource))
+			}
+		}
+	}
+	for _, b := range judgeBypasses {
+		for _, name := range b.writes {
+			if part[name] {
+				errs = append(errs, fmt.Errorf("resource %q is partitioned, and %s writes it round the judge: declare it z0.Global()", name, b.what))
+			}
+		}
+	}
+	for _, doc := range c.decisions.Seed {
+		var entries []struct {
+			Name, Resource string
+			Table          json.RawMessage
+		}
+		if json.Unmarshal(doc, &entries) != nil { // CheckSeeds says what is wrong with a document
+			continue
+		}
+		for _, e := range entries {
+			if part[e.Resource] && bytes.Contains(e.Table, []byte("$request.anonymous")) {
+				errs = append(errs, fmt.Errorf("WithSeed: the table %q of resource %q lets a visitor in ($request.anonymous), and the resource is partitioned: a visitor has no partition, so the partition row refuses every request of one; drop the row, or make the resource Global()", e.Name, e.Resource))
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// partitioned is the names of the resources of rs whose records the judge restricts to the partitions of the asker: those that declare a
+// path or are stamped, and the root of the partitioning, partitioned by its own id. Nil when the app does not partition.
+func (c config) partitioned(rs []model.Resource) map[string]bool {
+	if c.partitioning == nil {
+		return nil
+	}
+	e, root := c.partitioning.ent.e, ""
+	for _, r := range rs {
+		if f, ok := r.Member(e.Root); ok && r.Name == e.Resource {
+			root = f.Target
+		}
+	}
+	out := map[string]bool{}
+	for _, r := range rs {
+		if k := r.Partition.Kind; k == model.PartitionPath || k == model.PartitionStamp || r.Name == root {
+			out[r.Name] = true
+		}
+	}
+	return out
 }
