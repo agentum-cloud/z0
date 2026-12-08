@@ -20,7 +20,7 @@ z0.Run(append(schema.All, id.Resources()...), append(id.Options(),
 ## Install the tables
 
 The module keeps its tables in the schema `identity` (z0 compares the schema `public` only). `identity.Migrations()` is an
-`fs.FS` with the SQL files (thirty six, from 20261129000000 to 20261220000000). Copy them into your migration directory under names that sort **after** the
+`fs.FS` with the SQL files (thirty seven, from 20261129000000 to 20261221000000). Copy them into your migration directory under names that sort **after** the
 migration that creates `users` and `api_keys` and in the order of their dates (rename them when your migration is newer), then run `migrate hash`;
 `examples/identity/z0/migrations` is a directory made that way. The tables:
 
@@ -149,8 +149,8 @@ acting directly), `own-read` and `own-change` (with `identity:keys`); `oauth_gra
 the kind asked is the session's lowered to the client's ceiling) and `own-grants` and `own-grants-end` (a person lists their own, and ends them acting directly, never with a token issued to a client: `GET`/`DELETE /apps`).
 The rows judge; the code keeps the limits above (the kind, the scopes and audiences within the caller's, the end).
 
-`Prune(ctx)` deletes, `1000` rows at a time (a short pause after a full batch), the tokens that have expired, and marks the expired keys (and the unused registered clients) deleted as a z0 delete does, a new version and the row kept; it never deletes a live token. Nothing calls it for
-you: run it from a timer. The rows of a hard-deleted user go with the user (a cascade); a key of one stays as a dead row.
+`Prune(ctx)` deletes, `1000` rows at a time (a short pause after a full batch), the tokens that have expired, and marks the expired keys deleted as a z0 delete does, a new version and the row kept; the unused registered clients are deleted by the engine as the module (a provider's `Prune` needs a context of the app, `App.Context`, and the row `module-deletes-clients`; see `docs/identity.md`); it never deletes a live token. Nothing calls it for
+you: run it from a timer. A client's delete ends every live grant of it; one with more than 1000 needs `EndGrantsOf(ctx, clientID)` first. The rows of a hard-deleted user go with the user (a cascade); a key of one stays as a dead row.
 
 **For flows that ask for a recent login** (a password change, a mail change): a key's Principal has no `auth_time` and no `amr`, so treat a missing `auth_time` as stale and refuse `Claims["token_kind"] == "key"`.
 

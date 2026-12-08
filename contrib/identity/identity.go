@@ -33,6 +33,9 @@ const moduleName = "z0_identity"
 // newestMigration is the newest file of Migrations() whose columns New looks for (a later file changes data only).
 const newestMigration = "20261218000004_identity_mfa_challenge.sql"
 
+// clientDeletedMigration is the file whose trigger function of a client's delete only revokes tokens: the Hook of the client ends its grants.
+const clientDeletedMigration = "20261221000000_identity_client_deleted_tokens.sql"
+
 // keyDigestMigration is the file that moves the digests of the keys into api_keys.digest and drops identity.key_digest.
 const keyDigestMigration = "20261220000000_identity_key_digest_column.sql"
 
