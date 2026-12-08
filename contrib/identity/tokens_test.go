@@ -716,7 +716,7 @@ func TestPruneTokens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	n, err := m.Prune(appCtx(m)) // the expired key is the module's delete through the engine: the context of an app
+	n, err := m.Prune(appCtx(m))     // the expired key is the module's delete through the engine: the context of an app
 	if err != nil || n != 2500+2+1 { // the expired family and the expired key; the revoked family lives until it expires
 		t.Errorf("pruned %d, %v", n, err)
 	}
