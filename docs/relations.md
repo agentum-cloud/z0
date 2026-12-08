@@ -187,6 +187,12 @@ A document between two companies (an intercompany invoice) is then one record in
 company, and the two may name each other by an ordinary edge to the counterpart. A polymorphic
 reference (one field that names a record of any resource) has no key, so z0 cannot partition it: use one edge for each target.
 
+Between two partitioned resources the edge is stored with a composite key: an `InvoiceLine` names its `Invoice` by
+`(company_id, invoice_id)` against `invoices (company_id, id)`, so the database refuses a line that names an invoice of another company,
+whoever wrote the SQL. An edge to the root, such as `company` or `partner`, keeps its plain key, and the root's record shows no link
+for the partition edge: the catalogue's `partitioning` member says it once, and `GET /invoices?company_id=...` lists a company's
+invoices ([schema.md](schema.md), "Partitions").
+
 ## What z0 does not do, on purpose
 
 - **Nested routes** (`/customers/{id}/orders`): follow the link; a client that follows links never builds a URL, and a second URL space is one more thing to keep stable and to guard.

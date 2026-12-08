@@ -588,6 +588,31 @@ declared; the start (exit 2) names what is missing.
 - **Unique means unique within the partition.** On a partitioned resource every `Unique()` field and `z0.Unique(...)` tuple gets the
   column first, so two companies may both hold the invoice number `1001`, and the index is `invoices_company_id_number_key`. A value
   that must be unique across the whole app (an external id a webhook looks up) belongs on a `Global()` resource.
+- **The key between two partitioned resources holds the column too.** An `InvoiceLine` that names an `Invoice` is not stored with the
+  plain key `invoice_id REFERENCES invoices (id)`. It is `(company_id, invoice_id) REFERENCES invoices (company_id, id)`, and
+  `invoices` gets `UNIQUE (company_id, id)` for it to point at (named `invoices_company_id_id_key`; it is not partial, because
+  PostgreSQL accepts only a whole unique constraint as the target of a key, and it is made only on a table that a partitioned
+  table names). So the database itself refuses a line of company B that names an invoice of company A, for the SQL of your own
+  report or script as well as for z0's writes. The composite key replaces the plain one, so a write still makes one probe of the
+  parent; its price, measured, is in [policy.md](policy.md#what-a-partition-costs-on-a-write). It is always generated: the only
+  switch is `WithPartitioning` itself. An edge to the root (`company`, `partner`) keeps its plain key. A `/batch` that creates an
+  invoice and its lines in one transaction needs nothing deferred: the key is checked when each line is written, the invoice being
+  there already.
+- **Adding it to a database that exists.** Replacing a plain key by a composite one is a change of the table, so `migrate diff`
+  writes it in the expand and contract order of every other change: the `UNIQUE (company_id, id)` of the parent is built first
+  (`CREATE UNIQUE INDEX CONCURRENTLY`, which must run outside a transaction as in section 5), then the child's
+  `ALTER TABLE` drops the plain key and adds the composite one in one statement, so there is no moment with no key. The unique is
+  dropped last when a later change removes it. The start check compares the columns of a key: a key that is missing, or that
+  covers other columns than declared, is a warning; a missing `UNIQUE (company_id, id)` stops the start even with
+  `Z0_SCHEMA_CHECK=warn`, as every missing unique index does.
+- **The index that leads with the column.** A table of a partitioned resource needs an index whose first column is the partition
+  column: `(company_id, created_at, id)` is made for you, and the unique `(company_id, id)` counts too. The start stops when a table
+  has none (a read of one company would scan the whole table), naming the `CREATE INDEX CONCURRENTLY` to run; `Z0_SCHEMA_CHECK=warn`
+  lets the app start anyway, for the time it takes to build it. An index that is invalid does not count.
+- **The catalogue says it once.** `GET /catalogue.json` carries `partitioning` (below); the root, `Company`, has no `_links` member
+  for the edge: its invoices, lines and the rest of its hundreds of resources are not listed on its record. A list
+  of a resource is still filtered by the column (`GET /invoices?company_id=...`), and a delete of a company still refuses with 409
+  `referenced` while a record names it.
 - **A Global resource may not name a partitioned one** (its edge to the root excepted): it would be a way round the partition. A
   partitioned resource names a Global one freely.
 - **An Unstored resource** has no table. Partitioned, it gets a field `company_id` of the kind of an id, with no edge, no key and no
@@ -715,7 +740,11 @@ keys) in the schema `public` and compares them. These stop the start, and the me
 that is missing, a column of another type, a column that is NOT NULL although the field is optional, a missing unique
 index, a table of `public` that the connection's `search_path` does not reach by its bare name (z0 writes no schema: a table of the same name in an earlier schema would answer every request, so `public` goes first; this stops the start even with `warn`), a column z0 does not declare that is NOT NULL without a default (every create would fail), a column of a required
 field that already holds a null. These only print a warning: an undeclared column that allows null or has a default, an
-undeclared index, a missing plain index, a nullable column of a required field with no null in it. `Z0_SCHEMA_CHECK=warn`
+undeclared index, a missing plain index, a nullable column of a required field with no null in it, a foreign key that is missing or
+covers other columns than declared. In an app that partitions (`WithPartitioning`) the first group also holds a table with no
+valid index that begins with the partition column, and a missing `UNIQUE (company_id, id)` is a missing unique index like any
+other ([Partitions](#partitions)); that unique is whole, not `WHERE deleted_at IS NULL`, and is the one that counts as present
+without being partial. `Z0_SCHEMA_CHECK=warn`
 turns the first group into warnings too, except a missing unique index: without it two records may share a value the API
 promises is unique. Tables z0 does not declare are never looked at.
 
@@ -872,6 +901,7 @@ The same list is served read-only as `{"operations": [...], "problems": [...], "
 
 - `problems` has one entry for each problem code z0 answers with: `code`, `status`, `retry` and `fix`. `retry` is `no`, `same` (send the same request again, with the same `Idempotency-Key`: `contention`, `outcome_unknown`), `later` (narrow the request, or send it again after the `Retry-After`: `timeout`) or `after_read` (read the record for its version, then send: `precondition_failed`). A test makes the server answer every code and checks each against its row; `invalid_operation` is the item of the `errors` of an `invalid_batch`, and `not_acceptable` is the answer of the entry of the service only.
 - `resources` has, for each resource, `actions` (the names a policy row uses: the name of every row, and `read` for a get and a list together) and `fields` (what a `Where` of a policy accepts: every declared field but a Secret, and the system columns `id`, `created_at`, `updated_at`, `created_by`, `updated_by`, `created_kind` and `created_via`; for each its `kind`, its `enum` values, the comparisons its type takes (`eq`, `in`, and `gt`, `gte`, `lt`, `lte` for an Int, a Time, a Date and a Decimal) and `query: true` when the list's query string takes it too, that is a field declared `Filter()` or `id`, `created_at`, `updated_at`). Both are read from the code that checks them, never from a second list; a test builds a scope for every listed field and comparison on both stores.
+- `partitioning` is there only when the app gives `WithPartitioning`: `{"root": "company", "edge": "company"}`, the resource that is the root and the edge of the partition column on every partitioned resource (`company` is the column `company_id`). It says once what would otherwise be a link and a list on the root for each of hundreds of resources; it is the same for every asker and names no record. A client that wants the invoices of a company asks `GET /invoices?company_id=...`.
 
 Not in the catalogue: the settings of a flow node (its place on a canvas, notes, retry, `on_error`), an icon, and the settings registry (`x-z0-settings`). These are Experimental, like the rest of the catalogue: the member names may change in a minor release.
 
