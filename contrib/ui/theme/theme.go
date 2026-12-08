@@ -29,6 +29,24 @@ type Theme struct {
 	Shared Tokens `json:"shared,omitempty"`
 }
 
+// Resolved is what a page uses: for each mode, every token with its effective value (the colours of the mode and the shared tokens), after
+// Merge. The contrast of a theme is checked on this, never on the stored part alone.
+type Resolved struct {
+	Light Tokens
+	Dark  Tokens
+}
+
+// Of returns the tokens of the mode m (nil for a mode that is not Light or Dark).
+func (r Resolved) Of(m Mode) Tokens {
+	switch m {
+	case Light:
+		return r.Light
+	case Dark:
+		return r.Dark
+	}
+	return nil
+}
+
 // Of returns the colours of the mode m (nil for a mode that is not Light or Dark).
 func (t Theme) Of(m Mode) Tokens {
 	switch m {
