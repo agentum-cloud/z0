@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -386,6 +387,30 @@ func TestPrefixBackfillTogether(t *testing.T) {
 		}
 		if n := unfolded(t, pool); n != 0 {
 			t.Errorf("%d rows left unfolded", n)
+		}
+	})
+}
+
+// Tome has a searched text of the longest length an indexed String may have.
+type Tome struct{ Schema }
+
+func (Tome) Fields() []Field { return []Field{String("text").MaxLen(500).Filter().Search()} }
+
+// TestPrefixWidestFold: 500 characters that the fold widens the most (U+FDFA gives 18 letters: 1,500 bytes become over 16,000) are
+// written, and found by a prefix, on both stores: the entry of the folded index stays within what PostgreSQL takes.
+func TestPrefixWidestFold(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		seed := `[{"name":"tomes","resource":"tome","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],` +
+			`"default":{"effect":"deny"},"rows":[{"key":"all","when":{"all":[{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}]}}]`
+		_, ts := mk(t, []Interface{Tome{}}, WithAuth(authRes, kindVerifier, "https://idp.example.com"), WithSeed([]byte(seed)), WithAnonymous())
+		wide := strings.Repeat("ﷺ", 500)
+		if code, _, out := hdo(t, "POST", ts.URL+"/tomes", `{"text":"`+wide+`"}`, bearerOf("person")...); code != 201 {
+			t.Fatalf("the widest text: %d %s", code, out)
+		}
+		code, _, out := hdo(t, "GET", ts.URL+"/tomes?text_prefix="+url.QueryEscape(strings.Repeat("ﷺ", 85)), "", bearerOf("person")...)
+		var p lockerPage
+		if err := json.Unmarshal([]byte(out), &p); code != 200 || err != nil || len(p.Items) != 1 {
+			t.Errorf("the prefix of the widest text: %d %s", code, out)
 		}
 	})
 }
