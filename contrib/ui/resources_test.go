@@ -349,7 +349,7 @@ func TestAThemeUnderTheFloorIsRefusedWithTheReasonOnTheMergedResult(t *testing.T
 }
 
 // A translucent ground hides what lies over it from the contrast floor: the text reads as black on white while the page shows the text on
-// whatever is under the surface. The first two bodies are the probes of the spec review, the next two of the diff review.
+// whatever is under the surface. The bodies write the alpha in the four forms a colour has, and as the word.
 func TestATranslucentGroundIsRefusedWhoeverSendsIt(t *testing.T) {
 	bodies := map[string]map[string]any{
 		"dark card":     {"dark": map[string]any{"card": "#ffffff00", "card-foreground": "#000000"}},
