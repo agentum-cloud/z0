@@ -15,7 +15,7 @@ person; a run can be paused, resumed, retried, terminated and compensated.
 | Resource | What it is |
 |---|---|
 | `flows` | a name (unique), a title, `active_version_id` (written by an activation only) and `one_run_per_record` (default true) |
-| `flow_versions` | the definition as JSON, `status` `draft` `active` `retired` `discarded`; a draft is edited; moves `activate` and `discard` |
+| `flow_versions` | the definition as JSON, `status` `draft` `active` `retired` `discarded`; a draft is edited; actions `activate` and `discard` |
 | `flow_runs` | one run of a version: `input`, `started_by`, `trigger_key` (unique), `record_id`, `status`, `node`; `paused_at` while paused |
 | `flow_steps` | one try of one step of a run, with its `outcome`; written by the engine, read by people |
 | `flow_waits` | the wait of a run for a record, with its absolute `deadline` and its `status`; written by the engine, read by people |
@@ -49,7 +49,7 @@ first tables only owners can; a table that opens `flow_versions` to more people 
 A request of 50 is paid at once; one of 150 waits for its approval and is paid once; after 72 hours it is an incident.
 `examples/refund` runs this on PostgreSQL, with its rows and the trial scenarios of its tests.
 
-- **trigger**: `type` is `<resource>.<operation or move>`; `criteria` reads the record as `$input`; `fields` (for `update` and `patch`)
+- **trigger**: `type` is `<resource>.<operation or action>`; `criteria` reads the record as `$input`; `fields` (for `update` and `patch`)
   starts only when one of them changed. With no trigger only a person starts it. A trigger has exactly one of `type`, `schedule` and `at`: the
   last two are "Schedules" and "Dates" below.
 - **a call**: `operationId`, `parameters`, `requestBody` (literals, `$input.<field>`, `$steps.<step>.<output>`), `outputs` (the only thing a step
@@ -194,10 +194,10 @@ effect is made once. A refused call is an incident, with the steps already done 
 
 - **`pause`** (from `running` only) stops a run where it is: the driver sends nothing and settles nothing for a paused run, and no row of a step
   is made. **`resume`** (from `paused` only) drives it on from the rows: one outbox row, and the step the run was at is done as if the run had
-  never stopped. A move from a state the action does not take is a 422 `hook_refused` whose fault names the state ("a run that is running cannot
+  never stopped. An action from a state the action does not take is a 422 `hook_refused` whose fault names the state ("a run that is running cannot
   be resumed"), after the table has been asked: a caller no row admits learns nothing of the run's state.
 - The rows that open `pause` and `resume` are "Who may move a run" below. The Hook of an action writes `paused_at` (the database's time of the pause,
-  cleared by `resume` and by any move that leaves `paused`).
+  cleared by `resume` and by any action that leaves `paused`).
 - **A pause keeps the stored end of a wait**, of either kind: a long pause can settle `timeout` at resume, and `retry` then waits again with
   a new deadline. Nothing freezes.
 - **A step in flight.** A call whose row was made just before the pause commits stays `active` and is not sent while the run is paused. A
@@ -208,10 +208,10 @@ effect is made once. A refused call is an incident, with the steps already done 
 ## Who may move a run
 
 No table opens an action until an app adds the rows, and the seed opens none. Each of `pause`, `resume`, `retry`, `terminate` and `compensate` is a
-row of the table of `flow_runs` that names the action in `$request.action`; for a token, the scope is `flow_runs:<move>`. **A move needs a `patch`
+row of the table of `flow_runs` that names the action in `$request.action`; for a token, the scope is `flow_runs:<action>`. **An action needs a `patch`
 row as well**, and `flow_runs:update` for a token, whenever its Hook writes more than the status: `pause` and `resume` write `paused_at`, `retry` and
-`compensate` the run's `try` (`compensate` also the mark that it compensates), and any move that leaves `paused` clears `paused_at`. A write that is a
-move and edits another field asks the table twice, as the action and as a patch ([policy.md](policy.md)); name both. The
+`compensate` the run's `try` (`compensate` also the mark that it compensates), and any action that leaves `paused` clears `paused_at`. A write that is an
+action and edits another field asks the table twice, as the action and as a patch ([policy.md](policy.md)); name both. The
 `patch` row opens no field: with it a person still cannot change `status`, `try`, `plan`, `planned`, `undoing` or `paused_at` directly (only the
 engine writes them), and a body sent with an action is ignored. The table is asked first, so a caller no row admits learns nothing of the run's
 state: the same 403 (or the 404 of a run it may not read) whatever the state.
@@ -246,7 +246,7 @@ operation the undo calls that names the flow's id, since the undo is a call of t
   adds one). The step's own row becomes `compensated` when its undo is completed.
 - **A refused undo** makes the run an `incident` again, and `retry` is refused from then on (the run never goes forward again): `compensate` again
   goes on with the same plan, with the next try, so the undos already done are not done again.
-- **A run that began to compensate never goes forward again.** The move sets `flow_runs.undoing`, and it is never cleared. An incident met while
+- **A run that began to compensate never goes forward again.** The action sets `flow_runs.undoing`, and it is never cleared. An incident met while
   compensating and before the plan is made (the driver failed, an operation was removed) is mended by `retry`, which sets `compensating` again, on
   the same try, and the compensation goes on from the rows; `retry` is refused once the plan is made (above).
 - **From a run that waits** the wait becomes `cancelled` in the action's transaction, and the plan holds the steps before it.
