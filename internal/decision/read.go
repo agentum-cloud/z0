@@ -111,13 +111,11 @@ func (o *obj) done() {
 	}
 }
 
-// str reads a string of min..max characters; a missing required member is a fault.
-func (o *obj) str(name string, required bool, min, max int) string {
+// str reads a required string of min..max characters; a missing member is a fault.
+func (o *obj) str(name string, min, max int) string {
 	v, p, ok := o.get(name)
 	if !ok {
-		if required {
-			o.f.add(p, FaultRequired, "%q is required", name)
-		}
+		o.f.add(p, FaultRequired, "%q is required", name)
 		return ""
 	}
 	if v.Kind != condition.StringValue {
@@ -132,7 +130,7 @@ func (o *obj) str(name string, required bool, min, max int) string {
 
 // enum reads a required string that is one of values.
 func (o *obj) enum(name string, values ...string) string {
-	s := o.str(name, true, 0, 64)
+	s := o.str(name, 0, 64)
 	if s != "" && !slices.Contains(values, s) {
 		_, p, _ := o.get(name)
 		o.f.add(p, FaultBadValue, "%q is none of %s", s, strings.Join(values, ", "))

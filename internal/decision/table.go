@@ -56,14 +56,14 @@ func readOutputs(f *faults, o *obj) (fields bool) {
 		if eo == nil {
 			continue
 		}
-		name := eo.str("name", true, 1, 63)
+		name := eo.str("name", 1, 63)
 		if i == 0 {
 			values, _ := eo.strs("values", true, 2, 8)
 			if name != "effect" || !slices.Equal(values, []string{deny, allow}) {
 				f.add(eo.ptr, FaultBadValue, form)
 			}
 		} else {
-			if name != "fields" || eo.str("type", true, 1, 8) != "list" {
+			if name != "fields" || eo.str("type", 1, 8) != "list" {
 				f.add(eo.ptr, FaultBadValue, form)
 			}
 			fields = true

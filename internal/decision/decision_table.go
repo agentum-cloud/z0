@@ -26,7 +26,7 @@ var keyRe = regexp.MustCompile(keyForm)
 
 // key reads the "key" member: a name of the form of keyRe, new among keys.
 func key(o *obj, f *faults, keys map[string]bool) string {
-	k := o.str("key", true, 1, 64)
+	k := o.str("key", 1, 64)
 	_, p, _ := o.get("key")
 	switch {
 	case k == "":
@@ -168,7 +168,7 @@ func readDecisionInputs(f *faults, o *obj, t *DecisionTable, perm bool) {
 			continue
 		}
 		eo := object(f, e, fmt.Sprintf("%s/%d", p, i))
-		name := eo.str("name", true, 1, 63)
+		name := eo.str("name", 1, 63)
 		typ := eo.enum("type", "int", "decimal", "string", "bool")
 		eo.done()
 		if perm {
@@ -204,7 +204,7 @@ func readValueOutputs(f *faults, o *obj, t *DecisionTable) {
 		if eo == nil {
 			continue
 		}
-		out := output{Name: eo.str("name", true, 1, 63)}
+		out := output{Name: eo.str("name", 1, 63)}
 		if names[out.Name] {
 			f.add(eo.ptr, condition.FaultDuplicateKey, "the output %q is declared twice", out.Name)
 		}
