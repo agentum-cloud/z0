@@ -338,7 +338,7 @@ func (c config) publicFault(rs []model.Resource) error {
 		// Under /.well-known z0 serves the RFC 9728 documents (wellKnown and what follows it: the path of the resource, /mcp): those are
 		// refused, and so is the directory itself; any other exact path there (an authorization server's jwks.json, its RFC 8414 document)
 		// is a module's to take.
-		core :=p == "/.well-known" || p == wellKnown || strings.HasPrefix(p, wellKnown+"/")
+		core := p == "/.well-known" || p == wellKnown || strings.HasPrefix(p, wellKnown+"/")
 		if !strings.HasPrefix(p, "/") || p == "/" || taken[first] || core || path.Clean(p) != p || strings.ContainsAny(p, "?#%") {
 			err = errors.Join(err, fmt.Errorf("%s: %q is not a path a module may take: it must start with /, be a clean path with no ?, # or %%, and not be / or begin with a resource or a name of z0", option, p))
 		}
