@@ -204,6 +204,7 @@ func create(resource string, body map[string]any) func(Tx) error {
 // A second WithModule of one name, a WithHandler with a module's name, a name that is no name, the flow engine's and a Need that names no
 // resource or no write are refused at assembly.
 func TestAModuleNameIsRefusedWhenItWouldBeAmbiguous(t *testing.T) {
+	t.Parallel()
 	_, o1 := WithModule("z0_mod")
 	_, o2 := WithModule("z0_mod")
 	_, bad := WithModule("Bad Name")

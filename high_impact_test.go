@@ -222,6 +222,7 @@ func TestAnAppWithNoHighImpactRowWritesNoMember(t *testing.T) {
 // TestHighImpactNamesOnlyTheDelete: any other operation, an empty list and a method of another signature refuse the start with a
 // line that says what to name.
 func TestHighImpactNamesOnlyTheDelete(t *testing.T) {
+	t.Parallel()
 	_, err := Operations([]Interface{patchHigh{}})
 	if err == nil || !strings.Contains(err.Error(), `HighImpact() names patch: only OpDelete may be declared high impact`) {
 		t.Errorf("OpPatch: %v", err)

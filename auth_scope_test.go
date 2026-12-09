@@ -47,6 +47,7 @@ func scopeVerifier(_ context.Context, tok string) (Principal, error) {
 }
 
 func TestInsufficientScopeIsAChallengeOnTheAPI(t *testing.T) {
+	t.Parallel()
 	f := newAuth(t, scopeVerifier, []Interface{Ledger{}})
 	req := httptest.NewRequest("POST", "/ledgers", strings.NewReader(`{"text":"x"}`))
 	req.Host = "localhost"
@@ -97,6 +98,7 @@ func (h *stepUpHandler) Authorize(_ context.Context, _ *http.Request, res *http.
 // MCP authorization, index-36: a tool call refused for scopes answers HTTP 403 with the challenge of /mcp, the client steps up and
 // sends the call again, and that writes once: a refusal writes nothing and is not kept as the answer of the Idempotency-Key.
 func TestAScopeRefusalOnMCPIsA403TheClientStepsUpFrom(t *testing.T) {
+	t.Parallel()
 	f := newAuth(t, scopeVerifier, []Interface{Ledger{}})
 	ts := httptest.NewServer(f.app)
 	t.Cleanup(ts.Close)
@@ -145,6 +147,7 @@ func refusedRun(t *testing.T, cs *mcp.ClientSession, args map[string]any) (got t
 
 // Without an OAuth handler the refused call is a JSON-RPC error that holds the problem, and the connection lives.
 func TestAScopeRefusalOnMCPIsAJSONRPCErrorAndTheSessionLives(t *testing.T) {
+	t.Parallel()
 	f := newAuth(t, scopeVerifier, []Interface{Ledger{}})
 	ts := httptest.NewServer(f.app)
 	t.Cleanup(ts.Close)

@@ -26,6 +26,7 @@ func cloudEvent(t *testing.T, e Event) map[string]any {
 
 // TestAnEventIsACloudEvent: every member of the JSON format of CloudEvents 1.0, the empty ones of data left out and Attempt never in.
 func TestAnEventIsACloudEvent(t *testing.T) {
+	t.Parallel()
 	at := time.Date(2026, 12, 4, 9, 30, 0, 5000, time.FixedZone("", 7*3600))
 	full := Event{ID: "i", Resource: "refund_request", RecordID: "r", Op: OpPatch, Version: 2, Actor: "ann", At: at,
 		Move: "approve", RequestID: "q", InternalBy: "h", Tags: []string{"b", "a", "b"}, Attempt: 3}

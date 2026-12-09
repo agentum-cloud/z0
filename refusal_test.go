@@ -21,6 +21,7 @@ func (StaleSeal) Hook() Hook {
 }
 
 func TestAHookAnswersStaleRecord(t *testing.T) {
+	t.Parallel()
 	a, err := New([]Interface{StaleSeal{}}, append(allowAllSeed([]Interface{StaleSeal{}}), InMemory())...)
 	if err != nil {
 		t.Fatal(err)
@@ -52,6 +53,7 @@ func (StaleParcel) Hook() Hook {
 
 // A stale refusal is a refusal of the hook: on a record the actor cannot get it answers 404, and its text is cut.
 func TestAStaleRecordIsHiddenAndCapped(t *testing.T) {
+	t.Parallel()
 	actor := "ann"
 	a, err := New([]Interface{StaleParcel{}}, append(allowAllSeed([]Interface{StaleParcel{}}), InMemory())...)
 	if err != nil {

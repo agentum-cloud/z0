@@ -230,6 +230,7 @@ func TestTwoHandlersWithOneKeyEachWriteOnce(t *testing.T) {
 // A client whose actor, from the app's own authenticator, is exactly the owner the engine's keys are kept under can neither read (replay), nor
 // learn of (a 422 for another body), nor poison (a key that blocks the engine's write) the engine's keys.
 func TestAClientActorCannotBeTheOwnerOfTheEnginesKeys(t *testing.T) {
+	t.Parallel()
 	const evil = "\x1fz0:internal:h:" // the engine of the handler h, with no actor
 	verify := func(_ context.Context, tok string) (Principal, error) {
 		switch tok {
@@ -342,6 +343,7 @@ func TestASignedInClientNeverMakesARequestInternal(t *testing.T) {
 // The trail: the outbox row of an Internal write names the handler whose api made it, and that of any other write names none, so an audit
 // can tell the engine's own rows from a service's.
 func TestTheOutboxRowOfAnInternalWriteNamesTheHandler(t *testing.T) {
+	t.Parallel()
 	type row struct{ resource, by string }
 	var mu sync.Mutex
 	var rows []row

@@ -75,6 +75,7 @@ var maskNames = []string{"title", "note", "mailing_id", "created_by", "updated_b
 // A get shows the union of the fields of the allow rows true on the record (draft §6): readers gives title only; on a record titled open,
 // open-notes adds note and the edge. A masked field is absent from the body, never null.
 func TestMaskGet(t *testing.T) {
+	t.Parallel()
 	f := maskApp(t, personCreates, memoReaders, openNotes)
 	closed, open := f.newNotice(t, "closed"), f.newNotice(t, "open")
 	for id, want := range map[string]map[string]bool{
@@ -95,6 +96,7 @@ func TestMaskGet(t *testing.T) {
 
 // A list shows of each record exactly what a get of it shows.
 func TestMaskListIsGet(t *testing.T) {
+	t.Parallel()
 	f := maskApp(t, personCreates, memoReaders, openNotes)
 	f.newNotice(t, "closed")
 	f.newNotice(t, "open")
@@ -125,6 +127,7 @@ func TestMaskListIsGet(t *testing.T) {
 
 // A masked edge expands nothing; the same edge where it is shown expands its target.
 func TestMaskExpand(t *testing.T) {
+	t.Parallel()
 	f := maskApp(t, personCreates, memoReaders, openNotes)
 	closed, open := f.newNotice(t, "closed"), f.newNotice(t, "open")
 	for id, want := range map[string]bool{closed: false, open: true} {
@@ -137,6 +140,7 @@ func TestMaskExpand(t *testing.T) {
 
 // A visitor admitted by a row that lists fields sees the stamps only when the row names them.
 func TestMaskVisitorStamps(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		fields string
 		want   bool
@@ -157,6 +161,7 @@ func TestMaskVisitorStamps(t *testing.T) {
 
 // The answer of a write shows what a get of the record shows: the create's answer of a memo has no note unless a get rule gives it.
 func TestMaskWriteAnswer(t *testing.T) {
+	t.Parallel()
 	f := maskApp(t, personCreates, memoReaders)
 	w := f.send(t, "/notices", `{"title":"closed","note":"secret"}`, bearerOf("person")...)
 	if got := fieldsOf(t, w.Body.Bytes(), "title", "note"); w.Code != 201 || !got["title"] || got["note"] {
@@ -167,6 +172,7 @@ func TestMaskWriteAnswer(t *testing.T) {
 // The controls of a get are probed on the masked record, as a list's: a row that offers the update on a hidden note must not tell the
 // note by its control. The note is "secret" on both records; it is shown on the open one only, so only that one offers the update.
 func TestMaskGetControlsReadTheMaskedRecord(t *testing.T) {
+	t.Parallel()
 	edits := `{"key":"secret-edits","when":{"all":[{"field":"$request.action","in":["update","patch"]},{"field":"note","eq":"secret"}]},"then":{"effect":"allow"}}`
 	f := maskApp(t, personCreates, memoReaders, openNotes, edits)
 	closed, open := f.newNotice(t, "closed"), f.newNotice(t, "open")
@@ -198,6 +204,7 @@ const q4 = `{"key":"redacted-needs-reveal","when":{"all":[{"field":"$request.act
 // The answer of an update of a Redacted record to a token without settings:reveal has no value: the record is outside its get scope
 // (verdict-157-lean #1).
 func TestMaskUpdateAnswerOfARedactedRecord(t *testing.T) {
+	t.Parallel()
 	rows := []string{q4, `{"key":"person-writes","when":{"all":[{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}`}
 	seed := `[{"name":"keyrings","resource":"keyring","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},` +
 		`{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[` + strings.Join(rows, ",") + `]}}]`

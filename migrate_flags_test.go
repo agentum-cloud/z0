@@ -74,6 +74,7 @@ func TestTheMigrateDirIsZ0MigrationsFromTheWorkingDirectory(t *testing.T) {
 // TestTheScratchDatabaseIsZ0DevDatabaseURLAlone: migrate diff, lint and check read Z0_DEV_DATABASE_URL and no other variable
 // (never DATABASE_URL: they wipe the database); without it they exit 2 with a message that names it. hash needs none.
 func TestTheScratchDatabaseIsZ0DevDatabaseURLAlone(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	env := envOf("DATABASE_URL", "postgres://prod.invalid/app", "Z0_TEST_PG", "postgres://prod.invalid/app")
 	for _, args := range [][]string{{"migrate", "diff", "-dir", dir, "x"}, {"migrate", "lint", "-dir", dir}, {"migrate", "check", "-dir", dir}} {

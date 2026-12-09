@@ -86,8 +86,10 @@ func writerServer(t *testing.T, pg bool, schemas ...Interface) string {
 // A submit writes its two ledger lines in the transaction of the submit: both are there after it, and the answer is the invoice as a
 // GET shows it. A line the hook of the ledger refuses fails the submit with that text: the invoice stays a draft and no line is kept.
 func TestAHookWritesThroughTheWriterAtomically(t *testing.T) {
+	t.Parallel()
 	for _, pg := range []bool{false, true} {
 		t.Run(map[bool]string{false: "memory", true: "postgres"}[pg], func(t *testing.T) {
+			t.Parallel()
 			url := writerServer(t, pg, Voucher{}, VoucherLine{})
 			lines := func() int {
 				_, _, b := saleCall(t, "GET", url+"/voucher_lines", "", "")
@@ -117,6 +119,7 @@ func TestAHookWritesThroughTheWriterAtomically(t *testing.T) {
 // An agent runs the submit by its control: the lines of the hook are written in the same call, and a line the ledger refuses is the
 // 422 of the run, with no line kept.
 func TestAnAgentSubmitsThroughMCPAndTheHookWritesItsLines(t *testing.T) {
+	t.Parallel()
 	url := writerServer(t, false, Voucher{}, VoucherLine{})
 	cs := mcpSession(t, url+"/mcp")
 	for _, c := range []struct{ memo, want string }{{"", `"status":200`}, {"bad", `"status":422`}} {
@@ -253,6 +256,7 @@ func eachStore(t *testing.T, f func(t *testing.T, url string)) {
 
 // A raw PATCH that makes the edge is the move for the Hook as it is for the Rule: the submit writes its two lines.
 func TestARawPatchOfAnEdgeRunsTheHookOfTheMove(t *testing.T) {
+	t.Parallel()
 	eachStore(t, func(t *testing.T, url string) {
 		_, tag, b := saleCall(t, "POST", url+"/vouchers", "", `{}`)
 		id := idOf(t, b)
@@ -267,6 +271,7 @@ func TestARawPatchOfAnEdgeRunsTheHookOfTheMove(t *testing.T) {
 
 // An inner Patch along an edge runs the Hook of the target with that move, as a client's patch does.
 func TestAnInnerPatchOfAnEdgeRunsTheHookOfTheMove(t *testing.T) {
+	t.Parallel()
 	eachStore(t, func(t *testing.T, url string) {
 		_, _, b := saleCall(t, "POST", url+"/vouchers", "", `{}`)
 		id := idOf(t, b)
@@ -285,6 +290,7 @@ func TestAnInnerPatchOfAnEdgeRunsTheHookOfTheMove(t *testing.T) {
 // An inner write that Strict refuses answers 422 hook_refused, not the 400 a client's would, and writes nothing; so does an invalid
 // body whose error the hook swallowed.
 func TestAnInnerRefusalOfTheMovesIsA422(t *testing.T) {
+	t.Parallel()
 	eachStore(t, func(t *testing.T, url string) {
 		for _, mode := range []string{"strict", "swallow"} {
 			c, _, b := saleCall(t, "POST", url+"/drivers", "", `{"mode":"`+mode+`"}`)
@@ -300,6 +306,7 @@ func TestAnInnerRefusalOfTheMovesIsA422(t *testing.T) {
 
 // The numbers of a Writer body may be of any Go kind: they are stored as the same JSON numbers would be.
 func TestAWriterBodyTakesGoNumbers(t *testing.T) {
+	t.Parallel()
 	eachStore(t, func(t *testing.T, url string) {
 		if c, _, b := saleCall(t, "POST", url+"/drivers", "", `{"mode":"numbers"}`); c != 201 {
 			t.Fatalf("numbers: %d %s", c, b)
@@ -318,6 +325,7 @@ func TestAWriterBodyTakesGoNumbers(t *testing.T) {
 
 // The Writer used from goroutines does not race (run with -race), and every call is kept.
 func TestTheWriterIsSafeFromGoroutines(t *testing.T) {
+	t.Parallel()
 	eachStore(t, func(t *testing.T, url string) {
 		if c, _, b := saleCall(t, "POST", url+"/drivers", "", `{"mode":"goroutines"}`); c != 201 {
 			t.Fatalf("goroutines: %d %s", c, b)
@@ -573,6 +581,7 @@ func ticks(t *testing.T, u string) int {
 // A hook that writes its own resource: four levels below the client's write pass, the fifth is refused, and a hook that does it on
 // every call commits nothing.
 func TestTheWritesOfHooksNestFourDeepAndNoMore(t *testing.T) {
+	t.Parallel()
 	onEachStoreAs(t, probeSchemas, func(t *testing.T, u string, _ model.Store, _ string) {
 		as(t, u, "ann", "POST", "/probes", `{"mode":"chain","n":4}`, 201)
 		if got := strings.Count(as(t, u, "ann", "GET", "/probes", "", 200), `"mode"`); got != 5 {
@@ -590,6 +599,7 @@ func TestTheWritesOfHooksNestFourDeepAndNoMore(t *testing.T) {
 
 // At most 1,000 writes for one client write, all levels together; the 1,001st refuses the whole write.
 func TestAClientWriteAsksForAThousandWritesAndNoMore(t *testing.T) {
+	t.Parallel()
 	onEachStoreAs(t, probeSchemas, func(t *testing.T, u string, _ model.Store, _ string) {
 		as(t, u, "ann", "POST", "/probes", `{"mode":"fan","n":1001}`, 422)
 		if got := ticks(t, u); got != 0 {
@@ -647,6 +657,7 @@ func TestTheWriterOfAnythingButAWritingHookAnswersErrNoWriter(t *testing.T) {
 
 // Update, Patch, Delete and Restore of a hook reach the record through the operations of a client; an absent record is a 404 for the whole write.
 func TestAHookUpdatesPatchesDeletesAndRestoresThroughTheWriter(t *testing.T) {
+	t.Parallel()
 	onEachStoreAs(t, probeSchemas, func(t *testing.T, u string, _ model.Store, _ string) {
 		tick := func() string { return partID(t, as(t, u, "ann", "POST", "/ticks", `{"note":"o"}`, 201)) }
 		probe := func(mode, target string, want int) string {
@@ -673,6 +684,7 @@ func TestAHookUpdatesPatchesDeletesAndRestoresThroughTheWriter(t *testing.T) {
 
 // An idempotent replay runs no hook: the lines are written once. A /batch that fails rolls back the lines of its first item.
 func TestAReplayAndARefusedBatchWriteNoLines(t *testing.T) {
+	t.Parallel()
 	onEachStoreAs(t, probeSchemas, func(t *testing.T, u string, _ model.Store, _ string) {
 		first := as(t, u, "ann", "POST", "/probes", `{"mode":"fan","n":2}`, 201, "Idempotency-Key", "k1")
 		again := as(t, u, "ann", "POST", "/probes", `{"mode":"fan","n":2}`, 201, "Idempotency-Key", "k1")
@@ -693,6 +705,7 @@ func TestAReplayAndARefusedBatchWriteNoLines(t *testing.T) {
 
 // The inner write has the writers set of a client's write: the person and the agent they acted through, apart.
 func TestTheInnerWriteKeepsThePersonAndTheAgentApart(t *testing.T) {
+	t.Parallel()
 	onEachStoreAs(t, probeSchemas, func(t *testing.T, u string, store model.Store, _ string) {
 		as(t, u, "ann", "POST", "/probes", `{"mode":"fan","n":1}`, 201, "X-Via", "bot")
 		ws := model.WritersOf(storedRows(t, store, "tick")[0])
@@ -727,6 +740,7 @@ func (SlipLine) Edges() []Edge   { return []Edge{To("slip", Slip{})} }
 // The token of a clerk holds the scope of the slip and not that of its line: the submit is refused with the scope it lacks, as the
 // line alone would be, and nothing is written.
 func TestAnInnerWriteNeedsTheScopeOfItsOwnResource(t *testing.T) {
+	t.Parallel()
 	v := func(_ context.Context, tok string) (Principal, error) {
 		scopes := []string{"slips:create", "slips:read", "slips:submit"}
 		if tok == "full" {
@@ -784,6 +798,7 @@ func (CartonItem) Edges() []Edge   { return []Edge{To("carton", Carton{}).Part()
 
 // An inner write of a part bumps the carton after the move was stored: the answer is the carton as a GET shows it, ETag included.
 func TestTheAnswerHoldsTheVersionAnInnerPartWriteBumped(t *testing.T) {
+	t.Parallel()
 	onEachStoreAs(t, []Interface{Carton{}, CartonItem{}}, func(t *testing.T, u string, _ model.Store, _ string) {
 		id := partID(t, as(t, u, "ann", "POST", "/cartons", `{}`, 201))
 		_, tag, body := saleCall(t, "POST", u+"/cartons/"+id+"/seal", `"1"`, "")
@@ -836,6 +851,7 @@ func TestEveryInnerWriteHasItsEventWithTheRequestOfTheOuter(t *testing.T) {
 // A tick written at one level and again below it, 600 and 600 ticks at two levels, and one id in two spellings are refused on the
 // chain of the client's write, not on the chain of each level.
 func TestTheChainAndTheCountAreOneForAllTheLevelsAndSpellings(t *testing.T) {
+	t.Parallel()
 	onEachStoreAs(t, probeSchemas, func(t *testing.T, u string, _ model.Store, _ string) {
 		for _, c := range []struct{ body, text string }{
 			{`{"mode":"dup"}`, "already wrote"}, {`{"mode":"fan2","n":600}`, "too many"}, {`{"mode":"case","target":"` + fixedID + `"}`, "already wrote"},
@@ -852,6 +868,7 @@ func TestTheChainAndTheCountAreOneForAllTheLevelsAndSpellings(t *testing.T) {
 
 // A hook that changes its maps after it called the Writer changes nothing of the writes it asked for.
 func TestTheWriteIsTheOneTheHookAskedForWhateverItDoesToItsMapsAfter(t *testing.T) {
+	t.Parallel()
 	onEachStoreAs(t, probeSchemas, func(t *testing.T, u string, _ model.Store, _ string) {
 		target := partID(t, as(t, u, "ann", "POST", "/ticks", `{"note":"o"}`, 201))
 		other := partID(t, as(t, u, "ann", "POST", "/ticks", `{"note":"o"}`, 201))
@@ -888,6 +905,7 @@ func (Latch) Hook() Hook {
 
 // The move the route asks for is the outer's: an inner patch of another record is judged as a patch, not as that move.
 func TestTheInnerPatchIsNotJudgedAsTheMoveOfTheOuter(t *testing.T) {
+	t.Parallel()
 	onEachStoreAs(t, []Interface{Latch{}, Tick{}}, func(t *testing.T, u string, _ model.Store, _ string) {
 		tick := partID(t, as(t, u, "ann", "POST", "/ticks", `{"note":"o"}`, 201))
 		id := partID(t, as(t, u, "ann", "POST", "/latches", `{"target":"`+tick+`"}`, 201))
@@ -900,6 +918,7 @@ func TestTheInnerPatchIsNotJudgedAsTheMoveOfTheOuter(t *testing.T) {
 
 // The id Create answers is the id of the record it stores: a leaf that hangs from it is accepted.
 func TestTheIdCreateAnswersIsTheIdOfTheStoredRecord(t *testing.T) {
+	t.Parallel()
 	onEachStoreAs(t, probeSchemas, func(t *testing.T, u string, _ model.Store, _ string) {
 		as(t, u, "ann", "POST", "/probes", `{"mode":"ret"}`, 201)
 		if got := strings.Count(as(t, u, "ann", "GET", "/leafs", "", 200), `"tick_id"`); got != 1 {
@@ -910,6 +929,7 @@ func TestTheIdCreateAnswersIsTheIdOfTheStoredRecord(t *testing.T) {
 
 // An inner restore runs the queue of the write that asked for it, not its own: the write after it in that queue is made once.
 func TestAnInnerRestoreLeavesTheRestOfTheQueueToItsOwn(t *testing.T) {
+	t.Parallel()
 	onEachStoreAs(t, probeSchemas, func(t *testing.T, u string, _ model.Store, _ string) {
 		target := partID(t, as(t, u, "ann", "POST", "/ticks", `{"note":"o"}`, 201))
 		as(t, u, "ann", "DELETE", "/ticks/"+target, "", 204, "If-Match", `"1"`)

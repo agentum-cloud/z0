@@ -15,6 +15,7 @@ import (
 
 // The timeout of a list is a setting of core, listed with the app's own, Live, bounded, and what the PostgreSQL store reads in every read.
 func TestTheListTimeoutIsALiveSettingOfCore(t *testing.T) {
+	t.Parallel()
 	_, ts := memoryApp(t, []Interface{Tuned{}}, WithSettings(sMax))
 	_, b := send(t, "GET", ts.URL+"/openapi.json", "", "")
 	var doc struct {
@@ -34,6 +35,7 @@ func TestTheListTimeoutIsALiveSettingOfCore(t *testing.T) {
 }
 
 func TestThePostgreSQLStoreReadsTheListTimeoutOfTheRequest(t *testing.T) {
+	t.Parallel()
 	url := scratch(t)
 	rs, err := resources([]Interface{Tuned{}})
 	if err != nil {
@@ -66,6 +68,7 @@ func TestThePostgreSQLStoreReadsTheListTimeoutOfTheRequest(t *testing.T) {
 
 // An app that registers no setting has no snapshot to read, and every read of its PostgreSQL store still has the timeout of 5 s.
 func TestAnAppWithNoSettingsReadsWithTheDefaultTimeout(t *testing.T) {
+	t.Parallel()
 	url := scratch(t)
 	rs, err := resources([]Interface{Tuned{}})
 	if err != nil {
@@ -92,6 +95,7 @@ func TestAnAppWithNoSettingsReadsWithTheDefaultTimeout(t *testing.T) {
 
 // K of a path is a setting of core: not Live, high impact, bounded, and what both stores read in every walk.
 func TestThePathDepthIsASettingOfCore(t *testing.T) {
+	t.Parallel()
 	_, ts := memoryApp(t, []Interface{Tuned{}}, WithSettings(sMax))
 	_, b := send(t, "GET", ts.URL+"/openapi.json", "", "")
 	var doc struct {
@@ -112,6 +116,7 @@ func TestThePathDepthIsASettingOfCore(t *testing.T) {
 }
 
 func TestTheStoresReadThePathDepthOfTheRequest(t *testing.T) {
+	t.Parallel()
 	a, err := newEnv(envOf("Z0_STORE", "memory"), []Interface{Tuned{}}, append(allowAllSeed([]Interface{Tuned{}}), WithSettings(sMax), withSource(map[string]string{"z0.policy.path_depth": "3"}))...)
 	if err != nil {
 		t.Fatal(err)
@@ -127,6 +132,7 @@ func TestTheStoresReadThePathDepthOfTheRequest(t *testing.T) {
 
 // Core registers its settings whether or not the app registers its own: an app with none still reads K from its source.
 func TestTheSettingsOfCoreNeedNoSettingOfTheApp(t *testing.T) {
+	t.Parallel()
 	a, err := newEnv(envOf("Z0_STORE", "memory"), []Interface{Tuned{}}, append(allowAllSeed([]Interface{Tuned{}}), withSource(map[string]string{"z0.policy.path_depth": "3"}))...)
 	if err != nil {
 		t.Fatal(err)

@@ -35,8 +35,10 @@ var anyValue = regexp.MustCompile(`[pw]_[A-Za-z0-9_-]{43}`)
 // refused, the answer holds the value of no key, and the inner key is not made. Without the strip the inner create would succeed and put its
 // value into the answer of the activate.
 func TestAWriterCreateInsideAnActivateNeverFillsItsAnswer(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []string{"memory", "postgres"} {
 		t.Run(backend, func(t *testing.T) {
+			t.Parallel()
 			u, store := appOver(t, backend, digestActor, Key{}, ActivateWriter{})
 			_, body := send(t, "POST", u+"/activate_writers", `{"name":"mine"}`, "", asHeader("agent", "bot", "")...)
 			id, _ := decode(t, body)["id"].(string)
@@ -70,6 +72,7 @@ func (LooseStatusKey) Moves() []Move {
 // Go-must: a service whose Digest resource declares the activate move on a status that is not Strict does not start: the exit is 1 and the
 // message names the field and says Strict (a PATCH of such a status would make a key active with no value).
 func TestAStatusThatIsNotStrictDoesNotAssemble(t *testing.T) {
+	t.Parallel()
 	if _, err := resources([]Interface{LooseStatusKey{}}); err == nil || !strings.Contains(err.Error(), "Strict") || !strings.Contains(err.Error(), `"status"`) {
 		t.Errorf("assembling a non-Strict status: %v, want a refusal that names the field and says Strict", err)
 	}

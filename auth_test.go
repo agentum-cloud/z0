@@ -154,6 +154,7 @@ func (f *authFixture) do(method, target string, hdr ...string) *httptest.Respons
 func bearerOf(tok string) []string { return []string{"Authorization", "Bearer " + tok} }
 
 func TestAuthPublicPathsAreExactAndAskNoOne(t *testing.T) {
+	t.Parallel()
 	f := newAuth(t, nil, []Interface{Order{}})
 	for _, c := range []struct {
 		method, path string
@@ -195,6 +196,7 @@ func TestAuthPublicPathsAreExactAndAskNoOne(t *testing.T) {
 }
 
 func TestAuthTheHeaderMatrix(t *testing.T) {
+	t.Parallel()
 	f := newAuth(t, nil, []Interface{Order{}})
 	long := strings.Repeat("a", 8192)
 	for _, c := range []struct {
@@ -257,6 +259,7 @@ func TestAuthTheHeaderMatrix(t *testing.T) {
 }
 
 func TestAuthTheAnswersAreProblemsThatNoCacheKeeps(t *testing.T) {
+	t.Parallel()
 	f := newAuth(t, nil, []Interface{Order{}})
 	for _, c := range []struct {
 		hdr  []string
@@ -299,6 +302,7 @@ func TestAuthTheAnswersAreProblemsThatNoCacheKeeps(t *testing.T) {
 }
 
 func TestAuthTheAudienceIsThePathsOwn(t *testing.T) {
+	t.Parallel()
 	f := newAuth(t, nil, []Interface{Order{}})
 	for _, c := range []struct {
 		tok, path string
@@ -323,6 +327,7 @@ func TestAuthTheAudienceIsThePathsOwn(t *testing.T) {
 }
 
 func TestAuthTheVerifierCannotLetARequestThroughByFailing(t *testing.T) {
+	t.Parallel()
 	f := newAuth(t, nil, []Interface{Order{}})
 	f.app.timeout = 100 * time.Millisecond
 	for _, tok := range []string{"down", "panic", "wait", "noactor", "badactor", "nulactor", "wrapped", "nope"} {
@@ -387,6 +392,7 @@ func TestAuthTheTokenIsInNoLogLineAndNoAnswer(t *testing.T) {
 }
 
 func TestAuthTheHandlerSeesTheActorThePrincipalAndNoAuthorization(t *testing.T) {
+	t.Parallel()
 	f := newAuth(t, nil, []Interface{Order{}})
 	w := f.do("GET", "/echo", "Authorization", "Bearer rest", "X-Keep", "1", "Cookie", "a=b")
 	if w.Code != 200 || strings.Contains(strings.ToLower(w.Body.String()), "authorization") || !strings.Contains(w.Body.String(), `"X-Keep":["1"]`) {
@@ -407,6 +413,7 @@ func TestAuthTheHandlerSeesTheActorThePrincipalAndNoAuthorization(t *testing.T) 
 }
 
 func TestAuthTheMetadataComesFromTheResourceNotTheHost(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ resource, base string }{{authRes, ""}, {authRes + "/api", "/api"}} {
 		f := newAuthAt(t, c.resource, nil, []Interface{Order{}})
 		for suffix, want := range map[string]string{"": c.resource, "/mcp": c.resource + "/mcp"} {
@@ -465,6 +472,7 @@ func TestAuthTheMetadataComesFromTheResourceNotTheHost(t *testing.T) {
 }
 
 func TestAuthNewRefusesWhatIsNotRight(t *testing.T) {
+	t.Parallel()
 	ok := func(context.Context, string) (Principal, error) { return Principal{}, nil }
 	idp := "https://idp.example.com"
 	for _, c := range []struct {
@@ -516,6 +524,7 @@ func TestAuthNewRefusesWhatIsNotRight(t *testing.T) {
 }
 
 func TestAuthWithAPolicyWarnsNothing(t *testing.T) {
+	t.Parallel()
 	var e syncBuffer
 	ok := func(context.Context, string) (Principal, error) { return Principal{}, nil }
 	a, err := newApp(context.Background(), resourcesOf(t, Memo{}), envOf("Z0_STORE", "memory"), &e,
@@ -557,6 +566,7 @@ func mcpWithToken(ts *httptest.Server, token string) (*mcp.ClientSession, error)
 }
 
 func TestAuthMCPCarriesTheCallersActorAndPrincipalToTheRules(t *testing.T) {
+	t.Parallel()
 	f := newAuth(t, nil, []Interface{Memo{}})
 	ts := httptest.NewServer(f.app)
 	t.Cleanup(ts.Close)
@@ -608,6 +618,7 @@ func TestAuthMCPCarriesTheCallersActorAndPrincipalToTheRules(t *testing.T) {
 
 // MCP keeps no session: the principal of every request is the one of its own token, never one kept from an earlier request.
 func TestAuthMCPIsStatelessSoNoSessionOutlivesAToken(t *testing.T) {
+	t.Parallel()
 	f := newAuth(t, nil, []Interface{Memo{}})
 	ts := httptest.NewServer(f.app)
 	t.Cleanup(ts.Close)
@@ -657,6 +668,7 @@ func authStdio(t *testing.T, in string, env []string, opts ...Option) (out, errs
 }
 
 func TestAuthStdioVerifiesZ0TokenOnceAndActsAsItsActor(t *testing.T) {
+	t.Parallel()
 	in := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}` + "\n" +
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n" +
 		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"run","arguments":{"href":"/memos","control":"create","input":{"text":"hi"}}}}` + "\n"
@@ -694,6 +706,7 @@ func TestAuthStdioVerifiesZ0TokenOnceAndActsAsItsActor(t *testing.T) {
 }
 
 func TestAuthConcurrentRequests(t *testing.T) {
+	t.Parallel()
 	f := newAuth(t, nil, []Interface{Order{}})
 	var wg sync.WaitGroup
 	for i := range 40 {
@@ -717,6 +730,7 @@ func TestAuthConcurrentRequests(t *testing.T) {
 
 // The verifier of WithAuth runs app code before any handler: it reads the stored value of a setting, over HTTP and over stdio.
 func TestTheTokenVerifierReadsTheSnapshotOfTheApp(t *testing.T) {
+	t.Parallel()
 	var got atomic.Int32
 	base := verifier(&atomic.Int32{})
 	v := func(ctx context.Context, tok string) (Principal, error) {
@@ -742,6 +756,7 @@ func TestTheTokenVerifierReadsTheSnapshotOfTheApp(t *testing.T) {
 // TestAuthRefusesTheSeparatorOfAChain: a verifier that gives an actor or a Via holding the separator of a chain is a 500, never a longer chain: no
 // token adds an id to the accounts a request acts through.
 func TestAuthRefusesTheSeparatorOfAChain(t *testing.T) {
+	t.Parallel()
 	for _, p := range []Principal{{Actor: "ann", Via: "bot" + model.ViaSep + "admin"}, {Actor: "ann" + model.ViaSep + "admin"}} {
 		f := newAuth(t, func(context.Context, string) (Principal, error) {
 			p.Kind, p.Audience = KindPerson, []string{authRes}

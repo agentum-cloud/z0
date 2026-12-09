@@ -68,6 +68,7 @@ func jsonApp(t *testing.T) (do func(method, path, body string) (int, string)) {
 }
 
 func TestAJSONFieldKeepsItsValueExactlyAndSorted(t *testing.T) {
+	t.Parallel()
 	do := jsonApp(t)
 	c, b := do("POST", "/sheets", `{"name":"a","data":{"z":[1e2,12.50,-0,1234567890123456789012345678901234567890],"a":{"y":true,"b":null,"x":"é<"}}}`)
 	if c != 201 || !strings.Contains(b, `"data":{"a":{"b":null,"x":"é\u003c","y":true},"z":[100,12.50,0,1234567890123456789012345678901234567890]}`) {
@@ -84,6 +85,7 @@ func TestAJSONFieldKeepsItsValueExactlyAndSorted(t *testing.T) {
 }
 
 func TestAJSONFieldRefusesWhatIsNotOneValue(t *testing.T) {
+	t.Parallel()
 	do := jsonApp(t)
 	c, b := do("POST", "/sheets", `{"name":"d","data":{"a":{"b":1,"b":2}}}`)
 	if c != 400 || !strings.Contains(b, `"invalid_body"`) || !strings.Contains(b, "/data/a") {
@@ -107,6 +109,7 @@ func TestAJSONFieldRefusesWhatIsNotOneValue(t *testing.T) {
 }
 
 func TestAHookPointsAtTheMemberItRefuses(t *testing.T) {
+	t.Parallel()
 	do := jsonApp(t)
 	body := func(name string) string {
 		return `{"name":"` + name + `","data":{"items":[{},{},{"qty":0},{},{},{"sku":""}]}}`
@@ -133,6 +136,7 @@ func TestAHookPointsAtTheMemberItRefuses(t *testing.T) {
 
 // Through the MCP run tool a JSON value keeps its digits, and a repeated member name inside it is refused as on REST.
 func TestAJSONFieldThroughMCP(t *testing.T) {
+	t.Parallel()
 	a, err := New([]Interface{Sheet{}}, append(allowAllSeed([]Interface{Sheet{}}), InMemory(), withOpenRules())...)
 	if err != nil {
 		t.Fatal(err)
@@ -195,6 +199,7 @@ type jsonBad struct{ Schema }
 func (jsonBad) Fields() []Field { return []Field{jsonBadField} }
 
 func TestAHooksFieldErrorsAreCutBeforeTheClientSeesThem(t *testing.T) {
+	t.Parallel()
 	do := jsonApp(t)
 	c, b := do("POST", "/sheets", `{"name":"huge","data":{}}`)
 	if c != 422 || len(b) > 20*(64+512+200)+1000 || strings.Count(b, `"field":"/data"`) != 20 || !strings.Contains(b, "…") {

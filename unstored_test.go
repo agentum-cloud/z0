@@ -32,6 +32,7 @@ func lobbySeed(rows ...string) []byte {
 // An Unstored resource has no table in the DDL, no route, no OpenAPI path, no link of the entry (so /mcp, which reads the entry,
 // cannot reach it), and no operation in the catalogue, whose vocabulary still names it.
 func TestUnstoredHasNoTableNoRouteNoPath(t *testing.T) {
+	t.Parallel()
 	code, ddl, e := do(t, envOf("Z0_STORE", "memory"), []Interface{Lobby{}, Mailing{}}, "ddl")
 	if code != 0 || strings.Contains(ddl, `"lobbies"`) || !strings.Contains(ddl, `"mailings"`) {
 		t.Errorf("ddl: exit %d, %s\n%s", code, e, ddl)
@@ -115,6 +116,7 @@ func (Stay) Edges() []Edge   { return []Edge{To("lobby", Lobby{})} }
 // New refuses an Unstored resource that is an edge's target or declares an edge, a file, Writers or moves: one fault each,
 // naming all it declares.
 func TestUnstoredRefusesWhatNeedsATable(t *testing.T) {
+	t.Parallel()
 	_, err := New([]Interface{Kiosk{}, Mailing{}}, InMemory())
 	if err == nil || strings.Count(err.Error(), "Unstored") != 1 {
 		t.Fatalf("a kiosk: %v", err)
@@ -131,6 +133,7 @@ func TestUnstoredRefusesWhatNeedsATable(t *testing.T) {
 
 // A permission table judges an Unstored resource through z0.Allowed; with no table in force it is closed.
 func TestUnstoredIsJudgedByItsTable(t *testing.T) {
+	t.Parallel()
 	ask := Request{Resource: "lobby", Op: OpCreate, New: map[string]any{"title": "x"}}
 	ann := Principal{Actor: "ann", Kind: KindPerson}
 	for name, opts := range map[string][]Option{"a row": {WithSeed(lobbySeed(anyoneCreates))}, "no table": {WithDecisionTables(nil)}} {
@@ -149,6 +152,7 @@ func TestUnstoredIsJudgedByItsTable(t *testing.T) {
 // On PostgreSQL the app starts on the tables of its DDL, which hold none for an Unstored resource, and z0.Allowed refuses it with no
 // table in force.
 func TestUnstoredStartsWithNoTableOnPostgreSQL(t *testing.T) {
+	t.Parallel()
 	u := scratch(t)
 	code, ddl, _ := do(t, envOf(), []Interface{Lobby{}, Mailing{}}, "ddl")
 	if code != 0 {
@@ -177,6 +181,7 @@ func TestUnstoredStartsWithNoTableOnPostgreSQL(t *testing.T) {
 // WriteStepUp is the 401 of RFC 9470 section 3: the challenge and the problem carry acr_values, max_age, or both, and the metadata
 // document under WithAuth.
 func TestWriteStepUp(t *testing.T) {
+	t.Parallel()
 	const mfa = "http://schemas.openid.net/pape/policies/2007/06/multi-factor"
 	for _, c := range []struct {
 		name, acr string

@@ -22,8 +22,10 @@ func (Dryling) Fields() []Field { return []Field{String("name").MaxLen(20).Defau
 // A dry run answers what the batch would: the Writer's lines are made inside it and the move answers the record as it left; the
 // rule, the hook and the unique-free checks answer as they do for a real batch; and no record, no line is there after it, on both stores.
 func TestADryRunBatchAnswersAndKeepsNothing(t *testing.T) {
+	t.Parallel()
 	for _, pg := range []bool{false, true} {
 		t.Run(map[bool]string{false: "memory", true: "postgres"}[pg], func(t *testing.T) {
+			t.Parallel()
 			url := writerServer(t, pg, Voucher{}, VoucherLine{}) // a resource with a rule closes the others, so the rule has a server of its own
 			const id = "44444444-4444-4444-8444-444444444444"
 			batch := func(dry bool, memo, extra string) (int, string) {
@@ -60,8 +62,10 @@ func TestADryRunBatchAnswersAndKeepsNothing(t *testing.T) {
 
 // A rule refusal covers a delete of a record that exists: the dry run answers the 403 and the record is still there.
 func TestADryRunDeleteOfARecordThatExistsIsRefused(t *testing.T) {
+	t.Parallel()
 	for _, pg := range []bool{false, true} {
 		t.Run(map[bool]string{false: "memory", true: "postgres"}[pg], func(t *testing.T) {
+			t.Parallel()
 			url := writerServer(t, pg, Dryling{})
 			const id = "55555555-5555-4555-8555-555555555555"
 			if c, _, b := saleCall(t, "POST", url+"/drylings", "", `{"id":"`+id+`","name":"kept"}`); c != 201 {
@@ -80,6 +84,7 @@ func TestADryRunDeleteOfARecordThatExistsIsRefused(t *testing.T) {
 
 // The example of docs/schema.md is the answer the server gives (its timestamps fixed), so the document shows what happens.
 func TestTheDryRunExampleOfTheDocIsTheAnswer(t *testing.T) {
+	t.Parallel()
 	ts := httptest.NewServer(handlerFor(t, []Interface{Order{}}))
 	t.Cleanup(ts.Close)
 	req := `{"dry_run":true,"operations":[{"resource":"orders","op":"create","body":{"id":"44444444-4444-4444-8444-444444444444","number":"A-1"}}]}`
@@ -129,6 +134,7 @@ func TestADryRunLeavesAGapInASequenceNumberingOnPostgreSQL(t *testing.T) {
 
 // OpenAPI says the batch takes dry_run (a boolean that is false unless sent) and still needs at least one operation.
 func TestTheOpenAPIOfTheBatchHasDryRun(t *testing.T) {
+	t.Parallel()
 	w := call(handlerFor(t, []Interface{Order{}}), "GET", "/openapi.json", "")
 	var doc struct {
 		Paths struct {
@@ -154,6 +160,7 @@ func TestTheOpenAPIOfTheBatchHasDryRun(t *testing.T) {
 
 // run of the batch control passes dry_run through: the record is answered and not kept.
 func TestMCPRunsADryRunBatch(t *testing.T) {
+	t.Parallel()
 	ts := httptest.NewServer(handlerFor(t, []Interface{Order{}}))
 	t.Cleanup(ts.Close)
 	cs := mcpSession(t, ts.URL+"/mcp")

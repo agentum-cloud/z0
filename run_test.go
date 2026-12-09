@@ -182,6 +182,7 @@ func applied(t *testing.T) string {
 }
 
 func TestServeRefusesAnEmptyDatabaseAndSaysWhatToDo(t *testing.T) {
+	t.Parallel()
 	code, out, errs := do(t, envOf("DATABASE_URL", scratch(t)), []Interface{Order{}})
 	if code != 1 || out != "" {
 		t.Fatalf("%d %q", code, out)
@@ -194,6 +195,7 @@ func TestServeRefusesAnEmptyDatabaseAndSaysWhatToDo(t *testing.T) {
 }
 
 func TestServeOnTheTablesOfTheDDL(t *testing.T) {
+	t.Parallel()
 	a := start(t, envOf("DATABASE_URL", applied(t)), []Interface{Order{}})
 	if c := a.post(t, "/orders", `{"number":"A1"}`); c != 201 {
 		t.Errorf("POST: %d", c)
@@ -213,6 +215,7 @@ func TestServeOnTheTablesOfTheDDL(t *testing.T) {
 }
 
 func TestAnExtraColumnWarnsAndServes(t *testing.T) {
+	t.Parallel()
 	u := applied(t)
 	exec(t, u, `ALTER TABLE orders ADD COLUMN extra int`, `DROP INDEX orders_paid_created_at_id_idx`)
 	a := start(t, envOf("DATABASE_URL", u), []Interface{Order{}})
@@ -227,6 +230,7 @@ func TestAnExtraColumnWarnsAndServes(t *testing.T) {
 }
 
 func TestAChangedTypeBlocksUnlessTheCheckIsWarn(t *testing.T) {
+	t.Parallel()
 	u := applied(t)
 	exec(t, u, `ALTER TABLE orders ALTER COLUMN total TYPE text`)
 	code, _, errs := do(t, envOf("DATABASE_URL", u), []Interface{Order{}})
@@ -240,6 +244,7 @@ func TestAChangedTypeBlocksUnlessTheCheckIsWarn(t *testing.T) {
 }
 
 func TestDriftBlocks(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name string
 		sql  []string
@@ -249,6 +254,7 @@ func TestDriftBlocks(t *testing.T) {
 		{"a required field with a null in it", []string{`ALTER TABLE orders ALTER COLUMN number DROP NOT NULL`, `INSERT INTO orders (id, version, created_at, updated_at) VALUES (gen_random_uuid(), 1, now(), now())`}, `column "number" of table "orders" holds nulls`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			u := applied(t)
 			exec(t, u, c.sql...)
 			code, _, errs := do(t, envOf("DATABASE_URL", u), []Interface{Order{}})
@@ -265,12 +271,14 @@ func TestDriftBlocks(t *testing.T) {
 
 // A NOT NULL column that fills itself is not a reason to stop: every create works.
 func TestAColumnThatFillsItselfWarnsOnly(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ name, sql string }{
 		{"identity", `ADD COLUMN seq bigint GENERATED ALWAYS AS IDENTITY`},
 		{"serial", `ADD COLUMN ser bigserial`},
 		{"generated", `ADD COLUMN gen text GENERATED ALWAYS AS (id::text) STORED NOT NULL`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			u := applied(t)
 			exec(t, u, `ALTER TABLE orders `+c.sql)
 			a := start(t, envOf("DATABASE_URL", u), []Interface{Order{}})
@@ -287,6 +295,7 @@ func (Sku) Fields() []Field { return []Field{String("code").MaxLen(50).Unique()}
 
 // A missing unique index blocks the start even with Z0_SCHEMA_CHECK=warn.
 func TestAMissingUniqueIndexBlocksEvenWhenTheCheckIsWarn(t *testing.T) {
+	t.Parallel()
 	u := scratch(t)
 	_, ddl, _ := do(t, envOf(), []Interface{Sku{}}, "ddl")
 	exec(t, u, ddl)
@@ -301,6 +310,7 @@ func TestAMissingUniqueIndexBlocksEvenWhenTheCheckIsWarn(t *testing.T) {
 
 // A unique index is found by its columns and its predicate: a renamed one starts the app, a not partial one blocks even with warn.
 func TestARenamedUniqueIndexStartsTheAppAndANotPartialOneBlocks(t *testing.T) {
+	t.Parallel()
 	u := scratch(t)
 	exec(t, u, seededDDL(t, []Interface{Sku{}}), `ALTER INDEX skus_code_key RENAME TO skus_code_unique`)
 	a := start(t, envOf("DATABASE_URL", u), []Interface{Sku{}})
@@ -319,6 +329,7 @@ func TestARenamedUniqueIndexStartsTheAppAndANotPartialOneBlocks(t *testing.T) {
 // The store writes its SQL with no schema, so the start check must read the table the store will use: a table of the same name
 // in a schema earlier in the search_path, or no "public" in it, is refused, with warn too, and the schema is named.
 func TestASearchPathThatHidesATableIsRefused(t *testing.T) {
+	t.Parallel()
 	u := scratch(t)
 	exec(t, u, seededDDL(t, []Interface{Sku{}}), `CREATE SCHEMA decoy`, `CREATE TABLE decoy.skus (LIKE public.skus INCLUDING ALL)`, `CREATE SCHEMA elsewhere`)
 	with := func(path string) string {
@@ -341,6 +352,7 @@ func TestASearchPathThatHidesATableIsRefused(t *testing.T) {
 }
 
 func TestADatabaseThatIsNotUTF8IsRefusedUnlessTheCheckIsWarn(t *testing.T) {
+	t.Parallel()
 	u := scratchWith(t, "WITH ENCODING 'LATIN1' TEMPLATE template0 LC_COLLATE 'C' LC_CTYPE 'C'")
 	code, _, errs := do(t, envOf("DATABASE_URL", u), []Interface{Order{}})
 	if code != 1 || !strings.Contains(errs, "the database encoding is LATIN1, z0 needs UTF8") {
@@ -354,6 +366,7 @@ func TestADatabaseThatIsNotUTF8IsRefusedUnlessTheCheckIsWarn(t *testing.T) {
 }
 
 func TestADatabaseAndAMemoryStoreAreRefused(t *testing.T) {
+	t.Parallel()
 	code, _, errs := do(t, envOf("DATABASE_URL", scratch(t), "Z0_STORE", "memory"), []Interface{Order{}})
 	if code != 2 || !strings.Contains(errs, "choose one") {
 		t.Errorf("%d %s", code, errs)
@@ -364,6 +377,7 @@ func TestADatabaseAndAMemoryStoreAreRefused(t *testing.T) {
 }
 
 func TestDDLPrintsTheDDLAndNothingElse(t *testing.T) {
+	t.Parallel()
 	code, out, errs := do(t, envOf(), []Interface{Order{}}, "ddl")
 	want, err := os.ReadFile("testdata/order.sql")
 	if err != nil {
@@ -375,6 +389,7 @@ func TestDDLPrintsTheDDLAndNothingElse(t *testing.T) {
 }
 
 func TestUsage(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{{"nope"}, {"serve", "extra"}, {"serve", "-bogus"}, {"ddl", "x"}, {"migrate"}, {"migrate", "up"}, {"migrate", "diff"}, {"migrate", "check", "x"}, {"migrate", "lint", "-bogus"}, {"migrate", "hash", "-bogus"}, {"migrate", "hash", "x"}} {
 		code, out, errs := do(t, envOf(), []Interface{Order{}}, args...)
 		if code != 2 || out != "" || !strings.Contains(errs, "usage:") {
@@ -389,6 +404,7 @@ func (Product) Fields() []Field { return []Field{String("sku").MaxLen(100).Uniqu
 
 // The names sort the files that one second would give the same version.
 func TestMigrateDiffThenCheckThenLint(t *testing.T) {
+	t.Parallel()
 	dev := scratch(t)
 	dir := filepath.Join(t.TempDir(), "migrations")
 	g := envOf("Z0_DEV_DATABASE_URL", dev)
@@ -447,6 +463,7 @@ func readSQL(t *testing.T, dir string) map[string]string {
 }
 
 func TestMigrateHashBlessesAHandWrittenFile(t *testing.T) {
+	t.Parallel()
 	dev := scratch(t)
 	dir := filepath.Join(t.TempDir(), "migrations")
 	g := envOf("Z0_DEV_DATABASE_URL", dev)
@@ -485,6 +502,7 @@ func TestMigrateHashBlessesAHandWrittenFile(t *testing.T) {
 }
 
 func TestMigrateNeedsTheDevelopmentDatabase(t *testing.T) {
+	t.Parallel()
 	code, _, errs := do(t, envOf("DATABASE_URL", "postgres://x"), []Interface{Order{}}, "migrate", "check", "-dir", t.TempDir())
 	if code != 2 || !strings.Contains(errs, "Z0_DEV_DATABASE_URL") {
 		t.Errorf("%d %s", code, errs)
@@ -494,6 +512,7 @@ func TestMigrateNeedsTheDevelopmentDatabase(t *testing.T) {
 // A request that is half read when the signal comes is answered before the program ends. The handler says it is reading the
 // body by answering 100 Continue, and the end of the shutdown begun is seen when the listener refuses a connection.
 func TestAShutdownAnswersTheRequestInFlight(t *testing.T) {
+	t.Parallel()
 	a := start(t, envOf("Z0_STORE", "memory"), []Interface{Order{}})
 	conn, err := net.Dial("tcp", strings.TrimPrefix(a.base, "http://"))
 	if err != nil {
@@ -544,6 +563,7 @@ func TestAShutdownAnswersTheRequestInFlight(t *testing.T) {
 // The root links the explorer and the OpenAPI document; a browser (Accept: text/html) is sent to the explorer, a client that
 // names z0 Hypermedia is not, and without the explorer nothing is linked or redirected.
 func TestTheRootLinksTheExplorerAndOpenAPIAndSendsABrowserToTheExplorer(t *testing.T) {
+	t.Parallel()
 	get := func(a *app, accept string) (*http.Response, string) {
 		t.Helper()
 		req, _ := http.NewRequest("GET", a.base+"/", nil)
@@ -580,6 +600,7 @@ func TestTheRootLinksTheExplorerAndOpenAPIAndSendsABrowserToTheExplorer(t *testi
 
 // The start prints one line for each timeout of the role that is 0, with the statement that bounds it, and nothing once all three are bounded.
 func TestUnboundedTimeoutsOfTheRoleAreWarnedAboutAtStart(t *testing.T) {
+	t.Parallel()
 	u := scratch(t)
 	_, ddl, _ := do(t, envOf(), []Interface{Sku{}}, "ddl")
 	exec(t, u, ddl)

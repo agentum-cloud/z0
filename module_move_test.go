@@ -43,6 +43,7 @@ func stepNew(t *testing.T, rows string, opts ...Option) (*App, *pgxpool.Pool, er
 
 // A Need names a write operation or a move the resource declares: a name that is neither is refused at assembly, naming it.
 func TestANeedMayNameAMoveOfItsResource(t *testing.T) {
+	t.Parallel()
 	_, o := WithModule("z0_mod", Need{"mod_step", "nope"})
 	_, err := New([]Interface{ModStep{}}, InMemory(), o)
 	if err == nil || !strings.Contains(err.Error(), `"nope"`) || !strings.Contains(err.Error(), "neither a write operation nor a move") {

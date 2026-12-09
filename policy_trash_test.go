@@ -60,8 +60,10 @@ func trashApp(t *testing.T, pg bool, schemas ...Interface) *App {
 // A list that includes deleted records and a get agree (the law list_iff_get): the viewer reads a deleted bin of theirs by its id when the
 // list with include_deleted shows it, the list without it does not, and the bin of another, deleted or not, is refused as a missing one is.
 func TestAGetOfADeletedRecordAgreesWithTheListOfDeletedOnes(t *testing.T) {
+	t.Parallel()
 	for _, pg := range []bool{false, true} {
 		t.Run(map[bool]string{false: "memory", true: "postgres"}[pg], func(t *testing.T) {
+			t.Parallel()
 			a := trashApp(t, pg, Bin{})
 			mk := func(owner string, del bool) string {
 				_, b := asUser(a, "alice", "POST", "/bins", `{"title":"t","owner":"`+owner+`"}`)
@@ -98,8 +100,10 @@ func TestAGetOfADeletedRecordAgreesWithTheListOfDeletedOnes(t *testing.T) {
 // A get that refuses a record answers the same for every id: a deleted record is not told from a live or an absent one, so the refusal
 // does not say whether a record exists.
 func TestARefusedGetOfADeletedRecordSaysNothingAboutIt(t *testing.T) {
+	t.Parallel()
 	for _, pg := range []bool{false, true} {
 		t.Run(map[bool]string{false: "memory", true: "postgres"}[pg], func(t *testing.T) {
+			t.Parallel()
 			a := trashApp(t, pg, Vault{})
 			mk := func(owner string, del bool) string {
 				_, b := asUser(a, "writer", "POST", "/vaults", `{"owner":"`+owner+`"}`)

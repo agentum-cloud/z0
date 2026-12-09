@@ -117,6 +117,7 @@ func prefixIs(t *testing.T, base, step, q string, want ...string) {
 // field: create, PUT, PATCH, delete and restore, a batch of them, the Hook's Writer (the five calls), and (on PostgreSQL) a module's Do.
 // The folded column is written with the value, so a write that left it stale would make a search miss or find a record wrongly.
 func TestPrefixFollowsEveryWrite(t *testing.T) {
+	t.Parallel()
 	mugStores(t, func(t *testing.T, a *App, ts *httptest.Server, pool *pgxpool.Pool) {
 		base := ts.URL + "/mugs"
 		scribe := func(mode, target, text string) {
@@ -211,6 +212,7 @@ func TestPrefixFollowsEveryWrite(t *testing.T) {
 // TestPrefixFoldColumn (PostgreSQL): the folded column holds fold(name) after a create and after a PUT and a PATCH, NULL where the field is
 // NULL; the index of it is a btree of text_pattern_ops over the live rows; and the column is no field of the record.
 func TestPrefixFoldColumn(t *testing.T) {
+	t.Parallel()
 	mugStores(t, func(t *testing.T, a *App, ts *httptest.Server, pool *pgxpool.Pool) {
 		if pool == nil {
 			return
@@ -258,6 +260,7 @@ func TestPrefixFoldColumn(t *testing.T) {
 // TestPrefixBackfill (PostgreSQL): rows that were there before the column held a folded text (its value NULL) are folded when the app
 // starts, before it serves a list: a prefix finds them, and the version and update time of the rows are what they were.
 func TestPrefixBackfill(t *testing.T) {
+	t.Parallel()
 	mugStores(t, func(t *testing.T, a *App, ts *httptest.Server, pool *pgxpool.Pool) {
 		if pool == nil {
 			return
@@ -329,6 +332,7 @@ func unfolded(t *testing.T, pool *pgxpool.Pool) (n int) {
 // TestPrefixBackfillBatches (PostgreSQL): with a batch of 2, 9 rows take five transactions, each of which starts after the id the last one
 // ended on: every row is folded once, a prefix finds them all, and the version and update time stay.
 func TestPrefixBackfillBatches(t *testing.T) {
+	t.Parallel()
 	mugStores(t, func(t *testing.T, a *App, ts *httptest.Server, pool *pgxpool.Pool) {
 		if pool == nil {
 			return
@@ -364,6 +368,7 @@ func TestPrefixBackfillBatches(t *testing.T) {
 // TestPrefixBackfillTogether (PostgreSQL): replicas that start at once, over rows none has folded, all start (no serialization failure
 // reaches New) and the rows end folded.
 func TestPrefixBackfillTogether(t *testing.T) {
+	t.Parallel()
 	mugStores(t, func(t *testing.T, a *App, ts *httptest.Server, pool *pgxpool.Pool) {
 		if pool == nil {
 			return
@@ -418,6 +423,7 @@ func TestPrefixWidestFold(t *testing.T) {
 // TestRefoldSearch: after the app's fold changes, the stored texts are the old ones until RefoldSearch writes them again; it is safe to run
 // twice, refuses a resource that is unknown or has no Search field, and does nothing in memory.
 func TestRefoldSearch(t *testing.T) {
+	t.Parallel()
 	mugStores(t, func(t *testing.T, a *App, ts *httptest.Server, pool *pgxpool.Pool) {
 		ctx := t.Context()
 		if err := a.RefoldSearch(ctx, "nothing"); err == nil {

@@ -73,6 +73,7 @@ func TestWithoutSettingsAnAppAnswersTheDefaults(t *testing.T) {
 }
 
 func TestOpenAPIListsTheSettings(t *testing.T) {
+	t.Parallel()
 	_, ts := memoryApp(t, []Interface{Tuned{}}, WithSettings(sMax, sDur, sOn, sTag))
 	_, b := send(t, "GET", ts.URL+"/openapi.json", "", "")
 	var doc struct {
@@ -92,6 +93,7 @@ func TestOpenAPIListsTheSettings(t *testing.T) {
 
 // The document lists declarations, never a value of the environment, whoever asks; a redacted setting shows no default either.
 func TestTheDocumentHoldsNoValueOfTheEnvironmentAndNoDefaultOfARedactedSetting(t *testing.T) {
+	t.Parallel()
 	hosts := &Setting[string]{Key: "t.http.allowed_hosts", Default: "internal.example", OneOf: []string{"internal.example", "b"}, Redacted: true}
 	port := &Setting[int]{Key: "t.http.port", Default: 7431, Min: 7000, Max: 7999, Redacted: true}
 	_, ts := memoryApp(t, []Interface{Tuned{}}, WithSettings(hosts, port, sMax))
@@ -117,6 +119,7 @@ func TestTheDocumentHoldsNoValueOfTheEnvironmentAndNoDefaultOfARedactedSetting(t
 
 // The mcp command over stdio reaches the API with the snapshot of the app too.
 func TestTheStdioSurfaceReadsTheSnapshotOfTheApp(t *testing.T) {
+	t.Parallel()
 	in := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}` + "\n" +
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n" +
 		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"run","arguments":{"href":"/tuneds","control":"create","input":{}}}}` + "\n"
@@ -150,6 +153,7 @@ func (Bundle) Hook() Hook {
 }
 
 func TestAnInnerWriteOfAWriterReadsTheSnapshotOfTheApp(t *testing.T) {
+	t.Parallel()
 	_, ts := memoryApp(t, []Interface{Bundle{}, Tuned{}}, WithSettings(sMax), withSource(map[string]string{"t.api.max_page": "7"}))
 	if c, b := send(t, "POST", ts.URL+"/bundles", `{}`, ""); c != 201 {
 		t.Fatalf("%d %s", c, b)
@@ -160,6 +164,7 @@ func TestAnInnerWriteOfAWriterReadsTheSnapshotOfTheApp(t *testing.T) {
 }
 
 func TestABatchReadsTheSnapshotOfTheApp(t *testing.T) {
+	t.Parallel()
 	_, ts := memoryApp(t, []Interface{Tuned{}}, WithSettings(sMax), withSource(map[string]string{"t.api.max_page": "7"}))
 	if c, b := send(t, "POST", ts.URL+"/batch", `{"operations":[{"resource":"tuneds","op":"create","body":{}}]}`, ""); c != 200 || !strings.Contains(b, `"tag":"7"`) {
 		t.Fatalf("%d %s", c, b)
@@ -168,6 +173,7 @@ func TestABatchReadsTheSnapshotOfTheApp(t *testing.T) {
 
 // A WithMiddleware function and a WithPublic handler run app code: they read the stored value, as the API does.
 func TestAMiddlewareAndAPublicHandlerReadTheSnapshotOfTheApp(t *testing.T) {
+	t.Parallel()
 	mw := WithMiddleware(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("X-Max", fmt.Sprint(sMax.Get(r.Context())))
@@ -193,6 +199,7 @@ func TestAMiddlewareAndAPublicHandlerReadTheSnapshotOfTheApp(t *testing.T) {
 
 // MCP over HTTP reaches the API with the snapshot of the app.
 func TestMCPOverHTTPReadsTheSnapshotOfTheApp(t *testing.T) {
+	t.Parallel()
 	_, ts := memoryApp(t, []Interface{Tuned{}}, WithSettings(sMax), withSource(map[string]string{"t.api.max_page": "7"}))
 	text, isErr := tool(t, mcpSession(t, ts.URL+"/mcp"), "run", map[string]any{"href": "/tuneds", "control": "create", "input": map[string]any{}})
 	if isErr || !strings.Contains(text, `"tag":"7"`) {

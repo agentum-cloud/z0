@@ -13,6 +13,7 @@ import (
 // An agent reads a record with its target in one call: run search takes expand because the search control lists it, and open takes the
 // href with the query; a name that is no edge is the 400 of the service, shown as it is.
 func TestMCPExpandsAnEdgeInOneCall(t *testing.T) {
+	t.Parallel()
 	ts := httptest.NewServer(handlerFor(t, []Interface{Customer{}, Invoice{}}))
 	t.Cleanup(ts.Close)
 	cs := mcpSession(t, ts.URL+"/mcp")

@@ -15,6 +15,7 @@ import (
 // The examples of docs/policy.md "Conditions as data" are what the code answers: the canonical form of a condition and the body of
 // the error of a bad one are produced here and must stand in the page byte for byte.
 func TestConditionDocsExamplesAreWhatTheCodeAnswers(t *testing.T) {
+	t.Parallel()
 	page, err := os.ReadFile("docs/policy.md")
 	if err != nil {
 		t.Fatal(err)

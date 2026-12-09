@@ -32,6 +32,7 @@ func listening(t *testing.T, ctx context.Context, h http.Handler, read time.Dura
 
 // An open /mcp request does not hold up the end of the server.
 func TestShutdownWithStream(t *testing.T) {
+	t.Parallel()
 	open := make(chan struct{})
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
@@ -94,6 +95,7 @@ func TestASlowBodyIsCut(t *testing.T) {
 
 // The grace of a shutdown outlasts a request at its limit, or the exit is 1 for a request that was about to end.
 func TestShutdownGraceOutlastsARequest(t *testing.T) {
+	t.Parallel()
 	if shutdownGrace <= requestTimeout {
 		t.Errorf("shutdownGrace %v must be longer than requestTimeout %v", shutdownGrace, requestTimeout)
 	}
@@ -110,6 +112,7 @@ func (r *deadlineRecorder) SetWriteDeadline(t time.Time) error { r.writeDeadline
 // A request has the deadline of requestTimeout in its context (the App's: New sets it, ServeHTTP gives it), a write deadline unless it
 // is /mcp.
 func TestLimitsOfARequest(t *testing.T) {
+	t.Parallel()
 	var deadline time.Time
 	var ok bool
 	app, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory())...)
@@ -134,6 +137,7 @@ func TestLimitsOfARequest(t *testing.T) {
 
 // An App mounted in another server (New, no Run) ends a request that waits on its context after the timeout.
 func TestAnAppEndsARequestAfterItsTimeout(t *testing.T) {
+	t.Parallel()
 	app := &App{timeout: 50 * time.Millisecond, h: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		<-r.Context().Done()
 		http.Error(w, r.Context().Err().Error(), http.StatusGatewayTimeout)
@@ -148,6 +152,7 @@ func TestAnAppEndsARequestAfterItsTimeout(t *testing.T) {
 
 // The purge forgets the keys older than its age and keeps the others.
 func TestPurgeKeysTick(t *testing.T) {
+	t.Parallel()
 	s := memstore.New()
 	now := time.Now()
 	save := func(key string, at time.Time) {

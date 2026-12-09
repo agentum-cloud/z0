@@ -141,6 +141,7 @@ func TestARefFilterNamesNoSearchOnAMaskedTitle(t *testing.T) {
 // TestTheCatalogueOffersTheSearchFieldsOfAPage: the operation that lists a resource carries Query, the fields of its search control, with the
 // same options as the hypermedia control (the catalogue has no person: the denied rule is the request's); no other operation has one.
 func TestTheCatalogueOffersTheSearchFieldsOfAPage(t *testing.T) {
+	t.Parallel()
 	ops, err := Operations([]Interface{Supplier{}, Depot{}, Region{}, Payable{}})
 	if err != nil {
 		t.Fatal(err)

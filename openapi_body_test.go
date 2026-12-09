@@ -46,6 +46,7 @@ func bodyChecker(t *testing.T, doc []byte) func(component, body string) error {
 // A body is valid against its schema exactly when the server takes it: a field with a Default is filled by the server, so a create and a
 // replace that leave it out are valid, and a field with none that a body leaves out is still invalid.
 func TestTheBodySchemasRequireWhatTheServerRequires(t *testing.T) {
+	t.Parallel()
 	f := maskApp(t, personCreates, `{"key":"person-writes","when":{"all":[{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}`)
 	w := f.do("GET", "/openapi.json", bearerOf("person")...)
 	if w.Code != 200 {
@@ -148,6 +149,7 @@ func (Sealer) Hook() Hook {
 // A HookSet field is given by the module: a create that names it is refused and a replace that leaves it out keeps it, so no body schema
 // requires it, a Secret one included (a create without it is 201).
 func TestTheBodySchemasDoNotRequireAHookSetField(t *testing.T) {
+	t.Parallel()
 	a, err := New([]Interface{Stamped{}, Sealer{}}, append(allowAllSeed([]Interface{Stamped{}, Sealer{}}), InMemory())...)
 	if err != nil {
 		t.Fatal(err)

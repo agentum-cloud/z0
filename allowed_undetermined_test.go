@@ -10,6 +10,7 @@ import (
 
 // SET2 S01: z0.Allowed tells "no row decided" (ErrUndetermined, which also matches ErrForbidden) from "a row refused" (ErrForbidden only).
 func TestAllowedUndetermined(t *testing.T) {
+	t.Parallel()
 	const (
 		denyCreate = `{"key":"no-create","when":{"all":[{"field":"$request.action","eq":"create"}]},"then":{"effect":"deny"}}`
 		allowGet   = `{"key":"gets","when":{"all":[{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}}`

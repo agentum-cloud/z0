@@ -269,6 +269,7 @@ func TestSearchRefused(t *testing.T) {
 // TestSearchFoldRefused: a fold that panics, changes between calls, gives invalid text, is not its own fold, empties a word or gives a text
 // far longer than its input is refused at start, naming the option; a good one starts.
 func TestSearchFoldRefused(t *testing.T) {
+	t.Parallel()
 	calls := 0
 	for name, fold := range map[string]func(string) string{
 		"panic":      func(string) string { panic("no") },
@@ -344,6 +345,7 @@ func TestPrefixControlOffersWhatIsShown(t *testing.T) {
 // TestPrefixThroughMCP: the tools carry the document of the API, so an agent searches by the control's own parameter, and neither the
 // answer of a create nor a page holds the folded column.
 func TestPrefixThroughMCP(t *testing.T) {
+	t.Parallel()
 	a, err := New([]Interface{Mug{}}, append(allowTables(Mug{}), InMemory(), withOpenRules())...)
 	if err != nil {
 		t.Fatal(err)

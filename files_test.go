@@ -37,6 +37,7 @@ func (s *spyStorage) Put(ctx context.Context, id string, r io.Reader) (int64, st
 
 // TestWithStorageKeepsTheBytesInTheStorageGiven: an upload by a person lands in the Storage of WithStorage, not in the default.
 func TestWithStorageKeepsTheBytesInTheStorageGiven(t *testing.T) {
+	t.Parallel()
 	spy := &spyStorage{Storage: memstore.NewFiles()}
 	v := func(context.Context, string) (Principal, error) {
 		return Principal{Actor: "ann", Audience: restAud}, nil
@@ -55,6 +56,7 @@ func TestWithStorageKeepsTheBytesInTheStorageGiven(t *testing.T) {
 
 // TestDDLHasTheFileTablesOnlyWithAFileField: z0_files and z0_file_chunks are asked for by a File field and by nothing else.
 func TestDDLHasTheFileTablesOnlyWithAFileField(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		schemas []Interface
@@ -87,6 +89,7 @@ const brochureRows = `[{"key":"visitor-published","when":{"all":[{"field":"$requ
 // TestAVisitorDownloadsThePictureOfAPublishedRecordOnly: the file follows the get of its record: the visitor's get row opens it to a
 // visitor, the rows hide a draft's picture as they hide the draft, and a visitor never uploads.
 func TestAVisitorDownloadsThePictureOfAPublishedRecordOnly(t *testing.T) {
+	t.Parallel()
 	f := newAuth(t, nil, []Interface{Brochure{}}, WithAnonymous())
 	png := "\x89PNG\r\n\x1a\n"
 	up := httptest.NewRequest("POST", "/brochures/photo/upload", strings.NewReader(png))
@@ -139,6 +142,7 @@ func TestAVisitorDownloadsThePictureOfAPublishedRecordOnly(t *testing.T) {
 // TestMCPShowsTheMetadataOfAFileAndItsControls: a model that opens a record sees the file as its metadata and the download as a control, and
 // never the bare id.
 func TestMCPShowsTheMetadataOfAFileAndItsControls(t *testing.T) {
+	t.Parallel()
 	f := newAuth(t, nil, []Interface{Claim{}})
 	up := httptest.NewRequest("POST", "/claims/receipt/upload", strings.NewReader("\x89PNG\r\n\x1a\n"))
 	up.Host = "localhost"

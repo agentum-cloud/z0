@@ -35,6 +35,7 @@ func grantInfos() []FieldInfo {
 // The row of a manager of region x lists, reads and refuses by the scope the compiler makes of it: only region x's orders come back, a
 // region y order is not found. The stores agree on any such filter (the BoundCondition store suite).
 func TestGrantConditionScopesTheOrdersOfARegion(t *testing.T) {
+	t.Parallel()
 	a, err := New([]Interface{GrantOrder{}}, append(allowAllSeed([]Interface{GrantOrder{}}), InMemory(), WithMiddleware(stampUser(&trail{}, "auth")))...)
 	if err != nil {
 		t.Fatal(err)

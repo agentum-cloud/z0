@@ -12,6 +12,7 @@ import (
 // files), a declaration error, or found something (migrate lint, migrate check); 2 it was refused before contact, because the command line or the
 // environment is wrong (an unknown command or flag, a bad variable, two in conflict).
 func TestTheExitCodes(t *testing.T) {
+	t.Parallel()
 	mem := []string{"Z0_STORE", "memory"}
 	with := func(kv ...string) []string { return append(append([]string{}, mem...), kv...) }
 	for _, c := range []struct {
@@ -48,6 +49,7 @@ func TestTheExitCodes(t *testing.T) {
 		{"a database that does not answer", []string{"DATABASE_URL", "postgres://z0:z0@127.0.0.1:1/none?connect_timeout=1"}, nil, 1},
 	} {
 		t.Run(c.what, func(t *testing.T) {
+			t.Parallel()
 			code, _, errs := do(t, envOf(c.env...), []Interface{Order{}}, c.args...)
 			if code != c.code || (c.code != 0 && errs == "") {
 				t.Errorf("exit %d, want %d: %q", code, c.code, errs)
@@ -61,6 +63,7 @@ func TestTheExitCodes(t *testing.T) {
 
 // help, -h and --help are no mistake: the usage on stdout, exit 0; an unknown command is exit 2 with the usage on stderr.
 func TestHelpIsExitZeroOnStdout(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{{"help"}, {"-h"}, {"--help"}, {"serve", "-h"}, {"ddl", "--help"}, {"migrate", "-h"}, {"migrate", "lint", "-h"}} {
 		code, out, errs := do(t, envOf(), []Interface{Order{}}, args...)
 		if code != 0 || !strings.HasPrefix(out, "usage: <app> ") || errs != "" {
@@ -75,6 +78,7 @@ func TestHelpIsExitZeroOnStdout(t *testing.T) {
 
 // A declaration error is exit 1 in every command that reads the declarations, migrate included: it is no mistake of the command line.
 func TestADeclarationErrorIsExitOneInEveryCommand(t *testing.T) {
+	t.Parallel()
 	env := envOf("Z0_STORE", "memory", "Z0_DEV_DATABASE_URL", "postgres://z0:z0@127.0.0.1:1/none?connect_timeout=1")
 	for _, args := range [][]string{nil, {"ddl"}, {"migrate", "check"}, {"migrate", "lint"}, {"migrate", "diff", "x"}} {
 		if code, _, errs := do(t, env, []Interface{nilField{}}, args...); code != 1 || !strings.Contains(errs, `"nil_field"`) {

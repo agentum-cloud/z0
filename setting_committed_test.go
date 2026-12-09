@@ -29,6 +29,7 @@ func (Peek) Hook() Hook {
 // for one that is not Live; the source read now (not the snapshot) for a source that is no resource, Default for a value that does not
 // decode and Default with the error for a read that fails.
 func TestCommittedOfASourceThatIsNoResource(t *testing.T) {
+	t.Parallel()
 	bg := context.Background()
 	if v, err := sMax.Committed(bg); v != 50 || err != nil {
 		t.Errorf("no snapshot: %d %v, want the default", v, err)

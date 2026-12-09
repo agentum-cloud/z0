@@ -14,6 +14,7 @@ import (
 // WithLoginMethods gives the judge the methods a $request.amr cell may name: the union over the modules that declare, and a name that is not one
 // word of at most 255 bytes is a setup error, as for a scope of WithDecisionTables.
 func TestWithLoginMethods(t *testing.T) {
+	t.Parallel()
 	var c config
 	WithLoginMethods("pwd", "otp")(&c)
 	WithLoginMethods("mfa")(&c)

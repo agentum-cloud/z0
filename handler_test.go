@@ -44,6 +44,7 @@ func TestAHandlerForOneResourceGetsItsEventsOnly(t *testing.T) {
 
 // A name that is no resource is refused by New and by Run (exit 2), whatever else is named.
 func TestAHandlerNamingNoResourceIsRefused(t *testing.T) {
+	t.Parallel()
 	nop := func(context.Context, http.Handler, Event) error { return nil }
 	for _, names := range [][]string{{"nope"}, {"order", "nope"}, {"orders"}} { // the plural is no name either
 		opt := WithHandler(th("h2", nop, names...))

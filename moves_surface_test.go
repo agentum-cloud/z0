@@ -18,6 +18,7 @@ import (
 // TestMCPRunsAMoveByItsName: an agent opens the record, sees the control `pay`, runs it with the version, and cannot run the move the
 // record no longer offers.
 func TestMCPRunsAMoveByItsName(t *testing.T) {
+	t.Parallel()
 	_, ts := memoryApp(t, []Interface{Purchase{}})
 	_, _, b := hdo(t, "POST", ts.URL+"/purchases", `{}`)
 	var o struct{ ID string }
@@ -76,6 +77,7 @@ func TestAMoveControlNamesItsInputFieldsOnly(t *testing.T) {
 // TestTheProbeLeavesTheInputOut: the control of a move is judged on the record without the move's input (it has none yet), and only a
 // Deny of that hides it; a rule that denies once the input is there refuses the write and keeps the control.
 func TestTheProbeLeavesTheInputOut(t *testing.T) {
+	t.Parallel()
 	a, ts := memoryApp(t, []Interface{Purchase{}}, owned)
 	_, _, b := hdo(t, "POST", ts.URL+"/purchases", `{"cancel_reason":"old"}`)
 	var o struct{ ID string }
@@ -103,6 +105,7 @@ func (Parcel) Moves() []Move { return []Move{MoveTo("pay", "status", "paid").Fro
 // TestAHiddenRecordNeverAnswersAboutItsState: a stranger who asks a move gets the 404 of an absent record whatever state the record
 // is in (never move_refused), and the owner learns the state only after the version.
 func TestAHiddenRecordNeverAnswersAboutItsState(t *testing.T) {
+	t.Parallel()
 	a, err := New([]Interface{Parcel{}}, append(allowAllSeed([]Interface{Parcel{}}), InMemory())...)
 	if err != nil {
 		t.Fatal(err)
@@ -138,6 +141,7 @@ func TestAHiddenRecordNeverAnswersAboutItsState(t *testing.T) {
 // TestOpenAPISaysTheMoves: the path and operationId of each move, the ops of the batch, and the code move_refused only when a move or
 // a Strict field exists.
 func TestOpenAPISaysTheMoves(t *testing.T) {
+	t.Parallel()
 	_, ts := memoryApp(t, []Interface{Purchase{}})
 	_, _, doc := hdo(t, "GET", ts.URL+"/openapi.json", "")
 	var d struct {

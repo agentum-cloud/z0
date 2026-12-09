@@ -15,6 +15,7 @@ import (
 // (the refusals of the Host and Origin check and of the authentication pipeline, the metadata documents) are the same for every
 // Accept and carry no Vary: this test pins both, so a Vary on one is a decision and not a slip.
 func TestVaryAcceptIsOnTheAnswersThatDependOnAccept(t *testing.T) {
+	t.Parallel()
 	f := newAuth(t, nil, []Interface{Memo{}})
 	do := func(method, path, host string, hdr ...string) (vary []string, code int) {
 		r := httptest.NewRequest(method, path, strings.NewReader("{}"))

@@ -16,6 +16,7 @@ import (
 
 // The startup tier is one list: z0.http. and z0.db. keys, and no other.
 func TestIsStartupSetting(t *testing.T) {
+	t.Parallel()
 	for key, want := range map[string]bool{"z0.http.listen": true, "z0.db.pool_max": true, "z0.api.max_page": false, "shop.http.x": false, "z0.httpx": false} {
 		if got := IsStartupSetting(key); got != want {
 			t.Errorf("IsStartupSetting(%q) = %v, want %v", key, got, want)
@@ -74,6 +75,7 @@ var sRed = &Setting[string]{Key: "t.net.hosts", Default: "a.internal.example", O
 
 // Every wrong setup is exit 2 and writes nothing; the command works on the same database afterwards.
 func TestSettingsForceRefusesAWrongSetupAndWritesNothing(t *testing.T) {
+	t.Parallel()
 	u := scratch(t)
 	opts := []Option{WithSettings(sMax, sRed), WithSettingsResource("ovrs")}
 	schemas := []Interface{Ovr{}}
@@ -125,6 +127,7 @@ func TestSettingsForceRefusesAWrongSetupAndWritesNothing(t *testing.T) {
 
 // databaseOf names host:port/name and never the user or the password.
 func TestTheDatabaseOfTheForceLineHasNoPassword(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		"postgres://admin:s3cret@db.example:5432/shop?sslmode=disable": "db db.example:5432/shop",
 		"postgresql://admin:s3cret@10.0.0.5/shop":                      "db 10.0.0.5/shop",
@@ -138,6 +141,7 @@ func TestTheDatabaseOfTheForceLineHasNoPassword(t *testing.T) {
 
 // The value of a Redacted setting comes from stdin and is in no output, error or log row, whether the force succeeds or is refused.
 func TestSettingsForceNeverPrintsARedactedValue(t *testing.T) {
+	t.Parallel()
 	u := scratch(t)
 	opts := []Option{WithSettings(sRed), WithSettingsResource("ovrs")}
 	schemas := []Interface{Ovr{}}

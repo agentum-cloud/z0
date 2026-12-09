@@ -12,6 +12,7 @@ import (
 
 // WithCrossOrigin: only its exact paths leave a browser of another origin to what serves them; they keep the Host check and the token.
 func TestWithCrossOriginLeavesItsExactPathsToTheirHandler(t *testing.T) {
+	t.Parallel()
 	seen := make(chan string, 16)
 	mw := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

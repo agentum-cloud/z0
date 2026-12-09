@@ -23,6 +23,7 @@ import (
 // docs/stability.md: SIGINT and SIGTERM make Run drain and exit 0. The test starts its own binary as the app (Run reads the process
 // signals, so a context that is cancelled would not prove it) and sends each signal once "serving on" is on stdout.
 func TestASignalDrainsAndExitsZero(t *testing.T) {
+	t.Parallel()
 	if slices.Contains(os.Environ(), "SIGNAL_CHILD=1") {
 		os.Args = os.Args[:1] // the test flags are no command
 		Run([]Interface{Sku{}})
@@ -70,6 +71,7 @@ func TestASignalDrainsAndExitsZero(t *testing.T) {
 // The purge forgets a key only when it can no longer be replayed: the life of a key is rest.KeyTTL for both, and docs/stability.md
 // promises at least 24 hours. A key kept just inside the replay window must survive the purge that z0 serve runs.
 func TestTheKeysAreForgottenOnlyAfterADay(t *testing.T) {
+	t.Parallel()
 	if rest.KeyTTL < 24*time.Hour {
 		t.Errorf("a key lives %v, the promise is 24 hours", rest.KeyTTL)
 	}

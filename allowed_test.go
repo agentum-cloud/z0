@@ -312,6 +312,7 @@ func TestAllowedInsideAHook(t *testing.T) {
 
 // A Handler of the app asks as well, outside any request.
 func TestAllowedInAHandler(t *testing.T) {
+	t.Parallel()
 	got := make(chan error, 1)
 	h := Handler{Name: "asker", Resources: []string{"portal"}, Func: func(ctx context.Context, _ http.Handler, _ Event) error {
 		select {
@@ -460,6 +461,7 @@ func TestAllowedFromSeveralGoroutinesOfAHook(t *testing.T) {
 
 // The MCP door, which reaches the API in this process, refuses the context of a question as well.
 func TestTheContextOfAQuestionDoesNotActThroughMCP(t *testing.T) {
+	t.Parallel()
 	a, err := New([]Interface{Verdict{}, Portal{}}, append(allowAllSeed([]Interface{Verdict{}, Portal{}}), InMemory())...)
 	if err != nil {
 		t.Fatal(err)
@@ -490,6 +492,7 @@ func TestTheContextOfAQuestionDoesNotActThroughMCP(t *testing.T) {
 // A rule that keeps the context of a question cannot make a request from it as the principal of the question: not through ServeHTTP of an
 // app with no authentication, which would trust the actor of the context, and not through the api of a handler.
 func TestTheContextOfAQuestionNeverActs(t *testing.T) {
+	t.Parallel()
 	var apiCode atomic.Int32
 	h := Handler{Name: "acts", Resources: []string{"portal"}, Func: func(ctx context.Context, api http.Handler, _ Event) error {
 		kept.Lock()
@@ -530,6 +533,7 @@ func TestTheContextOfAQuestionNeverActs(t *testing.T) {
 
 // A question has the shape of a real request of its operation: a rule's scope with no record to test is not a yes.
 func TestAllowedRefusesWhatNoRealRequestIs(t *testing.T) {
+	t.Parallel()
 	f := newAuth(t, verdictVerifier, []Interface{Verdict{}, Portal{}})
 	ctx := f.app.carry(t.Context())
 	p := Principal{Actor: "a", Kind: KindPerson}
@@ -623,6 +627,7 @@ func TestAllowedFromAHookTakesNoSecondConnection(t *testing.T) {
 // password, e-mail and key paths are), not a public handler, on an app with or without WithAuth and WithAnonymous. App.ServeHTTP refuses it
 // first; the visitor and the public paths drop the principal as well, which a call that skips ServeHTTP shows.
 func TestTheContextOfAQuestionReachesNoMiddleware(t *testing.T) {
+	t.Parallel()
 	seen := make(chan string, 8)
 	probe := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -693,6 +698,7 @@ func TestTheContextOfAQuestionReachesNoMiddleware(t *testing.T) {
 // the principal it is given only through the authentication that made it. A principal a middleware puts in the context does not reach the
 // public handler either.
 func TestAPublicPathSeesNoPrincipalOfTheContext(t *testing.T) {
+	t.Parallel()
 	seen := make(chan string, 8)
 	name := func(ctx context.Context) string {
 		if p, ok := PrincipalFrom(ctx); ok {

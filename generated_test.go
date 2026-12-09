@@ -180,6 +180,7 @@ func (GenDefault) Fields() []Field { return []Field{String("a").Generated().Defa
 
 // A Generated field that is Secret or has a Default is refused at start: no answer may hold the one, z0 would write the other.
 func TestAGeneratedFieldCannotBeSecretOrHaveADefault(t *testing.T) {
+	t.Parallel()
 	for _, s := range []Interface{GenSecret{}, GenDefault{}} {
 		if _, err := New([]Interface{s}, append(allowAllSeed([]Interface{s}), InMemory())...); err == nil || !strings.Contains(err.Error(), "Generated") {
 			t.Errorf("%T: %v, want a refusal that names Generated", s, err)
@@ -196,6 +197,7 @@ func (Counted) Hook() Hook {
 
 // A Hook cannot give a Generated field a value: z0 puts it back as it had it, as it does a system field.
 func TestAHookCannotSetAGeneratedField(t *testing.T) {
+	t.Parallel()
 	a, err := New([]Interface{Counted{}}, append(allowAllSeed([]Interface{Counted{}}), InMemory())...)
 	if err != nil {
 		t.Fatal(err)

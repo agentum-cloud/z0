@@ -27,6 +27,7 @@ const slipnoteRows = `[{"key":"not-mine","when":{"all":[{"field":"$request.actio
 // A get and a list give the same answer for every record: a deny that is an OR of two atoms keeps what is definitely not denied, and a
 // record whose deny field is empty is denied.
 func TestUnlessGetAndListAgreeOnEveryRecord(t *testing.T) {
+	t.Parallel()
 	a, err := New([]Interface{Slipnote{}}, append(allowAllSeed([]Interface{Slipnote{}}), InMemory(), WithMiddleware(stampUser(&trail{}, "auth")))...)
 	if err != nil {
 		t.Fatal(err)

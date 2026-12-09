@@ -74,6 +74,7 @@ func newMiddlewareApp(t *testing.T, opts ...Option) *App {
 }
 
 func TestWithMiddlewareRunsInsideTheGuardAndTheDeadline(t *testing.T) {
+	t.Parallel()
 	tr := &trail{}
 	a := newMiddlewareApp(t, WithMiddleware(stampUser(tr, "mw")))
 	bad := httptest.NewRequest("GET", "http://evil.example/orders", nil)
@@ -95,6 +96,7 @@ func TestWithMiddlewareRunsInsideTheGuardAndTheDeadline(t *testing.T) {
 }
 
 func TestTwoMiddlewaresTheFirstGivenIsOutermost(t *testing.T) {
+	t.Parallel()
 	tr := &trail{}
 	a := newMiddlewareApp(t, WithMiddleware(stampUser(tr, "outer")), WithMiddleware(stampUser(tr, "inner")))
 	a.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "http://localhost/orders", nil))
@@ -104,6 +106,7 @@ func TestTwoMiddlewaresTheFirstGivenIsOutermost(t *testing.T) {
 }
 
 func TestWithMiddlewareNilIsRefused(t *testing.T) {
+	t.Parallel()
 	if _, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory(), WithMiddleware(nil))...); err == nil || exitCode(err) != 2 {
 		t.Errorf("New: %v", err)
 	}
@@ -114,6 +117,7 @@ func TestWithMiddlewareNilIsRefused(t *testing.T) {
 }
 
 func TestTheMiddlewareActorStampsCreatedByOverRestAndMcpOnce(t *testing.T) {
+	t.Parallel()
 	tr := &trail{}
 	a := newMiddlewareApp(t, WithMiddleware(stampUser(tr, "mw")))
 	ts := httptest.NewServer(a)
@@ -149,6 +153,7 @@ func TestTheMiddlewareActorStampsCreatedByOverRestAndMcpOnce(t *testing.T) {
 }
 
 func TestTheMcpCommandActsAsZ0Actor(t *testing.T) {
+	t.Parallel()
 	in := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}` + "\n" +
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n" +
 		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"run","arguments":{"href":"/orders","control":"create","input":{"number":"A1"}}}}` + "\n"

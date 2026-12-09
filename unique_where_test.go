@@ -27,6 +27,7 @@ func (Held) Indexes() []Index {
 }
 
 func TestUniqueWhereAndDeferredAreDeclared(t *testing.T) {
+	t.Parallel()
 	rs, err := resources([]Interface{Held{}})
 	if err != nil {
 		t.Fatal(err)
@@ -62,6 +63,7 @@ func (BadIndexes) Indexes() []Index {
 }
 
 func TestTheFaultsOfAnIndexWithALimit(t *testing.T) {
+	t.Parallel()
 	_, err := resources([]Interface{BadIndexes{}})
 	if err == nil {
 		t.Fatal("no fault")

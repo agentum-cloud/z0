@@ -161,6 +161,7 @@ func TestAFailureAfterAWaitCountsOnce(t *testing.T) {
 
 // Attempts from 0 to 100 start; below 0 and above 100 are refused with the text.
 func TestAttemptsOfAHandlerAreChecked(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		n    int
 		fail string
@@ -170,6 +171,7 @@ func TestAttemptsOfAHandlerAreChecked(t *testing.T) {
 		"101":       {101, "Attempts 101 of handler \"h\" must be 1 to 100"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			err := config{handlers: []Handler{{Name: "h", Func: nopHandler, Attempts: tc.n}}}.handlerFault()
 			if (err == nil) != (tc.fail == "") || (err != nil && !strings.Contains(err.Error(), tc.fail)) {
 				t.Errorf("handlerFault = %v, want %q", err, tc.fail)

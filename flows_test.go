@@ -47,6 +47,7 @@ var asAnn = WithMiddleware(func(next http.Handler) http.Handler {
 
 // TestFlowResourcesClosed: the five flow resources are core's, and with no table in force every road to them is 403, whichever the method.
 func TestFlowResourcesClosed(t *testing.T) {
+	t.Parallel()
 	_, ts := memoryApp(t, []Interface{Bare{}})
 	id := "5b7c0f0e-3a0e-4f35-9d1a-0d6a3a4f9a11"
 	for plural, c := range map[string]struct {
@@ -500,6 +501,7 @@ func TestOnePerRecordDefault(t *testing.T) {
 // TestTheEnginesHandlerNameIsReserved: an app's handler named z0_flow is refused for what it is, the engine's own name, with the tables wired
 // (where the engine's handler exists) and without them (where it would be accepted and shadow the name a later start takes).
 func TestTheEnginesHandlerNameIsReserved(t *testing.T) {
+	t.Parallel()
 	nop := func(context.Context, http.Handler, Event) error { return nil }
 	for name, opts := range map[string][]Option{"with tables": {owned}, "without tables": nil} {
 		_, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), append([]Option{InMemory(), WithHandler(Handler{Name: fl.HandlerName, Func: nop})}, opts...)...)...)

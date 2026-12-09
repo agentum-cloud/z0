@@ -59,6 +59,7 @@ func logs(t *testing.T) *bytes.Buffer {
 
 // Each wrong declaration refuses the start: New says why and every command exits 2.
 func TestAWrongSettingRefusesTheStart(t *testing.T) {
+	t.Parallel()
 	dup := &Setting[int]{Key: "t.api.max_page", Default: 1, Min: 1, Max: 2}
 	for _, c := range []struct {
 		name, want string
@@ -102,6 +103,7 @@ func TestAWrongSettingRefusesTheStart(t *testing.T) {
 
 // Two modules that declare one key are refused, in two WithSettings calls as in one.
 func TestAKeyOfTwoModulesIsRefused(t *testing.T) {
+	t.Parallel()
 	dup := &Setting[int]{Key: "t.api.max_page", Default: 1, Min: 1, Max: 2}
 	_, err := New([]Interface{Memo{}}, append(allowAllSeed([]Interface{Memo{}}), InMemory(), WithSettings(sMax), WithSettings(dup))...)
 	if err == nil || !strings.Contains(err.Error(), "declared twice") || exitCode(err) != 2 {
@@ -124,6 +126,7 @@ func TestGetWithoutASnapshotIsTheDefault(t *testing.T) {
 }
 
 func TestGetAnswersAStoredValueWithinTheBounds(t *testing.T) {
+	t.Parallel()
 	ctx := snapOf(t, map[string]string{"t.api.max_page": "7", "t.api.wait": "1500", "t.api.on": "false", "t.api.mode": `"b"`}, sMax, sDur, sOn, sTag)
 	if sMax.Get(ctx) != 7 || sDur.Get(ctx) != 1500*time.Millisecond || sOn.Get(ctx) || sTag.Get(ctx) != "b" {
 		t.Fatalf("%v %v %v %v", sMax.Get(ctx), sDur.Get(ctx), sOn.Get(ctx), sTag.Get(ctx))
@@ -186,6 +189,7 @@ func TestGetIgnoresAValueThatDoesNotDecode(t *testing.T) {
 
 // A setting that is not Live keeps the value read at the start when the values are swapped; a Live one follows.
 func TestARestartSettingKeepsTheStartValue(t *testing.T) {
+	t.Parallel()
 	ds := []settingDecl{sFix.decl(), sMax.decl()}
 	n, err := newSettingSnap(context.Background(), ds, fakeSource{m: map[string]json.RawMessage{"t.api.fixed": json.RawMessage("3"), "t.api.max_page": json.RawMessage("3")}})
 	if err != nil {
@@ -218,6 +222,7 @@ func TestASettingNotRegisteredAnswersItsDefault(t *testing.T) {
 // A Setting not given to WithSettings is held to the same declaration rules at its first Get: an invalid one panics with the text the
 // start would refuse it with, a valid one answers its default.
 func TestAnInvalidUnregisteredSettingPanicsAtGet(t *testing.T) {
+	t.Parallel()
 	ctx := snapOf(t, nil, sMax)
 	bad := &Setting[int]{Key: "t.api.unreg", Default: 5, Min: 9, Max: 9}
 	want := bad.declFault().Error()
@@ -237,6 +242,7 @@ func TestAnInvalidUnregisteredSettingPanicsAtGet(t *testing.T) {
 }
 
 func TestAnUnreadableStoreRefusesTheStart(t *testing.T) {
+	t.Parallel()
 	_, err := newSettingSnap(context.Background(), nil, fakeSource{err: errors.New("down")})
 	if err == nil || !strings.Contains(err.Error(), "reading the settings: down") {
 		t.Fatalf("%v", err)
@@ -245,6 +251,7 @@ func TestAnUnreadableStoreRefusesTheStart(t *testing.T) {
 
 // CheckSetting points at /value and names the bound.
 func TestCheckSettingPointsAtTheValue(t *testing.T) {
+	t.Parallel()
 	ctx := snapOf(t, nil, sMax, sDur, sOn, sTag)
 	for _, c := range []struct{ key, raw, want string }{
 		{"t.api.max_page", "101", "/value: must be at most 100"},
@@ -277,6 +284,7 @@ func TestCheckSettingPointsAtTheValue(t *testing.T) {
 
 // A qualified key is read by agentum-erp; Get reads only the unqualified key.
 func TestGetReadsOnlyTheUnqualifiedKey(t *testing.T) {
+	t.Parallel()
 	ctx := snapOf(t, map[string]string{"t.api.max_page@acme": "7"}, sMax)
 	if sMax.Get(ctx) != 50 {
 		t.Fatal("Get read a qualified key")
@@ -296,6 +304,7 @@ func TestTheLogOfARedactedSettingHoldsNeitherItsValueNorItsBound(t *testing.T) {
 }
 
 func TestTheRefusalOfARedactedSettingNamesNeitherTheValueNorTheAllowedOnes(t *testing.T) {
+	t.Parallel()
 	hosts := &Setting[string]{Key: "t.api.hosts", Default: "internal.example", OneOf: []string{"internal.example", "b.example"}, Redacted: true, Live: true}
 	port := &Setting[int]{Key: "t.api.port", Default: 7431, Min: 7000, Max: 7999, Redacted: true, Live: true}
 	ctx := snapOf(t, nil, hosts, port)
@@ -376,6 +385,7 @@ func TestARefusedValueIsLoggedOnceAndCut(t *testing.T) {
 
 // cut keeps whole characters: a value of two-byte characters cut inside one backs off to the character before.
 func TestCutKeepsWholeCharacters(t *testing.T) {
+	t.Parallel()
 	if got, want := cut(strings.Repeat("é", 40), 63), strings.Repeat("é", 31)+"..."; got != want {
 		t.Fatalf("%q, want %q", got, want)
 	}

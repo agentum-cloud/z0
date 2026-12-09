@@ -38,6 +38,7 @@ func authSend(f *authFixture, method, path, body, tok string, hdr ...string) (in
 // verifier that says nothing, and every word that is no kind get a pending key; no token is 401 and makes no key; and only a person's token
 // activates a pending key (the agent's own is 403).
 func TestTheValueGoesToAPersonsTokenOnRESTAndToNoOther(t *testing.T) {
+	t.Parallel()
 	f := newAuth(t, kindVerifier, []Interface{Key{}})
 	for tok := range map[string]bool{"person": true, "agent": true, "service": true, "unknown": true, "Person": true, "admin": true, "padded": true, "system": true} {
 		c, body := authSend(f, "POST", "/keys", `{"name":"`+tok+`"}`, tok)
@@ -82,6 +83,7 @@ var (
 // tool, a person's included: the key is pending, a read through MCP shows no value, and the person's own REST token then activates it.
 // A person who wants the value signs in over REST or the app: the token of MCP never gets it.
 func TestNoTokenGetsTheValueThroughMCPAndAPersonActivatesAfterwards(t *testing.T) {
+	t.Parallel()
 	for _, tok := range []string{"person", "agent", "service", "unknown"} {
 		f := newAuth(t, kindVerifier, []Interface{Key{}})
 		ts := httptest.NewServer(f.app)
@@ -116,6 +118,7 @@ func TestNoTokenGetsTheValueThroughMCPAndAPersonActivatesAfterwards(t *testing.T
 // Go-must 9b: a create made through a Hook's Writer by an agent has no holder and gets a pending key, and so does the one nested in
 // it; neither shows a value. (A person's nested create is refused: TestACreateNestedInADigestCreateNeverFillsTheOuterAnswer.)
 func TestAHookWriterCreateByAnAgentIsPending(t *testing.T) {
+	t.Parallel()
 	digestAppOf(t, []Interface{SelfNester{}, Key{}}, func(t *testing.T, u string, store model.Store) {
 		c, body := send(t, "POST", u+"/self_nesters", `{"name":"outer-key"}`, "", asHeader("agent", "bot", "")...)
 		if c != 201 || strings.Contains(body, `"token"`) {
@@ -133,6 +136,7 @@ func TestAHookWriterCreateByAnAgentIsPending(t *testing.T) {
 // Go-must 5: a replay of a create, and of an activate, under one Idempotency-Key answers the kept record, says it is a replay and
 // shows no value; the first answer of each is no-store and shows the value once.
 func TestAReplayOfACreateAndOfAnActivateIsMarkedAndHidesTheValue(t *testing.T) {
+	t.Parallel()
 	digestApp(t, func(t *testing.T, u string, store model.Store) {
 		asPerson := func(extra ...string) []string { return append(append([]string{}, person...), extra...) }
 		c, h, first := hdo(t, "POST", u+"/keys", `{"name":"a"}`, asPerson("Idempotency-Key", "c1")...)

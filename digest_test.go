@@ -66,6 +66,7 @@ func decode(t *testing.T, body string) map[string]any {
 
 // Go-must: the value is answered once to a chain of persons, the column holds its SHA-256, and no read holds the value or the digest.
 func TestADigestCreateAnswersTheValueOnce(t *testing.T) {
+	t.Parallel()
 	digestApp(t, func(t *testing.T, u string, store model.Store) {
 		c, body := send(t, "POST", u+"/keys", `{"name":"a"}`, "", person...)
 		if c != 201 {
@@ -98,6 +99,7 @@ func TestADigestCreateAnswersTheValueOnce(t *testing.T) {
 
 // Go-must: no store of the answer, no ETag, no cache.
 func TestTheValueIsAnsweredNoStore(t *testing.T) {
+	t.Parallel()
 	digestApp(t, func(t *testing.T, u string, _ model.Store) {
 		req, _ := http.NewRequest("POST", u+"/keys", strings.NewReader(`{"name":"a"}`))
 		req.Header.Set("Content-Type", "application/json")
@@ -117,6 +119,7 @@ func TestTheValueIsAnsweredNoStore(t *testing.T) {
 
 // Go-must: a create, PUT or PATCH body that names the field, or its hint, is 400 generated, whatever the value, the stored hex included.
 func TestABodyThatNamesADigestIsRefused(t *testing.T) {
+	t.Parallel()
 	digestApp(t, func(t *testing.T, u string, store model.Store) {
 		_, body := send(t, "POST", u+"/keys", `{"name":"a"}`, "", person...)
 		made := decode(t, body)
@@ -146,6 +149,7 @@ func TestABodyThatNamesADigestIsRefused(t *testing.T) {
 
 // Go-must: a PUT that omits the Digest field and its hint keeps both (they are server fields, never cleared by a replace) and shows no value.
 func TestAPutThatOmitsTheDigestKeepsIt(t *testing.T) {
+	t.Parallel()
 	digestApp(t, func(t *testing.T, u string, store model.Store) {
 		_, body := send(t, "POST", u+"/keys", `{"name":"a"}`, "", person...)
 		made := decode(t, body)
@@ -164,6 +168,7 @@ func TestAPutThatOmitsTheDigestKeepsIt(t *testing.T) {
 
 // Go-must: a replay answers the kept answer, which shows no value; the idempotency row holds neither value nor digest.
 func TestAReplayOfADigestCreateNeverHoldsTheValue(t *testing.T) {
+	t.Parallel()
 	digestApp(t, func(t *testing.T, u string, store model.Store) {
 		h := append(person, "Idempotency-Key", "k1")
 		c, body := send(t, "POST", u+"/keys", `{"name":"a"}`, "", h...)
@@ -189,6 +194,7 @@ func TestAReplayOfADigestCreateNeverHoldsTheValue(t *testing.T) {
 // Go-must: the value is answered to a chain of persons only; every other chain gets a pending record (no value, no digest, no hint);
 // no principal is refused and makes no record.
 func TestOnlyAChainOfPersonsIsShownTheValue(t *testing.T) {
+	t.Parallel()
 	digestApp(t, func(t *testing.T, u string, store model.Store) {
 		for name, who := range map[string][]string{
 			"agent":                 asHeader("agent", "bot", ""),
@@ -221,6 +227,7 @@ func TestOnlyAChainOfPersonsIsShownTheValue(t *testing.T) {
 
 // Go-must: a create by persons with no holder (/batch, a Writer) is refused 400 generated and makes no row.
 func TestADigestCreateWithoutTheRouteIsRefused(t *testing.T) {
+	t.Parallel()
 	digestApp(t, func(t *testing.T, u string, store model.Store) {
 		c, body := send(t, "POST", u+"/batch", `{"operations":[{"op":"create","resource":"keys","body":{"name":"a"}}]}`, "", person...)
 		if c != 400 && c != 422 {
@@ -247,6 +254,7 @@ func pendingKey(t *testing.T, u string) (id, etag string) {
 
 // Go-must: activate is 403 for a chain not all persons, shows the value once to a person, and a second activate is refused and shows none.
 func TestAPendingKeyIsActivatedOnceByAPerson(t *testing.T) {
+	t.Parallel()
 	digestApp(t, func(t *testing.T, u string, store model.Store) {
 		id, etag := pendingKey(t, u)
 		for name, who := range map[string][]string{
@@ -286,6 +294,7 @@ func TestAPendingKeyIsActivatedOnceByAPerson(t *testing.T) {
 
 // Go-must: a pending key expires 24 h after its create (core's clock): the activate at the window is refused and stores no digest.
 func TestAPendingKeyExpiresAfterTwentyFourHours(t *testing.T) {
+	t.Parallel()
 	digestApp(t, func(t *testing.T, u string, store model.Store) {
 		for name, age := range map[string]time.Duration{"a second before the window closes": 24*time.Hour - 30*time.Second, "at the window": 24*time.Hour + time.Second} {
 			id, etag := pendingKey(t, u)
@@ -432,6 +441,7 @@ func digestAppOf(t *testing.T, schemas []Interface, f func(t *testing.T, u strin
 // Go-must: the rule is asked the move activate whether or not the resource declares it: a table that lets a
 // patch through and refuses the action activate refuses the activate, and no digest is stored.
 func TestTheRuleIsAskedTheActivateMoveWhateverTheResourceDeclares(t *testing.T) {
+	t.Parallel()
 	digestAppOf(t, []Interface{NoActivateKey{}}, func(t *testing.T, u string, store model.Store) {
 		c, body := send(t, "POST", u+"/no_activate_keys", `{"name":"p"}`, "", asHeader("agent", "bot", "")...)
 		id, _ := decode(t, body)["id"].(string)
@@ -454,6 +464,7 @@ func TestTheRuleIsAskedTheActivateMoveWhateverTheResourceDeclares(t *testing.T) 
 // Go-must: a caller the table denies learns nothing of a key: 404 for an active key, a live pending one, an
 // expired pending one and an absent id alike, before and after the checks of state.
 func TestACallerTheTableDeniesLearnsNothingOfAKeyState(t *testing.T) {
+	t.Parallel()
 	digestAppOf(t, []Interface{AnnsKey{}}, func(t *testing.T, u string, store model.Store) {
 		ann, annAgent, eve := person, asHeader("agent", "ann", ""), asHeader("person", "eve", "")
 		mk := func(who []string) string {
@@ -495,6 +506,7 @@ func TestACallerTheTableDeniesLearnsNothingOfAKeyState(t *testing.T) {
 // Go-must: the purge soft-deletes the pending keys whose 24 hours passed, and only them (not a young pending key, not an active one),
 // and a purged key can no longer be activated.
 func TestThePurgeRetiresExpiredPendingKeysOnly(t *testing.T) {
+	t.Parallel()
 	digestApp(t, func(t *testing.T, u string, store model.Store) {
 		mk := func(who []string) string {
 			c, body := send(t, "POST", u+"/keys", `{"name":"k"}`, "", who...)
@@ -628,6 +640,7 @@ func TestAForcedRetryOfAnActivateForgetsTheValueOfItsFirstAttempt(t *testing.T) 
 
 // Go-must: two concurrent activates of one pending record: exactly one answers a value, and the stored digest is the digest of that value.
 func TestTwoConcurrentActivatesShowOneValue(t *testing.T) {
+	t.Parallel()
 	digestApp(t, func(t *testing.T, u string, store model.Store) {
 		id, etag := pendingKey(t, u)
 		const n = 6
@@ -675,8 +688,10 @@ func (DigestNester) Hook() Hook {
 // Go-must: a create nested in another write (a hook's Writer) has no holder: a chain of persons is refused 400 generated, the outer answer
 // holds no value of the inner, and no key is made.
 func TestANestedDigestCreateIsRefused(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []string{"memory", "postgres"} {
 		t.Run(backend, func(t *testing.T) {
+			t.Parallel()
 			u, store := appOver(t, backend, digestActor, Key{}, DigestNester{})
 			c, body := send(t, "POST", u+"/digest_nesters", `{"name":"outer"}`, "", person...)
 			if c < 400 || strings.Contains(body, `"token"`) {

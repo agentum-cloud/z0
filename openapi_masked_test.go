@@ -13,6 +13,7 @@ import (
 // not promise the field (a typed client would), while the body of a create and of a replace still requires it. Here the only read row
 // lists note, so a notice shows no title, a field a notice must have when it is written.
 func TestTheOpenAPINeverRequiresAFieldTheReadMasks(t *testing.T) {
+	t.Parallel()
 	f := maskApp(t, personCreates, `{"key":"readers","when":{"all":[{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow","fields":["note"]}}`)
 	id := f.newNotice(t, "closed")
 	got := f.do("GET", "/notices/"+id, bearerOf("person")...)

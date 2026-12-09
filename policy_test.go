@@ -48,6 +48,7 @@ func (Note2) Fields() []Field { return []Field{String("title").MaxLen(50)} }
 
 // The delete a rule refuses is refused the same way on every surface: the resource path, POST /batch and the MCP run tool.
 func TestAPolicyIsNotBypassedByBatchOrMCP(t *testing.T) {
+	t.Parallel()
 	a, err := New([]Interface{Note2{}}, append(allowAllSeed([]Interface{Note2{}}), InMemory())...)
 	if err != nil {
 		t.Fatal(err)
@@ -142,6 +143,7 @@ func newPageApp(t *testing.T) *App {
 // record is as if absent (400 unknown_reference) whatever the write's own rule says. Check B: a delete counts every live
 // record that names the one deleted, the ones the actor cannot see too (409 referenced).
 func TestAReferenceNamesOnlyWhatTheActorCanGet(t *testing.T) {
+	t.Parallel()
 	a := newPageApp(t)
 	_, b := asUser(a, "alice", "POST", "/pages", `{"title":"t","owner":"alice"}`)
 	alices := idOf(t, b)
@@ -174,6 +176,7 @@ func TestAReferenceNamesOnlyWhatTheActorCanGet(t *testing.T) {
 
 // A list under a rule with a filter goes from the first page to the last, and the cursor of one actor is none for another.
 func TestAListUnderAPolicyFilterGoesPastThePageOne(t *testing.T) {
+	t.Parallel()
 	a := newPageApp(t)
 	for range 5 {
 		asUser(a, "alice", "POST", "/pages", `{"title":"t","owner":"alice"}`)
@@ -224,6 +227,7 @@ func (h hdrRT) RoundTrip(r *http.Request) (*http.Response, error) {
 // A hypermedia read (the explorer and the MCP open tool send it) of a live record asks the rule about a live record: a rule that
 // refuses deleted records does not refuse the owner of the page.
 func TestAHypermediaGetOfAnOwnLiveRecordIsNotRefused(t *testing.T) {
+	t.Parallel()
 	a := newPageApp(t)
 	_, b := asUser(a, "alice", "POST", "/pages", `{"title":"mine","owner":"alice"}`)
 	id := idOf(t, b)
@@ -252,6 +256,7 @@ func TestAHypermediaGetOfAnOwnLiveRecordIsNotRefused(t *testing.T) {
 
 // A write to a record the actor cannot see is as one to a record that is not there: 404, and the record is as it was.
 func TestAWriteToARecordTheActorCannotSeeIsNotFound(t *testing.T) {
+	t.Parallel()
 	a := newPageApp(t)
 	_, b := asUser(a, "alice", "POST", "/pages", `{"title":"keep","owner":"alice"}`)
 	id := idOf(t, b)

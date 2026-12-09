@@ -26,6 +26,7 @@ func serializablePool(t *testing.T) *pgxpool.Pool {
 
 // Serializable is the retry rule of core's own writes (internal/postgres, Run), for a module that writes with its own SQL.
 func TestSerializableKeepsTheStoreRules(t *testing.T) {
+	t.Parallel()
 	pool := serializablePool(t)
 	ctx := context.Background()
 	failWith := func(code string, succeedOn int, opts ...TxOption) (runs int, err error) {
@@ -112,6 +113,7 @@ func TestSerializableKeepsTheStoreRules(t *testing.T) {
 
 // A COMMIT whose answer was lost may have written: it is ErrOutcomeUnknown and fn is never run again.
 func TestSerializableLostCommitIsOutcomeUnknownOfZ0(t *testing.T) {
+	t.Parallel()
 	pool := serializablePool(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -143,6 +145,7 @@ func TestSerializableLostCommitIsOutcomeUnknownOfZ0(t *testing.T) {
 
 // ReadOnlyTx is one snapshot that cannot write; the default is SERIALIZABLE; both carry the actor of the context as z0.actor.
 func TestSerializableLevelsAndActor(t *testing.T) {
+	t.Parallel()
 	pool := serializablePool(t)
 	ctx := WithActor(context.Background(), "user-7")
 	state := func(opts ...TxOption) (level, readOnly, actor string) {

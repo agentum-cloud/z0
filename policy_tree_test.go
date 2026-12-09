@@ -72,6 +72,7 @@ func treeServer(t *testing.T) (do func(user, method, path, body string, hdr ...s
 // The scope of a rule that says "mine, or public, or shared with me" is the same on the resource path, in POST /batch and in the
 // MCP tools: a read-shared folder is seen and not changed, a write-shared one is changed, a private one is not found.
 func TestAnyAndExistsScopeEverySurface(t *testing.T) {
+	t.Parallel()
 	do, url := treeServer(t)
 	id := func(body string) string {
 		c, b := do("bob", "POST", "/folders", body)

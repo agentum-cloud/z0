@@ -50,6 +50,7 @@ func (Lonely) Fields() []Field { return []Field{String("a")} }
 func (Lonely) Edges() []Edge   { return []Edge{To("customer", Customer{})} }
 
 func TestEdgeErrorsNameTheEdge(t *testing.T) {
+	t.Parallel()
 	_, err := resources([]Interface{Customer{}, Clash{}})
 	for _, want := range []string{"customer_id", "an edge needs a name", "edge 2 is nil", "edge_test.go"} {
 		if err == nil || !strings.Contains(err.Error(), want) {

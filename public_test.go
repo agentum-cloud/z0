@@ -22,6 +22,7 @@ import (
 // TestWithPublicServesExactPathsWithNoToken: a public path runs outside the token check and inside the Host and Origin check, and its
 // handler sees no Authorization header and no actor.
 func TestWithPublicServesExactPathsWithNoToken(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	var sawAuth, sawActor, sawPrincipal string
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -69,6 +70,7 @@ func TestWithPublicServesExactPathsWithNoToken(t *testing.T) {
 
 // Without WithAuth a public path is a mounted route, and the API is untouched.
 func TestWithPublicWithoutAuthMountsARoute(t *testing.T) {
+	t.Parallel()
 	_, ts := memoryApp(t, []Interface{Order{}}, WithPublic(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "hi") }), "/hello"))
 	if code, body := send(t, "GET", ts.URL+"/hello", "", ""); code != 200 || body != "hi" {
 		t.Errorf("/hello: %d %q", code, body)
@@ -83,6 +85,7 @@ func TestWithPublicWithoutAuthMountsARoute(t *testing.T) {
 
 // A module may take an exact path under /.well-known that z0 does not serve itself, and only that exact path.
 func TestWithPublicTakesOtherPathsUnderWellKnown(t *testing.T) {
+	t.Parallel()
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, "mine "+r.URL.Path) })
 	_, ts := memoryApp(t, []Interface{Order{}}, WithPublic(h, "/.well-known/jwks.json", "/.well-known/oauth-authorization-server/tenant"))
 	for path, code := range map[string]int{
@@ -98,6 +101,7 @@ func TestWithPublicTakesOtherPathsUnderWellKnown(t *testing.T) {
 }
 
 func TestWithPublicRefusesWhatIsNotRight(t *testing.T) {
+	t.Parallel()
 	ok := http.NotFoundHandler()
 	for name, opts := range map[string][]Option{
 		"no slash":          {WithPublic(ok, "auth")},
@@ -143,6 +147,7 @@ func TestWithPublicRefusesWhatIsNotRight(t *testing.T) {
 
 // The text of the refusal is the same on every run: the paths are read in order, not in the order of a map.
 func TestWithPublicRefusalTextIsStable(t *testing.T) {
+	t.Parallel()
 	ok := http.NotFoundHandler()
 	var first string
 	for i := 0; i < 20; i++ {
@@ -160,6 +165,7 @@ func TestWithPublicRefusalTextIsStable(t *testing.T) {
 
 // A public path has the 30 second deadline of every request and runs inside every WithMiddleware function, which sees no token.
 func TestWithPublicHasTheDeadlineAndTheMiddleware(t *testing.T) {
+	t.Parallel()
 	var left time.Duration
 	var hasDeadline bool
 	var auth string
@@ -237,6 +243,7 @@ func TestWithPublicMiddlewareOrderAndPaths(t *testing.T) {
 
 // A middleware that answers early on a public path is honoured: the handler is not reached.
 func TestWithPublicMiddlewareThatAnswersEarlyIsHonoured(t *testing.T) {
+	t.Parallel()
 	var reached atomic.Bool
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached.Store(true) })
 	limit := WithMiddleware(func(next http.Handler) http.Handler {
@@ -256,6 +263,7 @@ func TestWithPublicMiddlewareThatAnswersEarlyIsHonoured(t *testing.T) {
 
 // A middleware that rewrites the path of a public request to a path that is not public gets the API of no one: 404.
 func TestWithPublicMiddlewareCannotRewriteToTheAPI(t *testing.T) {
+	t.Parallel()
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	rewrite := WithMiddleware(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -274,6 +282,7 @@ func TestWithPublicMiddlewareCannotRewriteToTheAPI(t *testing.T) {
 
 // The constructor of a middleware runs once, whatever the number of public routes, and an actor it sets does not reach the handler.
 func TestWithPublicMiddlewareConstructorRunsOnceAndSetsNoActor(t *testing.T) {
+	t.Parallel()
 	var built atomic.Int32
 	var actor atomic.Value
 	actor.Store("unset")
@@ -296,6 +305,7 @@ func TestWithPublicMiddlewareConstructorRunsOnceAndSetsNoActor(t *testing.T) {
 
 // The one-line example of docs/auth.md: a middleware that requires a Principal and lets the paths that carry none through.
 func TestWithPublicPrincipalMiddlewareExampleOfTheDocs(t *testing.T) {
+	t.Parallel()
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	requirePrincipal := WithMiddleware(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -362,6 +372,7 @@ func TestAPublicPanicIsLoggedByTypeNotByValue(t *testing.T) {
 
 // A middleware that panics on a public path: the panic goes to net/http (which drops the connection, as on the API), the handler is not reached.
 func TestWithPublicMiddlewareThatPanicsNeverReachesTheHandler(t *testing.T) {
+	t.Parallel()
 	var reached atomic.Bool
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached.Store(true) })
 	boom := WithMiddleware(func(next http.Handler) http.Handler {
@@ -386,6 +397,7 @@ func TestWithPublicMiddlewareThatPanicsNeverReachesTheHandler(t *testing.T) {
 // middleware does not, no principal is made from it, every other public path stays stripped (such a handler asked for no credential, and
 // a bearer token of the API in it would let a module, or what it logs and forwards, replay it), and the API takes no Basic.
 func TestWithPublicAuthorizationGivesTheHeaderToThatHandlerOnly(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	saw := map[string]string{}
 	var principal, mwSaw bool

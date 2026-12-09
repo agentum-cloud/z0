@@ -297,6 +297,7 @@ func (badAction) ScopeActions() []string { return []string{"update"} }
 
 // TestAScopeActionIsNoOperationOrMove: a ScopeActions name that every resource already has would give two actions one scope.
 func TestAScopeActionIsNoOperationOrMove(t *testing.T) {
+	t.Parallel()
 	if _, err := Scopes([]Interface{badAction{}}); err == nil || !strings.Contains(err.Error(), `action "update"`) {
 		t.Fatalf("err = %v, want the refusal of the action", err)
 	}
@@ -304,6 +305,7 @@ func TestAScopeActionIsNoOperationOrMove(t *testing.T) {
 
 // TestAScopeRefusalOfAQuestionIsAnsweredAsTheAPIDoes: only a refusal for scopes is written.
 func TestAScopeRefusalOfAQuestionIsAnsweredAsTheAPIDoes(t *testing.T) {
+	t.Parallel()
 	r := httptest.NewRequest("POST", "/x", nil)
 	for _, err := range []error{nil, ErrForbidden, &model.Refusal{Resource: "x"}} {
 		w := httptest.NewRecorder()

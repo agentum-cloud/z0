@@ -49,6 +49,7 @@ func verifyAny(context.Context, string) (Principal, error) {
 // The document holds the public routes, each saying it needs no token even though the document says every operation does; every $ref
 // resolves; the other paths are as they were.
 func TestWithDocsMergesTheRoutes(t *testing.T) {
+	t.Parallel()
 	h := http.NotFoundHandler()
 	doc := docsOf(t, WithAuth("http://127.0.0.1", verifyAny, "https://idp.example.com"), WithPublic(h, "/auth/login", "/auth/token"), WithDocs([]byte(authFragment)))
 	paths := doc["paths"].(map[string]any)
@@ -127,6 +128,7 @@ func sendAccept(t *testing.T, url, accept string) (int, string) {
 
 // Without bearer or without a fragment nothing else moves, and a route that omits security gets the empty one.
 func TestWithDocsDefaultsSecurity(t *testing.T) {
+	t.Parallel()
 	frag := `{"paths": {"/hello": {"summary": "s", "description": "d", "x-a": 1, "parameters": [], "servers": [], "get": {"responses": {"200": {"description": "hi"}}}, "delete": {"responses": {"204": {"description": "gone"}}}}}}`
 	doc := docsOf(t, WithPublic(http.NotFoundHandler(), "/hello"), WithDocs([]byte(frag)))
 	for _, m := range []string{"get", "delete"} {
@@ -143,6 +145,7 @@ func TestWithDocsDefaultsSecurity(t *testing.T) {
 // A route of the module that is behind the token: every operation states the bearer security. It keeps it; in an app
 // with no token the document states none.
 func TestWithDocsDescribesAProtectedRoute(t *testing.T) {
+	t.Parallel()
 	frag := WithDocs([]byte(`{"paths": {"/orders/{id}/price": {"post": {"security": [{"bearer": []}], "responses": {"200": {"description": "x"}}}}}}`))
 	op := func(opts ...Option) map[string]any {
 		return docsOf(t, opts...)["paths"].(map[string]any)["/orders/{id}/price"].(map[string]any)["post"].(map[string]any)
@@ -162,6 +165,7 @@ func TestWithDocsDescribesAProtectedRoute(t *testing.T) {
 
 // Every refusal names its offender, comes from New and from serve and mcp with exit 2, and says the same on every run.
 func TestWithDocsRefusesWhatIsNotRight(t *testing.T) {
+	t.Parallel()
 	pub := WithPublic(http.NotFoundHandler(), "/auth/login", "/other")
 	frag := func(s string) Option { return WithDocs([]byte(s)) }
 	op := `{"post": {"security": [], "responses": {"200": {"description": "x"}}}}`
@@ -211,6 +215,7 @@ func TestWithDocsRefusesWhatIsNotRight(t *testing.T) {
 
 // Several faults are all reported, in the same text on every run and in whatever order the options come.
 func TestWithDocsRefusalTextIsStableAndOrderFree(t *testing.T) {
+	t.Parallel()
 	pub := WithPublic(http.NotFoundHandler(), "/a", "/b")
 	f1 := WithDocs([]byte(`{"paths": {"/zz": {}, "/yy": {}, "/a": {}}, "components": {"schemas": {"order": {}, "problem": {}, "z0_document": {}, "x": {"$ref": "#/components/schemas/q"}}}}`))
 	f2 := WithDocs([]byte(`{"paths": {"/b": {}, "/ww": {}}, "components": {"schemas": {"order_patch": {}, "x": {}}}}`))
@@ -232,6 +237,7 @@ func TestWithDocsRefusalTextIsStableAndOrderFree(t *testing.T) {
 
 // Whatever the order of the options, and of the fragments, the document is the same.
 func TestWithDocsDocumentIsOrderFree(t *testing.T) {
+	t.Parallel()
 	h := http.NotFoundHandler()
 	a := `{"tags": [{"name": "b"}], "paths": {"/a": {"get": {"responses": {"200": {"description": "x"}}}}}, "components": {"schemas": {"sa": {}}}}`
 	b := `{"tags": [{"name": "a"}], "paths": {"/b": {"get": {"responses": {"200": {"description": "x"}}}}}, "components": {"schemas": {"sb": {}}}}`
@@ -251,6 +257,7 @@ func TestWithDocsDocumentIsOrderFree(t *testing.T) {
 
 // The faults of the document itself (not of the public paths) are in one text too, the same on every run and for every order.
 func TestWithDocsDocumentFaultTextIsStable(t *testing.T) {
+	t.Parallel()
 	pub := WithPublic(http.NotFoundHandler(), "/a", "/b")
 	f1 := WithDocs([]byte(`{"paths": {"/a": {"get": 3, "post": 3}}, "components": {"schemas": {"order": {}, "problem": {}, "z0_document": {}, "x": {"$ref": "#/components/schemas/q"}}}}`))
 	f2 := WithDocs([]byte(`{"paths": {"/b": {"put": 3, "get": {"security": [{"a": []}]}}}, "components": {"schemas": {"order_patch": {}, "x": {}, "y": {"$ref": "#/nowhere"}}}}`))
@@ -274,6 +281,7 @@ func TestWithDocsDocumentFaultTextIsStable(t *testing.T) {
 
 // Two or more foreign members of components are named in one text, in the same order on every run.
 func TestWithDocsComponentsFaultTextIsStable(t *testing.T) {
+	t.Parallel()
 	f := WithDocs([]byte(`{"components": {"responses": {}, "parameters": {}, "securitySchemes": {}, "headers": {}, "examples": {}}}`))
 	var first string
 	for i := 0; i < 40; i++ {
@@ -291,6 +299,7 @@ func TestWithDocsComponentsFaultTextIsStable(t *testing.T) {
 
 // A fault found twice is said once.
 func TestWithDocsSaysAFaultOnce(t *testing.T) {
+	t.Parallel()
 	_, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory(), WithPublic(http.NotFoundHandler(), "/a"),
 		WithDocs([]byte(`{"components": {"schemas": {"t": {"allOf": [{"$ref": "#/components/schemas/q"}, {"$ref": "#/components/schemas/q"}]}}}}`)))...)
 

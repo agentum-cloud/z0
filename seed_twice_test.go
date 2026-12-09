@@ -49,8 +49,10 @@ func seededOn(t *testing.T, store string, opts ...Option) (*App, string) {
 
 // Two WithSeed, one resource each: both tables are in force after the start, the second does not drop the first.
 func TestSeedTwiceConcatenated(t *testing.T) {
+	t.Parallel()
 	for _, store := range []string{"memory", "postgres"} {
 		t.Run(store, func(t *testing.T) {
+			t.Parallel()
 			a, _ := seededOn(t, store, WithSeed(lobbySeed(anyoneCreates)), WithSeed(mailingSeed(anyoneCreates)))
 			ann := Principal{Actor: "ann", Kind: KindPerson}
 			for _, resource := range []string{"lobby", "mailing"} {
@@ -66,6 +68,7 @@ func TestSeedTwiceConcatenated(t *testing.T) {
 // One resource seeded twice, or one name given twice, is a setup error (exit 2) of every command that reads the seed, and the message names
 // both entries.
 func TestSeedSameResourceTwice(t *testing.T) {
+	t.Parallel()
 	again := []byte(strings.Replace(string(lobbySeed(anyoneCreates)), `"lobbies"`, `"lobbies-again"`, 1))
 	sameName := []byte(strings.Replace(string(mailingSeed(anyoneCreates)), `"mailings"`, `"lobbies"`, 1))
 	for name, c := range map[string]struct {
@@ -95,6 +98,7 @@ func TestSeedSameResourceTwice(t *testing.T) {
 
 // `policy force-activate seed` puts back the tables of every WithSeed: a new version in force of each, the one before retired.
 func TestSeedForceActivateBoth(t *testing.T) {
+	t.Parallel()
 	_, u := seededOn(t, "postgres", WithDecisionTables([]string{"ann"}), WithSeed(lobbySeed(anyoneCreates)), WithSeed(mailingSeed(anyoneCreates)))
 	count := func(resource, status string) int {
 		return countOf(t, u, `SELECT count(*) FROM decision_versions v JOIN decisions d ON d.id = v.decision_id WHERE d.resource = $1 AND v.status = $2`, resource, status)

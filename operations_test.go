@@ -12,6 +12,7 @@ import (
 )
 
 func TestOperationsListsTheCatalogueOfPurchase(t *testing.T) {
+	t.Parallel()
 	ops, err := Operations([]Interface{Purchase{}})
 	if err != nil {
 		t.Fatal(err)
@@ -95,6 +96,7 @@ func mustOp(t *testing.T, ops []Operation, id string) Operation {
 }
 
 func TestOperationsRefusesWhatNewRefuses(t *testing.T) {
+	t.Parallel()
 	bad := []Interface{Purchase{}, Purchase{}}
 	_, want := New(bad, allowAllSeed(bad)...)
 	_, got := Operations(bad)
@@ -105,6 +107,7 @@ func TestOperationsRefusesWhatNewRefuses(t *testing.T) {
 
 // TestTheBatchListsTheCodesOfAnEdgeOnlyInAnAppThatHasOne: Operations passes the app's resources to the batch row.
 func TestTheBatchListsTheCodesOfAnEdgeOnlyInAnAppThatHasOne(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		schemas []Interface
 		edge    bool
@@ -125,6 +128,7 @@ func TestTheBatchListsTheCodesOfAnEdgeOnlyInAnAppThatHasOne(t *testing.T) {
 // TestTheRowSaysItsOpAndResult: a module reads from a row what it is to the rule and what it answers, never from its name; the
 // scopes are those of the rows before Op was one of their members.
 func TestTheRowSaysItsOpAndResult(t *testing.T) {
+	t.Parallel()
 	ops, err := Operations([]Interface{Purchase{}, Claim{}})
 	if err != nil {
 		t.Fatal(err)
@@ -201,6 +205,7 @@ func TestTheRowSaysItsOpAndResult(t *testing.T) {
 
 // TestResourceNameIsTheCatalogueName: ResourceName is the name the rows of the schema carry.
 func TestResourceNameIsTheCatalogueName(t *testing.T) {
+	t.Parallel()
 	if got := ResourceName(APIKey{}); got != "api_key" || ResourceName(&APIKey{}) != got {
 		t.Errorf("ResourceName(APIKey{}) = %q, want api_key, of a pointer too", got)
 	}
@@ -227,6 +232,7 @@ func (Shelf) Edges() []Edge { return []Edge{To("owner", Customer{})} }
 // TestConditionFieldsAreWhatAConditionReads: the system columns, the declared fields and the edges, and a Secret marked as one; a
 // Check against them takes an edge and refuses the Secret as a Secret, not as an unknown field.
 func TestConditionFieldsAreWhatAConditionReads(t *testing.T) {
+	t.Parallel()
 	got, err := ConditionFields(Shelf{})
 	if err != nil {
 		t.Fatal(err)

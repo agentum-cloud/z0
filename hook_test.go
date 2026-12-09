@@ -56,6 +56,7 @@ func (Job) Hook() Hook {
 
 // The hook runs in /batch and in the MCP run tool, as it does on the resource path: they call the same engine.
 func TestAHookRunsInBatchAndMCP(t *testing.T) {
+	t.Parallel()
 	a, err := New([]Interface{Hooked{}}, append(allowAllSeed([]Interface{Hooked{}}), InMemory())...)
 	if err != nil {
 		t.Fatal(err)
@@ -92,6 +93,7 @@ func TestAHookRunsInBatchAndMCP(t *testing.T) {
 // An idempotent replay runs neither the hook nor the rule; a Check that fails on the record the hook left is a 400 where the actor
 // can get the record and a 404 where not.
 func TestAHookHasOneRunAndItsCheckIsHidden(t *testing.T) {
+	t.Parallel()
 	a, err := New([]Interface{Job{}}, append(allowAllSeed([]Interface{Job{}}), InMemory())...)
 	if err != nil {
 		t.Fatal(err)
@@ -125,6 +127,7 @@ func (nilHook) Fields() []Field { return []Field{String("a").MaxLen(5)} }
 func (nilHook) Hook() Hook      { return nil }
 
 func TestAHookDeclarationFaults(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		s    Interface
 		want string
@@ -139,6 +142,7 @@ func TestAHookDeclarationFaults(t *testing.T) {
 }
 
 func TestTheOpenAPIOfAHookedResourceHasItsRefusal(t *testing.T) {
+	t.Parallel()
 	a, err := New([]Interface{Hooked{}}, append(allowAllSeed([]Interface{Hooked{}}), InMemory())...)
 	if err != nil {
 		t.Fatal(err)

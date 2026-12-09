@@ -225,6 +225,7 @@ func (LineLabel) Fields() []Field { return []Field{String("a").Label("ab\ncd")} 
 // TestATitleAndALabelAreChecked: two Title fields, a Title on a Secret, JSON or File field, and an empty, a too long (over the Comment's 500
 // characters) or a Label with a control character or a bidirectional override are refused when the schemas are read, and the error names the field.
 func TestATitleAndALabelAreChecked(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		s    Interface
 		want string

@@ -165,6 +165,7 @@ type TurnLog struct{ Schema }
 func (TurnLog) Fields() []Field { return []Field{String("text").MaxLen(20)} }
 
 func TestAHookScopeRefusalAfterARealSerializationFailureIsRetried(t *testing.T) {
+	t.Parallel()
 	url := writerServer(t, true, Turnstile{}, TurnLog{})
 	batch := func(tag string) (int, string) {
 		c, _, b := saleCall(t, "POST", url+"/batch", "", fmt.Sprintf(`{"operations":[{"resource":"turn_logs","op":"create","body":{"text":"%s"}},{"resource":"turnstiles","op":"create","body":{"text":"%s"}}]}`, tag, tag))

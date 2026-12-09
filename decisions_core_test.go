@@ -8,6 +8,7 @@ import "testing"
 // TestCoreServesTheDecisionTablesWithoutAModule: an app of its own resources, with no module, has core's three decision resources:
 // under an open rule each lists its records; under none, they and a resource with neither a table in force nor a Policy answer 403.
 func TestCoreServesTheDecisionTablesWithoutAModule(t *testing.T) {
+	t.Parallel()
 	_, open := memoryApp(t, []Interface{Bare{}}, withOpenRules())
 	for _, p := range []string{"/decisions", "/decision_versions", "/decision_approvals"} {
 		if code, _, body := hdo(t, "GET", open.URL+p, ""); code != 200 {

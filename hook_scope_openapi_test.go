@@ -27,6 +27,7 @@ func (Pail) Hook() Hook {
 }
 
 func TestTheOpenAPIOfAHookAppWithNoPolicyDeclaresTheScopeRefusal(t *testing.T) {
+	t.Parallel()
 	_, ts := memoryApp(t, []Interface{Pail{}}, withOpenRules()) // the subject is an app with no rule anywhere
 	if c, _, b := saleCall(t, "POST", ts.URL+"/pails", "", `{"text":"no"}`); c != 403 || !strings.Contains(b, `"insufficient_scope"`) {
 		t.Fatalf("create: %d %s, want the 403 insufficient_scope", c, b)

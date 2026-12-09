@@ -107,6 +107,7 @@ func TestOneChallengeNamesEveryScope(t *testing.T) {
 // TestTheResourceScopesAreInEveryChallengeAndMetadata: MCP authorization, index-12 and -34. With WithResourceScopes every 401 asks
 // for them and both metadata documents list them; without it neither says a word of scopes.
 func TestTheResourceScopesAreInEveryChallengeAndMetadata(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name   string
 		opts   []Option
@@ -162,6 +163,7 @@ func TestTheResourceScopesAreInEveryChallengeAndMetadata(t *testing.T) {
 
 // TestResourceScopesAreCheckedAtStart: index-34, neither offline_access nor openid is a requirement of a resource.
 func TestResourceScopesAreCheckedAtStart(t *testing.T) {
+	t.Parallel()
 	many := make([]string, 33)
 	for i := range many {
 		many[i] = fmt.Sprintf("s:%d", i)

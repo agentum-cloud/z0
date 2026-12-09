@@ -14,6 +14,7 @@ import (
 // included), the MCP server has the two tools that run any control (no tool per operation to drift), and every control of a record and of
 // a collection names an operation of the catalogue.
 func TestTheCatalogueIsWhatTheSurfacesServe(t *testing.T) {
+	t.Parallel()
 	schemas := []Interface{Purchase{}}
 	ops, err := Operations(schemas)
 	if err != nil {

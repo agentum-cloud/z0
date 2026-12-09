@@ -79,6 +79,7 @@ func TestTheSettingsResourceIsPolledAndChecked(t *testing.T) {
 }
 
 func TestTheSettingsResourceShapeRefusesTheStart(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		rs   []Interface
 		opts []Option
@@ -140,6 +141,7 @@ func (HidOvr) Fields() []Field {
 // key was open is redacted once a release marks the key Redacted or no longer declares it, and open again under a release that declares
 // it open.
 func TestNewStampsRedactedFromTheDeclarationNow(t *testing.T) {
+	t.Parallel()
 	u := scratch(t)
 	open := &Setting[string]{Key: "t.net.hosts", Default: "a", OneOf: []string{"a"}, Live: true}
 	hidden := &Setting[string]{Key: "t.net.hosts", Default: "a", OneOf: []string{"a"}, Live: true, Redacted: true}
@@ -187,6 +189,7 @@ func TestNewStampsRedactedFromTheDeclarationNow(t *testing.T) {
 // A row stamped open (by an older release, in a rolling deploy) whose key this release declares Redacted shows no value on a get or a
 // list, to every caller: the release's own declaration can only hide more. A row of an open key still shows its value.
 func TestAStaleOpenStampOfARedactedKeyHidesTheValue(t *testing.T) {
+	t.Parallel()
 	hidden := &Setting[string]{Key: "t.net.hosts", Default: "a", OneOf: []string{"a", "b"}, Live: true, Redacted: true}
 	open := &Setting[string]{Key: "t.net.port", Default: "a", OneOf: []string{"a", "b"}, Live: true}
 	a, err := New([]Interface{HidOvr{}}, append(allowAllSeed([]Interface{HidOvr{}}), InMemory(), WithSettingsResource("hid_ovrs"), WithSettings(hidden, open))...)

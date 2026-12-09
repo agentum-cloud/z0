@@ -26,6 +26,7 @@ func (Entry) Fields() []Field {
 }
 
 func TestEntryDDLGolden(t *testing.T) {
+	t.Parallel()
 	rs, err := resources([]Interface{Entry{}})
 	if err != nil {
 		t.Fatal(err)
@@ -50,6 +51,7 @@ func TestEntryDDLGolden(t *testing.T) {
 }
 
 func TestTheNewTypesThroughTheAPI(t *testing.T) {
+	t.Parallel()
 	h := handlerFor(t, []Interface{Entry{}})
 	entry := func(extra string) string { return `{"day":"2026-02-28","price":"1.00"` + extra + `}` }
 	for _, c := range []struct {

@@ -13,6 +13,7 @@ import (
 // TestMigrateDownWritesTheWayBack runs the command over the directory two diffs made: the undo of the second (a table back) is written;
 // the undo of both drops tables, so it is exit 1 and writes nothing until -allow-destructive.
 func TestMigrateDownWritesTheWayBack(t *testing.T) {
+	t.Parallel()
 	dev := scratch(t)
 	dir := filepath.Join(t.TempDir(), "migrations")
 	g := envOf("Z0_DEV_DATABASE_URL", dev)

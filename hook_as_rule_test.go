@@ -33,6 +33,7 @@ func (Vestibule) Hook() Hook {
 // An update or a patch Hook that returns ErrAsRule gets the answer of the rule, as a create's does: the same refusal as the rule's for a caller it
 // refuses (and the 404 of a record it hides), and a plain 403 where the rule would allow; nothing is stored.
 func TestAHookRefusesAnUpdateAsTheRule(t *testing.T) {
+	t.Parallel()
 	a, err := New([]Interface{Vestibule{}}, append(allowAllSeed([]Interface{Vestibule{}}), InMemory())...)
 	if err != nil {
 		t.Fatal(err)
@@ -96,6 +97,7 @@ func (Foyer) Hook() Hook { return Vestibule{}.Hook() }
 // which would answer 400 for the same write, is not asked first (it would tell a caller the rule refuses what the record holds). A write the
 // hook lets through is still refused for the field.
 func TestAHookRefusesAsTheRuleBeforeTheImmutableCheck(t *testing.T) {
+	t.Parallel()
 	a, err := New([]Interface{Foyer{}}, append(allowAllSeed([]Interface{Foyer{}}), InMemory())...)
 	if err != nil {
 		t.Fatal(err)
@@ -137,6 +139,7 @@ func TestAHookRefusesAsTheRuleBeforeTheImmutableCheck(t *testing.T) {
 
 // A create Hook that returns ErrAsRule gets the answer of the rule, and is refused even where the rule would allow.
 func TestAHookRefusesAsTheRule(t *testing.T) {
+	t.Parallel()
 	a, err := New([]Interface{Vestibule{}}, append(allowAllSeed([]Interface{Vestibule{}}), InMemory())...)
 	if err != nil {
 		t.Fatal(err)

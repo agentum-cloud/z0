@@ -218,6 +218,7 @@ func (Strongroom) Hook() Hook {
 
 // TestAHookScopeRefusalReachesTheMCPToolAsAProblem: the problem document of the 403, as for a rule.
 func TestAHookScopeRefusalReachesTheMCPToolAsAProblem(t *testing.T) {
+	t.Parallel()
 	f := newAuth(t, scopeVerifier, []Interface{Strongroom{}})
 	ts := httptest.NewServer(f.app)
 	t.Cleanup(ts.Close)
@@ -260,8 +261,10 @@ func (RelayLeg) Hook() Hook {
 
 // TestAnInnerWriteThatAsksForScopesFailsTheOuterWriteWithThatAnswer: the 403 the inner write would answer alone, and nothing is stored.
 func TestAnInnerWriteThatAsksForScopesFailsTheOuterWriteWithThatAnswer(t *testing.T) {
+	t.Parallel()
 	for _, pg := range []bool{false, true} {
 		t.Run(fmt.Sprint("postgres=", pg), func(t *testing.T) {
+			t.Parallel()
 			url := writerServer(t, pg, Relay{}, RelayLeg{})
 			c, _, b := saleCall(t, "POST", url+"/relays", "", `{"text":"relay"}`)
 			if code, scope := problemOf(b); c != 403 || code != "insufficient_scope" || scope != "legs:write" {
@@ -293,8 +296,10 @@ func (Swallow) Hook() Hook {
 // TestAFaultOfTheHookWriterWinsOverItsScopeRefusal: a hook that swallows the refusal of its Writer and asks for a scope fails its
 // write as the Writer did (422), not with a 403 that would hide the fault.
 func TestAFaultOfTheHookWriterWinsOverItsScopeRefusal(t *testing.T) {
+	t.Parallel()
 	for _, pg := range []bool{false, true} {
 		t.Run(fmt.Sprint("postgres=", pg), func(t *testing.T) {
+			t.Parallel()
 			url := writerServer(t, pg, Swallow{})
 			c, _, b := saleCall(t, "POST", url+"/swallows", "", `{"text":"x"}`)
 			if code, scope := problemOf(b); c != 422 || code != "hook_refused" || scope != "" {
@@ -322,6 +327,7 @@ func (GateLog) Fields() []Field { return []Field{String("text").MaxLen(20)} }
 // TestADatabaseErrorOfTheHookReaderWinsOverItsScopeRefusal (PostgreSQL): with the table of the log gone the hook's Reader fails and the
 // hook still asks for a scope: the answer is the database's 500, not a 403 that would end the retries of a 40001.
 func TestADatabaseErrorOfTheHookReaderWinsOverItsScopeRefusal(t *testing.T) {
+	t.Parallel()
 	rs, err := resources([]Interface{Gate{}, GateLog{}})
 	if err != nil {
 		t.Fatal(err)

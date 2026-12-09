@@ -25,6 +25,7 @@ func (Indexed) Indexes() []Index {
 var indexeds = []Interface{Post{}, Indexed{}}
 
 func TestFieldsDeclaresAPlainPartialIndexAndOpensNoFilter(t *testing.T) {
+	t.Parallel()
 	rs, err := resources(indexeds)
 	if err != nil {
 		t.Fatal(err)
@@ -94,6 +95,7 @@ func (fieldsBuiltIn) Fields() []Field  { return []Field{String("a").MaxLen(10)} 
 func (fieldsBuiltIn) Indexes() []Index { return []Index{Fields("created_at", "id")} }
 
 func TestFieldsFaultsAreRefusedAtDeclaration(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		s    Interface
 		want string

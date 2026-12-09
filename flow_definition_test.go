@@ -79,6 +79,7 @@ const (
 
 // TestSaveRefusals: a save of a version refuses what draft §4 forbids, every fault with the JSON Pointer of its place.
 func TestSaveRefusals(t *testing.T) {
+	t.Parallel()
 	_, save := definitionApp(t)
 	for name, c := range map[string]struct{ def, code, at string }{
 		"unknown operationId":      {`{"steps":[{"stepId":"a","operationId":"nope"}]}`, "unknown_operation", "/definition/steps/0/operationId"},
@@ -120,6 +121,7 @@ func TestSaveRefusals(t *testing.T) {
 // TestWaitSaveChecks: a wait is saved when its record is one of the app, its id a reference of an id's kind, its until reads fields of that
 // record and no instant, and it ends within 90 days; each refusal has the pointer of its place.
 func TestWaitSaveChecks(t *testing.T) {
+	t.Parallel()
 	_, save := definitionApp(t)
 	wait := func(w string) string {
 		return `{` + onCreate + `"steps":[{"stepId":"w","wait":` + w + `}]}`
@@ -160,6 +162,7 @@ func TestWaitSaveChecks(t *testing.T) {
 
 // TestSaveKeepsTheRefundFlow: the flow of draft §4 is saved, with the type of its trigger written by the save and none a client sends.
 func TestSaveKeepsTheRefundFlow(t *testing.T) {
+	t.Parallel()
 	ts, save := definitionApp(t)
 	code, body := save(`{"trigger":{"type":"refund_request.create","criteria":{"field":"$input.channel","in":["web","phone"]}},"steps":[` +
 		`{"stepId":"hold","operationId":"get_refund_request","parameters":{"id":"$input.id"},"outputs":{"held":"$response.body#/hold_id"},` +
@@ -198,6 +201,7 @@ func flowOf(t *testing.T, version string) string {
 // TestSaveLocksTableID: a decision table is written by its name and the version keeps its id: renaming the table afterwards changes nothing,
 // and the version is still activated.
 func TestSaveLocksTableID(t *testing.T) {
+	t.Parallel()
 	ts, save := definitionApp(t)
 	code, _, body := hdo(t, "POST", ts.URL+"/decisions", `{"name":"refund-limit"}`)
 	var d struct{ ID string }
@@ -230,6 +234,7 @@ func TestSaveLocksTableID(t *testing.T) {
 // TestSavesShareNoState: a save that names an output after a field (an output "pin" that is the channel) renames only its own copy of the
 // catalogue: a later save still reads the field by its own name and still finds the Secret pin a Secret.
 func TestSavesShareNoState(t *testing.T) {
+	t.Parallel()
 	_, save := definitionApp(t)
 	for i := range 2 { // twice: the second save meets what the first left, if it left anything
 		if code, body := save(`{` + onCreate + `"steps":[{"stepId":"a","operationId":"get_refund_request","parameters":{"id":"$input.id"},"outputs":{"pin":"$response.body#/channel"}}]}`); code != 201 {
@@ -254,6 +259,7 @@ func onlyCreateDecisions(c *config) {
 // TestSaveFindsOnlyTheTablesTheCallerMayRead: a caller who may save flow versions but not read decisions is told "unknown_decision" of a table
 // that is there, by its name and by its id, exactly as of one that is not.
 func TestSaveFindsOnlyTheTablesTheCallerMayRead(t *testing.T) {
+	t.Parallel()
 	_, ts := memoryApp(t, []Interface{RefundRequest{}, Payout{}}, withOpenRules(), withOpenFlowRules(), asAnn)
 	_, tsClosed := memoryApp(t, []Interface{RefundRequest{}, Payout{}}, withOpenFlowRules(), onlyCreateDecisions, asAnn)
 	made := func(url string) (flowID, tableID string) {
@@ -290,6 +296,7 @@ func TestSaveFindsOnlyTheTablesTheCallerMayRead(t *testing.T) {
 // row that refuses the read to whoever acts through bot hides the table from a save made through bot (an app with no WithAuth gives the question
 // the actor of the request, and the agent is part of it).
 func TestSaveAsksTheReadOfATableAsTheAgentThatSaves(t *testing.T) {
+	t.Parallel()
 	noBotReads := func(c *config) {
 		ts := []map[string]any{{"name": "decisions", "resource": "decision", "table": tableOf(`[` + allowRow + `,{"key":"no-bot-reads","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"$actor.via","has":"bot"}]},"then":{"effect":"deny"}}]`)}}
 		b, _ := json.Marshal(ts)
@@ -318,6 +325,7 @@ func TestSaveAsksTheReadOfATableAsTheAgentThatSaves(t *testing.T) {
 // definition, the same text twice or two different ones, is never the bot's to read. An app with no WithAuth gives the question the actor and
 // the agent of the request itself.
 func TestASaveRefusedToTheAgentTellsItNothingOfTheFlows(t *testing.T) {
+	t.Parallel()
 	noBotSaves := func(c *config) {
 		ts := []map[string]any{{"name": "versions", "resource": "flow_version", "table": tableOf(`[` + allowRow + `,{"key":"no-bot","when":{"field":"$actor.via","has":"bot"},"then":{"effect":"deny"}}]`)}}
 		b, _ := json.Marshal(ts)
@@ -344,6 +352,7 @@ func TestASaveRefusedToTheAgentTellsItNothingOfTheFlows(t *testing.T) {
 // TestNoTableIsNamedLikeAnID: a value of the shape of an id is an id only, so a table is never named so: the Hook of decisions refuses such a
 // name at the create and at a rename, and a reference of that shape finds the table of that id, never one of that name.
 func TestNoTableIsNamedLikeAnID(t *testing.T) {
+	t.Parallel()
 	ts, save := definitionApp(t)
 	const shaped = "5b7c0f0e-3a0e-4f35-9d1a-0d6a3a4f9a11"
 	code, _, body := hdo(t, "POST", ts.URL+"/decisions", `{"name":"`+shaped+`"}`)

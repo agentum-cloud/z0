@@ -150,6 +150,7 @@ func TestMCPKindAtMostAgent(t *testing.T) {
 
 // Allowed with the zero Principal asks as a visitor: a row on $request.anonymous admits it, a row on an actor named "anonymous" does not.
 func TestAllowedAsksAsAVisitor(t *testing.T) {
+	t.Parallel()
 	visitor := `{"key":"visitor","when":{"all":[{"field":"$request.anonymous","eq":true},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
 	named := `{"key":"named","when":{"all":[{"field":"$actor.id","eq":"anonymous"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
 	ask := Request{Resource: "mailing", Op: OpCreate, New: map[string]any{"title": "x"}}
@@ -169,6 +170,7 @@ func TestAllowedAsksAsAVisitor(t *testing.T) {
 // A visitor's write is admitted only by an allow row whose condition reads $request.anonymous (S15 lead ruling 2): a row that does not
 // mention visitors (none, or on the action) admits a signed-in person and refuses a visitor; a row on $request.anonymous admits the visitor.
 func TestAVisitorWriteNeedsARowOnVisitors(t *testing.T) {
+	t.Parallel()
 	everyone := `{"key":"everyone","then":{"effect":"allow"}}`
 	visitor := `{"key":"visitor","when":{"all":[{"field":"$request.anonymous","eq":true}]},"then":{"effect":"allow"}}`
 	ask := Request{Resource: "mailing", Op: OpCreate, New: map[string]any{"title": "x"}}
@@ -392,6 +394,7 @@ func TestWithPrincipalIsIgnoredByServeHTTP(t *testing.T) {
 
 // z0 mcp over stdio: the principal of Z0_TOKEN is an agent at most.
 func TestStdioNarrowsAPersonToAnAgent(t *testing.T) {
+	t.Parallel()
 	a := authConfig{resource: authRes, verify: kindVerifier}
 	for tok, want := range map[string]Kind{"person": KindAgent, "agent": KindAgent, "service": KindService, "unknown": KindUnknown, "system": KindUnknown} {
 		p, err := a.stdio(context.Background(), tok)
@@ -403,6 +406,7 @@ func TestStdioNarrowsAPersonToAnAgent(t *testing.T) {
 
 // A kind never rises: narrowing is a minimum, with unknown the lowest, and the zero Principal is unknown.
 func TestAKindNeverRises(t *testing.T) {
+	t.Parallel()
 	ks := []Kind{KindPerson, KindAgent, KindService, KindUnknown}
 	for _, c := range ks { // a stray word ranks with unknown: lowered to unknown by anything, never kept
 		if got := model.NarrowKind("system", c); got != KindUnknown {
@@ -432,6 +436,7 @@ func TestAKindNeverRises(t *testing.T) {
 
 // ParseKind is the one vocabulary: three words give their kinds, every other word, the system's and a wrong case included, is unknown.
 func TestParseKindIsTheOneVocabulary(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]Kind{"person": KindPerson, "agent": KindAgent, "service": KindService, "system": KindUnknown, "": KindUnknown,
 		"Person": KindUnknown, "admin": KindUnknown, "person ": KindUnknown} {
 		if got := ParseKind(in); got != want {
@@ -496,6 +501,7 @@ const (
 
 // No request is z0 itself (round table 55 B): "system" is no kind a row may test, so a table that names it stops the start.
 func TestNoSystemKind(t *testing.T) {
+	t.Parallel()
 	if slices.Contains(dec.Kinds, "system") {
 		t.Errorf("the kinds a row may test hold the system: %v", dec.Kinds)
 	}
@@ -509,6 +515,7 @@ func TestNoSystemKind(t *testing.T) {
 // A handler's write-back without WithPrincipal is told by $request.handler: the invoice-mailer row admits the patch of the handler
 // send_invoice (a handler's name is [a-z][a-z0-9_]*), and neither another handler's nor a client's.
 func TestTheInvoiceMailerRowAdmitsOnlyItsHandler(t *testing.T) {
+	t.Parallel()
 	codes := make(chan [2]any, 2)
 	patcher := func(name, title string) Handler {
 		return Handler{Name: name, Resources: []string{"mailing"}, Func: func(ctx context.Context, api http.Handler, e Event) error {

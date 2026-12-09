@@ -133,6 +133,7 @@ func plural(t *testing.T, s Interface) string { return resourcesOf(t, s)[0].Plur
 // A rule that lets a request with no user in decides the start: loopback warns, outside loopback refuses before a port is bound, the
 // acknowledgement lets it listen with a warning, and only the value 1 is one. On both stores.
 func TestStartProbeDecidesBeforeAnythingIsBound(t *testing.T) {
+	t.Parallel()
 	for _, pg := range []bool{false, true} {
 		name := map[bool]string{false: "memory", true: "postgres"}[pg]
 		t.Run(name, func(t *testing.T) {
@@ -176,8 +177,10 @@ func TestStartProbeDecidesBeforeAnythingIsBound(t *testing.T) {
 
 // A closed app (the rule of z0 init with devNoLogin false) listens anywhere with nothing said, with the acknowledgement or without.
 func TestStartProbeClosedAppListensAnywhereInSilence(t *testing.T) {
+	t.Parallel()
 	for _, pg := range []bool{false, true} {
 		t.Run(map[bool]string{false: "memory", true: "postgres"}[pg], func(t *testing.T) {
+			t.Parallel()
 			schemas := []Interface{ProbeClosed{}}
 			for _, kv := range [][]string{{"Z0_LISTEN", "0.0.0.0:0"}, {"Z0_LISTEN", "127.0.0.1:0"}, {"Z0_LISTEN", "0.0.0.0:0", "Z0_ALLOW_NO_SIGN_IN", "1"}} {
 				code, out, errs := serveOf(t, probeEnv(t, pg, schemas, kv...), schemas)
@@ -192,6 +195,7 @@ func TestStartProbeClosedAppListensAnywhereInSilence(t *testing.T) {
 // The probe asks the table what a request would: any allow, even a narrowed one, is open and names the operation; only a refusal is
 // closed, and a resource with no table in an app that has some.
 func TestStartProbeReadsTheTableAsARequestWould(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		schemas []Interface
@@ -205,6 +209,7 @@ func TestStartProbeReadsTheTableAsARequestWould(t *testing.T) {
 		{"one open, one without a table", []Interface{ProbeGet{}, ProbeBare{}}, seedTables(table{ProbeGet{}, probeRowOnAction("get")}), "(rule of probe_get: get)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			code, out, errs := serveOf(t, envOf("Z0_STORE", "memory", "Z0_LISTEN", "127.0.0.1:0"), tc.schemas, tc.opts...)
 			if code != 0 || !strings.Contains(out, "serving on") {
 				t.Fatalf("%d %q %q", code, out, errs)
@@ -225,6 +230,7 @@ func TestStartProbeReadsTheTableAsARequestWould(t *testing.T) {
 // Under WithAuth no request reaches a rule with no user: the verifier must name an actor (an empty one is a 500), a missing token is a
 // 401 and a visitor is Anonymous. So the probe asks nothing, and an open rule starts anywhere.
 func TestStartProbeSkipsAnAppWithAuthBecauseNoUserNeverReachesARule(t *testing.T) {
+	t.Parallel()
 	verify := func(context.Context, string) (Principal, error) { return Principal{Audience: restAud}, nil } // accepted, with no actor
 	f := newAuth(t, verify, []Interface{ProbeSaw{}})
 	p := plural(t, ProbeSaw{})
@@ -246,6 +252,7 @@ func TestStartProbeSkipsAnAppWithAuthBecauseNoUserNeverReachesARule(t *testing.T
 
 // New and the stdio mcp command never probe: an embedding program has its own server, and stdio has no port.
 func TestStartProbeIsNotRunByNewNorByStdioMCP(t *testing.T) {
+	t.Parallel()
 	var ne syncBuffer
 	a, err := newApp(context.Background(), resourcesOf(t, ProbeOpen{}), envOf("Z0_STORE", "memory"), &ne, newConfig(append(allowAllSeed([]Interface{ProbeOpen{}}), InMemory())))
 	if err != nil {
@@ -277,6 +284,7 @@ func (s *countingStore) View(ctx context.Context, fn func(model.Tx) error) error
 
 // The probe opens one read-only transaction for every resource, and does not write.
 func TestStartProbeUsesOneReadOnlyTransaction(t *testing.T) {
+	t.Parallel()
 	schemas := []Interface{ProbeOpen{}, ProbeGet{}, ProbeFile{}}
 	rs := resourcesOf(t, schemas...)
 	a, err := newApp(context.Background(), rs, envOf("Z0_STORE", "memory"), os.Stderr, newConfig(append(allowAllSeed(schemas), InMemory())))
@@ -294,6 +302,7 @@ func TestStartProbeUsesOneReadOnlyTransaction(t *testing.T) {
 
 // The texts of the docs are the ones the program prints.
 func TestStartProbeTextsAreTheOnesInTheDocs(t *testing.T) {
+	t.Parallel()
 	open := []openResource{{plural: "invoices", name: "invoice", ops: []string{"get", "list", "create"}}}
 	doc, err := os.ReadFile("docs/auth.md")
 	if err != nil {
@@ -329,6 +338,7 @@ func (s failingStore) View(ctx context.Context, fn func(model.Tx) error) error {
 // An error of the database during the probe is not a refusal: a table that reads the store must not make the app look closed when the
 // read fails. The probe returns the error, and serve (fail(1, err)) exits with it.
 func TestStartProbeFailsOnAnErrorOfTheDatabase(t *testing.T) {
+	t.Parallel()
 	rs := resourcesOf(t, ProbeReads{})
 	a, err := newApp(context.Background(), rs, envOf("Z0_STORE", "memory"), os.Stderr, newConfig(append(probeReadsSeed(), InMemory())))
 	if err != nil {
@@ -347,6 +357,7 @@ func TestStartProbeFailsOnAnErrorOfTheDatabase(t *testing.T) {
 
 // A panic of the judge during the probe (15.7 sec L3) is a refusal to start, which serve answers with exit 1, not a crash.
 func TestStartProbeTurnsAPanicIntoARefusalToStart(t *testing.T) {
+	t.Parallel()
 	rs := resourcesOf(t, ProbeReads{})
 	a, err := newApp(context.Background(), rs, envOf("Z0_STORE", "memory"), os.Stderr, newConfig(append(probeReadsSeed(), InMemory())))
 	if err != nil {
@@ -368,6 +379,7 @@ func TestStartProbeTurnsAPanicIntoARefusalToStart(t *testing.T) {
 // The probe asks with no record, so a row on the record reads as the scope it is: ProbeRecord's create narrowed to the name "pub" is let
 // in (an allow counts even when it narrows), and the row for a signed-in user is not.
 func TestStartProbeSeesARowOnTheRecordAsAScope(t *testing.T) {
+	t.Parallel()
 	off := "0.0.0.0:" + freePort(t)
 	schemas := []Interface{ProbeRecord{}}
 	code, out, errs := serveOf(t, envOf("Z0_STORE", "memory", "Z0_LISTEN", off), schemas)

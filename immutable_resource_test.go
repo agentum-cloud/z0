@@ -16,6 +16,7 @@ import (
 // restore path does not exist (404), a DELETE (the withdrawal) is routed, and no OpenAPI path, catalogue row or operation of Operations offers an update, patch or
 // restore of it.
 func TestImmutableHasNoChange(t *testing.T) {
+	t.Parallel()
 	a, err := New([]Interface{Mailing{}}, InMemory())
 	if err != nil {
 		t.Fatal(err)

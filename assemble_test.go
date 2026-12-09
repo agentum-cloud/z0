@@ -45,6 +45,7 @@ func stdioSession(t *testing.T, in string, opts ...Option) (out, errs string, co
 
 // A z0 mcp session is a production surface: its requests run through the WithMiddleware functions as an HTTP request does.
 func TestStdioRunsTheMiddleware(t *testing.T) {
+	t.Parallel()
 	in := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}` + "\n" +
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n" +
 		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"run","arguments":{"href":"/orders","control":"create","input":{"number":"n1"}}}}` + "\n"
@@ -61,6 +62,7 @@ func TestStdioRunsTheMiddleware(t *testing.T) {
 
 // One check refuses a wrong option for every entry: New, serve, mcp, ddl and migrate.
 func TestACheckRefusesAWrongOptionEverywhere(t *testing.T) {
+	t.Parallel()
 	nop := func(context.Context, http.Handler, Event) error { return nil }
 	for _, c := range []struct {
 		name, want string
@@ -86,6 +88,7 @@ func TestACheckRefusesAWrongOptionEverywhere(t *testing.T) {
 
 // A wrong option is refused before any database is opened: with an unreachable one, the answer is the option's, not the connection's.
 func TestACheckRunsBeforeTheStoreIsOpened(t *testing.T) {
+	t.Parallel()
 	const want = "WithMiddleware is given a nil function"
 	env := envOf("DATABASE_URL", "postgres://nobody@127.0.0.1:1/none", "Z0_DEV_DATABASE_URL", "postgres://nobody@127.0.0.1:1/none")
 	for _, cmd := range [][]string{{"mcp"}, {"serve"}, {"migrate", "check"}} {
@@ -181,6 +184,7 @@ func TestCloseWaitsForThePurge(t *testing.T) {
 
 // The stdio server reaches the API in process: the HTTP /mcp endpoint is not mounted behind it (a hop to it answers 404, not 405).
 func TestStdioMountsNoHTTPMCP(t *testing.T) {
+	t.Parallel()
 	in := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}` + "\n" +
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n" +
 		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"open","arguments":{"href":"/mcp"}}}` + "\n"
@@ -192,6 +196,7 @@ func TestStdioMountsNoHTTPMCP(t *testing.T) {
 
 // The test hook of the outbox runner is a variable of the tests, never a field of the config a user fills with options.
 func TestTheConfigCarriesNoRunnerHook(t *testing.T) {
+	t.Parallel()
 	ct := reflect.TypeOf(config{})
 	for i := range ct.NumField() {
 		if f := ct.Field(i); strings.Contains(f.Type.String(), "outbox.") {

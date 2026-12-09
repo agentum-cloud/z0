@@ -44,6 +44,7 @@ func (HookSetOptional) Hook() Hook {
 // A HookSet field is filled by the Hook of a create: the body is not held to it before the hook, naming it is 400 generated, a hook that
 // leaves it out is the usual 400, a replace or a patch keeps it, and the declaration needs a Hook and no Optional.
 func TestAHookSetFieldIsFilledByTheHookOfACreate(t *testing.T) {
+	t.Parallel()
 	a, err := New([]Interface{Stamped{}, Forgetful{}}, append(allowAllSeed([]Interface{Stamped{}, Forgetful{}}), InMemory())...)
 	if err != nil {
 		t.Fatal(err)

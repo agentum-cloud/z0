@@ -108,6 +108,7 @@ func scenario(t *testing.T, cs *mcp.ClientSession, wantPrefix string) {
 
 // The entry offers the batch as a control, and run does it like any other.
 func TestMCPRunsTheBatchOfTheEntry(t *testing.T) {
+	t.Parallel()
 	ts := httptest.NewServer(handlerFor(t, []Interface{Order{}}))
 	t.Cleanup(ts.Close)
 	cs := mcpSession(t, ts.URL+"/mcp")
@@ -119,6 +120,7 @@ func TestMCPRunsTheBatchOfTheEntry(t *testing.T) {
 }
 
 func TestMCPOpensAndRunsOverHTTP(t *testing.T) {
+	t.Parallel()
 	ts := httptest.NewServer(handlerFor(t, []Interface{Order{}}))
 	t.Cleanup(ts.Close)
 	cs := mcpSession(t, ts.URL+"/mcp")
@@ -130,6 +132,7 @@ func TestMCPOpensAndRunsOverHTTP(t *testing.T) {
 
 // /mcp keeps no session, so a GET has no stream to open and no message to wait for: it answers 405 (docs/mcp.md).
 func TestMCPKeepsNoSessionSoAGetIs405(t *testing.T) {
+	t.Parallel()
 	ts := httptest.NewServer(handlerFor(t, []Interface{Order{}}))
 	t.Cleanup(ts.Close)
 	if code, _ := send(t, "GET", ts.URL+"/mcp", "", "", "Accept", "text/event-stream"); code != 405 {
@@ -138,6 +141,7 @@ func TestMCPKeepsNoSessionSoAGetIs405(t *testing.T) {
 }
 
 func TestMCPUnderABasePathBehindAProxy(t *testing.T) {
+	t.Parallel()
 	mux := http.NewServeMux()
 	mux.Handle("/api/", http.StripPrefix("/api", handlerFor(t, []Interface{Order{}}, WithBasePath("/api"))))
 	ts := httptest.NewServer(mux)
@@ -146,6 +150,7 @@ func TestMCPUnderABasePathBehindAProxy(t *testing.T) {
 }
 
 func TestTheDocumentsDoNotListMCPAndWithoutMCPRemovesIt(t *testing.T) {
+	t.Parallel()
 	h := handlerFor(t, []Interface{Order{}})
 	if w := call(h, "GET", "/", ""); w.Code != 200 || strings.Contains(w.Body.String(), "mcp") {
 		t.Errorf("the entry names mcp: %d %s", w.Code, w.Body)
@@ -171,6 +176,7 @@ func TestTheDocumentsDoNotListMCPAndWithoutMCPRemovesIt(t *testing.T) {
 }
 
 func TestMCPRefusesAHostileHrefInTheProcess(t *testing.T) {
+	t.Parallel()
 	ts := httptest.NewServer(handlerFor(t, []Interface{Order{}}, WithBasePath("/api")))
 	t.Cleanup(ts.Close)
 	cs := mcpSession(t, ts.URL+"/mcp")
@@ -211,6 +217,7 @@ func mcpCommandRunOf(t *testing.T, rs []Interface, in string, want int, getenv f
 }
 
 func TestTheMcpCommandAnswersOnStdio(t *testing.T) {
+	t.Parallel()
 	in := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}` + "\n" +
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n" +
 		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"open","arguments":{}}}` + "\n"
@@ -234,6 +241,7 @@ func TestTheMcpCommandAnswersOnStdio(t *testing.T) {
 }
 
 func TestTheMcpCommandHasTheStoreRulesOfServe(t *testing.T) {
+	t.Parallel()
 	for _, env := range [][]string{nil, {"Z0_STORE", "memory", "DATABASE_URL", "postgres://x"}} {
 		out, errs, code := mcpCommandRun(t, "", 0, envOf(env...))
 		if code != 2 || out != "" || !strings.Contains(errs, "z0:") {
@@ -249,6 +257,7 @@ func TestTheMcpCommandHasTheStoreRulesOfServe(t *testing.T) {
 }
 
 func TestMCPNumbersWritesAndSessions(t *testing.T) {
+	t.Parallel()
 	ts := httptest.NewServer(handlerFor(t, []Interface{Order{}}))
 	t.Cleanup(ts.Close)
 	cs := mcpSession(t, ts.URL+"/mcp")

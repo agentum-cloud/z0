@@ -95,6 +95,7 @@ func TestAHandlerGetsOneEventPerWriteAndNoActor(t *testing.T) {
 }
 
 func TestWithoutAHandlerThereIsNoOutboxTable(t *testing.T) {
+	t.Parallel()
 	code, out, _ := do(t, envOf(), []Interface{Order{}}, "ddl")
 	if code != 0 || strings.Contains(out, "z0_outbox") {
 		t.Fatalf("ddl without a handler: %d, has the outbox: %t", code, strings.Contains(out, "z0_outbox"))
@@ -138,6 +139,7 @@ func TestCloseWaitsForTheHandlerInFlightButNotLonger(t *testing.T) {
 }
 
 func TestServeOnADatabaseWithoutTheOutboxTableRefusesWhenAHandlerIsRegistered(t *testing.T) {
+	t.Parallel()
 	u := applied(t)
 	h := WithHandler(th("h4", func(context.Context, http.Handler, Event) error { return nil }))
 	var o, e syncBuffer
@@ -250,6 +252,7 @@ func TestAMessageHeldByAStuckRunnerIsDeliveredAgainAfterTheLease(t *testing.T) {
 }
 
 func TestMigrateDiffAndCheckKnowTheOutboxOnlyWithAHandler(t *testing.T) {
+	t.Parallel()
 	g := envOf("Z0_DEV_DATABASE_URL", scratch(t))
 	dir := t.TempDir() + "/migrations"
 	h := WithHandler(th("h10", func(context.Context, http.Handler, Event) error { return nil }))
@@ -275,6 +278,7 @@ func TestMigrateDiffAndCheckKnowTheOutboxOnlyWithAHandler(t *testing.T) {
 
 // A nil WithHandler is refused by New and by Run (exit 2), also beside a good one, never silently dropped.
 func TestWithHandlerNilIsRefused(t *testing.T) {
+	t.Parallel()
 	nop := func(context.Context, http.Handler, Event) error { return nil }
 	for name, opts := range map[string][]Option{
 		"nil":          {WithHandler(th("h11", nil))},
@@ -299,6 +303,7 @@ func TestWithHandlerNilIsRefused(t *testing.T) {
 // Event, Request and Principal are not comparable, so adding a slice or a map member to one is no Breaking change: a test that
 // fails if one becomes comparable (docs/outbox.md, docs/stability.md).
 func TestTheValueTypesOfTheAPIAreNotComparable(t *testing.T) {
+	t.Parallel()
 	for _, v := range []any{Event{}, Request{}, Principal{}} {
 		if reflect.TypeOf(v).Comparable() {
 			t.Errorf("%T is comparable: a later slice or map member would be a Breaking change", v)
@@ -444,6 +449,7 @@ func TestSeveralHandlersGetTheEventsOfTheirOwnResources(t *testing.T) {
 
 // With handlers for named resources only, the others leave no event.
 func TestTheOutboxHoldsTheEventsOfTheNamedResourcesOfAllHandlers(t *testing.T) {
+	t.Parallel()
 	c := config{}
 	for _, o := range []Option{WithHandler(th("h24", nopHandler, "order")), WithHandler(th("h25", nopHandler, "note"))} {
 		o(&c)
@@ -490,6 +496,7 @@ func th(name string, f func(context.Context, http.Handler, Event) error, resourc
 
 // A Name that is empty, not of the form [a-z][a-z0-9_]* with at most 40 characters, or given twice is refused by New and by Run (exit 2).
 func TestWithHandlerNameIsRefused(t *testing.T) {
+	t.Parallel()
 	nop := func(context.Context, http.Handler, Event) error { return nil }
 	for name, hs := range map[string][]Handler{
 		"empty":     {{Func: nop}},
@@ -543,6 +550,7 @@ func TestWithHandlerNameIsRefused(t *testing.T) {
 
 // The error of a failing delivery, which the runner logs, names the handler, for an error and for a panic.
 func TestAFailingHandlerIsNamedInItsError(t *testing.T) {
+	t.Parallel()
 	for what, f := range map[string]func(context.Context, http.Handler, Event) error{
 		"error": func(context.Context, http.Handler, Event) error { return errors.New("boom") },
 		"panic": func(context.Context, http.Handler, Event) error { panic("boom") },

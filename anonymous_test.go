@@ -62,6 +62,7 @@ func (f *authFixture) newArticle(t *testing.T, status string) string {
 }
 
 func TestAVisitorReadsOnlyWhatTheRowsAllow(t *testing.T) {
+	t.Parallel()
 	f := anonBlog(t)
 	draft, pub := f.newArticle(t, "draft"), f.newArticle(t, "published")
 	f.calls.Store(0)
@@ -102,6 +103,7 @@ const posterRows = `[{"key":"visitors","when":{"field":"$request.anonymous","eq"
 // TestAVisitorReadsOnlyThroughARowThatNamesVisitors: the opt-in of S15 holds for reads as for writes (S25, lead ruling 2): an allow row
 // that does not read $request.anonymous admits a signed-in user, never a visitor.
 func TestAVisitorReadsOnlyThroughARowThatNamesVisitors(t *testing.T) {
+	t.Parallel()
 	f := newAuth(t, nil, []Interface{Flyer{}, Poster{}}, WithAnonymous())
 	id := map[string]string{}
 	for _, p := range []string{"/flyers", "/posters"} {
@@ -133,6 +135,7 @@ func TestAVisitorReadsOnlyThroughARowThatNamesVisitors(t *testing.T) {
 }
 
 func TestAVisitorIsNeverMoreThanTheTwoKeysSay(t *testing.T) {
+	t.Parallel()
 	f := anonBlog(t)
 	id := f.newArticle(t, "published")
 	for _, c := range []struct {
@@ -176,6 +179,7 @@ func TestAVisitorIsNeverMoreThanTheTwoKeysSay(t *testing.T) {
 }
 
 func TestAnAnswerToATokenIsPrivateWhateverAMiddlewareSaid(t *testing.T) {
+	t.Parallel()
 	pub := WithMiddleware(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "public, max-age=300")
@@ -194,6 +198,7 @@ func TestAnAnswerToATokenIsPrivateWhateverAMiddlewareSaid(t *testing.T) {
 // WithAnonymous with no WithAuth is a start fault: a visitor is a request with no token, in an app that asks for one. (An app whose
 // tables name no visitor starts: the table is the opt-in, S25; TestAVisitorReadsOnlyThroughARowThatNamesVisitors holds the 401.)
 func TestAnonymousIsRefusedAtStartWithoutAuth(t *testing.T) {
+	t.Parallel()
 	a, err := newApp(context.Background(), resourcesOf(t, Article{}), envOf(), io.Discard, newConfig([]Option{InMemory(), WithAnonymous()}))
 	if err == nil {
 		a.Close()
@@ -209,6 +214,7 @@ func (Sealed) Fields() []Field { return []Field{String("a").MaxLen(5)} }
 const sealedRows = `[{"key":"no-visitor","when":{"field":"$request.anonymous","eq":false},"then":{"effect":"allow"}}]`
 
 func TestTheCacheWriterAddsVaryOnFlushAndKeepsNoStore(t *testing.T) {
+	t.Parallel()
 	rec := httptest.NewRecorder()
 	w := &cacheWriter{ResponseWriter: rec, private: true}
 	w.Header().Set("Cache-Control", "no-store")
@@ -229,6 +235,7 @@ func (Chest) Fields() []Field { return []Field{String("name").MaxLen(20), String
 const chestRows = `[{"key":"visitor-or-actor","when":{"any":[{"field":"$request.anonymous","eq":true},{"field":"$actor.present","eq":true}]},"then":{"effect":"allow"}}]`
 
 func TestAVisitorCannotReadOrProbeASecret(t *testing.T) {
+	t.Parallel()
 	f := newAuth(t, nil, []Interface{Chest{}}, WithAnonymous())
 	w := f.send(t, "/chests", `{"name":"v","pin":"s3cr3t-PIN-42"}`, bearerOf("rest")...)
 	var rec struct{ ID string }
@@ -250,6 +257,7 @@ func TestAVisitorCannotReadOrProbeASecret(t *testing.T) {
 
 // A visitor is shown the read controls its rule allows and no write control.
 func TestAVisitorIsShownOnlyTheReadControls(t *testing.T) {
+	t.Parallel()
 	f := anonBlog(t)
 	id := f.newArticle(t, "published")
 	for _, path := range []string{"/articles", "/articles/" + id} {
@@ -266,6 +274,7 @@ func TestAVisitorIsShownOnlyTheReadControls(t *testing.T) {
 }
 
 func TestTheExplorerAndTheDiscoveryStayOpenToAVisitor(t *testing.T) {
+	t.Parallel()
 	f := anonBlog(t)
 	for _, p := range []string{"/_explorer", "/healthz", "/.well-known/oauth-protected-resource"} {
 		if w := f.do("GET", p); w.Code != 200 {
@@ -278,6 +287,7 @@ func TestTheExplorerAndTheDiscoveryStayOpenToAVisitor(t *testing.T) {
 }
 
 func TestTheCacheWriterFixesTheHeadersOnce(t *testing.T) {
+	t.Parallel()
 	rec := httptest.NewRecorder()
 	w := &cacheWriter{ResponseWriter: rec, private: true}
 	w.WriteHeader(200)
@@ -289,6 +299,7 @@ func TestTheCacheWriterFixesTheHeadersOnce(t *testing.T) {
 }
 
 func TestAVisitorAnswerOfAnErrorHasVaryToo(t *testing.T) {
+	t.Parallel()
 	f := anonBlog(t)
 	for _, p := range []string{"/articles/0b7b2c3a-0000-4000-8000-000000000001", "/memoirs", "/nothing"} {
 		if w := f.do("GET", p); !strings.Contains(strings.Join(w.Header().Values("Vary"), ","), "Authorization") {
@@ -304,6 +315,7 @@ func (Leaflet) Fields() []Field { return []Field{String("title").MaxLen(20)} }
 func (Leaflet) Edges() []Edge   { return []Edge{To("memoir", Memoir{})} }
 
 func TestAVisitorsExpandChecksTheTargetsOwnTable(t *testing.T) {
+	t.Parallel()
 	f := anonBlog(t)
 	mem := f.send(t, "/memoirs", `{"text":"top-secret-memoir"}`, bearerOf("rest")...)
 	var m struct{ ID string }
@@ -330,6 +342,7 @@ func TestAVisitorsExpandChecksTheTargetsOwnTable(t *testing.T) {
 }
 
 func TestAHeadIsJudgedLikeAGet(t *testing.T) {
+	t.Parallel()
 	f := anonBlog(t)
 	for path, want := range map[string]int{"/articles": 200, "/memoirs": 401, "/nothing": 401, "/articles?include_deleted=true": 400} {
 		if w := f.do("HEAD", path); w.Code != want {
@@ -340,6 +353,7 @@ func TestAHeadIsJudgedLikeAGet(t *testing.T) {
 
 // Every refusal and every error answer says Vary: Authorization and keeps no-store, so a shared cache stores none of them.
 func TestEveryErrorAnswerSaysVaryAndKeepsNoStore(t *testing.T) {
+	t.Parallel()
 	f := anonBlog(t)
 	absent := "/articles/0b7b2c3a-0000-4000-8000-000000000001"
 	for name, c := range map[string]struct {
@@ -374,6 +388,7 @@ func varies(h http.Header) bool {
 
 // A 1xx answer (103 Early Hints sent by a middleware) is not the answer: the cache headers are still fixed at the final one.
 func TestAnEarlyHintsDoesNotDisarmTheCacheWriter(t *testing.T) {
+	t.Parallel()
 	hint := WithMiddleware(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusEarlyHints)
@@ -414,6 +429,7 @@ func TestAnEarlyHintsDoesNotDisarmTheCacheWriter(t *testing.T) {
 
 // A middleware that answers with Write alone, no WriteHeader, still gets the cache headers of a token's answer.
 func TestAWriteWithNoWriteHeaderIsFixedToo(t *testing.T) {
+	t.Parallel()
 	raw := WithMiddleware(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path != "/raw" {
@@ -456,6 +472,7 @@ func visitorReadsOnly(action string) string {
 }
 
 func TestAVisitorGetsOnlyTheOperationTheRowNames(t *testing.T) {
+	t.Parallel()
 	f := newAuth(t, nil, []Interface{Rack{}, Plate{}}, WithAnonymous())
 	id := func(path string) string {
 		w := f.send(t, path, `{"a":"x"}`, bearerOf("rest")...)
@@ -479,6 +496,7 @@ func TestAVisitorGetsOnlyTheOperationTheRowNames(t *testing.T) {
 
 // A middleware's own no-cache (or any no-* directive but no-store) does not make a token's answer private.
 func TestAMiddlewaresNoCacheDoesNotLeaveATokenAnswerShared(t *testing.T) {
+	t.Parallel()
 	mw := WithMiddleware(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "public, no-cache")

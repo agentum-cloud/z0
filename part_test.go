@@ -141,6 +141,7 @@ func getVersion(t *testing.T, u, path string) int {
 
 // A create, an update, a patch, a delete and a restore of a line bump the folio, and an If-Match of the folio from before is 412.
 func TestAPartWriteBumpsTheWholeAndAStaleIfMatchIs412(t *testing.T) {
+	t.Parallel()
 	onEachStoreAs(t, folioSchemas, func(t *testing.T, u string, _ model.Store, _ string) {
 		f := partID(t, as(t, u, "carol", "POST", "/folios", `{"title":"t"}`, 201))
 		fp := "/folios/" + f
@@ -188,6 +189,7 @@ func TestAPartWriteBumpsTheWholeAndAStaleIfMatchIs412(t *testing.T) {
 
 // A line that moves to another folio bumps both.
 func TestAPartThatMovesBumpsBothWholes(t *testing.T) {
+	t.Parallel()
 	onEachStoreAs(t, folioSchemas, func(t *testing.T, u string, _ model.Store, _ string) {
 		a := partID(t, as(t, u, "carol", "POST", "/folios", `{"title":"a"}`, 201))
 		b := partID(t, as(t, u, "carol", "POST", "/folios", `{"title":"b"}`, 201))
@@ -201,6 +203,7 @@ func TestAPartThatMovesBumpsBothWholes(t *testing.T) {
 
 // A /batch bumps the folio once for each write: three lines are three versions, and the folio's own write in the batch counts too.
 func TestABatchOfLinesBumpsOncePerWrite(t *testing.T) {
+	t.Parallel()
 	onEachStoreAs(t, folioSchemas, func(t *testing.T, u string, store model.Store, _ string) {
 		f := partID(t, as(t, u, "carol", "POST", "/folios", `{"title":"t"}`, 201))
 		line := `{"resource":"folio_lines","op":"create","body":{"folio_id":"` + f + `","price":%d}}`
@@ -292,6 +295,7 @@ func TestTheWritersOfAFolioAndItsLinesAreWhatTheRuleSees(t *testing.T) {
 
 // A resource that does not ask pays nothing: no column, no key in its rows, and its DDL is what it was.
 func TestAResourceThatKeepsNoWritersHasNoColumnAndStillBumps(t *testing.T) {
+	t.Parallel()
 	rs, err := resources([]Interface{Draft{}, DraftLine{}})
 	if err != nil {
 		t.Fatal(err)
@@ -322,6 +326,7 @@ func TestAResourceThatKeepsNoWritersHasNoColumnAndStillBumps(t *testing.T) {
 // A tree is a resource that is a part of itself: a write of a node bumps its parent and the ancestors above it, and a node with no
 // parent bumps nothing.
 func TestATreeOfPartsBumpsTheAncestors(t *testing.T) {
+	t.Parallel()
 	onEachStoreAs(t, []Interface{Tree{}}, func(t *testing.T, u string, store model.Store, _ string) {
 		root := partID(t, as(t, u, "carol", "POST", "/trees", `{"name":"r"}`, 201))
 		child := partID(t, as(t, u, "alice", "POST", "/trees", `{"name":"c","parent_id":"`+root+`"}`, 201))
@@ -341,6 +346,7 @@ func TestATreeOfPartsBumpsTheAncestors(t *testing.T) {
 
 // A declaration that cannot work is refused at the start.
 func TestAWrongWritersMethodIsRefused(t *testing.T) {
+	t.Parallel()
 	if _, err := resources([]Interface{Odd{}}); err == nil || !strings.Contains(err.Error(), "Writers() bool") {
 		t.Errorf("Writers with another signature: %v", err)
 	}
@@ -362,6 +368,7 @@ func (Odd) Writers() string { return "yes" }
 // the database's own and holds every serialization failure, the lines' inserts included, not the parent's alone: it is higher when the
 // writers are spread over many folios, so it cannot say what the bump costs; the time can.
 func TestConcurrentLineWritersOfOneFolio(t *testing.T) {
+	t.Parallel()
 	dsn := scratch(t)
 	pool, err := pgxpool.New(t.Context(), dsn)
 	if err != nil {
@@ -442,6 +449,7 @@ func (Variant) Edges() []Edge   { return []Edge{To("folio_line", FolioLine{}).Pa
 // A write of a part of a part reaches the whole at the top: the line and the folio are bumped, once, and the actor is among the
 // writers of both when both keep them. A line that keeps them too is checked below.
 func TestAWriteOfAPartOfAPartBumpsTheWholeChain(t *testing.T) {
+	t.Parallel()
 	onEachStoreAs(t, []Interface{Folio{}, FolioLine{}, Variant{}}, func(t *testing.T, u string, store model.Store, _ string) {
 		f := partID(t, as(t, u, "carol", "POST", "/folios", `{"title":"t"}`, 201))
 		l := partID(t, as(t, u, "carol", "POST", "/folio_lines", `{"folio_id":"`+f+`","price":900}`, 201))
@@ -549,6 +557,7 @@ func TestAPrincipalThatActsThroughAnAgentIsRecordedWithIt(t *testing.T) {
 
 // An agent name that is not text is refused like an actor that is not: it would fail the statement that stores the writers.
 func TestAnAgentThatIsNotTextIsRefused(t *testing.T) {
+	t.Parallel()
 	a, err := New(folioSchemas, append(allowAllSeed(folioSchemas), InMemory())...)
 	if err != nil {
 		t.Fatal(err)
@@ -577,6 +586,7 @@ func (Ledger2) Fields() []Field {
 func (Ledger2) Writers() bool { return true }
 
 func TestAScopeTreeOnAResourceThatKeepsWritersHoldsOnOldAndNew(t *testing.T) {
+	t.Parallel()
 	onEachStoreAs(t, []Interface{Ledger2{}}, func(t *testing.T, u string, store model.Store, _ string) {
 		l := partID(t, as(t, u, "carol", "POST", "/ledger2s", `{"title":"t"}`, 201))
 		patchNow(t, u, "alice", "/ledger2s/"+l, `{"status":"submitted"}`, 200)
@@ -589,6 +599,7 @@ func TestAScopeTreeOnAResourceThatKeepsWritersHoldsOnOldAndNew(t *testing.T) {
 
 // The agent an approver acts through is in the check: dan's agent drafts, and ana, through the same agent, may not approve.
 func TestTheApproversOwnAgentIsCountedByTheExample(t *testing.T) {
+	t.Parallel()
 	verify := func(_ context.Context, token string) (Principal, error) {
 		actor, via, _ := strings.Cut(token, "-")
 		p := Principal{Actor: actor, Audience: []string{"http://127.0.0.1"}}
@@ -618,6 +629,7 @@ func TestTheApproversOwnAgentIsCountedByTheExample(t *testing.T) {
 // The default of the docs is the strict rule: an agent's write is its person's, so the person who had the agent write is a writer and
 // another person approves; the person who instructed an agent is refused even when nobody else wrote.
 func TestTheStrictRuleOfTheExample(t *testing.T) {
+	t.Parallel()
 	onEachStoreAs(t, folioSchemas, func(t *testing.T, u string, _ model.Store, _ string) {
 		agent := func(h ...string) []string { return append([]string{"X-Via", "bot"}, h...) }
 		f := partID(t, as(t, u, "ana", "POST", "/folios", `{"title":"t"}`, 201, agent()...))
@@ -637,6 +649,7 @@ func TestTheStrictRuleOfTheExample(t *testing.T) {
 // A run acts through a chain (the agent and the person it acted for): its write makes every id of the chain a writer, so the person who had the
 // agent start the flow may not approve what the flow wrote (the set holds `bot` and `ana`, never the one string "bot\x1eana").
 func TestTheChainOfARunIsInTheWriters(t *testing.T) {
+	t.Parallel()
 	onEachStoreAs(t, folioSchemas, func(t *testing.T, u string, _ model.Store, _ string) {
 		chain := []string{"X-Via", "bot,ana"}
 		f := partID(t, as(t, u, "flow", "POST", "/folios", `{"title":"t"}`, 201, chain...))
@@ -649,6 +662,7 @@ func TestTheChainOfARunIsInTheWriters(t *testing.T) {
 // The statement of docs/policy.md seeds the set of a row written before the resource kept writers, from created_by and updated_by: the
 // creator first, the editor next, once each, and no set for a row that has neither.
 func TestTheBackfillOfTheDocsSeedsTheWritersOfOldRows(t *testing.T) {
+	t.Parallel()
 	doc, err := os.ReadFile("docs/policy.md")
 	if err != nil {
 		t.Fatal(err)

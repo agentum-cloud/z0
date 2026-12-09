@@ -19,6 +19,7 @@ const panicSecret = "tok-SECRET-4711"
 
 // A handler that panics: the error of the call, which the runner logs and stores, names the handler and the type of the value, never the value.
 func TestAHandlerPanicNamesTheTypeNotTheValue(t *testing.T) {
+	t.Parallel()
 	err := callHandler(context.Background(), Handler{Name: "charge", Func: func(context.Context, http.Handler, Event) error { panic(panicSecret) }}, nil, Event{})
 	if err == nil || !strings.Contains(err.Error(), "handler charge:") || !strings.Contains(err.Error(), "panicked") || !strings.Contains(err.Error(), "string") {
 		t.Fatalf("the error of a panicking handler: %v", err)
@@ -58,6 +59,7 @@ func TestAHandlerPanicIsStoredAsItsTypeInLastError(t *testing.T) {
 
 // A verifier that panics with the token in its value: the error of the call, which reaches a log, no longer holds it.
 func TestAVerifierPanicNamesTheTypeNotTheToken(t *testing.T) {
+	t.Parallel()
 	a := authConfig{verify: func(_ context.Context, token string) (Principal, error) { panic("bad token " + token) }}
 	_, err := a.call(t.Context(), panicSecret)
 	if err == nil || !strings.Contains(err.Error(), errPanic.Error()) || !strings.Contains(err.Error(), "string") {

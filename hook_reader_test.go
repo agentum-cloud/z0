@@ -88,8 +88,10 @@ func cartServer(t *testing.T, pg bool) (string, *pgxpool.Pool) {
 // A hook reads: a cart with no lines is refused (422 with the author's text) and one with a line is not, and a /batch item reads what
 // the item before it wrote, in the same transaction.
 func TestAHookReadsInTheTransactionOfTheWrite(t *testing.T) {
+	t.Parallel()
 	for _, pg := range []bool{false, true} {
 		t.Run(map[bool]string{false: "memory", true: "postgres"}[pg], func(t *testing.T) {
+			t.Parallel()
 			url, _ := cartServer(t, pg)
 			_, tag, b := saleCall(t, "POST", url+"/carts", "", `{}`)
 			id := idOf(t, b)
@@ -116,6 +118,7 @@ func (Spy) Hook() Hook {
 
 // A Reader a hook keeps answers an error after the hook has returned, and the Reader of a context that is no hook's answers one.
 func TestTheReaderOfAHookIsValidOnlyInsideTheCall(t *testing.T) {
+	t.Parallel()
 	a, err := New([]Interface{Spy{}}, append(allowAllSeed([]Interface{Spy{}}), InMemory())...)
 	if err != nil {
 		t.Fatal(err)

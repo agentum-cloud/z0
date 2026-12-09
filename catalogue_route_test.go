@@ -94,6 +94,7 @@ func TestTheCatalogueRouteServesTheOperationsInOrder(t *testing.T) {
 // TestTheCatalogueRouteRefusesWhatItDoesNotKnow: an unknown resource, another parameter and a repeated one are 400 invalid_query, not an
 // empty list.
 func TestTheCatalogueRouteRefusesWhatItDoesNotKnow(t *testing.T) {
+	t.Parallel()
 	_, ts := memoryApp(t, []Interface{Docket{}})
 	for _, q := range []string{"?resource=nothing", "?resource=", "?other=1", "?resource=docket&other=1", "?resource=docket&resource=docket", "?resource=docket&resource=nothing"} {
 		code, _, body := hdo(t, "GET", ts.URL+"/catalogue.json"+q, "")
@@ -108,6 +109,7 @@ func TestTheCatalogueRouteRefusesWhatItDoesNotKnow(t *testing.T) {
 
 // TestTheCatalogueRouteIsNotLinked: no entry link names it (the relations are Promised, adding one is not this change).
 func TestTheCatalogueRouteIsNotLinked(t *testing.T) {
+	t.Parallel()
 	_, ts := memoryApp(t, []Interface{Docket{}})
 	_, _, root := hdo(t, "GET", ts.URL+"/", "", "Accept", "application/vnd.z0+json")
 	if strings.Contains(root, "catalogue") {
@@ -117,6 +119,7 @@ func TestTheCatalogueRouteIsNotLinked(t *testing.T) {
 
 // TestTheCatalogueRouteHasTheAccessRuleOfTheOpenAPIDocument: for each of the cases /openapi.json has, the two answer the same status.
 func TestTheCatalogueRouteHasTheAccessRuleOfTheOpenAPIDocument(t *testing.T) {
+	t.Parallel()
 	both := func(name string, do func(path string) int, want int) {
 		t.Helper()
 		o, c := do("/openapi.json"), do("/catalogue.json")

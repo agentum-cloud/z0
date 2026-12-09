@@ -33,6 +33,7 @@ func (MineOwn) Policy() func()  { return nil }
 // TestAPromotedPolicyDoesNotStartEither: the start fault of a Policy method (S32) holds for one a resource embeds as for its own: the
 // resource is named and told to write a permission table.
 func TestAPromotedPolicyDoesNotStartEither(t *testing.T) {
+	t.Parallel()
 	for _, s := range []Interface{Mine{}, MineOwn{}} {
 		_, err := resources([]Interface{s})
 		name := snake(strings.TrimPrefix(fmt.Sprintf("%T", s), "z0."))
@@ -92,6 +93,7 @@ func (ownOverTwoMixins) Plural() string  { return "owns" }
 // Two embedded types that both have Edges or Plural leave the resource with none (Go selects neither): that is
 // refused, not opened. One embedded type alone, or a method of the resource itself, still works.
 func TestAnAmbiguousEmbeddedMethodIsRefused(t *testing.T) {
+	t.Parallel()
 	for _, s := range []Interface{twoMixins{}, nestedMixins{}} {
 		_, err := resources([]Interface{s})
 		if err == nil {
@@ -128,6 +130,7 @@ type hiddenPlural struct {
 func (hiddenPlural) Fields() []Field { return []Field{String("a")} }
 
 func TestAFieldThatHidesAnEmbeddedMethodIsRefused(t *testing.T) {
+	t.Parallel()
 	_, err := resources([]Interface{hiddenPlural{}})
 	if err == nil || !strings.Contains(err.Error(), "Plural is hidden or ambiguous, embedded z0.mixA have it") {
 		t.Errorf("%v", err)

@@ -484,6 +484,7 @@ func TestRegistrationReadRefused(t *testing.T) {
 // TestReadAsRunAsksAsAllowedDoes: the read of a wait's registration (an app without WithAuth: the actor of the context) takes the principal as
 // z0.Allowed does: a visitor keeps its mark, an empty actor that is no visitor reads nothing, and so does a read inside a question.
 func TestReadAsRunAsksAsAllowedDoes(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name   string
 		ctx    func() context.Context

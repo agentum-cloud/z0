@@ -107,6 +107,7 @@ func memberNames(list any, into map[string]bool) {
 // server answers, are the ones the file of the TypeScript client holds. Z0_UI_FIXTURES=1 writes the file; otherwise a member the server
 // adds or drops, or a key anywhere in the two documents, fails here, and the client's own list of members is compared with the file there.
 func TestTheMembersOfFieldsAndControlsArePinned(t *testing.T) {
+	t.Parallel()
 	seed := wTable
 	seed = strings.NewReplacer(`"wslips"`, `"dossiers"`, `"wslip"`, `"dossier"`).Replace(seed) + strings.Join([]string{
 		wRow("read", "allow", readA, ""),

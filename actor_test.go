@@ -17,6 +17,7 @@ import (
 // An actor id that holds the mark between the ids of a chain is refused as the other invalid ids are, on every store, and nothing is made: once it
 // started a run, the chain of the run would split it into two ids and the second would read as an account the run acts through.
 func TestAnActorHoldingTheChainMarkIsRefusedOnEveryStore(t *testing.T) {
+	t.Parallel()
 	pool, err := pgxpool.New(context.Background(), applied(t))
 	if err != nil {
 		t.Fatal(err)
@@ -24,6 +25,7 @@ func TestAnActorHoldingTheChainMarkIsRefusedOnEveryStore(t *testing.T) {
 	defer pool.Close()
 	for name, opt := range map[string]Option{"memory": InMemory(), "postgres": WithPool(pool)} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			a, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), opt)...)
 			if err != nil {
 				t.Fatal(err)
@@ -43,6 +45,7 @@ func TestAnActorHoldingTheChainMarkIsRefusedOnEveryStore(t *testing.T) {
 // An actor id with a NUL byte or invalid UTF-8 is refused before any rule or statement, with the same answer on every store; one
 // that is valid text, a quote, a backslash or a letter outside ASCII included, is kept as it is.
 func TestAnActorThatIsNotTextIsRefusedOnEveryStore(t *testing.T) {
+	t.Parallel()
 	pool, err := pgxpool.New(context.Background(), applied(t))
 	if err != nil {
 		t.Fatal(err)
@@ -50,6 +53,7 @@ func TestAnActorThatIsNotTextIsRefusedOnEveryStore(t *testing.T) {
 	defer pool.Close()
 	for name, opt := range map[string]Option{"memory": InMemory(), "postgres": WithPool(pool)} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			a, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), opt)...)
 			if err != nil {
 				t.Fatal(err)

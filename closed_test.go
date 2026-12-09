@@ -45,6 +45,7 @@ const coreNote = "z0: closed, no rule: " + coreClosed + "\n  every request to th
 // TestAnAppWithNoRuleStartsClosedAndSaysHowToOpenIt: it starts (serve and mcp too), says on stderr which resources are closed and how
 // to give them a rule, and nothing is refused at start any more.
 func TestAnAppWithNoRuleStartsClosedAndSaysHowToOpenIt(t *testing.T) {
+	t.Parallel()
 	var e syncBuffer
 	a, err := newApp(context.Background(), resourcesOf(t, Bare{}, Bare2{}), envOf("Z0_STORE", "memory"), &e, newConfig([]Option{InMemory()}))
 	if err != nil {
@@ -64,6 +65,7 @@ func TestAnAppWithNoRuleStartsClosedAndSaysHowToOpenIt(t *testing.T) {
 // TestTheClosedNoteNamesWhatNoTableRules: an app that wires decision tables is told at start, after the seed, every resource with no
 // table in force; with no seed (no owner, no WithSeed) that is all of them, whatever their Go Policy.
 func TestTheClosedNoteNamesWhatNoTableRules(t *testing.T) {
+	t.Parallel()
 	var e syncBuffer
 	a, err := newApp(context.Background(), resourcesOf(t, Alpha{}, Bare{}), envOf("Z0_STORE", "memory"), &e, newConfig([]Option{InMemory(), WithDecisionTables(nil)}))
 	if err != nil {
@@ -78,6 +80,7 @@ func TestTheClosedNoteNamesWhatNoTableRules(t *testing.T) {
 // TestAnAppWithNoRuleOpensNothing: every road to a resource that nothing rules refuses, whatever the resource: REST (all operations), the
 // batch (dry run or not), the named move, MCP and the explorer's data. A record cannot be made, so none is read either.
 func TestAnAppWithNoRuleOpensNothing(t *testing.T) {
+	t.Parallel()
 	_, ts := memoryApp(t, []Interface{Bare{}, Unruled{}})
 	id := "5b7c0f0e-3a0e-4f35-9d1a-0d6a3a4f9a11"
 	refused := func(what string, code int, body string) {
@@ -131,6 +134,7 @@ func TestAnAppWithNoRuleOpensNothing(t *testing.T) {
 // TestNoPublicRoadReachesAResourceWithNoRule: a resource with no table in force is closed, whichever way the app is built through the
 // public API: the options that touch the auth and the public paths, alone and together. Each refuses a list, a create and a delete.
 func TestNoPublicRoadReachesAResourceWithNoRule(t *testing.T) {
+	t.Parallel()
 	verify := func(_ context.Context, tok string) (Principal, error) {
 		return Principal{Actor: tok, Kind: KindPerson, Audience: []string{"http://localhost"}, Scopes: []string{"bares:read", "bares:create", "bares:delete"}}, nil
 	}
@@ -158,6 +162,7 @@ func TestNoPublicRoadReachesAResourceWithNoRule(t *testing.T) {
 
 // TestAResourceWithoutARuleStaysClosedInAnAppWithOne: the runtime rule is unchanged: a resource with no rule answers 403.
 func TestAResourceWithoutARuleStaysClosedInAnAppWithOne(t *testing.T) {
+	t.Parallel()
 	_, ts := memoryApp(t, []Interface{Order{}, Bare{}}, allowTables(Order{})...)
 	if code, _, body := hdo(t, "GET", ts.URL+"/bares", ""); code != 403 || !strings.Contains(body, "forbidden") {
 		t.Errorf("a resource with no rule: %d %s", code, body)
@@ -170,6 +175,7 @@ func TestAResourceWithoutARuleStaysClosedInAnAppWithOne(t *testing.T) {
 // TestTheStartNamesTheClosedResources: an app with a rule on some resources prints one line naming those with none, once; nothing when
 // every resource has a rule.
 func TestTheStartNamesTheClosedResources(t *testing.T) {
+	t.Parallel()
 	start := func(opts []Option, schemas ...Interface) string {
 		t.Helper()
 		var e syncBuffer
@@ -191,6 +197,7 @@ func TestTheStartNamesTheClosedResources(t *testing.T) {
 // TestThePolicyPageQuotesTheStartTexts: the texts docs/policy.md shows are the ones the start prints (the resource is the page's
 // example), so a change of the text fails here until the page follows.
 func TestThePolicyPageQuotesTheStartTexts(t *testing.T) {
+	t.Parallel()
 	page, err := os.ReadFile("docs/policy.md")
 	if err != nil {
 		t.Fatal(err)
@@ -237,6 +244,7 @@ func (GoGuard) Fields() []Field { return []Field{String("n").MaxLen(10)} }
 func (GoGuard) ReadGuard() bool { return true }
 
 func TestASchemaWithAGoRuleMethodDoesNotStart(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		schema           Interface
 		resource, method string

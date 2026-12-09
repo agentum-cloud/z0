@@ -47,6 +47,7 @@ func sendIf(h http.Handler, method, path, body, ifMatch string) *httptest.Respon
 }
 
 func TestAJoinResourceOfTwoEdgesAndAUniquePair(t *testing.T) {
+	t.Parallel()
 	h := handlerFor(t, join)
 	id := func(path, body string) string {
 		t.Helper()
@@ -105,6 +106,7 @@ func TestAJoinResourceOfTwoEdgesAndAUniquePair(t *testing.T) {
 }
 
 func TestTheJoinDDLGolden(t *testing.T) {
+	t.Parallel()
 	rs, err := resources(join)
 	if err != nil {
 		t.Fatal(err)
@@ -190,6 +192,7 @@ func (sameNameTuples) Indexes() []Index {
 }
 
 func TestUniqueFaultsAreRefusedAtDeclaration(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		s    Interface
 		want string

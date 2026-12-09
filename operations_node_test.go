@@ -56,6 +56,7 @@ func validates(t *testing.T, schema json.RawMessage, body string) bool {
 // TestANodeIsDrawnFromTheCatalogueRow: the label is the OpenAPI summary, the ports are ok and error, the group the resource, and the
 // description a move's or a resource's Comment.
 func TestANodeIsDrawnFromTheCatalogueRow(t *testing.T) {
+	t.Parallel()
 	ops := nodeOps(t, Purchase{}, Docket{})
 	_, ts := memoryApp(t, []Interface{Purchase{}, Docket{}})
 	_, _, doc := hdo(t, "GET", ts.URL+"/openapi.json", "")
@@ -98,6 +99,7 @@ func TestANodeIsDrawnFromTheCatalogueRow(t *testing.T) {
 
 // TestAnInputSchemaIsWhatTheRouteAccepts: the schema of a body accepts a body the route answers 2xx to and refuses one it answers 400 to.
 func TestAnInputSchemaIsWhatTheRouteAccepts(t *testing.T) {
+	t.Parallel()
 	ops := nodeOps(t, Purchase{}, Docket{})
 	_, ts := memoryApp(t, []Interface{Docket{}})
 	good, bad := `{"state":"open","title":"x"}`, `{"state":"open","title":"x","extra":1}`
@@ -179,6 +181,7 @@ func (LongMove) Moves() []Move {
 }
 
 func TestACommentOnAMoveOrASchemaHasBounds(t *testing.T) {
+	t.Parallel()
 	for _, s := range []Interface{EmptyNote{}, LongMove{}} {
 		if _, err := Operations([]Interface{s}); err == nil || !strings.Contains(err.Error(), "Comment") {
 			t.Errorf("%T: %v", s, err)

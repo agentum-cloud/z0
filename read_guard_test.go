@@ -28,8 +28,10 @@ var guardedSeed = []byte(`[{"name":"guardeds","resource":"guarded","table":{"hit
 // TestAReadGuardNarrowsEveryRoadOfARead: a record a deny row hides is not read by a get, a list, a filter, the batch or MCP, though a row
 // allows everything else, and a resource with no table stays closed.
 func TestAReadGuardNarrowsEveryRoadOfARead(t *testing.T) {
+	t.Parallel()
 	for name, opts := range map[string][]Option{"a table": {WithSeed(guardedSeed)}} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			_, ts := memoryApp(t, []Interface{Guarded{}, Unguarded{}}, opts...)
 			var ids [2]string
 			for i, kind := range []string{"open", "hidden"} {

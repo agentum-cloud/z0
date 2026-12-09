@@ -19,6 +19,7 @@ import (
 )
 
 func TestRunnersAndLeaseOfAHandlerAreChecked(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		h    Handler
 		fail string
@@ -34,6 +35,7 @@ func TestRunnersAndLeaseOfAHandlerAreChecked(t *testing.T) {
 		"a negative lease": {Handler{Lease: -time.Second}, "Lease"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			tc.h.Name, tc.h.Func = "h", nopHandler
 			err := config{handlers: []Handler{tc.h}}.handlerFault()
 			if (err == nil) != (tc.fail == "") || (err != nil && !strings.Contains(err.Error(), tc.fail)) {
@@ -192,6 +194,7 @@ func TestTheLeaseOfAHandlerReachesItsRunners(t *testing.T) {
 
 // Close waits for every runner of a handler, not the first: with three runners and three calls in flight it returns only after the last ends.
 func TestCloseWaitsForEveryRunnerOfAHandler(t *testing.T) {
+	t.Parallel()
 	in, release := make(chan struct{}, 3), make(chan struct{})
 	h := th("many", func(context.Context, http.Handler, Event) error { in <- struct{}{}; <-release; return nil })
 	h.Runners = 3

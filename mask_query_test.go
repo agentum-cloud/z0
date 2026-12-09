@@ -168,6 +168,7 @@ func TestMaskARowThatReadsAHiddenFieldTellsItByItsRecords(t *testing.T) {
 // A replayed answer shows what a get shows now: answered with the note to a token with settings:reveal, the same key replayed to a token of
 // the same actor without it shows no note.
 func TestMaskIdempotentReplayIsMasked(t *testing.T) {
+	t.Parallel()
 	reveal := `{"key":"revealers","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.scopes","has":"settings:reveal"}]},"then":{"effect":"allow"}}`
 	verify := func(_ context.Context, tok string) (Principal, error) {
 		p := Principal{Actor: "u-p", Kind: KindPerson, Scopes: []string{"notices:read", "notices:create"}, Audience: bothAud}

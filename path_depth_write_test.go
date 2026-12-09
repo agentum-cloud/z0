@@ -27,6 +27,7 @@ func (Dept) Edges() []Edge   { return []Edge{To("parent", Dept{}).Optional()} }
 // A write that sets a self edge past z0.policy.path_depth is a 422 chain_too_deep that names the field and no number (the caller may not
 // read the records above the parent: K and a depth would measure them), by POST, PUT and PATCH, and the setting is what the check reads.
 func TestAWriteThatPassesThePathDepthIsA422(t *testing.T) {
+	t.Parallel()
 	_, ts := memoryApp(t, []Interface{Dept{}}, WithSettings(sMax), withSource(map[string]string{"z0.policy.path_depth": "2"}))
 	make := func(parent string) (int, string, string) {
 		body := `{}`
@@ -59,6 +60,7 @@ func TestAWriteThatPassesThePathDepthIsA422(t *testing.T) {
 // Two moves that are each within K alone and together pass it: both run at SERIALIZABLE, so one of them is retried, sees the other and is
 // refused. A chain b0 <- c0 <- c1 <- a0 <- a1 would have a1 four steps down; K is 3.
 func TestTwoMovesThatTogetherPassTheDepthAreNotBothKept(t *testing.T) {
+	t.Parallel()
 	ts := pgServer(t, []Interface{Dept{}}, "3", nil)
 	post := func(parent string) string {
 		body := `{}`
@@ -190,11 +192,13 @@ func linksPastK(t *testing.T, url string) {
 }
 
 func TestALinkThatPassesThePathDepthIsA422(t *testing.T) {
+	t.Parallel()
 	_, ts := memoryApp(t, linkSchemas, WithSettings(sMax), withSource(map[string]string{"z0.policy.path_depth": "2"}))
 	linksPastK(t, ts.URL)
 }
 
 func TestALinkThatPassesThePathDepthIsA422InPostgreSQL(t *testing.T) {
+	t.Parallel()
 	linksPastK(t, pgServer(t, linkSchemas, "2", nil).URL)
 }
 
@@ -217,6 +221,7 @@ func (*linkReads) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndDat
 // Go walk of one List per level ran a statement per level and took 3 to 5 s), and a link under a chain of 64 is still refused. The
 // statements that name dept_links are counted, not timed: a count does not move with the load of the machine.
 func TestALinkOnADenseGraphIsCheckedFast(t *testing.T) {
+	t.Parallel()
 	reads := &linkReads{}
 	url := scratch(t)
 	ts := pgServerAt(t, url, linkSchemas, "64", reads)

@@ -183,6 +183,7 @@ func send2(t *testing.T, url, body string) (int, http.Header, string) {
 
 // TestARuleThatDeniesAMoveRefusesItAndHidesItsControl: the control and the write ask the rule the same Move.
 func TestARuleThatDeniesAMoveRefusesItAndHidesItsControl(t *testing.T) {
+	t.Parallel()
 	a, ts := memoryApp(t, []Interface{Purchase{}}, owned)
 	_, _, b := hdo(t, "POST", ts.URL+"/purchases", `{}`)
 	var o struct{ ID string }
@@ -204,6 +205,7 @@ func TestARuleThatDeniesAMoveRefusesItAndHidesItsControl(t *testing.T) {
 // TestTheRequestIDIsOneForTheRequest: the header of the answer, an id taken from a proxy only when the option is on and it is a UUID
 // v4, and a replay that answers with the id of the first request.
 func TestTheRequestIDIsOneForTheRequest(t *testing.T) {
+	t.Parallel()
 	good := "0b9c8f6e-1d2a-4c3b-8a4d-5e6f70819a2b"
 	for _, on := range []bool{false, true} {
 		opts := []Option{}
@@ -352,6 +354,7 @@ func (Pairing) Moves() []Move {
 
 // TestAWriteThatMakesTwoMovesIsRefused: the moves of two fields in one write are one too many; each alone is fine.
 func TestAWriteThatMakesTwoMovesIsRefused(t *testing.T) {
+	t.Parallel()
 	_, ts := memoryApp(t, []Interface{Pairing{}})
 	_, _, b := hdo(t, "POST", ts.URL+"/pairings", `{}`)
 	var o struct{ ID string }
@@ -528,6 +531,7 @@ func (Listed) Moves() []Move      { return []Move{MoveTo("list_x", "s", "b").Fro
 func (Listed) Plural() string     { return "x_listed" }
 
 func TestTwoMovesMayNotShareAnOperationID(t *testing.T) {
+	t.Parallel()
 	for name, schemas := range map[string][]Interface{
 		"two resources":          {FooBarBaz{}, BarBaz{}}, // run_foo_bar_baz twice
 		"the list of a resource": {Listed{}},              // list_x_listed
@@ -561,6 +565,7 @@ func TestTheAnswerOfTheAuthLayerHasTheRequestID(t *testing.T) {
 // TestAMoveWithNothingToInputIsPostedWithNoBody: no body and no Content-Type is the empty object, for a move whose Input is all
 // optional too.
 func TestAMoveWithNothingToInputIsPostedWithNoBody(t *testing.T) {
+	t.Parallel()
 	_, ts := memoryApp(t, []Interface{Purchase{}})
 	_, _, b := hdo(t, "POST", ts.URL+"/purchases", `{}`)
 	one := ts.URL + "/purchases/" + idOf(t, b)
@@ -574,6 +579,7 @@ func TestAMoveWithNothingToInputIsPostedWithNoBody(t *testing.T) {
 
 // TestOpenAPIAsksForTheBodyOfAMoveAnyOnly: a move that ends in the value of the body needs one; the others may be posted bare.
 func TestOpenAPIAsksForTheBodyOfAMoveAnyOnly(t *testing.T) {
+	t.Parallel()
 	_, ts := memoryApp(t, []Interface{Purchase{}})
 	_, _, b := hdo(t, "GET", ts.URL+"/openapi.json", "")
 	var doc struct {

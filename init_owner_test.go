@@ -54,6 +54,7 @@ func countOf(t *testing.T, u, query string, args ...any) (n int) {
 // With no lookup (an app whose users come from an IdP) the owner is the id or the sub as given: it is the actor id of the three tables, and
 // the app's own seed is in force beside them. No table is made for a resource nobody declared (session).
 func TestInitOwnerSub(t *testing.T) {
+	t.Parallel()
 	u := initDB(t)
 	code, out, errs := initRun(t, u, nil, "--owner", "idp|alice-7")
 	if code != 0 || !strings.Contains(out, "owner: idp|alice-7") || strings.Contains(out, "(created)") {
@@ -75,6 +76,7 @@ func TestInitOwnerSub(t *testing.T) {
 
 // A lookup that makes the user says so: the answer carries the id it made, which is the owner.
 func TestInitOwnerCreates(t *testing.T) {
+	t.Parallel()
 	u := initDB(t)
 	var got string
 	code, out, errs := initRun(t, u, func(_ context.Context, arg string) (string, bool, error) {
@@ -91,6 +93,7 @@ func TestInitOwnerCreates(t *testing.T) {
 
 // A lookup that refuses (identity: an unverified user) stops the command with nothing written.
 func TestInitOwnerVerifiedOnly(t *testing.T) {
+	t.Parallel()
 	u := initDB(t)
 	code, out, errs := initRun(t, u, func(context.Context, string) (string, bool, error) {
 		return "", false, errors.New("the address of the user is not verified")
@@ -105,6 +108,7 @@ func TestInitOwnerVerifiedOnly(t *testing.T) {
 
 // The second init is refused before its lookup runs (a user is not made for a refused command), and writes nothing.
 func TestInitTwiceRefused(t *testing.T) {
+	t.Parallel()
 	u := initDB(t)
 	if code, out, errs := initRun(t, u, nil, "--owner", "ann"); code != 0 {
 		t.Fatalf("first init: %d %q %q", code, out, errs)
@@ -121,6 +125,7 @@ func TestInitTwiceRefused(t *testing.T) {
 
 // One table in force of any of the three is enough to refuse: the owner of the others is not changed behind its back.
 func TestInitRefusedWhenAnyOfTheThreeHasATable(t *testing.T) {
+	t.Parallel()
 	u := initDB(t)
 	tbl, err := json.Marshal(tableOf("[" + allowRow + "]"))
 	if err != nil {
@@ -141,6 +146,7 @@ func TestInitRefusedWhenAnyOfTheThreeHasATable(t *testing.T) {
 // The start seeds the app's own tables when no decision ever was; an init after it puts core's three in force and leaves the app's alone
 // (its table is not written again as a new version).
 func TestInitAfterTheStartKeepsTheAppsTables(t *testing.T) {
+	t.Parallel()
 	u := initDB(t)
 	a := start(t, envOf("DATABASE_URL", u), initSchemas)
 	a.stop(t)
@@ -160,6 +166,7 @@ func TestInitAfterTheStartKeepsTheAppsTables(t *testing.T) {
 
 // A wrong command line or setup is exit 2 and nothing is written: no owner, a blank one, an app with no decision tables, a memory store.
 func TestInitRefusesAWrongSetup(t *testing.T) {
+	t.Parallel()
 	u := initDB(t)
 	for name, c := range map[string]struct {
 		args []string

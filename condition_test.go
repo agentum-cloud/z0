@@ -12,6 +12,7 @@ import (
 )
 
 func TestParseConditionRoundTripAndErrors(t *testing.T) {
+	t.Parallel()
 	c, err := z0.ParseCondition([]byte(` {"all":[{"gt":{"now":"+90m"},"field":"t"},{"field":"r","eq":{"ref":"$actor.region"}}]} `))
 	if err != nil {
 		t.Fatal(err)

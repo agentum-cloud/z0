@@ -13,6 +13,7 @@ import (
 
 // A condition reads a named input through the public parser, check and bind: a closed one folds.
 func TestParseInputs(t *testing.T) {
+	t.Parallel()
 	in, err := z0.ParseInputs([]byte(`[{"name":"two","value":{"+":[1,1]}}]`))
 	if err != nil {
 		t.Fatal(err)

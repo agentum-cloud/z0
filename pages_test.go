@@ -237,6 +237,7 @@ func (f *pageFix) do(method, target string, hdr ...string) *httptest.ResponseRec
 
 // R6: the cookie is read only under the prefix; outside it, the API and /mcp are bearer only.
 func TestPagesTheCookieIsReadOnlyUnderThePrefix(t *testing.T) {
+	t.Parallel()
 	pagesOnBothStores(t, cookieOnlyUnderThePrefix)
 }
 
@@ -288,6 +289,7 @@ func cookieOnlyUnderThePrefix(t *testing.T, pg bool) {
 
 // R6, the raw path: what path.Clean would change is never served by the API's handler, and never passed on.
 func TestPagesAPathThatIsNotCleanIsRefused(t *testing.T) {
+	t.Parallel()
 	f := newPages(t)
 	for _, p := range []string{"/app/../orders", "/app/%2e%2e/orders", "/app//orders", "/app/./x", "/app/x/..", "/app//"} {
 		for _, h := range [][]string{hdrs(cookieOf("sess"), fetchSame), hdrs(bearerOf("rest"))} {
@@ -312,6 +314,7 @@ func TestPagesAPathThatIsNotCleanIsRefused(t *testing.T) {
 
 // Ruling 4: under the prefix an Authorization header of any scheme is the API's, never a fall back to the cookie.
 func TestPagesAnAuthorizationHeaderIsNeverAFallBackToTheCookie(t *testing.T) {
+	t.Parallel()
 	f := newPages(t)
 	for _, c := range []struct {
 		name   string
@@ -344,6 +347,7 @@ func TestPagesAnAuthorizationHeaderIsNeverAFallBackToTheCookie(t *testing.T) {
 
 // Ruling 1: no visitor under the prefix, with WithAnonymous too.
 func TestPagesThereIsNoVisitorUnderThePrefix(t *testing.T) {
+	t.Parallel()
 	f := newPages(t, WithAnonymous())
 	for _, c := range []struct {
 		name, method string
@@ -367,6 +371,7 @@ func TestPagesThereIsNoVisitorUnderThePrefix(t *testing.T) {
 
 // R3: the cookie is read only for the same origin, or a navigating GET or HEAD.
 func TestPagesTheCookieIsReadOnlyForTheSameOrigin(t *testing.T) {
+	t.Parallel()
 	pagesOnBothStores(t, cookieOnlyForTheSameOrigin)
 }
 
@@ -414,6 +419,7 @@ func cookieOnlyForTheSameOrigin(t *testing.T, pg bool) {
 // R3, Dest: a cross-site or same-site request carries the cookie only as a top-level document navigation, one Sec-Fetch-Dest: document. A frame
 // (iframe, frame, embed, object), two Dest lines and none are no credential, and with no credential not even a 303 to the login.
 func TestPagesAFramedPageGetsNoSession(t *testing.T) {
+	t.Parallel()
 	pagesOnBothStores(t, func(t *testing.T, pg bool) {
 		f := newPagesOn(t, pg)
 		for _, site := range []string{"cross-site", "same-site"} {
@@ -462,6 +468,7 @@ func TestPagesAFramedPageGetsNoSession(t *testing.T) {
 
 // R2: the cookie goes through the admission of a bearer.
 func TestPagesTheCookieIsAdmittedAsABearerIs(t *testing.T) {
+	t.Parallel()
 	f := newPages(t)
 	for _, c := range []struct {
 		tok  string
@@ -534,6 +541,7 @@ func newPagesWith(t *testing.T, v Verifier) *pageFix {
 
 // R4: no credential, a navigation goes to the login and anything else is a 401.
 func TestPagesNoCredentialGoesToTheLoginOrIs401(t *testing.T) {
+	t.Parallel()
 	f := newPages(t)
 	for _, m := range []string{"GET", "HEAD"} {
 		w := f.do(m, "/app/invoices/7?a=1&b=x%20y", navSame...)
@@ -562,6 +570,7 @@ func TestPagesNoCredentialGoesToTheLoginOrIs401(t *testing.T) {
 
 // Two cookies, or a value that is no token, are no credential; quotes are read as net/http reads them.
 func TestPagesTheShapeOfTheCookie(t *testing.T) {
+	t.Parallel()
 	f := newPages(t)
 	for _, c := range []struct {
 		name string
@@ -595,6 +604,7 @@ func TestPagesTheShapeOfTheCookie(t *testing.T) {
 
 // The page sees no Authorization header and no session cookie; its other cookies and headers are kept.
 func TestPagesThePageSeesNoCredential(t *testing.T) {
+	t.Parallel()
 	f := newPages(t)
 	f.do("GET", "/app/x", hdrs([]string{"Cookie", "a=b; " + sidCookie + "=sess; c=d", "X-Keep", "yes"}, navSame)...)
 	if r := f.seen.lastPage(); r.cookie != "a=b; c=d" || r.keep != "yes" || r.auth != "" || r.actor != "lan" {
@@ -608,6 +618,7 @@ func TestPagesThePageSeesNoCredential(t *testing.T) {
 
 // R5: every answer under the prefix is no-store and varies on the cookie.
 func TestPagesEveryAnswerUnderThePrefixIsNoStore(t *testing.T) {
+	t.Parallel()
 	f := newPages(t)
 	for _, c := range []struct {
 		name, path string
@@ -642,6 +653,7 @@ func TestPagesEveryAnswerUnderThePrefixIsNoStore(t *testing.T) {
 // Framing: every answer under the prefix refuses to be framed, and a policy of the handler is kept beside z0's directive (a browser applies every
 // Content-Security-Policy header, so Add keeps the handler's script-src and Set would erase it).
 func TestPagesEveryAnswerUnderThePrefixRefusesFraming(t *testing.T) {
+	t.Parallel()
 	f := newPages(t)
 	for _, c := range []struct {
 		name, path string
@@ -676,6 +688,7 @@ func TestPagesEveryAnswerUnderThePrefixRefusesFraming(t *testing.T) {
 
 // R7: a declaration that opens a hole is a setup error.
 func TestPagesTheDeclarationIsChecked(t *testing.T) {
+	t.Parallel()
 	v := verifier(&atomic.Int32{})
 	ok := func(http.Handler) http.Handler { return http.NotFoundHandler() }
 	sess := func(cookie, login string) Session { return Session{Cookie: cookie, Verify: v, Login: login} }
@@ -733,6 +746,7 @@ func TestPagesTheDeclarationIsChecked(t *testing.T) {
 
 // A request reaches the pages by the mark authenticate gave it, never by its path: a middleware that rewrites the path changes neither.
 func TestPagesAreReachedByTheMarkAndNotByThePath(t *testing.T) {
+	t.Parallel()
 	f := newPages(t, WithAnonymous())
 	// a marked request to the pages whose path a middleware sets to the API's is still the page's, and never the API's
 	f.rewrite = map[string]string{"/app/x": "/orders"}
@@ -755,6 +769,7 @@ func TestPagesAreReachedByTheMarkAndNotByThePath(t *testing.T) {
 
 // R8: the pages run inside the WithMiddleware chain.
 func TestPagesRunInsideTheMiddlewareChain(t *testing.T) {
+	t.Parallel()
 	f := newPages(t)
 	w := f.do("GET", "/app/x", hdrs(cookieOf("sess"), fetchSame)...)
 	if w.Header().Get("X-Mw") != "ran" || f.seen.mwCount() != 1 || f.seen.pageCount() != 1 {
@@ -763,7 +778,10 @@ func TestPagesRunInsideTheMiddlewareChain(t *testing.T) {
 }
 
 // D6: the api of a page carries the page's principal, never Internal or a handler; no /mcp; reads only for a page reached by a read.
-func TestPagesTheAPIOfAPage(t *testing.T) { pagesOnBothStores(t, theAPIOfAPage) }
+func TestPagesTheAPIOfAPage(t *testing.T) {
+	t.Parallel()
+	pagesOnBothStores(t, theAPIOfAPage)
+}
 
 func theAPIOfAPage(t *testing.T, pg bool) {
 	f := newPagesOn(t, pg)

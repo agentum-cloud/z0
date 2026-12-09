@@ -104,6 +104,7 @@ func TestAHookCannotForgeOrClearTheDigestOnAnUpdate(t *testing.T) {
 // that names created_at, the digest or the hint is 400 generated, whatever the value (the stored one included): the window cannot be moved
 // and the digest cannot be written by a client. The activate takes no other member either (400 unknown_field), and stores nothing.
 func TestABodyThatNamesTheClockTheDigestOrTheHintIsRefusedOnEveryWrite(t *testing.T) {
+	t.Parallel()
 	digestApp(t, func(t *testing.T, u string, store model.Store) {
 		_, body := send(t, "POST", u+"/keys", `{"name":"a"}`, "", person...)
 		made := decode(t, body)
@@ -166,6 +167,7 @@ func (SelfNester) Hook() Hook {
 // Go-must 9a: a create nested inside the create of a Digest resource, of the same resource or of another, has no holder: it is refused
 // 400 generated, nothing is made, and the answer of the outer create holds no value (it never holds the inner key's).
 func TestACreateNestedInADigestCreateNeverFillsTheOuterAnswer(t *testing.T) {
+	t.Parallel()
 	digestAppOf(t, []Interface{SelfNester{}, Key{}}, func(t *testing.T, u string, store model.Store) {
 		for _, name := range []string{"outer", "outer-key"} {
 			c, body := send(t, "POST", u+"/self_nesters", `{"name":"`+name+`"}`, "", person...)
@@ -193,6 +195,7 @@ func controlsOf(t *testing.T, url string, who []string) map[string]any {
 // Go-must (the write and its control agree): the document of a pending key offers the activate control to a person the table allows, and only then: the
 // control is there exactly when the write would be 200. An agent, a table that denies activate, an active key and an expired one get none.
 func TestTheProbeOffersTheActivateControlWhereTheWriteWouldBeAllowed(t *testing.T) {
+	t.Parallel()
 	digestAppOf(t, []Interface{Key{}, NoActivateKey{}}, func(t *testing.T, u string, store model.Store) {
 		agent := asHeader("agent", "bot", "")
 		mk := func(path string, who []string) string {
@@ -253,6 +256,7 @@ func (StatusKey) Moves() []Move {
 // Go-must: the declared activate move is made with the value in one write (status and digest together), and no other write makes
 // that edge: a PATCH of the status by an agent or a person is refused, so no key is active with no value, or stuck.
 func TestTheStatusOfAKeyMovesByActivateAlone(t *testing.T) {
+	t.Parallel()
 	digestAppOf(t, []Interface{StatusKey{}}, func(t *testing.T, u string, store model.Store) {
 		c, body := send(t, "POST", u+"/status_keys", `{"name":"p"}`, "", asHeader("agent", "bot", "")...)
 		id := decode(t, body)["id"].(string)
@@ -282,6 +286,7 @@ func TestTheStatusOfAKeyMovesByActivateAlone(t *testing.T) {
 // Go-must: a person's create of a resource that declares the move activate does both in one write: it is stored active, with its digest;
 // the create of an agent is stored pending with none, and cannot name active; the key a person made cannot be activated again.
 func TestAPersonsCreateEndsActiveAndAnAgentsPending(t *testing.T) {
+	t.Parallel()
 	digestAppOf(t, []Interface{StatusKey{}}, func(t *testing.T, u string, store model.Store) {
 		c, body := send(t, "POST", u+"/status_keys", `{"name":"mine"}`, "", person...)
 		made := decode(t, body)
@@ -323,6 +328,7 @@ func (GatedKey) Moves() []Move   { return StatusKey{}.Moves() }
 // Go-must: a person's create is judged as the activate too: a table that allows the create and denies the activate gives the person a
 // pending key (201, no value, no digest, status pending), and its own activate is a 403.
 func TestAPersonWhoMayNotActivateGetsAPendingKey(t *testing.T) {
+	t.Parallel()
 	digestAppOf(t, []Interface{GatedKey{}, StatusKey{}}, func(t *testing.T, u string, store model.Store) {
 		c, body := send(t, "POST", u+"/gated_keys", `{"name":"g"}`, "", person...)
 		made := decode(t, body)
@@ -355,6 +361,7 @@ func (InputKey) Moves() []Move {
 // Go-must: the body of the activate is validated as a patch is: a member that is no input of the declared move
 // (name, status, the digest) is refused, an input with an invalid value is refused, and a refused activate writes nothing and shows no value.
 func TestTheBodyOfAnActivateIsValidatedAsAPatchIs(t *testing.T) {
+	t.Parallel()
 	digestAppOf(t, []Interface{InputKey{}}, func(t *testing.T, u string, store model.Store) {
 		_, body := send(t, "POST", u+"/input_keys", `{"name":"p"}`, "", asHeader("agent", "bot", "")...)
 		id := decode(t, body)["id"].(string)

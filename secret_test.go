@@ -140,6 +140,7 @@ func storedRows(t *testing.T, store model.Store, resource string) (recs []model.
 
 // Every output path of the API, MCP included, is read after a write of the Secret; none may hold it, and the stored row must.
 func TestSecretNeverLeaves(t *testing.T) {
+	t.Parallel()
 	onEachStore(t, func(t *testing.T, app func(...Interface) (string, model.Store)) {
 		u, store := app(Locker{}, Visit{}, Spare{})
 		hyper := "application/vnd.z0+json"
@@ -264,6 +265,7 @@ func TestSecretNeverLeaves(t *testing.T) {
 
 // A PUT that leaves the Secret out keeps it, in a single update and in a batch; a null removes it, or is a 400 when it is required.
 func TestSecretPutKeepsAnAbsentSecret(t *testing.T) {
+	t.Parallel()
 	onEachStore(t, func(t *testing.T, app func(...Interface) (string, model.Store)) {
 		u, store := app(Locker{}, Spare{})
 		_, body := send(t, "POST", u+"/lockers", `{"name":"a","pin":"`+pin+`"}`, "")
@@ -355,6 +357,7 @@ func TestSecretIsSeenByHooksAndRules(t *testing.T) {
 // A stored Secret that breaks a limit raised later (the stores differ only in the Secret) must not change the answer of a PATCH
 // that leaves it out: a 400 on /pin would say how long the stored value is.
 func TestSecretPatchChecksOnlyWhatItSends(t *testing.T) {
+	t.Parallel()
 	onEachStore(t, func(t *testing.T, app func(...Interface) (string, model.Store)) {
 		answer := func(schema Interface, resource, stored string) (int, string) {
 			u, store := app(schema)
@@ -416,6 +419,7 @@ func (bad7) Fields() []Field { return []Field{String("a").Secret().Immutable()} 
 
 // A Secret that an index, a filter, a sort, an enum, a default, a conflict or an edge would show is refused when the schema is read.
 func TestSecretRefusals(t *testing.T) {
+	t.Parallel()
 	for _, s := range []Interface{bad1{}, bad2{}, bad3{}, bad4{}, bad5{}, bad6{}, bad7{}} {
 		_, err := resources([]Interface{s, Locker{}})
 		if err == nil || !strings.Contains(err.Error(), "Secret") {
@@ -442,6 +446,7 @@ func (Dock) Edges() []Edge   { return []Edge{To("crate", Crate{})} }
 // that is deleted makes the engine weigh what it read) nor the weight of the embedded targets may count it. The stores differ only
 // in the size of the Secrets.
 func TestSecretSizeDoesNotChangeAnExpandedPage(t *testing.T) {
+	t.Parallel()
 	onEachStore(t, func(t *testing.T, app func(...Interface) (string, model.Store)) {
 		page := func(secret string) string {
 			u, store := app(Crate{}, Dock{})
@@ -496,6 +501,7 @@ func (Shrink) Hook() Hook {
 // What a Hook makes of a Secret is checked, though the Secret a write left alone is not: a Hook that sets a value its field refuses
 // is a 400, on a create and on a patch.
 func TestSecretAHookThatSetsAnInvalidSecretIsRefused(t *testing.T) {
+	t.Parallel()
 	onEachStore(t, func(t *testing.T, app func(...Interface) (string, model.Store)) {
 		u, _ := app(Shrink{})
 		if c, b := send(t, "POST", u+"/shrinks", `{"name":"shrink","pin":"long-enough"}`, ""); c != 400 || !strings.Contains(b, "/pin") {
