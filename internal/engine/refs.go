@@ -27,19 +27,15 @@ func (e *Referenced) Error() string {
 // its own resource hides (it is refused as if absent). A record that names itself is skipped (it counts as live), so one that
 // does so can be restored. A record that is deleted names nothing that matters, but its targets are checked all the same:
 // the only writes that reach here make it live. It reads every target of the record, also one a patch did not change: that
-// catches a row a migration left without a live target. The reads are the write's targets (a create's fill has read some already).
-// Two exceptions, for an app that partitions its data. The root edge of the entitlement resource (Partition.RootEdge, set by the assembly
-// on that resource alone) is checked for the existence of the root and no more: the root is never read under the creator's scope and
-// never returned, because the creator of a root has no seat yet, so under its own scope the root is invisible and the first seat could not
-// be written. A seat is a grant, and who may write one is the rule of the entitlement resource, which is the app's; the exception reaches
-// no other edge, not even the user edge of the same resource. An id that names no live root is refused as before. The partition edge of a
-// partitioned record is not read at all: the judge's row proves the root is one the actor may enter, the live seat that entitles it keeps
-// the root alive (checkNotNamed), and on PostgreSQL the key proves it again.
+// catches a row a migration left without a live target.
 // ponytail: a patch of one field reads every Ref of the record; read only the changed ones when a hot path shows it.
 func checkTargets(ctx context.Context, tx model.Tx, r model.Resource, rec model.Record) error {
 	var errs []FieldError
-	tg := targetsFrom(ctx)
-	col := r.PartitionColumn()
+	type view struct { // what the actor can get of a target resource: the records that satisfy fs, none when !can
+		fs  []model.Where
+		can bool
+	}
+	views := map[string]view{} // asked once for each target resource
 	for _, f := range r.Fields {
 		id, _ := rec[f.Name].(string)
 		if f.Type != model.Ref || id == "" {
@@ -48,28 +44,34 @@ func checkTargets(ctx context.Context, tx model.Tx, r model.Resource, rec model.
 		if f.Target == r.Name && id == rec["id"] {
 			continue
 		}
-		if f.Name == col { // the partition edge: nothing to read
-			continue
-		}
-		if f.Name == r.Partition.RootEdge { // the one exception: the root edge of the entitlement is checked for existence alone
-			_, ok, err := GetLive(tx, f.Target, id)
+		v, asked := views[f.Target]
+		if !asked {
+			t, known := r.Peers[f.Target]
+			if !known {
+				t = model.Resource{Name: f.Target, Policy: model.Closed} // a target the app does not know has no rule: closed
+			}
+			t.Peers = r.Peers // a peer has none of its own
+			fs, can, _, err := canGet(ctx, tx, t)
 			if err != nil {
 				return err
 			}
-			if !ok {
-				errs = append(errs, unknownReference(f))
+			v = view{fs, can}
+			views[f.Target] = v
+		}
+		seen := false
+		if v.can {
+			target, ok, err := GetLive(tx, f.Target, id)
+			if err != nil {
+				return err
 			}
-			continue
-		}
-		target, seen, err := tg.get(ctx, tx, r.Peers, f.Target, id)
-		if err != nil {
-			return err
-		}
-		if seen && sameRowRequired(r, f) { // an actor of several partitions gets the target through its scope: the edge must still stay inside
-			seen = samePartition(r, rec, r.Peers[f.Target], target)
+			if ok {
+				if seen, err = model.Matches(tx, v.fs, target); err != nil {
+					return err
+				}
+			}
 		}
 		if !seen {
-			errs = append(errs, unknownReference(f))
+			errs = append(errs, FieldError{Field: "/" + f.Name, Code: model.CodeUnknownReference, Detail: fmt.Sprintf("field %q must name a record of %s that exists and is not deleted", f.Name, f.Target)})
 		}
 	}
 	if errs == nil {
@@ -78,37 +80,6 @@ func checkTargets(ctx context.Context, tx model.Tx, r model.Resource, rec model.
 	inv := newInvalid(errs)
 	inv.Code = model.CodeUnknownReference
 	return inv
-}
-
-// An edge stays inside the partition. A record of a partitioned resource that names a record of another partitioned resource must name
-// one of its own partition, whatever the actor may enter: a record of another partition is answered as one that does not exist
-// (unknown_reference, the same body). The edges that are no concern: to a Global resource (reachable from every partition), to the root (an
-// ordinary reference, read through the root's get scope), and the partition edge itself. A Global resource that names a partitioned one never
-// starts, and the flow tables have a stamp of their own.
-
-// sameRowRequired says the edge f of a record of r is held to the partition of the record: r is partitioned, f is not its partition edge,
-// and its target is a partitioned resource other than the root.
-func sameRowRequired(r model.Resource, f model.Field) bool {
-	col := r.PartitionColumn()
-	if col == "" && !r.Partition.Judged { // not partitioned (the root is, by its own id)
-		return false
-	}
-	return f.Name != col && r.Peers[f.Target].PartitionColumn() != ""
-}
-
-// samePartition says target, a record of t, is in the partition of rec, a record of r: both hold a partition (the stored column of each)
-// and it is one. A record whose partition is unknown (an empty column) is in none.
-func samePartition(r model.Resource, rec model.Record, t model.Resource, target model.Record) bool {
-	id, known := rec["id"].(string)
-	if col := r.PartitionColumn(); col != "" { // the root has no column: its partition is its own id
-		id, known = rec[col].(string)
-	}
-	theirs, _ := target[t.PartitionColumn()].(string)
-	return known && id != "" && id == theirs
-}
-
-func unknownReference(f model.Field) FieldError {
-	return FieldError{Field: "/" + f.Name, Code: model.CodeUnknownReference, Detail: fmt.Sprintf("field %q must name a record of %s that exists and is not deleted", f.Name, f.Target)}
 }
 
 // checkNotNamed (check B) refuses to delete record id of r while a live record names it. A record of r that names itself is not

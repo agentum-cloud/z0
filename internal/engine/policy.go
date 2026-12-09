@@ -198,34 +198,12 @@ func ruleScope(ctx context.Context, rd *reader, r model.Resource, req model.Requ
 	return fs, nil
 }
 
-// partitioned says some resource of the app is judged by the partition row: a table of any resource may read it with an aggregate.
-func partitioned(peers map[string]model.Resource) bool {
-	return slices.ContainsFunc(slices.Collect(maps.Values(peers)), func(p model.Resource) bool { return p.Partition.Judged })
-}
-
 // ask calls the rule of r: the judge, a function of core.
 func ask(ctx context.Context, r model.Resource, rd *reader, req model.Request) (model.Decision, error) {
 	// a question (z0.Allowed) from the rule reads through the transaction the rule is asked in, never a second one: a request that holds a
 	// connection and waits for another would block a pool smaller than its callers
 	ctx = model.WithAsker(ctx, func(c context.Context, q model.Request) error { return allowed(c, rd, rd.peers, q) })
-	// The list is read in the transaction of this attempt, once, and only when a plan the request evaluates reads it. A resource the judge
-	// partitions always does (its generated row), so it is read here; for any other resource the judge asks the loader when its plan holds an
-	// aggregate over a partitioned resource, and a request on a Global resource of a partitioned app reads nothing.
-	load := func(q model.Request) ([]string, bool, error) {
-		ps, set, err := partitionsOf(rd.tx, rd.peers, q, "") // ponytail: the request's bound is the next argument when core binds a request (P4a)
-		if err != nil {
-			rd.fail(err)
-		}
-		return ps, set, err
-	}
-	if !req.Partitions.Set() && r.Partition.Judged {
-		ps, set, err := load(req)
-		if err != nil {
-			return model.Decision{}, err
-		}
-		req.Partitions = model.NewPartitionList(ps, set)
-	}
-	return r.Policy(model.WithPartitionLoader(ctx, load), rd, req)
+	return r.Policy(ctx, rd, req)
 }
 
 // reader is the model.Reader of a rule: it reads the transaction of the request, raw.

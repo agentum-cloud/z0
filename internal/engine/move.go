@@ -109,13 +109,6 @@ func OpRead(ctx context.Context, tx model.Tx, r model.Resource, q model.ReadOp, 
 		return nil, false, err
 	}
 	allowed := func(asked model.Request) error { return AllowedIn(ctx, tx, r.Peers, asked) }
-	if partitioned(r.Peers) { // an evaluate reads the table of another resource: the list of the request is read here, once for the attempt
-		ps, set, perr := partitionsOf(tx, r.Peers, req, "")
-		if perr != nil {
-			return nil, false, perr
-		}
-		req.Partitions = model.NewPartitionList(ps, set)
-	}
 	rec, err := q.Run(ctx, rd, req, allowed, old, body)
 	return rec, err == nil, err
 }

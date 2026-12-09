@@ -80,9 +80,6 @@ func commitAbsent(ctx context.Context, tx model.Tx, r model.Resource, rec model.
 		return errors.New("z0.Do: the transaction is not one of the PostgreSQL store")
 	}
 	stored, made, err := ins.InsertIfAbsent(r.Name, rec, a.key)
-	if r.Partition.RootEdge != "" { // at the write event, before the Matches and the outbox rows
-		dropPartitions(tx)
-	}
 	if err != nil {
 		return err
 	}

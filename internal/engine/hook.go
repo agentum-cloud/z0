@@ -77,9 +77,7 @@ func runHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Reque
 	normalize(r, next)
 	user := maps.Clone(next)
 	model.StripSystem(user)
-	unchanged := func(f model.Field) bool { // a Secret the hook left alone is checked before the hook; a partition column no one gave is the fill's, after the hook
-		return f.Secret && sameValue(f, rec[f.Name], next[f.Name]) || unsentPartition(r, user, f)
-	}
+	unchanged := func(f model.Field) bool { return f.Secret && sameValue(f, rec[f.Name], next[f.Name]) } // checked before the hook
 	if err := check(r, user, unchanged); err != nil {
 		return nil, err
 	}
