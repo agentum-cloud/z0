@@ -10,7 +10,7 @@ import (
 )
 
 // CodeMoveRefused is the field code of a write that is not a legal step of the moves a resource declares (the 400 invalid_record).
-const CodeMoveRefused = "move_refused"
+const CodeMoveRefused = "action_refused"
 
 // ReservedMoves are the names a move may not take: every Op (a Rule names a move and an action by one string,
 // so a move called "list" would be granted by the grant of the list), "read" (the scope "<plural>:read" is the read every
@@ -77,7 +77,7 @@ func (r Resource) Derive(old, new map[string]any, want string) (string, error) {
 	var err error
 	switch w, _ := r.MoveByName(want); {
 	case len(fields) > 1:
-		err = fmt.Errorf("the write makes moves of %s together: one move at a time", strings.Join(fields, " and "))
+		err = fmt.Errorf("the write makes actions of %s together: one action at a time", strings.Join(fields, " and "))
 	case want != "" && w.Any && !slices.ContainsFunc(made, func(m Move) bool { return m.Name == want }),
 		want != "" && !w.Any && !w.Offered(old):
 		err = fmt.Errorf("the record cannot %s from where it is to what the body says", want)
@@ -103,7 +103,7 @@ func (r Resource) StrictFault(old, rec map[string]any) (field, why string) {
 		d, _ := DefaultValue(f).(string)
 		if old == nil {
 			if n != d {
-				return f.Name, fmt.Sprintf("a new record starts at %q, the Default, and goes on by the moves", d)
+				return f.Name, fmt.Sprintf("a new record starts at %q, the Default, and goes on by the actions", d)
 			}
 			continue
 		}
@@ -112,7 +112,7 @@ func (r Resource) StrictFault(old, rec map[string]any) (field, why string) {
 		case n == o, n == d && !slices.Contains(f.Enum, o):
 		case slices.ContainsFunc(r.Moves, func(m Move) bool { return m.Field == f.Name && m.Makes(o, n) }):
 		default:
-			return f.Name, fmt.Sprintf("%q cannot become %q: no move of %s leads there", o, n, f.Name)
+			return f.Name, fmt.Sprintf("%q cannot become %q: no action of %s leads there", o, n, f.Name)
 		}
 	}
 	return "", ""
@@ -135,7 +135,7 @@ var fileWords = []string{"upload", "download", "open"}
 func (r Resource) checkMoves() (ps []*Problem) {
 	for _, f := range r.Fields {
 		if f.Strict && !slices.ContainsFunc(r.Moves, func(m Move) bool { return m.Field == f.Name }) {
-			ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q is Strict but no move changes it: nothing could ever leave the Default", r.Name, f.Name))
+			ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q is Strict but no action changes it: nothing could ever leave the Default", r.Name, f.Name))
 		}
 	}
 	seen := map[string]bool{}
@@ -143,7 +143,7 @@ func (r Resource) checkMoves() (ps []*Problem) {
 	anys := map[string]bool{}
 	for _, m := range r.Moves {
 		fault := func(format string, args ...any) {
-			ps = append(ps, bad(r.Name, m.Field, "resource %q: move %q: "+format, append([]any{r.Name, m.Name}, args...)...))
+			ps = append(ps, bad(r.Name, m.Field, "resource %q: action %q: "+format, append([]any{r.Name, m.Name}, args...)...))
 		}
 		switch {
 		case !ident.MatchString(m.Name):
@@ -153,7 +153,7 @@ func (r Resource) checkMoves() (ps []*Problem) {
 		case len(r.FileFields()) > 0 && slices.Contains(fileWords, m.Name):
 			fault("the name is kept for the paths of a File field (%s)", strings.Join(fileWords, " "))
 		case seen[m.Name]:
-			fault("the name is used by another move of the resource")
+			fault("the name is used by another action of the resource")
 		}
 		seen[m.Name] = true
 		f, ok := r.Field(m.Field)
@@ -169,19 +169,19 @@ func (r Resource) checkMoves() (ps []*Problem) {
 			def, _ := DefaultValue(f).(string)
 			switch {
 			case !f.Strict:
-				fault("%q must be Strict: the activate move makes the value of the key, and a PATCH could otherwise make the key active with none", m.Field)
+				fault("%q must be Strict: the activate action makes the value of the key, and a PATCH could otherwise make the key active with none", m.Field)
 			case m.Any:
-				fault("the activate move of a key must be a MoveTo: a MoveAny has no value to end at, and no body could name one")
+				fault("the activate action of a key must name its To (Sets(field, to)): an action with no To has no value to end at, and no body could name one")
 			case !slices.Contains(m.From, def):
 				fault("From must hold the Default %q of %s (a record starts there, so the Default cannot be its To)", def, m.Field)
 			case slices.ContainsFunc(r.Moves, func(o Move) bool { return o.Name != m.Name && o.Field == m.Field && (o.Any || o.To == m.To) }):
-				fault("another move of %s leads to %q: only the activate may, for it makes the value of the key", m.Field, m.To)
+				fault("another action of %s leads to %q: only the activate may, for it makes the value of the key", m.Field, m.To)
 			}
 		}
 		in := func(v string) bool { return slices.Contains(f.Enum, v) }
 		if m.Any {
 			if anys[m.Field] {
-				fault("%q has another MoveAny: a PATCH could only ever derive the first", m.Field)
+				fault("%q has another action with no To: a PATCH could only ever derive the first", m.Field)
 			}
 			anys[m.Field] = true
 		} else {
@@ -189,7 +189,7 @@ func (r Resource) checkMoves() (ps []*Problem) {
 				fault("To %q is not a value of the Enum of %s", m.To, m.Field)
 			}
 			if len(m.From) == 0 {
-				fault("a MoveTo needs From(...): the states it leaves (MoveAny leaves any)")
+				fault("an action with a To needs From(...): the states it leaves (an action with no To leaves any)")
 			}
 			for _, v := range m.From {
 				switch {
@@ -200,7 +200,7 @@ func (r Resource) checkMoves() (ps []*Problem) {
 				default:
 					key := m.Field + "\x00" + v + "\x00" + m.To
 					if edges[key] {
-						fault("%s to %s of %s is also the edge of another move", v, m.To, m.Field)
+						fault("%s to %s of %s is also the edge of another action", v, m.To, m.Field)
 					}
 					edges[key] = true
 				}
@@ -211,11 +211,11 @@ func (r Resource) checkMoves() (ps []*Problem) {
 			case !ok:
 				fault("Input %q is no field of the resource", name)
 			case name == m.Field:
-				fault("Input %q is the field the move changes", name)
+				fault("Input %q is the field the action changes", name)
 			case g.Immutable || g.Generated:
 				fault("Input %q cannot be written after the record is created", name)
 			case slices.ContainsFunc(r.Moves, func(o Move) bool { return o.Field == name }):
-				fault("Input %q is the field of another move", name)
+				fault("Input %q is the field of another action", name)
 			}
 		}
 	}
@@ -235,7 +235,7 @@ func moveIDProblems(rs []Resource) (ps []*Problem) {
 	for _, r := range rs {
 		for _, m := range r.Moves {
 			if taken[m.ID(r)] {
-				ps = append(ps, bad(r.Name, m.Field, "resource %q: move %q: the operationId %q is another operation's", r.Name, m.Name, m.ID(r)))
+				ps = append(ps, bad(r.Name, m.Field, "resource %q: action %q: the operationId %q is another operation's", r.Name, m.Name, m.ID(r)))
 			}
 			taken[m.ID(r)] = true
 		}

@@ -23,12 +23,12 @@ func (Order) Moves() []z0.Move {
 }
 ```
 
-A record starts at `new` (a create with another status is a 400 `move_refused`). With `Strict()` the status changes only by a
+A record starts at `new` (a create with another status is a 400 `action_refused`). With `Strict()` the status changes only by a
 declared edge. A **move** is one such step: `MoveTo` names one target and the values it leaves from, `MoveAny` any edge. It is a
 route (`POST /orders/{id}/pay`), a control, a `/batch` operation and an MCP tool, and a plain PATCH that makes the same edge
 **is** that move. So a PATCH `{"status":"shipped"}` on a `new` order makes an edge only `reopen` declares (a `MoveAny` is every
 edge): the table's row for `reopen` decides, an admin gets 200 and a clerk 403. Without `reopen` no move has that edge, and the same PATCH
-is a 400 `move_refused`.
+is a 400 `action_refused`.
 
 To the table, a move is a write whose `$request.action` is `pay`: "a manager approves" is a row on that name. To the outbox it is
 `Event.Move`. To the scope check it is the scope `orders:pay`. See [schema.md](schema.md) "Moves", [policy.md](policy.md) "The

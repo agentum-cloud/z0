@@ -1,5 +1,23 @@
 // The exported declarations of package z0, and the members of the types it aliases from internal/model. No comment, no body.
 
+func Act(name string) Action
+
+type Action struct {
+	// contains filtered or unexported fields
+}
+
+func (m Action) Comment(text string) Action
+
+func (m Action) From(values ...string) Action
+
+func (m Action) HighImpact() Action
+
+func (m Action) Input(fields ...string) Action
+
+func (m Action) Sets(field string, to ...string) Action
+
+func (m Action) Target() (name, field, to string)
+
 func All(fs ...Filter) Filter
 
 func Allowed(ctx context.Context, req Request, p Principal) error
@@ -150,7 +168,7 @@ type Event struct {
 	Version    int64
 	Actor      string
 	At         time.Time
-	Move       string
+	Action     string
 	RequestID  string
 	InternalBy string
 	Tags       []string
@@ -340,24 +358,6 @@ type Module struct {
 	// contains filtered or unexported fields
 }
 
-type Move struct {
-	// contains filtered or unexported fields
-}
-
-func (m Move) Comment(text string) Move
-
-func (m Move) From(values ...string) Move
-
-func (m Move) HighImpact() Move
-
-func (m Move) Input(fields ...string) Move
-
-func (m Move) Target() (name, field, to string)
-
-func MoveAny(name, field string) Move
-
-func MoveTo(name, field, to string) Move
-
 func NarrowKind(k, ceiling Kind) Kind
 
 type Need struct {
@@ -394,7 +394,7 @@ type Operation struct {
 	From       []string `json:"from,omitempty"`
 	To         string   `json:"to,omitempty"`
 	Input      []string `json:"input,omitempty"`
-	MoveField  string   `json:"move_field,omitempty"`
+	Sets       string   `json:"sets,omitempty"`
 	Idempotent bool     `json:"idempotent"`
 	IfMatch    bool     `json:"if_match"`
 	Errors     []string `json:"errors"`
@@ -451,7 +451,7 @@ type Request struct {
 
 	Anonymous      bool
 	Op             Op
-	Move           string
+	Action         string
 	ID             string
 	IncludeDeleted bool
 	Old, New       map[string]any
@@ -550,6 +550,8 @@ type Tx struct {
 	// contains filtered or unexported fields
 }
 
+func (t Tx) Action(resource, id, action string, body map[string]any) (map[string]any, error)
+
 func (t Tx) Context() context.Context
 
 func (t Tx) Create(resource string, rec map[string]any) (map[string]any, error)
@@ -563,8 +565,6 @@ func (t Tx) Delete(resource, id string) (map[string]any, error)
 func (t Tx) Get(resource, id string) (map[string]any, bool, error)
 
 func (t Tx) List(resource string, limit int, conds ...Filter) ([]map[string]any, error)
-
-func (t Tx) Move(resource, id, move string, body map[string]any) (map[string]any, error)
 
 func (t Tx) Patch(resource, id string, patch map[string]any) (map[string]any, error)
 

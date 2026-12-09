@@ -303,7 +303,7 @@ func (b *FieldBuilder) Min(n int64) *FieldBuilder { b.f.Min = &n; return b }
 func (b *FieldBuilder) Max(n int64) *FieldBuilder { b.f.Max = &n; return b }
 
 // Strict, on an Enum with a Default and a move, says the field changes only by the edges its moves declare: a record starts at the
-// Default (a create with another value answers 400 invalid_record, code move_refused), a replace or a patch that ends with a
+// Default (a create with another value answers 400 invalid_record, code action_refused), a replace or a patch that ends with a
 // value no move leads to is refused the same way, and a value that is no longer among Values may go back to the Default and
 // nowhere else. A replace that leaves the field out sets the Default, and is a step like any other. A delete and a restore keep
 // the value. It is an error of the schema on a field that is not an Enum, has no Default or no move, or is Optional or Immutable.

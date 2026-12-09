@@ -2290,7 +2290,7 @@ export interface components {
                  * @description the fault of a field, or the problem code of the operation
                  * @enum {string}
                  */
-                code: "required" | "wrong_type" | "unknown_field" | "too_short" | "too_long" | "not_in_enum" | "too_small" | "too_large" | "forbidden_character" | "invalid_id" | "immutable" | "generated" | "too_deep" | "move_refused" | "no_such_path" | "method_not_allowed" | "invalid_query" | "invalid_header" | "unsupported_media" | "body_too_large" | "not_acceptable" | "invalid_body" | "invalid_record" | "invalid_batch" | "invalid_operation" | "not_found" | "forbidden" | "undetermined" | "insufficient_scope" | "precondition_failed" | "precondition_required" | "unique_conflict" | "stale_record" | "referenced" | "contention" | "outcome_unknown" | "timeout" | "too_many_parameters" | "key_reused" | "unauthorized" | "insufficient_user_authentication" | "invalid_host" | "invalid_origin" | "hook_refused" | "database_refused" | "internal_error" | "unknown_reference";
+                code: "required" | "wrong_type" | "unknown_field" | "too_short" | "too_long" | "not_in_enum" | "too_small" | "too_large" | "forbidden_character" | "invalid_id" | "immutable" | "generated" | "too_deep" | "action_refused" | "no_such_path" | "method_not_allowed" | "invalid_query" | "invalid_header" | "unsupported_media" | "body_too_large" | "not_acceptable" | "invalid_body" | "invalid_record" | "invalid_batch" | "invalid_operation" | "not_found" | "forbidden" | "undetermined" | "insufficient_scope" | "precondition_failed" | "precondition_required" | "unique_conflict" | "stale_record" | "referenced" | "contention" | "outcome_unknown" | "timeout" | "too_many_parameters" | "key_reused" | "unauthorized" | "insufficient_user_authentication" | "invalid_host" | "invalid_origin" | "hook_refused" | "database_refused" | "internal_error" | "unknown_reference";
                 detail: string;
                 /** @description a JSON Pointer (RFC 6901) to the member at fault */
                 field?: string;
@@ -4842,7 +4842,7 @@ export interface operations {
                     "application/vnd.z0+json": components["schemas"]["z0_document"];
                 };
             };
-            /** @description the body is not valid, or the record cannot take the move from where it is (move_refused) */
+            /** @description the body is not valid, or the record cannot take the move from where it is (action_refused) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4949,7 +4949,7 @@ export interface operations {
                     "application/vnd.z0+json": components["schemas"]["z0_document"];
                 };
             };
-            /** @description the body is not valid, or the record cannot take the move from where it is (move_refused) */
+            /** @description the body is not valid, or the record cannot take the move from where it is (action_refused) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -5154,7 +5154,7 @@ export interface operations {
                     "application/vnd.z0+json": components["schemas"]["z0_document"];
                 };
             };
-            /** @description the body is not valid, or the record cannot take the move from where it is (move_refused) */
+            /** @description the body is not valid, or the record cannot take the move from where it is (action_refused) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -6714,7 +6714,7 @@ export interface operations {
                     "application/vnd.z0+json": components["schemas"]["z0_document"];
                 };
             };
-            /** @description the body is not valid, or the record cannot take the move from where it is (move_refused) */
+            /** @description the body is not valid, or the record cannot take the move from where it is (action_refused) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -6821,7 +6821,7 @@ export interface operations {
                     "application/vnd.z0+json": components["schemas"]["z0_document"];
                 };
             };
-            /** @description the body is not valid, or the record cannot take the move from where it is (move_refused) */
+            /** @description the body is not valid, or the record cannot take the move from where it is (action_refused) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -7035,7 +7035,7 @@ export interface operations {
                     "application/vnd.z0+json": components["schemas"]["z0_document"];
                 };
             };
-            /** @description the body is not valid, or the record cannot take the move from where it is (move_refused) */
+            /** @description the body is not valid, or the record cannot take the move from where it is (action_refused) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -7142,7 +7142,7 @@ export interface operations {
                     "application/vnd.z0+json": components["schemas"]["z0_document"];
                 };
             };
-            /** @description the body is not valid, or the record cannot take the move from where it is (move_refused) */
+            /** @description the body is not valid, or the record cannot take the move from where it is (action_refused) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -7249,7 +7249,7 @@ export interface operations {
                     "application/vnd.z0+json": components["schemas"]["z0_document"];
                 };
             };
-            /** @description the body is not valid, or the record cannot take the move from where it is (move_refused) */
+            /** @description the body is not valid, or the record cannot take the move from where it is (action_refused) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -8703,7 +8703,7 @@ export interface operations {
                     "application/vnd.z0+json": components["schemas"]["z0_document"];
                 };
             };
-            /** @description the body is not valid, or the record cannot take the move from where it is (move_refused) */
+            /** @description the body is not valid, or the record cannot take the move from where it is (action_refused) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -8810,7 +8810,7 @@ export interface operations {
                     "application/vnd.z0+json": components["schemas"]["z0_document"];
                 };
             };
-            /** @description the body is not valid, or the record cannot take the move from where it is (move_refused) */
+            /** @description the body is not valid, or the record cannot take the move from where it is (action_refused) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -9015,7 +9015,7 @@ export interface operations {
                     "application/vnd.z0+json": components["schemas"]["z0_document"];
                 };
             };
-            /** @description the body is not valid, or the record cannot take the move from where it is (move_refused) */
+            /** @description the body is not valid, or the record cannot take the move from where it is (action_refused) */
             400: {
                 headers: {
                     [name: string]: unknown;

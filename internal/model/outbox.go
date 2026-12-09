@@ -73,7 +73,7 @@ func (e Event) MarshalJSON() ([]byte, error) {
 	type data struct {
 		Version    int64    `json:"version"`
 		Actor      string   `json:"actor,omitempty"`
-		Move       string   `json:"move,omitempty"`
+		Action     string   `json:"action,omitempty"`
 		RequestID  string   `json:"request_id,omitempty"`
 		InternalBy string   `json:"internal_by,omitempty"`
 		Tags       []string `json:"tags,omitempty"`

@@ -41,15 +41,15 @@ func newShipment(t *testing.T, base string) (one string) {
 var mergeHdr = []string{"Content-Type", "application/merge-patch+json"}
 
 // TestAStrictFieldOverREST: the create starts at the Default, a plain PATCH and PUT of the field are refused unless they are an edge,
-// and a refusal says move_refused after the version is checked.
+// and a refusal says action_refused after the version is checked.
 func TestAStrictFieldOverREST(t *testing.T) {
 	onBothStores(t, func(t *testing.T, mk appMaker) {
 		_, ts := mk(t, []Interface{Shipment{}})
-		if c, _, b := hdo(t, "POST", ts.URL+"/shipments", `{"status":"shipped"}`); c != 400 || !strings.Contains(b, "move_refused") {
+		if c, _, b := hdo(t, "POST", ts.URL+"/shipments", `{"status":"shipped"}`); c != 400 || !strings.Contains(b, "action_refused") {
 			t.Errorf("a create at shipped: %d %s", c, b)
 		}
 		one := newShipment(t, ts.URL)
-		if c, _, b := hdo(t, "PATCH", one, `{"status":"shipped"}`, append([]string{"If-Match", `"1"`}, mergeHdr...)...); c != 400 || !strings.Contains(b, "move_refused") {
+		if c, _, b := hdo(t, "PATCH", one, `{"status":"shipped"}`, append([]string{"If-Match", `"1"`}, mergeHdr...)...); c != 400 || !strings.Contains(b, "action_refused") {
 			t.Errorf("new to shipped: %d %s", c, b)
 		}
 		// the version first: a stale client learns nothing of the state
@@ -60,7 +60,7 @@ func TestAStrictFieldOverREST(t *testing.T) {
 			t.Fatalf("new to paid: %d %s", c, b)
 		}
 		// a PUT without the field sets the Default: paid has no edge to new
-		if c, _, b := hdo(t, "PUT", one, `{"note":"x"}`, "If-Match", `"2"`); c != 400 || !strings.Contains(b, "move_refused") {
+		if c, _, b := hdo(t, "PUT", one, `{"note":"x"}`, "If-Match", `"2"`); c != 400 || !strings.Contains(b, "action_refused") {
 			t.Errorf("a PUT without status on a paid record: %d %s", c, b)
 		}
 		if c, _, b := hdo(t, "PUT", one, `{"status":"paid","note":"x"}`, "If-Match", `"2"`); c != 200 {
@@ -88,8 +88,8 @@ func TestABatchJudgesStrictMovesInOrder(t *testing.T) {
 		}
 		if c, _, b := hdo(t, "POST", ts.URL+"/batch", `{"operations":[`+item("ship", 1)+`,`+item("pay", 2)+`]}`); c == 200 {
 			t.Errorf("ship then pay on a new record: %d %s", c, b)
-		} else if !strings.Contains(b, "move_refused") {
-			t.Errorf("ship then pay: %d %s, want move_refused", c, b)
+		} else if !strings.Contains(b, "action_refused") {
+			t.Errorf("ship then pay: %d %s, want action_refused", c, b)
 		}
 		if _, _, b := hdo(t, "GET", one, ""); !strings.Contains(b, `"new"`) {
 			t.Errorf("a failed batch moved the record: %s", b)
@@ -116,7 +116,7 @@ func TestAStrictFieldIsRefusedAtStartWithoutItsParts(t *testing.T) {
 		ms []Action
 	}{
 		"needs a Default":                {Enum("s").Values("a", "b").Strict(), to},
-		"no move changes it":             {Enum("s").Values("a", "b").Default("a").Strict(), nil},
+		"no action changes it":           {Enum("s").Values("a", "b").Default("a").Strict(), nil},
 		"cannot be Optional":             {Enum("s").Values("a", "b").Default("a").Optional().Strict(), to},
 		"cannot be Optional, Immutable":  {Enum("s").Values("a", "b").Default("a").Immutable().Strict(), to},
 		"a Strict field must be an Enum": {String("s").Default("a").Strict(), nil},

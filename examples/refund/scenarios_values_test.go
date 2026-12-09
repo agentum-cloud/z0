@@ -140,7 +140,7 @@ func TestScenario10TicketEscalation(t *testing.T) {
 	  {"stepId":"set","operationId":"patch_ticket","parameters":{"id":"$input.id"},"requestBody":{"priority":"$steps.p.prio"}},
 	  {"stepId":"w1","when":{"field":"$steps.p.prio","eq":"p1"},"delay":"1s"},
 	  {"stepId":"w2","when":{"field":"$steps.p.prio","ne":"p1"},"delay":"1h"},
-	  {"stepId":"esc","operationId":"escalate_ticket","parameters":{"id":"$input.id"},"expect":["move_refused"]}]}`, "ticket")
+	  {"stepId":"esc","operationId":"escalate_ticket","parameters":{"id":"$input.id"},"expect":["action_refused"]}]}`, "ticket")
 	silent := w.make("clerk", "/tickets", `{"customer_tier":"gold","channel":"mail"}`)
 	answered := w.make("clerk", "/tickets", `{"customer_tier":"gold","channel":"web"}`)
 	if c := w.move("carol", "/tickets/"+answered, "reply"); c != 200 {
@@ -153,7 +153,7 @@ func TestScenario10TicketEscalation(t *testing.T) {
 	}
 	got := w.ends(r2)
 	st := w.steps(r2)["esc"]
-	if got != "done" || st["status"] != "failed" || code(st) != "move_refused" || w.status("/tickets/"+answered) != "replied" {
+	if got != "done" || st["status"] != "failed" || code(st) != "action_refused" || w.status("/tickets/"+answered) != "replied" {
 		t.Errorf("the answered ticket: the run is %s, the step %v, the ticket %v", got, st, w.status("/tickets/"+answered))
 	}
 	w.eventually("the priority of the plain ticket", func() bool { return w.get("admin", "/tickets/"+plain)["priority"] == "p3" })

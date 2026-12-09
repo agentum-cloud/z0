@@ -127,13 +127,13 @@ func (TwoStrictKey) Hook() Hook {
 }
 
 // Go-must: the moves check runs on the record a Hook leaves on the activate call of a person's create, for the Strict fields other than the
-// activate's own: a Hook that moves another Strict field on that call is a 400 move_refused and nothing is stored; one that leaves it, still works.
+// activate's own: a Hook that moves another Strict field on that call is a 400 action_refused and nothing is stored; one that leaves it, still works.
 func TestAHookCannotMoveAnotherStrictFieldOnTheActivateOfACreate(t *testing.T) {
 	digestAppOf(t, []Interface{TwoStrictKey{}}, func(t *testing.T, u string, store model.Store) {
 		setHookMode(t, "state", "")
 		c, got := send(t, "POST", u+"/two_strict_keys", `{"name":"a"}`, "", person...)
-		if c != 400 || !strings.Contains(got, "move_refused") || strings.Contains(got, `"token"`) {
-			t.Errorf("a Hook that closes the key on the activate call: %d %s, want 400 move_refused and no value", c, got)
+		if c != 400 || !strings.Contains(got, "action_refused") || strings.Contains(got, `"token"`) {
+			t.Errorf("a Hook that closes the key on the activate call: %d %s, want 400 action_refused and no value", c, got)
 		}
 		if rows := storedRows(t, store, "two_strict_key"); len(rows) != 0 {
 			t.Errorf("a refused create stored %v", rows)

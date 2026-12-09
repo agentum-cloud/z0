@@ -118,12 +118,12 @@ func TestTheOrderLifecycleIsMoves(t *testing.T) {
 		if got := askedSince(); got[len(got)-1] != "patch/pay" {
 			t.Errorf("the rule was asked %v for POST pay", got)
 		}
-		// a stale version is 412; the wrong state is a 400 move_refused, not offered either
+		// a stale version is 412; the wrong state is a 400 action_refused, not offered either
 		if c, _, b := hdo(t, "POST", one+"/pay", "", "If-Match", `"1"`); c != 412 {
 			t.Errorf("a stale pay: %d %s", c, b)
 		}
 		c, _, b = hdo(t, "POST", one+"/pay", "", "If-Match", `"2"`)
-		if c != 400 || !strings.Contains(b, "move_refused") {
+		if c != 400 || !strings.Contains(b, "action_refused") {
 			t.Errorf("pay from paid: %d %s", c, b)
 		}
 		if got := controlNamesOf(t, one); strings.Contains(strings.Join(got, " "), "pay") && !strings.Contains(strings.Join(got, " "), "ship") {
@@ -149,10 +149,10 @@ func TestTheOrderLifecycleIsMoves(t *testing.T) {
 			t.Errorf("the rule was asked %v for a plain patch", got)
 		}
 		// cancel from shipped is refused with its input named; reopen takes any state
-		if c, _, b := hdo(t, "POST", one+"/cancel", `{"cancel_reason":"late"}`, "If-Match", `"4"`); c != 400 || !strings.Contains(b, "move_refused") {
+		if c, _, b := hdo(t, "POST", one+"/cancel", `{"cancel_reason":"late"}`, "If-Match", `"4"`); c != 400 || !strings.Contains(b, "action_refused") {
 			t.Errorf("cancel from shipped: %d %s", c, b)
 		}
-		if c, _, b := hdo(t, "POST", one+"/reopen", `{"status":"shipped"}`, "If-Match", `"4"`); c != 400 || !strings.Contains(b, "move_refused") {
+		if c, _, b := hdo(t, "POST", one+"/reopen", `{"status":"shipped"}`, "If-Match", `"4"`); c != 400 || !strings.Contains(b, "action_refused") {
 			t.Errorf("reopen to the same value: %d %s", c, b)
 		}
 		if c, _, b := hdo(t, "POST", one+"/reopen", `{"status":"new"}`, "If-Match", `"4"`); c != 200 {
@@ -262,21 +262,22 @@ func (Wrong) Actions() []Action { return wrongMoves }
 func TestBadMovesAreRefusedAtStart(t *testing.T) {
 	for want, ms := range map[string][]Action{
 		"the name is one of the operations":  {Act("patch").Sets("s", "b").From("a")},
-		"the name is used by another move":   {Act("proceed").Sets("s", "b").From("a"), Act("proceed").Sets("s", "a").From("b")},
-		"is also the edge of another move":   {Act("x").Sets("s", "b").From("a"), Act("y").Sets("s", "b").From("a")},
+		"the name is used by another action": {Act("proceed").Sets("s", "b").From("a"), Act("proceed").Sets("s", "a").From("b")},
+		"is also the edge of another action": {Act("x").Sets("s", "b").From("a"), Act("y").Sets("s", "b").From("a")},
 		"a move that goes nowhere":           {Act("x").Sets("s", "a").From("a")},
 		"is not a value of the Enum":         {Act("x").Sets("s", "zzz").From("a")},
 		"is no Enum field":                   {Act("x").Sets("n", "b").From("a")},
 		"needs From":                         {Act("x").Sets("s", "b")},
-		"is the field the move changes":      {Act("x").Sets("s", "b").From("a").Input("s")},
+		"is the field the action changes":    {Act("x").Sets("s", "b").From("a").Input("s")},
+		"Sets takes at most one value":       {Act("x").Sets("s", "a", "b").From("a")},
 		"cannot be written after the record": {Act("x").Sets("s", "b").From("a").Input("free")},
 		"is Immutable or Generated":          {Act("x").Sets("fixed", "b").From("a")},
 		"Input \"gen\" cannot be written":    {Act("x").Sets("s", "b").From("a").Input("gen")},
 		"is no field of the resource":        {Act("x").Sets("s", "b").From("a").Input("nope")},
 		"From \"zzz\" is not a value":        {Act("x").Sets("s", "b").From("zzz")},
-		"is the field of another move":       {Act("x").Sets("s", "b").From("a").Input("t"), Act("y").Sets("t", "b").From("a")},
+		"is the field of another action":     {Act("x").Sets("s", "b").From("a").Input("t"), Act("y").Sets("t", "b").From("a")},
 		"the name must match":                {Act("Bad Name").Sets("s", "b").From("a")},
-		"has another MoveAny":                {Act("x").Sets("s"), Act("y").Sets("s")},
+		"has another action with no To":      {Act("x").Sets("s"), Act("y").Sets("s")},
 	} {
 		wrongMoves = ms
 		_, err := New([]Interface{Wrong{}}, append(allowAllSeed([]Interface{Wrong{}}), InMemory())...)
@@ -361,7 +362,7 @@ func TestAWriteThatMakesTwoMovesIsRefused(t *testing.T) {
 	_ = json.Unmarshal([]byte(b), &o)
 	one := ts.URL + "/pairings/" + o.ID
 	merge := []string{"If-Match", `"1"`, "Content-Type", "application/merge-patch+json"}
-	if c, _, b := hdo(t, "PATCH", one, `{"a":"y","b":"q"}`, merge...); c != 400 || !strings.Contains(b, "move_refused") {
+	if c, _, b := hdo(t, "PATCH", one, `{"a":"y","b":"q"}`, merge...); c != 400 || !strings.Contains(b, "action_refused") {
 		t.Errorf("two moves in one patch: %d %s", c, b)
 	}
 	if c, _, b := hdo(t, "PATCH", one, `{"a":"y"}`, merge...); c != 200 {
@@ -486,7 +487,7 @@ func TestAHookThatSteersTheRouteIsJudgedByTheFinalRecord(t *testing.T) {
 			t.Errorf("the actions of the events: %q", got)
 		}
 		// the From of the route is still its check: pay from shipped is refused
-		if c, _, b := hdo(t, "POST", one+"/pay", "", "If-Match", `"2"`); c != 400 || !strings.Contains(b, "move_refused") {
+		if c, _, b := hdo(t, "POST", one+"/pay", "", "If-Match", `"2"`); c != 400 || !strings.Contains(b, "action_refused") {
 			t.Errorf("pay from shipped: %d %s", c, b)
 		}
 	})
@@ -572,7 +573,7 @@ func TestAMoveWithNothingToInputIsPostedWithNoBody(t *testing.T) {
 	if c, _, b := hdo(t, "POST", one+"/cancel", "", "If-Match", `"1"`); c != 200 {
 		t.Errorf("cancel (an optional input) with no body: %d %s", c, b)
 	}
-	if c, _, b := hdo(t, "POST", one+"/reopen", "", "If-Match", `"2"`); c != 400 || !strings.Contains(b, "move_refused") {
+	if c, _, b := hdo(t, "POST", one+"/reopen", "", "If-Match", `"2"`); c != 400 || !strings.Contains(b, "action_refused") {
 		t.Errorf("reopen (the field it ends in is the input) with no body: %d %s", c, b)
 	}
 }

@@ -71,7 +71,7 @@ func (a *strictApp) status(id string) string {
 	return s
 }
 
-// refused says the error is the 400 of a move_refused on /status.
+// refused says the error is the 400 of a action_refused on /status.
 func refused(err error) bool {
 	inv, ok := errors.AsType[*engine.Invalid](err)
 	return ok && len(inv.Errs) == 1 && inv.Errs[0].Field == "/status" && inv.Errs[0].Code == model.CodeMoveRefused
@@ -128,7 +128,7 @@ func TestAStrictFieldIsDeclaredWithADefaultAndAMove(t *testing.T) {
 func TestAStrictRecordStartsAtTheDefault(t *testing.T) {
 	a := newStrict(t, nil)
 	if err := a.create(model.Record{"status": "paid"}); !refused(err) {
-		t.Errorf("a create at paid: %v, want move_refused", err)
+		t.Errorf("a create at paid: %v, want action_refused", err)
 	}
 	if err := a.create(model.Record{}); err != nil { // the Default is given
 		t.Errorf("a create at the Default: %v", err)
@@ -139,20 +139,20 @@ func TestAStrictFieldChangesOnlyByAnEdge(t *testing.T) {
 	a := newStrict(t, nil)
 	id := a.seed("new")
 	if err := a.patch(id, model.Record{"status": "shipped"}); !refused(err) {
-		t.Errorf("new to shipped: %v, want move_refused", err)
+		t.Errorf("new to shipped: %v, want action_refused", err)
 	}
 	if err := a.patch(id, model.Record{"status": "paid", "note": "x"}); err != nil {
 		t.Errorf("new to paid: %v", err)
 	}
 	if err := a.patch(id, model.Record{"status": "new"}); !refused(err) { // back to the Default is no edge of a live state
-		t.Errorf("paid to new: %v, want move_refused", err)
+		t.Errorf("paid to new: %v, want action_refused", err)
 	}
 	if err := a.patch(id, model.Record{"note": "y"}); err != nil || a.status(id) != "paid" {
 		t.Errorf("a patch that leaves the status alone: %v, %s", err, a.status(id))
 	}
 	// a PUT that leaves the field out sets the Default: no step from paid
 	if err := a.put(id, model.Record{"note": "z"}); !refused(err) || a.status(id) != "paid" {
-		t.Errorf("a PUT without status on a paid record: %v, %s, want move_refused", err, a.status(id))
+		t.Errorf("a PUT without status on a paid record: %v, %s, want action_refused", err, a.status(id))
 	}
 	if err := a.put(id, model.Record{"status": "paid", "note": "z"}); err != nil {
 		t.Errorf("a PUT that keeps the status: %v", err)
@@ -172,10 +172,10 @@ func TestAHookThatMovesAStrictFieldIsHeldToTheEdges(t *testing.T) {
 	id := a.seed("new")
 	a.hook = func(rec model.Record) { rec["status"] = "shipped" }
 	if err := a.patch(id, model.Record{"note": "x"}); !refused(err) {
-		t.Errorf("a hook that ships a new job: %v, want move_refused", err)
+		t.Errorf("a hook that ships a new job: %v, want action_refused", err)
 	}
 	if err := a.create(model.Record{}); !refused(err) {
-		t.Errorf("a hook that creates a shipped job: %v, want move_refused", err)
+		t.Errorf("a hook that creates a shipped job: %v, want action_refused", err)
 	}
 }
 
@@ -183,7 +183,7 @@ func TestARemovedStateMayGoBackToTheDefaultAndNowhereElse(t *testing.T) {
 	a := newStrict(t, nil)
 	id := a.seed("hold")
 	if err := a.patch(id, model.Record{"status": "paid"}); !refused(err) {
-		t.Errorf("hold to paid: %v, want move_refused", err)
+		t.Errorf("hold to paid: %v, want action_refused", err)
 	}
 	if err := a.patch(id, model.Record{"note": "x"}); err == nil { // the stored value is no state of the Enum any more: the record is stuck
 		t.Errorf("a patch of a record in a removed state that leaves the state alone was accepted")
@@ -228,7 +228,7 @@ func TestAMoveAnyIsALegalStepOfAStrictField(t *testing.T) {
 }
 
 // Two writes of one paid record that carry no version: one ships it, one cancels it. The store serializes them, and the second is
-// judged on the state the first left (a retry reruns it): it is refused with move_refused, never a second move.
+// judged on the state the first left (a retry reruns it): it is refused with action_refused, never a second move.
 func TestTwoRacingStrictWritesWithoutAVersionHaveOneWinner(t *testing.T) {
 	for range 20 {
 		a := newStrict(t, nil)

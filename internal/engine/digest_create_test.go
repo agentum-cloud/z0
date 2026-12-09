@@ -170,7 +170,7 @@ func TestAHookCannotMakeACreateActive(t *testing.T) {
 		_, value, err := f.create(time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC))
 		inv, ok := errors.AsType[*engine.Invalid](err)
 		if !ok || len(inv.Errs) != 1 || inv.Errs[0].Code != model.CodeMoveRefused || value != "" {
-			t.Errorf("deny %v: value %q err %v, want the refusal move_refused and no value", deny, value, err)
+			t.Errorf("deny %v: value %q err %v, want the refusal action_refused and no value", deny, value, err)
 		}
 		if n := len(f.stored()); n != 0 {
 			t.Errorf("deny %v: a refused create stored %d rows", deny, n)

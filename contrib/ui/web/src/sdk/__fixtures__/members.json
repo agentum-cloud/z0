@@ -30,7 +30,7 @@
     "high_impact",
     "href",
     "method",
-    "move_field",
+    "sets",
     "type",
     "writable"
   ],
@@ -63,7 +63,7 @@
         "high_impact": true,
         "href": "/dossiers/<id>/pay",
         "method": "POST",
-        "move_field": "status"
+        "sets": "status"
       },
       "update": {
         "headers": {
@@ -86,7 +86,7 @@
         },
         "href": "/dossiers/<id>/void",
         "method": "POST",
-        "move_field": "status",
+        "sets": "status",
         "type": "application/json"
       }
     },
@@ -436,7 +436,7 @@
             "high_impact": true,
             "href": "/dossiers/<id>/pay",
             "method": "POST",
-            "move_field": "status"
+            "sets": "status"
           },
           "update": {
             "headers": {
@@ -459,7 +459,7 @@
             },
             "href": "/dossiers/<id>/void",
             "method": "POST",
-            "move_field": "status",
+            "sets": "status",
             "type": "application/json"
           }
         },

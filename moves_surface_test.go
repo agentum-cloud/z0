@@ -103,7 +103,7 @@ func (Parcel) Fields() []Field {
 func (Parcel) Actions() []Action { return []Action{Act("pay").Sets("status", "paid").From("new")} }
 
 // TestAHiddenRecordNeverAnswersAboutItsState: a stranger who asks a move gets the 404 of an absent record whatever state the record
-// is in (never move_refused), and the owner learns the state only after the version.
+// is in (never action_refused), and the owner learns the state only after the version.
 func TestAHiddenRecordNeverAnswersAboutItsState(t *testing.T) {
 	t.Parallel()
 	a, err := New([]Interface{Parcel{}}, append(allowAllSeed([]Interface{Parcel{}}), InMemory())...)
@@ -125,12 +125,12 @@ func TestAHiddenRecordNeverAnswersAboutItsState(t *testing.T) {
 			}
 		}
 		for _, hdr := range [][]string{{"If-Match", `"1"`}, {"If-Match", `"2"`}, nil} {
-			if c, b := asUser(a, "bob", "POST", one+"/pay", "", hdr...); c != 404 && c != 428 || strings.Contains(b, "move_refused") {
+			if c, b := asUser(a, "bob", "POST", one+"/pay", "", hdr...); c != 404 && c != 428 || strings.Contains(b, "action_refused") {
 				t.Errorf("bob asks pay of a %s parcel with %v: %d %s", state, hdr, c, b)
 			}
 		}
 	}
-	if c, b := asUser(a, "alice", "POST", one+"/pay", "", "If-Match", `"2"`); c != 400 || !strings.Contains(b, "move_refused") {
+	if c, b := asUser(a, "alice", "POST", one+"/pay", "", "If-Match", `"2"`); c != 400 || !strings.Contains(b, "action_refused") {
 		t.Errorf("the owner pays again: %d %s", c, b)
 	}
 	if c, b := asUser(a, "alice", "POST", one+"/pay", "", "If-Match", `"1"`); c != 412 {
@@ -138,7 +138,7 @@ func TestAHiddenRecordNeverAnswersAboutItsState(t *testing.T) {
 	}
 }
 
-// TestOpenAPISaysTheMoves: the path and operationId of each move, the ops of the batch, and the code move_refused only when a move or
+// TestOpenAPISaysTheMoves: the path and operationId of each move, the ops of the batch, and the code action_refused only when a move or
 // a Strict field exists.
 func TestOpenAPISaysTheMoves(t *testing.T) {
 	t.Parallel()
@@ -196,16 +196,16 @@ func TestOpenAPISaysTheMoves(t *testing.T) {
 	if !found {
 		t.Errorf("the op enum of the batch does not list the moves")
 	}
-	if !strings.Contains(doc, "move_refused") {
-		t.Errorf("the document of an app with moves does not list move_refused")
+	if !strings.Contains(doc, "action_refused") {
+		t.Errorf("the document of an app with moves does not list action_refused")
 	}
 	_, ts2 := memoryApp(t, []Interface{Note{}})
-	if _, _, doc2 := hdo(t, "GET", ts2.URL+"/openapi.json", ""); !strings.Contains(doc2, "move_refused") || strings.Contains(doc2, `"pay"`) {
-		t.Errorf("the document of an app whose only moves are core's decision_version ones lists move_refused, and no move of its own")
+	if _, _, doc2 := hdo(t, "GET", ts2.URL+"/openapi.json", ""); !strings.Contains(doc2, "action_refused") || strings.Contains(doc2, `"pay"`) {
+		t.Errorf("the document of an app whose only moves are core's decision_version ones lists action_refused, and no move of its own")
 	}
 	_, ts3 := memoryApp(t, []Interface{Shipment{}})
-	if _, _, doc3 := hdo(t, "GET", ts3.URL+"/openapi.json", ""); !strings.Contains(doc3, "move_refused") {
-		t.Errorf("the document of an app with a Strict field does not list move_refused")
+	if _, _, doc3 := hdo(t, "GET", ts3.URL+"/openapi.json", ""); !strings.Contains(doc3, "action_refused") {
+		t.Errorf("the document of an app with a Strict field does not list action_refused")
 	}
 }
 

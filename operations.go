@@ -54,22 +54,22 @@ func ResourceName(s Interface) string {
 //
 // Experimental: see docs/stability.md.
 type Operation struct {
-	Resource   string   `json:"resource,omitempty"`   // the resource's name ("order"), "" for batch
-	Name       string   `json:"name"`                 // "update", "approve"; with the resource, the key "order.update"
-	ID         string   `json:"id"`                   // the operationId of OpenAPI
-	Method     string   `json:"method"`               // "GET"
-	Path       string   `json:"path"`                 // "/orders/{id}/approve"
-	Effect     Effect   `json:"effect"`               // read, write or high_impact
-	Op         Op       `json:"op,omitempty"`         // what the rule of the resource is asked for it; "" for batch and an upload
-	Result     Result   `json:"result"`               // what a success answers with
-	Scope      string   `json:"scope,omitempty"`      // the scope a token needs ("orders:approve"), "" for batch, which needs those of its operations
-	From       []string `json:"from,omitempty"`       // of a move: the values of its field it starts from, empty for a move from any value
-	To         string   `json:"to,omitempty"`         // of a move: the value it ends in, "" when the body chooses it
-	Input      []string `json:"input,omitempty"`      // of a move: the fields its body may set
-	Sets       string   `json:"move_field,omitempty"` // of a move: the Enum field it changes
-	Idempotent bool     `json:"idempotent"`           // takes an Idempotency-Key
-	IfMatch    bool     `json:"if_match"`             // takes an If-Match
-	Errors     []string `json:"errors"`               // the codes of the problem documents it can answer, sorted
+	Resource   string   `json:"resource,omitempty"` // the resource's name ("order"), "" for batch
+	Name       string   `json:"name"`               // "update", "approve"; with the resource, the key "order.update"
+	ID         string   `json:"id"`                 // the operationId of OpenAPI
+	Method     string   `json:"method"`             // "GET"
+	Path       string   `json:"path"`               // "/orders/{id}/approve"
+	Effect     Effect   `json:"effect"`             // read, write or high_impact
+	Op         Op       `json:"op,omitempty"`       // what the rule of the resource is asked for it; "" for batch and an upload
+	Result     Result   `json:"result"`             // what a success answers with
+	Scope      string   `json:"scope,omitempty"`    // the scope a token needs ("orders:approve"), "" for batch, which needs those of its operations
+	From       []string `json:"from,omitempty"`     // of a move: the values of its field it starts from, empty for a move from any value
+	To         string   `json:"to,omitempty"`       // of a move: the value it ends in, "" when the body chooses it
+	Input      []string `json:"input,omitempty"`    // of a move: the fields its body may set
+	Sets       string   `json:"sets,omitempty"`     // of a move: the Enum field it changes
+	Idempotent bool     `json:"idempotent"`         // takes an Idempotency-Key
+	IfMatch    bool     `json:"if_match"`           // takes an If-Match
+	Errors     []string `json:"errors"`             // the codes of the problem documents it can answer, sorted
 
 	Label        string          `json:"label"`                   // the row's summary in words ("Approve order")
 	Description  string          `json:"description,omitempty"`   // of a move, its Comment, else the resource's Comment, else ""

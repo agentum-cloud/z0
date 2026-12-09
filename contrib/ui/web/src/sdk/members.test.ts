@@ -51,7 +51,7 @@ const CONTROL: Record<keyof Control, true> = {
   fields: true,
   high_impact: true,
   writable: true,
-  move_field: true,
+  sets: true,
 }
 
 const BASE = 'http://app.test'
@@ -99,7 +99,7 @@ describe('the members of a field and of a control', () => {
 
     const c = r.data._controls ?? {}
     expect(c.pay?.high_impact).toBe(true)
-    expect(c.pay?.move_field).toBe('status')
+    expect(c.pay?.sets).toBe('status')
     expect(c.void?.fields?.map((f) => f.name)).toEqual(['note'])
     expect(c.void?.high_impact).toBeUndefined()
     expect(c.patch?.writable).toEqual(['qty', 'price', 'note'])

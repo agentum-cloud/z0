@@ -32,7 +32,7 @@ func TestAnEventIsACloudEvent(t *testing.T) {
 		Action: "approve", RequestID: "q", InternalBy: "h", Tags: []string{"b", "a", "b"}, Attempt: 3}
 	want := map[string]any{"specversion": "1.0", "id": "i", "source": "/refund_request", "type": "refund_request.approve",
 		"subject": "r", "time": "2026-12-04T02:30:00.000005Z", "data": map[string]any{"version": 2.0, "actor": "ann",
-			"move": "approve", "request_id": "q", "internal_by": "h", "tags": []any{"b", "a", "b"}}}
+			"action": "approve", "request_id": "q", "internal_by": "h", "tags": []any{"b", "a", "b"}}}
 	if got := cloudEvent(t, full); !reflect.DeepEqual(got, want) {
 		t.Errorf("a move: %v", got)
 	}
@@ -72,7 +72,7 @@ func TestADeliveredCreateAndMoveAreCloudEvents(t *testing.T) {
 			got[typ], _ = m["data"].(map[string]any)
 		}
 		create, pay := got["purchase.create"], got["purchase.pay"]
-		if create["version"] != 1.0 || create["move"] != nil || create["request_id"] == nil || pay["version"] != 2.0 || pay["move"] != "pay" {
+		if create["version"] != 1.0 || create["action"] != nil || create["request_id"] == nil || pay["version"] != 2.0 || pay["action"] != "pay" {
 			t.Errorf("the data: %v", got)
 		}
 	})

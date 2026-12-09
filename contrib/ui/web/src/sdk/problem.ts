@@ -17,7 +17,7 @@ export const KNOWN_CODES = [
 /** The codes of one fault of `errors`: those of a field, then the codes of a problem (an operation of a batch). */
 export const KNOWN_FIELD_CODES = [
   'required', 'wrong_type', 'unknown_field', 'too_short', 'too_long', 'not_in_enum', 'too_small', 'too_large', 'forbidden_character', 'invalid_id',
-  'immutable', 'generated', 'too_deep', 'move_refused', ...KNOWN_CODES,
+  'immutable', 'generated', 'too_deep', 'action_refused', ...KNOWN_CODES,
 ] as const
 
 // A code is a string: a module of the app may add its own, and the known ones are only a hint to the editor.

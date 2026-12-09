@@ -610,7 +610,7 @@ func TestPatchRowCannotWriteServerFields(t *testing.T) {
 
 // TestPauseRefusedStates: a run that is not running is not paused, and a run that is not paused is not resumed, never a 409, and the run is as it
 // was. Where the write is no declared move (incident to paused) the Hook of the run refuses it, 422 hook_refused, and its fault names the state the
-// run is in; where it is another declared move (incident to running is retry) the route's own check does, 400 invalid_record with the fault move_refused.
+// run is in; where it is another declared move (incident to running is retry) the route's own check does, 400 invalid_record with the fault action_refused.
 func TestPauseRefusedStates(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
@@ -649,7 +649,7 @@ func TestPauseRefusedStates(t *testing.T) {
 			{done, "pause", 422, `"code":"hook_refused"`, "that is done cannot become paused"},
 			{paused, "pause", 0, "", ""}, // a paused run stays paused: no state changes, so there is nothing to name
 			{compensating, "pause", 422, `"code":"hook_refused"`, "that is compensating cannot become paused"},
-			{incident, "resume", 400, `"code":"move_refused"`, ""},
+			{incident, "resume", 400, `"code":"action_refused"`, ""},
 			{done, "resume", 422, `"code":"hook_refused"`, "that is done cannot become running"},
 			{compensating, "resume", 422, `"code":"hook_refused"`, "that is compensating cannot become running"},
 		} {

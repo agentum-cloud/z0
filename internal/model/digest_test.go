@@ -58,7 +58,7 @@ func TestTheActivateMoveOfADigestResourceIsTheOneWayToItsTo(t *testing.T) {
 		"a From without the Default":    resource("pending", Move{Name: ActivateMove, Field: "status", To: "active", From: []string{"held"}}),
 	} {
 		err := ValidateAll(Link([]Resource{r}))
-		if err == nil || !strings.Contains(err.Error(), `move "activate"`) {
+		if err == nil || !strings.Contains(err.Error(), `action "activate"`) {
 			t.Errorf("%s: %v, want a refusal that names the move", name, err)
 		}
 	}

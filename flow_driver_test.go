@@ -320,7 +320,7 @@ func TestRefusalIsIncidentStepsKept(t *testing.T) {
 			t.Fatalf("%v", st)
 		}
 		b, _ := json.Marshal(st["again"]["outcome"])
-		if !strings.Contains(string(b), `"code":"move_refused"`) || strings.Contains(string(b), "detail") {
+		if !strings.Contains(string(b), `"code":"action_refused"`) || strings.Contains(string(b), "detail") {
 			t.Errorf("the outcome keeps %s", b)
 		}
 	})

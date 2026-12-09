@@ -265,8 +265,8 @@ func TestTheStatusOfAKeyMovesByActivateAlone(t *testing.T) {
 		}
 		for name, who := range map[string][]string{"agent": asHeader("agent", "bot", ""), "person": person} {
 			c, got := send(t, "PATCH", u+"/status_keys/"+id, `{"status":"active"}`, "", append(append(who, "If-Match", `"1"`), mergePatch...)...)
-			if c != 400 || !strings.Contains(got, "move_refused") {
-				t.Errorf("%s: PATCH status=active: %d %s, want 400 move_refused", name, c, got)
+			if c != 400 || !strings.Contains(got, "action_refused") {
+				t.Errorf("%s: PATCH status=active: %d %s, want 400 action_refused", name, c, got)
 			}
 		}
 		if r := storedRows(t, store, "status_key")[0]; r["status"] != "pending" || r["token"] != nil || fmt.Sprint(r["version"]) != "1" {
@@ -309,12 +309,12 @@ func TestAPersonsCreateEndsActiveAndAnAgentsPending(t *testing.T) {
 				}
 			}
 		}
-		if c, got := send(t, "POST", u+"/status_keys", `{"name":"x","status":"active"}`, "", asHeader("agent", "bot", "")...); c != 400 || !strings.Contains(got, "move_refused") {
-			t.Errorf("an agent's create of status active: %d %s, want 400 move_refused (no digest)", c, got)
+		if c, got := send(t, "POST", u+"/status_keys", `{"name":"x","status":"active"}`, "", asHeader("agent", "bot", "")...); c != 400 || !strings.Contains(got, "action_refused") {
+			t.Errorf("an agent's create of status active: %d %s, want 400 action_refused (no digest)", c, got)
 		}
 		c, got := send(t, "POST", u+"/status_keys/"+made["id"].(string)+"/activate", "", "", append(person, "If-Match", `"1"`)...)
-		if c != 400 || !strings.Contains(got, "move_refused") || strings.Contains(got, `"token"`) {
-			t.Errorf("a second activate of a person's key: %d %s, want 400 move_refused and no value", c, got)
+		if c != 400 || !strings.Contains(got, "action_refused") || strings.Contains(got, `"token"`) {
+			t.Errorf("a second activate of a person's key: %d %s, want 400 action_refused and no value", c, got)
 		}
 	})
 }

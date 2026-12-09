@@ -3230,7 +3230,7 @@
                     "immutable",
                     "generated",
                     "too_deep",
-                    "move_refused",
+                    "action_refused",
                     "no_such_path",
                     "method_not_allowed",
                     "invalid_query",
@@ -6875,7 +6875,7 @@
                 }
               }
             },
-            "description": "the body is not valid, or the record cannot take the move from where it is (move_refused)"
+            "description": "the body is not valid, or the record cannot take the move from where it is (action_refused)"
           },
           "403": {
             "content": {
@@ -7037,7 +7037,7 @@
                 }
               }
             },
-            "description": "the body is not valid, or the record cannot take the move from where it is (move_refused)"
+            "description": "the body is not valid, or the record cannot take the move from where it is (action_refused)"
           },
           "403": {
             "content": {
@@ -7351,7 +7351,7 @@
                 }
               }
             },
-            "description": "the body is not valid, or the record cannot take the move from where it is (move_refused)"
+            "description": "the body is not valid, or the record cannot take the move from where it is (action_refused)"
           },
           "403": {
             "content": {
@@ -9898,7 +9898,7 @@
                 }
               }
             },
-            "description": "the body is not valid, or the record cannot take the move from where it is (move_refused)"
+            "description": "the body is not valid, or the record cannot take the move from where it is (action_refused)"
           },
           "403": {
             "content": {
@@ -10072,7 +10072,7 @@
                 }
               }
             },
-            "description": "the body is not valid, or the record cannot take the move from where it is (move_refused)"
+            "description": "the body is not valid, or the record cannot take the move from where it is (action_refused)"
           },
           "403": {
             "content": {
@@ -10420,7 +10420,7 @@
                 }
               }
             },
-            "description": "the body is not valid, or the record cannot take the move from where it is (move_refused)"
+            "description": "the body is not valid, or the record cannot take the move from where it is (action_refused)"
           },
           "403": {
             "content": {
@@ -10594,7 +10594,7 @@
                 }
               }
             },
-            "description": "the body is not valid, or the record cannot take the move from where it is (move_refused)"
+            "description": "the body is not valid, or the record cannot take the move from where it is (action_refused)"
           },
           "403": {
             "content": {
@@ -10768,7 +10768,7 @@
                 }
               }
             },
-            "description": "the body is not valid, or the record cannot take the move from where it is (move_refused)"
+            "description": "the body is not valid, or the record cannot take the move from where it is (action_refused)"
           },
           "403": {
             "content": {
@@ -13138,7 +13138,7 @@
                 }
               }
             },
-            "description": "the body is not valid, or the record cannot take the move from where it is (move_refused)"
+            "description": "the body is not valid, or the record cannot take the move from where it is (action_refused)"
           },
           "403": {
             "content": {
@@ -13300,7 +13300,7 @@
                 }
               }
             },
-            "description": "the body is not valid, or the record cannot take the move from where it is (move_refused)"
+            "description": "the body is not valid, or the record cannot take the move from where it is (action_refused)"
           },
           "403": {
             "content": {
@@ -13614,7 +13614,7 @@
                 }
               }
             },
-            "description": "the body is not valid, or the record cannot take the move from where it is (move_refused)"
+            "description": "the body is not valid, or the record cannot take the move from where it is (action_refused)"
           },
           "403": {
             "content": {
@@ -16861,7 +16861,7 @@
                 }
               }
             },
-            "description": "the body is not valid, or the record cannot take the move from where it is (move_refused)"
+            "description": "the body is not valid, or the record cannot take the move from where it is (action_refused)"
           },
           "403": {
             "content": {
@@ -17147,7 +17147,7 @@
                 }
               }
             },
-            "description": "the body is not valid, or the record cannot take the move from where it is (move_refused)"
+            "description": "the body is not valid, or the record cannot take the move from where it is (action_refused)"
           },
           "403": {
             "content": {

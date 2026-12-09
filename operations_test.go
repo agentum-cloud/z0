@@ -65,8 +65,8 @@ func TestOperationsListsTheCatalogueOfPurchase(t *testing.T) {
 		}
 	}
 	for _, o := range ops {
-		if slices.Contains(o.Errors, "move_refused") || slices.Contains(o.Errors, "invalid_header") != (o.IfMatch || o.Idempotent) {
-			t.Errorf("%s: %v (move_refused is a field code, invalid_header follows If-Match and Idempotency-Key)", o.ID, o.Errors)
+		if slices.Contains(o.Errors, "action_refused") || slices.Contains(o.Errors, "invalid_header") != (o.IfMatch || o.Idempotent) {
+			t.Errorf("%s: %v (action_refused is a field code, invalid_header follows If-Match and Idempotency-Key)", o.ID, o.Errors)
 		}
 	}
 	for _, id := range []string{"delete_purchase", "restore_purchase", "patch_purchase"} { // no Unique field, and no resource names a purchase

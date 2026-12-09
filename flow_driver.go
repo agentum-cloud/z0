@@ -728,7 +728,7 @@ func answerAt(m map[string]any, path string) any {
 }
 
 // expected is the code of a refusal that the step lists in its `expect`, or "" when it lists none of its codes: the code of the problem, or the
-// codes of its faults when every one of them is listed (a refused move is a 400 invalid_record whose fault is move_refused). A 401, a 403 and a
+// codes of its faults when every one of them is listed (a refused move is a 400 invalid_record whose fault is action_refused). A 401, a 403 and a
 // 404 are never expected, whatever is listed.
 func expected(listed []string, status int, m map[string]any) string {
 	if status == http.StatusUnauthorized || status == http.StatusForbidden || status == http.StatusNotFound {

@@ -21,7 +21,7 @@ import (
 // The Errors of the catalogue are what the server answers: every code of a row is a problem code, and a probe per operation and code
 // makes the server answer it, or shows the row names a code it never sends. Codes every request can meet (unauthorized,
 // insufficient_scope, body_too_large, not_acceptable, invalid_host, invalid_origin, internal_error, no_such_path, method_not_allowed)
-// and the field codes of invalid_record (move_refused ...) are not listed by any row.
+// and the field codes of invalid_record (action_refused ...) are not listed by any row.
 
 func TestEveryCatalogueErrorIsAProblemCode(t *testing.T) {
 	rows := append(model.Catalogue(order), model.BatchOperation(newPbWorld(t).rs))

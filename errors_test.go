@@ -267,7 +267,7 @@ func TestAMethodWithTheWrongSignatureIsAFault(t *testing.T) {
 		{wrongEdges{}, `resource "wrong_edges": Edges is func(*z0.wrongEdges) []*z0.EdgeBuilder (receiver first), want func (wrongEdges) Edges() []z0.Edge`},
 		{sigIndexes{}, `resource "sig_indexes": Indexes is func(*z0.sigIndexes) []string (receiver first), want func (sigIndexes) Indexes() []z0.Index`},
 		{sigWriters{}, `resource "sig_writers": Writers is func(*z0.sigWriters) int (receiver first), want func (sigWriters) Writers() bool`},
-		{sigMoves{}, `resource "sig_moves": Moves is func(*z0.sigMoves) []string (receiver first), want func (sigMoves) Actions() []z0.Move`},
+		{sigMoves{}, `resource "sig_moves": Actions is func(*z0.sigMoves) []string (receiver first), want func (sigMoves) Actions() []z0.Action`},
 	} {
 		_, err := resources([]Interface{tc.s})
 		if err == nil || !strings.HasSuffix(err.Error(), tc.want) || !strings.HasPrefix(err.Error(), "errors_test.go:") {

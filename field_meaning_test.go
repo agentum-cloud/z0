@@ -129,9 +129,9 @@ func TestFieldsCarryTheirMeaning(t *testing.T) {
 		// the control of a move names its field; no other control does
 		for name, c := range one.Controls {
 			want, isMove := "status", name == "pay" || name == "void" || name == "reopen"
-			got, has := c["move_field"]
+			got, has := c["sets"]
 			if has != isMove || isMove && got != want {
-				t.Errorf("control %s: move_field %v (present %v), a move's is %q", name, got, has, want)
+				t.Errorf("control %s: sets %v (present %v), a move's is %q", name, got, has, want)
 			}
 		}
 		if _, ok := one.Controls["pay"]; !ok {

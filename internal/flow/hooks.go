@@ -229,7 +229,7 @@ func refuseWrite(allowed func(context.Context, model.Request) error, refuse hook
 			return err
 		}
 		if from, to := versionlife.Str(req.Old, "status"), versionlife.Str(rec, "status"); from != to {
-			return model.FieldError{Field: "/status", Code: "move_refused", Detail: fmt.Sprintf("a run that is %s cannot become %s: pause needs a running run, resume a paused one", from, to)}
+			return model.FieldError{Field: "/status", Code: "action_refused", Detail: fmt.Sprintf("a run that is %s cannot become %s: pause needs a running run, resume a paused one", from, to)}
 		}
 		return refuse(ctx, req, rec)
 	}

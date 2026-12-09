@@ -152,7 +152,7 @@ func TestTheMembersOfFieldsAndControlsArePinned(t *testing.T) {
 			t.Errorf("no field of the two documents carries %q: the test resource lost the declaration that gives it", want)
 		}
 	}
-	for _, want := range []string{"high_impact", "move_field", "writable", "headers", "fields", "type"} {
+	for _, want := range []string{"high_impact", "sets", "writable", "headers", "fields", "type"} {
 		if !controls[want] {
 			t.Errorf("no control of the two documents carries %q: the test resource lost the declaration that gives it", want)
 		}

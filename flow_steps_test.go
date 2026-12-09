@@ -362,25 +362,25 @@ func againDef(expect string) string {
 	again := `{"stepId":"again","operationId":"pay_refund","parameters":{"id":"$steps.mk.rid"}` + expect + `}`
 	when := ""
 	if expect != "" {
-		when = `"when":{"field":"$steps.again.code","eq":"move_refused"},`
+		when = `"when":{"field":"$steps.again.code","eq":"action_refused"},`
 	}
 	after := `{"stepId":"after",` + when + `"operationId":"create_refund","requestBody":{"amount":9}}`
 	return defT(stepMk, stepPayMk, again, after)
 }
 
-// TestExpectedConflictIsOutcome: the refund is answered already; the step lists move_refused, so the refusal is its normal outcome: the step is
+// TestExpectedConflictIsOutcome: the refund is answered already; the step lists action_refused, so the refusal is its normal outcome: the step is
 // failed with the code, the later `when` reads $steps.again.code, the run goes on and is done.
 func TestExpectedConflictIsOutcome(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
-		fid, vid := w.flow("escalate", againDef(`,"expect":["move_refused"]`))
+		fid, vid := w.flow("escalate", againDef(`,"expect":["action_refused"]`))
 		w.rows(fid)
 		run := w.startIn(map[string]any{"amount": 1}, fid, vid, "bob", "", "k1")
 		if s := w.ends(run); s != fl.RunDone {
 			t.Fatalf("%s: %v", s, w.steps(run))
 		}
 		b, _ := json.Marshal(w.steps(run)["again"]["outcome"])
-		if statusOf(w, run, "again") != fl.StepFailed || !strings.Contains(string(b), `"code":"move_refused"`) || statusOf(w, run, "after") != fl.StepCompleted {
+		if statusOf(w, run, "again") != fl.StepFailed || !strings.Contains(string(b), `"code":"action_refused"`) || statusOf(w, run, "after") != fl.StepCompleted {
 			t.Errorf("rows %v", w.steps(run))
 		}
 	})
@@ -411,7 +411,7 @@ func TestForbiddenNeverExpected(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		tapPay(t, http.StatusForbidden, "forbidden")
 		w := newFlowWorld(t, mk)
-		fid, vid := w.flow("escalate", defT(stepMk, `{"stepId":"again","operationId":"pay_refund","parameters":{"id":"$steps.mk.rid"},"expect":["move_refused","precondition_failed"]}`,
+		fid, vid := w.flow("escalate", defT(stepMk, `{"stepId":"again","operationId":"pay_refund","parameters":{"id":"$steps.mk.rid"},"expect":["action_refused","precondition_failed"]}`,
 			`{"stepId":"after","operationId":"create_refund","requestBody":{"amount":9}}`))
 		w.rows(fid)
 		run := w.startIn(map[string]any{"amount": 1}, fid, vid, "bob", "", "k1")

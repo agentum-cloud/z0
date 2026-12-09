@@ -63,7 +63,7 @@ interface ControlMembers {
   readonly high_impact?: boolean
   /** Of `patch`: the fields a patch body may name; absent when nothing limits a field. A hint, never a permission. */
   readonly writable?: readonly string[]
-  readonly move_field?: string
+  readonly sets?: string
 }
 
 /**
