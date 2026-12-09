@@ -250,7 +250,10 @@ func runInsufficientScopeAPI(t *testing.T, mk func(t *testing.T, rs []model.Reso
 		}
 		replayGetScope.Store(true)
 		defer replayGetScope.Store(false)
-		challenge(t, "a replay", call(ivy, "POST", "/docs", `{"title":"r"}`, "Idempotency-Key", "scope-k1"), "doc:read")
+		// a get rule that asks a scope is a record the token may not read: the kept status, an empty body, no challenge (Calvin, 2026-12-09)
+		if r := call(ivy, "POST", "/docs", `{"title":"r"}`, "Idempotency-Key", "scope-k1"); r.code != 201 || r.body != "" || r.hdr.Get("Idempotent-Replayed") != "true" || r.hdr.Get("WWW-Authenticate") != "" {
+			t.Errorf("a replay: %d %q header=%q, want 201 replayed with an empty body and no challenge", r.code, r.body, r.hdr.Get("WWW-Authenticate"))
+		}
 		replayGetScope.Store(false)
 		if r := call(ivy, "POST", "/docs", `{"title":"r"}`, "Idempotency-Key", "scope-k1"); r.code != 201 || r.body != first.body {
 			t.Errorf("the key stays: %d %s", r.code, r.body)

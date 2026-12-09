@@ -124,11 +124,9 @@ func runReplayAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 		t.Errorf("the replay after the refusal: %d %s, want the kept answer", r.code, r.body)
 	}
 
-	// a rule that returns an error on the replay refuses too, with the generic text: the cause is not shown
+	// a rule that returns an error on the replay cuts the record like a denial: the cause is logged, never shown
 	errNoteGet.Store(true)
-	if r := call(alice, "POST", "/notes", `{"title":"t","team":"a"}`, "Idempotency-Key", "k1"); r.code != 403 || r.rec["code"] != "forbidden" || strings.Contains(r.body, "secret cause") {
-		t.Errorf("a rule that fails on a replay: %d %s, want 403 forbidden without the cause", r.code, r.body)
-	}
+	hidden("a rule that fails on a replay", call(alice, "POST", "/notes", `{"title":"t","team":"a"}`, "Idempotency-Key", "k1"), 201)
 	errNoteGet.Store(false)
 
 	// the replay of a patch

@@ -233,10 +233,10 @@ func replayUncheckedBatch(t *testing.T, mk func(t *testing.T, rs []model.Resourc
 // not read the record (it lacks read, the get rule denies, the record is out of scope) gets the kept status and the header with an empty
 // body, never a 403 or a 404. A record it may read is shown as that get shows it: masked, and in hypermedia.
 func replayShown(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
-	get := model.Allow()
+	get, getErr := model.Allow(), error(nil)
 	h := noteHandler(t, mk, func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
 		if req.Op == model.OpGet {
-			return get, nil
+			return get, getErr
 		}
 		return model.Allow(), nil
 	})
@@ -257,6 +257,9 @@ func replayShown(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.
 	}
 	get = model.Deny()
 	empty("a get rule that denies", create(person))
+	getErr = &model.ScopeError{Scopes: []string{"notes:secret"}}
+	empty("a get rule that asks a scope the token lacks (step-up)", create(person))
+	getErr = nil
 	get = model.Allow(model.CondEq("title", "other"))
 	empty("a record out of scope", create(person))
 	get = model.Mask(model.Allow(), map[string]model.Cond{"title": model.CondEq("title", "x")})

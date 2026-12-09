@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"net/http"
 	"regexp"
@@ -209,8 +210,8 @@ func decodeKept(value []byte) (response, error) {
 //     records included for a deleted snapshot; the snapshot in res, not the record as it is now), or a record outside that scope. A record it
 //     may read is masked as that get masks it (engine.Mask). The rule is asked once for each resource; in a batch each item is cut alone.
 //
-// A *model.Refusal of a rule's error or panic, or of a missing name, is an error. With no policy nothing is asked, so the answer is the
-// one kept.
+// A missing name is an error (a 403); a get rule's refusal of any kind (a denial, a step-up, an error, a panic) cuts the record and is
+// logged. With no policy nothing is asked, so the answer is the one kept.
 func (h resourceHandler) replayCheck(ctx context.Context, tx model.Tx, res *response, hyper bool) error {
 	type item struct {
 		r   model.Resource
@@ -272,8 +273,12 @@ func (h resourceHandler) replayCheck(ctx context.Context, tx model.Tx, res *resp
 			var err error
 			// the read scope is asked above, so that its lack is no 403: the rule alone is asked here
 			if a.fs, a.shown, err = engine.ReplayScope(model.WithoutScopeCheck(ctx), tx, it.r, k.deleted); err != nil {
-				if ref, ok := errors.AsType[*model.Refusal](err); !ok || ref.Cause != nil {
+				ref, ok := errors.AsType[*model.Refusal](err)
+				if !ok {
 					return err
+				}
+				if ref.Cause != nil { // a step-up, an error or a panic of the rule: the client never learns of it, the log is where it shows
+					slog.ErrorContext(ctx, "z0: policy error", "resource", it.r.Name, "error", ref.Cause)
 				}
 				a.denied = true
 			}
