@@ -142,7 +142,7 @@ func TestSignupSendsTheMail(t *testing.T) {
 // POST /otp answers a known and an unknown address with the same status and body shape, runs the same statements and takes the same time
 // class; only the known one gets a mail; the row of an unknown one has no user.
 func TestOTPDoesNotTellWhoIsKnown(t *testing.T) {
-	t.Parallel()
+	// Not parallel (as every test that records the statements): under load the outbox runner's claim falls into the recording.
 	rec := &recorder{}
 	b := newBox()
 	m := newModule(t, newDB(t, rec), func(c *Config) { c.Sender = b.send })

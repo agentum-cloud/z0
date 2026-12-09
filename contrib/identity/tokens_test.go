@@ -161,7 +161,7 @@ func TestLifecycle(t *testing.T) {
 
 // A refresh token never authenticates, an access token never refreshes, a key never refreshes or authenticates as a refresh.
 func TestKindSeparation(t *testing.T) {
-	t.Parallel()
+	// Not parallel (as every test that records the statements): under load the outbox runner's claim falls into the recording.
 	rec := &recorder{}
 	pool := newDB(t, rec)
 	m := tokModule(t, pool)
@@ -479,7 +479,7 @@ func TestVerifierWaitsForNothingAndFailsClosed(t *testing.T) {
 
 // last_used_at: written once, then not again for a minute, whatever the number of requests; 32 at once cause no error.
 func TestLastUsedIsNotAHotRow(t *testing.T) {
-	t.Parallel()
+	// Not parallel (as every test that records the statements): under load the outbox runner's claim falls into the recording.
 	rec := &recorder{}
 	pool := newDB(t, rec)
 	m := tokModule(t, pool)

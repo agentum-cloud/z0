@@ -268,7 +268,7 @@ func TestVerifyEffects(t *testing.T) {
 
 // A refused code of a known and of an unknown address run the same statements and answer the same.
 func TestVerifyRefusalDoesNotTellWhoIsKnown(t *testing.T) {
-	t.Parallel()
+	// Not parallel (as every test that records the statements): under load the outbox runner's claim falls into the recording.
 	rec := &recorder{}
 	b := newBox()
 	m := newModule(t, newDB(t, rec), func(c *Config) { c.Sender = b.send })

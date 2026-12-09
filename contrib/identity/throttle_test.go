@@ -341,7 +341,7 @@ func TestNoVictimContention(t *testing.T) {
 // takes its own rows back with one DELETE by their ids (a success is not counted); it reads nothing of the table. The two transactions of
 // one attempt are separate: the insert commits before the count begins.
 func TestSuccessIsNotCounted(t *testing.T) {
-	t.Parallel()
+	// Not parallel (as every test that records the statements): under load the outbox runner's claim falls into the recording.
 	rec := &recorder{}
 	m := newModule(t, newDB(t, rec), nil)
 	signed(t, m, "ann@example.com", goodPassword, true)
@@ -416,7 +416,7 @@ func TestSuccessIsNotCounted(t *testing.T) {
 // SERIALIZABLE (only the claims, ends and purges of z0_outbox run outside it), in batches of pruneBatch rows, so a backlog is one
 // statement of at most that many.
 func TestPruneRunsSerializableInBatches(t *testing.T) {
-	t.Parallel()
+	// Not parallel (as every test that records the statements): under load the outbox runner's claim falls into the recording.
 	rec := &recorder{}
 	m := newModule(t, newDB(t, rec), nil)
 	key := keyOf("batches")
