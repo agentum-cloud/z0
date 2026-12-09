@@ -257,7 +257,7 @@ func TestTheMcpCommandHasTheStoreRulesOfServe(t *testing.T) {
 }
 
 func TestMCPNumbersWritesAndSessions(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it measures the heap of the process.
 	ts := httptest.NewServer(handlerFor(t, []Interface{Order{}}))
 	t.Cleanup(ts.Close)
 	cs := mcpSession(t, ts.URL+"/mcp")

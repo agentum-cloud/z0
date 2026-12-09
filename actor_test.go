@@ -22,7 +22,7 @@ func TestAnActorHoldingTheChainMarkIsRefusedOnEveryStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 	for name, opt := range map[string]Option{"memory": InMemory(), "postgres": WithPool(pool)} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -50,7 +50,7 @@ func TestAnActorThatIsNotTextIsRefusedOnEveryStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 	for name, opt := range map[string]Option{"memory": InMemory(), "postgres": WithPool(pool)} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
