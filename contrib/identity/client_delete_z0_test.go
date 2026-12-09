@@ -212,7 +212,7 @@ func manyGrants(t *testing.T, pool *pgxpool.Pool, actor, clientID string, n int)
 
 // More than one page of grants (200) is all listed: every one ends.
 func TestAClientDeleteEndsMoreGrantsThanOnePageHolds(t *testing.T) {
-	t.Parallel()
+	// Not parallel: one write of 450 grants; under the load of the parallel tests it ended in SQLSTATE 40001 ("too many concurrent writes").
 	m, pool, c, ann := deleteRig(t)
 	manyGrants(t, pool, ann, c.id, 450)
 	if err := deleteClientAsModule(t, m, c.id); err != nil {
@@ -229,7 +229,7 @@ func TestAClientDeleteEndsMoreGrantsThanOnePageHolds(t *testing.T) {
 // With more live grants than one delete ends (the writes a chain may queue) the delete is refused, before anything is written, and says to end the
 // grants first; EndGrantsOf ends them in batches, and the delete that follows succeeds.
 func TestAClientWithMoreGrantsThanOneDeleteEndsIsRefusedUntilTheyAreEnded(t *testing.T) {
-	t.Parallel()
+	// Not parallel: writes of 1202 grants; under the load of the parallel tests it ended in SQLSTATE 40001 ("too many concurrent writes").
 	m, pool, c, ann := deleteRig(t, personEndsAnyGrant)
 	manyGrants(t, pool, ann, c.id, 1200)
 	err := deleteClientAsPerson(t, m, ann, c.id) // a person is told the reason; a module is given the answer of a missing record

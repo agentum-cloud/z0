@@ -14,7 +14,7 @@ import (
 // A signup of a new address and of a taken one answer the same status and the same body, run the same statements, make no second
 // user and take the same time class.
 func TestSignupDoesNotTellWhoIsKnown(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it compares the statements and the time of two runs; under load the outbox runner's claim fell into one of them.
 	rec := &recorder{}
 	m := newModule(t, newDB(t, rec), nil)
 	signed(t, m, "taken@example.com", goodPassword, true)
