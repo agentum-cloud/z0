@@ -87,8 +87,8 @@ exit 0
 `
 
 // TestFullGateRunsEveryStep runs the real bin/check with no flag against stubs that log each call: the full gate must vet, lint and
-// test the root and each of the 14 nested modules, run deadcode, the licences and both scans, once each. A later edit of the module
-// list or of a step that drops one from the full gate fails here.
+// test the root and each of the 14 nested modules (as jobs, Z0_FAST_JOBS at a time, the logs printed after), run deadcode, the licences and
+// both scans, once each. A later edit of the module list or of a step that drops one from the full gate fails here.
 func TestFullGateRunsEveryStep(t *testing.T) {
 	if _, err := exec.LookPath("sh"); err != nil {
 		t.Skip("no sh")
@@ -527,11 +527,8 @@ func TestFastRunsTheTestOfEveryPlannedModule(t *testing.T) {
 					cmd.Env = append(cmd.Env, "Z0_FAST_JOBS="+jobs)
 				}
 				out, err := cmd.CombinedOutput()
-				if want := map[string]string{"default": "tests, 2 at a time", "3": "tests, 3 at a time"}[jobs]; want != "" && !strings.Contains(string(out), want) {
+				if want := map[string]string{"default": "tests, 2 at a time", "1": "tests, 1 at a time", "3": "tests, 3 at a time"}[jobs]; !strings.Contains(string(out), want) {
 					t.Errorf("jobs %s: the gate does not say %q:\n%s", jobs, want, out)
-				}
-				if jobs == "1" && strings.Contains(string(out), " at a time") {
-					t.Errorf("Z0_FAST_JOBS=1 ran the tests at once:\n%s", out)
 				}
 				if c.fails && err == nil {
 					t.Errorf("bin/check --fast passed with the test of %s broken:\n%s", c.broken, out)
