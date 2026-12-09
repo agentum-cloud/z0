@@ -133,8 +133,8 @@ func TestAHookThatDivertsANamedActionIsRefused(t *testing.T) {
 	})
 }
 
-// Reopener has close (open to closed) and reopen, an action with no To whose Input holds the Immutable ref. Its table grants every action but
-// reopen (ruling Q2 of 18.2a).
+// Reopener has close (open to closed) and reopen, an action with no To whose Input holds the Immutable ref. Its table grants every action
+// (ruling Q2 of 18.2a, phase 4).
 type Reopener struct{ Schema }
 
 func (Reopener) Fields() []Field {
@@ -157,7 +157,7 @@ var reoSeen struct {
 }
 
 func init() {
-	rowsOf[reflect.TypeOf(Reopener{})] = "[" + allowRow + `,{"key":"no-reopen","when":{"field":"$request.action","eq":"reopen"},"then":{"effect":"deny"}}]`
+	rowsOf[reflect.TypeOf(Reopener{})] = "[" + allowRow + "]"
 	spyOf[reflect.TypeOf(Reopener{})] = func(_ context.Context, req Request) {
 		if req.Op != OpGet && req.Op != OpList {
 			reoSeen.Lock()
@@ -167,9 +167,10 @@ func init() {
 	}
 }
 
-// L1 immutable_only_by_named_input: the route of reopen whose body also makes close's edge is judged as reopen, the action it names and
-// whose Input it opens, never as close: a row that grants close and not reopen refuses it, and ref stays.
-func TestANamedActionIsJudgedAsItselfWhenTheBodyMakesAnotherEdge(t *testing.T) {
+// L1 immutable_only_by_named_input: the route of reopen whose body also makes close's edge is judged as close, as a PATCH of the same
+// body is (TestAMoveAnyRouteIsTheMoveItMakes), and a write judged as another action opens no Input of the route's: ref is refused as
+// immutable, and the record stays.
+func TestANamedRouteJudgedAsAnotherActionOpensNoInput(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		_, ts := mk(t, []Interface{Reopener{}})
 		_, _, b := hdo(t, "POST", ts.URL+"/reopeners", `{"ref":"r1"}`)
@@ -177,14 +178,14 @@ func TestANamedActionIsJudgedAsItselfWhenTheBodyMakesAnotherEdge(t *testing.T) {
 		reoSeen.Lock()
 		reoSeen.asked = nil
 		reoSeen.Unlock()
-		if c, _, b := hdo(t, "POST", one+"/reopen", `{"status":"closed","ref":"x"}`, "If-Match", `"1"`); c != 403 {
-			t.Errorf("reopen to closed with a ref: %d %s", c, b)
+		if c, _, b := hdo(t, "POST", one+"/reopen", `{"status":"closed","ref":"x"}`, "If-Match", `"1"`); c != 400 || !strings.Contains(b, `"immutable"`) || !strings.Contains(b, `/ref`) {
+			t.Errorf("reopen to closed with a ref: %d %s, want 400 immutable on /ref", c, b)
 		}
 		reoSeen.Lock()
 		asked := strings.Join(reoSeen.asked, " ")
 		reoSeen.Unlock()
-		if asked != "patch/reopen" {
-			t.Errorf("the rule was asked %q, want patch/reopen", asked)
+		if strings.Contains(asked, "reopen") {
+			t.Errorf("the write was judged as reopen: %q", asked)
 		}
 		if _, _, b := hdo(t, "GET", one, ""); !strings.Contains(b, `"ref":"r1"`) || !strings.Contains(b, `"status":"open"`) {
 			t.Errorf("the reopener changed: %s", b)

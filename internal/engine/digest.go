@@ -90,7 +90,7 @@ func activatedAtCreate(ctx context.Context, tx model.Tx, r model.Resource, d mod
 	rec, err = runHook(ctx, tx, r, req, rec)
 	if err == nil {
 		if err = checkActivated(r, pending, rec); err == nil {
-			if err = checkImmutable(r, pending, rec, namedInput(ctx, r, pending)); err == nil {
+			if err = checkImmutable(r, pending, rec, namedInput(ctx, r, pending, rec)); err == nil {
 				err = checkMoves(ctx, r, pending, rec)
 			}
 		}

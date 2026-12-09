@@ -31,10 +31,16 @@ func named(ctx context.Context, r model.Resource, old model.Record) string {
 	return m.action
 }
 
-// namedInput is the Input of the action the route names for the write of old: the Immutable fields that write may change. A derived
-// action never opens one.
-func namedInput(ctx context.Context, r model.Resource, old model.Record) []string {
-	m, _ := r.MoveByName(named(ctx, r, old))
+// namedInput is the Input of the action the route names for the write of old to rec: the Immutable fields that write may change. It
+// opens only when the write is judged as that action: a named route whose record makes another action's edge too, and so is judged as
+// that one (Derive), opens none. A write Derive faults (the route's edge not made) keeps it open: checkMoves refuses it as action_refused.
+// A derived action never opens one.
+func namedInput(ctx context.Context, r model.Resource, old, rec model.Record) []string {
+	name := named(ctx, r, old)
+	if judged, err := r.Derive(old, rec, name); err == nil && judged != name {
+		return nil
+	}
+	m, _ := r.MoveByName(name)
 	return m.Input
 }
 
