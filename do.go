@@ -78,7 +78,7 @@ func (s *doState) failed() error {
 // One failure ends the Do: a refused, absent or invalid write, an error of the database, and a Do inside a Do (which is refused), whatever
 // fn returns after it, even nil; nothing is committed, a private row written earlier in fn included. A Do is refused inside a
 // Hook, a Match, a question and another Do, and its context must be one of an app (as the writes of a [Tx] require). The caps of a Hook's [Writer] hold
-// for all of a Do's writes: a record once, at most 1000 writes, its Hooks' included.
+// for all of a Do's writes: a record once, at most 1000 writes, its Hooks' included. A Do is judged by PostgreSQL's first error, whatever fn did with it.
 func Do(ctx context.Context, auth Authority, fn func(tx Tx) error, opts ...TxOption) error {
 	a, _ := ctx.Value(appKey{}).(*App)
 	if outer, _ := ctx.Value(doKey{}).(*doState); outer != nil {

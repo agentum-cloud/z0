@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
@@ -256,7 +257,7 @@ type RunOptions struct {
 // transaction at SERIALIZABLE, again after 40001 or 40P01 with a short random pause while the budget lasts (then model.ErrContention, with
 // PostgreSQL's error inside), once after 23505 or 23P01 (the second one is returned as PostgreSQL's own error), and never again when the
 // answer to COMMIT was lost (model.ErrOutcomeUnknown). Every BEGIN sets z0.actor from the context's actor. fn can run many times: it must not
-// hash, sleep or call out.
+// hash, sleep or call out. An attempt is judged by PostgreSQL's first error, whatever fn did with it: a swallowed 40001 is run again.
 func Run(ctx context.Context, pool *pgxpool.Pool, o RunOptions, fn func(tx pgx.Tx) error) error {
 	serial, unique := 0, 0
 	budget := RetryBudget
@@ -273,8 +274,10 @@ func Run(ctx context.Context, pool *pgxpool.Pool, o RunOptions, fn func(tx pgx.T
 	}
 	for {
 		committing := false // fn is done: what fails next is COMMIT
+		kept := &keepFirst{}
 		err := pgx.BeginTxFunc(ctx, pool, opts, func(tx pgx.Tx) error {
-			if err := fn(tx); err != nil {
+			kept.Tx = tx
+			if err := fn(kept); err != nil {
 				return err
 			}
 			committing = true
@@ -287,6 +290,11 @@ func Run(ctx context.Context, pool *pgxpool.Pool, o RunOptions, fn func(tx pgx.T
 			// connection is gone (a FATAL, or class 08): the transaction may be written. Any other answer (a PgError,
 			// a COMMIT the server turned into a rollback, or a context that was done before COMMIT was sent) is final. Never run again: that could write twice.
 			return fmt.Errorf("%w: %w", model.ErrOutcomeUnknown, err)
+		}
+		// The attempt is judged by PostgreSQL's error, not by what fn did with it: a swallowed 40001 or 40P01 is retried, and a
+		// causeless answer (25P02, a COMMIT that became a rollback) is replaced by its cause. fn's own error stays otherwise.
+		if first := kept.last.Load(); err != nil && first != nil && (isPg && pe.Code == "25P02" || !isPg && (first.Code == "40001" || first.Code == "40P01" || errors.Is(err, pgx.ErrTxCommitRollback))) {
+			err, pe, isPg = first, first, true
 		}
 		if !isPg {
 			return err
@@ -313,6 +321,63 @@ func Run(ctx context.Context, pool *pgxpool.Pool, o RunOptions, fn func(tx pgx.T
 		return err
 	}
 }
+
+// keepFirst is the transaction fn sees. It keeps the latest PgError that is not 25P02 (atomic: a Hook's goroutines reach the transaction):
+// with no savepoint that is the first error, with one it is the error that aborted the attempt. Run judges the attempt by it.
+// ponytail: Exec, Query, QueryRow and their rows watch; Begin, SendBatch, CopyFrom and Prepare do not (no caller); add them when one appears.
+type keepFirst struct {
+	pgx.Tx
+	last atomic.Pointer[pgconn.PgError]
+}
+
+func (k *keepFirst) note(err error) error {
+	if pe, ok := errors.AsType[*pgconn.PgError](err); ok && pe.Code != "25P02" {
+		k.last.Store(pe)
+	}
+	return err
+}
+
+func (k *keepFirst) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	tag, err := k.Tx.Exec(ctx, sql, args...)
+	return tag, k.note(err)
+}
+
+func (k *keepFirst) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	rows, err := k.Tx.Query(ctx, sql, args...)
+	if err != nil {
+		return rows, k.note(err)
+	}
+	return keptRows{rows, k}, nil
+}
+
+func (k *keepFirst) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	return keptRow{k.Tx.QueryRow(ctx, sql, args...), k}
+}
+
+type keptRows struct {
+	pgx.Rows
+	k *keepFirst
+}
+
+func (r keptRows) Next() bool {
+	if r.Rows.Next() {
+		return true
+	}
+	r.k.note(r.Err())
+	return false
+}
+
+func (r keptRows) Close() {
+	r.Rows.Close()
+	r.k.note(r.Err())
+}
+
+type keptRow struct {
+	pgx.Row
+	k *keepFirst
+}
+
+func (r keptRow) Scan(dest ...any) error { return r.k.note(r.Row.Scan(dest...)) }
 
 // lostConn is an error that says the connection died, not that the statement failed:
 // a backend that was killed (57P01), a pooler's "server conn crashed?" (08P01).

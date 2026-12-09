@@ -453,6 +453,45 @@ func TestDoAReadThatFailsFailsTheDo(t *testing.T) {
 	}
 }
 
+// A 40001 that fn swallowed (the read of z0.Allowed, or a statement of its own) still aborts the transaction: the Do is run again, not
+// answered with "commit unexpectedly resulted in rollback". The table of the notes is put behind a view whose WHERE raises 40001 once.
+func TestASwallowedSerializationFailureIsRetried(t *testing.T) {
+	a, pool := doApp(t)
+	ctx := a.carry(t.Context())
+	var note map[string]any
+	if err := Do(ctx, As(ann), func(tx Tx) (err error) { note, err = tx.Create("do_note", map[string]any{"body": "peer"}); return }); err != nil {
+		t.Fatal(err)
+	}
+	failing(t, pool, "once", 1)
+	for _, s := range []string{`ALTER TABLE do_notes RENAME TO do_notes_base`, `CREATE VIEW do_notes AS SELECT * FROM do_notes_base WHERE once()`} {
+		if _, err := pool.Exec(t.Context(), s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, swallow := range map[string]func(tx Tx){
+		"allowed": func(tx Tx) {
+			_ = Allowed(tx.Context(), Request{Resource: "do_note", Op: OpGet, Old: note}, ann)
+		},
+		"sql": func(tx Tx) { _, _ = tx.SQL().Exec(tx.Context(), "SELECT once()") },
+	} {
+		if _, err := pool.Exec(t.Context(), "SELECT setval('once_calls', 1, false); DELETE FROM do_private"); err != nil {
+			t.Fatal(err)
+		}
+		runs := 0
+		err := Do(ctx, As(ann), func(tx Tx) error {
+			runs++
+			if err := privateRow(tx); err != nil {
+				return err
+			}
+			swallow(tx)
+			return nil
+		})
+		if err != nil || runs != 2 || rowsIn(t, pool, "do_private") != 1 {
+			t.Errorf("%s: the Do answered %v after %d runs with %d private rows, want nil after 2 and 1", name, err, runs, rowsIn(t, pool, "do_private"))
+		}
+	}
+}
+
 // A create of an id that exists (23505) is run again once and then fails; a list-then-delete that a concurrent delete overtakes (40001) runs
 // again and sees no vanished row.
 func TestDoRerunsOnADuplicateOnceAndOnAVanishedRow(t *testing.T) {

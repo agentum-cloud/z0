@@ -343,7 +343,7 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 	}
 	// fault is hide for what the record or the hook caused (a refusal, a hook's scope refusal, an invalid record) and nothing else: any other error is the
 	// database's (a 40001 the Reader of the hook met), and the transaction it aborted could not answer hide's get, which would put
-	// 25P02 in its place and make the write unretryable.
+	// 25P02 in its place and hide the cause from the answer and the log (the retry itself is decided by postgres.Run).
 	fault := func(err error) error {
 		_, refused := errors.AsType[*HookRefusal](err)
 		_, denied := errors.AsType[*model.Refusal](err) // a hook that asks for scopes with z0.InsufficientScope

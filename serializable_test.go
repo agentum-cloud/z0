@@ -6,6 +6,7 @@ package z0
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -108,6 +109,100 @@ func TestSerializableKeepsTheStoreRules(t *testing.T) {
 	runs = 0
 	if err := Serializable(ctx, pool, slow(&runs), RetryFor(15*time.Second)); err != nil || runs != 3 {
 		t.Errorf("RetryFor(15s): %d runs, err %v; want 3 runs and no error", runs, err)
+	}
+}
+
+// failing makes the function name(), which raises 40001 in its first n calls (a sequence counts them: a rollback does not reset it, setval does).
+func failing(t *testing.T, pool *pgxpool.Pool, name string, n int) {
+	t.Helper()
+	for _, s := range []string{
+		"CREATE SEQUENCE " + name + "_calls",
+		fmt.Sprintf(`CREATE FUNCTION %s() RETURNS boolean LANGUAGE plpgsql AS $$ BEGIN
+		  IF nextval('%s_calls') <= %d THEN RAISE EXCEPTION 'serialize' USING ERRCODE = '40001'; END IF; RETURN true; END $$`, name, name, n),
+	} {
+		if _, err := pool.Exec(t.Context(), s); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// An attempt is judged by PostgreSQL's latest error that is not 25P02 (the first, when no savepoint recovered from one), whatever fn did with it.
+func TestTheFirstErrorDecidesTheAttempt(t *testing.T) {
+	pool := serializablePool(t)
+	ctx := context.Background()
+	failing(t, pool, "once", 1)
+	failing(t, pool, "twice", 2)
+	if _, err := pool.Exec(ctx, `CREATE TABLE kept (x int)`); err != nil {
+		t.Fatal(err)
+	}
+	raise := func(code string) string {
+		return `DO $$ BEGIN RAISE EXCEPTION 'x' USING ERRCODE = '` + code + `'; END $$`
+	}
+	mine := errors.New("mine")
+	for _, c := range []struct {
+		name string
+		fn   func(tx pgx.Tx, run int) error
+		runs int    // the runs the answer took
+		code string // the SQLSTATE of the PgError the answer carries; "" when none
+		own  bool   // the answer is mine
+		rows int    // the rows of kept at the end
+	}{
+		{"a swallowed 40001, then a 25P02 returned", func(tx pgx.Tx, _ int) error {
+			_, _ = tx.Exec(ctx, "SELECT once()")
+			_, err := tx.Exec(ctx, "SELECT 1")
+			return err
+		}, 2, "", false, 0},
+		{"b a swallowed 23514, nil returned", func(tx pgx.Tx, _ int) error {
+			_, _ = tx.Exec(ctx, raise("23514"))
+			return nil
+		}, 1, "23514", false, 0},
+		{"c a swallowed 40001, an own error returned", func(tx pgx.Tx, run int) error {
+			_, _ = tx.Exec(ctx, "SELECT once()")
+			if run == 1 {
+				return mine
+			}
+			return nil
+		}, 2, "", false, 0},
+		{"d a swallowed 22012, an own error returned", func(tx pgx.Tx, _ int) error {
+			_, _ = tx.Exec(ctx, "SELECT 1/0")
+			return mine
+		}, 1, "", true, 0},
+		{"d' a swallowed 23505 that fn maps to its own error", func(tx pgx.Tx, _ int) error {
+			_, _ = tx.Exec(ctx, raise("23505"))
+			return mine
+		}, 1, "", true, 0},
+		{"a 40001 a savepoint recovered from is not a retry: the attempt committed", func(tx pgx.Tx, _ int) error {
+			for _, s := range []string{"SAVEPOINT s", "SELECT once()", "ROLLBACK TO SAVEPOINT s", "INSERT INTO kept VALUES (1)"} {
+				_, _ = tx.Exec(ctx, s)
+			}
+			return nil
+		}, 1, "", false, 1},
+		{"the latest error decides: a recovered 23505, then a 40001 that fires twice", func(tx pgx.Tx, _ int) error {
+			for _, s := range []string{"SAVEPOINT s", raise("23505"), "ROLLBACK TO SAVEPOINT s", "SELECT twice()"} {
+				_, _ = tx.Exec(ctx, s)
+			}
+			return nil
+		}, 3, "", false, 0},
+	} {
+		for _, s := range []string{"SELECT setval('once_calls', 1, false)", "SELECT setval('twice_calls', 1, false)", "DELETE FROM kept"} {
+			if _, err := pool.Exec(ctx, s); err != nil {
+				t.Fatal(err)
+			}
+		}
+		runs := 0
+		err := Serializable(ctx, pool, func(tx pgx.Tx) error { runs++; return c.fn(tx, runs) })
+		var pe *pgconn.PgError
+		gotCode := ""
+		if errors.As(err, &pe) {
+			gotCode = pe.Code
+		}
+		var rows int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM kept`).Scan(&rows); err != nil {
+			t.Fatal(err)
+		}
+		if runs != c.runs || gotCode != c.code || errors.Is(err, mine) != c.own || (err == nil) != (c.code == "" && !c.own) || rows != c.rows {
+			t.Errorf("%s: %d runs, answer %v, %d rows; want %d runs, code %q, own %v, %d rows", c.name, runs, err, rows, c.runs, c.code, c.own, c.rows)
+		}
 	}
 }
 
