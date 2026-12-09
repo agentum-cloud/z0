@@ -67,6 +67,7 @@ type Request struct {
 	// Handler is "" exactly when Internal is false.
 	Internal bool
 	Handler  string
+	step     bool // set by MarkStep, read by IsStep
 }
 
 // Cond is one condition of a scope, as a rule states it: a field and the value (or values) it must have, or a node of the
@@ -937,3 +938,35 @@ func WriterFrom(ctx context.Context) Writer {
 	}
 	return noWriter{}
 }
+
+type stepKey struct{}
+
+// stepper is the Writer of the engine: it queues a patch marked as a step of the write it is queued by.
+type stepper interface {
+	Step(resource, id string, patch map[string]any) error
+}
+
+// QueueStep queues a patch of a record as a step of the write whose Hook calls it (the pointer of an activation, the cancel of a wait of
+// a stopped run): the engine marks the request of the step (IsStep), so the table and the hook of its resource tell it from any write an app
+// Hook asks for. It is core's alone: z0.Writer has no such method, and no header, token or app code can make the mark.
+func QueueStep(ctx context.Context, resource, id string, patch map[string]any) error {
+	if s, ok := WriterFrom(ctx).(stepper); ok {
+		return s.Step(resource, id, patch)
+	}
+	return ErrNoWriter
+}
+
+// WithStep returns ctx that marks (or, when on is false, clears the mark of) the requests made under it as a step of the write that queued it.
+func WithStep(ctx context.Context, on bool) context.Context {
+	return context.WithValue(ctx, stepKey{}, on)
+}
+
+// MarkStep is req marked as a step when ctx is made by WithStep: the engine builds every request through it.
+func MarkStep(ctx context.Context, req Request) Request {
+	req.step, _ = ctx.Value(stepKey{}).(bool)
+	return req
+}
+
+// IsStep says req is a write that core queued with QueueStep for the write of req.Outer: judged as the action it is a step of, which the table
+// in force before it allowed.
+func IsStep(req Request) bool { return req.step && req.Outer != nil }

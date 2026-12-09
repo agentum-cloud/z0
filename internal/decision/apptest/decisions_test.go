@@ -218,7 +218,7 @@ func TestDraftOnlyEditable(t *testing.T) {
 	a.want(200, "POST", v+"/activate", "")
 	a.want(422, "PATCH", v, `{"table":`+levelTable+`}`, "only a draft")
 	a.want(422, "PATCH", v, `{"reason":"later"}`, "only a draft")
-	a.want(422, "PATCH", v, `{"decision_id":"`+other+`"}`)
+	a.want(400, "PATCH", v, `{"decision_id":"`+other+`"}`, "immutable") // the parent is an Immutable edge: the engine refuses it, not the version Hook
 	a.want(422, "POST", v+"/retire", "", "never by itself")
 	a.want(422, "DELETE", v, "", "in force")
 	gone := "/decision_versions/" + a.want(201, "POST", "/decision_versions", versionOf(d, levelTable))["id"].(string)

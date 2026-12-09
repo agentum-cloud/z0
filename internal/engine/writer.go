@@ -199,6 +199,15 @@ func (w *hookWriter) Update(resource, id string, rec map[string]any) error {
 }
 
 func (w *hookWriter) Patch(resource, id string, patch map[string]any) error {
+	return w.patch(resource, id, patch, false)
+}
+
+// Step is a Patch whose request carries the mark of a step ([model.IsStep]); only model.QueueStep calls it.
+func (w *hookWriter) Step(resource, id string, patch map[string]any) error {
+	return w.patch(resource, id, patch, true)
+}
+
+func (w *hookWriter) patch(resource, id string, patch map[string]any, step bool) error {
 	_, err := w.add(resource, id, func(r model.Resource) (id2 string, err error) {
 		if patch, err = asBody(patch); err != nil {
 			return "", err
@@ -206,7 +215,7 @@ func (w *hookWriter) Patch(resource, id string, patch map[string]any) error {
 		return id, Prepare(r, patch, true)
 	},
 		func(ctx context.Context, tx model.Tx, r model.Resource, by model.Stamp) (bool, error) {
-			_, found, err := OpPatch(ctx, tx, r, id, patch, by, 0)
+			_, found, err := OpPatch(model.WithStep(ctx, step), tx, r, id, patch, by, 0)
 			return found, err
 		})
 	return err
@@ -249,6 +258,7 @@ func runQueue(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, o
 	ctx = context.WithValue(ctx, depthKey{}, q.depth+1)
 	ctx = context.WithValue(ctx, wantKey{}, "") // the move of the outer write is not the inner write's
 	ctx = context.WithValue(ctx, activateKey{}, nil)
+	ctx = model.WithStep(ctx, false) // a step is marked by QueueStep alone: the writes below a step are none
 	for _, run := range q.runs {
 		if err := run(ctx, tx); err != nil {
 			return false, err

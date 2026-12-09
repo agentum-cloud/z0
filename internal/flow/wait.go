@@ -18,7 +18,7 @@ import (
 func waitHook(mayCreate hook, ops Ops, read ReadAs, timeout func(context.Context) time.Duration) hook {
 	refuse := engineOnly(mayCreate)
 	return func(ctx context.Context, req model.Request, rec map[string]any) error {
-		if versionlife.StopStep(req) { // the stop of the run that waits: its wait is cancelled in the same transaction, and nothing else changes
+		if model.IsStep(req) { // the stop of the run that waits: its wait is cancelled in the same transaction, and nothing else changes
 			return cancelOf(req, rec)
 		}
 		if !isEngine(req) {

@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"slices"
 	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
@@ -25,9 +24,6 @@ const (
 	StatusRetired   = "retired"
 	StatusDiscarded = "discarded"
 )
-
-// Versions are the version resources that use the frame, by name.
-var Versions = []string{"decision_version", "flow_version"}
 
 // Spec says what one use of the frame names and checks.
 type Spec struct {
@@ -58,24 +54,10 @@ func MayCreate(ctx context.Context, allowed func(context.Context, model.Request)
 	return err
 }
 
-// ActivationStep says whether req is a write the activation of a version makes of itself (the pointer of its parent, the retirement of the
-// version it replaces), known by the move it is written under: its Outer is the activate of a version asked by a client, which only the
-// hook of that move writes under. The move was judged by the version in force; its steps are not judged again.
-func ActivationStep(req model.Request) bool {
-	o := req.Outer
-	return o != nil && o.Outer == nil && o.Move == "activate" && slices.Contains(Versions, o.Resource)
-}
-
-// StopStep says whether req is a write the stop of a flow run makes of itself (the cancel of a wait of the run), known by the move it is written
-// under: its Outer is the terminate or the compensate of a run asked by a client, which only the hook of the run writes under. The move was judged
-// by the table in force; its step is not judged again (the hook of the wait says which writes it accepts).
-func StopStep(req model.Request) bool {
-	o := req.Outer
-	return req.Resource == "flow_wait" && o != nil && o.Outer == nil && o.Resource == "flow_run" && (o.Move == "terminate" || o.Move == "compensate")
-}
-
+// step says req is a write the activation of a version of s makes of itself (the pointer of its parent, the retirement of the version it
+// replaces): queued by [model.QueueStep] under the version, whose move the table in force judged; its steps are not judged again.
 func (s Spec) step(req model.Request) bool {
-	return ActivationStep(req) && req.Outer.Resource == s.Version
+	return model.IsStep(req) && req.Outer.Resource == s.Version
 }
 
 // GuardPointer refuses a write of the pointer of the parent that is not a step of an activation.
@@ -171,14 +153,13 @@ func (s Spec) activate(ctx context.Context, req model.Request, rec map[string]an
 	if s.Activated != "" {
 		rec[s.Activated] = model.TimeText(req.At)
 	}
-	w := model.WriterFrom(ctx)
 	id := Str(req.Old, "id")
 	if old := Str(parent, s.Pointer); old != "" && old != id {
-		if err := w.Patch(s.Version, old, map[string]any{"status": StatusRetired}); err != nil {
+		if err := model.QueueStep(ctx, s.Version, old, map[string]any{"status": StatusRetired}); err != nil {
 			return err
 		}
 	}
-	return w.Patch(s.Parent, Str(parent, "id"), map[string]any{s.Pointer: id})
+	return model.QueueStep(ctx, s.Parent, Str(parent, "id"), map[string]any{s.Pointer: id})
 }
 
 // SameJSON says a and b marshal to the same JSON: the equality of two values of a decoded record.

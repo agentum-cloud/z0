@@ -34,7 +34,7 @@ func scopeMask(ctx context.Context, tx model.Tx, r model.Resource, req model.Req
 // Old on it once, gives it to its hook, then sets New and gives it to the rule.
 func request(ctx context.Context, r model.Resource, op model.Op) model.Request {
 	a := model.ActorFrom(ctx)
-	return model.Request{Resource: r.Name, Actor: a.ID, Anonymous: a.Anonymous, Op: op, At: model.AtFrom(ctx), ID: model.RequestIDFrom(ctx), Outer: outerFrom(ctx), Via: a.Via, Kind: a.Kind, Internal: model.InternalFrom(ctx) != "", Handler: model.InternalFrom(ctx)}
+	return model.MarkStep(ctx, model.Request{Resource: r.Name, Actor: a.ID, Anonymous: a.Anonymous, Op: op, At: model.AtFrom(ctx), ID: model.RequestIDFrom(ctx), Outer: outerFrom(ctx), Via: a.Via, Kind: a.Kind, Internal: model.InternalFrom(ctx) != "", Handler: model.InternalFrom(ctx)})
 }
 
 // outerFrom is the request of the write a hook is making this one for, nil for a client's write.

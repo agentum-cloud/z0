@@ -22,7 +22,7 @@ func Spec(rs []model.Resource, allowed func(context.Context, model.Request) erro
 	return versionlife.Spec{
 		Check:  newCatalogue(rs, allowed).check,
 		Parent: ResFlow, Version: ResVersion, ParentKey: "flow_id", Pointer: "active_version_id",
-		Frozen: []string{"definition", "flow_id"}, Server: []string{"trigger_type", ActivatedKey}, Activated: ActivatedKey,
+		Frozen: []string{"definition"}, Server: []string{"trigger_type", ActivatedKey}, Activated: ActivatedKey,
 		MayCreate: func(ctx context.Context, req model.Request, rec map[string]any) error {
 			return versionlife.MayCreate(ctx, allowed, req, rec)
 		},
@@ -216,7 +216,7 @@ func cancelWaits(ctx context.Context, run string) error {
 		return err
 	}
 	for _, w := range waits {
-		if err := model.WriterFrom(ctx).Patch(ResWait, versionlife.Str(w, "id"), map[string]any{"status": WaitCancelled}); err != nil {
+		if err := model.QueueStep(ctx, ResWait, versionlife.Str(w, "id"), map[string]any{"status": WaitCancelled}); err != nil {
 			return err
 		}
 	}
