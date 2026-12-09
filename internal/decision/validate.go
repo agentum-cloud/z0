@@ -22,14 +22,6 @@ func checkTable(f *faults, cat App, res model.Resource, t Table, tp string) {
 			return
 		}
 	}
-	for i, in := range inputs {
-		if strings.HasPrefix(in.Name, "z0_") { // the names that begin with z0_ are reserved for core
-			f.add(fmt.Sprintf("%s/inputs/%d/name", tp, i), FaultBadValue, "the input name %q is reserved: names that begin with z0_ are reserved for core; choose another", in.Name)
-		}
-		if _, _, partitioned, err := cat.partitionOf(cat.Resources[in.Value.Resource]); in.Value.Kind == condition.Path && cat.Entitlement != nil && partitioned && err == nil {
-			f.add(fmt.Sprintf("%s/inputs/%d", tp, i), FaultBadValue, "a path over %q, a partitioned resource, is not read: it would read rows of every partition", in.Value.Resource)
-		}
-	}
 	env := withRelated(Facts{}.env(res), cat, inputs)
 	for _, rel := range related(inputs) {
 		if _, ok := cat.Resources[rel]; !ok {

@@ -13,7 +13,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
@@ -336,16 +335,14 @@ func (w *World) Spy(res string, wrap func(next model.Rule) model.Rule) {
 func serve(t *testing.T, schemas []z0.Interface, opts ...z0.Option) *World {
 	t.Helper()
 	w := &World{T: t, spies: &Spies{}}
-	app, j, err := assembleAround(w.spies.Around, schemas, opts...)
+	app, _, err := assembleAround(w.spies.Around, schemas, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(app.Close)
 	ts := httptest.NewServer(app)
 	t.Cleanup(ts.Close)
-	if cat := j.App(); cat.Entitlement != nil { // a partitioned app cannot start without its option: its catalogue is the judge's, copied
-		w.Cat = decision.App{Resources: maps.Clone(cat.Resources), Scopes: cat.Scopes, LoginMethods: cat.LoginMethods, Entitlement: cat.Entitlement}
-	} else if w.Cat, err = appOf(schemas); err != nil {
+	if w.Cat, err = appOf(schemas); err != nil {
 		t.Fatal(err)
 	}
 	w.url = ts.URL

@@ -74,10 +74,6 @@ type Facts struct {
 	at                  time.Time
 	ids, writers        []string
 	via                 []string // the chain of a present actor: known, empty when direct; NULL (unknown) when there is no actor
-	chain               []string // $actor.chain: the members of the actor's chain that are ids ([chainOf])
-	chainLen            int      // $actor.chain_len: the distinct members of the chain, ids or not; NULL (not bound) when there is no actor
-	bound               string   // the one partition the request is bound to by core, "" for none (never set from a request: P4a)
-	partitions          []string // $request.z0_partitions: the partitions the request may enter; nil is NULL (the caller gave no list)
 	token               string   // "" is NULL: no token, or a kind outside TokenKinds
 	scopes              []string // known when held
 	held                bool
@@ -92,10 +88,6 @@ func FactsOf(req model.Request, cr Credential) Facts {
 		present: req.Actor != "", held: cr.Held, scopes: cr.Scopes, amr: cr.AMR, authTime: cr.AuthTime, old: req.Old, new: req.New}
 	if f.present && req.Via != "" {
 		f.via = model.ViaIDs(req.Via)
-	}
-	f.chain, f.chainLen = model.ChainOf(req)
-	if req.Partitions.Set() { // an explicit list, empty or not; the facts keep it non-nil, and nil stays NULL
-		f.partitions = append([]string{}, req.Partitions.IDs()...)
 	}
 	if cr.Held && slices.Contains(TokenKinds, cr.Kind) {
 		f.token = cr.Kind
@@ -162,15 +154,6 @@ func (f Facts) env(res model.Resource) condition.Env {
 		}
 	}
 	set(actor, "id", f.actor)
-	actor["chain"] = f.chain // known for every request: [] with no actor, a list that matches nothing
-	if f.present {
-		actor["chain_len"] = int64(f.chainLen) // NULL with no actor: every comparison on the chain of nobody is unknown, and the row denies
-	}
-	request["z0_bound_set"] = f.bound != "" // known: false for a request core bound to no partition
-	set(request, "z0_bound", f.bound)
-	if f.partitions != nil { // a list the caller did not give is NULL, never an empty one: the partition row is then undetermined and refuses
-		request["z0_partitions"] = f.partitions
-	}
 	if f.present { // the chain of a present actor is known; direct is an allow list: an empty chain AND the token of a person's login (a run, the trigger's pre-read and a request with no kind have an empty chain too and are not direct)
 		actor["direct"], actor["via"] = len(f.via) == 0 && slices.Contains(loginKinds, f.token), f.via
 	}
@@ -202,11 +185,10 @@ func (f Facts) env(res model.Resource) condition.Env {
 		"old":             {Fields: FieldsOf(res), Rec: f.old},
 		"new":             {Fields: FieldsOf(res), Rec: f.new},
 		"actor": {Rec: actor, Fields: []condition.Field{field("id", "string"), field("present", "bool"), field("direct", "bool"), field("via", "[]string"),
-			field("writer", "string"), field("writer_via", "string"), field("chain_len", "int"), field("chain", "[]"+model.Types[model.Ref].Name)}},
+			field("writer", "string"), field("writer_via", "string")}},
 		"request": {Rec: request, Fields: []condition.Field{field("action", "string"), field("kind", "string"), field("anonymous", "bool"), field("internal", "bool"),
 			field("handler", "string"), field(handlerRef, "string"), field("token", "string"), field("at", "time"), field("scopes", "[]string"),
-			field("writers", "[]string"), field("amr", "[]string"), field("auth_age", "int"), field("z0_bound", model.Types[model.Ref].Name), field("z0_bound_set", "bool"),
-			field("z0_partitions", "[]"+model.Types[model.Ref].Name)}},
+			field("writers", "[]string"), field("amr", "[]string"), field("auth_age", "int")}},
 	}}
 }
 
@@ -245,10 +227,6 @@ func (t Table) Eval(cat App, rd model.Reader, req model.Request, cr Credential, 
 	res := cat.Resources[t.Resource]
 	if req.At.IsZero() { // as the compiled rule does
 		return Verdict{}, ErrNoInstant
-	}
-	t, err := cat.withPartition(res, t) // the reference judges the generated row too
-	if err != nil {
-		return Verdict{}, err
 	}
 	f := FactsOf(req, cr)
 	var in []condition.Input
@@ -381,23 +359,6 @@ func onStored(rd model.Reader, resource, id string) func(model.Cond) (bool, erro
 	return func(f model.Cond) (bool, error) {
 		rows, err := rd.List(resource, 1, f, model.CondEq("id", id))
 		return len(rows) > 0, err
-	}
-}
-
-// onRecord says whether the record in hand (a create's) meets a condition, in memory. A condition that reads the store (an aggregate, an
-// Exists) has no transaction here: it says nothing, so the row stays undecided, never admitted.
-func onRecord(r model.Resource, rec model.Record) func(model.Cond) (bool, error) {
-	return func(c model.Cond) (in bool, err error) {
-		defer func() {
-			if recover() != nil {
-				in, err = false, nil
-			}
-		}()
-		fs, err := r.Scope([]model.Cond{c})
-		if err != nil {
-			return false, nil
-		}
-		return model.Matches(nil, fs, rec)
 	}
 }
 

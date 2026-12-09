@@ -89,23 +89,6 @@ func (decisionApproval) Indexes() []Index {
 // coreSchemas are the schema types core declares for every app, after the app's own.
 var coreSchemas = []Interface{decision{}, decisionVersion{}, decisionApproval{}, flow{}, flowVersion{}, flowRun{}, flowStep{}, flowWait{}}
 
-// The partition marks of the core schemas are unexported methods (like partials), so no app can set or change one: the definition tables
-// belong to no partition, and the tables of the runs are partitioned by the stamp the engine writes once into their column partition_id.
-func (decision) partition() model.Partition { return model.Partition{Kind: model.PartitionGlobal} }
-func (decisionVersion) partition() model.Partition {
-	return model.Partition{Kind: model.PartitionGlobal}
-}
-func (decisionApproval) partition() model.Partition {
-	return model.Partition{Kind: model.PartitionGlobal}
-}
-func (flow) partition() model.Partition        { return model.Partition{Kind: model.PartitionGlobal} }
-func (flowVersion) partition() model.Partition { return model.Partition{Kind: model.PartitionGlobal} }
-func (flowRun) partition() model.Partition     { return stampMark }
-func (flowStep) partition() model.Partition    { return stampMark }
-func (flowWait) partition() model.Partition    { return stampMark }
-
-var stampMark = model.Partition{Kind: model.PartitionStamp, Field: "partition_id"}
-
 // WithDecisionTables wires what core does not yet do itself of the decision tables (Experimental): at start,
 // while the app has never had a decision, the first tables of the three decision resources for the actor ids owners (empty ids are
 // dropped) and those of [WithSeed]; `policy force-activate -reason TEXT seed`, which puts the same tables back; and scopes no operation names, which a $request.scopes cell may then test (one word of at most 255 bytes).
@@ -186,11 +169,7 @@ func (c *config) judged(rs []model.Resource) []model.Resource {
 			return Allowed(ctx, req, p)
 		},
 	}
-	opts := c.decisions
-	if c.partitioning != nil { // the judge adds the partition row to the plan of every partitioned resource
-		opts.Entitlement = &c.partitioning.ent.e
-	}
-	j := dec.New(rs, core, opts)
+	j := dec.New(rs, core, c.decisions)
 	c.judge = j
 	if dec.Assembled != nil {
 		dec.Assembled(j)
@@ -199,25 +178,8 @@ func (c *config) judged(rs []model.Resource) []model.Resource {
 		c.flow.ops = fl.NewOps(rs)
 	}
 	out := fl.Hooks(j.Hooks(rs), core.Allowed, readAsRun, flowWaitTimeout.Get)
-	root := "" // the root of the partitioning: the target of the root edge of the entitlement
-	if ent := opts.Entitlement; ent != nil {
-		for _, r := range out {
-			if f, ok := r.Member(ent.Root); ok && r.Name == ent.Resource {
-				root = f.Target
-			}
-		}
-	}
 	for i := range out {
 		out[i].Policy = j.Rules(out[i].Name)
-		if ent := opts.Entitlement; ent != nil {
-			out[i].Partition.Judged = out[i].Partition.Kind == model.PartitionPath || out[i].Name == root // the judge adds its partition row to these
-			if f, ok := out[i].Member(ent.Root); ok && out[i].Name == ent.Resource {
-				out[i].Partition.RootEdge = f.Name // the one reference the engine checks for existence alone
-				if u, ok := out[i].Member(ent.User); ok {
-					out[i].Partition.UserEdge = u.Name // the user the list of partitions is read for: the declared one, never a guess
-				}
-			}
-		}
 	}
 	return out
 }

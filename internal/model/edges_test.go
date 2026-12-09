@@ -4,7 +4,6 @@
 package model
 
 import (
-	"reflect"
 	"strings"
 	"testing"
 )
@@ -19,13 +18,13 @@ func edgeFixture() []Resource {
 func TestLinkFillsTheOtherEnd(t *testing.T) {
 	rs := edgeFixture()
 	got := Link(rs)
-	if want := (Inbound{"orders", "order", "orders", "customer_id", false}); len(got[0].Inbound) != 1 || got[0].Inbound[0] != want {
+	if want := (Inbound{"orders", "order", "orders", "customer_id"}); len(got[0].Inbound) != 1 || got[0].Inbound[0] != want {
 		t.Errorf("the inbound edges of customer: %v", got[0].Inbound)
 	}
 	if rs[0].Inbound != nil || len(Link(got)[0].Inbound) != 1 {
 		t.Error("Link changed its input, or is not the same when run again")
 	}
-	if tabs := Tables(rs); len(tabs[1].ForeignKeys) != 1 || !reflect.DeepEqual(tabs[1].ForeignKeys[0], ForeignKey{Name: "orders_customer_id_fkey", Columns: []string{"customer_id"}, RefTable: "customers", RefColumns: []string{"id"}}) {
+	if tabs := Tables(rs); len(tabs[1].ForeignKeys) != 1 || tabs[1].ForeignKeys[0] != (ForeignKey{Name: "orders_customer_id_fkey", Column: "customer_id", RefTable: "customers"}) {
 		t.Errorf("the foreign keys of orders: %v", tabs[1].ForeignKeys)
 	}
 }

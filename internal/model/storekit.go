@@ -39,10 +39,6 @@ type Index struct {
 	// Ops is the operator class of the index's one column, "" for the default: text_pattern_ops lets a btree answer LIKE 'prefix%'
 	// whatever the collation of the database.
 	Ops string
-	// Key says the unique index is the target of a composite foreign key (partition column, id): it holds every row, deleted ones too,
-	// because PostgreSQL accepts no partial index as the target of a key. It is a kind of its own: no 409 names it, and a start check
-	// that wants the live predicate of a unique index does not apply to it.
-	Key bool
 }
 
 // Partial is an index over the rows that satisfy a predicate. Where is the predicate as PostgreSQL prints it, Holds the same predicate on
@@ -69,50 +65,31 @@ type Table struct {
 	Checks []string
 }
 
-// ForeignKey says that Columns hold the key RefColumns of a row of RefTable: the id alone, or for an edge between two partitioned
-// resources the partition column and the id, so the database itself refuses a record that names a parent of another partition. It is
-// the second line of defence: the engine checks a reference first and answers a client; a violation of the key means the law was broken.
+// ForeignKey says that Column holds the id of a row of RefTable. It is the second line of defence: the engine checks a
+// reference first and answers a client; a violation of the key means the law was broken.
 type ForeignKey struct {
-	Name       string
-	Columns    []string
-	RefTable   string
-	RefColumns []string
-	Cascade    bool // ON DELETE CASCADE instead of NO ACTION
+	Name, Column, RefTable string
+	Cascade                bool // ON DELETE CASCADE instead of NO ACTION
 }
 
-// Tables is the Table of each resource of rs that is not Unstored, with the foreign keys of its Ref fields. An edge from a partitioned
-// resource to another partitioned resource has the composite key (partition column, edge column) over (partition column, id), which
-// replaces the plain key on the edge column (it implies it); the target gets the Key index that PostgreSQL needs for it, and only then.
-// An edge to the root, which has no partition column, keeps its plain key.
+// Tables is the Table of each resource of rs that is not Unstored, with the foreign keys of its Ref fields.
 func Tables(rs []Resource) []Table {
-	plural, column := map[string]string{}, map[string]string{}
+	plural := map[string]string{}
 	for _, r := range rs {
-		plural[r.Name], column[r.Name] = r.Plural, r.PartitionColumn()
+		plural[r.Name] = r.Plural
 	}
 	rs = slices.DeleteFunc(slices.Clone(rs), func(r Resource) bool { return r.Unstored })
 	out := make([]Table, len(rs))
-	at := map[string]int{}
-	keyed := map[string]bool{}
 	for i, r := range rs {
-		out[i], at[r.Name] = r.Table(), i
+		out[i] = r.Table()
 		for _, f := range r.Fields {
 			ref := plural[f.Target] // "" for a field that names no resource
 			if f.Type == File {
 				ref = FilesTable.Name
 			}
 			if ref != "" && (f.Type == Ref || f.Type == File) {
-				fk := ForeignKey{Name: indexName(r.Plural + "_" + f.Name + "_fkey"), Columns: []string{f.Name}, RefTable: ref, RefColumns: []string{"id"}}
-				if col := column[r.Name]; f.Type == Ref && col != "" && column[f.Target] == col {
-					fk.Columns, fk.RefColumns = []string{col, f.Name}, []string{col, "id"}
-					keyed[f.Target] = true
-				}
-				out[i].ForeignKeys = append(out[i].ForeignKeys, fk)
+				out[i].ForeignKeys = append(out[i].ForeignKeys, ForeignKey{Name: indexName(r.Plural + "_" + f.Name + "_fkey"), Column: f.Name, RefTable: ref})
 			}
-		}
-	}
-	for _, r := range rs {
-		if col := column[r.Name]; keyed[r.Name] {
-			out[at[r.Name]].Indexes = append(out[at[r.Name]].Indexes, Index{Name: indexName(r.Plural + "_" + col + "_id_key"), Columns: []string{col, "id"}, Unique: true, Key: true})
 		}
 	}
 	return out
@@ -164,8 +141,7 @@ func columnType(f Field) string {
 // its columns and "_idx", or for a unique index the table, the field and "_key"
 // (as PostgreSQL would name them), cut and hashed to 63 bytes.
 //
-// ponytail: a list with include_deleted does not use these indexes, but for a list of several partitions (below); add partial indexes for
-// it when such a list is slow in a service.
+// ponytail: a list with include_deleted does not use these indexes; add partial indexes for it when such a list is slow in a service.
 func (r Resource) Table() Table {
 	t := Table{Name: r.Plural, Columns: r.Columns(), PrimaryKey: []string{"id"}}
 	for _, u := range r.UniqueIndexes() {
@@ -195,22 +171,6 @@ func (r Resource) Table() Table {
 		}
 		if f.Type == Ref && f.Target == r.Name { // a walk down and the depth check of a write read deleted rows too: a full index
 			t.Indexes = append(t.Indexes, Index{Name: indexName(r.Plural + "_" + f.Name + "_idx"), Columns: []string{f.Name}})
-		}
-	}
-	if col := r.PartitionColumn(); col != "" { // a list of several partitions reads each one by its own index, in every order a list has
-		sorts := []string{"created_at", "updated_at"}
-		for _, f := range r.Fields {
-			if f.Sort {
-				sorts = append(sorts, f.Name)
-			}
-		}
-		for _, s := range sorts {
-			if !slices.ContainsFunc(t.Indexes, func(i Index) bool { return slices.Equal(i.Columns, []string{col, s, "id"}) }) {
-				index(col, s, "id")
-			}
-			// the deleted rows of a partition, by the same order: a list of several partitions with include_deleted reads the live and the
-			// deleted rows of each partition by its own index (the deleted rows are few, so the index is small)
-			t.Indexes = append(t.Indexes, Index{Name: indexName(r.Plural + "_" + col + "_" + s + "_id_deleted_idx"), Columns: []string{col, s, "id"}, Where: "(deleted_at IS NOT NULL)"})
 		}
 	}
 	for _, p := range r.Plain {
@@ -373,16 +333,9 @@ func (r Resource) columnsOf(names []string) []string {
 	return cols
 }
 
-// UniqueIndexes are the unique constraints of r. On a partitioned resource each starts with the partition column, so a value is unique
-// within a partition (two companies may each have an invoice number 1) and never across them (a clash would tell a company that another
-// holds the value).
 func (r Resource) UniqueIndexes() []UniqueIndex {
 	var out []UniqueIndex
-	part := r.PartitionColumn()
 	add := func(u UniqueIndex) {
-		if part != "" && !slices.Contains(u.Columns, part) {
-			u.Columns = slices.Insert(slices.Clone(u.Columns), 0, part)
-		}
 		same := func(o UniqueIndex) bool { // the same constraint in another order of its members
 			return slices.Equal(slices.Sorted(slices.Values(o.Columns)), slices.Sorted(slices.Values(u.Columns))) && o.Where == u.Where && o.Deferred == u.Deferred
 		}

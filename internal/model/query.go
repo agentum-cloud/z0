@@ -33,9 +33,6 @@ type Where struct {
 	// Fold, of a Prefix, is the Fold the Value was made with: the memory store folds the stored value with it. PostgreSQL reads the column
 	// <Field>_fold, which was written with the same Fold, and ignores it. It is no part of a cursor's digest.
 	Fold TextFold
-	// Array, of an In or a NotIn, says the list is the list of the request (the partitions it may enter): a Store binds it as ONE array
-	// parameter and MaxIn does not bound it. It holds no NULL.
-	Array bool
 }
 
 // Cmp is the comparison of a Where. Cmps is its one table: a Store, the filter parameters and OpenAPI all read it, so a

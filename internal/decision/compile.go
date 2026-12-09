@@ -4,7 +4,6 @@
 package decision
 
 import (
-	"bytes"
 	"fmt"
 	"slices"
 	"sort"
@@ -22,31 +21,21 @@ type Plan struct {
 	cat    App
 	rows   []planRow
 	Closed string // why the resource answers Deny to every request
-
-	readsList bool // a row or an input names $request.z0_partitions: the generated row, an aggregate guard, or the author's own atom
 }
 
 // planRow is a row as parsed once: its condition (none: every request) and the inputs of its table.
 type planRow struct {
-	key       string
-	then      Then
-	when      *condition.Node
-	inputs    []condition.Input
-	generated bool // the row the compiler added ([App.withPartition]), not one of the table's
+	key    string
+	then   Then
+	when   *condition.Node
+	inputs []condition.Input
 }
 
 // Compile turns the checked table t of res into its plan, once. A table core cannot parse gives a CLOSED plan, which the judge denies.
 // It reads no head and no store; Compile of the same table and catalogue is the same plan.
 func Compile(cat App, res model.Resource, t Table) *Plan {
 	p := &Plan{res: res, cat: cat}
-	t, err := cat.withPartition(res, t) // the generated row of a partitioned resource, after the table's own
-	if err == nil {
-		err = p.parse(t)
-	}
-	for i := range p.rows { // the generated rows are named by the judge; a table's own are not
-		p.rows[i].generated = p.rows[i].key == PartitionRow
-	}
-	if err != nil {
+	if err := p.parse(t); err != nil {
 		p.Closed = res.Name + ": " + err.Error()
 	}
 	return p
@@ -176,20 +165,11 @@ func (p *Plan) worstRows(action string) (as, ds []match, err error) {
 	env.Worst = true
 	env.Slots["request"] = condition.Slot{Fields: env.Slots["request"].Fields, Rec: map[string]any{"action": action}}
 	env.Slots["actor"] = condition.Slot{Fields: env.Slots["actor"].Fields}
-	// the generated row is bound for the request that reads the most of it: an agent for another account (the meet of a chain of two), bound
-	// to a partition. Every other request leaves out some of what that one reads, never adds to it
-	const some = "00000000-0000-4000-8000-000000000001"
-	most := Facts{action: action, kind: string(model.KindAgent), actor: some, present: true, chain: []string{some}, chainLen: 2, bound: some}.env(p.res)
-	most.Worst = true
 	for i := range p.rows {
 		r := &p.rows[i]
 		m := match{row: r, always: r.when == nil}
 		if r.when != nil {
-			at := env
-			if r.generated {
-				at = most
-			}
-			if m.f, err = p.bind(at, r); err != nil {
+			if m.f, err = p.bind(env, r); err != nil {
 				return nil, nil, err
 			}
 			v, constant := model.ConstOf(m.f)
@@ -373,9 +353,7 @@ func (p *Plan) parse(t Table) error {
 			return err
 		}
 	}
-	p.readsList = bytes.Contains(t.Inputs, []byte(listRef))
 	for _, r := range t.Rows {
-		p.readsList = p.readsList || bytes.Contains(r.When, []byte(listRef))
 		row := planRow{key: r.Key, then: r.Then, inputs: inputs}
 		if r.When != nil {
 			c, err := parseWhen(r.When)
@@ -394,7 +372,7 @@ func (p *Plan) parse(t Table) error {
 func (p *Plan) known(f Facts, atom condition.Node) (v model.Tri, ok bool) {
 	env := f.env(p.res)
 	slot, name, _ := strings.Cut(strings.TrimPrefix(atom.Field, "$"), ".")
-	if !strings.HasPrefix(atom.Field, "$") || slot != "actor" && (slot != "request" || !slices.Contains([]string{"action", "kind", "anonymous", "internal", "handler", "token", "z0_bound", "z0_bound_set"}, name)) {
+	if !strings.HasPrefix(atom.Field, "$") || slot != "actor" && (slot != "request" || !slices.Contains([]string{"action", "kind", "anonymous", "internal", "handler", "token"}, name)) {
 		return model.TriUnknown, false
 	}
 	for _, x := range atom.Vals {

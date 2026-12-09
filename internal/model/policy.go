@@ -67,28 +67,7 @@ type Request struct {
 	// Handler is "" exactly when Internal is false.
 	Internal bool
 	Handler  string
-	// Partitions are the partitions this request may enter, the meet of the actor's chain (ChainOf) with the bound, which the judge reads as
-	// $request.z0_partitions: made by the engine for every rule it asks of a resource the judge partitions, and by nothing a caller can
-	// call (see PartitionList). A request that carries no list is judged by the generated partition row as one that may enter nothing.
-	Partitions PartitionList
 }
-
-// PartitionList is the list of partitions of a Request: the roots the request may enter, and whether there is a list at all. Its members are
-// not exported and NewPartitionList is internal, so a caller of z0 can read a list a request carries and cannot make one: no value of this
-// type but the zero one (no list: the generated partition row refuses) exists outside z0.
-type PartitionList struct {
-	ids []string
-	set bool
-}
-
-// NewPartitionList is the list ids; set false is no list, set true with no ids a list that holds nothing.
-func NewPartitionList(ids []string, set bool) PartitionList { return PartitionList{ids: ids, set: set} }
-
-// IDs are the roots of the list, nil for none.
-func (l PartitionList) IDs() []string { return l.ids }
-
-// Set says there is a list (empty or not): false for a request made by a caller that gave none.
-func (l PartitionList) Set() bool { return l.set }
 
 // Cond is one condition of a scope, as a rule states it: a field and the value (or values) it must have, or a node of the
 // tree (Any, All, Exists) with its own conditions. Its members are not exported, so it can be made only by the Cond functions;
@@ -99,7 +78,6 @@ type Cond struct {
 	op    Cmp
 	vals  []any
 	subs  []Cond // a node's conditions
-	array bool   // the list of an In or a NotIn is the list of the request: bound as one array, not bounded by MaxIn
 }
 
 // CondEq is the condition field = v.
@@ -120,16 +98,6 @@ func CondAll(cs ...Cond) Cond { return Cond{op: All, subs: slices.Clone(cs)} }
 // CondNotIn is the condition that field is none of vs; with a NULL among them it is never TRUE.
 func CondNotIn(field string, vs ...any) Cond {
 	return Cond{field: field, op: NotIn, vals: slices.Clone(vs)}
-}
-
-// CondInArray and CondNotInArray are CondIn and CondNotIn of the list of the request (the partitions it may enter): one to any number of
-// values with no NULL, which a Store binds as one array parameter, so no MaxIn bounds it.
-func CondInArray(field string, vs []any) Cond {
-	return Cond{field: field, op: In, vals: slices.Clone(vs), array: true}
-}
-
-func CondNotInArray(field string, vs []any) Cond {
-	return Cond{field: field, op: NotIn, vals: slices.Clone(vs), array: true}
 }
 
 // CondTri is the constant condition t: an All of none (TRUE), an Any of none (FALSE) or the Null node.
@@ -569,7 +537,7 @@ func (r Resource) scope(conds []Cond, depth int, size *scopeSize) ([]Where, erro
 		}
 		base, _ := c.op.Base()
 		list := Cmps[base].List
-		if list && (len(c.vals) == 0 && depth == 0 || len(c.vals) > MaxIn && !c.array) { // inside a tree an empty In is FALSE, as in the Lean law; at the top it is a mistake of the caller
+		if list && (len(c.vals) == 0 && depth == 0 || len(c.vals) > MaxIn) { // inside a tree an empty In is FALSE, as in the Lean law; at the top it is a mistake of the caller
 			return nil, fmt.Errorf("the scope asks %s.%s to be in a list of %d values: one to %d", r.Name, c.field, len(c.vals), MaxIn)
 		}
 		vals := make([]any, len(c.vals))
@@ -580,7 +548,7 @@ func (r Resource) scope(conds []Cond, depth int, size *scopeSize) ([]Where, erro
 			}
 			vals[i] = x
 		}
-		f := Where{Field: c.field, Type: t, Cmp: c.op, Array: c.array && list}
+		f := Where{Field: c.field, Type: t, Cmp: c.op}
 		if list {
 			f.Value = vals
 		} else {
@@ -888,24 +856,6 @@ func WithAsker(ctx context.Context, a Asker) context.Context {
 func AskerFrom(ctx context.Context) Asker {
 	a, _ := ctx.Value(askerKey{}).(Asker)
 	return a
-}
-
-type partitionsKey struct{}
-
-// A PartitionLoader reads the list of the partitions req may enter ([Request.Partitions]) in the transaction of the request, once for the
-// attempt. The engine puts one in the context of a rule it asks of a resource the partition row does not judge; the judge calls it only
-// when the plan it evaluates reads the list (an aggregate over a partitioned resource), so a request that reads none reads no list.
-type PartitionLoader func(req Request) (list []string, set bool, err error)
-
-// WithPartitionLoader returns a context that carries l.
-func WithPartitionLoader(ctx context.Context, l PartitionLoader) context.Context {
-	return context.WithValue(ctx, partitionsKey{}, l)
-}
-
-// PartitionLoaderFrom returns the PartitionLoader ctx carries, nil for a context that carries none.
-func PartitionLoaderFrom(ctx context.Context) PartitionLoader {
-	l, _ := ctx.Value(partitionsKey{}).(PartitionLoader)
-	return l
 }
 
 type getterKey struct{}

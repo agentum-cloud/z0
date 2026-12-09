@@ -226,26 +226,6 @@ func (j *Judge) run(ctx context.Context, rd model.Reader, q model.Request, ev *E
 		ev.undetermined(rowDefault, vid)
 		return nil
 	}
-	// the table the judge runs holds the generated partition row, which reads the list of the request; the caller of an evaluate has no list
-	// of the record's resource to give, so a table that holds the row stays undetermined. The aggregates of a table read the list of the
-	// asker (the engine reads it for the evaluate): a value table's are guarded as a permission table's.
-	generated := false
-	if resource != "" {
-		rows := len(t.Rows)
-		t.Table, err = cat.withPartition(cat.Resources[resource], t.Table)
-		generated = len(t.Rows) > rows
-	} else {
-		t.Table, _, err = cat.guardValueTable(t.Table)
-	}
-	if err != nil {
-		slog.Warn("evaluate: the partition of the resources the table reads is not readable", "decision", Str(ev.decision, "name"), "version_id", vid, "error", err)
-		ev.undetermined(rowDefault, vid)
-		return nil
-	}
-	if generated {
-		ev.undetermined(rowDefault, vid)
-		return nil
-	}
 	e := &Evaluator{cat: cat, t: t, res: model.Resource{Name: "value table"}, anchor: "decision_version", req: q, cr: j.CredentialFrom(ctx)}
 	if resource != "" {
 		e.res, e.anchor = cat.Resources[resource], resource

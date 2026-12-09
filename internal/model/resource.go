@@ -64,8 +64,6 @@ type Resource struct {
 	// Immutable says a record of the resource is never changed once created: it may be deleted, but the catalogue has no update,
 	// patch or restore row, so no route (a request answers 405), no OpenAPI path, no control and no /mcp reach for them.
 	Immutable bool
-	// Partition is what the resource declares of its partition (see Partition); the zero value declares nothing.
-	Partition Partition
 
 	vocab *vocab // set by Link: see Vocabulary
 }
@@ -81,13 +79,8 @@ type Unique struct {
 }
 
 // Inbound is a Ref field of another resource that names this one: the record of From, in its field Field, holds this record's id.
-// Name is the name of the link back (the Inverse of the field, else the plural of From); Plural is that plural. Partition says the field
-// is From's partition column: the root has no link and no list for it (the catalogue's partitioning member says it once), yet the
-// probes of a delete still read it.
-type Inbound struct {
-	Name, From, Plural, Field string
-	Partition                 bool
-}
+// Name is the name of the link back (the Inverse of the field, else the plural of From); Plural is that plural.
+type Inbound struct{ Name, From, Plural, Field string }
 
 // reserved are the names of links every record has.
 var reserved = []string{"self", "collection"}
@@ -108,8 +101,8 @@ func Link(rs []Resource) []Resource {
 	}
 	for _, r := range rs {
 		for _, f := range r.Fields {
-			if i, ok := at[f.Target]; ok && f.Type == Ref && !r.Unstored { // an Unstored resource has no table to link back to
-				out[i].Inbound = append(out[i].Inbound, Inbound{cmpOr(f.Inverse, r.Plural), r.Name, r.Plural, f.Name, r.PartitionColumn() == f.Name})
+			if i, ok := at[f.Target]; ok && f.Type == Ref {
+				out[i].Inbound = append(out[i].Inbound, Inbound{cmpOr(f.Inverse, r.Plural), r.Name, r.Plural, f.Name})
 			}
 		}
 	}
@@ -482,9 +475,6 @@ func unstoredProblems(rs []Resource) (ps []*Problem) {
 		for _, f := range u.Fields {
 			switch f.Type {
 			case Ref:
-				if u.Partition.Kind == PartitionPath && f.Name == u.Partition.Path { // the column z0 adds: the id of the root, no edge
-					continue
-				}
 				what = append(what, "edge "+EdgeName(f))
 			case File:
 				what = append(what, "file "+f.Name)

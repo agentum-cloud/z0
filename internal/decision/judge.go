@@ -35,9 +35,6 @@ type App struct {
 	Resources    map[string]model.Resource
 	Scopes       []string
 	LoginMethods []string // the closed domain of $request.amr; none declared: an open string (core names no method of a login)
-	// Entitlement is the entitlement of the app's partitioning ([model.Entitlement]); nil when the app has none. The plan of a table of a
-	// partitioned resource holds the generated row ([App.withPartition]).
-	Entitlement *model.Entitlement
 }
 
 // AppOf is the App of the resources rs and the module's scopes.
@@ -74,7 +71,6 @@ type Options struct {
 	Seed         [][]byte // the documents of WithSeed, in the order given
 	Scopes       []string
 	LoginMethods []string
-	Entitlement  *model.Entitlement // the entitlement of WithPartitioning; nil: the app does not partition its data
 }
 
 // judge is core's judge of every resource: the version in force of the permission table of a resource, read in the transaction of the
@@ -96,7 +92,7 @@ type Judge struct {
 // New is the judge of the resources rs of an app.
 func New(rs []model.Resource, core Core, o Options) *Judge {
 	cat := AppOf(rs, o.Scopes...)
-	cat.LoginMethods, cat.Entitlement = o.LoginMethods, o.Entitlement
+	cat.LoginMethods = o.LoginMethods
 	return &Judge{cat: cat, core: core, owners: o.Owners, seed: o.Seed}
 }
 
@@ -150,13 +146,6 @@ func (j *Judge) Rules(resource string) model.Rule {
 			return model.Deny(), err
 		case p == nil || p.Closed != "": // no table in force: closed
 			return model.Undecided(model.Deny()), nil
-		}
-		if load := model.PartitionLoaderFrom(ctx); load != nil && p.readsList && !req.Partitions.Set() { // the list, for a plan that reads it
-			ps, set, lerr := load(req)
-			if lerr != nil {
-				return model.Deny(), lerr
-			}
-			req.Partitions = model.NewPartitionList(ps, set)
 		}
 		return p.answer(rd, in, req, j.CredentialFrom(ctx), model.WritesAsked(ctx) && req.Op == model.OpPatch)
 	}
@@ -279,11 +268,8 @@ func (p *Plan) answer(rd model.Reader, in source, req model.Request, cr Credenti
 		}
 	}
 	var holds func(model.Cond) (bool, error)
-	switch {
-	case id != "":
+	if id != "" {
 		holds = onStored(rd, req.Resource, id)
-	case req.Op == model.OpCreate && req.New != nil: // a create has no stored record: the record in hand is judged, so the re-ask of a step-up is told the partition row holds for it
-		holds = onRecord(p.res, req.New)
 	}
 	return p.refuse(in, req, cr, holds)
 }
