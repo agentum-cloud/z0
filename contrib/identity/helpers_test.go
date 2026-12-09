@@ -27,27 +27,74 @@ import (
 // recorder is a pgx tracer that keeps the SQL of every statement, in order.
 type recorder struct {
 	mu  sync.Mutex
-	sql []string
+	sql []recorded
+}
+
+// recorded is one statement and the connection it ran on.
+type recorded struct {
+	conn *pgx.Conn
+	sql  string
 }
 
 // actorLiteral is the hex of the actor the engine's transaction start sets as a text literal (set_config('z0.actor', ...)): one request's own id,
 // so it is masked, and the statements of two requests of different actors are compared by their shape.
 var actorLiteral = regexp.MustCompile(`decode\('[0-9a-f]*', 'hex'\)`)
 
-func (r *recorder) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
+func (r *recorder) TraceQueryStart(ctx context.Context, c *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
 	r.mu.Lock()
-	r.sql = append(r.sql, actorLiteral.ReplaceAllString(d.SQL, `decode('<actor>', 'hex')`))
+	r.sql = append(r.sql, recorded{c, actorLiteral.ReplaceAllString(d.SQL, `decode('<actor>', 'hex')`)})
 	r.mu.Unlock()
 	return ctx
 }
 func (r *recorder) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
+// take returns the recorded statements in order and forgets them, without the transactions of the outbox runner (a background claim or
+// settle that runs on its own connection and falls between the statements of a request under load): a transaction, from its begin to the next
+// begin on the same connection, whose statements are all on "z0_outbox" or a bare begin, commit or rollback.
 func (r *recorder) take() []string {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	s := r.sql
+	all := r.sql
 	r.sql = nil
+	r.mu.Unlock()
+	drop := make([]bool, len(all))
+	open := map[*pgx.Conn][]int{} // the indexes of each connection's current transaction
+	flush := func(c *pgx.Conn) {
+		outbox, other := false, false
+		for _, i := range open[c] {
+			switch s := all[i].sql; {
+			case strings.Contains(s, `"z0_outbox"`):
+				outbox = true
+			case !isTxControl(s):
+				other = true
+			}
+		}
+		for _, i := range open[c] {
+			drop[i] = outbox && !other
+		}
+		delete(open, c)
+	}
+	for i, x := range all {
+		if isTxControl(x.sql) && strings.HasPrefix(strings.ToLower(x.sql), "begin") {
+			flush(x.conn)
+		}
+		open[x.conn] = append(open[x.conn], i)
+	}
+	for c := range open {
+		flush(c)
+	}
+	var s []string
+	for i, x := range all {
+		if !drop[i] {
+			s = append(s, x.sql)
+		}
+	}
 	return s
+}
+
+// isTxControl is a bare begin, commit or rollback (the engine's own "BEGIN ...; SELECT set_config(...)" has a second statement and is not).
+func isTxControl(s string) bool {
+	l := strings.ToLower(strings.TrimSpace(s))
+	return !strings.Contains(l, ";") && (strings.HasPrefix(l, "begin") || l == "commit" || l == "rollback")
 }
 
 func adminURL() string {
