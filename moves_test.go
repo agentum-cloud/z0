@@ -264,7 +264,7 @@ func TestBadMovesAreRefusedAtStart(t *testing.T) {
 		"the name is one of the operations":  {Act("patch").Sets("s", "b").From("a")},
 		"the name is used by another action": {Act("proceed").Sets("s", "b").From("a"), Act("proceed").Sets("s", "a").From("b")},
 		"is also the edge of another action": {Act("x").Sets("s", "b").From("a"), Act("y").Sets("s", "b").From("a")},
-		"a move that goes nowhere":           {Act("x").Sets("s", "a").From("a")},
+		"an action that goes nowhere":        {Act("x").Sets("s", "a").From("a")},
 		"is not a value of the Enum":         {Act("x").Sets("s", "zzz").From("a")},
 		"is no Enum field":                   {Act("x").Sets("n", "b").From("a")},
 		"needs From":                         {Act("x").Sets("s", "b")},

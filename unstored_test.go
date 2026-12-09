@@ -96,7 +96,7 @@ func TestUnstoredHasNoTableNoRouteNoPath(t *testing.T) {
 	}
 }
 
-// Kiosk is Unstored but declares what needs a table or a route: an edge, a file, Writers and a move.
+// Kiosk is Unstored but declares what needs a table or a route: an edge, a file, Writers and an action.
 type Kiosk struct{ Schema }
 
 func (Kiosk) Fields() []Field {
@@ -121,7 +121,7 @@ func TestUnstoredRefusesWhatNeedsATable(t *testing.T) {
 	if err == nil || strings.Count(err.Error(), "Unstored") != 1 {
 		t.Fatalf("a kiosk: %v", err)
 	}
-	for _, s := range []string{"edge mailing", "file doc", "Writers", "move close"} {
+	for _, s := range []string{"edge mailing", "file doc", "Writers", "action close"} {
 		if !strings.Contains(err.Error(), s) {
 			t.Errorf("the fault does not name %s: %v", s, err)
 		}
