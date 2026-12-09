@@ -333,6 +333,34 @@ func TestAHandlersApiAndItsDoKeepTheirStamps(t *testing.T) {
 	}
 }
 
+// G14 one_name_two_paths: for ONE name with a Func and a handle, a row on the kind service admits the write-back (kind service) and refuses
+// the Do of AsHandler (kind unknown); a row on $request.handler = the name admits both.
+func TestOneNameTwoPathsAKindRowAdmitsTheWriteBackOnly(t *testing.T) {
+	h, opt := WithHandler(Handler{Name: "z0_mod", Func: (&sink{}).handle})
+	a, _ := modApp(t, opt)
+	ctx := a.Context(t.Context())
+	post := func(resource string) int {
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/"+resource, strings.NewReader(`{"body":"x"}`))
+		req.Host = "localhost"
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		handlerAPI(a.h, "z0_mod").ServeHTTP(w, req)
+		return w.Code
+	}
+	if code := post("mod_bares"); code != http.StatusCreated {
+		t.Errorf("a kind-service row and the write-back: %d, want 201", code)
+	}
+	if err := Do(ctx, AsHandler(h), create("mod_bare", map[string]any{"body": "x"})); !errors.Is(err, ErrForbidden) {
+		t.Errorf("a kind-service row and the Do: %v, want ErrForbidden", err)
+	}
+	if code := post("mod_roweds"); code != http.StatusCreated {
+		t.Errorf("a $request.handler row and the write-back: %d, want 201", code)
+	}
+	if err := Do(ctx, AsHandler(h), create("mod_rowed", map[string]any{"body": "x"})); err != nil {
+		t.Errorf("a $request.handler row and the Do: %v", err)
+	}
+}
+
 // AsHandler's request has Internal, Handler = the name, no actor, the kind unknown and no created_by, the outbox row
 // carries the handler; a row on the kind service refuses it, a row on the handler admits it, a service key does not match that row; no row
 // at all refuses it as undetermined, a deny row as a plain refusal, both logged with the module; a handle the app did not issue cannot act.
