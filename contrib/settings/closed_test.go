@@ -20,8 +20,9 @@ import (
 // The module has no rule of its own: with no policy the settings are closed over every road, a token with every scope included, so that
 // who may read, propose, confirm or reveal is only ever the rows of a policy.
 func TestWithNoPolicyTheSettingsAreClosed(t *testing.T) {
+	newPG(t)
 	app, err := z0.New([]z0.Interface{settings.Setting{}},
-		append(settings.Options(), z0.WithSettings(maxPage), z0.InMemory(), z0.WithAuth(aud, verifyAll, "https://idp.test"))...)
+		append(settings.Options(), z0.WithSettings(maxPage), z0.WithAuth(aud, verifyAll, "https://idp.test"))...)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -39,8 +39,9 @@ var maxPage = &z0.Setting[int]{Key: "shop.api.max_page", Default: 50, Min: 1, Ma
 
 func start(t *testing.T) (call func(method, path, body string) (int, string), get func() int) {
 	t.Helper()
+	newPG(t)
 	app, err := z0.New([]z0.Interface{settings.Setting{}},
-		append(testOptions(), z0.WithSettings(maxPage), z0.InMemory(), z0.WithAuth(aud, verifyAll, "https://idp.test"), z0.WithPublic(probe, "/probe"))...)
+		append(testOptions(), z0.WithSettings(maxPage), z0.WithAuth(aud, verifyAll, "https://idp.test"), z0.WithPublic(probe, "/probe"))...)
 	if err != nil {
 		t.Fatal(err)
 	}

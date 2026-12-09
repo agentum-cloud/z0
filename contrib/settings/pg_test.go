@@ -21,9 +21,15 @@ import (
 	"github.com/agentum-cloud/z0/contrib/settings"
 )
 
-// newPG makes a database of its own with the table of the overrides and points DATABASE_URL at it.
+// pgURL is the database newPG made last: while DATABASE_URL still names it, the test has its database and newPG is a no-op.
+var pgURL string
+
+// newPG makes a database of its own with the table of the overrides and points DATABASE_URL at it, once per test. With no PostgreSQL it fails.
 func newPG(t *testing.T) {
 	t.Helper()
+	if pgURL != "" && os.Getenv("DATABASE_URL") == pgURL {
+		return
+	}
 	admin := "postgres://z0:z0@127.0.0.1:5464/postgres?sslmode=disable"
 	if u := os.Getenv("Z0_TEST_PG"); u != "" {
 		admin = u
@@ -31,10 +37,7 @@ func newPG(t *testing.T) {
 	ctx := context.Background()
 	c, err := pgx.Connect(ctx, admin)
 	if err != nil {
-		if os.Getenv("Z0_REQUIRE_PG") != "" {
-			t.Fatalf("no PostgreSQL: %v", err)
-		}
-		t.Skipf("no PostgreSQL: %v", err)
+		t.Fatalf("no PostgreSQL: %v", err)
 	}
 	name := fmt.Sprintf("settings_%d", time.Now().UnixNano())
 	if _, err := c.Exec(ctx, "CREATE DATABASE "+name); err != nil {
@@ -55,8 +58,8 @@ func newPG(t *testing.T) {
 	if _, err := d.Exec(ctx, string(schema)); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("Z0_STORE", "")             //testhygiene:ok the apps of about 90 tests open this database by DATABASE_URL (release); WithPool when the package is next touched (docs/deferred.md)
-	t.Setenv("DATABASE_URL", u.String()) //testhygiene:ok as the line above
+	pgURL = u.String()
+	t.Setenv("DATABASE_URL", pgURL) //testhygiene:ok the apps of about 90 tests open this database by DATABASE_URL (release); WithPool when the package is next touched (docs/deferred.md)
 }
 
 // release is one App of a deployment: the bounds of its release for the live setting page, the restart setting fixed and rate.

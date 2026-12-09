@@ -80,8 +80,8 @@ type env struct {
 	heard *events
 }
 
-// stores are the two stores every test runs on.
-var stores = []string{"memory", "postgres"}
+// stores is the one store every test runs on (a one-element loop, tidied in phase 4).
+var stores = []string{"postgres"}
 
 func each(t *testing.T, f func(t *testing.T, e *env)) {
 	for _, store := range stores {
@@ -107,11 +107,7 @@ func newEnvWith(t *testing.T, store string, th ui.UITheme) *env {
 			Func: func(_ context.Context, _ http.Handler, ev z0.Event) error { heard.add(ev); return nil },
 		}),
 	)
-	if store == "memory" {
-		opts = append(opts, z0.InMemory())
-	} else {
-		newPG(t)
-	}
+	newPG(t)
 	app, err := z0.New([]z0.Interface{th, ui.UIAppearance{}}, opts...)
 	if err != nil {
 		t.Fatal(err)
@@ -123,9 +119,14 @@ func newEnvWith(t *testing.T, store string, th ui.UITheme) *env {
 }
 
 // newPG makes a database of its own with the tables z0 prints for the two resources (testdata/schema.sql: `ddl` of an app whose schemas
-// are ui.UITheme and ui.UIAppearance) and points DATABASE_URL at it.
-func newPG(t *testing.T) {
+// are ui.UITheme and ui.UIAppearance; testdata/menu_schema.sql adds the four rows of the menu tests) and points DATABASE_URL at it. With no
+// PostgreSQL it fails.
+func newPG(t *testing.T, schemaFile ...string) {
 	t.Helper()
+	file := "testdata/schema.sql"
+	if len(schemaFile) > 0 {
+		file = schemaFile[0]
+	}
 	admin := "postgres://z0:z0@127.0.0.1:5464/postgres?sslmode=disable"
 	if u := os.Getenv("Z0_TEST_PG"); u != "" {
 		admin = u
@@ -133,10 +134,7 @@ func newPG(t *testing.T) {
 	ctx := context.Background()
 	c, err := pgx.Connect(ctx, admin)
 	if err != nil {
-		if os.Getenv("Z0_REQUIRE_PG") != "" {
-			t.Fatalf("no PostgreSQL: %v", err)
-		}
-		t.Skipf("no PostgreSQL: %v", err)
+		t.Fatalf("no PostgreSQL: %v", err)
 	}
 	name := fmt.Sprintf("ui_%d", time.Now().UnixNano())
 	if _, err := c.Exec(ctx, "CREATE DATABASE "+name); err != nil {
@@ -150,15 +148,14 @@ func newPG(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = d.Close(ctx) }()
-	schema, err := os.ReadFile("testdata/schema.sql")
+	schema, err := os.ReadFile(file)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := d.Exec(ctx, string(schema)); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("Z0_STORE", "")             //testhygiene:ok the app opens this database by DATABASE_URL, as the other modules' tests do
-	t.Setenv("DATABASE_URL", u.String()) //testhygiene:ok as the line above
+	t.Setenv("DATABASE_URL", u.String()) //testhygiene:ok the app opens this database by DATABASE_URL, as the other modules' tests do
 }
 
 // call sends one request and returns the status, the body and the headers.

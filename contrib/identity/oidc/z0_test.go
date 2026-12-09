@@ -32,7 +32,7 @@ func appOf(t *testing.T, p *provider) *z0.App {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app, err := z0.New([]z0.Interface{Note{}}, z0.InMemory(), z0.WithAuth(resource, v, p.srv.URL),
+	app, err := z0.New([]z0.Interface{Note{}}, poolOption(t), z0.WithAuth(resource, v, p.srv.URL),
 		z0.WithDecisionTables(nil, "read", "write"), z0.WithSeed([]byte(noteSeed))) // scopes no operation names, so a row may test them
 	if err != nil {
 		t.Fatal(err)

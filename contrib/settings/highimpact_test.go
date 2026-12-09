@@ -75,9 +75,7 @@ func newHIOf(t *testing.T, schema z0.Interface, extra ...z0.Option) hi {
 // newHIWith is newHIOf over the options the module and its rules come with.
 func newHIWith(t *testing.T, schema z0.Interface, base []z0.Option, extra ...z0.Option) hi {
 	t.Helper()
-	if len(extra) == 0 {
-		extra = []z0.Option{z0.InMemory()}
-	}
+	newPG(t)
 	app, err := z0.New([]z0.Interface{schema}, append(append(base,
 		z0.WithSettings(rate, fixed, limit, marker), z0.WithAuth(aud, verifyHI, "https://idp.test"), z0.WithPublic(probeHI, "/probe")), extra...)...)
 	if err != nil {

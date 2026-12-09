@@ -65,7 +65,7 @@ func TestKindClaimReachesTheRule(t *testing.T) {
 	k := newKey(t, "k", "RS256")
 	p := newProvider(t, k)
 	v, _ := verifierOf(t, p, WithKindClaim("kind"))
-	app, err := z0.New([]z0.Interface{Verdict{}}, z0.InMemory(), z0.WithAuth(resource, v, p.srv.URL), z0.WithSeed([]byte(verdictSeed)))
+	app, err := z0.New([]z0.Interface{Verdict{}}, poolOption(t), z0.WithAuth(resource, v, p.srv.URL), z0.WithSeed([]byte(verdictSeed)))
 	if err != nil {
 		t.Fatal(err)
 	}
