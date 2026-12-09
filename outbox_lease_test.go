@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/outbox"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 type syncLog struct {
@@ -32,7 +32,7 @@ func TestTheLeaseWarningNamesTheHandler(t *testing.T) {
 	oldLog := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&lg, nil)))
 	defer slog.SetDefault(oldLog)
-	s := memstore.New()
+	s := testdb.NewStore(t)
 	var calls atomic.Int32
 	old := tuneOutbox.Load()
 	tune(func(r *outbox.Runner) { r.Lease, r.Poll = 200*time.Millisecond, 20*time.Millisecond })

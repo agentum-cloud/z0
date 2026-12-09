@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/outbox"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // fastOutbox makes the runners poll every 5 ms and a clock that jumps a day at each reading, so a back-off is over at once; it returns
@@ -84,7 +84,7 @@ func TestAttemptsOfAHandlerAreItsOwn(t *testing.T) {
 	hp.Attempts, h1.Attempts = 3, 1
 	idle := th("idle", nopHandler) // two runners, none of them called: every runner of a handler gets the handler's number
 	idle.Attempts, idle.Runners = 5, 2
-	s := memstore.New()
+	s := testdb.NewStore(t)
 	stop := startOutbox(s, nil, config{handlers: []Handler{hp, h1, hm, idle}}, nil)
 	defer stop()
 	id := enqueue(t, s, "pay", "one", "mail")
@@ -125,7 +125,7 @@ func TestRetryAtIsNotCountedAgainstAttempts(t *testing.T) {
 		return nil
 	})
 	h.Attempts = 2
-	s := memstore.New()
+	s := testdb.NewStore(t)
 	defer startOutbox(s, nil, config{handlers: []Handler{h}}, nil)()
 	id := enqueue(t, s, "waiter")
 	// the day-long clock also purges a delivered row at once, so "delivered" is a row that is delivered or already forgotten
@@ -149,7 +149,7 @@ func TestAFailureAfterAWaitCountsOnce(t *testing.T) {
 		return errors.New("down")
 	})
 	h.Attempts = 2
-	s := memstore.New()
+	s := testdb.NewStore(t)
 	defer startOutbox(s, nil, config{handlers: []Handler{h}}, nil)()
 	id := enqueue(t, s, "mixed")
 	until(t, "dead", func() bool { return row(t, s, id, "mixed").Status == model.MsgDead })

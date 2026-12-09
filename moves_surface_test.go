@@ -224,7 +224,7 @@ func pgStore(t *testing.T, schemas []Interface, opts ...Option) Option {
 // pgNew is New over pgStore of the same options.
 func pgNew(t *testing.T, schemas []Interface, opts ...Option) (*App, error) {
 	t.Helper()
-	return New(schemas, slices.Concat(opts, []Option{pgStore(t, schemas, opts...)})...) // a fresh slice: opts may be a test table's
+	return New(schemas, slices.Concat([]Option{pgStore(t, schemas, opts...)}, opts)...) // the store first: a test option reads the pool after it; a fresh slice
 }
 
 // pgStoreWith is pgStore over a pool that tune (when not nil) has changed before it opens, for a tracer.
@@ -236,6 +236,9 @@ func pgStoreWith(t *testing.T, tune func(*pgxpool.Config), schemas []Interface, 
 	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &out, &errs, schemas, opts...); code == 0 {
 		exec(t, u, out.String())
 	}
+	// the three timeouts z0 warns about when a role has none, so that a test that reads the start note reads core's own
+	exec(t, u, `DO $$ DECLARE s text; BEGIN FOREACH s IN ARRAY ARRAY['statement_timeout','idle_in_transaction_session_timeout','lock_timeout'] LOOP `+
+		`EXECUTE format('ALTER ROLE %I IN DATABASE %I SET %I = ''30s''', current_user, current_database(), s); END LOOP; END $$`)
 	cfg, err := pgxpool.ParseConfig(u)
 	if err != nil {
 		t.Fatal(err)
@@ -256,7 +259,7 @@ func pgStoreWith(t *testing.T, tune func(*pgxpool.Config), schemas []Interface, 
 func postgresAppWith(t *testing.T, tune func(*pgxpool.Config), schemas []Interface, opts ...Option) (*App, *httptest.Server) {
 	t.Helper()
 	opts = append(allowAllSeed(schemas), opts...)
-	a, err := New(schemas, append(opts, pgStoreWith(t, tune, schemas, opts...))...)
+	a, err := New(schemas, append([]Option{pgStoreWith(t, tune, schemas, opts...)}, opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}

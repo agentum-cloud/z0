@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // listening starts listen with h and returns the address and what listen returns; a request has read to arrive.
@@ -153,11 +153,11 @@ func TestAnAppEndsARequestAfterItsTimeout(t *testing.T) {
 // The purge forgets the keys older than its age and keeps the others.
 func TestPurgeKeysTick(t *testing.T) {
 	t.Parallel()
-	s := memstore.New()
+	s := testdb.NewStore(t)
 	now := time.Now()
 	save := func(key string, at time.Time) {
 		if err := s.Do(t.Context(), func(tx model.Tx) error {
-			return tx.SaveKey(model.KeyRecord{Key: key, Value: []byte("{}"), At: at}, at.Add(-time.Hour))
+			return tx.SaveKey(model.KeyRecord{Key: key, Value: []byte("{}"), At: at, Fingerprint: []byte("f")}, at.Add(-time.Hour))
 		}); err != nil {
 			t.Fatal(err)
 		}

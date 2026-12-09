@@ -67,7 +67,7 @@ func TestAnAppWithNoRuleStartsClosedAndSaysHowToOpenIt(t *testing.T) {
 func TestTheClosedNoteNamesWhatNoTableRules(t *testing.T) {
 	t.Parallel()
 	var e syncBuffer
-	a, err := newApp(context.Background(), resourcesOf(t, Alpha{}, Bare{}), envOf(), &e, newConfig([]Option{WithDecisionTables(nil)}))
+	a, err := newApp(context.Background(), resourcesOf(t, Alpha{}, Bare{}), envOf(), &e, newConfig([]Option{WithDecisionTables(nil), pgStore(t, []Interface{Alpha{}, Bare{}}, WithDecisionTables(nil))}))
 	if err != nil {
 		t.Fatal(err)
 	}

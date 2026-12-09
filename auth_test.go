@@ -529,7 +529,7 @@ func TestAuthWithAPolicyWarnsNothing(t *testing.T) {
 	var e syncBuffer
 	ok := func(context.Context, string) (Principal, error) { return Principal{}, nil }
 	a, err := newApp(context.Background(), resourcesOf(t, Memo{}), envOf(), &e,
-		newConfig(append([]Option{WithAuth(authRes, ok, "https://idp.example.com")}, allowAllSeed([]Interface{Memo{}})...)))
+		newConfig(append([]Option{WithAuth(authRes, ok, "https://idp.example.com"), pgStore(t, []Interface{Memo{}}, append([]Option{WithAuth(authRes, ok, "https://idp.example.com")}, allowAllSeed([]Interface{Memo{}})...)...)}, allowAllSeed([]Interface{Memo{}})...)))
 
 	if err != nil {
 		t.Fatal(err)

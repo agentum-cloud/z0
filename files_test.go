@@ -5,6 +5,8 @@ package z0
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -14,7 +16,6 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0/internal/mcp"
-	"github.com/agentum-cloud/z0/internal/memstore"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -30,15 +31,18 @@ type spyStorage struct {
 	puts atomic.Int32
 }
 
-func (s *spyStorage) Put(ctx context.Context, id string, r io.Reader) (int64, string, error) {
+// Put keeps nothing: the test reads the count only.
+func (s *spyStorage) Put(_ context.Context, _ string, r io.Reader) (int64, string, error) {
 	s.puts.Add(1)
-	return s.Storage.Put(ctx, id, r)
+	b, err := io.ReadAll(r)
+	sum := sha256.Sum256(b)
+	return int64(len(b)), hex.EncodeToString(sum[:]), err
 }
 
 // TestWithStorageKeepsTheBytesInTheStorageGiven: an upload by a person lands in the Storage of WithStorage, not in the default.
 func TestWithStorageKeepsTheBytesInTheStorageGiven(t *testing.T) {
 	t.Parallel()
-	spy := &spyStorage{Storage: memstore.NewFiles()}
+	spy := &spyStorage{}
 	v := func(context.Context, string) (Principal, error) {
 		return Principal{Actor: "ann", Audience: restAud}, nil
 	}

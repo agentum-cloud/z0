@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/migrate"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 var update = flag.Bool("update", false, "rewrite testdata golden files")
@@ -44,7 +44,7 @@ func handlerFor(t *testing.T, schemas []Interface, opts ...Option) http.Handler 
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, err := newHandler(rs, memstore.New(rs...), newConfig(opts))
+	h, err := newHandler(rs, testdb.NewStore(t, rs...), newConfig(opts))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -367,7 +367,7 @@ func TestEnumAndDefaultAreNFC(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, err := newHandler(rs, memstore.New(rs...), newConfig(nil))
+	h, err := newHandler(rs, testdb.NewStore(t, rs...), newConfig(nil))
 	if err != nil {
 		t.Fatal(err)
 	}

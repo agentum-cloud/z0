@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/outbox"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 func TestRunnersAndLeaseOfAHandlerAreChecked(t *testing.T) {
@@ -146,7 +146,7 @@ func TestOnlyOneRunnerOfTheAppPurges(t *testing.T) {
 	defer tuneOutbox.Store(old)
 	a, b := th("a", nil), th("b", nil)
 	a.Runners, b.Runners = 3, 2
-	stop := startOutbox(memstore.New(), http.NotFoundHandler(), config{handlers: []Handler{a, b}}, nil)
+	stop := startOutbox(testdb.NewStore(t), http.NotFoundHandler(), config{handlers: []Handler{a, b}}, nil)
 	stop()
 	if all.Load() != 5 || purging.Load() != 1 {
 		t.Errorf("%d runners, %d of them purge: want 5 and 1", all.Load(), purging.Load())
@@ -160,7 +160,7 @@ func TestRetryAtThatIsNotInTheFutureWaitsAPoll(t *testing.T) {
 	tune(func(r *outbox.Runner) { r.Poll = 50 * time.Millisecond })
 	defer tuneOutbox.Store(old)
 	var calls atomic.Int32
-	s := memstore.New()
+	s := testdb.NewStore(t)
 	stop := startOutbox(s, nil, config{handlers: []Handler{{Name: "zero", Func: func(context.Context, http.Handler, Event) error {
 		calls.Add(1)
 		return RetryAt(time.Time{})
@@ -186,7 +186,7 @@ func TestTheLeaseOfAHandlerReachesItsRunners(t *testing.T) {
 	defer tuneOutbox.Store(old)
 	slow, plain := th("slow", nil), th("plain", nil)
 	slow.Lease = 90 * time.Second
-	startOutbox(memstore.New(), http.NotFoundHandler(), config{handlers: []Handler{slow, plain}}, nil)()
+	startOutbox(testdb.NewStore(t), http.NotFoundHandler(), config{handlers: []Handler{slow, plain}}, nil)()
 	if got["slow"] != 90*time.Second || got["plain"] != outbox.Lease {
 		t.Errorf("leases %v, want slow 90s and plain %v", got, outbox.Lease)
 	}
@@ -198,7 +198,7 @@ func TestCloseWaitsForEveryRunnerOfAHandler(t *testing.T) {
 	in, release := make(chan struct{}, 3), make(chan struct{})
 	h := th("many", func(context.Context, http.Handler, Event) error { in <- struct{}{}; <-release; return nil })
 	h.Runners = 3
-	s := memstore.New()
+	s := testdb.NewStore(t)
 	stop := startOutbox(s, nil, config{handlers: []Handler{h}}, nil)
 	if err := s.Do(t.Context(), func(tx model.Tx) error {
 		for range 3 {

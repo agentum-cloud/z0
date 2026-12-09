@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/rest"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // docs/stability.md: SIGINT and SIGTERM make Run drain and exit 0. The test starts its own binary as the app (Run reads the process
@@ -75,10 +75,10 @@ func TestTheKeysAreForgottenOnlyAfterADay(t *testing.T) {
 	if rest.KeyTTL < 24*time.Hour {
 		t.Errorf("a key lives %v, the promise is 24 hours", rest.KeyTTL)
 	}
-	st := memstore.New()
+	st := testdb.NewStore(t)
 	inside := time.Now().Add(-rest.KeyTTL + time.Minute)
 	if err := st.Do(t.Context(), func(tx model.Tx) error {
-		return tx.SaveKey(model.KeyRecord{Key: "inside", At: inside}, time.Time{})
+		return tx.SaveKey(model.KeyRecord{Key: "inside", Value: []byte("{}"), At: inside, Fingerprint: []byte("f")}, time.Time{})
 	}); err != nil {
 		t.Fatal(err)
 	}

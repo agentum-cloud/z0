@@ -528,7 +528,7 @@ func newPagesWith(t *testing.T, v Verifier) *pageFix {
 	opts := append([]Option{WithAuth(authRes, v, "https://idp.example.com"), WithPublic(http.NotFoundHandler(), "/login"),
 		WithPages("/app", pages, Session{Cookie: sidCookie, Verify: v, Login: "/login"})},
 		allowAllSeed([]Interface{Order{}})...)
-	a, err := newApp(context.Background(), resourcesOf(t, Order{}), envOf(), io.Discard, newConfig(opts))
+	a, err := newApp(context.Background(), resourcesOf(t, Order{}), envOf(), io.Discard, newConfig(append(opts, pgStore(t, []Interface{Order{}}, opts...))))
 	if err != nil {
 		t.Fatal(err)
 	}
