@@ -102,10 +102,10 @@ type Kiosk struct{ Schema }
 func (Kiosk) Fields() []Field {
 	return []Field{File("doc").MaxSize(1024).Accept("text/plain"), Enum("state").Values("a", "b").Default("a")}
 }
-func (Kiosk) Edges() []Edge  { return []Edge{To("mailing", Mailing{})} }
-func (Kiosk) Unstored() bool { return true }
-func (Kiosk) Writers() bool  { return true }
-func (Kiosk) Moves() []Move  { return []Move{MoveTo("close", "state", "b").From("a")} }
+func (Kiosk) Edges() []Edge     { return []Edge{To("mailing", Mailing{})} }
+func (Kiosk) Unstored() bool    { return true }
+func (Kiosk) Writers() bool     { return true }
+func (Kiosk) Actions() []Action { return []Action{Act("close").Sets("state", "b").From("a")} }
 
 // Stay has an edge to the Unstored Lobby, which has no table to refer to.
 type Stay struct{ Schema }

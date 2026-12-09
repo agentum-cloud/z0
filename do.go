@@ -232,9 +232,9 @@ func (t Tx) Restore(resource, id string) (map[string]any, error) {
 	return t.answer(resource, "restore", out, err)
 }
 
-// Move makes the declared move of resource on the record id, with body for its inputs, as a client's POST of the move does (the Hook, the
-// rule and the Strict check see that move by name).
-func (t Tx) Move(resource, id, move string, body map[string]any) (map[string]any, error) {
-	out, err := t.d.Move(resource, id, move, body)
-	return t.answer(resource, "move "+move, out, err)
+// Action makes the declared action of resource on the record id, with body for its inputs, as a client's POST of the action does (the Hook, the
+// rule and the Strict check see that action by name).
+func (t Tx) Action(resource, id, action string, body map[string]any) (map[string]any, error) {
+	out, err := t.d.Move(resource, id, action, body)
+	return t.answer(resource, "action "+action, out, err)
 }

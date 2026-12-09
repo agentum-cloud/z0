@@ -55,8 +55,8 @@ func (Refund) Fields() []z0.Field {
 		z0.Enum("status").Values("pending", "approved").Default("pending").Strict().Filter()}
 }
 func (Refund) Edges() []z0.Edge { return []z0.Edge{z0.To("department", Department{})} }
-func (Refund) Moves() []z0.Move {
-	return []z0.Move{z0.MoveTo("approve", "status", "approved").From("pending")}
+func (Refund) Actions() []z0.Action {
+	return []z0.Action{z0.Act("approve").Sets("status", "approved").From("pending")}
 }
 
 func (RefundApproval) Fields() []z0.Field { return []z0.Field{z0.Int("amount").Min(1)} }

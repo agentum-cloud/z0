@@ -38,11 +38,11 @@ func runProbeAgrees(t *testing.T, mk func(t *testing.T, rs []model.Resource) mod
 		}
 		switch kind {
 		case "patchonly": // a move is a patch
-			if req.Move != "" && req.Op != model.OpPatch {
+			if req.Action != "" && req.Op != model.OpPatch {
 				return model.Deny(), nil
 			}
 		case "edit": // a plain edit must set the note to "ok"; a move alone is let through
-			if req.Move == "" {
+			if req.Action == "" {
 				return model.Allow(model.CondEq("note", "ok")), nil
 			}
 		case "newdeny": // the record the write leaves must not be in the list

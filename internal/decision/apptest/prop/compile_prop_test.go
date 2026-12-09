@@ -193,7 +193,7 @@ func writesAgree(w *apptest.World, rng *rand.Rand, ed decision.Table, tally *wri
 				nw = nil
 			}
 			maps.Copy(nw, set)
-			req := z0.Request{Resource: "item", Op: op, Move: move, Actor: tok, Kind: kinds[tok], At: time.Now(), Old: old, New: nw, Writers: it.writers}
+			req := z0.Request{Resource: "item", Op: op, Action: move, Actor: tok, Kind: kinds[tok], At: time.Now(), Old: old, New: nw, Writers: it.writers}
 			want := true
 			for _, rec := range []map[string]any{old, nw} {
 				if rec == nil {

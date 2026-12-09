@@ -29,7 +29,7 @@ func TestAnEventIsACloudEvent(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 12, 4, 9, 30, 0, 5000, time.FixedZone("", 7*3600))
 	full := Event{ID: "i", Resource: "refund_request", RecordID: "r", Op: OpPatch, Version: 2, Actor: "ann", At: at,
-		Move: "approve", RequestID: "q", InternalBy: "h", Tags: []string{"b", "a", "b"}, Attempt: 3}
+		Action: "approve", RequestID: "q", InternalBy: "h", Tags: []string{"b", "a", "b"}, Attempt: 3}
 	want := map[string]any{"specversion": "1.0", "id": "i", "source": "/refund_request", "type": "refund_request.approve",
 		"subject": "r", "time": "2026-12-04T02:30:00.000005Z", "data": map[string]any{"version": 2.0, "actor": "ann",
 			"move": "approve", "request_id": "q", "internal_by": "h", "tags": []any{"b", "a", "b"}}}

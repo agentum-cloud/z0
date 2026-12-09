@@ -91,7 +91,7 @@ func OpRead(ctx context.Context, tx model.Tx, r model.Resource, q model.ReadOp, 
 	}
 	rd := &reader{tx: tx, peers: r.Peers}
 	req := request(ctx, r, model.OpPatch)
-	req.Move = q.Name
+	req.Action = q.Name
 	in, err := admits(ctx, rd, r, req, old, old)
 	if err == nil && !in {
 		err = &model.Refusal{Resource: r.Name}

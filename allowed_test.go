@@ -564,7 +564,7 @@ func TestAllowedRefusesWhatNoRealRequestIs(t *testing.T) {
 		"list with a new":          {q(OpList, nil, rec), false},
 		"get with a new":           {q(OpGet, rec, rec), false},
 		"delete with a new":        {q(OpDelete, rec, rec), false},
-		"a move on a create":       {Request{Resource: "verdict", Op: OpCreate, New: rec, Move: "m"}, false},
+		"a move on a create":       {Request{Resource: "verdict", Op: OpCreate, New: rec, Action: "m"}, false},
 		"deleted ones on a delete": {Request{Resource: "verdict", Op: OpDelete, Old: rec, IncludeDeleted: true}, false},
 		"writers on a create":      {Request{Resource: "verdict", Op: OpCreate, New: rec, Writers: []Author{{Actor: "a"}}}, false},
 		"writers on a list":        {Request{Resource: "verdict", Op: OpList, Writers: []Author{{Actor: "a"}}}, false},

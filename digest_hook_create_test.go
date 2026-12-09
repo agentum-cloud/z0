@@ -46,10 +46,10 @@ func (ActHookKey) Hook() Hook {
 		hookMode.Lock()
 		mode, shared := hookMode.mode, hookMode.shared
 		hookMode.Unlock()
-		activate := req.Op == OpPatch && req.Move == "activate"
+		activate := req.Op == OpPatch && req.Action == "activate"
 		switch w := WriterFrom(ctx); {
 		case mode == "count": // a new row on every call
-			_, err := w.Create("count_row", map[string]any{"n": fmt.Sprint(req.Op, "/", req.Move)})
+			_, err := w.Create("count_row", map[string]any{"n": fmt.Sprint(req.Op, "/", req.Action)})
 			return err
 		case mode == "same": // the same row on every call
 			return w.Patch("count_row", shared, map[string]any{"n": string(req.Op)})
@@ -138,7 +138,7 @@ func (ActImmKey) Hook() Hook {
 	return func(_ context.Context, req Request, rec map[string]any) error {
 		hookMode.Lock()
 		defer hookMode.Unlock()
-		if hookMode.mode == "label" && req.Move == "activate" {
+		if hookMode.mode == "label" && req.Action == "activate" {
 			rec["label"] = "changed-by-activate"
 		}
 		return nil
@@ -148,12 +148,12 @@ func (ActImmKey) Hook() Hook {
 func (ActMoveKey) Fields() []Field {
 	return []Field{String("name"), Enum("status").Values("pending", "active", "revoked").Default("pending").Strict(), String("token").Digest("p_"), String("hint").HintOf("token", 6)}
 }
-func (ActMoveKey) Moves() []Move { return StatusKey{}.Moves() }
+func (ActMoveKey) Actions() []Action { return StatusKey{}.Actions() }
 func (ActMoveKey) Hook() Hook {
 	return func(_ context.Context, req Request, rec map[string]any) error {
 		hookMode.Lock()
 		defer hookMode.Unlock()
-		if req.Move != "activate" {
+		if req.Action != "activate" {
 			return nil
 		}
 		switch hookMode.mode {

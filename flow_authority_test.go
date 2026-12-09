@@ -39,10 +39,10 @@ func (Chargeback) Fields() []Field {
 	}
 }
 
-func (Chargeback) Moves() []Move {
-	ms := []Move{MoveTo("approve", "status", "approved").From("new")}
+func (Chargeback) Actions() []Action {
+	ms := []Action{Act("approve").Sets("status", "approved").From("new")}
 	if !chargebackNoPay {
-		ms = append(ms, MoveTo("pay", "status", "paid").From("approved"))
+		ms = append(ms, Act("pay").Sets("status", "paid").From("approved"))
 	}
 	return ms
 }
@@ -51,7 +51,7 @@ func (Chargeback) Hook() Hook {
 	return func(_ context.Context, req Request, rec map[string]any) error {
 		switch {
 		case req.Op == OpDelete || req.Op == OpRestore:
-		case req.Move == "approve":
+		case req.Action == "approve":
 			rec["approved_kind"] = string(req.Kind)
 		case req.Old == nil && rec["approved_kind"] != nil, req.Old != nil && rec["approved_kind"] != req.Old["approved_kind"]:
 			return errors.New("approved_kind is written by the approval alone")

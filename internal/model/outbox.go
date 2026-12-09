@@ -49,7 +49,7 @@ type Event struct {
 	Version    int64     // the record's version after the write
 	Actor      string    // who wrote ("" when no actor)
 	At         time.Time // when the write committed (created_at)
-	Move       string    // the name of the declared move the write was, "" for none; stored in the column action
+	Action     string    // the name of the declared move the write was, "" for none; stored in the column action
 	RequestID  string    // the id of the request that made the write ("" when none was set)
 	InternalBy string    // the Name of the handler whose api made the write (Request.Handler), "" for any other write; stored in the column internal_by
 	Tags       []string  // what the handler's Match said of the write when it was made, in order, duplicates kept; nil when none or no Match
@@ -58,7 +58,7 @@ type Event struct {
 
 // Type is the CloudEvents type: the resource and the move the write was, else its operation. It names one pair: a resource
 // name has no ".", and no move may take the name of an Op (ReservedMoves).
-func (e Event) Type() string { return e.Resource + "." + cmp.Or(e.Move, string(e.Op)) }
+func (e Event) Type() string { return e.Resource + "." + cmp.Or(e.Action, string(e.Op)) }
 
 // UnmarshalJSON refuses: the default decoder would match "id" to ID and fill nothing else, with no error.
 func (*Event) UnmarshalJSON([]byte) error {
@@ -87,7 +87,7 @@ func (e Event) MarshalJSON() ([]byte, error) {
 		Time        time.Time `json:"time,omitzero"`
 		Data        data      `json:"data"`
 	}{"1.0", e.ID, "/" + e.Resource, e.Type(), e.RecordID, e.At.UTC(),
-		data{e.Version, e.Actor, e.Move, e.RequestID, e.InternalBy, e.Tags}})
+		data{e.Version, e.Actor, e.Action, e.RequestID, e.InternalBy, e.Tags}})
 }
 
 // Message is one row of the outbox: what a write did (the Event, written by the engine), never the record's data, and the

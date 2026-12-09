@@ -19,11 +19,11 @@ func (Shipment) Fields() []Field {
 	}
 }
 
-func (Shipment) Moves() []Move {
-	return []Move{
-		MoveTo("pay", "status", "paid").From("new"),
-		MoveTo("ship", "status", "shipped").From("paid"),
-		MoveTo("cancel", "status", "cancelled").From("new", "paid"),
+func (Shipment) Actions() []Action {
+	return []Action{
+		Act("pay").Sets("status", "paid").From("new"),
+		Act("ship").Sets("status", "shipped").From("paid"),
+		Act("cancel").Sets("status", "cancelled").From("new", "paid"),
 	}
 }
 
@@ -104,16 +104,16 @@ func TestABatchJudgesStrictMovesInOrder(t *testing.T) {
 type StrictWrong struct{ Schema }
 
 var strictWrong []Field
-var strictWrongMoves []Move
+var strictWrongMoves []Action
 
-func (StrictWrong) Fields() []Field { return strictWrong }
-func (StrictWrong) Moves() []Move   { return strictWrongMoves }
+func (StrictWrong) Fields() []Field   { return strictWrong }
+func (StrictWrong) Actions() []Action { return strictWrongMoves }
 
 func TestAStrictFieldIsRefusedAtStartWithoutItsParts(t *testing.T) {
-	to := []Move{MoveTo("proceed", "s", "b").From("a")}
+	to := []Action{Act("proceed").Sets("s", "b").From("a")}
 	for want, tc := range map[string]struct {
 		f  Field
-		ms []Move
+		ms []Action
 	}{
 		"needs a Default":                {Enum("s").Values("a", "b").Strict(), to},
 		"no move changes it":             {Enum("s").Values("a", "b").Default("a").Strict(), nil},

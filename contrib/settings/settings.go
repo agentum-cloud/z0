@@ -48,10 +48,10 @@ func (Setting) Fields() []z0.Field {
 }
 
 // Moves are the two ends of a pending proposal: confirm (it applies) and reject (it goes).
-func (Setting) Moves() []z0.Move {
-	return []z0.Move{
-		z0.MoveTo("confirm", "proposal", "none").From("set", "reset").HighImpact(),
-		z0.MoveTo("reject", "proposal", "rejected").From("set", "reset"),
+func (Setting) Actions() []z0.Action {
+	return []z0.Action{
+		z0.Act("confirm").Sets("proposal", "none").From("set", "reset").HighImpact(),
+		z0.Act("reject").Sets("proposal", "rejected").From("set", "reset"),
 	}
 }
 

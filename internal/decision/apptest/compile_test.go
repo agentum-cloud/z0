@@ -187,7 +187,7 @@ func TestCompileTheWritersCellIsJudgedInGoOnWritesOnly(t *testing.T) {
 		t.Fatal(HealthOf(c))
 	}
 	pay := func(actor, via string, writers ...z0.Author) z0.Request {
-		return z0.Request{Resource: "order", Op: z0.OpUpdate, Move: "pay", Actor: actor, Via: via, Kind: z0.KindPerson, Writers: writers}
+		return z0.Request{Resource: "order", Op: z0.OpUpdate, Action: "pay", Actor: actor, Via: via, Kind: z0.KindPerson, Writers: writers}
 	}
 	for name, r := range map[string]z0.Request{
 		"the requester wrote it":        pay("mona", "", z0.Author{Actor: "mona"}),
@@ -195,7 +195,7 @@ func TestCompileTheWritersCellIsJudgedInGoOnWritesOnly(t *testing.T) {
 		"a writer made it through bob":  pay("mona", "", z0.Author{Actor: "clara", Via: "mona"}),
 		"a run's write through a chain": pay("mona", "", z0.Author{Actor: "flow", Via: "bot\x1emona"}), // the chain of a run: the agent and the person it acted for
 		"no recorded writer":            pay("mona", ""),
-		"no requester":                  {Resource: "order", Op: z0.OpUpdate, Move: "pay", Writers: []z0.Author{{Actor: "clara"}}},
+		"no requester":                  {Resource: "order", Op: z0.OpUpdate, Action: "pay", Writers: []z0.Author{{Actor: "clara"}}},
 	} {
 		a, err := onTable(d).Eval(cat, nil, r, decision.Credential{}, nil)
 		_, tr, err2 := onPlan(c).Decide(r, decision.Credential{})

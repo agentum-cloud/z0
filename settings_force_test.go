@@ -45,13 +45,13 @@ func TestAHandlerHearsTheForceMove(t *testing.T) {
 	}
 	defer a.Close()
 	es := s.ops(t, "create")
-	if es[0].Move != "force" || es[0].Resource != "ovr" || es[0].Actor != "" || es[0].RecordID == "" || es[0].Version != 1 || es[0].RequestID == "" || s.actor {
+	if es[0].Action != "force" || es[0].Resource != "ovr" || es[0].Actor != "" || es[0].RecordID == "" || es[0].Version != 1 || es[0].RequestID == "" || s.actor {
 		t.Errorf("the event of force: %+v actor %t", es[0], s.actor)
 	}
 	if code, _, errs := do2(t, envOf("DATABASE_URL", u), schemas, opts, "settings", "force", "-reason", "again", "t.api.max_page", "11"); code != 0 {
 		t.Fatalf("a second force: %d %q", code, errs)
 	}
-	if es := s.ops(t, "create", "update"); es[1].Move != "force" || es[1].Version != 2 || es[1].RecordID != es[0].RecordID {
+	if es := s.ops(t, "create", "update"); es[1].Action != "force" || es[1].Version != 2 || es[1].RecordID != es[0].RecordID {
 		t.Errorf("the second event: %+v", es[1])
 	}
 }

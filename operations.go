@@ -66,7 +66,7 @@ type Operation struct {
 	From       []string `json:"from,omitempty"`       // of a move: the values of its field it starts from, empty for a move from any value
 	To         string   `json:"to,omitempty"`         // of a move: the value it ends in, "" when the body chooses it
 	Input      []string `json:"input,omitempty"`      // of a move: the fields its body may set
-	MoveField  string   `json:"move_field,omitempty"` // of a move: the Enum field it changes
+	Sets       string   `json:"move_field,omitempty"` // of a move: the Enum field it changes
 	Idempotent bool     `json:"idempotent"`           // takes an Idempotency-Key
 	IfMatch    bool     `json:"if_match"`             // takes an If-Match
 	Errors     []string `json:"errors"`               // the codes of the problem documents it can answer, sorted
@@ -153,7 +153,7 @@ func publicOperation(r *model.Resource, path string, o model.Operation, n rest.N
 		op.Resource, op.Group, op.Description = r.Name, r.Name, r.Comment
 	}
 	if o.Move != nil {
-		op.Input, op.MoveField = slices.Clone(o.Move.Input), o.Move.Field
+		op.Input, op.Sets = slices.Clone(o.Move.Input), o.Move.Field
 		if o.Move.Comment != "" {
 			op.Description = o.Move.Comment
 		}

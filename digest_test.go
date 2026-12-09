@@ -337,7 +337,7 @@ func (DigestHooked) Hook() Hook {
 	return func(_ context.Context, req Request, rec map[string]any) error {
 		if req.Op == OpPatch {
 			vaultSeen.Lock()
-			vaultSeen.moves = append(vaultSeen.moves, req.Move)
+			vaultSeen.moves = append(vaultSeen.moves, req.Action)
 			vaultSeen.patchSeen = append(vaultSeen.patchSeen, rec["token"], rec["hint"])
 			force := vaultForce
 			vaultForce = nil
@@ -726,10 +726,10 @@ func (ActivateNester) Hook() Hook {
 			return nil
 		}
 		nest.Lock()
-		nest.moves["activate_nester"] = append(nest.moves["activate_nester"], req.Move)
+		nest.moves["activate_nester"] = append(nest.moves["activate_nester"], req.Action)
 		sibling, note := nest.sibling, nest.note
 		nest.Unlock()
-		if req.Move != "activate" {
+		if req.Action != "activate" {
 			return nil
 		}
 		w := WriterFrom(ctx)
@@ -747,7 +747,7 @@ func (NoteTarget) Hook() Hook {
 	return func(_ context.Context, req Request, _ map[string]any) error {
 		if req.Op == OpPatch {
 			nest.Lock()
-			nest.moves["note_target"] = append(nest.moves["note_target"], req.Move)
+			nest.moves["note_target"] = append(nest.moves["note_target"], req.Action)
 			nest.Unlock()
 		}
 		return nil
@@ -818,7 +818,7 @@ func TestNoMatchOrEventHoldsADigest(t *testing.T) {
 				t.Errorf("the Match was given the digest or the value: %v", r.New)
 			}
 		}
-		if got := seen.all(); len(got) != 2 || got[0].Move != "" || got[1].Move != "activate" { // a person's create is the create and the activate: two events
+		if got := seen.all(); len(got) != 2 || got[0].Action != "" || got[1].Action != "activate" { // a person's create is the create and the activate: two events
 			t.Errorf("the Match ran %d times, want the create and the activate", len(got))
 		}
 	})

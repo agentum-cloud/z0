@@ -14,8 +14,8 @@ func (Quote) Fields() []z0.Field {
 		z0.Enum("status").Values("draft", "submitted", "approved").Default("draft").Strict().Filter(),
 	}
 }
-func (Quote) Moves() []z0.Move {
-	return []z0.Move{z0.MoveTo("submit", "status", "submitted").From("draft"), z0.MoveTo("approve", "status", "approved").From("submitted")}
+func (Quote) Actions() []z0.Action {
+	return []z0.Action{z0.Act("submit").Sets("status", "submitted").From("draft"), z0.Act("approve").Sets("status", "approved").From("submitted")}
 }
 
 // QuoteApproval is one person's approval of a quote.
@@ -33,8 +33,8 @@ func (Requisition) Fields() []z0.Field {
 		z0.Enum("status").Values("draft", "approved").Default("draft").Strict().Filter(),
 	}
 }
-func (Requisition) Moves() []z0.Move {
-	return []z0.Move{z0.MoveTo("approve", "status", "approved").From("draft")}
+func (Requisition) Actions() []z0.Action {
+	return []z0.Action{z0.Act("approve").Sets("status", "approved").From("draft")}
 }
 
 // PurchaseOrder is the order of a requisition.
@@ -57,8 +57,8 @@ type VendorBill struct{ z0.Schema }
 func (VendorBill) Fields() []z0.Field {
 	return []z0.Field{z0.Int("amount"), z0.Enum("status").Values("new", "approved").Default("new").Strict().Filter()}
 }
-func (VendorBill) Moves() []z0.Move {
-	return []z0.Move{z0.MoveTo("approve", "status", "approved").From("new")}
+func (VendorBill) Actions() []z0.Action {
+	return []z0.Action{z0.Act("approve").Sets("status", "approved").From("new")}
 }
 func (VendorBill) Edges() []z0.Edge { return []z0.Edge{z0.To("purchase_order", PurchaseOrder{})} }
 
@@ -84,8 +84,8 @@ func (Ticket) Fields() []z0.Field {
 		z0.Enum("status").Values("new", "replied", "escalated").Default("new").Strict().Filter(),
 	}
 }
-func (Ticket) Moves() []z0.Move {
-	return []z0.Move{z0.MoveTo("reply", "status", "replied").From("new"), z0.MoveTo("escalate", "status", "escalated").From("new")}
+func (Ticket) Actions() []z0.Action {
+	return []z0.Action{z0.Act("reply").Sets("status", "replied").From("new"), z0.Act("escalate").Sets("status", "escalated").From("new")}
 }
 
 // AgentTask is what an agent proposes for a ticket; a person accepts it (scenario 18).
@@ -97,8 +97,8 @@ func (AgentTask) Fields() []z0.Field {
 		z0.Enum("status").Values("open", "proposed", "accepted").Default("open").Strict().Filter(),
 	}
 }
-func (AgentTask) Moves() []z0.Move {
-	return []z0.Move{z0.MoveTo("propose", "status", "proposed").From("open"), z0.MoveTo("accept", "status", "accepted").From("proposed")}
+func (AgentTask) Actions() []z0.Action {
+	return []z0.Action{z0.Act("propose").Sets("status", "proposed").From("open"), z0.Act("accept").Sets("status", "accepted").From("proposed")}
 }
 func (AgentTask) Edges() []z0.Edge { return []z0.Edge{z0.To("ticket", Ticket{})} }
 
@@ -111,8 +111,8 @@ func (Lead) Fields() []z0.Field {
 		z0.Enum("status").Values("new", "contacted").Default("new").Strict().Filter(),
 	}
 }
-func (Lead) Moves() []z0.Move {
-	return []z0.Move{z0.MoveTo("contact", "status", "contacted").From("new")}
+func (Lead) Actions() []z0.Action {
+	return []z0.Action{z0.Act("contact").Sets("status", "contacted").From("new")}
 }
 
 // EmailSend is a mail to a lead.
@@ -130,8 +130,8 @@ func (AccessRequest) Fields() []z0.Field {
 		z0.Enum("status").Values("new", "approved").Default("new").Strict().Filter(),
 	}
 }
-func (AccessRequest) Moves() []z0.Move {
-	return []z0.Move{z0.MoveTo("approve", "status", "approved").From("new")}
+func (AccessRequest) Actions() []z0.Action {
+	return []z0.Action{z0.Act("approve").Sets("status", "approved").From("new")}
 }
 
 // Membership is the access of a member to a team; it is revoked by a move.
@@ -143,8 +143,8 @@ func (Membership) Fields() []z0.Field {
 		z0.Enum("status").Values("active", "revoked").Default("active").Strict().Filter(),
 	}
 }
-func (Membership) Moves() []z0.Move {
-	return []z0.Move{z0.MoveTo("revoke", "status", "revoked").From("active")}
+func (Membership) Actions() []z0.Action {
+	return []z0.Action{z0.Act("revoke").Sets("status", "revoked").From("active")}
 }
 
 // GroupMember puts a user in a group; a group may need a second factor to make a vault entry (scenario 16).
@@ -168,8 +168,8 @@ func (PaymentProposal) Fields() []z0.Field {
 		z0.Enum("status").Values("pending", "approved").Default("pending").Strict().Filter(),
 	}
 }
-func (PaymentProposal) Moves() []z0.Move {
-	return []z0.Move{z0.MoveTo("approve", "status", "approved").From("pending")}
+func (PaymentProposal) Actions() []z0.Action {
+	return []z0.Action{z0.Act("approve").Sets("status", "approved").From("pending")}
 }
 
 // Payment is a payment to a vendor, made by a person, by an agent within its envelope, or by the flow of an approved proposal.
@@ -195,8 +195,8 @@ type OutboundMessage struct{ z0.Schema }
 func (OutboundMessage) Fields() []z0.Field {
 	return []z0.Field{z0.String("recipient").MaxLen(100), z0.Enum("status").Values("draft", "sent").Default("draft").Strict().Filter()}
 }
-func (OutboundMessage) Moves() []z0.Move {
-	return []z0.Move{z0.MoveTo("send", "status", "sent").From("draft")}
+func (OutboundMessage) Actions() []z0.Action {
+	return []z0.Action{z0.Act("send").Sets("status", "sent").From("draft")}
 }
 
 // Notification tells a sponsor of a message.

@@ -45,11 +45,11 @@ func (flowVersion) Fields() []Field {
 func (flowVersion) Edges() []Edge { return []Edge{To("flow", flow{}).Immutable()} }
 
 // Moves are activate, discard and retire; retire is only a step of an activation.
-func (flowVersion) Moves() []Move {
-	return []Move{
-		MoveTo("activate", "status", versionlife.StatusActive).From(versionlife.StatusDraft, versionlife.StatusRetired),
-		MoveTo("discard", "status", versionlife.StatusDiscarded).From(versionlife.StatusDraft),
-		MoveTo("retire", "status", versionlife.StatusRetired).From(versionlife.StatusActive),
+func (flowVersion) Actions() []Action {
+	return []Action{
+		Act("activate").Sets("status", versionlife.StatusActive).From(versionlife.StatusDraft, versionlife.StatusRetired),
+		Act("discard").Sets("status", versionlife.StatusDiscarded).From(versionlife.StatusDraft),
+		Act("retire").Sets("status", versionlife.StatusRetired).From(versionlife.StatusActive),
 	}
 }
 
@@ -82,13 +82,13 @@ func (flowRun) Edges() []Edge {
 }
 
 // Moves are the ones a person makes of a run; done, compensated and the moves of the engine itself are its own writes.
-func (flowRun) Moves() []Move {
-	return []Move{
-		MoveTo("retry", "status", fl.RunRunning).From(fl.RunIncident),
-		MoveTo("pause", "status", fl.RunPaused).From(fl.RunRunning),
-		MoveTo("resume", "status", fl.RunRunning).From(fl.RunPaused),
-		MoveTo("compensate", "status", fl.RunCompensating).From(fl.RunRunning, fl.RunIncident, fl.RunPaused),
-		MoveTo("terminate", "status", fl.RunTerminated).From(fl.RunRunning, fl.RunIncident, fl.RunPaused),
+func (flowRun) Actions() []Action {
+	return []Action{
+		Act("retry").Sets("status", fl.RunRunning).From(fl.RunIncident),
+		Act("pause").Sets("status", fl.RunPaused).From(fl.RunRunning),
+		Act("resume").Sets("status", fl.RunRunning).From(fl.RunPaused),
+		Act("compensate").Sets("status", fl.RunCompensating).From(fl.RunRunning, fl.RunIncident, fl.RunPaused),
+		Act("terminate").Sets("status", fl.RunTerminated).From(fl.RunRunning, fl.RunIncident, fl.RunPaused),
 	}
 }
 

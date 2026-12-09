@@ -17,8 +17,8 @@ func (Plain) Fields() []Field {
 	return []Field{Enum("status").Values("new", "paid", "shipped").Default("new"), String("note").MaxLen(50).Optional()}
 }
 
-func (Plain) Moves() []Move {
-	return []Move{MoveTo("pay", "status", "paid").From("new"), MoveTo("ship", "status", "shipped").From("paid")}
+func (Plain) Actions() []Action {
+	return []Action{Act("pay").Sets("status", "paid").From("new"), Act("ship").Sets("status", "shipped").From("paid")}
 }
 
 var goldenTime = regexp.MustCompile(`\d{4}-\d\d-\d\dT[0-9:.]+Z`)

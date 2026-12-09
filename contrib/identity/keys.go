@@ -60,8 +60,8 @@ const (
 const moveActivate = "activate"
 
 // Moves: the one step of a key's life, the person's activate of a pending key. A person's own create does it in the same write.
-func (APIKey) Moves() []z0.Move {
-	return []z0.Move{z0.MoveTo(moveActivate, "status", statusActive).From(statusPending)}
+func (APIKey) Actions() []z0.Action {
+	return []z0.Action{z0.Act(moveActivate).Sets("status", statusActive).From(statusPending)}
 }
 
 // frozen are the members only the module writes (last_used_at too, but it is Generated: z0 itself refuses a client that sets it).
@@ -127,7 +127,7 @@ func (APIKey) Hook() z0.Hook {
 		if req.Op == z0.OpRestore {
 			return errors.New("a key that was deleted is not restored")
 		}
-		if req.Move == moveActivate {
+		if req.Action == moveActivate {
 			if err := activateGate(ctx, req); err != nil {
 				return err
 			}

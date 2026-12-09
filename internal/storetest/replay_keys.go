@@ -62,7 +62,7 @@ func noteHandler(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.
 // longer a draft and refuse its own write: the client would retry with a new key and write twice.
 func replayFalsifiedRule(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
 	h := noteHandler(t, mk, func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
-		if (req.Op == model.OpPatch || req.Op == model.OpDelete) && (req.Old["title"] != "draft" || req.Move == "send" && req.Old["state"] != "draft") {
+		if (req.Op == model.OpPatch || req.Op == model.OpDelete) && (req.Old["title"] != "draft" || req.Action == "send" && req.Old["state"] != "draft") {
 			return model.Deny(), nil
 		}
 		return model.Allow(), nil

@@ -160,11 +160,11 @@ func (p *prober) denies(ctx context.Context, r model.Resource, op model.Op, old 
 			return true, nil, nil
 		}
 		if _, declared := r.MoveByName(model.ActivateMove); !declared { // no field to derive it from: asked as the write asks it, a patch that is the move activate
-			req.Op, req.Move, rec = model.OpPatch, model.ActivateMove, maps.Clone(old)
+			req.Op, req.Action, rec = model.OpPatch, model.ActivateMove, maps.Clone(old)
 		}
 	}
 	if m, ok := r.MoveByName(string(op)); ok && old != nil { // a move is asked as the write would: a patch that makes it, its input left out
-		req.Op, req.Move = model.OpPatch, m.Name
+		req.Op, req.Action = model.OpPatch, m.Name
 		rec = maps.Clone(old)
 		if !m.Any {
 			rec[m.Field] = m.To

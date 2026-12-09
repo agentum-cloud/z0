@@ -22,7 +22,7 @@ var boundActions = []string{"list", "get", "create", "update", "patch", "delete"
 func randomRequest(rng *rand.Rand, action string) (z0.Request, decision.Credential) {
 	req := z0.Request{Resource: "item", Op: z0.Op(action), Kind: []z0.Kind{z0.KindPerson, z0.KindAgent, z0.KindService, z0.KindUnknown}[rng.IntN(4)]}
 	if action == "submit" {
-		req.Op, req.Move = z0.OpPatch, action
+		req.Op, req.Action = z0.OpPatch, action
 	}
 	if rng.IntN(5) == 0 {
 		req.Anonymous, req.Kind = true, z0.KindUnknown

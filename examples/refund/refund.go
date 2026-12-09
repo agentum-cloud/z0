@@ -27,11 +27,11 @@ func (RefundRequest) Fields() []z0.Field {
 }
 
 // Moves are approve, hold and release.
-func (RefundRequest) Moves() []z0.Move {
-	return []z0.Move{
-		z0.MoveTo("approve", "status", "approved").From("new"),
-		z0.MoveTo("hold", "hold", "held").From("none"),
-		z0.MoveTo("release", "hold", "none").From("held"),
+func (RefundRequest) Actions() []z0.Action {
+	return []z0.Action{
+		z0.Act("approve").Sets("status", "approved").From("new"),
+		z0.Act("hold").Sets("hold", "held").From("none"),
+		z0.Act("release").Sets("hold", "none").From("held"),
 	}
 }
 
@@ -39,9 +39,9 @@ func (RefundRequest) Moves() []z0.Move {
 func (RefundRequest) Hook() z0.Hook {
 	return func(_ context.Context, req z0.Request, rec map[string]any) error {
 		switch {
-		case req.Move == "hold":
+		case req.Action == "hold":
 			rec["hold_id"] = fmt.Sprint("hold-", rec["id"])
-		case req.Move == "release":
+		case req.Action == "release":
 			rec["hold_id"] = nil
 		case req.Op == z0.OpDelete || req.Op == z0.OpRestore:
 		case req.Old == nil && rec["hold_id"] != nil, req.Old != nil && rec["hold_id"] != req.Old["hold_id"]:

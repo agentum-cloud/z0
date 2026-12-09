@@ -467,7 +467,7 @@ func TestAVersionTheDoActivatedDecidesItsLaterWrites(t *testing.T) {
 	}
 	err := Do(ctx, As(owner), func(tx Tx) error {
 		_, before = tx.Create("mod_line", map[string]any{"memo": "before"})
-		if _, err := tx.Move("decision_version", draft, "activate", nil); err != nil {
+		if _, err := tx.Action("decision_version", draft, "activate", nil); err != nil {
 			return err
 		}
 		_, after = tx.Create("mod_line", map[string]any{"memo": "after"})
@@ -548,7 +548,7 @@ func TestAllowedInADoReadsTheDosOwnTransaction(t *testing.T) {
 	var yes, no error
 	err := Do(ctx, As(owner), func(tx Tx) error {
 		yes = Allowed(tx.Context(), line, ann)
-		if _, err := tx.Move("decision_version", draft, "activate", nil); err != nil {
+		if _, err := tx.Action("decision_version", draft, "activate", nil); err != nil {
 			return err
 		}
 		no = Allowed(tx.Context(), line, ann)

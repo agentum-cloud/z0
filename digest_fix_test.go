@@ -249,8 +249,8 @@ type StatusKey struct{ Schema }
 func (StatusKey) Fields() []Field {
 	return []Field{String("name"), Enum("status").Values("pending", "active").Default("pending").Strict(), String("token").Digest("p_"), String("hint").HintOf("token", 6)}
 }
-func (StatusKey) Moves() []Move {
-	return []Move{MoveTo("activate", "status", "active").From("pending")}
+func (StatusKey) Actions() []Action {
+	return []Action{Act("activate").Sets("status", "active").From("pending")}
 }
 
 // Go-must: the declared activate move is made with the value in one write (status and digest together), and no other write makes
@@ -322,8 +322,8 @@ func TestAPersonsCreateEndsActiveAndAnAgentsPending(t *testing.T) {
 // GatedKey is a StatusKey whose table lets everything through but the action activate.
 type GatedKey struct{ Schema }
 
-func (GatedKey) Fields() []Field { return StatusKey{}.Fields() }
-func (GatedKey) Moves() []Move   { return StatusKey{}.Moves() }
+func (GatedKey) Fields() []Field   { return StatusKey{}.Fields() }
+func (GatedKey) Actions() []Action { return StatusKey{}.Actions() }
 
 // Go-must: a person's create is judged as the activate too: a table that allows the create and denies the activate gives the person a
 // pending key (201, no value, no digest, status pending), and its own activate is a 403.
@@ -354,8 +354,8 @@ type InputKey struct{ Schema }
 func (InputKey) Fields() []Field {
 	return []Field{String("name"), String("note").Optional().MaxLen(5), Enum("status").Values("pending", "active").Default("pending").Strict(), String("token").Digest("p_"), String("hint").HintOf("token", 6)}
 }
-func (InputKey) Moves() []Move {
-	return []Move{MoveTo("activate", "status", "active").From("pending").Input("note")}
+func (InputKey) Actions() []Action {
+	return []Action{Act("activate").Sets("status", "active").From("pending").Input("note")}
 }
 
 // Go-must: the body of the activate is validated as a patch is: a member that is no input of the declared move

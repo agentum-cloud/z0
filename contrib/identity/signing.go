@@ -65,10 +65,10 @@ func (SigningKey) Indexes() []z0.Index {
 }
 
 // Moves: rotate makes the next key the signing one; retire is the step rotate queues for the active key, and no request makes it alone.
-func (SigningKey) Moves() []z0.Move {
-	return []z0.Move{
-		z0.MoveTo("rotate", "status", "active").From("next").Comment("Make the next key the signing one; the active key is retired in the same transaction."),
-		z0.MoveTo("retire", "status", "retired").From("active").Input("retire_at").Comment("Retire the active key: only as the step of a rotate."),
+func (SigningKey) Actions() []z0.Action {
+	return []z0.Action{
+		z0.Act("rotate").Sets("status", "active").From("next").Comment("Make the next key the signing one; the active key is retired in the same transaction."),
+		z0.Act("retire").Sets("status", "retired").From("active").Input("retire_at").Comment("Retire the active key: only as the step of a rotate."),
 	}
 }
 
@@ -101,14 +101,14 @@ func (s SigningKey) Hook() z0.Hook {
 		switch {
 		case req.Op == z0.OpCreate:
 			return s.addNext(ctx, req, rec)
-		case req.Move == "rotate":
+		case req.Action == "rotate":
 			return s.rotate(ctx, req, rec)
-		case req.Move == "retire":
-			if o := req.Outer; o == nil || o.Resource != req.Resource || o.Move != "rotate" || o.Old["alg"] != req.Old["alg"] {
+		case req.Action == "retire":
+			if o := req.Outer; o == nil || o.Resource != req.Resource || o.Action != "rotate" || o.Old["alg"] != req.Old["alg"] {
 				return errors.New("a key is retired by the rotate that makes another one active, never by itself")
 			}
 			return keepsKey(req, rec, "retire_at")
-		case req.Op == z0.OpPatch && req.Move == "" && req.Internal && req.Handler == moduleName:
+		case req.Op == z0.OpPatch && req.Action == "" && req.Internal && req.Handler == moduleName:
 			return s.rewrap(ctx, req, rec)
 		}
 		return errors.New("a signing key is added and rotated, nothing else: it is never edited or deleted")
@@ -438,7 +438,7 @@ func (m *Module) firstKey(ctx context.Context, alg string) error {
 		if id == "" {
 			return ErrNoNextKey
 		}
-		_, err = tx.Move("signing_key", id, "rotate", nil)
+		_, err = tx.Action("signing_key", id, "rotate", nil)
 		return err
 	}, z0.RetryFor(startupBudget))
 	if pe, ok := errors.AsType[*pgconn.PgError](err); ok && pe.Code == "P0001" && pe.Message == ErrKeyNotPublished.Error() {
@@ -541,7 +541,7 @@ func (m *Module) Rotate(ctx context.Context, alg string) (kid string, err error)
 		case err != nil:
 			return err
 		}
-		_, err = tx.Move("signing_key", id, "rotate", nil)
+		_, err = tx.Action("signing_key", id, "rotate", nil)
 		return err
 	})
 	if pe, ok := errors.AsType[*pgconn.PgError](err); ok && pe.Code == "P0001" && pe.Message == ErrKeyNotPublished.Error() {

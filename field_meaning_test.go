@@ -26,11 +26,11 @@ func (Meaningful) Fields() []Field {
 	}
 }
 
-func (Meaningful) Moves() []Move {
-	return []Move{
-		MoveTo("pay", "status", "paid").From("new"),
-		MoveTo("void", "status", "void").From("new", "paid").Input("void_reason", "amount"),
-		MoveAny("reopen", "status"),
+func (Meaningful) Actions() []Action {
+	return []Action{
+		Act("pay").Sets("status", "paid").From("new"),
+		Act("void").Sets("status", "void").From("new", "paid").Input("void_reason", "amount"),
+		Act("reopen").Sets("status"),
 	}
 }
 
@@ -155,8 +155,8 @@ func TestFieldsCarryTheirMeaning(t *testing.T) {
 				continue
 			}
 			isMove := id == "pay_meaningful" || id == "void_meaningful" || id == "reopen_meaningful"
-			if want := map[bool]string{true: "status"}[isMove]; o.MoveField != want {
-				t.Errorf("%s: MoveField %q, want %q", id, o.MoveField, want)
+			if want := map[bool]string{true: "status"}[isMove]; o.Sets != want {
+				t.Errorf("%s: MoveField %q, want %q", id, o.Sets, want)
 			}
 		}
 		if f := ops["create_meaningful"].Fields[3]; f.Name != "rate" || f.Scale == nil || *f.Scale != 0 || f.Precision != 5 {

@@ -19,8 +19,8 @@ func (Docket) Comment() string { return "a case file" }
 func (Docket) Fields() []Field {
 	return []Field{Enum("state").Values("open", "closed").Default("open"), String("title").MaxLen(20)}
 }
-func (Docket) Moves() []Move {
-	return []Move{MoveTo("close", "state", "closed").From("open").Comment("close the case file")}
+func (Docket) Actions() []Action {
+	return []Action{Act("close").Sets("state", "closed").From("open").Comment("close the case file")}
 }
 
 func nodeOps(t *testing.T, schemas ...Interface) map[string]Operation {
@@ -176,8 +176,8 @@ func (EmptyNote) Comment() string { return " " }
 type LongMove struct{ Schema }
 
 func (LongMove) Fields() []Field { return []Field{Enum("s").Values("a", "b")} }
-func (LongMove) Moves() []Move {
-	return []Move{MoveTo("finish", "s", "b").From("a").Comment(strings.Repeat("x", 501))}
+func (LongMove) Actions() []Action {
+	return []Action{Act("finish").Sets("s", "b").From("a").Comment(strings.Repeat("x", 501))}
 }
 
 func TestACommentOnAMoveOrASchemaHasBounds(t *testing.T) {

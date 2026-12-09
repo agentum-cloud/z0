@@ -159,7 +159,7 @@ func engineMove(ctx context.Context, req model.Request, rec map[string]any) erro
 func moveRun(ctx context.Context, req model.Request, rec map[string]any) error {
 	next := json.Number(strconv.FormatInt(intOf(req.Old["try"])+1, 10)) // a whole number in the Record form
 	rec["paused_at"] = nil
-	switch req.Move {
+	switch req.Action {
 	case MovePause:
 		rec["paused_at"] = model.TimeText(req.At)
 	case MoveRetry:
@@ -326,7 +326,7 @@ func runHook(allowed func(context.Context, model.Request) error, mayCreate hook,
 		if req.Op == model.OpCreate { // a person starts a run by hand
 			return startByHand(ctx, req, rec, mayCreate, ops, read)
 		}
-		if req.Old == nil || req.Move == "" || req.Op != model.OpUpdate && req.Op != model.OpPatch {
+		if req.Old == nil || req.Action == "" || req.Op != model.OpUpdate && req.Op != model.OpPatch {
 			return refuse(ctx, req, rec)
 		}
 		err := clientMove(ctx, req, rec)

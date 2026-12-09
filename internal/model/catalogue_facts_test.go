@@ -23,7 +23,7 @@ func TestTheScopeOfARowIsWhatTheCheckAsksFor(t *testing.T) {
 	for _, o := range Catalogue(r) {
 		req := Request{Op: Op(o.Name)}
 		if o.Move != nil {
-			req = Request{Op: OpPatch, Move: o.Move.Name}
+			req = Request{Op: OpPatch, Action: o.Move.Name}
 		}
 		need := r.CheckScopes(nil, req)
 		if len(need) != 1 || need[0] != o.Scope {

@@ -23,7 +23,7 @@ import (
 // that is (later) a slice or a map is no breaking change; compare ID. Its members: ID is the message's id, stable across
 // redeliveries (key each step of an effect by it, ID:handler:step); Resource is the resource name; RecordID the id of the record the
 // write touched; Op is OpCreate, OpUpdate, OpPatch, OpDelete or OpRestore; Version the record's version after the write; Actor who
-// wrote, "" when no actor; At when the write was made; Move the name of the declared move the write was ([Move]), "" when it was
+// wrote, "" when no actor; At when the write was made; Move the name of the declared move the write was ([Action]), "" when it was
 // none (Experimental); RequestID the id of the request that made the write, the one the answer carried in X-Request-Id, "" for a
 // write that came from no request (Experimental); Attempt which delivery of this event to this handler it is, 1 for the first: a
 // failure counts, a [RetryAt] does not (Experimental).

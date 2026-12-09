@@ -282,7 +282,7 @@ func evaluable(res model.Resource, action string, inForce bool) bool {
 // asks sets what the request of the rows asks: the action of a permission table, as core would name it (an operation, or a move).
 func (e *Evaluator) asks(ev *Evaluation, resource string, inForce bool) bool {
 	action := ev.body.Action
-	e.req.Resource, e.req.Op, e.req.Move, e.req.IncludeDeleted = e.res.Name, model.OpPatch, "evaluate", false
+	e.req.Resource, e.req.Op, e.req.Action, e.req.IncludeDeleted = e.res.Name, model.OpPatch, "evaluate", false
 	e.req.Old, e.req.New = nil, nil
 	if resource == "" {
 		return true
@@ -293,9 +293,9 @@ func (e *Evaluator) asks(ev *Evaluation, resource string, inForce bool) bool {
 	}
 	switch op := model.Op(action); op {
 	case model.OpGet, model.OpList, model.OpCreate, model.OpUpdate, model.OpPatch, model.OpDelete, model.OpRestore:
-		e.req.Op, e.req.Move = op, ""
+		e.req.Op, e.req.Action = op, ""
 	default:
-		e.req.Move = action
+		e.req.Action = action
 	}
 	return true
 }
@@ -317,7 +317,7 @@ func (j *Judge) stored(e *Evaluator, ev *Evaluation, resource string) []map[stri
 	}
 	left := rec
 	for _, m := range j.cat.Resources[resource].Moves {
-		if m.Name == e.req.Move && !m.Any && m.To != "" {
+		if m.Name == e.req.Action && !m.Any && m.To != "" {
 			left = maps.Clone(rec)
 			left[m.Field] = m.To
 		}

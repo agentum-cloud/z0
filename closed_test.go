@@ -18,7 +18,7 @@ type Unruled struct{ Schema }
 func (Unruled) Fields() []Field {
 	return []Field{Enum("status").Values("new", "done").Default("new"), String("n").MaxLen(10).Optional()}
 }
-func (Unruled) Moves() []Move { return []Move{MoveTo("finish", "status", "done").From("new")} }
+func (Unruled) Actions() []Action { return []Action{Act("finish").Sets("status", "done").From("new")} }
 
 // withOpenRules opens core's three decision resources to every request: an allow-all table each, put beside the seeds the options before it
 // gave (WithSeed concatenates) (S32: it was a Go rule that allowed every request of every resource; the app's own resources are opened by allowAllSeed).

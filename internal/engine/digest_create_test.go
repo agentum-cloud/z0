@@ -42,11 +42,11 @@ func newCreateFixture(t *testing.T, status bool, denyActivate bool, hook model.H
 	f := &createFixture{t: t}
 	r := model.Resource{Name: "key", Plural: "keys", Fields: fs, Moves: moves, Hook: hook,
 		Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
-			f.asked = append(f.asked, string(req.Op)+"/"+req.Move)
-			if denyActivate && req.Move == model.ActivateMove {
+			f.asked = append(f.asked, string(req.Op)+"/"+req.Action)
+			if denyActivate && req.Action == model.ActivateMove {
 				return model.Deny(), nil
 			}
-			if req.Move == model.ActivateMove {
+			if req.Action == model.ActivateMove {
 				return model.Allow(f.scope...), nil
 			}
 			return model.Allow(), nil
@@ -106,7 +106,7 @@ func (f *createFixture) events(at time.Time) (out []string) {
 		if !ok {
 			return out
 		}
-		out = append(out, string(m.Op)+"/"+m.Move)
+		out = append(out, string(m.Op)+"/"+m.Action)
 	}
 }
 
@@ -188,8 +188,8 @@ func TestAHookIsAskedTheActivateOfAPersonsCreate(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				var seen []string
 				hook := func(_ context.Context, req model.Request, rec map[string]any) error {
-					seen = append(seen, string(req.Op)+"/"+req.Move)
-					if req.Move != model.ActivateMove {
+					seen = append(seen, string(req.Op)+"/"+req.Action)
+					if req.Action != model.ActivateMove {
 						return nil
 					}
 					if _, has := req.Old["token"]; has || req.Old["id"] != rec["id"] || (status && req.Old["status"] != "pending") {
@@ -236,7 +236,7 @@ func TestTheWritesOfARefusedActivateAreDropped(t *testing.T) {
 	}{"the Hook refuses": {refuse: true}, "the table denies": {deny: true}, "both allow": {notes: 1}} {
 		t.Run(name, func(t *testing.T) {
 			hook := func(ctx context.Context, req model.Request, _ map[string]any) error {
-				if req.Move != model.ActivateMove {
+				if req.Action != model.ActivateMove {
 					return nil
 				}
 				if _, err := model.WriterFrom(ctx).Create("note", map[string]any{"n": "a"}); err != nil {
@@ -268,7 +268,7 @@ func TestTheRecordOfADroppedWriteMayBeWrittenLater(t *testing.T) {
 	hook := func(ctx context.Context, req model.Request, _ map[string]any) error {
 		w := model.WriterFrom(ctx)
 		switch {
-		case req.Move == model.ActivateMove:
+		case req.Action == model.ActivateMove:
 			if _, err := w.Create("note", map[string]any{"id": dup, "n": "dropped"}); err != nil {
 				return err
 			}

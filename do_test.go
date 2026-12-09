@@ -26,12 +26,12 @@ type DoNote struct{ Schema }
 func (DoNote) Fields() []Field {
 	return []Field{String("body").MaxLen(40).Default(""), Enum("status").Values("open", "done").Default("open")}
 }
-func (DoNote) Moves() []Move { return []Move{MoveTo("finish", "status", "done").From("open")} }
+func (DoNote) Actions() []Action { return []Action{Act("finish").Sets("status", "done").From("open")} }
 func (DoNote) Hook() Hook {
 	return func(ctx context.Context, req Request, rec map[string]any) error {
-		if req.Move != "" {
+		if req.Action != "" {
 			doSeen.mu.Lock()
-			doSeen.moves = append(doSeen.moves, req.Move)
+			doSeen.moves = append(doSeen.moves, req.Action)
 			doSeen.mu.Unlock()
 		}
 		if req.Op != OpCreate {
@@ -379,7 +379,7 @@ func TestDoWritesEveryOperationOfAClient(t *testing.T) {
 	if r := one(func(tx Tx) (map[string]any, error) { return tx.Patch("do_note", id, map[string]any{"body": "p"}) }); r["body"] != "p" {
 		t.Errorf("patch: %v", r)
 	}
-	if r := one(func(tx Tx) (map[string]any, error) { return tx.Move("do_note", id, "finish", nil) }); r["status"] != "done" {
+	if r := one(func(tx Tx) (map[string]any, error) { return tx.Action("do_note", id, "finish", nil) }); r["status"] != "done" {
 		t.Errorf("move: %v", r)
 	}
 	doSeen.mu.Lock()

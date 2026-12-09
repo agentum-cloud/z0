@@ -44,7 +44,7 @@ func (c tableCase) answer(t *testing.T, p *decision.Plan) bool {
 	case "get", "list", "create", "update", "patch", "delete", "restore":
 		req.Op = z0.Op(c.move)
 	default:
-		req.Move = c.move
+		req.Action = c.move
 	}
 	cr := decision.Credential{Held: c.kind != "", Kind: "access", Scopes: strings.Fields(c.scopes), AMR: strings.Fields(c.amr), AuthTime: at.Add(-c.age)}
 	f, all, ok, _, err := p.Scope(req, cr)

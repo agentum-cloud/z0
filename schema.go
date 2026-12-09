@@ -25,7 +25,7 @@ import (
 // [Allowed] and judged by its permission table (none in force: closed), a method Immutable() bool that returns true declares a
 // resource whose records never change once created: they may be deleted, never updated, patched or restored (no such route, OpenAPI
 // path or /mcp reach: a request answers 405), and
-// a method Moves() []Move names the steps of its Enum fields (see [Move]).
+// a method Actions() []Action names the steps of its Enum fields (see [Action]).
 //
 //	type Order struct{ z0.Schema }
 //
@@ -298,7 +298,7 @@ var optionalMethods = []struct {
 	{"Unstored", "Unstored() bool", hasMethod[interface{ Unstored() bool }]},
 	{"Immutable", "Immutable() bool", hasMethod[interface{ Immutable() bool }]},
 	{"Comment", "Comment() string", hasMethod[interface{ Comment() string }]},
-	{"Moves", "Moves() []z0.Move", hasMethod[interface{ Moves() []Move }]},
+	{"Actions", "Actions() []z0.Action", hasMethod[interface{ Actions() []Action }]},
 	{"Hook", "Hook() z0.Hook", hasMethod[interface{ Hook() Hook }]},
 	{"Indexes", "Indexes() []z0.Index", hasMethod[interface{ Indexes() []Index }]},
 }

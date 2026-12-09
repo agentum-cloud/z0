@@ -51,7 +51,7 @@ func scanMessage(row pgx.Row) (model.Message, error) {
 		m.ClaimedBy = *by
 	}
 	if action != nil {
-		m.Move = *action
+		m.Action = *action
 	}
 	if rid != nil {
 		m.RequestID = *rid
@@ -87,7 +87,7 @@ func (tx *pgTx) Enqueue(m model.Message) error {
 		tags = m.Tags
 	}
 	_, err := tx.q.Exec(tx.ctx, outboxIns,
-		m.ID, m.Handler, m.Resource, m.RecordID, m.Op, m.Version, nullable(m.Actor), m.At, nullable(m.Move), nullable(m.RequestID), tags, nullable(m.InternalBy))
+		m.ID, m.Handler, m.Resource, m.RecordID, m.Op, m.Version, nullable(m.Actor), m.At, nullable(m.Action), nullable(m.RequestID), tags, nullable(m.InternalBy))
 	return err
 }
 
@@ -109,7 +109,7 @@ func (tx *pgTx) EnqueueAll(ms []model.Message) error {
 			return err
 		}
 		ids[i], handlers[i], resources[i], recs[i], ops[i], versions[i], ats[i] = m.ID, m.Handler, m.Resource, m.RecordID, string(m.Op), m.Version, m.At
-		actors[i], actions[i], rids[i], ibs[i] = nullable(m.Actor), nullable(m.Move), nullable(m.RequestID), nullable(m.InternalBy)
+		actors[i], actions[i], rids[i], ibs[i] = nullable(m.Actor), nullable(m.Action), nullable(m.RequestID), nullable(m.InternalBy)
 		if len(m.Tags) > 0 {
 			b, err := json.Marshal(m.Tags)
 			if err != nil {

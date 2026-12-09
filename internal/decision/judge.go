@@ -353,7 +353,7 @@ func (p *Plan) getRows(req model.Request, cr Credential, as, ds []match) (gas, g
 		return as, ds, nil
 	}
 	g := req // a list and a write show what a get would
-	g.Op, g.Move, g.Old, g.New, g.Writers, g.IncludeDeleted = model.OpGet, "", nil, nil, nil, false
+	g.Op, g.Action, g.Old, g.New, g.Writers, g.IncludeDeleted = model.OpGet, "", nil, nil, nil, false
 	gas, gds, _, _, err = p.Gather(g, cr)
 	return gas, gds, err
 }

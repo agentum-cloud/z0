@@ -201,7 +201,7 @@ func TestTheHookRefusesAnActivateTheModuleDidNotGate(t *testing.T) {
 	old := map[string]any{"actor": "a", "scopes": "notes:read", "audience": resource, "status": "pending"}
 	rec := maps.Clone(old)
 	rec["status"] = "active"
-	req := z0.Request{Resource: "api_key", Op: z0.OpPatch, Move: "activate", Actor: "a", Kind: z0.KindPerson, Old: old, New: rec}
+	req := z0.Request{Resource: "api_key", Op: z0.OpPatch, Action: "activate", Actor: "a", Kind: z0.KindPerson, Old: old, New: rec}
 	if err := (identity.APIKey{}).Hook()(context.Background(), req, rec); err == nil {
 		t.Error("the Hook lets an activate through that no gate of the module read")
 	}

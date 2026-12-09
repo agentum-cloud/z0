@@ -33,7 +33,7 @@ func (ChainKey) Hook() Hook {
 		case req.Op == OpCreate:
 			_, err := w.Create("chain_row", map[string]any{"n": "c"}) // below the create's write, after the activate call
 			return err
-		case req.Move != "activate":
+		case req.Action != "activate":
 			return nil
 		case mode == "dropseen":
 			if err := w.Patch("count_row", shared, map[string]any{"n": "activate"}); err != nil {
@@ -112,14 +112,14 @@ func (TwoStrictKey) Fields() []Field {
 	return []Field{String("name"), Enum("status").Values("pending", "active").Default("pending").Strict(),
 		Enum("state").Values("open", "closed").Default("open").Strict(), String("token").Digest("p_"), String("hint").HintOf("token", 6)}
 }
-func (TwoStrictKey) Moves() []Move {
-	return []Move{MoveTo("activate", "status", "active").From("pending"), MoveTo("close", "state", "closed").From("open")}
+func (TwoStrictKey) Actions() []Action {
+	return []Action{Act("activate").Sets("status", "active").From("pending"), Act("close").Sets("state", "closed").From("open")}
 }
 func (TwoStrictKey) Hook() Hook {
 	return func(_ context.Context, req Request, rec map[string]any) error {
 		hookMode.Lock()
 		defer hookMode.Unlock()
-		if hookMode.mode == "state" && req.Move == "activate" {
+		if hookMode.mode == "state" && req.Action == "activate" {
 			rec["state"] = "closed" // an edge another move makes
 		}
 		return nil

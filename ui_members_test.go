@@ -44,10 +44,10 @@ type DossierOwner struct{ Schema }
 
 func (DossierOwner) Fields() []Field { return []Field{String("name").Title()} }
 
-func (Dossier) Moves() []Move {
-	return []Move{
-		MoveTo("pay", "status", "paid").From("open").HighImpact(),
-		MoveTo("void", "status", "void").From("open", "paid").Input("note"),
+func (Dossier) Actions() []Action {
+	return []Action{
+		Act("pay").Sets("status", "paid").From("open").HighImpact(),
+		Act("void").Sets("status", "void").From("open", "paid").Input("note"),
 	}
 }
 

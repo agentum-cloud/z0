@@ -70,8 +70,8 @@ func emit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, move 
 // commitAbsent at once.
 func messages(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, move string, old, rec model.Record, by model.Stamp, req model.Request) ([]model.Message, error) {
 	id, _ := rec["id"].(string)
-	e := model.Event{ID: model.NewID(), Resource: r.Name, RecordID: id, Op: op, Move: move, RequestID: model.RequestIDFrom(ctx), InternalBy: model.InternalFrom(ctx), Version: model.Version(rec), Actor: by.By, At: by.At}
-	req.Move, req.Old, req.New = move, old, rec
+	e := model.Event{ID: model.NewID(), Resource: r.Name, RecordID: id, Op: op, Action: move, RequestID: model.RequestIDFrom(ctx), InternalBy: model.InternalFrom(ctx), Version: model.Version(rec), Actor: by.By, At: by.At}
+	req.Action, req.Old, req.New = move, old, rec
 	if op == model.OpDelete {
 		req.New = nil
 	}
@@ -359,7 +359,7 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 		if rec, err = mk(old); err != nil {
 			return nil, nil, false, fault(err)
 		}
-		req.Move = derived(ctx, r, old, rec) // the hook sees the move the write makes, the route's or the edge a raw patch makes
+		req.Action = derived(ctx, r, old, rec) // the hook sees the move the write makes, the route's or the edge a raw patch makes
 		made := rec
 		switch rec, err = runHook(ctx, tx, r, req, made); {
 		case errors.Is(err, errAsTheRule): // the rule is asked of the record as the hook got it, and the write is refused whatever it says (as OpCreate's)
@@ -376,7 +376,7 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 		if err := checkImmutable(r, old, rec); err != nil && !held {
 			return nil, nil, false, fault(err)
 		}
-		req.Move = derived(ctx, r, old, rec) // after the hook, so the rule sees the move of the record the hook left
+		req.Action = derived(ctx, r, old, rec) // after the hook, so the rule sees the move of the record the hook left
 	}
 	in, err := admits(ctx, rd, r, req, old, rec)
 	if _, refused := errors.AsType[*model.Refusal](err); refused {

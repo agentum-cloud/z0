@@ -87,7 +87,7 @@ func activatedAtCreate(ctx context.Context, tx model.Tx, r model.Resource, d mod
 		ctx = context.WithValue(ctx, wantKey{}, m.Name)
 	}
 	req := request(ctx, r, model.OpPatch)
-	req.Move, req.Old = model.ActivateMove, pending
+	req.Action, req.Old = model.ActivateMove, pending
 	rec, err = runHook(ctx, tx, r, req, rec)
 	if err == nil {
 		if err = checkActivated(r, pending, rec); err == nil {

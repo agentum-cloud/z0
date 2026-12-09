@@ -57,9 +57,9 @@ func moveRows(t *testing.T) func() map[string]int {
 		}
 		deliver := r.Handle
 		r.Handle = func(ctx context.Context, m model.Message) error {
-			if m.Resource == fl.ResRun && m.Move != "" {
+			if m.Resource == fl.ResRun && m.Action != "" {
 				mu.Lock()
-				rows[m.ID] = m.Move
+				rows[m.ID] = m.Action
 				mu.Unlock()
 			}
 			return deliver(ctx, m)

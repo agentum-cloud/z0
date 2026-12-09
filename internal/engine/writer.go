@@ -247,9 +247,9 @@ func runQueue(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, o
 		return false, nil
 	}
 	outer := request(ctx, r, op)
-	outer.Old, outer.New, outer.Move = old, rec, derived(ctx, r, old, rec)
+	outer.Old, outer.New, outer.Action = old, rec, derived(ctx, r, old, rec)
 	if op == model.OpDelete { // a rule gets no New for a delete (nor a move)
-		outer.New, outer.Move = nil, ""
+		outer.New, outer.Action = nil, ""
 	}
 	outer = asked(outer)
 	ctx = context.WithValue(ctx, outerKey{}, &outer)

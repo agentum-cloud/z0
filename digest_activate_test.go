@@ -20,7 +20,7 @@ func (ActivateWriter) Fields() []Field {
 }
 func (ActivateWriter) Hook() Hook {
 	return func(ctx context.Context, req Request, _ map[string]any) error {
-		if req.Move != "activate" {
+		if req.Action != "activate" {
 			return nil
 		}
 		_, err := WriterFrom(ctx).Create("key", map[string]any{"name": "inner"})
@@ -65,8 +65,8 @@ type LooseStatusKey struct{ Schema }
 func (LooseStatusKey) Fields() []Field {
 	return []Field{String("name"), Enum("status").Values("pending", "active").Default("pending"), String("token").Digest("p_"), String("hint").HintOf("token", 6)}
 }
-func (LooseStatusKey) Moves() []Move {
-	return []Move{MoveTo("activate", "status", "active").From("pending")}
+func (LooseStatusKey) Actions() []Action {
+	return []Action{Act("activate").Sets("status", "active").From("pending")}
 }
 
 // Go-must: a service whose Digest resource declares the activate move on a status that is not Strict does not start: the exit is 1 and the

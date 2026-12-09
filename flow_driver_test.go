@@ -27,7 +27,7 @@ type Refund struct{ Schema }
 func (Refund) Fields() []Field {
 	return []Field{Int("amount").Min(0).Optional(), String("note").MaxLen(20).Optional(), Enum("status").Values("open", "paid").Default("open")}
 }
-func (Refund) Moves() []Move { return []Move{MoveTo("pay", "status", "paid").From("open")} }
+func (Refund) Actions() []Action { return []Action{Act("pay").Sets("status", "paid").From("open")} }
 
 func init() { rowsOf[reflect.TypeOf(Refund{})] = "[" + allowRow + "]" }
 
@@ -455,10 +455,10 @@ type Bill struct{ Schema }
 func (Bill) Fields() []Field {
 	return []Field{Enum("status").Values("open", "paid").Default("open")}
 }
-func (Bill) Moves() []Move { return []Move{MoveTo("pay", "status", "paid").From("open")} }
+func (Bill) Actions() []Action { return []Action{Act("pay").Sets("status", "paid").From("open")} }
 func (Bill) Hook() Hook {
 	return func(ctx context.Context, req Request, _ map[string]any) error {
-		if req.Move != "pay" {
+		if req.Action != "pay" {
 			return nil
 		}
 		_, err := WriterFrom(ctx).Create("stub", map[string]any{"note": "paid"})
@@ -511,7 +511,7 @@ func TestAHooksWriteInAStepIsJudgedAsTheFlow(t *testing.T) {
 		got := seen[0]
 		mu.Unlock()
 		if got.Actor != fid || got.Via != "bob" || got.Kind != KindService || got.Op != OpCreate || got.Outer == nil || got.Outer.Resource != "bill" ||
-			got.Outer.Move != "pay" || got.Outer.Actor != fid || got.Outer.Outer != nil {
+			got.Outer.Action != "pay" || got.Outer.Actor != fid || got.Outer.Outer != nil {
 			t.Fatalf("the hook's write was judged as %+v (outer %+v)", got, got.Outer)
 		}
 		if _, page := w.call("GET", "/stubs", ""); len(page["items"].([]any)) != 1 {

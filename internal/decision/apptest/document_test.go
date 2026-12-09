@@ -26,7 +26,9 @@ func (Order) Fields() []z0.Field {
 		z0.Bool("rush").Optional(),
 	}
 }
-func (Order) Moves() []z0.Move { return []z0.Move{z0.MoveTo("pay", "status", "paid").From("new")} }
+func (Order) Actions() []z0.Action {
+	return []z0.Action{z0.Act("pay").Sets("status", "paid").From("new")}
+}
 
 // Tag keeps no writers.
 type Tag struct{ z0.Schema }

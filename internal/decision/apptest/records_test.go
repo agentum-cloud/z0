@@ -29,8 +29,8 @@ func (Note) Fields() []z0.Field {
 	}
 }
 func (Note) Edges() []z0.Edge { return []z0.Edge{z0.To("owner", Seat{}).Optional()} }
-func (Note) Moves() []z0.Move {
-	return []z0.Move{z0.MoveTo("publish", "stage", "published").From("draft")}
+func (Note) Actions() []z0.Action {
+	return []z0.Action{z0.Act("publish").Sets("stage", "published").From("draft")}
 }
 
 type Seat struct{ z0.Schema }

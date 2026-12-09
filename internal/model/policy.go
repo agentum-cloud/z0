@@ -48,7 +48,7 @@ type Request struct {
 	// Actor is "" then, and there is no Principal.
 	Anonymous      bool
 	Op             Op
-	Move           string
+	Action         string
 	ID             string
 	IncludeDeleted bool
 	Old, New       map[string]any

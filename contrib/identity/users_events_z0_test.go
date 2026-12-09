@@ -532,7 +532,7 @@ func TestSignupPadHasTheShapeOfTheRealRow(t *testing.T) {
 			t.Errorf("the pad has the key %q (%s), the real user has none", k, kind(v))
 		}
 	}
-	if real.Resource != pad.Resource || real.Op != pad.Op || real.Kind != pad.Kind || real.Via != pad.Via || real.Anonymous != pad.Anonymous || real.Internal != pad.Internal || real.Move != pad.Move || (real.Old == nil) != (pad.Old == nil) || (real.Actor == "") != (pad.Actor == "") {
+	if real.Resource != pad.Resource || real.Op != pad.Op || real.Kind != pad.Kind || real.Via != pad.Via || real.Anonymous != pad.Anonymous || real.Internal != pad.Internal || real.Action != pad.Action || (real.Old == nil) != (pad.Old == nil) || (real.Actor == "") != (pad.Actor == "") {
 		t.Errorf("the requests differ beyond their values: real %+v, pad %+v", real, pad)
 	}
 }

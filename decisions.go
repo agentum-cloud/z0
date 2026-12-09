@@ -53,11 +53,11 @@ func (decisionVersion) Fields() []Field {
 func (decisionVersion) Edges() []Edge { return []Edge{To("decision", decision{}).Immutable()} }
 
 // Moves are activate, discard and retire; retire is only a step of an activation.
-func (decisionVersion) Moves() []Move {
-	return []Move{
-		MoveTo("activate", "status", dec.StatusActive).From(dec.StatusDraft, dec.StatusRetired),
-		MoveTo("discard", "status", dec.StatusDiscarded).From(dec.StatusDraft),
-		MoveTo("retire", "status", dec.StatusRetired).From(dec.StatusActive),
+func (decisionVersion) Actions() []Action {
+	return []Action{
+		Act("activate").Sets("status", dec.StatusActive).From(dec.StatusDraft, dec.StatusRetired),
+		Act("discard").Sets("status", dec.StatusDiscarded).From(dec.StatusDraft),
+		Act("retire").Sets("status", dec.StatusRetired).From(dec.StatusActive),
 	}
 }
 

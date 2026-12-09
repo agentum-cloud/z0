@@ -117,10 +117,10 @@ func scopeWith(ctx context.Context, rd *reader, r model.Resource, reqs ...model.
 func admits(ctx context.Context, rd *reader, r model.Resource, req model.Request, old, rec model.Record) (bool, error) {
 	req.Old, req.New = old, rec
 	asks := []model.Request{req}
-	if m, ok := r.MoveByName(req.Move); ok && rec != nil && len(edits(r, m, old, rec)) > 0 {
+	if m, ok := r.MoveByName(req.Action); ok && rec != nil && len(edits(r, m, old, rec)) > 0 {
 		// the move and another edit: the rule is asked for the edits as well, and the record must be in both scopes
 		plain := req
-		plain.Move = ""
+		plain.Action = ""
 		asks = append(asks, plain)
 	}
 	fs, err := scopeWith(ctx, rd, r, asks...)

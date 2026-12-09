@@ -25,8 +25,8 @@ func (RefundRequest) Fields() []Field {
 }
 
 // Moves: approve.
-func (RefundRequest) Moves() []Move {
-	return []Move{MoveTo("approve", "status", "approved").From("new")}
+func (RefundRequest) Actions() []Action {
+	return []Action{Act("approve").Sets("status", "approved").From("new")}
 }
 
 // Payout is the payment of a request.

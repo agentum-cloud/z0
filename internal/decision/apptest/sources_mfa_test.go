@@ -78,7 +78,7 @@ func TestMFAExampleAMoveOnlyAFreshSecondFactorMakes(t *testing.T) {
 		"an outside token (JSON types)": {person(map[string]any{"amr": []any{"mfa"}, "auth_time": float64(fresh.Unix())}), false},
 		"no token":                      {nil, false},
 	} {
-		req := z0.Request{Resource: "invoice", Move: "pay", Op: z0.OpPatch, Actor: "ana", Kind: z0.KindPerson, At: now,
+		req := z0.Request{Resource: "invoice", Action: "pay", Op: z0.OpPatch, Actor: "ana", Kind: z0.KindPerson, At: now,
 			Old: map[string]any{}, New: map[string]any{}}
 		if got := allowedBy(t, d, cat, req, c.p); got != c.want {
 			t.Errorf("%s: %v, want %v", name, got, c.want)
@@ -124,7 +124,7 @@ func TestMFAExampleDenyRow(t *testing.T) {
 		"a person with mfa":    {claimsOf(now, "pwd", "otp", "mfa"), true},
 		"a key":                {map[string]any{"token_kind": "key"}, false},
 	} {
-		req := z0.Request{Resource: "invoice", Move: "pay", Op: z0.OpPatch, Actor: "ana", Kind: z0.KindPerson, At: now,
+		req := z0.Request{Resource: "invoice", Action: "pay", Op: z0.OpPatch, Actor: "ana", Kind: z0.KindPerson, At: now,
 			Old: map[string]any{}, New: map[string]any{}}
 		if got := allowedBy(t, d, cat, req, &z0.Principal{Actor: "ana", Kind: z0.KindPerson, Claims: c.claims}); got != c.want {
 			t.Errorf("%s: %v, want %v", name, got, c.want)

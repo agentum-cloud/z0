@@ -84,7 +84,7 @@ type Facts struct {
 }
 
 func FactsOf(req model.Request, cr Credential) Facts {
-	f := Facts{action: cmp.Or(req.Move, string(req.Op)), kind: cmp.Or(string(req.Kind), "unknown"), actor: req.Actor, anonymous: req.Anonymous, internal: req.Internal, handler: req.Handler, at: req.At,
+	f := Facts{action: cmp.Or(req.Action, string(req.Op)), kind: cmp.Or(string(req.Kind), "unknown"), actor: req.Actor, anonymous: req.Anonymous, internal: req.Internal, handler: req.Handler, at: req.At,
 		present: req.Actor != "", held: cr.Held, scopes: cr.Scopes, amr: cr.AMR, authTime: cr.AuthTime, old: req.Old, new: req.New}
 	if f.present && req.Via != "" {
 		f.via = model.ViaIDs(req.Via)
@@ -104,7 +104,7 @@ func FactsOf(req model.Request, cr Credential) Facts {
 			}
 		}
 	}
-	if req.Move == "" && req.Old != nil && req.New != nil { // a move row never reads fields: the move is asked as itself, then as a patch
+	if req.Action == "" && req.Old != nil && req.New != nil { // a move row never reads fields: the move is asked as itself, then as a patch
 		// every key of either record, not only the catalogue's: a key the catalogue lacks (added since it was read, a hook's, a
 		// differently cased one) that changes is a field no row names, so a row that lists fields does not match (closed)
 		for name := range req.Old {

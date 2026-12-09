@@ -15,7 +15,9 @@ type DoKey struct{ Schema }
 func (DoKey) Fields() []Field {
 	return []Field{String("name"), Enum("status").Values("pending", "active").Default("pending").Strict(), String("token").Digest("p_"), String("hint").HintOf("token", 6)}
 }
-func (DoKey) Moves() []Move { return []Move{MoveTo("activate", "status", "active").From("pending")} }
+func (DoKey) Actions() []Action {
+	return []Action{Act("activate").Sets("status", "active").From("pending")}
+}
 
 // A Tx cannot create a Digest resource, nor activate one: it would mint a value nothing ever shows (a dead credential with an outbox row). Both
 // fail the Do, whatever fn does with the error, and commit nothing.
@@ -25,7 +27,7 @@ func TestDoCannotMakeOrActivateADigestResource(t *testing.T) {
 	for name, c := range map[string]func(tx Tx) error{
 		"create": func(tx Tx) error { _, err := tx.Create("do_key", map[string]any{"name": "k"}); return err },
 		"activate": func(tx Tx) error {
-			_, err := tx.Move("do_key", "00000000-0000-4000-8000-000000000001", "activate", nil)
+			_, err := tx.Action("do_key", "00000000-0000-4000-8000-000000000001", "activate", nil)
 			return err
 		},
 	} {

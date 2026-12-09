@@ -25,7 +25,7 @@ func TestAHandListedSigningKeyServesOnlyTheModulesOwnDo(t *testing.T) {
 	}
 	old := map[string]any{"alg": "RS256", "status": "active", "kid": row.kid, "public_jwk": row.jwk, "private_enc": row.sealed, "not_before": "n"}
 	req := func(op z0.Op, move string, internal bool, handler string) z0.Request {
-		return z0.Request{Resource: "signing_key", Op: op, Move: move, Internal: internal, Handler: handler, Old: old}
+		return z0.Request{Resource: "signing_key", Op: op, Action: move, Internal: internal, Handler: handler, Old: old}
 	}
 
 	// The module's own Do: the Hook seals the key again (the module's rewrap), through a key listed by hand.

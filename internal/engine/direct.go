@@ -49,7 +49,7 @@ func (d *Direct) Admitted(resource string, op model.Op) error {
 	r.Peers = d.peers
 	req := request(d.ctx, r, op)
 	if m, ok := r.MoveByName(string(op)); ok {
-		req.Op, req.Move = model.OpPatch, m.Name
+		req.Op, req.Action = model.OpPatch, m.Name
 	}
 	_, err := ruleScope(d.ctx, &reader{tx: d.tx, peers: d.peers}, r, req)
 	return err

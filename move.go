@@ -12,57 +12,67 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// Move is a named step of an Enum field of a resource, declared by a method Moves() []z0.Move of its schema. It is a route
+// Action is a named step of an Enum field of a resource, declared by a method Actions() []z0.Action of its schema. It is a route
 // (POST /orders/{id}/approve, with If-Match), a control of the hypermedia document on a record that can take it, an operation of
-// /batch and a tool of MCP; and a write that makes the same step by PATCH is the same move to the Rule, the outbox and the Hook's
-// successors: [Request.Move] names it. Make one with [MoveTo] or [MoveAny].
+// /batch and a tool of MCP; and a write that makes the same step by PATCH is the same action to the Rule, the outbox and the Hook's
+// successors: [Request.Action] names it. Make one with [Act] and [Action.Sets].
 //
-//	func (Order) Moves() []z0.Move {
-//		return []z0.Move{
-//			z0.MoveTo("pay", "status", "paid").From("new"),
-//			z0.MoveTo("cancel", "status", "cancelled").From("new", "paid").Input("cancel_reason"),
-//			z0.MoveAny("reopen", "status"),
+//	func (Order) Actions() []z0.Action {
+//		return []z0.Action{
+//			z0.Act("pay").Sets("status", "paid").From("new"),
+//			z0.Act("cancel").Sets("status", "cancelled").From("new", "paid").Input("cancel_reason"),
+//			z0.Act("reopen").Sets("status"),
 //		}
 //	}
-type Move struct {
+type Action struct {
 	m   model.Move
 	bad string // what is wrong with the Comment, "" for nothing: reported when the schema is read
 }
 
 // Target is the name of the move, its Enum field and the value it leaves there, "" for a [MoveAny], whose body gives it (Experimental).
-func (m Move) Target() (name, field, to string) { return m.m.Name, m.m.Field, m.m.To }
+func (m Action) Target() (name, field, to string) { return m.m.Name, m.m.Field, m.m.To }
 
-// MoveTo is the move name of the Enum field to the value to, from the values [Move.From] names.
-func MoveTo(name, field, to string) Move {
-	return Move{m: model.Move{Name: name, Field: field, To: to}}
+// Act is the action name; [Action.Sets] says what it changes.
+func Act(name string) Action { return Action{m: model.Move{Name: name}} }
+
+// Sets makes the action set the Enum field to the value to, from the values [Action.From] names. With no value the action goes from
+// any value to the one the body gives in field: it is declared, named and advertised, and the Rule decides who may make it.
+// More than one value is a fault, reported when the schema is read.
+func (m Action) Sets(field string, to ...string) Action {
+	m.m.Field = field
+	switch len(to) {
+	case 0:
+		m.m.Any = true
+	case 1:
+		m.m.To = to[0]
+	default:
+		m.bad = "Sets takes at most one value"
+	}
+	return m
 }
 
-// MoveAny is the move name of the Enum field from any value to the one the body gives in field: it is declared, named and
-// advertised, and the Rule decides who may make it.
-func MoveAny(name, field string) Move {
-	return Move{m: model.Move{Name: name, Field: field, Any: true}}
-}
-
-// From names the values of the field a record may be in for the move (a MoveTo needs it; a MoveAny has none).
-func (m Move) From(values ...string) Move {
+// From names the values of the field a record may be in for the action (one that sets a value needs it; one that sets none has none).
+func (m Action) From(values ...string) Action {
 	m.m.From = slices.Concat(m.m.From, values)
 	return m
 }
 
 // Input names the fields the move's body may set with it: a reason is a field, such as cancel_reason. They are mutable fields
 // of the record other than the move's own, and a field of no other move.
-func (m Move) Input(fields ...string) Move {
+func (m Action) Input(fields ...string) Action {
 	m.m.Input = slices.Concat(m.m.Input, fields)
 	return m
 }
 
 // HighImpact marks a move that pays, deletes or sends outside; the flag is for the code that activates and approves, which reads it.
-func (m Move) HighImpact() Move { m.m.HighImpact = true; return m }
+func (m Action) HighImpact() Action { m.m.HighImpact = true; return m }
 
 // Comment describes the move in words, for people and agents: it is the description of its operation in OpenAPI and in the catalogue. It is
 // 1 to 500 characters.
-func (m Move) Comment(text string) Move {
-	m.bad = commentProblem(text)
+func (m Action) Comment(text string) Action {
+	if p := commentProblem(text); p != "" {
+		m.bad = p
+	}
 	m.m.Comment = text
 	return m
 }
@@ -80,17 +90,17 @@ func commentProblem(text string) string {
 
 // moves are the moves a schema declares, as the engine holds them.
 func moves(v any, resource string, w where) (out []model.Move, errs []error) {
-	k, ok := v.(interface{ Moves() []Move })
+	k, ok := v.(interface{ Actions() []Action })
 	if !ok {
 		return nil, nil // the wrong-signature fault is a row of optionalMethods
 	}
-	for _, m := range k.Moves() {
+	for _, m := range k.Actions() {
 		out = append(out, m.m)
 		if m.bad != "" {
 			errs = append(errs, w.at("", fmt.Sprintf("resource %q: move %q: %s", resource, m.m.Name, m.bad)))
 		}
 	}
-	if len(out) == 0 && k.Moves() != nil {
+	if len(out) == 0 && k.Actions() != nil {
 		errs = append(errs, w.at("", fmt.Sprintf("resource %q: Moves() returned no move", resource)))
 	}
 	return out, errs

@@ -20,7 +20,9 @@ type AskedTwice struct{ Schema }
 func (AskedTwice) Fields() []Field {
 	return []Field{Enum("status").Values("open", "closed").Default("open"), String("note").MaxLen(50).Optional()}
 }
-func (AskedTwice) Moves() []Move { return []Move{MoveTo("close", "status", "closed").From("open")} }
+func (AskedTwice) Actions() []Action {
+	return []Action{Act("close").Sets("status", "closed").From("open")}
+}
 func (AskedTwice) Hook() Hook {
 	return func(ctx context.Context, req Request, rec map[string]any) error {
 		p, _ := PrincipalFrom(ctx)

@@ -24,10 +24,12 @@ type Voucher struct{ Schema }
 func (Voucher) Fields() []Field {
 	return []Field{Enum("status").Values("draft", "submitted").Default("draft"), String("memo").MaxLen(20).Default("")}
 }
-func (Voucher) Moves() []Move { return []Move{MoveTo("submit", "status", "submitted").From("draft")} }
+func (Voucher) Actions() []Action {
+	return []Action{Act("submit").Sets("status", "submitted").From("draft")}
+}
 func (Voucher) Hook() Hook {
 	return func(ctx context.Context, req Request, rec map[string]any) error {
-		if req.Move != "submit" {
+		if req.Action != "submit" {
 			return nil
 		}
 		w := WriterFrom(ctx)
@@ -48,7 +50,7 @@ func (VoucherLine) Fields() []Field {
 func (VoucherLine) Edges() []Edge { return []Edge{To("voucher", Voucher{})} }
 func (VoucherLine) Hook() Hook {
 	return func(_ context.Context, req Request, rec map[string]any) error {
-		note(func() { noted.moves = append(noted.moves, req.Move) })
+		note(func() { noted.moves = append(noted.moves, req.Action) })
 		if rec["memo"] == "bad" {
 			return errors.New("a bad line")
 		}
@@ -200,7 +202,7 @@ type Berth struct{ Schema }
 func (Berth) Fields() []Field {
 	return []Field{Enum("state").Values("new", "done").Default("new").Strict()}
 }
-func (Berth) Moves() []Move { return []Move{MoveTo("finish", "state", "done").From("new")} }
+func (Berth) Actions() []Action { return []Action{Act("finish").Sets("state", "done").From("new")} }
 
 // A Gauge notes what its Hook is told of the write that asked for it.
 type Gauge struct{ Schema }
@@ -212,7 +214,7 @@ func (Gauge) Hook() Hook {
 	return func(_ context.Context, req Request, _ map[string]any) error {
 		if o := req.Outer; o != nil && req.Op == OpCreate {
 			note(func() {
-				noted.seen = append(noted.seen, fmt.Sprintf("move=%s old=%v new=%v", o.Move, o.Old["status"], o.New["status"]))
+				noted.seen = append(noted.seen, fmt.Sprintf("move=%s old=%v new=%v", o.Action, o.Old["status"], o.New["status"]))
 			})
 		}
 		return nil
@@ -225,10 +227,10 @@ type Chit struct{ Schema }
 func (Chit) Fields() []Field {
 	return []Field{Enum("status").Values("draft", "done").Default("draft")}
 }
-func (Chit) Moves() []Move { return []Move{MoveTo("close", "status", "done").From("draft")} }
+func (Chit) Actions() []Action { return []Action{Act("close").Sets("status", "done").From("draft")} }
 func (Chit) Hook() Hook {
 	return func(ctx context.Context, req Request, _ map[string]any) error {
-		if req.Move != "close" {
+		if req.Action != "close" {
 			return nil
 		}
 		_, err := WriterFrom(ctx).Create("gauge", map[string]any{"a": "x"})
@@ -721,10 +723,12 @@ type Slip struct{ Schema }
 func (Slip) Fields() []Field {
 	return []Field{Enum("status").Values("draft", "submitted").Default("draft")}
 }
-func (Slip) Moves() []Move { return []Move{MoveTo("submit", "status", "submitted").From("draft")} }
+func (Slip) Actions() []Action {
+	return []Action{Act("submit").Sets("status", "submitted").From("draft")}
+}
 func (Slip) Hook() Hook {
 	return func(ctx context.Context, req Request, rec map[string]any) error {
-		if req.Move != "submit" {
+		if req.Action != "submit" {
 			return nil
 		}
 		_, err := WriterFrom(ctx).Create("slip_line", map[string]any{"slip_id": rec["id"]})
@@ -780,10 +784,10 @@ type Carton struct{ Schema }
 func (Carton) Fields() []Field {
 	return []Field{Enum("state").Values("open", "sealed").Default("open")}
 }
-func (Carton) Moves() []Move { return []Move{MoveTo("seal", "state", "sealed").From("open")} }
+func (Carton) Actions() []Action { return []Action{Act("seal").Sets("state", "sealed").From("open")} }
 func (Carton) Hook() Hook {
 	return func(ctx context.Context, req Request, rec map[string]any) error {
-		if req.Move != "seal" {
+		if req.Action != "seal" {
 			return nil
 		}
 		_, err := WriterFrom(ctx).Create("carton_item", map[string]any{"carton_id": rec["id"]})
@@ -824,8 +828,8 @@ func TestTheInnerWriteDoesNotInheritTheMoveOfTheOuter(t *testing.T) {
 		}
 	})
 	es := s.ops(t, "create", "patch", "create", "create")
-	if es[1].Move != "submit" || es[2].Move != "" || es[3].Move != "" {
-		t.Errorf("actions %q %q %q", es[1].Move, es[2].Move, es[3].Move)
+	if es[1].Action != "submit" || es[2].Action != "" || es[3].Action != "" {
+		t.Errorf("actions %q %q %q", es[1].Action, es[2].Action, es[3].Action)
 	}
 }
 
@@ -893,10 +897,10 @@ type Latch struct{ Schema }
 func (Latch) Fields() []Field {
 	return []Field{Enum("state").Values("shut", "open").Default("shut"), String("target").MaxLen(40).Default("")}
 }
-func (Latch) Moves() []Move { return []Move{MoveTo("open", "state", "open").From("shut")} }
+func (Latch) Actions() []Action { return []Action{Act("open").Sets("state", "open").From("shut")} }
 func (Latch) Hook() Hook {
 	return func(ctx context.Context, req Request, rec map[string]any) error {
-		if req.Move != "open" {
+		if req.Action != "open" {
 			return nil
 		}
 		return WriterFrom(ctx).Patch("tick", rec["target"].(string), map[string]any{"note": "p"})

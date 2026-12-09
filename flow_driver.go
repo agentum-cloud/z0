@@ -91,9 +91,9 @@ func (e *flowEngine) handler() Handler {
 		Name: fl.HandlerName,
 		Match: func(ctx context.Context, r Request) []string {
 			switch {
-			case r.Resource == fl.ResRun && (r.Op == OpCreate || fl.Drives(r.Move)): // a run is driven when it is made, and again when an operator retries, resumes or compensates it
+			case r.Resource == fl.ResRun && (r.Op == OpCreate || fl.Drives(r.Action)): // a run is driven when it is made, and again when an operator retries, resumes or compensates it
 				return []string{"run"}
-			case r.Resource == fl.ResVersion && r.Move == "activate" && fl.Scheduled(r.New["definition"]): // the row of a schedule: decided from the write alone
+			case r.Resource == fl.ResVersion && r.Action == "activate" && fl.Scheduled(r.New["definition"]): // the row of a schedule: decided from the write alone
 				return []string{flowScheduleTag}
 			case fl.OwnResource(r.Resource):
 				return nil // the engine's own resources start nothing and wake nothing
@@ -113,7 +113,7 @@ func (e *flowEngine) handler() Handler {
 			}
 			run := &flowRunner{e: e, ctx: ctx, api: tapped(api), id: ev.RecordID}
 			if ev.Resource == fl.ResRun {
-				if ev.Op != OpCreate && !fl.Drives(ev.Move) {
+				if ev.Op != OpCreate && !fl.Drives(ev.Action) {
 					return nil
 				}
 				return run.driveSafe()
@@ -183,8 +183,8 @@ func (e *flowEngine) matchTriggers(ctx context.Context, r Request) []string {
 		return nil
 	}
 	typ := r.Resource + "." + string(r.Op)
-	if r.Move != "" {
-		typ = r.Resource + "." + r.Move
+	if r.Action != "" {
+		typ = r.Resource + "." + r.Action
 	}
 	var tags []string
 	const page = model.MaxLimit
@@ -782,9 +782,9 @@ func callRequest(op model.Operation, res model.Resource, id string, body, old ma
 	}
 	switch {
 	case op.ID == fl.EvaluateID: // asked as the move evaluate on the decision, which changes nothing
-		r.Op, r.Move, r.Old, r.New = OpPatch, "evaluate", old, old
+		r.Op, r.Action, r.Old, r.New = OpPatch, "evaluate", old, old
 	case op.Move != nil:
-		r.Move, r.Old, r.New = op.Move.Name, old, merged()
+		r.Action, r.Old, r.New = op.Move.Name, old, merged()
 		if op.To != "" {
 			r.New[op.Move.Field] = op.To
 		}

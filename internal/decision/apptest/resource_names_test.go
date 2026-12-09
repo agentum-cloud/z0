@@ -23,8 +23,8 @@ type APIKey struct{ z0.Schema }
 func (APIKey) Fields() []z0.Field {
 	return []z0.Field{z0.String("label"), z0.Enum("status").Values("active", "revoked").Default("active")}
 }
-func (APIKey) Moves() []z0.Move {
-	return []z0.Move{z0.MoveTo("revoke", "status", "revoked").From("active")}
+func (APIKey) Actions() []z0.Action {
+	return []z0.Action{z0.Act("revoke").Sets("status", "revoked").From("active")}
 }
 
 // The catalogue names a resource as z0 does (z0.ResourceName), so an app of such types starts under Decisions and a row on each works.

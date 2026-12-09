@@ -17,8 +17,8 @@ type Deed struct{ Schema }
 func (Deed) Fields() []Field {
 	return []Field{Enum("state").Values("draft", "filed").Default("draft"), String("note").Optional()}
 }
-func (Deed) Moves() []Move    { return []Move{MoveTo("file", "state", "filed").From("draft")} }
-func (Deed) HighImpact() []Op { return []Op{OpDelete} }
+func (Deed) Actions() []Action { return []Action{Act("file").Sets("state", "filed").From("draft")} }
+func (Deed) HighImpact() []Op  { return []Op{OpDelete} }
 
 // Jotting declares nothing high impact.
 type Jotting struct{ Schema }

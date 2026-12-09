@@ -17,7 +17,7 @@ type ModStep struct{ Schema }
 func (ModStep) Fields() []Field {
 	return []Field{String("body").MaxLen(20).Default(""), Enum("status").Values("open", "done").Default("open")}
 }
-func (ModStep) Moves() []Move { return []Move{MoveTo("finish", "status", "done").From("open")} }
+func (ModStep) Actions() []Action { return []Action{Act("finish").Sets("status", "done").From("open")} }
 
 // stepNew is an App of ModStep with the rows given, on a scratch PostgreSQL database, and the error New answered.
 func stepNew(t *testing.T, rows string, opts ...Option) (*App, *pgxpool.Pool, error) {
@@ -81,7 +81,7 @@ func TestTheStartChecksTheRowOfAMove(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("the module's create: %v", err)
 	}
-	if err := Do(ctx, AsModule(m), func(tx Tx) error { _, err := tx.Move("mod_step", id, "finish", nil); return err }); err != nil {
+	if err := Do(ctx, AsModule(m), func(tx Tx) error { _, err := tx.Action("mod_step", id, "finish", nil); return err }); err != nil {
 		t.Errorf("the module's move: %v", err)
 	}
 	var status string

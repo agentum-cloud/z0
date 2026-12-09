@@ -106,7 +106,7 @@ func TestTheScopeNamesComeFromTheSchema(t *testing.T) {
 	if _, err := Scopes([]Interface{Wrong{}}); err != nil {
 		t.Errorf("a schema with no move: %v", err)
 	}
-	wrongMoves = []Move{MoveTo("read", "s", "b").From("a")}
+	wrongMoves = []Action{Act("read").Sets("s", "b").From("a")}
 	if _, err := Scopes([]Interface{Wrong{}}); err == nil || !strings.Contains(err.Error(), "the name is one of the operations") {
 		t.Errorf("a move called read: %v", err)
 	}

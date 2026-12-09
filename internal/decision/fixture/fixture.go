@@ -28,4 +28,6 @@ func (Item) Fields() []z0.Field {
 func (Item) Indexes() []z0.Index { return []z0.Index{z0.Fields("owner")} }
 
 // Moves has one move, submit: a write a row asks about by its own name.
-func (Item) Moves() []z0.Move { return []z0.Move{z0.MoveTo("submit", "stage", "review").From("draft")} }
+func (Item) Actions() []z0.Action {
+	return []z0.Action{z0.Act("submit").Sets("stage", "review").From("draft")}
+}

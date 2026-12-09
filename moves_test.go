@@ -25,12 +25,12 @@ func (Purchase) Fields() []Field {
 	}
 }
 
-func (Purchase) Moves() []Move {
-	return []Move{
-		MoveTo("pay", "status", "paid").From("new"),
-		MoveTo("ship", "status", "shipped").From("paid"),
-		MoveTo("cancel", "status", "cancelled").From("new", "paid").Input("cancel_reason").HighImpact(),
-		MoveAny("reopen", "status"),
+func (Purchase) Actions() []Action {
+	return []Action{
+		Act("pay").Sets("status", "paid").From("new"),
+		Act("ship").Sets("status", "shipped").From("paid"),
+		Act("cancel").Sets("status", "cancelled").From("new", "paid").Input("cancel_reason").HighImpact(),
+		Act("reopen").Sets("status"),
 	}
 }
 
@@ -44,7 +44,7 @@ func purchaseSpy(_ context.Context, req Request) {
 	orderSeen.Lock()
 	defer orderSeen.Unlock()
 	if req.Op != OpGet && req.Op != OpList {
-		orderSeen.asked = append(orderSeen.asked, string(req.Op)+"/"+req.Move)
+		orderSeen.asked = append(orderSeen.asked, string(req.Op)+"/"+req.Action)
 	}
 }
 
@@ -166,7 +166,7 @@ func TestTheOrderLifecycleIsMoves(t *testing.T) {
 		ev := waitEvents(t, s, 6)
 		var actions []string
 		for _, e := range ev {
-			actions = append(actions, e.Move)
+			actions = append(actions, e.Action)
 			if e.RequestID == "" && e.Op != OpCreate {
 				t.Errorf("an event with no request id: %+v", e)
 			}
@@ -255,28 +255,28 @@ func (Wrong) Fields() []Field {
 	return []Field{Enum("s").Values("a", "b").Default("a"), String("n").MaxLen(5).Optional(), String("free").MaxLen(5).Optional().Immutable(), String("gen").MaxLen(5).Generated(), Enum("fixed").Values("a", "b").Default("a").Immutable(), Enum("t").Values("a", "b").Default("a")}
 }
 
-var wrongMoves []Move
+var wrongMoves []Action
 
-func (Wrong) Moves() []Move { return wrongMoves }
+func (Wrong) Actions() []Action { return wrongMoves }
 
 func TestBadMovesAreRefusedAtStart(t *testing.T) {
-	for want, ms := range map[string][]Move{
-		"the name is one of the operations":  {MoveTo("patch", "s", "b").From("a")},
-		"the name is used by another move":   {MoveTo("proceed", "s", "b").From("a"), MoveTo("proceed", "s", "a").From("b")},
-		"is also the edge of another move":   {MoveTo("x", "s", "b").From("a"), MoveTo("y", "s", "b").From("a")},
-		"a move that goes nowhere":           {MoveTo("x", "s", "a").From("a")},
-		"is not a value of the Enum":         {MoveTo("x", "s", "zzz").From("a")},
-		"is no Enum field":                   {MoveTo("x", "n", "b").From("a")},
-		"needs From":                         {MoveTo("x", "s", "b")},
-		"is the field the move changes":      {MoveTo("x", "s", "b").From("a").Input("s")},
-		"cannot be written after the record": {MoveTo("x", "s", "b").From("a").Input("free")},
-		"is Immutable or Generated":          {MoveTo("x", "fixed", "b").From("a")},
-		"Input \"gen\" cannot be written":    {MoveTo("x", "s", "b").From("a").Input("gen")},
-		"is no field of the resource":        {MoveTo("x", "s", "b").From("a").Input("nope")},
-		"From \"zzz\" is not a value":        {MoveTo("x", "s", "b").From("zzz")},
-		"is the field of another move":       {MoveTo("x", "s", "b").From("a").Input("t"), MoveTo("y", "t", "b").From("a")},
-		"the name must match":                {MoveTo("Bad Name", "s", "b").From("a")},
-		"has another MoveAny":                {MoveAny("x", "s"), MoveAny("y", "s")},
+	for want, ms := range map[string][]Action{
+		"the name is one of the operations":  {Act("patch").Sets("s", "b").From("a")},
+		"the name is used by another move":   {Act("proceed").Sets("s", "b").From("a"), Act("proceed").Sets("s", "a").From("b")},
+		"is also the edge of another move":   {Act("x").Sets("s", "b").From("a"), Act("y").Sets("s", "b").From("a")},
+		"a move that goes nowhere":           {Act("x").Sets("s", "a").From("a")},
+		"is not a value of the Enum":         {Act("x").Sets("s", "zzz").From("a")},
+		"is no Enum field":                   {Act("x").Sets("n", "b").From("a")},
+		"needs From":                         {Act("x").Sets("s", "b")},
+		"is the field the move changes":      {Act("x").Sets("s", "b").From("a").Input("s")},
+		"cannot be written after the record": {Act("x").Sets("s", "b").From("a").Input("free")},
+		"is Immutable or Generated":          {Act("x").Sets("fixed", "b").From("a")},
+		"Input \"gen\" cannot be written":    {Act("x").Sets("s", "b").From("a").Input("gen")},
+		"is no field of the resource":        {Act("x").Sets("s", "b").From("a").Input("nope")},
+		"From \"zzz\" is not a value":        {Act("x").Sets("s", "b").From("zzz")},
+		"is the field of another move":       {Act("x").Sets("s", "b").From("a").Input("t"), Act("y").Sets("t", "b").From("a")},
+		"the name must match":                {Act("Bad Name").Sets("s", "b").From("a")},
+		"has another MoveAny":                {Act("x").Sets("s"), Act("y").Sets("s")},
 	} {
 		wrongMoves = ms
 		_, err := New([]Interface{Wrong{}}, append(allowAllSeed([]Interface{Wrong{}}), InMemory())...)
@@ -286,12 +286,12 @@ func TestBadMovesAreRefusedAtStart(t *testing.T) {
 	}
 	// every action string and every route word is refused as a move's name
 	for _, name := range []string{"get", "list", "create", "update", "patch", "delete", "restore", "read", "search", "batch", "mcp", "healthz"} {
-		wrongMoves = []Move{MoveTo(name, "s", "b").From("a")}
+		wrongMoves = []Action{Act(name).Sets("s", "b").From("a")}
 		if _, err := New([]Interface{Wrong{}}, append(allowAllSeed([]Interface{Wrong{}}), InMemory())...); err == nil || !strings.Contains(err.Error(), "the name is one of the operations") {
 			t.Errorf("a move named %q: %v", name, err)
 		}
 	}
-	wrongMoves = []Move{MoveTo("x", "s", "b").From("a"), MoveAny("y", "s").Input("n")}
+	wrongMoves = []Action{Act("x").Sets("s", "b").From("a"), Act("y").Sets("s").Input("n")}
 	if a, err := New([]Interface{Wrong{}}, append(allowAllSeed([]Interface{Wrong{}}), InMemory())...); err != nil {
 		t.Errorf("good moves: %v", err)
 	} else {
@@ -348,8 +348,8 @@ func (Pairing) Fields() []Field {
 	return []Field{Enum("a").Values("x", "y").Default("x"), Enum("b").Values("p", "q").Default("p")}
 }
 
-func (Pairing) Moves() []Move {
-	return []Move{MoveTo("flip_a", "a", "y").From("x"), MoveTo("flip_b", "b", "q").From("p")}
+func (Pairing) Actions() []Action {
+	return []Action{Act("flip_a").Sets("a", "y").From("x"), Act("flip_b").Sets("b", "q").From("p")}
 }
 
 // TestAWriteThatMakesTwoMovesIsRefused: the moves of two fields in one write are one too many; each alone is fine.
@@ -408,7 +408,7 @@ func TestAMoveAnyRouteIsTheMoveItMakes(t *testing.T) {
 		}
 		var actions []string
 		for _, e := range waitEvents(t, s, 5) {
-			actions = append(actions, e.Move)
+			actions = append(actions, e.Action)
 		}
 		if got := strings.Join(actions, ","); got != ",pay,,pay,reopen" {
 			t.Errorf("the actions of the events: %q", got)
@@ -423,8 +423,8 @@ func (Steered) Fields() []Field {
 	return []Field{Enum("status").Values("new", "paid", "shipped").Default("new")}
 }
 
-func (Steered) Moves() []Move {
-	return []Move{MoveTo("pay", "status", "paid").From("new"), MoveTo("ship", "status", "shipped").From("paid", "new")}
+func (Steered) Actions() []Action {
+	return []Action{Act("pay").Sets("status", "paid").From("new"), Act("ship").Sets("status", "shipped").From("paid", "new")}
 }
 
 func (Steered) Hook() Hook {
@@ -445,7 +445,7 @@ var steeredSeen struct {
 func steeredSpy(_ context.Context, req Request) {
 	if req.Op != OpGet && req.Op != OpList {
 		steeredSeen.Lock()
-		steeredSeen.asked = append(steeredSeen.asked, string(req.Op)+"/"+req.Move)
+		steeredSeen.asked = append(steeredSeen.asked, string(req.Op)+"/"+req.Action)
 		steeredSeen.Unlock()
 	}
 }
@@ -480,7 +480,7 @@ func TestAHookThatSteersTheRouteIsJudgedByTheFinalRecord(t *testing.T) {
 		}
 		var actions []string
 		for _, e := range waitEvents(t, s, 4) {
-			actions = append(actions, e.Move)
+			actions = append(actions, e.Action)
 		}
 		if got := strings.Join(actions, ","); got != ",,ship,ship" {
 			t.Errorf("the actions of the events: %q", got)
@@ -498,7 +498,7 @@ type Owned struct{ Schema }
 func (Owned) Fields() []Field {
 	return []Field{Enum("status").Values("new", "paid").Default("new"), String("note").MaxLen(50).Optional()}
 }
-func (Owned) Moves() []Move { return []Move{MoveTo("pay", "status", "paid").From("new")} }
+func (Owned) Actions() []Action { return []Action{Act("pay").Sets("status", "paid").From("new")} }
 
 // TestAMovePlusAnEditIsHeldToThePatchScope: eve may pay bob's record, not patch it, so her pay with an edit is refused.
 func TestAMovePlusAnEditIsHeldToThePatchScope(t *testing.T) {
@@ -522,13 +522,13 @@ type (
 	Listed    struct{ Schema }
 )
 
-func (FooBarBaz) Fields() []Field { return []Field{Enum("s").Values("a", "b").Default("a")} }
-func (BarBaz) Fields() []Field    { return []Field{Enum("s").Values("a", "b").Default("a")} }
-func (Listed) Fields() []Field    { return []Field{Enum("s").Values("a", "b").Default("a")} }
-func (FooBarBaz) Moves() []Move   { return []Move{MoveTo("run", "s", "b").From("a")} }
-func (BarBaz) Moves() []Move      { return []Move{MoveTo("run_foo", "s", "b").From("a")} }
-func (Listed) Moves() []Move      { return []Move{MoveTo("list_x", "s", "b").From("a")} }
-func (Listed) Plural() string     { return "x_listed" }
+func (FooBarBaz) Fields() []Field   { return []Field{Enum("s").Values("a", "b").Default("a")} }
+func (BarBaz) Fields() []Field      { return []Field{Enum("s").Values("a", "b").Default("a")} }
+func (Listed) Fields() []Field      { return []Field{Enum("s").Values("a", "b").Default("a")} }
+func (FooBarBaz) Actions() []Action { return []Action{Act("run").Sets("s", "b").From("a")} }
+func (BarBaz) Actions() []Action    { return []Action{Act("run_foo").Sets("s", "b").From("a")} }
+func (Listed) Actions() []Action    { return []Action{Act("list_x").Sets("s", "b").From("a")} }
+func (Listed) Plural() string       { return "x_listed" }
 
 func TestTwoMovesMayNotShareAnOperationID(t *testing.T) {
 	t.Parallel()

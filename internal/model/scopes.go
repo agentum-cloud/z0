@@ -26,7 +26,7 @@ func (r Resource) ScopeNames() []string {
 }
 
 // scopeOf is the scope a request of r needs (see scopeFor).
-func (r Resource) scopeOf(req Request) string { return r.scopeFor(req.Op, req.Move) }
+func (r Resource) scopeOf(req Request) string { return r.scopeFor(req.Op, req.Action) }
 
 // scopeFor is the scope an operation of r needs, and the one function that names it, for the check of a request and for the
 // catalogue: the read for a get and a list, the move's (or action's) name for a write that is one, else the verb of its operation (a patch is

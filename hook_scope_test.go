@@ -30,12 +30,12 @@ func (Coffer) Fields() []Field {
 		Enum("status").Values("open", "closed").Default("open"),
 	}
 }
-func (Coffer) Moves() []Move { return []Move{MoveTo("close", "status", "closed").From("open")} }
+func (Coffer) Actions() []Action { return []Action{Act("close").Sets("status", "closed").From("open")} }
 func (Coffer) Hook() Hook {
 	return func(_ context.Context, req Request, rec map[string]any) error {
 		op := string(req.Op)
-		if req.Move != "" {
-			op = req.Move
+		if req.Action != "" {
+			op = req.Action
 		}
 		mode, _ := rec["mode"].(string)
 		switch strings.TrimPrefix(mode, op+":") {
