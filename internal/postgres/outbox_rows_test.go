@@ -184,7 +184,7 @@ func TestTheRequeueSQLOfTheOutboxPageRunsABuriedRowAgain(t *testing.T) {
 	s := newStore(t, storetest.Resources()).(*postgres.Store)
 	now := time.Now().UTC().Add(time.Hour) // ahead of the clock of the database: its now() in the requeue may be ahead of this clock
 	m := model.Message{Handler: "h", Event: model.Event{ID: model.NewID(), Resource: "order", RecordID: model.NewID(), Op: model.OpCreate, Version: 1, At: now.Add(-2 * time.Hour)}}
-	if err := s.Do(t.Context(), func(tx model.Tx) error { return tx.Enqueue(m) }); err != nil {
+	if err := s.Do(t.Context(), func(tx model.Tx) error { return tx.EnqueueAll([]model.Message{m}) }); err != nil {
 		t.Fatal(err)
 	}
 	// what the runner does with a handler that fails (internal/outbox may not be imported here: it is a higher layer): claim, then Retry or Bury with the error text
@@ -230,7 +230,7 @@ func TestTheRequeueSQLOfTheOutboxPageRunsABuriedRowAgain(t *testing.T) {
 func TestAnEmptyListOfTagsIsStoredAsNULL(t *testing.T) {
 	s := newStore(t, storetest.Resources()).(*postgres.Store)
 	m := model.Message{Handler: "h", Event: model.Event{ID: model.NewID(), Resource: "order", RecordID: model.NewID(), Op: model.OpCreate, Version: 1, At: time.Now(), Tags: []string{}}}
-	if err := s.Do(t.Context(), func(tx model.Tx) error { return tx.Enqueue(m) }); err != nil {
+	if err := s.Do(t.Context(), func(tx model.Tx) error { return tx.EnqueueAll([]model.Message{m}) }); err != nil {
 		t.Fatal(err)
 	}
 	var null bool

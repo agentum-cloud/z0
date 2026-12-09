@@ -167,7 +167,7 @@ func TestRetryAtThatIsNotInTheFutureWaitsAPoll(t *testing.T) {
 	}}}}, nil)
 	defer stop()
 	if err := s.Do(t.Context(), func(tx model.Tx) error {
-		return tx.Enqueue(model.Message{ID: model.NewID(), Handler: "zero", Resource: "x", RecordID: model.NewID(), Op: "create", Version: 1, At: time.Now()})
+		return tx.EnqueueAll([]model.Message{model.Message{ID: model.NewID(), Handler: "zero", Resource: "x", RecordID: model.NewID(), Op: "create", Version: 1, At: time.Now()}})
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +202,7 @@ func TestCloseWaitsForEveryRunnerOfAHandler(t *testing.T) {
 	stop := startOutbox(s, nil, config{handlers: []Handler{h}}, nil)
 	if err := s.Do(t.Context(), func(tx model.Tx) error {
 		for range 3 {
-			if err := tx.Enqueue(model.Message{ID: model.NewID(), Handler: "many", Resource: "x", RecordID: model.NewID(), Op: "create", Version: 1, At: time.Now()}); err != nil {
+			if err := tx.EnqueueAll([]model.Message{model.Message{ID: model.NewID(), Handler: "many", Resource: "x", RecordID: model.NewID(), Op: "create", Version: 1, At: time.Now()}}); err != nil {
 				return err
 			}
 		}

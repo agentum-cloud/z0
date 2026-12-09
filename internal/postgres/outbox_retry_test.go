@@ -30,7 +30,7 @@ func TestASerializationFailureAtTheOutboxInsertIsRetried(t *testing.T) {
 		runs++
 		for _, h := range []string{"h", "g"} {
 			m := model.Message{Handler: h, Event: model.Event{ID: model.NewID(), Resource: "order", RecordID: model.NewID(), Op: model.OpCreate, Version: 1, At: time.Now()}}
-			if err := tx.Enqueue(m); err != nil {
+			if err := tx.EnqueueAll([]model.Message{m}); err != nil {
 				return err
 			}
 		}

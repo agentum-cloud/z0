@@ -27,7 +27,7 @@ func TestRunDeliversAndStops(t *testing.T) {
 	go func() { r.Run(ctx); close(done) }()
 	if err := s.Do(ctx, func(tx model.Tx) error {
 		for range 3 {
-			if err := tx.Enqueue(model.Message{ID: model.NewID(), Handler: "h", Resource: "x", RecordID: model.NewID(), Op: "create", Version: 1, At: time.Now()}); err != nil {
+			if err := tx.EnqueueAll([]model.Message{model.Message{ID: model.NewID(), Handler: "h", Resource: "x", RecordID: model.NewID(), Op: "create", Version: 1, At: time.Now()}}); err != nil {
 				return err
 			}
 		}
@@ -76,7 +76,7 @@ func TestAPanicIsStoredAsItsTypeNotItsValue(t *testing.T) {
 	s := testdb.NewStore(t)
 	id := model.NewID()
 	if err := s.Do(t.Context(), func(tx model.Tx) error {
-		return tx.Enqueue(model.Message{ID: id, Handler: "h", Resource: "x", RecordID: model.NewID(), Op: "create", Version: 1, At: time.Now()})
+		return tx.EnqueueAll([]model.Message{model.Message{ID: id, Handler: "h", Resource: "x", RecordID: model.NewID(), Op: "create", Version: 1, At: time.Now()}})
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func TestARunnerPurgesOnlyWhenAsked(t *testing.T) {
 		s := testdb.NewStore(t)
 		id := model.NewID()
 		if err := s.Do(t.Context(), func(tx model.Tx) error {
-			return tx.Enqueue(model.Message{ID: id, Handler: "h", Resource: "x", RecordID: model.NewID(), Op: "create", Version: 1, At: time.Now()})
+			return tx.EnqueueAll([]model.Message{model.Message{ID: id, Handler: "h", Resource: "x", RecordID: model.NewID(), Op: "create", Version: 1, At: time.Now()}})
 		}); err != nil {
 			t.Fatal(err)
 		}

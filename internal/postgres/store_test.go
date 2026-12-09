@@ -53,7 +53,7 @@ func TestAClaimDoesNotWaitForARunnerThatHasNotCommitted(t *testing.T) {
 	at := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 	if err := s.Do(t.Context(), func(tx model.Tx) error {
 		for i := range 2 {
-			if err := tx.Enqueue(model.Message{ID: model.NewID(), Handler: "h", Resource: "order", RecordID: model.NewID(), Op: "create", Version: 1, At: at.Add(time.Duration(i))}); err != nil {
+			if err := tx.EnqueueAll([]model.Message{model.Message{ID: model.NewID(), Handler: "h", Resource: "order", RecordID: model.NewID(), Op: "create", Version: 1, At: at.Add(time.Duration(i))}}); err != nil {
 				return err
 			}
 		}

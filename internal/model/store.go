@@ -110,10 +110,7 @@ var ErrAsRule = errors.New("z0: the hook refuses as the rule does")
 
 // A Store keeps records and runs transactions over them. It is storage and
 // nothing else: the rules of the API (versions, If-Match, soft delete, system
-// fields) are written once in the engine and run inside a Tx. A Tx has 14
-// methods: four to store, find and list records, three for Idempotency-Keys and
-// the seven of OutboxTx, whose lease rules (claim, retry, bury) each Store writes
-// again and storetest holds equal.
+// fields) are written once in the engine and run inside a Tx.
 type Store interface {
 	// Do runs fn in one transaction and commits when it returns nil. The Store may
 	// run fn again from the start when the database asks for it (the PostgreSQL
@@ -126,8 +123,7 @@ type Store interface {
 
 // Tx is what a transaction can do. A Record handed to Insert or Update is
 // complete: id, version, created_*, updated_* and deleted_* are already set. Insert and Update leave rec as the Store
-// stored it: the PostgreSQL Store reads the row back (RETURNING), so a Generated field holds what the database gave it; the
-// memory store leaves rec as it is.
+// stored it: the PostgreSQL Store reads the row back (RETURNING), so a Generated field holds what the database gave it.
 type Tx interface {
 	// Get returns the record with id, deleted or not; ok is false when there is none.
 	Get(resource, id string) (rec Record, ok bool, err error)
@@ -150,6 +146,12 @@ type Tx interface {
 	// Update replaces the record that has rec's id, with the same Unique rule. It
 	// returns ErrNotFound when there is no such record.
 	Update(resource string, rec Record) error
+	// InsertIfAbsent inserts rec, or finds the live record that holds the unique key, in one statement: stored is the record that is
+	// there, made says it is rec's.
+	InsertIfAbsent(resource string, rec Record, key UniqueIndex) (stored Record, made bool, err error)
+	// GetForShare reads the record as Get does and keeps it from being changed until the transaction ends (SELECT ... FOR SHARE): a
+	// write that reads a row it must find as it read it, inside SERIALIZABLE, takes the row lock instead of a lock of its own.
+	GetForShare(resource, id string) (rec Record, ok bool, err error)
 
 	// LoadKey returns the answer kept for an Idempotency-Key, if it was kept at
 	// or after since.
@@ -162,6 +164,7 @@ type Tx interface {
 
 	OutboxTx
 	OperatorLogTx
+	FileTx
 }
 
 // KeyRecord is the answer kept under an Idempotency-Key.

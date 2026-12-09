@@ -122,8 +122,9 @@ func CheckTags(tags []string) error {
 // OutboxTx is the part of a Tx that keeps the outbox. Every time is a parameter, never the database's clock, so a test
 // controls it. A row is named by (id, handler) everywhere.
 type OutboxTx interface {
-	// Enqueue writes m (its ID and Handler set by the caller) as pending with no attempt, due at m.At, in this transaction.
-	Enqueue(m Message) error
+	// EnqueueAll writes the rows ms (the ID and Handler of each set by the caller) as pending with no attempt, due at their At, in
+	// this transaction, with one statement.
+	EnqueueAll(ms []Message) error
 	// Claim takes the one row of handler that is pending and due, or claimed with a lease that ended, earliest due first.
 	// It sets claimed, the runner, the lease end now+lease and one more attempt. It counts attempts and never limits them:
 	// the caller buries the message that has made too many. Two runners never get the same row from two overlapping

@@ -6,7 +6,6 @@
 package flow
 
 import (
-	"slices"
 	"strings"
 	"time"
 
@@ -149,10 +148,6 @@ func OneLiveRun() model.Partial {
 		Columns: []string{"flow_id", "record_id"},
 		Unique:  true,
 		Where:   "((" + model.LiveSQL + ") AND one_per_record AND (status = ANY (ARRAY['running'::text, 'paused'::text, 'incident'::text, 'compensating'::text])))",
-		Holds: func(r model.Record) bool {
-			s, _ := r["status"].(string)
-			return r["one_per_record"] == true && slices.Contains(LiveRun, s)
-		},
 	}
 }
 
@@ -162,6 +157,5 @@ func WaitingOn() model.Partial {
 		Name:    "flow_waits_waiting_idx",
 		Columns: []string{"resource", "target_id"},
 		Where:   "(status = 'waiting'::text)",
-		Holds:   func(r model.Record) bool { return r["status"] == WaitWaiting },
 	}
 }

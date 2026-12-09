@@ -63,7 +63,7 @@ func enqueue(t *testing.T, s model.Store, ms ...model.Message) {
 	t.Helper()
 	if err := s.Do(t.Context(), func(tx model.Tx) error {
 		for _, m := range ms {
-			if err := tx.Enqueue(m); err != nil {
+			if err := tx.EnqueueAll([]model.Message{m}); err != nil {
 				return err
 			}
 		}
@@ -120,7 +120,7 @@ func writeHasMessage(t *testing.T, s model.Store) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("message = %+v, want %+v", got, want)
 	}
-	if err := s.Do(t.Context(), func(tx model.Tx) error { return tx.Enqueue(m) }); err == nil {
+	if err := s.Do(t.Context(), func(tx model.Tx) error { return tx.EnqueueAll([]model.Message{m}) }); err == nil {
 		t.Error("the same message id was enqueued twice")
 	}
 }
@@ -130,7 +130,7 @@ func noMessageWithoutWrite(t *testing.T, s model.Store) {
 	m := message("create", t0)
 	boom := errors.New("boom")
 	if err := s.Do(t.Context(), func(tx model.Tx) error {
-		if err := tx.Enqueue(m); err != nil {
+		if err := tx.EnqueueAll([]model.Message{m}); err != nil {
 			return err
 		}
 		return boom
@@ -437,7 +437,7 @@ func purge(t *testing.T, s model.Store) {
 }
 
 func outboxReadOnly(t *testing.T, s model.Store) {
-	err := s.View(t.Context(), func(tx model.Tx) error { return tx.Enqueue(message("create", t0)) })
+	err := s.View(t.Context(), func(tx model.Tx) error { return tx.EnqueueAll([]model.Message{message("create", t0)}) })
 	if !errors.Is(err, model.ErrReadOnly) {
 		t.Errorf("Enqueue in a View = %v, want ErrReadOnly", err)
 	}

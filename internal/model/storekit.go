@@ -41,15 +41,13 @@ type Index struct {
 	Ops string
 }
 
-// Partial is an index over the rows that satisfy a predicate. Where is the predicate as PostgreSQL prints it, Holds the same predicate on
-// a record (the memory store enforces a unique one with it); a test keeps the two equal. A unique Partial is a conflict on its Columns
-// (409 unique_conflict) for two live records that both satisfy it and hold one value of every column.
+// Partial is an index over the rows that satisfy a predicate. Where is the predicate as PostgreSQL prints it. A unique Partial is a conflict
+// on its Columns (409 unique_conflict) for two live records that both satisfy it and hold one value of every column.
 type Partial struct {
 	Name    string
 	Columns []string
 	Unique  bool
 	Where   string
-	Holds   func(Record) bool
 }
 
 // Table is the one description of a table z0 needs: Realm in internal/migrate

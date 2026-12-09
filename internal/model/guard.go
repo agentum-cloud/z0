@@ -28,18 +28,3 @@ func TxGuardFrom(ctx context.Context) TxGuard {
 	g, _ := ctx.Value(txGuardKey{}).(TxGuard)
 	return g
 }
-
-// ShareLocker is a Tx that can read a record and keep it from being changed until the transaction ends (SELECT ... FOR SHARE): a write that reads
-// a row it must find as it read it, inside SERIALIZABLE, takes the row lock instead of a lock of its own. A Tx that has no concurrent writers
-// (the memory store) reads it plainly.
-type ShareLocker interface {
-	GetForShare(resource, id string) (rec Record, ok bool, err error)
-}
-
-// GetShared reads the record as tx's Get does, locking it against writers when tx can.
-func GetShared(tx Tx, resource, id string) (Record, bool, error) {
-	if l, ok := tx.(ShareLocker); ok {
-		return l.GetForShare(resource, id)
-	}
-	return tx.Get(resource, id)
-}

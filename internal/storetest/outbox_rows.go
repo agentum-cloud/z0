@@ -51,17 +51,17 @@ func oneRowPerHandler(t *testing.T, s model.Store) {
 		}
 	}
 	if err := s.Do(t.Context(), func(tx model.Tx) error { // a second row of one (id, handler) is refused
-		return tx.Enqueue(rowsOf(m, "a"))
+		return tx.EnqueueAll([]model.Message{rowsOf(m, "a")})
 	}); err == nil {
 		t.Error("a second row of the same (id, handler) was accepted")
 	}
 	abort := message("update", t0)
 	stop := errors.New("abort")
 	if err := s.Do(t.Context(), func(tx model.Tx) error {
-		if err := tx.Enqueue(rowsOf(abort, "a")); err != nil {
+		if err := tx.EnqueueAll([]model.Message{rowsOf(abort, "a")}); err != nil {
 			return err
 		}
-		if err := tx.Enqueue(rowsOf(abort, "b")); err != nil {
+		if err := tx.EnqueueAll([]model.Message{rowsOf(abort, "b")}); err != nil {
 			return err
 		}
 		return stop

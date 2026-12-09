@@ -57,17 +57,11 @@ func emit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, move 
 	if err != nil {
 		return err
 	}
-	for _, m := range ms {
-		if err := tx.Enqueue(m); err != nil {
-			return err
-		}
-	}
-	return nil
+	return tx.EnqueueAll(ms)
 }
 
 // messages are the rows of a write: one per handler of r that selects it, all of the one event, a handler's fate being its own. req is the
-// request of the write (Move, Old and New are set here); a Match that panics is a *MatchFailed. emit enqueues them one by one,
-// commitAbsent at once.
+// request of the write (Move, Old and New are set here); a Match that panics is a *MatchFailed. emit and commitAbsent enqueue them at once.
 func messages(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, move string, old, rec model.Record, by model.Stamp, req model.Request) ([]model.Message, error) {
 	id, _ := rec["id"].(string)
 	e := model.Event{ID: model.NewID(), Resource: r.Name, RecordID: id, Op: op, Action: move, RequestID: model.RequestIDFrom(ctx), InternalBy: model.InternalFrom(ctx), Version: model.Version(rec), Actor: by.By, At: by.At}

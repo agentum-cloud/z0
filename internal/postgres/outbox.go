@@ -18,13 +18,11 @@ import (
 var (
 	outboxName = `"` + model.OutboxTable.Name + `"`
 	outboxSel  = selectList(model.OutboxTable)
-	// a message is written pending, with no attempt and due when it was written; the claim columns and the error stay NULL
-	outboxIns = insertStmt(model.OutboxTable, map[string]string{"id": "$1", "handler": "$2", "resource": "$3", "record_id": "$4", "op": "$5",
-		"version": "$6", "actor": "$7", "created_at": "$8", "status": "'pending'", "attempts": "0", "due_at": "$8", "action": "$9", "request_id": "$10", "tags": "$11", "internal_by": "$12"})
 )
 
-// outboxInsAll writes all the rows of one write with one statement, the same rows outboxIns writes one by one: the arrays are the columns
-// of the rows in order, a tag list is a JSON array of text (NULL for none).
+// outboxInsAll writes all the rows of one write with one statement: a message is written pending, with no attempt and due when it was
+// written; the claim columns and the error stay NULL. The arrays are the columns of the rows in order, a tag list is a JSON array of
+// text (NULL for none).
 var outboxInsAll = insertSelect(model.OutboxTable, map[string]string{"id": "m.id::uuid", "handler": "m.handler", "resource": "m.resource", "record_id": "m.record_id::uuid",
 	"op": "m.op", "version": "m.version", "actor": "m.actor", "created_at": "m.at", "status": "'pending'", "attempts": "0", "due_at": "m.at", "action": "m.action",
 	"request_id": "m.request_id", "tags": "CASE WHEN m.tags IS NULL THEN NULL ELSE ARRAY(SELECT jsonb_array_elements_text(m.tags::jsonb)) END", "internal_by": "m.internal_by"},
@@ -75,23 +73,7 @@ func nullable(s string) *string {
 	return &s
 }
 
-func (tx *pgTx) Enqueue(m model.Message) error {
-	if !tx.write {
-		return model.ErrReadOnly
-	}
-	if err := model.CheckTags(m.Tags); err != nil {
-		return err
-	}
-	var tags []string // NULL for none: the column is NULL for a row without tags
-	if len(m.Tags) > 0 {
-		tags = m.Tags
-	}
-	_, err := tx.q.Exec(tx.ctx, outboxIns,
-		m.ID, m.Handler, m.Resource, m.RecordID, m.Op, m.Version, nullable(m.Actor), m.At, nullable(m.Action), nullable(m.RequestID), tags, nullable(m.InternalBy))
-	return err
-}
-
-// EnqueueAll is Enqueue of every row of ms in one statement, which is issued for none as well (a write through z0.Do: what a write costs does not tell
+// EnqueueAll writes every row of ms in one statement, which is issued for none as well (a write through z0.Do: what a write costs does not tell
 // how many handlers it selected).
 func (tx *pgTx) EnqueueAll(ms []model.Message) error {
 	if !tx.write {

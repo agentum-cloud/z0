@@ -13,16 +13,6 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// inserter is a Tx that inserts a record, or finds the live one that holds its unique key, in one statement (the PostgreSQL one).
-type inserter interface {
-	InsertIfAbsent(resource string, rec model.Record, key model.UniqueIndex) (stored model.Record, made bool, err error)
-}
-
-// batcher is a Tx that writes all the rows of one write with one statement (the PostgreSQL one).
-type batcher interface {
-	EnqueueAll(ms []model.Message) error
-}
-
 type absentKey struct{}
 
 // absentRun is one create-if-absent in flight: the unique key it names, and what commit leaves of it.
@@ -79,12 +69,7 @@ func commitAbsent(ctx context.Context, tx model.Tx, r model.Resource, rec model.
 	if q, _ := ctx.Value(queueKey{}).(*queue); q != nil && len(q.runs) > 0 {
 		return errors.New("z0.Do: the Hook of a CreateIfAbsent asked for a write: the record may not be made, so it may not")
 	}
-	ins, ok := tx.(inserter)
-	b, okb := tx.(batcher)
-	if !ok || !okb {
-		return errors.New("z0.Do: the transaction is not one of the PostgreSQL store")
-	}
-	stored, made, err := ins.InsertIfAbsent(r.Name, rec, a.key)
+	stored, made, err := tx.InsertIfAbsent(r.Name, rec, a.key)
 	if err != nil {
 		return err
 	}
@@ -103,5 +88,5 @@ func commitAbsent(ctx context.Context, tx model.Tx, r model.Resource, rec model.
 	if !made {
 		ms = nil
 	}
-	return b.EnqueueAll(ms)
+	return tx.EnqueueAll(ms)
 }

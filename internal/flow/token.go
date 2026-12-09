@@ -16,7 +16,7 @@ import (
 // model.ErrRunNotRunning, which the write turns into an answer that is never kept under its Idempotency-Key. A run that is not there refuses too.
 func TokenGuard(run, key, node string) model.TxGuard {
 	return func(tx model.Tx) error {
-		r, found, err := model.GetShared(tx, ResRun, run)
+		r, found, err := tx.GetForShare(ResRun, run)
 		switch {
 		case err != nil:
 			return err

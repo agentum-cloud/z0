@@ -44,7 +44,7 @@ func enqueue(t *testing.T, s model.Store, handlers ...string) string {
 	id := model.NewID()
 	if err := s.Do(t.Context(), func(tx model.Tx) error {
 		for _, h := range handlers {
-			if err := tx.Enqueue(model.Message{Event: model.Event{ID: id, Resource: "x", RecordID: model.NewID(), Op: "create", Version: 1, At: time.Now().Add(-time.Hour)}, Handler: h}); err != nil {
+			if err := tx.EnqueueAll([]model.Message{model.Message{Event: model.Event{ID: id, Resource: "x", RecordID: model.NewID(), Op: "create", Version: 1, At: time.Now().Add(-time.Hour)}, Handler: h}}); err != nil {
 				return err
 			}
 		}

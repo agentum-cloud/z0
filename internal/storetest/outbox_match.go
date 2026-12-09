@@ -81,7 +81,7 @@ func matchChoosesRows(t *testing.T, s model.Store) {
 	tags := []string{"x", "y"} // the Store keeps its own copy of the tags it is given
 	m := message(model.OpCreate, t0)
 	m.Tags = tags
-	if err := s.Do(t.Context(), func(tx model.Tx) error { return tx.Enqueue(m) }); err != nil {
+	if err := s.Do(t.Context(), func(tx model.Tx) error { return tx.EnqueueAll([]model.Message{m}) }); err != nil {
 		t.Fatal(err)
 	}
 	tags[0] = "changed"
@@ -90,7 +90,7 @@ func matchChoosesRows(t *testing.T, s model.Store) {
 	}
 	none := message(model.OpCreate, t0) // an empty list reads back as no list
 	none.Tags = []string{}
-	if err := s.Do(t.Context(), func(tx model.Tx) error { return tx.Enqueue(none) }); err != nil {
+	if err := s.Do(t.Context(), func(tx model.Tx) error { return tx.EnqueueAll([]model.Message{none}) }); err != nil {
 		t.Fatal(err)
 	}
 	if got := peekFor(t, s, none.ID, none.Handler).Tags; got != nil {
@@ -103,7 +103,7 @@ func matchChoosesRows(t *testing.T, s model.Store) {
 func matchTagsAreCopies(t *testing.T, s model.Store) {
 	m := message(model.OpCreate, t0)
 	m.Tags = []string{"x", "y"}
-	if err := s.Do(t.Context(), func(tx model.Tx) error { return tx.Enqueue(m) }); err != nil {
+	if err := s.Do(t.Context(), func(tx model.Tx) error { return tx.EnqueueAll([]model.Message{m}) }); err != nil {
 		t.Fatal(err)
 	}
 	check := func(what string, got []string) {
@@ -188,7 +188,7 @@ func matchFailsTheWrite(t *testing.T, s model.Store) {
 		err := s.Do(t.Context(), func(tx model.Tx) error {
 			m := message(model.OpCreate, t0)
 			m.Tags = []string{"ok", tag}
-			return tx.Enqueue(m)
+			return tx.EnqueueAll([]model.Message{m})
 		})
 		if err == nil {
 			t.Errorf("the Store accepted the tag %q", tag)
