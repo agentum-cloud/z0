@@ -607,7 +607,9 @@ declared; the start (exit 2) names what is missing.
 - **Adding it to a database that exists.** Replacing a plain key by a composite one is a change of the table, so `migrate diff`
   writes it in the expand and contract order of every other change; see the next bullet for a table that holds rows. The
   `UNIQUE (company_id, id)` of the parent is built first (`CREATE UNIQUE INDEX CONCURRENTLY`, which must run outside a transaction
-  as in section 5), then the child's composite key is added beside the plain one, and the plain one is dropped only in the contract.
+  as in section 5), then, for a child that gains the column in the same change, the composite key is added beside the plain one, and
+  the plain one is dropped only in the contract. A `Global()` resource that a partitioned one names cannot yet be made partitioned
+  over rows: the first file fails on the child's key.
   The start check compares the columns of a key: a key that is missing, or that covers other columns than declared, is a warning; a
   missing `UNIQUE (company_id, id)` stops the start even with `Z0_SCHEMA_CHECK=warn`, as every missing unique index does.
 - **Turning partitioning on in an app that holds rows.** The column is required, but the rows that exist have no value for it, and
@@ -629,10 +631,12 @@ declared; the start (exit 2) names what is missing.
      <column> NOT VALID`) and validates it (`VALIDATE CONSTRAINT`: the scan runs under `SHARE UPDATE EXCLUSIVE`, reads and writes go on;
      a plain `SET NOT NULL` would scan under `ACCESS EXCLUSIVE`), validates the new keys the same way, and only then drops the old key
      (the new one takes its name) and the old unique indexes (`DROP INDEX CONCURRENTLY`). PostgreSQL refuses the validation while a NULL
-     remains and the file stops there; fill the rest and run the file again **from the statement that failed**, because a statement
-     that ran is not repeated by a second run (`ADD CONSTRAINT` of the same name fails).
-  What the start check says in each state: **before the fill**, while a NULL remains in the column, it stops the app (`column ... is the
-  partition column and holds nulls`, with what to do); `Z0_SCHEMA_CHECK=warn` lets the app start, and then every record whose column is
+     remains and the file stops there; fill the rest and apply again: Atlas resumes the file at the statement that failed. A tool that
+     reruns a failed file from the top also works when the file stopped at a validation, but not once a key was renamed: then run the
+     remaining statements by hand. Write the contract with no other change in the same diff, because its whole file runs a statement
+     at a time.
+  What the start check says in each state: **before the fill**, while a NULL remains in the column (also after a contract that stopped
+  at its validation), it stops the app (`column ... is the partition column and holds nulls`, with what to do); `Z0_SCHEMA_CHECK=warn` lets the app start, and then every record whose column is
   NULL belongs to no partition and is invisible to every principal, the owner of the tables included, on a get, a list, an aggregate and a
   write, until it is filled. **After the fill and before the contract** nothing is blocked: the column is told as nullable where it is
   declared required, and the old key, the old unique and the `_new` key as not declared or not as declared, all warnings. **After the

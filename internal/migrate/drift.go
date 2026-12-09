@@ -150,6 +150,11 @@ func Drift(ctx context.Context, db *sql.DB, rs []model.Resource, extra ...model.
 	}
 	out = append(out, loose...)
 	part := partitionColumns(rs)
+	unvalidated, err := unvalidatedNotNulls(ctx, db, part)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, unvalidated...)
 	for i, d := range out { // a required column is a problem only when a row already lacks the value
 		if d.Kind != ColumnNullable {
 			continue
@@ -215,6 +220,29 @@ func deferredKeys(ctx context.Context, db *sql.DB, rs []model.Resource) (out []D
 		}
 		if col, ok := cols[table]; ok && slices.Contains(strings.Split(on.String, ","), col) {
 			out = append(out, Difference{Table: table, Name: key, Kind: PartitionKeyDeferred, Text: fmt.Sprintf("the foreign key %q of table %q holds the partition column %q and is DEFERRABLE: a record of another partition would stand until the commit (make it NOT DEFERRABLE: ALTER TABLE %q ALTER CONSTRAINT %q NOT DEFERRABLE)", key, table, col, table, key)})
+		}
+	}
+	return out, rows.Err()
+}
+
+// unvalidatedNotNulls finds the partition columns whose NOT NULL is NOT VALID, as a contract that stopped at its validation leaves it:
+// PostgreSQL reads the column as required while rows may still lack the value, so the diff says nothing of it. Each is a ColumnNullable,
+// which the caller turns into ColumnNulls when a row has no value.
+func unvalidatedNotNulls(ctx context.Context, db *sql.DB, part map[string]string) (out []Difference, err error) {
+	rows, err := db.QueryContext(ctx, `SELECT cl.relname, a.attname FROM pg_constraint c JOIN pg_class cl ON cl.oid = c.conrelid
+		JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+		WHERE c.contype = 'n' AND NOT c.convalidated AND c.connamespace = 'public'::regnamespace ORDER BY 1, 2`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var table, col string
+		if err := rows.Scan(&table, &col); err != nil {
+			return nil, err
+		}
+		if part[table] == col {
+			out = append(out, Difference{Table: table, Name: col, Kind: ColumnNullable, Text: fmt.Sprintf("column %q of table %q has a NOT NULL that is not validated (apply the rest of the migration that makes it NOT NULL)", col, table)})
 		}
 	}
 	return out, rows.Err()

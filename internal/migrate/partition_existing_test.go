@@ -350,23 +350,25 @@ func TestTurningPartitioningOnOverRowsAddsTheColumnNullableFirst(t *testing.T) {
 	}
 	checkLocks(t, a.expandLocks)
 
-	// the app does not start while the column of the old rows holds NULL
+	blocksOnNulls(t, a) // the app does not start while the column of the old rows holds NULL
+	if err := migrate.Check(context.Background(), a.cfg, a.keyed); err == nil {
+		t.Error("the migrations reach the declarations before the contract is written")
+	}
+}
+
+// blocksOnNulls says the start check stops on the partition column of the bills, which hold a NULL.
+func blocksOnNulls(t *testing.T, a *rowsOfAnApp) {
+	t.Helper()
 	ds, err := migrate.Drift(context.Background(), a.live, a.keyed)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var blocked bool
 	for _, d := range ds {
 		if d.Table == "bills" && d.Name == "firm_id" && d.Kind == migrate.ColumnNulls && d.Kind.Blocking() && strings.Contains(d.Text, "partition column") {
-			blocked = true
+			return
 		}
 	}
-	if !blocked {
-		t.Errorf("the start check does not block on the NULL partition column of the old rows: %v", ds)
-	}
-	if err := migrate.Check(context.Background(), a.cfg, a.keyed); err == nil {
-		t.Error("the migrations reach the declarations before the contract is written")
-	}
+	t.Errorf("the start check does not block on the NULL partition column of the old rows: %v", ds)
 }
 
 // The expand only adds. Until the contract the database keeps the old unique and the old reference, because the new ones skip every row
@@ -432,6 +434,7 @@ func TestTheContractValidatesBeforeItDropsAndNeverScansUnderAnExclusiveLock(t *t
 	if err == nil || !strings.Contains(err.Error(), "null") || !strings.Contains(stmts[failed], "VALIDATE") {
 		t.Fatalf("the contract was applied over NULL rows (statement %d): %v", failed, err)
 	}
+	blocksOnNulls(t, a) // the NOT NULL that is not validated reads as required, and the rows still lack the value
 	for _, table := range []string{"bills", "lines"} {
 		if _, err := a.live.Exec(`UPDATE "` + table + `" SET firm_id = ` + firmID); err != nil {
 			t.Fatal(err)
@@ -479,10 +482,8 @@ func TestTheContractValidatesBeforeItDropsAndNeverScansUnderAnExclusiveLock(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, d := range ds {
-		if d.Kind.Blocking() {
-			t.Errorf("a filled and migrated database blocks the start: %v", d)
-		}
+	if len(ds) != 0 {
+		t.Errorf("the start check is not silent on a filled and migrated database: %v", ds)
 	}
 }
 
