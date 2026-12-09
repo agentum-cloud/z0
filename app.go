@@ -23,7 +23,6 @@ import (
 	"github.com/agentum-cloud/z0/internal/explorer"
 	fl "github.com/agentum-cloud/z0/internal/flow"
 	"github.com/agentum-cloud/z0/internal/mcp"
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/migrate"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/outbox"
@@ -242,7 +241,7 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 		return nil, err
 	}
 	a.swept = make(chan struct{})
-	if rows, st, ok := filesOf(store, c); ok && model.HasFile(rs) {
+	if rows, st := filesOf(store, c); model.HasFile(rs) {
 		go func() {
 			defer close(a.swept)
 			sweepFiles(pctx, rows, st, model.MaxFileField(rs), purgeEvery.Get(), stderr)
@@ -516,10 +515,7 @@ func newAPI(rs []model.Resource, store model.Store, c config) (http.Handler, err
 		_, _ = w.Write(spec)
 	}))
 	if model.HasFile(rs) {
-		rows, st, ok := filesOf(store, c)
-		if !ok {
-			return nil, fmt.Errorf("z0: the store cannot keep file rows, and a resource has a File field")
-		}
+		rows, st := filesOf(store.(*postgres.Store), c) // the one store there is
 		ropts = append(ropts, rest.WithFiles(st, rows))
 	}
 	ops, err := operationsOf(rs)
@@ -577,15 +573,11 @@ func purgeKeys(ctx context.Context, s model.Store, rs []model.Resource, period t
 }
 
 // filesOf is the rows of the files of store and where their bytes go: the storage of c, else the one of the store.
-func filesOf(store model.Store, c config) (model.FileStore, model.Storage, bool) {
-	rows, ok := store.(model.FileStore)
-	if !ok {
-		return nil, nil, false
-	}
+func filesOf(store *postgres.Store, c config) (model.FileStore, model.Storage) {
 	if c.storage != nil {
-		return rows, c.storage, true
+		return store, c.storage
 	}
-	return rows, rows.DefaultStorage(), true
+	return store, store.DefaultStorage()
 }
 
 // sweepFiles removes the files nobody holds every period, until ctx ends (every instance runs it: a row is doomed once). A failure is a
@@ -605,28 +597,16 @@ func sweepFiles(ctx context.Context, rows model.FileStore, st model.Storage, max
 	}
 }
 
-// openStore returns the store and what closes it. The options name it first: WithPool (the caller's pool, which stays open) or InMemory.
-// Else the environment does: DATABASE_URL and Z0_STORE=memory are two answers to one question, and both set, or none, is an error.
-// A pool of the options with Z0_STORE set, or both options, is the same error.
-func openStore(ctx context.Context, rs []model.Resource, getenv func(string) string, stderr io.Writer, c config) (model.Store, func(), error) {
-	url, kind := getenv("DATABASE_URL"), getenv("Z0_STORE")
+// openStore returns the store and what closes it. The options name the pool first: WithPool (the caller's pool, which stays open).
+// Else DATABASE_URL does; none is an error.
+func openStore(ctx context.Context, rs []model.Resource, getenv func(string) string, stderr io.Writer, c config) (*postgres.Store, func(), error) {
+	url := getenv("DATABASE_URL")
 	mode := getenv("Z0_SCHEMA_CHECK")
 	switch {
 	case mode != "" && mode != "warn":
 		return nil, nil, wrongSetup(fmt.Errorf("Z0_SCHEMA_CHECK=%q: only warn is known", mode))
-	case c.pool != nil && kind != "":
-		return nil, nil, wrongSetup(errors.New("WithPool is given and Z0_STORE is set: choose one"))
-	case c.memory:
-		return memory(rs), func() {}, nil
-	case c.pool != nil:
-	case url != "" && kind != "":
-		return nil, nil, wrongSetup(errors.New("DATABASE_URL and Z0_STORE are both set: choose one"))
-	case kind == "memory":
-		return memory(rs), func() {}, nil
-	case kind != "":
-		return nil, nil, wrongSetup(fmt.Errorf("Z0_STORE=%q: only memory is known", kind))
-	case url == "":
-		return nil, nil, wrongSetup(errors.New("no store: set DATABASE_URL, or Z0_STORE=memory to keep the records in memory"))
+	case c.pool == nil && url == "":
+		return nil, nil, wrongSetup(errors.New("no store: set DATABASE_URL"))
 	}
 	pool, closePool := c.pool, func() {}
 	if pool == nil {
@@ -748,11 +728,4 @@ func startOutbox(s model.Store, api http.Handler, c config, carry func(context.C
 			slog.Warn("outbox: the handler did not end in time; its message stays claimed until the lease ends")
 		}
 	}
-}
-
-// memory is a store in memory that reads K of a path as the PostgreSQL store does.
-func memory(rs []model.Resource) model.Store {
-	s := memstore.New(rs...)
-	memstore.PathDepth(s, pathDepth.Get)
-	return s
 }

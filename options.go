@@ -447,12 +447,6 @@ func (c config) check(rs []model.Resource) error {
 		func() error { return c.publicFault(rs) },
 		func() error { return c.pagesFault(rs) },
 		func() error { return c.docsFault(rs) },
-		func() error {
-			if c.pool != nil && c.memory {
-				return errors.New("WithPool and InMemory are both given: choose one")
-			}
-			return nil
-		},
 		func() error { return c.handlerFault(rs) },
 		c.searchFoldFault,
 		c.settingsFault,

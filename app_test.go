@@ -17,6 +17,7 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // postgresApp serves an App of the schemas on a scratch database of PostgreSQL, on a loopback httptest server.

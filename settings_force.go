@@ -64,8 +64,6 @@ func settingsCommand(ctx context.Context, args []string, getenv func(string) str
 	switch {
 	case !ok || len(c.settings) == 0:
 		return fail(2, "the app keeps no settings in a resource (WithSettings and WithSettingsResource)")
-	case c.memory || getenv("Z0_STORE") != "":
-		return fail(2, "a memory store ends with its process: set DATABASE_URL")
 	case strings.TrimSpace(*reason) == "" || utf8.RuneCountInString(*reason) > maxForceReason || !utf8.ValidString(*reason) || strings.ContainsRune(*reason, 0):
 		return fail(2, fmt.Sprintf("-reason is required: 1 to %d characters of text", maxForceReason))
 	case IsStartupSetting(key):
