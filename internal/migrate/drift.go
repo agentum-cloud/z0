@@ -8,7 +8,6 @@ import (
 	"database/sql"
 	"fmt"
 	"slices"
-	"strings"
 
 	"ariga.io/atlas/sql/postgres"
 	"ariga.io/atlas/sql/schema"
@@ -21,24 +20,22 @@ import (
 type Kind string
 
 const (
-	TableMissing         Kind = "table is missing"
-	ColumnMissing        Kind = "column is missing"
-	ColumnExtra          Kind = "column is not declared"
-	ColumnType           Kind = "column has another type"
-	ColumnNotNull        Kind = "column is NOT NULL, declared to allow null"
-	ColumnNullable       Kind = "column allows null, declared required"
-	ColumnNulls          Kind = "column holds nulls, declared required"
-	ColumnExtraRequired  Kind = "column is not declared and refuses null"
-	UniqueMissing        Kind = "unique index is missing"
-	IndexMissing         Kind = "index is missing"
-	PartitionIndexGone   Kind = "table of a partition has no index that leads with the partition column"
-	PartitionKeyDeferred Kind = "foreign key of the partition column is DEFERRABLE"
-	IndexExtra           Kind = "index is not declared"
-	ForeignKeyMissing    Kind = "foreign key is missing"
-	ForeignKeyExtra      Kind = "foreign key is not declared"
-	DifferenceOther      Kind = "differs"
-	Encoding             Kind = "database encoding is not UTF8"
-	TableHidden          Kind = "table is not the one the search_path finds"
+	TableMissing        Kind = "table is missing"
+	ColumnMissing       Kind = "column is missing"
+	ColumnExtra         Kind = "column is not declared"
+	ColumnType          Kind = "column has another type"
+	ColumnNotNull       Kind = "column is NOT NULL, declared to allow null"
+	ColumnNullable      Kind = "column allows null, declared required"
+	ColumnNulls         Kind = "column holds nulls, declared required"
+	ColumnExtraRequired Kind = "column is not declared and refuses null"
+	UniqueMissing       Kind = "unique index is missing"
+	IndexMissing        Kind = "index is missing"
+	IndexExtra          Kind = "index is not declared"
+	ForeignKeyMissing   Kind = "foreign key is missing"
+	ForeignKeyExtra     Kind = "foreign key is not declared"
+	DifferenceOther     Kind = "differs"
+	Encoding            Kind = "database encoding is not UTF8"
+	TableHidden         Kind = "table is not the one the search_path finds"
 )
 
 // Blocking says the difference makes the application unsafe to start: the
@@ -49,7 +46,7 @@ const (
 // value fails at write time). The rest only warns.
 func (k Kind) Blocking() bool {
 	switch k {
-	case TableMissing, ColumnMissing, ColumnType, ColumnNotNull, ColumnNulls, ColumnExtraRequired, UniqueMissing, PartitionIndexGone, PartitionKeyDeferred, Encoding, TableHidden:
+	case TableMissing, ColumnMissing, ColumnType, ColumnNotNull, ColumnNulls, ColumnExtraRequired, UniqueMissing, Encoding, TableHidden:
 		return true
 	}
 	return false
@@ -143,18 +140,6 @@ func Drift(ctx context.Context, db *sql.DB, rs []model.Resource, extra ...model.
 			out = append(out, Difference{Kind: DifferenceOther, Text: fmt.Sprintf("the schema differs: %T", c)})
 		}
 	}
-	out = append(out, partitionIndexes(have, rs)...)
-	loose, err := deferredKeys(ctx, db, rs)
-	if err != nil {
-		return nil, err
-	}
-	out = append(out, loose...)
-	part := partitionColumns(rs)
-	unvalidated, err := unvalidatedNotNulls(ctx, db, part)
-	if err != nil {
-		return nil, err
-	}
-	out = append(out, unvalidated...)
 	for i, d := range out { // a required column is a problem only when a row already lacks the value
 		if d.Kind != ColumnNullable {
 			continue
@@ -167,85 +152,9 @@ func Drift(ctx context.Context, db *sql.DB, rs []model.Resource, extra ...model.
 		if nulls {
 			out[i].Kind = ColumnNulls
 			out[i].Text = fmt.Sprintf("column %q of table %q holds nulls, declared required: a record read from it lacks the value (fill them, or declare the field Optional)", d.Name, d.Table)
-			if part[d.Table] == d.Name {
-				out[i].Text = fmt.Sprintf("column %q of table %q is the partition column and holds nulls, declared required: the rows that existed before partitioning was turned on have no partition (UPDATE %q SET %q to the id of the root record that owns each row, then apply the migration that makes it NOT NULL)", d.Name, d.Table, d.Table, d.Name)
-			}
 		}
 	}
 	return out, nil
-}
-
-// partitionIndexes finds the tables of a partitioned resource that have no valid index leading with the partition column, whatever it
-// is called or what else it holds: a read of one partition (every read the judge makes of it) would scan the whole table. The default
-// index of the edge, (column, created_at, id), is one; so is the unique of a key target, (column, id). A table that is not there is
-// told as missing already.
-func partitionIndexes(have *schema.Schema, rs []model.Resource) (out []Difference) {
-	for _, r := range rs {
-		col := r.PartitionColumn()
-		if col == "" || r.Unstored {
-			continue
-		}
-		name := r.Table().Name
-		ht, ok := have.Table(name)
-		if !ok || slices.ContainsFunc(ht.Indexes, func(i *schema.Index) bool { return len(i.Parts) > 0 && i.Parts[0].C != nil && i.Parts[0].C.Name == col }) {
-			continue
-		}
-		out = append(out, Difference{Table: name, Name: col, Kind: PartitionIndexGone, Text: fmt.Sprintf("table %q has no index that leads with its partition column %q: every read of one partition would scan the whole table (create one: CREATE INDEX CONCURRENTLY ON %q (%q, created_at, id))", name, col, name, col)})
-	}
-	return out
-}
-
-// deferredKeys finds the DEFERRABLE foreign keys that include the partition column of a partitioned table: the composite key of an edge is
-// checked at each statement (the engine's check and the database's agree only then), and a deferred one checks at COMMIT, so a row of
-// another partition lives until then. Atlas does not read the deferral, so the catalogue is asked.
-func deferredKeys(ctx context.Context, db *sql.DB, rs []model.Resource) (out []Difference, err error) {
-	cols := map[string]string{}
-	for _, r := range rs {
-		if c := r.PartitionColumn(); c != "" && !r.Unstored {
-			cols[r.Table().Name] = c
-		}
-	}
-	rows, err := db.QueryContext(ctx, `SELECT cl.relname, c.conname, (SELECT string_agg(a.attname::text, ',') FROM pg_attribute a WHERE a.attrelid = c.conrelid AND a.attnum = ANY(c.conkey))
-		FROM pg_constraint c JOIN pg_class cl ON cl.oid = c.conrelid
-		WHERE c.contype = 'f' AND c.condeferrable AND c.connamespace = 'public'::regnamespace ORDER BY 1, 2`)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var table, key string
-		var on sql.NullString
-		if err := rows.Scan(&table, &key, &on); err != nil {
-			return nil, err
-		}
-		if col, ok := cols[table]; ok && slices.Contains(strings.Split(on.String, ","), col) {
-			out = append(out, Difference{Table: table, Name: key, Kind: PartitionKeyDeferred, Text: fmt.Sprintf("the foreign key %q of table %q holds the partition column %q and is DEFERRABLE: a record of another partition would stand until the commit (make it NOT DEFERRABLE: ALTER TABLE %q ALTER CONSTRAINT %q NOT DEFERRABLE)", key, table, col, table, key)})
-		}
-	}
-	return out, rows.Err()
-}
-
-// unvalidatedNotNulls finds the partition columns whose NOT NULL is NOT VALID, as a contract that stopped at its validation leaves it:
-// PostgreSQL reads the column as required while rows may still lack the value, so the diff says nothing of it. Each is a ColumnNullable,
-// which the caller turns into ColumnNulls when a row has no value.
-func unvalidatedNotNulls(ctx context.Context, db *sql.DB, part map[string]string) (out []Difference, err error) {
-	rows, err := db.QueryContext(ctx, `SELECT cl.relname, a.attname FROM pg_constraint c JOIN pg_class cl ON cl.oid = c.conrelid
-		JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
-		WHERE c.contype = 'n' AND NOT c.convalidated AND c.connamespace = 'public'::regnamespace ORDER BY 1, 2`)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var table, col string
-		if err := rows.Scan(&table, &col); err != nil {
-			return nil, err
-		}
-		if part[table] == col {
-			out = append(out, Difference{Table: table, Name: col, Kind: ColumnNullable, Text: fmt.Sprintf("column %q of table %q has a NOT NULL that is not validated (apply the rest of the migration that makes it NOT NULL)", col, table)})
-		}
-	}
-	return out, rows.Err()
 }
 
 // hiddenTables finds the tables of "public" that the connection does not reach by their bare name: the store writes SQL
@@ -441,8 +350,6 @@ func driftOf(table string, c schema.Change, domains map[string]bool) []Differenc
 		return []Difference{d(c.I.Name, IndexMissing, "index %q of table %q is missing", c.I.Name, table)}
 	case *schema.AddForeignKey:
 		return []Difference{d(c.F.Symbol, ForeignKeyMissing, "foreign key %q of table %q is missing: a reference to a record that is not there would be stored", c.F.Symbol, table)}
-	case *schema.ModifyForeignKey: // a plain key where the composite one of a partitioned edge is declared, or the reverse
-		return []Difference{d(c.From.Symbol, ForeignKeyMissing, "foreign key %q of table %q is over (%s) referencing (%s), declared over (%s) referencing (%s)", c.From.Symbol, table, columnNames(c.From.Columns), columnNames(c.From.RefColumns), columnNames(c.To.Columns), columnNames(c.To.RefColumns))}
 	case *schema.DropForeignKey:
 		return []Difference{d(c.F.Symbol, ForeignKeyExtra, "foreign key %q of table %q is not declared", c.F.Symbol, table)}
 	case *schema.DropIndex:
@@ -454,14 +361,6 @@ func driftOf(table string, c schema.Change, domains map[string]bool) []Differenc
 		return []Difference{d(c.From.Name, DifferenceOther, "index %q of table %q differs", c.From.Name, table)}
 	}
 	return []Difference{d("", DifferenceOther, "table %q differs: %T", table, c)}
-}
-
-func columnNames(cs []*schema.Column) string {
-	names := make([]string, len(cs))
-	for i, c := range cs {
-		names[i] = c.Name
-	}
-	return strings.Join(names, ", ")
 }
 
 func typeOf(c *schema.Column) string {
