@@ -24,8 +24,8 @@ func TestMain(m *testing.M) {
 		if err != nil {
 			panic(err)
 		}
-		var fx outbox.Effects                                                                                                                        // the table of the outbox exists only for an app that has a handler
-		z0.Run(schemas, append(outbox.Options(), z0.WithHandler(z0.Handler{Name: "task_handler", Func: fx.Handle, Resources: []string{"task"}}))...) // exits
+		var fx outbox.Effects                                                                                                                     // the table of the outbox exists only for an app that has a handler
+		z0.Run(schemas, append(outbox.Options(), withHandler(z0.Handler{Name: "task_handler", Func: fx.Handle, Resources: []string{"task"}}))...) // exits
 	}
 	os.Exit(m.Run())
 }

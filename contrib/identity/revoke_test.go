@@ -621,7 +621,7 @@ func TestADenyRowThatReadsTheGrantAnswers404AndIsLogged(t *testing.T) {
 func TestAccountRevokeLeavesTheOutboxRowOfTheDeleteAndEndsTheTokensTogether(t *testing.T) {
 	t.Parallel()
 	m, pool, a, _, _ := twoClients(t)
-	servedWith(m, z0.WithSeed([]byte(grantSeed)), z0.WithHandler(z0.Handler{Name: "grants", Resources: []string{"oauth_grant"},
+	servedWith(m, z0.WithSeed([]byte(grantSeed)), withHandler(z0.Handler{Name: "grants", Resources: []string{"oauth_grant"},
 		Func:  func(context.Context, http.Handler, z0.Event) error { return nil },
 		Match: func(context.Context, z0.Request) []string { return []string{"heard"} }}))
 	ag := newAgent(t, m)

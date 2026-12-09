@@ -80,7 +80,7 @@ func newRig(t *testing.T) *rig {
 	ev := make(chan z0.Event, 16)
 	app, err := z0.New([]z0.Interface{settings.Setting{}}, append(testOptions(),
 		z0.WithSettings(maxPage, hosts), z0.InMemory(), z0.WithAuth(aud, verifyAll, "https://idp.test"),
-		z0.WithHandler(z0.Handler{Name: "seen", Resources: []string{"setting"}, Func: func(_ context.Context, _ http.Handler, e z0.Event) error { ev <- e; return nil }}))...)
+		withHandler(z0.Handler{Name: "seen", Resources: []string{"setting"}, Func: func(_ context.Context, _ http.Handler, e z0.Event) error { ev <- e; return nil }}))...)
 	if err != nil {
 		t.Fatal(err)
 	}

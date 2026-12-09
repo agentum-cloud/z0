@@ -345,9 +345,10 @@ func TestTheLogoutOfEverythingLeavesNoOldKeyAuthenticating(t *testing.T) {
 // patch of the user, made by the person it is for (actor = the user).
 func TestTheKeysTheModuleEndsLeaveOutboxRows(t *testing.T) {
 	t.Parallel()
-	h := z0.WithHandler(z0.Handler{Name: "keys", Resources: []string{"api_key", "user"},
+	h := withHandler(z0.Handler{Name: "keys", Resources: []string{"api_key", "user"},
 		Func:  func(context.Context, http.Handler, z0.Event) error { return nil },
 		Match: func(context.Context, z0.Request) []string { return []string{"heard"} }})
+
 	c := newCreds(t, 0, append(ownSeed(noteTable), h))
 	deletes := func() int {
 		return c.r.count(t, `SELECT count(*) FROM z0_outbox WHERE resource = 'api_key' AND op = 'delete' AND (actor IS NULL OR actor = '') AND handler = 'keys'`)

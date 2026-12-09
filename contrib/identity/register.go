@@ -132,7 +132,7 @@ var (
 // the engine, so the counts of the limits, which look at the rows not deleted, see it gone); the trigger revokes the tokens that are left. It reports
 // whether a client went. SERIALIZABLE: a consent that races the delete aborts one of them.
 func (m *Module) evictUnused(ctx context.Context, requester string) (gone bool, err error) {
-	err = z0.Do(ctx, z0.AsModule(m.self), func(tx z0.Tx) error {
+	err = z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) error {
 		gone = false
 		var id string
 		switch err := tx.SQL().QueryRow(tx.Context(), `SELECT c.id::text FROM public.oauth_clients c LEFT JOIN identity.registration r ON r.client_id = c.client_id

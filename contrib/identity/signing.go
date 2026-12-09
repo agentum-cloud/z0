@@ -406,7 +406,7 @@ func (m *Module) firstKey(ctx context.Context, alg string) error {
 		return id, err
 	}
 	var active bool
-	err := z0.Do(m.signing(ctx), z0.AsModule(m.self), func(tx z0.Tx) error { // a deadlock is reported after deadlock_timeout: see startupBudget
+	err := z0.Do(m.signing(ctx), z0.AsHandler(m.self), func(tx z0.Tx) error { // a deadlock is reported after deadlock_timeout: see startupBudget
 		active = false
 		if err := lock(tx); err != nil {
 			return err
@@ -424,7 +424,7 @@ func (m *Module) firstKey(ctx context.Context, alg string) error {
 	if err != nil || active {
 		return err
 	}
-	err = z0.Do(m.signing(ctx), z0.AsModule(m.self), func(tx z0.Tx) error {
+	err = z0.Do(m.signing(ctx), z0.AsHandler(m.self), func(tx z0.Tx) error {
 		if err := lock(tx); err != nil {
 			return err
 		}
@@ -495,7 +495,7 @@ func (m *Module) AddNextKey(ctx context.Context, alg string) (kid string, err er
 	if err != nil {
 		return "", err
 	}
-	err = z0.Do(m.signing(ctx), z0.AsModule(m.self), func(tx z0.Tx) error {
+	err = z0.Do(m.signing(ctx), z0.AsHandler(m.self), func(tx z0.Tx) error {
 		if err := m.horizon(tx.Context(), tx.SQL(), age); err != nil { // the sight of the max-age comes before the key: the trigger reads it
 			return err
 		}
@@ -530,7 +530,7 @@ func (m *Module) Rotate(ctx context.Context, alg string) (kid string, err error)
 	if err != nil {
 		return "", err
 	}
-	err = z0.Do(m.signing(ctx), z0.AsModule(m.self), func(tx z0.Tx) error {
+	err = z0.Do(m.signing(ctx), z0.AsHandler(m.self), func(tx z0.Tx) error {
 		if err := m.horizon(tx.Context(), tx.SQL(), age); err != nil { // the trigger holds the move until the later of not_before and the horizon
 			return err
 		}

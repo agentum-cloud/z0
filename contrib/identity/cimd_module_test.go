@@ -57,11 +57,18 @@ func logInto(t *testing.T) *logSink {
 	return out
 }
 
+// withHandler is the Option of z0.WithHandler, for a test that has no use for the Handler it returns.
+func withHandler(h z0.Handler) z0.Option {
+	_, o := z0.WithHandler(h)
+	return o
+}
+
 // grantsHeard is a handler of oauth_grant that selects every write: an outbox row is made for each.
 func grantsHeard() z0.Option {
-	return z0.WithHandler(z0.Handler{Name: "grants", Resources: []string{"oauth_grant"},
+	return withHandler(z0.Handler{Name: "grants", Resources: []string{"oauth_grant"},
 		Func:  func(context.Context, http.Handler, z0.Event) error { return nil },
 		Match: func(context.Context, z0.Request) []string { return []string{"heard"} }})
+
 }
 
 // grantRows is the seed of oauth_grant with the given rows ahead of the person's own delete and the module's delete.

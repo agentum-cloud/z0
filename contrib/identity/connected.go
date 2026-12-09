@@ -126,7 +126,7 @@ func (m *Module) withdrawIf(ctx context.Context, who z0.Principal, clientID, gra
 // tokens are still live and the caller must know. The error matches z0.ErrForbidden or z0.ErrNotFound and is logged (the refusal by z0 itself,
 // naming the module).
 func (m *Module) revokeAs(ctx context.Context, actor, clientID string) (found bool, err error) {
-	found, err = endGrants(ctx, z0.AsModule(m.self), actor, clientID, "", nil)
+	found, err = endGrants(ctx, z0.AsHandler(m.self), actor, clientID, "", nil)
 	if err != nil {
 		if errors.Is(err, z0.ErrNotFound) { // z0 logs a refusal; a row that hides the grant from the module is told here
 			slog.Error("identity: the rows of oauth_grant hide a grant from the module, so it was not ended", "module", moduleName, "resource", "oauth_grant", "op", z0.OpDelete)

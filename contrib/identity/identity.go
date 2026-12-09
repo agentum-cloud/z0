@@ -26,7 +26,7 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-// moduleName is the name the module is registered with (z0.WithModule): $request.handler of the writes it makes as itself, which the rows of the
+// moduleName is the name the module is registered with (z0.WithHandler): $request.handler of the writes it makes as itself, which the rows of the
 // application admit one by one (docs/identity.md "The rows of the module").
 const moduleName = "z0_identity"
 
@@ -78,7 +78,7 @@ type Module struct {
 	allowed   func(context.Context, z0.Request, z0.Principal) error // z0.Allowed: the question of an issue to the table of session; a unit test with no app sets a double
 	bg        context.Context                                       // ends at Close: the context of a Sender call
 	slots     chan struct{}                                         // the Sender calls in flight
-	self      z0.Module                                             // the handle of z0.WithModule: the module's writes as itself (z0.AsModule(m.self)); selfOpt registers it
+	self      z0.Handler                                            // the handle of z0.WithHandler: the module's writes as itself (z0.AsHandler(m.self)); selfOpt registers it
 	selfOpt   z0.Option
 	leftKeys  time.Duration // how long the deletes of the keys a reset left (more than one Do ends) may run after its commit
 }
@@ -160,7 +160,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	}
 	m := &Module{pool: pool, cfg: cfg, opt: opt, life: newLifetimes(opt), keys: newKeySettings(opt), thrSet: newThrottleSettings(), acct: newAccountSettings(cfg, opt), prov: newProviderSettings(), reg: newRegistrationSettings(), fetch: newFetcher(), cimdSlots: make(chan struct{}, 8), consent: allowedConsent{}, allowed: z0.Allowed, hash: newHasher(), slots: make(chan struct{}, mailSlots), leftKeys: 30 * time.Second}
 	m.thr = &throttle{m: m}
-	m.self, m.selfOpt = z0.WithModule(moduleName, m.needs()...)
+	m.self, m.selfOpt = z0.WithHandler(z0.Handler{Name: moduleName, Needs: m.needs()})
 	dummy, err := m.hash.make(ctx, "dummy password never matched")
 	if err != nil {
 		return nil, err

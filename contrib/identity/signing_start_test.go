@@ -55,9 +55,10 @@ func startApp(m *Module, opts ...z0.Option) (*z0.App, error) {
 
 // keyHeard is a handler of signing_key that selects every write: an outbox row is made for each.
 func keyHeard() z0.Option {
-	return z0.WithHandler(z0.Handler{Name: "keys", Resources: []string{"signing_key"},
+	return withHandler(z0.Handler{Name: "keys", Resources: []string{"signing_key"},
 		Func:  func(context.Context, http.Handler, z0.Event) error { return nil },
 		Match: func(context.Context, z0.Request) []string { return []string{"heard"} }})
+
 }
 
 // rowsInForce puts the rows of the app (grantSeed: the module's rows of the grants and of the keys) in force over pool and makes no key: the

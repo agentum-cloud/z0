@@ -28,7 +28,7 @@ func deleteClientAsModule(t *testing.T, m *Module, clientID string) error {
 	if err := m.pool.QueryRow(context.Background(), `SELECT id::text FROM oauth_clients WHERE client_id = $1 AND deleted_at IS NULL`, clientID).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
-	return z0.Do(appCtx(m), z0.AsModule(m.self), func(tx z0.Tx) error {
+	return z0.Do(appCtx(m), z0.AsHandler(m.self), func(tx z0.Tx) error {
 		_, err := tx.Delete("oauth_client", id)
 		return err
 	})
@@ -60,9 +60,10 @@ func deleteClientAsPerson(t *testing.T, m *Module, uid, clientID string) error {
 
 // clientsHeard is a handler of oauth_client that selects every write: an outbox row is made for each.
 func clientsHeard() z0.Option {
-	return z0.WithHandler(z0.Handler{Name: "clients", Resources: []string{"oauth_client"},
+	return withHandler(z0.Handler{Name: "clients", Resources: []string{"oauth_client"},
 		Func:  func(context.Context, http.Handler, z0.Event) error { return nil },
 		Match: func(context.Context, z0.Request) []string { return []string{"heard"} }})
+
 }
 
 // deleteRig is a provider with ann and bob, each with a consent to one client (and tokens of it), and an app whose rows of oauth_grant are rows (ahead of
@@ -119,7 +120,7 @@ func TestAClientDeleteEndsEachLiveGrantWithAnOutboxRow(t *testing.T) {
 	if err := pool.QueryRow(context.Background(), `SELECT id::text FROM oauth_clients WHERE client_id = $1`, c.id).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
-	if err := z0.Do(appCtx(m), z0.AsModule(m.self), func(tx z0.Tx) error { _, err := tx.Restore("oauth_client", id); return err }); err == nil {
+	if err := z0.Do(appCtx(m), z0.AsHandler(m.self), func(tx z0.Tx) error { _, err := tx.Restore("oauth_client", id); return err }); err == nil {
 		t.Error("a deleted client was restored")
 	}
 	if n := countWhere(t, pool, "oauth_grants", clientLiveGrants, c.id); n != 0 {

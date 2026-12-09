@@ -30,7 +30,7 @@ type userEvents struct {
 }
 
 func (u *userEvents) option() z0.Option {
-	return z0.WithHandler(z0.Handler{Name: "people", Resources: []string{"user"},
+	return withHandler(z0.Handler{Name: "people", Resources: []string{"user"},
 		Func: func(context.Context, http.Handler, z0.Event) error { return nil },
 		Match: func(_ context.Context, r z0.Request) []string {
 			u.mu.Lock()
@@ -38,6 +38,7 @@ func (u *userEvents) option() z0.Option {
 			u.reqs = append(u.reqs, r)
 			return []string{"heard"}
 		}})
+
 }
 
 // last is the newest request of op the handler was asked about.
@@ -56,9 +57,10 @@ func (u *userEvents) last(t *testing.T, op z0.Op) z0.Request {
 
 // panicking is a handler that fails in Match on every user write.
 func panicking() z0.Option {
-	return z0.WithHandler(z0.Handler{Name: "boom", Resources: []string{"user"},
+	return withHandler(z0.Handler{Name: "boom", Resources: []string{"user"},
 		Func:  func(context.Context, http.Handler, z0.Event) error { return nil },
 		Match: func(_ context.Context, r z0.Request) []string { return []string{r.Old["nothing"].(string)} }})
+
 }
 
 // outRow is a row of z0_outbox about a user.
@@ -428,10 +430,10 @@ func TestSignupMatchReadsAField(t *testing.T) {
 	ev := &userEvents{}
 	log := &stmtLog{}
 	var withEmail, without atomic.Int32 // the calls whose New holds a non-empty email, and those that do not
-	r := eventRig(t, ev, log, z0.WithHandler(z0.Handler{Name: "mailer", Resources: []string{"user"},
+	r := eventRig(t, ev, log, withHandler(z0.Handler{Name: "mailer", Resources: []string{"user"},
 		Func: func(context.Context, http.Handler, z0.Event) error { return nil },
 		Match: func(ctx context.Context, req z0.Request) []string {
-			if e, _ := req.New["email"].(string); e != "" { // one statement more only when the key is there
+			if e, _ := req.New["email"].(string); e != "" {
 				withEmail.Add(1)
 				if _, err := z0.ReaderFrom(ctx).List("user", 1); err != nil {
 					panic(err)
@@ -468,12 +470,12 @@ func TestSignupMatchReadsNullField(t *testing.T) {
 	ev := &userEvents{}
 	log := &stmtLog{}
 	var null, set atomic.Int32 // the calls that saw every NULL field as nil, and those that saw a value
-	r := eventRig(t, ev, log, z0.WithHandler(z0.Handler{Name: "nulls", Resources: []string{"user"},
+	r := eventRig(t, ev, log, withHandler(z0.Handler{Name: "nulls", Resources: []string{"user"},
 		Func: func(context.Context, http.Handler, z0.Event) error { return nil },
 		Match: func(ctx context.Context, req z0.Request) []string {
 			if req.New["email_verified_at"] == nil && req.New["disabled_at"] == nil && req.New["external_id"] == nil && req.New["mfa_confirmed_at"] == nil {
 				null.Add(1)
-				if _, err := z0.ReaderFrom(ctx).List("user", 1); err != nil { // one statement more only for a fresh row
+				if _, err := z0.ReaderFrom(ctx).List("user", 1); err != nil {
 					panic(err)
 				}
 			} else {
@@ -539,7 +541,7 @@ func TestSignupPadHasTheShapeOfTheRealRow(t *testing.T) {
 
 // reading is a handler of user whose Match reads n times from the transaction of the write and selects the write.
 func reading(n int) z0.Option {
-	return z0.WithHandler(z0.Handler{Name: "reader", Resources: []string{"user"},
+	return withHandler(z0.Handler{Name: "reader", Resources: []string{"user"},
 		Func: func(context.Context, http.Handler, z0.Event) error { return nil },
 		Match: func(ctx context.Context, _ z0.Request) []string {
 			for range n {
@@ -549,6 +551,7 @@ func reading(n int) z0.Option {
 			}
 			return []string{"read"}
 		}})
+
 }
 
 // CreateUser, called with the context of a request of the app, leaves the row of a create by the principal of that context.

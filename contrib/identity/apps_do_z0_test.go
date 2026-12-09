@@ -21,8 +21,14 @@ type grantEvents struct {
 	reqs []z0.Request
 }
 
+// withHandler is the Option of z0.WithHandler, for a test that has no use for the Handler it returns.
+func withHandler(h z0.Handler) z0.Option {
+	_, o := z0.WithHandler(h)
+	return o
+}
+
 func (g *grantEvents) option() z0.Option {
-	return z0.WithHandler(z0.Handler{Name: "grants", Resources: []string{"oauth_grant"},
+	return withHandler(z0.Handler{Name: "grants", Resources: []string{"oauth_grant"},
 		Func: func(context.Context, http.Handler, z0.Event) error { return nil },
 		Match: func(_ context.Context, r z0.Request) []string {
 			g.mu.Lock()
@@ -30,6 +36,7 @@ func (g *grantEvents) option() z0.Option {
 			g.reqs = append(g.reqs, r)
 			return []string{"heard"}
 		}})
+
 }
 
 // The delete of a grant leaves ONE outbox row (op delete, the person, the version the delete made) in the transaction that ends its tokens, and the

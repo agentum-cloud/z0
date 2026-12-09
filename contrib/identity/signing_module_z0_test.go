@@ -23,9 +23,10 @@ import (
 
 // heardKeys is a handler of signing_key that selects every write: an outbox row is made for each.
 func heardKeys() z0.Option {
-	return z0.WithHandler(z0.Handler{Name: "keys", Resources: []string{"signing_key"},
+	return withHandler(z0.Handler{Name: "keys", Resources: []string{"signing_key"},
 		Func:  func(context.Context, http.Handler, z0.Event) error { return nil },
 		Match: func(context.Context, z0.Request) []string { return []string{"heard"} }})
+
 }
 
 // moduleKeysRig is keysRig with a short publication wait (the next key may sign at once) and a handler that hears the keys.

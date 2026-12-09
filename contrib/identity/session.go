@@ -391,7 +391,7 @@ func (m *Module) revokeToken(ctx context.Context, token, clientID string) (ended
 // outbox row), and says whether it was live. A key that is deleted already changes nothing; a client's request for a key is errNotTheirs. A row of
 // the app that refuses the delete is an error, and the key stays live.
 func (m *Module) revokeKey(ctx context.Context, token, clientID string) (ended bool, err error) {
-	err = z0.Do(ctx, z0.AsModule(m.self), func(tx z0.Tx) error {
+	err = z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) error {
 		ended = false
 		var id string
 		var live bool
@@ -470,7 +470,7 @@ func (m *Module) endLeftKeys(ctx context.Context, userID string) {
 	defer cancel()
 	var err error
 	for more := true; more && err == nil; {
-		err = z0.Do(dctx, z0.AsModule(m.self), func(tx z0.Tx) (e error) { _, more, e = endKeys(tx, `actor = $1`, userID); return e })
+		err = z0.Do(dctx, z0.AsHandler(m.self), func(tx z0.Tx) (e error) { _, more, e = endKeys(tx, `actor = $1`, userID); return e })
 	}
 	if err == nil {
 		return
@@ -563,7 +563,7 @@ func (m *Module) pruneKeys(ctx context.Context) (int64, error) {
 	for {
 		var n int64
 		var more bool
-		err := z0.Do(ctx, z0.AsModule(m.self), func(tx z0.Tx) (e error) { n, more, e = endKeys(tx, keysToPrune); return e })
+		err := z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) (e error) { n, more, e = endKeys(tx, keysToPrune); return e })
 		if err != nil {
 			return total, err
 		}
@@ -596,7 +596,7 @@ func (m *Module) pruneClients(ctx context.Context) (int64, error) {
 	for {
 		var n int
 		var more bool
-		err := z0.Do(ctx, z0.AsModule(m.self), func(tx z0.Tx) error {
+		err := z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) error {
 			// The Hook of a client's delete ends every grant of it that is not deleted, a revoked one included (a release before the engine ended
 			// them left such grants), and those writes count against the cap of the Do: take clients while their deletes and grants fit.
 			rows, err := tx.SQL().Query(tx.Context(), `SELECT c.id::text, (SELECT count(*) FROM public.oauth_grants g WHERE g.client_id = c.client_id AND g.deleted_at IS NULL)

@@ -322,7 +322,7 @@ const clientGrantsBatch = 500
 // and is logged: the grants and their tokens are still live, and the document is not stored as changed.
 func (m *Module) storeDocument(ctx context.Context, id string, changed func(pgx.Tx) (bool, error), store func(pgx.Tx) error) error {
 	for done := false; !done; {
-		err := z0.Do(ctx, z0.AsModule(m.self), func(tx z0.Tx) error {
+		err := z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) error {
 			done = false
 			revoke, err := changed(tx.SQL())
 			if err != nil {

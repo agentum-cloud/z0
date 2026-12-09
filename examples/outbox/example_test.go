@@ -23,7 +23,7 @@ func TestTheExampleOfTheDoc(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app, err := z0.New(schemas, append(outbox.Options(), z0.WithHandler(z0.Handler{Name: "task_handler", Func: fx.Handle, Resources: []string{"task"}}))...)
+	app, err := z0.New(schemas, append(outbox.Options(), withHandler(z0.Handler{Name: "task_handler", Func: fx.Handle, Resources: []string{"task"}}))...)
 	if err != nil {
 		t.Fatal(err)
 	}

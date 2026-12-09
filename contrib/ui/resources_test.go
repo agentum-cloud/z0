@@ -98,14 +98,15 @@ func newEnvWith(t *testing.T, store string, th ui.UITheme) *env {
 	opts := append(ui.Options(),
 		z0.WithSeed(ui.Seed()),
 		z0.WithAuth(aud, verify, "https://idp.test"),
-		z0.WithHandler(z0.Handler{
+		withHandler(z0.Handler{
 			Name: "spy", Resources: []string{"ui_theme", "ui_appearance"},
-			// what a handler that wants the kind of the caller asks of the write: the kind and the agent behind it
+
 			Match: func(_ context.Context, r z0.Request) []string {
 				return []string{"kind:" + string(r.Kind), "via:" + r.Via}
 			},
 			Func: func(_ context.Context, _ http.Handler, ev z0.Event) error { heard.add(ev); return nil },
-		}))
+		}),
+	)
 	if store == "memory" {
 		opts = append(opts, z0.InMemory())
 	} else {
