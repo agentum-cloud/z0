@@ -69,7 +69,7 @@ func (r Resource) buildVocabulary() []FieldVocab {
 	for _, name := range names {
 		v := FieldVocab{Name: name, Cmps: []string{}}
 		for _, op := range cmpOrder {
-			if t, _, err := r.fieldCmp(name, op); err == nil {
+			if t, err := r.fieldCmp(name, op); err == nil {
 				v.Kind = Types[t].Name
 				v.Cmps = append(v.Cmps, string(op))
 			}

@@ -424,7 +424,7 @@ func (r Resource) exprAtom(c Cond, size *scopeSize) (Where, error) {
 	}
 	var types []Type // of the sides that have one
 	if c.left == nil {
-		t, _, err := r.fieldCmp(c.field, c.op)
+		t, err := r.fieldCmp(c.field, c.op)
 		if err != nil {
 			return w, err
 		}
@@ -519,7 +519,7 @@ func (r Resource) expr(e *Expr, size *scopeSize) (*Expr, error) {
 			return nil, fmt.Errorf("the scope has the value %v, which is not %s", e.Value, Types[e.Type].Form)
 		}
 	case ExprOuter:
-		t, _, err := size.root.fieldCmp(e.Field, Eq)
+		t, err := size.root.fieldCmp(e.Field, Eq)
 		if err != nil {
 			return nil, err
 		}
@@ -564,7 +564,7 @@ func (r Resource) checkAggregate(e *Expr, size *scopeSize) (*Expr, error) {
 	case !slices.Contains(Aggs, e.Agg) || (e.Agg == AggCount) != (e.Field == ""):
 		return nil, fmt.Errorf("the scope of %s has no aggregate %q of %q", r.Name, e.Agg, e.Field)
 	case e.Agg != AggCount:
-		ft, _, err := t.fieldCmp(e.Field, Eq)
+		ft, err := t.fieldCmp(e.Field, Eq)
 		if err != nil {
 			return nil, err
 		}
@@ -605,7 +605,7 @@ func (r Resource) checkList(e *Expr, size *scopeSize) (*Expr, error) {
 	}
 	t.Peers = r.Peers
 	if e.Op == ExprValues {
-		ft, _, err := t.fieldCmp(e.Field, Eq)
+		ft, err := t.fieldCmp(e.Field, Eq)
 		if err != nil {
 			return nil, err
 		}
@@ -620,7 +620,7 @@ func (r Resource) checkList(e *Expr, size *scopeSize) (*Expr, error) {
 	}
 	// target is the resource the edge name of the walked resource points to
 	target := func(name string) (string, error) {
-		if _, _, err := t.fieldCmp(name, Eq); err != nil {
+		if _, err := t.fieldCmp(name, Eq); err != nil {
 			return "", err
 		}
 		f, _ := t.Field(name)

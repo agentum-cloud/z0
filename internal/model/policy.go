@@ -527,7 +527,7 @@ func (r Resource) scope(conds []Cond, depth int, size *scopeSize) ([]Where, erro
 			fs = append(fs, f)
 			continue
 		}
-		t, _, err := r.fieldCmp(c.field, c.op)
+		t, err := r.fieldCmp(c.field, c.op)
 		if err != nil {
 			return nil, err
 		}
@@ -587,27 +587,27 @@ func (r Resource) unless(c Cond, w Where, depth int, size *scopeSize) (Where, er
 	return w, err
 }
 
-// fieldCmp is the type of the field name of r, and whether it has an Enum, when a Where may ask it op; else the reason it may not.
+// fieldCmp is the type of the field name of r when a Where may ask it op; else the reason it may not.
 // It is the one place that says what a Where accepts: Scope reads it, and so does [Resource.Vocabulary].
-func (r Resource) fieldCmp(name string, op Cmp) (Type, bool, error) {
+func (r Resource) fieldCmp(name string, op Cmp) (Type, error) {
 	t, enum, ok := r.fieldType(name)
 	if !ok {
-		return 0, false, fmt.Errorf("the scope names %q, which is not a field of %s", name, r.Name)
+		return 0, fmt.Errorf("the scope names %q, which is not a field of %s", name, r.Name)
 	}
 	if f, _ := r.Field(name); f.Secret { // its value would be bound into the cursor's digest, and the list would be an oracle of it
-		return 0, false, fmt.Errorf("the scope names %s.%s, which is Secret", r.Name, name)
+		return 0, fmt.Errorf("the scope names %s.%s, which is Secret", r.Name, name)
 	}
 	if t == JSON {
-		return 0, false, fmt.Errorf("the scope names %s.%s, a JSON field: no comparison reads one", r.Name, name)
+		return 0, fmt.Errorf("the scope names %s.%s, a JSON field: no comparison reads one", r.Name, name)
 	}
 	op, _ = op.Base()
 	if !Cmps[op].AllowsInRule(t, enum, IsStamp(name)) {
-		return 0, false, fmt.Errorf("the scope asks %s.%s to be in a list: only id, a Ref, an Enum, a String, created_by, updated_by, created_kind and created_via can be", r.Name, name)
+		return 0, fmt.Errorf("the scope asks %s.%s to be in a list: only id, a Ref, an Enum, a String, created_by, updated_by, created_kind and created_via can be", r.Name, name)
 	}
 	if slices.Contains(rangeOps, op) && !ordered(t) {
-		return 0, false, fmt.Errorf("the scope asks %s.%s to be %s a value: only an Int, a Time, a Date and a Decimal have an order", r.Name, name, Cmps[op].Words)
+		return 0, fmt.Errorf("the scope asks %s.%s to be %s a value: only an Int, a Time, a Date and a Decimal have an order", r.Name, name, Cmps[op].Words)
 	}
-	return t, enum, nil
+	return t, nil
 }
 
 // fieldType is the type of a field of r, and whether it has an Enum.
