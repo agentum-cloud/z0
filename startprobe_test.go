@@ -72,12 +72,9 @@ func probeReadsSeed() []Option {
 	return seedInputsTables(inputsTable{ProbeReads{}, probeReadsInputs, probeReadsRows})
 }
 
-// probeEnv is the environment of a serve on the memory store, or on a PostgreSQL database of its own with the tables of schemas.
-func probeEnv(t *testing.T, pg bool, schemas []Interface, kv ...string) func(string) string {
+// probeEnv is the environment of a serve on a PostgreSQL database of its own with the tables of schemas.
+func probeEnv(t *testing.T, schemas []Interface, kv ...string) func(string) string {
 	t.Helper()
-	if !pg {
-		return envOf(append([]string{"Z0_STORE", "memory"}, kv...)...)
-	}
 	url := scratch(t)
 	exec(t, url, seededDDL(t, schemas))
 	return envOf(append([]string{"DATABASE_URL", url}, kv...)...)
@@ -142,13 +139,13 @@ func TestStartProbeDecidesBeforeAnythingIsBound(t *testing.T) {
 			port := freePort(t)
 			off := "0.0.0.0:" + port
 
-			code, out, errs := serveOf(t, probeEnv(t, pg, schemas, "Z0_LISTEN", "127.0.0.1:0"), schemas)
+			code, out, errs := serveOf(t, probeEnv(t, schemas, "Z0_LISTEN", "127.0.0.1:0"), schemas)
 			want := "z0: warning: " + p + " let a request with no user in (rule of probe_open: get, list, create, update, patch, delete, restore); fine on this machine, refused outside it\n"
 			if code != 0 || !strings.Contains(out, "serving on") || errs != want {
 				t.Errorf("loopback: %d %q %q", code, out, errs)
 			}
 
-			code, out, errs = serveOf(t, probeEnv(t, pg, schemas, "Z0_LISTEN", off), schemas)
+			code, out, errs = serveOf(t, probeEnv(t, schemas, "Z0_LISTEN", off), schemas)
 			refusal, _ := noSignIn([]openResource{{plural: p, name: "probe_open", ops: []string{"get", "list", "create", "update", "patch", "delete", "restore"}}}, off, "")
 			if code != 2 || out != "" || errs != refusal {
 				t.Errorf("outside loopback: %d %q %q", code, out, errs)
@@ -160,13 +157,13 @@ func TestStartProbeDecidesBeforeAnythingIsBound(t *testing.T) {
 				_ = ln.Close()
 			}
 
-			code, out, errs = serveOf(t, probeEnv(t, pg, schemas, "Z0_LISTEN", off, "Z0_ALLOW_NO_SIGN_IN", "1"), schemas)
+			code, out, errs = serveOf(t, probeEnv(t, schemas, "Z0_LISTEN", off, "Z0_ALLOW_NO_SIGN_IN", "1"), schemas)
 			if code != 0 || !strings.Contains(out, "serving on") || errs != "z0: warning: Z0_ALLOW_NO_SIGN_IN=1: "+p+" are open to anyone who reaches "+off+"\n" {
 				t.Errorf("acknowledged: %d %q %q", code, out, errs)
 			}
 
 			for _, v := range []string{"yes", "0", "true", " 1"} {
-				code, out, errs = serveOf(t, probeEnv(t, pg, schemas, "Z0_LISTEN", off, "Z0_ALLOW_NO_SIGN_IN", v), schemas)
+				code, out, errs = serveOf(t, probeEnv(t, schemas, "Z0_LISTEN", off, "Z0_ALLOW_NO_SIGN_IN", v), schemas)
 				if code != 2 || out != "" || !strings.Contains(errs, "Z0_ALLOW_NO_SIGN_IN=") {
 					t.Errorf("value %q: %d %q %q", v, code, out, errs)
 				}
@@ -183,7 +180,7 @@ func TestStartProbeClosedAppListensAnywhereInSilence(t *testing.T) {
 			t.Parallel()
 			schemas := []Interface{ProbeClosed{}}
 			for _, kv := range [][]string{{"Z0_LISTEN", "0.0.0.0:0"}, {"Z0_LISTEN", "127.0.0.1:0"}, {"Z0_LISTEN", "0.0.0.0:0", "Z0_ALLOW_NO_SIGN_IN", "1"}} {
-				code, out, errs := serveOf(t, probeEnv(t, pg, schemas, kv...), schemas)
+				code, out, errs := serveOf(t, probeEnv(t, schemas, kv...), schemas)
 				if code != 0 || !strings.Contains(out, "serving on") || errs != "" {
 					t.Errorf("%v: %d %q %q", kv, code, out, errs)
 				}

@@ -58,29 +58,18 @@ func (VoucherLine) Hook() Hook {
 	}
 }
 
-// writerServer serves the schemas on the memory store or on PostgreSQL.
-func writerServer(t *testing.T, pg bool, schemas ...Interface) string {
+// writerServer serves the schemas on PostgreSQL.
+func writerServer(t *testing.T, schemas ...Interface) string {
 	t.Helper()
-	var h http.Handler
-	if pg {
-		// the assembly, as an app runs it (its tables seeded: the rule of a resource is its table, S32), over a scratch database
-		url := scratch(t)
-		exec(t, url, seededDDL(t, schemas))
-		a, err := newEnv(envOf("DATABASE_URL", url), schemas, allowAllSeed(schemas)...)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { a.Close() })
-		h = a
-	} else {
-		a, err := pgNew(t, schemas, allowAllSeed(schemas)...)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { a.Close() })
-		h = a
+	// the assembly, as an app runs it (its tables seeded: the rule of a resource is its table, S32), over a scratch database
+	url := scratch(t)
+	exec(t, url, seededDDL(t, schemas))
+	a, err := newEnv(envOf("DATABASE_URL", url), schemas, allowAllSeed(schemas)...)
+	if err != nil {
+		t.Fatal(err)
 	}
-	ts := httptest.NewServer(h)
+	t.Cleanup(func() { a.Close() })
+	ts := httptest.NewServer(a)
 	t.Cleanup(ts.Close)
 	return ts.URL
 }
@@ -92,7 +81,7 @@ func TestAHookWritesThroughTheWriterAtomically(t *testing.T) {
 	for _, pg := range []bool{true} {
 		t.Run(map[bool]string{false: "memory", true: "postgres"}[pg], func(t *testing.T) {
 			t.Parallel()
-			url := writerServer(t, pg, Voucher{}, VoucherLine{})
+			url := writerServer(t, Voucher{}, VoucherLine{})
 			lines := func() int {
 				_, _, b := saleCall(t, "GET", url+"/voucher_lines", "", "")
 				return strings.Count(b, `"side"`)
@@ -122,7 +111,7 @@ func TestAHookWritesThroughTheWriterAtomically(t *testing.T) {
 // 422 of the run, with no line kept.
 func TestAnAgentSubmitsThroughMCPAndTheHookWritesItsLines(t *testing.T) {
 	t.Parallel()
-	url := writerServer(t, false, Voucher{}, VoucherLine{})
+	url := writerServer(t, Voucher{}, VoucherLine{})
 	cs := mcpSession(t, url+"/mcp")
 	for _, c := range []struct{ memo, want string }{{"", `"status":200`}, {"bad", `"status":422`}} {
 		_, _, b := saleCall(t, "POST", url+"/vouchers", "", `{"memo":"`+c.memo+`"}`)
@@ -252,7 +241,7 @@ func count(t *testing.T, url, path, what string) int {
 
 func eachStore(t *testing.T, f func(t *testing.T, url string)) {
 	for _, pg := range []bool{true} {
-		t.Run(map[bool]string{false: "memory", true: "postgres"}[pg], func(t *testing.T) { f(t, writerServer(t, pg, fixSchemas...)) })
+		t.Run(map[bool]string{false: "memory", true: "postgres"}[pg], func(t *testing.T) { f(t, writerServer(t, fixSchemas...)) })
 	}
 }
 

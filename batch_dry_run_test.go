@@ -26,7 +26,7 @@ func TestADryRunBatchAnswersAndKeepsNothing(t *testing.T) {
 	for _, pg := range []bool{true} {
 		t.Run(map[bool]string{false: "memory", true: "postgres"}[pg], func(t *testing.T) {
 			t.Parallel()
-			url := writerServer(t, pg, Voucher{}, VoucherLine{}) // a resource with a rule closes the others, so the rule has a server of its own
+			url := writerServer(t, Voucher{}, VoucherLine{}) // a resource with a rule closes the others, so the rule has a server of its own
 			const id = "44444444-4444-4444-8444-444444444444"
 			batch := func(dry bool, memo, extra string) (int, string) {
 				c, _, b := saleCall(t, "POST", url+"/batch", "", `{"dry_run":`+map[bool]string{true: "true", false: "false"}[dry]+`,"operations":[
@@ -47,7 +47,7 @@ func TestADryRunBatchAnswersAndKeepsNothing(t *testing.T) {
 				t.Errorf("a hook refusal in a dry run: %d %s, want 422 hook_refused", c, b)
 			}
 			dl := `,{"resource":"drylings","op":"delete","id":"` + id + `","if_match":1}`
-			if c, b := saleCall2(t, writerServer(t, pg, Dryling{}), dl); c != 403 {
+			if c, b := saleCall2(t, writerServer(t, Dryling{}), dl); c != 403 {
 				t.Errorf("a rule refusal in a dry run: %d %s, want 403", c, b)
 			}
 			if c, b := batch(false, "m", ""); c != 200 || strings.Contains(b, "dry_run") { // the same body, now for real, with its own ids
@@ -66,7 +66,7 @@ func TestADryRunDeleteOfARecordThatExistsIsRefused(t *testing.T) {
 	for _, pg := range []bool{true} {
 		t.Run(map[bool]string{false: "memory", true: "postgres"}[pg], func(t *testing.T) {
 			t.Parallel()
-			url := writerServer(t, pg, Dryling{})
+			url := writerServer(t, Dryling{})
 			const id = "55555555-5555-4555-8555-555555555555"
 			if c, _, b := saleCall(t, "POST", url+"/drylings", "", `{"id":"`+id+`","name":"kept"}`); c != 201 {
 				t.Fatalf("create: %d %s", c, b)

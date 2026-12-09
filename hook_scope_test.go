@@ -265,7 +265,7 @@ func TestAnInnerWriteThatAsksForScopesFailsTheOuterWriteWithThatAnswer(t *testin
 	for _, pg := range []bool{true} {
 		t.Run(fmt.Sprint("postgres=", pg), func(t *testing.T) {
 			t.Parallel()
-			url := writerServer(t, pg, Relay{}, RelayLeg{})
+			url := writerServer(t, Relay{}, RelayLeg{})
 			c, _, b := saleCall(t, "POST", url+"/relays", "", `{"text":"relay"}`)
 			if code, scope := problemOf(b); c != 403 || code != "insufficient_scope" || scope != "legs:write" {
 				t.Errorf("the outer write: %d %s, want the 403 of the inner write", c, b)
@@ -300,7 +300,7 @@ func TestAFaultOfTheHookWriterWinsOverItsScopeRefusal(t *testing.T) {
 	for _, pg := range []bool{true} {
 		t.Run(fmt.Sprint("postgres=", pg), func(t *testing.T) {
 			t.Parallel()
-			url := writerServer(t, pg, Swallow{})
+			url := writerServer(t, Swallow{})
 			c, _, b := saleCall(t, "POST", url+"/swallows", "", `{"text":"x"}`)
 			if code, scope := problemOf(b); c != 422 || code != "hook_refused" || scope != "" {
 				t.Errorf("%d %s, want the 422 hook_refused of the Writer's fault", c, b)

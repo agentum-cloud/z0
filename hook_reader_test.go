@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
@@ -43,42 +42,32 @@ type CartLine struct{ Schema }
 func (CartLine) Fields() []Field { return []Field{String("sku").MaxLen(20)} }
 func (CartLine) Edges() []Edge   { return []Edge{To("cart", Cart{})} }
 
-// cartServer serves Cart and CartLine on the memory store or on PostgreSQL.
-func cartServer(t *testing.T, pg bool) (string, *pgxpool.Pool) {
+// cartServer serves Cart and CartLine on PostgreSQL.
+func cartServer(t *testing.T) (string, *pgxpool.Pool) {
 	t.Helper()
-	var h http.Handler
-	var pool *pgxpool.Pool
-	if pg {
-		rs, err := resources([]Interface{Cart{}, CartLine{}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		pool, err = pgxpool.New(t.Context(), scratch(t))
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(pool.Close)
-		ddl, err := migrate.DDL(rs)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := pool.Exec(t.Context(), ddl); err != nil {
-			t.Fatal(err)
-		}
-		store, err := postgres.New(t.Context(), pool, rs)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if h, err = newHandler(rs, store, newConfig(nil)); err != nil {
-			t.Fatal(err)
-		}
-	} else {
-		a, err := pgNew(t, []Interface{Cart{}, CartLine{}}, allowAllSeed([]Interface{Cart{}, CartLine{}})...)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { a.Close() })
-		h = a
+	rs, err := resources([]Interface{Cart{}, CartLine{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := pgxpool.New(t.Context(), scratch(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	ddl, err := migrate.DDL(rs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), ddl); err != nil {
+		t.Fatal(err)
+	}
+	store, err := postgres.New(t.Context(), pool, rs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := newHandler(rs, store, newConfig(nil))
+	if err != nil {
+		t.Fatal(err)
 	}
 	ts := httptest.NewServer(h)
 	t.Cleanup(ts.Close)
@@ -92,7 +81,7 @@ func TestAHookReadsInTheTransactionOfTheWrite(t *testing.T) {
 	for _, pg := range []bool{true} {
 		t.Run(map[bool]string{false: "memory", true: "postgres"}[pg], func(t *testing.T) {
 			t.Parallel()
-			url, _ := cartServer(t, pg)
+			url, _ := cartServer(t)
 			_, tag, b := saleCall(t, "POST", url+"/carts", "", `{}`)
 			id := idOf(t, b)
 			if c, _, b := saleCall(t, "PATCH", url+"/carts/"+id, tag, `{"state":"submitted"}`); c != 422 || !strings.Contains(b, "hook_refused") || !strings.Contains(b, "a cart with no lines cannot be submitted") {
@@ -150,7 +139,7 @@ func (l *logSink) String() string              { l.mu.Lock(); defer l.mu.Unlock(
 // as the database's, a 500 whose logged cause is the error itself and not "current transaction is aborted", for a create, an update, a
 // patch and a delete: the engine does not read the aborted transaction to decide what to answer.
 func TestADatabaseErrorOfTheHookReaderKeepsItsCauseOnPostgreSQL(t *testing.T) {
-	url, pool := cartServer(t, true)
+	url, pool := cartServer(t)
 	_, tag, b := saleCall(t, "POST", url+"/carts", "", `{}`)
 	id := idOf(t, b)
 	if _, err := pool.Exec(t.Context(), `DROP TABLE cart_lines`); err != nil {

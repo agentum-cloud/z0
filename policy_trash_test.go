@@ -37,17 +37,12 @@ func init() {
 	rowsOf[reflect.TypeOf(Vault{})] = vaultRows
 }
 
-// trashApp serves the schemas on the memory store or on PostgreSQL, over their tables.
-func trashApp(t *testing.T, pg bool, schemas ...Interface) *App {
+// trashApp serves the schemas on PostgreSQL, over their tables.
+func trashApp(t *testing.T, schemas ...Interface) *App {
 	t.Helper()
-	opts := allowAllSeed(schemas)
-	env := envOf()
-	if pg {
-		url := scratch(t)
-		exec(t, url, seededDDL(t, schemas))
-		env = envOf("DATABASE_URL", url)
-	}
-	a, err := newEnv(env, schemas, opts...)
+	url := scratch(t)
+	exec(t, url, seededDDL(t, schemas))
+	a, err := newEnv(envOf("DATABASE_URL", url), schemas, allowAllSeed(schemas)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +57,7 @@ func TestAGetOfADeletedRecordAgreesWithTheListOfDeletedOnes(t *testing.T) {
 	for _, pg := range []bool{true} {
 		t.Run(map[bool]string{false: "memory", true: "postgres"}[pg], func(t *testing.T) {
 			t.Parallel()
-			a := trashApp(t, pg, Bin{})
+			a := trashApp(t, Bin{})
 			mk := func(owner string, del bool) string {
 				_, b := asUser(a, "alice", "POST", "/bins", `{"title":"t","owner":"`+owner+`"}`)
 				id := idOf(t, b)
@@ -102,7 +97,7 @@ func TestARefusedGetOfADeletedRecordSaysNothingAboutIt(t *testing.T) {
 	for _, pg := range []bool{true} {
 		t.Run(map[bool]string{false: "memory", true: "postgres"}[pg], func(t *testing.T) {
 			t.Parallel()
-			a := trashApp(t, pg, Vault{})
+			a := trashApp(t, Vault{})
 			mk := func(owner string, del bool) string {
 				_, b := asUser(a, "writer", "POST", "/vaults", `{"owner":"`+owner+`"}`)
 				id := idOf(t, b)

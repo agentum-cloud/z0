@@ -20,14 +20,6 @@ var seedSchemas = []Interface{Lobby{}, Mailing{}}
 // pool of its own on the database when it is PostgreSQL, and gives the URL of that database ("" for memory).
 func seededOn(t *testing.T, store string, opts ...Option) (*App, string) {
 	t.Helper()
-	if store == "memory" {
-		a, err := pgNew(t, seedSchemas, opts...)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(a.Close)
-		return a, ""
-	}
 	u := scratch(t)
 	var o, e syncBuffer
 	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &o, &e, seedSchemas, opts...); code != 0 {
