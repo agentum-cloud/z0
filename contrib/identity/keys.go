@@ -28,7 +28,7 @@ import (
 // audiences, or restores a deleted one: a deleted key stays revoked. The key is a Digest field of core: z0 draws it, answers it once and
 // keeps only its SHA-256 in the column digest (the verifier looks a presented key up by it); `prefix` is its hint, the first ten characters,
 // made by core with the key. A key a person makes is `active` at once; one made for an agent or a service by no person is `pending`, with no
-// key, until a person runs the move `activate` (POST /api_keys/{id}/activate) and is shown the key then, within 24 hours. scopes and
+// key, until a person runs the action `activate` (POST /api_keys/{id}/activate) and is shown the key then, within 24 hours. scopes and
 // audience are lists separated by spaces, as OAuth writes scope.
 type APIKey struct{ z0.Schema }
 
@@ -56,10 +56,10 @@ const (
 	statusActive  = "active"
 )
 
-// moveActivate is the one move of a key.
+// moveActivate is the one action of a key.
 const moveActivate = "activate"
 
-// Moves: the one step of a key's life, the person's activate of a pending key. A person's own create does it in the same write.
+// Actions: the one step of a key's life, the person's activate of a pending key. A person's own create does it in the same write.
 func (APIKey) Actions() []z0.Action {
 	return []z0.Action{z0.Act(moveActivate).Sets("status", statusActive).From(statusPending)}
 }
@@ -93,7 +93,7 @@ func within(held, want []string) bool {
 	return !slices.ContainsFunc(want, func(a string) bool { return !slices.Contains(held, a) })
 }
 
-// activateGate is the gate of the mint for the move activate, which a person's create that ends active is too, asked in code whatever the
+// activateGate is the gate of the mint for the action activate, which a person's create that ends active is too, asked in code whatever the
 // rows of the table say: the write is one the module gated (a person's access token of a login, not a client's, fresh, with no Via: see
 // activate and mint), the caller is the key's actor, the token holds identity:keys and the key's scopes and audiences. A refusal is the
 // rule's answer (ErrAsRule: 403, 404 for a key the caller cannot get, so no key is told of), and a missing scope is the scope challenge.
@@ -351,7 +351,7 @@ func answered(w http.ResponseWriter, r *http.Request, ref *refusal, err error, w
 	return true
 }
 
-// activateRoute says r is POST /api_keys/{id}/activate, the move of core that gives a pending key its value.
+// activateRoute says r is POST /api_keys/{id}/activate, the action of core that gives a pending key its value.
 func activateRoute(r *http.Request) bool {
 	id, ok := strings.CutPrefix(r.URL.Path, "/api_keys/")
 	id, isMove := strings.CutSuffix(id, "/"+moveActivate)

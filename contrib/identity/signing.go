@@ -31,8 +31,8 @@ import (
 // SigningKey is the resource of the keys the module signs with (the table signing_keys). The API reads its public side: kid, alg,
 // public_jwk, status, not_before and retire_at, as the rows of the policy allow; private_enc, the private key sealed with the key
 // encryption key, is a Secret and is in no answer. Two writes come through the API, each judged by the rows: a create (POST with {"alg"}
-// only) adds the next key, which the Hook makes and seals, and the move rotate (next to active) makes it the signing one and retires the
-// active key in the same transaction by a queued move retire, which the rows must allow too. The module also makes and rotates keys itself
+// only) adds the next key, which the Hook makes and seals, and the action rotate (next to active) makes it the signing one and retires the
+// active key in the same transaction by a queued action retire, which the rows must allow too. The module also makes and rotates keys itself
 // ([Module.AddNextKey], [Module.Rotate]), through the same engine as the module: the app writes its rows for $request.handler = z0_identity
 // (create, rotate and retire), and the start refuses to run without them. Every other write is refused.
 //
@@ -64,7 +64,7 @@ func (SigningKey) Indexes() []z0.Index {
 	return []z0.Index{z0.Unique("alg", "status").WhereIn("status", "active", "next").Deferred()}
 }
 
-// Moves: rotate makes the next key the signing one; retire is the step rotate queues for the active key, and no request makes it alone.
+// Actions: rotate makes the next key the signing one; retire is the step rotate queues for the active key, and no request makes it alone.
 func (SigningKey) Actions() []z0.Action {
 	return []z0.Action{
 		z0.Act("rotate").Sets("status", "active").From("next").Comment("Make the next key the signing one; the active key is retired in the same transaction."),
@@ -518,7 +518,7 @@ func (m *Module) AddNextKey(ctx context.Context, alg string) (kid string, err er
 // (ErrNoNextKey) and before the next key has been published for the JWKS max-age (ErrKeyNotPublished): until then a client holding the
 // old JWKS could not verify what the new key signs. It returns the kid that now signs.
 //
-// It is the module's own move rotate through the engine as the module ([z0.AsHandler]), as [Module.AddNextKey] is its create: the Hook of the key
+// It is the module's own action rotate through the engine as the module ([z0.AsHandler]), as [Module.AddNextKey] is its create: the Hook of the key
 // queues the retire of the active key, which the rows of the app must admit too, and each write leaves its outbox row. A refusal is an error and is
 // logged, and both keys stay as they were: it matches [z0.ErrForbidden], or [z0.ErrNotFound] when the rows do not let the module see the key (as
 // a person is told).

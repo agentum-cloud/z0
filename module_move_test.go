@@ -46,12 +46,12 @@ func TestANeedMayNameAMoveOfItsResource(t *testing.T) {
 	t.Parallel()
 	_, o := WithHandler(Handler{Name: "z0_mod", Needs: []Need{{"mod_step", "nope"}}})
 	_, err := New([]Interface{ModStep{}}, InMemory(), o)
-	if err == nil || !strings.Contains(err.Error(), `"nope"`) || !strings.Contains(err.Error(), "neither a write operation nor a move") {
-		t.Errorf("a Need of a name that is no move: New answered %v", err)
+	if err == nil || !strings.Contains(err.Error(), `"nope"`) || !strings.Contains(err.Error(), "neither a write operation nor an action") {
+		t.Errorf("a Need of a name that is no action:New answered %v", err)
 	}
 	_, o = WithHandler(Handler{Name: "z0_mod", Needs: []Need{{"mod_step", "finish"}}})
-	if _, err := New([]Interface{ModStep{}}, InMemory(), o); err != nil && strings.Contains(err.Error(), "neither a write operation nor a move") {
-		t.Errorf("a Need of a move of the resource was refused at assembly: %v", err)
+	if _, err := New([]Interface{ModStep{}}, InMemory(), o); err != nil && strings.Contains(err.Error(), "neither a write operation nor an action") {
+		t.Errorf("a Need of an action of the resource was refused at assembly: %v", err)
 	}
 }
 

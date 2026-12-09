@@ -166,7 +166,6 @@ func TestTwoAppsOnOneDatabaseDeliverEachEventOnce(t *testing.T) {
 		mu.Unlock()
 		return nil
 	}))
-
 	var urls []string
 	for range 2 {
 		a, err := newEnv(envOf("DATABASE_URL", u), []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), h, quick)...)
@@ -391,7 +390,6 @@ func TestAFailingMessageDoesNotStopTheNextOnes(t *testing.T) {
 		seen.Store(e.Resource, true)
 		return nil
 	}, "note")),
-
 		quick)
 	if c, b := send(t, "POST", ts.URL+"/orders", `{"number":"A1"}`, ""); c != 201 {
 		t.Fatalf("create: %d %s", c, b)
@@ -529,9 +527,9 @@ func TestWithHandlerNameIsRefused(t *testing.T) {
 	}
 }
 
-// A nil Func is no longer refused: it is a Func-less Handler, a mark with no outbox (TestAHandlerWithNoFuncHasNoOutbox), alone or beside a
-// good one. What it declares for an outbox is refused (TestAFunclessHandlerWithAnOutboxMemberIsRefused).
-func TestWithHandlerNilIsRefused(t *testing.T) {
+// A nil Func is no refusal: it is a Func-less Handler, only an authority, a mark with no outbox (TestAHandlerWithNoFuncHasNoOutbox), alone or
+// beside a good one. What it declares for an outbox is refused (TestAFunclessHandlerWithAnOutboxMemberIsRefused), and Run exits 2 for that.
+func TestAFunclessHandlerIsOnlyAnAuthority(t *testing.T) {
 	t.Parallel()
 	nop := func(context.Context, http.Handler, Event) error { return nil }
 	for name, opts := range map[string][]Option{
@@ -544,6 +542,12 @@ func TestWithHandlerNilIsRefused(t *testing.T) {
 			continue
 		}
 		a.Close()
+	}
+	var o, e syncBuffer
+	ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+	defer stop()
+	if code := run(ctx, nil, envOf("Z0_STORE", "memory"), nil, &o, &e, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), withHandler(th("h14", nil, "order")))...); code != 2 || !strings.Contains(e.String(), "WithHandler") {
+		t.Errorf("a Func-less Handler that declares Resources: Run exits %d: %q", code, e.String())
 	}
 }
 

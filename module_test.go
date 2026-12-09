@@ -222,7 +222,7 @@ func TestAModuleNameIsRefusedWhenItWouldBeAmbiguous(t *testing.T) {
 		"bad":     {[]Option{bad}, "must match"},
 		"flow":    {[]Option{flow}, "flow engine's own"},
 		"no res":  {[]Option{noRes}, "no resource of the app"},
-		"no op":   {[]Option{noOp}, "neither a write operation nor a move"},
+		"no op":   {[]Option{noOp}, "neither a write operation nor an action"},
 	} {
 		_, err := New([]Interface{ModNote{}}, append([]Option{InMemory()}, c.opts...)...)
 		if err == nil || !strings.Contains(err.Error(), c.want) {
@@ -364,7 +364,7 @@ func TestOneNameTwoPathsAKindRowAdmitsTheWriteBackOnly(t *testing.T) {
 // AsHandler's request has Internal, Handler = the name, no actor, the kind unknown and no created_by, the outbox row
 // carries the handler; a row on the kind service refuses it, a row on the handler admits it, a service key does not match that row; no row
 // at all refuses it as undetermined, a deny row as a plain refusal, both logged with the module; a handle the app did not issue cannot act.
-func TestAsModuleIsTheModulesOwnRequest(t *testing.T) {
+func TestAsHandlerIsTheHandlersOwnRequest(t *testing.T) {
 	var logs syncBuffer
 	old := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))

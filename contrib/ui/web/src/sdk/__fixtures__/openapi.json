@@ -1588,7 +1588,7 @@
           },
           "try": {
             "default": 1,
-            "description": "The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move. Set by z0 or the module, never by a client.",
+            "description": "The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry action. Set by z0 or the module, never by a client.",
             "format": "int64",
             "maximum": 9007199254740991,
             "minimum": 1,
@@ -1597,7 +1597,7 @@
           },
           "undoing": {
             "default": false,
-            "description": "True once the compensate move was made: a run that began to compensate never goes forward again; written by the move. Set by z0 or the module, never by a client.",
+            "description": "True once the compensate action was made: a run that began to compensate never goes forward again; written by the action. Set by z0 or the module, never by a client.",
             "readOnly": true,
             "type": "boolean"
           },
@@ -1740,7 +1740,7 @@
           },
           "try": {
             "default": 1,
-            "description": "The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move. Set by z0 or the module, never by a client.",
+            "description": "The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry action. Set by z0 or the module, never by a client.",
             "format": "int64",
             "maximum": 9007199254740991,
             "minimum": 1,
@@ -1749,7 +1749,7 @@
           },
           "undoing": {
             "default": false,
-            "description": "True once the compensate move was made: a run that began to compensate never goes forward again; written by the move. Set by z0 or the module, never by a client.",
+            "description": "True once the compensate action was made: a run that began to compensate never goes forward again; written by the action. Set by z0 or the module, never by a client.",
             "readOnly": true,
             "type": "boolean"
           },
@@ -1884,7 +1884,7 @@
             ]
           },
           "try": {
-            "description": "The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move. Set by z0 or the module, never by a client.",
+            "description": "The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry action. Set by z0 or the module, never by a client.",
             "format": "int64",
             "maximum": 9007199254740991,
             "minimum": 1,
@@ -1895,7 +1895,7 @@
             ]
           },
           "undoing": {
-            "description": "True once the compensate move was made: a run that began to compensate never goes forward again; written by the move. Set by z0 or the module, never by a client.",
+            "description": "True once the compensate action was made: a run that began to compensate never goes forward again; written by the action. Set by z0 or the module, never by a client.",
             "readOnly": true,
             "type": [
               "boolean",
@@ -2018,7 +2018,7 @@
           },
           "try": {
             "default": 1,
-            "description": "The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move. Set by z0 or the module, never by a client.",
+            "description": "The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry action. Set by z0 or the module, never by a client.",
             "format": "int64",
             "maximum": 9007199254740991,
             "minimum": 1,
@@ -2027,7 +2027,7 @@
           },
           "undoing": {
             "default": false,
-            "description": "True once the compensate move was made: a run that began to compensate never goes forward again; written by the move. Set by z0 or the module, never by a client.",
+            "description": "True once the compensate action was made: a run that began to compensate never goes forward again; written by the action. Set by z0 or the module, never by a client.",
             "readOnly": true,
             "type": "boolean"
           },
@@ -2448,7 +2448,7 @@
             "x-z0-strict": true
           },
           "trigger_type": {
-            "description": "The operation event the definition is triggered by, \u003cresource\u003e.\u003cop|move\u003e; written by the save, never by a client. Set by z0 or the module, never by a client.",
+            "description": "The operation event the definition is triggered by, \u003cresource\u003e.\u003cop|action\u003e; written by the save, never by a client. Set by z0 or the module, never by a client.",
             "maxLength": 100,
             "readOnly": true,
             "type": "string"
@@ -2540,7 +2540,7 @@
             "x-z0-strict": true
           },
           "trigger_type": {
-            "description": "The operation event the definition is triggered by, \u003cresource\u003e.\u003cop|move\u003e; written by the save, never by a client. Set by z0 or the module, never by a client.",
+            "description": "The operation event the definition is triggered by, \u003cresource\u003e.\u003cop|action\u003e; written by the save, never by a client. Set by z0 or the module, never by a client.",
             "maxLength": 100,
             "readOnly": true,
             "type": "string"
@@ -2607,7 +2607,7 @@
             "x-z0-strict": true
           },
           "trigger_type": {
-            "description": "The operation event the definition is triggered by, \u003cresource\u003e.\u003cop|move\u003e; written by the save, never by a client. Set by z0 or the module, never by a client.",
+            "description": "The operation event the definition is triggered by, \u003cresource\u003e.\u003cop|action\u003e; written by the save, never by a client. Set by z0 or the module, never by a client.",
             "maxLength": 100,
             "readOnly": true,
             "type": [
@@ -2679,7 +2679,7 @@
             "x-z0-strict": true
           },
           "trigger_type": {
-            "description": "The operation event the definition is triggered by, \u003cresource\u003e.\u003cop|move\u003e; written by the save, never by a client. Set by z0 or the module, never by a client.",
+            "description": "The operation event the definition is triggered by, \u003cresource\u003e.\u003cop|action\u003e; written by the save, never by a client. Set by z0 or the module, never by a client.",
             "maxLength": 100,
             "readOnly": true,
             "type": "string"
@@ -9040,7 +9040,7 @@
                 }
               }
             },
-            "description": "the body is not valid, or the record cannot take the move from where it is (action_refused)"
+            "description": "the body is not valid, or the record cannot take the action from where it is (action_refused)"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -9213,7 +9213,7 @@
                 }
               }
             },
-            "description": "the body is not valid, or the record cannot take the move from where it is (action_refused)"
+            "description": "the body is not valid, or the record cannot take the action from where it is (action_refused)"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -9549,7 +9549,7 @@
                 }
               }
             },
-            "description": "the body is not valid, or the record cannot take the move from where it is (action_refused)"
+            "description": "the body is not valid, or the record cannot take the action from where it is (action_refused)"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -12261,7 +12261,7 @@
                 }
               }
             },
-            "description": "the body is not valid, or the record cannot take the move from where it is (action_refused)"
+            "description": "the body is not valid, or the record cannot take the action from where it is (action_refused)"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -12446,7 +12446,7 @@
                 }
               }
             },
-            "description": "the body is not valid, or the record cannot take the move from where it is (action_refused)"
+            "description": "the body is not valid, or the record cannot take the action from where it is (action_refused)"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -12816,7 +12816,7 @@
                 }
               }
             },
-            "description": "the body is not valid, or the record cannot take the move from where it is (action_refused)"
+            "description": "the body is not valid, or the record cannot take the action from where it is (action_refused)"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -13001,7 +13001,7 @@
                 }
               }
             },
-            "description": "the body is not valid, or the record cannot take the move from where it is (action_refused)"
+            "description": "the body is not valid, or the record cannot take the action from where it is (action_refused)"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -13186,7 +13186,7 @@
                 }
               }
             },
-            "description": "the body is not valid, or the record cannot take the move from where it is (action_refused)"
+            "description": "the body is not valid, or the record cannot take the action from where it is (action_refused)"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -15710,7 +15710,7 @@
                 }
               }
             },
-            "description": "the body is not valid, or the record cannot take the move from where it is (action_refused)"
+            "description": "the body is not valid, or the record cannot take the action from where it is (action_refused)"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -15883,7 +15883,7 @@
                 }
               }
             },
-            "description": "the body is not valid, or the record cannot take the move from where it is (action_refused)"
+            "description": "the body is not valid, or the record cannot take the action from where it is (action_refused)"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -16219,7 +16219,7 @@
                 }
               }
             },
-            "description": "the body is not valid, or the record cannot take the move from where it is (action_refused)"
+            "description": "the body is not valid, or the record cannot take the action from where it is (action_refused)"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"

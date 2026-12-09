@@ -1486,12 +1486,12 @@ export interface components {
             trigger_key?: string;
             /**
              * Format: int64
-             * @description The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move. Set by z0 or the module, never by a client.
+             * @description The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry action. Set by z0 or the module, never by a client.
              * @default 1
              */
             readonly try?: number;
             /**
-             * @description True once the compensate move was made: a run that began to compensate never goes forward again; written by the move. Set by z0 or the module, never by a client.
+             * @description True once the compensate action was made: a run that began to compensate never goes forward again; written by the action. Set by z0 or the module, never by a client.
              * @default false
              */
             readonly undoing?: boolean;
@@ -1566,12 +1566,12 @@ export interface components {
             trigger_key?: string;
             /**
              * Format: int64
-             * @description The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move. Set by z0 or the module, never by a client.
+             * @description The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry action. Set by z0 or the module, never by a client.
              * @default 1
              */
             readonly try?: number;
             /**
-             * @description True once the compensate move was made: a run that began to compensate never goes forward again; written by the move. Set by z0 or the module, never by a client.
+             * @description True once the compensate action was made: a run that began to compensate never goes forward again; written by the action. Set by z0 or the module, never by a client.
              * @default false
              */
             readonly undoing?: boolean;
@@ -1624,10 +1624,10 @@ export interface components {
             trigger_key?: string | null;
             /**
              * Format: int64
-             * @description The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move. Set by z0 or the module, never by a client.
+             * @description The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry action. Set by z0 or the module, never by a client.
              */
             readonly try?: number | null;
-            /** @description True once the compensate move was made: a run that began to compensate never goes forward again; written by the move. Set by z0 or the module, never by a client. */
+            /** @description True once the compensate action was made: a run that began to compensate never goes forward again; written by the action. Set by z0 or the module, never by a client. */
             readonly undoing?: boolean | null;
         };
         flow_run_replace: {
@@ -1692,12 +1692,12 @@ export interface components {
             trigger_key?: string;
             /**
              * Format: int64
-             * @description The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move. Set by z0 or the module, never by a client.
+             * @description The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry action. Set by z0 or the module, never by a client.
              * @default 1
              */
             readonly try?: number;
             /**
-             * @description True once the compensate move was made: a run that began to compensate never goes forward again; written by the move. Set by z0 or the module, never by a client.
+             * @description True once the compensate action was made: a run that began to compensate never goes forward again; written by the action. Set by z0 or the module, never by a client.
              * @default false
              */
             readonly undoing?: boolean;
@@ -1856,7 +1856,7 @@ export interface components {
              * @enum {string}
              */
             status?: "draft" | "active" | "retired" | "discarded";
-            /** @description The operation event the definition is triggered by, <resource>.<op|move>; written by the save, never by a client. Set by z0 or the module, never by a client. */
+            /** @description The operation event the definition is triggered by, <resource>.<op|action>; written by the save, never by a client. Set by z0 or the module, never by a client. */
             readonly trigger_type?: string;
             /** Format: date-time */
             readonly updated_at: string;
@@ -1895,7 +1895,7 @@ export interface components {
              * @enum {string}
              */
             status?: "draft" | "active" | "retired" | "discarded";
-            /** @description The operation event the definition is triggered by, <resource>.<op|move>; written by the save, never by a client. Set by z0 or the module, never by a client. */
+            /** @description The operation event the definition is triggered by, <resource>.<op|action>; written by the save, never by a client. Set by z0 or the module, never by a client. */
             readonly trigger_type?: string;
             /** Format: date-time */
             readonly updated_at?: string;
@@ -1918,7 +1918,7 @@ export interface components {
             flow_id?: string | null;
             /** @enum {string|null} */
             status?: "draft" | "active" | "retired" | "discarded" | null;
-            /** @description The operation event the definition is triggered by, <resource>.<op|move>; written by the save, never by a client. Set by z0 or the module, never by a client. */
+            /** @description The operation event the definition is triggered by, <resource>.<op|action>; written by the save, never by a client. Set by z0 or the module, never by a client. */
             readonly trigger_type?: string | null;
         };
         flow_version_replace: {
@@ -1949,7 +1949,7 @@ export interface components {
              * @enum {string}
              */
             status?: "draft" | "active" | "retired" | "discarded";
-            /** @description The operation event the definition is triggered by, <resource>.<op|move>; written by the save, never by a client. Set by z0 or the module, never by a client. */
+            /** @description The operation event the definition is triggered by, <resource>.<op|action>; written by the save, never by a client. Set by z0 or the module, never by a client. */
             readonly trigger_type?: string;
             /** Format: date-time */
             readonly updated_at?: string;
@@ -4842,7 +4842,7 @@ export interface operations {
                     "application/vnd.z0+json": components["schemas"]["z0_document"];
                 };
             };
-            /** @description the body is not valid, or the record cannot take the move from where it is (action_refused) */
+            /** @description the body is not valid, or the record cannot take the action from where it is (action_refused) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4949,7 +4949,7 @@ export interface operations {
                     "application/vnd.z0+json": components["schemas"]["z0_document"];
                 };
             };
-            /** @description the body is not valid, or the record cannot take the move from where it is (action_refused) */
+            /** @description the body is not valid, or the record cannot take the action from where it is (action_refused) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -5154,7 +5154,7 @@ export interface operations {
                     "application/vnd.z0+json": components["schemas"]["z0_document"];
                 };
             };
-            /** @description the body is not valid, or the record cannot take the move from where it is (action_refused) */
+            /** @description the body is not valid, or the record cannot take the action from where it is (action_refused) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -6714,7 +6714,7 @@ export interface operations {
                     "application/vnd.z0+json": components["schemas"]["z0_document"];
                 };
             };
-            /** @description the body is not valid, or the record cannot take the move from where it is (action_refused) */
+            /** @description the body is not valid, or the record cannot take the action from where it is (action_refused) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -6821,7 +6821,7 @@ export interface operations {
                     "application/vnd.z0+json": components["schemas"]["z0_document"];
                 };
             };
-            /** @description the body is not valid, or the record cannot take the move from where it is (action_refused) */
+            /** @description the body is not valid, or the record cannot take the action from where it is (action_refused) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -7035,7 +7035,7 @@ export interface operations {
                     "application/vnd.z0+json": components["schemas"]["z0_document"];
                 };
             };
-            /** @description the body is not valid, or the record cannot take the move from where it is (action_refused) */
+            /** @description the body is not valid, or the record cannot take the action from where it is (action_refused) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -7142,7 +7142,7 @@ export interface operations {
                     "application/vnd.z0+json": components["schemas"]["z0_document"];
                 };
             };
-            /** @description the body is not valid, or the record cannot take the move from where it is (action_refused) */
+            /** @description the body is not valid, or the record cannot take the action from where it is (action_refused) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -7249,7 +7249,7 @@ export interface operations {
                     "application/vnd.z0+json": components["schemas"]["z0_document"];
                 };
             };
-            /** @description the body is not valid, or the record cannot take the move from where it is (action_refused) */
+            /** @description the body is not valid, or the record cannot take the action from where it is (action_refused) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -8703,7 +8703,7 @@ export interface operations {
                     "application/vnd.z0+json": components["schemas"]["z0_document"];
                 };
             };
-            /** @description the body is not valid, or the record cannot take the move from where it is (action_refused) */
+            /** @description the body is not valid, or the record cannot take the action from where it is (action_refused) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -8810,7 +8810,7 @@ export interface operations {
                     "application/vnd.z0+json": components["schemas"]["z0_document"];
                 };
             };
-            /** @description the body is not valid, or the record cannot take the move from where it is (action_refused) */
+            /** @description the body is not valid, or the record cannot take the action from where it is (action_refused) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -9015,7 +9015,7 @@ export interface operations {
                     "application/vnd.z0+json": components["schemas"]["z0_document"];
                 };
             };
-            /** @description the body is not valid, or the record cannot take the move from where it is (action_refused) */
+            /** @description the body is not valid, or the record cannot take the action from where it is (action_refused) */
             400: {
                 headers: {
                     [name: string]: unknown;

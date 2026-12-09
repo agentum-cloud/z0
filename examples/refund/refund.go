@@ -12,7 +12,7 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-// RefundRequest is what a clerk files. The hold is a move (the engine's call of the flow), status moves by approve only.
+// RefundRequest is what a clerk files. The hold is an action (the engine's call of the flow), status changes by approve only.
 type RefundRequest struct{ z0.Schema }
 
 // Fields lists the request.
@@ -26,7 +26,7 @@ func (RefundRequest) Fields() []z0.Field {
 	}
 }
 
-// Moves are approve, hold and release.
+// Actions are approve, hold and release.
 func (RefundRequest) Actions() []z0.Action {
 	return []z0.Action{
 		z0.Act("approve").Sets("status", "approved").From("new"),
