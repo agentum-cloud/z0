@@ -7,7 +7,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/rand"
 	"fmt"
 	"io"
 	"maps"
@@ -23,7 +22,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/agentum-cloud/z0/internal/storetest"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 type syncBuffer struct {
@@ -43,39 +42,11 @@ func (s *syncBuffer) String() string {
 	return s.b.String()
 }
 
-// scratch makes a database of its own on the PostgreSQL of Z0_TEST_PG (the test is skipped when none answers), drops it with the test, and returns its URL.
-func scratch(t *testing.T) string { return scratchWith(t, "") }
+// scratch is testdb.Scratch: a database of its own, dropped with the test; it returns its URL.
+func scratch(t *testing.T) string { return testdb.Scratch(t, "") }
 
 // scratchWith is scratch with options of CREATE DATABASE.
-func scratchWith(t *testing.T, options string) string {
-	t.Helper()
-	dsn := os.Getenv("Z0_TEST_PG")
-	if dsn == "" {
-		dsn = "postgres://z0:z0@127.0.0.1:5464/postgres"
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	admin, err := pgx.Connect(ctx, dsn)
-	if err != nil {
-		storetest.NoPostgres(t, dsn, err)
-	}
-	var b [6]byte
-	_, _ = rand.Read(b[:])
-	name := fmt.Sprintf("z0_test_%x", b)
-	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name+" "+options); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		_, _ = admin.Exec(context.Background(), "DROP DATABASE "+name+" WITH (FORCE)")
-		_ = admin.Close(context.Background())
-	})
-	u, err := url.Parse(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	u.Path = "/" + name
-	return u.String()
-}
+func scratchWith(t *testing.T, options string) string { return testdb.Scratch(t, options) }
 
 func exec(t *testing.T, dbURL string, stmts ...string) {
 	t.Helper()

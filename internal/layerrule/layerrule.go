@@ -22,27 +22,34 @@ const Root = "github.com/agentum-cloud/z0"
 var Layer = map[string]int{
 	"internal/version": -1, "internal/wirejson": -1, "internal/layerrule": -1, "internal/generate": 0, "internal/model": 0, "internal/engine": 1, "internal/condition": 1,
 	"internal/versionlife": 1, "internal/memstore": 2, "internal/postgres": 2, "internal/migrate": 2, "internal/decision": 2, "internal/flow": 2,
-	"internal/rest": 3, "internal/outbox": 3, "internal/explorer": 3, "internal/mcp": 0,
+	"internal/rest": 3, "internal/outbox": 3, "internal/explorer": 3, "internal/testdb": 3, "internal/mcp": 0,
 	"internal/storetest": 4, ".": 5, "storagetest": 6, "lifecycle": 6,
 	"cmd/z0": 6, "examples/policy": 6, "internal/decision/fixture": 6, "internal/decision/apptest": 7, "internal/decision/apptest/company": 7, "internal/decision/apptest/prop": 8, "internal/repo": 8,
 }
 
 // Leaves are the packages that no package imports but the facade (and tests): the stores and the migrations are chosen in one place,
-// run.go, so a package of the layer above them (rest, outbox) cannot reach for the one store it was not given.
-var Leaves = []string{"internal/memstore", "internal/postgres", "internal/migrate"}
+// run.go, so a package of the layer above them (rest, outbox) cannot reach for the one store it was not given. internal/testdb is one
+// too: production code cannot import the test database helper (leafMay).
+var Leaves = []string{"internal/memstore", "internal/postgres", "internal/migrate", "internal/testdb"}
 
 // testMay lists, for a package, what its test files may import although it is of the same or a higher layer. The tests of the
 // stores run the shared suite (internal/storetest, above every store), from any package. The tests of internal/postgres make their tables
 // with the DDL of internal/migrate, a package of the same layer, and one test serves a handler over a store that fails. The tests of
 // the engine run its rules on the memory store, which no layer below the engine could give them.
 var testMay = map[string][]string{
-	"":                  {"internal/storetest", "storagetest"},
+	"":                  {"internal/storetest", "storagetest", "internal/testdb"},
 	"internal/postgres": {"internal/migrate", "internal/rest"},
 	"internal/engine":   {"internal/memstore"},
 }
 
 func testMayImport(from, to string) bool {
 	return slices.Contains(testMay[""], to) || slices.Contains(testMay[from], to)
+}
+
+// leafMay says whether a non-test file of the package from may import the leaf to: the root package may import any; the test database
+// helper is the one package that opens the stores for tests; the test support of internal/decision/apptest may import the helper.
+func leafMay(from, to string) bool {
+	return from == "." || from == "internal/testdb" || (to == "internal/testdb" && strings.HasPrefix(from, "internal/decision/apptest"))
 }
 
 // Rel is the directory of the package path inside the module mod: "." for the root package, and path itself when it is not of the module.
@@ -80,7 +87,7 @@ func Check(from string, imps []Import) []Problem {
 		if imp.Test && testMayImport(from, imp.To) {
 			continue
 		}
-		if !imp.Test && from != "." && slices.Contains(Leaves, imp.To) {
+		if !imp.Test && !leafMay(from, imp.To) && slices.Contains(Leaves, imp.To) {
 			bad = append(bad, Problem{i, fmt.Sprintf("package %s imports %s, a leaf: only the root package may import it", from, imp.To)})
 		}
 		if lt, ok := Layer[imp.To]; ok && lt >= lf && imp.To != from {

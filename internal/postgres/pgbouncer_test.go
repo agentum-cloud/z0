@@ -19,6 +19,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
 	"github.com/agentum-cloud/z0/internal/storetest"
+	"github.com/agentum-cloud/z0/internal/testdb"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -32,7 +33,7 @@ const defaultPooler = "127.0.0.1:6432"
 // (postgres.Config), after change has altered the configuration.
 func poolOf(t *testing.T, direct *pgxpool.Pool, addr string, change func(*pgxpool.Config)) *pgxpool.Pool {
 	t.Helper()
-	u, err := url.Parse(testDSN())
+	u, err := url.Parse(testdb.DSN())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +67,7 @@ func pooled(t *testing.T, direct *pgxpool.Pool) *pgxpool.Pool {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	if err := pool.Ping(ctx); err != nil {
-		storetest.NoPooler(t, addr, err)
+		testdb.NoPooler(t, addr, err)
 	}
 	return pool
 }
@@ -207,7 +208,7 @@ func TestALostCommitIsOutcomeUnknown(t *testing.T) {
 			defer cancel()
 			if err := pool.Ping(ctx); err != nil {
 				if addr != "" {
-					storetest.NoPooler(t, addr, err)
+					testdb.NoPooler(t, addr, err)
 				}
 				t.Fatal(err)
 			}
@@ -247,7 +248,7 @@ func TestAKilledBackendAtCommitIsOutcomeUnknown(t *testing.T) {
 			defer cancel()
 			if err := pool.Ping(ctx); err != nil {
 				if addr != "" {
-					storetest.NoPooler(t, addr, err)
+					testdb.NoPooler(t, addr, err)
 				}
 				t.Fatal(err)
 			}

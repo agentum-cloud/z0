@@ -16,12 +16,10 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -34,6 +32,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/decision"
 	"github.com/agentum-cloud/z0/internal/decision/fixture"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 var assembling sync.Mutex
@@ -435,31 +434,12 @@ func itemDBOf(t *testing.T, ddl string) {
 	t.Setenv("DATABASE_URL", u)
 }
 
-var dbSeq atomic.Int64
-
-// newItemDB makes a database of its own with the DDL ddl, dropped when the test ends, and returns its URL.
+// newItemDB makes a database of its own with the DDL ddl (testdb.Scratch), dropped when the test ends, and returns its URL.
 func newItemDB(t *testing.T, ddl string) string {
 	t.Helper()
-	admin := "postgres://z0:z0@127.0.0.1:5464/postgres?sslmode=disable" // #nosec G101 -- the throwaway test PostgreSQL of tools/gate-pg.compose.yaml, no secret
-	if u := os.Getenv("Z0_TEST_PG"); u != "" {
-		admin = u
-	}
+	u := testdb.Scratch(t, "")
 	ctx := context.Background()
-	c, err := pgx.Connect(ctx, admin)
-	if err != nil {
-		if os.Getenv("Z0_REQUIRE_PG") != "" {
-			t.Fatalf("no PostgreSQL: %v", err)
-		}
-		t.Skipf("no PostgreSQL: %v", err)
-	}
-	name := fmt.Sprintf("policy_item_%d_%d", time.Now().UnixNano(), dbSeq.Add(1))
-	if _, err := c.Exec(ctx, "CREATE DATABASE "+name); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _, _ = c.Exec(ctx, "DROP DATABASE "+name+" WITH (FORCE)"); _ = c.Close(ctx) })
-	u, _ := url.Parse(admin)
-	u.Path = "/" + name
-	d, err := pgx.Connect(ctx, u.String())
+	d, err := pgx.Connect(ctx, u)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -467,7 +447,7 @@ func newItemDB(t *testing.T, ddl string) string {
 	if _, err := d.Exec(ctx, ddl); err != nil {
 		t.Fatal(err)
 	}
-	return u.String()
+	return u
 }
 
 func (w *World) Call(tok, method, path, body string, hdr ...string) (int, []byte) {

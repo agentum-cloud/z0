@@ -5,9 +5,7 @@ package postgres_test
 
 import (
 	"context"
-	"crypto/rand"
 	"fmt"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -16,65 +14,14 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
 	"github.com/agentum-cloud/z0/internal/storetest"
+	"github.com/agentum-cloud/z0/internal/testdb"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// defaultDSN is a PostgreSQL 18 on the local machine (user and password z0, port 5464); Z0_TEST_PG overrides it.
-const defaultDSN = "postgres://z0:z0@127.0.0.1:5464/postgres"
-
-func testDSN() string {
-	if dsn := os.Getenv("Z0_TEST_PG"); dsn != "" {
-		return dsn
-	}
-	return defaultDSN
-}
-
-// newDB makes a database of its own for one test and drops it afterwards.
-// The tests are skipped when no PostgreSQL answers.
-func newDB(t testing.TB, rs []model.Resource) *pgxpool.Pool {
-	t.Helper()
-	dsn := testDSN()
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	admin, err := pgxpool.New(ctx, dsn)
-	if err == nil {
-		err = admin.Ping(ctx)
-	}
-	if err != nil {
-		storetest.NoPostgres(t, dsn, err)
-	}
-	t.Cleanup(admin.Close)
-
-	var b [6]byte
-	rand.Read(b[:])
-	name := fmt.Sprintf("z0_test_%x", b)
-	if _, err := admin.Exec(context.Background(), "CREATE DATABASE "+name); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _, _ = admin.Exec(context.Background(), "DROP DATABASE "+name+" WITH (FORCE)") })
-
-	cfg, err := pgxpool.ParseConfig(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.ConnConfig.Database = name
-	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-
-	ddl, err := migrate.DDL(rs, model.OutboxTable, model.FilesTable, model.FileChunksTable)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := pool.Exec(context.Background(), ddl); err != nil {
-		t.Fatal(err)
-	}
-	return pool
-}
+// newDB is testdb.NewDB for a slice of Resources.
+func newDB(t testing.TB, rs []model.Resource) *pgxpool.Pool { return testdb.NewDB(t, rs...) }
 
 func newStore(t *testing.T, rs []model.Resource) model.Store {
 	return newStoreOver(t, newDB(t, rs), rs...)

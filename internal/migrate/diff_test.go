@@ -5,16 +5,12 @@ package migrate_test
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
-	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	amigrate "ariga.io/atlas/sql/migrate"
 	"ariga.io/atlas/sql/postgres"
@@ -23,51 +19,23 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/migrate"
 	"github.com/agentum-cloud/z0/internal/model"
-	"github.com/agentum-cloud/z0/internal/storetest"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
-// scratch makes a database of its own on the PostgreSQL of Z0_TEST_PG (the test
-// is skipped when none answers), drops it with the test, and returns a handle
-// and its URL.
+// scratch is testdb.Scratch with a database/sql handle: it returns the handle and the URL of a database of its own.
 func scratch(t *testing.T) (*sql.DB, string) {
 	t.Helper()
-	dsn := os.Getenv("Z0_TEST_PG")
-	if dsn == "" {
-		dsn = "postgres://z0:z0@127.0.0.1:5464/postgres"
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	open := func(u string) (*sql.DB, error) {
-		cfg, err := pgx.ParseConfig(u)
-		if err != nil {
-			return nil, err
-		}
-		d := stdlib.OpenDB(*cfg)
-		return d, d.PingContext(ctx)
-	}
-	admin, err := open(dsn)
-	if err != nil {
-		storetest.NoPostgres(t, dsn, err)
-	}
-	t.Cleanup(func() { _ = admin.Close() })
-	var b [6]byte
-	_, _ = rand.Read(b[:])
-	name := fmt.Sprintf("z0_test_%x", b)
-	if _, err := admin.ExecContext(ctx, "CREATE DATABASE "+name); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _, _ = admin.Exec("DROP DATABASE " + name + " WITH (FORCE)") })
-	u, err := url.Parse(dsn)
+	u := testdb.Scratch(t, "")
+	cfg, err := pgx.ParseConfig(u)
 	if err != nil {
 		t.Fatal(err)
 	}
-	u.Path = "/" + name
-	db, err := open(u.String())
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := stdlib.OpenDB(*cfg)
 	t.Cleanup(func() { _ = db.Close() })
-	return db, u.String()
+	if err := db.PingContext(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return db, u
 }
 
 // sameAsRealm has Atlas inspect db and expects no difference to the Realm of rs.

@@ -9,15 +9,15 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // quickstart is the steps of the first application of docs/schema.md after `go get`: this file runs each of them (init through z0's own run,
@@ -142,40 +142,21 @@ func builtInit(t *testing.T) (dir, exe string) {
 	return dir, filepath.Join(dir, "app")
 }
 
-// pgFor makes a new database with the tables of the app, and returns its URL, or skips when no PostgreSQL answers.
+// pgFor makes a new database with the tables of the app (testdb.Scratch), and returns its URL.
 func pgFor(t *testing.T, dir string) string {
 	t.Helper()
-	admin := "postgres://z0:z0@127.0.0.1:5464/postgres?sslmode=disable"
-	if u := os.Getenv("Z0_TEST_PG"); u != "" {
-		admin = u
-	}
+	u := testdb.Scratch(t, "")
 	ctx := context.Background()
-	c, err := pgx.Connect(ctx, admin)
-	if err != nil {
-		if os.Getenv("Z0_REQUIRE_PG") != "" {
-			t.Fatalf("no PostgreSQL: %v", err)
-		}
-		t.Skipf("no PostgreSQL: %v", err)
-	}
-	name := fmt.Sprintf("init_%d", time.Now().UnixNano())
-	if _, err := c.Exec(ctx, "CREATE DATABASE "+name); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _, _ = c.Exec(ctx, "DROP DATABASE "+name+" WITH (FORCE)"); _ = c.Close(ctx) })
-	u, _ := url.Parse(admin)
-	u.Path = "/" + name
-	d, err := pgx.Connect(ctx, u.String())
+	d, err := pgx.Connect(ctx, u)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = d.Close(ctx) })
-	scripts := []string{sqlOf(t, dir, quickstart[2])}
-	for _, s := range scripts {
-		if _, err := d.Exec(ctx, s); err != nil {
-			t.Fatalf("%v\n%.300s", err, s)
-		}
+	s := sqlOf(t, dir, quickstart[2])
+	if _, err := d.Exec(ctx, s); err != nil {
+		t.Fatalf("%v\n%.300s", err, s)
 	}
-	return u.String()
+	return u
 }
 
 type api struct {
