@@ -505,7 +505,7 @@ func (w *walker) arith(v Value) (operand, bool) {
 func (w *walker) aggregate(v Value) (operand, bool) {
 	w.f.push(v.Fn)
 	defer w.f.pop()
-	slot, g := ExistsSlot(v.Resource), model.Agg(v.Fn)
+	slot, g := ResourceSlot(v.Resource), model.Agg(v.Fn)
 	s, declared := w.slots[slot]
 	f, found := find(s.Fields, v.Field)
 	switch {
@@ -543,7 +543,7 @@ func (w *walker) where(n *Node, slot string) model.Cond {
 func (w *walker) valuesList(v Value) (operand, bool) {
 	w.f.push(v.Fn)
 	defer w.f.pop()
-	slot := ExistsSlot(v.Resource)
+	slot := ResourceSlot(v.Resource)
 	s, declared := w.slots[slot]
 	f, found := find(s.Fields, v.Field)
 	t := typeOfKind[f.Kind]
@@ -567,7 +567,7 @@ func (w *walker) valuesList(v Value) (operand, bool) {
 func (w *walker) path(v Value) (operand, bool) {
 	w.f.push(v.Fn)
 	defer w.f.pop()
-	s, declared := w.slots[ExistsSlot(v.Resource)]
+	s, declared := w.slots[ResourceSlot(v.Resource)]
 	if !declared {
 		w.f.add(FaultUnknownPath, "the resource %q is not declared", cut(v.Resource, maxTokenLen))
 		return operand{}, false

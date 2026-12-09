@@ -59,22 +59,15 @@ func (t *table) rows(ctx context.Context, q db, hide bool, masked []string, sql 
 	return out, rows.Err()
 }
 
-// outerRef is what a subquery reads of the records outside it: root is the record judged, which an ExprOuter reads at any depth; nil
-// when there is none.
-type outerRef struct {
-	root *table
-}
-
-// conds is the SQL of the filters fs of the table t, one condition for each, to be ANDed. alias names t in the subquery of an
-// Exists ("" for the table of the list itself, whose columns are unqualified); n numbers the aliases of the query. A leaf names
-// a column of t; an Any is (a OR b) and FALSE for none, an All is (a AND b) and TRUE for none; an Exists is
-// EXISTS (SELECT 1 FROM <table> e WHERE e.<ref> = <outer>.id AND <live> AND ...), the live rows only, with its own filters; an Exists with no
-// ref has no join, and an Outer in it is e.<field> <op> <outer>.<name>. A comparison with an expression is exprCond.
-func (s *Store) conds(t *table, alias string, up outerRef, fs []model.Where, arg func(any) string, n *laterals, inTree bool) ([]string, error) {
+// conds is the SQL of the filters fs of the table t, one condition for each, to be ANDed. alias names t in a subquery ("" for the
+// table of the list itself, whose columns are unqualified); root is the record judged, which an ExprOuter reads at any depth, nil when
+// there is none; n numbers the aliases of the query. A leaf names a column of t; an Any is (a OR b) and FALSE for none, an All is
+// (a AND b) and TRUE for none. A comparison with an expression is exprCond.
+func (s *Store) conds(t *table, alias string, root *table, fs []model.Where, arg func(any) string, n *laterals, inTree bool) ([]string, error) {
 	var out []string
 	for _, f := range fs {
 		if f.Left != nil || model.HasExpr(f.Value) {
-			c, err := s.exprCond(t, alias, up.root, f, arg, n, inTree)
+			c, err := s.exprCond(t, alias, root, f, arg, n, inTree)
 			if err != nil {
 				return nil, err
 			}
@@ -83,7 +76,7 @@ func (s *Store) conds(t *table, alias string, up outerRef, fs []model.Where, arg
 		}
 		switch f.Cmp {
 		case model.Any, model.All:
-			parts, err := s.conds(t, alias, up, f.Sub, arg, n, true)
+			parts, err := s.conds(t, alias, root, f.Sub, arg, n, true)
 			if err != nil {
 				return nil, err
 			}
@@ -101,11 +94,11 @@ func (s *Store) conds(t *table, alias string, up outerRef, fs []model.Where, arg
 			if len(f.Sub) != 2 {
 				return nil, fmt.Errorf("postgres: an Unless has %d sides, want 2", len(f.Sub))
 			}
-			a, err := s.conds(t, alias, up, f.Sub[:1], arg, n, true)
+			a, err := s.conds(t, alias, root, f.Sub[:1], arg, n, true)
 			if err != nil {
 				return nil, err
 			}
-			d, err := s.conds(t, alias, up, f.Sub[1:], arg, n, true)
+			d, err := s.conds(t, alias, root, f.Sub[1:], arg, n, true)
 			if err != nil {
 				return nil, err
 			}
@@ -219,7 +212,7 @@ func (tx *pgTx) List(resource string, q model.Query) ([]model.Record, error) {
 		all = append(all, q.Mask[name]...)
 	}
 	n := hoisting(tx.s.depth(tx.ctx), all)
-	parts, err := tx.s.conds(t, "", outerRef{root: t}, q.Filters, arg, n, false)
+	parts, err := tx.s.conds(t, "", t, q.Filters, arg, n, false)
 	if err != nil {
 		return nil, err
 	}
@@ -233,7 +226,7 @@ func (tx *pgTx) List(resource string, q model.Query) ([]model.Record, error) {
 	}
 	sortBy := `"` + q.SortField + `"`
 	if q.SortMask != nil { // the masked value: NULL where the field is hidden, the same Where the engine masks the record with
-		shown, err := tx.s.conds(t, "", outerRef{root: t}, []model.Where{{Cmp: model.All, Sub: q.SortMask}}, arg, n, false)
+		shown, err := tx.s.conds(t, "", t, []model.Where{{Cmp: model.All, Sub: q.SortMask}}, arg, n, false)
 		if err != nil {
 			return nil, err
 		}
@@ -251,7 +244,7 @@ func (tx *pgTx) List(resource string, q model.Query) ([]model.Record, error) {
 		for _, name := range masked {
 			bound, undo := len(args), n.mark()
 			on := "FALSE" // a condition SQL cannot compile hides its field (fail closed), and leaves no parameter, join or CTE behind
-			if shown, err := tx.s.conds(t, "", outerRef{root: t}, []model.Where{{Cmp: model.All, Sub: q.Mask[name]}}, arg, n, false); err == nil {
+			if shown, err := tx.s.conds(t, "", t, []model.Where{{Cmp: model.All, Sub: q.Mask[name]}}, arg, n, false); err == nil {
 				on = "(" + shown[0] + ") IS TRUE"
 			} else {
 				args = args[:bound]

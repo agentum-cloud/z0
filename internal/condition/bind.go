@@ -25,7 +25,7 @@ const (
 // The slots a condition's references and tested fields are read from. A slot is a name: "trigger", "actor", "input", "request", and
 // "steps.<name>" for a step. Subject is the slot of the record the atoms test (a flow's trigger, the resource of a scope); no reference
 // reads it. A bind whose Subject has a Rec holds the record in hand, which the slot record declares: an atom's field f is read as
-// $record.f, a constant. The fields of the resource of an aggregate are the slot ExistsSlot(resource).
+// $record.f, a constant. The fields of the resource of an aggregate are the slot ResourceSlot(resource).
 const Subject = "subject"
 
 // actorSlot is the slot of the principal ("$actor.id"), and noRecordID the nil UUID, the id of no record.
@@ -38,8 +38,8 @@ const (
 // slot reads the value from it; one that does not gets the correlated expression.
 const RecordSlot = "record"
 
-// ExistsSlot is the slot that declares the fields of the resource an aggregate asks.
-func ExistsSlot(resource string) string { return "resource." + resource }
+// ResourceSlot is the slot that declares the fields of the resource an aggregate asks.
+func ResourceSlot(resource string) string { return "resource." + resource }
 
 // Field is what the checks need of a field: its name, the name of its kind as the API gives it, whether it is Secret or an Enum,
 // the digits after the point of a Decimal, and the resource an edge names (which a path walks).

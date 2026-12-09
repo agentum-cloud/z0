@@ -63,9 +63,9 @@ func listFilter(t *testing.T, inputs, doc string) model.Where {
 		for _, f := range r.Fields {
 			fields = append(fields, condition.Field{Name: f.Name, Kind: model.Types[f.Type].Name, Target: f.Target})
 		}
-		slots[condition.ExistsSlot(r.Name)], peers[r.Name] = condition.Slot{Fields: fields}, r
+		slots[condition.ResourceSlot(r.Name)], peers[r.Name] = condition.Slot{Fields: fields}, r
 	}
-	slots[condition.Subject] = slots[condition.ExistsSlot("item")]
+	slots[condition.Subject] = slots[condition.ResourceSlot("item")]
 	decl := map[string][]condition.Field{}
 	for name, s := range slots {
 		decl[name] = s.Fields

@@ -46,11 +46,11 @@ func (c Condition) MarshalJSON() ([]byte, error) {
 
 // The slot names of a [Decl] and an [Env]: "trigger", "actor", "input" and "request", "steps.<name>" for a step, and SubjectSlot for
 // the record the atoms test (a flow's trigger, the resource of a scope). A reference reads any slot but SubjectSlot; the fields of the
-// resource an exists asks are the slot [ExistsSlot] gives.
+// resource of an aggregate are the slot [ResourceSlot] gives.
 const SubjectSlot = condition.Subject
 
-// ExistsSlot is the slot that declares the fields of the resource an exists asks.
-func ExistsSlot(resource string) string { return condition.ExistsSlot(resource) }
+// ResourceSlot is the slot that declares the fields of the resource an aggregate asks.
+func ResourceSlot(resource string) string { return condition.ResourceSlot(resource) }
 
 // A Decl says what a condition may name: for each slot, its fields.
 type Decl map[string][]FieldInfo

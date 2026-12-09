@@ -197,7 +197,7 @@ func TestBindRefuses(t *testing.T) {
 	}
 	secretNow.Slots["actor"] = Slot{Fields: d, Rec: map[string]any{"region": "eu"}}
 	flow := base()
-	flow.Slots[ExistsSlot("order")] = Slot{Fields: fieldsOf(orders)}
+	flow.Slots[ResourceSlot("order")] = Slot{Fields: fieldsOf(orders)}
 	for _, c := range []struct {
 		name, doc string
 		env       Env

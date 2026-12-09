@@ -347,7 +347,7 @@ func (s *Store) records(t *table, ws []model.Where, root *table, arg func(any) s
 	n.n++
 	a = fmt.Sprintf("e%d", n.n)
 	where := model.Conjuncts(ws)
-	parts, err := s.conds(t, a, outerRef{root: root}, where, arg, n, true)
+	parts, err := s.conds(t, a, root, where, arg, n, true)
 	if err != nil {
 		return "", "", "", err
 	}

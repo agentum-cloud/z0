@@ -149,10 +149,10 @@ func boundCount(t *testing.T) Filter {
 		t.Fatal(err)
 	}
 	g := grantInfos()
-	if err := c.Check(Decl{SubjectSlot: g, ExistsSlot("grant_order"): g}, in...); err != nil {
+	if err := c.Check(Decl{SubjectSlot: g, ResourceSlot("grant_order"): g}, in...); err != nil {
 		t.Fatalf("Check: %v", err)
 	}
-	f, err := c.Bind(Env{At: time.Now(), Slots: map[string]Slot{SubjectSlot: {Fields: g}, ExistsSlot("grant_order"): {Fields: g}}, Inputs: in})
+	f, err := c.Bind(Env{At: time.Now(), Slots: map[string]Slot{SubjectSlot: {Fields: g}, ResourceSlot("grant_order"): {Fields: g}}, Inputs: in})
 	if err != nil {
 		t.Fatalf("Bind: %v", err)
 	}

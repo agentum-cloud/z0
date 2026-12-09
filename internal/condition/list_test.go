@@ -34,8 +34,8 @@ func listEnv(inputs []Input) Env {
 	}}
 	return Env{At: at, Inputs: inputs, Slots: map[string]Slot{
 		Subject:              {Fields: fieldsOf(file)},
-		ExistsSlot("folder"): {Fields: fieldsOf(folder)},
-		ExistsSlot("link"):   {Fields: fieldsOf(link)},
+		ResourceSlot("folder"): {Fields: fieldsOf(folder)},
+		ResourceSlot("link"):   {Fields: fieldsOf(link)},
 		"actor":              {Fields: []Field{{Name: "id", Kind: "string"}}, Rec: map[string]any{"id": "bob"}},
 	}}
 }

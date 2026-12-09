@@ -118,8 +118,8 @@ func bindExpr(t *testing.T, inputs, doc string) (model.Where, error) {
 	if err != nil {
 		t.Fatalf("%s: %v", doc, err)
 	}
-	slots := map[string]condition.Slot{condition.Subject: {Fields: decl}, condition.ExistsSlot("specimen"): {Fields: decl}}
-	if err := n.Check(map[string][]condition.Field{condition.Subject: decl, condition.ExistsSlot("specimen"): decl}, in...); err != nil {
+	slots := map[string]condition.Slot{condition.Subject: {Fields: decl}, condition.ResourceSlot("specimen"): {Fields: decl}}
+	if err := n.Check(map[string][]condition.Field{condition.Subject: decl, condition.ResourceSlot("specimen"): decl}, in...); err != nil {
 		t.Fatalf("%s %s: check: %v", inputs, doc, err)
 	}
 	c, err := n.Bind(condition.Env{At: time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC), Slots: slots, Inputs: in})

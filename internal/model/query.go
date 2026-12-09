@@ -14,12 +14,9 @@ import (
 // Record form (a string, a json.Number or a bool). It is TRUE, FALSE or NULL, as in SQL, and a list keeps what is TRUE: a comparison
 // with a NULL on either side is NULL. A value of an in list may be nil, SQL's NULL.
 //
-// A Where of Cmp Any, All, Unless or Exists is a node of a scope's tree, not a comparison: Sub holds its conditions (Any: at least one
+// A Where of Cmp Any, All or Unless is a node of a scope's tree, not a comparison: Sub holds its conditions (Any: at least one
 // holds, none is false; All: every one holds, none is true; Unless: two, the allow side and the deny side, and a record is kept when
-// the first holds and the second is definitely false, a NULL on the deny side denying). Exists is the live records of Resource whose Field (a Ref to the
-// record in hand) holds the record's id, or of any when Field is empty, and that satisfy every Sub. Outer is a Sub of an Exists: the Field of
-// the related record compared with a field of the record the Exists is asked of, as its Value, an OuterRef, says; a NULL on either side never
-// matches. A Store reads them from the table of Cmps for a comparison
+// the first holds and the second is definitely false, a NULL on the deny side denying). A Store reads them from the table of Cmps for a comparison
 // and from this doc for a node; a client's filter is never a node. The tree is bounded (see MaxScopeDepth, MaxScopeNodes).
 type Where struct {
 	Field    string

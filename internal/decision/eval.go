@@ -201,7 +201,7 @@ func inHand(env condition.Env, res model.Resource, rec map[string]any) {
 // withRelated adds the declared fields of every resource the inputs aggregate.
 func withRelated(env condition.Env, cat App, inputs []condition.Input) condition.Env {
 	for _, rel := range related(inputs) {
-		env.Slots[condition.ExistsSlot(rel)] = condition.Slot{Fields: FieldsOf(cat.Resources[rel])}
+		env.Slots[condition.ResourceSlot(rel)] = condition.Slot{Fields: FieldsOf(cat.Resources[rel])}
 	}
 	return env
 }
