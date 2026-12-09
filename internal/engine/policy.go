@@ -76,7 +76,6 @@ func scopeWith(ctx context.Context, rd *reader, r model.Resource, reqs ...model.
 		cause error
 		fs    []model.Where
 	)
-	model.NoteScopes(ctx, r, reqs...)
 	// lacking keeps the scopes of err and says whether it was a refusal that names some
 	lacking := func(err error) bool {
 		ref, ok := errors.AsType[*model.Refusal](err)
@@ -102,6 +101,7 @@ func scopeWith(ctx context.Context, rd *reader, r model.Resource, reqs ...model.
 		fs = append(fs, got...)
 	}
 	if want == nil {
+		model.NoteScopes(ctx, r, reqs...) // only the asks that passed: a refusal the write tolerates (the activate of a create) is no name it needs
 		return fs, nil
 	}
 	if want = model.ScopesOf(&model.ScopeError{Scopes: want}); want == nil {
@@ -396,16 +396,13 @@ func ReplayScope(ctx context.Context, tx model.Tx, r model.Resource, deleted boo
 }
 
 // ReplayCheck is the check of the token of a replay of a kept answer: it must hold every scope name the write asked of the rule (the
-// names kept with the answer) and the read of each resource of the records the answer shows. It reads nothing and asks no rule. One
-// *model.Refusal names every scope the token lacks. A token that is not checked passes, as it does for a write.
-func ReplayCheck(ctx context.Context, r model.Resource, names []string, shown []model.Resource) error {
+// names kept with the answer), and the read is no part of it (a token that may not read the record is told nothing of it, see the replay
+// in package rest). It reads nothing and asks no rule. One *model.Refusal names every scope the token lacks. A token that is not checked
+// passes, as it does for a write.
+func ReplayCheck(ctx context.Context, r model.Resource, names []string) error {
 	held, ok := model.ScopeCheckFrom(ctx)
 	if !ok {
 		return nil
-	}
-	names = slices.Clone(names)
-	for _, s := range shown {
-		names = append(names, s.Plural+":read")
 	}
 	need := slices.DeleteFunc(slices.Clone(names), func(n string) bool { return slices.Contains(held, n) })
 	if len(need) == 0 {

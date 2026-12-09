@@ -13,6 +13,7 @@ import (
 	"maps"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -148,7 +149,7 @@ type response struct {
 	denied   engine.Denied  // the controls the rule denies now, as the probe found them
 	// requestID is the id of the request that made the answer: a replay answers with it, not with the id of the request that replays.
 	requestID string
-	// scopes are the scope names the write asked of the rule (model.ScopeNotes), kept with the answer: a replay is held to them.
+	// scopes are the scope names the write asked of the rule (model.WithScopeNotes), kept with the answer: a replay is held to them.
 	scopes []string
 	// once is the value of a Digest field this request made: send adds it to the answer of this request and to no other (encodeKept and
 	// replay never hold it).
@@ -201,81 +202,104 @@ func decodeKept(value []byte) (response, error) {
 // replayCheck says whether the kept answer res may be sent again to the token and actor of this request, from the token and the kept
 // snapshot alone: it reads no row of the target and asks no rule of the write's operation (the write changed what that rule reads, so
 // a draft the write sent would refuse its own replay, and the client would write twice).
-//   - (a) The token holds every scope name the write asked of the rule (res.scopes; own, the scope of the row, for an answer kept
-//     before they were kept).
-//   - (b) Only when the answer shows a record (a plain delete's 204 shows none): the token holds read, and the snapshot in res, not
-//     the record as it is now, is tested against the scope of a get of its resource now (engine.ReplayScope, deleted records
-//     included for a deleted snapshot) and masked as that get masks it (engine.Mask). The rule is asked once for each resource.
+//   - (a) The token holds every scope name the write asked of the rule (res.scopes; the scope of the row, for an answer kept before
+//     they were kept). A lacking name is a *model.Refusal that names every lacking name, and never read.
+//   - (b) What is shown comes next, only when the answer shows a record (a plain delete's 204 shows none). A record the token may not
+//     read is cut from the answer, which keeps its status and has an empty body, never a 403 or a 404 (Calvin, 2026-12-09): the client
+//     learns that its write happened, and nothing more. "May not read" is: no read scope, a get rule that denies (engine.ReplayScope, deleted
+//     records included for a deleted snapshot; the snapshot in res, not the record as it is now), or a record outside that scope. A record it
+//     may read is masked as that get masks it (engine.Mask). The rule is asked once for each resource; in a batch each item is cut alone.
 //
-// A *model.Refusal (a missing scope, a denial, a rule's error or panic, no rule while another resource has one) is an error; false
-// is a record outside the scope. In a batch every record is tested against the resource of its own operation, and one refusal
-// refuses the whole replay, without saying which item. With no policy nothing is asked, so the answer is the one kept.
-func (h resourceHandler) replayCheck(ctx context.Context, tx model.Tx, res *response, own []string, hyper bool) (bool, error) {
+// A *model.Refusal of a rule's error or panic, or of a missing name, is an error. With no policy nothing is asked, so the answer is the
+// one kept.
+func (h resourceHandler) replayCheck(ctx context.Context, tx model.Tx, op operation, res *response, hyper bool) error {
 	type item struct {
 		r   model.Resource
 		rec model.Record
-		put func(model.Record)
+		put func(model.Record) // nil cuts the record from the answer
 	}
 	var items []item
 	if h.batched == nil {
 		if res.code != http.StatusNoContent || hyper {
-			items = []item{{h.r, res.rec, func(rec model.Record) { res.rec = rec }}}
+			items = []item{{h.r, res.rec, func(rec model.Record) {
+				if res.rec = rec; rec == nil {
+					res.location = "" // it names the record
+				}
+			}}}
 		}
 	} else {
 		results, _ := res.rec["results"].([]any)
 		if len(results) != len(h.batched) {
-			return false, &model.Refusal{} // the same body, so the same operations: closed if it ever differs
+			return &model.Refusal{} // the same body, so the same operations: closed if it ever differs
 		}
 		for i, v := range results {
 			m, _ := v.(map[string]any)
 			if rec, ok := m["record"].(map[string]any); ok { // a delete keeps no record
-				items = append(items, item{h.batched[i], rec, func(rec model.Record) { m["record"] = map[string]any(rec) }})
+				items = append(items, item{h.batched[i], rec, func(rec model.Record) {
+					if rec == nil {
+						delete(m, "record")
+					} else {
+						m["record"] = map[string]any(rec)
+					}
+				}})
 			}
 		}
 	}
 	names := res.scopes
 	if len(names) == 0 {
-		names = own
+		names = h.ownScopes(op, *res)
 	}
-	shown := make([]model.Resource, len(items))
-	for i, it := range items {
-		shown[i] = it.r
+	if err := engine.ReplayCheck(ctx, h.r, names); err != nil {
+		return err
 	}
-	if err := engine.ReplayCheck(ctx, h.r, names, shown); err != nil {
-		return false, err
-	}
+	held, checked := model.ScopeCheckFrom(ctx)
 	type asked struct {
-		fs    []model.Where
-		shown map[string]model.Cond
+		fs     []model.Where
+		shown  map[string]model.Cond
+		denied bool
 	}
 	type key struct {
 		resource string
 		deleted  bool
 	}
 	scopes := map[key]asked{}
-	visible := true
 	for _, it := range items {
+		if checked && !slices.Contains(held, it.r.Plural+":read") {
+			it.put(nil)
+			continue
+		}
 		k := key{it.r.Name, !model.IsLive(it.rec)}
 		a, done := scopes[k]
 		if !done {
 			var err error
-			if a.fs, a.shown, err = engine.ReplayScope(ctx, tx, it.r, k.deleted); err != nil {
-				return false, err
+			// the read scope is asked above, so that its lack is no 403: the rule alone is asked here
+			if a.fs, a.shown, err = engine.ReplayScope(model.WithoutScopeCheck(ctx), tx, it.r, k.deleted); err != nil {
+				if ref, ok := errors.AsType[*model.Refusal](err); !ok || ref.Cause != nil {
+					return err
+				}
+				a.denied = true
 			}
 			scopes[k] = a
 		}
+		if a.denied {
+			it.put(nil)
+			continue
+		}
 		in, err := model.Matches(tx, a.fs, it.rec)
 		if err != nil {
-			return false, err
+			return err
 		}
-		visible = visible && in
+		if !in {
+			it.put(nil)
+			continue
+		}
 		rec, err := engine.Mask(tx, it.r, it.rec, a.shown)
 		if err != nil {
-			return false, err
+			return err
 		}
 		it.put(rec)
 	}
-	return visible, nil
+	return nil
 }
 
 // encodeKept is the Value of the KeyRecord that keeps res.
@@ -326,7 +350,7 @@ func (h resourceHandler) send(w http.ResponseWriter, req *http.Request, res resp
 		if code == http.StatusNoContent {
 			code = http.StatusOK
 		}
-	case code != http.StatusNoContent:
+	case code != http.StatusNoContent && !(replayed && res.rec == nil): // a replay cut to nothing (replayCheck) has no body
 		body = plainBody(shown)
 		if isRecord {
 			etag = etagOf(model.Version(res.rec), false)

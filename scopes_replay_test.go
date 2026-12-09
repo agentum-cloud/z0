@@ -4,6 +4,7 @@
 package z0
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -52,18 +53,21 @@ func TestReplayAsksTheRowsOp(t *testing.T) {
 				if c/100 != 2 {
 					t.Fatalf("%s: first send %d %s", what, c, b)
 				}
-				shows := row.shows || hyper
-				need := slices.Clone(row.needs)
-				if shows {
-					need = append(need, "purchases:read")
-				}
-				for _, lacking := range need { // each name alone missing is the 403 that names it
-					held := slices.DeleteFunc(slices.Clone(need), func(n string) bool { return n == lacking })
+				for _, lacking := range row.needs { // each name alone missing is the 403 that names it, and the read is never in it
+					held := append(slices.DeleteFunc(slices.Clone(row.needs), func(n string) bool { return n == lacking }), "purchases:read")
 					c, rh, rb := f.call("u|"+strings.Join(held, " "), row.method, path, row.body, h...)
 					wantScope(t, what+" without "+lacking, c, rh, rb, lacking)
 				}
-				if c2, rh, rb := f.call("u|"+strings.Join(need, " "), row.method, path, row.body, h...); c2 != c || rh.Get("Idempotent-Replayed") != "true" {
-					t.Errorf("%s: replay with exactly its names: %d %s, want %d replayed (first %s)", what, c2, rb, c, b)
+				if c2, rh, rb := f.call("u|"+strings.Join(row.needs, " ")+" purchases:read", row.method, path, row.body, h...); c2 != c || rh.Get("Idempotent-Replayed") != "true" {
+					t.Errorf("%s: replay with its names and read: %d %s, want %d replayed (first %s)", what, c2, rb, c, b)
+				}
+				// the names alone, no read: the status and the header, and the body is empty (M1: the client learns that its write happened)
+				want := c
+				if row.method == "DELETE" {
+					want = 204 // the kept status, whatever the representation
+				}
+				if c3, rh, rb := f.call("u|"+strings.Join(row.needs, " "), row.method, path, row.body, h...); c3 != want || rh.Get("Idempotent-Replayed") != "true" || (row.shows || hyper) && row.name != "batch" && rb != "" || strings.Contains(rb, `"record"`) || rh.Get("Location") != "" {
+					t.Errorf("%s: replay without read: %d %q %v, want %d replayed with an empty body", what, c3, rb, rh, want)
 				}
 			}
 		}
@@ -81,8 +85,9 @@ func TestReplayAsksTheRowsOp(t *testing.T) {
 	})
 }
 
-// TestReplayIsNoWiderThanGet (Lean Replay.lean, law 3): a create with only its own scope commits, and its replay shows a record, so it
-// asks purchases:read as well; the answer is the one a get gives now, whatever the write changed.
+// TestReplayIsNoWiderThanGet (Lean Replay.lean, law 3; Calvin's ruling 2026-12-09): a create with only its own scope commits, and its
+// replay shows a record only to a token that may get it: with no read it keeps the status and the header and has an empty body, never a
+// 403 that names read.
 func TestReplayIsNoWiderThanGet(t *testing.T) {
 	onBothStores(t, func(t *testing.T, mk appMaker) {
 		f := newScoped(t, mk, []Interface{Purchase{}})
@@ -91,9 +96,37 @@ func TestReplayIsNoWiderThanGet(t *testing.T) {
 			t.Fatalf("create: %d %s", c, b)
 		}
 		c, rh, rb := f.call("u|purchases:create", "POST", "/purchases", `{}`, h...)
-		wantScope(t, "the replay of a create without read", c, rh, rb, "purchases:read")
-		if c, rh, _ := f.call("u|purchases:create purchases:read", "POST", "/purchases", `{}`, h...); c != 201 || rh.Get("Idempotent-Replayed") != "true" {
-			t.Errorf("the replay with read: %d", c)
+		if c != 201 || rh.Get("Idempotent-Replayed") != "true" || rb != "" || rh.Get("Location") != "" {
+			t.Errorf("the replay of a create without read: %d %q %v, want 201 replayed with an empty body", c, rb, rh)
+		}
+		if c, rh, rb := f.call("u|purchases:create purchases:read", "POST", "/purchases", `{}`, h...); c != 201 || rh.Get("Idempotent-Replayed") != "true" || rb == "" {
+			t.Errorf("the replay with read: %d %s", c, rb)
+		}
+	})
+}
+
+// personToken is scopeToken for a person: a Digest key is made active by its creator only when the creator is one.
+func personToken(ctx context.Context, tok string) (Principal, error) {
+	p, err := scopeToken(ctx, tok)
+	p.Kind = KindPerson
+	return p, err
+}
+
+// TestAToleratedActivateIsNoNeededName: a person's create of a key asks the activate too, and a token without it commits the key pending
+// (the refusal is tolerated). The activate was never needed, so it is not kept as a name, and the replay is not a 403 that sends the
+// client to write a second key.
+func TestAToleratedActivateIsNoNeededName(t *testing.T) {
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		a, ts := mk(t, []Interface{StatusKey{}}, WithAuth(authRes, personToken, "https://idp.example.com"))
+		f := &scoped{ts.URL, a}
+		const tok = "u|status_keys:create status_keys:read"
+		h := []string{"Idempotency-Key", "c1"}
+		c, _, b := f.call(tok, "POST", "/status_keys", `{"name":"p"}`, h...)
+		if c != 201 || !strings.Contains(b, `"pending"`) {
+			t.Fatalf("create: %d %s, want 201 pending", c, b)
+		}
+		if c2, rh, rb := f.call(tok, "POST", "/status_keys", `{"name":"p"}`, h...); c2 != 201 || rh.Get("Idempotent-Replayed") != "true" || rb != b {
+			t.Errorf("the replay of a pending create: %d %s %v, want 201 replayed", c2, rb, rh)
 		}
 	})
 }

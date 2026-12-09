@@ -6,7 +6,6 @@ package model
 import (
 	"context"
 	"slices"
-	"sync"
 )
 
 // This file is the scope names of a resource, one per action endpoint, and the automatic check of the scopes of a token against
@@ -58,48 +57,28 @@ func (r Resource) CheckScopes(held []string, req Request) (need []string) {
 	return nil
 }
 
-// ScopeNotes collects the scope names a write asked of the rule: one for each op of every ask (a move with another edit asks two),
-// whether or not the token of the request is checked. The REST layer keeps them with the answer of an Idempotency-Key, so a replay is
-// held to the scopes the write needed (Lean Replay.lean, `keep`).
-type ScopeNotes struct {
-	mu    sync.Mutex
-	names []string
-}
-
 type scopeNotesKey struct{}
 
-// WithScopeNotes returns a context whose writes are noted in n; a nil n turns noting off (a question asked inside a write is no part of it).
-func WithScopeNotes(ctx context.Context, n *ScopeNotes) context.Context {
-	return context.WithValue(ctx, scopeNotesKey{}, n)
+// WithScopeNotes returns a context whose writes are noted in *names: the scope names a write asked of the rule and that held (one for
+// each op of every ask that passed; a move with another edit asks two), whether or not the token of the request is checked. The REST
+// layer keeps them with the answer of an Idempotency-Key, so a replay is held to the scopes the write needed (Lean Replay.lean, `keep`).
+// A nil names turns noting off (a question asked inside a write is no part of it). A transaction's writes are sequential, so the one
+// slice of an attempt needs no lock; each attempt of a retried write gives its own.
+func WithScopeNotes(ctx context.Context, names *[]string) context.Context {
+	return context.WithValue(ctx, scopeNotesKey{}, names)
 }
 
 // NoteScopes adds to the notes of ctx the scope each write of reqs needs from r (a get and a list are not part of a write).
 func NoteScopes(ctx context.Context, r Resource, reqs ...Request) {
-	n, _ := ctx.Value(scopeNotesKey{}).(*ScopeNotes)
-	if n == nil {
+	names, _ := ctx.Value(scopeNotesKey{}).(*[]string)
+	if names == nil {
 		return
 	}
-	n.mu.Lock()
-	defer n.mu.Unlock()
 	for _, req := range reqs {
-		if name := r.scopeOf(req); req.Op != OpGet && req.Op != OpList && !slices.Contains(n.names, name) {
-			n.names = append(n.names, name)
+		if name := r.scopeOf(req); req.Op != OpGet && req.Op != OpList && !slices.Contains(*names, name) {
+			*names = append(*names, name)
 		}
 	}
-}
-
-// Reset forgets the names of an attempt: every attempt of a retried write starts empty.
-func (n *ScopeNotes) Reset() {
-	n.mu.Lock()
-	n.names = nil
-	n.mu.Unlock()
-}
-
-// Names are the scope names noted since the last Reset, in the order asked.
-func (n *ScopeNotes) Names() []string {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	return slices.Clone(n.names)
 }
 
 type scopeCheckKey struct{}

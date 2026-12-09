@@ -387,15 +387,15 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, op oper
 	since := st.At.Add(-KeyTTL)
 	owner, old := keyOwners(model.InternalFrom(req.Context()), st.By, st.Via)
 	fp := fingerprint(req, shown)
-	notes := new(model.ScopeNotes) // the scopes the write asks of the rule, kept with its answer
-	ctx := model.WithScopeNotes(req.Context(), notes)
 	var res response
 	var found, replayed bool
-	err := h.store.Do(ctx, func(tx model.Tx) error {
+	err := h.store.Do(req.Context(), func(tx model.Tx) error {
 		found, replayed = false, false
+		var names []string // the scopes the write asks of the rule, kept with its answer; each attempt of a retried write starts empty
+		ctx := model.WithScopeNotes(req.Context(), &names)
 		if key != "" {
 			k, kept, err := tx.LoadKey(owner, key, since)
-			if err == nil && !kept && old != "" { // a key kept before the owner had its Via: the actor's alone, while it is fresh
+			if err == nil && !kept && old != owner { // a key kept before the owner had its Via: the actor's alone, while it is fresh
 				k, kept, err = tx.LoadKey(old, key, since)
 				kept = kept && k.At.After(since)
 			}
@@ -411,11 +411,7 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, op oper
 					return fmt.Errorf("z0: the answer kept under the key cannot be read: %w", err)
 				}
 				found, replayed = true, true
-				if visible, err := h.replayCheck(ctx, tx, &res, h.ownScopes(op, res), wantsHyper(req)); err != nil || !visible {
-					found = false // not found, as a GET of an absent id; a refusal is err; the key stays either way
-					return err
-				}
-				return nil
+				return h.replayCheck(ctx, tx, op, &res, wantsHyper(req)) // a refusal is err, and the key stays
 			}
 		}
 		if guard := model.TxGuardFrom(req.Context()); guard != nil { // after the replay, never before: a kept answer needs no run; a refusal is never kept
@@ -425,14 +421,13 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, op oper
 				return err
 			}
 		}
-		notes.Reset() // each attempt of a retried write starts with no names
 		rec, ok, err := do(ctx, tx)
 		if err != nil || !ok {
 			return err
 		}
 		found = true
 		res = h.respond(req, op.Success, rec)
-		res.scopes = notes.Names()
+		res.scopes = names
 		res.once = model.HolderFrom(req.Context()).Values() // the value of this attempt, for the answer of this request alone: encodeKept never reads it
 		if key != "" {
 			return tx.SaveKey(model.KeyRecord{Actor: owner, Key: key, Fingerprint: fp, Value: encodeKept(res), At: st.At}, since)
@@ -665,16 +660,18 @@ func visitorMay(w http.ResponseWriter, req *http.Request, reads map[string]bool)
 }
 
 // keyOwners are the owners a key is kept under: owner, where it is kept and looked up first, and old, the form of a key kept before the
-// owner had its Via, which is only looked up (while it is fresh), "" for none. A client is its actor and its Via, so an agent and the
-// person it acts for do not share a key (the ViaSep is in no actor, so no owner of the new form is one of the old). The engine's own write
-// through the api of handler is a name that no client can have, the one with no actor included, and keeps its form. An actor is any text
+// owner had its Via, which is only looked up (while it is fresh); old == owner for none (the actor "" is a form of its own). A client is
+// its actor and its Via, so an agent and the person it acts for do not share a key (the ViaSep is in no actor, so no owner of the new form
+// is one of the old). The engine's own write through the api of handler is a name that no client can have, the one with no actor included,
+// and keeps its form (old == owner). An actor is any text
 // (an authenticator may give one that starts with \x1f), so an actor that starts with the separator is escaped by a prefix of its own:
 // the two sets cannot meet, and no actor is refused.
-// ponytail: drop old (and its lookup in write) one KeyTTL after this ships.
+// ponytail: remove one KeyTTL after this release: old (and its lookup in write), and the second result.
 func keyOwners(handler, by, via string) (owner, old string) {
 	switch {
 	case handler != "":
-		return "\x1fz0:internal:" + handler + ":" + by, ""
+		o := "\x1fz0:internal:" + handler + ":" + by
+		return o, o
 	case strings.HasPrefix(by, "\x1f"):
 		old = "\x1fz0:client:" + by
 	default:
@@ -684,7 +681,8 @@ func keyOwners(handler, by, via string) (owner, old string) {
 }
 
 // ownScopes are the scope names of the row that wrote res, for an answer kept without its own (see kept.Scopes): the row's, and in a batch
-// the row of each of its results.
+// the row of each of its results (replayCheck has checked that there are as many results as operations).
+// ponytail: remove one KeyTTL after this release (with kept.Scopes' fallback), when no kept answer is without names.
 func (h resourceHandler) ownScopes(op operation, res response) []string {
 	if h.batched == nil {
 		return []string{op.Scope}
@@ -693,11 +691,9 @@ func (h resourceHandler) ownScopes(op operation, res response) []string {
 	results, _ := res.rec["results"].([]any)
 	for i, v := range results {
 		m, _ := v.(map[string]any)
-		if i < len(h.batched) {
-			for _, row := range operations(h.batched[i]) {
-				if row.Name == m["op"] {
-					out = append(out, row.Scope)
-				}
+		for _, row := range operations(h.batched[i]) {
+			if row.Name == m["op"] {
+				out = append(out, row.Scope)
 			}
 		}
 	}

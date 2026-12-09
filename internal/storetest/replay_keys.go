@@ -25,6 +25,9 @@ func runReplayKeys(t *testing.T, mk func(t *testing.T, rs []model.Resource) mode
 	t.Run("AgentKey", func(t *testing.T) { replayAgentKey(t, mk) })
 	t.Run("OldForm", func(t *testing.T) { replayOldForm(t, mk) })
 	t.Run("UncheckedBatch", func(t *testing.T) { replayUncheckedBatch(t, mk) })
+	t.Run("Shown", func(t *testing.T) { replayShown(t, mk) })
+	t.Run("UncheckedMoveWithEdit", func(t *testing.T) { replayUncheckedMoveWithEdit(t, mk) })
+	t.Run("KeyOwners", func(t *testing.T) { replayKeyOwners(t, mk) })
 }
 
 // asVia is h for the actor id acting through via, with the scopes a checked token holds (nil: not checked, as a cookie session).
@@ -44,7 +47,10 @@ type noteRule = func(context.Context, model.Reader, model.Request) (model.Decisi
 
 func noteHandler(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store, rule noteRule) http.Handler {
 	t.Helper()
-	rs := model.Link([]model.Resource{{Name: "note", Plural: "notes", Fields: []model.Field{{Name: "title", Type: model.String, MaxLength: 50, Optional: true}}, Policy: rule}})
+	rs := model.Link([]model.Resource{{Name: "note", Plural: "notes", Policy: rule,
+		Fields: []model.Field{{Name: "title", Type: model.String, MaxLength: 50, Optional: true}, {Name: "memo", Type: model.String, MaxLength: 50, Optional: true},
+			{Name: "state", Type: model.String, MaxLength: 10, Enum: []string{"draft", "sent"}, Default: "draft"}},
+		Moves: []model.Move{{Name: "send", Field: "state", To: "sent", From: []string{"draft"}}}}})
 	h, err := rest.Handler(rs, mk(t, rs))
 	if err != nil {
 		t.Fatal(err)
@@ -56,21 +62,20 @@ func noteHandler(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.
 // longer a draft and refuse its own write: the client would retry with a new key and write twice.
 func replayFalsifiedRule(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
 	h := noteHandler(t, mk, func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
-		if (req.Op == model.OpPatch || req.Op == model.OpDelete) && req.Old["title"] != "draft" {
+		if (req.Op == model.OpPatch || req.Op == model.OpDelete) && (req.Old["title"] != "draft" || req.Move == "send" && req.Old["state"] != "draft") {
 			return model.Deny(), nil
 		}
 		return model.Allow(), nil
 	})
-	for _, method := range []string{"PATCH", "DELETE"} {
+	for _, c := range []struct{ method, suffix, body string }{{"PATCH", "", `{"title":"sent"}`}, {"DELETE", "", ""}, {"POST", "/send", ""}} {
 		made := mustCreate(t, h, "notes", `{"title":"draft"}`)
-		path, body := "/notes/"+made.rec["id"].(string), ""
-		if method == "PATCH" {
-			body = `{"title":"sent"}`
+		path := "/notes/" + made.rec["id"].(string) + c.suffix
+		send := func() reply {
+			return call(h, c.method, path, c.body, "Idempotency-Key", "k"+c.method, "If-Match", `"1"`)
 		}
-		send := func() reply { return call(h, method, path, body, "Idempotency-Key", "k"+method, "If-Match", `"1"`) }
 		first, again := send(), send()
 		if first.code/100 != 2 || again.code != first.code || !replayed(again) || again.body != first.body {
-			t.Errorf("%s: first %d %s, replay %d %s", method, first.code, first.body, again.code, again.body)
+			t.Errorf("%s: first %d %s, replay %d %s", c.method, first.code, first.body, again.code, again.body)
 		}
 	}
 }
@@ -94,8 +99,8 @@ func replayHyperDelete(t *testing.T, mk func(t *testing.T, rs []model.Resource) 
 	if r := send("application/json"); r.code != 204 || !replayed(r) {
 		t.Errorf("the plain replay of the 204: %d %s", r.code, r.body)
 	}
-	if r := send("application/vnd.z0+json"); r.code != 403 {
-		t.Errorf("the hypermedia replay under a rule that hides the deleted: %d %s, want 403", r.code, r.body)
+	if r := send("application/vnd.z0+json"); r.code != 204 || !replayed(r) || r.body != "" {
+		t.Errorf("the hypermedia replay under a rule that hides the deleted: %d %q, want the kept 204 replayed with an empty body", r.code, r.body)
 	}
 }
 
@@ -250,5 +255,119 @@ func replayUncheckedBatch(t *testing.T, mk func(t *testing.T, rs []model.Resourc
 	}
 	if r := send(asVia(h, "ann", "", append(held, "products:create"))); r.code != 200 || !replayed(r) || r.body != first.body {
 		t.Errorf("the replay with every name: %d %s", r.code, r.body)
+	}
+}
+
+// replayShown (law 3, Calvin's ruling 2026-12-09): the write's own names come first (a 403 that never names read); then a token that may
+// not read the record (it lacks read, the get rule denies, the record is out of scope) gets the kept status and the header with an empty
+// body, never a 403 or a 404. A record it may read is shown as that get shows it: masked, and in hypermedia.
+func replayShown(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
+	get := model.Allow()
+	h := noteHandler(t, mk, func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+		if req.Op == model.OpGet {
+			return get, nil
+		}
+		return model.Allow(), nil
+	})
+	person := asVia(h, "ann", "", nil)
+	checked := func(scopes ...string) http.Handler { return asVia(h, "ann", "", scopes) }
+	create := func(h http.Handler, hdr ...string) reply {
+		return call(h, "POST", "/notes", `{"title":"t"}`, append([]string{"Idempotency-Key", "k"}, hdr...)...)
+	}
+	first := create(person)
+	if first.code != 201 {
+		t.Fatalf("create: %d %s", first.code, first.body)
+	}
+	empty := func(what string, r reply) {
+		t.Helper()
+		if r.code != 201 || !replayed(r) || r.body != "" || r.hdr.Get("Location") != "" {
+			t.Errorf("%s: %d %q %v, want 201 replayed with an empty body", what, r.code, r.body, r.hdr)
+		}
+	}
+	get = model.Deny()
+	empty("a get rule that denies", create(person))
+	get = model.Allow(model.CondEq("title", "other"))
+	empty("a record out of scope", create(person))
+	get = model.Mask(model.Allow(), map[string]model.Cond{"title": model.CondEq("title", "x")})
+	if r := create(person); r.code != 201 || !replayed(r) || strings.Contains(r.body, `"title"`) || !strings.Contains(r.body, `"id"`) {
+		t.Errorf("a record the get masks: %d %s, want it without its title", r.code, r.body)
+	}
+	get = model.Allow()
+	if r := create(person); r.body != first.body {
+		t.Errorf("the replay of a record the get shows: %s, want %s", r.body, first.body)
+	}
+	if r := create(person, "Accept", "application/vnd.z0+json"); r.code != 201 || !replayed(r) || !strings.Contains(r.hdr.Get("Content-Type"), "vnd.z0+json") || !strings.Contains(r.body, `"id"`) {
+		t.Errorf("a live record in hypermedia: %d %s %v", r.code, r.body, r.hdr)
+	}
+	empty("a token with only create", create(checked("notes:create")))
+	if r := create(checked("notes:read")); r.code != 403 || !strings.Contains(r.body, "insufficient_scope") || !strings.Contains(r.body, "notes:create") || strings.Contains(r.body, "notes:read") {
+		t.Errorf("a token without the write's name: %d %s, want 403 naming notes:create alone", r.code, r.body)
+	}
+	ops := `{"operations":[{"resource":"notes","op":"create","body":{"title":"b"}}]}`
+	batch := func(h http.Handler) reply { return call(h, "POST", "/batch", ops, "Idempotency-Key", "b") }
+	if r := batch(person); r.code != 200 || !strings.Contains(r.body, `"record"`) {
+		t.Fatalf("the batch: %d %s", r.code, r.body)
+	}
+	get = model.Deny()
+	if r := batch(person); r.code != 200 || !replayed(r) || !strings.Contains(r.body, `"status":201`) || strings.Contains(r.body, `"record"`) {
+		t.Errorf("a batch item that may not be read: %d %s, want its status and no record", r.code, r.body)
+	}
+}
+
+// replayUncheckedMoveWithEdit (law 2): a move with another edit, written with no token check, keeps both names, and its replay by a checked
+// token asks both.
+func replayUncheckedMoveWithEdit(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
+	h := noteHandler(t, mk, func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Allow(), nil })
+	path := "/notes/" + mustCreate(t, h, "notes", `{"title":"draft"}`).rec["id"].(string)
+	send := func(h http.Handler) reply {
+		return call(h, "PATCH", path, `{"state":"sent","memo":"m"}`, "Idempotency-Key", "me", "If-Match", `"1"`)
+	}
+	first := send(asVia(h, "ann", "", nil))
+	if first.code != 200 {
+		t.Fatalf("the unchecked move with an edit: %d %s", first.code, first.body)
+	}
+	if r := send(asVia(h, "ann", "", []string{"notes:read", "notes:send"})); r.code != 403 || !strings.Contains(r.body, "notes:update") || strings.Contains(r.body, "notes:send") {
+		t.Errorf("the replay without the name of the edit: %d %s, want 403 naming notes:update", r.code, r.body)
+	}
+	if r := send(asVia(h, "ann", "", []string{"notes:read", "notes:send", "notes:update"})); r.code != 200 || !replayed(r) || r.body != first.body {
+		t.Errorf("the replay with both names: %d %s", r.code, r.body)
+	}
+}
+
+// keepUnder keeps the answer kept for owner under key again, for newOwner under newKey, at the time at.
+func keepUnder(t *testing.T, st model.Store, owner, key, newOwner, newKey string, at time.Time) {
+	t.Helper()
+	var k model.KeyRecord
+	if err := st.Do(context.Background(), func(tx model.Tx) (err error) { k, _, err = tx.LoadKey(owner, key, time.Time{}); return }); err != nil || k.Key == "" {
+		t.Fatalf("the key %q of %q: %+v, %v", key, owner, k, err)
+	}
+	k.Actor, k.Key, k.At = newOwner, newKey, at
+	if err := st.Do(context.Background(), func(tx model.Tx) error { return tx.SaveKey(k, time.Now().Add(-rest.KeyTTL)) }); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// replayKeyOwners (law 4): a key kept before the upgrade under an empty actor (its old form is "") still replays, and an expired row that
+// is not yet purged is replaced by the new write of the same key.
+func replayKeyOwners(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
+	rs := []model.Resource{order}
+	st := mk(t, rs)
+	h, err := rest.Handler(rs, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	post := func(key string) reply { return call(h, "POST", "/orders", `{"number":"A"}`, "Idempotency-Key", key) }
+	first := post("k")
+	keepUnder(t, st, model.ViaSep, "k", "", "old", time.Now())
+	if r := post("old"); r.code != 201 || !replayed(r) || r.body != first.body {
+		t.Errorf("a key kept under an empty actor before the upgrade: %d replayed %v %s", r.code, replayed(r), r.body)
+	}
+	keepUnder(t, st, model.ViaSep, "k", model.ViaSep, "exp", time.Now().Add(-rest.KeyTTL-time.Minute))
+	again := post("exp")
+	if again.code != 201 || replayed(again) || again.body == first.body {
+		t.Fatalf("an expired row of the same key: %d replayed %v, want a new write", again.code, replayed(again))
+	}
+	if r := post("exp"); !replayed(r) || r.body != again.body {
+		t.Errorf("the new write replaced the expired row: %d replayed %v %s", r.code, replayed(r), r.body)
 	}
 }

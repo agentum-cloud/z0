@@ -14,9 +14,10 @@ import (
 	"github.com/agentum-cloud/z0/internal/rest"
 )
 
-// runReplayAPI: an idempotent replay sends the kept answer only if a GET of the kept record by the same actor would be answered
-// now: 403 where the rule refuses (a denial, an error), 404, the body of a GET of an absent id, where the snapshot is
-// outside the scope; asked once, the key kept by a refusal, the fingerprint tested first, a record deleted since still replays.
+// runReplayAPI: an idempotent replay shows the kept record only if a GET of it by the same actor would be answered now; where the get
+// rule refuses (a denial) or the snapshot is outside the scope the replay keeps its status and its header and has an empty body (Calvin,
+// 2026-12-09), and a rule's error is a 403; asked once, the key kept by a refusal, the fingerprint tested first, a record deleted since
+// still replays.
 func runReplayAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
 	var noteGets atomic.Int64                           // the get questions asked of the rule of note
 	var denyNoteGet, errNoteGet, denyDocGet atomic.Bool // a rule that allows every write and refuses a get
@@ -98,10 +99,13 @@ func runReplayAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 	}
 	// the scope of the actor changed: the snapshot is outside it, so a replay is what a GET of an absent id answers, and
 	// it keeps the key
-	gone := call(alice, "POST", "/notes", `{"title":"t","team":"a"}`, "Idempotency-Key", "k1")
-	if gone.code != 404 || gone.body != absent.body || gone.hdr.Get("Idempotent-Replayed") != "" {
-		t.Errorf("a replay outside the scope: %d %s, want %d %s", gone.code, gone.body, absent.code, absent.body)
+	hidden := func(what string, r reply, code int) { // the write happened, and the client learns nothing more (Calvin, 2026-12-09)
+		t.Helper()
+		if r.code != code || r.body != "" || r.hdr.Get("Idempotent-Replayed") != "true" {
+			t.Errorf("%s: %d %s, want %d replayed with an empty body", what, r.code, r.body, code)
+		}
 	}
+	hidden("a replay outside the scope", call(alice, "POST", "/notes", `{"title":"t","team":"a"}`, "Idempotency-Key", "k1"), 201)
 	member1 = join()
 	if r := call(alice, "POST", "/notes", `{"title":"t","team":"a"}`, "Idempotency-Key", "k1"); r.code != 201 || r.body != first.body {
 		t.Errorf("the replay after the actor is back: %d %s, want the kept answer again", r.code, r.body)
@@ -109,16 +113,12 @@ func runReplayAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 
 	// a rule that denies the get: 403 as a GET, the write that was allowed notwithstanding; the key stays
 	denyNoteGet.Store(true)
-	if r := call(alice, "POST", "/notes", `{"title":"t","team":"a"}`, "Idempotency-Key", "k1"); r.code != 403 || r.rec["code"] != "forbidden" || r.hdr.Get("Idempotent-Replayed") != "" {
-		t.Errorf("a replay under a rule that denies the get: %d %s, want 403 forbidden", r.code, r.body)
-	}
+	hidden("a replay under a rule that denies the get", call(alice, "POST", "/notes", `{"title":"t","team":"a"}`, "Idempotency-Key", "k1"), 201)
 	w1 := call(alice, "POST", "/notes", `{"title":"w","team":"a"}`, "Idempotency-Key", "w1") // write-only: the write is allowed
 	if w1.code != 201 {
 		t.Fatalf("a create under a rule that denies the get: %d %s", w1.code, w1.body)
 	}
-	if r := call(alice, "POST", "/notes", `{"title":"w","team":"a"}`, "Idempotency-Key", "w1"); r.code != 403 {
-		t.Errorf("the replay of a write-only record: %d %s, want 403 at once", r.code, r.body)
-	}
+	hidden("the replay of a write-only record", call(alice, "POST", "/notes", `{"title":"w","team":"a"}`, "Idempotency-Key", "w1"), 201)
 	denyNoteGet.Store(false)
 	if r := call(alice, "POST", "/notes", `{"title":"w","team":"a"}`, "Idempotency-Key", "w1"); r.code != 201 || r.body != w1.body {
 		t.Errorf("the replay after the refusal: %d %s, want the kept answer", r.code, r.body)
@@ -141,9 +141,7 @@ func runReplayAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 		t.Errorf("the replay of a patch: %d %s, want the kept answer", r.code, r.body)
 	}
 	leave(member1)
-	if r := call(alice, "PATCH", "/notes/"+id, `{"title":"p"}`, "Idempotency-Key", "p1", "If-Match", `"1"`); r.code != 404 || r.body != absent.body {
-		t.Errorf("the replay of a patch outside the scope: %d %s, want 404", r.code, r.body)
-	}
+	hidden("the replay of a patch outside the scope", call(alice, "PATCH", "/notes/"+id, `{"title":"p"}`, "Idempotency-Key", "p1", "If-Match", `"1"`), 200)
 	member1 = join()
 
 	// a record deleted since still replays: the snapshot is tested, no row is read
@@ -183,8 +181,8 @@ func runReplayAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 		if accept == "application/json" && (r.code != 204 || r.body != "" || r.hdr.Get("Idempotent-Replayed") != "true") {
 			t.Errorf("the replay of a plain delete under a rule that now refuses: %d %s, want 204 and no body", r.code, r.body)
 		}
-		if accept != "application/json" && (r.code != 404 || r.body != absent.body) {
-			t.Errorf("the replay of a delete that shows a record outside the scope: %d %s, want 404", r.code, r.body)
+		if accept != "application/json" {
+			hidden("the replay of a delete that shows a record outside the scope", r, 204) // the kept status
 		}
 		member1 = join()
 	}
@@ -211,19 +209,19 @@ func runReplayAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 		t.Errorf("the rule of note was asked %d times for a batch of two notes, want 1", n)
 	}
 
-	denyDocGet.Store(true) // the second resource refuses
-	refusal := call(alice, "POST", "/batch", ops, "Idempotency-Key", "b1")
-	if refusal.code != 403 || refusal.rec["errors"] != nil || strings.Contains(refusal.body, "docs") {
-		t.Errorf("a batch whose second resource refuses the get: %d %s, want 403 that names no item", refusal.code, refusal.body)
+	denyDocGet.Store(true)                   // the second resource refuses
+	records := func(what string, want int) { // each item is cut alone: its status stays, its record goes
+		t.Helper()
+		r := call(alice, "POST", "/batch", ops, "Idempotency-Key", "b1")
+		if r.code != 200 || r.hdr.Get("Idempotent-Replayed") != "true" || strings.Count(r.body, `"record"`) != want || strings.Count(r.body, `"status":201`) != 2 {
+			t.Errorf("%s: %d %s, want 200 replayed with %d records of its 2 items", what, r.code, r.body, want)
+		}
 	}
-	leave(member1) // the first record is now outside its scope as well: a denial is first
-	if r := call(alice, "POST", "/batch", ops, "Idempotency-Key", "b1"); r.code != 403 {
-		t.Errorf("a batch with a denial and a record outside the scope: %d %s, want 403", r.code, r.body)
-	}
+	records("a batch whose second resource refuses the get", 1)
+	leave(member1) // the first record is now outside its scope as well
+	records("a batch with a denial and a record outside the scope", 0)
 	denyDocGet.Store(false)
-	if r := call(alice, "POST", "/batch", ops, "Idempotency-Key", "b1"); r.code != 404 || r.body != absent.body || r.rec["errors"] != nil {
-		t.Errorf("a batch with a record outside the scope: %d %s, want 404", r.code, r.body)
-	}
+	records("a batch with a record outside the scope", 1)
 	join()
 	if r := call(alice, "POST", "/batch", ops, "Idempotency-Key", "b1"); r.code != 200 || r.body != b.body {
 		t.Errorf("the replay of the batch once the actor is back: %d %s, want the kept answer again", r.code, r.body)
@@ -247,7 +245,5 @@ func runReplayAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 	if r := call(as(ho, "alice"), "POST", "/plains", `{"title":"p"}`, "Idempotency-Key", "n1"); r.code != 201 || r.body != pk.body {
 		t.Errorf("the replay with no policy at all: %d %s, want the kept answer", r.code, r.body)
 	}
-	if r := call(alice, "POST", "/plains", `{"title":"p"}`, "Idempotency-Key", "n1"); r.code != 403 || r.rec["code"] != "forbidden" || r.hdr.Get("Idempotent-Replayed") != "" {
-		t.Errorf("a replay of a resource with no rule while another has one: %d %s, want 403 forbidden", r.code, r.body)
-	}
+	hidden("a replay of a resource with no rule while another has one", call(alice, "POST", "/plains", `{"title":"p"}`, "Idempotency-Key", "n1"), 201)
 }

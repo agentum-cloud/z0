@@ -127,8 +127,19 @@ func TestHyperReplayOfDeleteAsksGetWithDeleted(t *testing.T) {
 	if w := send("application/json"); w.Code != 204 || !replayedBy(w) {
 		t.Errorf("the plain replay of the 204: %d %s", w.Code, w.Body)
 	}
-	if w := send(mediaHyper); w.Code != 403 {
-		t.Errorf("the hypermedia replay under a rule that hides the deleted: %d %s, want 403", w.Code, w.Body)
+	if w := send(mediaHyper); w.Code != 204 || !replayedBy(w) || w.Body.Len() != 0 {
+		t.Errorf("the hypermedia replay under a rule that hides the deleted: %d %q, want the kept 204 replayed with an empty body", w.Code, w.Body)
+	}
+}
+
+// TestKeyOwners: the internal handler's owner keeps its form (no second form to look up), and a client's new form is its old one and the Via,
+// the empty actor included.
+func TestKeyOwners(t *testing.T) {
+	if owner, old := keyOwners("h", "by", "via"); owner != old || owner != "\x1fz0:internal:h:by" {
+		t.Errorf("the internal owner: %q, %q", owner, old)
+	}
+	if owner, old := keyOwners("", "", ""); old != "" || owner != model.ViaSep || owner == old {
+		t.Errorf("the empty actor: %q, %q", owner, old)
 	}
 }
 

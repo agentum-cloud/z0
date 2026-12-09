@@ -511,10 +511,11 @@ func TestARerunOfAKeyedCreateHasOneWindowAndOneAt(t *testing.T) {
 	if w := keyed(h, "POST", "/orders", `{"number":"A"}`, "k"); w.Code != 201 {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
-	if len(store.since) != 2 || len(store.at) != 2 {
-		t.Fatalf("%d windows, %d stored times; want 2 attempts of each", len(store.since), len(store.at))
+	// an attempt looks the key up twice, under the owner and under its old form (the empty actor has one too), and keeps it once
+	if len(store.since) != 4 || len(store.at) != 2 {
+		t.Fatalf("%d windows, %d stored times; want 2 attempts of 2 and of 1", len(store.since), len(store.at))
 	}
-	if !store.since[0].Equal(store.since[1]) || !store.at[0].Equal(store.at[1]) {
+	if !store.since[0].Equal(store.since[1]) || !store.since[0].Equal(store.since[2]) || !store.since[0].Equal(store.since[3]) || !store.at[0].Equal(store.at[1]) {
 		t.Errorf("the attempts differ: windows %v, stored times %v", store.since, store.at)
 	}
 }
