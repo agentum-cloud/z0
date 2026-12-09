@@ -101,7 +101,7 @@ func moves(v any, resource string, w where) (out []model.Move, errs []error) {
 		}
 	}
 	if len(out) == 0 && k.Actions() != nil {
-		errs = append(errs, w.at("", fmt.Sprintf("resource %q: Moves() returned no move", resource)))
+		errs = append(errs, w.at("", fmt.Sprintf("resource %q: Actions() returned no action", resource)))
 	}
 	return out, errs
 }
