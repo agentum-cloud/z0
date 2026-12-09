@@ -42,7 +42,7 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request)
 
 func As(p Principal) Authority
 
-func AsModule(m Module) Authority
+func AsHandler(h Handler) Authority
 
 func At(ctx context.Context) time.Time
 
@@ -304,6 +304,9 @@ type Handler struct {
 	Lease time.Duration
 
 	Attempts int
+
+	Needs []Need
+	// contains filtered or unexported fields
 }
 
 type Hook = model.Hook
@@ -353,10 +356,6 @@ const (
 func LookupSetting(ctx context.Context, key string) (SettingInfo, bool)
 
 func Match(s Interface, f Filter, rec map[string]any) (bool, error)
-
-type Module struct {
-	// contains filtered or unexported fields
-}
 
 func NarrowKind(k, ceiling Kind) Kind
 
@@ -598,13 +597,11 @@ func WithDecisionTables(owners []string, scopes ...string) Option
 
 func WithDocs(fragment []byte) Option
 
-func WithHandler(h Handler) Option
+func WithHandler(h Handler) (Handler, Option)
 
 func WithLoginMethods(names ...string) Option
 
 func WithMiddleware(mw func(http.Handler) http.Handler) Option
-
-func WithModule(name string, needs ...Need) (Module, Option)
 
 func WithOwnerLookup(f func(ctx context.Context, arg string) (id string, created bool, err error)) Option
 
