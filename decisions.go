@@ -33,9 +33,6 @@ func (decision) Fields() []Field {
 	}
 }
 
-// ScopeActions gives evaluate, which is no move, its own scope: "decisions:evaluate".
-func (decision) ScopeActions() []string { return []string{"evaluate"} }
-
 // decisionVersion is one version of the table of a decision.
 type decisionVersion struct{ Schema }
 

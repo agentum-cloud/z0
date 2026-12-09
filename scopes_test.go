@@ -290,19 +290,6 @@ func TestTheScopeCheckHoldsOnMCP(t *testing.T) {
 	}
 }
 
-type badAction struct{ Schema }
-
-func (badAction) Fields() []Field        { return []Field{String("name")} }
-func (badAction) ScopeActions() []string { return []string{"update"} }
-
-// TestAScopeActionIsNoOperationOrMove: a ScopeActions name that every resource already has would give two actions one scope.
-func TestAScopeActionIsNoOperationOrMove(t *testing.T) {
-	t.Parallel()
-	if _, err := Scopes([]Interface{badAction{}}); err == nil || !strings.Contains(err.Error(), `action "update"`) {
-		t.Fatalf("err = %v, want the refusal of the action", err)
-	}
-}
-
 // TestAScopeRefusalOfAQuestionIsAnsweredAsTheAPIDoes: only a refusal for scopes is written.
 func TestAScopeRefusalOfAQuestionIsAnsweredAsTheAPIDoes(t *testing.T) {
 	t.Parallel()

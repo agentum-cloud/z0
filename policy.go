@@ -151,7 +151,7 @@ func Scopes(schemas []Interface) ([]string, error) {
 		return nil, err
 	}
 	var out []string
-	for _, r := range rs {
+	for _, r := range new(config).judged(rs) { // with core's Reads (evaluate), as the app serves them
 		out = append(out, r.ScopeNames()...)
 	}
 	return out, nil

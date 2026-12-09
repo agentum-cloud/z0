@@ -121,14 +121,6 @@ func rank(err error) string {
 	return "1"
 }
 
-// scopeActions is what the optional method ScopeActions of a schema lists.
-func scopeActions(v any) []string {
-	if a, ok := v.(interface{ ScopeActions() []string }); ok {
-		return slices.Clone(a.ScopeActions())
-	}
-	return nil
-}
-
 // copyOf is a new value of the type t that holds a copy of s (a module hands a schema that carries what its Hook needs), so a method of
 // either receiver is found.
 func copyOf(s Interface, t reflect.Type) Interface {
@@ -210,7 +202,6 @@ func resourceOf(s Interface) (model.Resource, where, error) {
 	marks(v, &r)
 	ms, merrs := moves(v, r.Name, w)
 	r.Moves, errs = ms, append(errs, merrs...)
-	r.ScopeActions = scopeActions(v)
 	if h, ok := v.(interface{ Hook() Hook }); ok {
 		r.Hook = h.Hook()
 		if r.Hook == nil {

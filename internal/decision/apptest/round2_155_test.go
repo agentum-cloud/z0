@@ -79,21 +79,22 @@ func TestEvaluateAsksBeforeItComputes(t *testing.T) {
 	}
 }
 
-// A declared action is in the catalogue with its scope for every schema, not for Decision alone.
-func TestCatalogueReadsScopeActions(t *testing.T) {
-	cat, err := appOf([]z0.Interface{Printed{}})
-	if err != nil {
-		t.Fatal(err)
+// The scope of evaluate comes from its read (a ReadOp of decision), not from a second list: the built app lists it, a token without it
+// is refused and a token with it gets past the scope check.
+func TestTheEvaluateScopeComesFromItsRead(t *testing.T) {
+	a := newJudgedBy(t, scopedVerify)
+	a.engineTables(permTable("", row("editors", "allow", actionIn(`"get","list","create","activate"`))))
+	names, err := z0.Scopes([]z0.Interface{Refund{}})
+	if err != nil || !slices.Contains(names, "decisions:evaluate") {
+		t.Fatalf("scope names: %v %v", names, err)
 	}
-	for resource, action := range map[string]string{"printed": "print", "decision": "evaluate"} {
-		r := cat.Resources[resource]
-		if !slices.Contains(r.ScopeActions, action) || !slices.Contains(r.ScopeNames(), map[string]string{"printed": "printeds", "decision": "decisions"}[resource]+":"+action) {
-			t.Errorf("%s: actions %v, scopes %v, want %s", resource, r.ScopeActions, r.ScopeNames(), action)
+	var refunds string
+	a.opened(func() { refunds = a.decision("refunds-access", "refund") })
+	a.put(refunds, "seed", permTable("", row("all", "allow", actionIn(`"get","list","create"`))))
+	given := `{"version_id":"` + a.versionOf(refunds) + `","action":"get","record":{}}`
+	for tok, want := range map[string]int{"ann~decisions.read~decisions.update~decision_versions.read": 403, "ann~decisions.evaluate~decision_versions.read": 200} {
+		if status, text, _ := send(t, tok, "POST", a.url+"/decisions/"+refunds+"/evaluate", given); status != want {
+			t.Errorf("%s: %d %s, want %d", tok, status, text, want)
 		}
 	}
 }
-
-type Printed struct{ z0.Schema }
-
-func (Printed) Fields() []z0.Field     { return []z0.Field{z0.String("title")} }
-func (Printed) ScopeActions() []string { return []string{"print"} }

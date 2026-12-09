@@ -391,10 +391,9 @@ func kindOf(r model.Resource, name string) string {
 	return ""
 }
 
-// actions are the names a row may test for an action of r: every operation, "read", and the actions it declares that are no
-// operation (POST /decisions/{id}/evaluate).
+// actions are the names a row may test for an action of r: every operation (its reads, evaluate, among them) and "read".
 func actions(r model.Resource) []string {
-	out := append(r.Actions(), r.ScopeActions...)
+	out := r.Actions()
 	slices.Sort(out)
 	return slices.Compact(out)
 }

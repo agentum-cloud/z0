@@ -13,14 +13,14 @@ import (
 // #7): no scope implies another, and none reads a Secret (a Secret is cut at every exit, whatever the scope).
 
 // ScopeNames are the scope names of r: "<plural>:read", ":create", ":update", ":delete", ":restore", one for each declared move
-// (":" and its name) and one for each of its ScopeActions.
+// (":" and its name) and one for each of its Reads.
 func (r Resource) ScopeNames() []string {
 	out := []string{r.Plural + ":read", r.Plural + ":create", r.Plural + ":update", r.Plural + ":delete", r.Plural + ":restore"}
 	for _, m := range r.Moves {
 		out = append(out, r.Plural+":"+m.Name)
 	}
-	for _, a := range r.ScopeActions {
-		out = append(out, r.Plural+":"+a)
+	for _, q := range r.Reads {
+		out = append(out, r.Plural+":"+q.Name)
 	}
 	return out
 }
@@ -37,7 +37,7 @@ func (r Resource) scopeFor(op Op, move string) string {
 	case OpCreate:
 		return p + "create"
 	case OpUpdate, OpPatch:
-		if _, ok := r.MoveByName(move); ok || slices.Contains(r.ScopeActions, move) {
+		if _, ok := r.MoveByName(move); ok || slices.ContainsFunc(r.Reads, func(q ReadOp) bool { return q.Name == move }) {
 			return p + move
 		}
 		return p + "update"

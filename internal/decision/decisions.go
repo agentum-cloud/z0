@@ -37,6 +37,7 @@ func (j *Judge) Hooks(rs []model.Resource) []model.Resource {
 		switch r.Name {
 		case ResDecision:
 			r.Hook, r.Reads = j.decisionHook, []model.ReadOp{j.Read()}
+			j.Deploy(r) // the judge's own app must see the Reads, or a row could not name evaluate
 		case ResVersion:
 			r.Hook = j.spec().VersionHook
 		case ResApproval:
