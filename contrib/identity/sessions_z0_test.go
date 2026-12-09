@@ -234,7 +234,7 @@ func TestSessionsAuth(t *testing.T) {
 	key := s(r.mint(t, access, `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201), "key")
 	id := r.sessions(t, access)[0]["id"].(string)
 
-	for _, tc := range []struct{ method, path string }{{"GET", "/auth/sessions"}, {"DELETE", "/auth/sessions/" + id}} {
+	for _, tc := range []struct{ method, path string }{{"GET", "/auth/sessions"}, {"DELETE", "/auth/sessions"}, {"DELETE", "/auth/sessions/" + id}} {
 		if c, out, _ := r.do(t, tc.method, tc.path, key, ""); c != 403 {
 			t.Errorf("%s with a key: %d %v", tc.method, c, out)
 		}
@@ -245,7 +245,7 @@ func TestSessionsAuth(t *testing.T) {
 			t.Errorf("%s with no token: %d %v", tc.method, c, out)
 		}
 	}
-	if c, _, h := r.do(t, "POST", "/auth/sessions", access, ""); c != 405 || h.Get("Allow") != "GET" {
+	if c, _, h := r.do(t, "POST", "/auth/sessions", access, ""); c != 405 || h.Get("Allow") != "GET, DELETE" {
 		t.Errorf("POST /sessions: %d %v", c, h)
 	}
 	if c, _, h := r.do(t, "GET", "/auth/sessions/"+id, access, ""); c != 405 || h.Get("Allow") != "DELETE" {

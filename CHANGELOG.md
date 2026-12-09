@@ -6,6 +6,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Added
 
+- `contrib/identity` `DELETE {Prefix}/sessions` (Experimental, [docs/identity.md](docs/identity.md)): ends every live session of the caller but the current one in one statement and answers `{"ended": n}`; it needs a login of the last 10 minutes (ASVS V7.5.2). `GET /sessions` lists a session once when a step-up gave its tokens other methods (it grouped by methods too), with the methods of its newest token; another method on `/sessions` now answers `Allow: GET, DELETE`.
 - The filter of an edge in the search control says where its choices are (Experimental, [docs/schema.md](docs/schema.md), "Search"; [docs/hypermedia.md](docs/hypermedia.md) 6.1): `options` `{"href", "value", "search"}` on `customer_id` and `customer_id_in`, the list of the target, the member to send and the prefix parameter of its `Title()` field when that is `Search()`. A person who cannot list the target gets no `options`, and one whose list shows the title on no record no `search` (a tenant filter or a title hidden on some records keeps it). The OpenAPI parameter carries the same as `x-z0-options`. `Operation.Query` (the fields of the search control of an operation that answers a page, the options of every target there) and `FormField.List`, `MinItems` and `MaxItems` in `Operations`.
 - `WithSearchFold`: an app's fold that gives a text more than 32 times as long as its input (and 32 bytes more) is refused at start.
 

@@ -28,13 +28,22 @@ var uuidShape = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 // identity.token: nothing is stored about the client (no address, no user agent). One liveness for the list and for DELETE: a family is live
 // while any of its tokens is neither revoked nor expired, and a browser session is also dead after its idle time ($3 seconds).
 const (
-	liveToken   = `revoked_at IS NULL AND expires_at > now() AND (kind <> 'browser' OR coalesce(used_at, created_at) > now() - $3::float8 * interval '1 second')` // #nosec G101 -- a SQL condition, not a credential
-	sessionsSQL = `SELECT family::text, min(created_at), coalesce(max(used_at), min(created_at)), min(auth_time), amr,
+	liveToken = `revoked_at IS NULL AND expires_at > now() AND (kind <> 'browser' OR coalesce(used_at, created_at) > now() - $3::float8 * interval '1 second')` // #nosec G101 -- a SQL condition, not a credential
+	// one row for each family: a step-up inside a family gives its later tokens other methods (amr), which would make a row for each set; the
+	// row says the methods of the newest token
+	sessionsSQL = `SELECT t.family::text, min(created_at), coalesce(max(used_at), min(created_at)), min(auth_time),
+		(SELECT n.amr FROM identity.token n WHERE n.family = t.family ORDER BY n.created_at DESC LIMIT 1),
 		max(expires_at) FILTER (WHERE ` + liveToken + `), CASE WHEN bool_or(kind = 'browser') THEN 'browser' ELSE 'login' END
-	FROM identity.token WHERE actor = $1 AND client_id IS NULL AND kind IN ('access', 'refresh', 'browser')
-	GROUP BY family, amr
+	FROM identity.token t WHERE actor = $1 AND client_id IS NULL AND kind IN ('access', 'refresh', 'browser')
+	GROUP BY t.family
 	HAVING bool_or(` + liveToken + `)
 	ORDER BY min(created_at) DESC LIMIT $2`
+	// endOthersSQL ends, in ONE statement, every live session of $1 but the family $2 (the ones sessionsSQL lists), and counts the families.
+	endOthersSQL = `WITH e AS (UPDATE identity.token SET revoked_at = now()
+		WHERE actor = $1 AND client_id IS NULL AND kind IN ('access', 'refresh', 'browser') AND revoked_at IS NULL
+		  AND family IN (SELECT family FROM identity.token WHERE actor = $1 AND client_id IS NULL AND kind IN ('access', 'refresh', 'browser') AND family::text <> $2 AND ` + liveToken + `)
+		RETURNING family) SELECT count(DISTINCT family) FROM e`
+	liveBrowser     = `SELECT EXISTS (SELECT 1 FROM identity.token WHERE actor = $1 AND client_id IS NULL AND kind = 'browser' AND family::text <> $2 AND ` + liveToken + `)`
 	ownsLiveSession = `SELECT EXISTS (SELECT 1 FROM identity.token WHERE family = $1 AND actor = $2 AND client_id IS NULL AND kind IN ('access', 'refresh', 'browser') AND ` + liveToken + `)`
 )
 
@@ -75,12 +84,15 @@ func (m *Module) sessionRoute(w http.ResponseWriter, r *http.Request) bool {
 	case !ok:
 		return false
 	case rest == "":
-		if r.Method != http.MethodGet {
-			w.Header().Set("Allow", "GET")
-			problem(w, http.StatusMethodNotAllowed, "method_not_allowed", "this path takes GET", 0)
-			return true
+		switch r.Method {
+		case http.MethodGet:
+			m.listSessions(w, r)
+		case http.MethodDelete:
+			m.endOtherSessions(w, r)
+		default:
+			w.Header().Set("Allow", "GET, DELETE")
+			problem(w, http.StatusMethodNotAllowed, "method_not_allowed", "this path takes GET or DELETE", 0)
 		}
-		m.listSessions(w, r)
 	case rest[0] == '/' && !strings.Contains(rest[1:], "/"):
 		if r.Method != http.MethodDelete {
 			w.Header().Set("Allow", "DELETE")
@@ -196,6 +208,53 @@ func (m *Module) endSession(w http.ResponseWriter, r *http.Request, id string) {
 	default:
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// endOtherSessions is DELETE {Prefix}/sessions: it ends every live session of the caller but their own (the family of the access token, the one
+// the list marks current) in ONE statement, and answers {"ended": n}, the number of sessions. It ends sessions only, as the list counts them:
+// the pending steps of a login or an enrolment are no session, and neither are keys and consents. It needs a login within reauthWindow (ASVS
+// V7.5.2), as ending one other session does; where the pages' browser sessions exist, ending them is asked of the rows as ending one is.
+func (m *Module) endOtherSessions(w http.ResponseWriter, r *http.Request) {
+	p, tokenID, ok := personCaller(w, r, "sessions")
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	idle := m.prov.browserIdle.Get(ctx)
+	if m.provider() { // a browser session is never the family of an access token, so every one is an other
+		var browser bool
+		if err := m.pool.QueryRow(ctx, liveBrowser, p.Actor, "", idle.Seconds()).Scan(&browser); err != nil {
+			busy(w, "the sessions could not be ended", err)
+			return
+		}
+		if browser && !m.mayEnd(ctx, p) {
+			problem(w, http.StatusForbidden, "forbidden", "the rules of this application do not let you end a browser session", 0)
+			return
+		}
+	}
+	ended, found, stale := 0, false, false
+	err := m.serializable(ctx, false, func(tx pgx.Tx) error {
+		ended, found, stale = 0, false, false
+		current, fresh, ok, e := callerToken(ctx, tx, tokenID, p.Actor)
+		if found = ok; e != nil || !found {
+			return e
+		}
+		if stale = !fresh; stale {
+			return nil
+		}
+		return tx.QueryRow(ctx, endOthersSQL, p.Actor, current, idle.Seconds()).Scan(&ended)
+	})
+	switch {
+	case err != nil:
+		busy(w, "the sessions could not be ended", err)
+	case !found:
+		tokenGone(w)
+	case stale:
+		staleLogin(w, r)
+	default:
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, map[string]any{"ended": ended})
 	}
 }
 
