@@ -65,7 +65,7 @@ func (tx *memTx) Claim(runner, handler string, now time.Time, lease time.Duratio
 	var best *model.Message
 	for _, k := range tx.s.outbox.order {
 		m := tx.s.outbox.rows[k]
-		if m.Handler != handler || m.LastError == model.MatchFailedError {
+		if m.Handler != handler {
 			continue
 		}
 		if m.Status == model.MsgPending && !m.Due.After(now) || m.Status == model.MsgClaimed && !m.ClaimedUntil.After(now) {
@@ -117,7 +117,7 @@ func (tx *memTx) Retry(id, handler, runner string, due time.Time, lastErr string
 	if !ok {
 		return false, err
 	}
-	m.Status, m.Due, m.ClaimedBy, m.ClaimedUntil, m.LastError = model.MsgPending, due, "", time.Time{}, model.HandlerError(lastErr)
+	m.Status, m.Due, m.ClaimedBy, m.ClaimedUntil, m.LastError = model.MsgPending, due, "", time.Time{}, lastErr
 	tx.put(m)
 	return true, nil
 }
@@ -138,7 +138,7 @@ func (tx *memTx) Bury(id, handler, runner, lastErr string) (bool, error) {
 	if !ok {
 		return false, err
 	}
-	m.Status, m.ClaimedBy, m.ClaimedUntil, m.LastError = model.MsgDead, "", time.Time{}, model.HandlerError(lastErr)
+	m.Status, m.ClaimedBy, m.ClaimedUntil, m.LastError = model.MsgDead, "", time.Time{}, lastErr
 	tx.put(m)
 	return true, nil
 }

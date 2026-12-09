@@ -79,7 +79,7 @@ func (w *flowWorld) quiet() {
 	w.t.Helper()
 	eventually(w.t, "the outbox has no row due or claimed", func() bool {
 		var n int
-		err := w.pool.QueryRow(w.t.Context(), `SELECT count(*) FROM z0_outbox WHERE status = 'claimed' OR (status = 'pending' AND due_at <= now() AND last_error IS DISTINCT FROM 'match_failed')`).Scan(&n)
+		err := w.pool.QueryRow(w.t.Context(), `SELECT count(*) FROM z0_outbox WHERE status = 'claimed' OR (status = 'pending' AND due_at <= now())`).Scan(&n)
 		return err == nil && n == 0
 	})
 }

@@ -18,12 +18,8 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-// The operator's author in the ghost fields and in created_by and updated_by: the principal of the command line ([operator]) is the actor, the
-// ghost fields of a client say operator as the kind.
-const (
-	operatorKind  = "operator"
-	operatorActor = "cli"
-)
+// The operator's author in created_by and updated_by: the principal of the command line ([operator]) is the actor.
+const operatorActor = "cli"
 
 const resourceRule = "a resource is an absolute https address with no fragment, of at most 255 bytes, and only a confidential client has one"
 

@@ -47,7 +47,7 @@ const (
 
 // OAuthClient is the resource of the OAuth clients of the provider, the table oauth_clients: who may write one (register it, change its
 // redirect addresses, its scopes, its ceiling) is for the rows of the policy, with the kind and the actor of the requester and the record
-// as it is. The module's Hook fills client_id (random), owner (the requester) and who set the ceiling, trusted and pkce_required, and
+// as it is. The module's Hook fills client_id (random), owner (the requester), and
 // refuses the three values that only the operator gives (trusted, pkce_required false, a person ceiling: z0identity client add and set).
 // The secret is made by the operator (z0identity client add --confidential), kept as a sha256 digest and in no answer; the operator alone also
 // gives the resource and the actor, and rotates the secret. The Hook of a delete ends every live grant of the client through the engine
@@ -70,8 +70,8 @@ func (OAuthClient) Fields() []z0.Field {
 		z0.Enum("kind_ceiling").Values("person", "agent", "service").Default("agent").Filter().Comment("The most a token of this client may be: the kind of a token is the lower of this and the kind of the person's session. person is set by the operator only (z0identity client)."),
 		z0.Enum("token_endpoint_auth_method").Values(authNone, authBasic, authPost).Default(authNone).Comment("How the client proves itself at /token; none needs PKCE."),
 		z0.String("id_token_alg").MaxLen(10).Optional().Comment("The algorithm of the ID tokens issued to the client: RS256 (the default when empty) or another one the module signs with; never none or an HMAC."),
-		z0.Bool("pkce_required").Default(true).Comment("Off only for a conformance client, and only the operator turns it off (z0identity client). Who set it is kept in pkce_set_by_kind and pkce_set_by_actor."),
-		z0.Bool("trusted").Default(false).Comment("Skips the consent PAGE, never the consent question: a first-party client only, and only the operator sets it (z0identity client). Who set it is kept in trusted_set_by_kind and trusted_set_by_actor."),
+		z0.Bool("pkce_required").Default(true).Comment("Off only for a conformance client, and only the operator turns it off (z0identity client)."),
+		z0.Bool("trusted").Default(false).Comment("Skips the consent PAGE, never the consent question: a first-party client only, and only the operator sets it (z0identity client)."),
 		z0.Enum("source").Values(sourceStatic, sourceAPI, sourceDynamic).Default(sourceAPI).Immutable().Comment("How the client was made: static by the operator, api through the API (written by the module, never by the request), dynamic by the client itself. A dynamic client never carries trusted or pkce_required false."),
 		z0.String("secret").MaxLen(200).Secret().Optional().Comment("The sha256 digest of the secret of a confidential client: made by the operator (z0identity client add --confidential), never chosen through the API, never shown."),
 		z0.String("resource").MaxLen(maxResource).Unique().Optional().Comment("The https address of the resource server this confidential client is (RFC 8707): tokens may be issued for it, and the client may ask at /introspect about those tokens only. Set by the operator (z0identity client), never through the API."),
@@ -79,12 +79,6 @@ func (OAuthClient) Fields() []z0.Field {
 		z0.Time("secret_previous_until").Optional().Comment("When the replaced secret stops working."),
 		z0.String("actor").MaxLen(36).Optional().Immutable().Comment("The id of the user a machine acts as: a client with one signs in as itself (client_credentials) and has no redirect address. Set by the operator (z0identity client add --actor), never through the API."),
 		z0.String("owner").MaxLen(255).Optional().Immutable().Filter().Comment("The id of the user who registered the client."),
-		z0.String("ceiling_set_by_kind").MaxLen(10).Optional().Comment("The kind of the requester whose write last set the ceiling."),
-		z0.String("ceiling_set_by_actor").MaxLen(255).Optional().Comment("The actor whose write last set the ceiling."),
-		z0.String("trusted_set_by_kind").MaxLen(10).Optional().Comment("The kind of the requester whose write last set trusted."),
-		z0.String("trusted_set_by_actor").MaxLen(255).Optional().Comment("The actor whose write last set trusted."),
-		z0.String("pkce_set_by_kind").MaxLen(10).Optional().Comment("The kind of the requester whose write last set pkce_required."),
-		z0.String("pkce_set_by_actor").MaxLen(255).Optional().Comment("The actor whose write last set pkce_required."),
 	}
 }
 
@@ -132,20 +126,10 @@ func (o OAuthClient) Hook() z0.Hook {
 		}
 		// Three values widen a client past what any registrant should give it: trusted, pkce_required false and kind_ceiling person. No row of the
 		// policy admits a who for them and no caller of the API sets them: the operator does, with z0identity (the database access they already
-		// hold), which writes the ghost fields as operator. A value already stored may stay while the rest of the client is changed or the value is
-		// lowered. Who set each of the three is kept in its pair of ghost fields, written here and never taken from the request.
-		for _, g := range []struct{ f, kind, actor string }{{"kind_ceiling", "ceiling_set_by_kind", "ceiling_set_by_actor"}, {"trusted", "trusted_set_by_kind", "trusted_set_by_actor"},
-			{"pkce_required", "pkce_set_by_kind", "pkce_set_by_actor"}} {
-			if elevating(g.f, rec[g.f]) && (create || !same(req.Old[g.f], rec[g.f])) && !operated {
-				return z0.FieldError{Field: "/" + g.f, Code: "operator_only", Detail: "this value is set by the operator with z0identity client, never through the API"}
-			}
-			switch {
-			case operated && (create || !same(req.Old[g.f], rec[g.f])):
-				rec[g.kind], rec[g.actor] = operatorKind, req.Actor
-			case create || !same(req.Old[g.f], rec[g.f]):
-				rec[g.kind], rec[g.actor] = string(req.Kind), req.Actor
-			default:
-				rec[g.kind], rec[g.actor] = req.Old[g.kind], req.Old[g.actor]
+		// hold). A value already stored may stay while the rest of the client is changed or the value is lowered.
+		for _, f := range []string{"kind_ceiling", "trusted", "pkce_required"} {
+			if elevating(f, rec[f]) && (create || !same(req.Old[f], rec[f])) && !operated {
+				return z0.FieldError{Field: "/" + f, Code: "operator_only", Detail: "this value is set by the operator with z0identity client, never through the API"}
 			}
 		}
 		if o.declared != nil {

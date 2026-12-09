@@ -33,10 +33,10 @@ func listEnv(inputs []Input) Env {
 		{Name: "size", Type: model.Int, Optional: true},
 	}}
 	return Env{At: at, Inputs: inputs, Slots: map[string]Slot{
-		Subject:              {Fields: fieldsOf(file)},
+		Subject:                {Fields: fieldsOf(file)},
 		ResourceSlot("folder"): {Fields: fieldsOf(folder)},
 		ResourceSlot("link"):   {Fields: fieldsOf(link)},
-		"actor":              {Fields: []Field{{Name: "id", Kind: "string"}}, Rec: map[string]any{"id": "bob"}},
+		"actor":                {Fields: []Field{{Name: "id", Kind: "string"}}, Rec: map[string]any{"id": "bob"}},
 	}}
 }
 

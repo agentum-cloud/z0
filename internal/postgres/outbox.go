@@ -26,11 +26,10 @@ var (
 // outboxInsAll writes all the rows of one write with one statement, the same rows outboxIns writes one by one: the arrays are the columns
 // of the rows in order, a tag list is a JSON array of text (NULL for none).
 var outboxInsAll = insertSelect(model.OutboxTable, map[string]string{"id": "m.id::uuid", "handler": "m.handler", "resource": "m.resource", "record_id": "m.record_id::uuid",
-	"op": "m.op", "version": "m.version", "actor": "m.actor", "created_at": "m.at", "status": "m.status", "attempts": "0", "due_at": "m.at", "action": "m.action",
-	"request_id": "m.request_id", "tags": "CASE WHEN m.tags IS NULL THEN NULL ELSE ARRAY(SELECT jsonb_array_elements_text(m.tags::jsonb)) END", "internal_by": "m.internal_by",
-	"last_error": "m.last_error"},
-	`unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::bigint[], $7::text[], $8::timestamptz[], $9::text[], $10::text[], $11::text[], $12::text[], $13::text[], $14::text[])
-	AS m(id, handler, resource, record_id, op, version, actor, at, action, request_id, tags, internal_by, status, last_error)`)
+	"op": "m.op", "version": "m.version", "actor": "m.actor", "created_at": "m.at", "status": "'pending'", "attempts": "0", "due_at": "m.at", "action": "m.action",
+	"request_id": "m.request_id", "tags": "CASE WHEN m.tags IS NULL THEN NULL ELSE ARRAY(SELECT jsonb_array_elements_text(m.tags::jsonb)) END", "internal_by": "m.internal_by"},
+	`unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::bigint[], $7::text[], $8::timestamptz[], $9::text[], $10::text[], $11::text[], $12::text[])
+	AS m(id, handler, resource, record_id, op, version, actor, at, action, request_id, tags, internal_by)`)
 
 func scanMessage(row pgx.Row) (model.Message, error) {
 	var (
@@ -104,13 +103,8 @@ func (tx *pgTx) EnqueueAll(ms []model.Message) error {
 		versions                            = make([]int64, n)
 		ats                                 = make([]time.Time, n)
 		actors, actions, rids, tags, ibs    = make([]*string, n), make([]*string, n), make([]*string, n), make([]*string, n), make([]*string, n)
-		statuses, lerrs                     = make([]string, n), make([]*string, n)
 	)
 	for i, m := range ms {
-		statuses[i], lerrs[i] = model.MsgPending, nullable(m.LastError)
-		if m.Status == model.MsgDead { // a row born dead (z0.Wrote: the Match of its handler failed); every other row is written pending
-			statuses[i] = model.MsgDead
-		}
 		if err := model.CheckTags(m.Tags); err != nil {
 			return err
 		}
@@ -124,7 +118,7 @@ func (tx *pgTx) EnqueueAll(ms []model.Message) error {
 			tags[i] = nullable(string(b))
 		}
 	}
-	_, err := tx.q.Exec(tx.ctx, outboxInsAll, ids, handlers, resources, recs, ops, versions, actors, ats, actions, rids, tags, ibs, statuses, lerrs)
+	_, err := tx.q.Exec(tx.ctx, outboxInsAll, ids, handlers, resources, recs, ops, versions, actors, ats, actions, rids, tags, ibs)
 	return err
 }
 
@@ -133,8 +127,7 @@ func (tx *pgTx) EnqueueAll(ms []model.Message) error {
 var claimSQL = `UPDATE ` + outboxName + ` SET status = 'claimed', claimed_by = $1, claimed_until = $2, attempts = attempts + 1
 	WHERE (id, handler) = (SELECT id, handler FROM ` + outboxName + `
 		WHERE handler = $4 AND ((status = 'pending' AND due_at <= $3) OR (status = 'claimed' AND claimed_until <= $3))
-			AND last_error IS DISTINCT FROM '` + model.MatchFailedError + `'
-		ORDER BY due_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
+			ORDER BY due_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
 	RETURNING ` + outboxSel
 
 // Claim takes one row of handler in one indexed statement (the index of the rows still to deliver, ordered by due time): FOR
@@ -174,7 +167,7 @@ func (tx *pgTx) Done(id, handler, _ string) (bool, error) {
 }
 
 func (tx *pgTx) Retry(id, handler, runner string, due time.Time, lastErr string) (bool, error) {
-	return tx.finish(`status = 'pending', due_at = $1, last_error = $2`, id, handler, runner, due, model.HandlerError(lastErr))
+	return tx.finish(`status = 'pending', due_at = $1, last_error = $2`, id, handler, runner, due, lastErr)
 }
 
 // Wait gives the attempt of the claim back: the handler asked to be called again at due, which is no failure.
@@ -183,7 +176,7 @@ func (tx *pgTx) Wait(id, handler, runner string, due time.Time) (bool, error) {
 }
 
 func (tx *pgTx) Bury(id, handler, runner, lastErr string) (bool, error) {
-	return tx.finish(`status = 'dead', last_error = $1`, id, handler, runner, model.HandlerError(lastErr))
+	return tx.finish(`status = 'dead', last_error = $1`, id, handler, runner, lastErr)
 }
 
 func (tx *pgTx) Message(id, handler string) (model.Message, bool, error) {

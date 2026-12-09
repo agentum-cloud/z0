@@ -124,12 +124,6 @@ CREATE TABLE "oauth_clients" (
   "secret_previous_until" timestamptz NULL,
   "actor" text NULL,
   "owner" text NULL,
-  "ceiling_set_by_kind" text NULL,
-  "ceiling_set_by_actor" text NULL,
-  "trusted_set_by_kind" text NULL,
-  "trusted_set_by_actor" text NULL,
-  "pkce_set_by_kind" text NULL,
-  "pkce_set_by_actor" text NULL,
   PRIMARY KEY ("id")
 );
 

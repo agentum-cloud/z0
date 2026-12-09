@@ -110,9 +110,6 @@ func checkVersionTable(cat App, parent, rec map[string]any) (DecisionTable, erro
 	return CheckDecisionTable(cat, Str(parent, "resource"), raw)
 }
 
-// activationStep says whether req is a write the activation of a version makes of itself ([versionlife.ActivationStep]).
-func activationStep(req model.Request) bool { return versionlife.ActivationStep(req) }
-
 // approvalHook compares record_version with the version of the record approved, in the transaction of the approval: an approval of
 // anything else is refused as stale (409). The resource is Immutable, so a create and a delete (the withdrawal,
 // which it lets pass) are the writes it sees; one actor approves one content once by the unique index of the resource (a count of

@@ -179,82 +179,10 @@ func TestRowsOfTheFirstReleaseBehaveAsDocumented(t *testing.T) {
 	}
 }
 
-// A row born dead with last_error match_failed (z0.Wrote: the Match of its handler failed) is an alarm for the operator, never a message: the
-// Match is the handler's filter, so delivering the row would deliver an event the filter never approved. The "run all the dead rows again" SQL of
-// docs/outbox.md (the line is read from the page and run) leaves it dead, and a claim never takes it even when something else (a hand-made UPDATE
-// of that one row) has set it pending. An ordinary dead row runs again as before.
-func TestAMatchFailedRowIsNeverDeliverable(t *testing.T) {
+// The "run all the dead rows again" SQL of docs/outbox.md (the line is read from the page and run) makes a buried row pending, and the claim takes it.
+func TestTheRequeueSQLOfTheOutboxPageRunsABuriedRowAgain(t *testing.T) {
 	s := newStore(t, storetest.Resources()).(*postgres.Store)
-	at := time.Now().UTC().Add(-time.Hour)
-	row := func(status, lastError string) model.Message {
-		return model.Message{Handler: "h", Status: status, LastError: lastError, Event: model.Event{ID: model.NewID(), Resource: "order", RecordID: model.NewID(), Op: model.OpCreate, Version: 1, At: at}}
-	}
-	failed, boom := row(model.MsgDead, "match_failed"), row(model.MsgDead, "boom")
-	if err := s.Do(t.Context(), func(tx model.Tx) error {
-		return tx.(interface{ EnqueueAll([]model.Message) error }).EnqueueAll([]model.Message{failed, boom})
-	}); err != nil {
-		t.Fatal(err)
-	}
-	// claim asks an hour ahead: the now() of the database in the requeue may be ahead of this clock
-	claim := func() (m model.Message, ok bool) {
-		t.Helper()
-		if err := s.Do(t.Context(), func(tx model.Tx) (err error) {
-			m, ok, err = tx.Claim("r1", "h", time.Now().Add(time.Hour), time.Minute)
-			return err
-		}); err != nil {
-			t.Fatal(err)
-		}
-		return m, ok
-	}
-	status := func(id string) (st string) {
-		t.Helper()
-		if err := s.View(t.Context(), func(tx model.Tx) error {
-			m, ok, err := tx.Message(id, "h")
-			st = m.Status
-			if !ok {
-				t.Fatalf("no row %s: %v", id, err)
-			}
-			return err
-		}); err != nil {
-			t.Fatal(err)
-		}
-		return st
-	}
-	if m, ok := claim(); ok {
-		t.Fatalf("a dead row was claimed: %+v", m)
-	}
-	all, err := os.ReadFile("testdata/requeue-dead.sql") // the line of docs/outbox.md that runs every dead row again (internal/repo checks it is there)
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = s.RunForTest(t.Context(), func(tx pgx.Tx) error { _, err := tx.Exec(t.Context(), string(all)); return err })
-	if err != nil {
-		t.Fatal(err)
-	}
-	if m, ok := claim(); !ok || m.ID != boom.ID {
-		t.Fatalf("the claim after the requeue took %v %+v, want the ordinary dead row", ok, m)
-	}
-	if st := status(failed.ID); st != model.MsgDead {
-		t.Errorf("the page's requeue of every dead row made the match_failed row %s", st)
-	}
-	// whatever sets it pending (a hand-made UPDATE of that row), the claim leaves it
-	err = s.RunForTest(t.Context(), func(tx pgx.Tx) error {
-		_, err := tx.Exec(t.Context(), `UPDATE z0_outbox SET status = 'pending', attempts = 0, due_at = now() WHERE id = $1`, failed.ID)
-		return err
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if m, ok := claim(); ok {
-		t.Fatalf("a pending match_failed row was claimed: %+v", m)
-	}
-}
-
-// A handler whose error reads exactly match_failed must not make its own row undeliverable: Retry and Bury keep the text with a prefix, so only
-// z0.Wrote writes the sentinel. The row stays claimable after the retry, and the page's requeue of dead rows runs it again after the burial.
-func TestAHandlerErrorNamedMatchFailedIsNotTheSentinel(t *testing.T) {
-	s := newStore(t, storetest.Resources()).(*postgres.Store)
-	now := time.Now().UTC().Add(time.Hour) // ahead of the clock of the database, as in the test above
+	now := time.Now().UTC().Add(time.Hour) // ahead of the clock of the database: its now() in the requeue may be ahead of this clock
 	m := model.Message{Handler: "h", Event: model.Event{ID: model.NewID(), Resource: "order", RecordID: model.NewID(), Op: model.OpCreate, Version: 1, At: now.Add(-2 * time.Hour)}}
 	if err := s.Do(t.Context(), func(tx model.Tx) error { return tx.Enqueue(m) }); err != nil {
 		t.Fatal(err)
@@ -282,17 +210,9 @@ func TestAHandlerErrorNamedMatchFailedIsNotTheSentinel(t *testing.T) {
 		}
 		return got
 	}
-	const want = "handler: " + model.MatchFailedError
-	step(func(tx model.Tx) (bool, error) {
-		return tx.Retry(m.ID, "h", "r1", now.Add(time.Second), model.MatchFailedError)
-	})
-	if got := last(); got.Status != model.MsgPending || got.LastError != want {
-		t.Fatalf("after the retry: %+v, want pending with last_error %q", got, want)
-	}
-	now = now.Add(time.Hour) // past the retry's due time: the claim of step takes the row again, so it is claimable
-	step(func(tx model.Tx) (bool, error) { return tx.Bury(m.ID, "h", "r1", model.MatchFailedError) })
-	if got := last(); got.Status != model.MsgDead || got.LastError != want {
-		t.Fatalf("after the burial: %+v, want dead with last_error %q", got, want)
+	step(func(tx model.Tx) (bool, error) { return tx.Bury(m.ID, "h", "r1", "boom") })
+	if got := last(); got.Status != model.MsgDead || got.LastError != "boom" {
+		t.Fatalf("after the burial: %+v, want dead with last_error boom", got)
 	}
 	all, err := os.ReadFile("testdata/requeue-dead.sql")
 	if err != nil {
@@ -302,7 +222,7 @@ func TestAHandlerErrorNamedMatchFailedIsNotTheSentinel(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := last(); got.Status != model.MsgPending {
-		t.Errorf("the page's requeue left the buried row %s: a handler error must not be the sentinel", got.Status)
+		t.Errorf("the page's requeue left the buried row %s", got.Status)
 	}
 }
 

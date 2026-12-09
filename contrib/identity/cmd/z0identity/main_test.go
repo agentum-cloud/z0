@@ -150,7 +150,7 @@ func TestTheCommandsRunOnADatabase(t *testing.T) {
 	}
 	var trusted, pkce bool
 	var by string
-	if err := db.QueryRow(ctx, `SELECT trusted, pkce_required, trusted_set_by_kind FROM oauth_clients WHERE client_id = $1`, f[2]).Scan(&trusted, &pkce, &by); err != nil || !trusted || pkce || by != "operator" {
+	if err := db.QueryRow(ctx, `SELECT trusted, pkce_required, kind_ceiling FROM oauth_clients WHERE client_id = $1`, f[2]).Scan(&trusted, &pkce, &by); err != nil || !trusted || pkce || by != "person" {
 		t.Errorf("the client row: %v %v %v %v", trusted, pkce, by, err)
 	}
 	step([]string{"client", "set", "--id", f[2], "--trusted=false", "--ceiling", "agent"}, "", 0)

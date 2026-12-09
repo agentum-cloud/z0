@@ -720,22 +720,21 @@ func TestTheBrowserSession_Cookie_Fixation_AndTheCSRFOfTheLogin(t *testing.T) {
 	}
 }
 
-func TestAllowsAreRead_TheHookWritesWhoSetTheFields(t *testing.T) {
+func TestAllowsAreRead_TheHookFillsTheClient(t *testing.T) {
 	t.Parallel()
 	hook := OAuthClient{}.Hook()
 	ctx := context.Background()
 	rec := func() map[string]any {
-		return map[string]any{"redirect_uris": []any{cb}, "kind_ceiling": "agent", "token_endpoint_auth_method": authNone, "pkce_required": true, "trusted": false, "source": sourceStatic,
-			"trusted_set_by_kind": "person", "trusted_set_by_actor": "forged", "pkce_set_by_actor": "forged"}
+		return map[string]any{"redirect_uris": []any{cb}, "kind_ceiling": "agent", "token_endpoint_auth_method": authNone, "pkce_required": true, "trusted": false, "source": sourceStatic}
 	}
 	r := rec()
 	if err := hook(ctx, z0.Request{Op: z0.OpCreate, Kind: z0.KindAgent, Actor: "bob"}, r); err != nil {
 		t.Fatal(err)
 	}
-	if r["trusted_set_by_actor"] != "bob" || r["trusted_set_by_kind"] != "agent" || r["pkce_set_by_actor"] != "bob" || r["ceiling_set_by_actor"] != "bob" || r["owner"] != "bob" || r["client_id"] == "" {
+	if r["owner"] != "bob" || r["client_id"] == "" {
 		t.Errorf("create: %v", r)
 	}
-	// an update that changes nothing keeps who set each; one that changes trusted records the requester
+	// an update that changes nothing passes; one that lowers the ceiling passes
 	old := map[string]any{}
 	for k, v := range r {
 		old[k] = v
@@ -745,16 +744,15 @@ func TestAllowsAreRead_TheHookWritesWhoSetTheFields(t *testing.T) {
 		n[k] = v
 	}
 	n["name"] = "renamed"
-	n["trusted_set_by_actor"] = "forged again"
-	if err := hook(ctx, z0.Request{Op: z0.OpUpdate, Kind: z0.KindPerson, Actor: "ann", Old: old}, n); err != nil || n["trusted_set_by_actor"] != "bob" {
-		t.Errorf("an update that leaves trusted alone: %v %v", err, n["trusted_set_by_actor"])
+	if err := hook(ctx, z0.Request{Op: z0.OpUpdate, Kind: z0.KindPerson, Actor: "ann", Old: old}, n); err != nil {
+		t.Errorf("an update that leaves trusted alone: %v", err)
 	}
 	n["pkce_required"] = true
 	n["trusted"] = false
 	old["kind_ceiling"] = "service"
 	n["kind_ceiling"] = "agent"
-	if err := hook(ctx, z0.Request{Op: z0.OpUpdate, Kind: z0.KindPerson, Actor: "ann", Old: old}, n); err != nil || n["ceiling_set_by_actor"] != "ann" || n["ceiling_set_by_kind"] != "person" || n["pkce_set_by_actor"] != "bob" {
-		t.Errorf("a ceiling lowered: %v %v", err, n)
+	if err := hook(ctx, z0.Request{Op: z0.OpUpdate, Kind: z0.KindPerson, Actor: "ann", Old: old}, n); err != nil {
+		t.Errorf("a ceiling lowered: %v", err)
 	}
 	// client_id and owner do not change
 	n2 := map[string]any{}

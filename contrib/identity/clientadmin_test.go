@@ -77,8 +77,8 @@ func TestAClientAuthMethodDoesNotFlip(t *testing.T) {
 	}
 }
 
-// TestTheOperatorSetsTheElevatingValuesAndTheGhostsSayOperator uses AddClient and SetClient, the code of z0identity client.
-func TestTheOperatorSetsTheElevatingValuesAndTheGhostsSayOperator(t *testing.T) {
+// TestTheOperatorSetsTheElevatingValues uses AddClient and SetClient, the code of z0identity client.
+func TestTheOperatorSetsTheElevatingValues(t *testing.T) {
 	t.Parallel()
 	pool := newDB(t, nil)
 	operatorOnly(t, pool)
@@ -91,25 +91,26 @@ func TestTheOperatorSetsTheElevatingValuesAndTheGhostsSayOperator(t *testing.T) 
 	if err != nil || !found || !c.trusted || c.pkce || c.ceiling != "person" || !c.secretOK(secret) || c.secretOK("other") {
 		t.Fatalf("the client as read: %+v %v %v", c, found, err)
 	}
-	var stored, tk, ta, pk, pa, ck, ca, by string
-	if err := pool.QueryRow(ctx, `SELECT secret, trusted_set_by_kind, trusted_set_by_actor, pkce_set_by_kind, pkce_set_by_actor, ceiling_set_by_kind, ceiling_set_by_actor, created_by FROM oauth_clients WHERE client_id = $1`, id).
-		Scan(&stored, &tk, &ta, &pk, &pa, &ck, &ca, &by); err != nil {
+	var stored, by string
+	if err := pool.QueryRow(ctx, `SELECT secret, created_by FROM oauth_clients WHERE client_id = $1`, id).Scan(&stored, &by); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(stored, secret) || tk != "operator" || ta != "cli" || pk != "operator" || pa != "cli" || ck != "operator" || ca != "cli" || by != "cli" {
-		t.Errorf("ghosts: %q %s %s %s %s %s %s %s", stored, tk, ta, pk, pa, ck, ca, by)
+	if strings.Contains(stored, secret) || by != "cli" {
+		t.Errorf("secret and author: %q %s", stored, by)
 	}
-	// a client of the API: a change of one value leaves the ghosts of the others
-	exec(t, pool, `UPDATE oauth_clients SET trusted_set_by_kind = 'person', trusted_set_by_actor = 'ann', trusted = false WHERE client_id = $1`, id)
+	// a change of the operator's: trusted turned on again and the ceiling lowered
+	exec(t, pool, `UPDATE oauth_clients SET trusted = false WHERE client_id = $1`, id)
 	yes, agent := true, "agent"
 	if err := SetClient(ctx, pool, id, ClientChange{Trusted: &yes, Ceiling: &agent}); err != nil {
 		t.Fatal(err)
 	}
-	if err := pool.QueryRow(ctx, `SELECT trusted_set_by_kind, trusted_set_by_actor, pkce_set_by_actor, ceiling_set_by_kind, kind_ceiling FROM oauth_clients WHERE client_id = $1`, id).Scan(&tk, &ta, &pa, &ck, &by); err != nil {
+	var trusted bool
+	var ceiling string
+	if err := pool.QueryRow(ctx, `SELECT trusted, kind_ceiling FROM oauth_clients WHERE client_id = $1`, id).Scan(&trusted, &ceiling); err != nil {
 		t.Fatal(err)
 	}
-	if tk != "operator" || ta != "cli" || pa != "cli" || ck != "operator" || by != "agent" {
-		t.Errorf("after set: %s %s %s %s %s", tk, ta, pa, ck, by)
+	if !trusted || ceiling != "agent" {
+		t.Errorf("after set: %v %s", trusted, ceiling)
 	}
 	// a dynamic client, an unknown one, a bad ceiling and a bad redirect
 	exec(t, pool, `UPDATE oauth_clients SET source = 'dynamic' WHERE client_id = $1`, id)

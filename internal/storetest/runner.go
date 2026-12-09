@@ -88,7 +88,7 @@ func apiOver(t *testing.T, s model.Store, only ...string) http.Handler {
 // emissionOfTheOps: create, update, patch, delete and restore of one record are five messages, each of the write that made
 // it, written pending with no data of the record; a restore of a live record writes nothing and so is no message.
 func emissionOfTheOps(t *testing.T, s model.Store) {
-	h, p := apiOver(t, s),&probe{t: t, s: s, seen: map[string]bool{}}
+	h, p := apiOver(t, s), &probe{t: t, s: s, seen: map[string]bool{}}
 	id := mustCreate(t, h, "orders", `{"number":"A","total":1}`).rec["id"].(string)
 	steps := []struct{ method, path, body, op string }{
 		{"PUT", "", `{"number":"B"}`, "update"}, {"PATCH", "", `{"total":2}`, "patch"}, {"DELETE", "", "", "delete"}, {"POST", "/restore", "", "restore"},
@@ -120,7 +120,7 @@ func emissionOfTheOps(t *testing.T, s model.Store) {
 // emissionNone: a refused write (a missing version, a clash, a missing record), a batch that fails at its last operation and a
 // replay of a request with the same Idempotency-Key write no message; a batch of three writes three, a replayed key one.
 func emissionNone(t *testing.T, s model.Store) {
-	h, p := apiOver(t, s),&probe{t: t, s: s, seen: map[string]bool{}}
+	h, p := apiOver(t, s), &probe{t: t, s: s, seen: map[string]bool{}}
 	id := mustCreate(t, h, "orders", `{"number":"A"}`).rec["id"].(string)
 	p.fresh()
 	prod := `{"name":"x","price":1,"listed_at":"2026-11-01T08:00:00Z","sku":"A"}`
@@ -164,7 +164,7 @@ func emissionNone(t *testing.T, s model.Store) {
 // emissionSet: with the outbox on for the order resource only, a write of an order leaves its message and a write of a product, in one
 // batch with it or alone, leaves none, whatever the op.
 func emissionSet(t *testing.T, s model.Store) {
-	h, p := apiOver(t, s, "order"),&probe{t: t, s: s, seen: map[string]bool{}}
+	h, p := apiOver(t, s, "order"), &probe{t: t, s: s, seen: map[string]bool{}}
 	prod := `{"name":"x","price":1,"listed_at":"2026-11-01T08:00:00Z","sku":"A"}`
 	pid := mustCreate(t, h, "products", prod).rec["id"].(string)
 	for _, r := range []reply{
