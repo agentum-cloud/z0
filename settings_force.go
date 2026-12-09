@@ -54,7 +54,7 @@ func settingsCommand(ctx context.Context, args []string, getenv func(string) str
 	}
 	rs, err := resources(schemas)
 	if err == nil {
-		rs, err = c.check(rs)
+		err = c.check(rs)
 	}
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "z0:", err)

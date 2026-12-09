@@ -24,8 +24,7 @@ import (
 // Unstored() bool that returns true declares a resource with no table, no route, no OpenAPI path and no /mcp reach, asked only through
 // [Allowed] and judged by its permission table (none in force: closed), a method Immutable() bool that returns true declares a
 // resource whose records never change once created: they may be deleted, never updated, patched or restored (no such route, OpenAPI
-// path or /mcp reach: a request answers 405), a method Global() bool that returns true makes the resource belong to no partition of an
-// app that gives [WithPartitioning] (a currency, a user; every other resource is partitioned), and
+// path or /mcp reach: a request answers 405), and
 // a method Moves() []Move names the steps of its Enum fields (see [Move]).
 //
 //	type Order struct{ z0.Schema }
@@ -248,12 +247,6 @@ func resourceOf(s Interface) (model.Resource, where, error) {
 	if p, ok := v.(interface{ partials() []model.Partial }); ok { // unexported: only a core schema has them
 		r.Partials = p.partials()
 	}
-	if g, ok := v.(interface{ Global() bool }); ok && g.Global() {
-		r.Partition = model.Partition{Kind: model.PartitionGlobal}
-	}
-	if p, ok := v.(interface{ partition() model.Partition }); ok { // unexported: only a core schema has it, and it wins
-		r.Partition = p.partition()
-	}
 	return r, w, errors.Join(errs...)
 }
 
@@ -308,7 +301,6 @@ var optionalMethods = []struct {
 	{"Moves", "Moves() []z0.Move", hasMethod[interface{ Moves() []Move }]},
 	{"Hook", "Hook() z0.Hook", hasMethod[interface{ Hook() Hook }]},
 	{"Indexes", "Indexes() []z0.Index", hasMethod[interface{ Indexes() []Index }]},
-	{"Global", "Global() bool", hasMethod[interface{ Global() bool }]},
 }
 
 func hasMethod[T any](v any) bool { _, ok := v.(T); return ok }

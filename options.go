@@ -63,8 +63,6 @@ type config struct {
 
 	searchFold func(string) string // WithSearchFold; nil is Unicode's
 
-	partitioning *partitioning // WithPartitioning; nil when the app does not partition
-
 	// spy is told of each request a rule is asked, before it answers: set only by the tests (withSpy, export_test.go)
 	spy func(context.Context, model.Request)
 }
@@ -422,16 +420,7 @@ func InMemory() Option { return func(c *config) { c.memory = true } }
 
 // check is every fault of the options that needs no environment and no store, in the order they are told: the one place that
 // refuses a wrong option, for every command that takes them (serve, mcp, ddl, migrate) and for [New]. A fault is a setup error (exit 2).
-// It returns the resources the start serves: rs itself, or, for an app that partitions, rs with the partition column added to each
-// partitioned resource ([model.AddPartitionEdges], run first so every later check, the migration, the documents and the judge read one
-// list). Every caller uses the returned list and never rs.
-func (c config) check(rs []model.Resource) ([]model.Resource, error) {
-	if ent := c.partitionEntitlement(); ent != nil { // the partition column, before anything reads the resources
-		rs = model.AddPartitionEdges(rs, ent)
-		if err := model.ValidateAll(rs); err != nil { // the input was valid: the fault is what the column added
-			return nil, wrongSetup(err)
-		}
-	}
+func (c config) check(rs []model.Resource) error {
 	faults := []func() error{
 		c.authErr,
 		c.scopesErr,
@@ -458,7 +447,6 @@ func (c config) check(rs []model.Resource) ([]model.Resource, error) {
 		func() error { return c.moduleFault(rs) },
 		c.settingsFault,
 		func() error { return c.settingsResFault(rs) },
-		func() error { return c.partitionFault(rs) },
 		func() error { // a handler names a resource of the app: the tables of the outbox are built from them
 			if len(c.handlers) == 0 {
 				return nil
@@ -475,8 +463,8 @@ func (c config) check(rs []model.Resource) ([]model.Resource, error) {
 	}
 	for _, f := range faults {
 		if err := f(); err != nil {
-			return nil, wrongSetup(err)
+			return wrongSetup(err)
 		}
 	}
-	return rs, nil
+	return nil
 }

@@ -142,12 +142,8 @@ func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string
 // Only HTTP adds what is of a listener: the Host check, the authentication of a token, the public paths outside the chain, the
 // request id; stdio adds its own actor in front. The caller closes the App.
 func assemble(ctx context.Context, rs []model.Resource, getenv func(string) string, stderr io.Writer, c config) (*App, error) {
-	rs, err := c.check(rs)
-	if err != nil {
+	if err := c.check(rs); err != nil {
 		return nil, err
-	}
-	for _, w := range model.PartitionWarnings(rs, c.partitionEntitlement()) {
-		_, _ = io.WriteString(stderr, "z0: warning: "+w+"\n")
 	}
 	if !c.decisions.Tables { // no tables wired: every resource is closed
 		closedNote(plurals(rs), stderr)

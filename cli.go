@@ -84,8 +84,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 	}
 	if cmd == "ddl" {
 		c := newConfig(opts)
-		rs, err := c.check(rs)
-		if err != nil {
+		if err := c.check(rs); err != nil {
 			_, _ = fmt.Fprintln(stderr, "z0:", err)
 			return exitCode(err)
 		}
@@ -357,8 +356,7 @@ func migrateCommand(ctx context.Context, args []string, getenv func(string) stri
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
 	}
-	rs, err = c.check(rs)
-	if err != nil {
+	if err := c.check(rs); err != nil {
 		_, _ = fmt.Fprintln(stderr, "z0:", err)
 		return exitCode(err)
 	}
@@ -452,7 +450,7 @@ func initCommand(ctx context.Context, args []string, getenv func(string) string,
 	who := strings.TrimSpace(*owner)
 	rs, err := resources(schemas)
 	if err == nil {
-		rs, err = c.check(rs)
+		err = c.check(rs)
 	}
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "z0:", err)
