@@ -255,7 +255,7 @@ A resource with no table is closed, so a signed-in user never reaches an open re
 
 ## A table that lets a request with no user in
 
-Before `serve` binds a port it asks the table of every resource, once, in one read-only transaction, whether a request with no user (`Request{Actor: ""}`, not a visitor) may do anything: each operation and each move. The app is open when some table says yes, and the start decides:
+Before `serve` binds a port it asks the table of every resource, once, in one read-only transaction, whether a request with no user (`Request{Actor: ""}`, not a visitor) may do anything: each operation and each action. The app is open when some table says yes, and the start decides:
 
 - open and the address is not loopback (`localhost`, `127.0.0.0/8`, `::1`; no name is looked up): exit 2 and nothing is bound;
 - open on loopback: one warning;

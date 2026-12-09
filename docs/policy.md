@@ -560,7 +560,7 @@ The kind of the caller is never NULL: a request with no kind reads as `unknown`.
 A module is code of the app that writes core's resources as itself (`z0.Do(ctx, z0.AsHandler(m), ...)`, [outbox.md](outbox.md) "A module's own writes"), and it has only the authority the rows give it, as a handler has. Its request has no actor, the kind `unknown`, `$request.internal` true and `$request.handler` the name the module was registered under, so a row that admits it names the handler and never the kind: a row on `$request.kind eq service` does not admit it, and a table that has no row for it refuses it. The app registers it with `z0.WithHandler(z0.Handler{Name: name, Needs: needs})`, which lists in `Need{Resource, Op}` each write the module makes (Op is a write operation, or the name of an action of the resource, which a row asks by that name: `Need{"invoice", "approve"}`; a name that is neither is refused at assembly); the start of the app (`New`, `Run`) asks the table in force of each Need and refuses to run, naming every one with no row, for example:
 
 ```text
-the module "ledger" has no row: no row of the table of invoice admits it to create; write one for $request.handler = "ledger"
+the handler "ledger" has no row: no row of the table of invoice admits it to create; write one for $request.handler = "ledger"
 ```
 
 The row that fixes it, for a module `ledger` that creates and updates `invoice`:

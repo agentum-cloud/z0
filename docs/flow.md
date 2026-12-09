@@ -22,7 +22,7 @@ person; a run can be paused, resumed, retried, terminated and compensated.
 
 Like every resource they are **closed** until a permission table opens them. The first tables of an app that has owners
 ([policy.md](policy.md), "The first policy") open them: an owner reads, authors and activates flows and versions, starts a run by hand and reads
-runs, steps and waits; nobody writes a step or a wait, and **no row opens a move of a run**: who may `pause`, `resume`, `retry`, `terminate` or
+runs, steps and waits; nobody writes a step or a wait, and **no row opens an action of a run**: who may `pause`, `resume`, `retry`, `terminate` or
 `compensate` a run is a row an app adds to the table of `flow_runs` ("Who may move a run" below). The same tables let
 the engine's own requests through (`$request.internal` with `$request.handler` `z0_flow`), which are its bookkeeping. An app that was started
 before these tables existed has the five closed until it writes them (`policy force-activate -reason TEXT seed` puts the first tables back, the flow
@@ -178,7 +178,7 @@ effect is made once. A refused call is an incident, with the steps already done 
   the count of retries plus one, and every row the engine makes for the run carries it.
 - **`terminate`** (from `running`, `paused`, `incident`) ends the run, `terminated`, and undoes nothing. A wait of the run that is still waiting becomes
   `cancelled` in the same transaction, so an approval that comes later wakes nothing. Who may do either is a row of `flow_runs`; the cancel of
-  the wait is a step of the move and is judged as it, not by a row of `flow_waits`.
+  the wait is a step of the action and is judged as it, not by a row of `flow_waits`.
 - **The run's token.** Every call a run makes carries the id of its run and the kind of its key: `forward` for a step, with its key
   `run:step:try`, and `undo` for the undo of a step, with its key `run:step:undo:try`. The write of the operation it calls reads the row of the run
   `FOR SHARE` in its own transaction and takes effect only while the run is `running` (a forward key; also while it is `compensating` and has no
@@ -194,9 +194,9 @@ effect is made once. A refused call is an incident, with the steps already done 
 
 - **`pause`** (from `running` only) stops a run where it is: the driver sends nothing and settles nothing for a paused run, and no row of a step
   is made. **`resume`** (from `paused` only) drives it on from the rows: one outbox row, and the step the run was at is done as if the run had
-  never stopped. A move from a state the move does not take is a 422 `hook_refused` whose fault names the state ("a run that is running cannot
+  never stopped. A move from a state the action does not take is a 422 `hook_refused` whose fault names the state ("a run that is running cannot
   be resumed"), after the table has been asked: a caller no row admits learns nothing of the run's state.
-- The rows that open `pause` and `resume` are "Who may move a run" below. The Hook of a move writes `paused_at` (the database's time of the pause,
+- The rows that open `pause` and `resume` are "Who may move a run" below. The Hook of an action writes `paused_at` (the database's time of the pause,
   cleared by `resume` and by any move that leaves `paused`).
 - **A pause keeps the stored end of a wait**, of either kind: a long pause can settle `timeout` at resume, and `retry` then waits again with
   a new deadline. Nothing freezes.
@@ -207,13 +207,13 @@ effect is made once. A refused call is an incident, with the steps already done 
 
 ## Who may move a run
 
-No table opens a move until an app adds the rows, and the seed opens none. Each of `pause`, `resume`, `retry`, `terminate` and `compensate` is a
-row of the table of `flow_runs` that names the move in `$request.action`; for a token, the scope is `flow_runs:<move>`. **A move needs a `patch`
+No table opens an action until an app adds the rows, and the seed opens none. Each of `pause`, `resume`, `retry`, `terminate` and `compensate` is a
+row of the table of `flow_runs` that names the action in `$request.action`; for a token, the scope is `flow_runs:<move>`. **A move needs a `patch`
 row as well**, and `flow_runs:update` for a token, whenever its Hook writes more than the status: `pause` and `resume` write `paused_at`, `retry` and
 `compensate` the run's `try` (`compensate` also the mark that it compensates), and any move that leaves `paused` clears `paused_at`. A write that is a
-move and edits another field asks the table twice, as the move and as a patch ([policy.md](policy.md)); name both. The
+move and edits another field asks the table twice, as the action and as a patch ([policy.md](policy.md)); name both. The
 `patch` row opens no field: with it a person still cannot change `status`, `try`, `plan`, `planned`, `undoing` or `paused_at` directly (only the
-engine writes them), and a body sent with a move is ignored. The table is asked first, so a caller no row admits learns nothing of the run's
+engine writes them), and a body sent with an action is ignored. The table is asked first, so a caller no row admits learns nothing of the run's
 state: the same 403 (or the 404 of a run it may not read) whatever the state.
 
 ```json
@@ -242,14 +242,14 @@ operation the undo calls that names the flow's id, since the undo is a call of t
   The plan is refused (a fault `step_unknown`) while such a step is left. A step whose outcome stayed unknown past the window its key is remembered
   in (`outcome_unknown`) may have an effect that nothing can find: it is never left out of a plan, so the plan is refused (a fault `outcome_unknown`)
   and the run stays an `incident`; `terminate` ends it, and a person looks at the target.
-- **Each undo** is a row of `flow_steps` of the node `undo:<step>` and is sent under `run:step:undo:try`, `try` being the run's (the move
+- **Each undo** is a row of `flow_steps` of the node `undo:<step>` and is sent under `run:step:undo:try`, `try` being the run's (the action
   adds one). The step's own row becomes `compensated` when its undo is completed.
 - **A refused undo** makes the run an `incident` again, and `retry` is refused from then on (the run never goes forward again): `compensate` again
   goes on with the same plan, with the next try, so the undos already done are not done again.
 - **A run that began to compensate never goes forward again.** The move sets `flow_runs.undoing`, and it is never cleared. An incident met while
   compensating and before the plan is made (the driver failed, an operation was removed) is mended by `retry`, which sets `compensating` again, on
   the same try, and the compensation goes on from the rows; `retry` is refused once the plan is made (above).
-- **From a run that waits** the wait becomes `cancelled` in the move's transaction, and the plan holds the steps before it.
+- **From a run that waits** the wait becomes `cancelled` in the action's transaction, and the plan holds the steps before it.
 
 ## Not in this release
 

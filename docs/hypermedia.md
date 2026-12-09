@@ -151,13 +151,13 @@ value is refused with `invalid_id` (400, field `/id`), and an id that is taken, 
 | `description` | a sentence for people and agents that says what the field is; absent when its author wrote none |
 | `immutable` | present and true for an `Immutable` field: a create sets it and a replace or a patch cannot change it; absent means false |
 | `minimum`, `maximum` | bounds of an `int` |
-| `strict` | true for a `Strict` field: only the moves that name it (`sets`, §6) change it (way back: schema.md, Strict) |
+| `strict` | true for a `Strict` field: only the actions that name it (`sets`, §6) change it (way back: schema.md, Strict) |
 | `precision`, `scale` | of a `decimal`, always there: digits in all, after the point (0 allowed) |
 | `accept`, `maxSize` | of a `file`, always there: the media types it takes, the most bytes |
 | `label` | words for people; absent when none |
 | `title` | (not JSON Schema's `title`) true on the field that names a record; absent otherwise |
 
-`_fields` lists every field, masked ones too: names, labels and descriptions are schema text, and a mask hides values only. A `title` field may be masked or optional, so a record may lack it. A list shows the create body's fields, a record the replace body's, a move its own.
+`_fields` lists every field, masked ones too: names, labels and descriptions are schema text, and a mask hides values only. A `title` field may be masked or optional, so a record may lack it. A list shows the create body's fields, a record the replace body's, an action its own.
 
 ### 5.1 Types
 
@@ -184,7 +184,7 @@ In a query string a value is its JSON form as text, as above.
 
 ## 6. Controls
 
-`_controls` maps a name to a control. A control has `method`, `href`, `type` (the body's media type), `headers` (§2.3), `fields` (for a query string), `high_impact` (`true` on a control that pays, deletes or sends outside), `writable` (`patch`, [policy.md](policy.md)) and `sets` (on a move: the field it changes). The names:
+`_controls` maps a name to a control. A control has `method`, `href`, `type` (the body's media type), `headers` (§2.3), `fields` (for a query string), `high_impact` (`true` on a control that pays, deletes or sends outside), `writable` (`patch`, [policy.md](policy.md)) and `sets` (on an action: the field it changes). The names:
 
 | Name | Method | On | Does | Body | Answer |
 |---|---|---|---|---|---|
@@ -237,7 +237,7 @@ A refused request is a problem (RFC 9457) with `status`, `title`, `code`, `detai
 `code` is stable; `detail` is for a person. An item of `errors` has `code` and `detail`, a `field` (a JSON Pointer,
 RFC 6901) when a field is at fault, and `index` and `status` when it is about one operation of a batch. The codes of a
 field are `required`, `wrong_type`, `unknown_field`, `too_short`, `too_long`, `not_in_enum`, `too_small`,
-`too_large`, `too_deep` (a JSON value), `immutable` (a change to an `Immutable` field), `generated` (a `Generated` field changed), `file_unavailable` (a File not yours to claim), `action_refused` (an undeclared move), `invalid_id` (a create's `id` is not a lower-case UUID version 4), `unknown_reference` (a `ref` that names no live record) and `forbidden_character` (a control character other than TAB, LF and CR in a `string`, or a
+`too_large`, `too_deep` (a JSON value), `immutable` (a change to an `Immutable` field), `generated` (a `Generated` field changed), `file_unavailable` (a File not yours to claim), `action_refused` (an undeclared action), `invalid_id` (a create's `id` is not a lower-case UUID version 4), `unknown_reference` (a `ref` that names no live record) and `forbidden_character` (a control character other than TAB, LF and CR in a `string`, or a
 bidirectional override or isolate; its `detail` names the code point); a value that is not of the form of its type (an email or a time that is not one) is `wrong_type`, and its `detail` says
 the form; a taken
 Unique value is `unique_conflict`. The codes of a request are `no_such_path`, `method_not_allowed`, `invalid_query` (a

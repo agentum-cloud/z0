@@ -2,12 +2,12 @@
 
 A write often has a consequence outside the database: send an email, call a provider, update a search index. If the
 program does it after the commit and crashes between the two, the consequence is lost; if it does it before and the
-transaction rolls back, it was done for nothing. The outbox settles it: with `z0.WithHandler(z0.Handler{Name: "mail", Func: h})`, **every successful write
+transaction rolls back, it was done for nothing. The outbox settles it: with `_, opt := z0.WithHandler(z0.Handler{Name: "mail", Func: h})` and `z0.Run(schema.All, opt)`, **every successful write
 leaves one message in the same transaction as the write**, and z0 delivers each message to `h` from the running app, until
 `h` says it is done. `Resources: []string{"order", "invoice"}` in the `Handler` does it for the writes of those resources only.
 
 ```text
-func WithHandler(h z0.Handler) z0.Option
+func WithHandler(h z0.Handler) (z0.Handler, z0.Option)
 type Handler struct { Name string; Func func(ctx context.Context, api http.Handler, e z0.Event) error; Resources []string }
 type Event struct { ID, Resource, RecordID string; Op z0.Op; Version int64; Actor string; At time.Time; Action, RequestID, InternalBy string }
 ```
@@ -31,7 +31,7 @@ resource that is not named leaves no row in it. A restore of a record that is no
   event**: key every step by `Event.ID:<Name>:<step>` (see "One key for each step"). z0 cannot give exactly once at the
   provider.
 - **Ids and metadata only.** An `Event` names the resource, the record id, the op, the version of the record after the write,
-  the actor, the time, the name of the move the write was (`Action`, "" for none), the id of the request (`RequestID`, the
+  the actor, the time, the name of the action the write was (`Action`, "" for none), the id of the request (`RequestID`, the
   `X-Request-Id` of the answer) and, for a write made through the `api` of a handler (below), that handler's name (`InternalBy`, "" for any other write: the trail by which an audit tells the engine's own writes from a service's, for as long as the outbox row lives: it exists only for a resource some handler covers, and is deleted 7 days after delivery). It never holds the record's data: `h` reads the record through the app if it needs it (the record
   may have changed, or been deleted, since).
 - **A lease.** A runner claims one message of its handler for the handler's `Lease` (60 seconds unless `Handler.Lease` says otherwise), and `h`'s context ends then. After that another runner, in this
@@ -73,18 +73,18 @@ To pass an event on (a queue, a webhook), marshal it: `json.Marshal(e)` is the J
 
 ```json
 {"specversion":"1.0","id":"0b0f...","source":"/refund_request","type":"refund_request.approve","subject":"7c2a...",
- "time":"2026-12-04T09:30:00.000005Z","data":{"version":2,"actor":"ann","move":"approve","request_id":"5d1e..."}}
+ "time":"2026-12-04T09:30:00.000005Z","data":{"version":2,"actor":"ann","action":"approve","request_id":"5d1e..."}}
 ```
 
 - `id` is `Event.ID`, the same on every delivery, so `source` with `id` is one event. Two handlers of one write get the same `id`; their `tags` may differ.
 - `source` is `/<resource>`, the resource name: a relative reference, not the path of the API. `subject` is the record id; `time` is `At` in UTC.
-- `type`, also `Event.Type()`, is `<resource>.<move>` for a declared move and `<resource>.<op>` for every other write (`refund_request.create`). A move may not be named like an op, so the two never meet. It has no reverse-DNS prefix.
-- `data` holds `version`, `actor`, `move`, `request_id`, `internal_by` and `tags`, each left out when empty; never the record's data. The op of a move write is not in it. `Attempt` is the state of a delivery and is not in the JSON.
+- `type`, also `Event.Type()`, is `<resource>.<action>` for a declared action and `<resource>.<op>` for every other write (`refund_request.create`). An action may not be named like an op, so the two never meet. It has no reverse-DNS prefix.
+- `data` holds `version`, `actor`, `action`, `request_id`, `internal_by` and `tags`, each left out when empty; never the record's data. The op of an action's write is not in it. `Attempt` is the state of a delivery and is not in the JSON.
 - There is no `datacontenttype` (JSON is implied). z0 writes the format and does not read it back: `json.Unmarshal` into a `z0.Event` is an error.
 
 ## Several handlers
 
-`WithHandler` may be given more than once, so that two modules each react to a write: `z0.Run(schema.All, z0.WithHandler(z0.Handler{Name: "billing", Func: billing}), z0.WithHandler(z0.Handler{Name: "search", Func: search, Resources: []string{"order"}}))`. A write leaves **one row for each handler** whose resources include its own (all when it named none), all of the same `Event`, in the transaction of the write. Each handler has its own runners and its own back-off, lease and attempts (ten unless `Handler.Attempts` says otherwise): one that fails (error or panic) is called again alone, later (the back-off above), and no other handler of that event is called again. A slow handler does not delay another; a handler that keeps failing buries only its own row. Each handler still does each step once per event, since its own delivery may be repeated.
+`WithHandler` may be given more than once, so that two modules each react to a write: `_, billingOpt := z0.WithHandler(z0.Handler{Name: "billing", Func: billing})`, `_, searchOpt := z0.WithHandler(z0.Handler{Name: "search", Func: search, Resources: []string{"order"}})`, then `z0.Run(schema.All, billingOpt, searchOpt)`. The first result is the Handler with its registration: a module that acts as itself keeps it for `z0.AsHandler` (below); a handler with a Func that only reacts drops it with `_`. A write leaves **one row for each handler** whose resources include its own (all when it named none), all of the same `Event`, in the transaction of the write. Each handler has its own runners and its own back-off, lease and attempts (ten unless `Handler.Attempts` says otherwise): one that fails (error or panic) is called again alone, later (the back-off above), and no other handler of that event is called again. A slow handler does not delay another; a handler that keeps failing buries only its own row. Each handler still does each step once per event, since its own delivery may be repeated.
 
 `Handler.Runners` (0 means 1, at most 16) is how many deliveries of that handler run at once, on this instance: two runners never take the same row, and the order between messages of one handler is not kept with more than one. `Handler.Lease` (0 means 60 seconds, from 1 second to 1 hour) is the handler's time for one delivery and its context's deadline: a payment provider that takes 90 seconds gets `Lease: 3 * time.Minute` and is not delivered twice. `Handler.Attempts` (0 means 10, from 1 to 100) is how many times a message is handed to that handler before it is dead, and only that handler's runners use it: a handler that calls a payment provider sets `Attempts: 3`, so that a person looks at the dead row (`SELECT * FROM z0_outbox WHERE status = 'dead'`) after three tries, while a handler that sends mail sets `Attempts: 20` and the others keep ten. Any other number is refused at start (exit 2). A `RetryAt` wait is never an attempt, the back-off still grows with the attempt, and a dead row stays dead until the `UPDATE` below runs it again. The waits before a dead row are, with the default: 1 s, 16 s, 81 s, 256 s (about 4 min), 625 s, 1296 s, 2401 s, 4096 s and 6561 s (about 110 min), so the tenth failure comes about 4 hours after the first. `Event.Attempt` is which delivery of its row this is, 1 for the first.
 

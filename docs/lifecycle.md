@@ -8,7 +8,7 @@ page a client reads shows a step only when that client may take it now; a strang
 two clerks writing at once do not corrupt each other; and when the write has committed, your program is told, once or more, so
 it can charge a card.
 
-## 1. A status that moves only by named steps
+## 1. A status that changes only by named steps
 
 ```text
 z0.Enum("status").Values("new", "paid", "shipped", "cancelled").Default("new").Strict()
@@ -31,15 +31,15 @@ edge): the table's row for `reopen` decides, an admin gets 200 and a clerk 403. 
 is a 400 `action_refused`.
 
 To the table, an action is a write whose `$request.action` is `pay`: "a manager approves" is a row on that name. To the outbox it is
-`Event.Action`. To the scope check it is the scope `orders:pay`. See [schema.md](schema.md) "Moves", [policy.md](policy.md) "The
-move and the request id" and "Scopes".
+`Event.Action`. To the scope check it is the scope `orders:pay`. See [schema.md](schema.md) "Actions", [policy.md](policy.md) "The
+action and the request id" and "Scopes".
 
 ## 2. Controls that show what you may do now
 
 A client never builds a URL: it reads `_controls` and runs one. z0 asks the table, read-only, for each control it would draw, and
 leaves out the ones it denies. If the table lets a manager approve and a clerk only cancel, the manager's page of a `new` order shows `pay` and the clerk's does not; a reader who may not write sees none.
 That is the **probe**. It is an offer, not a promise: a stale version, a hook or the clock can still refuse the write, and a
-move the actor may not make is hidden as a control and still a 403 when posted. See [policy.md](policy.md) (a document offers a
+action the actor may not take is hidden as a control and still a 403 when posted. See [policy.md](policy.md) (a document offers a
 control only when the table would not deny it now) and [hypermedia.md](hypermedia.md).
 
 ## 3. Reading without a token
@@ -61,13 +61,13 @@ the client never sees them. Three answers can still reach the client:
 - **503 `outcome_unknown`**: the connection was lost while the write was committed, so it may or may not have happened. Read the
   record, or send the request again **with the same `Idempotency-Key`**: a write that did happen answers with its first answer.
 
-A move needs `If-Match` (428 without), so an approval that was read at version 3 cannot approve an order that is now at version 4.
+An action needs `If-Match` (428 without), so an approval that was read at version 3 cannot approve an order that is now at version 4.
 See [stability.md](stability.md) "The retry budget of a write", [README.md](../README.md) (PgBouncer) and [hypermedia.md](hypermedia.md).
 
 ## 5. After the commit
 
 Charging the card is not part of the write: if the program does it before the commit and the write rolls back, the customer
-paid for nothing. `z0.WithHandler(z0.Handler{Name: "charge", Func: h, Resources: []string{"order"}})` leaves one message in the transaction of each write and delivers it to `h` from
+paid for nothing. `_, opt := z0.WithHandler(z0.Handler{Name: "charge", Func: h, Resources: []string{"order"}})` (and `opt` given to `Run`) leaves one message in the transaction of each write and delivers it to `h` from
 the running app, again after a back-off if `h` fails, at least once. The `Event` holds ids, the `Op`, the action (`Action`) and the
 version, not the record: `h` reads it through the app's own `api`.
 
@@ -78,7 +78,7 @@ alone: a second step with the same key looks like a replay of the first. See [ou
 
 Something that must happen **in the same commit** is not a message but a write: a hook may write other records through
 `z0.WriterFrom(ctx)` (submitting an invoice writes its ledger lines, or neither exists). Those writes go through the table, the
-scope and the moves of the record they touch, as the same actor, and one refusal undoes the whole write. See [schema.md](schema.md) "Hooks".
+scope and the actions of the record they touch, as the same actor, and one refusal undoes the whole write. See [schema.md](schema.md) "Hooks".
 
 ## I want... use...
 
