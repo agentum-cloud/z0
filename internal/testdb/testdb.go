@@ -93,7 +93,8 @@ func Scratch(t testing.TB, options string) string {
 	return u.String()
 }
 
-// NewDB makes a Scratch database with the tables of rs, the outbox and the files, and returns its pool (MaxConns connections).
+// NewDB makes a Scratch database with the tables of rs, the outbox, the operator log and the files, and returns its pool (MaxConns
+// connections). A table the app under test does not declare does no harm.
 func NewDB(t testing.TB, rs ...model.Resource) *pgxpool.Pool {
 	t.Helper()
 	cfg, err := pgxpool.ParseConfig(Scratch(t, ""))
@@ -106,7 +107,7 @@ func NewDB(t testing.TB, rs ...model.Resource) *pgxpool.Pool {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	ddl, err := migrate.DDL(rs, model.OutboxTable, model.FilesTable, model.FileChunksTable)
+	ddl, err := migrate.DDL(rs, model.OutboxTable, model.OperatorLogTable, model.FilesTable, model.FileChunksTable)
 	if err != nil {
 		t.Fatal(err)
 	}
