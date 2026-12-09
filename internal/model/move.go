@@ -59,7 +59,8 @@ func (m Move) Makes(old, new any) bool {
 
 // Derive is the move a write of old to new is, for the rule and the outbox: the first declared edge the final record makes (a MoveTo
 // before a MoveAny, as a PATCH of the same body would), "" when it makes none. want is the move a route names. It decides nothing about
-// the name; it is a check only: a MoveTo route needs the record to be in its From, a MoveAny route needs the write to change the field.
+// the name; it is a check only: a route whose move has a Field needs the final record, after the Hook, to make that move's edge (a Hook
+// that turns it into another move, or into none, is refused, so the move's Input never opens under another move's row).
 // A move with no Field is never derived: a route that names one is that move, and makes no other with it. A want r does not declare is
 // none. The error is the fault of a write that makes the moves of two fields, or that the route's move does not allow; the engine holds it
 // until the rule has answered.
@@ -83,8 +84,7 @@ func (r Resource) Derive(old, new map[string]any, want string) (string, error) {
 		err = fmt.Errorf("the write makes actions of %s together: one action at a time", strings.Join(fields, " and "))
 	case named && w.Field == "" && len(made) > 0:
 		err = fmt.Errorf("the write makes %s with %s: one action at a time", made[0].Name, want)
-	case named && w.Any && !slices.ContainsFunc(made, func(m Move) bool { return m.Name == want }),
-		named && !w.Any && !w.Offered(old):
+	case named && w.Field != "" && !slices.ContainsFunc(made, func(m Move) bool { return m.Name == want }):
 		err = fmt.Errorf("the record cannot %s from where it is to what the body says", want)
 	}
 	if named && w.Field == "" {

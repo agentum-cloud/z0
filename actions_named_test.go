@@ -20,7 +20,8 @@ import (
 // plain_action_witness) and L2 (ModuleWrite.lean: module_mark_person): an action with no Enum, an Immutable field opened by the action a
 // route names, and a Handler's Do as a person.
 
-// Errand has an Immutable ref that only the action rebase changes, and two actions with no Enum. Its Hook turns a ref "hook" into
+// Errand has an Immutable ref that only the actions whose Input holds it change (rebase, with no Enum, and close, which a PATCH can
+// derive), and two actions with no Enum. Its Hook turns a ref "hook" into
 // "by-hook", changes ref when note is "hook-ref", closes the errand when note is "close-too", and patches the ref of the errand
 // "poke:<id>" names through its Writer.
 type Errand struct{ Schema }
@@ -35,7 +36,7 @@ func (Errand) Fields() []Field {
 
 func (Errand) Actions() []Action {
 	return []Action{
-		Act("close").Sets("status", "closed").From("open"),
+		Act("close").Sets("status", "closed").From("open").Input("ref"),
 		Act("rebase").Input("ref"),
 		Act("remark").Input("note"),
 	}
@@ -81,6 +82,55 @@ func errandAsked() string {
 func init() {
 	rowsOf[reflect.TypeOf(Errand{})] = "[" + allowRow + "]"
 	spyOf[reflect.TypeOf(Errand{})] = errandSpy
+	rowsOf[reflect.TypeOf(Rev{})] = "[" + allowRow + "]"
+}
+
+// Rev has an Immutable ref that close holds in its Input and cancel does not. Its Hook turns a ref "divert" into a cancel and a ref
+// "stay" back to no action (review 18.2a F1).
+type Rev struct{ Schema }
+
+func (Rev) Fields() []Field {
+	return []Field{
+		Enum("status").Values("open", "closed", "cancelled").Default("open"),
+		String("ref").MaxLen(20).Optional().Immutable(),
+	}
+}
+
+func (Rev) Actions() []Action {
+	return []Action{
+		Act("close").Sets("status", "closed").From("open").Input("ref"),
+		Act("cancel").Sets("status", "cancelled").From("open"),
+	}
+}
+
+func (Rev) Hook() Hook {
+	return func(_ context.Context, _ Request, rec map[string]any) error {
+		switch rec["ref"] {
+		case "divert":
+			rec["status"] = "cancelled"
+		case "stay":
+			rec["status"] = "open"
+		}
+		return nil
+	}
+}
+
+// L1 immutable_only_by_named_input: a Hook that turns the route of close into cancel, or into no action, is a 400 action_refused, so the
+// Immutable ref never changes under a write the rule judges as cancel or as a plain PATCH.
+func TestAHookThatDivertsANamedActionIsRefused(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		_, ts := mk(t, []Interface{Rev{}})
+		for _, body := range []string{`{"ref":"divert"}`, `{"ref":"stay"}`} {
+			_, _, b := hdo(t, "POST", ts.URL+"/revs", `{"ref":"r1"}`)
+			one := ts.URL + "/revs/" + idOf(t, b)
+			if c, _, b := hdo(t, "POST", one+"/close", body, "If-Match", `"1"`); c != 400 || !strings.Contains(b, model.CodeMoveRefused) {
+				t.Errorf("close %s: %d %s", body, c, b)
+			}
+			if c, _, b := hdo(t, "POST", one+"/close", `{"ref":"r2"}`, "If-Match", `"1"`); c != 200 || refOf(t, b) != "r2" { // version 1: nothing was written
+				t.Errorf("close after %s: %d %s", body, c, b)
+			}
+		}
+	})
 }
 
 // refOf is the ref of a errand's body.
@@ -129,7 +179,7 @@ func TestAnImmutableFieldChangesOnlyByTheNamedActionThatInputsIt(t *testing.T) {
 	})
 }
 
-// L1 unnamed_keeps_immutable: a PATCH (one that derives close included), a PUT, a batch patch, a Do's Tx.Patch and a Hook's Writer never
+// L1 unnamed_keeps_immutable: a PATCH (one that derives close, whose Input holds ref, included), a PUT, a batch patch, a Do's Tx.Patch and a Hook's Writer never
 // change the Immutable ref, even inside the route of an action that names another record.
 func TestADerivedActionNeverOpensAnImmutableField(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
@@ -157,7 +207,7 @@ func TestADerivedActionNeverOpensAnImmutableField(t *testing.T) {
 		}
 		_, _, b = hdo(t, "POST", ts.URL+"/errands", `{}`)
 		other := ts.URL + "/errands/" + idOf(t, b)
-		if c, _, b := hdo(t, "POST", other+"/remark", `{"note":"poke:`+id+`"}`, "If-Match", `"1"`); c != 422 || !strings.Contains(b, "the hook wrote an invalid errand") { // a Writer's invalid write is the Hook's 422
+		if c, _, b := hdo(t, "POST", other+"/remark", `{"note":"poke:`+id+`"}`, "If-Match", `"1"`); c != 422 || !strings.Contains(b, `"code":"hook_refused"`) { // a Writer's invalid write is the Hook's 422: the answer never carries the inner write's code (the engine logs it), so the GET below shows ref kept; "poked" is otherwise a valid ref
 			t.Errorf("remark whose Hook's Writer patches another errand's ref: %d %s", c, b)
 		}
 		if _, _, b := hdo(t, "GET", one, ""); !strings.Contains(b, `"ref":"r1"`) {
