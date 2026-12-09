@@ -257,7 +257,7 @@ type RunOptions struct {
 // transaction at SERIALIZABLE, again after 40001 or 40P01 with a short random pause while the budget lasts (then model.ErrContention, with
 // PostgreSQL's error inside), once after 23505 or 23P01 (the second one is returned as PostgreSQL's own error), and never again when the
 // answer to COMMIT was lost (model.ErrOutcomeUnknown). Every BEGIN sets z0.actor from the context's actor. fn can run many times: it must not
-// hash, sleep or call out. An attempt is judged by PostgreSQL's first error, whatever fn did with it: a swallowed 40001 is run again.
+// hash, sleep or call out. An attempt is judged by the latest error PostgreSQL gave that is not 25P02, as seen through Exec, Query and QueryRow, whatever fn did with it: a swallowed 40001 is run again.
 func Run(ctx context.Context, pool *pgxpool.Pool, o RunOptions, fn func(tx pgx.Tx) error) error {
 	serial, unique := 0, 0
 	budget := RetryBudget
@@ -274,7 +274,7 @@ func Run(ctx context.Context, pool *pgxpool.Pool, o RunOptions, fn func(tx pgx.T
 	}
 	for {
 		committing := false // fn is done: what fails next is COMMIT
-		kept := &keepFirst{}
+		kept := &keepLatest{}
 		err := pgx.BeginTxFunc(ctx, pool, opts, func(tx pgx.Tx) error {
 			kept.Tx = tx
 			if err := fn(kept); err != nil {
@@ -322,27 +322,27 @@ func Run(ctx context.Context, pool *pgxpool.Pool, o RunOptions, fn func(tx pgx.T
 	}
 }
 
-// keepFirst is the transaction fn sees. It keeps the latest PgError that is not 25P02 (atomic: a Hook's goroutines reach the transaction):
+// keepLatest is the transaction fn sees. It keeps the latest PgError that is not 25P02 (atomic: a Hook's goroutines reach the transaction):
 // with no savepoint that is the first error, with one it is the error that aborted the attempt. Run judges the attempt by it.
 // ponytail: Exec, Query, QueryRow and their rows watch; Begin, SendBatch, CopyFrom and Prepare do not (no caller); add them when one appears.
-type keepFirst struct {
+type keepLatest struct {
 	pgx.Tx
 	last atomic.Pointer[pgconn.PgError]
 }
 
-func (k *keepFirst) note(err error) error {
+func (k *keepLatest) note(err error) error {
 	if pe, ok := errors.AsType[*pgconn.PgError](err); ok && pe.Code != "25P02" {
 		k.last.Store(pe)
 	}
 	return err
 }
 
-func (k *keepFirst) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+func (k *keepLatest) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 	tag, err := k.Tx.Exec(ctx, sql, args...)
 	return tag, k.note(err)
 }
 
-func (k *keepFirst) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+func (k *keepLatest) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
 	rows, err := k.Tx.Query(ctx, sql, args...)
 	if err != nil {
 		return rows, k.note(err)
@@ -350,13 +350,13 @@ func (k *keepFirst) Query(ctx context.Context, sql string, args ...any) (pgx.Row
 	return keptRows{rows, k}, nil
 }
 
-func (k *keepFirst) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+func (k *keepLatest) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
 	return keptRow{k.Tx.QueryRow(ctx, sql, args...), k}
 }
 
 type keptRows struct {
 	pgx.Rows
-	k *keepFirst
+	k *keepLatest
 }
 
 func (r keptRows) Next() bool {
@@ -374,7 +374,7 @@ func (r keptRows) Close() {
 
 type keptRow struct {
 	pgx.Row
-	k *keepFirst
+	k *keepLatest
 }
 
 func (r keptRow) Scan(dest ...any) error { return r.k.note(r.Row.Scan(dest...)) }

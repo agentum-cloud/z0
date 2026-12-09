@@ -127,7 +127,7 @@ func failing(t *testing.T, pool *pgxpool.Pool, name string, n int) {
 }
 
 // An attempt is judged by PostgreSQL's latest error that is not 25P02 (the first, when no savepoint recovered from one), whatever fn did with it.
-func TestTheFirstErrorDecidesTheAttempt(t *testing.T) {
+func TestTheLatestErrorDecidesTheAttempt(t *testing.T) {
 	pool := serializablePool(t)
 	ctx := context.Background()
 	failing(t, pool, "once", 1)
@@ -160,6 +160,22 @@ func TestTheFirstErrorDecidesTheAttempt(t *testing.T) {
 			_, _ = tx.Exec(ctx, "SELECT once()")
 			if run == 1 {
 				return mine
+			}
+			return nil
+		}, 2, "", false, 0},
+		{"c1 a 40001 swallowed through QueryRow and Scan, nil returned", func(tx pgx.Tx, _ int) error {
+			var b bool
+			_ = tx.QueryRow(ctx, "SELECT once()").Scan(&b)
+			return nil
+		}, 2, "", false, 0},
+		{"c2 a 40001 swallowed through rows Close alone, nil returned", func(tx pgx.Tx, _ int) error {
+			rows, _ := tx.Query(ctx, "SELECT once()")
+			rows.Close()
+			return nil
+		}, 2, "", false, 0},
+		{"c3 a 40001 swallowed through rows Next to the end, no Close, nil returned", func(tx pgx.Tx, _ int) error {
+			rows, _ := tx.Query(ctx, "SELECT once() FROM generate_series(1, 2)")
+			for rows.Next() {
 			}
 			return nil
 		}, 2, "", false, 0},

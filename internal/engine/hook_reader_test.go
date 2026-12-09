@@ -79,7 +79,7 @@ func (a abortTx) List(resource string, q model.Query) ([]model.Record, error) {
 
 // A 40001 that the Reader of a hook meets aborts the transaction, so the engine must return it as it is on every write that has a
 // stored record (an update, a patch, a delete, a restore): answering the record a refusal hides would read the aborted transaction and
-// return 25P02 in its place, which the Store does not retry.
+// return 25P02 in its place and hide the cause from the answer and the log (the retry itself is decided by postgres.Run).
 func TestADatabaseErrorOfTheHookReaderIsNotHiddenByTheAbortItCaused(t *testing.T) {
 	for _, op := range []string{"update", "patch", "delete", "restore"} {
 		t.Run(op, func(t *testing.T) {
