@@ -105,12 +105,6 @@ const (
 
 func Email(name string) *FieldBuilder
 
-func Entitled(resource, user, root string) Entitlement
-
-type Entitlement struct {
-	// contains filtered or unexported fields
-}
-
 func Enum(name string) *FieldBuilder
 
 type Env struct {
@@ -475,8 +469,6 @@ type Request struct {
 
 	Internal bool
 	Handler  string
-
-	Partitions PartitionList
 }
 
 func ResourceName(s Interface) string
@@ -618,8 +610,6 @@ func WithModule(name string, needs ...Need) (Module, Option)
 func WithOwnerLookup(f func(ctx context.Context, arg string) (id string, created bool, err error)) Option
 
 func WithPages(prefix string, pages func(api http.Handler) http.Handler, s Session) Option
-
-func WithPartitioning(e Entitlement) Option
 
 func WithPool(pool *pgxpool.Pool) Option
 

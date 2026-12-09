@@ -558,107 +558,6 @@ A move may say what it is for: `z0.MoveTo(...).Comment("Mark the order as paid")
 
 How the status, the moves, the controls, anonymous reads, the retry and the outbox fit together is told in [lifecycle.md](lifecycle.md).
 
-### Partitions
-
-One database can serve several owners of data (companies, branches, tenants; this is not PostgreSQL's table partitioning), each person
-seeing only the partitions they are entitled to. It is Experimental and it is opt-in: an app that does not give the option behaves as
-before, with no added column and no changed constraint. The example is an app with a `Company` (the root), a `Membership` (a user
-may enter a company) and a `Currency` that every company shares:
-
-```text
-z0.Run(schema.All, z0.WithPartitioning(z0.Entitled("membership", "user", "company")))
-
-func (Currency) Global() bool { return true }
-```
-
-`Entitled(resource, user, rootEdge)` names the resource that holds who may enter which partition, its edge to the user and its edge to the
-root, here the edge `company` to `Company`. The root is the target of that edge: it declares nothing and its records are partitioned by
-their own id. The `Membership` resource and its user resource must be `Global()`, both edges required, and `z0.Unique("user", "company")`
-declared; the start (exit 2) names what is missing.
-
-- **Every other resource is partitioned**, unless its schema has the method `Global() bool` returning true (a currency, a country, a
-  user). A forgotten declaration means partitioned: fail closed, never open. `Global()` on the root is refused at start.
-- **The column.** z0 adds to each partitioned resource one required, `Immutable` edge to the root, named like the root edge of the
-  entitlement: `company` is the column `company_id`, indexed like every edge. A developer's own edge of that name to the root is that
-  column and no second one is made; it must be required and `Immutable`, or the start is refused. A field of the column's name that is
-  not an edge (`company_id` as a String) is refused too, the message naming the fix. Any other edge to the root (`partner`, a counterparty)
-  is an ordinary reference. A required edge to the root under another name only warns at start: "rename it, or it is an ordinary
-  reference". A record is never without a partition and never changes it. A create may leave the column out of its body: z0 fills it from
-  the first parent the person can read that names a partition, else from the one partition the person may enter, and else refuses the
-  create (400, `required`, naming the column). A column that is given is kept, and the judge refuses a partition the person is not
-  entitled to. A PUT that leaves the column out keeps the stored one; a different value is refused. The column is not in the `required`
-  list of the create and replace schemas.
-  A `Unique` on the root (it has no column) is app-wide, as one on a `Global()` resource is: whoever may create a root is told 409 when
-  the value is held by a root they cannot read, and the answer names the field only. Raw SQL of a Hook that writes seats is trusted code
-  and does not refresh the list kept for the transaction; write seats through the engine.
-- **Unique means unique within the partition.** On a partitioned resource every `Unique()` field and `z0.Unique(...)` tuple gets the
-  column first, so two companies may both hold the invoice number `1001`, and the index is `invoices_company_id_number_key`. A value
-  that must be unique across the whole app (an external id a webhook looks up) belongs on a `Global()` resource.
-- **The key between two partitioned resources holds the column too.** An `InvoiceLine` that names an `Invoice` is not stored with the
-  plain key `invoice_id REFERENCES invoices (id)`. It is `(company_id, invoice_id) REFERENCES invoices (company_id, id)`, and
-  `invoices` gets `UNIQUE (company_id, id)` for it to point at (named `invoices_company_id_id_key`; it is not partial, because
-  PostgreSQL accepts only a whole unique constraint as the target of a key, and it is made only on a table that a partitioned
-  table names). So the database itself refuses a line of company B that names an invoice of company A, for the SQL of your own
-  report or script as well as for z0's writes. The composite key replaces the plain one, so a write still makes one probe of the
-  parent; its price, measured, is in [policy.md](policy.md#what-a-partition-costs-on-a-write). It is always generated: the only
-  switch is `WithPartitioning` itself. An edge to the root (`company`, `partner`) keeps its plain key. A `/batch` that creates an
-  invoice and its lines in one transaction needs nothing deferred: the key is checked when each line is written, the invoice being
-  there already.
-- **Adding it to a database that exists.** Replacing a plain key by a composite one is a change of the table, so `migrate diff`
-  writes it in the expand and contract order of every other change; see the next bullet for a table that holds rows. The
-  `UNIQUE (company_id, id)` of the parent is built first (`CREATE UNIQUE INDEX CONCURRENTLY`, which must run outside a transaction
-  as in section 5), then, for a child that gains the column in the same change, the composite key is added beside the plain one, and
-  the plain one is dropped only in the contract. A `Global()` resource that a partitioned one names cannot yet be made partitioned
-  over rows: the first file fails on the child's key.
-  The start check compares the columns of a key: a key that is missing, or that covers other columns than declared, is a warning; a
-  missing `UNIQUE (company_id, id)` stops the start even with `Z0_SCHEMA_CHECK=warn`, as every missing unique index does.
-- **Turning partitioning on in an app that holds rows.** The column is required, but the rows that exist have no value for it, and
-  `migrate diff` runs on a scratch database, so it cannot see them. It therefore writes the change in two files, an expand and a
-  contract, and neither holds a lock that blocks reads or writes for longer than an instant (both run outside a transaction, a
-  statement at a time: apply them with a tool that honours `-- atlas:txmode none`, and apply the first alone, with
-  `atlas migrate apply 1`, not both at once).
-  1. **The expand only adds.** The column **nullable and alone, before every key and index that names it**
-     (`ALTER TABLE ... ADD COLUMN company_id uuid NULL`), the unique `(company_id, id)` and the new indexes `CONCURRENTLY`, and the new
-     keys `NOT VALID` (checked for every row written from now on, not scanned for the rows that exist). A new key that has the name of
-     the old one is added as `<name>_new`. It drops nothing: the old unique and the old key stay, because the new ones skip every row
-     whose column is still NULL (a unique treats NULLs as distinct, a key is `MATCH SIMPLE`), so only the old ones go on refusing a
-     duplicate and a reference to a record that is not there, for the old binary that does not write the column yet.
-  2. **Fill** the column of every row that exists with the id of the root record that owns it, with your own SQL (a table that names its
-     parent, from the parent, parent first; z0 cannot guess an owner, and a command that fills tables from their parents is not part of
-     z0 yet). The new binary must not run while the old one still writes NULLs: stop the old one, fill the rows written meanwhile.
-  3. **The contract.** Run `migrate diff` again: the column is nullable in the database and required in the declaration, so it writes the
-     second file. Per table it adds the NOT NULL `NOT VALID` (an instant, no scan: `ADD CONSTRAINT <table>_<column>_not_null NOT NULL
-     <column> NOT VALID`) and validates it (`VALIDATE CONSTRAINT`: the scan runs under `SHARE UPDATE EXCLUSIVE`, reads and writes go on;
-     a plain `SET NOT NULL` would scan under `ACCESS EXCLUSIVE`), validates the new keys the same way, and only then drops the old key
-     (the new one takes its name) and the old unique indexes (`DROP INDEX CONCURRENTLY`). PostgreSQL refuses the validation while a NULL
-     remains and the file stops there; fill the rest and apply again: Atlas resumes the file at the statement that failed. A tool that
-     reruns a failed file from the top also works when the file stopped at a validation, but not once a key was renamed: then run the
-     remaining statements by hand. Write the contract with no other change in the same diff, because its whole file runs a statement
-     at a time.
-  What the start check says in each state: **before the fill**, while a NULL remains in the column (also after a contract that stopped
-  at its validation), it stops the app (`column ... is the partition column and holds nulls`, with what to do); `Z0_SCHEMA_CHECK=warn` lets the app start, and then every record whose column is
-  NULL belongs to no partition and is invisible to every principal, the owner of the tables included, on a get, a list, an aggregate and a
-  write, until it is filled. **After the fill and before the contract** nothing is blocked: the column is told as nullable where it is
-  declared required, and the old key, the old unique and the `_new` key as not declared or not as declared, all warnings. **After the
-  contract** it is silent. A table that is new, or an app with no rows, gets both files and applies them one after the other. The
-  app's own unique constraints begin with the column from the first file and the old ones stay until the contract, so two rows that are
-  equal on a unique value are refused as before; the fill can only fail on a unique violation if the old index is gone.
-- **The index that leads with the column.** A table of a partitioned resource needs an index whose first column is the partition
-  column: `(company_id, created_at, id)` is made for you, and the unique `(company_id, id)` counts too. The start stops when a table
-  has none (a read of one company would scan the whole table), naming the `CREATE INDEX CONCURRENTLY` to run; `Z0_SCHEMA_CHECK=warn`
-  lets the app start anyway, for the time it takes to build it. An index that is invalid does not count.
-- **The catalogue says it once.** `GET /catalogue.json` carries `partitioning` (below); the root, `Company`, has no `_links` member
-  for the edge: its invoices, lines and the rest of its hundreds of resources are not listed on its record. A list
-  of a resource is still filtered by the column (`GET /invoices?company_id=...`), and a delete of a company still refuses with 409
-  `referenced` while a record names it.
-- **A Global resource may not name a partitioned one** (its edge to the root excepted): it would be a way round the partition. A
-  partitioned resource names a Global one freely.
-- **An Unstored resource** has no table. Partitioned, it gets a field `company_id` of the kind of an id, with no edge, no key and no
-  inbound link on the root; the record a module hands to `z0.Allowed` must hold it, and a record with no value or another company's is
-  refused. This field has no edge behind it, which is accepted.
-- **One dimension only.** There is one root and one column per resource. A document between two companies is two records, one per company,
-  linked by an edge ([relations.md](relations.md), "Tenancy through an edge").
-
 ## 3. Run
 
 `z0.Run(schema.All, options...)` is the whole program: it reads `os.Args`, runs a command and exits.
@@ -778,11 +677,7 @@ keys) in the schema `public` and compares them. These stop the start, and the me
 that is missing, a column of another type, a column that is NOT NULL although the field is optional, a missing unique
 index, a table of `public` that the connection's `search_path` does not reach by its bare name (z0 writes no schema: a table of the same name in an earlier schema would answer every request, so `public` goes first; this stops the start even with `warn`), a column z0 does not declare that is NOT NULL without a default (every create would fail), a column of a required
 field that already holds a null. These only print a warning: an undeclared column that allows null or has a default, an
-undeclared index, a missing plain index, a nullable column of a required field with no null in it, a foreign key that is missing or
-covers other columns than declared. In an app that partitions (`WithPartitioning`) the first group also holds a table with no
-valid index that begins with the partition column, and a missing `UNIQUE (company_id, id)` is a missing unique index like any
-other ([Partitions](#partitions)); that unique is whole, not `WHERE deleted_at IS NULL`, and is the one that counts as present
-without being partial. `Z0_SCHEMA_CHECK=warn`
+undeclared index, a missing plain index, a nullable column of a required field with no null in it. `Z0_SCHEMA_CHECK=warn`
 turns the first group into warnings too, except a missing unique index: without it two records may share a value the API
 promises is unique. Tables z0 does not declare are never looked at.
 
@@ -939,7 +834,6 @@ The same list is served read-only as `{"operations": [...], "problems": [...], "
 
 - `problems` has one entry for each problem code z0 answers with: `code`, `status`, `retry` and `fix`. `retry` is `no`, `same` (send the same request again, with the same `Idempotency-Key`: `contention`, `outcome_unknown`), `later` (narrow the request, or send it again after the `Retry-After`: `timeout`) or `after_read` (read the record for its version, then send: `precondition_failed`). A test makes the server answer every code and checks each against its row; `invalid_operation` is the item of the `errors` of an `invalid_batch`, and `not_acceptable` is the answer of the entry of the service only.
 - `resources` has, for each resource, `actions` (the names a policy row uses: the name of every row, and `read` for a get and a list together) and `fields` (what a `Where` of a policy accepts: every declared field but a Secret, and the system columns `id`, `created_at`, `updated_at`, `created_by`, `updated_by`, `created_kind` and `created_via`; for each its `kind`, its `enum` values, the comparisons its type takes (`eq`, `in`, and `gt`, `gte`, `lt`, `lte` for an Int, a Time, a Date and a Decimal) and `query: true` when the list's query string takes it too, that is a field declared `Filter()` or `id`, `created_at`, `updated_at`). Both are read from the code that checks them, never from a second list; a test builds a scope for every listed field and comparison on both stores.
-- `partitioning` is there only when the app gives `WithPartitioning`: `{"root": "company", "edge": "company"}`, the resource that is the root and the edge of the partition column on every partitioned resource (`company` is the column `company_id`). It says once what would otherwise be a link and a list on the root for each of hundreds of resources; it is the same for every asker and names no record. A client that wants the invoices of a company asks `GET /invoices?company_id=...`.
 
 Not in the catalogue: the settings of a flow node (its place on a canvas, notes, retry, `on_error`), an icon, and the settings registry (`x-z0-settings`). These are Experimental, like the rest of the catalogue: the member names may change in a minor release.
 

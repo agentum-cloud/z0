@@ -550,9 +550,6 @@ the factor is let back by `z0identity mfa reset`; a table that shuts everyone ou
   It is also the list of an `in` or a `not_in`: `{"field":"created_by","in":{"ref":"$actor.via"}}` ("the record was created by an agent this
   request came through"). As a list it is never NULL: with no agent, and with no actor, it is `[]`, where `in` is false and `not_in`
   true even on an empty field; on a non-empty list an empty field is neither (a deny row on it refuses). Both stores judge it alike.
-- `$actor.chain` and `$actor.chain_len` (Not promised: they are the facts of the row z0 generates for a partitioned resource): the ids a request acts for, and how many. For a person or a service the chain is the actor alone; for an agent it is the actor and every id of its `Via` (the accounts it acts for). `$actor.chain` is a list of ids, read by `in` and `not_in` on a reference column (any other use is refused); `$actor.chain_len` counts every member, also one that is no id (an actor named `cli`, a subject of an outside issuer), which holds nothing and so is left out of the list. With no actor the chain is `[]` and `chain_len` is 0, never NULL. A condition that names them is refused at save unless the facts of the actor declare them.
-- `$request.z0_partitions` (Not promised): the list of root ids the request may enter, which the generated row of a partitioned resource reads (`column not_in $request.z0_partitions` refuses a record of another partition). It is the meet of the chain: the roots every member of `$actor.chain` holds a live seat in, narrowed to the bound when there is one; a chain member that is no id empties it, and with no actor and no bound it is empty. z0 reads it from the seats in the transaction that is judged, once for each (chain, bound) of the attempt, and keeps it until a seat is written or deleted in that transaction (it is dropped at that write, before any Hook of it runs, so a Hook that writes a record in a partition whose seat was just revoked is refused, and one after a grant sees the new seat), so the next judgement sees the write; a retried transaction reads it again, and one actor never takes the list of another (the key holds the whole chain). It holds no NULL and no empty id. A list is present or absent explicitly (the `PartitionList` of the request, which only z0 makes: its members are unexported, so a caller cannot forge one): an empty list is a filter that leaves no record (404, an empty page), and a request that carries none is NULL, which the row refuses. `evaluate` (the decisions API) has no viewer and so no list: it answers 422 undetermined for the generated row of a partitioned resource. A transaction reads the list only when a plan it evaluates references it: a request on a resource the generated row judges, or on any resource whose table holds an aggregate or a list over a partitioned resource; a request on a Global resource of a partitioned app reads none. The list reaches the database as ONE array parameter whatever its length (no `MaxIn` bound: a service that is a member of 5,000 companies binds one value). A column that is NOT NULL (the partition column, the root's id) is read as the positive `column = ANY($n::uuid[])`. A list page of a resource partitioned by an edge, whose list names more than one distinct partition, is read in two steps. First the walk, the plain query with the list as one filter over the first 20 pages of the sort index, `FROM (SELECT * FROM t WHERE <live and the cursor> ORDER BY <sort>, id LIMIT <20 pages>) t WHERE <the list and the other filters> ORDER BY <sort>, id LIMIT <page>`: it reads at most 20 pages of index rows (1,000 for a page of 50), however few of them the list holds, and a full page is the answer, so a list that holds a good share of the table costs what the plain query costs (50 rows for a page of 50 when the list holds most of the rows). A short page is read again from the same cursor (two round trips, the second only after a short walk) as the merge of one index scan for each partition, `FROM unnest($n::uuid[]) AS p(id) CROSS JOIN LATERAL (SELECT ... WHERE column = p.id AND <the other filters and the cursor> ORDER BY <sort>, id LIMIT <page>) ORDER BY <sort>, id LIMIT <page>`, on the index `(column, <sort>, id)` of the partition column and the sort (`created_at`, `updated_at` or a `Sort()` field, ascending or descending): the merge reads at most one page of rows for each partition of the list (a partition of a page or two may be read whole). Inside the merge the cursor is compared as a row of that index, `(column, <sort>, id) > (p.id, <value>, <id>)`, so a sort column that holds the same value in many rows (the `updated_at` of one bulk update) is read by the index of the partition and never by the index of the sort over the table. So a page reads at most 20 pages of the sort index plus a page of each partition, whatever the data, never the table, however few rows the partitions of the list hold (a walk of the index with the list as a filter and no bound reads every row of the table until the page fills, when the partitions of the list hold less than a page). The plan is chosen by the shape of the query, not by statistics: a list of one partition (or a client that names the column itself, `?company_id=`) is the plain query on the one index range; so are a sort of a field whose value is masked and a nullable column. A list of several partitions with `include_deleted` has no walk (the sort indexes hold the live rows only): it is the merge alone, whose scan of each partition is two, the live rows by `(column, <sort>, id)` and the deleted rows by `(column, <sort>, id) WHERE deleted_at IS NOT NULL` (a small index, since it holds the deleted rows only), each limited to a page, so it reads at most a page of live rows and a page of deleted rows of each partition. A table that holds a deny row of its own beside the partition row is read the same way (the list is found inside the `any` of the denies). The price falls on a page the walk leaves short: the second statement, a probe of the index for each partition of the list and the merge of up to one page for each, so a page of a list of 5,000 partitions that all hold more than a page, of which the first 20 pages of the index hold less than a page, reads the 1,000 rows of the walk and up to 5,000 pages of index rows; the bound is the same for every shape of data. Measured on 200,000 rows: a list of 5,000 partitions that holds most of the rows, 50 rows and about 5 ms; a list of 30 partitions that hold five rows, 1,005 rows and about 1 ms; five partitions of one row among 5,000, 1,000 rows and about 9 ms. A nullable column (the stamp of a flow table) keeps the deny form `(column <> ALL($n)) IS FALSE`, since the rewrite is sound only for a column with no NULL. Every aggregate and list over a partitioned resource is kept to the list by its own `where` (`column ne null`, `column in $request.z0_partitions`), so an agent acting for a person counts the meet of both, and a request with no list counts nothing. The list has no cap: each member of the chain is read with one statement of the store (the distinct roots of its live seats), so the list costs one statement for each member of the chain (the actor and the persons it acts for: one for a person, two for an agent acting for one person), with no method of the store beside the reads it already has, and a service that belongs to 20,000 partitions gets all of them.
-- `$request.z0_bound` and `$request.z0_bound_set` (Not promised): the one root id a request is bound to and whether it is bound. Only z0 sets them, and no header, claim or Principal field carries them.
 - `$actor.present`: true when the request has an actor, false when it has none, never NULL; test it for "not signed in" (`$request.anonymous` says "a visitor").
 - `$actor.direct`: true only when the actor acts for themselves: the chain of agents is empty AND the token kind is one a person's own login makes (`session`, `access`, `key`, `oauth`). It is false when an agent acts for them, and false whatever the chain for every other request: a flow run (token kind `run`, whose chain is empty when it has no starter), the engine's own reads (a principal with claims but no `token_kind`), a `delegation`, a kind outside the list and a request with no token kind (so the verifier of an app whose rows test `$actor.direct` sets `token_kind` on a login); NULL only when there is no actor, so a row on it with no actor is folded like the other sources (an allow row is not kept, a deny row fires). Test it where a person must act in person: `{"field": "$actor.direct", "eq": true}` beside `$request.kind eq person`, because the kind is the token's and a person who acts through an agent keeps it.
 
@@ -666,65 +663,3 @@ A policy kept as data leaves no rule of who may do what in Go. What remains is m
   same `Idempotency-Key` with the same request share one stored answer, if the table for `""` allows it.
 - **A policy is not authentication.** The actor is what `WithActor` put in the context. An application that does not call it
   has the anonymous actor `""`, and its table decides what that means.
-
-## What a partition costs on a write
-
-An app that gives `WithPartitioning` ([schema.md](schema.md), "Partitions") pays on every insert of a partitioned resource. The cost
-has two parts, and they are told apart here because only one of them has a switch (the whole option).
-
-1. **The column and its indexes.** Every partitioned table gets `company_id` and the indexes `(company_id, created_at, id)`,
-   `(company_id, updated_at, id)` and `(company_id, <field>, id)` for each `Sort()` field, so a list of one company's invoices is one
-   ordered index scan in every order a list has, and a list of several companies is a merge of such scans (see `$request.z0_partitions`). This is needed for the speed of reads whatever else is chosen.
-2. **The composite key.** An edge between two partitioned resources (`InvoiceLine` to `Invoice`) is written
-   `(company_id, invoice_id) REFERENCES invoices (company_id, id)`, and `invoices` gets `UNIQUE (company_id, id)` for it to point at.
-   It replaces the plain key on `invoice_id`, so a line insert still makes one probe of the parent. What it adds is one more index
-   on the parent table, kept on every `Invoice` insert. What it buys is that the database itself refuses a line of company B that
-   names an invoice of company A, also for SQL that does not go through z0.
-
-The composite key is mandatory: z0 always generates it. There is no switch for it; the only switch is not to partition. If its own
-share of an insert, measured below, is more than 15 percent at the median over the same schema with the plain key, the finding goes
-to the owner and the key is not turned off quietly.
-
-### The estimate, written before the run
-
-Four shapes, the same rows: A today's tables (no column, plain key); B A plus the column and its index on both tables; C B with
-the composite key and `UNIQUE (company_id, id)` on invoices; D the reference for the key, the shape of B built a second time (a plain
-key, no column unique), so C against D is the key alone and B against D is the noise of the run.
-
-- An `Invoice` insert writes the heap row and one entry in each index. In A the table has two indexes (the primary key and the
-  partial unique on `number`). B adds the company index and one probe of the company (a row of a table of 100 rows that stays in
-  memory), so one more index in three and one more probe: I expect B about 25 to 40 percent over A in the work of the server.
-- C adds one index, `UNIQUE (company_id, id)`, to the invoice table that already has three: about 10 percent over D, in a range of 5
-  to 15. This is the figure that can touch the 15 percent line.
-- An `InvoiceLine` insert in C probes the parent through the new unique index instead of the primary key: the same one probe, so C
-  against D is about 0 (within 3 percent).
-- An invoice with its five lines, in one transaction, is therefore about 2 to 4 percent dearer in C than in D.
-- What the client sees is smaller than what the server does: every statement is one round trip to the server, and the time of a
-  statement is mostly that trip.
-
-### Measured
-
-Run of 2026-12-08: PostgreSQL 18.7 in Docker on an Apple M4 laptop (10 cores, 16 GB), the test database of the repository
-(`fsync=off`, `synchronous_commit=off`), one connection, a client on the same machine. 20,000 invoices of five lines (100,000
-lines) in each shape, 100 companies, UUID v4 ids, loaded in turns of 1,000 invoices with the order of the shapes rotating each turn.
-Each statement is timed alone, in microseconds, as the client sees it (round trip included). The test is
-`TestPartitionWriteCost` in `internal/postgres`; it runs only with `Z0_MEASURE=1`.
-
-| shape | invoice insert p50 / p95 | line insert p50 / p95 | an invoice with its five lines and the commit, p50 / p95 |
-|---|---|---|---|
-| A today's tables | 80 / 211 | 83 / 211 | 658 / 1697 |
-| B A plus the column and its index | 85 / 194 | 86 / 193 | 665 / 1576 |
-| C B plus the composite key | 87 / 216 | 86 / 205 | 660 / 1623 |
-| D B built again (the reference of the key) | 88 / 292 | 89 / 280 | 702 / 2229 |
-
-- **The column and its index (B against A):** +6 percent at p50 on an invoice, +4 percent on a line, +1 percent on an invoice with
-  its lines. The p95 is no higher (it varies from run to run by more than that).
-- **The composite key (C against D):** -1 percent on an invoice, -3 percent on a line, -6 percent on an invoice with its lines, at p50.
-  That is zero within the noise: B against D, the same schema twice, differs by +3.5 percent at p50 and by 40 to 50 percent at p95, so
-  no p95 figure of this run says more than "not worse". The key is not over the 15 percent line by any distance: there is **no finding for
-  the owner**, and the key stays mandatory.
-- The estimate was right about the order and wrong about the size. The extra index of the key costs the server a few microseconds that
-  vanish against the round trip (a statement takes 80 microseconds in all, the index work being a small part of it); B is nearer 5 than
-  30 percent for the same reason. The run did not time the server alone, so the share of the server's own work is not known; on a
-  database that is not on the same machine the round trip is longer and the share of the key smaller still.
-- One run, one machine, no load besides it. The numbers say that the key is cheap, not what an insert costs in your system.
