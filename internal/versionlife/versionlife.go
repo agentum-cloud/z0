@@ -31,13 +31,12 @@ type Spec struct {
 	ParentKey       string   // the field of a version that names its parent: "decision_id"
 	Pointer         string   // the field of the parent that names the version in force: "active_version_id"
 	Frozen          []string // the content of a version: what only a draft changes, and never the request that moves it
-	Server          []string // fields only the save writes (a client's value never stays): kept as stored by every other write
-	Activated       string   // the field of a version (also in Server) that every activation stamps with its instant; "" stamps none
+	Activated       string   // the field of a version (HookSet) that every activation stamps with its instant; "" stamps none
 	// MayCreate asks the rules whether the caller may create rec: a no is model.ErrAsRule, so the save tells a caller with no right nothing
 	// about other records. Nil asks nothing.
 	MayCreate func(ctx context.Context, req model.Request, rec map[string]any) error
-	// Check judges the content of rec against its parent, as a draft is saved and as a version is activated, and returns the Server fields
-	// the save writes (not an activation). at is the instant of the request that saves or activates, the clock of the database. Nil checks nothing.
+	// Check judges the content of rec against its parent, as a draft is saved and as a version is activated, and returns the HookSet fields
+	// the save writes, each one even when empty (not an activation). at is the instant of the request that saves or activates, the clock of the database. Nil checks nothing.
 	Check func(ctx context.Context, at time.Time, parent, rec map[string]any) (set map[string]any, err error)
 }
 
@@ -81,9 +80,6 @@ func (s Spec) VersionHook(ctx context.Context, req model.Request, rec map[string
 		return nil
 	}
 	if req.Old != nil {
-		for _, k := range s.Server {
-			rec[k] = req.Old[k] // a client never writes them: the save below writes them anew
-		}
 		moved := rec["status"] != req.Old["status"]
 		if moved && rec["status"] == StatusRetired && !s.step(req) {
 			return errors.New("a version is retired by the activation of another, never by itself")
@@ -104,9 +100,6 @@ func (s Spec) VersionHook(ctx context.Context, req model.Request, rec map[string
 		if err := s.MayCreate(ctx, req, rec); err != nil {
 			return err
 		}
-	}
-	for _, k := range s.Server {
-		rec[k] = nil
 	}
 	if s.Check == nil {
 		return nil

@@ -35,9 +35,9 @@ type flowVersion struct{ Schema }
 func (flowVersion) Fields() []Field {
 	return []Field{
 		JSON("definition").Comment("The flow as data: trigger, steps."),
-		String("trigger_type").MaxLen(100).Optional().Filter().Comment("The operation event the definition is triggered by, <resource>.<op|move>; written by the save, never by a client."),
+		String("trigger_type").MaxLen(100).Optional().HookSet().Filter().Comment("The operation event the definition is triggered by, <resource>.<op|move>; written by the save, never by a client."),
 		Enum("status").Values(versionlife.StatusDraft, versionlife.StatusActive, versionlife.StatusRetired, versionlife.StatusDiscarded).Default(versionlife.StatusDraft).Strict().Filter(),
-		Time(fl.ActivatedKey).Optional().Comment("The instant of the latest activation; stamped by the activation, never written by a client. No due instant before it makes a run of the version."),
+		Time(fl.ActivatedKey).Optional().HookSet().Comment("The instant of the latest activation; stamped by the activation, never written by a client. No due instant before it makes a run of the version."),
 	}
 }
 
@@ -67,11 +67,11 @@ func (flowRun) Fields() []Field {
 		Bool("one_per_record").Default(false).Immutable().Comment("Copied from the flow in the transaction that makes the run: one live run of the flow for the record."),
 		Enum("status").Values(fl.RunRunning, fl.RunPaused, fl.RunIncident, fl.RunCompensating, fl.RunDone, fl.RunCompensated, fl.RunTerminated).Default(fl.RunRunning).Filter(),
 		String("node").MaxLen(100).Optional().Comment("The stepId the run is at."),
-		Int("try").Min(1).Default(1).Comment("The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move."),
-		Time("paused_at").Optional().Comment("The database time of the pause; empty when the run is not paused."),
+		Int("try").Min(1).Default(1).HookSet().Comment("The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move."),
+		Time("paused_at").Optional().HookSet().Comment("The database time of the pause; empty when the run is not paused."),
 		Bool("planned").Default(false).Comment("True once the undo plan of a compensation is made; written by the engine."),
-		JSON("plan").Optional().Comment("The stepIds the compensation undoes, in the order it undoes them; written by the engine with planned."),
-		Bool("undoing").Default(false).Comment("True once the compensate move was made: a run that began to compensate never goes forward again; written by the move."),
+		JSON("plan").Optional().HookSet().Comment("The stepIds the compensation undoes, in the order it undoes them; written by the engine with planned."),
+		Bool("undoing").Default(false).HookSet().Comment("True once the compensate move was made: a run that began to compensate never goes forward again; written by the move."),
 		Time(fl.DueKey).Optional().Filter().Comment("The due instant of a schedule run (the one its trigger_key names); empty for any other run. Written by the Hook of the create."),
 	}
 }

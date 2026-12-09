@@ -22,7 +22,7 @@ func Spec(rs []model.Resource, allowed func(context.Context, model.Request) erro
 	return versionlife.Spec{
 		Check:  newCatalogue(rs, allowed).check,
 		Parent: ResFlow, Version: ResVersion, ParentKey: "flow_id", Pointer: "active_version_id",
-		Frozen: []string{"definition"}, Server: []string{"trigger_type", ActivatedKey}, Activated: ActivatedKey,
+		Frozen: []string{"definition"}, Activated: ActivatedKey,
 		MayCreate: func(ctx context.Context, req model.Request, rec map[string]any) error {
 			return versionlife.MayCreate(ctx, allowed, req, rec)
 		},
@@ -113,7 +113,7 @@ func engineOnly(mayCreate hook) hook {
 
 // runServer are the fields of a run that no client writes, not even with a move: the move changes the status and nothing else (and the try, for
 // the moves that say so: moveRun). The fields only a create sets are Immutable in the schema.
-var runServer = []string{"node", "paused_at", "planned", "plan", "undoing", DueKey}
+var runServer = []string{"node", "planned", DueKey}
 
 // intOf reads a stored whole number.
 func intOf(v any) int64 {
@@ -136,23 +136,17 @@ func ended(status string) bool {
 	return status == RunDone || status == RunCompensated || status == RunTerminated
 }
 
-// engineMove is the engine's own change of a run: no status leaves one that ended (a stop is final whoever writes after it), and the try is written
-// by the retry move alone.
+// engineMove is the engine's own change of a run: no status leaves one that ended (a stop is final whoever writes after it), and the plan is
+// made once.
 func engineMove(ctx context.Context, req model.Request, rec map[string]any) error {
 	from := versionlife.Str(req.Old, "status")
 	if ended(from) && rec["status"] != req.Old["status"] {
 		return model.FieldError{Field: "/status", Code: "ended", Detail: "a run that is over does not change"}
 	}
-	if intOf(req.Old["try"]) != intOf(rec["try"]) {
-		return model.FieldError{Field: "/try", Code: "server_field", Detail: "written by the retry and compensate moves"}
-	}
-	if (req.Old["undoing"] == true) != (rec["undoing"] == true) { // the compensate move sets the mark, in the client's branch; nothing clears it
-		return model.FieldError{Field: "/undoing", Code: "server_field", Detail: "written by the compensate move alone"}
-	}
 	switch {
 	case rec["planned"] == true && req.Old["planned"] != true: // the plan is made once, by the Hook, in the transaction that sets it
 		return planning(ctx, req, rec)
-	case rec["planned"] != req.Old["planned"] || !versionlife.SameJSON(rec["plan"], req.Old["plan"]):
+	case rec["planned"] != req.Old["planned"]:
 		return model.FieldError{Field: "/planned", Code: "server_field", Detail: "the plan is made once and does not change"}
 	}
 	return nil
@@ -186,9 +180,6 @@ func moveRun(ctx context.Context, req model.Request, rec map[string]any) error {
 		return cancelWaits(ctx, versionlife.Str(req.Old, "id"))
 	case "terminate":
 		return cancelWaits(ctx, versionlife.Str(req.Old, "id"))
-	}
-	if intOf(rec["try"]) != intOf(req.Old["try"]) && req.Move != MoveRetry && req.Move != MoveCompensate {
-		return model.FieldError{Field: "/try", Code: "server_field", Detail: "written by the retry move"}
 	}
 	return nil
 }

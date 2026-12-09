@@ -102,7 +102,7 @@ func (c *catalogue) check(ctx context.Context, at time.Time, _, rec map[string]a
 		}
 		return nil, errors.Join(out...)
 	}
-	set := map[string]any{"definition": root}
+	set := map[string]any{"definition": root, "trigger_type": nil} // a save that has no trigger clears the last one
 	if trigger != "" {
 		set["trigger_type"] = trigger
 	}

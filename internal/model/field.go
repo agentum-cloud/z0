@@ -65,9 +65,9 @@ type Field struct {
 	// (CodeGenerated), z0 leaves its column out of the INSERT and the UPDATE and reads the stored row back, and a replace or a
 	// patch keeps it. It is Optional.
 	Generated bool
-	// HookSet means the Hook of the resource gives the field its value when the record is created: the check of the body before the
-	// hook leaves it out, a body that names it is refused (CodeGenerated), the check after the hook holds it as any required
-	// field, and a replace or a patch keeps it as for any field. It is not Optional (its column is NOT NULL) and has no Default.
+	// HookSet means the client body never writes the field: the Hook of the resource (or the engine's queued writes) does. The check
+	// of the body before the hook leaves it out, a body that names it is refused (CodeGenerated), and a replace or a patch keeps it.
+	// Whether it may stay empty is as for any field: Optional may stay NULL, a Default is where it starts, neither is required after the hook.
 	HookSet bool
 	// Part, on a Ref field (an edge), says the record is a part of the record the edge names: every write of it (create, update,
 	// patch, delete, restore) bumps the version of that record, in the same transaction.
@@ -213,9 +213,6 @@ func Violation(f Field, v any) (code, why string) {
 
 // valueGiverFault is the fault of a field whose value is given by the Hook (HookSet) or by the database (Generated).
 func (f Field) valueGiverFault() error {
-	if f.HookSet && (f.Optional || f.Default != nil) {
-		return fmt.Errorf("a HookSet field cannot be Optional or have a Default: the Hook gives it its value, and its column is NOT NULL")
-	}
 	if f.Generated && f.Default != nil {
 		return fmt.Errorf("a Generated field cannot have a Default: z0 would write it, and the database provides the value")
 	}

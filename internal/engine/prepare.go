@@ -143,8 +143,8 @@ func checkImmutable(r model.Resource, old, rec model.Record) error {
 	return newInvalid(errs)
 }
 
-// checkGenerated is the fault of a body that names a Generated field of r: on a create (old nil) with any value, else with a value
-// other than old's (a replace may repeat what a get showed). The body is the client's: the engine has not stamped it.
+// checkGenerated is the fault of a body that names a Generated or HookSet field of r: on a create (old nil) with any value (one with a
+// Default may repeat it), else with a value other than old's (a replace may repeat what a get showed). The body is the client's: the engine has not stamped it.
 func checkGenerated(r model.Resource, old, body model.Record) error {
 	var errs []FieldError
 	for _, f := range r.Fields {
@@ -152,7 +152,11 @@ func checkGenerated(r model.Resource, old, body model.Record) error {
 			errs = append(errs, FieldError{Field: "/" + f.Name, Code: model.CodeGenerated, Detail: fmt.Sprintf("field %q is made by z0 and shown once, in the answer of POST /%s", f.Name, r.Plural)})
 			continue
 		}
-		if v, named := body[f.Name]; (f.Generated || f.HookSet) && named && (old == nil || !sameValue(f, old[f.Name], v)) {
+		was := model.DefaultValue(f) // a create has been given the default already: that is not the client naming the field
+		if old != nil {
+			was = old[f.Name]
+		}
+		if v, named := body[f.Name]; (f.Generated || f.HookSet) && named && (old == nil && f.Default == nil || !sameValue(f, was, v)) {
 			who := "the database"
 			if f.HookSet {
 				who = "the module"

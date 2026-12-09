@@ -219,6 +219,20 @@ func TestCompensateResolvesUnknownFirst(t *testing.T) {
 	}
 }
 
+// TestCompensationStillPatchesPlanned: planned is a check of the Hook, not a HookSet field: the engine's PATCH of it still lands, and the plan with it.
+func TestCompensationStillPatchesPlanned(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		_, _ = tapDeletes(t, true)
+		w := newFlowWorld(t, mk)
+		run := w.incidentAfter(reserve("a", 1))
+		w.move(run, "compensate")
+		w.until(run, fl.RunIncident)
+		if r := w.run(run); r["planned"] != true || !reflect.DeepEqual(r["plan"], []any{"a"}) {
+			t.Fatalf("the plan %v %v", r["planned"], r["plan"])
+		}
+	})
+}
+
 // TestRefusedUndoIsIncident: an undo the api refuses makes the run an incident again, with its plan; retry never goes forward from there; compensate
 // again goes on from the plan as the next try (a new key), the step already undone stays undone, and the run ends compensated.
 func TestRefusedUndoIsIncident(t *testing.T) {
@@ -306,7 +320,7 @@ func TestRetryAfterCompensateResumesIt(t *testing.T) {
 }
 
 // TestUndoingIsTheEnginesAlone: the mark of a compensation is written by the compensate move and by nothing else: a manual start that gives it is refused
-// (422 server_field), a client's PATCH or another move that carries it is refused, and the mark never goes back to false.
+// (400 generated), a client's PATCH or another move that carries it is refused, and the mark never goes back to false.
 func TestUndoingIsTheEnginesAlone(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
@@ -315,7 +329,7 @@ func TestUndoingIsTheEnginesAlone(t *testing.T) {
 		w.activateVersion(vid)
 		a, b := w.make("/refunds", `{"amount":7}`), w.make("/refunds", `{"amount":8}`)
 		code, m := w.call("POST", "/flow_runs", `{"flow_version_id":"`+vid+`","record_id":"`+a+`","undoing":true}`)
-		if code != 422 || !strings.Contains(toJSON(m["errors"]), "server_field") {
+		if code != 400 || !strings.Contains(toJSON(m["errors"]), "generated") {
 			t.Fatalf("a manual start with undoing: %d %v", code, m)
 		}
 		if runs := w.runsOf(fid, 0); len(runs) != 0 {

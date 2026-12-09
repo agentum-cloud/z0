@@ -42,7 +42,7 @@ func (HookSetOptional) Hook() Hook {
 }
 
 // A HookSet field is filled by the Hook of a create: the body is not held to it before the hook, naming it is 400 generated, a hook that
-// leaves it out is the usual 400, a replace or a patch keeps it, and the declaration needs a Hook and no Optional.
+// leaves it out is the usual 400, a replace or a patch keeps it, and the declaration needs a Hook.
 func TestAHookSetFieldIsFilledByTheHookOfACreate(t *testing.T) {
 	t.Parallel()
 	a, err := New([]Interface{Stamped{}, Forgetful{}}, append(allowAllSeed([]Interface{Stamped{}, Forgetful{}}), InMemory())...)
@@ -73,9 +73,29 @@ func TestAHookSetFieldIsFilledByTheHookOfACreate(t *testing.T) {
 	if c, b := asUser(a, "", "PUT", "/stampeds/"+id, `{"name":"z","serial":"other"}`, "If-Match", `"3"`); c != 400 || !strings.Contains(b, `"generated"`) {
 		t.Errorf("replace naming another serial: %d %s, want 400 generated", c, b)
 	}
-	for _, s := range []Interface{HookSetNoHook{}, HookSetOptional{}} {
-		if _, err := New([]Interface{s}, append(allowAllSeed([]Interface{s}), InMemory())...); err == nil || !strings.Contains(err.Error(), "HookSet") {
-			t.Errorf("%T: %v, want a refusal that names HookSet", s, err)
-		}
+	if _, err := New([]Interface{HookSetNoHook{}}, append(allowAllSeed([]Interface{HookSetNoHook{}}), InMemory())...); err == nil || !strings.Contains(err.Error(), "HookSet") {
+		t.Errorf("a HookSet field without a Hook: %v, want a refusal that names HookSet", err)
+	}
+}
+
+// An Optional HookSet field may stay empty: the Hook leaves it unset, the create succeeds with it null, and a body naming it is a 400
+// on create and on patch.
+func TestAnOptionalHookSetFieldMayStayEmpty(t *testing.T) {
+	t.Parallel()
+	a, err := New([]Interface{HookSetOptional{}}, append(allowTables(HookSetOptional{}), InMemory())...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { a.Close() })
+	c, b := asUser(a, "", "POST", "/hook_set_optionals", `{}`)
+	if c != 201 || strings.Contains(b, `"serial":"`) {
+		t.Fatalf("create: %d %s, want 201 with serial empty", c, b)
+	}
+	id := idOf(t, b)
+	if c, b := asUser(a, "", "POST", "/hook_set_optionals", `{"serial":"mine"}`); c != 400 || !strings.Contains(b, `"generated"`) {
+		t.Errorf("create naming serial: %d %s, want 400 generated", c, b)
+	}
+	if c, b := asUser(a, "", "PATCH", "/hook_set_optionals/"+id, `{"serial":"mine"}`, "If-Match", `"1"`); c != 400 || !strings.Contains(b, `"generated"`) {
+		t.Errorf("patch naming serial: %d %s, want 400 generated", c, b)
 	}
 }

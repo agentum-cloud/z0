@@ -575,11 +575,11 @@ func TestPatchRowCannotWriteServerFields(t *testing.T) {
 			who, method, body string
 			want              int
 		}{
-			{"pat", "PATCH", `{"status":"paused"}`, 403}, {"pat", "PATCH", `{"try":7}`, 422},
-			{"pat", "PATCH", `{"paused_at":"2000-01-01T00:00:00Z"}`, 422}, {"pat", "PATCH", `{"planned":true,"plan":["hold"]}`, 422}, {"pat", "PATCH", `{"undoing":true}`, 422},
-			{"pat", "PUT", `{"status":"running","try":9}`, 422},
-			{"eve", "PATCH", `{"status":"paused","try":9}`, 422}, {"eve", "PATCH", `{"status":"paused","paused_at":"2000-01-01T00:00:00Z"}`, 422},
-			{"eve", "PATCH", `{"status":"paused","undoing":true}`, 422},
+			{"pat", "PATCH", `{"status":"paused"}`, 403}, {"pat", "PATCH", `{"try":7}`, 400},
+			{"pat", "PATCH", `{"paused_at":"2000-01-01T00:00:00Z"}`, 400}, {"pat", "PATCH", `{"planned":true,"plan":["hold"]}`, 400}, {"pat", "PATCH", `{"undoing":true}`, 400},
+			{"pat", "PUT", `{"status":"running","try":9}`, 400},
+			{"eve", "PATCH", `{"status":"paused","try":9}`, 400}, {"eve", "PATCH", `{"status":"paused","paused_at":"2000-01-01T00:00:00Z"}`, 400},
+			{"eve", "PATCH", `{"status":"paused","undoing":true}`, 400},
 		} {
 			if got := write(c.who, c.method, c.body); got != c.want {
 				t.Errorf("%s %s by %s: %d, want %d", c.method, c.body, c.who, got, c.want)
@@ -596,7 +596,7 @@ func TestPatchRowCannotWriteServerFields(t *testing.T) {
 		for _, c := range []struct {
 			body string
 			want int
-		}{{`{"status":"running","paused_at":null,"try":3}`, 422}, {`{"status":"compensating"}`, 403}} {
+		}{{`{"status":"running","paused_at":null,"try":3}`, 400}, {`{"status":"compensating"}`, 403}} {
 			if got := write("carol", "PATCH", c.body); got != c.want {
 				t.Errorf("PATCH %s by carol: %d, want %d", c.body, got, c.want)
 			}
@@ -751,7 +751,7 @@ func TestNonMoveWriteOfARunIsNeverLetThroughByTheHooksOwnQuestion(t *testing.T) 
 		whole["try"] = 9
 		put, _ := json.Marshal(whole)
 		for _, m := range []struct{ method, body, ctype string }{{"PATCH", `{"try":9}`, "application/merge-patch+json"}, {"PUT", string(put), "application/json"}} {
-			for who, want := range map[string]int{"ann:agent:bot": 422, "mallory:person": 403} {
+			for who, want := range map[string]int{"ann:agent:bot": 400, "mallory:person": 403} {
 				code, _, b := w.as(who, m.method, "/flow_runs/"+run, m.body, "If-Match", w.etag("/flow_runs/"+run), "Content-Type", m.ctype)
 				if code != want || w.run(run)["try"] != was {
 					t.Errorf("%s %ss the try of a run: %d %s, want %d and the try %v, it is %v", who, m.method, code, b, want, was, w.run(run)["try"])

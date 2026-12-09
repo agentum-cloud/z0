@@ -182,11 +182,13 @@ func TestAnUnindexedReadIsRefusedOrWarnedAtSave(t *testing.T) {
 		}
 	}
 	mine := `"warnings":[{"code":"mine","pointer":"","detail":""}],"table"`
-	v := a.want(201, "POST", "/decision_versions", strings.Replace(versionOf(refunds, read("refund_approval", "3")), `"table"`, mine, 1))
+	a.want(400, "POST", "/decision_versions", strings.Replace(versionOf(refunds, read("refund_approval", "3")), `"table"`, mine, 1), "generated") // warnings are the save's, never a client's
+	v := a.want(201, "POST", "/decision_versions", versionOf(refunds, read("refund_approval", "3")))
 	one(v)
 	id := v["id"].(string)
 	one(a.want(200, "GET", "/decision_versions/"+id, ""))
-	one(a.want(200, "PATCH", "/decision_versions/"+id, `{"warnings":[],"reason":"edited"}`))
+	a.want(400, "PATCH", "/decision_versions/"+id, `{"warnings":[],"reason":"edited"}`, "generated")
+	one(a.want(200, "PATCH", "/decision_versions/"+id, `{"reason":"edited"}`))
 }
 
 func TestOnePermissionTablePerResource(t *testing.T) {

@@ -103,17 +103,15 @@ func TestActivatedAtIsTheActivation(t *testing.T) {
 		if v[fl.ActivatedKey] != v["updated_at"] {
 			t.Errorf("activated_at %v is not the instant of the move %v", v[fl.ActivatedKey], v["updated_at"])
 		}
-		code, m := w.call("POST", "/flow_versions", `{"flow_id":"`+fid+`","activated_at":"2020-01-01T00:00:00Z","definition":`+trigDef(`{"type":"refund.create"}`, "1h")+`}`)
+		body := `{"flow_id":"` + fid + `","activated_at":"2020-01-01T00:00:00Z","definition":` + trigDef(`{"type":"refund.create"}`, "1h") + `}`
+		if code, m := w.call("POST", "/flow_versions", body); code != 400 || !strings.Contains(toJSON(m["errors"]), "generated") {
+			t.Fatalf("a draft written with an activated_at: %d %v, want 400 generated", code, m)
+		}
+		code, m := w.call("POST", "/flow_versions", `{"flow_id":"`+fid+`","definition":`+trigDef(`{"type":"refund.create"}`, "1h")+`}`)
 		if code != 201 || m[fl.ActivatedKey] != nil {
-			t.Fatalf("a draft written with an activated_at: %d %v", code, m)
+			t.Fatalf("a draft: %d %v", code, m)
 		}
 		v2 := flowStr(m, "id")
-		if code, _, b := hdo(t, "PATCH", w.base+"/flow_versions/"+v1, `{"activated_at":"2020-01-01T00:00:00Z"}`, "If-Match", w.etag("/flow_versions/"+v1), "Content-Type", "application/merge-patch+json"); code >= 500 {
-			t.Fatalf("patch: %d %s", code, b)
-		}
-		if got := w.activatedAt(v1); !got.Equal(began) {
-			t.Errorf("a client moved activated_at to %s", got)
-		}
 		w.activateVersion(v2)
 		w.activateVersion(v1) // retired and activated again: the stamp is the new activation
 		if got := w.activatedAt(v1); !got.After(began) {
@@ -121,6 +119,21 @@ func TestActivatedAtIsTheActivation(t *testing.T) {
 		}
 		if got := w.activatedAt(v2); !got.After(began) {
 			t.Errorf("v2: %s is not after %s", got, began)
+		}
+	})
+}
+
+// TestPatchActivatedAtIsGenerated: a PATCH that names activated_at is 400 generated, and the stamp stays.
+func TestPatchActivatedAtIsGenerated(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newAtWorld(t, mk)
+		_, v1, began := w.atFlow("stamp", "due_at", "")
+		code, _, b := hdo(t, "PATCH", w.base+"/flow_versions/"+v1, `{"activated_at":"2020-01-01T00:00:00Z"}`, "If-Match", w.etag("/flow_versions/"+v1), "Content-Type", "application/merge-patch+json")
+		if code != 400 || !strings.Contains(b, "generated") {
+			t.Errorf("patch of activated_at: %d %s, want 400 generated", code, b)
+		}
+		if got := w.activatedAt(v1); !got.Equal(began) {
+			t.Errorf("a client moved activated_at to %s", got)
 		}
 	})
 }

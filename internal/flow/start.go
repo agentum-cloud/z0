@@ -68,21 +68,13 @@ func startByHand(ctx context.Context, req model.Request, rec map[string]any, may
 	if !found || versionlife.Str(ver, "status") != versionlife.StatusActive {
 		return model.FieldError{Field: given, Code: "not_active", Detail: "a run is started from the version in force"}
 	}
-	for _, k := range []string{"input", "started_by", "started_via", "trigger_key", "node", "paused_at", DueKey} {
+	for _, k := range []string{"input", "started_by", "started_via", "trigger_key", "node", DueKey} {
 		if rec[k] != nil {
 			return model.FieldError{Field: "/" + k, Code: "server_field", Detail: "written by the engine"}
 		}
 	}
-	if v := rec["try"]; v != nil && intOf(v) != 1 {
-		return model.FieldError{Field: "/try", Code: "server_field", Detail: "written by the retry and compensate moves"}
-	}
-	for _, k := range []string{"planned", "undoing"} {
-		if rec[k] == true {
-			return model.FieldError{Field: "/" + k, Code: "server_field", Detail: "written by the engine"}
-		}
-	}
-	if rec["plan"] != nil {
-		return model.FieldError{Field: "/plan", Code: "server_field", Detail: "written by the engine"}
+	if rec["planned"] == true {
+		return model.FieldError{Field: "/planned", Code: "server_field", Detail: "written by the engine"}
 	}
 	if s := versionlife.Str(rec, "status"); s != "" && s != RunRunning {
 		return model.FieldError{Field: "/status", Code: "server_field", Detail: "a run starts running"}

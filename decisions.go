@@ -44,7 +44,7 @@ func (decisionVersion) Fields() []Field {
 	return []Field{
 		JSON("table").Comment("The table: hit, inputs, outputs, default, rows."),
 		String("reason").MaxLen(500).Optional().Comment("Why this change."),
-		JSON("warnings").Optional().Comment("What the save says of the table it kept, as {code, pointer, detail}; written by the save, never by a client."),
+		JSON("warnings").Optional().HookSet().Comment("What the save says of the table it kept, as {code, pointer, detail}; written by the save, never by a client."),
 		Enum("status").Values(dec.StatusDraft, dec.StatusActive, dec.StatusRetired, dec.StatusDiscarded).Default(dec.StatusDraft).Strict().Filter(),
 	}
 }
