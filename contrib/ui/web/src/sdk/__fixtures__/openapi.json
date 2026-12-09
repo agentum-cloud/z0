@@ -935,7 +935,8 @@
             "type": "integer"
           },
           "warnings": {
-            "description": "What the save says of the table it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
+            "description": "What the save says of the table it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by the module on create, never by a client.",
+            "readOnly": true,
             "x-z0-kind": "json"
           }
         },
@@ -1024,7 +1025,8 @@
             "type": "integer"
           },
           "warnings": {
-            "description": "What the save says of the table it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
+            "description": "What the save says of the table it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by the module on create, never by a client.",
+            "readOnly": true,
             "x-z0-kind": "json"
           }
         },
@@ -1072,7 +1074,8 @@
             "x-z0-kind": "json"
           },
           "warnings": {
-            "description": "What the save says of the table it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
+            "description": "What the save says of the table it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by the module on create, never by a client.",
+            "readOnly": true,
             "x-z0-kind": "json"
           }
         },
@@ -1154,7 +1157,8 @@
             "type": "integer"
           },
           "warnings": {
-            "description": "What the save says of the table it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
+            "description": "What the save says of the table it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by the module on create, never by a client.",
+            "readOnly": true,
             "x-z0-kind": "json"
           }
         },
@@ -1521,7 +1525,7 @@
             "type": "string"
           },
           "input": {
-            "description": "The record that started the run, or the body of a manual start. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
+            "description": "The record that started the run, or the body of a manual start. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed.",
             "x-z0-kind": "json"
           },
           "node": {
@@ -1531,16 +1535,18 @@
           },
           "one_per_record": {
             "default": false,
-            "description": "Copied from the flow in the transaction that makes the run: one live run of the flow for the record.",
+            "description": "Copied from the flow in the transaction that makes the run: one live run of the flow for the record. Immutable: set on create, never changed.",
             "type": "boolean"
           },
           "paused_at": {
-            "description": "The database time of the pause; empty when the run is not paused.",
+            "description": "The database time of the pause; empty when the run is not paused. Set by the module on create, never by a client.",
             "format": "date-time",
+            "readOnly": true,
             "type": "string"
           },
           "plan": {
-            "description": "The stepIds the compensation undoes, in the order it undoes them; written by the engine with planned. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
+            "description": "The stepIds the compensation undoes, in the order it undoes them; written by the engine with planned. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by the module on create, never by a client.",
+            "readOnly": true,
             "x-z0-kind": "json"
           },
           "planned": {
@@ -1549,17 +1555,17 @@
             "type": "boolean"
           },
           "record_id": {
-            "description": "The record that started the run, empty for a schedule; written by the engine.",
+            "description": "The record that started the run, empty for a schedule; written by the engine. Immutable: set on create, never changed.",
             "maxLength": 36,
             "type": "string"
           },
           "started_by": {
-            "description": "Who started the run; written by the engine.",
+            "description": "Who started the run; written by the engine. Immutable: set on create, never changed.",
             "maxLength": 255,
             "type": "string"
           },
           "started_via": {
-            "description": "The ids of the accounts the starter acted through (its Via: an agent for a person, the chain of the flow that started this one); written by the engine. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
+            "description": "The ids of the accounts the starter acted through (its Via: an agent for a person, the chain of the flow that started this one); written by the engine. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed.",
             "x-z0-kind": "json"
           },
           "status": {
@@ -1576,21 +1582,23 @@
             "type": "string"
           },
           "trigger_key": {
-            "description": "One run for each event, each due instant; written by the engine.",
+            "description": "One run for each event, each due instant; written by the engine. Immutable: set on create, never changed.",
             "maxLength": 255,
             "type": "string"
           },
           "try": {
             "default": 1,
-            "description": "The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move.",
+            "description": "The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move. Set by the module on create, never by a client.",
             "format": "int64",
             "maximum": 9007199254740991,
             "minimum": 1,
+            "readOnly": true,
             "type": "integer"
           },
           "undoing": {
             "default": false,
-            "description": "True once the compensate move was made: a run that began to compensate never goes forward again; written by the move.",
+            "description": "True once the compensate move was made: a run that began to compensate never goes forward again; written by the move. Set by the module on create, never by a client.",
+            "readOnly": true,
             "type": "boolean"
           },
           "updated_at": {
@@ -1669,7 +1677,7 @@
             "type": "string"
           },
           "input": {
-            "description": "The record that started the run, or the body of a manual start. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
+            "description": "The record that started the run, or the body of a manual start. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed.",
             "x-z0-kind": "json"
           },
           "node": {
@@ -1679,16 +1687,18 @@
           },
           "one_per_record": {
             "default": false,
-            "description": "Copied from the flow in the transaction that makes the run: one live run of the flow for the record.",
+            "description": "Copied from the flow in the transaction that makes the run: one live run of the flow for the record. Immutable: set on create, never changed.",
             "type": "boolean"
           },
           "paused_at": {
-            "description": "The database time of the pause; empty when the run is not paused.",
+            "description": "The database time of the pause; empty when the run is not paused. Set by the module on create, never by a client.",
             "format": "date-time",
+            "readOnly": true,
             "type": "string"
           },
           "plan": {
-            "description": "The stepIds the compensation undoes, in the order it undoes them; written by the engine with planned. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
+            "description": "The stepIds the compensation undoes, in the order it undoes them; written by the engine with planned. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by the module on create, never by a client.",
+            "readOnly": true,
             "x-z0-kind": "json"
           },
           "planned": {
@@ -1697,17 +1707,17 @@
             "type": "boolean"
           },
           "record_id": {
-            "description": "The record that started the run, empty for a schedule; written by the engine.",
+            "description": "The record that started the run, empty for a schedule; written by the engine. Immutable: set on create, never changed.",
             "maxLength": 36,
             "type": "string"
           },
           "started_by": {
-            "description": "Who started the run; written by the engine.",
+            "description": "Who started the run; written by the engine. Immutable: set on create, never changed.",
             "maxLength": 255,
             "type": "string"
           },
           "started_via": {
-            "description": "The ids of the accounts the starter acted through (its Via: an agent for a person, the chain of the flow that started this one); written by the engine. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
+            "description": "The ids of the accounts the starter acted through (its Via: an agent for a person, the chain of the flow that started this one); written by the engine. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed.",
             "x-z0-kind": "json"
           },
           "status": {
@@ -1724,21 +1734,23 @@
             "type": "string"
           },
           "trigger_key": {
-            "description": "One run for each event, each due instant; written by the engine.",
+            "description": "One run for each event, each due instant; written by the engine. Immutable: set on create, never changed.",
             "maxLength": 255,
             "type": "string"
           },
           "try": {
             "default": 1,
-            "description": "The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move.",
+            "description": "The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move. Set by the module on create, never by a client.",
             "format": "int64",
             "maximum": 9007199254740991,
             "minimum": 1,
+            "readOnly": true,
             "type": "integer"
           },
           "undoing": {
             "default": false,
-            "description": "True once the compensate move was made: a run that began to compensate never goes forward again; written by the move.",
+            "description": "True once the compensate move was made: a run that began to compensate never goes forward again; written by the move. Set by the module on create, never by a client.",
+            "readOnly": true,
             "type": "boolean"
           },
           "updated_at": {
@@ -1788,7 +1800,7 @@
             ]
           },
           "input": {
-            "description": "The record that started the run, or the body of a manual start. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
+            "description": "The record that started the run, or the body of a manual start. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed.",
             "x-z0-kind": "json"
           },
           "node": {
@@ -1800,22 +1812,24 @@
             ]
           },
           "one_per_record": {
-            "description": "Copied from the flow in the transaction that makes the run: one live run of the flow for the record.",
+            "description": "Copied from the flow in the transaction that makes the run: one live run of the flow for the record. Immutable: set on create, never changed.",
             "type": [
               "boolean",
               "null"
             ]
           },
           "paused_at": {
-            "description": "The database time of the pause; empty when the run is not paused.",
+            "description": "The database time of the pause; empty when the run is not paused. Set by the module on create, never by a client.",
             "format": "date-time",
+            "readOnly": true,
             "type": [
               "string",
               "null"
             ]
           },
           "plan": {
-            "description": "The stepIds the compensation undoes, in the order it undoes them; written by the engine with planned. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
+            "description": "The stepIds the compensation undoes, in the order it undoes them; written by the engine with planned. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by the module on create, never by a client.",
+            "readOnly": true,
             "x-z0-kind": "json"
           },
           "planned": {
@@ -1826,7 +1840,7 @@
             ]
           },
           "record_id": {
-            "description": "The record that started the run, empty for a schedule; written by the engine.",
+            "description": "The record that started the run, empty for a schedule; written by the engine. Immutable: set on create, never changed.",
             "maxLength": 36,
             "type": [
               "string",
@@ -1834,7 +1848,7 @@
             ]
           },
           "started_by": {
-            "description": "Who started the run; written by the engine.",
+            "description": "Who started the run; written by the engine. Immutable: set on create, never changed.",
             "maxLength": 255,
             "type": [
               "string",
@@ -1842,7 +1856,7 @@
             ]
           },
           "started_via": {
-            "description": "The ids of the accounts the starter acted through (its Via: an agent for a person, the chain of the flow that started this one); written by the engine. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
+            "description": "The ids of the accounts the starter acted through (its Via: an agent for a person, the chain of the flow that started this one); written by the engine. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed.",
             "x-z0-kind": "json"
           },
           "status": {
@@ -1862,7 +1876,7 @@
             ]
           },
           "trigger_key": {
-            "description": "One run for each event, each due instant; written by the engine.",
+            "description": "One run for each event, each due instant; written by the engine. Immutable: set on create, never changed.",
             "maxLength": 255,
             "type": [
               "string",
@@ -1870,17 +1884,19 @@
             ]
           },
           "try": {
-            "description": "The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move.",
+            "description": "The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move. Set by the module on create, never by a client.",
             "format": "int64",
             "maximum": 9007199254740991,
             "minimum": 1,
+            "readOnly": true,
             "type": [
               "integer",
               "null"
             ]
           },
           "undoing": {
-            "description": "True once the compensate move was made: a run that began to compensate never goes forward again; written by the move.",
+            "description": "True once the compensate move was made: a run that began to compensate never goes forward again; written by the move. Set by the module on create, never by a client.",
+            "readOnly": true,
             "type": [
               "boolean",
               "null"
@@ -1939,7 +1955,7 @@
             "type": "string"
           },
           "input": {
-            "description": "The record that started the run, or the body of a manual start. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
+            "description": "The record that started the run, or the body of a manual start. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed.",
             "x-z0-kind": "json"
           },
           "node": {
@@ -1949,16 +1965,18 @@
           },
           "one_per_record": {
             "default": false,
-            "description": "Copied from the flow in the transaction that makes the run: one live run of the flow for the record.",
+            "description": "Copied from the flow in the transaction that makes the run: one live run of the flow for the record. Immutable: set on create, never changed.",
             "type": "boolean"
           },
           "paused_at": {
-            "description": "The database time of the pause; empty when the run is not paused.",
+            "description": "The database time of the pause; empty when the run is not paused. Set by the module on create, never by a client.",
             "format": "date-time",
+            "readOnly": true,
             "type": "string"
           },
           "plan": {
-            "description": "The stepIds the compensation undoes, in the order it undoes them; written by the engine with planned. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
+            "description": "The stepIds the compensation undoes, in the order it undoes them; written by the engine with planned. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by the module on create, never by a client.",
+            "readOnly": true,
             "x-z0-kind": "json"
           },
           "planned": {
@@ -1967,17 +1985,17 @@
             "type": "boolean"
           },
           "record_id": {
-            "description": "The record that started the run, empty for a schedule; written by the engine.",
+            "description": "The record that started the run, empty for a schedule; written by the engine. Immutable: set on create, never changed.",
             "maxLength": 36,
             "type": "string"
           },
           "started_by": {
-            "description": "Who started the run; written by the engine.",
+            "description": "Who started the run; written by the engine. Immutable: set on create, never changed.",
             "maxLength": 255,
             "type": "string"
           },
           "started_via": {
-            "description": "The ids of the accounts the starter acted through (its Via: an agent for a person, the chain of the flow that started this one); written by the engine. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
+            "description": "The ids of the accounts the starter acted through (its Via: an agent for a person, the chain of the flow that started this one); written by the engine. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed.",
             "x-z0-kind": "json"
           },
           "status": {
@@ -1994,21 +2012,23 @@
             "type": "string"
           },
           "trigger_key": {
-            "description": "One run for each event, each due instant; written by the engine.",
+            "description": "One run for each event, each due instant; written by the engine. Immutable: set on create, never changed.",
             "maxLength": 255,
             "type": "string"
           },
           "try": {
             "default": 1,
-            "description": "The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move.",
+            "description": "The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move. Set by the module on create, never by a client.",
             "format": "int64",
             "maximum": 9007199254740991,
             "minimum": 1,
+            "readOnly": true,
             "type": "integer"
           },
           "undoing": {
             "default": false,
-            "description": "True once the compensate move was made: a run that began to compensate never goes forward again; written by the move.",
+            "description": "True once the compensate move was made: a run that began to compensate never goes forward again; written by the move. Set by the module on create, never by a client.",
+            "readOnly": true,
             "type": "boolean"
           },
           "updated_at": {
@@ -2371,8 +2391,9 @@
         "additionalProperties": false,
         "properties": {
           "activated_at": {
-            "description": "The instant of the latest activation; stamped by the activation, never written by a client. No due instant before it makes a run of the version.",
+            "description": "The instant of the latest activation; stamped by the activation, never written by a client. No due instant before it makes a run of the version. Set by the module on create, never by a client.",
             "format": "date-time",
+            "readOnly": true,
             "type": "string"
           },
           "created_at": {
@@ -2427,8 +2448,9 @@
             "x-z0-strict": true
           },
           "trigger_type": {
-            "description": "The operation event the definition is triggered by, \u003cresource\u003e.\u003cop|move\u003e; written by the save, never by a client.",
+            "description": "The operation event the definition is triggered by, \u003cresource\u003e.\u003cop|move\u003e; written by the save, never by a client. Set by the module on create, never by a client.",
             "maxLength": 100,
+            "readOnly": true,
             "type": "string"
           },
           "updated_at": {
@@ -2460,8 +2482,9 @@
         "additionalProperties": false,
         "properties": {
           "activated_at": {
-            "description": "The instant of the latest activation; stamped by the activation, never written by a client. No due instant before it makes a run of the version.",
+            "description": "The instant of the latest activation; stamped by the activation, never written by a client. No due instant before it makes a run of the version. Set by the module on create, never by a client.",
             "format": "date-time",
+            "readOnly": true,
             "type": "string"
           },
           "created_at": {
@@ -2517,8 +2540,9 @@
             "x-z0-strict": true
           },
           "trigger_type": {
-            "description": "The operation event the definition is triggered by, \u003cresource\u003e.\u003cop|move\u003e; written by the save, never by a client.",
+            "description": "The operation event the definition is triggered by, \u003cresource\u003e.\u003cop|move\u003e; written by the save, never by a client. Set by the module on create, never by a client.",
             "maxLength": 100,
+            "readOnly": true,
             "type": "string"
           },
           "updated_at": {
@@ -2548,8 +2572,9 @@
         "additionalProperties": false,
         "properties": {
           "activated_at": {
-            "description": "The instant of the latest activation; stamped by the activation, never written by a client. No due instant before it makes a run of the version.",
+            "description": "The instant of the latest activation; stamped by the activation, never written by a client. No due instant before it makes a run of the version. Set by the module on create, never by a client.",
             "format": "date-time",
+            "readOnly": true,
             "type": [
               "string",
               "null"
@@ -2582,8 +2607,9 @@
             "x-z0-strict": true
           },
           "trigger_type": {
-            "description": "The operation event the definition is triggered by, \u003cresource\u003e.\u003cop|move\u003e; written by the save, never by a client.",
+            "description": "The operation event the definition is triggered by, \u003cresource\u003e.\u003cop|move\u003e; written by the save, never by a client. Set by the module on create, never by a client.",
             "maxLength": 100,
+            "readOnly": true,
             "type": [
               "string",
               "null"
@@ -2596,8 +2622,9 @@
         "additionalProperties": false,
         "properties": {
           "activated_at": {
-            "description": "The instant of the latest activation; stamped by the activation, never written by a client. No due instant before it makes a run of the version.",
+            "description": "The instant of the latest activation; stamped by the activation, never written by a client. No due instant before it makes a run of the version. Set by the module on create, never by a client.",
             "format": "date-time",
+            "readOnly": true,
             "type": "string"
           },
           "created_at": {
@@ -2652,8 +2679,9 @@
             "x-z0-strict": true
           },
           "trigger_type": {
-            "description": "The operation event the definition is triggered by, \u003cresource\u003e.\u003cop|move\u003e; written by the save, never by a client.",
+            "description": "The operation event the definition is triggered by, \u003cresource\u003e.\u003cop|move\u003e; written by the save, never by a client. Set by the module on create, never by a client.",
             "maxLength": 100,
+            "readOnly": true,
             "type": "string"
           },
           "updated_at": {
@@ -3626,6 +3654,7 @@
                     "forbidden_character",
                     "invalid_id",
                     "immutable",
+                    "generated",
                     "too_deep",
                     "move_refused",
                     "no_such_path",

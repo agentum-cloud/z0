@@ -1224,8 +1224,8 @@ export interface components {
             readonly updated_by?: string;
             /** Format: int64 */
             readonly version: number;
-            /** @description What the save says of the table it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) */
-            warnings?: unknown;
+            /** @description What the save says of the table it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by the module on create, never by a client. */
+            readonly warnings?: unknown;
         };
         decision_version_create: {
             /** Format: date-time */
@@ -1260,8 +1260,8 @@ export interface components {
             readonly updated_by?: string;
             /** Format: int64 */
             readonly version?: number;
-            /** @description What the save says of the table it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) */
-            warnings?: unknown;
+            /** @description What the save says of the table it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by the module on create, never by a client. */
+            readonly warnings?: unknown;
         };
         decision_version_patch: {
             /**
@@ -1275,8 +1275,8 @@ export interface components {
             status?: "draft" | "active" | "retired" | "discarded" | null;
             /** @description The table: hit, inputs, outputs, default, rows. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) */
             table?: unknown;
-            /** @description What the save says of the table it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) */
-            warnings?: unknown;
+            /** @description What the save says of the table it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by the module on create, never by a client. */
+            readonly warnings?: unknown;
         };
         decision_version_replace: {
             /** Format: date-time */
@@ -1308,8 +1308,8 @@ export interface components {
             readonly updated_by?: string;
             /** Format: int64 */
             readonly version?: number;
-            /** @description What the save says of the table it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) */
-            warnings?: unknown;
+            /** @description What the save says of the table it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by the module on create, never by a client. */
+            readonly warnings?: unknown;
         };
         flow: {
             /** @description The version in force; only an activation writes it. */
@@ -1450,51 +1450,51 @@ export interface components {
             flow_version_id?: string;
             /** Format: uuid */
             readonly id: string;
-            /** @description The record that started the run, or the body of a manual start. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) */
+            /** @description The record that started the run, or the body of a manual start. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed. */
             input?: unknown;
             /** @description The stepId the run is at. */
             node?: string;
             /**
-             * @description Copied from the flow in the transaction that makes the run: one live run of the flow for the record.
+             * @description Copied from the flow in the transaction that makes the run: one live run of the flow for the record. Immutable: set on create, never changed.
              * @default false
              */
             one_per_record?: boolean;
             /**
              * Format: date-time
-             * @description The database time of the pause; empty when the run is not paused.
+             * @description The database time of the pause; empty when the run is not paused. Set by the module on create, never by a client.
              */
-            paused_at?: string;
-            /** @description The stepIds the compensation undoes, in the order it undoes them; written by the engine with planned. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) */
-            plan?: unknown;
+            readonly paused_at?: string;
+            /** @description The stepIds the compensation undoes, in the order it undoes them; written by the engine with planned. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by the module on create, never by a client. */
+            readonly plan?: unknown;
             /**
              * @description True once the undo plan of a compensation is made; written by the engine.
              * @default false
              */
             planned?: boolean;
-            /** @description The record that started the run, empty for a schedule; written by the engine. */
+            /** @description The record that started the run, empty for a schedule; written by the engine. Immutable: set on create, never changed. */
             record_id?: string;
-            /** @description Who started the run; written by the engine. */
+            /** @description Who started the run; written by the engine. Immutable: set on create, never changed. */
             started_by?: string;
-            /** @description The ids of the accounts the starter acted through (its Via: an agent for a person, the chain of the flow that started this one); written by the engine. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) */
+            /** @description The ids of the accounts the starter acted through (its Via: an agent for a person, the chain of the flow that started this one); written by the engine. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed. */
             started_via?: unknown;
             /**
              * @default running
              * @enum {string}
              */
             status?: "running" | "paused" | "incident" | "compensating" | "done" | "compensated" | "terminated";
-            /** @description One run for each event, each due instant; written by the engine. */
+            /** @description One run for each event, each due instant; written by the engine. Immutable: set on create, never changed. */
             trigger_key?: string;
             /**
              * Format: int64
-             * @description The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move.
+             * @description The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move. Set by the module on create, never by a client.
              * @default 1
              */
-            try?: number;
+            readonly try?: number;
             /**
-             * @description True once the compensate move was made: a run that began to compensate never goes forward again; written by the move.
+             * @description True once the compensate move was made: a run that began to compensate never goes forward again; written by the move. Set by the module on create, never by a client.
              * @default false
              */
-            undoing?: boolean;
+            readonly undoing?: boolean;
             /** Format: date-time */
             readonly updated_at: string;
             readonly updated_by?: string;
@@ -1530,51 +1530,51 @@ export interface components {
              * @description optional: the id of the new record, a UUID version 4; a taken id (a deleted record keeps its id) answers 409
              */
             id?: string;
-            /** @description The record that started the run, or the body of a manual start. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) */
+            /** @description The record that started the run, or the body of a manual start. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed. */
             input?: unknown;
             /** @description The stepId the run is at. */
             node?: string;
             /**
-             * @description Copied from the flow in the transaction that makes the run: one live run of the flow for the record.
+             * @description Copied from the flow in the transaction that makes the run: one live run of the flow for the record. Immutable: set on create, never changed.
              * @default false
              */
             one_per_record?: boolean;
             /**
              * Format: date-time
-             * @description The database time of the pause; empty when the run is not paused.
+             * @description The database time of the pause; empty when the run is not paused. Set by the module on create, never by a client.
              */
-            paused_at?: string;
-            /** @description The stepIds the compensation undoes, in the order it undoes them; written by the engine with planned. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) */
-            plan?: unknown;
+            readonly paused_at?: string;
+            /** @description The stepIds the compensation undoes, in the order it undoes them; written by the engine with planned. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by the module on create, never by a client. */
+            readonly plan?: unknown;
             /**
              * @description True once the undo plan of a compensation is made; written by the engine.
              * @default false
              */
             planned?: boolean;
-            /** @description The record that started the run, empty for a schedule; written by the engine. */
+            /** @description The record that started the run, empty for a schedule; written by the engine. Immutable: set on create, never changed. */
             record_id?: string;
-            /** @description Who started the run; written by the engine. */
+            /** @description Who started the run; written by the engine. Immutable: set on create, never changed. */
             started_by?: string;
-            /** @description The ids of the accounts the starter acted through (its Via: an agent for a person, the chain of the flow that started this one); written by the engine. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) */
+            /** @description The ids of the accounts the starter acted through (its Via: an agent for a person, the chain of the flow that started this one); written by the engine. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed. */
             started_via?: unknown;
             /**
              * @default running
              * @enum {string}
              */
             status?: "running" | "paused" | "incident" | "compensating" | "done" | "compensated" | "terminated";
-            /** @description One run for each event, each due instant; written by the engine. */
+            /** @description One run for each event, each due instant; written by the engine. Immutable: set on create, never changed. */
             trigger_key?: string;
             /**
              * Format: int64
-             * @description The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move.
+             * @description The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move. Set by the module on create, never by a client.
              * @default 1
              */
-            try?: number;
+            readonly try?: number;
             /**
-             * @description True once the compensate move was made: a run that began to compensate never goes forward again; written by the move.
+             * @description True once the compensate move was made: a run that began to compensate never goes forward again; written by the move. Set by the module on create, never by a client.
              * @default false
              */
-            undoing?: boolean;
+            readonly undoing?: boolean;
             /** Format: date-time */
             readonly updated_at?: string;
             readonly updated_by?: string;
@@ -1597,38 +1597,38 @@ export interface components {
              * @description Immutable: set on create, never changed.
              */
             flow_version_id?: string | null;
-            /** @description The record that started the run, or the body of a manual start. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) */
+            /** @description The record that started the run, or the body of a manual start. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed. */
             input?: unknown;
             /** @description The stepId the run is at. */
             node?: string | null;
-            /** @description Copied from the flow in the transaction that makes the run: one live run of the flow for the record. */
+            /** @description Copied from the flow in the transaction that makes the run: one live run of the flow for the record. Immutable: set on create, never changed. */
             one_per_record?: boolean | null;
             /**
              * Format: date-time
-             * @description The database time of the pause; empty when the run is not paused.
+             * @description The database time of the pause; empty when the run is not paused. Set by the module on create, never by a client.
              */
-            paused_at?: string | null;
-            /** @description The stepIds the compensation undoes, in the order it undoes them; written by the engine with planned. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) */
-            plan?: unknown;
+            readonly paused_at?: string | null;
+            /** @description The stepIds the compensation undoes, in the order it undoes them; written by the engine with planned. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by the module on create, never by a client. */
+            readonly plan?: unknown;
             /** @description True once the undo plan of a compensation is made; written by the engine. */
             planned?: boolean | null;
-            /** @description The record that started the run, empty for a schedule; written by the engine. */
+            /** @description The record that started the run, empty for a schedule; written by the engine. Immutable: set on create, never changed. */
             record_id?: string | null;
-            /** @description Who started the run; written by the engine. */
+            /** @description Who started the run; written by the engine. Immutable: set on create, never changed. */
             started_by?: string | null;
-            /** @description The ids of the accounts the starter acted through (its Via: an agent for a person, the chain of the flow that started this one); written by the engine. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) */
+            /** @description The ids of the accounts the starter acted through (its Via: an agent for a person, the chain of the flow that started this one); written by the engine. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed. */
             started_via?: unknown;
             /** @enum {string|null} */
             status?: "running" | "paused" | "incident" | "compensating" | "done" | "compensated" | "terminated" | null;
-            /** @description One run for each event, each due instant; written by the engine. */
+            /** @description One run for each event, each due instant; written by the engine. Immutable: set on create, never changed. */
             trigger_key?: string | null;
             /**
              * Format: int64
-             * @description The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move.
+             * @description The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move. Set by the module on create, never by a client.
              */
-            try?: number | null;
-            /** @description True once the compensate move was made: a run that began to compensate never goes forward again; written by the move. */
-            undoing?: boolean | null;
+            readonly try?: number | null;
+            /** @description True once the compensate move was made: a run that began to compensate never goes forward again; written by the move. Set by the module on create, never by a client. */
+            readonly undoing?: boolean | null;
         };
         flow_run_replace: {
             /** Format: date-time */
@@ -1656,51 +1656,51 @@ export interface components {
             flow_version_id?: string;
             /** Format: uuid */
             readonly id?: string;
-            /** @description The record that started the run, or the body of a manual start. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) */
+            /** @description The record that started the run, or the body of a manual start. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed. */
             input?: unknown;
             /** @description The stepId the run is at. */
             node?: string;
             /**
-             * @description Copied from the flow in the transaction that makes the run: one live run of the flow for the record.
+             * @description Copied from the flow in the transaction that makes the run: one live run of the flow for the record. Immutable: set on create, never changed.
              * @default false
              */
             one_per_record?: boolean;
             /**
              * Format: date-time
-             * @description The database time of the pause; empty when the run is not paused.
+             * @description The database time of the pause; empty when the run is not paused. Set by the module on create, never by a client.
              */
-            paused_at?: string;
-            /** @description The stepIds the compensation undoes, in the order it undoes them; written by the engine with planned. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) */
-            plan?: unknown;
+            readonly paused_at?: string;
+            /** @description The stepIds the compensation undoes, in the order it undoes them; written by the engine with planned. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by the module on create, never by a client. */
+            readonly plan?: unknown;
             /**
              * @description True once the undo plan of a compensation is made; written by the engine.
              * @default false
              */
             planned?: boolean;
-            /** @description The record that started the run, empty for a schedule; written by the engine. */
+            /** @description The record that started the run, empty for a schedule; written by the engine. Immutable: set on create, never changed. */
             record_id?: string;
-            /** @description Who started the run; written by the engine. */
+            /** @description Who started the run; written by the engine. Immutable: set on create, never changed. */
             started_by?: string;
-            /** @description The ids of the accounts the starter acted through (its Via: an agent for a person, the chain of the flow that started this one); written by the engine. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) */
+            /** @description The ids of the accounts the starter acted through (its Via: an agent for a person, the chain of the flow that started this one); written by the engine. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed. */
             started_via?: unknown;
             /**
              * @default running
              * @enum {string}
              */
             status?: "running" | "paused" | "incident" | "compensating" | "done" | "compensated" | "terminated";
-            /** @description One run for each event, each due instant; written by the engine. */
+            /** @description One run for each event, each due instant; written by the engine. Immutable: set on create, never changed. */
             trigger_key?: string;
             /**
              * Format: int64
-             * @description The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move.
+             * @description The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move. Set by the module on create, never by a client.
              * @default 1
              */
-            try?: number;
+            readonly try?: number;
             /**
-             * @description True once the compensate move was made: a run that began to compensate never goes forward again; written by the move.
+             * @description True once the compensate move was made: a run that began to compensate never goes forward again; written by the move. Set by the module on create, never by a client.
              * @default false
              */
-            undoing?: boolean;
+            readonly undoing?: boolean;
             /** Format: date-time */
             readonly updated_at?: string;
             readonly updated_by?: string;
@@ -1831,9 +1831,9 @@ export interface components {
         flow_version: {
             /**
              * Format: date-time
-             * @description The instant of the latest activation; stamped by the activation, never written by a client. No due instant before it makes a run of the version.
+             * @description The instant of the latest activation; stamped by the activation, never written by a client. No due instant before it makes a run of the version. Set by the module on create, never by a client.
              */
-            activated_at?: string;
+            readonly activated_at?: string;
             /** Format: date-time */
             readonly created_at: string;
             readonly created_by?: string;
@@ -1856,8 +1856,8 @@ export interface components {
              * @enum {string}
              */
             status?: "draft" | "active" | "retired" | "discarded";
-            /** @description The operation event the definition is triggered by, <resource>.<op|move>; written by the save, never by a client. */
-            trigger_type?: string;
+            /** @description The operation event the definition is triggered by, <resource>.<op|move>; written by the save, never by a client. Set by the module on create, never by a client. */
+            readonly trigger_type?: string;
             /** Format: date-time */
             readonly updated_at: string;
             readonly updated_by?: string;
@@ -1867,9 +1867,9 @@ export interface components {
         flow_version_create: {
             /**
              * Format: date-time
-             * @description The instant of the latest activation; stamped by the activation, never written by a client. No due instant before it makes a run of the version.
+             * @description The instant of the latest activation; stamped by the activation, never written by a client. No due instant before it makes a run of the version. Set by the module on create, never by a client.
              */
-            activated_at?: string;
+            readonly activated_at?: string;
             /** Format: date-time */
             readonly created_at?: string;
             readonly created_by?: string;
@@ -1895,8 +1895,8 @@ export interface components {
              * @enum {string}
              */
             status?: "draft" | "active" | "retired" | "discarded";
-            /** @description The operation event the definition is triggered by, <resource>.<op|move>; written by the save, never by a client. */
-            trigger_type?: string;
+            /** @description The operation event the definition is triggered by, <resource>.<op|move>; written by the save, never by a client. Set by the module on create, never by a client. */
+            readonly trigger_type?: string;
             /** Format: date-time */
             readonly updated_at?: string;
             readonly updated_by?: string;
@@ -1906,9 +1906,9 @@ export interface components {
         flow_version_patch: {
             /**
              * Format: date-time
-             * @description The instant of the latest activation; stamped by the activation, never written by a client. No due instant before it makes a run of the version.
+             * @description The instant of the latest activation; stamped by the activation, never written by a client. No due instant before it makes a run of the version. Set by the module on create, never by a client.
              */
-            activated_at?: string | null;
+            readonly activated_at?: string | null;
             /** @description The flow as data: trigger, steps. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) */
             definition?: unknown;
             /**
@@ -1918,15 +1918,15 @@ export interface components {
             flow_id?: string | null;
             /** @enum {string|null} */
             status?: "draft" | "active" | "retired" | "discarded" | null;
-            /** @description The operation event the definition is triggered by, <resource>.<op|move>; written by the save, never by a client. */
-            trigger_type?: string | null;
+            /** @description The operation event the definition is triggered by, <resource>.<op|move>; written by the save, never by a client. Set by the module on create, never by a client. */
+            readonly trigger_type?: string | null;
         };
         flow_version_replace: {
             /**
              * Format: date-time
-             * @description The instant of the latest activation; stamped by the activation, never written by a client. No due instant before it makes a run of the version.
+             * @description The instant of the latest activation; stamped by the activation, never written by a client. No due instant before it makes a run of the version. Set by the module on create, never by a client.
              */
-            activated_at?: string;
+            readonly activated_at?: string;
             /** Format: date-time */
             readonly created_at?: string;
             readonly created_by?: string;
@@ -1949,8 +1949,8 @@ export interface components {
              * @enum {string}
              */
             status?: "draft" | "active" | "retired" | "discarded";
-            /** @description The operation event the definition is triggered by, <resource>.<op|move>; written by the save, never by a client. */
-            trigger_type?: string;
+            /** @description The operation event the definition is triggered by, <resource>.<op|move>; written by the save, never by a client. Set by the module on create, never by a client. */
+            readonly trigger_type?: string;
             /** Format: date-time */
             readonly updated_at?: string;
             readonly updated_by?: string;
@@ -2290,7 +2290,7 @@ export interface components {
                  * @description the fault of a field, or the problem code of the operation
                  * @enum {string}
                  */
-                code: "required" | "wrong_type" | "unknown_field" | "too_short" | "too_long" | "not_in_enum" | "too_small" | "too_large" | "forbidden_character" | "invalid_id" | "immutable" | "too_deep" | "move_refused" | "no_such_path" | "method_not_allowed" | "invalid_query" | "invalid_header" | "unsupported_media" | "body_too_large" | "not_acceptable" | "invalid_body" | "invalid_record" | "invalid_batch" | "invalid_operation" | "not_found" | "forbidden" | "undetermined" | "insufficient_scope" | "precondition_failed" | "precondition_required" | "unique_conflict" | "stale_record" | "referenced" | "contention" | "outcome_unknown" | "timeout" | "too_many_parameters" | "key_reused" | "unauthorized" | "insufficient_user_authentication" | "invalid_host" | "invalid_origin" | "hook_refused" | "database_refused" | "internal_error" | "unknown_reference";
+                code: "required" | "wrong_type" | "unknown_field" | "too_short" | "too_long" | "not_in_enum" | "too_small" | "too_large" | "forbidden_character" | "invalid_id" | "immutable" | "generated" | "too_deep" | "move_refused" | "no_such_path" | "method_not_allowed" | "invalid_query" | "invalid_header" | "unsupported_media" | "body_too_large" | "not_acceptable" | "invalid_body" | "invalid_record" | "invalid_batch" | "invalid_operation" | "not_found" | "forbidden" | "undetermined" | "insufficient_scope" | "precondition_failed" | "precondition_required" | "unique_conflict" | "stale_record" | "referenced" | "contention" | "outcome_unknown" | "timeout" | "too_many_parameters" | "key_reused" | "unauthorized" | "insufficient_user_authentication" | "invalid_host" | "invalid_origin" | "hook_refused" | "database_refused" | "internal_error" | "unknown_reference";
                 detail: string;
                 /** @description a JSON Pointer (RFC 6901) to the member at fault */
                 field?: string;
