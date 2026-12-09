@@ -82,8 +82,9 @@ func newCatalogue(rs []model.Resource, allowed func(context.Context, model.Reque
 	return c
 }
 
-// ownResource says name is one of the five resources of the engine: a flow neither starts from them nor calls them.
-func ownResource(name string) bool {
+// OwnResource says name is one of the five resources of the engine: a flow neither starts from them nor calls them, and a write of them
+// starts and wakes nothing.
+func OwnResource(name string) bool {
 	return slices.Contains([]string{ResFlow, ResVersion, ResRun, ResStep, ResWait}, name)
 }
 

@@ -120,10 +120,11 @@ func startByHand(ctx context.Context, req model.Request, rec map[string]any, may
 			}
 		}
 		in := ops.Input(resource, mine)
-		if trig.Criteria != nil {
-			if t, err := Judge(trig.Criteria, req.At, ops.Slots(ver["definition"], nil, Reading{Input: in})); err != nil || t != model.TriTrue {
-				return model.FieldError{Field: "/record_id", Code: "criteria_not_met", Detail: "the record does not meet the criteria of the trigger"}
-			}
+		switch ok, err := ops.Holds(trig, ver["definition"], req.At, in); {
+		case err != nil: // criteria that cannot be judged are a fault, not "not met"
+			return err
+		case !ok:
+			return model.FieldError{Field: "/record_id", Code: "criteria_not_met", Detail: "the record does not meet the criteria of the trigger"}
 		}
 		rec["input"] = in
 	} else if record != "" {

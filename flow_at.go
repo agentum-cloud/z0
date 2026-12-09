@@ -80,7 +80,11 @@ func (r *flowRunner) scan(ev Event, ver map[string]any, a fl.At) error {
 					continue
 				}
 				done[key] = true
-				switch r.startAt(ev, fid, key, trig, ver["definition"], a, rec, now) {
+				st, err := r.startAt(ev, fid, key, trig, ver["definition"], a, rec, now)
+				if err != nil {
+					return err // criteria that cannot be judged: the row backs off and ends dead, in the operator's list
+				}
+				switch st {
 				case atEnded:
 					return nil
 				case atLater:
@@ -102,12 +106,10 @@ const (
 )
 
 // startAt makes the run of one record that came due, when its criteria are TRUE on the record as the flow's account reads it.
-func (r *flowRunner) startAt(ev Event, fid, key string, trig fl.Trigger, def any, a fl.At, rec map[string]any, now time.Time) int {
+func (r *flowRunner) startAt(ev Event, fid, key string, trig fl.Trigger, def any, a fl.At, rec map[string]any, now time.Time) (int, error) {
 	in := r.e.ops.Input(a.Resource, rec)
-	if trig.Criteria != nil {
-		if t, err := fl.Judge(trig.Criteria, now, r.e.ops.Slots(def, nil, fl.Reading{Input: in})); err != nil || t != model.TriTrue { // undetermined: no run
-			return atDone
-		}
+	if ok, err := r.e.ops.Holds(trig, def, now, in); err != nil || !ok { // undetermined: no run
+		return atDone, err
 	}
 	// no started_by and no started_via: the run's chain is empty, as a schedule's, and the flow acts as itself
 	body := map[string]any{"flow_id": fid, "flow_version_id": ev.RecordID, "record_id": flowStr(rec, "id"), "trigger_key": key, "input": in}
@@ -120,14 +122,14 @@ func (r *flowRunner) startAt(ev Event, fid, key string, trig fl.Trigger, def any
 		}
 	case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), "not_active"):
 		slog.Info("flow: a date trigger ended, its version is no longer in force", "version", ev.RecordID)
-		return atEnded
+		return atEnded, nil
 	case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), "due_moved"): // the date changed between the scan and the create: the new date has its own scan
 	case code >= 400 && code < 500 && code != 408 && code != 429:
 		slog.Warn("flow: a date's run was refused", "flow", fid, "version", ev.RecordID, "status", code)
 	default:
-		return atLater
+		return atLater, nil
 	}
-	return atDone
+	return atDone, nil
 }
 
 // cursor is the cursor of the flow fid, moved to `to` when `to` is after it (never back); with init only a cursor that is empty is set. ok is false when

@@ -225,19 +225,26 @@ func (o Ops) Resource(name string) (model.Resource, bool) {
 
 // Fires says whether a write that left the record new (and had old) starts the version of def: its criteria are TRUE on the record, and when it
 // lists fields, one of them differs between old and new.
-func (o Ops) Fires(def any, at time.Time, old, new map[string]any) bool {
+// A version that cannot be judged (a definition that does not parse, criteria that read what the app no longer has) is an error, never "no".
+func (o Ops) Fires(def any, at time.Time, old, new map[string]any) (bool, error) {
 	t, err := TriggerOf(def)
 	if err != nil || t.Type == "" {
-		return false
+		return false, err
 	}
 	if len(t.Fields) > 0 && !slices.ContainsFunc(t.Fields, func(f string) bool { return !versionlife.SameJSON(old[f], new[f]) }) {
-		return false
+		return false, nil
 	}
+	return o.Holds(t, def, at, new)
+}
+
+// Holds says the criteria of the trigger t of def are TRUE on the record in at the instant at; a trigger with none holds. A fault of the judge
+// (unknown_path for a field the app no longer has) is the error: FALSE and undetermined are no error, and are not TRUE.
+func (o Ops) Holds(t Trigger, def any, at time.Time, in map[string]any) (bool, error) {
 	if t.Criteria == nil {
-		return true
+		return true, nil
 	}
-	v, err := Judge(t.Criteria, at, o.Slots(def, nil, Reading{Input: new}))
-	return err == nil && v == model.TriTrue
+	v, err := Judge(t.Criteria, at, o.Slots(def, nil, Reading{Input: in}))
+	return v == model.TriTrue, err
 }
 
 // Input is the record a run starts from, as its steps read it: the record without its Secret fields.

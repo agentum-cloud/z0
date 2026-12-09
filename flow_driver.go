@@ -95,7 +95,7 @@ func (e *flowEngine) handler() Handler {
 				return []string{"run"}
 			case r.Resource == fl.ResVersion && r.Move == "activate" && fl.Scheduled(r.New["definition"]): // the row of a schedule: decided from the write alone
 				return []string{flowScheduleTag}
-			case r.Resource == fl.ResRun || strings.HasPrefix(r.Resource, "flow_") || r.Resource == fl.ResFlow:
+			case fl.OwnResource(r.Resource):
 				return nil // the engine's own resources start nothing and wake nothing
 			}
 			tags := e.matchTriggers(ctx, r)
@@ -200,7 +200,11 @@ func (e *flowEngine) matchTriggers(ctx context.Context, r Request) []string {
 		for _, v := range vs {
 			if id := flowStr(v, "id"); !seen[id] {
 				seen[id], fresh = true, fresh+1
-				if e.ops.Fires(v["definition"], r.At, r.Old, r.New) {
+				switch fires, err := e.ops.Fires(v["definition"], r.At, r.Old, r.New); {
+				case err != nil: // a version in force that cannot be judged: this write is a logged 500 until it is replaced
+					slog.Error("flow: a trigger in force cannot be judged", "version", id, "error", err.Error())
+					panic(err)
+				case fires:
 					tags = append(tags, flowStartTag+id)
 				}
 			}

@@ -228,11 +228,11 @@ func (v *checker) trigger(at string, x any) {
 	typ, _ := o["type"].(string)
 	ev, found := v.c.events[typ]
 	switch {
-	case !found && strings.Split(typ, ".")[0] != "" && ownResource(strings.Split(typ, ".")[0]):
+	case !found && strings.Split(typ, ".")[0] != "" && OwnResource(strings.Split(typ, ".")[0]):
 		v.fail(at+"/type", "module_resource", "a flow is never started by the engine's own resources")
 	case !found:
 		v.fail(at+"/type", "unknown_event", "allowed: <resource>.<create|update|patch|delete|restore|move> of the app")
-	case ownResource(ev.resource.Name):
+	case OwnResource(ev.resource.Name):
 		v.fail(at+"/type", "module_resource", "a flow is never started by the engine's own resources")
 	default:
 		v.event, v.on, v.hasOn = typ, ev.resource, true
@@ -275,7 +275,7 @@ func (v *checker) at(at string, trigger map[string]any, x any) {
 	switch {
 	case !known:
 		v.fail(at+"/at/resource", "unknown_resource", "allowed: a resource of the app")
-	case ownResource(name):
+	case OwnResource(name):
 		v.fail(at+"/at/resource", "module_resource", "a flow is never started by the engine's own resources")
 		known = false
 	default:
@@ -481,7 +481,7 @@ func (v *checker) operation(at string, x any) (operation, bool) {
 	switch {
 	case !ok:
 		v.fail(at, "unknown_operation", "allowed: an operationId of the app")
-	case ownResource(op.resource.Name):
+	case OwnResource(op.resource.Name):
 		v.fail(at, "module_resource", "the engine's own resources cannot be called by a flow")
 	case op.Op == "" || op.Result == model.ResultPage || op.Result == model.ResultFile || op.Result == model.ResultBatch:
 		v.fail(at, faultNotSupported, "a step calls no list, upload or download")
@@ -690,7 +690,7 @@ func (v *checker) wait(at string, x any) {
 		switch {
 		case !known:
 			v.fail(at+"/record/resource", "unknown_resource", "allowed: a resource of the app")
-		case ownResource(name):
+		case OwnResource(name):
 			v.fail(at+"/record/resource", "module_resource", "a flow never waits for the engine's own resources")
 			known = false
 		}
