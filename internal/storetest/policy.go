@@ -22,6 +22,7 @@ func RunPolicyAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 	t.Run("Hook", func(t *testing.T) { runHookAPI(t, mk) })
 	t.Run("Immutable", func(t *testing.T) { runImmutableAPI(t, mk) })
 	t.Run("Replay", func(t *testing.T) { runReplayAPI(t, mk) })
+	t.Run("ReplayKeys", func(t *testing.T) { runReplayKeys(t, mk) })
 	t.Run("NoPartialList", func(t *testing.T) { runNoPartialList(t, mk) })
 	t.Run("Expand", func(t *testing.T) { runExpandAPI(t, mk) })
 	t.Run("InsufficientScope", func(t *testing.T) { runInsufficientScopeAPI(t, mk) })

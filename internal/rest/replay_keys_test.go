@@ -59,7 +59,9 @@ func keepAsOld(t *testing.T, st model.Store, owner, key, oldKey string, at time.
 	}
 }
 
-func replayedBy(w *httptest.ResponseRecorder) bool { return w.Header().Get("Idempotent-Replayed") == "true" }
+func replayedBy(w *httptest.ResponseRecorder) bool {
+	return w.Header().Get("Idempotent-Replayed") == "true"
+}
 
 // TestReplayOfAWriteThatFalsifiedItsRule (Lean Replay.lean, law 1): a rule that allows a write of a draft only is not asked again by the
 // replay, which would find the record no longer a draft and refuse its own write: the client would retry with a new key and write twice.
