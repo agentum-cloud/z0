@@ -320,10 +320,10 @@ func TestRunExitCodes(t *testing.T) {
 	if c := run(ctx, []string{"migrate"}, env(nil), nil, &out, &errb, []Interface{Order{}}, allowAllSeed([]Interface{Order{}})...); c != 2 {
 		t.Errorf("an unknown command: %d", c)
 	}
-	if c := run(ctx, nil, env(map[string]string{"Z0_STORE": "memory"}), nil, &out, &errb, nil, allowAllSeed(nil)...); c != 1 {
+	if c := run(ctx, nil, pgEnv(t, nil), nil, &out, &errb, nil, allowAllSeed(nil)...); c != 1 {
 		t.Errorf("an empty list: %d", c)
 	}
-	if c := run(ctx, nil, env(map[string]string{"Z0_STORE": "memory"}), nil, &out, &errb, []Interface{nilField{}}, allowAllSeed([]Interface{nilField{}})...); c != 1 {
+	if c := run(ctx, nil, pgEnv(t, []Interface{nilField{}}), nil, &out, &errb, []Interface{nilField{}}, allowAllSeed([]Interface{nilField{}})...); c != 1 {
 		t.Errorf("a bad schema: %d", c)
 	}
 	errb.Reset()
@@ -338,7 +338,7 @@ func TestRunServesAndStopsCleanly(t *testing.T) {
 	var out, errb safeBuffer
 	code := make(chan int, 1)
 	go func() {
-		code <- run(ctx, []string{"serve"}, env(map[string]string{"Z0_STORE": "memory", "PORT": "0"}), nil, &out, &errb, []Interface{Order{}}, allowAllSeed([]Interface{Order{}})...)
+		code <- run(ctx, []string{"serve"}, pgEnv(t, []Interface{Order{}}, "PORT", "0"), nil, &out, &errb, []Interface{Order{}}, allowAllSeed([]Interface{Order{}})...)
 	}()
 	for !strings.Contains(out.String(), "serving on") {
 		select {

@@ -76,7 +76,7 @@ func TestAStatusThatIsNotStrictDoesNotAssemble(t *testing.T) {
 	if _, err := resources([]Interface{LooseStatusKey{}}); err == nil || !strings.Contains(err.Error(), "Strict") || !strings.Contains(err.Error(), `"status"`) {
 		t.Errorf("assembling a non-Strict status: %v, want a refusal that names the field and says Strict", err)
 	}
-	code, _, errs := do(t, envOf("Z0_STORE", "memory"), []Interface{LooseStatusKey{}})
+	code, _, errs := do(t, pgEnv(t, []Interface{LooseStatusKey{}}), []Interface{LooseStatusKey{}})
 	if code != 1 || !strings.Contains(errs, "Strict") {
 		t.Errorf("starting it: exit %d %q, want exit 1 and the reason", code, errs)
 	}

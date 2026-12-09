@@ -504,7 +504,7 @@ func TestWithHandlerNameIsRefused(t *testing.T) {
 		}
 		var o, e syncBuffer
 		ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
-		code := run(ctx, nil, envOf("Z0_STORE", "memory"), nil, &o, &e, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), opts...)...)
+		code := run(ctx, nil, pgEnv(t, []Interface{Order{}}), nil, &o, &e, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), opts...)...)
 		stop()
 		if code != 2 || !strings.Contains(e.String(), "WithHandler") {
 			t.Errorf("%s: Run exits %d: %q", name, code, e.String())
@@ -546,7 +546,7 @@ func TestAFunclessHandlerIsOnlyAnAuthority(t *testing.T) {
 	var o, e syncBuffer
 	ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
 	defer stop()
-	if code := run(ctx, nil, envOf("Z0_STORE", "memory"), nil, &o, &e, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), withHandler(th("h14", nil, "order")))...); code != 2 || !strings.Contains(e.String(), "WithHandler") {
+	if code := run(ctx, nil, pgEnv(t, []Interface{Order{}}), nil, &o, &e, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), withHandler(th("h14", nil, "order")))...); code != 2 || !strings.Contains(e.String(), "WithHandler") {
 		t.Errorf("a Func-less Handler that declares Resources: Run exits %d: %q", code, e.String())
 	}
 }

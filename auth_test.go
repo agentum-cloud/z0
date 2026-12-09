@@ -510,7 +510,7 @@ func TestAuthNewRefusesWhatIsNotRight(t *testing.T) {
 			t.Errorf("%s: %v", c.name, err)
 		}
 		var e syncBuffer
-		if code := run(context.Background(), []string{"serve"}, envOf("Z0_STORE", "memory"), strings.NewReader(""), io.Discard, &e, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), c.opts...)...); code != 2 {
+		if code := run(context.Background(), []string{"serve"}, pgEnv(t, []Interface{Order{}}), strings.NewReader(""), io.Discard, &e, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), c.opts...)...); code != 2 {
 			t.Errorf("%s: Run exits %d: %s", c.name, code, e.String())
 		}
 	}
@@ -651,7 +651,7 @@ func authStdio(t *testing.T, in string, env []string, opts ...Option) (out, errs
 	var calls atomic.Int32
 	opts = append([]Option{WithAuth(authRes, verifier(&calls), "https://idp.example.com")}, opts...)
 	go func() {
-		done <- run(ctx2, []string{"mcp"}, envOf(append([]string{"Z0_STORE", "memory"}, env...)...), pr, &o, &e, []Interface{Memo{}}, append(allowAllSeed([]Interface{Memo{}}), opts...)...)
+		done <- run(ctx2, []string{"mcp"}, pgEnv(t, []Interface{Memo{}}, env...), pr, &o, &e, []Interface{Memo{}}, append(allowAllSeed([]Interface{Memo{}}), opts...)...)
 	}()
 	go func() { _, _ = io.WriteString(pw, in) }()
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); {
@@ -702,7 +702,7 @@ func TestAuthStdioVerifiesZ0TokenOnceAndActsAsItsActor(t *testing.T) {
 	}
 	// Without WithAuth Z0_TOKEN is not read, and Z0_ACTOR keeps its meaning.
 	orders := strings.Replace(strings.Replace(in, "/memos", "/orders", 1), `{"text":"hi"}`, `{"number":"A1"}`, 1)
-	if out, errs, code := mcpCommandRun(t, orders, 2, envOf("Z0_STORE", "memory", "Z0_TOKEN", "x y\n", "Z0_ACTOR", "bob")); code != 0 || !strings.Contains(out, `created_by\":\"bob`) {
+	if out, errs, code := mcpCommandRun(t, orders, 2, pgEnv(t, []Interface{Order{}}, "Z0_TOKEN", "x y\n", "Z0_ACTOR", "bob")); code != 0 || !strings.Contains(out, `created_by\":\"bob`) {
 		t.Errorf("without WithAuth: exit %d %s: %s", code, errs, out)
 	}
 }
@@ -747,7 +747,7 @@ func TestTheTokenVerifierReadsTheSnapshotOfTheApp(t *testing.T) {
 	}
 	got.Store(0)
 	var o, e syncBuffer // the verifier runs once at the start, before the first line is read: an empty input ends the server
-	code := run(t.Context(), []string{"mcp"}, envOf("Z0_STORE", "memory", "Z0_TOKEN", "mcp"), strings.NewReader(""), &o, &e, []Interface{Memo{}}, append(allowAllSeed([]Interface{Memo{}}),
+	code := run(t.Context(), []string{"mcp"}, pgEnv(t, []Interface{Memo{}}, "Z0_TOKEN", "mcp"), strings.NewReader(""), &o, &e, []Interface{Memo{}}, append(allowAllSeed([]Interface{Memo{}}),
 		append(opts, WithAuth(authRes, v, "https://idp.example.com"))...)...)
 
 	if got.Load() != 7 {

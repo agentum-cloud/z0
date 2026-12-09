@@ -43,12 +43,12 @@ func (s *syncBuffer) String() string {
 }
 
 // scratch is testdb.Scratch: a database of its own, dropped with the test; it returns its URL.
-func scratch(t *testing.T) string { return testdb.Scratch(t, "") }
+func scratch(t testing.TB) string { return testdb.Scratch(t, "") }
 
 // scratchWith is scratch with options of CREATE DATABASE.
 func scratchWith(t *testing.T, options string) string { return testdb.Scratch(t, options) }
 
-func exec(t *testing.T, dbURL string, stmts ...string) {
+func exec(t testing.TB, dbURL string, stmts ...string) {
 	t.Helper()
 	ctx := context.Background()
 	c, err := pgx.Connect(ctx, dbURL)
@@ -484,7 +484,7 @@ func TestMigrateNeedsTheDevelopmentDatabase(t *testing.T) {
 // body by answering 100 Continue, and the end of the shutdown begun is seen when the listener refuses a connection.
 func TestAShutdownAnswersTheRequestInFlight(t *testing.T) {
 	t.Parallel()
-	a := start(t, envOf("Z0_STORE", "memory"), []Interface{Order{}})
+	a := start(t, pgEnv(t, []Interface{Order{}}), []Interface{Order{}})
 	conn, err := net.Dial("tcp", strings.TrimPrefix(a.base, "http://"))
 	if err != nil {
 		t.Fatal(err)
@@ -549,7 +549,7 @@ func TestTheRootLinksTheExplorerAndOpenAPIAndSendsABrowserToTheExplorer(t *testi
 		return r, string(b)
 	}
 	const browser = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
-	a := start(t, envOf("Z0_STORE", "memory"), []Interface{Order{}})
+	a := start(t, pgEnv(t, []Interface{Order{}}), []Interface{Order{}})
 	if r, _ := get(a, browser); r.StatusCode != 303 || r.Header.Get("Location") != "/_explorer" {
 		t.Errorf("a browser: %d %q", r.StatusCode, r.Header.Get("Location"))
 	}
@@ -563,7 +563,7 @@ func TestTheRootLinksTheExplorerAndOpenAPIAndSendsABrowserToTheExplorer(t *testi
 	if r, _ := get(a, "text/html,application/vnd.z0+json"); r.StatusCode != 200 {
 		t.Errorf("a client that names z0 Hypermedia: %d", r.StatusCode)
 	}
-	b := start(t, envOf("Z0_STORE", "memory"), []Interface{Order{}}, WithoutExplorer())
+	b := start(t, pgEnv(t, []Interface{Order{}}), []Interface{Order{}}, WithoutExplorer())
 	if r, body := get(b, browser); r.StatusCode != 200 || strings.Contains(body, "explorer") {
 		t.Errorf("without the explorer: %d %s", r.StatusCode, body)
 	}

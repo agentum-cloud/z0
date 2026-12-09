@@ -66,7 +66,7 @@ func TestDDLHasTheFileTablesOnlyWithAFileField(t *testing.T) {
 		schemas []Interface
 		want    bool
 	}{{"without", []Interface{Order{}}, false}, {"with", []Interface{Claim{}}, true}} {
-		code, out, e := do(t, envOf("Z0_STORE", "memory"), tc.schemas, "ddl")
+		code, out, e := do(t, pgEnv(t, tc.schemas), tc.schemas, "ddl")
 		if code != 0 {
 			t.Fatalf("%s: exit %d: %s", tc.name, code, e)
 		}

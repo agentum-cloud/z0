@@ -25,7 +25,7 @@ func stdioSession(t *testing.T, in string, opts ...Option) (out, errs string, co
 	pr, pw := io.Pipe()
 	done := make(chan int, 1)
 	go func() {
-		done <- run(ctx, []string{"mcp"}, envOf("Z0_STORE", "memory"), pr, &o, &e, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), opts...)...)
+		done <- run(ctx, []string{"mcp"}, pgEnv(t, []Interface{Order{}}), pr, &o, &e, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), opts...)...)
 	}()
 	go func() { _, _ = io.WriteString(pw, in) }()
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); {
@@ -77,7 +77,7 @@ func TestACheckRefusesAWrongOptionEverywhere(t *testing.T) {
 		for _, cmd := range [][]string{{"ddl"}, {"mcp"}, {"serve"}, {"migrate", "check"}} {
 			var o, e syncBuffer
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			code := run(ctx, cmd, envOf("Z0_STORE", "memory"), strings.NewReader(""), &o, &e, []Interface{Memo{}}, append(allowAllSeed([]Interface{Memo{}}), c.opt)...)
+			code := run(ctx, cmd, pgEnv(t, []Interface{Memo{}}), strings.NewReader(""), &o, &e, []Interface{Memo{}}, append(allowAllSeed([]Interface{Memo{}}), c.opt)...)
 			cancel()
 			if code != 2 || !strings.Contains(e.String(), c.want) {
 				t.Errorf("%s: %v: exit %d: %s", c.name, cmd, code, e.String())
@@ -132,7 +132,7 @@ func TestStdioPurgesTheKeys(t *testing.T) {
 	pr, pw := io.Pipe()
 	done := make(chan int, 1)
 	go func() {
-		done <- run(ctx, []string{"mcp"}, envOf("Z0_STORE", "memory"), pr, &o, &e, []Interface{Order{}}, allowAllSeed([]Interface{Order{}})...)
+		done <- run(ctx, []string{"mcp"}, pgEnv(t, []Interface{Order{}}), pr, &o, &e, []Interface{Order{}}, allowAllSeed([]Interface{Order{}})...)
 	}()
 	for end := time.Now().Add(10 * time.Second); n.Load() == 0 && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
 	}

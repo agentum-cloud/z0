@@ -414,7 +414,7 @@ func TestSecretRefusals(t *testing.T) {
 			t.Errorf("%T: %v, want a refusal that names Secret", s, err)
 		}
 	}
-	code, _, errs := do(t, envOf("Z0_STORE", "memory"), []Interface{bad1{}})
+	code, _, errs := do(t, pgEnv(t, []Interface{bad1{}}), []Interface{bad1{}})
 	if code != 1 || !strings.Contains(errs, "Secret") { // a declaration error is exit 1 (docs/schema.md)
 		t.Errorf("a Secret that is Filter: exit %d %q, want 1", code, errs)
 	}

@@ -168,7 +168,7 @@ func TestPosAsGoReportsIt(t *testing.T) {
 func TestRunPrintsEveryProblemOnItsOwnLine(t *testing.T) {
 	t.Parallel()
 	var out, errb bytes.Buffer
-	if c := run(context.Background(), nil, env(map[string]string{"Z0_STORE": "memory"}), nil, &out, &errb, []Interface{typoA{}, typoB{}, nilField{}}, allowAllSeed([]Interface{typoA{}, typoB{}, nilField{}})...); c != 1 {
+	if c := run(context.Background(), nil, pgEnv(t, []Interface{typoA{}, typoB{}, nilField{}}), nil, &out, &errb, []Interface{typoA{}, typoB{}, nilField{}}, allowAllSeed([]Interface{typoA{}, typoB{}, nilField{}})...); c != 1 {
 		t.Errorf("exit %d", c)
 	}
 	if n := strings.Count(errb.String(), "\n"); n != 3 {

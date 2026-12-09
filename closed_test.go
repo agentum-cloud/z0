@@ -57,7 +57,7 @@ func TestAnAppWithNoRuleStartsClosedAndSaysHowToOpenIt(t *testing.T) {
 			t.Errorf("the start line lacks %q once: %q", want, got)
 		}
 	}
-	if code, _, e := do(t, envOf("Z0_STORE", "memory"), []Interface{Bare{}}, "ddl"); code != 0 {
+	if code, _, e := do(t, pgEnv(t, []Interface{Bare{}}), []Interface{Bare{}}, "ddl"); code != 0 {
 		t.Errorf("ddl: exit %d: %s", code, e)
 	}
 }

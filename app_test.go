@@ -150,7 +150,7 @@ func TestNewReturnsTheProblemsAtOnceAndRunPrintsThemAndExits1(t *testing.T) {
 			t.Errorf("%s is not in %v", want, err)
 		}
 	}
-	code, _, errs := do(t, envOf("Z0_STORE", "memory"), bad)
+	code, _, errs := do(t, pgEnv(t, bad), bad)
 	if code != 1 || !strings.Contains(errs, `"nil_field"`) || !strings.Contains(errs, `"bare_enum"`) {
 		t.Errorf("Run: %d %s", code, errs)
 	}
@@ -281,7 +281,7 @@ func TestAnAllowedHostThatIsNoExactNameIsRefused(t *testing.T) {
 		if err == nil || exitCode(err) != 2 || !strings.Contains(err.Error(), strconv.Quote(bad)) || !strings.Contains(err.Error(), "exact") {
 			t.Errorf("%q: %v", bad, err)
 		}
-		if code, _, errs := do(t, envOf("Z0_STORE", "memory", "Z0_ALLOWED_HOSTS", bad), []Interface{Order{}}); code != 2 || !strings.Contains(errs, "exact") {
+		if code, _, errs := do(t, pgEnv(t, []Interface{Order{}}, "Z0_ALLOWED_HOSTS", bad), []Interface{Order{}}); code != 2 || !strings.Contains(errs, "exact") {
 			t.Errorf("Run with %q: exit %d %q", bad, code, errs)
 		}
 	}
@@ -290,7 +290,7 @@ func TestAnAllowedHostThatIsNoExactNameIsRefused(t *testing.T) {
 // Run reads the same variable.
 func TestRunAcceptsTheAllowedHosts(t *testing.T) {
 	t.Parallel()
-	a := start(t, envOf("Z0_STORE", "memory", "Z0_ALLOWED_HOSTS", "api.example.com"), []Interface{Order{}})
+	a := start(t, pgEnv(t, []Interface{Order{}}, "Z0_ALLOWED_HOSTS", "api.example.com"), []Interface{Order{}})
 	if c, _ := send(t, "GET", a.base+"/openapi.json", "", "api.example.com"); c != 200 {
 		t.Errorf("a listed Host: %d", c)
 	}
@@ -454,7 +454,7 @@ func TestAMalformedTrustedOriginIsRefusedAtStart(t *testing.T) {
 		if err == nil || exitCode(err) != 2 || !strings.Contains(err.Error(), strconv.Quote(bad)) {
 			t.Errorf("%q: %v", bad, err)
 		}
-		if code, _, errs := do(t, envOf("Z0_STORE", "memory", "Z0_TRUSTED_ORIGINS", bad), []Interface{Order{}}); code != 2 || !strings.Contains(errs, "Z0_TRUSTED_ORIGINS") {
+		if code, _, errs := do(t, pgEnv(t, []Interface{Order{}}, "Z0_TRUSTED_ORIGINS", bad), []Interface{Order{}}); code != 2 || !strings.Contains(errs, "Z0_TRUSTED_ORIGINS") {
 			t.Errorf("Run with %q: exit %d %q", bad, code, errs)
 		}
 	}

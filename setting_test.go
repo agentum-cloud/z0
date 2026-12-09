@@ -92,7 +92,7 @@ func TestAWrongSettingRefusesTheStart(t *testing.T) {
 		for _, cmd := range [][]string{{"ddl"}, {"serve"}} {
 			var o, e syncBuffer
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			code := run(ctx, cmd, envOf("Z0_STORE", "memory"), strings.NewReader(""), &o, &e, []Interface{Memo{}}, append(allowAllSeed([]Interface{Memo{}}), c.opt)...)
+			code := run(ctx, cmd, pgEnv(t, []Interface{Memo{}}), strings.NewReader(""), &o, &e, []Interface{Memo{}}, append(allowAllSeed([]Interface{Memo{}}), c.opt)...)
 			cancel()
 			if code != 2 || !strings.Contains(e.String(), c.want) {
 				t.Errorf("%s: %v: exit %d: %s", c.name, cmd, code, e.String())

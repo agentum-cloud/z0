@@ -228,17 +228,9 @@ func pgNew(t *testing.T, schemas []Interface, opts ...Option) (*App, error) {
 }
 
 // pgStoreWith is pgStore over a pool that tune (when not nil) has changed before it opens, for a tracer.
-func pgStoreWith(t *testing.T, tune func(*pgxpool.Config), schemas []Interface, opts ...Option) Option {
+func pgStoreWith(t testing.TB, tune func(*pgxpool.Config), schemas []Interface, opts ...Option) Option {
 	t.Helper()
-	u := scratch(t)
-	var out, errs syncBuffer
-	// ponytail: options the ddl command refuses are options New refuses too, and such a test asserts New's error: the database stays empty.
-	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &out, &errs, schemas, opts...); code == 0 {
-		exec(t, u, out.String())
-	}
-	// the three timeouts z0 warns about when a role has none, so that a test that reads the start note reads core's own
-	exec(t, u, `DO $$ DECLARE s text; BEGIN FOREACH s IN ARRAY ARRAY['statement_timeout','idle_in_transaction_session_timeout','lock_timeout'] LOOP `+
-		`EXECUTE format('ALTER ROLE %I IN DATABASE %I SET %I = ''30s''', current_user, current_database(), s); END LOOP; END $$`)
+	u := pgDB(t, schemas, opts...)
 	cfg, err := pgxpool.ParseConfig(u)
 	if err != nil {
 		t.Fatal(err)
@@ -253,6 +245,28 @@ func pgStoreWith(t *testing.T, tune func(*pgxpool.Config), schemas []Interface, 
 	}
 	t.Cleanup(pool.Close)
 	return WithPool(pool)
+}
+
+// pgEnv is the environment of a command (run, do, start): DATABASE_URL of the pgDB of schemas and the pairs kv, key and value. A command
+// that ends before it touches the store has a database it never opens.
+func pgEnv(t testing.TB, schemas []Interface, kv ...string) func(string) string {
+	t.Helper()
+	return envOf(append([]string{"DATABASE_URL", pgDB(t, schemas, allowAllSeed(schemas)...)}, kv...)...)
+}
+
+// pgDB is the URL of a scratch database with the tables of the DDL of schemas and opts, and the three role timeouts.
+func pgDB(t testing.TB, schemas []Interface, opts ...Option) string {
+	t.Helper()
+	u := scratch(t)
+	var out, errs syncBuffer
+	// ponytail: options the ddl command refuses are options New refuses too, and such a test asserts New's error: the database stays empty.
+	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &out, &errs, schemas, opts...); code == 0 {
+		exec(t, u, out.String())
+	}
+	// the three timeouts z0 warns about when a role has none, so that a test that reads the start note reads core's own
+	exec(t, u, `DO $$ DECLARE s text; BEGIN FOREACH s IN ARRAY ARRAY['statement_timeout','idle_in_transaction_session_timeout','lock_timeout'] LOOP `+
+		`EXECUTE format('ALTER ROLE %I IN DATABASE %I SET %I = ''30s''', current_user, current_database(), s); END LOOP; END $$`)
+	return u
 }
 
 // postgresAppWith is postgresApp over a pool that tune (when not nil) has changed before it opens, for a tracer.

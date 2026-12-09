@@ -138,7 +138,7 @@ func TestWithPublicRefusesWhatIsNotRight(t *testing.T) {
 		}
 		for _, cmd := range []string{"serve", "mcp"} {
 			var e syncBuffer
-			if code := run(context.Background(), []string{cmd}, envOf("Z0_STORE", "memory"), strings.NewReader(""), io.Discard, &e, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), opts...)...); code != 2 {
+			if code := run(context.Background(), []string{cmd}, pgEnv(t, []Interface{Order{}}), strings.NewReader(""), io.Discard, &e, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), opts...)...); code != 2 {
 				t.Errorf("%s: %s exits %d: %s", name, cmd, code, e.String())
 			}
 		}

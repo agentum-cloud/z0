@@ -210,7 +210,7 @@ func TestStartProbeReadsTheTableAsARequestWould(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			code, out, errs := serveOf(t, envOf("Z0_STORE", "memory", "Z0_LISTEN", "127.0.0.1:0"), tc.schemas, tc.opts...)
+			code, out, errs := serveOf(t, pgEnv(t, tc.schemas, "Z0_LISTEN", "127.0.0.1:0"), tc.schemas, tc.opts...)
 			if code != 0 || !strings.Contains(out, "serving on") {
 				t.Fatalf("%d %q %q", code, out, errs)
 			}
@@ -244,7 +244,7 @@ func TestStartProbeSkipsAnAppWithAuthBecauseNoUserNeverReachesARule(t *testing.T
 		t.Error("a rule was asked for a request with no user under WithAuth")
 	}
 	auth := WithAuth(authRes, func(context.Context, string) (Principal, error) { return Principal{Actor: "a", Audience: restAud}, nil }, "https://idp.example.com")
-	code, out, errs := serveOf(t, envOf("Z0_STORE", "memory", "Z0_LISTEN", "0.0.0.0:0"), []Interface{ProbeOpen{}}, auth)
+	code, out, errs := serveOf(t, pgEnv(t, []Interface{ProbeOpen{}}, "Z0_LISTEN", "0.0.0.0:0"), []Interface{ProbeOpen{}}, auth)
 	if code != 0 || !strings.Contains(out, "serving on") || strings.Contains(errs, "no user") {
 		t.Errorf("WithAuth, open rule, outside loopback: %d %q %q", code, out, errs)
 	}
@@ -264,7 +264,7 @@ func TestStartProbeIsNotRunByNewNorByStdioMCP(t *testing.T) {
 	}
 	for env, want := range map[string]int{"": 1, "alice": 0} {
 		var o, e syncBuffer
-		run(context.Background(), []string{"mcp"}, envOf("Z0_STORE", "memory", "Z0_ACTOR", env, "Z0_LISTEN", "0.0.0.0:0"), strings.NewReader(""), &o, &e, []Interface{ProbeOpen{}}, allowAllSeed([]Interface{ProbeOpen{}})...)
+		run(context.Background(), []string{"mcp"}, pgEnv(t, []Interface{ProbeOpen{}}, "Z0_ACTOR", env, "Z0_LISTEN", "0.0.0.0:0"), strings.NewReader(""), &o, &e, []Interface{ProbeOpen{}}, allowAllSeed([]Interface{ProbeOpen{}})...)
 		if got := strings.Count(e.String(), "records you create have no owner; set Z0_ACTOR"); got != want || strings.Contains(e.String(), "let a request with no user in") || o.String() != "" {
 			t.Errorf("Z0_ACTOR %q: %d times: %q %q", env, got, e.String(), o.String())
 		}
@@ -382,7 +382,7 @@ func TestStartProbeSeesARowOnTheRecordAsAScope(t *testing.T) {
 	t.Parallel()
 	off := "0.0.0.0:" + freePort(t)
 	schemas := []Interface{ProbeRecord{}}
-	code, out, errs := serveOf(t, envOf("Z0_STORE", "memory", "Z0_LISTEN", off), schemas)
+	code, out, errs := serveOf(t, pgEnv(t, schemas, "Z0_LISTEN", off), schemas)
 	if code != 2 || out != "" || !strings.Contains(errs, "(rule of probe_record: create)") {
 		t.Errorf("a table that allows a create by the record: %d %q %q", code, out, errs)
 	}

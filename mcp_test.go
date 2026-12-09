@@ -221,7 +221,7 @@ func TestTheMcpCommandAnswersOnStdio(t *testing.T) {
 	in := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}` + "\n" +
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n" +
 		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"open","arguments":{}}}` + "\n"
-	out, errs, code := mcpCommandRun(t, in, 2, envOf("Z0_STORE", "memory"))
+	out, errs, code := mcpCommandRun(t, in, 2, pgEnv(t, []Interface{Order{}}))
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errs)
 	}
@@ -248,7 +248,7 @@ func TestTheMcpCommandHasTheStoreRulesOfServe(t *testing.T) {
 			t.Errorf("%v: exit %d, stdout %q, stderr %q", env, code, out, errs)
 		}
 	}
-	if code, _, _ := do(t, envOf("Z0_STORE", "memory"), []Interface{Order{}}, "mcp", "extra"); code != 2 {
+	if code, _, _ := do(t, pgEnv(t, []Interface{Order{}}), []Interface{Order{}}, "mcp", "extra"); code != 2 {
 		t.Errorf("an argument: exit %d", code)
 	}
 	if _, _, errs := do(t, envOf(), nil, "bogus"); !strings.Contains(errs, "mcp") {

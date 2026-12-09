@@ -13,7 +13,7 @@ import (
 // environment is wrong (an unknown command or flag, a bad variable, two in conflict).
 func TestTheExitCodes(t *testing.T) {
 	t.Parallel()
-	mem := []string{"Z0_STORE", "memory"}
+	mem := []string{"DATABASE_URL", scratch(t)} // a database no command here opens: each ends before the store, or prints
 	with := func(kv ...string) []string { return append(append([]string{}, mem...), kv...) }
 	for _, c := range []struct {
 		what string
@@ -37,14 +37,14 @@ func TestTheExitCodes(t *testing.T) {
 		{"Z0_STORE=mem", []string{"Z0_STORE", "mem"}, nil, 2},
 		{"Z0_STORE=mem for mcp", []string{"Z0_STORE", "mem"}, []string{"mcp"}, 2},
 		{"no store", nil, nil, 2},
-		{"DATABASE_URL with Z0_STORE=memory", with("DATABASE_URL", "postgres://x"), nil, 2},
+		{"DATABASE_URL with Z0_STORE=memory", []string{"Z0_STORE", "memory", "DATABASE_URL", "postgres://x"}, nil, 2},
 		{"a DATABASE_URL that is no URL", []string{"DATABASE_URL", "%"}, nil, 2},
 		{"PORT=abc", with("PORT", "abc"), nil, 2},
 		{"PORT=70000", with("PORT", "70000"), nil, 2},
 		{"Z0_TRUSTED_ORIGINS that is no origin", with("Z0_TRUSTED_ORIGINS", "https://app.example.com/path"), nil, 2},
 		{"Z0_TRUSTED_ORIGINS without a scheme", with("Z0_TRUSTED_ORIGINS", "app.example.com"), nil, 2},
 		{"Z0_LISTEN without a port", with("Z0_LISTEN", "localhost"), nil, 2},
-		{"Z0_SCHEMA_CHECK=foo with Z0_STORE=memory", with("Z0_SCHEMA_CHECK", "foo"), nil, 2},
+		{"Z0_SCHEMA_CHECK=foo with a scratch database", with("Z0_SCHEMA_CHECK", "foo"), nil, 2},
 		{"Z0_SCHEMA_CHECK=foo with a database", []string{"DATABASE_URL", "postgres://x", "Z0_SCHEMA_CHECK", "foo"}, nil, 2},
 		{"a database that does not answer", []string{"DATABASE_URL", "postgres://z0:z0@127.0.0.1:1/none?connect_timeout=1"}, nil, 1},
 	} {
@@ -79,7 +79,7 @@ func TestHelpIsExitZeroOnStdout(t *testing.T) {
 // A declaration error is exit 1 in every command that reads the declarations, migrate included: it is no mistake of the command line.
 func TestADeclarationErrorIsExitOneInEveryCommand(t *testing.T) {
 	t.Parallel()
-	env := envOf("Z0_STORE", "memory", "Z0_DEV_DATABASE_URL", "postgres://z0:z0@127.0.0.1:1/none?connect_timeout=1")
+	env := envOf("DATABASE_URL", scratch(t), "Z0_DEV_DATABASE_URL", "postgres://z0:z0@127.0.0.1:1/none?connect_timeout=1")
 	for _, args := range [][]string{nil, {"ddl"}, {"migrate", "check"}, {"migrate", "lint"}, {"migrate", "diff", "x"}} {
 		if code, _, errs := do(t, env, []Interface{nilField{}}, args...); code != 1 || !strings.Contains(errs, `"nil_field"`) {
 			t.Errorf("%v: exit %d, stderr %q", args, code, errs)

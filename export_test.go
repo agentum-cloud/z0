@@ -3,7 +3,34 @@
 
 package z0
 
-import "context"
+import (
+	"context"
+	"fmt"
+	"testing"
+)
+
+// exampleT is the testing.TB an Example has none of: what the scratch database needs of one.
+type exampleT struct {
+	testing.TB
+	done []func()
+}
+
+func (*exampleT) Helper()                   {}
+func (*exampleT) Fatal(a ...any)            { panic(fmt.Sprint(a...)) }
+func (*exampleT) Fatalf(f string, a ...any) { panic(fmt.Sprintf(f, a...)) }
+func (e *exampleT) Cleanup(f func())        { e.done = append(e.done, f) }
+func (e *exampleT) drop() {
+	for i := len(e.done) - 1; i >= 0; i-- {
+		e.done[i]()
+	}
+}
+
+// PoolFor is the store of an Example (documentation, with no *testing.T): WithPool over a scratch database with the tables of schemas,
+// and the function that drops it, to be deferred before the app's Close.
+func PoolFor(schemas []Interface) (Option, func()) {
+	e := &exampleT{}
+	return pgStoreWith(e, nil, schemas, allowAllSeed(schemas)...), e.drop
+}
 
 // withSpy tells f of each request the rule of resource is asked, before the rule answers: a test double that records, as identity's Spy;
 // the rows alone answer. Spies of several resources add up.

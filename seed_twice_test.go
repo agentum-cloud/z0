@@ -89,7 +89,7 @@ func TestSeedSameResourceTwice(t *testing.T) {
 		}
 		for _, args := range [][]string{{"serve"}, {"ddl"}, {"init", "--owner", "ann"}, {"policy", "force-activate", "-reason", "r", "seed"}} {
 			var o, e syncBuffer
-			if code := run(context.Background(), args, envOf("Z0_STORE", "memory"), nil, &o, &e, seedSchemas, c.opts...); code != 2 || !strings.Contains(e.String(), "WithSeed") {
+			if code := run(context.Background(), args, pgEnv(t, seedSchemas), nil, &o, &e, seedSchemas, c.opts...); code != 2 || !strings.Contains(e.String(), "WithSeed") {
 				t.Errorf("%s, %v: exit %d, %q", name, args, code, e.String())
 			}
 		}

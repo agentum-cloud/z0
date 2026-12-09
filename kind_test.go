@@ -576,7 +576,7 @@ func TestStdioWithoutAnActorIsUnknown(t *testing.T) {
 		kind  Kind
 	}{{nil, "", KindUnknown}, {[]string{"Z0_ACTOR", "ann"}, "ann", KindUnknown}} {
 		takeAsks()
-		out, errs, code := mcpCommandRunOf(t, []Interface{Deal{}}, in, 2, envOf(append([]string{"Z0_STORE", "memory"}, c.env...)...))
+		out, errs, code := mcpCommandRunOf(t, []Interface{Deal{}}, in, 2, pgEnv(t, []Interface{Deal{}}, c.env...))
 		if code != 0 {
 			t.Fatalf("exit %d %s: %s", code, errs, out)
 		}

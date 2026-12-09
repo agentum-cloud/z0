@@ -33,7 +33,7 @@ func lobbySeed(rows ...string) []byte {
 // cannot reach it), and no operation in the catalogue, whose vocabulary still names it.
 func TestUnstoredHasNoTableNoRouteNoPath(t *testing.T) {
 	t.Parallel()
-	code, ddl, e := do(t, envOf("Z0_STORE", "memory"), []Interface{Lobby{}, Mailing{}}, "ddl")
+	code, ddl, e := do(t, pgEnv(t, []Interface{Lobby{}, Mailing{}}), []Interface{Lobby{}, Mailing{}}, "ddl")
 	if code != 0 || strings.Contains(ddl, `"lobbies"`) || !strings.Contains(ddl, `"mailings"`) {
 		t.Errorf("ddl: exit %d, %s\n%s", code, e, ddl)
 	}
