@@ -149,6 +149,7 @@ func Drift(ctx context.Context, db *sql.DB, rs []model.Resource, extra ...model.
 		return nil, err
 	}
 	out = append(out, loose...)
+	part := partitionColumns(rs)
 	for i, d := range out { // a required column is a problem only when a row already lacks the value
 		if d.Kind != ColumnNullable {
 			continue
@@ -161,6 +162,9 @@ func Drift(ctx context.Context, db *sql.DB, rs []model.Resource, extra ...model.
 		if nulls {
 			out[i].Kind = ColumnNulls
 			out[i].Text = fmt.Sprintf("column %q of table %q holds nulls, declared required: a record read from it lacks the value (fill them, or declare the field Optional)", d.Name, d.Table)
+			if part[d.Table] == d.Name {
+				out[i].Text = fmt.Sprintf("column %q of table %q is the partition column and holds nulls, declared required: the rows that existed before partitioning was turned on have no partition (UPDATE %q SET %q to the id of the root record that owns each row, then apply the migration that makes it NOT NULL)", d.Name, d.Table, d.Table, d.Name)
+			}
 		}
 	}
 	return out, nil

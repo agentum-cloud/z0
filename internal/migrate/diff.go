@@ -106,7 +106,7 @@ func plan(ctx context.Context, cfg Config, rs []model.Resource, name string, ext
 	defer ss.close()
 	dir, drv := ss.dir, ss.drv
 	// ponytail: the one schema "public", like Realm; take the schema from the Config when an app keeps its tables in another.
-	p, err := migrate.NewPlanner(concurrent{drv, generatedColumns(rs)}, dir, migrate.PlanWithSchemaQualifier(""), migrate.PlanWithIndent("  ")).
+	p, err := migrate.NewPlanner(concurrent{drv, generatedColumns(rs), partitionColumns(rs)}, dir, migrate.PlanWithSchemaQualifier(""), migrate.PlanWithIndent("  ")).
 		PlanSchema(ctx, name, migrate.Schema(realm.Schemas[0]))
 	var (
 		clean *migrate.NotCleanError
@@ -128,7 +128,8 @@ func plan(ctx context.Context, cfg Config, rs []model.Resource, name string, ext
 // The indexes of a table the diff creates are built with it, in the same file, and stay plain.
 type concurrent struct {
 	migrate.Driver
-	gen map[string][]string // the Generated columns by table: their default and expression are not z0's to change
+	gen  map[string][]string // the Generated columns by table: their default and expression are not z0's to change
+	part map[string]string   // the partition column by table: added to a table that exists it is added nullable, see columnsFirst
 }
 
 func (d concurrent) SchemaDiff(from, to *schema.Schema, opts ...schema.DiffOption) ([]schema.Change, error) {
@@ -149,7 +150,7 @@ func (d concurrent) SchemaDiff(from, to *schema.Schema, opts ...schema.DiffOptio
 			}
 		}
 	}
-	return changes, nil
+	return columnsFirst(changes, d.part), nil
 }
 
 func (d concurrent) PlanChanges(ctx context.Context, name string, changes []schema.Change, opts ...migrate.PlanOption) (*migrate.Plan, error) {
@@ -160,7 +161,7 @@ func (d concurrent) PlanChanges(ctx context.Context, name string, changes []sche
 	if err != nil {
 		return nil, err
 	}
-	keysInOrder(p, addKeys, dropKeys)
+	keysInOrder(p, addKeys, dropKeys, d.part)
 	for _, c := range p.Changes {
 		if strings.HasPrefix(c.Cmd, "CREATE INDEX CONCURRENTLY") || strings.HasPrefix(c.Cmd, "CREATE UNIQUE INDEX CONCURRENTLY") {
 			p.AddDirectiveOnce("-- atlas:txmode none")
