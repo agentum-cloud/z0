@@ -93,6 +93,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - `$actor.id` may be compared (`eq`, `in`) with a reference field, `id` included: `record.id eq $actor.id`. An actor id that is a UUID is compared in lower case; one that is not a UUID matches no record.
 - Breaking (Experimental, Changed): a decimal read from any reference (`$record`, `$actor`, `$input`, `$trigger`, `$request`, a step) is no longer refused with `scale_exceeded` for more digits than the tested field's scale; only a literal is.
 - A list cursor in flight over a scope with a `$record` reference inside an aggregate is refused once after the upgrade (its filter digest changed): start the list again.
+- Turning `WithPartitioning` on in an app whose tables exist (Experimental, [docs/schema.md](docs/schema.md), "Partitions"): `migrate diff` wrote the key unique and the keys before the `ADD COLUMN` that made the partition column, so the file failed, and a required column cannot be added to a table with rows. It now writes the column nullable and alone, first, and the next `migrate diff` writes `SET NOT NULL` as a file of its own: apply the first, fill the column of the rows that exist with your SQL, apply the second. The start check stops while a NULL remains and says so. A command that fills the column is not part of z0 yet.
 
 ### Removed
 

@@ -611,6 +611,19 @@ declared; the start (exit 2) names what is missing.
   dropped last when a later change removes it. The start check compares the columns of a key: a key that is missing, or that
   covers other columns than declared, is a warning; a missing `UNIQUE (company_id, id)` stops the start even with
   `Z0_SCHEMA_CHECK=warn`, as every missing unique index does.
+- **Turning partitioning on in an app that holds rows.** The column is required, but the rows that exist have no value for it, and
+  `migrate diff` runs on a scratch database, so it cannot see them. It therefore writes the change in two files. (1) The first adds
+  the column **nullable and alone, before every key and index that names it** (`ALTER TABLE ... ADD COLUMN company_id uuid NULL`, then
+  the unique `(company_id, id)`, the keys and the indexes `CONCURRENTLY`); apply it. (2) Fill the column of every row that exists with
+  the id of the root record that owns it, with your own SQL (for a table that names its parent, from the parent; z0 cannot guess an
+  owner, and a command that fills tables from their parents is not part of z0 yet). (3) Run `migrate diff` again: the column is
+  nullable in the database and required in the declaration, so it writes `ALTER COLUMN company_id SET NOT NULL` as a file of its own;
+  PostgreSQL refuses it while a NULL remains. Until it is applied the start check stops the app, and for a partition column it says
+  what to do (`column ... is the partition column and holds nulls`); the new binary must not run while the old one still writes NULLs, so
+  stop the old one, fill the rows written meanwhile, apply the second file and start the new one. A table that is new, or an app with no
+  rows, gets both files and applies them one after the other. The app's own unique constraints begin with the column from the first
+  file; while it is NULL, PostgreSQL treats two such rows as different, so two rows that are equal on a unique value are told apart only
+  by the fill, and the second UPDATE of one company fails with a unique violation: fix the duplicate first.
 - **The index that leads with the column.** A table of a partitioned resource needs an index whose first column is the partition
   column: `(company_id, created_at, id)` is made for you, and the unique `(company_id, id)` counts too. The start stops when a table
   has none (a read of one company would scan the whole table), naming the `CREATE INDEX CONCURRENTLY` to run; `Z0_SCHEMA_CHECK=warn`
