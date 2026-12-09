@@ -133,6 +133,65 @@ func TestAHookThatDivertsANamedActionIsRefused(t *testing.T) {
 	})
 }
 
+// Reopener has close (open to closed) and reopen, an action with no To whose Input holds the Immutable ref. Its table grants every action but
+// reopen (ruling Q2 of 18.2a).
+type Reopener struct{ Schema }
+
+func (Reopener) Fields() []Field {
+	return []Field{
+		Enum("status").Values("open", "closed").Default("open"),
+		String("ref").MaxLen(20).Optional().Immutable(),
+	}
+}
+
+func (Reopener) Actions() []Action {
+	return []Action{
+		Act("close").Sets("status", "closed").From("open"),
+		Act("reopen").Sets("status").Input("ref"),
+	}
+}
+
+var reoSeen struct {
+	sync.Mutex
+	asked []string
+}
+
+func init() {
+	rowsOf[reflect.TypeOf(Reopener{})] = "[" + allowRow + `,{"key":"no-reopen","when":{"field":"$request.action","eq":"reopen"},"then":{"effect":"deny"}}]`
+	spyOf[reflect.TypeOf(Reopener{})] = func(_ context.Context, req Request) {
+		if req.Op != OpGet && req.Op != OpList {
+			reoSeen.Lock()
+			reoSeen.asked = append(reoSeen.asked, string(req.Op)+"/"+req.Action)
+			reoSeen.Unlock()
+		}
+	}
+}
+
+// L1 immutable_only_by_named_input: the route of reopen whose body also makes close's edge is judged as reopen, the action it names and
+// whose Input it opens, never as close: a row that grants close and not reopen refuses it, and ref stays.
+func TestANamedActionIsJudgedAsItselfWhenTheBodyMakesAnotherEdge(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		_, ts := mk(t, []Interface{Reopener{}})
+		_, _, b := hdo(t, "POST", ts.URL+"/reopeners", `{"ref":"r1"}`)
+		one := ts.URL + "/reopeners/" + idOf(t, b)
+		reoSeen.Lock()
+		reoSeen.asked = nil
+		reoSeen.Unlock()
+		if c, _, b := hdo(t, "POST", one+"/reopen", `{"status":"closed","ref":"x"}`, "If-Match", `"1"`); c != 403 {
+			t.Errorf("reopen to closed with a ref: %d %s", c, b)
+		}
+		reoSeen.Lock()
+		asked := strings.Join(reoSeen.asked, " ")
+		reoSeen.Unlock()
+		if asked != "patch/reopen" {
+			t.Errorf("the rule was asked %q, want patch/reopen", asked)
+		}
+		if _, _, b := hdo(t, "GET", one, ""); !strings.Contains(b, `"ref":"r1"`) || !strings.Contains(b, `"status":"open"`) {
+			t.Errorf("the reopener changed: %s", b)
+		}
+	})
+}
+
 // refOf is the ref of a errand's body.
 func refOf(t *testing.T, body string) string {
 	t.Helper()

@@ -57,10 +57,11 @@ func (m Move) Makes(old, new any) bool {
 	return n == m.To && slices.Contains(m.From, o)
 }
 
-// Derive is the move a write of old to new is, for the rule and the outbox: the first declared edge the final record makes (a MoveTo
-// before a MoveAny, as a PATCH of the same body would), "" when it makes none. want is the move a route names. It decides nothing about
-// the name; it is a check only: a route whose move has a Field needs the final record, after the Hook, to make that move's edge (a Hook
-// that turns it into another move, or into none, is refused, so the move's Input never opens under another move's row).
+// Derive is the move a write of old to new is, for the rule and the outbox: the move a route names (want) when the final record makes its
+// edge, else the first declared edge the final record makes (a MoveTo before a MoveAny, as a PATCH of the same body would), "" when it makes
+// none. A route whose move has a Field needs the final record, after the Hook, to make that move's edge (a Hook that turns it into another
+// move, or into none, is refused, so the move's Input never opens under another move's row); a body that also makes another edge of the
+// same field is still the named move.
 // A move with no Field is never derived: a route that names one is that move, and makes no other with it. A want r does not declare is
 // none. The error is the fault of a write that makes the moves of two fields, or that the route's move does not allow; the engine holds it
 // until the rule has answered.
@@ -87,7 +88,7 @@ func (r Resource) Derive(old, new map[string]any, want string) (string, error) {
 	case named && w.Field != "" && !slices.ContainsFunc(made, func(m Move) bool { return m.Name == want }):
 		err = fmt.Errorf("the record cannot %s from where it is to what the body says", want)
 	}
-	if named && w.Field == "" {
+	if named && (w.Field == "" || slices.ContainsFunc(made, func(m Move) bool { return m.Name == want })) {
 		return want, err
 	}
 	if i := slices.IndexFunc(made, func(m Move) bool { return !m.Any }); i >= 0 {
