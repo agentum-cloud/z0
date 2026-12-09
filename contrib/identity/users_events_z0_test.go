@@ -19,7 +19,7 @@ import (
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
-// SET2 S11 (trial T8): the module writes `users` by its own SQL, so it leaves the outbox rows with z0.Wrote, in the transaction of each write: a
+// SET2 S11 (trial T8): the module writes `users` by its own SQL, so it leaves the outbox rows through a z0.Do, in the transaction of each write: a
 // handler that matches `user` hears a sign-up, a verified address, a changed address, a second factor added (by the routes of /mfa and by the
 // forced enrolment) and removed. The wrote analyzer of internal/z0vet lists the statements on `users`.
 
@@ -388,7 +388,7 @@ func TestSignupMatchPanicSameAnswer(t *testing.T) {
 }
 
 // A handler whose Match reads from the write's transaction (as the flow engine's does) makes a new address ask the database more than a bare
-// padding would give a taken one: the taken address runs the same Matches (z0.PadWrote), so the statements are equal whatever a Match reads,
+// padding would give a taken one: the taken address runs the same Matches (padding), so the statements are equal whatever a Match reads,
 // by construction. The more a Match reads, the more both cases run, and the taken one leaves no row.
 func TestSignupMatchReadsSameStatements(t *testing.T) {
 	t.Parallel()

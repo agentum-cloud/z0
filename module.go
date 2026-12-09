@@ -71,8 +71,8 @@ func WithStart(f func(ctx context.Context) error) Option {
 	return func(c *config) { c.starts = append(c.starts, f) }
 }
 
-// Context is ctx with this app in it: the context a module's code outside a request (a purge, a cron job, the command line) gives to [Do],
-// [Allowed] and [Wrote] (Experimental). It carries no actor and no Principal.
+// Context is ctx with this app in it: the context a module's code outside a request (a purge, a cron job, the command line) gives to [Do]
+// and [Allowed] (Experimental). It carries no actor and no Principal.
 func (a *App) Context(ctx context.Context) context.Context { return a.carry(ctx) }
 
 // moduleFault is why the modules are refused, nil when none is: a name that is not allowed, used twice or the flow engine's (a handler's

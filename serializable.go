@@ -44,7 +44,7 @@ func RetryFor(d time.Duration) TxOption {
 // local to the transaction, as core's writes do, for a trigger or a row-level security policy of the app; a context with no actor sets none.
 //
 // fn can run many times: it must not hash, sleep, send a message or keep a result outside itself that a run again would not reset. For a
-// module that writes with its own SQL; [Wrote] is called inside fn, so that a run again leaves the outbox rows once.
+// module that writes with its own SQL; a module that writes core's resources does so through [Do], so that a run again leaves the outbox rows once.
 func Serializable(ctx context.Context, pool *pgxpool.Pool, fn func(tx pgx.Tx) error, opts ...TxOption) error {
 	var o postgres.RunOptions
 	for _, opt := range opts {

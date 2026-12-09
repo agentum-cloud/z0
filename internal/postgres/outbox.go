@@ -91,7 +91,7 @@ func (tx *pgTx) Enqueue(m model.Message) error {
 	return err
 }
 
-// EnqueueAll is Enqueue of every row of ms in one statement, which is issued for none as well (z0.Wrote: what a write costs does not tell
+// EnqueueAll is Enqueue of every row of ms in one statement, which is issued for none as well (a write through z0.Do: what a write costs does not tell
 // how many handlers it selected).
 func (tx *pgTx) EnqueueAll(ms []model.Message) error {
 	if !tx.write {
