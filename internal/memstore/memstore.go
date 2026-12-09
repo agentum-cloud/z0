@@ -111,12 +111,7 @@ type memTx struct {
 	ctx   context.Context
 	write bool
 	undos []func() // take back the changes of the transaction, last first
-	// scratch is what the engine keeps for this transaction only (model.Scratcher)
-	scratch model.Scratch
 }
-
-// Scratch is the memory of this transaction (model.Scratcher).
-func (t *memTx) Scratch() *model.Scratch { return &t.scratch }
 
 func (s *memStore) Do(ctx context.Context, fn func(tx model.Tx) error) (err error) {
 	s.mu.Lock()
@@ -283,7 +278,7 @@ func (tx *memTx) check(fs []model.Where, inTree bool) error {
 		if e, _ := f.Value.(*model.Expr); op.List && e.IsList() {
 			continue
 		}
-		if xs, _ := f.Value.([]any); !ok || op.List && (len(xs) == 0 && !inTree || len(xs) > model.MaxIn && !f.Array) { // inside a tree an empty In is FALSE
+		if xs, _ := f.Value.([]any); !ok || op.List && (len(xs) == 0 && !inTree || len(xs) > model.MaxIn) { // inside a tree an empty In is FALSE
 			return fmt.Errorf("memstore: cannot filter %q by %q", f.Field, f.Cmp)
 		}
 	}
