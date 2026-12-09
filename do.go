@@ -71,7 +71,7 @@ func (s *doState) failed() error {
 // (Experimental, PostgreSQL only). The transaction is SERIALIZABLE and is run again as core runs every write (after 40001 and 40P01 while
 // [RetryFor] lasts, once after 23505 and 23P01), so fn can run many times: it must not hash, sleep, send a message or keep a result outside
 // itself. Every write of fn goes through the engine as a request of auth would: the same scope, rule, Hook (and the writes the Hook asks
-// for, as auth, with [Request].Outer), Strict check of the moves, outbox rows and writers, judged in this transaction, so the policy in force
+// for, as auth, with [Request].Outer), Strict check of the actions, outbox rows and writers, judged in this transaction, so the policy in force
 // in it decides, including a version the Do itself activated. The outbox rows are written in the transaction: a run again leaves the rows of
 // its last run only, and a Do that fails leaves none. Every write is stamped [At]([Tx.Context]), one instant for all of them and for every run.
 //

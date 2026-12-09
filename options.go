@@ -187,10 +187,10 @@ func WithoutMCP() Option { return func(c *config) { c.noMCP = true } }
 // [Request].Handler = Name, so a row on $request.handler = Name admits it and no row on a kind does; a request from the network never
 // carries the mark. A write the rows refuse fails the [Do] with [ErrForbidden] and is logged with the handler, the resource and the operation.
 // A Handler with no Func has no outbox, no table and no runner (and no Resources, Match, Runners, Lease or Attempts): it is only this
-// authority. A Need of a Handler names a resource of the app and a write operation or the name of a move the resource declares.
+// authority. A Need of a Handler names a resource of the app and a write operation or the name of an action the resource declares.
 func WithHandler(h Handler) (Handler, Option) {
-	h.Needs = slices.Clone(h.Needs)
 	m := &handlerMark{h}
+	m.Needs = slices.Clone(h.Needs) // the mark's own: a later write to the returned handle's Needs changes nothing
 	h.mark = m
 	return h, func(c *config) {
 		c.marks = append(c.marks, m)

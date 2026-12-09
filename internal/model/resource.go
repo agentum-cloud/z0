@@ -482,7 +482,7 @@ func unstoredProblems(rs []Resource) (ps []*Problem) {
 			what = append(what, "Writers")
 		}
 		for _, m := range u.Moves {
-			what = append(what, "move "+m.Name)
+			what = append(what, "action "+m.Name)
 		}
 		for _, r := range rs {
 			for _, f := range r.Fields {

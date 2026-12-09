@@ -25,13 +25,13 @@ import (
 // that is (later) a slice or a map is no breaking change; compare ID. Its members: ID is the message's id, stable across
 // redeliveries (key each step of an effect by it, ID:handler:step); Resource is the resource name; RecordID the id of the record the
 // write touched; Op is OpCreate, OpUpdate, OpPatch, OpDelete or OpRestore; Version the record's version after the write; Actor who
-// wrote, "" when no actor; At when the write was made; Move the name of the declared move the write was ([Action]), "" when it was
+// wrote, "" when no actor; At when the write was made; Action the name of the declared [Action] the write was, "" when it was
 // none (Experimental); RequestID the id of the request that made the write, the one the answer carried in X-Request-Id, "" for a
 // write that came from no request (Experimental); Attempt which delivery of this event to this handler it is, 1 for the first: a
 // failure counts, a [RetryAt] does not (Experimental).
 //
 // json.Marshal writes an Event in the JSON format of CloudEvents 1.0, and its method Type is the type attribute,
-// <Resource>.<Move, else Op> (both Experimental; docs/outbox.md). z0 does not read it back: json.Unmarshal into an Event is an error.
+// <Resource>.<Action, else Op> (both Experimental; docs/outbox.md). z0 does not read it back: json.Unmarshal into an Event is an error.
 type Event = model.Event
 
 type appKey struct{}
@@ -67,7 +67,7 @@ type Handler struct {
 	// Resources are the resources whose writes this handler is for; every resource when empty.
 	Resources []string
 	// Match, when set, chooses the writes this handler gets (Experimental). It is called when a write is made, inside its transaction,
-	// with the [Request] of the write: Resource, Op, Move, Actor, At, ID, Writers, Outer and Internal, and Old (the record before, nil for a
+	// with the [Request] of the write: Resource, Op, Action, Actor, At, ID, Writers, Outer and Internal, and Old (the record before, nil for a
 	// create) and New (the record after, nil for a delete; on a restore the restored record, where a Rule gets no New), both without
 	// their Secret fields. It returns the tags this write carries for the handler, in [Event.Tags]; no tag, and the
 	// write leaves no row for this handler. A nil Match gives the handler every
@@ -143,7 +143,7 @@ func (c config) handlerFault(rs []model.Resource) error {
 				errs = append(errs, fmt.Errorf("WithHandler %q: the Need names %q, which is no resource of the app", h.Name, n.Resource))
 			case !slices.Contains([]Op{OpCreate, OpUpdate, OpPatch, OpDelete, OpRestore}, n.Op):
 				if _, ok := rs[i].MoveByName(string(n.Op)); !ok {
-					errs = append(errs, fmt.Errorf("WithHandler %q: the Need of %q names %q, which is neither a write operation nor a move of the resource", h.Name, n.Resource, n.Op))
+					errs = append(errs, fmt.Errorf("WithHandler %q: the Need of %q names %q, which is neither a write operation nor an action of the resource", h.Name, n.Resource, n.Op))
 				}
 			}
 		}

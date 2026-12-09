@@ -7,6 +7,7 @@ import (
 	"context"
 	"slices"
 
+	dec "github.com/agentum-cloud/z0/internal/decision"
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
@@ -98,7 +99,7 @@ func ReaderFrom(ctx context.Context) Reader { return model.ReaderFrom(ctx) }
 // once (the resource, the body, the caps) and queues the write; the queue runs, in order, after the write of the hook is stored and
 // in its transaction, each through the operation a client's write goes through, with its own Hook, table (which sees the outer write
 // as [Request].Outer: no row can tell that the write was asked for by another, so the actor of the outer write needs a row that
-// lets them make each inner one), scopes, moves, outbox message and writers. The first fault of any of them fails the whole write,
+// lets them make each inner one), scopes, actions, outbox message and writers. The first fault of any of them fails the whole write,
 // whatever the hook did with the error, and nothing is committed.
 type Writer = model.Writer
 
@@ -142,7 +143,7 @@ func InsufficientScope(scopes ...string) error {
 }
 
 // Scopes lists the scope names the schemas derive, in the order of the schemas: for each resource "<plural>:read", ":create",
-// ":update", ":delete", ":restore" and ":<name>" of every move it declares. They are the only names the scope check ([Principal].CheckScopes) checks, and a
+// ":update", ":delete", ":restore" and ":<name>" of every action it declares. They are the only names the scope check ([Principal].CheckScopes) checks, and a
 // module that mints tokens (a login, a key) takes its allowed scopes from this list instead of typing them twice. It errors as [New]
 // does for a schema that is refused (Experimental).
 func Scopes(schemas []Interface) ([]string, error) {
@@ -151,7 +152,7 @@ func Scopes(schemas []Interface) ([]string, error) {
 		return nil, err
 	}
 	var out []string
-	for _, r := range new(config).judged(rs) { // with core's Reads (evaluate), as the app serves them
+	for _, r := range dec.New(rs, nil, dec.Options{}).Hooks(rs) { // with core's Reads (evaluate), as the app serves them; no seam, no flow
 		out = append(out, r.ScopeNames()...)
 	}
 	return out, nil

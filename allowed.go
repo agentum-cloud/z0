@@ -38,7 +38,7 @@ var ErrUndetermined = model.ErrUndetermined
 // when set, else those of the context (the instant and the id of the request a Hook is running in, else the time of the question and none);
 // the chain of writes of that request is not inherited: the rule meets no Outer, as p's own request would not have one.
 // The audience of p is not checked, as with [WithPrincipal]: the question never left the process, so there is no token of another service
-// to refuse; the caller vouches for p. Resource, Op, Move, Old, New and Writers say what is asked, in the
+// to refuse; the caller vouches for p. Resource, Op, Action, Old, New and Writers say what is asked, in the
 // shape a real request of that operation has: a get, a delete and a restore name the stored record (Old), an update and a patch carry Old
 // and New, a create New only, a list neither; any other shape, and an Outer, are refused. A deleted record is asked about by a restore and
 // by a get that sets IncludeDeleted only; an id that is not stored at all is judged on the record given. The zero Principal asks as a

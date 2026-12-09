@@ -241,7 +241,7 @@ func OpActivate(ctx context.Context, tx model.Tx, r model.Resource, id string, b
 		}
 		for k, v := range body { // the members of a declared activate move's Input only; the undeclared move takes none
 			if !declared || !slices.Contains(m.Input, k) {
-				return nil, newInvalid([]FieldError{{Field: "/" + k, Code: model.CodeUnknownField, Detail: fmt.Sprintf("field %q is not an input of the move %q", k, model.ActivateMove)}})
+				return nil, newInvalid([]FieldError{{Field: "/" + k, Code: model.CodeUnknownField, Detail: fmt.Sprintf("field %q is not an input of the action %q", k, model.ActivateMove)}})
 			}
 			patch[k] = v
 		}

@@ -20,7 +20,7 @@ type Effect string
 const (
 	EffectRead       Effect = Effect(model.EffectRead)       // it changes nothing
 	EffectWrite      Effect = Effect(model.EffectWrite)      // it changes records of the application
-	EffectHighImpact Effect = Effect(model.EffectHighImpact) // a move declared HighImpact: it pays, deletes or sends outside
+	EffectHighImpact Effect = Effect(model.EffectHighImpact) // an action declared HighImpact: it pays, deletes or sends outside
 	EffectExternal   Effect = Effect(model.EffectExternal)   // reserved: a call that leaves the transaction and needs an idempotency key; the flow module and adapters set it
 	EffectPure       Effect = Effect(model.EffectPure)       // reserved: no authority, no write, no outside call, no clock, the same output for the same input; the flow module sets it
 )
@@ -63,16 +63,16 @@ type Operation struct {
 	Op         Op       `json:"op,omitempty"`       // what the rule of the resource is asked for it; "" for batch and an upload
 	Result     Result   `json:"result"`             // what a success answers with
 	Scope      string   `json:"scope,omitempty"`    // the scope a token needs ("orders:approve"), "" for batch, which needs those of its operations
-	From       []string `json:"from,omitempty"`     // of a move: the values of its field it starts from, empty for a move from any value
-	To         string   `json:"to,omitempty"`       // of a move: the value it ends in, "" when the body chooses it
-	Input      []string `json:"input,omitempty"`    // of a move: the fields its body may set
-	Sets       string   `json:"sets,omitempty"`     // of a move: the Enum field it changes
+	From       []string `json:"from,omitempty"`     // of an action: the values of its field it starts from, empty for an action from any value
+	To         string   `json:"to,omitempty"`       // of an action: the value it ends in, "" when the body chooses it
+	Input      []string `json:"input,omitempty"`    // of an action: the fields its body may set
+	Sets       string   `json:"sets,omitempty"`     // of an action: the Enum field it changes
 	Idempotent bool     `json:"idempotent"`         // takes an Idempotency-Key
 	IfMatch    bool     `json:"if_match"`           // takes an If-Match
 	Errors     []string `json:"errors"`             // the codes of the problem documents it can answer, sorted
 
 	Label        string          `json:"label"`                   // the row's summary in words ("Approve order")
-	Description  string          `json:"description,omitempty"`   // of a move, its Comment, else the resource's Comment, else ""
+	Description  string          `json:"description,omitempty"`   // of an action, its Comment, else the resource's Comment, else ""
 	Group        string          `json:"group,omitempty"`         // the resource, "" for batch
 	Fields       []FormField     `json:"fields,omitempty"`        // the input form: the _fields entries of the hypermedia documents for this operation; none when it has no body
 	Query        []FormField     `json:"query,omitempty"`         // of an operation that answers a page: the fields of the search control (the filters, sort, limit), as the hypermedia list offers them to a person who may list everything
@@ -101,7 +101,7 @@ type FormField struct {
 	ReadOnly    bool     `json:"readOnly,omitempty"`
 	Immutable   bool     `json:"immutable,omitempty"`
 	Description string   `json:"description,omitempty"`
-	Strict      bool     `json:"strict,omitempty"`    // an Enum that changes only by the moves that name it
+	Strict      bool     `json:"strict,omitempty"`    // an Enum that changes only by the actions that name it
 	Precision   int      `json:"precision,omitempty"` // of a Decimal: the digits in all
 	Scale       *int     `json:"scale,omitempty"`     // of a Decimal: the digits after the point, 0 included
 	Accept      []string `json:"accept,omitempty"`    // of a File: the media types it takes

@@ -342,7 +342,7 @@ func runHook(allowed func(context.Context, model.Request) error, mayCreate hook,
 func clientMove(ctx context.Context, req model.Request, rec map[string]any) error {
 	for _, k := range runServer {
 		if !versionlife.SameJSON(req.Old[k], rec[k]) {
-			return errors.New(k + ": a move changes the status of a run and nothing else")
+			return errors.New(k + ": an action changes the status of a run and nothing else")
 		}
 	}
 	return moveRun(ctx, req, rec)

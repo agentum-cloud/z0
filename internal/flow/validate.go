@@ -231,7 +231,7 @@ func (v *checker) trigger(at string, x any) {
 	case !found && strings.Split(typ, ".")[0] != "" && OwnResource(strings.Split(typ, ".")[0]):
 		v.fail(at+"/type", "module_resource", "a flow is never started by the engine's own resources")
 	case !found:
-		v.fail(at+"/type", "unknown_event", "allowed: <resource>.<create|update|patch|delete|restore|move> of the app")
+		v.fail(at+"/type", "unknown_event", "allowed: <resource>.<create|update|patch|delete|restore|action> of the app")
 	case OwnResource(ev.resource.Name):
 		v.fail(at+"/type", "module_resource", "a flow is never started by the engine's own resources")
 	default:
@@ -570,7 +570,7 @@ func (v *checker) body(at string, x any, op operation) {
 		case f.Secret:
 			v.fail(p, "secret_field", "a flow never holds a secret")
 		case f.Strict && op.Move == nil:
-			v.fail(p, "strict_field", "only a move changes it")
+			v.fail(p, "strict_field", "only an action changes it")
 		default:
 			v.value(p, b[k], op.resource, k)
 		}

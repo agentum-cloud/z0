@@ -273,7 +273,7 @@ func (f Field) validateRules() error {
 		case f.Default == nil:
 			return fmt.Errorf("a Strict Enum needs a Default: the state a record starts in")
 		case f.Optional || f.Immutable || f.Generated:
-			return fmt.Errorf("a Strict Enum cannot be Optional, Immutable or Generated: it always has a value and it changes by its moves")
+			return fmt.Errorf("a Strict Enum cannot be Optional, Immutable or Generated: it always has a value and it changes by its actions")
 		}
 	}
 	if err := f.jsonFault(); err != nil {

@@ -157,6 +157,10 @@ func (r Resource) checkMoves() (ps []*Problem) {
 		}
 		seen[m.Name] = true
 		f, ok := r.Field(m.Field)
+		if m.Field == "" {
+			fault("Sets is missing: say the Enum field the action changes, Sets(field, to)")
+			continue
+		}
 		if !ok || f.Type != String || len(f.Enum) == 0 {
 			fault("%q is no Enum field", m.Field)
 			continue
@@ -196,7 +200,7 @@ func (r Resource) checkMoves() (ps []*Problem) {
 				case !in(v):
 					fault("From %q is not a value of the Enum of %s", v, m.Field)
 				case v == m.To:
-					fault("From and To are both %q: a move that goes nowhere", v)
+					fault("From and To are both %q: an action that goes nowhere", v)
 				default:
 					key := m.Field + "\x00" + v + "\x00" + m.To
 					if edges[key] {

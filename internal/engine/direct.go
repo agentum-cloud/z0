@@ -172,7 +172,7 @@ func (d *Direct) Move(resource, id, move string, body map[string]any) (model.Rec
 	return d.write(resource, id, func(r model.Resource) (string, error) {
 		var ok bool
 		if m, ok = r.MoveByName(move); !ok {
-			return "", fmt.Errorf("z0.Do: the resource %q has no move %q", resource, move)
+			return "", fmt.Errorf("z0.Do: the resource %q has no action %q", resource, move)
 		}
 		if _, digest := r.DigestField(); digest && m.Name == model.ActivateMove {
 			return "", errors.New("z0.Do: the activate of a Digest resource makes a value that only a request may show")

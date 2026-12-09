@@ -35,7 +35,7 @@ type flowVersion struct{ Schema }
 func (flowVersion) Fields() []Field {
 	return []Field{
 		JSON("definition").Comment("The flow as data: trigger, steps."),
-		String("trigger_type").MaxLen(100).Optional().HookSet().Filter().Comment("The operation event the definition is triggered by, <resource>.<op|move>; written by the save, never by a client."),
+		String("trigger_type").MaxLen(100).Optional().HookSet().Filter().Comment("The operation event the definition is triggered by, <resource>.<op|action>; written by the save, never by a client."),
 		Enum("status").Values(versionlife.StatusDraft, versionlife.StatusActive, versionlife.StatusRetired, versionlife.StatusDiscarded).Default(versionlife.StatusDraft).Strict().Filter(),
 		Time(fl.ActivatedKey).Optional().HookSet().Comment("The instant of the latest activation; stamped by the activation, never written by a client. No due instant before it makes a run of the version."),
 	}
@@ -44,7 +44,7 @@ func (flowVersion) Fields() []Field {
 // Edges: the flow the version is of.
 func (flowVersion) Edges() []Edge { return []Edge{To("flow", flow{}).Immutable()} }
 
-// Moves are activate, discard and retire; retire is only a step of an activation.
+// Actions are activate, discard and retire; retire is only a step of an activation.
 func (flowVersion) Actions() []Action {
 	return []Action{
 		Act("activate").Sets("status", versionlife.StatusActive).From(versionlife.StatusDraft, versionlife.StatusRetired),
@@ -53,7 +53,7 @@ func (flowVersion) Actions() []Action {
 	}
 }
 
-// flowRun is one run of a version. A client reads it and asks the moves; the engine writes it.
+// flowRun is one run of a version. A client reads it and asks the actions; the engine writes it.
 type flowRun struct{ Schema }
 
 // Fields lists the run.
@@ -67,11 +67,11 @@ func (flowRun) Fields() []Field {
 		Bool("one_per_record").Default(false).Immutable().Comment("Copied from the flow in the transaction that makes the run: one live run of the flow for the record."),
 		Enum("status").Values(fl.RunRunning, fl.RunPaused, fl.RunIncident, fl.RunCompensating, fl.RunDone, fl.RunCompensated, fl.RunTerminated).Default(fl.RunRunning).Filter(),
 		String("node").MaxLen(100).Optional().Comment("The stepId the run is at."),
-		Int("try").Min(1).Default(1).HookSet().Comment("The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move."),
+		Int("try").Min(1).Default(1).HookSet().Comment("The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry action."),
 		Time("paused_at").Optional().HookSet().Comment("The database time of the pause; empty when the run is not paused."),
 		Bool("planned").Default(false).Comment("True once the undo plan of a compensation is made; written by the engine."),
 		JSON("plan").Optional().HookSet().Comment("The stepIds the compensation undoes, in the order it undoes them; written by the engine with planned."),
-		Bool("undoing").Default(false).HookSet().Comment("True once the compensate move was made: a run that began to compensate never goes forward again; written by the move."),
+		Bool("undoing").Default(false).HookSet().Comment("True once the compensate action was made: a run that began to compensate never goes forward again; written by the action."),
 		Time(fl.DueKey).Optional().Filter().Comment("The due instant of a schedule run (the one its trigger_key names); empty for any other run. Written by the Hook of the create."),
 	}
 }
@@ -81,7 +81,7 @@ func (flowRun) Edges() []Edge {
 	return []Edge{To("flow", flow{}).Immutable().Optional(), To("flow_version", flowVersion{}).Immutable().Optional()} // a manual start gives one of them, the Hook both
 }
 
-// Moves are the ones a person makes of a run; done, compensated and the moves of the engine itself are its own writes.
+// Actions are the ones a person makes of a run; done, compensated and the actions of the engine itself are its own writes.
 func (flowRun) Actions() []Action {
 	return []Action{
 		Act("retry").Sets("status", fl.RunRunning).From(fl.RunIncident),

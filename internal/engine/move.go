@@ -53,7 +53,7 @@ func checkMoves(ctx context.Context, r model.Resource, old, rec model.Record) er
 		if name, _ := r.Derive(old, rec, ""); name == model.ActivateMove && !activating(ctx, r, old) { // a Digest resource's status moves by its activate and nothing else: no write makes the value, so a key would be active with none
 			if _, digest := r.DigestField(); digest {
 				m, _ := r.MoveByName(name)
-				return newInvalid([]FieldError{{Field: "/" + m.Field, Code: model.CodeMoveRefused, Detail: fmt.Sprintf("the move %q is made by POST /%s/{id}/%s alone: it makes the value of the key", name, r.Plural, name)}})
+				return newInvalid([]FieldError{{Field: "/" + m.Field, Code: model.CodeMoveRefused, Detail: fmt.Sprintf("the action %q is made by POST /%s/{id}/%s alone: it makes the value of the key", name, r.Plural, name)}})
 			}
 		}
 		if _, err := r.Derive(old, rec, wantFrom(ctx)); err != nil {
@@ -119,7 +119,7 @@ func OpMove(ctx context.Context, tx model.Tx, r model.Resource, m model.Move, id
 	patch := model.Record{}
 	for k, v := range body {
 		if !slices.Contains(m.Input, k) && (k != m.Field || !m.Any) {
-			return nil, false, newInvalid([]FieldError{{Field: "/" + k, Code: model.CodeUnknownField, Detail: fmt.Sprintf("field %q is not an input of the move %q", k, m.Name)}})
+			return nil, false, newInvalid([]FieldError{{Field: "/" + k, Code: model.CodeUnknownField, Detail: fmt.Sprintf("field %q is not an input of the action %q", k, m.Name)}})
 		}
 		patch[k] = v
 	}

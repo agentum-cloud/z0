@@ -189,7 +189,7 @@ func resourceOf(s Interface) (model.Resource, where, error) {
 		}
 		for _, op := range r.HighImpact {
 			if op != OpDelete {
-				errs = append(errs, w.at("", fmt.Sprintf("resource %q: HighImpact() names %v: only OpDelete may be declared high impact (a move declares its own with HighImpact())", r.Name, op)))
+				errs = append(errs, w.at("", fmt.Sprintf("resource %q: HighImpact() names %v: only OpDelete may be declared high impact (an action declares its own with HighImpact())", r.Name, op)))
 			}
 		}
 	}
