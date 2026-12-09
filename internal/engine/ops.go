@@ -254,9 +254,6 @@ func OpCreate(ctx context.Context, tx model.Tx, r model.Resource, rec model.Reco
 		holder.Reset() // each attempt of a retried write starts with no value
 	}
 	req := request(ctx, r, model.OpCreate)
-	if err := checkGenerated(r, nil, rec); err != nil {
-		return nil, err
-	}
 	stamped := model.StampCreate(rec, by)
 	rec, err := runHook(ctx, tx, r, req, stamped)
 	held := errors.Is(err, errAsTheRule) // the rule is asked of the record as the hook got it, and the write is refused whatever it says

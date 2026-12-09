@@ -465,6 +465,7 @@ type Request struct {
 
 	Internal bool
 	Handler  string
+	// contains filtered or unexported fields
 }
 
 func ResourceName(s Interface) string

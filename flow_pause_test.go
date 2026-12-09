@@ -737,8 +737,8 @@ func TestARefusedMoveOfARunTellsNothingOfItsSteps(t *testing.T) {
 // TestNonMoveWriteOfARunIsNeverLetThroughByTheHooksOwnQuestion: a client's write of a run that is no move is the engine's alone, whatever the table
 // says of a question the Hook rebuilt. The row below allows a patch only through the agent bot ($actor.via): the question the Hook asked once
 // dropped the agent, got a no, and the Hook returned nil, so the table's own answer to the whole request (a yes) let the write of the try through.
-// Now the Hook leaves the answer to the table on the whole request and the write is refused whatever it says: 403 for a caller the table refuses
-// (as before), and an error, never 200, for the agent it allows.
+// Now the try is HookSet: a body that names it is a 400 generated before the table is asked, for the caller the table refuses (it was a 403)
+// and for the agent it allows, and the try stays.
 func TestNonMoveWriteOfARunIsNeverLetThroughByTheHooksOwnQuestion(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newAuthWorld(t, mk)
@@ -751,7 +751,7 @@ func TestNonMoveWriteOfARunIsNeverLetThroughByTheHooksOwnQuestion(t *testing.T) 
 		whole["try"] = 9
 		put, _ := json.Marshal(whole)
 		for _, m := range []struct{ method, body, ctype string }{{"PATCH", `{"try":9}`, "application/merge-patch+json"}, {"PUT", string(put), "application/json"}} {
-			for who, want := range map[string]int{"ann:agent:bot": 400, "mallory:person": 403} {
+			for who, want := range map[string]int{"ann:agent:bot": 400, "mallory:person": 400} {
 				code, _, b := w.as(who, m.method, "/flow_runs/"+run, m.body, "If-Match", w.etag("/flow_runs/"+run), "Content-Type", m.ctype)
 				if code != want || w.run(run)["try"] != was {
 					t.Errorf("%s %ss the try of a run: %d %s, want %d and the try %v, it is %v", who, m.method, code, b, want, was, w.run(run)["try"])

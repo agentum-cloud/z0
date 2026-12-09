@@ -179,10 +179,7 @@ func TestSaveKeepsTheRefundFlow(t *testing.T) {
 	}
 	// a client never writes the type
 	code, _, body = hdo(t, "POST", ts.URL+"/flow_versions", `{"flow_id":"`+flowOf(t, body)+`","trigger_type":"payout.create","definition":{"steps":[{"stepId":"a","delay":"1h"}]}}`)
-	var w struct {
-		TriggerType *string `json:"trigger_type"`
-	}
-	if err := json.Unmarshal([]byte(body), &w); code != 201 || err != nil || w.TriggerType != nil {
+	if code != 400 || !strings.Contains(body, `"generated"`) {
 		t.Errorf("a client's trigger_type: %d %s", code, body)
 	}
 }

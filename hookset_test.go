@@ -78,6 +78,30 @@ func TestAHookSetFieldIsFilledByTheHookOfACreate(t *testing.T) {
 	}
 }
 
+type HookSetDefault struct{ Schema }
+
+func (HookSetDefault) Fields() []Field { return []Field{String("serial").HookSet().Default("S-0")} }
+func (HookSetDefault) Hook() Hook {
+	return func(context.Context, Request, map[string]any) error { return nil }
+}
+
+// A HookSet field with a Default starts at it, and a create whose body names it, with the default as its value too, is a 400 generated:
+// the check judges the client's body, before the defaults go in.
+func TestACreateNamingAHookSetDefaultIsRefused(t *testing.T) {
+	t.Parallel()
+	a, err := New([]Interface{HookSetDefault{}}, append(allowTables(HookSetDefault{}), InMemory())...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { a.Close() })
+	if c, b := asUser(a, "", "POST", "/hook_set_defaults", `{}`); c != 201 || !strings.Contains(b, `"serial":"S-0"`) {
+		t.Fatalf("create: %d %s, want 201 at the default", c, b)
+	}
+	if c, b := asUser(a, "", "POST", "/hook_set_defaults", `{"serial":"S-0"}`); c != 400 || !strings.Contains(b, `"generated"`) {
+		t.Errorf("create naming serial with its default: %d %s, want 400 generated", c, b)
+	}
+}
+
 // An Optional HookSet field may stay empty: the Hook leaves it unset, the create succeeds with it null, and a body naming it is a 400
 // on create and on patch.
 func TestAnOptionalHookSetFieldMayStayEmpty(t *testing.T) {

@@ -75,7 +75,7 @@ func (j *Judge) decisionHook(ctx context.Context, req model.Request, rec map[str
 func (j *Judge) spec() versionlife.Spec {
 	return versionlife.Spec{
 		Parent: ResDecision, Version: ResVersion, ParentKey: "decision_id", Pointer: "active_version_id",
-		Frozen: []string{"table", "reason"},
+		Frozen:    []string{"table", "reason"},
 		MayCreate: j.mayCreate,
 		Check: func(_ context.Context, _ time.Time, parent, rec map[string]any) (map[string]any, error) {
 			t, err := checkVersionTable(j.cat, parent, rec)
