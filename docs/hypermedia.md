@@ -144,7 +144,7 @@ value is refused with `invalid_id` (400, field `/id`), and an id that is taken, 
 |---|---|
 | `name` | the member of the body |
 | `type` | one of §5.1 |
-| `required` | present and true when a create or an update must hold it; absent means false |
+| `required` | present and true when the operation's input schema requires it; absent means false |
 | `default` | the value a create or an update gives when the body has none, or `null` |
 | `options` | the only values it may have; for a `ref`, an object `{"href": "/customers", "value": "id"}`: the list the choices are in, and the member of its items that is the value |
 | `minLength`, `maxLength` | bounds of a text, counted in characters |
@@ -157,7 +157,7 @@ value is refused with `invalid_id` (400, field `/id`), and an id that is taken, 
 | `label` | words for people; absent when none |
 | `title` | (not JSON Schema's `title`) true on the field that names a record; absent otherwise |
 
-`_fields` lists every field, masked ones too: names, labels and descriptions are schema text, and a mask hides values only. A `title` field may be masked or optional, so a record may lack it. A move's form has the same entries. A form skips a `readOnly` field before `required`.
+`_fields` lists every field, masked ones too: names, labels and descriptions are schema text, and a mask hides values only. A `title` field may be masked or optional, so a record may lack it. A list shows the create body's fields, a record the replace body's, a move its own.
 
 ### 5.1 Types
 

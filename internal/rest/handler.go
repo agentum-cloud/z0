@@ -72,7 +72,11 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 		if r.Unstored { // no route and no batch operation; still a peer, so a hook's question reaches it
 			continue
 		}
-		h := resourceHandler{r: r, ops: operations(r), store: store, files: o.files, base: o.basePath, plurals: plurals, fieldDocs: model.FieldDocs(r, plurals), searchDocs: searchDocs(r), params: map[string]model.Param{}, sorts: map[string]model.SortKey{}, handlers: handlers}
+		moveDocs := map[string][]map[string]any{}
+		for _, m := range r.Moves {
+			moveDocs[m.Name] = model.FieldDocs(r, plurals, model.MoveSchema(r, m))
+		}
+		h := resourceHandler{r: r, ops: operations(r), store: store, files: o.files, base: o.basePath, plurals: plurals, createDocs: model.FieldDocs(r, plurals, model.CreateSchema(r)), replaceDocs: model.FieldDocs(r, plurals, model.ReplaceSchema(r)), moveDocs: moveDocs, searchDocs: searchDocs(r), params: map[string]model.Param{}, sorts: map[string]model.SortKey{}, handlers: handlers}
 		for _, p := range model.FilterParams(r) {
 			h.params[p.Name] = p
 		}
@@ -200,21 +204,23 @@ func (p *statusProbe) WriteHeader(code int)        { p.code = code }
 func (h resourceHandler) id(req *http.Request) string { return model.CanonicalID(req.PathValue("id")) }
 
 type resourceHandler struct {
-	fieldDocs  []map[string]any  // the _fields of the resource, made once
-	searchDocs []map[string]any  // the fields of its search control
-	base       string            // the base path option: what the proxy in front removed
-	plurals    map[string]string // the plural of every resource, by name, for the links of edges
-	r          model.Resource
-	store      model.Store
-	files      *files                   // the storage and rows of the files, nil without WithFiles
-	params     map[string]model.Param   // filter parameters by name
-	sorts      map[string]model.SortKey // sort keys by name
-	sortNames  []string
-	batched    []model.Resource           // for /batch: the resource of each operation, to test a replayed result
-	handlers   map[string]resourceHandler // every resource's handler by name, which draws the target an expand embeds
-	offers     engine.Offers              // the write controls of a document, by the table of operations: what the probe asks the rule about
-	ops        []operation                // the table of the resource, made once
-	controlOps [3][]model.Op              // the write operations of the table that a live record, a deleted one and the collection offer
+	createDocs  []map[string]any            // the _fields of the list: the fields of a create body, made once
+	replaceDocs []map[string]any            // the _fields of a record: the fields of a replace body
+	moveDocs    map[string][]map[string]any // the fields of the control of each move, by its name
+	searchDocs  []map[string]any            // the fields of its search control
+	base        string                      // the base path option: what the proxy in front removed
+	plurals     map[string]string           // the plural of every resource, by name, for the links of edges
+	r           model.Resource
+	store       model.Store
+	files       *files                   // the storage and rows of the files, nil without WithFiles
+	params      map[string]model.Param   // filter parameters by name
+	sorts       map[string]model.SortKey // sort keys by name
+	sortNames   []string
+	batched     []model.Resource           // for /batch: the resource of each operation, to test a replayed result
+	handlers    map[string]resourceHandler // every resource's handler by name, which draws the target an expand embeds
+	offers      engine.Offers              // the write controls of a document, by the table of operations: what the probe asks the rule about
+	ops         []operation                // the table of the resource, made once
+	controlOps  [3][]model.Op              // the write operations of the table that a live record, a deleted one and the collection offer
 }
 
 func (h resourceHandler) list(w http.ResponseWriter, req *http.Request) {

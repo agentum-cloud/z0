@@ -126,20 +126,23 @@ func MoveSchema(r Resource, m Move) map[string]any {
 	return s
 }
 
-// FieldDocs is the _fields of a resource, in the order they were declared. The bounds, default and options are read from the schema of
+// FieldDocs is the _fields of an operation of a resource, in the order the fields were declared: the fields of in, the JSON Schema of the
+// operation's body, and required exactly the names its "required" lists. The bounds, default and options are read from the schema of
 // the field, so OpenAPI and this have one source; strict, precision and scale (a Decimal), accept and maxSize (a File), label and title are
 // read from the Field here and in JSONSchema (two derivations, kept equal by TestFieldsCarryTheirMeaning), and each is there exactly when
 // the field declares it. An edge's field says where its choices are: options {href, value}, the href from the root of the
 // service; plurals gives the plural of each resource by name.
-func FieldDocs(r Resource, plurals map[string]string) []map[string]any {
+func FieldDocs(r Resource, plurals map[string]string, in map[string]any) []map[string]any {
+	props, _ := in["properties"].(map[string]any)
+	required, _ := in["required"].([]string)
 	out := make([]map[string]any, 0, len(r.Fields))
 	for _, f := range r.Fields {
-		if f.Digest {
+		if _, ok := props[f.Name]; !ok { // not in the body of the operation (a Digest is in none)
 			continue
 		}
 		s := JSONSchema(f, false)
 		d := map[string]any{"name": f.Name, "type": f.Type.String()}
-		if !f.Optional {
+		if slices.Contains(required, f.Name) {
 			d["required"] = true
 		}
 		for from, to := range map[string]string{"default": "default", "enum": "options", "minLength": "minLength",
@@ -173,18 +176,6 @@ func FieldDocs(r Resource, plurals map[string]string) []map[string]any {
 			d["options"] = map[string]any{"href": "/" + plurals[f.Target], "value": "id"}
 		}
 		out = append(out, d)
-	}
-	return out
-}
-
-// MoveForm keeps of docs (the _fields of the resource) the entries the control of m carries: its Input fields and, for a MoveAny, the
-// field it ends in.
-func MoveForm(docs []map[string]any, m Move) []map[string]any {
-	var out []map[string]any
-	for _, d := range docs {
-		if n, _ := d["name"].(string); slices.Contains(m.Input, n) || m.Any && n == m.Field {
-			out = append(out, d)
-		}
 	}
 	return out
 }

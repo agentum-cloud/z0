@@ -100,7 +100,6 @@
           "paid",
           "void"
         ],
-        "required": true,
         "strict": true,
         "type": "string"
       },
@@ -126,7 +125,6 @@
         "maximum": 100,
         "minimum": 0,
         "name": "qty",
-        "required": true,
         "type": "int"
       },
       {
@@ -330,7 +328,6 @@
           "paid",
           "void"
         ],
-        "required": true,
         "strict": true,
         "type": "string"
       },
@@ -356,7 +353,6 @@
         "maximum": 100,
         "minimum": 0,
         "name": "qty",
-        "required": true,
         "type": "int"
       },
       {

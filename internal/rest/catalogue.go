@@ -35,21 +35,23 @@ func Nodes(rs []model.Resource) (map[string]Node, error) {
 	}
 	out := map[string]Node{}
 	for _, r := range rs {
-		docs := model.FieldDocs(r, plurals)
 		for _, op := range model.Catalogue(r) {
 			var n Node
 			var in, res any
 			switch op.Body {
 			case model.BodyRecord:
-				in, n.Fields = comps[r.Name+"_replace"], docs
+				in = comps[r.Name+"_replace"]
 			case model.BodyCreate:
-				in, n.Fields = comps[r.Name+"_create"], docs
+				in = comps[r.Name+"_create"]
 			case model.BodyPatch:
-				in, n.Fields = comps[r.Name+"_patch"], docs
+				in = comps[r.Name+"_patch"]
 			case model.BodyMove:
-				in, n.Fields = model.MoveSchema(r, *op.Move), model.MoveForm(docs, *op.Move)
+				in = model.MoveSchema(r, *op.Move)
 			case model.BodyRead:
 				in = op.Read.Body
+			}
+			if form, ok := in.(map[string]any); ok && op.Body != model.BodyRead { // the form of a record, a create, a patch or a move
+				n.Fields = model.FieldDocs(r, plurals, form)
 			}
 			switch {
 			case op.Read != nil: // its own answer, no record

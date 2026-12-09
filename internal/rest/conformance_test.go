@@ -108,7 +108,7 @@ func TestTheTextNamesTheFieldMembersAndTheTypes(t *testing.T) {
 		{Name: "scan", Type: model.File, Accept: []string{"image/png"}, MaxSize: 100},
 	}}
 	for _, r := range []model.Resource{ticket, noted, sealed, meant} { // noted has a Comment, sealed an Immutable field
-		for _, f := range model.FieldDocs(r, nil) {
+		for _, f := range model.FieldDocs(r, nil, model.ReplaceSchema(r)) {
 			for k := range f {
 				emitted[k] = true
 			}

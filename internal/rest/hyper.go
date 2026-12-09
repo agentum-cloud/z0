@@ -46,9 +46,9 @@ func bodyType(b model.BodyKind) string {
 	return ""
 }
 
-// fields is the _fields of the resource for the request: the same list, except that the href of an edge's options has the root in it.
-func (h resourceHandler) fields(req *http.Request) []map[string]any {
-	out := slices.Clone(h.fieldDocs)
+// fields is docs for the request: the same list, except that the href of an edge's options has the root in it.
+func (h resourceHandler) fields(req *http.Request, docs []map[string]any) []map[string]any {
+	out := slices.Clone(docs)
 	for i, d := range out {
 		if o, ok := d["options"].(map[string]any); ok {
 			d, o = maps.Clone(d), maps.Clone(o)
@@ -88,7 +88,7 @@ func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFiel
 			c["type"] = t
 		}
 		if op.Move != nil && op.Body == model.BodyMove {
-			c["fields"] = h.moveFields(req, *op.Move)
+			c["fields"] = h.fields(req, h.moveDocs[op.Move.Name])
 		}
 		if op.Move != nil && op.Move.Field != "" { // the field the move changes: the one _fields marks strict
 			c["move_field"] = op.Move.Field
@@ -108,7 +108,7 @@ func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFiel
 	}
 	doc["_links"], doc["_controls"] = links, controls
 	if withFields {
-		doc["_fields"] = h.fields(req)
+		doc["_fields"] = h.fields(req, h.replaceDocs)
 	}
 	return doc
 }
@@ -277,7 +277,7 @@ func (h resourceHandler) collectionDoc(req *http.Request, recs []model.Record, e
 		}
 		controls[controlName(op)] = c
 	}
-	return map[string]any{"_links": links, "_fields": h.fields(req), "_items": items, "_controls": controls}
+	return map[string]any{"_links": links, "_fields": h.fields(req, h.createDocs), "_items": items, "_controls": controls}
 }
 
 // entry answers the root of the service: a link to every resource and to every page (the explorer, the OpenAPI document).
@@ -379,10 +379,4 @@ func (h resourceHandler) deniedAfterWrite(req *http.Request, res response) engin
 		return engine.Denied{}
 	}
 	return d
-}
-
-// moveFields is the _fields of the control of a move: the Input fields (and, for a MoveAny, the field it ends in), as the resource's
-// own _fields say them.
-func (h resourceHandler) moveFields(req *http.Request, m model.Move) []map[string]any {
-	return model.MoveForm(h.fields(req), m)
 }
