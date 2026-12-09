@@ -363,13 +363,13 @@ func (r keptRows) Next() bool {
 	if r.Rows.Next() {
 		return true
 	}
-	r.k.note(r.Err())
+	_ = r.k.note(r.Err())
 	return false
 }
 
 func (r keptRows) Close() {
 	r.Rows.Close()
-	r.k.note(r.Err())
+	_ = r.k.note(r.Err())
 }
 
 type keptRow struct {
