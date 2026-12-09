@@ -257,9 +257,8 @@ func runQueue(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, o
 	// Do of a module: the rows the app wrote for the module, per resource and op, judge it
 	ctx = model.ForHookWrite(ctx)
 	ctx = context.WithValue(ctx, depthKey{}, q.depth+1)
-	ctx = context.WithValue(ctx, wantKey{}, "") // the move of the outer write is not the inner write's
-	ctx = context.WithValue(ctx, activateKey{}, nil)
-	ctx = model.WithStep(ctx, false) // a step is marked by QueueStep alone: the writes below a step are none (a create below one would inherit it)
+	ctx = context.WithValue(ctx, actionKey{}, nil) // the action the outer write's route names is not the inner write's
+	ctx = model.WithStep(ctx, false)               // a step is marked by QueueStep alone: the writes below a step are none (a create below one would inherit it)
 	for _, run := range q.runs {
 		if err := run(ctx, tx); err != nil {
 			return false, err

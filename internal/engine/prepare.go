@@ -132,12 +132,13 @@ func PrepareCreate(r model.Resource, rec model.Record) error {
 	return newInvalid(faults)
 }
 
-// checkImmutable is the fault of a write that gives an Immutable field of r another value than old has (none is the same as none).
-// It runs on the record the engine ends with, after the hook, so a body, a merge and a hook are all held to it.
-func checkImmutable(r model.Resource, old, rec model.Record) error {
+// checkImmutable is the fault of a write that gives an Immutable field of r other than open another value than old has (none is the same
+// as none). open is the Input of the action the route names (namedInput), never a derived one's. It runs on the record the engine ends
+// with, after the hook, so a body, a merge and a hook are all held to it.
+func checkImmutable(r model.Resource, old, rec model.Record, open []string) error {
 	var errs []FieldError
 	for _, f := range r.Fields {
-		if f.Immutable && !sameValue(f, old[f.Name], rec[f.Name]) {
+		if f.Immutable && !slices.Contains(open, f.Name) && !sameValue(f, old[f.Name], rec[f.Name]) {
 			errs = append(errs, FieldError{Field: "/" + f.Name, Code: model.CodeImmutable, Detail: fmt.Sprintf("field %q cannot be changed after the record is created", f.Name)})
 		}
 	}

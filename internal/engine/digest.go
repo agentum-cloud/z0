@@ -78,20 +78,19 @@ func activatedAtCreate(ctx context.Context, tx model.Tx, r model.Resource, d mod
 	}
 	rec = maps.Clone(pending)
 	id, _ := pending["id"].(string)
-	ctx = context.WithValue(ctx, activateKey{}, activateMark{r.Name, id}) // for checkMoves, as OpActivate's
+	ctx = withAction(ctx, r, id, model.ActivateMove) // for checkMoves, as OpActivate's
 	if m, declared := r.MoveByName(model.ActivateMove); declared {
 		if !m.Offered(pending) {
 			return nil, false, nil
 		}
 		rec[m.Field] = m.To
-		ctx = context.WithValue(ctx, wantKey{}, m.Name)
 	}
 	req := request(ctx, r, model.OpPatch)
 	req.Action, req.Old = model.ActivateMove, pending
 	rec, err = runHook(ctx, tx, r, req, rec)
 	if err == nil {
 		if err = checkActivated(r, pending, rec); err == nil {
-			if err = checkImmutable(r, pending, rec); err == nil {
+			if err = checkImmutable(r, pending, rec, namedInput(ctx, r, pending)); err == nil {
 				err = checkMoves(ctx, r, pending, rec)
 			}
 		}
@@ -227,11 +226,10 @@ func OpActivate(ctx context.Context, tx model.Tx, r model.Resource, id string, b
 		return nil, false, notMade(r, d, "it is made only by the activate of that route")
 	}
 	h.Reset()
-	ctx = context.WithValue(ctx, activateKey{}, activateMark{r.Name, id})
+	ctx = withAction(ctx, r, id, model.ActivateMove)
 	patch := model.Record{}
 	m, declared := r.MoveByName(model.ActivateMove)
 	if declared {
-		ctx = context.WithValue(ctx, wantKey{}, m.Name)
 		patch[m.Field] = m.To
 	}
 	hint, hasHint := r.HintField(d)

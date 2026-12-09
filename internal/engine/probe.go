@@ -166,7 +166,7 @@ func (p *prober) denies(ctx context.Context, r model.Resource, op model.Op, old 
 	if m, ok := r.MoveByName(string(op)); ok && old != nil { // a move is asked as the write would: a patch that makes it, its input left out
 		req.Op, req.Action = model.OpPatch, m.Name
 		rec = maps.Clone(old)
-		if !m.Any {
+		if !m.Any && m.Field != "" {
 			rec[m.Field] = m.To
 		}
 		for _, in := range m.Input {

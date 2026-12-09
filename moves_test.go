@@ -270,7 +270,6 @@ func TestBadMovesAreRefusedAtStart(t *testing.T) {
 		"needs From":                         {Act("x").Sets("s", "b")},
 		"is the field the action changes":    {Act("x").Sets("s", "b").From("a").Input("s")},
 		"Sets takes at most one value":       {Act("x").Sets("s", "a", "b").From("a")},
-		"cannot be written after the record": {Act("x").Sets("s", "b").From("a").Input("free")},
 		"is Immutable or Generated":          {Act("x").Sets("fixed", "b").From("a")},
 		"Input \"gen\" cannot be written":    {Act("x").Sets("s", "b").From("a").Input("gen")},
 		"is no field of the resource":        {Act("x").Sets("s", "b").From("a").Input("nope")},
@@ -292,7 +291,8 @@ func TestBadMovesAreRefusedAtStart(t *testing.T) {
 			t.Errorf("a move named %q: %v", name, err)
 		}
 	}
-	wrongMoves = []Action{Act("x").Sets("s", "b").From("a"), Act("y").Sets("s").Input("n")}
+	// 18.2a: an Immutable Input (its route alone changes it) and an action with no Sets are good
+	wrongMoves = []Action{Act("x").Sets("s", "b").From("a").Input("free"), Act("y").Sets("s").Input("n"), Act("z")}
 	if a, err := New([]Interface{Wrong{}}, append(allowAllSeed([]Interface{Wrong{}}), InMemory())...); err != nil {
 		t.Errorf("good moves: %v", err)
 	} else {
