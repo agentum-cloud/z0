@@ -1,12 +1,10 @@
 # Checking a change
 
 `bin/check` is the gate: formatting, vet, golangci-lint, deadcode, the licences, the race tests of every module and the
-security scanners. It prints the name of each step and its seconds, and the total at the end. `bin/check --fast [<base>]` vets and
-lints only what the change can reach, runs only the tests it can reach and never runs the scanners; those tests run two at a time
-(`Z0_FAST_JOBS=n` sets n, `Z0_FAST_JOBS=1` runs them one after the other; the full `bin/check` always runs one after the other, as it has
-not been measured at two jobs). It is a loop for a change in progress and never a substitute for `bin/check`. `bin/check --pkg <dir>` checks one
+security scanners. It prints the name of each step and its seconds, and the total at the end. The tests of the root and of each module run two at a time
+(`Z0_FAST_JOBS=n` sets n, `Z0_FAST_JOBS=1` runs them one after the other). `bin/check --pkg <dir>` checks one
 package (gofmt, vet, golangci-lint, the race test) in the module that holds it: run it before asking for the gate.
-Every mode runs a preflight right after the vet and lint, before any step that costs minutes: seven cheap tests (the layer rule, the
+The gate runs a preflight right after the vet and lint, before any step that costs minutes: seven cheap tests (the layer rule, the
 stability pin, the Go API golden, the OpenAPI golden and the three DDL goldens), a few seconds and no PostgreSQL.
 A red preflight stops the gate before the race tests start; a renamed test fails it too, because exactly seven must pass.
 `bin/check --preflight` runs only that step, and `z0vet` over the root module.
@@ -28,15 +26,10 @@ packages. `testhygiene` reports a `t.Setenv` (which stops a test from being
 parallel) and a `time.Sleep` of a second or more in a test; a use the code under test needs by design carries `//testhygiene:ok <reason>`.
 All seven fail the gate. Build it with `go build ./cmd/z0vet` in `internal/z0vet`
 and run `go vet -vettool=<binary> -testglobal ./...` to run one analyzer alone.
-`bin/check --static [<base>]` is the whole static part of `--fast` and stops before the heavy tests: the same plan, then gofmt, vet and
-golangci-lint of the planned packages, the preflight, deadcode, the licences, generate, the migrations copy, vet and lint of the planned
-modules, and a test compile (`go test -run '^$'`) of the planned packages and modules. It needs no PostgreSQL and no queue, so a lint,
-format, golden, stability pin, migration or compile failure shows in a minute or two instead of after the tests of `--fast`; run it after
-every commit. It prints that no test ran but the preflight and never replaces `--fast` or `bin/check`.
 `bin/check --compile` answers one question, whether everything still compiles: gofmt, then `go build`, `go vet` and a test compile
 (`go test -run '^$'`, which builds every test and runs none) in the root module and in every nested module. It runs no test, no linter and no
-PostgreSQL, so it is quick, and it catches a changed signature that breaks a caller in another module. Run it after a story's own tests and
-before `bin/check --fast`; it never replaces either.
+PostgreSQL, so it is quick, and it catches a changed signature that breaks a caller in another module. Run it after every commit; it never replaces
+the tests or `bin/check`.
 `bin/check --web` is the gate of the browser package `contrib/ui/web` and nothing else: no Go, no PostgreSQL, no queue, about half a minute.
 It runs `pnpm run web` (the TypeScript check, oxlint, ESLint with the local `z0` rules, dependency-cruiser, knip, jscpd and the Vitest
 tests), then builds the app twice into two temporary folders and compares them byte for byte (the build must be reproducible), compares the
@@ -44,11 +37,11 @@ build with the committed `contrib/ui/dist` and checks `contrib/ui/dist.hash` (a 
 checks that every production dependency is under MIT, ISC, Apache-2.0, BSD-2-Clause, BSD-3-Clause or 0BSD. The full `bin/check` runs it
 as a step (after the licences) when `contrib/ui/web/node_modules` exists. A machine that never ran `pnpm install --frozen-lockfile` in that
 folder skips it and the gate prints `web: skipped (no contrib/ui/web/node_modules)`. The merge gate (`tools/pregate` of the hub harness)
-installs the lockfile and sets `Z0_WEB=1`, which makes a missing `node_modules` a failure, not a skip. `--fast` and `--static` never run it.
+installs the lockfile and sets `Z0_WEB=1`, which makes a missing `node_modules` a failure, not a skip.
 
 ## The scanners
 
-`bin/scan` runs `gosec` and `govulncheck` in every module of the tree (every `go.mod`). It is a step of the full `bin/check` (not of `--fast`).
+`bin/scan` runs `gosec` and `govulncheck` in every module of the tree (every `go.mod`). It is a step of `bin/check`.
 
 - A scanner that did not really scan fails the gate. gosec must scan exactly the non-test `.go` files that `go list` knows for the
   module, with no Go error; a skipped file, a file it could not load and a module scanned as empty all fail. Each run
