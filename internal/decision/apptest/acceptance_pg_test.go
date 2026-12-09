@@ -387,11 +387,10 @@ func TestDecisionsForceActivate(t *testing.T) {
 // (pool) through core's store: what `policy force-activate` runs.
 func forceOf(t *testing.T, pool *pgxpool.Pool, owners []string, seed ...byte) func(version, reason string) (string, error) {
 	t.Helper()
-	app, j, err := assemble([]z0.Interface{Refund{}, RefundApproval{}}, z0.InMemory(), z0.WithDecisionTables(owners), z0.WithSeed(seed))
+	j, err := judgeOf([]z0.Interface{Refund{}, RefundApproval{}}, z0.WithDecisionTables(owners), z0.WithSeed(seed))
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(app.Close)
 	ctx := context.Background()
 	st, err := postgres.New(ctx, pool, slices.Collect(maps.Values(j.App().Resources)), model.OperatorLogTable)
 	if err != nil {
@@ -445,26 +444,21 @@ func TestSeedFile(t *testing.T) {
 	a.want(200, "GET", "/decisions", "", `"refunds"`)
 }
 
-// TestSeedOnePath: the start and `policy force-activate` run one seed through core's store, on the memory store and on PostgreSQL: the
-// same tables in force (core's three for the owners, and the app's of WithSeed) and one row of the operator log each; a start of an app
-// that has had a decision seeds nothing.
+// TestSeedOnePath: the start and `policy force-activate` run one seed through core's store, on PostgreSQL: the same tables in force
+// (core's three for the owners, and the app's of WithSeed) and one row of the operator log each; a start of an app that has had a
+// decision seeds nothing.
 func TestSeedOnePath(t *testing.T) {
 	seed := []byte(`[{"name":"refunds","resource":"refund","table":` + permTable("", anyRow) + `}]`)
-	app, j, err := assemble([]z0.Interface{Refund{}, RefundApproval{}}, z0.InMemory(), z0.WithDecisionTables([]string{"ann"}), z0.WithSeed(seed),
+	j, err := judgeOf([]z0.Interface{Refund{}, RefundApproval{}}, z0.WithDecisionTables([]string{"ann"}), z0.WithSeed(seed),
 		z0.WithAuth(aud, verify, "https://idp.test"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(app.Close)
-	ts := httptest.NewServer(app)
-	t.Cleanup(ts.Close)
-	mem := ruledApp{decisionsAPI: decisionsAPI{t: t, url: ts.URL}}
-	mem.want(200, "GET", "/decisions", "", `"refunds"`, `"decisions-access"`) // the app start seeded the memory store
-	mem.by("bob", 403, "GET", "/decisions", "")
-
 	db, pool := emptyPG(t, "testdata/schema_decisions.sql")
 	a := seededApp{ruledApp: ruledApp{decisionsAPI: decisionsAPI{t: t}}, db: db, pool: pool}
 	a.url = a.startSeeded(seed, "ann")
+	a.want(200, "GET", "/decisions", "", `"refunds"`, `"decisions-access"`) // the app start seeded the store
+	a.by("bob", 403, "GET", "/decisions", "")
 	if got := a.text(`SELECT count(*) || ' ' || string_agg(action || ' ' || key, ',') FROM z0_operator_log`); got != "1 policy.seed seed" {
 		t.Fatalf("the start logged %q", got)
 	}

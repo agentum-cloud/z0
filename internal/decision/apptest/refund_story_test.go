@@ -26,9 +26,9 @@ func TestRefundStoryACountAndASumReadOtherRecordsOnBothStores(t *testing.T) {
 	bare := doc("n", `"count":{"resource":"item",`+sameOwner+`}`, "gte", 2)
 	count := doc("n", `"count":{"resource":"item",`+owned+`}`, "gte", 2)
 	sum := doc("total", `"sum":{"resource":"item","field":"amount",`+owned+`}`, "gte", 9)
-	for _, store := range []string{"memory", "postgres"} {
+	for _, store := range stores() {
 		t.Run(store, func(t *testing.T) {
-			w := NewWorld(t, store)
+			w := NewWorld(t)
 			w.Seed([]string{"ann", "ann", "bob", "cat", "ann", "ann"}, []string{
 				`{"label":"a","owner":"ann","amount":4}`,
 				`{"label":"b","owner":"ann","amount":7}`,

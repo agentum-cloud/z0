@@ -6,10 +6,13 @@
 package company
 
 import (
+	"context"
 	"errors"
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/internal/decision"
@@ -86,22 +89,25 @@ func TestTheTrialsApprovalTablesSave(t *testing.T) {
 	}
 }
 
-// catalogue is the app of the trial's company schemas as the judge checks a table against it.
+// catalogue is the app of the trial's company schemas as the judge checks a table against it. The judge is built before the store is
+// opened and the catalogue needs no store: z0.New gets a pool that answers nobody, and its "the database does not answer" is dropped.
 func catalogue(t *testing.T) decision.App {
 	t.Helper()
+	nobody, err := pgxpool.New(context.Background(), "postgres://nobody@127.0.0.1:1/none?connect_timeout=1") // lazy: no connection is made here
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nobody.Close()
 	var j *decision.Judge
 	decision.Assembled = func(built *decision.Judge) { j = built }
 	app, err := z0.New([]z0.Interface{Department{}, Membership{}, ApprovalLimit{}, Refund{}, RefundApproval{}, Document{}, Share{}},
-		z0.InMemory(), z0.WithDecisionTables(nil))
+		z0.WithPool(nobody), z0.WithDecisionTables(nil))
 	decision.Assembled = nil
 	if app != nil {
 		app.Close()
 	}
-	if err == nil && j == nil {
-		err = errors.New("z0.New built no judge")
-	}
-	if err != nil {
-		t.Fatal(err)
+	if j == nil {
+		t.Fatal(errors.Join(errors.New("z0.New built no judge"), err))
 	}
 	return j.App()
 }

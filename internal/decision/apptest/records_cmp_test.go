@@ -43,7 +43,7 @@ func (w *World) sorted(tok string) string {
 func TestRecordsAnOrderedReferenceIsAnApprovalLimit(t *testing.T) {
 	for _, store := range stores() {
 		t.Run(store, func(t *testing.T) {
-			w := newRecWorld(t, store)
+			w := newRecWorld(t)
 			w.make("seats", `{"team_id":"A","user":"mona","active":true,"role":"manager","approval_limit":"750"}`)
 			w.make("seats", `{"team_id":"B","user":"mona","active":true,"role":"manager"}`) // a NULL limit
 			ids := map[string]string{}
@@ -109,7 +109,7 @@ func TestRecordsAnOrderedReferenceAgreesAtTheBoundary(t *testing.T) {
 	for _, store := range stores() {
 		for _, op := range []string{"gte", "gt", "lte", "lt"} {
 			t.Run(store+"/"+op, func(t *testing.T) {
-				w := newRecWorld(t, store)
+				w := newRecWorld(t)
 				w.make("seats", `{"team_id":"A","user":"mona","active":true,"valid_until":"`+edge+`"}`)
 				cell := mine(`{"field":"valid_until","` + op + `":{"ref":"$record.due"}}`)
 				w.rows("note", RowJSON("r", "allow", `{"field":"$request.action","in":["create","get","list"]},`+cell))
@@ -136,7 +136,7 @@ func TestRecordsAnOrderedReferenceAgreesAtTheBoundary(t *testing.T) {
 			})
 		}
 		t.Run(store+"/digits", func(t *testing.T) {
-			w := newRecWorld(t, store)
+			w := newRecWorld(t)
 			w.make("seats", `{"team_id":"A","user":"mona","active":true,"approval_limit":"750"}`)
 			w.rows("note", RowJSON("r", "allow", `{"field":"$request.action","in":["create","get","list"]},`+mine(`{"field":"approval_limit","gte":{"ref":"$record.amount"}}`)))
 			if code, body := w.Call("mona", "POST", "/notes", `{"title":"x","team_id":"A","amount":"750.001"}`); code == 201 || code >= 500 {
@@ -150,7 +150,7 @@ func TestRecordsAnOrderedReferenceAgreesAtTheBoundary(t *testing.T) {
 }
 
 func TestRecordsAnOrderedReferenceIsRefusedWhereItCannotBeJudged(t *testing.T) {
-	w := newRecWorld(t, "memory")
+	w := newRecWorld(t)
 	refuse := func(name, effect, cond, want string) {
 		t.Helper()
 		err := CheckOnly(w.Cat, "note", TableJSON("", RowJSON("r", effect, `{"field":"$request.action","eq":"get"},{"exists":"seat","where":[`+cond+`]}`)))
@@ -167,7 +167,7 @@ func TestRecordsAnOrderedReferenceIsRefusedWhereItCannotBeJudged(t *testing.T) {
 func TestRecordsTheIDOfARecordIsTheActor(t *testing.T) {
 	for _, store := range stores() {
 		t.Run(store, func(t *testing.T) {
-			w := newRecWorld(t, store)
+			w := newRecWorld(t)
 			one := w.make("seats", `{"user":"one"}`)
 			two := w.make("seats", `{"user":"two"}`)
 			none := w.make("notes", `{"title":"none"}`)

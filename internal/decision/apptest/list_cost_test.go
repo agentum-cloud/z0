@@ -11,18 +11,18 @@ import (
 	"time"
 )
 
-var listCost = flag.String("listcost", "", "the store (memory or postgres) TestHypermediaListCost measures")
+var listCost = flag.String("listcost", "", "a label (postgres) that has TestHypermediaListCost measure; the store is PostgreSQL")
 
 // TestHypermediaListCost measures a hypermedia list whose every row is probed for its controls (docs/policy.md, "A document offers a
 // control only when the table would not deny it now"). It is a measure, not a check of the gate: it runs only with
-// `go test -run TestHypermediaListCost -args -listcost=memory` (or postgres), and logs the time of one list of 20 and of 200 rows
+// `go test -run TestHypermediaListCost -args -listcost=postgres`, and logs the time of one list of 20 and of 200 rows
 // (3 to 4 controls per row, each a question to the judge).
 func TestHypermediaListCost(t *testing.T) {
 	store := *listCost
 	if store == "" {
-		t.Skip("a measure: -args -listcost=memory or postgres")
+		t.Skip("a measure: -args -listcost=postgres")
 	}
-	w := NewWorld(t, store)
+	w := NewWorld(t)
 	w.Put("item", TableJSON("", RowJSON("own", "allow", `{"field":"created_by","eq":{"ref":"$actor.id"}}`)))
 	for i := range 200 {
 		if code, out := w.Call("bob", "POST", "/items", fmt.Sprintf(`{"label":"r%d","status":"new","amount":%d}`, i, i)); code != 201 {

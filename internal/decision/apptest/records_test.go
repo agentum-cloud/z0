@@ -66,15 +66,10 @@ func recVerify(_ context.Context, tok string) (z0.Principal, error) {
 	return p, nil
 }
 
-func newRecWorld(t *testing.T, store string) *World {
+func newRecWorld(t *testing.T) *World {
 	t.Helper()
-	opts := []z0.Option{z0.WithAuth(itemAud, recVerify, "https://idp.test"), z0.WithDecisionTables([]string{worldOwner}), seedAllow("note", "seat")}
-	if store == "memory" {
-		opts = append(opts, z0.InMemory())
-	} else {
-		itemDBWith(t, "testdata/records.sql")
-	}
-	return serve(t, []z0.Interface{Note{}, Seat{}}, opts...)
+	itemDBWith(t, "testdata/records.sql")
+	return serve(t, []z0.Interface{Note{}, Seat{}}, z0.WithAuth(itemAud, recVerify, "https://idp.test"), z0.WithDecisionTables([]string{worldOwner}), seedAllow("note", "seat"))
 }
 
 // teamRow lets an active seat of the record's own team do the actions.
@@ -141,12 +136,12 @@ func (w *World) write(tok, method, path, body string) int {
 	return c
 }
 
-func stores() []string { return []string{"memory", "postgres"} }
+func stores() []string { return []string{"postgres"} }
 
 func TestRecordsTheTeamReadJudgesEveryReadPath(t *testing.T) {
 	for _, store := range stores() {
 		t.Run(store, func(t *testing.T) {
-			w := newRecWorld(t, store)
+			w := newRecWorld(t)
 			ids := map[string]string{}
 			for _, n := range []string{`{"title":"n1","team_id":"A"}`, `{"title":"n2","team_id":"B"}`, `{"title":"n3"}`, `{"title":"n4","team_id":"C"}`} {
 				ids[n[10:12]] = w.make("notes", n)
@@ -212,7 +207,7 @@ func TestRecordsTheTeamReadJudgesEveryReadPath(t *testing.T) {
 func TestRecordsAWriteJudgesTheNewRecordAndTheOldOne(t *testing.T) {
 	for _, store := range stores() {
 		t.Run(store, func(t *testing.T) {
-			w := newRecWorld(t, store)
+			w := newRecWorld(t)
 			n1 := w.make("notes", `{"title":"n1","team_id":"A"}`)
 			n5 := w.make("notes", `{"title":"n5","team_id":"D"}`)
 			w.make("seats", `{"team_id":"A","user":"mona","active":true}`)
@@ -275,7 +270,7 @@ func TestRecordsAWriteJudgesTheNewRecordAndTheOldOne(t *testing.T) {
 func TestRecordsTheExistsReadsOnTheTransactionOfTheWrite(t *testing.T) {
 	for _, store := range stores() {
 		t.Run(store, func(t *testing.T) {
-			w := newRecWorld(t, store)
+			w := newRecWorld(t)
 			s1 := w.make("seats", `{"team_id":"A","user":"mona","active":true}`)
 			n1 := w.make("notes", `{"title":"n1","team_id":"A"}`)
 			w.installNotes(RowJSON("members", "allow", teamRow))
@@ -432,7 +427,7 @@ func TestRecordsOnlyALoginKindIsDirect(t *testing.T) {
 func TestRecordsOnlyALoginKindIsDirectOverHTTP(t *testing.T) {
 	for _, store := range stores() {
 		t.Run(store, func(t *testing.T) {
-			w := newRecWorld(t, store)
+			w := newRecWorld(t)
 			get := `{"field":"$request.action","in":["get","list"]}`
 			for name, rows := range map[string][]string{
 				"allow": {RowJSON("see", "allow", get+`,{"field":"$actor.direct","eq":true}`)},

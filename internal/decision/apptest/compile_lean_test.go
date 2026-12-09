@@ -427,7 +427,7 @@ var lToks = []string{"ann", "bob", "cat", "bot", "svc", ""}
 var lKind = map[string]string{"ann": "person", "bob": "person", "cat": "person", "bot": "agent", "svc": "service", "": ""}
 
 func leanProp(t *testing.T, store string, seed uint64, trials int) {
-	w := NewPooledWorld(t, store)
+	w := NewPooledWorld(t)
 	rng := rand.New(rand.NewPCG(seed, 7))
 	creators, bodies := RandomRecords(rng, 24)
 	w.Seed(creators, bodies)
@@ -535,7 +535,5 @@ func leanSeeds(t *testing.T, store string) {
 		})
 	}
 }
-
-func TestCompileAgreesWithTheLawsReferenceMemory(t *testing.T) { leanSeeds(t, "memory") }
 
 func TestCompileAgreesWithTheLawsReferencePostgreSQL(t *testing.T) { leanSeeds(t, "postgres") }

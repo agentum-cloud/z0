@@ -30,9 +30,9 @@ var viaTrial = TableJSON("", RowJSON("read", "allow", `{"field":"$request.action
 // agent; a record with no owner is admitted directly (in [] is FALSE: [] is never bound as NULL) and refused through any agent (a NULL
 // owner in a non-empty list is NULL, not FALSE). A visitor has no actor and the row read does not name visitors: it reads nothing (S25).
 func TestViaInTheTrialRow(t *testing.T) {
-	for _, store := range []string{"memory", "postgres"} {
+	for _, store := range stores() {
 		t.Run(store, func(t *testing.T) {
-			w := newWorldWith(t, store, viaVerify)
+			w := newWorldWith(t, viaVerify)
 			w.Seed([]string{"sam", "sam", "sam"}, []string{`{"label":"ai","owner":"ai"}`, `{"label":"sam","owner":"sam"}`, `{"label":"none"}`})
 			Checked(t, w.Cat, "item", viaTrial)
 			if p := w.Install(viaTrial); p.Closed != "" {
@@ -71,7 +71,7 @@ func TestViaInTheTrialRow(t *testing.T) {
 // not_in is the Kleene not of in: a NULL owner is admitted directly (not_in [] is TRUE) and refused through an agent.
 func TestViaNotIn(t *testing.T) {
 	doc := TableJSON("", RowJSON("only-through-another", "allow", `{"all":[{"field":"$request.action","in":["get","list"]},{"field":"owner","not_in":{"ref":"$actor.via"}}]}`))
-	w := newWorldWith(t, "memory", viaVerify)
+	w := newWorldWith(t, viaVerify)
 	w.Seed([]string{"sam", "sam"}, []string{`{"label":"ai","owner":"ai"}`, `{"label":"none"}`})
 	Checked(t, w.Cat, "item", doc)
 	w.Install(doc)

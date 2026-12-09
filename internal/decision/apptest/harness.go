@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
@@ -54,19 +55,51 @@ func assembleAround(around func(string, model.Rule) model.Rule, schemas []z0.Int
 }
 
 // appOf is the app a table of schemas is checked against, with the scopes a module declares: the resources z0.New makes of schemas,
-// core's three decision resources among them.
+// core's three decision resources among them. The judge is built before the store is opened, and the catalogue needs no store: z0.New is
+// given a pool that answers nobody (never DATABASE_URL of the test, which may be set), its "the database does not answer" is dropped, and
+// an error of the options (the scopes) stops before the judge, so it comes back.
 func appOf(schemas []z0.Interface, scopes ...string) (decision.App, error) {
-	app, j, err := assemble(schemas, z0.InMemory(), z0.WithDecisionTables(nil, scopes...))
-	if app != nil {
-		app.Close()
-	}
-	if err == nil && j == nil {
-		err = errors.New("z0.New built no judge")
-	}
+	return catalogueOf(schemas, z0.WithDecisionTables(nil, scopes...))
+}
+
+// catalogueOf is the app of z0.New of schemas and opts as appOf says it (opts must not give a store).
+func catalogueOf(schemas []z0.Interface, opts ...z0.Option) (decision.App, error) {
+	j, err := judgeOf(schemas, opts...)
 	if err != nil {
 		return decision.App{}, err
 	}
 	return j.App(), nil
+}
+
+// judgeOf is the judge z0.New builds of schemas and opts, with no store behind it (opts must not give one): a test that runs the judge's
+// Start or Force over a store of its own.
+func judgeOf(schemas []z0.Interface, opts ...z0.Option) (*decision.Judge, error) {
+	nobody, err := pgxpool.New(context.Background(), "postgres://nobody@127.0.0.1:1/none?connect_timeout=1") // lazy: no connection is made here
+	if err != nil {
+		return nil, err
+	}
+	defer nobody.Close()
+	app, j, err := assemble(schemas, append([]z0.Option{z0.WithPool(nobody)}, opts...)...)
+	if app != nil {
+		app.Close()
+	}
+	if j == nil {
+		return nil, errors.Join(errors.New("z0.New built no judge"), err)
+	}
+	return j, nil
+}
+
+// pgFor is the store of an app of schemas and opts: a scratch database with the tables of its resources (the catalogue says which),
+// as z0.WithPool. The test fails when no PostgreSQL answers. Give it the options the app gets, and the app the option it returns.
+func pgFor(t testing.TB, schemas []z0.Interface, opts ...z0.Option) z0.Option {
+	t.Helper()
+	cat, err := catalogueOf(schemas, opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rs := slices.Collect(maps.Values(cat.Resources))
+	slices.SortFunc(rs, func(a, b model.Resource) int { return strings.Compare(a.Name, b.Name) })
+	return z0.WithPool(testdb.NewDB(t, rs...))
 }
 
 // TableJSON is one table of the format, as a version holds it; extra is the members it adds before the rows. A pseudo atom
@@ -364,50 +397,39 @@ func seedAllow(res ...string) z0.Option {
 	return z0.WithSeed(b)
 }
 
-// NewWorld makes the app over the store "memory" or "postgres" (skipped when no PostgreSQL answers).
-func NewWorld(t *testing.T, store string) *World { return newWorldWith(t, store, itemVerify) }
+// NewWorld makes the app over PostgreSQL (the test fails when none answers).
+func NewWorld(t *testing.T) *World { return newWorldWith(t, itemVerify) }
 
 // newWorldWith is newWorld with a verifier of its own (the principals a test draws).
-func newWorldWith(t *testing.T, store string, verify z0.Verifier) *World {
+func newWorldWith(t *testing.T, verify z0.Verifier) *World {
 	t.Helper()
-	opts := worldOptions(verify)
-	if store == "memory" {
-		opts = append(opts, z0.InMemory())
-	} else {
-		itemDB(t) // the app opens the pool itself, from DATABASE_URL: the default path
-	}
-	return serve(t, []z0.Interface{fixture.Item{}}, opts...)
+	itemDB(t) // the app opens the pool itself, from DATABASE_URL: the default path
+	return serve(t, []z0.Interface{fixture.Item{}}, worldOptions(verify)...)
 }
 
 func worldOptions(verify z0.Verifier) []z0.Option {
 	return []z0.Option{z0.WithAuth(itemAud, verify, "https://idp.test"), z0.WithAnonymous(), z0.WithDecisionTables([]string{worldOwner}), seedAllow("item")}
 }
 
-// NewPooledWorld is NewWorld for a test that runs in parallel: on PostgreSQL the world has a database and a pool of its own (z0.WithPool),
-// and sets no environment variable (t.Setenv forbids t.Parallel). The default way of opening the pool stays under the tests of NewWorld.
-func NewPooledWorld(t *testing.T, store string) *World {
+// NewPooledWorld is NewWorld for a test that runs in parallel: the world has a database and a pool of its own (z0.WithPool), and sets no
+// environment variable (t.Setenv forbids t.Parallel). The default way of opening the pool stays under the tests of NewWorld.
+func NewPooledWorld(t *testing.T) *World {
 	t.Helper()
-	opts := worldOptions(itemVerify)
-	if store == "memory" {
-		opts = append(opts, z0.InMemory())
-	} else {
-		cfg, err := pgxpool.ParseConfig(newItemDB(t, fixtureSQL))
-		if err != nil {
-			t.Fatal(err)
-		}
-		// not the default of max(4, NumCPU): the connections of the parallel worlds do not grow with the machine
-		cfg.MaxConns = 4
-		cfg.ConnConfig.BuildContextWatcherHandler = func(c *pgconn.PgConn) ctxwatch.Handler { // as the pool of z0 itself (internal/postgres.Config, a leaf)
-			return &pgconn.CancelRequestContextWatcherHandler{Conn: c, DeadlineDelay: time.Second}
-		}
-		pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(pool.Close) // after the app closes, which leaves the pool open
-		opts = append(opts, z0.WithPool(pool))
+	cfg, err := pgxpool.ParseConfig(newItemDB(t, fixtureSQL))
+	if err != nil {
+		t.Fatal(err)
 	}
-	return serve(t, []z0.Interface{fixture.Item{}}, opts...)
+	// not the default of max(4, NumCPU): the connections of the parallel worlds do not grow with the machine
+	cfg.MaxConns = 4
+	cfg.ConnConfig.BuildContextWatcherHandler = func(c *pgconn.PgConn) ctxwatch.Handler { // as the pool of z0 itself (internal/postgres.Config, a leaf)
+		return &pgconn.CancelRequestContextWatcherHandler{Conn: c, DeadlineDelay: time.Second}
+	}
+	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close) // after the app closes, which leaves the pool open
+	return serve(t, []z0.Interface{fixture.Item{}}, append(worldOptions(itemVerify), z0.WithPool(pool))...)
 }
 
 //go:embed testdata/fixture.sql
@@ -430,7 +452,6 @@ func itemDBWith(t *testing.T, ddlFile string) {
 func itemDBOf(t *testing.T, ddl string) {
 	t.Helper()
 	u := newItemDB(t, ddl)
-	t.Setenv("Z0_STORE", "")
 	t.Setenv("DATABASE_URL", u)
 }
 

@@ -45,7 +45,8 @@ func newDecisions(t *testing.T, more ...z0.Interface) decisionsAPI {
 	all := func(string, model.Rule) model.Rule {
 		return func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Allow(), nil }
 	}
-	app, _, err := assembleAround(all, schemas, z0.InMemory(), z0.WithAuth(aud, verify, "https://idp.test"))
+	auth := z0.WithAuth(aud, verify, "https://idp.test")
+	app, _, err := assembleAround(all, schemas, pgFor(t, schemas, auth), auth)
 	if err != nil {
 		t.Fatal(err)
 	}

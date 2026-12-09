@@ -48,7 +48,7 @@ func TestEvaluateDraftReadsNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app, j, err := assemble(schemas, append(opts, z0.InMemory())...)
+	app, j, err := assemble(schemas, append(opts, pgFor(t, schemas, opts...))...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -402,7 +402,7 @@ func TestEvaluateIsInTheOpenAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app, err := z0.New(schemas, append(opts, z0.InMemory(), z0.WithAuth(aud, verify, "https://idp.test"))...)
+	app, err := z0.New(schemas, append(opts, pgFor(t, schemas, opts...), z0.WithAuth(aud, verify, "https://idp.test"))...)
 	if err != nil {
 		t.Fatal(err)
 	}

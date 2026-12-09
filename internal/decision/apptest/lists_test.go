@@ -171,23 +171,18 @@ func (d listsData) judged() {
 }
 
 // A document that reads values and path is checked against the catalogue and compiled, and the rule judges a list, a get and a create
-// alike on the memory store (Go) and on PostgreSQL (SQL); Eval, the reference a case is run by, says the same of every record.
+// alike on PostgreSQL (SQL); Eval, the reference a case is run by, says the same of every record.
 func TestListsValuesAndPathAreJudgedOnBothStores(t *testing.T) {
 	cat, err := appOf(listSchemas())
 	if err != nil {
 		t.Fatal(err)
 	}
 	doc := Checked(t, cat, "paper", paperTable())
-	for _, store := range []string{"memory", "postgres"} {
+	for _, store := range stores() {
 		t.Run(store, func(t *testing.T) {
-			opts := []z0.Option{z0.WithAuth(itemAud, recVerify, "https://idp.test"), z0.WithDecisionTables([]string{worldOwner}),
-				seedAllow("folder", "team", "team_link", "share", "paper")}
-			if store == "memory" {
-				opts = append(opts, z0.InMemory())
-			} else {
-				itemDBWith(t, "testdata/lists.sql")
-			}
-			w := serve(t, listSchemas(), opts...)
+			itemDBWith(t, "testdata/lists.sql")
+			w := serve(t, listSchemas(), z0.WithAuth(itemAud, recVerify, "https://idp.test"), z0.WithDecisionTables([]string{worldOwner}),
+				seedAllow("folder", "team", "team_link", "share", "paper"))
 			d := seedLists(w)
 			c := decision.Compile(cat, cat.Resources["paper"], doc)
 			if len(HealthOf(c)) != 0 {

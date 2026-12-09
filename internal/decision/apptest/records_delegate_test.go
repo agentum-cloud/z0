@@ -14,7 +14,7 @@ func TestRecordsADelegationOnTheMembershipRow(t *testing.T) {
 	const later, past = "2099-01-01T00:00:00Z", "2000-01-01T00:00:00Z"
 	for _, store := range stores() {
 		t.Run(store, func(t *testing.T) {
-			w := newRecWorld(t, store)
+			w := newRecWorld(t)
 			mona := "/seats/" + w.make("seats", `{"team_id":"A","user":"mona","active":true,"role":"manager"}`)
 			bob := "/seats/" + w.make("seats", `{"team_id":"A","user":"bob","active":true,"role":"staff"}`)
 			var notes []string

@@ -19,7 +19,7 @@ import (
 
 // seeded: a, b and c have a value in every field the rows test; d has none (every field NULL).
 func seeded(t *testing.T) *World {
-	w := NewWorld(t, "memory")
+	w := NewWorld(t)
 	w.Seed([]string{"ann", "bob", "cat", "ann"}, []string{
 		`{"label":"a","status":"new","amount":1,"flag":true,"owner":"ann"}`,
 		`{"label":"b","status":"open","amount":5,"flag":true,"owner":"bob"}`,

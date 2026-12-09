@@ -29,7 +29,8 @@ func TestAPanicOfTheJudgeIsA500Problem(t *testing.T) {
 			panic("a secret of the app")
 		}
 	}
-	app, _, err := assembleAround(boom, []z0.Interface{Refund{}, RefundApproval{}}, z0.InMemory(), z0.WithAuth(aud, verify, "https://idp.test"))
+	schemas, auth := []z0.Interface{Refund{}, RefundApproval{}}, z0.WithAuth(aud, verify, "https://idp.test")
+	app, _, err := assembleAround(boom, schemas, pgFor(t, schemas, auth), auth)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +67,8 @@ func TestAPanicOfTheJudgeInAHookLogsItsTypeOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app, _, err := assembleAround(around, schemas, z0.InMemory(), z0.WithAuth(aud, verify, "https://idp.test"))
+	auth := z0.WithAuth(aud, verify, "https://idp.test")
+	app, _, err := assembleAround(around, schemas, pgFor(t, schemas, auth), auth)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -36,19 +36,15 @@ type stepUpApp struct {
 	refunds string
 }
 
-func newStepUp(t *testing.T, store string) stepUpApp {
+func newStepUp(t *testing.T) stepUpApp {
 	t.Helper()
 	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}}, withOwners("ann"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	opts = append(opts, z0.WithAuth(aud, stepUpVerify, "https://idp.test"))
-	if store == "memory" {
-		opts = append(opts, z0.InMemory())
-	} else {
-		_, pool := emptyPG(t, "testdata/schema_decisions.sql")
-		opts = append(opts, z0.WithPool(pool))
-	}
+	_, pool := emptyPG(t, "testdata/schema_decisions.sql")
+	opts = append(opts, z0.WithPool(pool))
 	app, err := z0.New(schemas, opts...)
 	if err != nil {
 		t.Fatal(err)
@@ -109,7 +105,7 @@ var (
 func TestStepUpARowOnTheRequestChallengesListGetAndWrites(t *testing.T) {
 	for _, store := range stores() {
 		t.Run(store, func(t *testing.T) {
-			a := newStepUp(t, store)
+			a := newStepUp(t)
 			a.rules(everyAction)
 			id := a.want(201, "POST", "/refunds", `{"amount":50}`)["id"].(string)
 
@@ -143,7 +139,7 @@ func TestStepUpARowOnTheRequestChallengesListGetAndWrites(t *testing.T) {
 func TestStepUpARowOnTheRecordFiltersAndAWriteIsChallenged(t *testing.T) {
 	for _, store := range stores() {
 		t.Run(store, func(t *testing.T) {
-			a := newStepUp(t, store)
+			a := newStepUp(t)
 			a.rules(everyAction)
 			small := a.want(201, "POST", "/refunds", `{"amount":50}`)["id"].(string)
 			big := a.want(201, "POST", "/refunds", `{"amount":500}`)["id"].(string)

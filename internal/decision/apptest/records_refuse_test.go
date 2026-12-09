@@ -63,7 +63,7 @@ func TestRecordsAReferenceToTheRecordIsRefusedInANestedExistsAndUnderAnAny(t *te
 func TestRecordsANestedReferenceCannotGrantAccessToARecordOfAnotherTeam(t *testing.T) {
 	for _, store := range stores() {
 		t.Run(store, func(t *testing.T) {
-			w := newRecWorld(t, store)
+			w := newRecWorld(t)
 			n1 := w.make("notes", `{"title":"n1","team_id":"Z"}`)
 			w.make("seats", `{"team_id":"A","user":"mona","active":true}`)
 			w.make("seats", `{"team_id":"A","user":"boss","active":true}`)
@@ -177,7 +177,7 @@ func TestRecordsTheSystemPrincipalHasNoActorForDirect(t *testing.T) {
 func TestRecordsAHiddenRecordIsHiddenFromTheExplorerAndFromMcp(t *testing.T) {
 	for _, store := range stores() {
 		t.Run(store, func(t *testing.T) {
-			w := newRecWorld(t, store)
+			w := newRecWorld(t)
 			w.make("notes", `{"title":"visible","team_id":"A"}`)
 			hidden := w.make("notes", `{"title":"hidden","team_id":"B"}`)
 			w.make("seats", `{"team_id":"A","user":"mona","active":true}`)

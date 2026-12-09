@@ -50,14 +50,16 @@ func newJudgedBy(t *testing.T, tokens func(context.Context, string) (z0.Principa
 			next.ServeHTTP(w, r)
 		})
 	}
-	app, j, err := assembleAround(func(_ string, rule model.Rule) model.Rule {
+	around := func(_ string, rule model.Rule) model.Rule {
 		return func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
 			if open.Load() {
 				return model.Allow(), nil
 			}
 			return rule(ctx, rd, req)
 		}
-	}, schemas, append(opts, z0.InMemory(), z0.WithAuth(aud, tokens, "https://idp.test"), z0.WithMiddleware(asking))...)
+	}
+	opts = append(opts, z0.WithAuth(aud, tokens, "https://idp.test"), z0.WithMiddleware(asking))
+	app, j, err := assembleAround(around, schemas, append(opts, pgFor(t, schemas, opts...))...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +271,8 @@ func TestNoTableClosed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app, err := z0.New(schemas, append(opts, z0.InMemory(), z0.WithAuth(aud, verify, "https://idp.test"))...)
+	opts = append(opts, z0.WithAuth(aud, verify, "https://idp.test"))
+	app, err := z0.New(schemas, append(opts, pgFor(t, schemas, opts...))...)
 	if err != nil {
 		t.Fatal(err)
 	}

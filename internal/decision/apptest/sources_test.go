@@ -272,7 +272,7 @@ func sourcesProp(t *testing.T, store string, seed uint64, trials int) {
 		}
 		return c.principal(), nil
 	}
-	w := newWorldWith(t, store, verify)
+	w := newWorldWith(t, verify)
 	creators, bodies := RandomRecords(rng, 3)
 	for i := range creators {
 		creators[i] = "ann"
@@ -339,12 +339,6 @@ func sourcesProp(t *testing.T, store string, seed uint64, trials int) {
 	t.Logf("%s seed %d: %d trials, %d checks, %d allowed, %d refused", store, seed, trials, checks, allowed, refused)
 	if allowed < checks/10 || refused < checks/10 {
 		t.Fatalf("the draw is too thin: %d allowed, %d refused of %d", allowed, refused, checks)
-	}
-}
-
-func TestSourcesAgreeWithTheReferenceMemory(t *testing.T) {
-	for _, seed := range []uint64{1, 2, 3} {
-		sourcesProp(t, "memory", seed, 60)
 	}
 }
 

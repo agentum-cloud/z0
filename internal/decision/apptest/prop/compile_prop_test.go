@@ -43,8 +43,8 @@ func propAgrees(t *testing.T, store string, trials int) {
 	t.Parallel() // the worlds are the test's own: an app, a pool and a database each
 	const seed = 20261202
 	at := func(trial int) string { return fmt.Sprintf("[%s seed %d,%d trial %d]", store, seed, trials, trial) } // where a failure happened
-	w := apptest.NewPooledWorld(t, store)
-	ww := apptest.NewPooledWorld(t, store)
+	w := apptest.NewPooledWorld(t)
+	ww := apptest.NewPooledWorld(t)
 	rng := rand.New(rand.NewPCG(seed, uint64(trials)))
 	creators, bodies := apptest.RandomRecords(rng, 24)
 	w.Seed(creators, bodies)
@@ -124,8 +124,6 @@ func propAgrees(t *testing.T, store string, trials int) {
 	}
 	t.Logf("%s: %d documents, %d answers that keep some records and drop others, %d writes allowed and %d denied; skipped as invalid: %v", store, used, mixed, wr.allowed, wr.denied, skipped)
 }
-
-func TestCompileAgreesWithEvalOnRandomTablesMemory(t *testing.T) { propAgrees(t, "memory", 200) }
 
 func TestCompileAgreesWithEvalOnRandomTablesPostgreSQL(t *testing.T) { propAgrees(t, "postgres", 100) }
 
