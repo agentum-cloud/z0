@@ -56,9 +56,6 @@ func main() {
 	if os.Getenv("Z0_LISTEN") == "" && os.Getenv("PORT") == "" {
 		_ = os.Setenv("Z0_LISTEN", "127.0.0.1:8181") // not 8080: another program often holds it
 	}
-	if os.Getenv("DATABASE_URL") == "" && os.Getenv("Z0_STORE") == "" {
-		_ = os.Setenv("Z0_STORE", "memory")
-	}
 	verify, err := oidc.New(context.Background(), issuer) // reads <issuer>/.well-known/openid-configuration: Keycloak must be up
 	if err != nil {
 		log.Fatal(err)

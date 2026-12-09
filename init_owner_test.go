@@ -164,7 +164,7 @@ func TestInitAfterTheStartKeepsTheAppsTables(t *testing.T) {
 	}
 }
 
-// A wrong command line or setup is exit 2 and nothing is written: no owner, a blank one, an app with no decision tables, a memory store.
+// A wrong command line or setup is exit 2 and nothing is written: no owner, a blank one, an app with no decision tables.
 func TestInitRefusesAWrongSetup(t *testing.T) {
 	t.Parallel()
 	u := initDB(t)
@@ -176,7 +176,6 @@ func TestInitRefusesAWrongSetup(t *testing.T) {
 		"a blank owner":     {[]string{"init", "--owner", "  "}, allowAllSeed(initSchemas)},
 		"an owner twice":    {[]string{"init", "--owner", "a", "b"}, allowAllSeed(initSchemas)},
 		"no decision table": {[]string{"init", "--owner", "ann"}, nil},
-		"a memory store":    {[]string{"init", "--owner", "ann"}, append(allowAllSeed(initSchemas), InMemory())},
 		"two lookups": {[]string{"init", "--owner", "ann"}, append(allowAllSeed(initSchemas),
 			WithOwnerLookup(func(context.Context, string) (string, bool, error) { return "a", false, nil }),
 			WithOwnerLookup(func(context.Context, string) (string, bool, error) { return "b", false, nil }))},

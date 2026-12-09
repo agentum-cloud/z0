@@ -28,7 +28,6 @@ func TestEngineForceActivateCommand(t *testing.T) {
 		"no module":         {nil, []string{"-reason", "ops", "seed"}, true},
 		"no reason":         {[]Option{stub}, []string{"seed"}, false},
 		"a blank reason":    {[]Option{stub}, []string{"-reason", "  ", "seed"}, false},
-		"a memory store":    {[]Option{stub, InMemory()}, []string{"-reason", "ops", "seed"}, false},
 		"no version at all": {[]Option{stub}, []string{"-reason", "ops"}, false},
 	} {
 		opts := c.opts

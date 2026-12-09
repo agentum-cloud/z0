@@ -327,7 +327,7 @@ func TestRunExitCodes(t *testing.T) {
 		t.Errorf("a bad schema: %d", c)
 	}
 	errb.Reset()
-	if c := run(ctx, nil, env(nil), nil, &out, &errb, []Interface{Order{}}, allowAllSeed([]Interface{Order{}})...); c != 2 || !strings.Contains(errb.String(), "Z0_STORE=memory") {
+	if c := run(ctx, nil, env(nil), nil, &out, &errb, []Interface{Order{}}, allowAllSeed([]Interface{Order{}})...); c != 2 || !strings.Contains(errb.String(), "no store: set DATABASE_URL") {
 		t.Errorf("no store: %d %q", c, errb.String())
 	}
 }

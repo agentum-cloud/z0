@@ -462,8 +462,6 @@ func initCommand(ctx context.Context, args []string, getenv func(string) string,
 		return fail(2, fmt.Sprintf("--owner is required: an email address or an id of 1 to %d bytes of text", maxOwner))
 	case !c.decisions.Tables:
 		return fail(2, "the app wires no decision tables (z0.WithDecisionTables)")
-	case c.memory || getenv("Z0_STORE") != "":
-		return fail(2, "a memory store ends with its process: set DATABASE_URL")
 	}
 	store, closeStore, err := openStore(ctx, rs, getenv, stderr, c)
 	if err != nil {

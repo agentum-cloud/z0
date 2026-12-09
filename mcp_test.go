@@ -242,11 +242,9 @@ func TestTheMcpCommandAnswersOnStdio(t *testing.T) {
 
 func TestTheMcpCommandHasTheStoreRulesOfServe(t *testing.T) {
 	t.Parallel()
-	for _, env := range [][]string{nil, {"Z0_STORE", "memory", "DATABASE_URL", "postgres://x"}} {
-		out, errs, code := mcpCommandRun(t, "", 0, envOf(env...))
-		if code != 2 || out != "" || !strings.Contains(errs, "z0:") {
-			t.Errorf("%v: exit %d, stdout %q, stderr %q", env, code, out, errs)
-		}
+	out, errs, code := mcpCommandRun(t, "", 0, envOf())
+	if code != 2 || out != "" || !strings.Contains(errs, "z0:") {
+		t.Errorf("no store: exit %d, stdout %q, stderr %q", code, out, errs)
 	}
 	if code, _, _ := do(t, pgEnv(t, []Interface{Order{}}), []Interface{Order{}}, "mcp", "extra"); code != 2 {
 		t.Errorf("an argument: exit %d", code)

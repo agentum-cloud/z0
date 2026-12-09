@@ -160,26 +160,14 @@ func controls(d map[string]any) map[string]any {
 	return c
 }
 
-// stores are what the scenario runs on: a memory store, and PostgreSQL when one answers. Each returns the
-// DATABASE_URL of the application, empty for memory.
-var stores = []struct {
-	name string
-	make func(t *testing.T) string
-}{
-	{"memory", func(*testing.T) string { return "" }},
-	{"postgres", newPostgres},
-}
-
 func TestAModelThatKnowsOnlyTheEntry(t *testing.T) {
-	for _, s := range stores {
-		t.Run(s.name, func(t *testing.T) { knowsOnlyTheEntry(t, s.make(t)) })
-	}
+	knowsOnlyTheEntry(t, newPostgres(t))
 }
 
 // TestARunSentAgainWithItsKeyWritesOnce: the second patch under one key, with the version the first one was made on, answers what
 // the first answered and writes nothing.
 func TestARunSentAgainWithItsKeyWritesOnce(t *testing.T) {
-	a := start(t, startApp(t, "", ""), "")
+	a := start(t, startApp(t, "", newPostgres(t)), "")
 	var tickets string
 	for _, it := range a.open("").Document["_links"].(map[string]any)["item"].([]any) {
 		if m := it.(map[string]any); m["name"] == "ticket" {
@@ -300,9 +288,7 @@ func knowsOnlyTheEntry(t *testing.T, dbURL string) {
 // TestBehindAPrefix: the service is mounted under /api, as the library's handler is behind
 // http.StripPrefix, and the program's address rule keeps to it.
 func TestBehindAPrefix(t *testing.T) {
-	for _, s := range stores {
-		t.Run(s.name, func(t *testing.T) { behindAPrefix(t, s.make(t)) })
-	}
+	behindAPrefix(t, newPostgres(t))
 }
 
 func behindAPrefix(t *testing.T, dbURL string) {

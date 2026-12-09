@@ -42,10 +42,6 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if os.Getenv("Z0_STORE") == "memory" {
-		fmt.Fprintln(os.Stderr, "settings-approval: the policy is read from policy/seed.json at the first start, which the memory store does not run: use PostgreSQL (DATABASE_URL)")
-		os.Exit(2)
-	}
 	z0.Run(all, options(opts)...)
 }
 

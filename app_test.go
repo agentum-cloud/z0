@@ -16,8 +16,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
@@ -156,36 +154,19 @@ func TestNewReturnsTheProblemsAtOnceAndRunPrintsThemAndExits1(t *testing.T) {
 	}
 }
 
-func TestTheStoreOptionsAreRefusedTogetherAndAgainstTheEnvironment(t *testing.T) {
+// No DATABASE_URL and no pool is "no store", a wrong setup (exit 2): there is no other store to fall back on.
+func TestNoDatabaseURLAndNoPoolIsNoStore(t *testing.T) {
 	t.Parallel()
-	pool, err := pgxpool.New(context.Background(), "postgres://z0:z0@127.0.0.1:5464/postgres") // connects on first use only
-	if err != nil {
-		t.Fatal(err)
+	a, err := newApp(context.Background(), mustResources(t), env(nil), io.Discard, newConfig(nil))
+	if err == nil || err.Error() != "no store: set DATABASE_URL" {
+		t.Errorf("%v", err)
 	}
-	defer pool.Close()
-	for name, tc := range map[string]struct {
-		opts []Option
-		env  map[string]string
-		want string
-	}{
-		"WithPool and InMemory": {[]Option{WithPool(pool), InMemory()}, nil, "WithPool and InMemory are both given: choose one"},
-		"WithPool and Z0_STORE": {[]Option{WithPool(pool)}, map[string]string{"Z0_STORE": "memory"}, "WithPool is given and Z0_STORE"},
-		"no store at all":       {nil, nil, "no store"},
-	} {
-		a, err := newApp(context.Background(), mustResources(t), env(tc.env), io.Discard, newConfig(tc.opts))
-		if err == nil || !strings.Contains(err.Error(), tc.want) {
-			t.Errorf("%s: %v", name, err)
-		}
-		if a != nil {
-			a.Close()
-		}
+	if a != nil {
+		a.Close()
 	}
-	// InMemory is an answer of its own: the environment does not overrule it.
-	a, err := newApp(context.Background(), mustResources(t), envOf("DATABASE_URL", "postgres://nowhere.invalid/x"), io.Discard, newConfig([]Option{InMemory()}))
-	if err != nil {
-		t.Fatal(err)
+	if code, _, errs := do(t, env(nil), []Interface{Order{}}); code != 2 || !strings.Contains(errs, "no store: set DATABASE_URL") {
+		t.Errorf("Run: %d %s", code, errs)
 	}
-	a.Close()
 }
 
 func mustResources(t *testing.T) []model.Resource {

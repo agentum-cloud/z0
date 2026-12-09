@@ -31,7 +31,7 @@ func TestASignalDrainsAndExitsZero(t *testing.T) {
 	}
 	for _, sig := range []os.Signal{syscall.SIGINT, syscall.SIGTERM} {
 		cmd := osexec.Command(os.Args[0], "-test.run=^TestASignalDrainsAndExitsZero$")
-		cmd.Env = append(os.Environ(), "SIGNAL_CHILD=1", "Z0_STORE=memory", "PORT=0", "DATABASE_URL=", "Z0_LISTEN=")
+		cmd.Env = append(os.Environ(), "SIGNAL_CHILD=1", "PORT=0", "DATABASE_URL="+pgDB(t, []Interface{Sku{}}, allowAllSeed([]Interface{Sku{}})...), "Z0_LISTEN=")
 		out, err := cmd.StdoutPipe()
 		if err != nil {
 			t.Fatal(err)

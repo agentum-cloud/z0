@@ -106,7 +106,6 @@ func create() (drop func(), err error) {
 	if _, err := c.Exec(ctx, string(ddl)); err != nil {
 		return drop, fmt.Errorf("apply the ddl: %w", err)
 	}
-	_ = os.Setenv("Z0_STORE", "")
 	_ = os.Setenv("DATABASE_URL", u.String())
 	return drop, nil
 }

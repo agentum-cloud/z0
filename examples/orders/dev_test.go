@@ -98,8 +98,7 @@ func TestTheTrialLoginIsOffByDefault(t *testing.T) {
 	}
 }
 
-// The trial login refuses to start when the app would listen beyond this machine, and the memory store, which does not run the seed, is refused
-// with the reason.
+// The trial login refuses to start when the app would listen beyond this machine.
 func TestTheTrialLoginRefusesToStartBeyondLoopback(t *testing.T) {
 	for listen, ok := range map[string]bool{"": true, "127.0.0.1:9000": true, "localhost:9000": true, "[::1]:9000": true, ":9000": false, "0.0.0.0:9000": false, "[::]:9000": false, "192.0.2.1:9000": false, "9000": false} {
 		if _, err := trialLogin(listen); (err == nil) != ok {
@@ -108,9 +107,6 @@ func TestTheTrialLoginRefusesToStartBeyondLoopback(t *testing.T) {
 	}
 	if _, err := options(env{"ORDERS_DEV_LOGIN": "1", "Z0_LISTEN": "0.0.0.0:8080"}.get); err == nil || !strings.Contains(err.Error(), "loopback") {
 		t.Errorf("options with a public address: %v", err)
-	}
-	if _, err := options(env{"ORDERS_DEV_LOGIN": "1", "Z0_STORE": "memory"}.get); err == nil || !strings.Contains(err.Error(), "memory store") {
-		t.Errorf("options on the memory store: %v", err)
 	}
 }
 

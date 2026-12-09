@@ -289,7 +289,7 @@ func TestForceCarriesNoApprovalOver(t *testing.T) {
 	const logged = `SELECT count(*)::text FROM z0_operator_log WHERE reason = 'test'`
 	before := g.scalar(logged)
 	cmd := exec.Command(os.Args[0], "settings", "force", "-reason", "test", "shop.api.page", "70")
-	cmd.Env = append(os.Environ(), "SETTINGS_APP=1", "Z0_STORE=", "DATABASE_URL="+g.dsn) // the child's own environment, not the test's
+	cmd.Env = append(os.Environ(), "SETTINGS_APP=1", "DATABASE_URL="+g.dsn) // the child's own environment, not the test's
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	if err := cmd.Run(); err != nil {

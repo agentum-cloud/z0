@@ -30,7 +30,6 @@ type config struct {
 	requestID      bool // WithRequestIDHeader
 	noMCP          bool
 	pool           *pgxpool.Pool
-	memory         bool
 	mw             []func(http.Handler) http.Handler // WithMiddleware, first given first; a nil one is refused by openStore
 	handlers       []Handler                         // WithHandler, in the order given; checked by openStore
 	auth           *authConfig                       // WithAuth; checked by openStore
@@ -426,13 +425,9 @@ func WithResourceScopes(scopes ...string) Option {
 	}
 }
 
-// WithPool makes the App use pool, which the caller opened and closes; [App.Close] leaves it open. It cannot be used with
-// [InMemory] or Z0_STORE. A pool you build lacks the cancel-request watcher z0 sets on its own pool, so a cancelled request closes
-// its connection instead of keeping it.
+// WithPool makes the App use pool, which the caller opened and closes; [App.Close] leaves it open. A pool you build lacks the
+// cancel-request watcher z0 sets on its own pool, so a cancelled request closes its connection instead of keeping it.
 func WithPool(pool *pgxpool.Pool) Option { return func(c *config) { c.pool = pool } }
-
-// InMemory makes the App keep its records in memory, lost at exit: for tests and trials. It cannot be used with [WithPool].
-func InMemory() Option { return func(c *config) { c.memory = true } }
 
 // check is every fault of the options that needs no environment and no store, in the order they are told: the one place that
 // refuses a wrong option, for every command that takes them (serve, mcp, ddl, migrate) and for [New]. A fault is a setup error (exit 2).

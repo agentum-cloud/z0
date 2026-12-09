@@ -24,7 +24,7 @@ func TestTheControlNamesOfTheRunTagExist(t *testing.T) {
 	}
 	want := append(strings.Split(list[1], ", "), entry[1])
 
-	a := start(t, startApp(t, "", ""), "")
+	a := start(t, startApp(t, "", newPostgres(t)), "")
 	have := map[string]bool{}
 	note := func(d map[string]any) {
 		for name := range controls(d) {

@@ -106,7 +106,6 @@ func TestSettingsForceRefusesAWrongSetupAndWritesNothing(t *testing.T) {
 		env  func(string) string
 		opts []Option
 	}{
-		"memory store":     {envOf("DATABASE_URL", u, "Z0_STORE", "memory"), opts},
 		"no settings":      {env, []Option{WithSettingsResource("ovrs")}},
 		"no resource":      {env, []Option{WithSettings(sMax)}},
 		"no such resource": {env, []Option{WithSettings(sMax), WithSettingsResource("nope")}},

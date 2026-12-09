@@ -336,17 +336,6 @@ func TestADatabaseThatIsNotUTF8IsRefusedUnlessTheCheckIsWarn(t *testing.T) {
 	}
 }
 
-func TestADatabaseAndAMemoryStoreAreRefused(t *testing.T) {
-	t.Parallel()
-	code, _, errs := do(t, envOf("DATABASE_URL", scratch(t), "Z0_STORE", "memory"), []Interface{Order{}})
-	if code != 2 || !strings.Contains(errs, "choose one") {
-		t.Errorf("%d %s", code, errs)
-	}
-	if code, _, errs := do(t, envOf(), []Interface{Order{}}); code != 2 || !strings.Contains(errs, "no store") {
-		t.Errorf("no store: %d %s", code, errs)
-	}
-}
-
 func TestDDLPrintsTheDDLAndNothingElse(t *testing.T) {
 	t.Parallel()
 	code, out, errs := do(t, envOf(), []Interface{Order{}}, "ddl")

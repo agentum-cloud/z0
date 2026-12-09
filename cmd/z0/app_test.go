@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// startBinary starts exe in dir on a free loopback port, on the memory store unless env is given, and waits until /healthz answers.
+// startBinary starts exe in dir on a free loopback port with the variables env gives (DATABASE_URL among them), and waits until /healthz answers.
 func startBinary(t *testing.T, dir, exe string, env ...string) (string, func() string) {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -24,9 +24,6 @@ func startBinary(t *testing.T, dir, exe string, env ...string) (string, func() s
 	_ = ln.Close()
 	var stderr bytes.Buffer
 	app := exec.Command(exe)
-	if len(env) == 0 {
-		env = []string{"Z0_STORE=memory"}
-	}
 	app.Dir, app.Env, app.Stderr = dir, append(append(os.Environ(), env...), "Z0_LISTEN="+addr), &stderr
 	if err := app.Start(); err != nil {
 		t.Fatal(err)
