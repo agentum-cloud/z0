@@ -275,7 +275,10 @@ func (t *table) notNull(name string) bool {
 
 // falseSide is the SQL that the deny side w of an Unless is definitely FALSE (NULL denies). An Any is FALSE when each of its members is; the
 // list of the request on a NOT NULL column is written col = ANY($n), the positive form an index of the column serves (Cond3
-// isFalse_notInQ_eq_inQ), and any other side is (w) IS FALSE.
+// isFalse_notInQ_eq_inQ), and any other side is (w) IS FALSE. notNull reads the declaration, not the database: while the stored column is
+// still nullable (an app that turned partitioning on over rows, before its contract) a record whose column is NULL gives NULL to the
+// positive form, which differs from (w) IS FALSE and agrees with it only because the form stands in a WHERE, where NULL drops the row
+// either way; a test keeps it so (a record with no partition is reached by nobody). Do not put the form where NULL is read as true.
 func (s *Store) falseSide(t *table, alias string, up outerRef, w model.Where, arg func(any) string, n *laterals) (string, error) {
 	switch {
 	case w.Cmp == model.Any && w.Left == nil:
