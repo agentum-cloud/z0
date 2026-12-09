@@ -85,9 +85,8 @@ func asPrincipal(ctx context.Context, p Principal) (context.Context, bool) {
 		!utf8.ValidString(p.Via) || strings.ContainsRune(p.Via, 0) || strings.Contains(p.Actor, model.ViaSep) {
 		return nil, false
 	}
-	ctx = model.WithoutScopeCheck(ctx)
 	if visitor {
-		return model.WithActor(noPrincipal(ctx), model.Actor{Anonymous: true}), true
+		return model.WithActor(ctx, model.Actor{Anonymous: true}), true
 	}
 	return authConfig{}.into(ctx, p), true
 }

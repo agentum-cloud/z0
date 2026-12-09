@@ -99,10 +99,10 @@ func RunFiles(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Sto
 		for i := 0; i+1 < len(hdr); i += 2 {
 			req.Header.Set(hdr[i], hdr[i+1])
 		}
-		ctx := model.WithActor(req.Context(), actor)
 		if scopes != nil {
-			ctx = model.WithScopeCheck(ctx, scopes)
+			actor.Token = &model.Token{Scopes: scopes, Check: true}
 		}
+		ctx := model.WithActor(req.Context(), actor)
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, req.WithContext(ctx))
 		r := reply{code: w.Code, hdr: w.Header(), body: w.Body.String()}

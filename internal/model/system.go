@@ -195,6 +195,16 @@ type Actor struct {
 	Anonymous bool
 	// Kind is what z0 knows of the caller: the kind of the principal, narrowed where z0 carries it. The zero value is unknown.
 	Kind Kind
+	// Token is what the verified token of the request says beyond the actor; nil when the request has no token. A new Actor has none.
+	Token *Token
+}
+
+// Token is the part of a verified token a request keeps: its scopes, audience and claims, and whether z0 checks the scopes against the names of
+// the schema (Check). The pointer keeps Actor comparable.
+type Token struct {
+	Scopes, Audience []string
+	Claims           map[string]any
+	Check            bool
 }
 
 // WithActor returns a context that names who is acting. Authentication

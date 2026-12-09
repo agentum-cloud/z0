@@ -112,7 +112,7 @@ func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string
 		inner := h
 		h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if c.cross[r.URL.Path] && r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" {
-				mw.ServeHTTP(w, ac.pass(r, noPrincipal(r.Context()), false))
+				mw.ServeHTTP(w, ac.pass(r, model.WithActor(r.Context(), model.Actor{}), false))
 				return
 			}
 			inner.ServeHTTP(w, r)
@@ -126,7 +126,7 @@ func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string
 				if c.ownAuth[r.URL.Path] {
 					authorization = r.Header.Values("Authorization")
 				}
-				mw.ServeHTTP(w, stripped(r, noPrincipal(context.WithValue(r.Context(), publicMark{}, authorization))))
+				mw.ServeHTTP(w, stripped(r, model.WithActor(context.WithValue(r.Context(), publicMark{}, authorization), model.Actor{})))
 				return
 			}
 			inner.ServeHTTP(w, r)
@@ -202,7 +202,7 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 			if authorization, marked := r.Context().Value(publicMark{}).([]string); !marked {
 				api.ServeHTTP(w, r)
 			} else if ph, ok := c.public[r.URL.Path]; ok { // the mark is cleared, and the actor a middleware set, and the token it added
-				pr := stripped(r, model.WithActor(noPrincipal(context.WithValue(r.Context(), publicMark{}, nil)), model.Actor{}))
+				pr := stripped(r, model.WithActor(context.WithValue(r.Context(), publicMark{}, nil), model.Actor{}))
 				if c.ownAuth[r.URL.Path] && len(authorization) > 0 { // what the client sent, never what a middleware added
 					pr.Header["Authorization"] = slices.Clone(authorization)
 				}
@@ -424,10 +424,10 @@ func handlerAPI(api http.Handler, name string) http.Handler {
 			p.Kind = model.NarrowKind(p.Kind, KindService)
 			ctx = authConfig{}.into(ctx, p)
 		} else if a := model.ActorFrom(ctx); a.ID == "" { // no WithPrincipal and no WithActor: the handler's own write-back
-			ctx = model.WithActor(noPrincipal(ctx), model.Actor{Kind: KindService})
+			ctx = model.WithActor(ctx, model.Actor{Kind: KindService})
 		} else { // WithActor, or the context of an authenticated request: a service at most, and no token of that request
-			a.Kind, a.Anonymous = model.NarrowKind(a.Kind, KindService), false
-			ctx = model.WithActor(noPrincipal(ctx), a)
+			a.Kind, a.Anonymous, a.Token = model.NarrowKind(a.Kind, KindService), false, nil
+			ctx = model.WithActor(ctx, a)
 		}
 		api.ServeHTTP(w, r.WithContext(ctx))
 	})

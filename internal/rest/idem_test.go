@@ -387,7 +387,7 @@ func TestAReplayedDeleteAsksTheScopeOfTheToken(t *testing.T) {
 	path := "/orders/" + create(t, h, `{"number":"S1"}`)
 	holding := func(scope string) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			h.ServeHTTP(w, req.WithContext(model.WithScopeCheck(req.Context(), []string{scope})))
+			h.ServeHTTP(w, req.WithContext(model.WithActor(req.Context(), model.Actor{Token: &model.Token{Scopes: []string{scope}, Check: true}})))
 		})
 	}
 	if w := keyedAt(holding("orders:delete"), "DELETE", path, "", "k", `"1"`); w.Code != 204 {

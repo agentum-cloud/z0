@@ -386,7 +386,7 @@ func TestTheOutboxRowOfAnInternalWriteNamesTheHandler(t *testing.T) {
 }
 
 // The context of a client's request, handed to the api, is not the client's: a visitor mark is cleared and the token of that request is not
-// visible to the rules; the scopes of that token still bind (the write is refused, never widened).
+// visible to the rules, and its scopes are not checked: the api acts as a service of that actor, with no token (18.1, one identity value).
 func TestAnAuthenticatedContextThroughTheAPIKeepsNeitherTheVisitorMarkNorTheToken(t *testing.T) {
 	wicketSawPrincipal.Store(false)
 	var codes []int
@@ -396,8 +396,8 @@ func TestAnAuthenticatedContextThroughTheAPIKeepsNeitherTheVisitorMarkNorTheToke
 		scoped := authConfig{}.into(ctx, Principal{Actor: "dee", Kind: KindPerson, Scopes: []string{"nothing:read"}, CheckScopes: true})
 		codes = []int{apiDo(visitor, api, "POST", "/wickets", `{"title":"v"}`), apiDo(signed, api, "POST", "/wickets", `{"title":"s"}`), apiDo(scoped, api, "POST", "/wickets", `{"title":"c"}`)}
 	})
-	if !equalInts(codes, []int{201, 201, 403}) {
-		t.Errorf("codes %v, want 201 201 403", codes)
+	if !equalInts(codes, []int{201, 201, 201}) {
+		t.Errorf("codes %v, want 201 201 201", codes)
 	}
 	if wicketSawPrincipal.Load() {
 		t.Error("a rule saw the token of a client's request on an engine write")

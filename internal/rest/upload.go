@@ -58,7 +58,7 @@ func (h resourceHandler) upload(w http.ResponseWriter, req *http.Request, name s
 		return
 	}
 	ops := []model.Op{model.OpCreate, model.OpUpdate} // the operations the upload may stand for: with a token's scopes, those it holds
-	if held, ok := model.ScopeCheckFrom(req.Context()); ok {
+	if held, ok := a.CheckedScopes(); ok {
 		ops = slices.DeleteFunc(ops, func(op model.Op) bool { return !slices.Contains(held, h.r.Plural+":"+string(op)) })
 		if len(ops) == 0 {
 			h.forbidden(w, req, &model.Refusal{Resource: h.r.Name, Scopes: []string{h.r.Plural + ":" + string(model.OpCreate)}})

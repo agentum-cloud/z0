@@ -56,13 +56,6 @@ func (a App) ScopeNames() []string {
 	return slices.Compact(out)
 }
 
-// Core is what only the root knows of a request, which the judge asks: the credential of the token of ctx (ok false: no principal),
-// and whether core's rules allow req as the principal of ctx (else as the actor and the kind of req).
-type Core struct {
-	Credential func(ctx context.Context) (Credential, bool)
-	Allowed    func(ctx context.Context, req model.Request) error
-}
-
 // Options are what the app gives the judge beyond its resources: whether it wires the decision tables, the ids the first tables let
 // manage them, the app's own first tables (the form of seeds/decisions.json), the scopes no operation names and the methods of a login.
 type Options struct {
@@ -81,19 +74,19 @@ type Judge struct {
 	// requests through while it sets a state up. Production leaves it nil.
 	Around func(resource string, rule model.Rule) model.Rule
 
-	cat    App
-	core   Core
-	owners []string
-	seed   [][]byte
-	mu     sync.Mutex
-	seen   map[string]compiledTable // by resource
+	cat     App
+	allowed func(ctx context.Context, req model.Request) error // whether core's rules allow req as the actor of ctx: only the root knows
+	owners  []string
+	seed    [][]byte
+	mu      sync.Mutex
+	seen    map[string]compiledTable // by resource
 }
 
 // New is the judge of the resources rs of an app.
-func New(rs []model.Resource, core Core, o Options) *Judge {
+func New(rs []model.Resource, allowed func(ctx context.Context, req model.Request) error, o Options) *Judge {
 	cat := AppOf(rs, o.Scopes...)
 	cat.LoginMethods = o.LoginMethods
-	return &Judge{cat: cat, core: core, owners: o.Owners, seed: o.Seed}
+	return &Judge{cat: cat, allowed: allowed, owners: o.Owners, seed: o.Seed}
 }
 
 // Assembled, when not nil, is given the judge of every app the root assembles: how a test package above the root reaches the resources
@@ -121,10 +114,13 @@ func (j *Judge) Evaluate(ctx context.Context, rd model.Reader, req model.Request
 	return ev.status, ev.answer, err
 }
 
-// CredentialFrom is the credential of the request of ctx; the zero Credential without a principal.
-func (j *Judge) CredentialFrom(ctx context.Context) Credential {
-	cr, _ := j.core.Credential(ctx)
-	return cr
+// credentialFrom is the credential of the token of the request of ctx; the zero Credential without a token.
+func credentialFrom(ctx context.Context) Credential {
+	t := model.ActorFrom(ctx).Token
+	if t == nil {
+		return Credential{}
+	}
+	return CredentialOf(t.Scopes, t.Claims)
 }
 
 // compiledTable is the compiled form of the last table read for a resource. It is kept by the content of the table, not by the id of the
@@ -147,7 +143,7 @@ func (j *Judge) Rules(resource string) model.Rule {
 		case p == nil || p.Closed != "": // no table in force: closed
 			return model.Undecided(model.Deny()), nil
 		}
-		return p.answer(rd, in, req, j.CredentialFrom(ctx), model.WritesAsked(ctx) && req.Op == model.OpPatch)
+		return p.answer(rd, in, req, credentialFrom(ctx), model.WritesAsked(ctx) && req.Op == model.OpPatch)
 	}
 	if j.Around != nil {
 		return j.Around(resource, rule)

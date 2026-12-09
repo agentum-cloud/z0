@@ -30,7 +30,7 @@ func TestSlotKindsAreTheFactsOwn(t *testing.T) {
 func TestAnActivationStepIsKeyedOnItsOuter(t *testing.T) {
 	activate := &model.Request{Resource: ResVersion, Move: "activate", Old: map[string]any{"id": "v2", "decision_id": "d1"}}
 	step := model.Request{Resource: "ledger", Op: model.OpPatch, Old: map[string]any{"id": "x"}, New: map[string]any{"id": "x", "n": 1}, Outer: activate}
-	d, err := New(nil, Core{}, Options{}).Rules("ledger")(context.Background(), nil, step)
+	d, err := New(nil, nil, Options{}).Rules("ledger")(context.Background(), nil, step)
 	if allowed, _ := model.ScopeOf(d); err != nil || !allowed {
 		t.Errorf("a step of an activation on ledger: %v %v, want the allow of the move", d, err)
 	}

@@ -74,13 +74,20 @@ func ParseKind(s string) Kind { return model.ParseKind(s) }
 // a token to its client's ceiling). A word that is not person, agent or service, on either side, gives [KindUnknown]. It grants nothing.
 func NarrowKind(k, ceiling Kind) Kind { return model.NarrowKind(k, ceiling) }
 
-type principalKey struct{}
-
-// PrincipalFrom returns the [Principal] that the verifier of [WithAuth] gave the request ctx belongs to; false on a public path and
-// in an App without WithAuth.
+// PrincipalFrom returns the [Principal] that the verifier of [WithAuth] gave the request ctx belongs to; false on a public path, in an App
+// without WithAuth, and under a [WithActor] given after it (a new actor has no token).
 func PrincipalFrom(ctx context.Context) (Principal, bool) {
-	p, ok := ctx.Value(principalKey{}).(Principal)
-	return p, ok
+	a := model.ActorFrom(ctx)
+	return principal(a), a.Token != nil
+}
+
+// principal is the Principal of a: its token's part when it has one.
+func principal(a model.Actor) Principal {
+	p := Principal{Actor: a.ID, Via: a.Via, Kind: a.Kind}
+	if t := a.Token; t != nil {
+		p.Scopes, p.Audience, p.Claims, p.CheckScopes = t.Scopes, t.Audience, t.Claims, t.Check
+	}
+	return p
 }
 
 type authConfig struct {
@@ -279,17 +286,14 @@ func (a authConfig) admit(ctx context.Context, token, aud string) (Principal, in
 	return p, 0
 }
 
-// into is ctx with the principal and its actor, and the scopes to check when the token is to be checked.
+// into is ctx with the actor of p, which holds its token (see principal).
 func (a authConfig) into(ctx context.Context, p Principal) context.Context {
 	p.Kind = model.NarrowKind(p.Kind, KindPerson) // a word that is not a kind is unknown
-	ctx = model.WithActor(ctx, model.Actor{ID: p.Actor, Via: p.Via, Kind: p.Kind})
-	if p.CheckScopes {
-		ctx = model.WithScopeCheck(ctx, p.Scopes)
-	}
+	ctx = model.WithActor(ctx, model.Actor{ID: p.Actor, Via: p.Via, Kind: p.Kind, Token: &model.Token{Scopes: p.Scopes, Audience: p.Audience, Claims: p.Claims, Check: p.CheckScopes}})
 	if p.Claims["token_kind"] == "run" { // the token of a flow run: every write it makes asks its run, in the write's own transaction (docs/flow.md)
 		ctx = model.WithTxGuard(ctx, fl.TokenGuard(claimStr(p.Claims, "run_id"), claimStr(p.Claims, "key"), claimStr(p.Claims, "node")))
 	}
-	return context.WithValue(ctx, principalKey{}, p)
+	return ctx
 }
 
 // stdio verifies the Z0_TOKEN of the mcp command, once: the same shape and the same admission as the header of a request, for the
@@ -336,7 +340,7 @@ func authenticate(next http.Handler, a authConfig, mcp bool) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if h, ok := public[r.URL.Path]; ok {
-			h.ServeHTTP(w, a.pass(r, noPrincipal(r.Context()), false))
+			h.ServeHTTP(w, a.pass(r, model.WithActor(r.Context(), model.Actor{}), false))
 			return
 		}
 		aud, meta := a.resource, metaURL("")
@@ -353,7 +357,7 @@ func authenticate(next http.Handler, a authConfig, mcp bool) http.Handler {
 			return
 		}
 		if a.anon && !page && len(headers) == 0 && r.URL.Path != mcpPath {
-			ctx := rest.WithMetadata(model.WithActor(noPrincipal(r.Context()), model.Actor{Anonymous: true}), meta, a.scopes...)
+			ctx := rest.WithMetadata(model.WithActor(r.Context(), model.Actor{Anonymous: true}), meta, a.scopes...)
 			next.ServeHTTP(w, a.pass(r, ctx, false))
 			return
 		}
@@ -446,11 +450,6 @@ func (c *cacheWriter) Write(b []byte) (int, error) {
 func (c *cacheWriter) Flush() {
 	c.fix(http.StatusOK)
 	_ = http.NewResponseController(c.ResponseWriter).Flush()
-}
-
-// noPrincipal is ctx without a Principal: a visitor and a public path have none, whatever the context they were reached with carried.
-func noPrincipal(ctx context.Context) context.Context {
-	return context.WithValue(ctx, principalKey{}, nil)
 }
 
 func (c *cacheWriter) Unwrap() http.ResponseWriter { return c.ResponseWriter }

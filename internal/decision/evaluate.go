@@ -226,7 +226,7 @@ func (j *Judge) run(ctx context.Context, rd model.Reader, q model.Request, ev *E
 		ev.undetermined(rowDefault, vid)
 		return nil
 	}
-	e := &Evaluator{cat: cat, t: t, res: model.Resource{Name: "value table"}, anchor: "decision_version", req: q, cr: j.CredentialFrom(ctx)}
+	e := &Evaluator{cat: cat, t: t, res: model.Resource{Name: "value table"}, anchor: "decision_version", req: q, cr: credentialFrom(ctx)}
 	if resource != "" {
 		e.res, e.anchor = cat.Resources[resource], resource
 	}

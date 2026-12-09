@@ -81,24 +81,11 @@ func NoteScopes(ctx context.Context, r Resource, reqs ...Request) {
 	}
 }
 
-type scopeCheckKey struct{}
-
-type tokenScopes struct{ held []string }
-
-// WithScopeCheck returns a context that says the request has a token holding scopes, to be checked against the names of the schema
-// (the app turned the check on, or the verifier asked for it). A request without it is not checked.
-func WithScopeCheck(ctx context.Context, scopes []string) context.Context {
-	return context.WithValue(ctx, scopeCheckKey{}, tokenScopes{scopes})
-}
-
-// WithoutScopeCheck returns a context that carries no check of scopes, whatever ctx carried: a question asked for another principal must not
-// meet the check of the token of the request it is asked in.
-func WithoutScopeCheck(ctx context.Context) context.Context {
-	return context.WithValue(ctx, scopeCheckKey{}, nil)
-}
-
-// ScopeCheckFrom returns the scopes WithScopeCheck put in ctx, and whether it did.
-func ScopeCheckFrom(ctx context.Context) ([]string, bool) {
-	t, ok := ctx.Value(scopeCheckKey{}).(tokenScopes)
-	return t.held, ok
+// CheckedScopes are the scopes of the token of a, to be checked against the names of the schema (the app turned the check on, or the
+// verifier asked for it), and whether they are: a request with no token, or whose token is not checked, is not.
+func (a Actor) CheckedScopes() ([]string, bool) {
+	if a.Token == nil || !a.Token.Check {
+		return nil, false
+	}
+	return a.Token.Scopes, true
 }

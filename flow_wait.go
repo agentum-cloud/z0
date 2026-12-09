@@ -45,17 +45,14 @@ func readAsRun(ctx context.Context, resource, id string, run map[string]any) (ma
 		return nil, false, errors.New("flow: a masked read is asked outside a hook")
 	}
 	var p Principal
-	switch pr, ok := PrincipalFrom(ctx); {
+	switch a := model.ActorFrom(ctx); {
 	case run != nil:
 		p = principalOf(run)
-	case ok:
-		p = pr
-	default: // an app without WithAuth: a visitor keeps its mark; an actor that is none and no visitor reads nothing
-		if a := model.ActorFrom(ctx); !a.Anonymous && a.ID != "" {
-			p = Principal{Actor: a.ID, Via: a.Via, Kind: a.Kind}
-		} else if !a.Anonymous {
-			return nil, false, nil
-		}
+	case a.Anonymous: // a visitor keeps its mark (the zero Principal)
+	case a.ID == "": // an actor that is none and no visitor reads nothing
+		return nil, false, nil
+	default:
+		p = principal(a)
 	}
 	qctx, ok := questionAs(ctx, p) // as z0.Allowed asks, so a question inside a question reads nothing
 	if !ok {

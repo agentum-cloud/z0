@@ -164,7 +164,7 @@ func leftOut(ctx context.Context, rd *reader, r model.Resource, rec model.Record
 // checked, is let through. A token that lacks the exact scope the request needs is refused with it, which answers 403
 // insufficient_scope for a record the actor can get. The check grants nothing: it only refuses.
 func checkToken(ctx context.Context, r model.Resource, req model.Request, fs []model.Where) ([]model.Where, error) {
-	held, ok := model.ScopeCheckFrom(ctx)
+	held, ok := model.ActorFrom(ctx).CheckedScopes()
 	if !ok {
 		return fs, nil
 	}
@@ -400,7 +400,7 @@ func ReplayScope(ctx context.Context, tx model.Tx, r model.Resource, deleted boo
 // in package rest). It reads nothing and asks no rule. One *model.Refusal names every scope the token lacks. A token that is not checked
 // passes, as it does for a write.
 func ReplayCheck(ctx context.Context, r model.Resource, names []string) error {
-	held, ok := model.ScopeCheckFrom(ctx)
+	held, ok := model.ActorFrom(ctx).CheckedScopes()
 	if !ok {
 		return nil
 	}

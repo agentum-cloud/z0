@@ -32,10 +32,11 @@ func runReplayKeys(t *testing.T, mk func(t *testing.T, rs []model.Resource) mode
 // asVia is h for the actor id acting through via, with the scopes a checked token holds (nil: not checked, as a cookie session).
 func asVia(h http.Handler, id, via string, scopes []string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		ctx := model.WithActor(req.Context(), model.Actor{ID: id, Via: via})
+		a := model.Actor{ID: id, Via: via}
 		if scopes != nil {
-			ctx = model.WithScopeCheck(ctx, scopes)
+			a.Token = &model.Token{Scopes: scopes, Check: true}
 		}
+		ctx := model.WithActor(req.Context(), a)
 		h.ServeHTTP(w, req.WithContext(ctx))
 	})
 }

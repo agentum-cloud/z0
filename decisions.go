@@ -152,24 +152,11 @@ func WithOwnerLookup(f func(ctx context.Context, arg string) (id string, created
 // judged is rs with core's judge: the hooks of the three decision resources and the evaluate row of decision, and the judge as the one rule of every resource: with no table in
 // force a resource is closed.
 func (c *config) judged(rs []model.Resource) []model.Resource {
-	core := dec.Core{
-		Credential: func(ctx context.Context) (dec.Credential, bool) {
-			p, ok := PrincipalFrom(ctx)
-			if !ok {
-				return dec.Credential{}, false
-			}
-			return dec.CredentialOf(p.Scopes, p.Claims), true
-		},
-		Allowed: func(ctx context.Context, req model.Request) error {
-			p, ok := PrincipalFrom(ctx)
-			if !ok { // an app without WithAuth
-				p = Principal{Actor: req.Actor, Kind: req.Kind, Via: req.Via} // the agent behind the write is part of who asks: a row on $actor.via reads it
-			}
-			req.Actor, req.Kind = "", ""
-			return Allowed(ctx, req, p)
-		},
+	allowed := func(ctx context.Context, req model.Request) error {
+		req.Actor, req.Kind = "", ""
+		return Allowed(ctx, req, principal(model.ActorFrom(ctx))) // the actor of the context: its Via is part of who asks, a row on $actor.via reads it
 	}
-	j := dec.New(rs, core, c.decisions)
+	j := dec.New(rs, allowed, c.decisions)
 	c.judge = j
 	if dec.Assembled != nil {
 		dec.Assembled(j)
@@ -177,7 +164,7 @@ func (c *config) judged(rs []model.Resource) []model.Resource {
 	if c.flow != nil {
 		c.flow.ops = fl.NewOps(rs)
 	}
-	out := fl.Hooks(j.Hooks(rs), core.Allowed, readAsRun, flowWaitTimeout.Get)
+	out := fl.Hooks(j.Hooks(rs), allowed, readAsRun, flowWaitTimeout.Get)
 	for i := range out {
 		out[i].Policy = j.Rules(out[i].Name)
 	}

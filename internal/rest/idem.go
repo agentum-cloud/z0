@@ -251,7 +251,15 @@ func (h resourceHandler) replayCheck(ctx context.Context, tx model.Tx, res *resp
 	if err := engine.ReplayCheck(ctx, h.r, res.scopes); err != nil {
 		return err
 	}
-	held, checked := model.ScopeCheckFrom(ctx)
+	who := model.ActorFrom(ctx)
+	held, checked := who.CheckedScopes()
+	unchecked := ctx // the rows alone are asked of a read: the token stays, its check does not
+	if checked {
+		t := *who.Token
+		t.Check = false
+		who.Token = &t
+		unchecked = model.WithActor(ctx, who)
+	}
 	type asked struct {
 		fs     []model.Where
 		shown  map[string]model.Cond
@@ -272,7 +280,7 @@ func (h resourceHandler) replayCheck(ctx context.Context, tx model.Tx, res *resp
 		if !done {
 			var err error
 			// the read scope is asked above, so that its lack is no 403: the rule alone is asked here
-			if a.fs, a.shown, err = engine.ReplayScope(model.WithoutScopeCheck(ctx), tx, it.r, k.deleted); err != nil {
+			if a.fs, a.shown, err = engine.ReplayScope(unchecked, tx, it.r, k.deleted); err != nil {
 				ref, ok := errors.AsType[*model.Refusal](err)
 				if !ok {
 					return err

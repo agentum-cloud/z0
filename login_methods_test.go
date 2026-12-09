@@ -21,7 +21,7 @@ func TestWithLoginMethods(t *testing.T) {
 	if c.decisionsErr != nil {
 		t.Fatal(c.decisionsErr)
 	}
-	got := dec.New(nil, dec.Core{}, c.decisions).App().LoginMethods
+	got := dec.New(nil, nil, c.decisions).App().LoginMethods
 	if slices.Sort(got); !slices.Equal(got, []string{"mfa", "otp", "pwd"}) {
 		t.Errorf("the judge's methods: %v", got)
 	}

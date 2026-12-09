@@ -7,6 +7,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -73,5 +75,32 @@ func TestAnActorThatIsNotTextIsRefusedOnEveryStore(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// WithActor on a context that carried a token names a new actor with no token: the Principal of the old one is gone with its scopes.
+func TestWithActorReplacesThePrincipal(t *testing.T) {
+	t.Parallel()
+	ctx := authConfig{}.into(t.Context(), Principal{Actor: "ann", Scopes: []string{"orders:read"}, CheckScopes: true})
+	if p, ok := PrincipalFrom(ctx); !ok || p.Actor != "ann" {
+		t.Fatalf("the principal of the token: %+v %v", p, ok)
+	}
+	if p, ok := PrincipalFrom(WithActor(ctx, "bob")); ok {
+		t.Errorf("WithActor left the principal of the old token: %+v", p)
+	}
+}
+
+// The api of a handler runs a kept context's WithActor with no token of that request: a token that lacks mod_internals:create does not
+// refuse it (the rows judge it, as the doc of handlerAPI says).
+func TestHandlerAPIActorHasNoToken(t *testing.T) {
+	a, _ := modApp(t)
+	ctx := authConfig{}.into(a.Context(t.Context()), Principal{Actor: "ann", Scopes: []string{"mod_internals:read"}, CheckScopes: true})
+	req := httptest.NewRequestWithContext(WithActor(ctx, "bob"), http.MethodPost, "/mod_internals", strings.NewReader(`{"body":"h"}`))
+	req.Host = "localhost"
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	handlerAPI(a.h, "other").ServeHTTP(w, req)
+	if w.Code != http.StatusCreated {
+		t.Errorf("the handler's write as bob: %d %s, want 201", w.Code, w.Body)
 	}
 }
