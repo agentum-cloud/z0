@@ -94,17 +94,17 @@ func TestAClientCannotSetStatusByPatch(t *testing.T) {
 // A restore brings an override back held to the bounds of the release that restores it.
 func TestRestoreIsHeldToTheBoundsOfNow(t *testing.T) {
 	newPG(t)
-	a, probeA := release(t, 100)
+	a := release(t, 100)
 	id := str(a.must(201, "ann", "POST", "/settings", `{"key":"shop.api.page","value":"40"}`), "id")
 	a.must(204, "ann", "DELETE", "/settings/"+id, ``)
-	waitPG(t, probeA, "20 5 10")
-	n, _ := release(t, 30) // 40 is outside its bounds
-	etag := `"2.z0"`       // created at version 1, deleted at 2
+	a.waitProbe("20 5 10")
+	n := release(t, 30) // 40 is outside its bounds
+	etag := `"2.z0"`    // created at version 1, deleted at 2
 	if c, m := n.call("ann", "POST", "/settings/"+id+"/restore", ``, etag); c != 422 {
 		t.Fatalf("a restore of an override outside the bounds: %d %v", c, m)
 	}
 	a.must(200, "ann", "POST", "/settings/"+id+"/restore", ``, etag)
-	waitPG(t, probeA, "40 5 10")
+	a.waitProbe("40 5 10")
 }
 
 // A reset by a proposal of a low-impact key removes the override: the row keeps no value (the default is never written).

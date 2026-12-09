@@ -60,7 +60,7 @@ func newPG(t *testing.T) {
 }
 
 // release is one App of a deployment: the bounds of its release for the live setting page, the restart setting fixed and rate.
-func release(t *testing.T, maxPage int) (h hi, probe func() string) {
+func release(t *testing.T, maxPage int) hi {
 	t.Helper()
 	page := &z0.Setting[int]{Key: "shop.api.page", Default: 20, Min: 1, Max: maxPage, Live: true}
 	fx := &z0.Setting[int]{Key: "shop.api.fixed", Default: 5, Min: 1, Max: 100}
@@ -76,40 +76,25 @@ func release(t *testing.T, maxPage int) (h hi, probe func() string) {
 	t.Cleanup(app.Close)
 	ts := httptest.NewServer(app)
 	t.Cleanup(ts.Close)
-	h = hi{t, ts.URL}
-	return h, h.probe
-}
-
-func waitPG(t *testing.T, probe func() string, want string) {
-	t.Helper()
-	got := ""
-	for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
-		if got = probe(); got == want {
-			return
-		}
-	}
-	t.Fatalf("the settings say %q, want %q within 3 s", got, want)
+	return hi{t, ts.URL}
 }
 
 func TestTwoInstancesOnePostgreSQL(t *testing.T) {
 	newPG(t)
-	a, _ := release(t, 100)
-	_, probeB := release(t, 100)
-	// a live change by one instance is seen by the other within the poll; a restart-only one is not, until a restart
-	pid := str(a.must(201, "ann", "POST", "/settings", `{"key":"shop.api.page","value":"40"}`), "id")
+	a := release(t, 100)
+	b := release(t, 100)
+	// a live change by one instance is seen by the other within the poll; a restart-only one is not, until a restart. The live write is
+	// the second: the loader reads every setting from one snapshot, so when b answers the page, it has read the restart-only row too.
 	a.must(201, "ann", "POST", "/settings", `{"key":"shop.api.fixed","value":"9"}`)
-	waitPG(t, probeB, "40 5 10")
-	time.Sleep(1300 * time.Millisecond) //testhygiene:ok a "nothing changed" check: the app rereads the stored settings once a second (a root tunable this module cannot reach) and nothing signals a reread, so a poll period must pass
-	if got := probeB(); got != "40 5 10" {
-		t.Fatalf("a restart setting changed under a running instance: %s", got)
-	}
-	_, probeC := release(t, 100) // started after the change
-	if got := probeC(); got != "40 9 10" {
+	pid := str(a.must(201, "ann", "POST", "/settings", `{"key":"shop.api.page","value":"40"}`), "id")
+	b.waitProbe("40 5 10")
+	c := release(t, 100) // started after the change
+	if got := c.probe(); got != "40 9 10" {
 		t.Fatalf("a restart setting at the next start: %s", got)
 	}
 	// a release whose bounds refuse the stored override answers the default, and the admin sees the row
-	n, probeN := release(t, 30)
-	if got := probeN(); got != "20 9 10" {
+	n := release(t, 30)
+	if got := n.probe(); got != "20 9 10" {
 		t.Fatalf("an override outside the bounds of this release: %s", got)
 	}
 	if _, m := n.call("ann", "GET", "/settings/"+pid, ""); str(m, "value") != "40" || str(m, "status") != "active" {
@@ -121,10 +106,10 @@ func TestTwoInstancesOnePostgreSQL(t *testing.T) {
 		t.Fatalf("a confirm outside the bounds of the release: %d %v", c, m)
 	}
 	a.must(200, "bob", "PATCH", "/settings/"+rid, `{"proposal":"none","proposed_value":"50"}`)
-	waitPG(t, probeB, "40 5 50")
+	b.waitProbe("40 5 50")
 	// a reset by DELETE of a low-impact key: the default again on every instance, no write of it
 	a.must(204, "ann", "DELETE", "/settings/"+pid, ``)
-	waitPG(t, probeB, "20 5 50")
+	b.waitProbe("20 5 50")
 	if !strings.Contains(a.probe(), "20") {
 		t.Fatal("instance a")
 	}

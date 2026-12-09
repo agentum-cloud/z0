@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,6 +25,9 @@ var (
 	fixed = &z0.Setting[int]{Key: "shop.api.fixed", Default: 5, Min: 1, Max: 100}
 	// limit names its own scope: a token that has only settings:update may not write it.
 	limit = &z0.Setting[int]{Key: "shop.bill.limit", Default: 1, Min: 1, Max: 100, Live: true, Scope: "billing:admin"}
+	// marker is written to see a reload: the probe answers it at "/probe?marker".
+	marker    = &z0.Setting[int]{Key: "shop.api.marker", Default: 0, Min: 0, Max: 1 << 30, Live: true}
+	markerSeq atomic.Int64
 )
 
 // verifyHI: ann, bob and carol are people, agent7 is an agent that acts for ann (Via), agent7id and agentk are agents without Via, viap is a person with an agent behind it (Via), svc is
@@ -48,6 +52,10 @@ func verifyHI(_ context.Context, tok string) (z0.Principal, error) {
 
 // probeHI answers what the settings say now: "rate fixed".
 var probeHI = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Has("marker") {
+		_, _ = fmt.Fprint(w, marker.Get(r.Context()))
+		return
+	}
 	_, _ = fmt.Fprintf(w, "%d %d", rate.Get(r.Context()), fixed.Get(r.Context()))
 })
 
@@ -71,7 +79,7 @@ func newHIWith(t *testing.T, schema z0.Interface, base []z0.Option, extra ...z0.
 		extra = []z0.Option{z0.InMemory()}
 	}
 	app, err := z0.New([]z0.Interface{schema}, append(append(base,
-		z0.WithSettings(rate, fixed, limit), z0.WithAuth(aud, verifyHI, "https://idp.test"), z0.WithPublic(probeHI, "/probe")), extra...)...)
+		z0.WithSettings(rate, fixed, limit, marker), z0.WithAuth(aud, verifyHI, "https://idp.test"), z0.WithPublic(probeHI, "/probe")), extra...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,8 +118,10 @@ func (h hi) call(tok, method, path, body string, match ...string) (int, map[stri
 	return resp.StatusCode, m
 }
 
-func (h hi) probe() string {
-	resp, err := http.Get(h.url + "/probe")
+func (h hi) probe() string { return h.get("/probe") }
+
+func (h hi) get(path string) string {
+	resp, err := http.Get(h.url + path)
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -130,6 +140,22 @@ func (h hi) waitProbe(want string) {
 		}
 	}
 	h.t.Fatalf("the settings say %q, want %q within 3 s", got, want)
+}
+
+// reloaded returns once the app has read the stored settings as they are now: it writes the marker and waits for the probe to answer it. The
+// loader reads every setting from one snapshot, so what the probe then says about the others is what the rows say after the writes before this
+// call. The marker row is deleted again, so a test may call it more than once.
+func (h hi) reloaded() {
+	h.t.Helper()
+	n := markerSeq.Add(1)
+	id := str(h.must(201, "ann", "POST", "/settings", fmt.Sprintf(`{"key":"shop.api.marker","value":"%d"}`, n)), "id")
+	want := fmt.Sprint(n)
+	for end := time.Now().Add(3 * time.Second); h.get("/probe?marker") != want; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(end) {
+			h.t.Fatalf("the marker %s was not read within 3 s", want)
+		}
+	}
+	h.must(204, "ann", "DELETE", "/settings/"+id, ``)
 }
 
 // must is a call that has to answer code.
@@ -156,7 +182,7 @@ func TestAHighImpactChangeIsAProposalUntilAPersonConfirms(t *testing.T) {
 	if str(m, "status") != "inactive" || str(m, "proposal") != "set" || str(m, "proposed_value") != "50" || m["value"] != nil || str(m, "proposed_by") != "ann" {
 		t.Fatalf("a create of a high-impact key proposes and a client cannot set status: %d %v", c, m)
 	}
-	time.Sleep(1300 * time.Millisecond) //testhygiene:ok a "nothing changed" check: the app rereads the stored settings once a second (a root tunable this module cannot reach) and nothing signals a reread, so a poll period must pass
+	h.reloaded()
 	if got := h.probe(); got != "10 5" {
 		t.Fatalf("a proposal changed what Get answers: %s", got)
 	}
@@ -187,8 +213,10 @@ func TestAHighImpactChangeIsAProposalUntilAPersonConfirms(t *testing.T) {
 	if str(m, "proposal") != "rejected" || str(m, "value") != "50" || m["proposed_value"] != nil {
 		t.Fatalf("reject: %v", m)
 	}
-	time.Sleep(1300 * time.Millisecond) //testhygiene:ok a "nothing changed" check: the app rereads the stored settings once a second (a root tunable this module cannot reach) and nothing signals a reread, so a poll period must pass
-	h.waitProbe("50 5")
+	h.reloaded()
+	if got := h.probe(); got != "50 5" {
+		t.Fatalf("a reject changed what Get answers: %s", got)
+	}
 	// the proposal of a reset applies by a confirm and never writes the default
 	h.must(200, "ann", "PATCH", "/settings/"+id, `{"proposal":"reset"}`)
 	if _, m = h.call("ann", "GET", "/settings/"+id, ""); str(m, "value") != "50" || str(m, "status") != "active" || str(m, "proposal") != "reset" {

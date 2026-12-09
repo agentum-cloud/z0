@@ -199,7 +199,13 @@ func TestALoweredDigitsCutsNoPendingCode(t *testing.T) {
 		t.Fatalf("the default is 8 digits: %q", code)
 	}
 	r.set(t, "identity.otp.digits", "6")
-	settle()
+	// the test says nothing unless the lowering took effect: wait until a new code has 6 digits (a sleep that is too short would pass with 8)
+	n := 0
+	until(t, "6 digit codes", func() bool {
+		n++
+		_, c := r.signup(t, mails, fmt.Sprintf("p%d@example.com", n), "correct horse battery")
+		return len(c) == 6
+	})
 	if c, out := r.prove(t, ch, "a@example.com", "verify", "1234567", ""); c != 401 {
 		t.Fatalf("a wrong code of a length of the bounds is judged, not refused as malformed: %d %v", c, out)
 	}
