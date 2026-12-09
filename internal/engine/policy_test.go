@@ -41,7 +41,7 @@ func newApp(t *testing.T, withPolicy bool) *app {
 	a := &app{id: map[string]string{}, deny: map[model.Op]bool{}}
 	team := model.Field{Name: "team", Type: model.String, Enum: teams, Filter: true}
 	doc := model.Resource{Name: "doc", Plural: "docs", Fields: []model.Field{{Name: "title", Type: model.String}, team}}
-	member := model.Resource{Name: "member", Plural: "members", Fields: []model.Field{{Name: "user", Type: model.String, Filter: true}, team}}
+	member := model.Resource{Name: "member", Plural: "members", Fields: []model.Field{{Name: "user", Type: model.String, Filter: true, MaxLength: model.MaxIndexed}, team}}
 	cmt := model.Resource{Name: "cmt", Plural: "cmts", Fields: []model.Field{{Name: "doc_id", Type: model.Ref, Target: "doc", Filter: true}}}
 	tag := model.Resource{Name: "tag", Plural: "tags", Fields: []model.Field{{Name: "name", Type: model.String}}}
 	if withPolicy {
@@ -497,15 +497,14 @@ func TestReferencedIgnoresScope(t *testing.T) {
 func TestCreateExistingIdDiscloses(t *testing.T) {
 	a := newApp(t, true)
 	ctx := as(t, "alice")
-	err := a.do(ctx, func(tx model.Tx) error {
-		_, err := engine.OpCreate(ctx, tx, a.doc, model.Record{"id": a.id["db"], "title": "x", "team": "a"}, model.Stamp{})
-		if !errors.Is(err, model.ErrConflict) {
-			t.Errorf("a create with the id of an invisible doc: %v", err)
-		}
-		return nil
+	var got error
+	// the conflict is the database's: the transaction is aborted by it, so the closure returns it and the commit is not asked
+	_ = a.do(ctx, func(tx model.Tx) error {
+		_, got = engine.OpCreate(ctx, tx, a.doc, model.Record{"id": a.id["db"], "title": "x", "team": "a"}, model.Stamp{})
+		return got
 	})
-	if err != nil {
-		t.Fatal(err)
+	if !errors.Is(got, model.ErrConflict) {
+		t.Errorf("a create with the id of an invisible doc: %v", got)
 	}
 }
 

@@ -32,8 +32,8 @@ func TestAChainOfInputsIsAskedOnce(t *testing.T) {
 	go func() {
 		var got model.Tri
 		err := st.Do(context.Background(), func(tx model.Tx) error {
-			for i := range 14 {
-				if err := tx.Insert("item", model.Record{"id": "00000000-0000-4000-8000-00000000000" + string(rune('a'+i)), "n": json.Number("0")}); err != nil {
+			for range 14 {
+				if err := tx.Insert("item", model.NewRecord(model.Record{"n": json.Number("0")}, model.Stamp{})); err != nil {
 					return err
 				}
 			}

@@ -84,16 +84,19 @@ func (f *createFixture) create(at time.Time) (rec model.Record, value string, er
 
 func (f *createFixture) stored() []model.Record {
 	var out []model.Record
-	_ = f.store.View(f.t.Context(), func(tx model.Tx) error {
+	if err := f.store.View(f.t.Context(), func(tx model.Tx) error {
 		var err error
-		out, err = tx.List("key", model.Query{Limit: 10})
+		out, err = tx.List("key", model.Query{SortField: "created_at", SortType: model.Time, Limit: 10})
 		return err
-	})
+	}); err != nil {
+		f.t.Fatal(err)
+	}
 	return out
 }
 
-// events is "<op>/<move>" of every outbox row of handler h, in the order they were made.
+// events is "<op>/<move>" of every outbox row of handler h, sorted: PostgreSQL claims rows of one due instant in no set order.
 func (f *createFixture) events(at time.Time) (out []string) {
+	defer func() { slices.Sort(out) }()
 	for {
 		var m model.Message
 		var ok bool
@@ -252,7 +255,7 @@ func TestTheWritesOfARefusedActivateAreDropped(t *testing.T) {
 				t.Fatal(err)
 			}
 			_ = f.store.View(t.Context(), func(tx model.Tx) error {
-				if got, _ := tx.List("note", model.Query{Limit: 10}); len(got) != c.notes {
+				if got, _ := tx.List("note", model.Query{SortField: "created_at", SortType: model.Time, Limit: 10}); len(got) != c.notes {
 					t.Errorf("%d notes stored, want %d", len(got), c.notes)
 				}
 				return nil
@@ -292,7 +295,7 @@ func TestTheRecordOfADroppedWriteMayBeWrittenLater(t *testing.T) {
 	}
 	var got []string
 	_ = f.store.View(t.Context(), func(tx model.Tx) error {
-		rows, _ := tx.List("note", model.Query{Limit: 10})
+		rows, _ := tx.List("note", model.Query{SortField: "created_at", SortType: model.Time, Limit: 10})
 		for _, r := range rows {
 			got = append(got, r["n"].(string))
 		}

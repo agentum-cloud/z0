@@ -37,7 +37,9 @@ func newStrict(t *testing.T, mutate func(*model.Resource)) *strictApp {
 		mutate(&r)
 	}
 	a := &strictApp{t: t, r: model.Link([]model.Resource{r})[0]}
-	a.store = testdb.NewStore(t, a.r)
+	if a.r.Validate() == nil { // PostgreSQL refuses an invalid declaration at the DDL: the store of one that Validate refuses is not made
+		a.store = testdb.NewStore(t, a.r)
+	}
 	a.r.Hook = func(_ context.Context, _ model.Request, rec map[string]any) error {
 		if a.hook != nil {
 			a.hook(rec)

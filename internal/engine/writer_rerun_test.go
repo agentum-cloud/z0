@@ -53,7 +53,7 @@ func TestAWriteRunAgainAfterA40001WritesItsLineOnce(t *testing.T) {
 	}
 	_ = st.Do(t.Context(), func(tx model.Tx) error {
 		for _, name := range []string{"head", "line"} {
-			if got, _ := tx.List(name, model.Query{Limit: 10}); len(got) != 1 {
+			if got, _ := tx.List(name, model.Query{SortField: "created_at", SortType: model.Time, Limit: 10}); len(got) != 1 {
 				t.Errorf("%d %ss stored, want 1", len(got), name)
 			}
 		}

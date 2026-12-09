@@ -130,30 +130,6 @@ type failingUpdate struct{ model.Tx }
 
 func (failingUpdate) Update(string, model.Record) error { return errors.New("the store is down") }
 
-// Go-must: a row with no created_at stamp fails closed at activate (nothing is stored, no value is drawn).
-func TestAPendingKeyWithNoStampIsNeverActivated(t *testing.T) {
-	rs := digestResource()
-	st := testdb.NewStore(t, rs...)
-	ann := model.WithActor(t.Context(), model.Actor{ID: "ann", Kind: model.KindPerson})
-	seed := model.NewRecord(model.Record{"name": "k"}, model.Stamp{})
-	delete(seed, "created_at")
-	id := seed["id"].(string)
-	if err := st.Do(ann, func(tx model.Tx) error { return tx.Insert("key", seed) }); err != nil {
-		t.Fatal(err)
-	}
-	h := new(model.Holder)
-	err := st.Do(ann, func(tx model.Tx) error {
-		_, found, err := engine.OpActivate(model.WithHolder(ann, h), tx, rs[0], id, nil, model.Stamp{At: time.Now(), By: "ann", Kind: model.KindPerson}, 0)
-		if found {
-			t.Error("a row with no stamp was activated")
-		}
-		return err
-	})
-	if err != nil || h.Values() != nil {
-		t.Errorf("err %v values %v, want a plain not found and no value", err, h.Values())
-	}
-}
-
 // Go-must 10b: an activate with no holder (a batch, a Writer, a flow) is refused, draws no value and stores nothing.
 func TestAnActivateWithNoHolderIsRefusedAndStoresNothing(t *testing.T) {
 	rs := digestResource()

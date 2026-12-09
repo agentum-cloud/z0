@@ -171,7 +171,7 @@ func TestAChainOfPartsIsBumpedOnceAndACycleEnds(t *testing.T) {
 	}
 	rs := model.Link([]model.Resource{
 		{Name: "order", Plural: "orders", Writers: true, Policy: allow, Fields: []model.Field{{Name: "n", Type: model.Int, Optional: true}}},
-		{Name: "line", Plural: "lines", Writers: true, Policy: allow, Fields: []model.Field{ref("order_id", "order"), ref("order2_id", "order")}},
+		{Name: "line", Plural: "lines", Writers: true, Policy: allow, Fields: []model.Field{ref("order_id", "order"), {Name: "order2_id", Type: model.Ref, Target: "order", Part: true, Optional: true, Inverse: "lines2"}}},
 		{Name: "opt", Plural: "opts", Policy: allow, Fields: []model.Field{ref("line_id", "line")}},
 		// a and b are parts of each other
 		{Name: "ca", Plural: "cas", Writers: true, Policy: allow, Fields: []model.Field{ref("cb_id", "cb")}},

@@ -17,7 +17,7 @@ import (
 // only when asked for, and a list holds the live records in order.
 func TestEngineGetAndList(t *testing.T) {
 	ctx := context.Background()
-	r := model.Resource{Name: "Item", Fields: []model.Field{{Name: "name", Type: model.String}}}
+	r := model.Resource{Name: "item", Plural: "items", Fields: []model.Field{{Name: "name", Type: model.String}}}
 	s := testdb.NewStore(t, r)
 	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	var ids []string
@@ -62,7 +62,7 @@ func TestEngineGetAndList(t *testing.T) {
 // record of page 1 (a time of .5 s) is one DecodeCursor accepts for page 2.
 func TestCursorOfTimesWithAFraction(t *testing.T) {
 	ctx := context.Background()
-	r := model.Resource{Name: "Item", Fields: []model.Field{{Name: "name", Type: model.String}}}
+	r := model.Resource{Name: "item", Plural: "items", Fields: []model.Field{{Name: "name", Type: model.String}}}
 	s := testdb.NewStore(t, r)
 	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	err := s.Do(ctx, func(tx model.Tx) error {
