@@ -37,7 +37,7 @@ func TestOnlyHandlerAPISetsTheInternalMark(t *testing.T) {
 			})
 		}
 	}
-	if want := []string{"../../app.go:handlerAPI", "../../module.go:AsHandler"};!slices.Equal(sites, want) {
+	if want := []string{"../../app.go:handlerAPI", "../../module.go:AsHandler"}; !slices.Equal(sites, want) {
 		t.Errorf("WithInternal other than false is called in %v, want %v", sites, want)
 	}
 }
