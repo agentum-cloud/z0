@@ -32,7 +32,7 @@ const (
 	// one row for each family: a step-up inside a family gives its later tokens other methods (amr), which would make a row for each set; the
 	// row says the methods of the newest token
 	sessionsSQL = `SELECT t.family::text, min(created_at), coalesce(max(used_at), min(created_at)), min(auth_time),
-		(SELECT n.amr FROM identity.token n WHERE n.family = t.family ORDER BY n.created_at DESC LIMIT 1),
+		(SELECT n.amr FROM identity.token n WHERE n.family = t.family AND n.client_id IS NULL AND n.kind IN ('access', 'refresh', 'browser') ORDER BY n.created_at DESC LIMIT 1),
 		max(expires_at) FILTER (WHERE ` + liveToken + `), CASE WHEN bool_or(kind = 'browser') THEN 'browser' ELSE 'login' END
 	FROM identity.token t WHERE actor = $1 AND client_id IS NULL AND kind IN ('access', 'refresh', 'browser')
 	GROUP BY t.family
@@ -222,26 +222,23 @@ func (m *Module) endOtherSessions(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	idle := m.prov.browserIdle.Get(ctx)
-	if m.provider() { // a browser session is never the family of an access token, so every one is an other
-		var browser bool
-		if err := m.pool.QueryRow(ctx, liveBrowser, p.Actor, "", idle.Seconds()).Scan(&browser); err != nil {
-			busy(w, "the sessions could not be ended", err)
-			return
-		}
-		if browser && !m.mayEnd(ctx, p) {
-			problem(w, http.StatusForbidden, "forbidden", "the rules of this application do not let you end a browser session", 0)
-			return
-		}
-	}
-	ended, found, stale := 0, false, false
+	// the rows answer for the person alone, so they are asked before the transaction; a refusal counts only when a browser session is live in
+	// the snapshot of the UPDATE (a browser session is never the family of an access token, so every one is an other)
+	mayEndBrowser := !m.provider() || m.mayEnd(ctx, p)
+	ended, found, stale, refused := 0, false, false, false
 	err := m.serializable(ctx, false, func(tx pgx.Tx) error {
-		ended, found, stale = 0, false, false
+		ended, found, stale, refused = 0, false, false, false
 		current, fresh, ok, e := callerToken(ctx, tx, tokenID, p.Actor)
 		if found = ok; e != nil || !found {
 			return e
 		}
 		if stale = !fresh; stale {
 			return nil
+		}
+		if !mayEndBrowser {
+			if e = tx.QueryRow(ctx, liveBrowser, p.Actor, current, idle.Seconds()).Scan(&refused); e != nil || refused {
+				return e
+			}
 		}
 		return tx.QueryRow(ctx, endOthersSQL, p.Actor, current, idle.Seconds()).Scan(&ended)
 	})
@@ -252,6 +249,8 @@ func (m *Module) endOtherSessions(w http.ResponseWriter, r *http.Request) {
 		tokenGone(w)
 	case stale:
 		staleLogin(w, r)
+	case refused:
+		problem(w, http.StatusForbidden, "forbidden", "the rules of this application do not let you end a browser session", 0)
 	default:
 		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, http.StatusOK, map[string]any{"ended": ended})

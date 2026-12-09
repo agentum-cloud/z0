@@ -112,7 +112,7 @@ no browser session until the second step. Only a person's own login manages a fa
   code counts as `otp`. A refresh copies it; a key and a `client_credentials` token have none. A row of the policy reads it, with the age of the login, to ask a
   fresh second factor for a move (`$request.amr`, `$request.auth_age`: [policy.md](policy.md)); the module itself requires no factor of anybody: to require one, write a row on the table of `session`, the login ([policy.md](policy.md), Step-up).
 - **Not done by a confirm.** Sessions and refresh families made before the factor was confirmed stay, with the `amr` they had. A confirm, a new set of recovery codes and a
-  removal end no other session: the person ends them at `GET /sessions` and `DELETE /sessions/{id}`. A reset or a change of password keeps the factor
+  removal end no other session: the person ends them at `GET /sessions`, `DELETE /sessions/{id}` and `DELETE /sessions` (all the others at once). A reset or a change of password keeps the factor
   and its recovery codes; a reset still revokes every token and then answers `mfa_required`.
 - **A lost authenticator**: a recovery code. Both lost: `z0identity mfa reset --email ADDRESS` (the database credentials, as `user add`; it logs the operating-system user). There is no HTTP route for it.
   It ends no session and no key, and a lost authenticator is often a lost device: the person then resets the password (`/otp/request` with purpose `reset`: every token,

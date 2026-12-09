@@ -192,20 +192,28 @@ func TestOTPDigitsIsASetting(t *testing.T) {
 // of a code outside them names the bounds, not a number.
 func TestALoweredDigitsCutsNoPendingCode(t *testing.T) {
 	t.Parallel()
-	mails := make(inbox, 20)
+	mails := make(inbox, 200) // the polls below send mails nobody reads
 	r := newStoredRig(t, nil, mails.send)
 	ch, code := r.signup(t, mails, "a@example.com", "correct horse battery")
 	if len(code) != 8 {
 		t.Fatalf("the default is 8 digits: %q", code)
 	}
 	r.set(t, "identity.otp.digits", "6")
-	// the test says nothing unless the lowering took effect: wait until a new code has 6 digits (a sleep that is too short would pass with 8)
-	n := 0
-	until(t, "6 digit codes", func() bool {
-		n++
-		_, c := r.signup(t, mails, fmt.Sprintf("p%d@example.com", n), "correct horse battery")
-		return len(c) == 6
-	})
+	r.set(t, "identity.password.min_length", "12")
+	// The settings are read in one snapshot, so 12 in force (written last) says 6 digits is too: the wait polls a signup that sends nothing once
+	// it is. Then one new code must have 6 digits, else the lowering never took effect and the test would say nothing.
+	until(t, "12 in force", func() bool { c, _ := r.signupStatus(t, "p@example.com", "elevenchar!"); return c == 400 })
+	if c, _ := r.signupStatus(t, "q@example.com", "twelve chars!"); c != 202 {
+		t.Fatalf("signup after the change: %d", c)
+	}
+	for m := mails.next(t); ; m = mails.next(t) { // the mails of the polls come first
+		if m.To == "q@example.com" {
+			if len(m.Code) != 6 {
+				t.Fatalf("a code made after the lowering has %d digits, want 6", len(m.Code))
+			}
+			break
+		}
+	}
 	if c, out := r.prove(t, ch, "a@example.com", "verify", "1234567", ""); c != 401 {
 		t.Fatalf("a wrong code of a length of the bounds is judged, not refused as malformed: %d %v", c, out)
 	}
@@ -224,7 +232,8 @@ func TestTheDocumentWritesTheBoundsOfTheSettings(t *testing.T) {
 	r := newStoredRig(t, nil, nil)
 	r.set(t, "identity.otp.digits", "6")
 	r.set(t, "identity.password.min_length", "12")
-	settle()
+	// the values are read in one snapshot, so 12 in force (written last) says 6 digits is too; the document must say the bounds, not these
+	until(t, "12 in force", func() bool { c, _ := r.signupStatus(t, "x@example.com", "elevenchar!"); return c == 400 })
 	_, tk := r.user(t, "ann@example.com")
 	c, doc, _ := r.do(t, "GET", "/openapi.json", s(tk, "access_token"), "")
 	if c != 200 {
