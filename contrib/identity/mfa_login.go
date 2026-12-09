@@ -201,11 +201,7 @@ func (m *Module) mfaSubmit(w http.ResponseWriter, r *http.Request) {
 	if len(code) != totpDigits {
 		code, recovery = "", code
 	}
-	write, set, err := m.newBrowser(r)
-	if err != nil {
-		busyPage(w, err)
-		return
-	}
+	write, set := m.newBrowser(r)
 	user, st, wait, err := m.secondStep(r, challenge, code, recovery, write)
 	switch st {
 	case loginOK:

@@ -318,11 +318,7 @@ func (m *Module) enrolSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	challenge := r.PostFormValue("challenge")
-	write, set, err := m.newBrowser(r)
-	if err != nil {
-		busyPage(w, err)
-		return
-	}
+	write, set := m.newBrowser(r)
 	out, st, wait, err := m.confirmEnrol(r, challenge, strings.TrimSpace(r.PostFormValue("code")), write)
 	switch st {
 	case loginOK: // the recovery codes are shown now and never again: the page's form goes on to /consent, which judges the request (hint, max_age) as it does for any session

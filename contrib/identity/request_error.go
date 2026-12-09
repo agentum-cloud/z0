@@ -27,5 +27,5 @@ func (m *Module) requestError(w http.ResponseWriter, r *http.Request, c client, 
 	if len(q["state"]) == 1 {
 		p.Set("state", q.Get("state"))
 	}
-	m.redirectWith(w, r, q.Get("redirect_uri"), p)
+	m.redirectWith(w, q.Get("redirect_uri"), p)
 }

@@ -256,7 +256,7 @@ func exprMatchesStore(t *testing.T, s model.Store) {
 	one := func(xs ...string) string { return xs[rng.IntN(len(xs))] }
 	input := func(k int) string { return fmt.Sprintf(`{"ref":"$input.i%d"}`, rng.IntN(k)) }
 	var number func(k, depth int) string
-	var where func(k, depth int) string
+	var where func(k int) string
 	number = func(k, depth int) string {
 		switch n := rng.IntN(10); {
 		case n == 0 && k > 0 || n == 1 && k > 0:
@@ -273,9 +273,9 @@ func exprMatchesStore(t *testing.T, s model.Store) {
 		if fn != "count" {
 			field = fmt.Sprintf(`"field":%q,`, one("v_int", "v_decimal"))
 		}
-		return fmt.Sprintf(`{%q:{"resource":"specimen",%s"where":%s}}`, fn, field, where(k, depth+1))
+		return fmt.Sprintf(`{%q:{"resource":"specimen",%s"where":%s}}`, fn, field, where(k))
 	}
-	where = func(k, depth int) string {
+	where = func(k int) string {
 		ws := []string{
 			`{"any":[{"field":"v_bool","eq":true},{"field":"v_bool","eq":false}]}`,
 			`{"field":"v_ref","eq":{"ref":"$record.id"}}`,

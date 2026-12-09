@@ -462,18 +462,19 @@ func (m *Module) firstKey(ctx context.Context, alg string) error {
 // signing_keys reads the row (the value last seen and the horizon) to give a next key its not_before and to hold a rotate. The first
 // sight (the table is new) starts the horizon at now plus the value seen: the answers sent before the table existed announced it too.
 // The one row is written only when the value changes. It runs in tx.
-func (m *Module) horizon(ctx context.Context, tx pgx.Tx, age time.Duration) (h *time.Time, err error) {
+func (m *Module) horizon(ctx context.Context, tx pgx.Tx, age time.Duration) (err error) {
 	ms := age.Milliseconds()
 	var seen int64
+	var h *time.Time
 	switch err = tx.QueryRow(ctx, `SELECT max_age_ms, horizon FROM identity.signing_horizon`).Scan(&seen, &h); {
 	case err == nil && seen == ms:
-		return h, nil
+		return nil
 	case err != nil && !errors.Is(err, pgx.ErrNoRows):
-		return nil, err
+		return err
 	}
-	err = tx.QueryRow(ctx, `INSERT INTO identity.signing_horizon AS s (max_age_ms, horizon) VALUES ($1::bigint, now() + $1::bigint * interval '1 millisecond')
-		ON CONFLICT (id) DO UPDATE SET horizon = GREATEST(s.horizon, now() + s.max_age_ms * interval '1 millisecond'), max_age_ms = $1::bigint RETURNING horizon`, ms).Scan(&h)
-	return h, err
+	_, err = tx.Exec(ctx, `INSERT INTO identity.signing_horizon AS s (max_age_ms, horizon) VALUES ($1::bigint, now() + $1::bigint * interval '1 millisecond')
+		ON CONFLICT (id) DO UPDATE SET horizon = GREATEST(s.horizon, now() + s.max_age_ms * interval '1 millisecond'), max_age_ms = $1::bigint`, ms)
+	return err
 }
 
 // AddNextKey makes a key of alg and publishes it in the JWKS as `next`, to sign no earlier than the JWKS max-age (setting
@@ -495,7 +496,7 @@ func (m *Module) AddNextKey(ctx context.Context, alg string) (kid string, err er
 		return "", err
 	}
 	err = z0.Do(m.signing(ctx), z0.AsModule(m.self), func(tx z0.Tx) error {
-		if _, err := m.horizon(tx.Context(), tx.SQL(), age); err != nil { // the sight of the max-age comes before the key: the trigger reads it
+		if err := m.horizon(tx.Context(), tx.SQL(), age); err != nil { // the sight of the max-age comes before the key: the trigger reads it
 			return err
 		}
 		if _, err := tx.Create("signing_key", map[string]any{"alg": alg}); err != nil {
@@ -530,7 +531,7 @@ func (m *Module) Rotate(ctx context.Context, alg string) (kid string, err error)
 		return "", err
 	}
 	err = z0.Do(m.signing(ctx), z0.AsModule(m.self), func(tx z0.Tx) error {
-		if _, err := m.horizon(tx.Context(), tx.SQL(), age); err != nil { // the trigger holds the move until the later of not_before and the horizon
+		if err := m.horizon(tx.Context(), tx.SQL(), age); err != nil { // the trigger holds the move until the later of not_before and the horizon
 			return err
 		}
 		var id string
@@ -641,7 +642,7 @@ func (m *Module) jwks(w http.ResponseWriter, r *http.Request) {
 	age, err := m.keys.maxAge.Committed(r.Context())
 	if err == nil {
 		err = m.serializable(r.Context(), false, func(tx pgx.Tx) error {
-			if _, err := m.horizon(r.Context(), tx, age); err != nil {
+			if err := m.horizon(r.Context(), tx, age); err != nil {
 				return err
 			}
 			var err error

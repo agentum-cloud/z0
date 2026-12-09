@@ -596,9 +596,9 @@ func apiHypermedia(t *testing.T, h http.Handler) {
 	hy := func(method, path, body string, hdr ...string) reply {
 		return call(h, method, path, body, append([]string{"Accept", "application/vnd.z0+json"}, hdr...)...)
 	}
-	names := func(r reply, member string) []string {
+	names := func(r reply) []string {
 		var out []string
-		m, _ := r.rec[member].(map[string]any)
+		m, _ := r.rec["_controls"].(map[string]any)
 		for k := range m {
 			out = append(out, k)
 		}
@@ -613,7 +613,7 @@ func apiHypermedia(t *testing.T, h http.Handler) {
 	d := hy("GET", path, "")
 	self, _ := d.rec["_links"].(map[string]any)["self"].(map[string]any)
 	if d.code != 200 || d.hdr.Get("ETag") != `"1.z0"` || d.hdr.Get("Content-Type") != "application/vnd.z0+json" || self["href"] != path ||
-		d.rec["_fields"] == nil || strings.Join(names(d, "_controls"), " ") != "delete patch update" {
+		d.rec["_fields"] == nil || strings.Join(names(d), " ") != "delete patch update" {
 		t.Fatalf("a record as a document: %d %s", d.code, d.body)
 	}
 	if p := hy("PATCH", path, `{"total":6}`, "If-Match", `"1.z0"`); p.code != 200 || p.hdr.Get("ETag") != `"2.z0"` || p.rec["total"] != float64(6) {
@@ -622,16 +622,16 @@ func apiHypermedia(t *testing.T, h http.Handler) {
 	if s := hy("PATCH", path, `{"total":7}`, "If-Match", `"1.z0"`); s.code != 412 {
 		t.Errorf("a stale tag: %d %s", s.code, s.body)
 	}
-	if del := hy("DELETE", path, "", "If-Match", `"2.z0"`); del.code != 200 || strings.Join(names(del, "_controls"), " ") != "restore" || del.rec["deleted_at"] == nil {
+	if del := hy("DELETE", path, "", "If-Match", `"2.z0"`); del.code != 200 || strings.Join(names(del), " ") != "restore" || del.rec["deleted_at"] == nil {
 		t.Fatalf("delete as a document: %d %s", del.code, del.body)
 	}
-	if g := hy("GET", path, ""); g.code != 200 || g.rec["deleted_at"] == nil || g.hdr.Get("ETag") != `"3.z0"` || strings.Join(names(g, "_controls"), " ") != "restore" {
+	if g := hy("GET", path, ""); g.code != 200 || g.rec["deleted_at"] == nil || g.hdr.Get("ETag") != `"3.z0"` || strings.Join(names(g), " ") != "restore" {
 		t.Errorf("a deleted record at its address: %d %s", g.code, g.body)
 	}
 	if p := call(h, "GET", path, ""); p.code != 404 {
 		t.Errorf("plain JSON of a deleted record: %d", p.code)
 	}
-	if b := hy("POST", path+"/restore", "", "If-Match", `"3.z0"`); b.code != 200 || b.rec["deleted_at"] != nil || len(names(b, "_controls")) != 3 {
+	if b := hy("POST", path+"/restore", "", "If-Match", `"3.z0"`); b.code != 200 || b.rec["deleted_at"] != nil || len(names(b)) != 3 {
 		t.Errorf("restore: %d %s", b.code, b.body)
 	}
 	mustCreate(t, h, "orders", `{"number":"H2","total":1}`)

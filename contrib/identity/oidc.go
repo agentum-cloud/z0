@@ -266,7 +266,7 @@ func (m *Module) promptError(w http.ResponseWriter, r *http.Request, a areq, c c
 	if a.state != "" {
 		p.Set("state", a.state)
 	}
-	m.redirectWith(w, r, a.redirect, p)
+	m.redirectWith(w, a.redirect, p)
 }
 
 // signWith makes the compact JWS of claims with the active key of alg.

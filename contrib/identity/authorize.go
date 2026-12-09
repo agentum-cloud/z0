@@ -73,7 +73,7 @@ func (m *Module) answerAddress(redirect string, params url.Values) (string, erro
 }
 
 // redirectWith answers 303 to the redirect address with the parameters added.
-func (m *Module) redirectWith(w http.ResponseWriter, r *http.Request, redirect string, params url.Values) {
+func (m *Module) redirectWith(w http.ResponseWriter, redirect string, params url.Values) {
 	loc, err := m.answerAddress(redirect, params)
 	if err != nil {
 		errorPage(w, http.StatusBadRequest, "the client's redirect address is not valid")
@@ -825,7 +825,7 @@ func (m *Module) consentSubmit(w http.ResponseWriter, r *http.Request) {
 		if a.state != "" {
 			p.Set("state", a.state)
 		}
-		m.redirectWith(w, r, a.redirect, p)
+		m.redirectWith(w, a.redirect, p)
 		return
 	case r.PostFormValue("decision") != "approve":
 		errorPage(w, http.StatusBadRequest, "the form is not valid: go back and try again")
