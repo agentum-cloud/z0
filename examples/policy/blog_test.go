@@ -46,7 +46,13 @@ func Example_visitor() {
 		}
 		return z0.Principal{}, z0.ErrInvalidToken
 	}
-	app, err := z0.New([]z0.Interface{Post{}}, z0.InMemory(), z0.WithAuth(api, verify, "https://idp.example.com"), z0.WithAnonymous(), z0.WithSeed([]byte(postSeed)))
+	pg, drop, err := pgOption("testdata/blog_schema.sql")
+	defer drop()
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	app, err := z0.New([]z0.Interface{Post{}}, pg, z0.WithAuth(api, verify, "https://idp.example.com"), z0.WithAnonymous(), z0.WithSeed([]byte(postSeed)))
 	if err != nil {
 		fmt.Println(err)
 		return

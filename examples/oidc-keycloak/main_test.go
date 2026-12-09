@@ -28,7 +28,7 @@ func TestTheRowsOfTheSeed(t *testing.T) {
 		p.Audience = []string{res, res + "/mcp"}
 		return p, nil
 	}
-	app, err := z0.New(schemas, append(options(verify, res, "http://localhost:8180/realms/z0"), z0.InMemory())...)
+	app, err := z0.New(schemas, append(options(verify, res, "http://localhost:8180/realms/z0"), pgOption(t))...)
 	if err != nil {
 		t.Fatal(err)
 	}

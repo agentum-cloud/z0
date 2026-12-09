@@ -10,7 +10,7 @@ import (
 	"github.com/agentum-cloud/z0/examples/policy"
 )
 
-// grants is an app of the example over the memory store, its tables those of policy.Seed.
+// grants is an app of the example over a database of its own, its tables those of policy.Seed.
 type grants struct {
 	t   *testing.T
 	app *z0.App
@@ -18,7 +18,12 @@ type grants struct {
 
 func newGrants(t *testing.T) grants {
 	t.Helper()
-	app, err := z0.New([]z0.Interface{policy.Doc{}, policy.Grant{}}, z0.InMemory(), z0.WithSeed(policy.Seed))
+	pg, drop, err := pgOption("testdata/grants_schema.sql")
+	t.Cleanup(drop) // registered first, so it runs after the app is closed
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := z0.New([]z0.Interface{policy.Doc{}, policy.Grant{}}, pg, z0.WithSeed(policy.Seed))
 	if err != nil {
 		t.Fatal(err)
 	}

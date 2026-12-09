@@ -12,7 +12,13 @@ import (
 
 // Ann grants her doc to bob, who grants it on to carol; when ann revokes bob's grant, carol's, made from it, goes too.
 func Example() {
-	app, err := z0.New([]z0.Interface{policy.Doc{}, policy.Grant{}}, z0.InMemory(), z0.WithSeed(policy.Seed))
+	pg, drop, err := pgOption("testdata/grants_schema.sql")
+	defer drop()
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	app, err := z0.New([]z0.Interface{policy.Doc{}, policy.Grant{}}, pg, z0.WithSeed(policy.Seed))
 	if err != nil {
 		fmt.Println(err)
 		return
