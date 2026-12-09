@@ -41,6 +41,7 @@ var clockAllowed = map[string]string{
 	"app.go: sweepFiles":                  "a background loop of the app: it has no request, so no instant to take",
 	"cli.go: limits":                      "the write deadline of the connection: a duration of the socket, bound to no record",
 	"flow_driver.go: now":                 "the clock of the waits of the flow driver: it has no request, and a test moves it",
+	"flow_driver.go: wall":                "the real clock of a run's waits and steps: it has no request, and a schedule test must not move it",
 	"flow_driver.go: later":               "the instant a delivery is tried again, a poll from the real clock: it has no request",
 	"startprobe.go: openResources":        "the probe at start has no request: one instant for the whole probe",
 
