@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -843,12 +844,43 @@ func TestEveryInnerWriteHasItsEventWithTheRequestOfTheOuter(t *testing.T) {
 	if c, _, _ := saleCall(t, "POST", ts.URL+"/vouchers/"+idOf(t, b)+"/submit", tag, ""); c != 422 {
 		t.Fatalf("a refused submit: %d", c)
 	}
-	es := s.ops(t, "create", "patch", "create", "create", "create")
-	if es[1].RequestID == "" || es[2].RequestID != es[1].RequestID || es[3].RequestID != es[1].RequestID || es[4].RequestID == es[1].RequestID {
-		t.Errorf("request ids %q %q %q %q", es[1].RequestID, es[2].RequestID, es[3].RequestID, es[4].RequestID)
+	// PostgreSQL delivers the events of one due instant in no set order: find them by content.
+	var es []Event
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		s.mu.Lock()
+		es = append([]Event(nil), s.events...)
+		s.mu.Unlock()
+		if len(es) == 5 {
+			break
+		}
 	}
-	if es[2].Resource != "voucher_line" || es[3].Resource != "voucher_line" {
-		t.Errorf("resources %q %q", es[2].Resource, es[3].Resource)
+	if len(es) != 5 {
+		t.Fatalf("%d events, want 5", len(es))
+	}
+	var patch Event
+	var lines, vouchers []Event
+	for _, e := range es {
+		switch {
+		case e.Op == "patch":
+			patch = e
+		case e.Resource == "voucher_line":
+			lines = append(lines, e)
+		default:
+			vouchers = append(vouchers, e)
+		}
+	}
+	if patch.RequestID == "" || len(lines) != 2 || len(vouchers) != 2 {
+		t.Fatalf("a patch %q, %d lines, %d vouchers, want a patch with a request id, 2 and 2", patch.RequestID, len(lines), len(vouchers))
+	}
+	for _, l := range lines {
+		if l.Op != "create" || l.RequestID != patch.RequestID {
+			t.Errorf("line %s %q, want a create with the request id %q of the submit", l.Op, l.RequestID, patch.RequestID)
+		}
+	}
+	for _, v := range vouchers {
+		if v.Op != "create" || v.RequestID == patch.RequestID {
+			t.Errorf("voucher %s %q, want a create of its own request", v.Op, v.RequestID)
+		}
 	}
 }
 
