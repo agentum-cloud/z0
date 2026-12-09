@@ -290,7 +290,7 @@ func TestAKeyMadeAtTheStampIsRefusedAndPruned(t *testing.T) {
 
 // With the normal deadline the reset ends every key of the user, more than one Do ends, before it answers.
 func TestAResetEndsMoreKeysThanOneDo(t *testing.T) {
-	t.Parallel()
+	// not parallel: it holds the reset to the normal deadline, which the other tests of the package would eat into
 	c := newCreds(t, 1197, nil)
 	if code, body := c.reset(t, "a brand new password"); code != 200 {
 		t.Fatalf("the reset: %d %v", code, body)
