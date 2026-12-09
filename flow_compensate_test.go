@@ -311,7 +311,7 @@ func TestCompensateResumesAnUndoingIncident(t *testing.T) {
 			t.Fatalf("the run is not an undoing incident with no plan: %v", was)
 		}
 		code, m := w.call("POST", "/flow_runs/"+run+"/retry", "", "If-Match", w.etag("/flow_runs/"+run))
-		if code != 400 || !strings.Contains(toJSON(m), "compensating") {
+		if code != 422 || !strings.Contains(toJSON(m["errors"]), `"code":"compensating"`) { // the Hook's refusal, as of a planned run
 			t.Fatalf("retry of an undoing incident: %d %v", code, m)
 		}
 		code, m = w.call("POST", "/flow_runs/"+run+"/compensate", "", "If-Match", w.etag("/flow_runs/"+run))
