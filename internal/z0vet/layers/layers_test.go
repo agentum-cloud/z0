@@ -17,5 +17,5 @@ func TestLayers(t *testing.T) {
 		t.Fatal(err)
 	}
 	analysistest.Run(t, analysistest.TestData(), layers.Analyzer,
-		"m", "m/internal/model", "m/internal/rest", "m/internal/memstore", "m/internal/postgres", "m/internal/engine", "m/internal/unlisted", "m/contrib/c")
+		"m", "m/internal/model", "m/internal/rest", "m/internal/postgres", "m/internal/engine", "m/internal/unlisted", "m/contrib/c")
 }

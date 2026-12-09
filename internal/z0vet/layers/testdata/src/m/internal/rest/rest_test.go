@@ -1,5 +1,5 @@
 package rest
 
-import "m/internal/memstore" // a test file may import a leaf of a lower layer
+import "m/internal/postgres" // a test file may import a leaf of a lower layer
 
-var _ = memstore.X
+var _ = postgres.X

@@ -88,22 +88,21 @@ func TestAnImportThatGoesUpOrSidewaysIsFound(t *testing.T) {
 	mod := "example.com/m"
 	pkgs := []listedPkg{
 		{ImportPath: mod + "/internal/model", Module: struct{ Path string }{mod}, Imports: []string{"fmt", mod + "/internal/rest"}},
-		{ImportPath: mod + "/internal/rest", Module: struct{ Path string }{mod}, Imports: []string{mod + "/internal/model", mod + "/internal/postgres"}, TestImports: []string{mod + "/internal/explorer", mod + "/internal/memstore"}},
+		{ImportPath: mod + "/internal/rest", Module: struct{ Path string }{mod}, Imports: []string{mod + "/internal/model", mod + "/internal/postgres"}, TestImports: []string{mod + "/internal/explorer", mod + "/internal/postgres"}},
 		// production code never imports internal/testdb: not the root, not any other package; its own leaves and apptest may
 		{ImportPath: mod, Module: struct{ Path string }{mod}, Imports: []string{mod + "/internal/rest", mod + "/other", mod + "/internal/testdb"}, TestImports: []string{mod + "/internal/testdb"}, XTestImports: []string{mod}},
 		{ImportPath: mod + "/internal/storetest", Module: struct{ Path string }{mod}, Imports: []string{mod + "/internal/testdb"}},
 		{ImportPath: mod + "/internal/testdb", Module: struct{ Path string }{mod}, Imports: []string{mod + "/internal/postgres", mod + "/internal/migrate"}},
 		{ImportPath: mod + "/internal/decision/apptest", Module: struct{ Path string }{mod}, Imports: []string{mod + "/internal/testdb"}},
-		// a test file may import the shared suite of the stores from any layer; the package itself may not
-		{ImportPath: mod + "/internal/memstore", Module: struct{ Path string }{mod}, Imports: []string{mod + "/internal/storetest"}, XTestImports: []string{mod + "/internal/storetest"}},
-		// the tests of internal/postgres may import internal/migrate (for its DDL) but not the root; the root it may not
-		{ImportPath: mod + "/internal/postgres", Module: struct{ Path string }{mod}, XTestImports: []string{mod + "/internal/migrate", mod}},
+		// a test file may import the shared suite of the stores from any layer; the package itself may not; the tests of internal/postgres
+		// may import internal/migrate (for its DDL) but not the root
+		{ImportPath: mod + "/internal/postgres", Module: struct{ Path string }{mod}, Imports: []string{mod + "/internal/storetest"}, XTestImports: []string{mod + "/internal/storetest", mod + "/internal/migrate", mod}},
 		{ImportPath: mod + "/internal/engine", Module: struct{ Path string }{mod}, TestImports: []string{mod + "/internal/storetest"}},
 		// a package that is not in the table is a failure, not a skip
 		{ImportPath: mod + "/internal/unlisted", Module: struct{ Path string }{mod}},
 	}
 	got := strings.Join(checkImports(pkgs), "\n")
-	want := "package . imports internal/testdb, a leaf: only the root package may import it\npackage internal/memstore (layer 2) imports internal/storetest (layer 4)\npackage internal/model (layer 0) imports internal/rest (layer 3)\npackage internal/postgres (layer 2) imports . (layer 5)\npackage internal/rest (layer 3) imports internal/explorer (layer 3)\npackage internal/rest imports internal/postgres, a leaf: only the root package may import it\npackage internal/storetest imports internal/testdb, a leaf: only the root package may import it\npackage internal/unlisted is not in the layer table: add it to Layer in internal/layerrule/layerrule.go"
+	want := "package . imports internal/testdb, a leaf: only the root package may import it\npackage internal/model (layer 0) imports internal/rest (layer 3)\npackage internal/postgres (layer 2) imports . (layer 5)\npackage internal/postgres (layer 2) imports internal/storetest (layer 4)\npackage internal/rest (layer 3) imports internal/explorer (layer 3)\npackage internal/rest imports internal/postgres, a leaf: only the root package may import it\npackage internal/storetest imports internal/testdb, a leaf: only the root package may import it\npackage internal/unlisted is not in the layer table: add it to Layer in internal/layerrule/layerrule.go"
 	if got != want {
 		t.Fatalf("got\n%s\nwant\n%s", got, want)
 	}

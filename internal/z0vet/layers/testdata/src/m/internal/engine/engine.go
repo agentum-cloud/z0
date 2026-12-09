@@ -1,5 +1,5 @@
 package engine
 
-import "m/internal/memstore" // want `package internal/engine imports internal/memstore, a leaf: only the root package may import it` `package internal/engine \(layer 1\) imports internal/memstore \(layer 2\)`
+import "m/internal/postgres" // want `package internal/engine imports internal/postgres, a leaf: only the root package may import it` `package internal/engine \(layer 1\) imports internal/postgres \(layer 2\)`
 
-var _ = memstore.X
+var _ = postgres.X
