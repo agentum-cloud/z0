@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0/internal/model"
-	"github.com/jackc/pgx/v5"
 )
 
 // The value a handler or a verifier panics with may hold what the app holds (a token, a record): it reaches an error, a row and a log by its
@@ -31,15 +30,11 @@ func TestAHandlerPanicNamesTheTypeNotTheValue(t *testing.T) {
 
 // The same panic, with PostgreSQL: the row of the outbox a handler fails on holds the type of the value in last_error, never the value.
 func TestAHandlerPanicIsStoredAsItsTypeInLastError(t *testing.T) {
-	boom := Handler{Name: "boom", Attempts: 1, Resources: []string{"beacon"}, Func: func(context.Context, http.Handler, Event) error { panic(panicSecret) }}
-	a, pool, _ := wroteApp(t, WithHandler(boom))
-	ctx := a.carry(t.Context())
-	id := model.NewID()
-	if err := inTx(t, pool, true, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, putBeacon, id, "a"); err != nil {
-			return err
-		}
-		return Wrote(ctx, tx, Request{Resource: "beacon", Op: OpCreate, New: map[string]any{"id": id}})
+	boom := Handler{Name: "boom", Attempts: 1, Resources: []string{"do_note"}, Func: func(context.Context, http.Handler, Event) error { panic(panicSecret) }}
+	a, pool := doApp(t, WithHandler(boom))
+	if err := Do(a.carry(t.Context()), As(ann), func(tx Tx) error {
+		_, err := tx.Create("do_note", map[string]any{"body": "a"})
+		return err
 	}); err != nil {
 		t.Fatal(err)
 	}

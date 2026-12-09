@@ -18,6 +18,11 @@ type inserter interface {
 	InsertIfAbsent(resource string, rec model.Record, key model.UniqueIndex) (stored model.Record, made bool, err error)
 }
 
+// batcher is a Tx that writes all the rows of one write with one statement (the PostgreSQL one).
+type batcher interface {
+	EnqueueAll(ms []model.Message) error
+}
+
 type absentKey struct{}
 
 // absentRun is one create-if-absent in flight: the unique key it names, and what commit leaves of it.
@@ -91,7 +96,7 @@ func commitAbsent(ctx context.Context, tx model.Tx, r model.Resource, rec model.
 	if made {
 		rec = stored
 	}
-	ms, err := messages(ctx, tx, r, model.OpCreate, derived(ctx, r, nil, rec), nil, rec, by, request(ctx, r, model.OpCreate), false)
+	ms, err := messages(ctx, tx, r, model.OpCreate, derived(ctx, r, nil, rec), nil, rec, by, request(ctx, r, model.OpCreate))
 	if err != nil {
 		return err
 	}

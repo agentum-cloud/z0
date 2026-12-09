@@ -11,12 +11,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/agentum-cloud/z0/internal/engine"
 	fl "github.com/agentum-cloud/z0/internal/flow"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/outbox"
-	"github.com/agentum-cloud/z0/internal/postgres"
-	"github.com/jackc/pgx/v5"
 )
 
 // Event is what a write did, handed to the handler of [WithHandler]. It holds ids and metadata, never the record's data: the
@@ -36,63 +33,6 @@ import (
 type Event = model.Event
 
 type appKey struct{}
-
-// Wrote leaves the outbox rows of a write that a module made with its own SQL on a resource's table, in tx, the transaction of that write, so
-// that the handlers of the app hear it as they hear a write of core (Experimental, PostgreSQL only). It does for tx what core does after the
-// row of its own write: it runs the Match of each handler of req.Resource and inserts the rows of the ones that select the write, with one
-// statement, which is issued whatever the Matches answer (so the time a write takes tells nothing of them) and is the only one. The rows are
-// seen after tx commits and are gone when it rolls back; a module that retries tx (a 40001) calls Wrote again inside the retried function.
-//
-// ctx is the context of a request of the app, or one derived from it (a handler's, a public path's): any other is an error, and so is a
-// resource the app does not have, an Op that is not a write (OpCreate, OpUpdate, OpPatch, OpDelete, OpRestore), a record that tx does not
-// hold, and an Old whose id or version is not that of the record before the write (the version of New, less one; a create has no Old). An
-// app with no handler for the resource gets nil and nothing is written.
-//
-// The module names the Resource, the Op, the record (the id in Old, or in New for a create) and Old (the record before, as the store returns
-// a record), and the Actor when ctx has none (then it is a person: a signup). Core takes everything else itself: New is read from tx by id,
-// whatever req.New holds; Old keeps the declared and system fields only; the request id, the actor of ctx, Via, Kind, Internal, Handler, Move
-// and At (the row's updated_at, its deleted_at for a delete) are core's, and Outer, Writers and IncludeDeleted are empty. Match is
-// handed the request as for a write of core (docs/outbox.md). A handler whose Match panics (or answers a tag that cannot be kept) gets no row,
-// is logged once as for core, and does not fail Wrote; the other handlers keep theirs.
-func Wrote(ctx context.Context, tx pgx.Tx, req Request) error {
-	r, wtx, err := wroteOf(ctx, tx, req, "Wrote")
-	if err != nil {
-		return err
-	}
-	return engine.Wrote(ctx, wtx, r, req)
-}
-
-// PadWrote is Wrote for a write that is not made, so that a module can answer the same, to the statement, whether it wrote or not
-// (Experimental, PostgreSQL only): a sign-up of a taken address calls it with the request it gives Wrote for a new one. It reads the record of
-// a made-up id, runs the Match of each handler of req.Resource on a record made of req.New (a new id, version 1, the instant of the request)
-// exactly as Wrote does, so what a Match reads it reads here too, and issues the statement of the rows with none: nothing is written, nothing
-// is left in the outbox. A handler whose Match panics is logged once, as for Wrote. The errors of Wrote are its errors too, and only a create
-// (OpCreate) is padded.
-func PadWrote(ctx context.Context, tx pgx.Tx, req Request) error {
-	r, wtx, err := wroteOf(ctx, tx, req, "PadWrote")
-	if err != nil {
-		return err
-	}
-	return engine.PadWrote(ctx, wtx, r, req)
-}
-
-// wroteOf is what Wrote and PadWrote share: the resource of req and tx as the store's, or the error of the call named who.
-func wroteOf(ctx context.Context, tx pgx.Tx, req Request, who string) (model.Resource, model.Tx, error) {
-	a, _ := ctx.Value(appKey{}).(*App)
-	if a == nil || model.IsQuestion(ctx) {
-		return model.Resource{}, nil, fmt.Errorf("z0.%s: the context is not one of a request of an app (a module's own write needs the context its handler was given)", who)
-	}
-	r, ok := a.peers[req.Resource]
-	if !ok {
-		return model.Resource{}, nil, fmt.Errorf("z0.%s: the app has no resource %q", who, req.Resource)
-	}
-	st, ok := a.store.(*postgres.Store)
-	if !ok {
-		return model.Resource{}, nil, fmt.Errorf("z0.%s: the app does not run on PostgreSQL", who)
-	}
-	r.Peers = a.peers // the Reader a Match gets (the flow engine's reads of versions and waits) names every resource of the app
-	return r, st.Wrap(ctx, tx), nil
-}
 
 // callHandler calls h; a panic is its error, so a handler that panics does not keep the next ones from running.
 func callHandler(ctx context.Context, h Handler, api http.Handler, e Event) (err error) {

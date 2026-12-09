@@ -163,12 +163,6 @@ type pgTx struct {
 	write bool
 }
 
-// Wrap is the model.Tx of tx, a transaction of the caller's own on the database of s, which z0.Wrote writes the outbox rows through. The
-// caller begins, retries and ends it.
-func (s *Store) Wrap(ctx context.Context, tx pgx.Tx) model.Tx {
-	return &pgTx{ctx: ctx, s: s, q: tx, write: true}
-}
-
 // Do runs fn in a SERIALIZABLE transaction, again from the start when PostgreSQL
 // cannot serialize it (40001, 40P01, while RetryBudget lasts) and once when a
 // unique index says no (23505, 23P01), so a writer that lost a race to the same

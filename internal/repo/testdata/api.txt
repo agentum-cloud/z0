@@ -415,8 +415,6 @@ func Operations(schemas []Interface) ([]Operation, error)
 
 type Option func(*config)
 
-func PadWrote(ctx context.Context, tx pgx.Tx, req Request) error
-
 func ParseCondition(data []byte) (Condition, error)
 
 func ParseInputs(data []byte) ([]Input, error)
@@ -656,5 +654,3 @@ type Writer interface {
 }
 
 func WriterFrom(ctx context.Context) Writer
-
-func Wrote(ctx context.Context, tx pgx.Tx, req Request) error
