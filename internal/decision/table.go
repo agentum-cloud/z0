@@ -90,7 +90,7 @@ func readRow(f *faults, v condition.JSON, ptr string, keys map[string]bool, fiel
 	if tv, p, ok := o.get("then"); !ok {
 		f.add(p, FaultRequired, `"then" is required`)
 	} else if to := object(f, tv, p); to != nil {
-		r.Then.Effect = to.enum("effect", true, allow, deny)
+		r.Then.Effect = to.enum("effect", allow, deny)
 		r.Then.Fields, r.Then.HasFields = to.strs("fields", false, 64, 63)
 		if r.Then.HasFields {
 			_, fp, _ := to.get("fields")

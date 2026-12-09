@@ -94,16 +94,16 @@ func CheckDecisionTable(cat App, resource string, data []byte) (DecisionTable, e
 			return t, f.err()
 		}
 		t.Resource = resource
-		t.Hit = o.enum("hit", true, hitPriority)
+		t.Hit = o.enum("hit", hitPriority)
 	} else {
-		t.Hit = o.enum("hit", true, hitFirst, hitPriority)
+		t.Hit = o.enum("hit", hitFirst, hitPriority)
 	}
 	readDecisionInputs(&f, o, &t, perm)
 	if perm {
 		t.FieldsOutput = readOutputs(&f, o)
 		if dv, p, ok := o.get("default"); ok {
 			if d := object(&f, dv, p); d != nil {
-				d.enum("effect", true, deny)
+				d.enum("effect", deny)
 				d.done()
 			}
 		}
@@ -169,7 +169,7 @@ func readDecisionInputs(f *faults, o *obj, t *DecisionTable, perm bool) {
 		}
 		eo := object(f, e, fmt.Sprintf("%s/%d", p, i))
 		name := eo.str("name", true, 1, 63)
-		typ := eo.enum("type", true, "int", "decimal", "string", "bool")
+		typ := eo.enum("type", "int", "decimal", "string", "bool")
 		eo.done()
 		if perm {
 			f.add(eo.ptr, FaultBadValue, "a permission table takes no input from the caller: a request has none to give")
@@ -212,7 +212,7 @@ func readValueOutputs(f *faults, o *obj, t *DecisionTable) {
 		if values, has := eo.strs("values", false, 64, 63); has {
 			out.Type, out.Values = "string", values
 		} else {
-			out.Type = eo.enum("type", true, "int", "decimal", "string", "bool")
+			out.Type = eo.enum("type", "int", "decimal", "string", "bool")
 		}
 		eo.done()
 		t.Outputs = append(t.Outputs, out)

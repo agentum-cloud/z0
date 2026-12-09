@@ -432,7 +432,7 @@ func (c config) check(rs []model.Resource) error {
 			}
 			return nil
 		},
-		func() error { return c.anonErr(rs) },
+		c.anonErr,
 		func() error { return c.publicFault(rs) },
 		func() error { return c.pagesFault(rs) },
 		func() error { return c.docsFault(rs) },

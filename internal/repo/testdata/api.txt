@@ -164,8 +164,6 @@ func (e Event) Type() string
 
 func (*Event) UnmarshalJSON([]byte) error
 
-func ExistsSlot(resource string) string
-
 type Field interface {
 	Info() FieldInfo
 	// contains filtered or unexported methods
@@ -470,6 +468,8 @@ type Request struct {
 }
 
 func ResourceName(s Interface) string
+
+func ResourceSlot(resource string) string
 
 type Result string
 

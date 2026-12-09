@@ -98,7 +98,7 @@ const (
 )
 
 // anonErr is the declaration error of WithAnonymous, nil when it was not given or is right.
-func (c config) anonErr(rs []model.Resource) error {
+func (c config) anonErr() error {
 	switch {
 	case !c.anon:
 		return nil

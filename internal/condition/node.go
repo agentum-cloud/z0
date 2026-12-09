@@ -141,8 +141,7 @@ func ParseAtom(data []byte) (Atom, error) {
 		f.add(FaultWrongType, "an atom is an object, not %s", doc.Kind)
 		return Atom{}, f.err()
 	}
-	a, _ := (&builder{f: &f}).atom(doc.Members)
-	return a, f.err()
+	return (&builder{f: &f}).atom(doc.Members), f.err()
 }
 
 type builder struct {
@@ -199,7 +198,7 @@ func (b *builder) node(v JSON, depth int) Node {
 	} else {
 		n.Field = b.tested(*field)
 	}
-	n.Atom, _ = b.atom(rest)
+	n.Atom = b.atom(rest)
 	return n
 }
 
@@ -296,15 +295,15 @@ func (b *builder) group(h Member, depth int) Node {
 }
 
 // atom builds an operator and its value or values from members, which are the operator's alone (a node has read its field). Every
-// fault goes to the faults at the path in force, so a node and a table cell report the same codes. ok is false when it holds no atom.
-func (b *builder) atom(mem []Member) (a Atom, ok bool) {
+// fault goes to the faults at the path in force, so a node and a table cell report the same codes.
+func (b *builder) atom(mem []Member) (a Atom) {
 	var op *Member
 	for i, m := range mem {
 		switch {
 		case isOpName(m.Name):
 			if op != nil {
 				b.f.add(FaultTwoOperators, "an atom has one operator, not %d", countOps(mem))
-				return Atom{}, false
+				return Atom{}
 			}
 			op = &mem[i]
 		case isNot(m.Name):
@@ -315,7 +314,7 @@ func (b *builder) atom(mem []Member) (a Atom, ok bool) {
 	}
 	if op == nil {
 		b.f.add(FaultMissingOp, "an atom has one of %s", opNames)
-		return Atom{}, false
+		return Atom{}
 	}
 	a.Op = model.Cmp(op.Name)
 	b.f.push(op.Name)
@@ -326,7 +325,7 @@ func (b *builder) atom(mem []Member) (a Atom, ok bool) {
 		} else {
 			a.Vals = []Value{b.value(op.Value)}
 		}
-		return a, true
+		return a
 	}
 	if op.Value.Kind == ObjectValue && len(op.Value.Members) == 1 && op.Value.Members[0].Name == "ref" {
 		switch v := b.ref(op.Value.Members[0].Value); {
@@ -337,11 +336,11 @@ func (b *builder) atom(mem []Member) (a Atom, ok bool) {
 			v.List = true
 			a.Vals = []Value{v}
 		}
-		return a, true
+		return a
 	}
 	if op.Value.Kind != ArrayValue {
 		b.f.add(FaultWrongType, "%s takes a list, not %s", a.Op, op.Value.Kind)
-		return a, true
+		return a
 	}
 	switch n := len(op.Value.Elems); {
 	case n == 0:
@@ -355,7 +354,7 @@ func (b *builder) atom(mem []Member) (a Atom, ok bool) {
 			b.f.pop()
 		}
 	}
-	return a, true
+	return a
 }
 
 func countOps(mem []Member) (n int) {

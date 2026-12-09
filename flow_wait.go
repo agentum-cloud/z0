@@ -74,7 +74,7 @@ func (r *flowRunner) pollEvery() time.Duration {
 
 // nextLook is when the run's own row looks at a wait again: min(deadline, now + P), never now (the database's clock may be behind this one).
 func (r *flowRunner) nextLook(w map[string]any) time.Time {
-	now := flowNow()
+	now := r.e.now()
 	at := now.Add(r.pollEvery())
 	if d, err := time.Parse(time.RFC3339Nano, flowStr(w, "deadline")); err == nil && d.Before(at) {
 		at = d
@@ -169,7 +169,7 @@ func (r *flowRunner) register(tag string, s fl.Step, rd fl.Reading, try int) (bo
 	}
 	body := map[string]any{
 		"flow_run_id": r.id, "node": s.ID, "try": try, "resource": s.Wait.Resource, "target_id": target, "until": s.Wait.UntilRaw,
-		"deadline": flowNow().UTC().Format(time.RFC3339), "deadline_kind": fl.DeadlineDuration, // the Hook writes both from its own clock and the definition
+		"deadline": r.e.now().UTC().Format(time.RFC3339), "deadline_kind": fl.DeadlineDuration, // the Hook writes both from its own clock and the definition
 	}
 	code, m, _ := r.do(r.ctx, "POST", "/flow_waits", body)
 	switch code {

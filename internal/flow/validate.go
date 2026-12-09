@@ -376,14 +376,11 @@ func (v *checker) condFaults(at string, err error, flat bool) {
 	}
 }
 
-// decl is what a condition at this point may read: the slots, and the record of the resource when subject names one.
-func (v *checker) decl(subject string) map[string][]condition.Field {
+// decl is what a condition at this point may read: the slots (a caller adds the record it judges).
+func (v *checker) decl() map[string][]condition.Field {
 	d := make(map[string][]condition.Field, len(v.slots)+1)
 	for k, f := range v.slots {
 		d[k] = f
-	}
-	if subject != "" {
-		d[condition.Subject] = v.c.fieldsOf(subject)
 	}
 	return d
 }
@@ -402,7 +399,7 @@ func (v *checker) step(i int, x any) {
 		v.fail(at+"/stepId", faultDuplicateName, "a stepId appears once")
 	}
 	if w, has := o["when"]; has {
-		v.cond(at+"/when", w, v.decl(""))
+		v.cond(at+"/when", w, v.decl())
 	}
 	_, delay := o["delay"]
 	_, wait := o["wait"]
@@ -434,7 +431,7 @@ func (v *checker) step(i int, x any) {
 		v.slots["steps."+id] = out
 	}
 	if e, has := o["end"]; has {
-		v.cond(at+"/end", e, v.decl(""))
+		v.cond(at+"/end", e, v.decl())
 	}
 	if c, has := o["compensate"]; has && call {
 		if co, ok := v.object(at+"/compensate", c, "operationId", "parameters", "requestBody"); ok {
@@ -601,7 +598,7 @@ func (v *checker) inputs(at string, x any) {
 		b, _ := json.Marshal(map[string]any{"field": s, "ne": nil})
 		n, err := condition.ParseNode(b)
 		if err == nil {
-			err = n.Check(v.decl(""))
+			err = n.Check(v.decl())
 		}
 		v.condFaults(p, err, true)
 	}
@@ -624,7 +621,7 @@ func (v *checker) value(at string, val any, r model.Resource, field string) {
 		v.fail(at, faultSchema, "allowed: a string, a number, a boolean or a reference")
 		return
 	}
-	d := v.decl("")
+	d := v.decl()
 	d[condition.Subject] = v.c.fieldsOf(r.Name)
 	b, _ := json.Marshal(map[string]any{"field": field, "eq": val})
 	n, err := condition.ParseNode(b)
@@ -744,7 +741,7 @@ func (v *checker) deadline(at string, x any) {
 	b, _ := json.Marshal(map[string]any{"field": s, "ne": nil})
 	n, err := condition.ParseNode(b)
 	if err == nil {
-		err = n.Check(v.decl(""))
+		err = n.Check(v.decl())
 	}
 	if err != nil {
 		v.condFaults(at, err, true)

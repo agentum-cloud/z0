@@ -324,7 +324,7 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 	}
 	req := request(ctx, r, op)
 	req.Old = old
-	hide := func(err error) (model.Record, model.Record, bool, error) { // the answer to a refusal of this record
+	hide := func(err error) error { // the answer to a refusal of this record: the error of target, nil for a record that is not found
 		_, can, gerr := get(ctx, tx, r, id, !model.IsLive(old)) // what a GET of this record would return
 		if _, refused := errors.AsType[*model.Refusal](gerr); refused {
 			gerr = nil
@@ -337,30 +337,30 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 				}
 				slog.ErrorContext(ctx, "z0: policy error", "resource", ref.Resource, "op", op, "error", cause)
 			}
-			return nil, nil, false, gerr
+			return gerr
 		}
-		return nil, nil, false, err
+		return err
 	}
 	// fault is hide for what the record or the hook caused (a refusal, a hook's scope refusal, an invalid record) and nothing else: any other error is the
 	// database's (a 40001 the Reader of the hook met), and the transaction it aborted could not answer hide's get, which would put
 	// 25P02 in its place and make the write unretryable.
-	fault := func(err error) (model.Record, model.Record, bool, error) {
+	fault := func(err error) error {
 		_, refused := errors.AsType[*HookRefusal](err)
 		_, denied := errors.AsType[*model.Refusal](err) // a hook that asks for scopes with z0.InsufficientScope
 		if _, invalid := errors.AsType[*Invalid](err); !refused && !denied && !invalid {
-			return nil, nil, false, err
+			return err
 		}
 		return hide(err)
 	}
 	if mk == nil && (op != model.OpRestore || !model.IsLive(old)) { // a delete, and a restore that changes something: the hook may refuse
 		if err := refuseHook(ctx, tx, r, req, old); err != nil {
-			return fault(err)
+			return nil, nil, false, fault(err)
 		}
 	}
 	held := false
 	if mk != nil {
 		if rec, err = mk(old); err != nil {
-			return fault(err)
+			return nil, nil, false, fault(err)
 		}
 		req.Move = derived(ctx, r, old, rec) // the hook sees the move the write makes, the route's or the edge a raw patch makes
 		made := rec
@@ -368,28 +368,28 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 		case errors.Is(err, errAsTheRule): // the rule is asked of the record as the hook got it, and the write is refused whatever it says (as OpCreate's)
 			held, rec = true, made
 		case err != nil:
-			return fault(err)
+			return nil, nil, false, fault(err)
 		}
 		if !held && activating(ctx, r, old) { // the Hook of the activate leaves the record the move makes, or it is refused
 			if err := checkActivated(r, old, rec); err != nil {
-				return fault(err)
+				return nil, nil, false, fault(err)
 			}
 		}
 		keepDigest(r, old, rec) // the engine alone makes the digest and the hint: whatever the hook left in them goes
 		if err := checkImmutable(r, old, rec); err != nil && !held {
-			return fault(err)
+			return nil, nil, false, fault(err)
 		}
 		req.Move = derived(ctx, r, old, rec) // after the hook, so the rule sees the move of the record the hook left
 	}
 	in, err := admits(ctx, rd, r, req, old, rec)
 	if _, refused := errors.AsType[*model.Refusal](err); refused {
-		return hide(err)
+		return nil, nil, false, hide(err)
 	}
 	if err != nil || !in {
 		return nil, nil, false, err
 	}
 	if held { // the rule allows what the hook refused as the rule does: a plain refusal, the 404 where the actor cannot get the record
-		return hide(&model.Refusal{Resource: r.Name})
+		return nil, nil, false, hide(&model.Refusal{Resource: r.Name})
 	}
 	return old, rec, true, nil
 }

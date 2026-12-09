@@ -194,7 +194,7 @@ func callHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Requ
 			return &HookRefusal{Msg: model.CapText(err.Error(), model.MaxFieldDetail), Stale: true}
 		}
 		if fes := model.FieldErrors(err); len(fes) > 0 {
-			return fieldRefusal(ctx, r, req, rec, err, fes)
+			return fieldRefusal(ctx, r, req, rec, fes)
 		}
 		return &HookRefusal{Msg: model.CapText(err.Error(), model.MaxFieldDetail)}
 	}
@@ -204,7 +204,7 @@ func callHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Requ
 // fieldRefusal is the refusal of a hook that returned z0.FieldError values: a *HookRefusal that lists them (at most MaxFaults). A
 // pointer that is empty or does not resolve in rec is the hook's bug, never a client's: it is logged and the answer is a plain error
 // (a 500), so no answer names no member.
-func fieldRefusal(ctx context.Context, r model.Resource, req model.Request, rec model.Record, err error, fes []model.FieldError) error {
+func fieldRefusal(ctx context.Context, r model.Resource, req model.Request, rec model.Record, fes []model.FieldError) error {
 	for _, fe := range fes {
 		if !model.ResolvePointer(rec, fe.Field) {
 			slog.ErrorContext(ctx, "z0: the hook returned a FieldError whose pointer does not resolve in the record", "resource", r.Name, "op", req.Op, "pointer", fe.Field)

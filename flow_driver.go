@@ -57,8 +57,6 @@ var (
 	// flowKeyWindow is how long the receiving app remembers an Idempotency-Key (24 hours) less a margin: a step is sent again only inside it,
 	// counted from the instant the step was made. A test can end it.
 	flowKeyWindow = tunable{def: 23 * time.Hour}
-	// flowNow is the clock of the waits of the driver; a test moves it. The database's clock still ends a delay (the Hook of a step).
-	flowNow = time.Now
 	// flowStopped is true only in a test that writes the rows of a run itself: the handler drives nothing.
 	flowStopped atomic.Bool
 )
@@ -78,12 +76,12 @@ type flowEngine struct {
 	clock atomic.Pointer[func() time.Time]
 }
 
-// now is the instant a schedule is due by: the real clock, or the test's.
+// now is the instant the waits and the schedules of the driver are due by: the real clock, or the test's. The database's clock still ends a delay (the Hook of a step).
 func (e *flowEngine) now() time.Time {
 	if f := e.clock.Load(); f != nil {
 		return (*f)()
 	}
-	return flowNow()
+	return time.Now()
 }
 
 // handler is the one outbox handler of the engine: a run is driven from the event of its creation.
@@ -295,7 +293,7 @@ type flowRunner struct {
 
 func flowStr(m map[string]any, k string) string { s, _ := m[k].(string); return s }
 
-func later() error { return RetryAt(flowNow().Add(flowPoll.Get())) }
+func later() error { return RetryAt(time.Now().Add(flowPoll.Get())) }
 
 // do is one call through api: the status, the answer and its ETag.
 func (r *flowRunner) do(ctx context.Context, method, path string, body any, hdr ...string) (int, map[string]any, string) {
@@ -394,7 +392,7 @@ func (r *flowRunner) stuck() error {
 func (r *flowRunner) drive() error {
 	for range 1000 {
 		if r.ctx.Err() != nil {
-			return RetryAt(flowNow())
+			return RetryAt(r.e.now())
 		}
 		run, tag, ok := r.get("/flow_runs/" + r.id)
 		if !ok {
@@ -430,7 +428,7 @@ func (r *flowRunner) drive() error {
 			return err
 		}
 	}
-	return RetryAt(flowNow())
+	return RetryAt(r.e.now())
 }
 
 // settle moves the run to status, with the version of the run it read: a run a person moved meanwhile is read again.
@@ -441,7 +439,7 @@ func (r *flowRunner) settle(tag, status string) error {
 	case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), "ended"): // a run that is over does not change: another runner or a stop was first
 		return nil
 	case code == 412:
-		return RetryAt(flowNow())
+		return RetryAt(r.e.now())
 	case code >= 400 && code < 500 && code != 429 && code != 408:
 		return fmt.Errorf("flow: the run %s cannot be moved to %s: %d", r.id, status, code)
 	}
@@ -495,7 +493,7 @@ func (r *flowRunner) advance(run map[string]any, tag string, def any, steps []fl
 			if s.End == nil {
 				continue
 			}
-			switch t, err := fl.Judge(s.End, flowNow(), r.e.ops.Slots(def, steps, rd)); {
+			switch t, err := fl.Judge(s.End, r.e.now(), r.e.ops.Slots(def, steps, rd)); {
 			case err != nil || t == model.TriUnknown:
 				return false, r.incident(tag, fl.WhyEnd, s.ID)
 			case t == model.TriTrue:
@@ -515,7 +513,7 @@ func (r *flowRunner) advance(run map[string]any, tag string, def any, steps []fl
 			row, retried = nil, true
 		}
 		if s.When != nil && row == nil && !retried { // a row that is there decides: it was made when `when` was TRUE, and is never judged again
-			switch t, err := fl.Judge(s.When, flowNow(), r.e.ops.Slots(def, steps, rd)); {
+			switch t, err := fl.Judge(s.When, r.e.now(), r.e.ops.Slots(def, steps, rd)); {
 			case err != nil || t == model.TriUnknown:
 				return false, r.incident(tag, fl.WhyWhen, s.ID)
 			case t == model.TriFalse:
@@ -574,7 +572,7 @@ func (r *flowRunner) delay(s fl.Step, row map[string]any, try int) (bool, error)
 		return r.makeRow(stepBody(r.id, s, try, ""))
 	}
 	made, _ := time.Parse(time.RFC3339Nano, flowStr(row, "created_at"))
-	if due := made.Add(s.Delay); flowNow().Before(due) {
+	if due := made.Add(s.Delay); r.e.now().Before(due) {
 		return false, RetryAt(due)
 	}
 	return r.answer(row, "completed", map[string]any{"ok": map[string]any{}}, made.Add(s.Delay))
@@ -655,7 +653,7 @@ func (r *flowRunner) call(run map[string]any, tag string, s fl.Step, row map[str
 	}
 	try = tryOf(row)
 	made, _ := time.Parse(time.RFC3339Nano, flowStr(row, "created_at"))
-	if flowNow().After(made.Add(flowKeyWindow.Get())) { // the receiving app no longer remembers the key: the answer is unknown, a person decides
+	if r.e.now().After(made.Add(flowKeyWindow.Get())) { // the receiving app no longer remembers the key: the answer is unknown, a person decides
 		if _, err := r.answer(row, "failed", map[string]any{"no": map[string]any{"code": fl.OutcomeUnknown}}, time.Time{}); err != nil {
 			return false, err
 		}

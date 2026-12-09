@@ -130,9 +130,9 @@ func (o *obj) str(name string, required bool, min, max int) string {
 	return v.Str
 }
 
-// enum reads a string that is one of values ("" when absent).
-func (o *obj) enum(name string, required bool, values ...string) string {
-	s := o.str(name, required, 0, 64)
+// enum reads a required string that is one of values.
+func (o *obj) enum(name string, values ...string) string {
+	s := o.str(name, true, 0, 64)
 	if s != "" && !slices.Contains(values, s) {
 		_, p, _ := o.get(name)
 		o.f.add(p, FaultBadValue, "%q is none of %s", s, strings.Join(values, ", "))
