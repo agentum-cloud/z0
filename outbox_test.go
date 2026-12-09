@@ -277,30 +277,6 @@ func TestMigrateDiffAndCheckKnowTheOutboxOnlyWithAHandler(t *testing.T) {
 	}
 }
 
-// A nil WithHandler is refused by New and by Run (exit 2), also beside a good one, never silently dropped.
-func TestWithHandlerNilIsRefused(t *testing.T) {
-	t.Parallel()
-	nop := func(context.Context, http.Handler, Event) error { return nil }
-	for name, opts := range map[string][]Option{
-		"nil":          {withHandler(th("h11", nil))},
-		"nil after ok": {withHandler(th("h12", nop)), withHandler(th("h13", nil))},
-	} {
-		if a, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), append([]Option{InMemory()}, opts...)...)...); err == nil || exitCode(err) != 2 {
-			if a != nil {
-				a.Close()
-			}
-			t.Errorf("%s: New: %v", name, err)
-		}
-		var o, e syncBuffer
-		ctx, stop := context.WithTimeout(context.Background(), 5*time.Second) // a Run that accepts the setup serves until then
-		code := run(ctx, nil, envOf("Z0_STORE", "memory"), nil, &o, &e, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), opts...)...)
-		stop()
-		if code != 2 || !strings.Contains(e.String(), "WithHandler") {
-			t.Errorf("%s: Run exits %d: %q", name, code, e.String())
-		}
-	}
-}
-
 // Event, Request and Principal are not comparable, so adding a slice or a map member to one is no Breaking change: a test that
 // fails if one becomes comparable (docs/outbox.md, docs/stability.md).
 func TestTheValueTypesOfTheAPIAreNotComparable(t *testing.T) {
@@ -547,13 +523,27 @@ func TestWithHandlerNameIsRefused(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "of handler 1 is required") {
 		t.Errorf("an empty Name: %v", err)
 	}
-	_, err = New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory(), withHandler(Handler{Name: "mail"}))...)
-	if err == nil || !strings.Contains(err.Error(), `"mail"`) {
-		t.Errorf("a nil Func names its handler: %v", err)
-	}
 	_, err = New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory(), withHandler(Handler{}))...)
 	if err == nil || !strings.Contains(err.Error(), "handler 1") {
-		t.Errorf("a nil Func without a Name names its position: %v", err)
+		t.Errorf("a Handler with no Name and no Func names its position: %v", err)
+	}
+}
+
+// A nil Func is no longer refused: it is a Func-less Handler, a mark with no outbox (TestAHandlerWithNoFuncHasNoOutbox), alone or beside a
+// good one. What it declares for an outbox is refused (TestAFunclessHandlerWithAnOutboxMemberIsRefused).
+func TestWithHandlerNilIsRefused(t *testing.T) {
+	t.Parallel()
+	nop := func(context.Context, http.Handler, Event) error { return nil }
+	for name, opts := range map[string][]Option{
+		"nil":          {withHandler(th("h11", nil))},
+		"nil after ok": {withHandler(th("h12", nop)), withHandler(th("h13", nil))},
+	} {
+		a, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), append([]Option{InMemory()}, opts...)...)...)
+		if err != nil {
+			t.Errorf("%s: New: %v", name, err)
+			continue
+		}
+		a.Close()
 	}
 }
 

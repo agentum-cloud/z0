@@ -18,7 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// z0.WithModule, AsModule, App.Context, WithStart and the Writer of a delete's Hook.
+// z0.WithHandler, AsHandler, App.Context, WithStart and the Writer of a delete's Hook.
 
 // ModNote and ModLine: a note whose body is "line" has its Hook write a line. ModBox: its delete's Hook deletes the line its body names ("refuse":
 // writes one and refuses). The Hooks tell what they see of the context, and the line what it was asked.
@@ -202,7 +202,7 @@ func create(resource string, body map[string]any) func(Tx) error {
 	return func(tx Tx) error { _, err := tx.Create(resource, body); return err }
 }
 
-// A second WithModule of one name, a WithHandler with a module's name, a name that is no name, the flow engine's and a Need that names no
+// A second WithHandler of one name, a name that is no name, the flow engine's and a Need that names no
 // resource or no write are refused at assembly.
 func TestAModuleNameIsRefusedWhenItWouldBeAmbiguous(t *testing.T) {
 	t.Parallel()
@@ -231,20 +231,20 @@ func TestAModuleNameIsRefusedWhenItWouldBeAmbiguous(t *testing.T) {
 	}
 }
 
-// A Handler with no Func is a module: its mark is registered (its Needs are checked at start, AsHandler of it acts) and it leaves no outbox
-// table and no runner.
+// A Handler with no Func is a module: its mark is registered (its Needs are checked at start, AsHandler of it acts) and it has no outbox
+// row and no runner.
 func TestAHandlerWithNoFuncHasNoOutbox(t *testing.T) {
 	m, opt := WithHandler(Handler{Name: "z0_mod", Needs: []Need{{"mod_rowed", OpCreate}}})
 	if c := newConfig([]Option{opt}); len(c.handlers) != 0 || len(c.marks) != 1 {
 		t.Errorf("config has %d handlers and %d marks, want 0 and 1", len(c.handlers), len(c.marks))
 	}
 	a, pool := modApp(t, opt)
-	var outbox *string
-	if err := pool.QueryRow(t.Context(), `SELECT to_regclass('z0_outbox')::text`).Scan(&outbox); err != nil || outbox != nil {
-		t.Errorf("z0_outbox is %v (%v), want no table", outbox, err)
-	}
 	if err := Do(a.Context(t.Context()), AsHandler(m), create("mod_rowed", map[string]any{})); err != nil {
 		t.Errorf("the handle of a Func-less handler: %v", err)
+	}
+	var n int // the app's own handlers (core's) keep the table; the Func-less one has no row in it
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM z0_outbox WHERE handler = 'z0_mod'`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("z0_outbox holds %d rows for the Func-less handler (%v), want 0", n, err)
 	}
 	_, bare := WithHandler(Handler{Name: "z0_mod", Needs: []Need{{"mod_bare", OpCreate}}})
 	if _, _, err := modNew(t, bare); err == nil || !strings.Contains(err.Error(), `"z0_mod" has no row`) {
@@ -333,7 +333,7 @@ func TestAHandlersApiAndItsDoKeepTheirStamps(t *testing.T) {
 	}
 }
 
-// AsModule's request has Internal, Handler = the name, no actor, the kind unknown and no created_by, the outbox row
+// AsHandler's request has Internal, Handler = the name, no actor, the kind unknown and no created_by, the outbox row
 // carries the handler; a row on the kind service refuses it, a row on the handler admits it, a service key does not match that row; no row
 // at all refuses it as undetermined, a deny row as a plain refusal, both logged with the module; a handle the app did not issue cannot act.
 func TestAsModuleIsTheModulesOwnRequest(t *testing.T) {
@@ -587,7 +587,7 @@ func TestAVersionTheDoActivatedDecidesItsLaterWrites(t *testing.T) {
 	}
 }
 
-// A Hook's Writer write inside an AsModule Do keeps the module's mark: the rows the app wrote for the module, per resource and op, judge it, with
+// A Hook's Writer write inside an AsHandler Do keeps the module's mark: the rows the app wrote for the module, per resource and op, judge it, with
 // Outer. A person's Do, a handler's api write and a resource the module has no row for do not get it, and the refusal fails the Do loudly.
 func TestTheWritesAHookAsksInAModulesDoAreTheModulesOwn(t *testing.T) {
 	m, opt := WithHandler(Handler{Name: "z0_mod"})
@@ -677,9 +677,9 @@ func TestAllowedInADoReadsTheDosOwnTransaction(t *testing.T) {
 	}
 }
 
-// AsModule from the context of a request (RevokeGrant's documented ctx): the person's token, actor, claims and scope check do not ride on the
+// AsHandler from the context of a request (RevokeGrant's documented ctx): the person's token, actor, claims and scope check do not ride on the
 // module's request. A scope-checked token that does not name the resource would refuse the module's write, and a rule would see a Principal.
-func TestAsModuleFromARequestsContextCarriesNoPrincipalAndNoScopeCheck(t *testing.T) {
+func TestAsHandlerFromARequestsContextCarriesNoPrincipalAndNoScopeCheck(t *testing.T) {
 	m, opt := WithHandler(Handler{Name: "z0_mod"})
 	a, _ := modApp(t, opt)
 	pctx := authConfig{}.into(a.Context(t.Context()), Principal{Actor: "ann", Kind: KindPerson, Scopes: []string{"nothing:read"}, CheckScopes: true})
