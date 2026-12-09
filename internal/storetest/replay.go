@@ -16,7 +16,7 @@ import (
 
 // runReplayAPI: an idempotent replay shows the kept record only if a GET of it by the same actor would be answered now; where the get
 // rule refuses (a denial) or the snapshot is outside the scope the replay keeps its status and its header and has an empty body (Calvin,
-// 2026-12-09), and a rule's error is a 403; asked once, the key kept by a refusal, the fingerprint tested first, a record deleted since
+// 2026-12-09), and so does a rule's error (the write committed: a 403 would invite a second write); asked once, the key kept by a refusal, the fingerprint tested first, a record deleted since
 // still replays.
 func runReplayAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
 	var noteGets atomic.Int64                           // the get questions asked of the rule of note
@@ -111,7 +111,7 @@ func runReplayAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 		t.Errorf("the replay after the actor is back: %d %s, want the kept answer again", r.code, r.body)
 	}
 
-	// a rule that denies the get: 403 as a GET, the write that was allowed notwithstanding; the key stays
+	// a rule that denies the get: a GET is 403, the replay keeps its status with an empty body; the key stays
 	denyNoteGet.Store(true)
 	hidden("a replay under a rule that denies the get", call(alice, "POST", "/notes", `{"title":"t","team":"a"}`, "Idempotency-Key", "k1"), 201)
 	w1 := call(alice, "POST", "/notes", `{"title":"w","team":"a"}`, "Idempotency-Key", "w1") // write-only: the write is allowed
