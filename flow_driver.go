@@ -76,7 +76,8 @@ type flowEngine struct {
 	clock atomic.Pointer[func() time.Time]
 }
 
-// now is the instant the waits and the schedules of the driver are due by: the real clock, or the test's. The database's clock still ends a delay (the Hook of a step).
+// now is the instant a schedule is due by: the real clock, or the test's. The waits and the steps of a run read the real clock, and the
+// database's clock still ends a delay (the Hook of a step).
 func (e *flowEngine) now() time.Time {
 	if f := e.clock.Load(); f != nil {
 		return (*f)()
@@ -392,7 +393,7 @@ func (r *flowRunner) stuck() error {
 func (r *flowRunner) drive() error {
 	for range 1000 {
 		if r.ctx.Err() != nil {
-			return RetryAt(r.e.now())
+			return RetryAt(time.Now())
 		}
 		run, tag, ok := r.get("/flow_runs/" + r.id)
 		if !ok {
@@ -428,7 +429,7 @@ func (r *flowRunner) drive() error {
 			return err
 		}
 	}
-	return RetryAt(r.e.now())
+	return RetryAt(time.Now())
 }
 
 // settle moves the run to status, with the version of the run it read: a run a person moved meanwhile is read again.
@@ -439,7 +440,7 @@ func (r *flowRunner) settle(tag, status string) error {
 	case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), "ended"): // a run that is over does not change: another runner or a stop was first
 		return nil
 	case code == 412:
-		return RetryAt(r.e.now())
+		return RetryAt(time.Now())
 	case code >= 400 && code < 500 && code != 429 && code != 408:
 		return fmt.Errorf("flow: the run %s cannot be moved to %s: %d", r.id, status, code)
 	}
@@ -493,7 +494,7 @@ func (r *flowRunner) advance(run map[string]any, tag string, def any, steps []fl
 			if s.End == nil {
 				continue
 			}
-			switch t, err := fl.Judge(s.End, r.e.now(), r.e.ops.Slots(def, steps, rd)); {
+			switch t, err := fl.Judge(s.End, time.Now(), r.e.ops.Slots(def, steps, rd)); {
 			case err != nil || t == model.TriUnknown:
 				return false, r.incident(tag, fl.WhyEnd, s.ID)
 			case t == model.TriTrue:
@@ -513,7 +514,7 @@ func (r *flowRunner) advance(run map[string]any, tag string, def any, steps []fl
 			row, retried = nil, true
 		}
 		if s.When != nil && row == nil && !retried { // a row that is there decides: it was made when `when` was TRUE, and is never judged again
-			switch t, err := fl.Judge(s.When, r.e.now(), r.e.ops.Slots(def, steps, rd)); {
+			switch t, err := fl.Judge(s.When, time.Now(), r.e.ops.Slots(def, steps, rd)); {
 			case err != nil || t == model.TriUnknown:
 				return false, r.incident(tag, fl.WhyWhen, s.ID)
 			case t == model.TriFalse:
@@ -572,7 +573,7 @@ func (r *flowRunner) delay(s fl.Step, row map[string]any, try int) (bool, error)
 		return r.makeRow(stepBody(r.id, s, try, ""))
 	}
 	made, _ := time.Parse(time.RFC3339Nano, flowStr(row, "created_at"))
-	if due := made.Add(s.Delay); r.e.now().Before(due) {
+	if due := made.Add(s.Delay); time.Now().Before(due) {
 		return false, RetryAt(due)
 	}
 	return r.answer(row, "completed", map[string]any{"ok": map[string]any{}}, made.Add(s.Delay))
@@ -653,7 +654,7 @@ func (r *flowRunner) call(run map[string]any, tag string, s fl.Step, row map[str
 	}
 	try = tryOf(row)
 	made, _ := time.Parse(time.RFC3339Nano, flowStr(row, "created_at"))
-	if r.e.now().After(made.Add(flowKeyWindow.Get())) { // the receiving app no longer remembers the key: the answer is unknown, a person decides
+	if time.Now().After(made.Add(flowKeyWindow.Get())) { // the receiving app no longer remembers the key: the answer is unknown, a person decides
 		if _, err := r.answer(row, "failed", map[string]any{"no": map[string]any{"code": fl.OutcomeUnknown}}, time.Time{}); err != nil {
 			return false, err
 		}
