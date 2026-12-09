@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -917,13 +918,23 @@ func TestARevokeRacingARefreshLeavesNothingLive(t *testing.T) {
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
-			if _, err := m.RevokeGrant(ctx, uid, c.id); err != nil {
+			// The contract of a write that PostgreSQL would not serialize inside its time budget is z0.ErrContention, "nothing was ended,
+			// try again" (a 503 the client retries): under the load of the parallel gate one round can spend the budget. The revoke is
+			// asked again, as the client would, and what is asserted is what a revoke that SUCCEEDED leaves.
+			var err error
+			for try := 0; try < 10; try++ {
+				if _, err = m.RevokeGrant(ctx, uid, c.id); !errors.Is(err, z0.ErrContention) {
+					break
+				}
+			}
+			if err != nil {
 				t.Error(err)
 			}
 		}()
 		go func() {
 			defer wg.Done()
-			if _, _, err := m.rotate(ctx, rt, "", c.id, nil, false); err != nil {
+			// a refresh that lost to the budget changed nothing: the revoke ends the family either way
+			if _, _, err := m.rotate(ctx, rt, "", c.id, nil, false); err != nil && !errors.Is(err, z0.ErrContention) {
 				t.Error(err)
 			}
 		}()

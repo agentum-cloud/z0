@@ -176,12 +176,32 @@ func TestHashRunsOutsideTransactions(t *testing.T) {
 				t.Fatalf("%s: the request never reached the hash wait", name)
 			}
 		}
-		var open int
-		if err := m.pool.QueryRow(context.Background(), `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND state LIKE 'idle in transaction%'`).Scan(&open); err != nil {
-			t.Fatal(err)
+		// A request that holds a transaction across the wait holds the same one (same backend, same start) at every sample of it. A
+		// transaction of a worker of the app in this database (the outbox runner runs each claim and end as BEGIN, statement, COMMIT,
+		// three round trips) is idle between two of them for a moment, and under load one sample can land there: it is never the same
+		// one at every sample. So sample for 400 ms and fail only for one that was open at all of them.
+		seen, samples := map[string]int{}, 0
+		for end := time.Now().Add(400 * time.Millisecond); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+			rows, err := m.pool.Query(context.Background(), `SELECT pid::text || '@' || xact_start::text || ' ' || query FROM pg_stat_activity WHERE datname = current_database() AND state LIKE 'idle in transaction%'`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for rows.Next() {
+				var k string
+				if err := rows.Scan(&k); err != nil {
+					t.Fatal(err)
+				}
+				seen[k]++
+			}
+			if err := rows.Err(); err != nil {
+				t.Fatal(err)
+			}
+			samples++
 		}
-		if open != 0 {
-			t.Errorf("%s: %d transactions open while the hash waits", name, open)
+		for k, n := range seen {
+			if n == samples {
+				t.Errorf("%s: a transaction stayed open while the hash waits (%d samples in 400 ms): %s", name, samples, k)
+			}
 		}
 		if c := <-done; c != 503 {
 			t.Errorf("%s: %d", name, c)
