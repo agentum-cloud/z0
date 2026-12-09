@@ -233,7 +233,7 @@ func TestBlockedAttemptCostsNoHash(t *testing.T) {
 	if c != http.StatusTooManyRequests || !strings.Contains(body, "too_many_attempts") || hdr.Get("Retry-After") == "" {
 		t.Errorf("%d %s %v", c, body, hdr)
 	}
-	if d := time.Since(start); d > 500*time.Millisecond {
+	if d := time.Since(start); d > 2*time.Second { // a wait for a hash ends at 1 s with a 503: the 429 above already tells them apart
 		t.Errorf("a blocked attempt took %v: it waited for a hash", d)
 	}
 	for i := 0; i < hashSlots; i++ {

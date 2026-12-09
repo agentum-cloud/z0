@@ -165,6 +165,55 @@ func TestFullGateRunsEveryStep(t *testing.T) {
 	}
 }
 
+// TestFullGateFailsWhenTheTestOfAModuleFails breaks the test of one module at a time (a plain one and the one with a tag) and runs the
+// real bin/check with no flag: the gate fails, says FAIL, and keeps the log of the broken module. This is the red case of the merge gate,
+// whose jobs run side by side.
+func TestFullGateFailsWhenTheTestOfAModuleFails(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh")
+	}
+	script, err := os.ReadFile("../../bin/check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, broken := range []string{"contrib/settings", "examples/identity"} {
+		t.Run(broken, func(t *testing.T) {
+			dir, stubs := t.TempDir(), t.TempDir()
+			put := func(base, name, body string, mode os.FileMode) {
+				p := filepath.Join(base, name)
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, []byte(body), mode); err != nil {
+					t.Fatal(err)
+				}
+			}
+			put(dir, "bin/check", string(script), 0o755)
+			put(dir, "bin/licenses", "#!/bin/sh\n", 0o755)
+			put(dir, "bin/scan", "#!/bin/sh\n", 0o755)
+			put(dir, "contrib/identity/migrations/001_x.sql", "select 1;\n", 0o644)
+			put(dir, "examples/identity/z0/migrations/20260101_identity_x.sql", "select 1;\n", 0o644)
+			for _, m := range strings.Fields(gateModules) {
+				put(dir, m+"/go.mod", "module m\n", 0o644)
+			}
+			put(stubs, "go", stubGo, 0o755)
+			for _, tool := range []string{"gofmt", "golangci-lint", "deadcode"} {
+				put(stubs, tool, "#!/bin/sh\n", 0o755)
+			}
+			cmd := exec.Command("sh", "bin/check")
+			cmd.Dir = dir
+			cmd.Env = []string{"PATH=" + stubs + ":/usr/bin:/bin", "STUBS=" + stubs, "LOG=" + filepath.Join(dir, "log"), "BREAK=" + broken}
+			out, err := cmd.CombinedOutput()
+			if err == nil {
+				t.Fatalf("bin/check passed with the test of %s broken:\n%s", broken, out)
+			}
+			if !strings.Contains(string(out), "FAIL") {
+				t.Errorf("bin/check failed, but not in the test of %s:\n%s", broken, out)
+			}
+		})
+	}
+}
+
 // TestCompileBuildsEveryModuleAndRunsNothing runs the real bin/check --compile against logging stubs: gofmt once, and a build, a vet and a
 // test compile (-run '^$') of the root and of each nested module (examples/identity with -tags e2e); no -race test, no lint, no deadcode,
 // licences, generate or scan. A module left out of the list, or a step that starts to run tests, fails here.

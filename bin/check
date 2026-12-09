@@ -70,7 +70,7 @@ fi
 # step <name>: ends the step that runs (prints its seconds) and starts the next; step "" only ends it
 t0=$(date +%s) cur="" since=$(date +%s)
 step() { now=$(date +%s); [ -z "$cur" ] || echo "  $cur: $((now - since))s"; cur=$1 since=$now; [ -z "$1" ] || echo "$1"; }
-trap 'step ""; echo "bin/check: $(($(date +%s) - t0))s in all"' EXIT
+trap 'step ""; echo "bin/check: $(($(date +%s) - t0))s in all"; [ -z "${d:-}" ] || rm -rf "$d"' EXIT
 # web: the web package of the app UI. `pnpm run repro` is the production build (twice, into temporary folders, so the gate never writes
 # contrib/ui/dist); the node_modules come from pnpm install --frozen-lockfile, which the gate never runs.
 web() {

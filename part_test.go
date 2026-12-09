@@ -368,7 +368,7 @@ func (Odd) Writers() string { return "yes" }
 // the database's own and holds every serialization failure, the lines' inserts included, not the parent's alone: it is higher when the
 // writers are spread over many folios, so it cannot say what the bump costs; the time can.
 func TestConcurrentLineWritersOfOneFolio(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it measures contention on one row.
 	dsn := scratch(t)
 	pool, err := pgxpool.New(t.Context(), dsn)
 	if err != nil {

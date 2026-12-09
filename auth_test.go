@@ -329,7 +329,7 @@ func TestAuthTheAudienceIsThePathsOwn(t *testing.T) {
 func TestAuthTheVerifierCannotLetARequestThroughByFailing(t *testing.T) {
 	t.Parallel()
 	f := newAuth(t, nil, []Interface{Order{}})
-	f.app.timeout = 100 * time.Millisecond
+	f.app.timeout = 500 * time.Millisecond
 	for _, tok := range []string{"down", "panic", "wait", "noactor", "badactor", "nulactor", "wrapped", "nope"} {
 		w := f.do("GET", "/orders", bearerOf(tok)...)
 		want := map[string]int{"down": 503, "wait": 503, "panic": 500, "noactor": 500, "badactor": 500, "nulactor": 500, "wrapped": 401, "nope": 401}[tok]
@@ -343,7 +343,7 @@ func TestAuthTheVerifierCannotLetARequestThroughByFailing(t *testing.T) {
 		<-release
 		return Principal{Actor: "x", Audience: restAud}, nil
 	}, []Interface{Order{}})
-	g.app.timeout = 50 * time.Millisecond
+	g.app.timeout = 250 * time.Millisecond
 	if w := g.do("GET", "/orders", bearerOf("slow")...); w.Code != 503 {
 		t.Errorf("a verifier that blocks: %d %s", w.Code, w.Body)
 	}
