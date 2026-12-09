@@ -128,6 +128,8 @@ func lockRule(stmt string, held []string) string {
 			if mode != "ShareUpdateExclusiveLock" && mode != "RowShareLock" && mode != "AccessShareLock" {
 				return fmt.Sprintf("a statement that scans holds %s", h)
 			}
+		case strings.HasPrefix(rest, "ADD CONSTRAINT") && !strings.Contains(rest, "NOT VALID"):
+			return "a constraint is added validated: it scans under " + mode
 		case strings.HasPrefix(rest, "ADD COLUMN"), strings.HasPrefix(rest, "ADD CONSTRAINT"), strings.HasPrefix(rest, "DROP CONSTRAINT"), strings.HasPrefix(rest, "RENAME CONSTRAINT"):
 		case mode == "AccessExclusiveLock":
 			return fmt.Sprintf("a statement that may scan holds %s", h)
@@ -466,6 +468,32 @@ func TestTheContractValidatesBeforeItDropsAndNeverScansUnderAnExclusiveLock(t *t
 			t.Errorf("a filled and migrated database blocks the start: %v", d)
 		}
 	}
+}
+
+// The statements of the contract that scan hold no lock that blocks a read or a write, whatever the order they run in: here the rows are
+// filled first, so every statement of the file runs and is measured.
+func TestTheContractOverFilledRowsHoldsNoExclusiveLockWhileItScans(t *testing.T) {
+	a := existingApp(t)
+	for _, table := range []string{"bills", "lines"} {
+		if _, err := a.live.Exec(`UPDATE "` + table + `" SET firm_id = ` + firmID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.contract(t)
+	locks, failed, err := runStmts(a.live, statements(a.contractText))
+	if err != nil {
+		t.Fatalf("statement %d: %v", failed, err)
+	}
+	var scans int
+	for s := range locks {
+		if strings.Contains(s, "VALIDATE") {
+			scans++
+		}
+	}
+	if scans < 3 {
+		t.Errorf("the contract validates %d times, want the NOT NULL and the keys:\n%s", scans, a.contractText)
+	}
+	checkLocks(t, locks)
 }
 
 // With no rows the same files, applied in order, make the tables of the partitioned app.
