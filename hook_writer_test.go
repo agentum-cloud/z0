@@ -816,7 +816,7 @@ func TestTheAnswerHoldsTheVersionAnInnerPartWriteBumped(t *testing.T) {
 func TestTheInnerWriteDoesNotInheritTheMoveOfTheOuter(t *testing.T) {
 	note(func() { noted.moves = nil })
 	s := &sink{}
-	_, ts := memoryApp(t, []Interface{Voucher{}, VoucherLine{}}, WithHandler(th("h1", s.handle)), quick)
+	_, ts := memoryApp(t, []Interface{Voucher{}, VoucherLine{}}, withHandler(th("h1", s.handle)), quick)
 	_, tag, b := saleCall(t, "POST", ts.URL+"/vouchers", "", `{}`)
 	id := idOf(t, b)
 	if c, _, b := saleCall(t, "POST", ts.URL+"/vouchers/"+id+"/submit", tag, ""); c != 200 {
@@ -836,7 +836,7 @@ func TestTheInnerWriteDoesNotInheritTheMoveOfTheOuter(t *testing.T) {
 // Each inner write has its event, in the commit of the outer and with its request id; a refused submit leaves none.
 func TestEveryInnerWriteHasItsEventWithTheRequestOfTheOuter(t *testing.T) {
 	s := &sink{}
-	_, ts := memoryApp(t, []Interface{Voucher{}, VoucherLine{}}, WithHandler(th("h2", s.handle)), quick)
+	_, ts := memoryApp(t, []Interface{Voucher{}, VoucherLine{}}, withHandler(th("h2", s.handle)), quick)
 	_, tag, b := saleCall(t, "POST", ts.URL+"/vouchers", "", `{}`)
 	saleCall(t, "POST", ts.URL+"/vouchers/"+idOf(t, b)+"/submit", tag, "")
 	_, tag, b = saleCall(t, "POST", ts.URL+"/vouchers", "", `{"memo":"bad"}`)

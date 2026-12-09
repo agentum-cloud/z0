@@ -269,7 +269,7 @@ func inAHandler(t *testing.T, calls []apiCall) []int {
 		done <- codes
 		return nil
 	}}
-	a, err := New([]Interface{Deal{}}, append(allowAllSeed([]Interface{Deal{}}), InMemory(), WithHandler(h))...)
+	a, err := New([]Interface{Deal{}}, append(allowAllSeed([]Interface{Deal{}}), InMemory(), withHandler(h))...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -532,7 +532,7 @@ func TestTheInvoiceMailerRowAdmitsOnlyItsHandler(t *testing.T) {
 		}}
 	}
 	a, err := New([]Interface{Mailing{}}, InMemory(), WithSeed(mailingSeed(anyoneCreates, invoiceMailer)),
-		WithHandler(patcher("send_invoice", "sent")), WithHandler(patcher("other", "other")))
+		withHandler(patcher("send_invoice", "sent")), withHandler(patcher("other", "other")))
 	if err != nil {
 		t.Fatal(err)
 	}

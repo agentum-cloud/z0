@@ -61,7 +61,7 @@ func handlersApp(t *testing.T, names []string, f func(name string, ctx context.C
 	var opts []Option
 	for _, n := range names {
 		var once sync.Once
-		opts = append(opts, WithHandler(Handler{Name: n, Resources: []string{"wicket"}, Func: func(ctx context.Context, api http.Handler, _ Event) error {
+		opts = append(opts, withHandler(Handler{Name: n, Resources: []string{"wicket"}, Func: func(ctx context.Context, api http.Handler, _ Event) error {
 			once.Do(func() { f(n, ctx, api); wg.Done() })
 			return nil
 		}}))
@@ -276,7 +276,7 @@ func TestAClientActorCannotBeTheOwnerOfTheEnginesKeys(t *testing.T) {
 		})
 		return nil
 	}}
-	f := newAuth(t, verify, []Interface{Keeper{}, Wicket{}}, WithHandler(engine))
+	f := newAuth(t, verify, []Interface{Keeper{}, Wicket{}}, withHandler(engine))
 	if a := do(context.Background(), f.app, "plain", `{"title":"b"}`, "k0"); a.code != 201 {
 		t.Fatalf("the client's own write: %d", a.code)
 	}
@@ -363,7 +363,7 @@ func TestTheOutboxRowOfAnInternalWriteNamesTheHandler(t *testing.T) {
 		})
 		return nil
 	}}
-	_, ts := memoryApp(t, []Interface{Cashbook{}, Wicket{}}, WithHandler(audit), WithHandler(engine))
+	_, ts := memoryApp(t, []Interface{Cashbook{}, Wicket{}}, withHandler(audit), withHandler(engine))
 	if c, b := send(t, "POST", ts.URL+"/wickets", `{"title":"w"}`, ""); c != 201 {
 		t.Fatalf("%d %s", c, b)
 	}

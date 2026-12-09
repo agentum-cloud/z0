@@ -121,7 +121,7 @@ func internalApp(t *testing.T, f func(ctx context.Context, api http.Handler)) *A
 		once.Do(func() { f(ctx, api); close(done) })
 		return nil
 	}}
-	a, ts := memoryApp(t, []Interface{Cashbook{}, Conduit{}, Lockbox{}, Wicket{}}, WithHandler(h))
+	a, ts := memoryApp(t, []Interface{Cashbook{}, Conduit{}, Lockbox{}, Wicket{}}, withHandler(h))
 	takeInternalAsks()
 	if c, b := send(t, "POST", ts.URL+"/wickets", `{"title":"wake"}`, ""); c != 201 {
 		t.Fatalf("%d %s", c, b)

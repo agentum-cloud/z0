@@ -5,9 +5,11 @@ package z0
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -54,12 +56,13 @@ var handlerGrace = tunable{def: 30 * time.Second}
 // tuneOutbox, when a test sets it, adjusts the runner (its lease and poll) before it starts. Atomic, like handlerGrace.
 var tuneOutbox atomic.Pointer[func(*outbox.Runner)]
 
-// Handler is one reaction to the writes of an app, given to [WithHandler] (Experimental). Fields may be added: build it with field names.
+// Handler is one reaction to the writes of an app, or a module's own authority, given to [WithHandler] (Experimental). Fields may be added:
+// build it with field names. A Handler with no Func reacts to nothing: it is only a name the app gives rows to, for [AsHandler].
 type Handler struct {
 	// Name identifies the handler: required, unique among the handlers of the app, and of the form [a-z][a-z0-9_]* with at most 40
 	// characters. It is in the log line of a failing delivery, and it is the <Name> of a step key, Event.ID:<Name>:<step>.
 	Name string
-	// Func is called once per [Event] of Resources, at least once: see [WithHandler]. A nil Func is refused.
+	// Func is called once per [Event] of Resources, at least once: see [WithHandler]. A nil Func makes the handler a name only: it then has no Resources, Match, Runners, Lease or Attempts, or it is refused.
 	Func func(ctx context.Context, api http.Handler, e Event) error
 	// Resources are the resources whose writes this handler is for; every resource when empty.
 	Resources []string
@@ -83,6 +86,12 @@ type Handler struct {
 	// handler that calls a payment provider may want 3, one that sends a mail 20. A [RetryAt] wait is not an attempt, and a dead row
 	// stays dead until it is run again by hand (docs/outbox.md).
 	Attempts int
+	// Needs are the writes this handler makes as itself with [AsHandler], each of which the app must have a row for $request.handler =
+	// Name: the start of the app refuses to run, naming it, when the table in force of the resource has none that admits Op (Experimental).
+	// They need PostgreSQL: the check runs a [Do].
+	Needs []Need
+
+	mark *handlerMark // the registration, set in the Handler [WithHandler] returns: what AsHandler accepts
 }
 
 // maxRunners and the bounds of a Handler's Lease and Attempts.
@@ -101,37 +110,45 @@ func RetryAt(t time.Time) error { return &outbox.WaitError{At: t} }
 
 var handlerName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,39}$`)
 
-// handlerFault is why the handlers are refused, nil when none is: a nil Func, a Name that is not allowed or is used twice.
-func (c config) handlerFault() error {
+// handlerFault is why the handlers are refused, nil when none is: the one name space of the marks, so a Name that is empty, not allowed, the
+// flow engine's or used twice, a member out of bounds, a Func-less handler with a member only the outbox reads, a Need that names no resource
+// or no write operation.
+func (c config) handlerFault(rs []model.Resource) error {
 	seen := map[string]bool{}
-	for i, h := range c.handlers {
+	var errs []error
+	for i, h := range c.marks {
 		switch {
-		case h.Func == nil:
-			who := fmt.Sprintf("handler %d", i+1)
-			if h.Name != "" {
-				who = fmt.Sprintf("handler %q", h.Name)
-			}
-			return fmt.Errorf("WithHandler is given a nil Func (%s)", who)
 		case h.Name == "":
-			return fmt.Errorf("WithHandler: the Name of handler %d is required", i+1)
+			errs = append(errs, fmt.Errorf("WithHandler: the Name of handler %d is required", i+1))
 		case !handlerName.MatchString(h.Name):
-			return fmt.Errorf("WithHandler: the Name %q of handler %d must match [a-z][a-z0-9_]* and have at most 40 characters", h.Name, i+1)
-		case h.Name == fl.HandlerName && (c.flow == nil || i != len(c.handlers)-1): // the engine's handler is the last, made by newConfig
-			return fmt.Errorf("WithHandler: the Name %q is the flow engine's own: take another", h.Name)
+			errs = append(errs, fmt.Errorf("WithHandler: the Name %q of handler %d must match [a-z][a-z0-9_]* and have at most 40 characters", h.Name, i+1))
+		case h.Name == fl.HandlerName && (c.flow == nil || i != len(c.marks)-1): // the engine's handler is the last, made by newConfig
+			errs = append(errs, fmt.Errorf("WithHandler: the Name %q is the flow engine's own: take another", h.Name))
 		case seen[h.Name]:
-			return fmt.Errorf("WithHandler: the Name %q is given to two handlers", h.Name)
-		case c.isModule(h.Name):
-			return fmt.Errorf("WithHandler: the Name %q is a module's (WithModule): a mark names one", h.Name)
+			errs = append(errs, fmt.Errorf("WithHandler: the Name %q is given to two handlers", h.Name))
+		case h.Func == nil && (len(h.Resources) > 0 || h.Match != nil || h.Runners != 0 || h.Lease != 0 || h.Attempts != 0):
+			errs = append(errs, fmt.Errorf("WithHandler: handler %q has no Func, so no outbox to give it Resources, Match, Runners, Lease or Attempts", h.Name))
 		case h.Runners < 0 || h.Runners > maxRunners:
-			return fmt.Errorf("WithHandler: the Runners %d of handler %q must be from 0 (one) to %d", h.Runners, h.Name, maxRunners)
+			errs = append(errs, fmt.Errorf("WithHandler: the Runners %d of handler %q must be from 0 (one) to %d", h.Runners, h.Name, maxRunners))
 		case h.Lease != 0 && (h.Lease < minLease || h.Lease > maxLease):
-			return fmt.Errorf("WithHandler: the Lease %s of handler %q must be 0 (60 seconds) or from %s to %s", h.Lease, h.Name, minLease, maxLease)
+			errs = append(errs, fmt.Errorf("WithHandler: the Lease %s of handler %q must be 0 (60 seconds) or from %s to %s", h.Lease, h.Name, minLease, maxLease))
 		case h.Attempts < 0 || h.Attempts > maxAttempts:
-			return fmt.Errorf("WithHandler: Attempts %d of handler %q must be 1 to %d (0 means %d)", h.Attempts, h.Name, maxAttempts, outbox.MaxAttempts)
+			errs = append(errs, fmt.Errorf("WithHandler: Attempts %d of handler %q must be 1 to %d (0 means %d)", h.Attempts, h.Name, maxAttempts, outbox.MaxAttempts))
 		}
 		seen[h.Name] = true
+		for _, n := range h.Needs {
+			i := slices.IndexFunc(rs, func(r model.Resource) bool { return r.Name == n.Resource })
+			switch {
+			case i < 0:
+				errs = append(errs, fmt.Errorf("WithHandler %q: the Need names %q, which is no resource of the app", h.Name, n.Resource))
+			case !slices.Contains([]Op{OpCreate, OpUpdate, OpPatch, OpDelete, OpRestore}, n.Op):
+				if _, ok := rs[i].MoveByName(string(n.Op)); !ok {
+					errs = append(errs, fmt.Errorf("WithHandler %q: the Need of %q names %q, which is neither a write operation nor a move of the resource", h.Name, n.Resource, n.Op))
+				}
+			}
+		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // outboxHandlers are the handlers as the outbox knows them: the resource names of each (every resource when empty).

@@ -38,13 +38,14 @@ func withSource(m map[string]string) Option {
 
 func TestARequestAndAHandlerReadTheSnapshotOfTheApp(t *testing.T) {
 	got := make(chan int, 1)
-	h := WithHandler(th("hs", func(ctx context.Context, _ http.Handler, _ Event) error {
+	h := withHandler(th("hs", func(ctx context.Context, _ http.Handler, _ Event) error {
 		select {
 		case got <- sMax.Get(ctx):
 		default:
 		}
 		return nil
 	}))
+
 	_, ts := memoryApp(t, []Interface{Tuned{}}, WithSettings(sMax), withSource(map[string]string{"t.api.max_page": "7"}), h, quick)
 	c, b := send(t, "POST", ts.URL+"/tuneds", `{}`, "")
 	if c != 201 || !strings.Contains(b, `"tag":"7"`) {

@@ -321,7 +321,7 @@ func TestAllowedInAHandler(t *testing.T) {
 		}
 		return nil
 	}}
-	a, err := New([]Interface{Verdict{}, Portal{}}, append(allowAllSeed([]Interface{Verdict{}, Portal{}}), InMemory(), WithHandler(h))...)
+	a, err := New([]Interface{Verdict{}, Portal{}}, append(allowAllSeed([]Interface{Verdict{}, Portal{}}), InMemory(), withHandler(h))...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -503,7 +503,7 @@ func TestTheContextOfAQuestionNeverActs(t *testing.T) {
 		apiCode.Store(int32(w.Code))
 		return nil
 	}}
-	a, err := New([]Interface{Verdict{}, Portal{}}, append(allowAllSeed([]Interface{Verdict{}, Portal{}}), InMemory(), WithHandler(h))...)
+	a, err := New([]Interface{Verdict{}, Portal{}}, append(allowAllSeed([]Interface{Verdict{}, Portal{}}), InMemory(), withHandler(h))...)
 	if err != nil {
 		t.Fatal(err)
 	}

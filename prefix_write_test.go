@@ -478,5 +478,5 @@ func TestPrefixFoldIsInNoEvent(t *testing.T) {
 				t.Errorf("outbox rows with a folded text: %d (%v)", n, err)
 			}
 		}
-	}, quick, WithHandler(Handler{Name: "rec", Func: s.handle, Resources: []string{"mug"}}))
+	}, quick, withHandler(Handler{Name: "rec", Func: s.handle, Resources: []string{"mug"}}))
 }

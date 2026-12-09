@@ -806,7 +806,7 @@ func TestNoMatchOrEventHoldsADigest(t *testing.T) {
 		}
 		_, ts := mk(t, []Interface{Key{}},
 			WithAuth("http://127.0.0.1", verify, "https://idp.example.com"),
-			WithHandler(Handler{Name: "k", Func: (&sink{}).handle, Resources: []string{"key"}, Match: func(_ context.Context, r Request) []string { seen.add(r); return []string{"x"} }}),
+			withHandler(Handler{Name: "k", Func: (&sink{}).handle, Resources: []string{"key"}, Match: func(_ context.Context, r Request) []string { seen.add(r); return []string{"x"} }}),
 			quick)
 		c, _, body := hdo(t, "POST", ts.URL+"/keys", `{"name":"a"}`, "Authorization", "Bearer t")
 		val, _ := decode(t, body)["token"].(string)

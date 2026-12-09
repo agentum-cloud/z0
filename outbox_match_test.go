@@ -86,19 +86,21 @@ func TestAMatchSeesTheMoveTheOuterWriteAndNoSecret(t *testing.T) {
 		}
 		_, ts := mk(t, []Interface{Quote{}, QuoteLine{}},
 			WithAuth("http://127.0.0.1", verify, "https://idp.example.com"),
-			WithHandler(Handler{Name: "q", Func: qs.handle, Resources: []string{"quote"}, Match: func(_ context.Context, r Request) []string { quotes.add(r); return tagOf(r) }}),
-			WithHandler(Handler{Name: "lines", Func: ls.handle, Resources: []string{"quote_line"}, Match: func(_ context.Context, r Request) []string {
+			withHandler(Handler{Name: "q", Func: qs.handle, Resources: []string{"quote"}, Match: func(_ context.Context, r Request) []string { quotes.add(r); return tagOf(r) }}),
+			withHandler(Handler{Name: "lines", Func: ls.handle, Resources: []string{"quote_line"}, Match: func(_ context.Context, r Request) []string {
 				lines.add(r)
-				if r.Outer != nil { // a Match that changes what it was given...
+				if r.Outer != nil {
 					r.Outer.Old["status"], r.Outer.Action = "mangled", "mangled"
 				}
-				r.New["memo"] = "mangled" // ...its own record too
+				r.New["memo"] = "mangled"
 				return []string{"line"}
 			}}),
-			WithHandler(Handler{Name: "after", Func: ls.handle, Resources: []string{"quote_line"}, Match: func(_ context.Context, r Request) []string { // ...changes nothing for the next
+
+			withHandler(Handler{Name: "after", Func: ls.handle, Resources: []string{"quote_line"}, Match: func(_ context.Context, r Request) []string {
 				after.add(r)
 				return []string{"x"}
 			}}),
+
 			quick)
 		send := func(method, path, body string, h ...string) (int, http.Header, string) {
 			return hdo(t, method, ts.URL+path, body, append(h, "Authorization", "Bearer t")...)
@@ -183,13 +185,14 @@ func TestAHandlerWithAMatchAndOneWithoutAreEachDeliveredOnce(t *testing.T) {
 	onBothStores(t, func(t *testing.T, mk appMaker) {
 		all, sent := &sink{}, &sink{}
 		_, ts := mk(t, []Interface{Quote{}, QuoteLine{}},
-			WithHandler(Handler{Name: "all", Func: all.handle, Resources: []string{"quote"}}),
-			WithHandler(Handler{Name: "sent", Func: sent.handle, Resources: []string{"quote"}, Match: func(_ context.Context, r Request) []string {
+			withHandler(Handler{Name: "all", Func: all.handle, Resources: []string{"quote"}}),
+			withHandler(Handler{Name: "sent", Func: sent.handle, Resources: []string{"quote"}, Match: func(_ context.Context, r Request) []string {
 				if r.New["status"] == "sent" {
 					return []string{"sent"}
 				}
 				return nil
 			}}),
+
 			quick)
 		c, _, b := hdo(t, "POST", ts.URL+"/quotes", `{}`)
 		var o struct{ ID string }

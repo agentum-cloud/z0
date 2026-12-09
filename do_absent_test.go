@@ -122,7 +122,7 @@ func absentCreate(ctx context.Context, t *testing.T, auth Authority, resource st
 // was (one row, version 1, no UPDATE trigger fired, one outbox row), the body of the second call is not kept, and a key held only by a deleted
 // record is free.
 func TestCreateIfAbsentMakesOnceAndAnswersTheHolder(t *testing.T) {
-	a, pool, _ := absentApp(t, WithHandler(Handler{Name: "rec", Func: (&sink{}).handle}))
+	a, pool, _ := absentApp(t, withHandler(Handler{Name: "rec", Func: (&sink{}).handle}))
 	ctx := a.carry(t.Context())
 	id, made, err := absentCreate(ctx, t, As(ann), "absent_user", map[string]any{"email": "a@x", "note": "first"})
 	if err != nil || !made || id == "" {
@@ -178,7 +178,7 @@ func TestCreateIfAbsentGoesByThePartialIndex(t *testing.T) {
 // row for the free key, none for the taken one.
 func TestCreateIfAbsentIssuesTheSameStatementsForATakenAndAFreeKey(t *testing.T) {
 	var reads atomic.Int32
-	a, pool, log := absentApp(t, WithHandler(Handler{Name: "rec", Func: (&sink{}).handle, Resources: []string{"absent_user"}, Match: func(ctx context.Context, _ Request) []string {
+	a, pool, log := absentApp(t, withHandler(Handler{Name: "rec", Func: (&sink{}).handle, Resources: []string{"absent_user"}, Match: func(ctx context.Context, _ Request) []string {
 		for range reads.Load() {
 			if _, err := ReaderFrom(ctx).List("absent_user", 1); err != nil {
 				panic(err)

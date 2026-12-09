@@ -44,12 +44,12 @@ func stepNew(t *testing.T, rows string, opts ...Option) (*App, *pgxpool.Pool, er
 // A Need names a write operation or a move the resource declares: a name that is neither is refused at assembly, naming it.
 func TestANeedMayNameAMoveOfItsResource(t *testing.T) {
 	t.Parallel()
-	_, o := WithModule("z0_mod", Need{"mod_step", "nope"})
+	_, o := WithHandler(Handler{Name: "z0_mod", Needs: []Need{{"mod_step", "nope"}}})
 	_, err := New([]Interface{ModStep{}}, InMemory(), o)
 	if err == nil || !strings.Contains(err.Error(), `"nope"`) || !strings.Contains(err.Error(), "neither a write operation nor a move") {
 		t.Errorf("a Need of a name that is no move: New answered %v", err)
 	}
-	_, o = WithModule("z0_mod", Need{"mod_step", "finish"})
+	_, o = WithHandler(Handler{Name: "z0_mod", Needs: []Need{{"mod_step", "finish"}}})
 	if _, err := New([]Interface{ModStep{}}, InMemory(), o); err != nil && strings.Contains(err.Error(), "neither a write operation nor a move") {
 		t.Errorf("a Need of a move of the resource was refused at assembly: %v", err)
 	}
@@ -61,27 +61,27 @@ func TestTheStartChecksTheRowOfAMove(t *testing.T) {
 	const mod = `{"key":"mod","when":{"all":[{"field":"$request.handler","eq":"z0_mod"},{"field":"$request.action","in":[%s]}]},"then":{"effect":"allow"}}`
 	needs := []Need{{"mod_step", OpCreate}, {"mod_step", "finish"}}
 
-	_, o := WithModule("z0_mod", needs...)
+	_, o := WithHandler(Handler{Name: "z0_mod", Needs: needs})
 	_, _, err := stepNew(t, "["+strings.Replace(mod, "%s", `"create","patch"`, 1)+"]", o)
 	if err == nil || !strings.Contains(err.Error(), "mod_step") || !strings.Contains(err.Error(), "finish") || strings.Contains(err.Error(), "to create") {
 		t.Fatalf("no row for the move: New answered %v, want a refusal that names the move and not the create", err)
 	}
 
-	m, o := WithModule("z0_mod", needs...)
+	m, o := WithHandler(Handler{Name: "z0_mod", Needs: needs})
 	a, pool, err := stepNew(t, "["+strings.Replace(mod, "%s", `"create","finish"`, 1)+"]", o)
 	if err != nil {
 		t.Fatalf("New with the rows: %v", err)
 	}
 	ctx := a.Context(t.Context())
 	var id string
-	if err := Do(ctx, AsModule(m), func(tx Tx) error {
+	if err := Do(ctx, AsHandler(m), func(tx Tx) error {
 		rec, err := tx.Create("mod_step", map[string]any{})
 		id, _ = rec["id"].(string)
 		return err
 	}); err != nil {
 		t.Fatalf("the module's create: %v", err)
 	}
-	if err := Do(ctx, AsModule(m), func(tx Tx) error { _, err := tx.Action("mod_step", id, "finish", nil); return err }); err != nil {
+	if err := Do(ctx, AsHandler(m), func(tx Tx) error { _, err := tx.Action("mod_step", id, "finish", nil); return err }); err != nil {
 		t.Errorf("the module's move: %v", err)
 	}
 	var status string

@@ -133,7 +133,7 @@ func privateRow(tx Tx) error {
 // A refused write rolls back the private row written before it, and fails the Do even when fn swallows the error. An absent
 // record and an invalid body are the public errors, and fail it too.
 func TestDoARefusedWriteRollsBackThePrivateRow(t *testing.T) {
-	a, pool := doApp(t, WithHandler(Handler{Name: "rec", Func: (&sink{}).handle}))
+	a, pool := doApp(t, withHandler(Handler{Name: "rec", Func: (&sink{}).handle}))
 	ctx := a.carry(t.Context())
 	var id string
 	if err := Do(ctx, As(ann), func(tx Tx) error {
@@ -200,7 +200,7 @@ func TestDoARefusedWriteRollsBackThePrivateRow(t *testing.T) {
 
 // A write a Hook queues inside a Do runs as the Do's authority, one level down, with Outer, and has its own outbox row.
 func TestDoAHookWriteRunsAsTheAuthorityWithOuter(t *testing.T) {
-	a, pool := doApp(t, WithHandler(Handler{Name: "rec", Func: (&sink{}).handle}))
+	a, pool := doApp(t, withHandler(Handler{Name: "rec", Func: (&sink{}).handle}))
 	by := Principal{Actor: "ann", Via: "bot", Kind: KindAgent}
 	if err := Do(a.carry(t.Context()), As(by), func(tx Tx) error {
 		_, err := tx.Create("do_note", map[string]any{"body": "line"})
@@ -227,7 +227,7 @@ func TestDoAHookWriteRunsAsTheAuthorityWithOuter(t *testing.T) {
 
 // A forced 40001 leaves the outbox rows of the last run only, and every run stamps the one instant z0.At gives.
 func TestDoARerunLeavesTheOutboxOnceAndOneInstant(t *testing.T) {
-	a, pool := doApp(t, WithHandler(Handler{Name: "rec", Func: (&sink{}).handle}))
+	a, pool := doApp(t, withHandler(Handler{Name: "rec", Func: (&sink{}).handle}))
 	var ats []time.Time
 	runs := 0
 	err := Do(a.carry(t.Context()), As(ann), func(tx Tx) error {

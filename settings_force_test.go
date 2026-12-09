@@ -28,7 +28,7 @@ func TestIsStartupSetting(t *testing.T) {
 func TestAHandlerHearsTheForceMove(t *testing.T) {
 	u := scratch(t)
 	s := &sink{}
-	opts := []Option{WithSettings(sMax), WithSettingsResource("ovrs"), WithHandler(th("h9", s.handle, "ovr")), quick}
+	opts := []Option{WithSettings(sMax), WithSettingsResource("ovrs"), withHandler(th("h9", s.handle, "ovr")), quick}
 	schemas := []Interface{Ovr{}}
 	var o, e syncBuffer
 	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &o, &e, schemas, append(allowAllSeed(schemas), opts...)...); code != 0 {

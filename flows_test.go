@@ -266,7 +266,7 @@ func engineApp(t *testing.T, mk appMaker, names []string, setup func(base string
 		var once sync.Once
 		wait, done := prev, make(chan struct{})
 		prev = done
-		opts = append(opts, WithHandler(Handler{Name: n, Resources: []string{"wicket"}, Func: func(ctx context.Context, api http.Handler, _ Event) error {
+		opts = append(opts, withHandler(Handler{Name: n, Resources: []string{"wicket"}, Func: func(ctx context.Context, api http.Handler, _ Event) error {
 			once.Do(func() {
 				if wait != nil {
 					<-wait
@@ -504,7 +504,7 @@ func TestTheEnginesHandlerNameIsReserved(t *testing.T) {
 	t.Parallel()
 	nop := func(context.Context, http.Handler, Event) error { return nil }
 	for name, opts := range map[string][]Option{"with tables": {owned}, "without tables": nil} {
-		_, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), append([]Option{InMemory(), WithHandler(Handler{Name: fl.HandlerName, Func: nop})}, opts...)...)...)
+		_, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), append([]Option{InMemory(), withHandler(Handler{Name: fl.HandlerName, Func: nop})}, opts...)...)...)
 		if err == nil || !strings.Contains(err.Error(), "flow engine's own") || exitCode(err) != 2 {
 			t.Errorf("%s: %v", name, err)
 		}

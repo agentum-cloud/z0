@@ -27,43 +27,41 @@ type Option func(*config)
 type config struct {
 	basePath       string
 	noExplorer     bool
-	requestID      bool // WithRequestIDHeader
+	requestID      bool
 	noMCP          bool
 	pool           *pgxpool.Pool
 	memory         bool
-	mw             []func(http.Handler) http.Handler // WithMiddleware, first given first; a nil one is refused by openStore
-	handlers       []Handler                         // WithHandler, in the order given; checked by openStore
-	auth           *authConfig                       // WithAuth; checked by openStore
-	auths          int                               // how many WithAuth options were given: more than one is refused
-	resScopes      []string                          // WithResourceScopes; checked by config.check
+	mw             []func(http.Handler) http.Handler
+	handlers       []Handler
+	auth           *authConfig
+	auths          int
+	resScopes      []string
 	resScopesGiven int
-	public         map[string]http.Handler // WithPublic: exact path to handler
-	ownAuth        map[string]bool         // WithPublicAuthorization: the public paths whose handler sees the Authorization header
-	cross          map[string]bool         // WithCrossOrigin: exact paths
-	publicErr      error                   // a WithPublic handler or path that is refused, reported by newApp
-	docs           []rest.Docs             // WithDocs: fragments of the OpenAPI document
-	docsErrs       []error                 // a WithDocs fragment that is refused
-	anon           bool                    // WithAnonymous
-	pages          *pagesConfig            // WithPages; checked by config.check
+	public         map[string]http.Handler
+	ownAuth        map[string]bool
+	cross          map[string]bool
+	publicErr      error
+	docs           []rest.Docs
+	docsErrs       []error
+	anon           bool
+	pages          *pagesConfig
 	pagesGiven     int
-	settings       []AnySetting                  // WithSettings; checked by config.check
-	settingSrc     settingSource                 // where the stored values come from: none until a module gives one
-	settingsRes    string                        // WithSettingsResource: the resource that holds the overrides
-	storage        Storage                       // WithStorage; nil for the default of the store
-	decisions      dec.Options                   // WithDecisionTables, WithSeed
-	judge          *dec.Judge                    // core's judge, set at assembly
-	flow           *flowEngine                   // the driver of the runs, set where decision tables are wired; its catalogue is set at assembly
-	decisionsErr   error                         // a scope name WithDecisionTables refuses
-	modules        []*moduleMark                 // WithModule, in the order given; checked by config.check
-	starts         []func(context.Context) error // WithStart, in the order given
+	settings       []AnySetting
+	settingSrc     settingSource
+	settingsRes    string
+	storage        Storage
+	decisions      dec.Options
+	judge          *dec.Judge
+	flow           *flowEngine
+	decisionsErr   error
+	marks          []*handlerMark
+	starts         []func(context.Context) error
 
-	// ownerLookup is what WithOwnerLookup gives `init --owner`, and ownerLookups how many were given (a second is refused)
 	ownerLookup  func(ctx context.Context, arg string) (id string, created bool, err error)
 	ownerLookups int
 
-	searchFold func(string) string // WithSearchFold; nil is Unicode's
+	searchFold func(string) string
 
-	// spy is told of each request a rule is asked, before it answers: set only by the tests (withSpy, export_test.go)
 	spy func(context.Context, model.Request)
 }
 
@@ -180,9 +178,24 @@ func WithoutMCP() Option { return func(c *config) { c.noMCP = true } }
 // include its own, one after another in the order given, with the same [Event]. It is delivered when all of them return nil. When
 // one fails (an error, a panic) the others still run, and the event is delivered again to all of them, so every handler must do each step of its
 // effect once per event. A handler keys each step it writes back or sends by [Event.ID], the Name of its [Handler] and the step ("<Event.ID>:<Name>:<step>"), or
-// two handlers that write back for one event would collide on the Idempotency-Key. A nil Func, a Name that is empty, not of the form [a-z][a-z0-9_]* with at most 40 characters, or given to two handlers is refused, by [New] and by [Run] (exit 2); the Name is in the log line of a failing delivery.
-func WithHandler(h Handler) Option {
-	return func(c *config) { c.handlers = append(c.handlers, h) }
+// two handlers that write back for one event would collide on the Idempotency-Key. A Name that is empty, not of the form [a-z][a-z0-9_]* with at most 40 characters, the flow engine's or given to two handlers is refused, by [New] and by [Run] (exit 2); the Name is in the log line of a failing delivery.
+//
+// It returns the Handler too, with its registration: the handle of [AsHandler], which lets code that holds it act as the handler with [Do]
+// (a module's own authority; keep it in the module's package). Such a request has no actor, the kind unknown, [Request].Internal set and
+// [Request].Handler = Name, so a row on $request.handler = Name admits it and no row on a kind does; a request from the network never
+// carries the mark. A write the rows refuse fails the [Do] with [ErrForbidden] and is logged with the handler, the resource and the operation.
+// A Handler with no Func has no outbox, no table and no runner (and no Resources, Match, Runners, Lease or Attempts): it is only this
+// authority. A Need of a Handler names a resource of the app and a write operation or the name of a move the resource declares.
+func WithHandler(h Handler) (Handler, Option) {
+	h.Needs = slices.Clone(h.Needs)
+	m := &handlerMark{h}
+	h.mark = m
+	return h, func(c *config) {
+		c.marks = append(c.marks, m)
+		if h.Func != nil {
+			c.handlers = append(c.handlers, h)
+		}
+	}
 }
 
 // WithMiddleware wraps every path of the service (the API, /openapi.json, the explorer, /mcp and /healthz) in mw, after the 30 second
@@ -320,9 +333,7 @@ func (c config) publicFault(rs []model.Resource) error {
 	err := c.publicErr
 	check := func(option, p string) {
 		first, _, _ := strings.Cut(strings.TrimPrefix(p, "/"), "/")
-		// Under /.well-known z0 serves the RFC 9728 documents (wellKnown and what follows it: the path of the resource, /mcp): those are
-		// refused, and so is the directory itself; any other exact path there (an authorization server's jwks.json, its RFC 8414 document)
-		// is a module's to take.
+
 		core := p == "/.well-known" || p == wellKnown || strings.HasPrefix(p, wellKnown+"/")
 		if !strings.HasPrefix(p, "/") || p == "/" || taken[first] || core || path.Clean(p) != p || strings.ContainsAny(p, "?#%") {
 			err = errors.Join(err, fmt.Errorf("%s: %q is not a path a module may take: it must start with /, be a clean path with no ?, # or %%, and not be / or begin with a resource or a name of z0", option, p))
@@ -350,7 +361,8 @@ func newConfig(opts []Option) config {
 	c.settings = append(slices.Clone(c.settings), coreSettings...) // core's, whether or not the app registers its own
 	if c.decisions.Tables {                                        // a flow exists only where a permission table is in force: the driver of the runs is a handler of the app, the last one
 		c.flow = &flowEngine{}
-		c.handlers = append(slices.Clone(c.handlers), c.flow.handler())
+		_, register := WithHandler(c.flow.handler())
+		register(&c)
 	}
 	return c
 }
@@ -442,12 +454,11 @@ func (c config) check(rs []model.Resource) error {
 			}
 			return nil
 		},
-		c.handlerFault,
+		func() error { return c.handlerFault(rs) },
 		c.searchFoldFault,
-		func() error { return c.moduleFault(rs) },
 		c.settingsFault,
 		func() error { return c.settingsResFault(rs) },
-		func() error { // a handler names a resource of the app: the tables of the outbox are built from them
+		func() error {
 			if len(c.handlers) == 0 {
 				return nil
 			}
