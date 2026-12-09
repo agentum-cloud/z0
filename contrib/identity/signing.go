@@ -83,7 +83,7 @@ func (m *Module) signing(ctx context.Context) context.Context {
 }
 
 // module is the module the key serves: its own, or, for a SigningKey listed by hand, the module of the context, and only for the module's own Do
-// (the AsModule handle sets Internal and the handler); a write from any other source gets nil, and the provider is off for it.
+// (the AsHandler handle sets Internal and the handler); a write from any other source gets nil, and the provider is off for it.
 func (s SigningKey) module(ctx context.Context, req z0.Request) *Module {
 	if s.m != nil {
 		return s.m
@@ -480,7 +480,7 @@ func (m *Module) horizon(ctx context.Context, tx pgx.Tx, age time.Duration) (err
 // AddNextKey makes a key of alg and publishes it in the JWKS as `next`, to sign no earlier than the JWKS max-age (setting
 // identity.keys.jwks_max_age) from now: [Module.Rotate] refuses before. It returns the kid. ErrNextKeyExists: one next key at a time.
 //
-// It is the module's own create of a signing key, through the engine as the module ([z0.AsModule]): the Hook of the key, the rows of the app for
+// It is the module's own create of a signing key, through the engine as the module ([z0.AsHandler]): the Hook of the key, the rows of the app for
 // $request.handler = z0_identity (docs/identity.md "The rows the module needs") and the outbox row of the write. ctx is the context of an app
 // ([z0.App.Context], or a request's). A row the app removed since its start, or one that denies, is an error that matches [z0.ErrForbidden] and is
 // logged; nothing is written then. (A create that the Hook of another module's resource, or the constraint of one next key, refuses is an error too.)
@@ -518,7 +518,7 @@ func (m *Module) AddNextKey(ctx context.Context, alg string) (kid string, err er
 // (ErrNoNextKey) and before the next key has been published for the JWKS max-age (ErrKeyNotPublished): until then a client holding the
 // old JWKS could not verify what the new key signs. It returns the kid that now signs.
 //
-// It is the module's own move rotate through the engine as the module ([z0.AsModule]), as [Module.AddNextKey] is its create: the Hook of the key
+// It is the module's own move rotate through the engine as the module ([z0.AsHandler]), as [Module.AddNextKey] is its create: the Hook of the key
 // queues the retire of the active key, which the rows of the app must admit too, and each write leaves its outbox row. A refusal is an error and is
 // logged, and both keys stay as they were: it matches [z0.ErrForbidden], or [z0.ErrNotFound] when the rows do not let the module see the key (as
 // a person is told).

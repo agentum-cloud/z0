@@ -121,7 +121,7 @@ func (m *Module) withdrawIf(ctx context.Context, who z0.Principal, clientID, gra
 	return found, err
 }
 
-// revokeAs ends the grants of actor for a client as the module itself (z0.AsModule): no end user acts, so no person's rows decide, and the
+// revokeAs ends the grants of actor for a client as the module itself (z0.AsHandler): no end user acts, so no person's rows decide, and the
 // module's own row for oauth_grant does. A refusal or a grant the rows hide is an error to the caller, never found false: the grant and its
 // tokens are still live and the caller must know. The error matches z0.ErrForbidden or z0.ErrNotFound and is logged (the refusal by z0 itself,
 // naming the module).

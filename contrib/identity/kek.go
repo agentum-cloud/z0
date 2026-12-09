@@ -44,7 +44,7 @@ type sealedRow struct{ ID, Name, Kind, Sealed string }
 // a row copied from another place), which it does not touch. Nothing left to do is (0, none). Run it only when every running module holds the
 // current key: a module that has only an older key would go on sealing under it, and could not open what Rewrap wrote.
 //
-// A signing key is written as the module through the engine ([z0.AsModule]): a patch of the key, judged by the rows of the app (docs/identity.md
+// A signing key is written as the module through the engine ([z0.AsHandler]): a patch of the key, judged by the rows of the app (docs/identity.md
 // "The rows the module needs"), with the Hook of the key, a new version and an outbox row for each key; ctx is the context of an app
 // ([z0.App.Context]). A key row that was deleted by hand (the key table refuses a delete) is not patched and not read: nothing can use it. The
 // second factors are the module's private table, written in the same way as before. A module without the provider reads no signing key.

@@ -236,7 +236,7 @@ func InternalFrom(ctx context.Context) string {
 
 type moduleDoKey struct{}
 
-// WithHandlerDo marks ctx as the context of a Do that acts as the module name (z0.AsModule): the writes a Hook asks for inside it keep the
+// WithHandlerDo marks ctx as the context of a Do that acts as the module name (z0.AsHandler): the writes a Hook asks for inside it keep the
 // module's mark (see ForHookWrite). It does not set the mark itself; WithInternal does.
 func WithHandlerDo(ctx context.Context, name string) context.Context {
 	return context.WithValue(ctx, moduleDoKey{}, name)

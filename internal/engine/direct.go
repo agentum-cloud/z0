@@ -40,7 +40,7 @@ func (d *Direct) Allowed(ctx context.Context, req model.Request) error {
 // Admitted asks the rule of resource whether it admits an op of the actor and the mark ctx carries, with no record in hand: nil when some row
 // does (whatever it asks of the record), a *model.Refusal when none does (Undecided: no row says anything of the request) or a row denies. op
 // is a write operation or the name of a move of the resource, which the rows ask as a patch that is that move. It is the start's check that
-// the app wrote the rows of a module (z0.WithModule); an error of the database is returned as it is.
+// the app wrote the rows of a module (z0.WithHandler); an error of the database is returned as it is.
 func (d *Direct) Admitted(resource string, op model.Op) error {
 	r, ok := d.peers[resource]
 	if !ok {

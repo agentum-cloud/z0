@@ -582,7 +582,7 @@ func (m *Module) pruneKeys(ctx context.Context) (int64, error) {
 // pruneClientsBatch is how many clients one Do of pruneClients deletes: z0 caps the writes of one Do (a thousand, the writes of the Hooks included).
 const pruneClientsBatch = 500
 
-// pruneClients deletes, as the module (z0.AsModule: the Hook, the row of the app for $request.handler = z0_identity, the outbox row of each delete),
+// pruneClients deletes, as the module (z0.AsHandler: the Hook, the row of the app for $request.handler = z0_identity, the outbox row of each delete),
 // the registered clients nobody holds a consent for, after the time the setting gives, pruneClientsBatch a Do with the pause of the other
 // statements after a full one, and returns how many. The delete is a soft delete, as any delete of the engine (the row stays as the record of who the
 // client was) and the trigger revokes what tokens are left. A refusal of the rows is an error, logged by z0, and the clients stay. A provider's Prune

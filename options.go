@@ -27,41 +27,43 @@ type Option func(*config)
 type config struct {
 	basePath       string
 	noExplorer     bool
-	requestID      bool
+	requestID      bool // WithRequestIDHeader
 	noMCP          bool
 	pool           *pgxpool.Pool
 	memory         bool
-	mw             []func(http.Handler) http.Handler
-	handlers       []Handler
-	auth           *authConfig
-	auths          int
-	resScopes      []string
+	mw             []func(http.Handler) http.Handler // WithMiddleware, first given first; a nil one is refused by openStore
+	handlers       []Handler                         // WithHandler, in the order given; checked by openStore
+	auth           *authConfig                       // WithAuth; checked by openStore
+	auths          int                               // how many WithAuth options were given: more than one is refused
+	resScopes      []string                          // WithResourceScopes; checked by config.check
 	resScopesGiven int
-	public         map[string]http.Handler
-	ownAuth        map[string]bool
-	cross          map[string]bool
-	publicErr      error
-	docs           []rest.Docs
-	docsErrs       []error
-	anon           bool
-	pages          *pagesConfig
+	public         map[string]http.Handler // WithPublic: exact path to handler
+	ownAuth        map[string]bool         // WithPublicAuthorization: the public paths whose handler sees the Authorization header
+	cross          map[string]bool         // WithCrossOrigin: exact paths
+	publicErr      error                   // a WithPublic handler or path that is refused, reported by newApp
+	docs           []rest.Docs             // WithDocs: fragments of the OpenAPI document
+	docsErrs       []error                 // a WithDocs fragment that is refused
+	anon           bool                    // WithAnonymous
+	pages          *pagesConfig            // WithPages; checked by config.check
 	pagesGiven     int
-	settings       []AnySetting
-	settingSrc     settingSource
-	settingsRes    string
-	storage        Storage
-	decisions      dec.Options
-	judge          *dec.Judge
-	flow           *flowEngine
-	decisionsErr   error
-	marks          []*handlerMark
-	starts         []func(context.Context) error
+	settings       []AnySetting                  // WithSettings; checked by config.check
+	settingSrc     settingSource                 // where the stored values come from: none until a module gives one
+	settingsRes    string                        // WithSettingsResource: the resource that holds the overrides
+	storage        Storage                       // WithStorage; nil for the default of the store
+	decisions      dec.Options                   // WithDecisionTables, WithSeed
+	judge          *dec.Judge                    // core's judge, set at assembly
+	flow           *flowEngine                   // the driver of the runs, set where decision tables are wired; its catalogue is set at assembly
+	decisionsErr   error                         // a scope name WithDecisionTables refuses
+	marks          []*handlerMark                // WithHandler, in the order given: the name and the needs of each; checked by config.check
+	starts         []func(context.Context) error // WithStart, in the order given
 
+	// ownerLookup is what WithOwnerLookup gives `init --owner`, and ownerLookups how many were given (a second is refused)
 	ownerLookup  func(ctx context.Context, arg string) (id string, created bool, err error)
 	ownerLookups int
 
-	searchFold func(string) string
+	searchFold func(string) string // WithSearchFold; nil is Unicode's
 
+	// spy is told of each request a rule is asked, before it answers: set only by the tests (withSpy, export_test.go)
 	spy func(context.Context, model.Request)
 }
 
@@ -333,8 +335,10 @@ func (c config) publicFault(rs []model.Resource) error {
 	err := c.publicErr
 	check := func(option, p string) {
 		first, _, _ := strings.Cut(strings.TrimPrefix(p, "/"), "/")
-
-		core := p == "/.well-known" || p == wellKnown || strings.HasPrefix(p, wellKnown+"/")
+		// Under /.well-known z0 serves the RFC 9728 documents (wellKnown and what follows it: the path of the resource, /mcp): those are
+		// refused, and so is the directory itself; any other exact path there (an authorization server's jwks.json, its RFC 8414 document)
+		// is a module's to take.
+		core :=p == "/.well-known" || p == wellKnown || strings.HasPrefix(p, wellKnown+"/")
 		if !strings.HasPrefix(p, "/") || p == "/" || taken[first] || core || path.Clean(p) != p || strings.ContainsAny(p, "?#%") {
 			err = errors.Join(err, fmt.Errorf("%s: %q is not a path a module may take: it must start with /, be a clean path with no ?, # or %%, and not be / or begin with a resource or a name of z0", option, p))
 		}
@@ -458,7 +462,7 @@ func (c config) check(rs []model.Resource) error {
 		c.searchFoldFault,
 		c.settingsFault,
 		func() error { return c.settingsResFault(rs) },
-		func() error {
+		func() error { // a handler names a resource of the app: the tables of the outbox are built from them
 			if len(c.handlers) == 0 {
 				return nil
 			}

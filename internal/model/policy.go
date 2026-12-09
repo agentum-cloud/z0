@@ -61,7 +61,7 @@ type Request struct {
 	Kind Kind
 	// Internal is true only for a request the core builds for a call made through the api handed to a handler (WithHandler), the engine's
 	// own bookkeeping, and Handler is then the Name of that handler (a /batch or an MCP call made through that api is marked too); it is also true
-	// for a write a module makes as itself (z0.Do with z0.AsModule of the handle z0.WithModule returned), and Handler is then the module's name.
+	// for a write a module makes as itself (z0.Do with z0.AsHandler of the handle z0.WithHandler returned), and Handler is then the module's name.
 	// It is never set for a request that reaches the app from the network, for a hook's Writer (its Outer carries it) or for Allowed, and
 	// nothing a caller supplies sets either.
 	// Handler is "" exactly when Internal is false.
