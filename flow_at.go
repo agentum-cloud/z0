@@ -92,7 +92,7 @@ func (r *flowRunner) scan(ev Event, ver map[string]any, a fl.At) error {
 			return later()
 		}
 	}
-	return RetryAt(r.e.now().Add(r.pollEvery()))
+	return RetryAt(wall().Add(r.pollEvery()))
 }
 
 const (
