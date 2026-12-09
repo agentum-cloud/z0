@@ -219,7 +219,7 @@ func partitionColumns(rs []model.Resource) map[string]string {
 // the real one. So the column is added NULLABLE and alone, first in the plan (the keys and indexes that name it follow); the next diff,
 // which finds it nullable where it is declared required, writes the contract (SET NOT NULL) as a file of its own, and the start check
 // blocks while a NULL remains (ColumnNulls). The value of each existing row is the app's to fill between the two. A new table keeps the
-// column NOT NULL.
+// column NOT NULL. The keys of the table are only added (expandKeys, partition_contract.go).
 func columnsFirst(changes []schema.Change, part map[string]string) []schema.Change {
 	var first, rest []schema.Change
 	for _, c := range changes {
@@ -242,6 +242,7 @@ func columnsFirst(changes []schema.Change, part map[string]string) []schema.Chan
 		})
 		if len(cols) > 0 {
 			first = append(first, &schema.ModifyTable{T: m.T, Changes: cols})
+			expandKeys(m)
 		}
 	}
 	return append(first, rest...)

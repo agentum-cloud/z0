@@ -150,20 +150,29 @@ func (d concurrent) SchemaDiff(from, to *schema.Schema, opts ...schema.DiffOptio
 			}
 		}
 	}
-	return columnsFirst(changes, d.part), nil
+	return columnsFirst(contractsOf(changes, from, d.part), d.part), nil
 }
 
 func (d concurrent) PlanChanges(ctx context.Context, name string, changes []schema.Change, opts ...migrate.PlanOption) (*migrate.Plan, error) {
 	deferExclusions(changes)
 	addKeys, dropKeys := keyIndexes(changes)
+	changes, contracts := splitContracts(changes)
 	changes = keysAfterTables(changes)
 	p, err := d.Driver.PlanChanges(ctx, name, changes, opts...)
 	if err != nil {
 		return nil, err
 	}
 	keysInOrder(p, addKeys, dropKeys, d.part)
+	if len(contracts) > 0 { // the contract: the old uniques go last, without a lock that blocks writes
+		for _, c := range p.Changes {
+			if strings.HasPrefix(c.Cmd, `DROP INDEX "`) {
+				c.Cmd = strings.Replace(c.Cmd, "DROP INDEX ", "DROP INDEX CONCURRENTLY ", 1)
+			}
+		}
+		p.Changes = append(contractStatements(contracts), p.Changes...)
+	}
 	for _, c := range p.Changes {
-		if strings.HasPrefix(c.Cmd, "CREATE INDEX CONCURRENTLY") || strings.HasPrefix(c.Cmd, "CREATE UNIQUE INDEX CONCURRENTLY") {
+		if noTransaction(c.Cmd) {
 			p.AddDirectiveOnce("-- atlas:txmode none")
 			break
 		}
