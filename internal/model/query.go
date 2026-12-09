@@ -167,7 +167,8 @@ type CursorToken struct {
 // FilterDigest names the filters of a list, in the order given: the same filters in another order, or with the values of
 // an In in another order, are another list. It hashes text that does not move with the code: the field name, the name
 // of its type as the API says it ("int", not the number of the constant), the Op's text and the value. A new Type
-// between two others does not change a digest, so a cursor in flight stays valid.
+// between two others does not change a digest, so a cursor in flight stays valid. It reads the scoped filters: an Expr's Conds, which
+// Scope clears, are not part of it.
 func FilterDigest(fs []Where) string {
 	if len(fs) == 0 {
 		return ""

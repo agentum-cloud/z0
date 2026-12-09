@@ -216,11 +216,17 @@ type reader struct {
 	writes *model.Writes         // what the last decision that allowed said of the fields a patch may change (model.WritesOf); nil: it did not say
 }
 
-// memo holds what the rules of one probe read, in the read-only snapshot of its View: that snapshot cannot change under it.
+// memo holds what the rules of one probe read, in the read-only snapshot of its View: that snapshot cannot change under it. Every key is
+// text of the question's content (a resource, an id, model.FilterDigest), never a printed pointer.
 type memo struct {
 	gets  map[[2]string]getAnswer
 	lists map[string][]map[string]any
 	aggs  map[string]aggAnswer
+}
+
+// newMemo is the one way to make a memo: the probe of a read, the controls and the start probe build it here.
+func newMemo() *memo {
+	return &memo{gets: map[[2]string]getAnswer{}, lists: map[string][]map[string]any{}, aggs: map[string]aggAnswer{}}
 }
 
 type aggAnswer struct {
@@ -242,31 +248,10 @@ func (rd *reader) readTx() model.Tx {
 	return memoTx{rd.tx, rd.memo}
 }
 
-// memoTx answers a List an equal query already made from the memo of the probe.
+// memoTx is the Tx of the filters of a scope (model.Matches), which read only through Aggregate and Members.
 type memoTx struct {
 	model.Tx
 	m *memo
-}
-
-func (t memoTx) List(resource string, q model.Query) ([]model.Record, error) {
-	key := fmt.Sprintf("tx %s %#v", resource, q) // "tx": apart from the keys of rd.List, which have no such word first
-	if out, hit := t.m.list(key); hit {
-		recs := make([]model.Record, len(out))
-		for i, rec := range out {
-			recs[i] = rec
-		}
-		return recs, nil
-	}
-	recs, err := t.Tx.List(resource, q)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]map[string]any, len(recs))
-	for i, rec := range recs {
-		out[i] = rec
-	}
-	t.m.putList(key, out)
-	return recs, nil
 }
 
 // Aggregate answers an equal aggregate already computed from the memo of the probe: a count of the peers is one read however many
@@ -328,7 +313,7 @@ func (rd *reader) List(resource string, limit int, conds ...model.Cond) ([]map[s
 	if err != nil {
 		return nil, err
 	}
-	key := fmt.Sprintf("%s %d %#v", resource, limit, conds)
+	key := fmt.Sprintf("%s %d %s", resource, limit, model.FilterDigest(fs)) // the scoped fs, never conds: a bound value is a pointer
 	if out, hit := rd.memo.list(key); hit {
 		return out, nil
 	}
