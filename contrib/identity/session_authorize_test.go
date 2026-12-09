@@ -68,6 +68,7 @@ func errorOf(w interface{ Header() http.Header }) string {
 // with no factor gets the enrolment page (S08; TestAuthorizeReuseEnrol follows it), and no code before it; and a client the rows do not name
 // still gets its code.
 func TestAuthorizeReuseAsked(t *testing.T) {
+	t.Parallel()
 	m, pool, through, first, second := reuseApp(t, needMFAFor)
 	y := signed(t, m, "y@example.com", goodPassword, true)
 	z := signed(t, m, "z@example.com", goodPassword, true)
@@ -110,6 +111,7 @@ func TestAuthorizeReuseAsked(t *testing.T) {
 // A row that denies the second client ends the request with access_denied, whatever the second step could add (the same question with the
 // methods `pwd otp mfa` is refused too, so a user with a factor is not sent to it), and no code row is made.
 func TestAuthorizeReuseDenied(t *testing.T) {
+	t.Parallel()
 	m, pool, through, first, second := reuseApp(t, func(c cfx) string {
 		return `{"key":"no-second","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"client","ne":null},{"field":"client","eq":"` + c.id + `"}]},"then":{"effect":"deny"}}`
 	})
@@ -131,6 +133,7 @@ func TestAuthorizeReuseDenied(t *testing.T) {
 
 // prompt=none cannot show the second step: a refusal that it would lift is interaction_required.
 func TestAuthorizeReusePromptNone(t *testing.T) {
+	t.Parallel()
 	m, pool, through, first, second := reuseApp(t, needMFAFor)
 	z := signed(t, m, "z@example.com", goodPassword, true)
 	a := loggedIn(t, m, through, first, "z@example.com")

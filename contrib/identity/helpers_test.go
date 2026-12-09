@@ -87,7 +87,7 @@ func newDBAt(t *testing.T, tr pgx.QueryTracer, schemaFile, last string) *pgxpool
 		t.Fatal(err)
 	}
 	cfg.ConnConfig.Database = name
-	cfg.MaxConns = 40
+	cfg.MaxConns = 12 // GOMAXPROCS tests at once, each with this pool and one admin connection, must fit max_connections=300 (tools/gate-pg.compose.yaml) with the other module's job
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		t.Fatal(err)

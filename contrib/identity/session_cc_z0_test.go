@@ -45,6 +45,7 @@ func (r *regRig) token(t *testing.T, form url.Values) (int, map[string]any) {
 
 // A row on the kind refuses a client_credentials grant with unauthorized_client and issues no token; a table that allows gives one.
 func TestClientCredentialsAsked(t *testing.T) {
+	t.Parallel()
 	r := newRegRig(t, false, 10, 100)
 	form := r.machine(t)
 	before := r.count(t)
@@ -73,6 +74,7 @@ func (r *regRig) count(t *testing.T) (n int) {
 // The question of a machine sees the known empty set of methods, never NULL: a row that denies a login without mfa refuses it, and so does a
 // table whose only allow row asks for mfa.
 func TestClientCredentialsAmrEmpty(t *testing.T) {
+	t.Parallel()
 	r := newRegRig(t, false, 10, 100)
 	form := r.machine(t)
 	var mu sync.Mutex

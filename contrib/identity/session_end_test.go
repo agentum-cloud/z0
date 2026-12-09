@@ -50,6 +50,7 @@ func browserFamilies(t *testing.T, m *Module, user string) []string {
 
 // The question of ending a session is a delete of `session` with the session's own methods and login time; no oauth_grant question is put.
 func TestEndSessionAsksSession(t *testing.T) {
+	t.Parallel()
 	m, pool, through, first, _ := reuseApp(t, endRows(endAllowed))
 	ann := signed(t, m, "ann@example.com", goodPassword, true)
 	grants := &recording{asker: m.consent.(*asker), say: true}
@@ -99,6 +100,7 @@ func anyStrings(v any) []string {
 
 // A deny row on session delete refuses the end and the session lives.
 func TestEndSessionDeniedByRow(t *testing.T) {
+	t.Parallel()
 	m, pool, through, first, _ := reuseApp(t, endRows(endDenied))
 	ann := signed(t, m, "ann@example.com", goodPassword, true)
 	m.consent = &recording{asker: m.consent.(*asker), say: true} // the old question said yes: only the row of session may say no now
@@ -111,6 +113,7 @@ func TestEndSessionDeniedByRow(t *testing.T) {
 
 // A table that allows every delete does not lift the 10-minute fresh login for ending another session (ASVS V7.5.2): that stays in Go.
 func TestEndSessionStaleStillRefused(t *testing.T) {
+	t.Parallel()
 	m, pool, through, first, _ := reuseApp(t, endRows(endAllowed))
 	ann := signed(t, m, "ann@example.com", goodPassword, true)
 	ag := loggedIn(t, m, through, first, "ann@example.com")

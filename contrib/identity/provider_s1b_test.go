@@ -19,6 +19,7 @@ import (
 // The consent page is skipped by nobody whose identity the provider cannot know: a public client on a loopback or a private-use address is
 // asked every time (RFC 8252 8.6), a covering grant of an https client is reused, and a grant is per resource (MCP authorization, C6).
 func TestConsentIsReusedOnlyForAClientWhoseIdentityIsProven_AndPerResource_Spec_RFC8252_8_6(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	loop, private := "http://127.0.0.1/cb", "com.example.app:/cb"
@@ -68,6 +69,7 @@ func TestConsentIsReusedOnlyForAClientWhoseIdentityIsProven_AndPerResource_Spec_
 
 // A refresh token comes only with offline_access, which the client may ask and the user consented to (RFC 9700 4.14.2, OIDC Core 11).
 func TestARefreshTokenComesOnlyWithOfflineAccessAndTheConsentToIt_Spec_RFC9700_4_14_2(t *testing.T) {
+	t.Parallel()
 	m, pool, asker := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)
@@ -105,6 +107,7 @@ func TestARefreshTokenComesOnlyWithOfflineAccessAndTheConsentToIt_Spec_RFC9700_4
 
 // The tokens of a public client (no secret, so no proof of who holds them) live shorter than a confidential client's (OAuth 2.1 2.4).
 func TestPublicClientTokensLiveShorter_Spec_OAuth2_1_2_4(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	lives := func(c cfx, extra url.Values) (access float64, refresh float64) {
@@ -135,6 +138,7 @@ func TestPublicClientTokensLiveShorter_Spec_OAuth2_1_2_4(t *testing.T) {
 
 // An empty parameter is a missing one (RFC 6749 3.2), and a missing grant_type, code or refresh_token is invalid_request.
 func TestAnEmptyParameterAtTheTokenEndpointIsInvalidRequest_Spec_RFC6749_3_2(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	c := newClient(t, pool, nil)
 	for name, f := range map[string]url.Values{
@@ -158,6 +162,7 @@ func TestAnEmptyParameterAtTheTokenEndpointIsInvalidRequest_Spec_RFC6749_3_2(t *
 // /authorize, /login and /consent answer no Access-Control-* header, for a request with an Origin or a preflight: a page for a browser, never an API
 // for another origin's script. After a POST the redirect is 303, never 307 (it would send the password on), and a wrong password is a page.
 func TestTheBrowserRoutesSendNoCORSHeaderAnd303AfterAPost(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)
@@ -217,6 +222,7 @@ func TestTheBrowserRoutesSendNoCORSHeaderAnd303AfterAPost(t *testing.T) {
 // A redirect address of a native app: a private-use scheme of a reverse domain name with one slash, an http loopback address of any port; an
 // address with response parameters in its query (they would collide with the answer), a javascript: scheme or a plain host is refused.
 func TestRedirectAddressesOfNativeApps_Spec_RFC8252_7_OAuth2_1_2_3(t *testing.T) {
+	t.Parallel()
 	for _, ok := range []string{"com.example.app:/cb", "http://127.0.0.1/cb", "http://[::1]:8080/cb", "http://localhost:3000/cb", "https://app.example.com/cb?tenant=a"} {
 		if err := checkRedirect(ok); err != nil {
 			t.Errorf("%s refused: %v", ok, err)
@@ -241,6 +247,7 @@ func TestRedirectAddressesOfNativeApps_Spec_RFC8252_7_OAuth2_1_2_3(t *testing.T)
 
 // A secret is never a registrant's choice: the API makes public clients, a confidential client is the operator's (z0identity client add --confidential).
 func TestAClientSecretIsNeverChosenByARegistrant_Spec_RFC6749_2_3_1_10_10(t *testing.T) {
+	t.Parallel()
 	hook := OAuthClient{}.Hook()
 	run := func(op z0.Op, old map[string]any, secret any, method string) error {
 		rec := map[string]any{"name": "n", "redirect_uris": []any{cb}, "token_endpoint_auth_method": method, "secret": secret, "kind_ceiling": "agent", "trusted": false, "pkce_required": true}
@@ -273,6 +280,7 @@ func TestAClientSecretIsNeverChosenByARegistrant_Spec_RFC6749_2_3_1_10_10(t *tes
 // RFC 6749 5.1: a successful answer of /token is JSON with access_token, token_type, expires_in, and the headers Cache-Control no-store and
 // Pragma no-cache, for the code grant and the refresh grant alike.
 func TestASuccessfulTokenAnswerIsNotCached_Spec_RFC6749_5_1(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)

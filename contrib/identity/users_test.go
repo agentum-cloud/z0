@@ -10,6 +10,7 @@ import (
 )
 
 func TestEmailKey(t *testing.T) {
+	t.Parallel()
 	good := map[string]string{
 		"Ann@Example.COM":        "ann@example.com",
 		"a.b+tag@sub.example.io": "a.b+tag@sub.example.io",
@@ -62,6 +63,7 @@ func TestEmailKey(t *testing.T) {
 }
 
 func TestCreateUser(t *testing.T) {
+	t.Parallel()
 	m := newModule(t, newDB(t, nil), nil)
 	ctx := appCtx(m) // CreateUser writes through z0.Do: the context of the app
 	u, err := m.CreateUser(ctx, "Ann@Example.com", false)
@@ -85,6 +87,7 @@ func TestCreateUser(t *testing.T) {
 
 // TestCreateUserVerifiedBool: the verified flag is a plain bool; true stores email_verified_at, false leaves it NULL.
 func TestCreateUserVerifiedBool(t *testing.T) {
+	t.Parallel()
 	m := newModule(t, newDB(t, nil), nil)
 	ctx := appCtx(m) // CreateUser writes through z0.Do: the context of the app
 	for _, c := range []struct {

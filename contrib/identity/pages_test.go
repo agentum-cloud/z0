@@ -17,6 +17,7 @@ import (
 // its values with PageFrom; the flow, the checks and the security headers stay the module's, and the value of the client's name reaches the
 // handler as the plain text registered (the handler escapes it).
 func TestAnApplicationsOwnPagesReplaceTheDefaultOnes(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	var seen []Page
 	own := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

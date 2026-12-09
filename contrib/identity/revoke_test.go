@@ -121,6 +121,7 @@ func twoClients(t *testing.T) (*Module, *pgxpool.Pool, cfx, cfx, cfx) {
 // RFC 7009 2.1: the server validates the client credentials and that the token was issued to the client, else the request is refused and the
 // client told (400 unauthorized_client: RFC 6749 5.2) and the token stays as it is. A token that is none, or unknown, is 200 (2.2).
 func TestRevokeIsOfTheClientsOwnTokensOnly_Spec_RFC7009_2_1(t *testing.T) {
+	t.Parallel()
 	m, _, a, b, _ := twoClients(t)
 	accA, refA := issuedTo(t, m, a, "ann@example.com")
 	accB, refB := issuedTo(t, m, b, "ann@example.com")
@@ -165,6 +166,7 @@ func TestRevokeIsOfTheClientsOwnTokensOnly_Spec_RFC7009_2_1(t *testing.T) {
 // RFC 7009 2.1 (token is REQUIRED) with RFC 6749 3.2 (a parameter sent empty counts as omitted): an empty token is invalid_request, for a client and
 // for the holder of a login, and nothing is revoked.
 func TestRevokeWithAnEmptyTokenIsInvalid_Spec_RFC7009_2_1(t *testing.T) {
+	t.Parallel()
 	m, _, a, _, _ := twoClients(t)
 	acc, ref := issuedTo(t, m, a, "ann@example.com")
 	for name, f := range map[string]url.Values{
@@ -185,6 +187,7 @@ func TestRevokeWithAnEmptyTokenIsInvalid_Spec_RFC7009_2_1(t *testing.T) {
 // RFC 7009 2.1 (a refresh token: its access tokens too) and 2: a refresh token revoked by its client ends its family, every access token made from
 // it; an access token revoked by its client ends that token only (the person's grant is the person's to end); a wrong hint changes nothing.
 func TestRevokeARefreshTokenEndsItsFamilyAnAccessTokenOnlyItself_Spec_RFC7009_2_1(t *testing.T) {
+	t.Parallel()
 	m, pool, a, _, _ := twoClients(t)
 	acc1, ref1 := issuedTo(t, m, a, "ann@example.com")
 	acc2, ref2 := issuedTo(t, m, a, "ann@example.com") // a second family under the same grant
@@ -218,6 +221,7 @@ func TestRevokeARefreshTokenEndsItsFamilyAnAccessTokenOnlyItself_Spec_RFC7009_2_
 // RFC 7009 2.1, RFC 6749 2.3, ASVS V10.4.10: the client authenticates at /revoke as at /token: a confidential client without its secret, with a wrong one,
 // by the wrong method or an unknown client is 401 invalid_client (a Basic challenge when it used the header) and revokes nothing.
 func TestRevokeAuthenticatesTheClientAsTheTokenEndpointDoes_Spec_RFC7009_2_1_RFC6749_2_3(t *testing.T) {
+	t.Parallel()
 	m, _, _, _, conf := twoClients(t)
 	acc, ref := issuedTo(t, m, conf, "ann@example.com")
 	good := basic(conf.id, conf.secret)
@@ -259,6 +263,7 @@ func TestRevokeAuthenticatesTheClientAsTheTokenEndpointDoes_Spec_RFC7009_2_1_RFC
 // RFC 6749 2.3.1 (brute force), RFC 7009 5: a secret cannot be guessed through /revoke either: the failures are counted as at /token (by the pair and by
 // the address, never by the client alone), and the right secret is still accepted.
 func TestRevokeCannotGuessASecret_Spec_RFC6749_2_3_1_RFC7009_5(t *testing.T) {
+	t.Parallel()
 	m, _, _, _, conf := twoClients(t)
 	_, ref := issuedTo(t, m, conf, "ann@example.com")
 	limit := int(m.thrSet.attempts.Get(context.Background()))
@@ -285,6 +290,7 @@ func TestRevokeCannotGuessASecret_Spec_RFC6749_2_3_1_RFC7009_5(t *testing.T) {
 // client authentication by the throttle of /token. Nothing is counted by the address alone, so junk from an address never stops a person's logout
 // nor the correctly authenticated revoke of a client.
 func TestRevocationAttemptsAreThrottledByClientNeverByAddressAlone_Spec_RFC7009_5(t *testing.T) {
+	t.Parallel()
 	m, _, a, b, conf := twoClients(t)
 	m.thrSet.revokeRate.Default = 3
 	for i := 0; i < 3; i++ {
@@ -333,6 +339,7 @@ func TestRevocationAttemptsAreThrottledByClientNeverByAddressAlone_Spec_RFC7009_
 // A public client's identifier is public, so a stranger can send junk in its name from the address of the real app: the junk is counted (it ends
 // nothing) and a request that revokes something is never refused for throttling, so the real app's revoke still works past the rate.
 func TestARevokeThatEndsSomethingIsNeverThrottled_Spec_RFC7009_5(t *testing.T) {
+	t.Parallel()
 	m, _, a, _, _ := twoClients(t)
 	m.thrSet.revokeRate.Default = 3
 	for i := 0; i < 10; i++ {
@@ -351,6 +358,7 @@ func TestARevokeThatEndsSomethingIsNeverThrottled_Spec_RFC7009_5(t *testing.T) {
 
 // RFC 7009 2: POST only, a form, a size cap, no CORS; the query is never read (RFC 6749 2.3.1).
 func TestRevokeIsAPostOfAFormAndNoOneElses_Spec_RFC7009_2(t *testing.T) {
+	t.Parallel()
 	m, _, a, _, _ := twoClients(t)
 	acc, ref := issuedTo(t, m, a, "ann@example.com")
 	do := func(method, target, ctype, body string, hdr ...string) *httptest.ResponseRecorder {
@@ -400,6 +408,7 @@ func TestRevokeIsAPostOfAFormAndNoOneElses_Spec_RFC7009_2(t *testing.T) {
 
 // ASVS V7, RFC 6749 6, RFC 9700 4.14: a revoke racing a refresh of the same token leaves nothing of the family live, whoever commits first.
 func TestARevokeByTheClientRacingARefreshLeavesNothingLive_Spec_RFC7009_2_1_RFC9700_4_14(t *testing.T) {
+	t.Parallel()
 	m, pool, a, _, _ := twoClients(t)
 	for i := 0; i < 12; i++ {
 		_, ref := issuedTo(t, m, a, "ann@example.com")
@@ -422,6 +431,7 @@ func TestARevokeByTheClientRacingARefreshLeavesNothingLive_Spec_RFC7009_2_1_RFC9
 
 // A key is its holder's to revoke: a client that holds it is not the holder, and its request changes nothing.
 func TestAKeyIsNotRevokedByAClient_Spec_RFC7009_2_1(t *testing.T) {
+	t.Parallel()
 	m, pool, a, _, _ := twoClients(t)
 	ctx := context.Background()
 	var uid, tokenID string
@@ -445,6 +455,7 @@ func TestAKeyIsNotRevokedByAClient_Spec_RFC7009_2_1(t *testing.T) {
 
 // A browser session that sat idle past identity.browser.idle_ttl is dead to the pages, and is not listed nor ended as if it were live.
 func TestAnIdleBrowserSessionIsNotListed(t *testing.T) {
+	t.Parallel()
 	m, pool, a, _, _ := twoClients(t)
 	signedIn(t, m, a, "ann@example.com")
 	ctx := context.Background()
@@ -469,6 +480,7 @@ func TestAnIdleBrowserSessionIsNotListed(t *testing.T) {
 
 // Ending a grant is the grant of the person only: the statement itself holds the actor, whoever asks it.
 func TestAGrantIsEndedByItsOwnerOnly(t *testing.T) {
+	t.Parallel()
 	m, pool, a, _, _ := twoClients(t)
 	issuedTo(t, m, a, "ann@example.com")
 	bob := signed(t, m, "bob@example.com", goodPassword, true)
@@ -607,6 +619,7 @@ func TestADenyRowThatReadsTheGrantAnswers404AndIsLogged(t *testing.T) {
 // POST /account/revoke is one z0.Do as the person, as DELETE /apps/{id} is: it leaves ONE outbox row (op delete, the person) that a handler of
 // oauth_grant hears, in the transaction that ends the tokens, and the row points at the stored grant at the version the delete made.
 func TestAccountRevokeLeavesTheOutboxRowOfTheDeleteAndEndsTheTokensTogether(t *testing.T) {
+	t.Parallel()
 	m, pool, a, _, _ := twoClients(t)
 	servedWith(m, z0.WithSeed([]byte(grantSeed)), z0.WithHandler(z0.Handler{Name: "grants", Resources: []string{"oauth_grant"},
 		Func:  func(context.Context, http.Handler, z0.Event) error { return nil },
@@ -649,6 +662,7 @@ func TestAccountRevokeLeavesTheOutboxRowOfTheDeleteAndEndsTheTokensTogether(t *t
 
 // A grant ended while its code is in flight: the redemption reads the grant in its own transaction and issues nothing (OAuth 2.1 4.3.1).
 func TestAGrantEndedWhileACodeIsInFlightIssuesNothing_Spec_v21_4_3_1(t *testing.T) {
+	t.Parallel()
 	m, pool, a, _, _ := twoClients(t)
 	ag := newAgent(t, m)
 	v, chal := pkce()
@@ -672,6 +686,7 @@ func TestAGrantEndedWhileACodeIsInFlightIssuesNothing_Spec_v21_4_3_1(t *testing.
 // withdraw names its key: with neither a client nor a grant it would match every grant of the person, so it ends nothing (RevokeGrant and the routes
 // check their own input, and this is the one place every caller passes).
 func TestWithdrawWithNoKeyEndsNothing(t *testing.T) {
+	t.Parallel()
 	m, pool, a, b, _ := twoClients(t)
 	accA, _ := issuedTo(t, m, a, "ann@example.com")
 	accB, _ := issuedTo(t, m, b, "ann@example.com")
@@ -687,6 +702,7 @@ func TestWithdrawWithNoKeyEndsNothing(t *testing.T) {
 
 // Several grants deleted in one Do end the tokens of every one of them, never of the first only (the trigger runs for each row).
 func TestEndGrantsEndsTheTokensOfEveryGrantItMatches(t *testing.T) {
+	t.Parallel()
 	m, pool, a, b, _ := twoClients(t)
 	accA, refA := issuedTo(t, m, a, "ann@example.com")
 	accB, refB := issuedTo(t, m, b, "ann@example.com")
@@ -719,6 +735,7 @@ func TestEndGrantsEndsTheTokensOfEveryGrantItMatches(t *testing.T) {
 // The check of the caller's own token is made in the transaction that ends the grant: a logout that commits after the check, with a write
 // that makes the transaction conflict, is seen by the run that follows, and nothing is ended (a check in a transaction of its own would not see it).
 func TestAWithdrawRunsItsGateInTheTransactionThatEndsTheGrant(t *testing.T) {
+	t.Parallel()
 	m, pool, a, _, _ := twoClients(t)
 	issuedTo(t, m, a, "ann@example.com")
 	ctx := appCtx(m)
@@ -758,6 +775,7 @@ func browserFamily(t *testing.T, pool *pgxpool.Pool) (family, user string) {
 // Who has an account page is the rows of the policy, not the code: the kind of the browser session is what the rows are asked with, and an agent
 // whose rows allow it lists and ends what is theirs.
 func TestTheKindOfABrowserSessionIsLeftToThePolicy(t *testing.T) {
+	t.Parallel()
 	m, pool, a, _, _ := twoClients(t)
 	rec := &recording{asker: m.consent.(*asker), say: true}
 	m.consent = rec

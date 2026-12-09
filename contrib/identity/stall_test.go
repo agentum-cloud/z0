@@ -19,6 +19,7 @@ import (
 // An open serializable write transaction, in the module's database or in any other of the server, must not slow a login or the API
 // GET of a user: the reads of the module wait for nothing (a DEFERRABLE read waits for every such transaction of the whole server).
 func TestAnOpenWriteTransactionStallsNothing(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, []z0.Interface{identity.User{}}, "", nil)
 	ctx := context.Background()
 	if c, b, _ := r.do(t, "POST", "/auth/signup", "", `{"email":"ann@example.com","password":"correct horse battery"}`); c != 202 {

@@ -29,6 +29,7 @@ func answerOf(a *agent, w *httptest.ResponseRecorder) *httptest.ResponseRecorder
 }
 
 func TestAuthorizePostSameAsGet(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)
@@ -67,6 +68,7 @@ func TestAuthorizePostSameAsGet(t *testing.T) {
 
 // A script or a page of the client's own site posts the form: the app does not refuse it as a request of another origin.
 func TestAuthorizePostCrossSite(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	c := newClient(t, pool, nil)
 	a := newAgent(t, m)
@@ -79,6 +81,7 @@ func TestAuthorizePostCrossSite(t *testing.T) {
 // WithCrossOrigin lifts the refusal of a cross-site write for these two paths, never a read: a GET of either, which reads the cookie, answers a
 // script of another origin no CORS header whatever its Origin says (a program sends any Origin it likes, but a browser shows the script nothing).
 func TestACrossSiteGetOfAuthorizeAndEndSessionGetsNoCORSHeader(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)
@@ -96,6 +99,7 @@ func TestACrossSiteGetOfAuthorizeAndEndSessionGetsNoCORSHeader(t *testing.T) {
 }
 
 func TestAuthorizePostLimits(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, func(o *cOpts) { o.source = sourceAPI }) // not a static client: an error of its request is a page, not a redirect

@@ -91,6 +91,7 @@ func deleteOutbox(t *testing.T, pool *pgxpool.Pool, clientID string) int {
 }
 
 func TestAClientDeleteEndsEachLiveGrantWithAnOutboxRow(t *testing.T) {
+	t.Parallel()
 	m, pool, c, _ := deleteRig(t)
 	if n := countWhere(t, pool, "oauth_grants", clientLiveGrants, c.id); n != 2 {
 		t.Fatalf("%d live grants before, want 2", n)
@@ -155,6 +156,7 @@ func TestAClientDeleteAGrantRowRefusesFailsLoudly(t *testing.T) {
 // A PERSON who deletes a client needs the rows that let them end every grant of it: a row of oauth_grant for their own grants only fails the delete,
 // loudly, and the client, its grants and its tokens stay as they were; with a row that lets them end any grant the delete ends them all.
 func TestAPersonsClientDeleteNeedsARowThatEndsEveryGrant(t *testing.T) {
+	t.Parallel()
 	m, pool, c, ann := deleteRig(t) // own-delete: a person ends their own grants only (bob's is another's)
 	live := countWhere(t, pool, "identity.token", "client_id = $1 AND revoked_at IS NULL", c.id)
 	err := deleteClientAsPerson(t, m, ann, c.id)
@@ -188,6 +190,7 @@ func TestAPersonsClientDeleteNeedsARowThatEndsEveryGrant(t *testing.T) {
 
 // A row that hides a grant from reads (the Hook of the delete lists raw, so no row of the app hides one from the list) does not keep it live.
 func TestAReadRowThatHidesAGrantDoesNotKeepItLiveWhenItsClientIsDeleted(t *testing.T) {
+	t.Parallel()
 	m, pool, c, _ := deleteRig(t, `{"key":"hide-reads","when":{"field":"$request.action","in":["get","list"]},"then":{"effect":"deny"}}`)
 	if err := deleteClientAsModule(t, m, c.id); err != nil {
 		t.Fatal(err)
@@ -209,6 +212,7 @@ func manyGrants(t *testing.T, pool *pgxpool.Pool, actor, clientID string, n int)
 
 // More than one page of grants (200) is all listed: every one ends.
 func TestAClientDeleteEndsMoreGrantsThanOnePageHolds(t *testing.T) {
+	t.Parallel()
 	m, pool, c, ann := deleteRig(t)
 	manyGrants(t, pool, ann, c.id, 450)
 	if err := deleteClientAsModule(t, m, c.id); err != nil {
@@ -225,6 +229,7 @@ func TestAClientDeleteEndsMoreGrantsThanOnePageHolds(t *testing.T) {
 // With more live grants than one delete ends (the writes a chain may queue) the delete is refused, before anything is written, and says to end the
 // grants first; EndGrantsOf ends them in batches, and the delete that follows succeeds.
 func TestAClientWithMoreGrantsThanOneDeleteEndsIsRefusedUntilTheyAreEnded(t *testing.T) {
+	t.Parallel()
 	m, pool, c, ann := deleteRig(t, personEndsAnyGrant)
 	manyGrants(t, pool, ann, c.id, 1200)
 	err := deleteClientAsPerson(t, m, ann, c.id) // a person is told the reason; a module is given the answer of a missing record
@@ -264,11 +269,13 @@ func TestAClientWithMoreGrantsThanOneDeleteEndsIsRefusedUntilTheyAreEnded(t *tes
 // The cap is exact: the delete of the client is one of the writes a chain may queue, so a client with 999 live grants is ended by its delete, and one
 // with 1000 (the cap) or 1001 is refused with the error that names EndGrantsOf, not the engine's generic one. The rig makes two grants already.
 func TestAClientWithExactlyTheCapOfGrantsIsRefusedWithTheEndGrantsOfError(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		more, live int
 		refused    bool
 	}{{997, 999, false}, {998, 1000, true}, {999, 1001, true}} {
 		t.Run(fmt.Sprint(tc.live), func(t *testing.T) {
+			t.Parallel()
 			m, pool, c, ann := deleteRig(t, personEndsAnyGrant)
 			manyGrants(t, pool, ann, c.id, tc.more)
 			err := deleteClientAsPerson(t, m, ann, c.id)
@@ -307,6 +314,7 @@ func (p *pausing) MayConsent(ctx context.Context, bs bsession, c client, scopes,
 // A consent that reads the client and then waits while the client is deleted, in two SERIALIZABLE transactions: one of them aborts, the consent runs
 // again, finds the client gone and writes nothing: no live grant of a deleted client is left.
 func TestAConsentRacingTheDeleteOfItsClientLeavesNoLiveGrant(t *testing.T) {
+	t.Parallel()
 	m, pool, ask := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	servedWith(m, z0.WithSeed([]byte(grantRows(personCreates, personPatches))), grantsHeard())
@@ -353,6 +361,7 @@ func TestAConsentRacingTheDeleteOfItsClientLeavesNoLiveGrant(t *testing.T) {
 
 // A registration, an eviction that makes room for one, and Prune are the engine's writes: each leaves the outbox row of its create or delete.
 func TestARegistrationAnEvictionAndPruneLeaveOutboxRows(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	servedWith(m, z0.WithSeed([]byte(grantSeed)), clientsHeard())
 	m.reg.dcrMax.Default = 2
@@ -391,6 +400,7 @@ func TestARegistrationAnEvictionAndPruneLeaveOutboxRows(t *testing.T) {
 // ends those grants: Prune takes as many clients a Do as the writes of their grants allow, so three clients with 400 such grants each (1203 writes) are
 // all deleted, not refused for ever on the same batch.
 func TestPruneDeletesClientsWhoseGrantsAreRevokedInBatchesThatFitTheCap(t *testing.T) {
+	t.Parallel()
 	m, pool, c, ann := deleteRig(t)
 	var ids []string
 	for range 3 {

@@ -61,6 +61,7 @@ func accessRows(t *testing.T, m *Module, c cfx) int {
 }
 
 func TestClientCredentialsIssuesOneAccessToken_Spec_RFC6749_4_4(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	for _, method := range []string{authBasic, authPost} {
 		c, actor := machine(t, m, func(s *ClientSpec) { s.Method = method; s.Ceiling = "service" })
@@ -116,6 +117,7 @@ func TestClientCredentialsIssuesOneAccessToken_Spec_RFC6749_4_4(t *testing.T) {
 }
 
 func TestClientCredentialsRefusals_Spec_RFC6749_5_2(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	c, actor := machine(t, m, nil)
 	wrong := cfx{c.id, "not-the-secret"}
@@ -180,6 +182,7 @@ func TestClientCredentialsRefusals_Spec_RFC6749_5_2(t *testing.T) {
 }
 
 func TestClientCredentialsScopeAndResource_Spec_RFC8707_2(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	api := rs(t, pool, rsA)
 	c, actor := machine(t, m, nil)
@@ -210,6 +213,7 @@ func TestClientCredentialsScopeAndResource_Spec_RFC8707_2(t *testing.T) {
 }
 
 func TestClientSecretRotationKeepsAtMostTwo(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	ctx := context.Background()
 	c, _ := machine(t, m, nil)
@@ -254,6 +258,7 @@ func TestClientSecretRotationKeepsAtMostTwo(t *testing.T) {
 }
 
 func TestOnlyTheOperatorMakesAMachineClient(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	ctx := context.Background()
 	c, actor := machine(t, m, nil)

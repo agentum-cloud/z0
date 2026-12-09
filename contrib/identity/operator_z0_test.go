@@ -44,6 +44,7 @@ const (
 
 // Every write of the operator is the write of the person named cli: the record says who created it and who changed it last, and what kind.
 func TestEveryWriteOfTheOperatorIsThePersonCli(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	operatorOnly(t, pool)
 	ctx := context.Background()
@@ -105,6 +106,7 @@ func TestEveryWriteOfTheOperatorIsThePersonCli(t *testing.T) {
 // A row that denies the operator fails the command with the engine's error, and nothing is written: the rows are the application's word, the
 // command has no way round them. A user and a client are made under rows that let the operator create only; the patches then fail.
 func TestADenyRowFailsTheOperatorLoudlyAndWritesNothing(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	t.Run("patches refused", func(t *testing.T) {
 		pool := newDB(t, nil)
@@ -159,6 +161,7 @@ func TestADenyRowFailsTheOperatorLoudlyAndWritesNothing(t *testing.T) {
 // rows that allow everything are refused, and so is a principal that is named cli (an application's own verifier could mint one): the row
 // that names cli only lets a request reach the engine, the Hook is the guard. The control writes a client with none of the values.
 func TestOnlyTheOperatorsKeyAdmitsTheOperatorOnlyValues(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	app := rowsApp(t, pool, []string{allowAllRow}, []string{allowAllRow})
 	ctx := app.Context(context.Background())
@@ -238,6 +241,7 @@ func TestOnlyTheOperatorsKeyAdmitsTheOperatorOnlyValues(t *testing.T) {
 // The operator's patch of a user is admitted by the Hook of User under the module's key alone: a principal named cli with a row that lets it
 // patch any user cannot change the second factor, the address or the credentials of anyone.
 func TestAPrincipalNamedCliWithRowsPatchesNoProtectedFieldOfAUser(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	app := rowsApp(t, pool, []string{allowAllRow}, []string{allowAllRow})
 	ctx := context.Background()
@@ -262,6 +266,7 @@ func TestAPrincipalNamedCliWithRowsPatchesNoProtectedFieldOfAUser(t *testing.T) 
 // A refusal of the engine for a principal that is not the operator: Via, kind and actor each count in the row, so a person who acts via cli, an
 // agent named cli and a service named cli are not the operator.
 func TestOnlyAPersonNamedCliPassesTheOperatorsRows(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	app := rowsApp(t, pool, []string{operatorPatchesUser}, []string{operatorWritesClients})
 	ctx := app.Context(context.Background())
@@ -297,6 +302,7 @@ func TestOnlyAPersonNamedCliPassesTheOperatorsRows(t *testing.T) {
 // A client that is named cli, or has the address cli among its names, is no actor: its client_id is made by z0, and a machine's actor is the
 // id of a live user, which is a UUID.
 func TestAClientOrAMachineNamedCliIsNoActor(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	operatorOnly(t, pool)
 	ctx := context.Background()
@@ -311,6 +317,7 @@ func TestAClientOrAMachineNamedCliIsNoActor(t *testing.T) {
 
 // `init --owner` makes a user only while the users table has no row at all; with one present it refuses with a clear error and writes nothing.
 func TestInitOwnerMakesAUserOnlyInAnEmptyTable(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	m := newModule(t, pool, nil)
 	ctx := context.Background()
@@ -330,6 +337,7 @@ func TestInitOwnerMakesAUserOnlyInAnEmptyTable(t *testing.T) {
 // AddUser of an address a live user has is ErrEmailTaken (the same user whatever the case): no password row is replaced, no second user made,
 // and nothing but that error is returned (a command prints it; no engine error, no 5xx).
 func TestAddUserOfATakenAddressIsEmailTaken(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	operatorOnly(t, pool)
 	ctx := context.Background()

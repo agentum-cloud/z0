@@ -15,6 +15,7 @@ import (
 // TestNoCallerOfTheAPISetsAnElevatingValue: trusted, pkce_required false and a person ceiling are refused to a person, an agent and a
 // service alike, on a create and on an update; the same value already stored stays while the client is edited, and a lowering is allowed.
 func TestNoCallerOfTheAPISetsAnElevatingValue(t *testing.T) {
+	t.Parallel()
 	hook := OAuthClient{}.Hook()
 	ctx := context.Background()
 	base := func() map[string]any {
@@ -54,6 +55,7 @@ func TestNoCallerOfTheAPISetsAnElevatingValue(t *testing.T) {
 // confidential client without a challenge (PKCE off, which only a confidential client may have) must not be redeemable by whoever holds a
 // public client's id after an edit, and a client id is never reused.
 func TestAClientAuthMethodDoesNotFlip(t *testing.T) {
+	t.Parallel()
 	hook := OAuthClient{}.Hook()
 	ctx := context.Background()
 	rec := func(method string) map[string]any {
@@ -77,6 +79,7 @@ func TestAClientAuthMethodDoesNotFlip(t *testing.T) {
 
 // TestTheOperatorSetsTheElevatingValuesAndTheGhostsSayOperator uses AddClient and SetClient, the code of z0identity client.
 func TestTheOperatorSetsTheElevatingValuesAndTheGhostsSayOperator(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	operatorOnly(t, pool)
 	ctx := context.Background()

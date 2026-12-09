@@ -100,6 +100,7 @@ func (r *rig) do(t *testing.T, method, path, token, body string, hdr ...string) 
 
 // TestUserThroughZ0: a row the module wrote reads like a row z0 wrote, and nobody reads or writes another's.
 func TestUserThroughZ0(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, r0(), "", nil)
 	ann, err := r.m.CreateUser(r.app.Context(context.Background()), "ann@example.com", false)
 	if err != nil {
@@ -185,6 +186,7 @@ func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 
 // TestUserThroughMCP: an agent with another user's token gets no record and no list, and cannot write.
 func TestUserThroughMCP(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, r0(), "", nil)
 	ann, _ := r.m.CreateUser(r.app.Context(context.Background()), "ann@example.com", false)
 	bob, _ := r.m.CreateUser(r.app.Context(context.Background()), "bob@example.com", false)
@@ -229,6 +231,7 @@ func (User) Fields() []z0.Field {
 
 // TestUserExtendedByEmbedding: the application's User, with a field of its own, is served, and the module's rule still guards it.
 func TestUserExtendedByEmbedding(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, []z0.Interface{User{}}, `ALTER TABLE users ADD COLUMN display_name text`, nil)
 	ann, _ := r.m.CreateUser(r.app.Context(context.Background()), "ann@example.com", false)
 	bob, _ := r.m.CreateUser(r.app.Context(context.Background()), "bob@example.com", false)
@@ -264,6 +267,7 @@ func (r *rig) countWhere(t *testing.T, q string) (n int) {
 // TestGenerateFindsTheEmbeddedType: "z0 generate" lists a struct that embeds z0.Schema and identity.User, and, as documented, skips
 // one that embeds identity.User alone.
 func TestGenerateFindsTheEmbeddedType(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	src := `package schema
 
@@ -296,6 +300,7 @@ type Bare struct{ identity.User }
 
 // TestOpenAPI: the users resource has no hash column, and both routes are described with no security requirement.
 func TestOpenAPI(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, r0(), "", nil)
 	code, body, _ := r.do(t, "GET", "/openapi.json", "t-x", "")
 	if code != 200 {

@@ -14,6 +14,7 @@ import (
 // A change of password ends the person's other sign-ins and keeps the tokens of the applications they consented to; with
 // identity.password_change.revoke_clients on it ends those too (their grants stay either way).
 func TestAPasswordChangeEndsTheTokensOfApplicationsOnlyWhenTheSettingSays(t *testing.T) {
+	t.Parallel()
 	for _, on := range []bool{false, true} {
 		kek := make([]byte, 32)
 		_, _ = rand.Read(kek)

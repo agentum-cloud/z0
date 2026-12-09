@@ -50,6 +50,7 @@ func providerApp(t *testing.T, issuer string) (m *identity.Module, get func(path
 }
 
 func TestTheProviderDocumentsAreServedByTheRealApp(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		issuer string
 		meta   []string

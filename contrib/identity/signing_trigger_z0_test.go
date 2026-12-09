@@ -12,6 +12,7 @@ import (
 // The database keeps what the rows of the API do not: a key row is never deleted nor soft-deleted (a client may hold a JWKS that lists it), and a
 // retire_at, once set, never changes, whatever writes to the table.
 func TestTheTriggerKeepsTheKeyRowsAndTheirEnd(t *testing.T) {
+	t.Parallel()
 	r, _, _ := keysRig(t)
 	ctx := context.Background()
 	refused := func(what, q, want string) {
@@ -34,6 +35,7 @@ func TestTheTriggerKeepsTheKeyRowsAndTheirEnd(t *testing.T) {
 // The database gives a next key its not_before on its own clock, whatever the inserter says: the later of now() plus the max-age last seen
 // and the horizon; and it makes no key active before the later of its not_before and the horizon.
 func TestTheTriggerGivesTheNotBeforeAndHoldsTheRotate(t *testing.T) {
+	t.Parallel()
 	r, _, _ := keysRig(t)
 	ctx := context.Background()
 	r.exec(t, `INSERT INTO identity.signing_horizon (max_age_ms, horizon) VALUES (100000, now() - interval '1 hour')`)
@@ -66,6 +68,7 @@ func TestTheTriggerGivesTheNotBeforeAndHoldsTheRotate(t *testing.T) {
 // The trigger reads the clock at the insert, not at the start of its transaction: the API create draws its RSA key inside the
 // transaction, and a JWKS answer serialized before the insert may be cached max-age from then.
 func TestTheTriggerTakesTheClockAtTheInsert(t *testing.T) {
+	t.Parallel()
 	r, _, _ := keysRig(t)
 	r.exec(t, `INSERT INTO identity.signing_horizon (max_age_ms, horizon) VALUES (100000, now() - interval '1 hour')`)
 	// One implicit transaction: created_at is its start, the insert comes half a second later.

@@ -21,6 +21,7 @@ func (h toModule) RoundTrip(r *http.Request) (*http.Response, error) {
 // The ID token of the provider verifies with the verifier of contrib/identity/oidc, which finds the keys by the provider's own discovery
 // document and key set.
 func TestTheIDTokenVerifiesWithTheRelyingParty(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	c := oidcClient(t, pool, nil)

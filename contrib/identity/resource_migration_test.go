@@ -14,6 +14,7 @@ import (
 // Rows stored before resources were normalised, with an upper-case scheme or host, match nothing; the migration writes them as
 // normalResource does, and the same refresh token and resource server work again.
 func TestTheResourceMigrationNormalisesStoredRows_Spec_RFC3986_6_2_2_1(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)

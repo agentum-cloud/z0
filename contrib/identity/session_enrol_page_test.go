@@ -71,6 +71,7 @@ func recoveryPage(t *testing.T, a *agent, w *httptest.ResponseRecorder, id strin
 // The password at the login page is refused by the rows, and the person has no factor: the enrolment page, no browser session; the first
 // right code makes the factor and the session (pwd otp mfa) and the request goes on to a code, whose ID token says so.
 func TestPageForcedEnrol(t *testing.T) {
+	t.Parallel()
 	m, p, through, _, _ := reuseApp(t, func(cfx) string { return personsNeedMFA })
 	c := oidcClient(t, p, nil)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
@@ -121,6 +122,7 @@ func TestPageForcedEnrol(t *testing.T) {
 // The answer that confirms the factor shows the recovery codes, once: a reload (the same form again) shows none, no later page shows them, and one
 // of them logs in at the second step (and only once).
 func TestPageEnrolShowsRecoveryCodesOnce(t *testing.T) {
+	t.Parallel()
 	m, p, through, _, _ := reuseApp(t, func(cfx) string { return personsNeedMFA })
 	c := oidcClient(t, p, nil)
 	signed(t, m, "ann@example.com", goodPassword, true)
@@ -166,6 +168,7 @@ func TestPageEnrolShowsRecoveryCodesOnce(t *testing.T) {
 // A wrong code shows the page again with the same secret (what the person scanned), counts a try on the challenge and makes no session; the
 // right code after it still works.
 func TestPageEnrolWrongCode(t *testing.T) {
+	t.Parallel()
 	m, p, through, _, _ := reuseApp(t, func(cfx) string { return personsNeedMFA })
 	c := oidcClient(t, p, nil)
 	signed(t, m, "ann@example.com", goodPassword, true)
@@ -190,6 +193,7 @@ func TestPageEnrolWrongCode(t *testing.T) {
 // The secret of the page belongs to its challenge: two challenges of one user get two secrets (the second replaces the first, a secret is never
 // shown to the holder of another challenge), and a reload of the same challenge shows the same secret again.
 func TestPageEnrolSecretIsPerChallenge(t *testing.T) {
+	t.Parallel()
 	m, p, through, _, _ := reuseApp(t, func(cfx) string { return personsNeedMFA })
 	c := oidcClient(t, p, nil)
 	signed(t, m, "ann@example.com", goodPassword, true)
@@ -218,6 +222,7 @@ func TestPageEnrolSecretIsPerChallenge(t *testing.T) {
 
 // With no key encryption key nobody enrols: the error page 503 at the login, no challenge, no session.
 func TestPageEnrolNoKEK(t *testing.T) {
+	t.Parallel()
 	m, p, through, _, _ := reuseApp(t, func(cfx) string { return personsNeedMFA })
 	c := oidcClient(t, p, nil)
 	signed(t, m, "ann@example.com", goodPassword, true)
@@ -236,6 +241,7 @@ func TestPageEnrolNoKEK(t *testing.T) {
 // A browser session made before the rows asked for mfa, reused for a client they name, by a person with no factor: the enrolment page (S05 answered
 // access_denied); the first code replaces the session by one with mfa and the request goes on to its code.
 func TestAuthorizeReuseEnrol(t *testing.T) {
+	t.Parallel()
 	m, p, through, first, second := reuseApp(t, needMFAFor)
 	uid := signed(t, m, "y@example.com", goodPassword, true)
 	a := loggedIn(t, m, through, first, "y@example.com")
@@ -262,6 +268,7 @@ func TestAuthorizeReuseEnrol(t *testing.T) {
 // Enrolling a factor is a credential change: a browser session older than reauthWindow (10 minutes) is no ground for it. The person with no
 // factor is sent to log in again (no enrol row, no page); the login that follows, being fresh, shows the enrolment page.
 func TestAuthorizeReuseEnrolNeedsFreshLogin(t *testing.T) {
+	t.Parallel()
 	m, p, through, first, second := reuseApp(t, needMFAFor)
 	signed(t, m, "y@example.com", goodPassword, true)
 	a := loggedIn(t, m, through, first, "y@example.com")
@@ -284,6 +291,7 @@ func TestAuthorizeReuseEnrolNeedsFreshLogin(t *testing.T) {
 
 // The form is CSRF-checked before anything is read, and the challenge of the enrolment is no second step: neither spends or counts it.
 func TestPageEnrolCSRF(t *testing.T) {
+	t.Parallel()
 	m, p, through, _, _ := reuseApp(t, func(cfx) string { return personsNeedMFA })
 	c := oidcClient(t, p, nil)
 	signed(t, m, "ann@example.com", goodPassword, true)

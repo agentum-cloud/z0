@@ -25,6 +25,7 @@ func phcOf(m, t, p int, salt, key int) string {
 }
 
 func TestParsePHCCeilings(t *testing.T) {
+	t.Parallel()
 	for name, s := range map[string]string{
 		"memory over 1 GiB":    phcOf(1<<20+1, 2, 1, 16, 32),
 		"memory 4 TiB":         phcOf(1<<32-1, 2, 1, 16, 32),
@@ -62,6 +63,7 @@ func TestParsePHCCeilings(t *testing.T) {
 
 // A hostile hash is refused, not computed: a 4 TiB request would take the process down, and 11 passes at 1 GiB would take minutes.
 func TestHostileHashIsNotComputed(t *testing.T) {
+	t.Parallel()
 	h := newHasher()
 	for _, s := range []string{phcOf(1<<32-1, 2, 1, 16, 32), phcOf(1<<20+1, 10, 16, 16, 32), phcOf(19456, 1<<31, 1, 16, 32)} {
 		start := time.Now()
@@ -78,6 +80,7 @@ func TestHostileHashIsNotComputed(t *testing.T) {
 }
 
 func TestHashAndCheck(t *testing.T) {
+	t.Parallel()
 	h := newHasher()
 	a, err := h.make(context.Background(), "correct horse battery")
 	if err != nil {
@@ -153,6 +156,7 @@ func TestRehashOnLogin(t *testing.T) {
 // The hash is made before any transaction opens (a retried transaction would hash once for every run). With every slot taken the
 // request blocks in the hash: at that moment no connection of the database may sit idle in a transaction.
 func TestHashRunsOutsideTransactions(t *testing.T) {
+	t.Parallel()
 	m := newModule(t, newDB(t, nil), nil)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	for name, path := range map[string]string{"signup": "/auth/signup", "login": "/auth/login"} {
@@ -189,6 +193,7 @@ func TestHashRunsOutsideTransactions(t *testing.T) {
 }
 
 func TestPasswordBounds(t *testing.T) {
+	t.Parallel()
 	m := newModule(t, newDB(t, nil), nil)
 	for i, tc := range []struct {
 		password string
@@ -213,6 +218,7 @@ func TestPasswordBounds(t *testing.T) {
 // The three answers an attacker can compare: a wrong password, an unknown email, a user with no password row, a disabled user. Same
 // status, same body; the time stays in one class because the hash runs for all of them.
 func TestLoginAnswersAreAlike(t *testing.T) {
+	t.Parallel()
 	m := newModule(t, newDB(t, nil), nil)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	dis := signed(t, m, "dis@example.com", goodPassword, true)
@@ -332,6 +338,7 @@ func (w *lockedWriter) Write(p []byte) (int, error) {
 
 // 100 hashes at once never hold more than 8 slots (8 x 19 MiB, not 100 x 19 MiB).
 func TestHashSemaphore(t *testing.T) {
+	t.Parallel()
 	h := newHasher()
 	var wg sync.WaitGroup
 	var mu sync.Mutex
@@ -367,6 +374,7 @@ func TestHashSemaphore(t *testing.T) {
 
 // With all 8 slots taken a login waits a second and answers 503, not 401 (a wrong password) and not a hash.
 func TestLoginWhenHashesAreBusy(t *testing.T) {
+	t.Parallel()
 	m := newModule(t, newDB(t, nil), nil)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	for i := 0; i < hashSlots; i++ {

@@ -14,6 +14,7 @@ import (
 // The routes of the connected applications read the caller's token again in their own transaction: a token revoked after the Verifier accepted it
 // (a logout, a reset) lists nothing and ends nothing, and the answer is 401, never the rows.
 func TestTheAppsRoutesReadTheCallersTokenInTheirTransaction(t *testing.T) {
+	t.Parallel()
 	kek := make([]byte, 32)
 	_, _ = rand.Read(kek)
 	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, ownSeed(noteTable, tableOf("oauth_grant", "", allowAllRow)), identity.WithKeyEncryptionKey(kek))

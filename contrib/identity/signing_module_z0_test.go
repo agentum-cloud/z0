@@ -61,6 +61,7 @@ func (l *keyLog) String() string {
 // AddNextKey is a create of a next key and Rotate is the move rotate, each the module's own: an outbox row for each write (op, no actor, the
 // module as internal_by), the retire the Hook of rotate queues included.
 func TestAddNextKeyAndRotateLeaveTheirOutboxRows(t *testing.T) {
+	t.Parallel()
 	r := moduleKeysRig(t)
 	ctx := r.app.Context(context.Background())
 	rows := func(where string) int {

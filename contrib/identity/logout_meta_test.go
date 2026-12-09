@@ -13,6 +13,7 @@ import (
 
 // Row OIDC-RPI-3.1-1: the metadata of a client, by the API, by a registration and by a document, judged as redirect_uris are.
 func TestThePostLogoutAddressesOfAClient_Spec_OIDC_RPI_3_1(t *testing.T) {
+	t.Parallel()
 	hook := OAuthClient{}.Hook()
 	rec := func(v any) error {
 		return hook(context.Background(), z0.Request{Op: z0.OpCreate, Kind: z0.KindPerson, Actor: "a"}, map[string]any{"redirect_uris": []any{cb}, "token_endpoint_auth_method": authNone,
@@ -95,6 +96,7 @@ func TestThePostLogoutAddressesOfAClient_Spec_OIDC_RPI_3_1(t *testing.T) {
 // Rows OIDC-RPI-2-2, RFC8725-3.8-1, OIDC-Core-10.1.1-1: after a rotation an ID token of the old key is a hint while the key is in its window,
 // and not after.
 func TestTheHintOfARetiredKeyHoldsOnlyInsideItsWindow_Spec_RFC8725_3_8(t *testing.T) {
+	t.Parallel()
 	m, pool, _, a, idt := logoutRig(t, nil)
 	ctx := appCtx(m)
 	if _, err := m.AddNextKey(ctx, rs256); err != nil {

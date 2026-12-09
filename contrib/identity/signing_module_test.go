@@ -14,6 +14,7 @@ import (
 // The module adds and rotates keys as itself, so the app must have written its rows: the start of a provider's app refuses to run without
 // a row of signing_key for the create, the rotate and the retire the rotate queues, and names each that is missing (and no other).
 func TestTheStartNamesTheSigningKeyRowsTheAppLacks(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		actions string
 		missing []string
@@ -26,6 +27,7 @@ func TestTheStartNamesTheSigningKeyRowsTheAppLacks(t *testing.T) {
 		"all":       {moduleKeysActions, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			pool := newDB(t, nil)
 			m := provider(t, pool, "https://id.example.com")
 			verify := func(context.Context, string) (z0.Principal, error) { return z0.Principal{}, z0.ErrInvalidToken }

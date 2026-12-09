@@ -26,6 +26,7 @@ func mintBodyOf(kind string) string {
 // names itself as the one behind the person (Via); a key minted before the kind existed (kind NULL) is unknown and a Rule that asks
 // for a person refuses it, as it refuses a re-minted key of kind agent; only a person's token mints, and a key says its kind.
 func TestKindOfAToken(t *testing.T) {
+	t.Parallel()
 	r := newTokRig(t)
 	ctx := context.Background()
 	id, tk := r.user(t, "kind@example.com")
@@ -109,6 +110,7 @@ func TestKindOfAToken(t *testing.T) {
 
 // A Verifier that gives a login the kind person and no other: the zero value of the Principal is unknown.
 func TestVerifyKind(t *testing.T) {
+	t.Parallel()
 	r := newTokRig(t)
 	_, tk := r.user(t, "v@example.com")
 	p, err := r.m.Verify(context.Background(), s(tk, "access_token"))
@@ -144,6 +146,7 @@ func revertTokenPrincipal(t *testing.T, pool *pgxpool.Pool) {
 
 // A database that lacks the newest migration is refused at New, with the file to apply, not at the first token.
 func TestNewNeedsTheNewestMigration(t *testing.T) {
+	t.Parallel()
 	pool := identity.NewDB(t, nil)
 	previousRelease(t, pool)
 	_, err := identity.New(context.Background(), pool, identity.Config{Prefix: "/auth", Resource: resource})
@@ -165,6 +168,7 @@ func TestNewNeedsTheNewestMigration(t *testing.T) {
 // A stored kind that is no key kind (the CHECK of the column dropped, as a hand-edited database could have) is read by z0.ParseKind: the
 // system's word and any other are unknown, never passed on.
 func TestAStoredKindThatIsNotAKindIsUnknown(t *testing.T) {
+	t.Parallel()
 	r := newTokRig(t)
 	ctx := context.Background()
 	_, tk := r.user(t, "odd@example.com")

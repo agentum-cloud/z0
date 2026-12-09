@@ -58,6 +58,7 @@ func spaClient(o *cOpts) {
 
 // OIDC Discovery 3 (SHOULD CORS at jwks): the discovery documents and the keys are public, a script of any origin reads them.
 func TestCORSOfTheDiscoveryDocumentsAndTheKeys_Spec_OIDC_Disc_3_16(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	h := userinfoApp(t, m, pool)
 	for _, p := range m.providerPaths() {
@@ -75,6 +76,7 @@ func TestCORSOfTheDiscoveryDocumentsAndTheKeys_Spec_OIDC_Disc_3_16(t *testing.T)
 // OAuth 2.1 3.2: /token and /revoke take a script of another origin only for a client that registered a redirect address at exactly that
 // origin; a refused request does nothing (the code is not spent, the token not rotated, no failure counted). Never with credentials.
 func TestCORSOfTokenAndRevokeIsTheClientsOwnOrigins_Spec_OAuth21_3_2(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	h := userinfoApp(t, m, pool)
@@ -140,6 +142,7 @@ func TestCORSOfTokenAndRevokeIsTheClientsOwnOrigins_Spec_OAuth21_3_2(t *testing.
 
 // OIDC Core 5.3 (SHOULD CORS): /userinfo is read by a script at a redirect origin of the client the token was issued to.
 func TestCORSOfUserinfoIsTheClientsOwnOrigins_Spec_OIDC_Core_5_3_4(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	h := userinfoApp(t, m, pool)
@@ -181,6 +184,7 @@ func TestCORSOfUserinfoIsTheClientsOwnOrigins_Spec_OIDC_Core_5_3_4(t *testing.T)
 
 // RFC 9700 2.6: nothing else answers CORS, and nothing else takes a write of another origin.
 func TestNoCORSOnRegistrationThePagesAndTheLoginRoutes_Spec_RFC9700_2_6(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	m.reg.dcr.Default = true
 	h := userinfoApp(t, m, pool)
@@ -208,6 +212,7 @@ func TestNoCORSOnRegistrationThePagesAndTheLoginRoutes_Spec_RFC9700_2_6(t *testi
 // CORS is no security boundary: a program sends no Origin, or any it likes, and gets nothing it has no proof for. A browser's cookie is no
 // proof at an endpoint a script of another origin may call.
 func TestNoEndpointReliesOnCORS(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	h := userinfoApp(t, m, pool)
@@ -238,6 +243,7 @@ func TestNoEndpointReliesOnCORS(t *testing.T) {
 // A browser client may be known by its metadata document: its origins are those of the document the server holds (it was fetched at
 // /authorize), and a script of an origin that document does not name, or of a client not held, fetches nothing and writes nothing.
 func TestCORSOfAClientKnownByItsDocument(t *testing.T) {
+	t.Parallel()
 	r, _ := newDocRig(t, true)
 	h := userinfoApp(t, r.m, r.pool)
 	f := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {"gone"}, "client_id": {r.id}}
@@ -271,6 +277,7 @@ func TestCORSOfAClientKnownByItsDocument(t *testing.T) {
 
 // The origin of a redirect address is written as a browser writes the Origin header.
 func TestWebOriginIsWhatABrowserSends(t *testing.T) {
+	t.Parallel()
 	for uri, want := range map[string]string{
 		"https://SPA.Example.com:443/app": "https://spa.example.com",
 		"https://a.example:/cb":           "https://a.example",

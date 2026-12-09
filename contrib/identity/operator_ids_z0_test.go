@@ -16,6 +16,7 @@ var uuidShape = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab]
 // the id of a user row (a UUID v4 that z0 made), whatever a person called themselves, an external id, an address, a client's name or a
 // stored column says. Each path of the Verifier is tried with the word cli where a word could be taken for the actor.
 func TestNoVerifierOfTheModuleYieldsTheActorCli(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	r := newTokRig(t)
 	uid, tk := r.user(t, "cli@example.com") // a person whose address and name are cli

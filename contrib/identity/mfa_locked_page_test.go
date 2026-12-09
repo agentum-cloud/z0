@@ -13,6 +13,7 @@ import (
 
 // The page of a locked factor says to use a recovery code, and takes one.
 func TestMFALoginPageSaysTheFactorIsLocked(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	recovery := strings.Repeat("B", recoveryChars)

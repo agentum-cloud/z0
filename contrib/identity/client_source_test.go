@@ -15,6 +15,7 @@ import (
 // the source api whatever the body says (static is the operator's alone, dynamic is made by POST /register), and the consent page presents such a client
 // as one that made itself known, with the warning when every redirect address is on the device; a client of the operator is presented as before.
 func TestAClientCreatedThroughTheAPIIsPresentedAsMadeByItself_Spec_MCPauthsec19(t *testing.T) {
+	t.Parallel()
 	hook := OAuthClient{}.Hook()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
@@ -59,6 +60,7 @@ func TestAClientCreatedThroughTheAPIIsPresentedAsMadeByItself_Spec_MCPauthsec19(
 
 // The operator still sets trusted, pkce_required and the ceiling of a client a person made through the API (source api), as of one it added itself.
 func TestTheOperatorStillSetsAClientMadeThroughTheAPI(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	operatorOnly(t, pool)
 	c := newClient(t, pool, func(o *cOpts) { o.source = sourceAPI; o.ceiling = "agent" })

@@ -44,6 +44,7 @@ func requestErrors(c cfx, chal string) map[string][2]string {
 }
 
 func TestRequestErrorRedirectedForSignedInStaticClient(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	static := newClient(t, pool, nil)
@@ -58,6 +59,7 @@ func TestRequestErrorRedirectedForSignedInStaticClient(t *testing.T) {
 }
 
 func TestRequestErrorPageOtherwise(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	static := newClient(t, pool, nil)

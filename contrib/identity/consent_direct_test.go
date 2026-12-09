@@ -15,11 +15,13 @@ import (
 // fact (the person signed in at its page), so the principal that asks for the consent carries the token kind session; a row on $actor.direct
 // matches it, and a row for what is not direct does not.
 func TestAConsentRowOnDirectMatchesThePersonInTheirOwnBrowser(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		direct string
 		want   bool
 	}{"direct": {"true", true}, "not direct": {"false", false}} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			m, pool, _ := pm(t)
 			signed(t, m, "ann@example.com", goodPassword, true)
 			c := newClient(t, pool, nil)

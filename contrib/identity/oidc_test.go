@@ -83,6 +83,7 @@ func oidcFlow(t *testing.T, m *Module, c cfx, email string, extra ...string) (ma
 
 // Rows OIDC-Core-2-1 to 2-10, 3.1.3.3-2, 3.1.3.6-1, 5.7-1, RFC7519-12-1, RFC8725-3.9-1: the ID token of a code redemption.
 func TestTheIDTokenOfTheCodeFlow_Spec_OIDC_Core_2_3_1_3(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	c := oidcClient(t, pool, nil)
@@ -137,6 +138,7 @@ func mustID(t *testing.T, m *Module, c cfx, email string, extra ...string) strin
 // Row OIDC-Core-2-6: the nonce is the one of the authorization request; the token request cannot change it. No nonce, none in the token.
 // Row OIDC-Core-3.1.3.2-4: a request without openid gets no ID token.
 func TestTheNonceIsTheRequestsAndNoIDTokenComesWithoutOpenID_Spec_OIDC_Core_2_6(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := oidcClient(t, pool, nil)
@@ -170,6 +172,7 @@ func TestTheNonceIsTheRequestsAndNoIDTokenComesWithoutOpenID_Spec_OIDC_Core_2_6(
 
 // Rows OIDC-Core-10.1-1, OIDC-Core-2-9, OIDC-Reg-2-6, RFC8725-3.1, 3.2 and RFC7519-8-1 (C3): the algorithm of the client; none and HMAC never.
 func TestTheAlgorithmOfAClientAndNeverNoneOrHMAC_Spec_OIDC_Reg_2_6_RFC8725_3_2(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	m := provider(t, pool, "https://id.example.com", WithSigningAlgorithms("ES256", "RS256"))
 	m.consent = &asker{kinds: map[z0.Kind]bool{z0.KindPerson: true}}
@@ -225,6 +228,7 @@ func TestTheAlgorithmOfAClientAndNeverNoneOrHMAC_Spec_OIDC_Reg_2_6_RFC8725_3_2(t
 
 // Rows OIDC-Core-3.1.2.1-6 to -11, OIDC-Core-15.1-2, OIDC-Core-15.1-4, RFC 9700 4.11.2: prompt and max_age.
 func TestPromptAndMaxAge_Spec_OIDC_Core_3_1_2_1(t *testing.T) {
+	t.Parallel()
 	m, pool, ask := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := oidcClient(t, pool, nil)
@@ -341,6 +345,7 @@ func TestPromptAndMaxAge_Spec_OIDC_Core_3_1_2_1(t *testing.T) {
 // The consume of a request is rolled back and refused when the session is not the one the request allows: the last guard, under proceed and
 // consentSubmit. The session is read again inside the transaction: what the caller holds (here a lie) is not used for the judgement.
 func TestACodeIsNeverIssuedToAStaleLoginOrAnotherUser(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	c := oidcClient(t, pool, func(o *cOpts) { o.trusted = true })
@@ -371,6 +376,7 @@ func TestACodeIsNeverIssuedToAStaleLoginOrAnotherUser(t *testing.T) {
 
 // A module that is not a provider has no /userinfo: the path is the application's.
 func TestWithoutTheProviderThereIsNoUserinfo(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	m := newModule(t, pool, nil)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
@@ -385,6 +391,7 @@ func TestWithoutTheProviderThereIsNoUserinfo(t *testing.T) {
 
 // A login's token that holds the scope openid (an application that declares it) is still not an OpenID access token: only a client's is.
 func TestAnAccessTokenOfALoginIsNotForUserinfo_Spec_OIDC_Core_5_3_5(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	m := provider(t, pool, "https://id.example.com", WithScopes("openid", "email"))
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
@@ -414,6 +421,7 @@ func signedInFor(t *testing.T, m *Module, c cfx, email string) *agent {
 
 // Rows OIDC-Core-3.1.2.1-13, 3.1.2.2-2, RFC8725-3.1, 3.8, 3.9, RFC7519-4-1: id_token_hint is validated; another user is an error, never a code.
 func TestTheIDTokenHint_Spec_OIDC_Core_3_1_2_1_RFC8725(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	annID := signed(t, m, "ann@example.com", goodPassword, true)
 	signed(t, m, "bob@example.com", goodPassword, true)
@@ -584,6 +592,7 @@ func callUserinfo(h http.Handler, method, token, body string) *httptest.Response
 
 // Rows OIDC-Core-5.3-2, 5.3-3, 5.3.2-1, 5.3.2-2, 5.3.3-1, 5.4-1, 5.3-5, OIDC-Core-16.8-1: /userinfo.
 func TestUserinfo_Spec_OIDC_Core_5_3(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	h := userinfoApp(t, m, pool)
@@ -676,6 +685,7 @@ func TestUserinfo_Spec_OIDC_Core_5_3(t *testing.T) {
 
 // Rows OIDC-Disc-3-x, OIDC-Core-16.15-1: an RP that knows only the issuer verifies an ID token with what the document says.
 func TestTheDocumentIsEnoughToVerifyAnIDToken_Spec_OIDC_Disc_3(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := oidcClient(t, pool, nil)
@@ -762,6 +772,7 @@ func waitUntil(instant time.Time) {
 // Row OIDC-Core-3.1.2.1-11 (max_age: the OP MUST re-authenticate when the elapsed time is greater): the age is judged when the code is made, not
 // only when the request starts. A user who reads the consent page past max_age gets the login page, never a code with an old auth_time.
 func TestMaxAgeIsJudgedWhenTheCodeIsIssued_Spec_OIDC_Core_3_1_2_1(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := oidcClient(t, pool, nil) // the consent page is shown
@@ -791,6 +802,7 @@ func TestMaxAgeIsJudgedWhenTheCodeIsIssued_Spec_OIDC_Core_3_1_2_1(t *testing.T) 
 // Rows OIDC-Core-3.1.2.1-8, -10, -11, 3.1.2.3: after a forced login the flow ends in a code whose auth_time is the NEW login's: prompt=login,
 // select_account, max_age=0 (the same as prompt=login) and a max_age the old login is past.
 func TestAForcedLoginEndsInACodeWithTheNewAuthTime_Spec_OIDC_Core_3_1_2_1(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := oidcClient(t, pool, func(o *cOpts) { o.trusted = true })
@@ -818,6 +830,7 @@ func TestAForcedLoginEndsInACodeWithTheNewAuthTime_Spec_OIDC_Core_3_1_2_1(t *tes
 // max_age and id_token_hint of a request that ASKED it are still read: no sign-in page for prompt=none, a new login for prompt=login and max_age,
 // and no code for a user other than the hint names.
 func TestOpenIDParametersOfAClientWithoutTheScopeAreStillRead_Spec_OIDC_Core_3_1_2_1(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	bobID := signed(t, m, "bob@example.com", goodPassword, true)
@@ -855,6 +868,7 @@ func TestOpenIDParametersOfAClientWithoutTheScopeAreStillRead_Spec_OIDC_Core_3_1
 // another JWT the module's keys signed. The ID token has the typ JWT (what relying parties expect) and the claims at_hash and auth_time; Sign, the
 // public way to sign an application token, refuses the typ JWT and no typ, so no token it makes has the typ of an ID token.
 func TestTheIDTokenHintIsOnlyAnIDToken_Spec_RFC8725_3_12(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	annID := signed(t, m, "ann@example.com", goodPassword, true)
 	c := oidcClient(t, pool, func(o *cOpts) { o.trusted = true })
@@ -894,6 +908,7 @@ func TestTheIDTokenHintIsOnlyAnIDToken_Spec_RFC8725_3_12(t *testing.T) {
 
 // After a login as another user than the id_token_hint names, the error goes to the redirect address only while the client still registers it.
 func TestTheHintMismatchErrorChecksTheRedirectAddressAgain_Spec_RFC9700_4_11_2(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	annID := signed(t, m, "ann@example.com", goodPassword, true)
 	signed(t, m, "bob@example.com", goodPassword, true)
@@ -915,6 +930,7 @@ func TestTheHintMismatchErrorChecksTheRedirectAddressAgain_Spec_RFC9700_4_11_2(t
 
 // A consent POST under a request the session cannot answer (prompt=login) writes no grant: the user is sent to sign in first.
 func TestAConsentIsNotWrittenForALoginTheRequestRefuses(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := oidcClient(t, pool, nil) // untrusted: no grant of its own yet
@@ -938,6 +954,7 @@ func TestAConsentIsNotWrittenForALoginTheRequestRefuses(t *testing.T) {
 
 // Row OIDC-Core-2-5 (auth_time is when the user authenticated, never when the token is made): the claim is the code row's.
 func TestAuthTimeIsTheLoginsNotTheRedemptions_Spec_OIDC_Core_2(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := oidcClient(t, pool, nil)
@@ -964,6 +981,7 @@ func TestAuthTimeIsTheLoginsNotTheRedemptions_Spec_OIDC_Core_2(t *testing.T) {
 // An ID token that cannot be signed after the code was redeemed (the signing key is gone) answers 503 and revokes the tokens of the family: the
 // client holds no access token it was never told of.
 func TestASigningFailureAfterTheCommitRevokesTheFamily(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := oidcClient(t, pool, func(o *cOpts) { o.trusted = true })
@@ -983,6 +1001,7 @@ func TestASigningFailureAfterTheCommitRevokesTheFamily(t *testing.T) {
 // /userinfo keeps the API's audience (the same as the API: a documented choice): a token for /mcp, and a login's token, are refused; a client's
 // token of the API with openid is taken.
 func TestUserinfoKeepsTheAPIAudience_Spec_OIDC_Core_5_3_5(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	h := userinfoApp(t, m, pool)
@@ -1011,6 +1030,7 @@ func TestUserinfoKeepsTheAPIAudience_Spec_OIDC_Core_5_3_5(t *testing.T) {
 // at the consent page, at the consent button and inside the transaction that issues the code (a login that crosses max_age after /authorize looked
 // at it), the answer is login_required at the address, never the login page.
 func TestPromptNoneNeverGetsTheLoginPage_Spec_OIDC_Core_3_1_2_1(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := oidcClient(t, pool, func(o *cOpts) { o.trusted = true })

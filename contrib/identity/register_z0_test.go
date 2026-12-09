@@ -113,6 +113,7 @@ func newSeededRegRig(t *testing.T, rate, maxClients int, row string, more ...str
 // A registration asks as a visitor (audit I7): a row on $actor.id "anonymous", which a real outside user could be, admits none; a row on
 // $request.anonymous admits it.
 func TestDCRAnonymous(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		row  string
 		want int
@@ -186,6 +187,7 @@ const goodReg = `{"redirect_uris":["https://app.example.com/cb"],"client_name":"
 
 // RFC 7591 is opt-in (MCP-auth-reg: the server MAY support it): with the setting off there is no endpoint, and nothing is written.
 func TestRegistrationIsOffByDefault_Spec_RFC7591_optin(t *testing.T) {
+	t.Parallel()
 	r := newRegRig(t, false, 10, 100)
 	r.mode.Store("open")
 	if c, _, _ := r.register(t, goodReg); c != http.StatusNotFound || r.dynamic(t) != 0 {
@@ -195,6 +197,7 @@ func TestRegistrationIsOffByDefault_Spec_RFC7591_optin(t *testing.T) {
 
 // RFC7591-1.2, D6: who may register is a row of the policy; with none the answer is no, for an anonymous caller and for a person alike.
 func TestRegistrationIsRefusedWhenNoRowAllowsIt_Spec_RFC7591_1_2(t *testing.T) {
+	t.Parallel()
 	r := newRegRig(t, true, 10, 100)
 	_, tok := r.person(t, "ann@example.com")
 	for name, hdr := range map[string][]string{"anonymous": nil, "person": {"Authorization", "Bearer " + tok}} {
@@ -211,6 +214,7 @@ func TestRegistrationIsRefusedWhenNoRowAllowsIt_Spec_RFC7591_1_2(t *testing.T) {
 // RFC7591-3-1, 3-2, 3.2.1-1..3, RFC6749-10.1-1, RFC6819-5.2.3.3-1, MCP-auth-sec-9, D6: whatever the body says, the client is public, PKCE-bound, untrusted, below
 // the service ceiling; the answer carries what was registered and what the server gave and no management credential (RFC7592-all).
 func TestARegistrationMakesAPublicUntrustedClientWhateverTheBodySays(t *testing.T) {
+	t.Parallel()
 	r := newSeededRegRig(t, 100, 100, visitorRow)
 	body := `{"redirect_uris":["https://app.example.com/cb","http://127.0.0.1:8123/cb"],"client_name":"Notes","grant_types":["authorization_code","refresh_token"],
 	  "response_types":["code"],"scope":"notes:read offline_access","trusted":true,"kind_ceiling":"service","pkce_required":false,"source":"static","client_id":"mine",
@@ -254,6 +258,7 @@ func TestARegistrationMakesAPublicUntrustedClientWhateverTheBodySays(t *testing.
 
 // RFC7591-2-1..2-6, 2.1-1, 3.2.2-1, 5-2, 5-3, 5-5, 5-7: what a registration refuses, with the code RFC 7591 3.2.2 gives, and writes nothing.
 func TestARegistrationThatIsNotValidIsRefused(t *testing.T) {
+	t.Parallel()
 	r := newSeededRegRig(t, 1000, 100, visitorRow)
 	big := `{"redirect_uris":["https://app.example.com/cb"],"padding":"` + strings.Repeat("a", 9<<10) + `"}` // valid but for its size
 	type tc struct{ name, ctype, body, code string }
@@ -309,6 +314,7 @@ func TestARegistrationThatIsNotValidIsRefused(t *testing.T) {
 // RFC7591-1.2, D6: the row sees who asks: always a visitor, no actor and the kind unknown (z0 removes an Authorization header from a public route, so an
 // initial access token cannot be carried: written non-support), and the record it would write: no trust, the agent ceiling, no owner.
 func TestTheRowForARegistrationSeesAnAnonymousCaller_Spec_RFC7591_1_2(t *testing.T) {
+	t.Parallel()
 	person := `{"key":"person","when":{"all":[{"field":"$request.kind","eq":"person"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
 	r := newSeededRegRig(t, 100, 100, person)
 	_, tok := r.person(t, "ann@example.com")
@@ -341,6 +347,7 @@ func TestTheRowForARegistrationSeesAnAnonymousCaller_Spec_RFC7591_1_2(t *testing
 // RFC7591-5-5, ASVS V4.2.5: registrations are throttled per address and the number of dynamic clients is capped; a throttled or a full
 // answer writes nothing.
 func TestRegistrationsAreThrottledPerAddressAndCapped(t *testing.T) {
+	t.Parallel()
 	r := newSeededRegRig(t, 2, 3, visitorRow)
 	from := func(ip string) (int, map[string]any, http.Header) {
 		return r.register(t, goodReg, "X-Forwarded-For", ip)
@@ -364,6 +371,7 @@ func TestRegistrationsAreThrottledPerAddressAndCapped(t *testing.T) {
 // ASVS V4.2.5: the clients one address (an IPv6 /64, an IPv4 address) has made are limited too: past it that address's own oldest unused client goes, and
 // the clients of another address are left. Spec MCP-auth-sec-20 (a farmed registration).
 func TestOneAddressMayRegisterOnlySoManyClients(t *testing.T) {
+	t.Parallel()
 	r := newSeededRegRig(t, 100, 100, visitorRow)
 	r.m.SetRegistrationPerAddress(2)
 	made := func(ip string) string {
@@ -392,6 +400,7 @@ func TestOneAddressMayRegisterOnlySoManyClients(t *testing.T) {
 // RFC7592-all: no management: the answer has no registration_access_token and no registration_client_uri, and no route reads, changes or
 // deletes a client by its id.
 func TestThereIsNoRegistrationManagement_Spec_RFC7592(t *testing.T) {
+	t.Parallel()
 	r := newSeededRegRig(t, 100, 100, visitorRow)
 	c, out, _ := r.register(t, goodReg)
 	if c != 201 || out["registration_access_token"] != nil || out["registration_client_uri"] != nil {
@@ -412,6 +421,7 @@ func TestThereIsNoRegistrationManagement_Spec_RFC7592(t *testing.T) {
 
 // A client that makes itself known never has the scope that makes keys: not in the answer and not in what is stored, whatever it asks for.
 func TestAClientMadeByItselfNeverHasTheScopeThatMakesKeys(t *testing.T) {
+	t.Parallel()
 	r := newSeededRegRig(t, 100, 100, visitorRow)
 	for _, scope := range []string{"", `,"scope":"notes:read identity:keys"`} {
 		c, out, _ := r.register(t, `{"redirect_uris":["https://app.example.com/cb"],"client_name":"Notes"`+scope+`}`)

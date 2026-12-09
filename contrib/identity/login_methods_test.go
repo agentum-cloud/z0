@@ -40,6 +40,7 @@ func amrWritten(t *testing.T, pool *pgxpool.Pool) []string {
 // Every method the logins of the tests write (a password, a mailed code, a password and a TOTP code) is in the declared list, and every
 // declared method is written by one of them: the list is the writers' own.
 func TestIdentityDeclaresEveryMethodItWrites(t *testing.T) {
+	t.Parallel()
 	// a password at the API, and a password then a TOTP code at the page of the provider
 	m, pool, _ := pm(t)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
@@ -80,6 +81,7 @@ func TestIdentityDeclaresEveryMethodItWrites(t *testing.T) {
 
 // The seeds of the module and a table that names each declared method check with the declaration; one that names another is refused at start.
 func TestIdentitySeedsStillCheck(t *testing.T) {
+	t.Parallel()
 	grants := func(method string) z0.Option {
 		return z0.WithSeed([]byte(`[{"name":"grants","resource":"oauth_grant","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],` +
 			`"default":{"effect":"deny"},"rows":[{"key":"m","when":{"field":"$request.amr","has":"` + method + `"},"then":{"effect":"allow"}},` + moduleRow + `]}},` + keysEntry(moduleKeysActions) + `]`))

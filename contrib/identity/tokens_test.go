@@ -101,6 +101,7 @@ func refused(t *testing.T, err error, what string) {
 
 // The whole life: a login, the Principal, a refresh, a revoke.
 func TestLifecycle(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	m := tokModule(t, pool)
 	ctx := context.Background()
@@ -160,6 +161,7 @@ func TestLifecycle(t *testing.T) {
 
 // A refresh token never authenticates, an access token never refreshes, a key never refreshes or authenticates as a refresh.
 func TestKindSeparation(t *testing.T) {
+	t.Parallel()
 	rec := &recorder{}
 	pool := newDB(t, rec)
 	m := tokModule(t, pool)
@@ -244,6 +246,7 @@ func TestReuseAfterTheGrace(t *testing.T) {
 		revoked bool
 	}{"grace-1s": {"9 seconds", false}, "inside": {"9.9 seconds", false}, "grace+1s": {"11 seconds", true}, "long after": {"1 hour", true}} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			m, pool, _ := pm(t)
 			uid := signed(t, m, "ann@example.com", goodPassword, true)
 			cl := confidential(t, pool)
@@ -269,6 +272,7 @@ func TestReuseAfterTheGrace(t *testing.T) {
 
 // With the longest grace, a reuse half a minute later only fails.
 func TestReuseGraceOption(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	m := provider(t, pool, "https://id.example.com", WithScopes("notes:read", "notes:write"), WithReuseGrace(time.Minute))
 	m.consent = &asker{kinds: map[z0.Kind]bool{z0.KindPerson: true}}
@@ -285,6 +289,7 @@ func TestReuseGraceOption(t *testing.T) {
 
 // Eight refreshes of one token at once: exactly one rotates, the others are refused, and (a login's family has no grace) the family is ended.
 func TestConcurrentRefresh(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	m := tokModule(t, pool)
 	_, tk := loginAs(t, m, "ann@example.com")
@@ -368,6 +373,7 @@ func TestRefreshAfterRevokeWritesNothing(t *testing.T) {
 
 // A refresh copies auth_time, amr, scopes and audiences of its parent; resource narrows the access token only.
 func TestRefreshCarriesTheGrant(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	m := tokModule(t, pool)
 	ctx := context.Background()
@@ -399,6 +405,7 @@ func TestRefreshCarriesTheGrant(t *testing.T) {
 
 // The refresh token ends at the idle limit or, at the latest, absolute after the login.
 func TestRefreshLifetimes(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	m := tokModule(t, pool, WithAccessTTL(time.Minute), WithRefreshTTL(2*time.Hour, 3*time.Hour))
 	_, tk := loginAs(t, m, "ann@example.com")
@@ -430,6 +437,7 @@ func TestRefreshLifetimes(t *testing.T) {
 // The one statement of the Verifier: an open write transaction of anyone does not stall it, and a stopped pool is an error that is not a
 // refusal (z0 answers 503, never anonymous).
 func TestVerifierWaitsForNothingAndFailsClosed(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	m := tokModule(t, pool)
 	ctx := context.Background()
@@ -471,6 +479,7 @@ func TestVerifierWaitsForNothingAndFailsClosed(t *testing.T) {
 
 // last_used_at: written once, then not again for a minute, whatever the number of requests; 32 at once cause no error.
 func TestLastUsedIsNotAHotRow(t *testing.T) {
+	t.Parallel()
 	rec := &recorder{}
 	pool := newDB(t, rec)
 	m := tokModule(t, pool)
@@ -545,6 +554,7 @@ func TestLastUsedIsNotAHotRow(t *testing.T) {
 
 // A disabled user: every token and key stops at once, in the same read; a deleted user takes the tokens with it.
 func TestDisabledAndDeletedUsers(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	m := tokModule(t, pool)
 	ctx := context.Background()
@@ -585,6 +595,7 @@ func TestDisabledAndDeletedUsers(t *testing.T) {
 
 // revokeAllOf takes access, refresh AND keys of one user; revokeOthers spares the caller's family and the keys.
 func TestRevokeAllAndOthers(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	m := tokModule(t, pool)
 	ctx := context.Background()
@@ -626,6 +637,7 @@ func TestRevokeAllAndOthers(t *testing.T) {
 
 // /revoke: 200 for a token that is none (400 for an empty one); a key is deleted (soft) and stays so; a form is required; the body is capped.
 func TestRevokeRoute(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	m := tokModule(t, pool)
 	ctx := context.Background()
@@ -696,6 +708,7 @@ func TestRevokeRoute(t *testing.T) {
 
 // Prune deletes the expired tokens and keys, in batches, and nothing alive; a revoked token stays until its own expiry.
 func TestPruneTokens(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	m := tokModule(t, pool)
 	ctx := context.Background()
@@ -790,6 +803,7 @@ func TestNoSecretInLogsOrOutput(t *testing.T) {
 
 // An expired access token, an expired key and a key with an expiry in the past are refused; a key with a future expiry and one with none work.
 func TestExpiry(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	m := tokModule(t, pool)
 	ctx := context.Background()
@@ -813,6 +827,7 @@ func TestExpiry(t *testing.T) {
 
 // A used refresh token presented after its own expiry revokes nothing: the family has nothing of it left to protect.
 func TestReuseOfAnExpiredTokenRevokesNothing(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	m := tokModule(t, pool)
 	_, tk := loginAs(t, m, "ann@example.com")
@@ -828,6 +843,7 @@ func TestReuseOfAnExpiredTokenRevokesNothing(t *testing.T) {
 
 // A refresh never gives more than its parent had: the scopes and audiences of the row are what the new pair has.
 func TestRefreshNeverWidens(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	m := tokModule(t, pool)
 	ctx := context.Background()

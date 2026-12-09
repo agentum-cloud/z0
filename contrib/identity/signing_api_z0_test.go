@@ -56,6 +56,7 @@ func keysRig(t *testing.T) (*tokRig, *keyRows, string) {
 // retire of the active key, 403 (core judges the queued step); with the three rows the create is 201 and shows no private key, a second
 // create is 409, a rotate before not_before is refused and after it makes the key active and retires the old one with its retire_at.
 func TestTheNextKeyIsAddedAndRotatedThroughTheRows(t *testing.T) {
+	t.Parallel()
 	r, rows, acc := keysRig(t)
 	if c, out, _ := r.do(t, "POST", "/signing_keys", acc, `{"alg":"RS256"}`); c != 403 {
 		t.Fatalf("no row: %d %v", c, out)
@@ -115,6 +116,7 @@ func TestTheNextKeyIsAddedAndRotatedThroughTheRows(t *testing.T) {
 // After a rotate through the API, an ID token signed by the new kid verifies with the JWKS a client fetched before the rotate (it listed
 // the key as next), and one the old key signed verifies with the JWKS until the retired window ends, then no more.
 func TestAnIDTokenOfEitherKeyVerifiesAcrossAnAPIRotate(t *testing.T) {
+	t.Parallel()
 	r, rows, acc := keysRig(t)
 	rows.create.Store(true)
 	rows.rotate.Store(true)
@@ -205,6 +207,7 @@ func TestARefusedCreateDrawsNoKey(t *testing.T) {
 // A key is never edited, deleted or retired by itself: PATCH of anything but the move, PUT, DELETE, restore and a lone retire are refused
 // even when every row allows them.
 func TestAKeyIsOnlyAddedAndRotated(t *testing.T) {
+	t.Parallel()
 	r, rows, acc := keysRig(t)
 	rows.create.Store(true)
 	rows.rotate.Store(true)
@@ -230,6 +233,7 @@ func TestAKeyIsOnlyAddedAndRotated(t *testing.T) {
 
 // Two rotates of one key at once: one wins and one key is active; two creates at once: one next key.
 func TestTwoRotatesAndTwoCreatesAtOnceLeaveOneKey(t *testing.T) {
+	t.Parallel()
 	r, rows, acc := keysRig(t)
 	rows.create.Store(true)
 	rows.rotate.Store(true)

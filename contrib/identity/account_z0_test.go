@@ -360,6 +360,7 @@ func TestEmailChangeSendsAreThrottled(t *testing.T) {
 
 // A change of password ends the open challenges of the user; a change of address records the session that asked for it.
 func TestPasswordChangeEndsOpenChallenges(t *testing.T) {
+	t.Parallel()
 	r := newMailRig(t, nil)
 	id, tk := r.user(t, "fay@example.com")
 	access := s(tk, "access_token")

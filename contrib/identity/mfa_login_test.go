@@ -55,6 +55,7 @@ func totpNow(t *testing.T, pool *pgxpool.Pool, secret []byte) string {
 // T8, T10: the login page of the provider gives no session and no code to an enrolled user before the second step; the session and the ID
 // token then say what was done.
 func TestMFALoginPageAsksTheSecondStep(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	servedWith(m, z0.WithSeed([]byte(`[{"name":"oauth_grant","resource":"oauth_grant","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],`+
 		`"default":{"effect":"deny"},"rows":[{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}]}},`+keysEntry(moduleKeysActions)+`]`))) // first app: it carries the table the consent question meets
@@ -172,6 +173,7 @@ func (a *agent) stepped(t *testing.T, pool *pgxpool.Pool, w *httptest.ResponseRe
 // RFC 9470 5 and 7, OIDC Core 3.1.2.1 and 2: acr_values holding the multi-factor URI makes a password session take the second step, and the ID token
 // says acr; a user with no factor, or only values the server cannot meet, get unmet_authentication_requirements; a password login says no acr.
 func TestACRValuesAskTheSecondStep_Spec_RFC9470_5(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	c := oidcClient(t, pool, nil)
@@ -216,6 +218,7 @@ func TestACRValuesAskTheSecondStep_Spec_RFC9470_5(t *testing.T) {
 // RFC 9470 4: acr_values and max_age are OAuth parameters, read on a request without the scope openid too: the multi-factor URI makes a
 // password session of a user with a factor take the second step, and max_age 0 sends a signed-in user to the login page.
 func TestACRValuesAndMaxAgeWithoutOpenID_Spec_RFC9470_4(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	c := oidcClient(t, pool, nil)
@@ -253,6 +256,7 @@ func pendingFor(t *testing.T, m *Module, uid string, n int) (chs []string) {
 
 // T3, T14 at once: one right code over many challenges is one login, and one challenge with many codes is one login that spends one code.
 func TestMFASecondStepAtOnce(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	m.thrSet.attempts.Default = 1000 // the throttle is not what this test looks at
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
@@ -293,6 +297,7 @@ func TestMFASecondStepAtOnce(t *testing.T) {
 
 // T13: logins that run while a factor is confirmed issue a pair or ask the second step; none that starts after the confirm gets a pair.
 func TestMFAConfirmAgainstLogins(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	factorOf(t, m, pool, uid, false)
@@ -331,6 +336,7 @@ func TestMFAConfirmAgainstLogins(t *testing.T) {
 
 // The M1 migration rewrites the amr of a login by a mail code made before it ({otp}, which a rule reads as a second factor) and no other.
 func TestMFAMigrationRewritesOldOTPAmr(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	uid, _ := loginAs(t, m, "ann@example.com")
 	exec(t, pool, `UPDATE identity.token SET amr = CASE kind WHEN 'access' THEN '{otp}'::text[] ELSE '{pwd,otp,mfa}' END WHERE actor = $1`, uid)

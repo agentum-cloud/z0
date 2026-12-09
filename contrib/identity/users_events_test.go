@@ -33,6 +33,7 @@ func resetOf(t *testing.T, m *Module, uid string) {
 // `init --owner` makes the first owner with a context that is no app's: it works and leaves no event (the first owner is made before any handler can
 // match); CreateUser with the same context cannot leave the event of its create, so it makes no user and says why.
 func TestInitOwnerMakesNoEvent(t *testing.T) {
+	t.Parallel()
 	m := newModule(t, newDB(t, nil), nil)
 	ctx := context.Background() // a context that is no app's
 	id, created, err := m.ownerLookup(ctx, "owner@example.com")
@@ -54,6 +55,7 @@ func TestInitOwnerMakesNoEvent(t *testing.T) {
 
 // ResetSecondFactor clears mfa_confirmed_at with the factor, as a write of the user (the version moves), and leaves no event: it runs with no app.
 func TestResetSecondFactorClearsTheField(t *testing.T) {
+	t.Parallel()
 	m := newModule(t, newDB(t, nil), nil)
 	ctx := context.Background()
 	id := signed(t, m, "ann@example.com", "correct horse battery", true)

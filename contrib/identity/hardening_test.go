@@ -20,6 +20,7 @@ import (
 // cached, with the status and the code the core gives the same fault (413 body_too_large, 400 invalid_body, 400 invalid_record). Each
 // body would be a 200 or a 202 for a good user if the rule were missing.
 func TestBodyRules(t *testing.T) {
+	t.Parallel()
 	m := newModule(t, newDB(t, nil), nil)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	good := `{"email":"ann@example.com","password":"` + goodPassword + `"}`
@@ -54,6 +55,7 @@ func TestBodyRules(t *testing.T) {
 
 // No answer is cached: errors and the token alike.
 func TestNoStore(t *testing.T) {
+	t.Parallel()
 	m := newModule(t, newDB(t, nil), nil)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	seed(t, m, keyOf("login", "pair", "busy@example.com", "192.0.2.9"), 6, time.Second)
@@ -77,6 +79,7 @@ func TestNoStore(t *testing.T) {
 
 // Retry-After is whole seconds rounded UP, never 0; the throttle never asks for less than a second.
 func TestRetryAfter(t *testing.T) {
+	t.Parallel()
 	for retry, want := range map[time.Duration]string{time.Millisecond: "1", 999 * time.Millisecond: "1", time.Second: "1", 1001 * time.Millisecond: "2", 1500 * time.Millisecond: "2", 61 * time.Second: "61"} {
 		w := httptest.NewRecorder()
 		problem(w, http.StatusTooManyRequests, "x", "y", retry)
@@ -161,6 +164,7 @@ func TestInvalidEmailIsThrottled(t *testing.T) {
 // is NOT NULL and has no default and that User does not declare cannot create a user at all: the app refuses to start, naming the column (it was
 // a 503 at every sign-up before), until the field is declared or the column has a default.
 func TestARequiredFieldOfTheAppBreaksSignupUntilItHasADefault(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	m := newModule(t, pool, nil)
 	ctx := context.Background()
@@ -217,6 +221,7 @@ func TestABusyWriteAnswersAsCoreDoes(t *testing.T) {
 		"outcome unknown": {killSelf, 503, "outcome_unknown", false},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			pool := newDB(t, nil)
 			m := newModule(t, pool, nil)
 			deferredTrigger(t, pool, "users", tc.body)

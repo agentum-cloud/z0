@@ -76,10 +76,17 @@ func grants(t *testing.T, pool *pgxpool.Pool, actor string) []string {
 // The review's repro (P1): (notes:read, the API) and (notes:write, /mcp) consented; (notes:write, the API) is no pair the user gave, so it is
 // asked, and what it makes is a grant of its own resource. The token has the scope for the API only.
 func TestConsentScopeStaysWithItsResource(t *testing.T) {
+	t.Parallel()
 	// the two ways round: a lookup of the grant of the pair that takes the first row it finds (the API's, by the order of the index) is
 	// right in one and wrong in the other
-	t.Run("read for the API, write for /mcp, write asked for the API", func(t *testing.T) { scopeStaysWithItsResource(t, "notes:read", "notes:write", false) })
-	t.Run("write for the API, read for /mcp, write asked for /mcp", func(t *testing.T) { scopeStaysWithItsResource(t, "notes:write", "notes:read", true) })
+	t.Run("read for the API, write for /mcp, write asked for the API", func(t *testing.T) {
+		t.Parallel()
+		scopeStaysWithItsResource(t, "notes:read", "notes:write", false)
+	})
+	t.Run("write for the API, read for /mcp, write asked for /mcp", func(t *testing.T) {
+		t.Parallel()
+		scopeStaysWithItsResource(t, "notes:write", "notes:read", true)
+	})
 }
 
 // scopeStaysWithItsResource consents to apiScope for the API and mcpScope for /mcp, then asks notes:write for /mcp (askMCP) or the API.
@@ -130,6 +137,7 @@ func scopeStaysWithItsResource(t *testing.T, apiScope, mcpScope string, askMCP b
 
 // A row of another person, or of another client, never covers a request: two users and two clients on one resource.
 func TestARowOfAnotherActorOrClientNeverCovers(t *testing.T) {
+	t.Parallel()
 	m, pool, ask := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	signed(t, m, "bob@example.com", goodPassword, true)
@@ -161,6 +169,7 @@ func TestARowOfAnotherActorOrClientNeverCovers(t *testing.T) {
 // The consent question is put inside every run of the transaction that writes the grant: a run that failed with 40001 is run again from the
 // start, and the second run asks again, so a table that refuses by then writes nothing.
 func TestConsentAskedOnEveryRun(t *testing.T) {
+	t.Parallel()
 	m, pool, base := pm(t)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	s := &scripted{asker: base, say: []bool{true, false}}
@@ -187,6 +196,7 @@ func TestConsentAskedOnEveryRun(t *testing.T) {
 // The question is put with the record the statement writes: the scopes consented before for the resource and the new ones, so a row that
 // refuses the union refuses the second consent although each part alone is allowed (the rows of oauth_grant, through the real engine).
 func TestConsentAskedWithTheMergedRecord(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	m.consent = allowedConsent{}
 	ann := signed(t, m, "ann@example.com", goodPassword, true)
@@ -247,6 +257,7 @@ func servedWithRows(t *testing.T, m *Module, res string, rows ...string) http.Ha
 // One live grant for a person, a client and a resource: the index refuses a second, lets a revoked one stand beside it, and lets another
 // resource have its own.
 func TestGrantPerResourceIndex(t *testing.T) {
+	t.Parallel()
 	_, pool, _ := pm(t)
 	ctx := context.Background()
 	put := func(actor, client, aud string, revoked bool) error {
@@ -274,6 +285,7 @@ func TestGrantPerResourceIndex(t *testing.T) {
 // The migration: a grant of one resource stays live, a grant of several is revoked with every token hung on it (the trigger of the
 // grant), and the unique index of the pair is replaced by the one of the resource.
 func TestGrantMigrationSplitsNothing(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	ctx := context.Background()
@@ -322,6 +334,7 @@ func TestGrantMigrationSplitsNothing(t *testing.T) {
 
 // RevokeGrant ends the grants of the person for the client, every resource's, with their tokens; another client's stays.
 func TestRevokeGrantEndsEveryResource(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	c, other := newClient(t, pool, nil), newClient(t, pool, nil)
@@ -357,6 +370,7 @@ func TestRevokeGrantEndsEveryResource(t *testing.T) {
 // A grant id seen before another consent of the same resource is still the grant: the row is the one of the key, so ending the old id
 // ends the scopes of both consents with every token.
 func TestUnconsentOfAnOlderGrantIdRevokesTheKeysRow(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)
@@ -396,6 +410,7 @@ func appsOfActor(t *testing.T, m *Module, actor string) (out []app) {
 
 // GET /apps and the account page list one row for each grant, which has the resource it is for.
 func TestAppsOneRowPerResource(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)

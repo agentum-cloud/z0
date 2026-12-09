@@ -17,6 +17,7 @@ var kindField = regexp.MustCompile(`name="kind" value="([^"]*)"`)
 // ceiling between the page and the submit, the submit would write the merged record at the higher kind with scopes the person was never shown
 // at it. The form carries the kind the page showed; when the kind at the submit is another one, the page is shown again and nothing is written.
 func TestARaisedCeilingBetweenThePageAndTheSubmitShowsThePageAgain(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, func(o *cOpts) { o.ceiling = "service" })
@@ -63,6 +64,7 @@ func TestARaisedCeilingBetweenThePageAndTheSubmitShowsThePageAgain(t *testing.T)
 // A consent submit with no kind field (a form from before a deploy, or a page of an application that does not carry it) writes nothing and
 // shows the consent page; the submit with the page's own kind writes.
 func TestAConsentSubmitWithNoKindFieldShowsThePageAgain(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)

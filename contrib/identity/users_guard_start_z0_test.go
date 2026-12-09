@@ -208,12 +208,14 @@ func TestTheProbeUserIsACopyOfAnExistingUser(t *testing.T) {
 	t.Parallel()
 	const existing = requireTenant + `; INSERT INTO users (id, version, created_at, updated_at, email, email_key, tenant) VALUES (gen_random_uuid(), 1, now(), now(), 'a@x.example', 'a@x.example', 'acme')`
 	t.Run("open", func(t *testing.T) {
+		t.Parallel()
 		type User struct{ reqUser }
 		if err := startWithDB(t, User{}, userTable, existing); err == nil || !strings.Contains(err.Error(), `"email"`) {
 			t.Errorf("an open Hook and a required column, a user to copy: %v", err)
 		}
 	})
 	t.Run("wrapped", func(t *testing.T) {
+		t.Parallel()
 		type User struct{ reqWrap }
 		if err := startWithDB(t, User{}, userTable, existing); err != nil {
 			t.Errorf("the module's Hook and a required column, a user to copy: %v", err)

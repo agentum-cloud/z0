@@ -34,6 +34,7 @@ func policyRig(t *testing.T, say *atomic.Bool, kind *atomic.Value) *tokRig {
 // Ending a browser session at DELETE {Prefix}/sessions/{id} is asked of the rows of `session` (a delete), with the kind of the caller, never a
 // refusal of the code; ending an API login (not a browser session) is not asked, as before.
 func TestEndingABrowserSessionByTheAPIIsAskedOfThePolicy(t *testing.T) {
+	t.Parallel()
 	var say atomic.Bool
 	var kind atomic.Value
 	r := policyRig(t, &say, &kind)
@@ -86,6 +87,7 @@ func TestEndingABrowserSessionByTheAPIIsAskedOfThePolicy(t *testing.T) {
 // DELETE {Prefix}/sessions ends a browser session only when the rows of `session` allow a delete: a no ends nothing (the API logins included,
 // the answer is one), a yes ends every other session, the browser one too.
 func TestEndingTheOtherSessionsAsksThePolicyForABrowserSession(t *testing.T) {
+	t.Parallel()
 	var say atomic.Bool
 	var kind atomic.Value
 	r := policyRig(t, &say, &kind)
@@ -126,6 +128,7 @@ func TestEndingTheOtherSessionsAsksThePolicyForABrowserSession(t *testing.T) {
 // Who has connected applications is the rows of the policy, not the code: an agent's login reaches the rules at the routes of the applications, which
 // answer by the kind, and a client's token still never reaches them.
 func TestTheKindOfTheCallerOfTheAppsRoutesIsLeftToThePolicy(t *testing.T) {
+	t.Parallel()
 	var say atomic.Bool
 	var kind atomic.Value
 	r := policyRig(t, &say, &kind)

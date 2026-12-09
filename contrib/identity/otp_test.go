@@ -142,6 +142,7 @@ func TestSignupSendsTheMail(t *testing.T) {
 // POST /otp answers a known and an unknown address with the same status and body shape, runs the same statements and takes the same time
 // class; only the known one gets a mail; the row of an unknown one has no user.
 func TestOTPDoesNotTellWhoIsKnown(t *testing.T) {
+	t.Parallel()
 	rec := &recorder{}
 	b := newBox()
 	m := newModule(t, newDB(t, rec), func(c *Config) { c.Sender = b.send })
@@ -306,6 +307,7 @@ func TestSenderCannotChangeTheAnswer(t *testing.T) {
 
 // A stopped pool answers 503 and sends nothing: a challenge that was not committed is never mailed.
 func TestOTPStoppedPool(t *testing.T) {
+	t.Parallel()
 	b := newBox()
 	pool := newDB(t, nil)
 	m := newModule(t, pool, func(c *Config) { c.Sender = b.send })
@@ -323,6 +325,7 @@ func TestOTPStoppedPool(t *testing.T) {
 
 // A Sender that is nil: the challenge is made, nothing is sent, nothing panics.
 func TestNoSender(t *testing.T) {
+	t.Parallel()
 	m := newModule(t, newDB(t, nil), nil)
 	signed(t, m, "known@example.com", goodPassword, false)
 	if c, body, _ := post(m, "/auth/otp", "192.0.2.1:1", otpBodyOf("known@example.com", "reset")); c != 202 {
@@ -333,6 +336,7 @@ func TestNoSender(t *testing.T) {
 // The proof of an address clears a password set before it and revokes every token and key of the user: a stranger who signed up with the
 // address (and logged in where that is allowed) keeps nothing.
 func TestMarkVerifiedClearsWhatWasSetBefore(t *testing.T) {
+	t.Parallel()
 	m := newModule(t, newDB(t, nil), nil)
 	ctx := context.Background()
 	id := signed(t, m, "victim@example.com", "the strangers password", false)
@@ -359,6 +363,7 @@ func TestMarkVerifiedClearsWhatWasSetBefore(t *testing.T) {
 // The proof through the challenge of the sign-up keeps the password it set, and the tokens; the sign-up of a new address makes exactly
 // one such challenge, a taken address none, and /otp and /email never do.
 func TestSignupChallengeKeepsThePassword(t *testing.T) {
+	t.Parallel()
 	m := newModule(t, newDB(t, nil), nil)
 	ctx := context.Background()
 	id := signed(t, m, "owner@example.com", goodPassword, false)
@@ -383,6 +388,7 @@ func TestSignupChallengeKeepsThePassword(t *testing.T) {
 
 // A disabled or deleted user gets no code, and the answer is the same; a long Accept-Language is cut.
 func TestOTPSkipsDisabledAndDeleted(t *testing.T) {
+	t.Parallel()
 	b := newBox()
 	m := newModule(t, newDB(t, nil), func(c *Config) { c.Sender = b.send })
 	ctx := context.Background()
@@ -409,6 +415,7 @@ func TestOTPSkipsDisabledAndDeleted(t *testing.T) {
 
 // One address may send 50 codes in 15 minutes to anyone; the budget of sends is shared by /signup and /otp for one pair.
 func TestOTPAddressBudgetAndSharedPair(t *testing.T) {
+	t.Parallel()
 	m := newModule(t, newDB(t, nil), nil)
 	for i := 0; i < 50; i++ {
 		if c, body, _ := post(m, "/auth/otp", "192.0.2.1:1", otpBodyOf(fmt.Sprintf("n%d@example.com", i), "reset")); c != 202 {
@@ -428,6 +435,7 @@ func TestOTPAddressBudgetAndSharedPair(t *testing.T) {
 
 // The code is 8 digits whatever the number (leading zeros kept), the challenge 43 characters, and no two are alike.
 func TestNewChallenge(t *testing.T) {
+	t.Parallel()
 	seen := map[string]bool{}
 	for i := 0; i < 3000; i++ {
 		c := newChallenge(8)
@@ -441,6 +449,7 @@ func TestNewChallenge(t *testing.T) {
 // The proof of an unverified address ends every open challenge of the user (a change that an attacker's session opened, a reset); the
 // sign-up's own proof leaves them.
 func TestProofDeletesOpenChallenges(t *testing.T) {
+	t.Parallel()
 	m := newModule(t, newDB(t, nil), nil)
 	ctx := context.Background()
 	open := func(id string) (n int) {

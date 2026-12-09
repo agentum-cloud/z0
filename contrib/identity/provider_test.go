@@ -253,6 +253,7 @@ func issued(t *testing.T, m *Module, c cfx, email string, extra ...string) map[s
 }
 
 func TestTheCodeFlowIssuesAToken_Spec_RFC6749_4_1_RFC7636_RFC9207_RFC8707(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	for _, ceiling := range []string{"person", "agent"} {
@@ -287,6 +288,7 @@ func TestTheCodeFlowIssuesAToken_Spec_RFC6749_4_1_RFC7636_RFC9207_RFC8707(t *tes
 }
 
 func TestRedirectUriIsAnExactMatch_Spec_RFC9700_2_1(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	c := newClient(t, pool, nil)
 	_, chal := pkce()
@@ -326,6 +328,7 @@ func signedIn(t *testing.T, m *Module, c cfx, email string) *agent {
 // RFC 9700 4.11.2 and OIDC Core 3.1.2.6 (owner decision 1): an error of the request is a page for a visitor and goes to the registered address of
 // a static client for a user who is signed in.
 func TestAuthorizeErrorsAreAPageUnlessASignedInUserAsksAStaticClient_Spec_RFC9700_4_11_2(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)
@@ -366,6 +369,7 @@ func TestAuthorizeErrorsAreAPageUnlessASignedInUserAsksAStaticClient_Spec_RFC970
 }
 
 func TestTheAudienceIsOnlyTheResourceAsked_Spec_RFC8707(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)
@@ -377,6 +381,7 @@ func TestTheAudienceIsOnlyTheResourceAsked_Spec_RFC8707(t *testing.T) {
 }
 
 func TestPKCEIsBoundToTheCode_Spec_RFC7636_4_6(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)
@@ -404,6 +409,7 @@ func TestPKCEIsBoundToTheCode_Spec_RFC7636_4_6(t *testing.T) {
 }
 
 func TestACodeIsOfOneClientAndDiesWithTheGrantAndTheUser_Spec_RFC6749_4_1_3(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)
@@ -448,6 +454,7 @@ func TestACodeIsOfOneClientAndDiesWithTheGrantAndTheUser_Spec_RFC6749_4_1_3(t *t
 }
 
 func TestParallelRedemptionOfOneCodeLeavesAtMostOneFamily(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)
@@ -478,6 +485,7 @@ func TestParallelRedemptionOfOneCodeLeavesAtMostOneFamily(t *testing.T) {
 }
 
 func TestClientAuthentication_Spec_RFC6749_2_3_and_3_2_1(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	secret := strings.Repeat("k", 40)
@@ -556,6 +564,7 @@ func TestClientAuthentication_Spec_RFC6749_2_3_and_3_2_1(t *testing.T) {
 }
 
 func TestConsentIsAskedForEveryGrantAndAClientNameIsEscaped(t *testing.T) {
+	t.Parallel()
 	m, pool, asked := pm(t)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	evil := newClient(t, pool, func(o *cOpts) { o.name = `<script>alert(1)</script>"x` })
@@ -612,6 +621,7 @@ func TestConsentIsAskedForEveryGrantAndAClientNameIsEscaped(t *testing.T) {
 }
 
 func TestATrustedClientSkipsThePageNeverTheQuestion(t *testing.T) {
+	t.Parallel()
 	m, pool, asked := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	trusted := newClient(t, pool, func(o *cOpts) { o.trusted = true })
@@ -654,6 +664,7 @@ func (failing) MayManage(context.Context, z0.Principal, z0.Op, map[string]any) (
 }
 
 func TestTheBrowserSession_Cookie_Fixation_AndTheCSRFOfTheLogin(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)
@@ -710,6 +721,7 @@ func TestTheBrowserSession_Cookie_Fixation_AndTheCSRFOfTheLogin(t *testing.T) {
 }
 
 func TestAllowsAreRead_TheHookWritesWhoSetTheFields(t *testing.T) {
+	t.Parallel()
 	hook := OAuthClient{}.Hook()
 	ctx := context.Background()
 	rec := func() map[string]any {
@@ -774,6 +786,7 @@ func seedFamily(t *testing.T, m *Module, pool *pgxpool.Pool, uid string, c cfx) 
 }
 
 func TestARefreshIsJudgedAgainByTheClientAndTheGrant_Spec_RFC6749_6_RFC9700_4_14(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	ctx := context.Background()
@@ -891,6 +904,7 @@ func TestARefreshIsJudgedAgainByTheClientAndTheGrant_Spec_RFC6749_6_RFC9700_4_14
 func s2(v any) string { s, _ := v.(string); return s }
 
 func TestARevokeRacingARefreshLeavesNothingLive(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	ctx := appCtx(m)
@@ -923,6 +937,7 @@ func TestARevokeRacingARefreshLeavesNothingLive(t *testing.T) {
 }
 
 func TestAPasswordChangeKeepsClientFamiliesAndAResetEndsThemAndTheirCodes(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	ctx := context.Background()

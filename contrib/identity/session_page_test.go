@@ -16,6 +16,7 @@ import (
 // SET2 S03, the pages of the provider: a row of session that denies a person refuses the login page and the second-step page (a session
 // of the browser is the issue there), writes no browser session and leaves the pending row of the second step unspent.
 func TestSessionDenyRowRefusesThePage(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	m.allowed = z0.Allowed // the real question, put through an assembled app
 	x := signed(t, m, "x@example.com", goodPassword, true)

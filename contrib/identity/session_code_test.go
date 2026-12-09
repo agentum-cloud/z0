@@ -18,6 +18,7 @@ import (
 // 600 s; the code is made from a fresh browser session, then its login is aged: the redemption refuses, the code stays spent, and nothing is
 // issued. A code of a fresh login is redeemed through the same app.
 func TestCodeRedeemAsked(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	m.allowed = z0.Allowed // the real question, put through an assembled app
 	signed(t, m, "ann@example.com", goodPassword, true)

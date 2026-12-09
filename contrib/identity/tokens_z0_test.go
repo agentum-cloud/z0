@@ -512,6 +512,7 @@ func TestKeyRecordsItsFamilyAndOutlivesIt(t *testing.T) {
 // WithMaxKeyTTL, and its default of 90 days: a key with no expires_at gets the longest life, a later one is refused, an earlier one is
 // kept; with 0 there is no cap and a key may never end. The times asked are counted from the database's clock, which ends a key.
 func TestMaxKeyTTL(t *testing.T) {
+	t.Parallel()
 	pre := `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["` + resource + `"]`
 	for _, c := range []struct {
 		name string
@@ -559,11 +560,13 @@ func TestMaxKeyTTL(t *testing.T) {
 // The policy judges the key that is stored: a POST /keys without expires_at shows the rows the default end, so a row that refuses a
 // key without an end lets it through, and with no cap it does not.
 func TestRowsSeeTheDefaultEndOfAKey(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		opts []identity.Option
 		want int
 	}{"default": {nil, 201}, "no cap": {[]identity.Option{identity.WithMaxKeyTTL(0)}, 403}} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			var seen atomic.Pointer[string]
 			noEnd := `{"key":"no-end","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"expires_at","eq":null}]},"then":{"effect":"deny"}}`
 			r := newAppRig(t, nil, nil, seedOf(userTable, tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, personActivates, noEnd, moduleEndsKeys), noteTable), c.opts...)
@@ -601,6 +604,7 @@ func dbIn(t *testing.T, r *tokRig) func(d time.Duration) string {
 
 // A key stored with no end (made before there was a default, or under WithMaxKeyTTL(0)) keeps none under the default: it still works.
 func TestStoredKeyWithNoExpiryIsNotShortened(t *testing.T) {
+	t.Parallel()
 	r := newTokRig(t)
 	_, tk := r.user(t, "ann@example.com")
 	key := s(r.mint(t, s(tk, "access_token"), `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201), "key")
@@ -626,8 +630,10 @@ func (SettingRow) Fields() []z0.Field {
 // The reuse grace is capped at a minute: a stored value above it is outside the bounds declared now, so it is ignored and the default
 // (10 seconds) is in force; one inside it is used. A token used 40 seconds ago tells them apart.
 func TestStoredReuseGraceAboveTheCap(t *testing.T) {
+	t.Parallel()
 	for stored, revoked := range map[string]bool{"3600000": true, "61000": true, "60000": false} {
 		t.Run(stored, func(t *testing.T) {
+			t.Parallel()
 			kek := make([]byte, 32)
 			_, _ = rand.Read(kek)
 			// a provider: its seed has the operator's rows for the AddClient below

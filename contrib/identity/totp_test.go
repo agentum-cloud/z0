@@ -12,6 +12,7 @@ import (
 var rfcSecret = []byte("12345678901234567890")
 
 func TestHOTPVectors(t *testing.T) { // RFC 4226 appendix D
+	t.Parallel()
 	for i, want := range []string{"755224", "287082", "359152", "969429", "338314", "254676", "287922", "162583", "399871", "520489"} {
 		if got := hotp(rfcSecret, uint64(i), 6); got != want {
 			t.Errorf("counter %d: %s, want %s", i, got, want)
@@ -20,6 +21,7 @@ func TestHOTPVectors(t *testing.T) { // RFC 4226 appendix D
 }
 
 func TestTOTPVectors(t *testing.T) { // RFC 6238 appendix B, T = floor(time / 30)
+	t.Parallel()
 	for _, v := range []struct {
 		at   int64
 		want string
@@ -32,6 +34,7 @@ func TestTOTPVectors(t *testing.T) { // RFC 6238 appendix B, T = floor(time / 30
 
 // RFC 6238 5.2: the step of now and the one before, never an older or a later one.
 func TestTOTPWindow(t *testing.T) {
+	t.Parallel()
 	const now = 1000
 	for _, c := range []struct {
 		step int64
@@ -50,6 +53,7 @@ func TestTOTPWindow(t *testing.T) {
 }
 
 func TestOtpauthURI(t *testing.T) {
+	t.Parallel()
 	u, err := url.Parse(otpauthURI("id.example.com", "a b+c@example.com", "JBSWY3DP"))
 	if err != nil || u.Scheme != "otpauth" || u.Host != "totp" || u.Path != "/id.example.com:a b+c@example.com" {
 		t.Fatalf("%v %v", u, err)

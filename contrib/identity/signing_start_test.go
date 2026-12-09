@@ -82,6 +82,7 @@ func rowsInForce(t *testing.T, pool *pgxpool.Pool, k []byte) {
 // New makes no key, the start of the app makes the first one: through the engine, active at once (the default wait of the JWKS max-age is not
 // waited for a key nobody was told of), with the outbox rows of its create and of its rotate, the module as who wrote.
 func TestTheStartMakesTheFirstKeyThroughTheEngine(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	m, err := New(context.Background(), pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"}, WithKeyEncryptionKey(kek(t)))
 	if err != nil {
@@ -123,6 +124,7 @@ func TestTheStartMakesTheFirstKeyThroughTheEngine(t *testing.T) {
 // A restart under rows that deny the module (an active key exists, as after a first start): the start is refused, naming each row, and writes
 // nothing: the rows are checked on every start, first.
 func TestARestartUnderDenyAllRowsFailsNamingThem(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	m := provider(t, pool, "https://id.example.com") // the rig: an active key exists
 	app, err := startApp(m, z0.WithSeed([]byte(`[`+grantEntry+`,`+keysEntry("")+`]`)), keyHeard())
@@ -144,6 +146,7 @@ func TestARestartUnderDenyAllRowsFailsNamingThem(t *testing.T) {
 
 // A restart with the rows and an active key changes nothing: the same key, its version, no write of the engine.
 func TestARestartWithAnActiveKeyChangesNothing(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	m := provider(t, pool, "https://id.example.com")
 	var kid string
@@ -163,8 +166,10 @@ func TestARestartWithAnActiveKeyChangesNothing(t *testing.T) {
 
 // Replicas that start together (the rows of the app in force already): all of them end running, one active key, no next key left over.
 func TestReplicasStartingTogetherMakeOneActiveKeyThroughTheEngine(t *testing.T) {
+	t.Parallel()
 	for name, n := range map[string]int{"two": 2, "twenty": 20} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			pool := newDB(t, nil)
 			k := kek(t)
 			rowsInForce(t, pool, k)
@@ -218,6 +223,7 @@ func TestReplicasStartingTogetherMakeOneActiveKeyThroughTheEngine(t *testing.T) 
 // of the first key spend one second for each victim try: the create of the first key is retried for several of them, as the owner's rule says
 // (40001 and 40P01). Two tries that each end in a deadlock after 1.1 s do not fail the start.
 func TestFirstKeyStartSurvivesSlowDeadlocks(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	ctx := context.Background()
 	k := kek(t)
@@ -323,6 +329,7 @@ func TestAnAlgorithmAddedLaterStartsWithItsNextKeyPublishedAndUnsigned(t *testin
 // A next key that a replica left (it stopped between the create and the rotate of the first key) is the key the move takes: the start makes no
 // second one.
 func TestTheStartRotatesTheNextKeyAReplicaLeft(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	k := kek(t)
 	rowsInForce(t, pool, k)

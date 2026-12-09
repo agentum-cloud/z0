@@ -48,6 +48,7 @@ func seed(t *testing.T, m *Module, key string, n int, age time.Duration) {
 
 // Sequentially exactly min(n, limit) attempts are admitted, and the refusal says when to come back.
 func TestThrottleSequential(t *testing.T) {
+	t.Parallel()
 	m := newModule(t, newDB(t, nil), nil)
 	key := keyOf("k")
 	admitted := 0
@@ -76,6 +77,7 @@ func TestThrottleSequential(t *testing.T) {
 
 // 64 guesses at once on one (email, address): at most 5 reach the password check, and the others are 429, never an error.
 func TestThrottleRace(t *testing.T) {
+	t.Parallel()
 	for _, right := range []bool{false, true} {
 		m, tok := newCounting(t)
 		signed(t, m, "ann@example.com", goodPassword, true)
@@ -110,6 +112,7 @@ func TestThrottleRace(t *testing.T) {
 // A count that cannot run refuses. The view stands in for the table and fails every read-only transaction: the insert goes through,
 // the count errors, the answer is 503 and no password was checked.
 func TestThrottleFailsClosed(t *testing.T) {
+	t.Parallel()
 	m, tok := newCounting(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	for _, sql := range []string{
@@ -137,6 +140,7 @@ func TestThrottleFailsClosed(t *testing.T) {
 // An insert that fails while the count would work: the attempt was not recorded, so it is not admitted (or an attacker whose
 // inserts fail would guess without limit).
 func TestThrottleInsertFailsClosed(t *testing.T) {
+	t.Parallel()
 	m, tok := newCounting(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	for _, sql := range []string{
@@ -154,6 +158,7 @@ func TestThrottleInsertFailsClosed(t *testing.T) {
 
 // A stopped pool: no decision, no admission.
 func TestThrottleStoppedPool(t *testing.T) {
+	t.Parallel()
 	m, tok := newCounting(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	m.pool.Close()
@@ -166,6 +171,7 @@ func TestThrottleStoppedPool(t *testing.T) {
 // The window is closed: a row exactly one window old still counts. The transaction has one now(), so the row at now() - window is
 // exactly on the edge; the query of the module must see it, and must not see one a microsecond older.
 func TestCountWindowIsClosed(t *testing.T) {
+	t.Parallel()
 	m := newModule(t, newDB(t, nil), nil)
 	ctx := context.Background()
 	tx, err := m.pool.Begin(ctx)
@@ -198,6 +204,7 @@ func TestCountWindowIsClosed(t *testing.T) {
 
 // Rows older than the window do not count; rows inside it do, and the retry is when the oldest of the last limit+1 leaves.
 func TestThrottleWindowAndRetry(t *testing.T) {
+	t.Parallel()
 	m := newModule(t, newDB(t, nil), nil)
 	key := keyOf("w")
 	r := rule{5, 15 * time.Minute}
@@ -214,6 +221,7 @@ func TestThrottleWindowAndRetry(t *testing.T) {
 
 // A refused attempt costs no hash: with every hash slot taken the answer is still a prompt 429, not a wait and a 503.
 func TestBlockedAttemptCostsNoHash(t *testing.T) {
+	t.Parallel()
 	m := newModule(t, newDB(t, nil), nil)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	seed(t, m, keyOf("login", "pair", "ann@example.com", "192.0.2.1"), 6, time.Second)
@@ -235,6 +243,7 @@ func TestBlockedAttemptCostsNoHash(t *testing.T) {
 
 // The address key stops one address from guessing across many emails; it does not follow the user to another address.
 func TestAddressAndAccountKeys(t *testing.T) {
+	t.Parallel()
 	m := newModule(t, newDB(t, nil), nil)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	seed(t, m, keyOf("login", "addr", "198.51.100.7"), 51, time.Second)
@@ -332,6 +341,7 @@ func TestNoVictimContention(t *testing.T) {
 // takes its own rows back with one DELETE by their ids (a success is not counted); it reads nothing of the table. The two transactions of
 // one attempt are separate: the insert commits before the count begins.
 func TestSuccessIsNotCounted(t *testing.T) {
+	t.Parallel()
 	rec := &recorder{}
 	m := newModule(t, newDB(t, rec), nil)
 	signed(t, m, "ann@example.com", goodPassword, true)
@@ -406,6 +416,7 @@ func TestSuccessIsNotCounted(t *testing.T) {
 // SERIALIZABLE (only the claims, ends and purges of z0_outbox run outside it), in batches of pruneBatch rows, so a backlog is one
 // statement of at most that many.
 func TestPruneRunsSerializableInBatches(t *testing.T) {
+	t.Parallel()
 	rec := &recorder{}
 	m := newModule(t, newDB(t, rec), nil)
 	key := keyOf("batches")
@@ -446,6 +457,7 @@ func TestPruneRunsSerializableInBatches(t *testing.T) {
 }
 
 func TestAddrKey(t *testing.T) {
+	t.Parallel()
 	proxy := netip.MustParsePrefix("10.0.0.0/8")
 	m := &Module{cfg: Config{TrustedProxies: []netip.Prefix{proxy}}}
 	plain := &Module{}

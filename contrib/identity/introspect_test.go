@@ -60,6 +60,7 @@ func about(t *testing.T, m *Module, c cfx, token string) map[string]any {
 func inactive(out map[string]any) bool { return len(out) == 1 && out["active"] == false }
 
 func TestIntrospectionNeedsAConfidentialClient_Spec_RFC7662_2_1(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c, a := newClient(t, pool, nil), rs(t, pool, rsA)
@@ -92,6 +93,7 @@ func TestIntrospectionNeedsAConfidentialClient_Spec_RFC7662_2_1(t *testing.T) {
 }
 
 func TestIntrospectionAnswersOnlyTheResourceServerOfTheToken_Spec_RFC7662_2_2_and_4_and_5_1(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	ann := signed(t, m, "ann@example.com", goodPassword, true)
 	c, a, b, none := newClient(t, pool, nil), rs(t, pool, rsA), rs(t, pool, rsB), rs(t, pool, "")
@@ -160,6 +162,7 @@ func TestIntrospectionAnswersOnlyTheResourceServerOfTheToken_Spec_RFC7662_2_2_an
 // RFC 9470 7, RFC 7662 2.2: an agent's token from a multi-factor consent login says amr, acr and the login's auth_time at /introspect, after a
 // refresh too; a key is no login and says neither.
 func TestIntrospectionSaysTheLoginOfAToken_Spec_RFC9470_7(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	ann := signed(t, m, "ann@example.com", goodPassword, true)
 	secret := factorOf(t, m, pool, ann, true)
@@ -200,6 +203,7 @@ func TestIntrospectionSaysTheLoginOfAToken_Spec_RFC9470_7(t *testing.T) {
 }
 
 func TestATokenForAResourceServer_Spec_RFC8707(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c, a := newClient(t, pool, nil), rs(t, pool, rsA)
@@ -249,6 +253,7 @@ func TestATokenForAResourceServer_Spec_RFC8707(t *testing.T) {
 }
 
 func TestOnlyTheOperatorGivesAClientAResource(t *testing.T) {
+	t.Parallel()
 	_, pool, _ := pm(t)
 	operatorReady(pool)
 	ctx := context.Background()

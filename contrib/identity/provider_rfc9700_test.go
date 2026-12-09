@@ -18,6 +18,7 @@ import (
 // RFC 9700 2.1.1 and 4.8.2: a token request that carries a code_verifier is accepted only for a code that was made with a challenge; a code that
 // was made with one is redeemed only with the verifier; a public client has a challenge whatever its row says.
 func TestAPKCEDowngradeIsRefused_Spec_RFC9700_2_1_1_and_4_8_2(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	secret := strings.Repeat("k", 40)
@@ -61,6 +62,7 @@ func TestAPKCEDowngradeIsRefused_Spec_RFC9700_2_1_1_and_4_8_2(t *testing.T) {
 // RFC 9700 2.1 and 4.11.2: no URL of the provider forwards the browser to an address read from a request; a request with no session meets the
 // login page, never the client's address; the browser leaves only for the address the client registered.
 func TestTheProviderIsNoOpenRedirector_Spec_RFC9700_2_1_and_4_11_2(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)
@@ -121,6 +123,7 @@ var (
 // RFC 9700 4.16 and 4.2.4: every answer of the provider, the error ones too, refuses framing and carries no referrer; no page has a script, a
 // link or an asset of another origin; no answer has a CORS header (RFC 9700 2.6, for the endpoint a browser is sent to).
 func TestEveryAnswerOfTheProviderRefusesFramingAndLeaksNoReferrer_Spec_RFC9700_4_16_and_4_2_4(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)
@@ -166,6 +169,7 @@ func TestEveryAnswerOfTheProviderRefusesFramingAndLeaksNoReferrer_Spec_RFC9700_4
 // RFC 9700 4.13: a header a proxy may carry (or an attacker send) never reaches an address of the provider: every address is built from the
 // issuer, a path or the client's registered address.
 func TestAForwardedHeaderNeverReachesAnAddress_Spec_RFC9700_4_13(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)
@@ -198,6 +202,7 @@ func TestAForwardedHeaderNeverReachesAnAddress_Spec_RFC9700_4_13(t *testing.T) {
 // RFC 6749 3.1 and 3.3: an empty parameter is an omitted one, an unknown one is ignored, one sent twice is invalid_request; the scope of the
 // answer is what was granted.
 func TestAuthorizeParametersAreReadAsRFC6749_3_1_Says_AndTheScopeAnswersWhatWasGranted_3_3(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)
@@ -267,6 +272,7 @@ func sameSet(a, b []string) bool {
 // RFC 6749 3.2, 4.1.3, 4.3, 4.4 and 2.3.1: what /token takes and refuses. The grants that are not offered are named, a parameter sent twice or
 // an unknown one is read as the RFC says, a credential in the address is no credential, and the authorization endpoint is read by GET alone.
 func TestTheTokenEndpointRefusesWhatItDoesNotOffer_Spec_RFC6749_3_2_4_3_4_4_2_3_1(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	secret := strings.Repeat("s", 40)

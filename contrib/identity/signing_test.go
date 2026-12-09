@@ -67,6 +67,7 @@ func keysWhere(t *testing.T, pool *pgxpool.Pool, where string) (n int) {
 }
 
 func TestProviderRefusesToStartWithoutAKeyEncryptionKey(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	for name, opts := range map[string][]Option{"none": nil, "short": {WithKeyEncryptionKey(make([]byte, 16))}} {
 		if _, err := New(context.Background(), pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"}, opts...); err == nil || !strings.Contains(err.Error(), "WithKeyEncryptionKey") {
@@ -84,6 +85,7 @@ func TestProviderRefusesToStartWithoutAKeyEncryptionKey(t *testing.T) {
 }
 
 func TestIssuerIsCheckedAtStart(t *testing.T) {
+	t.Parallel()
 	for issuer, ok := range map[string]bool{
 		"https://id.example.com": true, "https://example.com/auth": true, "http://localhost:8080": true, "http://127.0.0.1": true,
 		"http://id.example.com": false, "https://id.example.com/": false, "https://id.example.com?x=1": false, "https://id.example.com/#f": false,
@@ -99,6 +101,7 @@ func TestIssuerIsCheckedAtStart(t *testing.T) {
 // The two replicas, twenty replicas and slow deadlocks of the start: signing_start_test.go.
 
 func TestThePrivateKeyIsSealedAndBoundToItsKidAndKey(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	m := provider(t, pool, "https://id.example.com")
 	var kid, alg, sealed, jwk string
@@ -154,6 +157,7 @@ func TestThePrivateKeyIsSealedAndBoundToItsKidAndKey(t *testing.T) {
 }
 
 func TestTheJWKSListsPublicKeysOnlyAndIsCacheable(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	m := provider(t, pool, "https://id.example.com", WithSigningAlgorithms("RS256", "ES256"), WithJWKSMaxAge(0), WithRetiredKeyWindow(time.Hour))
 	w := get(m, "/.well-known/jwks.json")
@@ -199,6 +203,7 @@ func TestTheJWKSListsPublicKeysOnlyAndIsCacheable(t *testing.T) {
 }
 
 func TestANextKeyIsPublishedBeforeItSignsAndOnlyOneAtATime(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	m := provider(t, pool, "https://id.example.com") // the default 10 minutes
 	ctx := appCtx(m)                                 // the module's own write of a key needs the app's context
@@ -231,6 +236,7 @@ func TestANextKeyIsPublishedBeforeItSignsAndOnlyOneAtATime(t *testing.T) {
 }
 
 func TestARotationUnderASigningLoopNeverSignsWithAKeyThatWasNotPublished(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	m := provider(t, pool, "https://id.example.com", WithJWKSMaxAge(150*time.Millisecond), WithRetiredKeyWindow(time.Hour))
 	ctx := appCtx(m)
@@ -314,6 +320,7 @@ func TestARotationUnderASigningLoopNeverSignsWithAKeyThatWasNotPublished(t *test
 }
 
 func TestARetiredKeyLeavesTheJWKSOnlyAfterItsWindow(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	m := provider(t, pool, "https://id.example.com", WithJWKSMaxAge(0), WithRetiredKeyWindow(1200*time.Millisecond))
 	ctx := appCtx(m)
@@ -344,6 +351,7 @@ func TestARetiredKeyLeavesTheJWKSOnlyAfterItsWindow(t *testing.T) {
 }
 
 func TestSignWithoutAnActiveKeyRefuses(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	m := provider(t, pool, "https://id.example.com")
 	if _, err := pool.Exec(context.Background(), `UPDATE signing_keys SET status = 'retired', retire_at = now()`); err != nil {
@@ -359,6 +367,7 @@ func TestSignWithoutAnActiveKeyRefuses(t *testing.T) {
 }
 
 func TestTheSigningKeyResourceAcceptsNoWriteFromTheAPI(t *testing.T) {
+	t.Parallel()
 	h := SigningKey{}.Hook()
 	for _, op := range []z0.Op{z0.OpCreate, z0.OpUpdate, z0.OpPatch, z0.OpDelete, z0.OpRestore} {
 		if h(context.Background(), z0.Request{Op: op}, map[string]any{}) == nil {
@@ -368,6 +377,7 @@ func TestTheSigningKeyResourceAcceptsNoWriteFromTheAPI(t *testing.T) {
 }
 
 func TestAddUserMakesAVerifiedUserWhoLogsIn(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	m := newModule(t, pool, nil)
 	ctx := context.Background()
@@ -393,6 +403,7 @@ func TestAddUserMakesAVerifiedUserWhoLogsIn(t *testing.T) {
 }
 
 func TestProviderRefusesToStartOnADatabaseWithoutTheKeyTable(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	if _, err := pool.Exec(context.Background(), `ALTER TABLE signing_keys DROP CONSTRAINT signing_keys_one_live`); err != nil {
 		t.Fatal(err)
@@ -409,6 +420,7 @@ func TestProviderRefusesToStartOnADatabaseWithoutTheKeyTable(t *testing.T) {
 // The publication wait lives only in the trigger of 20261216000000: a database whose trigger function is still the one of 20261212000000
 // (every file up to 20261215000000 applied) is refused at start, or a next key would sign at once.
 func TestTheStartRefusesADatabaseWithoutTheNotBeforeTrigger(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	old, err := fs.ReadFile(Migrations(), "20261212000000_identity_signing_key_fixed.sql")
 	if err != nil {
@@ -424,6 +436,7 @@ func TestTheStartRefusesADatabaseWithoutTheNotBeforeTrigger(t *testing.T) {
 }
 
 func TestAWrongKeyEncryptionKeyRefusesTheStartAndWritesNoKey(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	right := kek(t)
 	first := provider(t, pool, "https://id.example.com", WithKeyEncryptionKey(right))

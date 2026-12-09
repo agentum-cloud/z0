@@ -63,6 +63,7 @@ func signedOut(w *httptest.ResponseRecorder) bool {
 
 // Rows OIDC-RPI-2-1 (GET), 2-2, 2-5, 3-3, 3-4, 4-1 (twice is no error).
 func TestALogoutWithTheHintOfThisSessionEndsItAtOnce_Spec_OIDC_RPI_2_4_3_3(t *testing.T) {
+	t.Parallel()
 	m, pool, c, a, idt := logoutRig(t, nil)
 	w := end(a, "id_token_hint", idt, "post_logout_redirect_uri", out, "state", "x y&z=1", "client_id", c.id, "ui_locales", "fr-CA fr", "logout_hint", "ann")
 	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != out+"?state=x+y%26z%3D1" || w.Header().Get("Cache-Control") != "no-store" {
@@ -96,6 +97,7 @@ func TestALogoutWithTheHintOfThisSessionEndsItAtOnce_Spec_OIDC_RPI_2_4_3_3(t *te
 
 // Rows OIDC-RPI-2-4 and 3-1: the question, its CSRF token, yes and no.
 func TestALogoutWithoutTheHintAsksFirst_Spec_OIDC_RPI_2_4_3_1(t *testing.T) {
+	t.Parallel()
 	_, pool, c, a, _ := logoutRig(t, nil)
 	w := end(a, "post_logout_redirect_uri", out, "client_id", c.id, "state", "s")
 	if !asks(w) || strings.Contains(w.Body.String(), "redirect_host") || sessions(t, pool) != 1 {
@@ -122,6 +124,7 @@ func TestALogoutWithoutTheHintAsksFirst_Spec_OIDC_RPI_2_4_3_1(t *testing.T) {
 
 // Rows OIDC-RPI-2-2 and 2-4: a hint that is not of THIS session asks, and the page says where yes goes.
 func TestAHintOfAnotherSessionOrUserAsks_Spec_OIDC_RPI_2_4(t *testing.T) {
+	t.Parallel()
 	m, pool, c, a, idt := logoutRig(t, nil)
 	other := signed(t, m, "bob@example.com", goodPassword, true)
 	_, claims := claimsOf(t, idt)
@@ -159,6 +162,7 @@ func TestAHintOfAnotherSessionOrUserAsks_Spec_OIDC_RPI_2_4(t *testing.T) {
 // Row OIDC-RPI-2-4: "this session" is one login, not one user and second: the hint of another browser session of the same user, signed in
 // within the same second, asks.
 func TestAHintOfAnotherSessionOfTheSameSecondAsks_Spec_OIDC_RPI_2_4(t *testing.T) {
+	t.Parallel()
 	m, pool, c, a, idt := logoutRig(t, nil)
 	a2 := signedInFor(t, m, c, "ann@example.com")
 	exec(t, pool, `UPDATE identity.token t SET auth_time = date_trunc('second', f.auth_time)
@@ -175,6 +179,7 @@ func TestAHintOfAnotherSessionOfTheSameSecondAsks_Spec_OIDC_RPI_2_4(t *testing.T
 // Rows OIDC-RPI-3-1 and RFC 9700 4.11.2: one rule for every redirect. A client anybody may register is followed only for the user its hint
 // names, signed in here: not for a signed-in user a stranger sends the link to, not for a visitor, on the question page and on its answer.
 func TestAClientAnybodyMayRegisterIsFollowedOnlyForItsOwnUser_Spec_RFC9700_4_11_2(t *testing.T) {
+	t.Parallel()
 	m, pool, c, a, idt := logoutRig(t, nil)
 	stranger := hintFor(t, m, signed(t, m, "bob@example.com", goodPassword, true), c.id, jwtTyp)
 	_, own := claimsOf(t, idt)
@@ -215,6 +220,7 @@ func TestAClientAnybodyMayRegisterIsFollowedOnlyForItsOwnUser_Spec_RFC9700_4_11_
 
 // Rows OIDC-RPI-2-2, 2-3, 3-2, 4-1, RFC7519-7.2-1, RFC8725-3.8-1: every error is a page; nothing is ended and nobody is redirected.
 func TestALogoutRequestThatFailsACheckEndsNothing_Spec_OIDC_RPI_3_2_4(t *testing.T) {
+	t.Parallel()
 	m, pool, c, a, idt := logoutRig(t, nil)
 	other := oidcClient(t, pool, nil)
 	parts := strings.Split(idt, ".")
@@ -253,6 +259,7 @@ func TestALogoutRequestThatFailsACheckEndsNothing_Spec_OIDC_RPI_3_2_4(t *testing
 // Row OIDC-RPI-2-1: POST. A relying party posts from its own site, where the browser holds the Lax cookie back: the request goes on as a GET
 // and nothing changes before that.
 func TestAPostedLogoutGoesOnAsTheGet_Spec_OIDC_RPI_2_1(t *testing.T) {
+	t.Parallel()
 	_, pool, _, a, idt := logoutRig(t, nil)
 	form := url.Values{"id_token_hint": {idt}, "post_logout_redirect_uri": {out}, "state": {"s"}}
 	w := a.do("POST", endSessionPath, form, "Sec-Fetch-Site", "cross-site", "Origin", "https://app.example.com")
@@ -268,6 +275,7 @@ func TestAPostedLogoutGoesOnAsTheGet_Spec_OIDC_RPI_2_1(t *testing.T) {
 // Rows OIDC-RPI-2.1-1 and OIDC-BCL-2.7: discovery names the endpoint; a logout keeps the refresh token a client holds with offline_access, and a
 // client without that scope has none to revoke.
 func TestALogoutKeepsOfflineTokens_Spec_OIDC_BCL_2_7(t *testing.T) {
+	t.Parallel()
 	m, _, c, _, _ := logoutRig(t, nil)
 	var md map[string]any
 	if err := json.Unmarshal(get(m, "/.well-known/openid-configuration").Body.Bytes(), &md); err != nil || md["end_session_endpoint"] != "https://id.example.com/end_session" {

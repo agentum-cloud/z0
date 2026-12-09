@@ -47,6 +47,7 @@ func tokenFrom(m *Module, remote string, id, secret string) (int, string) {
 // RFC 6749 2.3.1 with the lead's ruling: only a failure is counted, by the address and by (client, address), NEVER by the client alone, the
 // secret is verified first and a correct one is accepted whatever the counters say, and a failure writes only its throttle rows.
 func TestClientAuthenticationCountsFailuresByAddressNeverByClientAlone_Spec_RFC6749_2_3_1(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	secret := "a secret with a space+plus%"
 	x := newClient(t, pool, func(o *cOpts) { o.method, o.secret = authBasic, secret })
@@ -96,6 +97,7 @@ func TestClientAuthenticationCountsFailuresByAddressNeverByClientAlone_Spec_RFC6
 
 // RFC 6749 2.3.1: the id and the secret of a Basic header are form-url-encoded first, and one method only; a parameter is not sent twice.
 func TestBasicAuthenticationDecodesAndRefusesTwoMethodsOrTwoIds_Spec_RFC6749_2_3_1(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	secret := "p w+d%41"
 	c := newClient(t, pool, func(o *cOpts) { o.method, o.secret = authBasic, secret })
@@ -134,6 +136,7 @@ func TestBasicAuthenticationDecodesAndRefusesTwoMethodsOrTwoIds_Spec_RFC6749_2_3
 
 // RFC 6749 3.2: a parameter is not sent twice.
 func TestGrantTypeSentTwiceIsInvalidRequest_Spec_RFC6749_3_2(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	c := newClient(t, pool, nil)
 	st, out, _ := newAgent(t, m).token(url.Values{"grant_type": {"refresh_token", "refresh_token"}, "refresh_token": {"x"}, "client_id": {c.id}})
@@ -144,6 +147,7 @@ func TestGrantTypeSentTwiceIsInvalidRequest_Spec_RFC6749_3_2(t *testing.T) {
 
 // OAuth 2.1 4.3.3, RFC 6749 6: a narrower refresh narrows the access token of that answer; the new refresh token keeps the scope of the old.
 func TestARefreshThatNarrowsKeepsTheScopeOfTheNewRefreshToken_Spec_RFC6749_6(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)
@@ -173,6 +177,7 @@ func TestARefreshThatNarrowsKeepsTheScopeOfTheNewRefreshToken_Spec_RFC6749_6(t *
 // address are known good is a page for a visitor and goes to the registered address, with error, state and iss, for a user who is signed in at
 // a static client; an unknown client or address is a page for everybody. The user's own refusal (access_denied) is still the consent page's.
 func TestARequestErrorIsRedirectedToAStaticClientOfASignedInUser_Spec_RFC9700_4_11_2(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)
@@ -243,6 +248,7 @@ func TestARequestErrorIsRedirectedToAStaticClientOfASignedInUser_Spec_RFC9700_4_
 
 // RFC 6749 3.1.2: the registered query is kept as written, and the parameters follow it.
 func TestTheRegisteredQueryOfARedirectAddressIsKeptAsWritten_Spec_RFC6749_3_1_2(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	reg := "https://app.example.com/cb?z=1&flag&a=%7E"
@@ -264,6 +270,7 @@ func TestTheRegisteredQueryOfARedirectAddressIsKeptAsWritten_Spec_RFC6749_3_1_2(
 
 // ASVS V7.4.4: POST /logout ends the browser session, behind the form token; the consent page says how long the consent lasts and offers it.
 func TestLogoutEndsTheBrowserSessionAndTheConsentPageSaysHowLongItLasts_Spec_ASVS_V7_4_4_RFC6749_10_2(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)
@@ -315,6 +322,7 @@ func httptestReq(a *agent) *http.Request {
 // A1: a request of /authorize is a row of at most 4 KiB; nothing stored outlives its expiry, one address starts only so many, and what is
 // too long is refused before anything is stored.
 func TestAuthorizeStoresBoundedRowsThatPruneDeletesAndRateLimitsAnAddress_Spec_RFC6749_3_1(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	c := newClient(t, pool, nil)
 	_, chal := pkce()
@@ -346,6 +354,7 @@ func TestAuthorizeStoresBoundedRowsThatPruneDeletesAndRateLimitsAnAddress_Spec_R
 }
 
 func TestAuthorizeRateLimitsOneAddress(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	c := newClient(t, pool, nil)
 	_, chal := pkce()
@@ -371,6 +380,7 @@ func TestAuthorizeRateLimitsOneAddress(t *testing.T) {
 // state and nonce are at most 512 bytes: a request with more is invalid_request (a page for a visitor, the address of a static client for a signed-in
 // user) and stores nothing.
 func TestStateAndNonceAreAtMost512Bytes(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)
@@ -396,6 +406,7 @@ func TestStateAndNonceAreAtMost512Bytes(t *testing.T) {
 
 // B-F15: the guards of the code and the request that no other test held.
 func TestACodeIsIssuedOnceADenialConsumesAndAnExpiredOrSignedOutRequestIsGone(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	if got := newProviderSettings().code.Max; got != 10*time.Minute { // RFC 6749 4.1.2: a code lives a short time, 10 minutes at the most
 		t.Errorf("code_ttl may be set up to %v", got)
@@ -449,6 +460,7 @@ func TestACodeIsIssuedOnceADenialConsumesAndAnExpiredOrSignedOutRequestIsGone(t 
 
 // OAuthClient declares its scopes: a client may carry only scopes the application declares (the operations' scopes and the OIDC ones).
 func TestAClientsScopesAreAmongTheDeclaredOnes(t *testing.T) {
+	t.Parallel()
 	hook := OAuthClient{declared: []string{"notes:read", "openid"}}.Hook()
 	run := func(scopes string) error {
 		return hook(context.Background(), z0.Request{Op: z0.OpCreate, Kind: z0.KindPerson, Actor: "u"}, map[string]any{"name": "n", "redirect_uris": []any{cb}, "allowed_scopes": scopes,
@@ -481,6 +493,7 @@ func TestAClientsScopesAreAmongTheDeclaredOnes(t *testing.T) {
 
 // A client that is deleted takes its grants and every token of it with it, in the transaction of the delete; a restore brings none back.
 func TestDeletingAClientRevokesItsGrantsAndTokens_Spec_RFC7009_RFC6749_6(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)
@@ -517,6 +530,7 @@ func TestDeletingAClientRevokesItsGrantsAndTokens_Spec_RFC7009_RFC6749_6(t *test
 // A soft delete of the row by SQL (not the engine's delete) revokes the tokens of the client in its own transaction and leaves the grants: they end in the
 // Hook of the engine's delete, one write each. A grant that stays is no consent of a client that is gone: the client is not found.
 func TestARawSoftDeleteOfAClientRevokesItsTokensAndLeavesTheGrants_Spec_RFC7009_RFC6749_6(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)
@@ -539,6 +553,7 @@ func TestARawSoftDeleteOfAClientRevokesItsTokensAndLeavesTheGrants_Spec_RFC7009_
 // A hard DELETE of the row (SQL, or a purge) revokes the tokens of the client the same way and leaves its grants, which are no consent of a client that
 // is gone: nothing is issued on one.
 func TestAHardDeleteOfAClientRevokesItsGrantsAndTokens_Spec_RFC7009_RFC6749_6(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)
@@ -570,6 +585,7 @@ func TestAHardDeleteOfAClientRevokesItsGrantsAndTokens_Spec_RFC7009_RFC6749_6(t 
 // before AND the requested ones, the page lists all of them, and a refusal keeps the old kind and the old scopes: the higher kind never reaches
 // a scope that was consented to only at the lower one.
 func TestARaisedKindAsksAboutTheEarlierScopesToo(t *testing.T) {
+	t.Parallel()
 	m, pool, ask := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, func(o *cOpts) { o.ceiling = "service" })
@@ -636,6 +652,7 @@ func TestARaisedKindAsksAboutTheEarlierScopesToo(t *testing.T) {
 // again at a lower kind (a ceiling that was lowered) is not served the higher kind when the owner raises the ceiling back, by a code or a
 // refresh token of before.
 func TestAKindConsentedAtLaterBoundsTheCodeAndTheRefresh(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	ctx := context.Background()
@@ -687,6 +704,7 @@ func TestAKindConsentedAtLaterBoundsTheCodeAndTheRefresh(t *testing.T) {
 
 // A3: a grant remembers the kind it was consented at. A ceiling that rises asks again, and a token never has the higher kind unasked.
 func TestAGrantRemembersItsKindAndARaisedCeilingAsksAgain(t *testing.T) {
+	t.Parallel()
 	m, pool, ask := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, func(o *cOpts) { o.ceiling = "service" })
@@ -735,6 +753,7 @@ func TestAGrantRemembersItsKindAndARaisedCeilingAsksAgain(t *testing.T) {
 
 // RFC 6749 4.1.2, RFC 9700 4.5: a code used twice is refused and what the first use made is revoked.
 func TestAReusedCodeRevokesWhatItMade_Spec_RFC6749_4_1_2_RFC9700_4_5(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)
@@ -758,6 +777,7 @@ func TestAReusedCodeRevokesWhatItMade_Spec_RFC6749_4_1_2_RFC9700_4_5(t *testing.
 
 // MCP authorization (C6), RFC 8707: a consent is per resource; a trusted client skips the page, never the question, for each new resource.
 func TestAGrantForTheAPIDoesNotCoverTheMCPResource_Spec_RFC8707(t *testing.T) {
+	t.Parallel()
 	m, pool, ask := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, func(o *cOpts) { o.trusted = true })

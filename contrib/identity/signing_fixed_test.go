@@ -10,6 +10,7 @@ import (
 
 // A retired key keeps the end it was given, and no key row is ever deleted (the keys of a JWKS in a cache must stay known).
 func TestARetiredKeyKeepsItsEndAndNoKeyIsDeleted(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	m := provider(t, pool, "https://id.example.com", WithJWKSMaxAge(0), WithRetiredKeyWindow(time.Hour))
 	ctx := appCtx(m)

@@ -13,6 +13,7 @@ import (
 )
 
 func TestTheMetadataSaysWhatIsTrueAndEveryAddressAnswers(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	m := provider(t, pool, "https://id.example.com", WithScopes("notes:read"))
 	w := get(m, "/.well-known/oauth-authorization-server")
@@ -81,6 +82,7 @@ func TestTheMetadataSaysWhatIsTrueAndEveryAddressAnswers(t *testing.T) {
 }
 
 func TestAnIssuerWithAPathServesItsPlacements(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	m := provider(t, pool, "https://example.com/tenant/a")
 	want := []string{"/.well-known/jwks.json", "/.well-known/oauth-authorization-server/tenant/a", "/tenant/a/.well-known/oauth-authorization-server",
@@ -106,6 +108,7 @@ func TestAnIssuerWithAPathServesItsPlacements(t *testing.T) {
 }
 
 func TestTheIssuerOfAModuleWithoutTheProviderIsTheOldOne(t *testing.T) {
+	t.Parallel()
 	m := newModule(t, newDB(t, nil), nil)
 	w := httptest.NewRecorder() // the module alone: an assembled app answers this path itself
 	m.Public().ServeHTTP(w, httptest.NewRequest("GET", "/.well-known/jwks.json", nil))
@@ -117,6 +120,7 @@ func TestTheIssuerOfAModuleWithoutTheProviderIsTheOldOne(t *testing.T) {
 // Spec CIMD-32, RFC 8414 3.2: the registration endpoint and the support of client metadata documents are said only while the settings are on,
 // and follow them at run time.
 func TestTheMetadataFollowsTheRegistrationSettings_Spec_CIMD32(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	m := provider(t, pool, "https://id.example.com")
 	read := func() map[string]any {

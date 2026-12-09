@@ -183,6 +183,7 @@ func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f
 // RFC 6749 2.3.1: an empty secret is no secret. golang.org/x/oauth2 as it comes sends a public client's id by Basic with an empty
 // password first; it is accepted at once, with no retry and so no counted failure.
 func TestAPublicClientByBasicWithNoSecret_Spec_RFC6749_2_3_1(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	c := newClient(t, pool, nil)
 	signed(t, m, "ann@example.com", goodPassword, true)
@@ -213,6 +214,7 @@ func TestAPublicClientByBasicWithNoSecret_Spec_RFC6749_2_3_1(t *testing.T) {
 // RFC 6749 2.3.1 and 5.2, RFC 7009 2.1, through the assembled app: a client_secret_basic client authenticates at both pairs of token and
 // revocation paths, a refusal of its header is a 401 with a Basic challenge, and a revoked token is dead.
 func TestClientSecretBasicThroughTheApp_Spec_RFC6749_2_3_1(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	c := newClient(t, pool, func(o *cOpts) { o.method, o.secret = authBasic, "s3cret" })
 	signed(t, m, "ann@example.com", goodPassword, true)

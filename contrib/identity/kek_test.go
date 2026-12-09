@@ -98,6 +98,7 @@ func everyRowOpensUnder(t *testing.T, pool *pgxpool.Pool, k []byte) {
 // The switch from one key encryption key to another, on a database with a retired, a deleted, an active and a next signing key and a second
 // factor: a module with both keys signs and judges codes before the rewrap and after it, and afterwards the new key alone does.
 func TestRewrapMovesEveryRowToTheNewKey(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	pool := newDB(t, nil)
 	older, newer := kek(t), kek(t)
@@ -169,6 +170,7 @@ func TestRewrapMovesEveryRowToTheNewKey(t *testing.T) {
 
 // A row copied to another user does not open under any key, and a row sealed with a key that is not given is reported; neither is written.
 func TestRewrapReportsWhatNoKeyOpensAndLeavesIt(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	older, newer := kek(t), kek(t)
 	m := provider(t, pool, kekIssuer, WithKeyEncryptionKey(older))
@@ -197,6 +199,7 @@ func TestRewrapReportsWhatNoKeyOpensAndLeavesIt(t *testing.T) {
 
 // More rows than a batch, in an application without the provider (no table signing_keys).
 func TestRewrapGoesThroughEveryBatch(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	pool := newDB(t, nil)
 	older, newer := kek(t), kek(t)
@@ -226,6 +229,7 @@ func TestRewrapGoesThroughEveryBatch(t *testing.T) {
 }
 
 func TestAKeyEncryptionKeyIsThirtyTwoBytes(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	pool := newDB(t, nil)
 	for name, opts := range map[string][]Option{
@@ -263,6 +267,7 @@ func (*before) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) 
 
 // A factor enrolled anew between the read and the write of a rewrap keeps the new secret: the rewrap loses and reads again.
 func TestRewrapDoesNotOverwriteARowChangedUnderIt(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	older, newer := kek(t), kek(t)
 	tr := &before{sql: "UPDATE identity.mfa SET sealed"}
@@ -290,6 +295,7 @@ func TestRewrapDoesNotOverwriteARowChangedUnderIt(t *testing.T) {
 
 // A rotation between the read and the write of a rewrap: both land, the status of the rotation and the seal of the rewrap.
 func TestRewrapRacingARotationLosesNeither(t *testing.T) {
+	t.Parallel()
 	older, newer := kek(t), kek(t)
 	tr := &before{sql: "UPDATE", has: "signing_keys"}
 	pool := newDB(t, tr)

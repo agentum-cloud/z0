@@ -19,6 +19,7 @@ import (
 
 // Spec CIMD-36, MCP-auth-sec-18, ASVS V1.3.6: the address a document is fetched from is checked after the name is resolved.
 func TestForbiddenAddresses_Spec_CIMD36(t *testing.T) {
+	t.Parallel()
 	for _, s := range []string{
 		"127.0.0.1", "127.255.255.254", "::1", "::ffff:127.0.0.1", "::ffff:7f00:1", "::ffff:10.0.0.1", "::127.0.0.1", "0.0.0.0", "::", "169.254.169.254", "fe80::1", "fe80::1%eth0",
 		"10.0.0.1", "172.16.0.1", "172.31.255.255", "192.168.1.1", "fc00::1", "fd12:3456::1", "100.64.0.1", "100.127.255.255", "64:ff9b::7f00:1", "64:ff9b::8.8.8.8",
@@ -46,6 +47,7 @@ func TestForbiddenAddresses_Spec_CIMD36(t *testing.T) {
 
 // Spec CIMD-1..7: the shape of a Client Identifier URL.
 func TestClientURLShape_Spec_CIMD1to7(t *testing.T) {
+	t.Parallel()
 	for _, s := range []string{"https://a.example/c.json", "https://a.example/x/y", "https://A.example/c.json", "https://a.example:443/c.json", "https://a.example/c.json%2f", "https://xn--gthub-4cf.example.com/c.json", "https://a.example/caf\u00e9.json"} {
 		if err := checkClientURL(s, "443"); err != nil {
 			t.Errorf("%s refused: %v", s, err)
@@ -63,6 +65,7 @@ func TestClientURLShape_Spec_CIMD1to7(t *testing.T) {
 }
 
 func TestCacheControl(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]cacheDirectives{
 		"max-age=600":               {maxAge: 600 * time.Second, hasAge: true},
 		"public, MAX-AGE=60":        {maxAge: time.Minute, hasAge: true},
@@ -101,6 +104,7 @@ func docServer(t *testing.T, h http.HandlerFunc) (*fetcher, string) {
 }
 
 func TestFetchReturnsTheDocumentAndSendsNothingAbouttheOperator_Spec_CIMD22(t *testing.T) {
+	t.Parallel()
 	var got http.Header
 	var hits atomic.Int32
 	f, u := docServer(t, func(w http.ResponseWriter, r *http.Request) {
@@ -131,6 +135,7 @@ func TestFetchReturnsTheDocumentAndSendsNothingAbouttheOperator_Spec_CIMD22(t *t
 
 // Spec CIMD-9, CIMD-24, CIMD-28: only a 200 is a document; a redirect is not followed; a failure of the server is transient, a refusal is terminal.
 func TestFetchStatusesAndRedirects_Spec_CIMD9_24_28(t *testing.T) {
+	t.Parallel()
 	var target atomic.Int32
 	status := 200
 	f, u := docServer(t, func(w http.ResponseWriter, r *http.Request) {
@@ -161,6 +166,7 @@ func TestFetchStatusesAndRedirects_Spec_CIMD9_24_28(t *testing.T) {
 
 // Spec CIMD-39, ASVS V4.2.5: at most 5 KB are read, in the time given.
 func TestFetchSizeAndTimeLimits_Spec_CIMD39(t *testing.T) {
+	t.Parallel()
 	size := 0
 	f, u := docServer(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(strings.Repeat("x", size))) })
 	for n, ok := range map[int]bool{maxDocBytes: true, maxDocBytes + 1: false, 1 << 20: false} {
@@ -206,6 +212,7 @@ func TestFetchSizeAndTimeLimits_Spec_CIMD39(t *testing.T) {
 // Spec CIMD-36, MCP-auth-sec-18: a name that resolves to a forbidden address is never connected to, whether the answer is one address, a mixed
 // answer, a mapped form, or a name that changes its answer between the check and the connection.
 func TestFetchNeverConnectsToAForbiddenAddress_Spec_CIMD36(t *testing.T) {
+	t.Parallel()
 	var hits atomic.Int32
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { hits.Add(1); _, _ = w.Write([]byte("{}")) }))
 	defer srv.Close()
@@ -257,6 +264,7 @@ func TestFetchNeverConnectsToAForbiddenAddress_Spec_CIMD36(t *testing.T) {
 // No proxy of the environment is used: it would carry the request to an address the check never saw. (net/http reads the environment once
 // per process, so the transport itself is what a test can hold.)
 func TestFetchUsesNoProxyNoCookieJarAndNoRedirect(t *testing.T) {
+	t.Parallel()
 	c := newFetcher().client()
 	if tr, ok := c.Transport.(*http.Transport); !ok || tr.Proxy != nil || !tr.DisableKeepAlives {
 		t.Error("the transport may use a proxy")

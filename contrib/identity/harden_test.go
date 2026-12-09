@@ -16,6 +16,7 @@ import (
 // Requests that name no client and end nothing share one bucket per address at /token and /revoke (identity.token.address_rate); one that
 // refreshes or revokes is never refused, and a client's request is not in the bucket.
 func TestRequestsWithNoClientShareOneBucketPerAddress_Spec_RFC7009_5(t *testing.T) {
+	t.Parallel()
 	m, _, a, _, _ := twoClients(t)
 	m.thrSet.addressRate.Default = 10 // the least
 	signed(t, m, "bob@example.com", goodPassword, true)
@@ -63,6 +64,7 @@ func first[A, B any](a A, _ B) A { return a }
 
 // The scheme and the host of a resource compare without case (RFC 3986 6.2.2.1); the path keeps its case.
 func TestAResourceComparesSchemeAndHostWithoutCase_Spec_RFC3986_6_2_2_1(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)
@@ -111,6 +113,7 @@ func TestAResourceComparesSchemeAndHostWithoutCase_Spec_RFC3986_6_2_2_1(t *testi
 
 // Config.Resource written with an upper-case host is the same server.
 func TestTheConfiguredResourceIsNormalised(t *testing.T) {
+	t.Parallel()
 	m := newModule(t, newDB(t, nil), func(c *Config) { c.Resource = "https://API.Example.com" })
 	if m.cfg.Resource != apiRes {
 		t.Errorf("resource %s", m.cfg.Resource)
@@ -119,6 +122,7 @@ func TestTheConfiguredResourceIsNormalised(t *testing.T) {
 
 // Ending another session from the account page needs a sign-in of the last 10 minutes (ASVS V7.5.2); signing out of this browser does not.
 func TestEndingAnotherSessionFromThePageNeedsAFreshLogin_Spec_ASVS_7_5_2(t *testing.T) {
+	t.Parallel()
 	m, pool, a, _, _ := twoClients(t)
 	m.consent = &recording{asker: m.consent.(*asker), say: true}
 	ag := signedIn(t, m, a, "ann@example.com")
@@ -153,6 +157,7 @@ func TestEndingAnotherSessionFromThePageNeedsAFreshLogin_Spec_ASVS_7_5_2(t *test
 // A new password has at least 8 characters (not bytes, ASVS V6.2.1) and is none of the 3000 most common ones (V6.2.4); a stored one is not
 // judged again at login.
 func TestANewPasswordIsCountedInCharactersAndIsNotACommonOne_Spec_ASVS_6_2(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	m := newModule(t, pool, func(c *Config) { c.SignupOpen = true })
 	for _, p := range []string{"éééé", "ééééééé", "password1", "PassWord1", "123456789", strings.Repeat("x", maxPassword+1)} {
@@ -184,12 +189,14 @@ func TestANewPasswordIsCountedInCharactersAndIsNotACommonOne_Spec_ASVS_6_2(t *te
 
 // No more than 100 consecutive failures can be allowed (NIST SP 800-63B 5.2.2).
 func TestTheLockoutCapCannotPass100_Spec_NIST_800_63B_5_2_2(t *testing.T) {
+	t.Parallel()
 	if got := newThrottleSettings().maxFailures.Max; got != 100 {
 		t.Errorf("identity.mfa.max_failures accepts up to %d", got)
 	}
 }
 
 func TestTheCommonPasswordList(t *testing.T) {
+	t.Parallel()
 	list := strings.Split(strings.TrimSuffix(commonPasswords, "\n"), "\n")
 	if len(list) != 3000 {
 		t.Fatalf("%d entries", len(list))
@@ -203,6 +210,7 @@ func TestTheCommonPasswordList(t *testing.T) {
 
 // An operator ends every session of one person: logins and the browser, nobody else's, and no API key.
 func TestEndSessionsEndsEverySessionOfOnePerson(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m, pool, a, _, _ := twoClients(t)
 	signedIn(t, m, a, "ann@example.com")

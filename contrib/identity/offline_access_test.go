@@ -28,6 +28,7 @@ func codeOf(w *httptest.ResponseRecorder) string {
 }
 
 func TestOfflineAccessMatrix(t *testing.T) {
+	t.Parallel()
 	m, pool, ask := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	redeem := func(a *agent, c cfx, w *httptest.ResponseRecorder, v string) (refresh string) {
@@ -100,6 +101,7 @@ func TestOfflineAccessMatrix(t *testing.T) {
 // (4) with a row of oauth_grant that refuses the scope: no grant is written and the user sees the 403 page, not a token; the same client with a
 // request that does not carry the scope gets its grant.
 func TestOfflineAccessTrustedClientAsksTheRows(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	m.consent = allowedConsent{} // the engine of the app below, not the double
 	servedWith(m, z0.WithSeed([]byte(`[{"name":"oauth_grant","resource":"oauth_grant","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],`+

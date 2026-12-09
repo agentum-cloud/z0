@@ -16,6 +16,7 @@ import (
 // Through the served application: the API never writes who a machine is or which secrets prove it, the rest of its row stays writable, and
 // deleting it through the API ends its token.
 func TestAMachineClientThroughTheAPI_Spec_RFC6749_4_4(t *testing.T) {
+	t.Parallel()
 	r := newRegRig(t, false, 10, 100)
 	r.mode.Store("person")
 	actor, tok := r.person(t, "robot@example.com")

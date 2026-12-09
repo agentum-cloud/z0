@@ -12,6 +12,7 @@ import (
 // `init --owner` (15.7 S34): an unknown address makes a user with a verified address; a verified user, by address or by id, is the owner as
 // it is; an unverified, a disabled or an unknown one is refused, and nothing is made for a refusal.
 func TestOwnerLookup(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	m := newModule(t, pool, nil)
 	ctx := context.Background()

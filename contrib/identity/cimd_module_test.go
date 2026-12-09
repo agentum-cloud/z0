@@ -89,6 +89,7 @@ func changedDoc(t *testing.T, first ...func(clientID string) string) (r *docRig,
 }
 
 func TestAChangedDocumentLeavesTheOutboxRowOfEachDelete(t *testing.T) {
+	t.Parallel()
 	r, access := changedDoc(t)
 	_, chal := pkce()
 	if w := get(r.m, authz(r.client(), chal)); w.Code >= 500 {
@@ -136,6 +137,7 @@ func TestAChangedDocumentTheModuleMayNotEndFailsLoudlyAndEndsNothing(t *testing.
 // A client with more grants than one transaction may end (the engine caps the writes of one Do) is ended in several: every grant, one outbox row
 // each, and the changed document is stored only after the last.
 func TestAChangedDocumentEndsMoreGrantsThanOneTransactionMay(t *testing.T) {
+	t.Parallel()
 	r, _ := changedDoc(t)
 	exec(t, r.pool, `INSERT INTO oauth_grants (id, version, created_at, updated_at, actor, client_id, scopes, audience, consent_kind)
 		SELECT gen_random_uuid(), 1, now(), now(), 'bulk-' || n, $1, 'notes:read', 'https://api.example.com', 'person' FROM generate_series(1, $2) n`, r.id, clientGrantsBatch+1)

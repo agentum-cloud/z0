@@ -14,6 +14,7 @@ import (
 // A signup of a new address and of a taken one answer the same status and the same body, run the same statements, make no second
 // user and take the same time class.
 func TestSignupDoesNotTellWhoIsKnown(t *testing.T) {
+	t.Parallel()
 	rec := &recorder{}
 	m := newModule(t, newDB(t, rec), nil)
 	signed(t, m, "taken@example.com", goodPassword, true)
@@ -64,6 +65,7 @@ func TestSignupDoesNotTellWhoIsKnown(t *testing.T) {
 
 // Without SignupOpen the route does not exist, for known and unknown addresses alike; the login route still works.
 func TestSignupClosed(t *testing.T) {
+	t.Parallel()
 	m := newModule(t, newDB(t, nil), func(c *Config) { c.SignupOpen = false })
 	signed(t, m, "ann@example.com", goodPassword, true)
 	for _, email := range []string{"ann@example.com", "new@example.com", "not an email"} {

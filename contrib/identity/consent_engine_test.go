@@ -36,6 +36,7 @@ func consentRig(t *testing.T, rows ...string) (m *Module, pool *pgxpool.Pool, ui
 }
 
 func TestAConsentLeavesTheOutboxRowOfTheCreateAndOfTheWidening(t *testing.T) {
+	t.Parallel()
 	m, pool, uid, c := consentRig(t, personCreates, personPatches)
 	a := browse(t, m)
 	_, chal := pkce()
@@ -103,6 +104,7 @@ func TestAConsentTheRowsRefuseFailsLoudly(t *testing.T) {
 // Whoever the rows let, a write of a grant is the consent page's: a person's own Do (as their API call would be) is refused by the Hook, for the
 // create and for the widening, and the grant stays as it was.
 func TestAPersonsOwnWriteOfAGrantIsRefusedByTheHook(t *testing.T) {
+	t.Parallel()
 	m, pool, uid, c := consentRig(t, allowEveryOne)
 	a := browse(t, m)
 	_, chal := pkce()
@@ -136,6 +138,7 @@ func TestAPersonsOwnWriteOfAGrantIsRefusedByTheHook(t *testing.T) {
 // Two consents of one person for one client and resource at once make one grant that holds both: the one that loses the race runs again, finds the
 // grant, and widens it.
 func TestTwoConsentsAtOnceMakeOneGrant(t *testing.T) {
+	t.Parallel()
 	m, pool, uid, c := consentRig(t, personCreates, personPatches)
 	a := browse(t, m)
 	_, chal := pkce()

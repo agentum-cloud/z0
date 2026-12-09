@@ -51,6 +51,7 @@ func consentPage(t *testing.T, m *Module, c cfx, extra ...string) string {
 // v2.1-7.9-2, MCP-auth-sec-9, D6: the consent page of a client that registered itself says so, names the host it is known by (a document's address; a
 // registered client has none) and where the user is sent, and shows the name it gave only after, as text. A client of the operator is shown as before.
 func TestTheConsentPageSaysAClientRegisteredItself_Spec_v21_7_9_2(t *testing.T) {
+	t.Parallel()
 	const hostile = `<script>alert(1)</script>"x`
 	r, _ := newDocRig(t, true)
 	r.set(metaDoc(r.id, map[string]any{"client_name": hostile}), 200, "")
@@ -81,6 +82,7 @@ func TestTheConsentPageSaysAClientRegisteredItself_Spec_v21_7_9_2(t *testing.T) 
 // RFC6749-10.1-1, RFC9700-2.6-2, v2.1-2.4-3, D6: a registered client runs the code flow with PKCE and gets a token of at most the agent kind; its consent
 // is its own (the grant of a client that names the same redirect address does not cover it); a loopback one is asked every time.
 func TestARegisteredClientRunsTheFlowAsAnAgentWithItsOwnConsent_Spec_D6(t *testing.T) {
+	t.Parallel()
 	m, pool, asked := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := dynamicClient(t, m, "Notes", cb)
@@ -119,6 +121,7 @@ func TestARegisteredClientRunsTheFlowAsAnAgentWithItsOwnConsent_Spec_D6(t *testi
 // ASVS V4.2.5: the registered clients nobody holds a consent for are pruned after the time of the setting; one with a live grant, and a recent one,
 // stay.
 func TestPruneRemovesRegisteredClientsNobodyUses_Spec_ASVS_V4_2_5(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	used := dynamicClient(t, m, "Used", cb)
@@ -159,6 +162,7 @@ func isASCII(s string) bool { return strings.IndexFunc(s, func(r rune) bool { re
 // CIMD 10.6, MCP-auth-sec-20: a host with letters beyond ASCII is never shown as it is (a Cyrillic і passes for the Latin one): a client address that has
 // one is refused, a redirect address that has one is shown in its xn-- form, for a registered client and a document alike.
 func TestAHostThatIsNotAsciiIsNotShownAsItIs_Spec_CIMD10_6(t *testing.T) {
+	t.Parallel()
 	const lookalike = "https://g\u0456thub.example.com/cb" // the third letter is Cyrillic
 	r, _ := newDocRig(t, true)
 	u := "https://g\u0456thub.example.com:" + r.m.fetch.port + "/client.json"
@@ -181,6 +185,7 @@ func TestAHostThatIsNotAsciiIsNotShownAsItIs_Spec_CIMD10_6(t *testing.T) {
 }
 
 func TestRedirectHost(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		"https://app.example.com/cb": "app.example.com", "https://app.example.com:8443/cb": "app.example.com:8443", "https://[2001:db8::1]:8443/cb": "[2001:db8::1]:8443",
 		"http://127.0.0.1:5000/cb": "127.0.0.1:5000", "com.example.app:/cb": "com.example.app:",
@@ -200,6 +205,7 @@ func TestRedirectHost(t *testing.T) {
 // the name of a client is text, never a reordering of the text around it (UAX #9) or an invisible one: the Cf and Cc characters and the line separators
 // are refused, in a registration and in a document. A redirect address with one in it is refused or shown in its ASCII form (the host is what the page shows).
 func TestAClientNameHasNoHiddenCharacter(t *testing.T) {
+	t.Parallel()
 	m, _, _ := pm(t)
 	for _, c := range []rune{0x202A, 0x202E, 0x2066, 0x2069, 0x200E, 0x200F, 0x061C, 0x200B, 0x200D, 0x2060, 0xFEFF, 0xAD, 0xE0041, 0x2028, 0x2029, 0x85, 0x07} { // the bidirectional controls, and the other Cf, Cc, Zl, Zp
 		doc := map[string]any{"redirect_uris": []any{cb}, "client_name": fmt.Sprintf("Notes%c", c)}
@@ -226,6 +232,7 @@ func TestAClientNameHasNoHiddenCharacter(t *testing.T) {
 // MCP-auth-sec-19 (SHOULD): when every redirect address of a client that registered itself is on the device (a loopback address, a private-use scheme),
 // the consent page says another program on the device could pose as it. One address on the web ends the warning; an operator's client is shown as before.
 func TestTheConsentPageWarnsWhenEveryRedirectAddressIsOnTheDevice_Spec_MCPauthsec19(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	warned := func(body string) bool {
@@ -260,6 +267,7 @@ func TestTheConsentPageWarnsWhenEveryRedirectAddressIsOnTheDevice_Spec_MCPauthse
 // A client with a consent is never deleted to make room: when every client of the table (or of the address) has one, the registration is refused.
 // An unused one is: the oldest first. Spec ASVS V4.2.5.
 func TestARegistrationDeletesTheOldestUnusedClientAndNeverOneWithAConsent(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	m.reg.dcrMax.Default = 3
@@ -310,6 +318,7 @@ func TestARegistrationDeletesTheOldestUnusedClientAndNeverOneWithAConsent(t *tes
 // MCP-auth-sec-20 (MUST): the consent page of a client that made itself shows the host the user is sent to, for a registered client and for a document
 // client alike, and it is the host of the redirect address this request names, not of another one the client has.
 func TestTheConsentPageShowsTheRedirectHost_Spec_MCPauthsec20(t *testing.T) {
+	t.Parallel()
 	shown := func(body, want string) {
 		t.Helper()
 		i := strings.Index(body, `id="redirect_host"`)

@@ -268,6 +268,7 @@ func TestVerifyEffects(t *testing.T) {
 
 // A refused code of a known and of an unknown address run the same statements and answer the same.
 func TestVerifyRefusalDoesNotTellWhoIsKnown(t *testing.T) {
+	t.Parallel()
 	rec := &recorder{}
 	b := newBox()
 	m := newModule(t, newDB(t, rec), func(c *Config) { c.Sender = b.send })
@@ -323,6 +324,7 @@ func waitForLocks(t *testing.T, pool *pgxpool.Pool, n int) {
 // Two codes of one user that succeed at once: exactly one reset wins and it ends the other's challenge; two users changing to one address:
 // one swaps, the other gets a conflict after the proof; the address stays unique.
 func TestVerifyParallelSuccesses(t *testing.T) {
+	t.Parallel()
 	m, b := mailedModule(t, nil)
 	ctx := context.Background()
 	signed(t, m, "ann@example.com", goodPassword, true)
@@ -389,6 +391,7 @@ func TestVerifyParallelSuccesses(t *testing.T) {
 
 // A stopped pool is a 503, a blocked guess costs nothing.
 func TestVerifyStoppedPool(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	m := newModule(t, pool, nil)
 	ch := newChallenge(8)
@@ -418,6 +421,7 @@ func TestVerifyGuessThrottle(t *testing.T) {
 
 // A challenge that belongs to no user (an unknown address, a verified one, a taken one) never completes, even with its right code.
 func TestVerifyDeadRowNeverCompletes(t *testing.T) {
+	t.Parallel()
 	m := newModule(t, newDB(t, nil), nil)
 	ctx := context.Background()
 	for i, purpose := range []string{"verify", "reset"} {
@@ -443,6 +447,7 @@ func TestVerifyDeadRowNeverCompletes(t *testing.T) {
 // A code of one purpose never completes another, in every direction, and the refused presentation does not spend the challenge nor count
 // a guess.
 func TestVerifyPurposesAreNeverInterchangeable(t *testing.T) {
+	t.Parallel()
 	m := newModule(t, newDB(t, nil), nil)
 	ctx := context.Background()
 	uid := signed(t, m, "ann@example.com", goodPassword, false)

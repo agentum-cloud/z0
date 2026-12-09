@@ -30,6 +30,7 @@ func TestLoginRequiresAVerifiedEmail(t *testing.T) {
 }
 
 func TestLoginOfAnUnverifiedUserWhenAllowed(t *testing.T) {
+	t.Parallel()
 	m := newModule(t, newDB(t, nil), func(c *Config) { c.AllowUnverifiedLogin = true })
 	id := signed(t, m, "unverified@example.com", goodPassword, false)
 	if c, body, _ := post(m, "/auth/login", "192.0.2.1:1", cr("unverified@example.com", goodPassword)); c != 200 || !strings.Contains(body, "z0at_") {
@@ -69,6 +70,7 @@ func TestSignupLeavesAnUnverifiedUser(t *testing.T) {
 
 // A user the application makes has no password: no login, whatever the password, until a reset sets one.
 func TestCreateUserVerifiedOption(t *testing.T) {
+	t.Parallel()
 	m := newModule(t, newDB(t, nil), nil)
 	ctx := appCtx(m) // CreateUser writes through z0.Do: the context of the app
 	u, err := m.CreateUser(ctx, "ann@example.com", true)

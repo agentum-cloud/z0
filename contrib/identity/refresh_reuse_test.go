@@ -55,6 +55,7 @@ func confidential(t *testing.T, pool *pgxpool.Pool) cfx {
 }
 
 func TestPublicReuseRevokesAtOnce(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)
@@ -82,6 +83,7 @@ func TestPublicReuseRevokesAtOnce(t *testing.T) {
 }
 
 func TestPublicConcurrentRefreshRevokesFamily(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)
@@ -112,6 +114,7 @@ func TestPublicConcurrentRefreshRevokesFamily(t *testing.T) {
 }
 
 func TestReuseOtherFamilyLives(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)
@@ -129,6 +132,7 @@ func TestReuseOtherFamilyLives(t *testing.T) {
 
 // A login's family has no client to authenticate, so the argument for the grace (a confidential client that proved who it is) does not hold.
 func TestLoginFamilyReuseRevokes(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	_, tk := loginAs(t, m, "ann@example.com")
 	r1 := str(tk, "refresh_token")
@@ -149,6 +153,7 @@ func TestLoginFamilyReuseRevokes(t *testing.T) {
 }
 
 func TestConfidentialKeepsGrace(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	c := confidential(t, pool)
@@ -180,6 +185,7 @@ func TestConfidentialKeepsGrace(t *testing.T) {
 // The grace belongs to the one who authenticated: a confidential client that presents a token of another party's family gets no grace and
 // ends nothing of it (the token is not found for it).
 func TestAGraceIsNotBorrowedByAnotherPresenter(t *testing.T) {
+	t.Parallel()
 	m, pool, _ := pm(t)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	conf, pub := confidential(t, pool), newClient(t, pool, nil)

@@ -15,6 +15,7 @@ import (
 // (the context key only a command sets) is refused by the Hook of the user, the client and the grant. An app's own verifier that minted such a
 // principal reaches the engine and stops at the Hook.
 func TestAPrincipalNamedCliWithoutTheOperatorsKeyWritesNothing(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	grants := `{"name":"oauth_grant","resource":"oauth_grant","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + allowAllRow + `]}}`
 	app, err := z0.New([]z0.Interface{User{}, OAuthClient{}, OAuthGrant{}}, z0.WithPool(pool), z0.WithDecisionTables([]string{ownerID}),

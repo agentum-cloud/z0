@@ -18,6 +18,7 @@ import (
 // session and a registered address it is a 303 there, with the button of the consent page alone it is the module's page; without a valid
 // CSRF pair it is a 400 and the session stays.
 func TestLogoutThroughApp(t *testing.T) {
+	t.Parallel()
 	_, pool, c, a, idt := logoutRig(t, nil)
 	end(a) // a live session with no hint is asked first: the page sets the CSRF cookie
 	csrf := a.cookies[cookieCSRF]
@@ -45,6 +46,7 @@ func TestLogoutThroughApp(t *testing.T) {
 
 // The Sign out button of the consent page: POST /logout with the CSRF pair alone.
 func TestLogoutButtonThroughApp(t *testing.T) {
+	t.Parallel()
 	_, pool, _, a, _ := logoutRig(t, nil)
 	end(a)
 	if w := a.do("POST", logoutPath, url.Values{"csrf": {a.cookies[cookieCSRF]}}); !signedOut(w) || sessions(t, pool) != 0 || a.cookies[cookieSession] != "" {
@@ -54,6 +56,7 @@ func TestLogoutButtonThroughApp(t *testing.T) {
 
 // GET /end_session with no hint asks (200); the answer is POST /logout: yes ends the session, no keeps it.
 func TestEndSessionConfirmThroughApp(t *testing.T) {
+	t.Parallel()
 	_, pool, _, a, _ := logoutRig(t, nil)
 	if w := end(a); !asks(w) || sessions(t, pool) != 1 {
 		t.Fatalf("%d %s", w.Code, w.Body)
@@ -74,6 +77,7 @@ func (r *patternLog) Handle(pattern string, _ http.Handler) { r.patterns = appen
 // A route that providerRoutes mounts and PublicPaths does not name is answered 401 by the app before the module sees it (the Bearer
 // challenge of the app): none may be.
 func TestEveryProviderRouteIsPublicThroughApp(t *testing.T) {
+	t.Parallel()
 	m, _, _ := pm(t)
 	var rec patternLog
 	m.providerRoutes(&rec)

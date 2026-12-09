@@ -15,6 +15,7 @@ import (
 // Hook of the grant admits the create and the patch only under the context key the consent page sets, so a direct POST, PUT or PATCH is refused
 // (422 hook_refused) and the grant stays as the consent made it.
 func TestAPersonCannotMakeOrWidenAGrantThroughTheAPI(t *testing.T) {
+	t.Parallel()
 	kek := make([]byte, 32)
 	_, _ = rand.Read(kek)
 	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, ownSeed(noteTable, tableOf("oauth_grant", "", allowAllRow)), identity.WithKeyEncryptionKey(kek))

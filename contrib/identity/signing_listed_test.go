@@ -15,6 +15,7 @@ import (
 // which puts the module in the context, and nothing else: a write with no key in the context, one that is not the module's own (Internal false), and
 // one of another handler are each refused as with the provider off.
 func TestAHandListedSigningKeyServesOnlyTheModulesOwnDo(t *testing.T) {
+	t.Parallel()
 	m, _, _ := pm(t)
 	hook := SigningKey{}.Hook()
 	plain, own := appCtx(m), m.signing(appCtx(m))

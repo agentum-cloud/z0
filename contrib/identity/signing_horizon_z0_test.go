@@ -17,6 +17,7 @@ import (
 // The first sight of the max-age (after the upgrade that makes the table) starts the horizon at then plus the value seen, not at none: an
 // answer the module sent before the table existed announced it too.
 func TestTheFirstSightStartsTheHorizon(t *testing.T) {
+	t.Parallel()
 	r, _, _ := keysRig(t)
 	if c, _, h := r.do(t, "GET", "/.well-known/jwks.json", "", ""); c != 200 || h.Get("Cache-Control") != "public, max-age=600" {
 		t.Fatalf("the JWKS: %d %q", c, h.Get("Cache-Control"))
@@ -28,6 +29,7 @@ func TestTheFirstSightStartsTheHorizon(t *testing.T) {
 
 // Rotate asks the horizon again in its own transaction: a next key past its not_before still waits for a horizon that is later.
 func TestRotateWaitsForTheHorizon(t *testing.T) {
+	t.Parallel()
 	r, _, _ := keysRig(t)
 	ctx := r.app.Context(context.Background())
 	if _, err := r.m.AddNextKey(ctx, "RS256"); err != nil {
@@ -47,6 +49,7 @@ func TestRotateWaitsForTheHorizon(t *testing.T) {
 // lowering to 10 s must wait for the end of that answer (the horizon), not 10 s. Once the horizon has passed the lowered value rules. The
 // row is lowered and the key made at once, so the snapshot of this instance (a second behind the stored row) cannot be what the create reads.
 func TestAKeyMadeAfterALoweringWaitsForTheAnswersStillCached(t *testing.T) {
+	t.Parallel()
 	pool := identity.NewDB(t, nil)
 	ctx := context.Background()
 	if _, err := pool.Exec(ctx, `CREATE TABLE setting_rows (id uuid PRIMARY KEY, version bigint NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL,

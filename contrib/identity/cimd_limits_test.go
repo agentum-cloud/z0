@@ -17,6 +17,7 @@ import (
 // (failed_at) and is not repeated before min_ttl; after that the stranger's documents use the ordinary slots only, and the refresh of the victim's
 // cached document goes through, so a changed redirect list ends the old consent.
 func TestStrangersCannotHoldTheReservedSlotsWithTheirOwnCachedDocuments_Spec_CIMD26(t *testing.T) {
+	t.Parallel()
 	r, _ := newDocRig(t, true)
 	signed(t, r.m, "ann@example.com", goodPassword, true)
 	access := issued(t, r.m, r.client(), "ann@example.com")["access_token"].(string)
@@ -78,6 +79,7 @@ func TestStrangersCannotHoldTheReservedSlotsWithTheirOwnCachedDocuments_Spec_CIM
 // CIMD 6.1: a document whose refresh succeeds is no longer marked as failing: it is eligible for the reserved slots again, and a failure is not
 // remembered past it. Spec CIMD-26.
 func TestASuccessfulRefreshEndsTheMarkOfAFailure_Spec_CIMD26(t *testing.T) {
+	t.Parallel()
 	r, _ := newDocRig(t, true)
 	_, chal := pkce()
 	get(r.m, authz(r.client(), chal))
@@ -100,6 +102,7 @@ func TestASuccessfulRefreshEndsTheMarkOfAFailure_Spec_CIMD26(t *testing.T) {
 // CIMD-27, RFC 9700 4.14.2: a document a GRANT stands on is never dropped, also when no live token does (the normal state once the access token has
 // expired and no refresh token was asked for): the row is what a changed document is compared with, so a changed redirect list ends the consent.
 func TestAGrantAloneKeepsTheRowOfItsDocument_Spec_CIMD27(t *testing.T) {
+	t.Parallel()
 	r, _ := newDocRig(t, true)
 	const limit = 3
 	r.m.reg.cimdMaxDocs.Default = limit
@@ -130,6 +133,7 @@ func TestAGrantAloneKeepsTheRowOfItsDocument_Spec_CIMD27(t *testing.T) {
 // ASVS V4.2.5: the stale_limit bound holds when the refresh BUDGET of the address is what forbids the fetch, as when the slots do: past it the answer is
 // a 503. Spec CIMD-26, 6.2.
 func TestStaleServedOnTheRefreshBudgetIsBoundedByStaleLimit_Spec_CIMD26(t *testing.T) {
+	t.Parallel()
 	r, _ := newDocRig(t, true)
 	_, chal := pkce()
 	if w := getFrom(r.m, authz(r.client(), chal), "198.51.100.9"); w.Code != http.StatusSeeOther {

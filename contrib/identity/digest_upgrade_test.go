@@ -17,6 +17,7 @@ import (
 // and drops the table; a key minted before verifies with its kind, RFC 7009 revoke ends it, a row with no digest row never verifies, and
 // the stored form is core's: the lowercase hex of the SHA-256 of the whole key.
 func TestAKeyMintedBeforeTheDigestColumnStillVerifies(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	pool := newDBAt(t, nil, "testdata/schema_before_digest.sql", "20261219000003_identity_signing_key_declared.sql")
 	const uid = "00000000-0000-4000-8000-0000000000a1"

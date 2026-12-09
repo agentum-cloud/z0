@@ -120,6 +120,7 @@ func (r *docRig) cached(t *testing.T) int {
 // The whole flow for a client that is a document: the code, the token, a kind no higher than agent, no row of oauth_clients, one fetch.
 // Spec MCP-auth-reg-5, CIMD-20, CIMD-22, RFC6749-2.3-1, v2.1-2.4-3, RFC9700-2.6-2.
 func TestADocumentClientRunsTheCodeFlowAsAnAgent_Spec_CIMD20_v21_2_4_3(t *testing.T) {
+	t.Parallel()
 	r, _ := newDocRig(t, true)
 	signed(t, r.m, "ann@example.com", goodPassword, true)
 	v, chal := pkce()
@@ -152,6 +153,7 @@ func TestADocumentClientRunsTheCodeFlowAsAnAgent_Spec_CIMD20_v21_2_4_3(t *testin
 
 // Off by default: no fetch, the id is unknown. Spec CIMD-32 (the member is true exactly when on: discovery test), MCP-auth-reg-5.
 func TestDocumentsAreOffByDefault(t *testing.T) {
+	t.Parallel()
 	r, _ := newDocRig(t, false)
 	_, chal := pkce()
 	if w := get(r.m, authz(r.client(), chal)); w.Code != http.StatusBadRequest || w.Header().Get("Location") != "" || r.hits.Load() != 0 {
@@ -166,6 +168,7 @@ func TestDocumentsAreOffByDefault(t *testing.T) {
 // Spec MCP-auth-reg-6, 8, 9; CIMD-8, 9, 10, 11, 12, 15..17, 21, 28, 30: a document that is not valid is an error page and a 401, is never cached,
 // and is fetched again at the next request.
 func TestADocumentThatIsNotValidIsRefusedAndNeverCached_Spec_CIMD8_to_30(t *testing.T) {
+	t.Parallel()
 	r, _ := newDocRig(t, true)
 	r.m.reg.cimdRate.Default = 100000 // the limit has its own test
 	_, chal := pkce()
@@ -234,6 +237,7 @@ func TestADocumentThatIsNotValidIsRefusedAndNeverCached_Spec_CIMD8_to_30(t *test
 
 // Spec CIMD-21: a document that declares no refresh grant gets no refresh token.
 func TestAGrantTypeTheDocumentDoesNotDeclareIsNotIssued_Spec_CIMD21(t *testing.T) {
+	t.Parallel()
 	for _, grants := range [][]string{{"authorization_code"}, {"authorization_code", "refresh_token"}} {
 		r, _ := newDocRig(t, true)
 		r.set(metaDoc(r.id, map[string]any{"grant_types": grants}), 200, "")
@@ -247,6 +251,7 @@ func TestAGrantTypeTheDocumentDoesNotDeclareIsNotIssued_Spec_CIMD21(t *testing.T
 
 // Spec CIMD-7, 34, MCP-auth-sec-17: no normalisation; the issuer's own address is not a client.
 func TestAnIdentifierOfThisServerIsNotAClient_Spec_CIMD34(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	m := provider(t, pool, "https://id.example.com/tenant", WithScopes("notes:read"))
 	m.reg.cimd.Default = true
@@ -272,6 +277,7 @@ func TestAnIdentifierOfThisServerIsNotAClient_Spec_CIMD34(t *testing.T) {
 // Spec CIMD-23, 29, MCP-auth-reg-7: two uses inside the lifetime fetch once; the lifetime follows max-age between the bounds, and is the
 // minimum when the response says none.
 func TestTheCacheFollowsTheHeadersBetweenTheBounds_Spec_CIMD29(t *testing.T) {
+	t.Parallel()
 	r, _ := newDocRig(t, true)
 	_, chal := pkce()
 	for cc, want := range map[string]time.Duration{"max-age=3600": time.Hour, "max-age=31536000": 24 * time.Hour, "max-age=1": 5 * time.Minute, "no-store": 5 * time.Minute, "": 5 * time.Minute, "max-age=0": 5 * time.Minute} {
@@ -306,6 +312,7 @@ func TestTheCacheFollowsTheHeadersBetweenTheBounds_Spec_CIMD29(t *testing.T) {
 // Spec CIMD-25, 26, 28, 30: a server that does not answer: a known client keeps its cache until stale_until (a transient failure discards
 // nothing); past it, a page and a 503 (never a redirect); a document never read before is the same; a 4xx is terminal (invalid_client).
 func TestADocumentServerThatFailsIsATransientFailure_Spec_CIMD26_28(t *testing.T) {
+	t.Parallel()
 	r, _ := newDocRig(t, true)
 	signed(t, r.m, "ann@example.com", goodPassword, true)
 	v, chal := pkce()
@@ -352,6 +359,7 @@ func TestADocumentServerThatFailsIsATransientFailure_Spec_CIMD26_28(t *testing.T
 // Spec CIMD-27, 6.1 and the brief: a re-fetch whose client_id does not match, or whose redirect addresses or scopes changed, ends the grants
 // and every token of the client in the transaction; an unchanged document keeps them.
 func TestAChangedDocumentEndsTheConsentsGivenToTheOldOne_Spec_CIMD27(t *testing.T) {
+	t.Parallel()
 	for name, change := range map[string]map[string]any{
 		"mismatch":      {"client_id": "https://meta.example.com/other.json"},
 		"new redirect":  {"redirect_uris": []string{cb, "https://app.example.com/cb2"}},
@@ -384,6 +392,7 @@ func TestAChangedDocumentEndsTheConsentsGivenToTheOldOne_Spec_CIMD27(t *testing.
 
 // Spec CIMD-36 (the cost side), ASVS V4.2.5: what a stranger can make the server fetch is bounded, per document and in rows.
 func TestFetchesAndRowsAreBounded(t *testing.T) {
+	t.Parallel()
 	r, _ := newDocRig(t, true)
 	r.m.reg.cimdRate.Default = 3
 	r.set("", 500, "")
@@ -410,6 +419,7 @@ func TestFetchesAndRowsAreBounded(t *testing.T) {
 
 // Spec CIMD-5: a client of a document that sends a secret is refused at the token endpoint, whatever the method.
 func TestAClientOfADocumentThatSendsASecretIsRefused_Spec_CIMD5(t *testing.T) {
+	t.Parallel()
 	r, _ := newDocRig(t, true)
 	signed(t, r.m, "ann@example.com", goodPassword, true)
 	v, chal := pkce()
@@ -448,6 +458,7 @@ func getFrom(m *Module, path, addr string) *httptest.ResponseRecorder {
 // Spec CIMD-27, 6.1: a document that was cached, goes bad (every terminal way) and returns with other redirect addresses or scopes does not keep the
 // consents given to the first one; one that returns unchanged keeps them.
 func TestADocumentThatWentBadAndReturnsChangedEndsTheConsents_Spec_CIMD27(t *testing.T) {
+	t.Parallel()
 	bad := map[string]struct {
 		body   string
 		status int
@@ -509,6 +520,7 @@ func getWithin(t *testing.T, m *Module, path, addr string) *httptest.ResponseRec
 // forbids the fetch (our throttle, the slots): it grants nothing new, and an error for every client of a document would let a stranger deny them all. A
 // document past stale_until or dropped is never served, and a no-store one is never kept past its lifetime. Spec CIMD-26, 28, 29 (no-store), ASVS V4.2.5.
 func TestAStaleDocumentIsServedWhenTheServerFailsOrOurLimitsForbidAFetch_Spec_CIMD26(t *testing.T) {
+	t.Parallel()
 	r, _ := newDocRig(t, true)
 	_, chal := pkce()
 	slots := func(f func()) {
@@ -591,6 +603,7 @@ func TestAStaleDocumentIsServedWhenTheServerFailsOrOurLimitsForbidAFetch_Spec_CI
 // ASVS V4.2.5: the fetch budget is the requester's own: another address that uses up its budget on a document address does not take the budget
 // of the client of that document.
 func TestOneRequestersFetchesDoNotUseUpAnothersBudget(t *testing.T) {
+	t.Parallel()
 	r, _ := newDocRig(t, true)
 	r.m.reg.cimdRate.Default = 2
 	_, chal := pkce()
@@ -609,6 +622,7 @@ func TestOneRequestersFetchesDoNotUseUpAnothersBudget(t *testing.T) {
 
 // ASVS V4.2.5: the limit of documents counts the ones that can be used; a row past its use is pruned, unless a grant or a live token stands on it.
 func TestTheDocumentLimitCountsLiveRowsAndPruneKeepsWhatAGrantStandsOn(t *testing.T) {
+	t.Parallel()
 	r, _ := newDocRig(t, true)
 	r.m.reg.cimdMaxDocs.Default = 1
 	signed(t, r.m, "ann@example.com", goodPassword, true)
@@ -643,6 +657,7 @@ func TestTheDocumentLimitCountsLiveRowsAndPruneKeepsWhatAGrantStandsOn(t *testin
 // ASVS V4.2.5: documents that go dead between two prunes (a stranger's, dropped or aged out) never grow the table past the limit and the rows a
 // consent stands on, and a new client can still be fetched afterwards.
 func TestDeadDocumentsDoNotPileUpBetweenPrunes(t *testing.T) {
+	t.Parallel()
 	r, _ := newDocRig(t, true)
 	const limit = 5
 	r.m.reg.cimdMaxDocs.Default = limit
@@ -677,6 +692,7 @@ func TestDeadDocumentsDoNotPileUpBetweenPrunes(t *testing.T) {
 
 // Spec MCP-auth-reg-8: a redirect address that is not in the document is an error page, never a redirect, and the one in it is not refused.
 func TestARedirectAddressNotInTheDocumentIsRefused_Spec_MCPauthreg8(t *testing.T) {
+	t.Parallel()
 	r, _ := newDocRig(t, true)
 	_, chal := pkce()
 	for _, other := range []string{"https://evil.example.com/cb", cb + "/x", cb + "?a=b"} {
@@ -712,6 +728,7 @@ func slowHostRig(r *docRig) (release chan struct{}, waiting *atomic.Int32) {
 // being refreshed: the reserved slots and the separate refresh budget are for the refresh of a cached document alone, so a changed redirect of the
 // victim is picked up and its consent ends. A seventh stranger finds no slot (a 503 for the new document, not for the victim).
 func TestHoldingEverySlotANewDocumentMayUseDoesNotStopTheRefreshOfACachedDocument_Spec_CIMD26(t *testing.T) {
+	t.Parallel()
 	r, _ := newDocRig(t, true)
 	signed(t, r.m, "ann@example.com", goodPassword, true)
 	out := issued(t, r.m, r.client(), "ann@example.com")
@@ -753,6 +770,7 @@ func TestHoldingEverySlotANewDocumentMayUseDoesNotStopTheRefreshOfACachedDocumen
 // The new documents of strangers do not charge the refresh budget of an address, and its refresh budget does not charge the new ones: an address that has
 // used up its fetches of new documents still refreshes the cached one. Spec CIMD-26.
 func TestTheRefreshBudgetIsNotTheBudgetOfNewDocuments_Spec_CIMD26(t *testing.T) {
+	t.Parallel()
 	r, _ := newDocRig(t, true)
 	_, chal := pkce()
 	if w := get(r.m, authz(r.client(), chal)); w.Code != http.StatusSeeOther {
@@ -831,6 +849,7 @@ func (r *docRig) other(name string) string {
 // ASVS V4.2.5, CIMD 6.2: a stranger who fills the cache with documents of his own does not keep a new client out: at the limit the document fetched
 // longest ago that no consent stands on goes, and a document a grant stands on is never dropped (it is what a returning document is compared with).
 func TestAFullCacheDropsTheOldestRowThatNoConsentStandsOn(t *testing.T) {
+	t.Parallel()
 	r, _ := newDocRig(t, true)
 	const limit = 4
 	r.m.reg.cimdMaxDocs.Default = limit
@@ -870,6 +889,7 @@ func TestAFullCacheDropsTheOldestRowThatNoConsentStandsOn(t *testing.T) {
 // ASVS V4.2.5: one address (an IPv4 address, an IPv6 /64) may have only so many documents in the cache: past it its own oldest document goes, and the
 // documents of the others are left.
 func TestOneAddressMayHaveOnlySoManyDocumentsInTheCache(t *testing.T) {
+	t.Parallel()
 	r, _ := newDocRig(t, true)
 	r.m.reg.cimdPerAddr.Default = 3
 	r.m.reg.cimdRate.Default = 1000
@@ -890,6 +910,7 @@ func TestOneAddressMayHaveOnlySoManyDocumentsInTheCache(t *testing.T) {
 // CIMD 6.2 (no invalid or expired document is used): a document that goes bad while the user is on the consent page gets no grant and no code: the
 // submit reads the cache, which no longer serves it.
 func TestADocumentThatGoesBadWhileTheUserIsOnTheConsentPageGetsNoGrant_Spec_CIMD30(t *testing.T) {
+	t.Parallel()
 	r, _ := newDocRig(t, true)
 	signed(t, r.m, "ann@example.com", goodPassword, true)
 	a := newAgent(t, r.m)
