@@ -22,7 +22,6 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/internal/decision"
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
 )
@@ -473,40 +472,33 @@ func TestSeedOnePath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, st := range map[string]model.Store{"memory": memstore.New(slices.Collect(maps.Values(j.App().Resources))...), "postgres": pg} {
-		logged := 0
-		run := func(f func(ctx context.Context, tx model.Tx) error) string {
-			t.Helper()
-			ctx := model.WithAt(context.Background())
-			var tables string
-			if err := st.Do(ctx, func(tx model.Tx) error {
-				if err := f(ctx, countingTx{tx, &logged}); err != nil {
-					return err
-				}
-				tables, err = inForceTables(tx)
+	logged := 0
+	run := func(f func(ctx context.Context, tx model.Tx) error) string {
+		t.Helper()
+		ctx := model.WithAt(context.Background())
+		var tables string
+		if err := pg.Do(ctx, func(tx model.Tx) error {
+			if err := f(ctx, countingTx{tx, &logged}); err != nil {
 				return err
-			}); err != nil {
-				t.Fatalf("%s: %v", name, err)
 			}
-			return tables
-		}
-		start := func(ctx context.Context, tx model.Tx) error { _, err := j.Start(ctx, tx); return err }
-		force := func(ctx context.Context, tx model.Tx) error {
-			_, err := j.Force(ctx, tx, decision.SeedVersion, "locked out")
+			tables, err = inForceTables(tx)
 			return err
+		}); err != nil {
+			t.Fatalf("postgres: %v", err)
 		}
-		if name == "memory" {
-			if first := run(start); logged != 1 || !strings.Contains(first, "refund=") {
-				t.Fatalf("memory start: %d rows logged, tables %s", logged, first)
-			}
-		}
-		was := run(start) // PostgreSQL: the app start above seeded it already
-		if logged != map[string]int{"memory": 1, "postgres": 0}[name] {
-			t.Errorf("%s: a start after the seed logged %d", name, logged)
-		}
-		if now := run(force); now != was || logged != map[string]int{"memory": 2, "postgres": 1}[name] {
-			t.Errorf("%s: force-activate left %s (was %s), logged %d", name, now, was, logged)
-		}
+		return tables
+	}
+	start := func(ctx context.Context, tx model.Tx) error { _, err := j.Start(ctx, tx); return err }
+	force := func(ctx context.Context, tx model.Tx) error {
+		_, err := j.Force(ctx, tx, decision.SeedVersion, "locked out")
+		return err
+	}
+	was := run(start) // the app start above seeded it already
+	if logged != 0 {
+		t.Errorf("postgres: a start after the seed logged %d", logged)
+	}
+	if now := run(force); now != was || logged != 1 {
+		t.Errorf("postgres: force-activate left %s (was %s), logged %d", now, was, logged)
 	}
 	if got := a.text(`SELECT count(*) FILTER (WHERE status = 'active') || ' ' || count(*) FILTER (WHERE status = 'retired') FROM decision_versions`); got != "9 9" {
 		t.Errorf("postgres: active and retired after the force: %s, want 9 9", got)

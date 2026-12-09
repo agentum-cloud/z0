@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0/internal/engine"
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // brokenTx fails every Get of the peer, as a database that asks for the transaction to be run again does.
@@ -40,7 +40,7 @@ func TestAnErrorOfTheReaderOfAHookIsTheDatabasesWhateverTheHookDid(t *testing.T)
 			}
 			peer := model.Resource{Name: "peer", Plural: "peers", Fields: []model.Field{{Name: "n", Type: model.String, Optional: true}}}
 			rs := model.Link([]model.Resource{thing, peer})
-			err := memstore.New(rs...).Do(t.Context(), func(tx model.Tx) error {
+			err := testdb.NewStore(t, rs...).Do(t.Context(), func(tx model.Tx) error {
 				_, err := engine.OpCreate(t.Context(), brokenTx{tx}, rs[0], model.Record{}, model.Stamp{})
 				return err
 			})
@@ -94,7 +94,7 @@ func TestADatabaseErrorOfTheHookReaderIsNotHiddenByTheAbortItCaused(t *testing.T
 			}
 			peer := model.Resource{Name: "peer", Plural: "peers", Fields: []model.Field{{Name: "n", Type: model.String, Optional: true}}}
 			rs := model.Link([]model.Resource{thing, peer})
-			st := memstore.New(rs...)
+			st := testdb.NewStore(t, rs...)
 			var id string
 			if err := st.Do(t.Context(), func(tx model.Tx) error {
 				rec, err := engine.OpCreate(t.Context(), tx, rs[0], model.Record{}, model.Stamp{})

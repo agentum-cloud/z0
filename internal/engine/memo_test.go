@@ -7,8 +7,8 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // countList counts the lists the store is asked.
@@ -26,7 +26,7 @@ func (c *countList) List(resource string, q model.Query) ([]model.Record, error)
 // reused by the next one, so two different questions would share a key. Equal questions, built apart, share one read.
 func TestMemoKeyIsContent(t *testing.T) {
 	rs := model.Link([]model.Resource{{Name: "doc", Plural: "docs", Fields: []model.Field{{Name: "name", Type: model.String, Filter: true}}}})
-	st := memstore.New(rs...)
+	st := testdb.NewStore(t, rs...)
 	err := st.Do(t.Context(), func(tx model.Tx) error {
 		for _, n := range []string{"a", "b"} {
 			if err := tx.Insert("doc", model.NewRecord(model.Record{"name": n}, model.Stamp{})); err != nil {

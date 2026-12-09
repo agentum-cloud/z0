@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // A Match that panics, or answers a tag the store cannot keep, fails the write with one log line that names the handler and holds no
@@ -33,7 +33,7 @@ func TestAFailingMatchIsLoggedOnceWithoutAppData(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			h, err := Handler(rs, memstore.New(rs...))
+			h, err := Handler(rs, testdb.NewStore(t, rs...))
 			if err != nil {
 				t.Fatal(err)
 			}

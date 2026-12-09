@@ -9,8 +9,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 	"github.com/google/jsonschema-go/jsonschema"
 )
 
@@ -87,7 +87,7 @@ func TestTheFormOfEachControlIsItsOperationsSchema(t *testing.T) {
 			want[op.Move.Name] = schemaNames(op)
 		}
 	}
-	h, err := Handler(formFixture(), memstore.New(formFixture()...))
+	h, err := Handler(formFixture(), testdb.NewStore(t, formFixture()...))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +119,7 @@ func TestTheFormOfEachControlIsItsOperationsSchema(t *testing.T) {
 // its properties and a form built from it may show the field.
 func TestEveryGetBodyValidatesAgainstTheReplaceSchema(t *testing.T) {
 	rs := model.Link(formFixture())
-	h, err := Handler(formFixture(), memstore.New(formFixture()...))
+	h, err := Handler(formFixture(), testdb.NewStore(t, formFixture()...))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -12,8 +12,8 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0/internal/engine"
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // archiveRow is a row that exists only in these tests: POST /{id}/archive, on a live record, with If-Match and an
@@ -51,7 +51,7 @@ func TestAMoveIsOneMoreRow(t *testing.T) {
 		return model.Allow(), nil
 	}
 	rs := policyApp(rule)
-	h, err := Handler(rs, memstore.New(rs...))
+	h, err := Handler(rs, testdb.NewStore(t, rs...))
 	if err != nil {
 		t.Fatal(err) // a row with no handler used to panic here
 	}
@@ -134,7 +134,7 @@ func TestTheTableIsBuiltOncePerHandler(t *testing.T) {
 	t.Cleanup(moreRows.Reset)
 	rs := policyApp(func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Allow(), nil })
 	rs[1].Policy = rs[0].Policy
-	h, err := Handler(rs, memstore.New(rs...))
+	h, err := Handler(rs, testdb.NewStore(t, rs...))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // rowCount is a FileStore that counts the rows that are live: from NewFile until DropFile.
@@ -76,7 +76,7 @@ func uploadServer(t *testing.T) (*httptest.Server, *rowCount) {
 		{Name: "photo", Type: model.File, MaxSize: 1000, Accept: []string{"image/png"}, Optional: true},
 	}, Policy: func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Allow(), nil }}
 	rs := model.Link([]model.Resource{avatar})
-	st := memstore.New(rs...)
+	st := testdb.NewStore(t, rs...)
 	rows := &rowCount{FileStore: st.(model.FileStore), live: map[string]bool{}}
 	h, err := Handler(rs, st, WithFiles(st.(model.FileStore).DefaultStorage(), rows))
 	if err != nil {

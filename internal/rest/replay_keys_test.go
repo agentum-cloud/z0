@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // actingAs is h for the principal id acting through via, with the scopes a checked token holds (nil: not checked).
@@ -49,7 +49,7 @@ func TestReplayOfAWriteThatFalsifiedItsRule(t *testing.T) {
 		return model.Allow(), nil
 	}
 	rs := policyApp(draftOnly)
-	h, err := Handler(rs, memstore.New(rs...))
+	h, err := Handler(rs, testdb.NewStore(t, rs...))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestHyperReplayOfDeleteAsksGetWithDeleted(t *testing.T) {
 		return model.Allow(), nil
 	}
 	rs := policyApp(hideTrash)
-	h, err := Handler(rs, memstore.New(rs...))
+	h, err := Handler(rs, testdb.NewStore(t, rs...))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func TestOnlyTheOpenRowIsInline(t *testing.T) {
 // TestAgentTokenDoesNotReplayPersonsKey (Lean Replay.lean, law 4): a key is kept under the actor and its Via, so the agent that sends the
 // person's key with the same request writes again, and each one's own retry replays.
 func TestAgentTokenDoesNotReplayPersonsKey(t *testing.T) {
-	h, err := Handler([]model.Resource{order}, memstore.New(order))
+	h, err := Handler([]model.Resource{order}, testdb.NewStore(t, order))
 	if err != nil {
 		t.Fatal(err)
 	}

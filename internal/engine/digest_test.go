@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/agentum-cloud/z0/internal/engine"
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 func digestResource() []model.Resource {
@@ -26,7 +26,7 @@ func digestResource() []model.Resource {
 // Go-must: created_at of a key is the create's own Request.At, and the 24 h window is measured on the At of the activate, never the wall clock.
 func TestTheWindowOfAPendingKeyIsMeasuredOnTheRequestClock(t *testing.T) {
 	rs := digestResource()
-	st := memstore.New(rs...)
+	st := testdb.NewStore(t, rs...)
 	at := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
 	agent := model.WithActor(t.Context(), model.Actor{ID: "bot", Kind: model.KindAgent})
 	ann := model.WithActor(t.Context(), model.Actor{ID: "ann", Kind: model.KindPerson})
@@ -69,7 +69,7 @@ func TestTheWindowOfAPendingKeyIsMeasuredOnTheRequestClock(t *testing.T) {
 // fails (the second activate of a record) the holder holds nothing.
 func TestTheHolderIsEmptyAfterAnActivateThatFailsOrRetries(t *testing.T) {
 	rs := digestResource()
-	st := memstore.New(rs...)
+	st := testdb.NewStore(t, rs...)
 	ann := model.WithActor(t.Context(), model.Actor{ID: "ann", Kind: model.KindPerson})
 	at := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
 	agent := model.WithActor(t.Context(), model.Actor{ID: "bot", Kind: model.KindAgent})
@@ -133,7 +133,7 @@ func (failingUpdate) Update(string, model.Record) error { return errors.New("the
 // Go-must: a row with no created_at stamp fails closed at activate (nothing is stored, no value is drawn).
 func TestAPendingKeyWithNoStampIsNeverActivated(t *testing.T) {
 	rs := digestResource()
-	st := memstore.New(rs...)
+	st := testdb.NewStore(t, rs...)
 	ann := model.WithActor(t.Context(), model.Actor{ID: "ann", Kind: model.KindPerson})
 	seed := model.NewRecord(model.Record{"name": "k"}, model.Stamp{})
 	delete(seed, "created_at")
@@ -157,7 +157,7 @@ func TestAPendingKeyWithNoStampIsNeverActivated(t *testing.T) {
 // Go-must 10b: an activate with no holder (a batch, a Writer, a flow) is refused, draws no value and stores nothing.
 func TestAnActivateWithNoHolderIsRefusedAndStoresNothing(t *testing.T) {
 	rs := digestResource()
-	st := memstore.New(rs...)
+	st := testdb.NewStore(t, rs...)
 	ann := model.WithActor(t.Context(), model.Actor{ID: "ann", Kind: model.KindPerson})
 	agent := model.WithActor(t.Context(), model.Actor{ID: "bot", Kind: model.KindAgent})
 	at := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)

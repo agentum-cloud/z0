@@ -20,13 +20,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 func newServer(t *testing.T) http.Handler {
 	t.Helper()
-	h, err := Handler([]model.Resource{order}, memstore.New(order))
+	h, err := Handler([]model.Resource{order}, testdb.NewStore(t, order))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -309,7 +309,7 @@ func TestConcurrentPatches(t *testing.T) {
 }
 
 func TestHandlerRejectsBadResources(t *testing.T) {
-	if _, err := Handler([]model.Resource{order, order}, memstore.New(order)); err == nil {
+	if _, err := Handler([]model.Resource{order, order}, testdb.NewStore(t, order)); err == nil {
 		t.Fatal("want error for duplicate resources")
 	}
 }
@@ -640,7 +640,7 @@ func TestStoreErrorsAreLoggedNotShown(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	defer slog.SetDefault(old)
 
-	h, err := Handler([]model.Resource{order}, failing{memstore.New(order)})
+	h, err := Handler([]model.Resource{order}, failing{testdb.NewStore(t, order)})
 	if err != nil {
 		t.Fatal(err)
 	}

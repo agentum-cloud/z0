@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/agentum-cloud/z0/internal/engine"
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // The bump of a whole is a write of its row and nothing else: its rule and its hook are not asked, no message of the whole is
@@ -44,7 +44,7 @@ func TestTheBumpOfAWholeIsNotAWriteOfIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := memstore.New(rs...)
+	s := testdb.NewStore(t, rs...)
 	at := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 	do := func(actor string, fn func(ctx context.Context, tx model.Tx, by model.Stamp) error) {
 		t.Helper()
@@ -177,7 +177,7 @@ func TestAChainOfPartsIsBumpedOnceAndACycleEnds(t *testing.T) {
 		{Name: "ca", Plural: "cas", Writers: true, Policy: allow, Fields: []model.Field{ref("cb_id", "cb")}},
 		{Name: "cb", Plural: "cbs", Writers: true, Policy: allow, Fields: []model.Field{ref("ca_id", "ca")}},
 	})
-	s := memstore.New(rs...)
+	s := testdb.NewStore(t, rs...)
 	at := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 	do := func(actor, via string, fn func(ctx context.Context, tx model.Tx, by model.Stamp) error) {
 		t.Helper()

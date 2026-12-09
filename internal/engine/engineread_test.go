@@ -1,7 +1,7 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-package memstore_test
+package engine_test
 
 import (
 	"context"
@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/agentum-cloud/z0/internal/engine"
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // TestEngineGetAndList reads through engine.Get and engine.List over a Store with no HTTP: a deleted record is found
@@ -18,7 +18,7 @@ import (
 func TestEngineGetAndList(t *testing.T) {
 	ctx := context.Background()
 	r := model.Resource{Name: "Item", Fields: []model.Field{{Name: "name", Type: model.String}}}
-	s := memstore.New(r)
+	s := testdb.NewStore(t, r)
 	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	var ids []string
 	err := s.Do(ctx, func(tx model.Tx) error {
@@ -63,7 +63,7 @@ func TestEngineGetAndList(t *testing.T) {
 func TestCursorOfTimesWithAFraction(t *testing.T) {
 	ctx := context.Background()
 	r := model.Resource{Name: "Item", Fields: []model.Field{{Name: "name", Type: model.String}}}
-	s := memstore.New(r)
+	s := testdb.NewStore(t, r)
 	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	err := s.Do(ctx, func(tx model.Tx) error {
 		for i := range 3 {

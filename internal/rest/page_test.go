@@ -8,15 +8,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // TestAPageStopsAtItsByteBudget: ten records of 1 MiB asked for in one page of 200 come in pages of fewer
 // than 8 MiB, and following next gives every record once.
 func TestAPageStopsAtItsByteBudget(t *testing.T) {
 	note := model.Resource{Name: "note", Plural: "notes", Fields: []model.Field{{Name: "body", Type: model.Text}}}
-	h, err := Handler([]model.Resource{note}, memstore.New(note))
+	h, err := Handler([]model.Resource{note}, testdb.NewStore(t, note))
 	if err != nil {
 		t.Fatal(err)
 	}

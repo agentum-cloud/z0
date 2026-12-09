@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // numbered has a Generated field with a Comment and a field that is not Generated.
@@ -55,7 +55,7 @@ func TestAGeneratedFieldIsSaidInOpenAPIAndTheForms(t *testing.T) {
 		t.Error("an app with no Generated field says something about it in OpenAPI")
 	}
 
-	h, err := Handler([]model.Resource{numbered}, memstore.New(numbered))
+	h, err := Handler([]model.Resource{numbered}, testdb.NewStore(t, numbered))
 	if err != nil {
 		t.Fatal(err)
 	}

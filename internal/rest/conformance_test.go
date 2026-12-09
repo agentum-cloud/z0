@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // These tests hold the code to docs/hypermedia.md, so that the text and what z0 sends are
@@ -172,7 +172,7 @@ func highTicketServer(t *testing.T) http.Handler {
 	t.Helper()
 	hi := ticket
 	hi.HighImpact = []model.Op{model.OpDelete}
-	h, err := Handler([]model.Resource{hi}, memstore.New(hi))
+	h, err := Handler([]model.Resource{hi}, testdb.NewStore(t, hi))
 	if err != nil {
 		t.Fatal(err)
 	}

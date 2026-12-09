@@ -9,20 +9,18 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0/internal/engine"
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 const depthK = 3
 
 // staff is employees that name a manager among themselves, with K = 3 in the store and in the resource (Z0laws Path.reparent_keeps_depth).
-func staff() (model.Resource, model.Store) {
+func staff(t *testing.T) (model.Resource, model.Store) {
 	k := func(context.Context) int { return depthK }
 	rs := model.Link([]model.Resource{{Name: "employee", Plural: "employees", PathDepth: k,
 		Fields: []model.Field{{Name: "manager_id", Type: model.Ref, Target: "employee", Optional: true, Filter: true}, {Name: "note", Type: model.String, Optional: true}}}})
-	s := memstore.New(rs...)
-	memstore.PathDepth(s, k)
-	return rs[0], s
+	return rs[0], testdb.NewStore(t, rs...)
 }
 
 // chain makes n employees, the first the root and each under the one before, and returns their ids.
@@ -50,7 +48,7 @@ func tooDeep(err error) bool {
 
 // A create under a record K steps from its root is refused; one under a record K - 1 steps from it passes (U + 1 <= K).
 func TestACreateThatPassesKIsRefused(t *testing.T) {
-	r, s := staff()
+	r, s := staff(t)
 	err := s.Do(t.Context(), func(tx model.Tx) error {
 		ids := chain(t, tx, r, depthK+1) // the last is K steps below the root: exactly K
 		if _, err := engine.OpCreate(t.Context(), tx, r, model.Record{"manager_id": ids[depthK]}, model.Stamp{}); !tooDeep(err) {
@@ -65,7 +63,7 @@ func TestACreateThatPassesKIsRefused(t *testing.T) {
 
 // A subtree moved under a parent that pushes its deepest leaf to K + 1 is refused by an update and by a patch, and one that lands at exactly K passes.
 func TestAMoveThatPassesKIsRefused(t *testing.T) {
-	r, s := staff()
+	r, s := staff(t)
 	err := s.Do(t.Context(), func(tx model.Tx) error {
 		b := chain(t, tx, r, 3) // b[2] is 2 steps below b[0]
 		a := chain(t, tx, r, 2) // a[1] is under a[0]: a[0] has a subtree of height 1

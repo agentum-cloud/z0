@@ -8,24 +8,24 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0/internal/engine"
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 const ghost = "11111111-2222-4333-8444-555555555555" // a v4 id nobody has
 
 // shop is customers, orders that name a customer, and employees that name a manager among themselves.
-func shop() ([]model.Resource, model.Store) {
+func shop(t *testing.T) ([]model.Resource, model.Store) {
 	rs := model.Link([]model.Resource{
 		{Name: "customer", Plural: "customers", Fields: []model.Field{{Name: "name", Type: model.String}}},
 		{Name: "order", Plural: "orders", Fields: []model.Field{{Name: "customer_id", Type: model.Ref, Target: "customer", Filter: true}}},
 		{Name: "employee", Plural: "employees", Fields: []model.Field{{Name: "manager_id", Type: model.Ref, Target: "employee", Optional: true, Filter: true}}},
 	})
-	return rs, memstore.New(rs...)
+	return rs, testdb.NewStore(t, rs...)
 }
 
 func TestReferencesAreChecked(t *testing.T) {
-	rs, store := shop()
+	rs, store := shop(t)
 	customer, order, employee := rs[0], rs[1], rs[2]
 	by := model.Stamp{}
 	err := store.Do(t.Context(), func(tx model.Tx) error {

@@ -1,7 +1,7 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-package memstore_test
+package engine_test
 
 import (
 	"context"
@@ -9,13 +9,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // A chain of 7 inputs that each read the one before twice is 7 aggregates of the bound. Asked again at every use and for every
 // record, it is (2 x records)^7 reads; asked once, it is a few dozen.
-func TestAChainOfInputsIsAskedOnceInMemory(t *testing.T) {
+func TestAChainOfInputsIsAskedOnce(t *testing.T) {
 	item := model.Resource{Name: "item", Plural: "items", Fields: []model.Field{{Name: "n", Type: model.Int}}}
 	item.Peers = map[string]model.Resource{"item": item}
 	e := &model.Expr{Op: model.ExprLit, Type: model.Decimal, Value: "0"}
@@ -27,10 +27,11 @@ func TestAChainOfInputsIsAskedOnceInMemory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	st := testdb.NewStore(t, item)
 	done := make(chan model.Tri)
 	go func() {
 		var got model.Tri
-		err := memstore.New(item).Do(context.Background(), func(tx model.Tx) error {
+		err := st.Do(context.Background(), func(tx model.Tx) error {
 			for i := range 14 {
 				if err := tx.Insert("item", model.Record{"id": "00000000-0000-4000-8000-00000000000" + string(rune('a'+i)), "n": json.Number("0")}); err != nil {
 					return err

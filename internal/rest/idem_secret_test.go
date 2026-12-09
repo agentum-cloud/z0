@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 var vault = model.Resource{
@@ -56,7 +56,7 @@ func oldFingerprint(method, path, body string) []byte {
 }
 
 func TestNoStoredFingerprintIsAHashOfASecretValue(t *testing.T) {
-	store := memstore.New(vault)
+	store := testdb.NewStore(t, vault)
 	h := vaultServer(t, store)
 	if w := keyed(h, "POST", "/vaults", `{"label":"a","pin":"1234"}`, "k"); w.Code != 201 {
 		t.Fatalf("%d %s", w.Code, w.Body)
@@ -69,7 +69,7 @@ func TestNoStoredFingerprintIsAHashOfASecretValue(t *testing.T) {
 }
 
 func TestAReplayWithAnotherSecretValueIsAReplay(t *testing.T) {
-	store := memstore.New(vault)
+	store := testdb.NewStore(t, vault)
 	h := vaultServer(t, store)
 	first := keyed(h, "POST", "/vaults", `{"label":"a","pin":"1234"}`, "k")
 	for name, body := range map[string]string{
@@ -94,7 +94,7 @@ func TestAReplayWithAnotherSecretValueIsAReplay(t *testing.T) {
 }
 
 func TestABatchReplayWithAnotherSecretValueIsAReplayToo(t *testing.T) {
-	h := vaultServer(t, memstore.New(vault))
+	h := vaultServer(t, testdb.NewStore(t, vault))
 	op := func(label, pin string) string {
 		return `{"operations":[{"resource":"vaults","op":"create","body":{"label":"` + label + `","pin":"` + pin + `"}}]}`
 	}
@@ -113,7 +113,7 @@ func TestABatchReplayWithAnotherSecretValueIsAReplayToo(t *testing.T) {
 // A row stored by the first format (a bare SHA-256 of the whole body) still replays its answer until the key is forgotten, and a
 // body that differs is still refused.
 func TestARowOfTheFirstFormatStillReplays(t *testing.T) {
-	store := memstore.New(vault)
+	store := testdb.NewStore(t, vault)
 	h := vaultServer(t, store)
 	first := keyed(h, "POST", "/vaults", `{"label":"a","pin":"1234"}`, "k")
 	kr := storedKey(t, store, "k")
@@ -145,7 +145,7 @@ func TestARowOfTheFirstFormatStillReplays(t *testing.T) {
 
 // Two app instances on one database accept each other's replay: the fingerprint needs no key of the process.
 func TestTwoInstancesAcceptEachOthersReplay(t *testing.T) {
-	store := memstore.New(vault)
+	store := testdb.NewStore(t, vault)
 	a, b := vaultServer(t, store), vaultServer(t, store)
 	first := keyed(a, "POST", "/vaults", `{"label":"a","pin":"1234"}`, "k")
 	w := keyed(b, "POST", "/vaults", `{"label":"a","pin":"1234"}`, "k")
@@ -167,7 +167,7 @@ var safe = model.Resource{
 }
 
 func TestAMoveWhoseInputIsASecretKeepsNoHashOfIt(t *testing.T) {
-	store := memstore.New(safe)
+	store := testdb.NewStore(t, safe)
 	h, err := Handler([]model.Resource{safe}, store)
 	if err != nil {
 		t.Fatal(err)

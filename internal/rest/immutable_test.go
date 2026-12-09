@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // sealed has an Immutable field with a Comment, one without, and a field that is not Immutable.
@@ -55,7 +55,7 @@ func TestAnImmutableFieldIsSaidInOpenAPIAndTheForms(t *testing.T) {
 		t.Error("an app with no Immutable field says something about it in OpenAPI")
 	}
 
-	h, err := Handler([]model.Resource{sealed}, memstore.New(sealed))
+	h, err := Handler([]model.Resource{sealed}, testdb.NewStore(t, sealed))
 	if err != nil {
 		t.Fatal(err)
 	}

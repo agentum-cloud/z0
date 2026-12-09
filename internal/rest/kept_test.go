@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // TestAKeptAnswerOfTheFirstReleaseIsStillRead: testdata/kept holds bytes written by v0.1.0 (the Value of a KeyRecord): a later
@@ -71,7 +71,7 @@ func TestAKeptAnswerOfTheFirstReleaseIsStillRead(t *testing.T) {
 // A stored answer of a version this release does not know is never replayed and the request is not written again (the first
 // one may have been done): it answers 503 outcome_unknown on every repeat until the key expires or the newer version reads it.
 func TestAKeptAnswerOfAnUnknownVersionIsRefusedOverHTTP(t *testing.T) {
-	st := memstore.New(order)
+	st := testdb.NewStore(t, order)
 	h, err := Handler([]model.Resource{order}, st)
 	if err != nil {
 		t.Fatal(err)

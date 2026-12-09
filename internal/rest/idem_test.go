@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 func keyed(h http.Handler, method, path, body, key string) *httptest.ResponseRecorder {
@@ -183,7 +183,7 @@ func TestIdempotencyKeyShape(t *testing.T) {
 }
 
 func TestKeysAreForgottenAfterAPurge(t *testing.T) {
-	store := memstore.New(order)
+	store := testdb.NewStore(t, order)
 	h, _ := Handler([]model.Resource{order}, store)
 	keyed(h, "POST", "/orders", `{"number":"A"}`, "k")
 	if n, err := PurgeKeys(context.Background(), store, time.Now().Add(-time.Hour)); err != nil || n != 0 {
@@ -204,7 +204,7 @@ func TestKeysAreForgottenAfterAPurge(t *testing.T) {
 // replay cannot be sent and the write must not be done twice, so the request is refused as outcome_unknown (503), the same until
 // the key is forgotten, and nothing is written. The version this binary writes is still read.
 func TestAKeptAnswerOfALaterVersionRefusesTheRequestAndWritesNothing(t *testing.T) {
-	store := memstore.New(order)
+	store := testdb.NewStore(t, order)
 	h, _ := Handler([]model.Resource{order}, store)
 	first := keyed(h, "POST", "/orders", `{"number":"A"}`, "k")
 	var kr model.KeyRecord
@@ -406,7 +406,7 @@ func TestAReplayedDeleteAsksTheScopeOfTheToken(t *testing.T) {
 // prefix away before the handler saw it, where WithBasePath says it.
 func TestHrefsFollowWhereTheServiceIs(t *testing.T) {
 	serve := func(opts ...Option) http.Handler {
-		h, err := Handler([]model.Resource{order}, memstore.New(order), opts...)
+		h, err := Handler([]model.Resource{order}, testdb.NewStore(t, order), opts...)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -435,7 +435,7 @@ func TestHrefsFollowWhereTheServiceIs(t *testing.T) {
 		t.Errorf("the two stack: %q", got)
 	}
 	for _, bad := range []string{"api", "http://x/api", "/a b", "/api?x=1", "//api", "/api#f"} {
-		if _, err := Handler([]model.Resource{order}, memstore.New(order), WithBasePath(bad)); err == nil {
+		if _, err := Handler([]model.Resource{order}, testdb.NewStore(t, order), WithBasePath(bad)); err == nil {
 			t.Errorf("%q should be refused", bad)
 		}
 	}
@@ -503,7 +503,7 @@ func (s *rerunStore) Do(ctx context.Context, fn func(tx model.Tx) error) error {
 }
 
 func TestARerunOfAKeyedCreateHasOneWindowAndOneAt(t *testing.T) {
-	store := &rerunStore{Store: memstore.New(order)}
+	store := &rerunStore{Store: testdb.NewStore(t, order)}
 	h, err := Handler([]model.Resource{order}, store)
 	if err != nil {
 		t.Fatal(err)

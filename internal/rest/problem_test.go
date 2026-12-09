@@ -18,8 +18,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 func codeOf(t *testing.T, w *httptest.ResponseRecorder) string {
@@ -104,7 +104,7 @@ func TestEveryFailureHasItsCode(t *testing.T) {
 }
 
 func TestServerFaultsAnswerWithTheirOwnCode(t *testing.T) {
-	h, err := Handler([]model.Resource{order}, failing{memstore.New(order)})
+	h, err := Handler([]model.Resource{order}, failing{testdb.NewStore(t, order)})
 	if err != nil {
 		t.Fatal(err)
 	}

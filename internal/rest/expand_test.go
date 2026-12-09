@@ -16,8 +16,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // listCounter counts the lists of each resource that a store is asked in a transaction: an expand reads one per edge.
@@ -81,7 +81,7 @@ func newExpandApp(t *testing.T, customerRule func(req model.Request) (model.Deci
 		{Name: "billing_id", Type: model.Ref, Target: "customer", Optional: true, Inverse: "billed"},
 	}, Policy: func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Allow(), nil }}
 	rs := []model.Resource{customerR, orderR}
-	a.store = &listCounter{Store: memstore.New(rs...), lists: map[string]*atomic.Int64{"customer": {}, "order": {}}}
+	a.store = &listCounter{Store: testdb.NewStore(t, rs...), lists: map[string]*atomic.Int64{"customer": {}, "order": {}}}
 	h, err := Handler(rs, a.store)
 	if err != nil {
 		t.Fatal(err)
@@ -218,7 +218,7 @@ func TestExpandOfASourceTheActorCannotGet(t *testing.T) {
 			return model.Deny(), nil
 		}},
 	}
-	h, err := Handler(rs, memstore.New(rs...))
+	h, err := Handler(rs, testdb.NewStore(t, rs...))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,7 +268,7 @@ func TestExpandAClosedTargetAndNoPolicy(t *testing.T) {
 	for _, policy := range []bool{true, false} {
 		customerR := model.Resource{Name: "customer", Plural: "customers", Fields: []model.Field{{Name: "name", Type: model.String, MaxLength: 20, Optional: true}}}
 		orderR := model.Resource{Name: "order", Plural: "orders", Fields: []model.Field{{Name: "customer_id", Type: model.Ref, Target: "customer"}}}
-		store := memstore.New(customerR, orderR)
+		store := testdb.NewStore(t, customerR, orderR)
 		seed := []model.Resource{customerR, orderR}
 		seed[0].Policy, seed[1].Policy = allow, allow // the records are made with a rule that allows, then read by the app being tested
 		hs, err := Handler(seed, store)
@@ -305,7 +305,7 @@ func TestExpandNamesAtMostFourEdges(t *testing.T) {
 		names = append(names, fmt.Sprintf("e%d", i))
 	}
 	rs := []model.Resource{customer, {Name: "wide", Plural: "wides", Fields: fields}}
-	h, err := Handler(rs, memstore.New(rs...))
+	h, err := Handler(rs, testdb.NewStore(t, rs...))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -391,7 +391,7 @@ func TestExpandReadsAtMostAboutTwoPagesOfTargets(t *testing.T) {
 	big := model.Resource{Name: "customer", Plural: "customers", Fields: []model.Field{{Name: "bio", Type: model.Text, Optional: true}}}
 	rs := []model.Resource{big, purchase}
 	rs[1].Fields = []model.Field{{Name: "customer_id", Type: model.Ref, Target: "customer"}, {Name: "note", Type: model.String, MaxLength: 10, Optional: true}}
-	mem := memstore.New(rs...)
+	mem := testdb.NewStore(t, rs...)
 	const n = 24
 	for _, sort := range []string{"created_at", "-created_at"} {
 		bytes := map[string]*atomic.Int64{"customer": {}, "purchase": {}}

@@ -14,8 +14,8 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0/internal/engine"
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // The Errors of the catalogue are what the server answers: every code of a row is a problem code, and a probe per operation and code
@@ -95,7 +95,7 @@ func newPbWorld(t *testing.T) *pbWorld {
 		{Name: "tag", Plural: "tags", Policy: rule, Fields: []model.Field{{Name: "label", Type: model.String, MaxLength: 50}}}, // no Hook, no edge
 	}
 	w.rs = model.Link(rs)
-	h, err := Handler(rs, pbStore{memstore.New(rs...), w})
+	h, err := Handler(rs, pbStore{testdb.NewStore(t, rs...), w})
 	if err != nil {
 		t.Fatal(err)
 	}

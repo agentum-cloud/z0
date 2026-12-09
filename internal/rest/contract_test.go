@@ -16,8 +16,8 @@ import (
 	"time"
 
 	"github.com/agentum-cloud/z0/internal/engine"
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // docs/stability.md section 3 and 4 promise these by literal. The strings are written here by hand, not taken from the constants of
@@ -38,7 +38,7 @@ func (timingOut) View(context.Context, func(model.Tx) error) error {
 // A read the database cancelled at its timeout is 503 timeout with a Retry-After of 30 s (it would time out again at once), never the
 // 500 of an unknown error.
 func TestAReadThatTimedOutAnswers503Timeout(t *testing.T) {
-	h := mustHandler(t, timingOut{memstore.New(order)})
+	h := mustHandler(t, timingOut{testdb.NewStore(t, order)})
 	for _, path := range []string{"/orders", "/orders/" + someID} {
 		w := do(h, "GET", path, "")
 		var p struct {
@@ -76,7 +76,7 @@ func TestTheProblemCodesHaveTheirStatuses(t *testing.T) {
 			t.Errorf("the authentication answers %d with %q, want %q", w.Code, got, code)
 		}
 	}
-	h := mustHandler(t, memstore.New(order)) // no versioned wrapper: it would add the If-Match
+	h := mustHandler(t, testdb.NewStore(t, order)) // no versioned wrapper: it would add the If-Match
 	id := create(t, h, `{"number":"A"}`)
 	for _, c := range []struct {
 		what   string
@@ -87,7 +87,7 @@ func TestTheProblemCodesHaveTheirStatuses(t *testing.T) {
 		{"a write with no If-Match", do(h, "PUT", "/orders/"+id, `{"number":"B"}`), 428, "precondition_required"},
 		{"a method the path does not take", do(h, "PUT", "/orders", `{}`), 405, "method_not_allowed"},
 		{"a refusal of a rule", do(policyServer(t, noDelete), "GET", "/tags", ""), 403, "forbidden"},
-		{"writes that kept clashing", do(mustHandler(t, contending{memstore.New(order)}), "POST", "/orders", `{"number":"A"}`), 409, "contention"},
+		{"writes that kept clashing", do(mustHandler(t, contending{testdb.NewStore(t, order)}), "POST", "/orders", `{"number":"A"}`), 409, "contention"},
 	} {
 		var p struct {
 			Status int
@@ -300,7 +300,7 @@ func (t spyTx) LoadKey(actor, key string, since time.Time) (model.KeyRecord, boo
 // 59 minutes ago replays and only an older one is forgotten.
 func TestAnIdempotencyKeyIsKeptForAtLeastADay(t *testing.T) {
 	var since time.Time
-	h := mustHandler(t, sinceSpy{memstore.New(order), &since})
+	h := mustHandler(t, sinceSpy{testdb.NewStore(t, order), &since})
 	keyed(h, "POST", "/orders", `{"number":"A"}`, "k-day")
 	if age := time.Since(since); age < 24*time.Hour {
 		t.Errorf("a key is looked up %v back, want at least a day", age)

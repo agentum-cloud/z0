@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // product has Required sort fields, which order does not.
@@ -33,7 +33,7 @@ var product = model.Resource{
 
 func productServer(t *testing.T) http.Handler {
 	t.Helper()
-	h, err := Handler([]model.Resource{product}, memstore.New(product))
+	h, err := Handler([]model.Resource{product}, testdb.NewStore(t, product))
 	if err != nil {
 		t.Fatal(err)
 	}

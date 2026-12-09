@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // note has a rule that allows everything but a delete; tag has none, so a policy anywhere closes it.
@@ -34,7 +34,7 @@ func noDelete(_ context.Context, _ model.Reader, req model.Request) (model.Decis
 func policyServer(t *testing.T, rule model.Rule) http.Handler {
 	t.Helper()
 	rs := policyApp(rule)
-	h, err := Handler(rs, memstore.New(rs...))
+	h, err := Handler(rs, testdb.NewStore(t, rs...))
 	if err != nil {
 		t.Fatal(err)
 	}

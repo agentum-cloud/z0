@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 var ticket = model.Resource{
@@ -29,7 +29,7 @@ var ticket = model.Resource{
 
 func ticketServer(t *testing.T) http.Handler {
 	t.Helper()
-	h, err := Handler([]model.Resource{ticket}, memstore.New(ticket))
+	h, err := Handler([]model.Resource{ticket}, testdb.NewStore(t, ticket))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/agentum-cloud/z0/internal/engine"
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // createFixture is a Digest resource "key" whose table is the function rule: with status it declares the move activate (pending to active).
@@ -63,7 +63,7 @@ func newCreateFixture(t *testing.T, status bool, denyActivate bool, hook model.H
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.r, f.store = rs[0], memstore.New(rs...)
+	f.r, f.store = rs[0], testdb.NewStore(t, rs...)
 	return f
 }
 

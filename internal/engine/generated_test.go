@@ -11,8 +11,8 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0/internal/engine"
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // The engine's own PATCH (a handler's, a Hook's Writer, a Direct) is held to the HookSet declarations as a client's is: a body that names
@@ -21,7 +21,7 @@ func TestAnEnginePatchNamingAHookSetFieldIsRefused(t *testing.T) {
 	rs := model.Link([]model.Resource{{Name: "job", Plural: "jobs", Fields: []model.Field{
 		{Name: "try", Type: model.Int, Optional: true, HookSet: true}, {Name: "undoing", Type: model.Bool, Optional: true, HookSet: true},
 		{Name: "note", Type: model.String, Optional: true}}}})
-	st := memstore.New(rs...)
+	st := testdb.NewStore(t, rs...)
 	seed := model.NewRecord(model.Record{"try": json.Number("1"), "undoing": false}, model.Stamp{})
 	id := seed["id"].(string)
 	if err := st.Do(t.Context(), func(tx model.Tx) error { return tx.Insert("job", seed) }); err != nil {
@@ -53,7 +53,7 @@ func TestAReplaceKeepsAGeneratedValue(t *testing.T) {
 		{Name: "qty", Type: model.Int}, {Name: "number", Type: model.String, Optional: true, Generated: true}}}
 	r.Hook = func(_ context.Context, _ model.Request, rec map[string]any) error { seen = rec["number"]; return nil }
 	rs := model.Link([]model.Resource{r})
-	st := memstore.New(rs...)
+	st := testdb.NewStore(t, rs...)
 	seed := model.NewRecord(model.Record{"qty": json.Number("1"), "number": "SO-1"}, model.Stamp{})
 	id := seed["id"].(string)
 	if err := st.Do(t.Context(), func(tx model.Tx) error { return tx.Insert("sale", seed) }); err != nil {

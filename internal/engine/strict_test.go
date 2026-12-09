@@ -10,8 +10,8 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0/internal/engine"
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // strictApp is a resource whose status is Strict: new, paid, shipped, cancelled, and "hold", a state a record may hold in the store
@@ -37,7 +37,7 @@ func newStrict(t *testing.T, mutate func(*model.Resource)) *strictApp {
 		mutate(&r)
 	}
 	a := &strictApp{t: t, r: model.Link([]model.Resource{r})[0]}
-	a.store = memstore.New(a.r)
+	a.store = testdb.NewStore(t, a.r)
 	a.r.Hook = func(_ context.Context, _ model.Request, rec map[string]any) error {
 		if a.hook != nil {
 			a.hook(rec)

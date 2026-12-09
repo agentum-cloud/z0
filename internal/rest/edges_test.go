@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 var (
@@ -26,7 +26,7 @@ var (
 
 func edgeServer(t *testing.T, opts ...Option) http.Handler {
 	t.Helper()
-	h, err := Handler(edgeSet, memstore.New(edgeSet...), opts...)
+	h, err := Handler(edgeSet, testdb.NewStore(t, edgeSet...), opts...)
 	if err != nil {
 		t.Fatal(err)
 	}

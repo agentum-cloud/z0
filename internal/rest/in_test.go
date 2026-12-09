@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 var (
@@ -28,7 +28,7 @@ var (
 // inFixture is a server with three teams and seven members, the first two teams holding all of them.
 func inFixture(t *testing.T) (h http.Handler, teams []string) {
 	t.Helper()
-	h, err := Handler(teamSet, memstore.New(teamSet...))
+	h, err := Handler(teamSet, testdb.NewStore(t, teamSet...))
 	if err != nil {
 		t.Fatal(err)
 	}

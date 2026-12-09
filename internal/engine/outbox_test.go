@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/agentum-cloud/z0/internal/engine"
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // no_message_without_write and write_has_message at the engine: a write the policy refuses leaves no message, one it allows
@@ -25,7 +25,7 @@ func TestOutboxOfAPolicy(t *testing.T) {
 			return model.Allow(), nil
 		}}
 	rs := model.Link([]model.Resource{note})
-	s := memstore.New(rs...)
+	s := testdb.NewStore(t, rs...)
 	at := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 	write := func(rs []model.Resource, actor string) (model.Record, error) {
 		ctx := model.WithActor(t.Context(), model.Actor{ID: actor})
@@ -96,7 +96,7 @@ func TestARefusedWriteLeavesNoMessageEvenWhenTheCallerCommits(t *testing.T) {
 			return model.Allow(model.CondEq("text", "ok")), nil
 		}}
 	rs := model.Link([]model.Resource{note})
-	s := memstore.New(rs...)
+	s := testdb.NewStore(t, rs...)
 	at := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 	rs, err := model.EnableOutbox(rs, []model.OutboxHandler{{Name: "h"}})
 	if err != nil {

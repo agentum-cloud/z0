@@ -46,10 +46,17 @@ func testMayImport(from, to string) bool {
 	return slices.Contains(testMay[""], to) || slices.Contains(testMay[from], to)
 }
 
-// leafMay says whether a non-test file of the package from may import the leaf to: the root package may import any; the test database
-// helper is the one package that opens the stores for tests; the test support of internal/decision/apptest may import the helper.
+// leafMay says whether a non-test file of the package from may import the leaf to: the root package may import any leaf but the test
+// database helper (the root reaches it from test files only, testMay); the helper opens postgres and migrate; the test support of
+// internal/decision/apptest may import the helper. So production code never imports internal/testdb.
 func leafMay(from, to string) bool {
-	return from == "." || from == "internal/testdb" || (to == "internal/testdb" && strings.HasPrefix(from, "internal/decision/apptest"))
+	switch {
+	case from == ".":
+		return to != "internal/testdb"
+	case from == "internal/testdb":
+		return to == "internal/postgres" || to == "internal/migrate"
+	}
+	return to == "internal/testdb" && strings.HasPrefix(from, "internal/decision/apptest")
 }
 
 // Rel is the directory of the package path inside the module mod: "." for the root package, and path itself when it is not of the module.

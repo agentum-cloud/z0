@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // call sends one request with the given headers.
@@ -242,7 +242,7 @@ func mergeHdr(a, b map[string]string) map[string]string {
 
 func TestTheHrefsFollowWhereTheServiceIs(t *testing.T) {
 	mk := func(opts ...Option) http.Handler {
-		h, err := Handler([]model.Resource{ticket}, memstore.New(ticket), opts...)
+		h, err := Handler([]model.Resource{ticket}, testdb.NewStore(t, ticket), opts...)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -316,7 +316,7 @@ func TestABatchStaysPlain(t *testing.T) {
 
 func twoResources(t *testing.T, opts ...Option) http.Handler {
 	t.Helper()
-	h, err := Handler([]model.Resource{ticket, order}, memstore.New(ticket, order), opts...)
+	h, err := Handler([]model.Resource{ticket, order}, testdb.NewStore(t, ticket, order), opts...)
 	if err != nil {
 		t.Fatal(err)
 	}

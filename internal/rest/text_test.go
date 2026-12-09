@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 var nfdKind = "cafe" + string(rune(0x301)) // "café" as e and an accent
@@ -26,7 +26,7 @@ var word = model.Resource{
 
 func wordServer(t *testing.T) http.Handler {
 	t.Helper()
-	h, err := Handler([]model.Resource{word}, memstore.New(word))
+	h, err := Handler([]model.Resource{word}, testdb.NewStore(t, word))
 	if err != nil {
 		t.Fatal(err)
 	}

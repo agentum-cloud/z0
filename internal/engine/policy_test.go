@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/agentum-cloud/z0/internal/engine"
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // The tests are named after the theorems of the law of policy. The app: docs that belong to a team, members that put a user
@@ -54,7 +54,7 @@ func newApp(t *testing.T, withPolicy bool) *app {
 	}
 	a.rs = model.Link([]model.Resource{doc, member, cmt, tag})
 	a.doc, a.member, a.cmt, a.tag = a.rs[0], a.rs[1], a.rs[2], a.rs[3]
-	a.store = memstore.New(a.rs...)
+	a.store = testdb.NewStore(t, a.rs...)
 	by := model.Stamp{}
 	seed := func(label string, r model.Resource, rec model.Record) {
 		rec = model.NewRecord(rec, by)
