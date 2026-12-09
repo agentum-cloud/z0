@@ -348,7 +348,7 @@ func (h resourceHandler) send(w http.ResponseWriter, req *http.Request, res resp
 		if code == http.StatusNoContent {
 			code = http.StatusOK
 		}
-	case code != http.StatusNoContent && !(replayed && res.rec == nil): // a replay cut to nothing (replayCheck) has no body
+	case code != http.StatusNoContent && (!replayed || res.rec != nil): // a replay cut to nothing (replayCheck) has no body
 		body = plainBody(shown)
 		if isRecord {
 			etag = etagOf(model.Version(res.rec), false)
