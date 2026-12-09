@@ -307,10 +307,10 @@ type Spare struct{ Schema }
 
 func (Spare) Fields() []Field { return []Field{String("name"), String("key").Secret().Optional()} }
 
-// Rigid holds a Secret with a minimum length.
-type Rigid struct{ Schema }
+// Strict holds a Secret with a minimum length.
+type Strict struct{ Schema }
 
-func (Rigid) Fields() []Field { return []Field{String("name"), String("pin").Secret().MinLen(8)} }
+func (Strict) Fields() []Field { return []Field{String("name"), String("pin").Secret().MinLen(8)} }
 
 // Hooked's hook sees the Secret, and a stored Secret that the hook leaves as it is is not checked again.
 type Cellar struct{ Schema }
@@ -367,7 +367,7 @@ func TestSecretPatchChecksOnlyWhatItSends(t *testing.T) {
 			}
 			return send(t, "PATCH", u+"/"+resource+"s/"+id, `{"name":"b"}`, "", "If-Match", `"1"`, "Content-Type", "application/merge-patch+json")
 		}
-		for resource, s := range map[string]Interface{"rigid": Rigid{}, "cellar": Cellar{}} { // Cellar has a hook, whose re-check must not undo it
+		for resource, s := range map[string]Interface{"strict": Strict{}, "cellar": Cellar{}} { // Cellar has a hook, whose re-check must not undo it
 			c1, b1 := answer(s, resource, "long-enough-secret")
 			c2, b2 := answer(s, resource, "x")
 			if c1 != 200 || c2 != c1 || strings.Contains(b1+b2, "pin") {
@@ -375,11 +375,11 @@ func TestSecretPatchChecksOnlyWhatItSends(t *testing.T) {
 			}
 		}
 		// a patch that sends the Secret is held to the limits
-		u, _ := app(Rigid{})
-		_, body := send(t, "POST", u+"/rigids", `{"name":"a","pin":"long-enough-secret"}`, "")
+		u, _ := app(Strict{})
+		_, body := send(t, "POST", u+"/stricts", `{"name":"a","pin":"long-enough-secret"}`, "")
 		var made struct{ ID string }
 		_ = json.Unmarshal([]byte(body), &made)
-		if c, b := send(t, "PATCH", u+"/rigids/"+made.ID, `{"pin":"x"}`, "", "If-Match", `"1"`, "Content-Type", "application/merge-patch+json"); c != 400 {
+		if c, b := send(t, "PATCH", u+"/stricts/"+made.ID, `{"pin":"x"}`, "", "If-Match", `"1"`, "Content-Type", "application/merge-patch+json"); c != 400 {
 			t.Errorf("a patch of a too short Secret: %d %s, want 400", c, b)
 		}
 	})

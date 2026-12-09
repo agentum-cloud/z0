@@ -27,7 +27,7 @@ func TestWithLoginMethods(t *testing.T) {
 	for name, bad := range map[string]string{"empty": "", "two words": "mfa otp", "a tab": "mfa\t", "long": strings.Repeat("a", 256)} {
 		var c config
 		WithLoginMethods(bad)(&c)
-		if _, err := c.check(nil); err == nil || !strings.Contains(err.Error(), "WithLoginMethods") {
+		if err := c.check(nil); err == nil || !strings.Contains(err.Error(), "WithLoginMethods") {
 			t.Errorf("%s: %v", name, err)
 		}
 		if len(c.decisions.LoginMethods) != 0 {
