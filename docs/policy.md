@@ -384,7 +384,7 @@ func (Grant) Edges() []z0.Edge {
 	return []z0.Edge{z0.To("doc", Doc{}).Immutable(), z0.To("parent", Grant{}).Optional().Immutable()}
 }
 
-// Actions: revoke ends a grant and, through the rows, every grant made from it.
+// Moves: revoke ends a grant and, through the rows, every grant made from it.
 func (Grant) Actions() []z0.Action {
 	return []z0.Action{z0.Act("revoke").Sets("status", "revoked").From("active")}
 }
