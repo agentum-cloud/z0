@@ -272,20 +272,26 @@ func TestTheServerAnswersTheCodesOfARowAndOnlyThose(t *testing.T) {
 		for _, row := range model.Catalogue(newPbWorld(t).resource(res)) {
 			for _, code := range candidates {
 				listed := slices.Contains(row.Errors, code)
-				w := newPbWorld(t)
-				var r *httptest.ResponseRecorder
-				if possible(res, row, code) {
-					r = w.probe(res, row, code)
-				}
-				if r == nil {
+				if !possible(res, row, code) {
 					if listed {
 						t.Errorf("%s.%s lists %s, and no request of it can make the server answer it", res, row.Name, code)
 					}
 					continue
 				}
-				if got := slices.Contains(answered(r), code); got != listed {
-					t.Errorf("%s.%s: the probe for %s answered %d %v, the row lists %v", res, row.Name, code, r.Code, answered(r), row.Errors)
-				}
+				// one subtest, so one database, for each probe: its pool and its database go when the subtest ends (some 500 of them
+				// kept to the end of one test overrun the connections of the server)
+				t.Run(res+"."+row.Name+"."+code, func(t *testing.T) {
+					r := newPbWorld(t).probe(res, row, code)
+					if r == nil {
+						if listed {
+							t.Errorf("%s.%s lists %s, and no request of it can make the server answer it", res, row.Name, code)
+						}
+						return
+					}
+					if got := slices.Contains(answered(r), code); got != listed {
+						t.Errorf("%s.%s: the probe for %s answered %d %v, the row lists %v", res, row.Name, code, r.Code, answered(r), row.Errors)
+					}
+				})
 			}
 		}
 	}
