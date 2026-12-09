@@ -129,6 +129,10 @@ func newDBAt(t *testing.T, tr pgx.QueryTracer, schemaFile, last string) *pgxpool
 	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { // registered first, so it runs last: after the pool is closed
+		_, _ = admin.Exec(ctx, "DROP DATABASE "+name+" WITH (FORCE)")
+		_ = admin.Close(ctx)
+	})
 	cfg, err := pgxpool.ParseConfig(adminURL())
 	if err != nil {
 		t.Fatal(err)
@@ -139,11 +143,7 @@ func newDBAt(t *testing.T, tr pgx.QueryTracer, schemaFile, last string) *pgxpool
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		pool.Close()
-		_, _ = admin.Exec(ctx, "DROP DATABASE "+name+" WITH (FORCE)")
-		_ = admin.Close(ctx)
-	})
+	t.Cleanup(pool.Close)
 	schema, err := os.ReadFile(schemaFile) // what "z0 ddl" prints for User and APIKey
 	if err != nil {
 		t.Fatal(err)
