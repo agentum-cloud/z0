@@ -13,25 +13,25 @@ it can charge a card.
 ```text
 z0.Enum("status").Values("new", "paid", "shipped", "cancelled").Default("new").Strict()
 
-func (Order) Moves() []z0.Move {
-	return []z0.Move{
-		z0.MoveTo("pay", "status", "paid").From("new"),
-		z0.MoveTo("ship", "status", "shipped").From("paid"),
-		z0.MoveTo("cancel", "status", "cancelled").From("new", "paid").Input("cancel_reason"),
-		z0.MoveAny("reopen", "status"),
+func (Order) Actions() []z0.Action {
+	return []z0.Action{
+		z0.Act("pay").Sets("status", "paid").From("new"),
+		z0.Act("ship").Sets("status", "shipped").From("paid"),
+		z0.Act("cancel").Sets("status", "cancelled").From("new", "paid").Input("cancel_reason"),
+		z0.Act("reopen").Sets("status"),
 	}
 }
 ```
 
 A record starts at `new` (a create with another status is a 400 `action_refused`). With `Strict()` the status changes only by a
-declared edge. A **move** is one such step: `MoveTo` names one target and the values it leaves from, `MoveAny` any edge. It is a
+declared edge. An **action** is one such step: `Sets` names one target and the values it leaves from, or with no target any edge. It is a
 route (`POST /orders/{id}/pay`), a control, a `/batch` operation and an MCP tool, and a plain PATCH that makes the same edge
-**is** that move. So a PATCH `{"status":"shipped"}` on a `new` order makes an edge only `reopen` declares (a `MoveAny` is every
-edge): the table's row for `reopen` decides, an admin gets 200 and a clerk 403. Without `reopen` no move has that edge, and the same PATCH
+**is** that action. So a PATCH `{"status":"shipped"}` on a `new` order makes an edge only `reopen` declares (a `Sets` with no target is every
+edge): the table's row for `reopen` decides, an admin gets 200 and a clerk 403. Without `reopen` no action has that edge, and the same PATCH
 is a 400 `action_refused`.
 
-To the table, a move is a write whose `$request.action` is `pay`: "a manager approves" is a row on that name. To the outbox it is
-`Event.Move`. To the scope check it is the scope `orders:pay`. See [schema.md](schema.md) "Moves", [policy.md](policy.md) "The
+To the table, an action is a write whose `$request.action` is `pay`: "a manager approves" is a row on that name. To the outbox it is
+`Event.Action`. To the scope check it is the scope `orders:pay`. See [schema.md](schema.md) "Moves", [policy.md](policy.md) "The
 move and the request id" and "Scopes".
 
 ## 2. Controls that show what you may do now
@@ -68,7 +68,7 @@ See [stability.md](stability.md) "The retry budget of a write", [README.md](../R
 
 Charging the card is not part of the write: if the program does it before the commit and the write rolls back, the customer
 paid for nothing. `z0.WithHandler(z0.Handler{Name: "charge", Func: h, Resources: []string{"order"}})` leaves one message in the transaction of each write and delivers it to `h` from
-the running app, again after a back-off if `h` fails, at least once. The `Event` holds ids, the `Op`, the move (`Move`) and the
+the running app, again after a back-off if `h` fails, at least once. The `Event` holds ids, the `Op`, the action (`Action`) and the
 version, not the record: `h` reads it through the app's own `api`.
 
 Give `WithHandler` several times and each handler gets each event; the message is done when all return nil, and when one fails
@@ -84,10 +84,10 @@ scope and the moves of the record they touch, as the same actor, and one refusal
 
 | I want | Use | Page |
 |---|---|---|
-| a status that changes only by steps I name | `Enum(...).Default(...).Strict()` and `Moves()` | [schema.md](schema.md) |
+| a status that changes only by steps I name | `Enum(...).Default(...).Strict()` and `Actions()` | [schema.md](schema.md) |
 | only a manager to approve, not the person who made the order | a row on `$request.action` and `created_by` | [policy.md](policy.md) |
 | a client to see only the steps it may take | nothing: `_controls` follow the table | [policy.md](policy.md) |
-| any state to be reachable by an admin | `MoveAny` and a row on its name | [schema.md](schema.md) |
+| any state to be reachable by an admin | an action with `Sets(field)` and no target, and a row on its name | [schema.md](schema.md) |
 | a public page with no login | `WithAnonymous()` and a row on `$request.anonymous` | [auth.md](auth.md) |
 | a token limited to one step | `Principal.CheckScopes`, scope `orders:pay` | [policy.md](policy.md) |
 | a retry of a lost request that never repeats | `Idempotency-Key` | [hypermedia.md](hypermedia.md) |

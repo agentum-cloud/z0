@@ -4,6 +4,10 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ## Unreleased
 
+### Breaking
+
+- Upgrading (Experimental, Changed; story 18.2r): the move is an action and the module is a handler. Go names: `z0.Move` is `z0.Action`; `z0.MoveTo(name, field, to)` is `z0.Act(name).Sets(field, to)` and `z0.MoveAny(name, field)` is `z0.Act(name).Sets(field)` (more than one `to` is refused at start); a schema's `Moves() []z0.Move` is `Actions() []z0.Action`; `Request.Move`, `Event.Move` and `Tx.Move` are `Request.Action`, `Event.Action` and `Tx.Action`; `Operation.MoveField` is `Operation.Sets`; `z0.WithModule(name, needs...)` and `z0.Module` are `z0.WithHandler(z0.Handler{Name, Needs})`, which now returns `(Handler, Option)`, and `z0.AsModule(m)` is `z0.AsHandler(h)`; a handler with no Func is a module's authority (it was refused as a nil Func): it has no outbox, no table and no runner, shares the one name space of the handlers, and is refused at start with a `Resources`, `Match`, `Runners`, `Lease` or `Attempts`; a Handler written as a literal has no registration, so `AsHandler` refuses it. `ScopeActions()` is removed: the scope `decisions:evaluate` comes from its read row. Wire names: the field code `move_refused` is `action_refused`, the Operation member and control member `move_field` is `sets`, and the `data.move` of an outbox event is `data.action`. Paths, operationIds, scope names, MCP tool names, the CloudEvents `type`, `$request.action` and the outbox column are unchanged.
+
 ### Added
 
 - `contrib/identity` `DELETE {Prefix}/sessions` (Experimental, [docs/identity.md](docs/identity.md)): ends every live session of the caller but the current one in one statement and answers `{"ended": n}`; it needs a login of the last 10 minutes (ASVS V7.5.2). `GET /sessions` lists a session once when a step-up gave its tokens other methods (it grouped by methods too), with the methods of its newest token; another method on `/sessions` now answers `Allow: GET, DELETE`.
