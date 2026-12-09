@@ -437,6 +437,22 @@ func TestTheContractValidatesBeforeItDropsAndNeverScansUnderAnExclusiveLock(t *t
 			t.Fatal(err)
 		}
 	}
+	// filled, the contract not finished: the column is nullable where it is declared required, a warning that does not stop the start
+	ds, err := migrate.Drift(context.Background(), a.live, a.keyed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var nullable bool
+	for _, d := range ds {
+		t.Logf("after the fill, before the end of the contract: %s %s %q: %s", d.Table, d.Name, d.Kind, d.Text)
+		nullable = nullable || d.Table == "lines" && d.Name == "firm_id" && d.Kind == migrate.ColumnNullable // bills has its NOT NULL added (NOT VALID, enforced from now on) by the statements that ran
+		if d.Kind.Blocking() {
+			t.Errorf("after the fill the start is blocked: %v", d)
+		}
+	}
+	if !nullable {
+		t.Errorf("after the fill and before the contract the check says nothing of the column that is still nullable: %v", ds)
+	}
 	more, _, err := runStmts(a.live, stmts[failed:])
 	if err != nil {
 		t.Fatalf("the contract does not go on once the rows have a value: %v", err)
@@ -459,7 +475,7 @@ func TestTheContractValidatesBeforeItDropsAndNeverScansUnderAnExclusiveLock(t *t
 	}
 	sameAsRealm(t, a.live, a.keyed)
 	sameAsFresh(t, a.live, a.keyed)
-	ds, err := migrate.Drift(ctx, a.live, a.keyed)
+	ds, err = migrate.Drift(ctx, a.live, a.keyed)
 	if err != nil {
 		t.Fatal(err)
 	}

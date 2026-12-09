@@ -605,25 +605,40 @@ declared; the start (exit 2) names what is missing.
   invoice and its lines in one transaction needs nothing deferred: the key is checked when each line is written, the invoice being
   there already.
 - **Adding it to a database that exists.** Replacing a plain key by a composite one is a change of the table, so `migrate diff`
-  writes it in the expand and contract order of every other change: the `UNIQUE (company_id, id)` of the parent is built first
-  (`CREATE UNIQUE INDEX CONCURRENTLY`, which must run outside a transaction as in section 5), then the child's
-  `ALTER TABLE` drops the plain key and adds the composite one in one statement, so there is no moment with no key. The unique is
-  dropped last when a later change removes it. The start check compares the columns of a key: a key that is missing, or that
-  covers other columns than declared, is a warning; a missing `UNIQUE (company_id, id)` stops the start even with
-  `Z0_SCHEMA_CHECK=warn`, as every missing unique index does.
+  writes it in the expand and contract order of every other change; see the next bullet for a table that holds rows. The
+  `UNIQUE (company_id, id)` of the parent is built first (`CREATE UNIQUE INDEX CONCURRENTLY`, which must run outside a transaction
+  as in section 5), then the child's composite key is added beside the plain one, and the plain one is dropped only in the contract.
+  The start check compares the columns of a key: a key that is missing, or that covers other columns than declared, is a warning; a
+  missing `UNIQUE (company_id, id)` stops the start even with `Z0_SCHEMA_CHECK=warn`, as every missing unique index does.
 - **Turning partitioning on in an app that holds rows.** The column is required, but the rows that exist have no value for it, and
-  `migrate diff` runs on a scratch database, so it cannot see them. It therefore writes the change in two files. (1) The first adds
-  the column **nullable and alone, before every key and index that names it** (`ALTER TABLE ... ADD COLUMN company_id uuid NULL`, then
-  the unique `(company_id, id)`, the keys and the indexes `CONCURRENTLY`); apply it. (2) Fill the column of every row that exists with
-  the id of the root record that owns it, with your own SQL (for a table that names its parent, from the parent; z0 cannot guess an
-  owner, and a command that fills tables from their parents is not part of z0 yet). (3) Run `migrate diff` again: the column is
-  nullable in the database and required in the declaration, so it writes `ALTER COLUMN company_id SET NOT NULL` as a file of its own;
-  PostgreSQL refuses it while a NULL remains. Until it is applied the start check stops the app, and for a partition column it says
-  what to do (`column ... is the partition column and holds nulls`); the new binary must not run while the old one still writes NULLs, so
-  stop the old one, fill the rows written meanwhile, apply the second file and start the new one. A table that is new, or an app with no
-  rows, gets both files and applies them one after the other. The app's own unique constraints begin with the column from the first
-  file; while it is NULL, PostgreSQL treats two such rows as different, so two rows that are equal on a unique value are told apart only
-  by the fill, and the second UPDATE of one company fails with a unique violation: fix the duplicate first.
+  `migrate diff` runs on a scratch database, so it cannot see them. It therefore writes the change in two files, an expand and a
+  contract, and neither holds a lock that blocks reads or writes for longer than an instant (both run outside a transaction, a
+  statement at a time: apply them with a tool that honours `-- atlas:txmode none`, and apply the first alone, with
+  `atlas migrate apply 1`, not both at once).
+  1. **The expand only adds.** The column **nullable and alone, before every key and index that names it**
+     (`ALTER TABLE ... ADD COLUMN company_id uuid NULL`), the unique `(company_id, id)` and the new indexes `CONCURRENTLY`, and the new
+     keys `NOT VALID` (checked for every row written from now on, not scanned for the rows that exist). A new key that has the name of
+     the old one is added as `<name>_new`. It drops nothing: the old unique and the old key stay, because the new ones skip every row
+     whose column is still NULL (a unique treats NULLs as distinct, a key is `MATCH SIMPLE`), so only the old ones go on refusing a
+     duplicate and a reference to a record that is not there, for the old binary that does not write the column yet.
+  2. **Fill** the column of every row that exists with the id of the root record that owns it, with your own SQL (a table that names its
+     parent, from the parent, parent first; z0 cannot guess an owner, and a command that fills tables from their parents is not part of
+     z0 yet). The new binary must not run while the old one still writes NULLs: stop the old one, fill the rows written meanwhile.
+  3. **The contract.** Run `migrate diff` again: the column is nullable in the database and required in the declaration, so it writes the
+     second file. Per table it adds the NOT NULL `NOT VALID` (an instant, no scan: `ADD CONSTRAINT <table>_<column>_not_null NOT NULL
+     <column> NOT VALID`) and validates it (`VALIDATE CONSTRAINT`: the scan runs under `SHARE UPDATE EXCLUSIVE`, reads and writes go on;
+     a plain `SET NOT NULL` would scan under `ACCESS EXCLUSIVE`), validates the new keys the same way, and only then drops the old key
+     (the new one takes its name) and the old unique indexes (`DROP INDEX CONCURRENTLY`). PostgreSQL refuses the validation while a NULL
+     remains and the file stops there; fill the rest and run the file again **from the statement that failed**, because a statement
+     that ran is not repeated by a second run (`ADD CONSTRAINT` of the same name fails).
+  What the start check says in each state: **before the fill**, while a NULL remains in the column, it stops the app (`column ... is the
+  partition column and holds nulls`, with what to do); `Z0_SCHEMA_CHECK=warn` lets the app start, and then every record whose column is
+  NULL belongs to no partition and is invisible to every principal, the owner of the tables included, on a get, a list, an aggregate and a
+  write, until it is filled. **After the fill and before the contract** nothing is blocked: the column is told as nullable where it is
+  declared required, and the old key, the old unique and the `_new` key as not declared or not as declared, all warnings. **After the
+  contract** it is silent. A table that is new, or an app with no rows, gets both files and applies them one after the other. The
+  app's own unique constraints begin with the column from the first file and the old ones stay until the contract, so two rows that are
+  equal on a unique value are refused as before; the fill can only fail on a unique violation if the old index is gone.
 - **The index that leads with the column.** A table of a partitioned resource needs an index whose first column is the partition
   column: `(company_id, created_at, id)` is made for you, and the unique `(company_id, id)` counts too. The start stops when a table
   has none (a read of one company would scan the whole table), naming the `CREATE INDEX CONCURRENTLY` to run; `Z0_SCHEMA_CHECK=warn`
