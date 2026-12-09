@@ -157,7 +157,7 @@ func TestAProviderAppWithNoRowForTheModuleDoesNotStart(t *testing.T) {
 		app.Close()
 		t.Fatal("the app started with no row for the module")
 	}
-	for _, want := range []string{`the module "z0_identity" has no row`, "oauth_grant", "delete"} {
+	for _, want := range []string{`the handler "z0_identity" has no row`, "oauth_grant", "delete"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the start error does not name %q: %v", want, err)
 		}
