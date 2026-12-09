@@ -50,7 +50,7 @@ func (r *recorder) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndDa
 
 // take returns the recorded statements in order and forgets them, without the transactions of the outbox runner (a background claim or
 // settle that runs on its own connection and falls between the statements of a request under load): a transaction, from its begin to the next
-// begin on the same connection, whose statements are all on "z0_outbox" or a bare begin, commit or rollback.
+// begin, commit or rollback on the same connection, whose statements are all on "z0_outbox" or a bare begin, commit or rollback.
 func (r *recorder) take() []string {
 	r.mu.Lock()
 	all := r.sql
@@ -74,10 +74,14 @@ func (r *recorder) take() []string {
 		delete(open, c)
 	}
 	for i, x := range all {
-		if isTxControl(x.sql) && strings.HasPrefix(strings.ToLower(x.sql), "begin") {
+		l := strings.ToLower(strings.TrimSpace(x.sql))
+		if strings.HasPrefix(l, "begin") { // the engine's own begin is one statement with its set_config: a pooled connection runs it next
 			flush(x.conn)
 		}
 		open[x.conn] = append(open[x.conn], i)
+		if l == "commit" || l == "rollback" {
+			flush(x.conn)
+		}
 	}
 	for c := range open {
 		flush(c)
