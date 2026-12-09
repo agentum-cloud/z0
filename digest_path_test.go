@@ -163,7 +163,7 @@ func TestAReplayOfACreateAndOfAnActivateIsMarkedAndHidesTheValue(t *testing.T) {
 		}
 		_ = store.View(t.Context(), func(tx model.Tx) error {
 			for _, k := range []string{"c1", "a1"} {
-				row, ok, err := tx.LoadKey("ann", k, time.Time{})
+				row, ok, err := tx.LoadKey("ann"+model.ViaSep, k, time.Time{}) // a key is kept under its actor and its Via
 				if !ok || err != nil || strings.Contains(string(row.Value), val) || strings.Contains(string(row.Value), model.DigestHex(val)) {
 					t.Errorf("the kept answer %s (found %v, %v) holds the value or the digest: %s", k, ok, err, row.Value)
 				}

@@ -84,7 +84,7 @@ func TestAKeptAnswerOfAnUnknownVersionIsRefusedOverHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := st.Do(t.Context(), func(tx model.Tx) error {
-		k, ok, err := tx.LoadKey("", "k1", time.Now().Add(-KeyTTL))
+		k, ok, err := tx.LoadKey(model.ViaSep, "k1", time.Now().Add(-KeyTTL))
 		if !ok || err != nil {
 			t.Fatalf("the key: %v %v", ok, err)
 		}

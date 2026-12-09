@@ -148,6 +148,8 @@ type response struct {
 	denied   engine.Denied  // the controls the rule denies now, as the probe found them
 	// requestID is the id of the request that made the answer: a replay answers with it, not with the id of the request that replays.
 	requestID string
+	// scopes are the scope names the write asked of the rule (model.ScopeNotes), kept with the answer: a replay is held to them.
+	scopes []string
 	// once is the value of a Digest field this request made: send adds it to the answer of this request and to no other (encodeKept and
 	// replay never hold it).
 	once map[string]string
@@ -173,6 +175,8 @@ type kept struct {
 	Body     json.RawMessage `json:"body"`
 	// RequestID is absent from an answer kept before it was added (an additive member: the version of the encoding stays 1).
 	RequestID string `json:"request_id,omitempty"`
+	// Scopes is likewise absent from an answer kept before it was added: the replay then asks the scope of its own row.
+	Scopes []string `json:"scopes,omitempty"`
 }
 
 // decodeKept reads what a KeyRecord holds back into the answer it was made from.
@@ -191,18 +195,22 @@ func decodeKept(value []byte) (response, error) {
 	if err := model.Unmarshal(k.Body, &rec); err != nil {
 		return response{}, err
 	}
-	return response{code: k.Status, location: k.Location, rec: rec, requestID: k.RequestID}, nil
+	return response{code: k.Status, location: k.Location, rec: rec, requestID: k.RequestID, scopes: k.Scopes}, nil
 }
 
-// replayable says whether the record of the kept answer res may be shown again (a plain-JSON delete shows none, so engine.ReplayDelete is asked instead): only when a GET of the kept record by the actor would be
-// answered now. The rule of the record's resource is asked once with the op get (once for each resource of a batch) and the
-// snapshot in res, not the record as it is now, is tested against the scope it gives; no row of the record is read (an Exists of
-// the scope asks for the rows that point at it), so a record that was deleted or moved since still replays what it answered. A *model.Refusal (a denial, a rule's error or panic, no rule while
-// another resource has one) is an error; false is a record outside the scope. In a batch every record is tested against the
-// resource of its own operation, and one refusal refuses the whole replay, without saying which item. With no policy nothing
-// is asked, so the answer is the one kept. A record that may be shown is masked in res as a get of it is now (engine.Mask): the
-// fields the get's mask hides on it are left out.
-func (h resourceHandler) replayable(ctx context.Context, tx model.Tx, res *response) (bool, error) {
+// replayCheck says whether the kept answer res may be sent again to the token and actor of this request, from the token and the kept
+// snapshot alone: it reads no row of the target and asks no rule of the write's operation (the write changed what that rule reads, so
+// a draft the write sent would refuse its own replay, and the client would write twice).
+//   - (a) The token holds every scope name the write asked of the rule (res.scopes; own, the scope of the row, for an answer kept
+//     before they were kept).
+//   - (b) Only when the answer shows a record (a plain delete's 204 shows none): the token holds read, and the snapshot in res, not
+//     the record as it is now, is tested against the scope of a get of its resource now (engine.ReplayScope, deleted records
+//     included for a deleted snapshot) and masked as that get masks it (engine.Mask). The rule is asked once for each resource.
+//
+// A *model.Refusal (a missing scope, a denial, a rule's error or panic, no rule while another resource has one) is an error; false
+// is a record outside the scope. In a batch every record is tested against the resource of its own operation, and one refusal
+// refuses the whole replay, without saying which item. With no policy nothing is asked, so the answer is the one kept.
+func (h resourceHandler) replayCheck(ctx context.Context, tx model.Tx, res *response, own []string, hyper bool) (bool, error) {
 	type item struct {
 		r   model.Resource
 		rec model.Record
@@ -210,7 +218,9 @@ func (h resourceHandler) replayable(ctx context.Context, tx model.Tx, res *respo
 	}
 	var items []item
 	if h.batched == nil {
-		items = []item{{h.r, res.rec, func(rec model.Record) { res.rec = rec }}}
+		if res.code != http.StatusNoContent || hyper {
+			items = []item{{h.r, res.rec, func(rec model.Record) { res.rec = rec }}}
+		}
 	} else {
 		results, _ := res.rec["results"].([]any)
 		if len(results) != len(h.batched) {
@@ -223,20 +233,36 @@ func (h resourceHandler) replayable(ctx context.Context, tx model.Tx, res *respo
 			}
 		}
 	}
+	names := res.scopes
+	if len(names) == 0 {
+		names = own
+	}
+	shown := make([]model.Resource, len(items))
+	for i, it := range items {
+		shown[i] = it.r
+	}
+	if err := engine.ReplayCheck(ctx, h.r, names, shown); err != nil {
+		return false, err
+	}
 	type asked struct {
 		fs    []model.Where
 		shown map[string]model.Cond
 	}
-	scopes := map[string]asked{}
+	type key struct {
+		resource string
+		deleted  bool
+	}
+	scopes := map[key]asked{}
 	visible := true
 	for _, it := range items {
-		a, done := scopes[it.r.Name]
+		k := key{it.r.Name, !model.IsLive(it.rec)}
+		a, done := scopes[k]
 		if !done {
 			var err error
-			if a.fs, a.shown, err = engine.ReplayScope(ctx, tx, it.r); err != nil {
+			if a.fs, a.shown, err = engine.ReplayScope(ctx, tx, it.r, k.deleted); err != nil {
 				return false, err
 			}
-			scopes[it.r.Name] = a
+			scopes[k] = a
 		}
 		in, err := model.Matches(tx, a.fs, it.rec)
 		if err != nil {
@@ -254,7 +280,7 @@ func (h resourceHandler) replayable(ctx context.Context, tx model.Tx, res *respo
 
 // encodeKept is the Value of the KeyRecord that keeps res.
 func encodeKept(res response) []byte {
-	b, _ := json.Marshal(kept{V: keptVersion, Status: res.code, Location: res.location, Body: plainBody(res.rec), RequestID: res.requestID}) // plainBody ends in a newline, which Marshal compacts
+	b, _ := json.Marshal(kept{V: keptVersion, Status: res.code, Location: res.location, Body: plainBody(res.rec), RequestID: res.requestID, Scopes: res.scopes}) // plainBody ends in a newline, which Marshal compacts
 	return b
 }
 

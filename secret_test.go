@@ -162,7 +162,7 @@ func TestSecretNeverLeaves(t *testing.T) {
 		code, body = send(t, "POST", u+"/lockers", `{"name":"a","pin":"`+pin+`","totp":"`+totp+`"}`, "", "Idempotency-Key", "k1")
 		clean("POST replayed", code, body, 201)
 		_ = store.View(t.Context(), func(tx model.Tx) error {
-			k, ok, err := tx.LoadKey("", "k1", time.Time{})
+			k, ok, err := tx.LoadKey(model.ViaSep, "k1", time.Time{})
 			if !ok || strings.Contains(string(k.Value), pin) || strings.Contains(string(k.Value), totp) {
 				t.Errorf("the kept answer (found %v) holds the secret: %s", ok, k.Value)
 			}

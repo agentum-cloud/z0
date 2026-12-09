@@ -118,7 +118,7 @@ func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFiel
 func fileOffered(op operation, rec model.Record) bool {
 	meta, _ := rec[op.Field].(map[string]any)
 	ct, _ := meta["content_type"].(string)
-	return op.Result == model.ResultFile && meta != nil && (!strings.HasPrefix(op.Name, "open_") || slices.Contains(raster, ct))
+	return op.Result == model.ResultFile && meta != nil && (!op.Inline || slices.Contains(raster, ct))
 }
 
 // controlName is the name of an operation's control: the row's own, but the list is a search.

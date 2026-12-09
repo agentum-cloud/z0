@@ -321,8 +321,8 @@ func (h resourceHandler) run(op operation) http.HandlerFunc {
 		if _, digest := h.r.DigestField(); digest && (op.Op == model.OpCreate || op.Name == model.ActivateMove) { // the one row that may show the value of a Digest field, once
 			req = req.WithContext(model.WithHolder(req.Context(), new(model.Holder)))
 		}
-		h.write(w, req, op, payload, shown, func(tx model.Tx) (model.Record, bool, error) {
-			return op.run(req.Context(), tx, h.r, h.id(req), body, by, cond)
+		h.write(w, req, op, payload, shown, func(ctx context.Context, tx model.Tx) (model.Record, bool, error) {
+			return op.run(ctx, tx, h.r, h.id(req), body, by, cond)
 		})
 	}
 }
@@ -378,21 +378,27 @@ func (h resourceHandler) route(op operation) (http.HandlerFunc, error) {
 // With an Idempotency-Key, the key and the answer are read and kept in the same
 // transaction as the change (see idem.go): a request whose key has an answer gets
 // that answer and changes nothing.
-func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, op operation, payload, shown any, do func(tx model.Tx) (model.Record, bool, error)) {
+func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, op operation, payload, shown any, do func(ctx context.Context, tx model.Tx) (model.Record, bool, error)) {
 	key, ok := idemKey(w, req, op.Idempotent)
 	if !ok {
 		return
 	}
 	st := stampOf(req) // the instant of the request: a rerun after 40001 has the same window and the same At
-	by, since := st.By, st.At.Add(-KeyTTL)
-	owner := keyOwner(model.InternalFrom(req.Context()), by)
+	since := st.At.Add(-KeyTTL)
+	owner, old := keyOwners(model.InternalFrom(req.Context()), st.By, st.Via)
 	fp := fingerprint(req, shown)
+	notes := new(model.ScopeNotes) // the scopes the write asks of the rule, kept with its answer
+	ctx := model.WithScopeNotes(req.Context(), notes)
 	var res response
 	var found, replayed bool
-	err := h.store.Do(req.Context(), func(tx model.Tx) error {
+	err := h.store.Do(ctx, func(tx model.Tx) error {
 		found, replayed = false, false
 		if key != "" {
 			k, kept, err := tx.LoadKey(owner, key, since)
+			if err == nil && !kept && old != "" { // a key kept before the owner had its Via: the actor's alone, while it is fresh
+				k, kept, err = tx.LoadKey(old, key, since)
+				kept = kept && k.At.After(since)
+			}
 			if err != nil {
 				return err
 			}
@@ -405,10 +411,7 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, op oper
 					return fmt.Errorf("z0: the answer kept under the key cannot be read: %w", err)
 				}
 				found, replayed = true, true
-				if res.code == http.StatusNoContent && !wantsHyper(req) {
-					return engine.ReplayDelete(req.Context(), h.r) // the answer shows no record: the rule is not asked (see send), the token's scope is
-				}
-				if visible, err := h.replayable(req.Context(), tx, &res); err != nil || !visible {
+				if visible, err := h.replayCheck(ctx, tx, &res, h.ownScopes(op, res), wantsHyper(req)); err != nil || !visible {
 					found = false // not found, as a GET of an absent id; a refusal is err; the key stays either way
 					return err
 				}
@@ -422,12 +425,14 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, op oper
 				return err
 			}
 		}
-		rec, ok, err := do(tx)
+		notes.Reset() // each attempt of a retried write starts with no names
+		rec, ok, err := do(ctx, tx)
 		if err != nil || !ok {
 			return err
 		}
 		found = true
 		res = h.respond(req, op.Success, rec)
+		res.scopes = notes.Names()
 		res.once = model.HolderFrom(req.Context()).Values() // the value of this attempt, for the answer of this request alone: encodeKept never reads it
 		if key != "" {
 			return tx.SaveKey(model.KeyRecord{Actor: owner, Key: key, Fingerprint: fp, Value: encodeKept(res), At: st.At}, since)
@@ -659,15 +664,42 @@ func visitorMay(w http.ResponseWriter, req *http.Request, reads map[string]bool)
 	return true
 }
 
-// keyOwner is the owner a key is kept under: the actor for a client, and for the engine's own write through the api of handler a name that no
-// client can have, the one with no actor included. An actor is any text (an authenticator may give one that starts with \x1f), so an actor that
-// starts with the separator is escaped by a prefix of its own: the two sets cannot meet, and no actor is refused.
-func keyOwner(handler, by string) string {
+// keyOwners are the owners a key is kept under: owner, where it is kept and looked up first, and old, the form of a key kept before the
+// owner had its Via, which is only looked up (while it is fresh), "" for none. A client is its actor and its Via, so an agent and the
+// person it acts for do not share a key (the ViaSep is in no actor, so no owner of the new form is one of the old). The engine's own write
+// through the api of handler is a name that no client can have, the one with no actor included, and keeps its form. An actor is any text
+// (an authenticator may give one that starts with \x1f), so an actor that starts with the separator is escaped by a prefix of its own:
+// the two sets cannot meet, and no actor is refused.
+// ponytail: drop old (and its lookup in write) one KeyTTL after this ships.
+func keyOwners(handler, by, via string) (owner, old string) {
 	switch {
 	case handler != "":
-		return "\x1fz0:internal:" + handler + ":" + by
+		return "\x1fz0:internal:" + handler + ":" + by, ""
 	case strings.HasPrefix(by, "\x1f"):
-		return "\x1fz0:client:" + by
+		old = "\x1fz0:client:" + by
+	default:
+		old = by
 	}
-	return by
+	return old + model.ViaSep + via, old
+}
+
+// ownScopes are the scope names of the row that wrote res, for an answer kept without its own (see kept.Scopes): the row's, and in a batch
+// the row of each of its results.
+func (h resourceHandler) ownScopes(op operation, res response) []string {
+	if h.batched == nil {
+		return []string{op.Scope}
+	}
+	var out []string
+	results, _ := res.rec["results"].([]any)
+	for i, v := range results {
+		m, _ := v.(map[string]any)
+		if i < len(h.batched) {
+			for _, row := range operations(h.batched[i]) {
+				if row.Name == m["op"] {
+					out = append(out, row.Scope)
+				}
+			}
+		}
+	}
+	return out
 }

@@ -210,7 +210,7 @@ func TestAKeptAnswerOfALaterVersionRefusesTheRequestAndWritesNothing(t *testing.
 	var kr model.KeyRecord
 	ctx := context.Background()
 	if err := store.Do(ctx, func(tx model.Tx) (err error) {
-		kr, _, err = tx.LoadKey("", "k", time.Now().Add(-time.Hour))
+		kr, _, err = tx.LoadKey(model.ViaSep, "k", time.Now().Add(-time.Hour))
 		return
 	}); err != nil || !strings.Contains(string(kr.Value), `"v":1`) {
 		t.Fatalf("%v %s", err, kr.Value)

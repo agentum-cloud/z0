@@ -158,6 +158,7 @@ type Operation struct {
 	Move       *Move   // the move this row is, nil for any other
 	Read       *ReadOp // the read-only operation this row is, nil for any other
 	Field      string  // for an upload: the File field it is for
+	Inline     bool    // for the read of a File field: the open, which shows the bytes inline (and only a raster), not the download
 
 	Effect Effect   // what it does to the world: read, write, high_impact (a move that carries HighImpact) or external (reserved)
 	From   []string // for a move: the values of its field it can start from (empty for a move from any value)
@@ -377,7 +378,7 @@ func uploadRow(r Resource, f Field) Operation {
 func fileReadRow(r Resource, f Field, kind string) Operation {
 	row := Operation{
 		Name: kind + "_" + f.Name, ID: kind + "_" + r.Name + "_" + f.Name, Method: "GET", Path: "/{id}/" + f.Name + "/" + kind, On: OnRecord,
-		Summary: kind + " the file of the field " + f.Name, Op: OpGet, Needs: StateLive, Result: ResultFile, Success: 200, SuccessMsg: "the bytes of the file", Field: f.Name,
+		Summary: kind + " the file of the field " + f.Name, Op: OpGet, Needs: StateLive, Result: ResultFile, Success: 200, SuccessMsg: "the bytes of the file", Field: f.Name, Inline: kind == "open",
 		Outcomes: []Outcome{{404, TextNotFound, Always, "not_found"}},
 	}
 	if kind == "open" {

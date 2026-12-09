@@ -23,7 +23,7 @@ func AllowedIn(ctx context.Context, tx model.Tx, peers map[string]model.Resource
 // nothing else (no rule text, no row); an error of the database is returned as it is, for the transaction to run again. It never executes anything.
 // A resource with no rule, one that is not there and a rule that cannot answer all refuse.
 func allowed(ctx context.Context, rd *reader, peers map[string]model.Resource, req model.Request) error {
-	ctx = withoutChain(ctx)
+	ctx = model.WithScopeNotes(withoutChain(ctx), nil) // the question is no part of the write it was asked in
 	r, ok := peers[req.Resource]
 	if !ok || r.Policy == nil || !shaped(req) {
 		return &model.Refusal{Resource: req.Resource}

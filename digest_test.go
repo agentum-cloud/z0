@@ -177,7 +177,7 @@ func TestAReplayOfADigestCreateNeverHoldsTheValue(t *testing.T) {
 		}
 		digest := model.DigestHex(val)
 		_ = store.View(t.Context(), func(tx model.Tx) error {
-			k, ok, err := tx.LoadKey("ann", "k1", time.Time{})
+			k, ok, err := tx.LoadKey("ann"+model.ViaSep, "k1", time.Time{})
 			if !ok || err != nil || strings.Contains(string(k.Value), val) || strings.Contains(string(k.Value), digest) {
 				t.Errorf("the kept answer (found %v, %v) holds the value or the digest: %s", ok, err, k.Value)
 			}

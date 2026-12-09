@@ -40,7 +40,7 @@ func storedKey(t *testing.T, store model.Store, key string) model.KeyRecord {
 	var kr model.KeyRecord
 	var found bool
 	if err := store.Do(context.Background(), func(tx model.Tx) (err error) {
-		kr, found, err = tx.LoadKey("", key, time.Now().Add(-time.Hour))
+		kr, found, err = tx.LoadKey(model.ViaSep, key, time.Now().Add(-time.Hour))
 		return
 	}); err != nil || !found {
 		t.Fatalf("key %q: found %v, %v", key, found, err)

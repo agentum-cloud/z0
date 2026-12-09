@@ -76,6 +76,7 @@ func scopeWith(ctx context.Context, rd *reader, r model.Resource, reqs ...model.
 		cause error
 		fs    []model.Where
 	)
+	model.NoteScopes(ctx, r, reqs...)
 	// lacking keeps the scopes of err and says whether it was a refusal that names some
 	lacking := func(err error) bool {
 		ref, ok := errors.AsType[*model.Refusal](err)
@@ -385,18 +386,33 @@ func listSize(recs []model.Record) (n int) {
 }
 
 // ReplayScope is the scope a kept answer of r is tested with before it is sent again: the one a Get of r is answered with,
-// asked once (op get, deleted records not included, no Old or New), and the field mask of that get, which the replayed record is
-// masked with (Mask). No rule is asked, and nothing read, when the app has no policy. A *model.Refusal is a denial, an error of the
-// rule, or no rule while another resource has one.
-func ReplayScope(ctx context.Context, tx model.Tx, r model.Resource) ([]model.Where, map[string]model.Cond, error) {
-	return scopeMask(ctx, tx, r, request(ctx, r, model.OpGet))
+// asked once (op get, no Old or New; deleted records included when the kept record is a deleted one), and the field mask of that
+// get, which the replayed record is masked with (Mask). No rule is asked, and nothing read, when the app has no policy. A
+// *model.Refusal is a denial, an error of the rule, or no rule while another resource has one.
+func ReplayScope(ctx context.Context, tx model.Tx, r model.Resource, deleted bool) ([]model.Where, map[string]model.Cond, error) {
+	req := request(ctx, r, model.OpGet)
+	req.IncludeDeleted = deleted
+	return scopeMask(ctx, tx, r, req)
 }
 
-// ReplayDelete is what a kept answer of a delete that shows no record is tested with: the scope of the token for the delete, as
-// [checkToken] asks it, with no rule asked and nothing read. A token that lacks it is a *model.Refusal.
-func ReplayDelete(ctx context.Context, r model.Resource) error {
-	_, err := checkToken(ctx, r, request(ctx, r, model.OpDelete), nil)
-	return err
+// ReplayCheck is the check of the token of a replay of a kept answer: it must hold every scope name the write asked of the rule (the
+// names kept with the answer) and the read of each resource of the records the answer shows. It reads nothing and asks no rule. One
+// *model.Refusal names every scope the token lacks. A token that is not checked passes, as it does for a write.
+func ReplayCheck(ctx context.Context, r model.Resource, names []string, shown []model.Resource) error {
+	held, ok := model.ScopeCheckFrom(ctx)
+	if !ok {
+		return nil
+	}
+	names = slices.Clone(names)
+	for _, s := range shown {
+		names = append(names, s.Plural+":read")
+	}
+	need := slices.DeleteFunc(slices.Clone(names), func(n string) bool { return slices.Contains(held, n) })
+	if len(need) == 0 {
+		return nil
+	}
+	// a union that cannot be sent as a challenge (see scopeWith) is a plain refusal
+	return &model.Refusal{Resource: r.Name, Scopes: model.ScopesOf(&model.ScopeError{Scopes: need})}
 }
 
 // canGet is what check A asks of a target: the filters of the get scope of the target's resource t, and whether t has one.
