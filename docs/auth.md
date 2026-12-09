@@ -13,7 +13,7 @@ z0.Run(schema.All, z0.WithAuth("https://api.example.com", verify, "https://idp.e
 ## The pipeline
 
 It runs inside the `Host` and `Origin` check and the 30 second deadline, before every `WithMiddleware` function of the API (which sees the
-`Principal`; one that calls `WithActor` again replaces the actor, which is its own choice).
+`Principal`; one that calls `WithActor` again replaces the actor, and the token goes with it, which is its own choice).
 
 - Public, with no verifier call and no `Authorization` header passed on (a token sent there is ignored): the paths `/healthz`,
   `/_explorer` (the page only: what it fetches, `/openapi.json` and the API, needs the token) and the metadata documents

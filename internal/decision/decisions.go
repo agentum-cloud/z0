@@ -98,7 +98,7 @@ func (j *Judge) spec() versionlife.Spec {
 // mayCreate asks the rules whether the caller may create rec, for a Hook to call before it reads: a no is model.ErrAsRule, which core
 // answers as the rule does, so the hook tells a caller with no right nothing about other records.
 func (j *Judge) mayCreate(ctx context.Context, req model.Request, rec map[string]any) error {
-	return versionlife.MayCreate(ctx, j.allowed, req, rec)
+	return versionlife.MayCreate(ctx, j.core, req, rec)
 }
 
 // checkVersionTable checks the table of the version rec against the resources of the app, as the table of its decision parent.

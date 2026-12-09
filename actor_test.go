@@ -90,8 +90,24 @@ func TestWithActorReplacesThePrincipal(t *testing.T) {
 	}
 }
 
-// The api of a handler runs a kept context's WithActor with no token of that request: a token that lacks mod_internals:create does not
-// refuse it (the rows judge it, as the doc of handlerAPI says).
+// WithPrincipal on a kept context of a token that checks its scopes runs as the new principal: its CheckScopes decide, not the old token's
+// (on the base the old check survived and refused with 403).
+func TestWithPrincipalOnAScopedContextJudgesAsP(t *testing.T) {
+	a, _ := modApp(t)
+	ctx := authConfig{}.into(a.Context(t.Context()), Principal{Actor: "dee", Scopes: []string{"nothing:read"}, CheckScopes: true})
+	req := httptest.NewRequestWithContext(WithPrincipal(ctx, Principal{Actor: "pat"}), http.MethodPost, "/mod_internals", strings.NewReader(`{"body":"h"}`))
+	req.Host = "localhost"
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	handlerAPI(a.h, "other").ServeHTTP(w, req)
+	if w.Code != http.StatusCreated {
+		t.Errorf("the handler's write as pat: %d %s, want 201", w.Code, w.Body)
+	}
+}
+
+// WithActor on a kept context of a token (Q1) leaves the api of a handler with no token of that request: a token that lacks
+// mod_internals:create does not refuse it (the rows judge it, as the doc of handlerAPI says). The same assignment of handlerAPI for a
+// context that was not given WithActor is held by the test at internal_handlers_test.go:390.
 func TestHandlerAPIActorHasNoToken(t *testing.T) {
 	a, _ := modApp(t)
 	ctx := authConfig{}.into(a.Context(t.Context()), Principal{Actor: "ann", Scopes: []string{"mod_internals:read"}, CheckScopes: true})
