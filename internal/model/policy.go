@@ -939,19 +939,24 @@ func WriterFrom(ctx context.Context) Writer {
 	return noWriter{}
 }
 
-type stepKey struct{}
+type (
+	stepKey      struct{}
+	stepQueueKey struct{}
+)
 
-// stepper is the Writer of the engine: it queues a patch marked as a step of the write it is queued by.
-type stepper interface {
-	Step(resource, id string, patch map[string]any) error
+// WithStepQueue returns a context that carries queue, the engine's way to queue a patch marked as a step of the write whose Hook is called
+// (nil: none, as in a question). The function sits under a key of an unexported type and on no value an app Hook holds, so only
+// [QueueStep] reaches it: no method of the Writer, and no type assertion on it, makes a step.
+func WithStepQueue(ctx context.Context, queue func(resource, id string, patch map[string]any) error) context.Context {
+	return context.WithValue(ctx, stepQueueKey{}, queue)
 }
 
 // QueueStep queues a patch of a record as a step of the write whose Hook calls it (the pointer of an activation, the cancel of a wait of
 // a stopped run): the engine marks the request of the step (IsStep), so the table and the hook of its resource tell it from any write an app
 // Hook asks for. It is core's alone: z0.Writer has no such method, and no header, token or app code can make the mark.
 func QueueStep(ctx context.Context, resource, id string, patch map[string]any) error {
-	if s, ok := WriterFrom(ctx).(stepper); ok {
-		return s.Step(resource, id, patch)
+	if q, _ := ctx.Value(stepQueueKey{}).(func(string, string, map[string]any) error); q != nil {
+		return q(resource, id, patch)
 	}
 	return ErrNoWriter
 }

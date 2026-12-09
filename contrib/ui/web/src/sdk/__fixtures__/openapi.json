@@ -935,7 +935,7 @@
             "type": "integer"
           },
           "warnings": {
-            "description": "What the save says of the table it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by the module on create, never by a client.",
+            "description": "What the save says of the table it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client.",
             "readOnly": true,
             "x-z0-kind": "json"
           }
@@ -1025,7 +1025,7 @@
             "type": "integer"
           },
           "warnings": {
-            "description": "What the save says of the table it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by the module on create, never by a client.",
+            "description": "What the save says of the table it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client.",
             "readOnly": true,
             "x-z0-kind": "json"
           }
@@ -1074,7 +1074,7 @@
             "x-z0-kind": "json"
           },
           "warnings": {
-            "description": "What the save says of the table it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by the module on create, never by a client.",
+            "description": "What the save says of the table it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client.",
             "readOnly": true,
             "x-z0-kind": "json"
           }
@@ -1157,7 +1157,7 @@
             "type": "integer"
           },
           "warnings": {
-            "description": "What the save says of the table it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by the module on create, never by a client.",
+            "description": "What the save says of the table it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client.",
             "readOnly": true,
             "x-z0-kind": "json"
           }
@@ -1539,13 +1539,13 @@
             "type": "boolean"
           },
           "paused_at": {
-            "description": "The database time of the pause; empty when the run is not paused. Set by the module on create, never by a client.",
+            "description": "The database time of the pause; empty when the run is not paused. Set by z0 or the module, never by a client.",
             "format": "date-time",
             "readOnly": true,
             "type": "string"
           },
           "plan": {
-            "description": "The stepIds the compensation undoes, in the order it undoes them; written by the engine with planned. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by the module on create, never by a client.",
+            "description": "The stepIds the compensation undoes, in the order it undoes them; written by the engine with planned. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client.",
             "readOnly": true,
             "x-z0-kind": "json"
           },
@@ -1588,7 +1588,7 @@
           },
           "try": {
             "default": 1,
-            "description": "The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move. Set by the module on create, never by a client.",
+            "description": "The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move. Set by z0 or the module, never by a client.",
             "format": "int64",
             "maximum": 9007199254740991,
             "minimum": 1,
@@ -1597,7 +1597,7 @@
           },
           "undoing": {
             "default": false,
-            "description": "True once the compensate move was made: a run that began to compensate never goes forward again; written by the move. Set by the module on create, never by a client.",
+            "description": "True once the compensate move was made: a run that began to compensate never goes forward again; written by the move. Set by z0 or the module, never by a client.",
             "readOnly": true,
             "type": "boolean"
           },
@@ -1691,13 +1691,13 @@
             "type": "boolean"
           },
           "paused_at": {
-            "description": "The database time of the pause; empty when the run is not paused. Set by the module on create, never by a client.",
+            "description": "The database time of the pause; empty when the run is not paused. Set by z0 or the module, never by a client.",
             "format": "date-time",
             "readOnly": true,
             "type": "string"
           },
           "plan": {
-            "description": "The stepIds the compensation undoes, in the order it undoes them; written by the engine with planned. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by the module on create, never by a client.",
+            "description": "The stepIds the compensation undoes, in the order it undoes them; written by the engine with planned. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client.",
             "readOnly": true,
             "x-z0-kind": "json"
           },
@@ -1740,7 +1740,7 @@
           },
           "try": {
             "default": 1,
-            "description": "The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move. Set by the module on create, never by a client.",
+            "description": "The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move. Set by z0 or the module, never by a client.",
             "format": "int64",
             "maximum": 9007199254740991,
             "minimum": 1,
@@ -1749,7 +1749,7 @@
           },
           "undoing": {
             "default": false,
-            "description": "True once the compensate move was made: a run that began to compensate never goes forward again; written by the move. Set by the module on create, never by a client.",
+            "description": "True once the compensate move was made: a run that began to compensate never goes forward again; written by the move. Set by z0 or the module, never by a client.",
             "readOnly": true,
             "type": "boolean"
           },
@@ -1819,7 +1819,7 @@
             ]
           },
           "paused_at": {
-            "description": "The database time of the pause; empty when the run is not paused. Set by the module on create, never by a client.",
+            "description": "The database time of the pause; empty when the run is not paused. Set by z0 or the module, never by a client.",
             "format": "date-time",
             "readOnly": true,
             "type": [
@@ -1828,7 +1828,7 @@
             ]
           },
           "plan": {
-            "description": "The stepIds the compensation undoes, in the order it undoes them; written by the engine with planned. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by the module on create, never by a client.",
+            "description": "The stepIds the compensation undoes, in the order it undoes them; written by the engine with planned. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client.",
             "readOnly": true,
             "x-z0-kind": "json"
           },
@@ -1884,7 +1884,7 @@
             ]
           },
           "try": {
-            "description": "The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move. Set by the module on create, never by a client.",
+            "description": "The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move. Set by z0 or the module, never by a client.",
             "format": "int64",
             "maximum": 9007199254740991,
             "minimum": 1,
@@ -1895,7 +1895,7 @@
             ]
           },
           "undoing": {
-            "description": "True once the compensate move was made: a run that began to compensate never goes forward again; written by the move. Set by the module on create, never by a client.",
+            "description": "True once the compensate move was made: a run that began to compensate never goes forward again; written by the move. Set by z0 or the module, never by a client.",
             "readOnly": true,
             "type": [
               "boolean",
@@ -1969,13 +1969,13 @@
             "type": "boolean"
           },
           "paused_at": {
-            "description": "The database time of the pause; empty when the run is not paused. Set by the module on create, never by a client.",
+            "description": "The database time of the pause; empty when the run is not paused. Set by z0 or the module, never by a client.",
             "format": "date-time",
             "readOnly": true,
             "type": "string"
           },
           "plan": {
-            "description": "The stepIds the compensation undoes, in the order it undoes them; written by the engine with planned. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by the module on create, never by a client.",
+            "description": "The stepIds the compensation undoes, in the order it undoes them; written by the engine with planned. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client.",
             "readOnly": true,
             "x-z0-kind": "json"
           },
@@ -2018,7 +2018,7 @@
           },
           "try": {
             "default": 1,
-            "description": "The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move. Set by the module on create, never by a client.",
+            "description": "The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move. Set by z0 or the module, never by a client.",
             "format": "int64",
             "maximum": 9007199254740991,
             "minimum": 1,
@@ -2027,7 +2027,7 @@
           },
           "undoing": {
             "default": false,
-            "description": "True once the compensate move was made: a run that began to compensate never goes forward again; written by the move. Set by the module on create, never by a client.",
+            "description": "True once the compensate move was made: a run that began to compensate never goes forward again; written by the move. Set by z0 or the module, never by a client.",
             "readOnly": true,
             "type": "boolean"
           },
@@ -2391,7 +2391,7 @@
         "additionalProperties": false,
         "properties": {
           "activated_at": {
-            "description": "The instant of the latest activation; stamped by the activation, never written by a client. No due instant before it makes a run of the version. Set by the module on create, never by a client.",
+            "description": "The instant of the latest activation; stamped by the activation, never written by a client. No due instant before it makes a run of the version. Set by z0 or the module, never by a client.",
             "format": "date-time",
             "readOnly": true,
             "type": "string"
@@ -2448,7 +2448,7 @@
             "x-z0-strict": true
           },
           "trigger_type": {
-            "description": "The operation event the definition is triggered by, \u003cresource\u003e.\u003cop|move\u003e; written by the save, never by a client. Set by the module on create, never by a client.",
+            "description": "The operation event the definition is triggered by, \u003cresource\u003e.\u003cop|move\u003e; written by the save, never by a client. Set by z0 or the module, never by a client.",
             "maxLength": 100,
             "readOnly": true,
             "type": "string"
@@ -2482,7 +2482,7 @@
         "additionalProperties": false,
         "properties": {
           "activated_at": {
-            "description": "The instant of the latest activation; stamped by the activation, never written by a client. No due instant before it makes a run of the version. Set by the module on create, never by a client.",
+            "description": "The instant of the latest activation; stamped by the activation, never written by a client. No due instant before it makes a run of the version. Set by z0 or the module, never by a client.",
             "format": "date-time",
             "readOnly": true,
             "type": "string"
@@ -2540,7 +2540,7 @@
             "x-z0-strict": true
           },
           "trigger_type": {
-            "description": "The operation event the definition is triggered by, \u003cresource\u003e.\u003cop|move\u003e; written by the save, never by a client. Set by the module on create, never by a client.",
+            "description": "The operation event the definition is triggered by, \u003cresource\u003e.\u003cop|move\u003e; written by the save, never by a client. Set by z0 or the module, never by a client.",
             "maxLength": 100,
             "readOnly": true,
             "type": "string"
@@ -2572,7 +2572,7 @@
         "additionalProperties": false,
         "properties": {
           "activated_at": {
-            "description": "The instant of the latest activation; stamped by the activation, never written by a client. No due instant before it makes a run of the version. Set by the module on create, never by a client.",
+            "description": "The instant of the latest activation; stamped by the activation, never written by a client. No due instant before it makes a run of the version. Set by z0 or the module, never by a client.",
             "format": "date-time",
             "readOnly": true,
             "type": [
@@ -2607,7 +2607,7 @@
             "x-z0-strict": true
           },
           "trigger_type": {
-            "description": "The operation event the definition is triggered by, \u003cresource\u003e.\u003cop|move\u003e; written by the save, never by a client. Set by the module on create, never by a client.",
+            "description": "The operation event the definition is triggered by, \u003cresource\u003e.\u003cop|move\u003e; written by the save, never by a client. Set by z0 or the module, never by a client.",
             "maxLength": 100,
             "readOnly": true,
             "type": [
@@ -2622,7 +2622,7 @@
         "additionalProperties": false,
         "properties": {
           "activated_at": {
-            "description": "The instant of the latest activation; stamped by the activation, never written by a client. No due instant before it makes a run of the version. Set by the module on create, never by a client.",
+            "description": "The instant of the latest activation; stamped by the activation, never written by a client. No due instant before it makes a run of the version. Set by z0 or the module, never by a client.",
             "format": "date-time",
             "readOnly": true,
             "type": "string"
@@ -2679,7 +2679,7 @@
             "x-z0-strict": true
           },
           "trigger_type": {
-            "description": "The operation event the definition is triggered by, \u003cresource\u003e.\u003cop|move\u003e; written by the save, never by a client. Set by the module on create, never by a client.",
+            "description": "The operation event the definition is triggered by, \u003cresource\u003e.\u003cop|move\u003e; written by the save, never by a client. Set by z0 or the module, never by a client.",
             "maxLength": 100,
             "readOnly": true,
             "type": "string"

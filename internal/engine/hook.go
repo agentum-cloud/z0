@@ -167,7 +167,7 @@ func callHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Requ
 		hw = &hookWriter{ctx: ctx, q: q, peers: r.Peers}
 		id, _ := rec["id"].(string)
 		q.chain.seen[[2]string{r.Name, model.CanonicalID(id)}] = true
-		hctx = model.WithHookWriter(hctx, hw)
+		hctx = model.WithStepQueue(model.WithHookWriter(hctx, hw), hw.step)
 	}
 	defer func() {
 		if hw != nil {

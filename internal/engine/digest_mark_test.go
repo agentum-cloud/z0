@@ -60,6 +60,27 @@ func TestTheQueueOfAHooksWritesClearsTheMark(t *testing.T) {
 	}
 }
 
+// The writes a Hook asks for below a step are judged: the queue clears the mark of the step, which a create, an update, a delete and a
+// restore below it would otherwise inherit (only a Writer.Patch sets the mark itself, and clears it).
+func TestAWriteBelowAStepIsJudged(t *testing.T) {
+	ctx := begin(model.WithStep(t.Context(), true), model.Stamp{})
+	if !model.IsStep(model.MarkStep(ctx, model.Request{Outer: &model.Request{}})) {
+		t.Fatal("the context of a step carries no mark")
+	}
+	var step = true
+	q, _ := ctx.Value(queueKey{}).(*queue)
+	q.runs = append(q.runs, func(ctx context.Context, _ model.Tx) error {
+		step = model.IsStep(model.MarkStep(ctx, model.Request{Outer: &model.Request{}}))
+		return nil
+	})
+	if ran, err := runQueue(ctx, nil, markedKey, model.OpPatch, model.Record{"id": "a"}, model.Record{"id": "a"}); err != nil || !ran {
+		t.Fatalf("runQueue: ran %v err %v", ran, err)
+	}
+	if step {
+		t.Error("a write below a step ran with the mark of the step")
+	}
+}
+
 // A question (z0.Allowed, a read of the rule) is the question of its principal alone: it carries no mark, even for the record the mark names.
 func TestAQuestionCarriesNoActivateMark(t *testing.T) {
 	if activating(withoutChain(marked(t.Context())), markedKey, model.Record{"id": "a"}) {

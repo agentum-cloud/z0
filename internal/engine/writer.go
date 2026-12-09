@@ -202,8 +202,9 @@ func (w *hookWriter) Patch(resource, id string, patch map[string]any) error {
 	return w.patch(resource, id, patch, false)
 }
 
-// Step is a Patch whose request carries the mark of a step ([model.IsStep]); only model.QueueStep calls it.
-func (w *hookWriter) Step(resource, id string, patch map[string]any) error {
+// step is a Patch whose request carries the mark of a step ([model.IsStep]); the Writer an app holds has no such method: only the function
+// callHook gives model.WithStepQueue reaches it.
+func (w *hookWriter) step(resource, id string, patch map[string]any) error {
 	return w.patch(resource, id, patch, true)
 }
 
@@ -258,7 +259,7 @@ func runQueue(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, o
 	ctx = context.WithValue(ctx, depthKey{}, q.depth+1)
 	ctx = context.WithValue(ctx, wantKey{}, "") // the move of the outer write is not the inner write's
 	ctx = context.WithValue(ctx, activateKey{}, nil)
-	ctx = model.WithStep(ctx, false) // a step is marked by QueueStep alone: the writes below a step are none
+	ctx = model.WithStep(ctx, false) // a step is marked by QueueStep alone: the writes below a step are none (a create below one would inherit it)
 	for _, run := range q.runs {
 		if err := run(ctx, tx); err != nil {
 			return false, err

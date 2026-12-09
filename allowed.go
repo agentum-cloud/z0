@@ -73,7 +73,7 @@ func questionAs(ctx context.Context, p Principal) (context.Context, bool) {
 	if !ok {
 		return nil, false
 	}
-	return model.WithHookWriter(model.WithReader(model.WithQuestion(ctx), nil), nil), true
+	return model.WithStepQueue(model.WithHookWriter(model.WithReader(model.WithQuestion(ctx), nil), nil), nil), true
 }
 
 // asPrincipal is ctx as the API builds it for a request of p (actor, via, kind, scopes, token): what a question and [As] share. A visitor

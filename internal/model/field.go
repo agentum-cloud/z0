@@ -104,7 +104,7 @@ func (f Field) Patchable() bool {
 const ImmutableText = "Immutable: set on create, never changed."
 
 // HookSetText is the sentence the OpenAPI description of a HookSet field ends with.
-const HookSetText = "Set by the module on create, never by a client."
+const HookSetText = "Set by z0 or the module, never by a client."
 
 // HintText is the sentence the OpenAPI description of a hint field ends with.
 const HintText = "Set by z0 when it makes the value of the key, never by a client."

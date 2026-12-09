@@ -1224,7 +1224,7 @@ export interface components {
             readonly updated_by?: string;
             /** Format: int64 */
             readonly version: number;
-            /** @description What the save says of the table it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by the module on create, never by a client. */
+            /** @description What the save says of the table it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client. */
             readonly warnings?: unknown;
         };
         decision_version_create: {
@@ -1260,7 +1260,7 @@ export interface components {
             readonly updated_by?: string;
             /** Format: int64 */
             readonly version?: number;
-            /** @description What the save says of the table it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by the module on create, never by a client. */
+            /** @description What the save says of the table it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client. */
             readonly warnings?: unknown;
         };
         decision_version_patch: {
@@ -1275,7 +1275,7 @@ export interface components {
             status?: "draft" | "active" | "retired" | "discarded" | null;
             /** @description The table: hit, inputs, outputs, default, rows. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) */
             table?: unknown;
-            /** @description What the save says of the table it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by the module on create, never by a client. */
+            /** @description What the save says of the table it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client. */
             readonly warnings?: unknown;
         };
         decision_version_replace: {
@@ -1308,7 +1308,7 @@ export interface components {
             readonly updated_by?: string;
             /** Format: int64 */
             readonly version?: number;
-            /** @description What the save says of the table it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by the module on create, never by a client. */
+            /** @description What the save says of the table it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client. */
             readonly warnings?: unknown;
         };
         flow: {
@@ -1461,10 +1461,10 @@ export interface components {
             one_per_record?: boolean;
             /**
              * Format: date-time
-             * @description The database time of the pause; empty when the run is not paused. Set by the module on create, never by a client.
+             * @description The database time of the pause; empty when the run is not paused. Set by z0 or the module, never by a client.
              */
             readonly paused_at?: string;
-            /** @description The stepIds the compensation undoes, in the order it undoes them; written by the engine with planned. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by the module on create, never by a client. */
+            /** @description The stepIds the compensation undoes, in the order it undoes them; written by the engine with planned. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client. */
             readonly plan?: unknown;
             /**
              * @description True once the undo plan of a compensation is made; written by the engine.
@@ -1486,12 +1486,12 @@ export interface components {
             trigger_key?: string;
             /**
              * Format: int64
-             * @description The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move. Set by the module on create, never by a client.
+             * @description The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move. Set by z0 or the module, never by a client.
              * @default 1
              */
             readonly try?: number;
             /**
-             * @description True once the compensate move was made: a run that began to compensate never goes forward again; written by the move. Set by the module on create, never by a client.
+             * @description True once the compensate move was made: a run that began to compensate never goes forward again; written by the move. Set by z0 or the module, never by a client.
              * @default false
              */
             readonly undoing?: boolean;
@@ -1541,10 +1541,10 @@ export interface components {
             one_per_record?: boolean;
             /**
              * Format: date-time
-             * @description The database time of the pause; empty when the run is not paused. Set by the module on create, never by a client.
+             * @description The database time of the pause; empty when the run is not paused. Set by z0 or the module, never by a client.
              */
             readonly paused_at?: string;
-            /** @description The stepIds the compensation undoes, in the order it undoes them; written by the engine with planned. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by the module on create, never by a client. */
+            /** @description The stepIds the compensation undoes, in the order it undoes them; written by the engine with planned. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client. */
             readonly plan?: unknown;
             /**
              * @description True once the undo plan of a compensation is made; written by the engine.
@@ -1566,12 +1566,12 @@ export interface components {
             trigger_key?: string;
             /**
              * Format: int64
-             * @description The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move. Set by the module on create, never by a client.
+             * @description The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move. Set by z0 or the module, never by a client.
              * @default 1
              */
             readonly try?: number;
             /**
-             * @description True once the compensate move was made: a run that began to compensate never goes forward again; written by the move. Set by the module on create, never by a client.
+             * @description True once the compensate move was made: a run that began to compensate never goes forward again; written by the move. Set by z0 or the module, never by a client.
              * @default false
              */
             readonly undoing?: boolean;
@@ -1605,10 +1605,10 @@ export interface components {
             one_per_record?: boolean | null;
             /**
              * Format: date-time
-             * @description The database time of the pause; empty when the run is not paused. Set by the module on create, never by a client.
+             * @description The database time of the pause; empty when the run is not paused. Set by z0 or the module, never by a client.
              */
             readonly paused_at?: string | null;
-            /** @description The stepIds the compensation undoes, in the order it undoes them; written by the engine with planned. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by the module on create, never by a client. */
+            /** @description The stepIds the compensation undoes, in the order it undoes them; written by the engine with planned. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client. */
             readonly plan?: unknown;
             /** @description True once the undo plan of a compensation is made; written by the engine. */
             planned?: boolean | null;
@@ -1624,10 +1624,10 @@ export interface components {
             trigger_key?: string | null;
             /**
              * Format: int64
-             * @description The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move. Set by the module on create, never by a client.
+             * @description The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move. Set by z0 or the module, never by a client.
              */
             readonly try?: number | null;
-            /** @description True once the compensate move was made: a run that began to compensate never goes forward again; written by the move. Set by the module on create, never by a client. */
+            /** @description True once the compensate move was made: a run that began to compensate never goes forward again; written by the move. Set by z0 or the module, never by a client. */
             readonly undoing?: boolean | null;
         };
         flow_run_replace: {
@@ -1667,10 +1667,10 @@ export interface components {
             one_per_record?: boolean;
             /**
              * Format: date-time
-             * @description The database time of the pause; empty when the run is not paused. Set by the module on create, never by a client.
+             * @description The database time of the pause; empty when the run is not paused. Set by z0 or the module, never by a client.
              */
             readonly paused_at?: string;
-            /** @description The stepIds the compensation undoes, in the order it undoes them; written by the engine with planned. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by the module on create, never by a client. */
+            /** @description The stepIds the compensation undoes, in the order it undoes them; written by the engine with planned. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client. */
             readonly plan?: unknown;
             /**
              * @description True once the undo plan of a compensation is made; written by the engine.
@@ -1692,12 +1692,12 @@ export interface components {
             trigger_key?: string;
             /**
              * Format: int64
-             * @description The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move. Set by the module on create, never by a client.
+             * @description The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move. Set by z0 or the module, never by a client.
              * @default 1
              */
             readonly try?: number;
             /**
-             * @description True once the compensate move was made: a run that began to compensate never goes forward again; written by the move. Set by the module on create, never by a client.
+             * @description True once the compensate move was made: a run that began to compensate never goes forward again; written by the move. Set by z0 or the module, never by a client.
              * @default false
              */
             readonly undoing?: boolean;
@@ -1831,7 +1831,7 @@ export interface components {
         flow_version: {
             /**
              * Format: date-time
-             * @description The instant of the latest activation; stamped by the activation, never written by a client. No due instant before it makes a run of the version. Set by the module on create, never by a client.
+             * @description The instant of the latest activation; stamped by the activation, never written by a client. No due instant before it makes a run of the version. Set by z0 or the module, never by a client.
              */
             readonly activated_at?: string;
             /** Format: date-time */
@@ -1856,7 +1856,7 @@ export interface components {
              * @enum {string}
              */
             status?: "draft" | "active" | "retired" | "discarded";
-            /** @description The operation event the definition is triggered by, <resource>.<op|move>; written by the save, never by a client. Set by the module on create, never by a client. */
+            /** @description The operation event the definition is triggered by, <resource>.<op|move>; written by the save, never by a client. Set by z0 or the module, never by a client. */
             readonly trigger_type?: string;
             /** Format: date-time */
             readonly updated_at: string;
@@ -1867,7 +1867,7 @@ export interface components {
         flow_version_create: {
             /**
              * Format: date-time
-             * @description The instant of the latest activation; stamped by the activation, never written by a client. No due instant before it makes a run of the version. Set by the module on create, never by a client.
+             * @description The instant of the latest activation; stamped by the activation, never written by a client. No due instant before it makes a run of the version. Set by z0 or the module, never by a client.
              */
             readonly activated_at?: string;
             /** Format: date-time */
@@ -1895,7 +1895,7 @@ export interface components {
              * @enum {string}
              */
             status?: "draft" | "active" | "retired" | "discarded";
-            /** @description The operation event the definition is triggered by, <resource>.<op|move>; written by the save, never by a client. Set by the module on create, never by a client. */
+            /** @description The operation event the definition is triggered by, <resource>.<op|move>; written by the save, never by a client. Set by z0 or the module, never by a client. */
             readonly trigger_type?: string;
             /** Format: date-time */
             readonly updated_at?: string;
@@ -1906,7 +1906,7 @@ export interface components {
         flow_version_patch: {
             /**
              * Format: date-time
-             * @description The instant of the latest activation; stamped by the activation, never written by a client. No due instant before it makes a run of the version. Set by the module on create, never by a client.
+             * @description The instant of the latest activation; stamped by the activation, never written by a client. No due instant before it makes a run of the version. Set by z0 or the module, never by a client.
              */
             readonly activated_at?: string | null;
             /** @description The flow as data: trigger, steps. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) */
@@ -1918,13 +1918,13 @@ export interface components {
             flow_id?: string | null;
             /** @enum {string|null} */
             status?: "draft" | "active" | "retired" | "discarded" | null;
-            /** @description The operation event the definition is triggered by, <resource>.<op|move>; written by the save, never by a client. Set by the module on create, never by a client. */
+            /** @description The operation event the definition is triggered by, <resource>.<op|move>; written by the save, never by a client. Set by z0 or the module, never by a client. */
             readonly trigger_type?: string | null;
         };
         flow_version_replace: {
             /**
              * Format: date-time
-             * @description The instant of the latest activation; stamped by the activation, never written by a client. No due instant before it makes a run of the version. Set by the module on create, never by a client.
+             * @description The instant of the latest activation; stamped by the activation, never written by a client. No due instant before it makes a run of the version. Set by z0 or the module, never by a client.
              */
             readonly activated_at?: string;
             /** Format: date-time */
@@ -1949,7 +1949,7 @@ export interface components {
              * @enum {string}
              */
             status?: "draft" | "active" | "retired" | "discarded";
-            /** @description The operation event the definition is triggered by, <resource>.<op|move>; written by the save, never by a client. Set by the module on create, never by a client. */
+            /** @description The operation event the definition is triggered by, <resource>.<op|move>; written by the save, never by a client. Set by z0 or the module, never by a client. */
             readonly trigger_type?: string;
             /** Format: date-time */
             readonly updated_at?: string;
