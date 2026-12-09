@@ -176,7 +176,7 @@ type kept struct {
 	Body     json.RawMessage `json:"body"`
 	// RequestID is absent from an answer kept before it was added (an additive member: the version of the encoding stays 1).
 	RequestID string `json:"request_id,omitempty"`
-	// Scopes is likewise absent from an answer kept before it was added: the replay then asks the scope of its own row.
+	// Scopes are the names the write asked; a write always asks some, so a row without them is a store fault (replayCheck).
 	Scopes []string `json:"scopes,omitempty"`
 }
 
@@ -202,8 +202,7 @@ func decodeKept(value []byte) (response, error) {
 // replayCheck says whether the kept answer res may be sent again to the token and actor of this request, from the token and the kept
 // snapshot alone: it reads no row of the target and asks no rule of the write's operation (the write changed what that rule reads, so
 // a draft the write sent would refuse its own replay, and the client would write twice).
-//   - (a) The token holds every scope name the write asked of the rule (res.scopes; the scope of the row, for an answer kept before
-//     they were kept). A lacking name is a *model.Refusal that names every lacking name, and never read.
+//   - (a) The token holds every scope name the write asked of the rule (res.scopes; a row with none is a store fault). A lacking name is a *model.Refusal that names every lacking name, and never read.
 //   - (b) What is shown comes next, only when the answer shows a record (a plain delete's 204 shows none). A record the token may not
 //     read is cut from the answer, which keeps its status and has an empty body, never a 403 or a 404 (Calvin, 2026-12-09): the client
 //     learns that its write happened, and nothing more. "May not read" is: no read scope, a get rule that denies (engine.ReplayScope, deleted
@@ -212,7 +211,7 @@ func decodeKept(value []byte) (response, error) {
 //
 // A *model.Refusal of a rule's error or panic, or of a missing name, is an error. With no policy nothing is asked, so the answer is the
 // one kept.
-func (h resourceHandler) replayCheck(ctx context.Context, tx model.Tx, op operation, res *response, hyper bool) error {
+func (h resourceHandler) replayCheck(ctx context.Context, tx model.Tx, res *response, hyper bool) error {
 	type item struct {
 		r   model.Resource
 		rec model.Record
@@ -245,11 +244,10 @@ func (h resourceHandler) replayCheck(ctx context.Context, tx model.Tx, op operat
 			}
 		}
 	}
-	names := res.scopes
-	if len(names) == 0 {
-		names = h.ownScopes(op, *res)
+	if len(res.scopes) == 0 { // every write keeps the names it asked: a row without them was not written by this code
+		return errors.New("z0: the answer kept under the key has no scope names")
 	}
-	if err := engine.ReplayCheck(ctx, h.r, names); err != nil {
+	if err := engine.ReplayCheck(ctx, h.r, res.scopes); err != nil {
 		return err
 	}
 	held, checked := model.ScopeCheckFrom(ctx)

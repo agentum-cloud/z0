@@ -385,7 +385,7 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, op oper
 	}
 	st := stampOf(req) // the instant of the request: a rerun after 40001 has the same window and the same At
 	since := st.At.Add(-KeyTTL)
-	owner, old := keyOwners(model.InternalFrom(req.Context()), st.By, st.Via)
+	owner := keyOwner(model.InternalFrom(req.Context()), st.By, st.Via)
 	fp := fingerprint(req, shown)
 	var res response
 	var found, replayed bool
@@ -395,10 +395,6 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, op oper
 		ctx := model.WithScopeNotes(req.Context(), &names)
 		if key != "" {
 			k, kept, err := tx.LoadKey(owner, key, since)
-			if err == nil && !kept && old != owner { // a key kept before the owner had its Via: the actor's alone, while it is fresh
-				k, kept, err = tx.LoadKey(old, key, since)
-				kept = kept && k.At.After(since)
-			}
 			if err != nil {
 				return err
 			}
@@ -411,7 +407,7 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, op oper
 					return fmt.Errorf("z0: the answer kept under the key cannot be read: %w", err)
 				}
 				found, replayed = true, true
-				return h.replayCheck(ctx, tx, op, &res, wantsHyper(req)) // a refusal is err, and the key stays
+				return h.replayCheck(ctx, tx, &res, wantsHyper(req)) // a refusal is err, and the key stays
 			}
 		}
 		if guard := model.TxGuardFrom(req.Context()); guard != nil { // after the replay, never before: a kept answer needs no run; a refusal is never kept
@@ -659,43 +655,16 @@ func visitorMay(w http.ResponseWriter, req *http.Request, reads map[string]bool)
 	return true
 }
 
-// keyOwners are the owners a key is kept under: owner, where it is kept and looked up first, and old, the form of a key kept before the
-// owner had its Via, which is only looked up (while it is fresh); old == owner for none (the actor "" is a form of its own). A client is
-// its actor and its Via, so an agent and the person it acts for do not share a key (the ViaSep is in no actor, so no owner of the new form
-// is one of the old). The engine's own write through the api of handler is a name that no client can have, the one with no actor included,
-// and keeps its form (old == owner). An actor is any text
-// (an authenticator may give one that starts with \x1f), so an actor that starts with the separator is escaped by a prefix of its own:
-// the two sets cannot meet, and no actor is refused.
-// ponytail: remove one KeyTTL after this release: old (and its lookup in write), and the second result.
-func keyOwners(handler, by, via string) (owner, old string) {
+// keyOwner is the owner a key is kept under. A client is its actor and its Via, so an agent and the person it acts for do not share a
+// key (the ViaSep is in no actor, so no two owners are one). The engine's own write through the api of handler is a name that no client
+// can have, the one with no actor included. An actor is any text (an authenticator may give one that starts with \x1f), so an actor that
+// starts with the separator is escaped by a prefix of its own: the two sets cannot meet, and no actor is refused.
+func keyOwner(handler, by, via string) string {
 	switch {
 	case handler != "":
-		o := "\x1fz0:internal:" + handler + ":" + by
-		return o, o
+		return "\x1fz0:internal:" + handler + ":" + by
 	case strings.HasPrefix(by, "\x1f"):
-		old = "\x1fz0:client:" + by
-	default:
-		old = by
+		by = "\x1fz0:client:" + by
 	}
-	return old + model.ViaSep + via, old
-}
-
-// ownScopes are the scope names of the row that wrote res, for an answer kept without its own (see kept.Scopes): the row's, and in a batch
-// the row of each of its results (replayCheck has checked that there are as many results as operations).
-// ponytail: remove one KeyTTL after this release (with kept.Scopes' fallback), when no kept answer is without names.
-func (h resourceHandler) ownScopes(op operation, res response) []string {
-	if h.batched == nil {
-		return []string{op.Scope}
-	}
-	var out []string
-	results, _ := res.rec["results"].([]any)
-	for i, v := range results {
-		m, _ := v.(map[string]any)
-		for _, row := range operations(h.batched[i]) {
-			if row.Name == m["op"] {
-				out = append(out, row.Scope)
-			}
-		}
-	}
-	return out
+	return by + model.ViaSep + via
 }

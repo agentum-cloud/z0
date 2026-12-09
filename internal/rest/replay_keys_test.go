@@ -5,13 +5,10 @@ package rest
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
@@ -35,28 +32,6 @@ func postKeyed(h http.Handler, key, body string) *httptest.ResponseRecorder {
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, req)
 	return w
-}
-
-// keepAsOld keeps the answer kept for owner under key again, as a row of the old form (the actor ann alone) under oldKey, at the time at;
-// strip leaves out the scope names, as a row kept before they were has none.
-func keepAsOld(t *testing.T, st model.Store, owner, key, oldKey string, at time.Time, strip bool) {
-	t.Helper()
-	var k model.KeyRecord
-	if err := st.Do(context.Background(), func(tx model.Tx) (err error) { k, _, err = tx.LoadKey(owner, key, time.Time{}); return }); err != nil || k.Key == "" {
-		t.Fatalf("the key %q of %q: %+v, %v", key, owner, k, err)
-	}
-	k.Actor, k.Key, k.At = "ann", oldKey, at
-	if strip {
-		var m map[string]any
-		if err := json.Unmarshal(k.Value, &m); err != nil {
-			t.Fatal(err)
-		}
-		delete(m, "scopes")
-		k.Value, _ = json.Marshal(m)
-	}
-	if err := st.Do(context.Background(), func(tx model.Tx) error { return tx.SaveKey(k, time.Now().Add(-KeyTTL)) }); err != nil {
-		t.Fatal(err)
-	}
 }
 
 func replayedBy(w *httptest.ResponseRecorder) bool {
@@ -132,14 +107,18 @@ func TestHyperReplayOfDeleteAsksGetWithDeleted(t *testing.T) {
 	}
 }
 
-// TestKeyOwners: the internal handler's owner keeps its form (no second form to look up), and a client's new form is its old one and the Via,
-// the empty actor included.
-func TestKeyOwners(t *testing.T) {
-	if owner, old := keyOwners("h", "by", "via"); owner != old || owner != "\x1fz0:internal:h:by" {
-		t.Errorf("the internal owner: %q, %q", owner, old)
-	}
-	if owner, old := keyOwners("", "", ""); old != "" || owner != model.ViaSep || owner == old {
-		t.Errorf("the empty actor: %q, %q", owner, old)
+// TestKeyOwner: the internal handler's owner is a name no client has, and a client's is its actor and the Via, the empty actor included; an
+// actor that starts with the separator is escaped, so no two owners are one.
+func TestKeyOwner(t *testing.T) {
+	for _, c := range []struct{ handler, by, via, want string }{
+		{"h", "by", "via", "\x1fz0:internal:h:by"},
+		{"", "", "", model.ViaSep},
+		{"", "ann", "bot", "ann" + model.ViaSep + "bot"},
+		{"", "\x1fx", "", "\x1fz0:client:\x1fx" + model.ViaSep},
+	} {
+		if got := keyOwner(c.handler, c.by, c.via); got != c.want {
+			t.Errorf("keyOwner(%q, %q, %q) = %q, want %q", c.handler, c.by, c.via, got, c.want)
+		}
 	}
 }
 
@@ -184,44 +163,5 @@ func TestAgentTokenDoesNotReplayPersonsKey(t *testing.T) {
 	}
 	if again := postKeyed(agent, "k", `{"number":"A"}`); !replayedBy(again) || again.Body.String() != other.Body.String() {
 		t.Errorf("the agent's retry: %d %s", again.Code, again.Body)
-	}
-}
-
-// TestKeyKeptBeforeUpgradeStillReplays and TestOldKeyFormEndsAtTTL: a row of the old form (the actor alone) replays while it is younger than
-// KeyTTL, and no longer after. TestOldKeyRowAsksItsOp: such a row has no scope names and asks its own row's. TestUncheckedWriteKeepsItsNames:
-// a write whose token is not checked keeps the names it asked all the same.
-func TestKeyKeptBeforeUpgradeStillReplays(t *testing.T) {
-	st := memstore.New(order)
-	h, err := Handler([]model.Resource{order}, st)
-	if err != nil {
-		t.Fatal(err)
-	}
-	person := actingAs(h, "ann", "", nil)
-	checked := func(scopes ...string) http.Handler { return actingAs(h, "ann", "", scopes) }
-	owner := "ann" + model.ViaSep
-	first := postKeyed(person, "k", `{"number":"A"}`)
-	var kr model.KeyRecord
-	_ = st.View(context.Background(), func(tx model.Tx) (err error) { kr, _, err = tx.LoadKey(owner, "k", time.Time{}); return })
-	if res, err := decodeKept(kr.Value); err != nil || !slices.Equal(res.scopes, []string{"orders:create"}) {
-		t.Errorf("an unchecked write keeps the names it asked: %v, %v", res.scopes, err)
-	}
-
-	keepAsOld(t, st, owner, "k", "old1", time.Now(), false)
-	if w := postKeyed(person, "old1", `{"number":"A"}`); w.Code != 201 || !replayedBy(w) || w.Body.String() != first.Body.String() {
-		t.Errorf("a key kept before the upgrade: %d replayed %v %s", w.Code, replayedBy(w), w.Body)
-	}
-
-	keepAsOld(t, st, owner, "k", "old2", time.Now().Add(-KeyTTL-time.Minute), false)
-	if w := postKeyed(person, "old2", `{"number":"A"}`); w.Code != 201 || replayedBy(w) || w.Body.String() == first.Body.String() {
-		t.Errorf("an old-form key older than KeyTTL: %d replayed %v, want a new write", w.Code, replayedBy(w))
-	}
-
-	keepAsOld(t, st, owner, "k", "old3", time.Now(), true)
-	w := postKeyed(checked("orders:read"), "old3", `{"number":"A"}`)
-	if w.Code != 403 || !strings.Contains(w.Body.String(), `"insufficient_scope"`) || !strings.Contains(w.Body.String(), `"orders:create"`) {
-		t.Errorf("an old row replayed by a token without its op's scope: %d %s", w.Code, w.Body)
-	}
-	if w := postKeyed(checked("orders:read", "orders:create"), "old3", `{"number":"A"}`); !replayedBy(w) {
-		t.Errorf("an old row replayed by a token with it: %d %s", w.Code, w.Body)
 	}
 }

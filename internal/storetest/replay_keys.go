@@ -17,13 +17,12 @@ import (
 )
 
 // runReplayKeys: the replay laws of Replay.lean on every Store: the replay asks the scope names the write asked (not the rule of the write
-// again), a key is owned by its actor and Via, a key kept before the Via still replays while it is younger than KeyTTL, and a batch
-// keeps the names of its items.
+// again), a key is owned by its actor and Via and lives KeyTTL, and a batch keeps the names of its items.
 func runReplayKeys(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
 	t.Run("FalsifiedRule", func(t *testing.T) { replayFalsifiedRule(t, mk) })
 	t.Run("HyperDelete", func(t *testing.T) { replayHyperDelete(t, mk) })
 	t.Run("AgentKey", func(t *testing.T) { replayAgentKey(t, mk) })
-	t.Run("OldForm", func(t *testing.T) { replayOldForm(t, mk) })
+	t.Run("KeptNames", func(t *testing.T) { replayKeptNames(t, mk) })
 	t.Run("UncheckedBatch", func(t *testing.T) { replayUncheckedBatch(t, mk) })
 	t.Run("Shown", func(t *testing.T) { replayShown(t, mk) })
 	t.Run("UncheckedMoveWithEdit", func(t *testing.T) { replayUncheckedMoveWithEdit(t, mk) })
@@ -138,15 +137,15 @@ func keptNames(t *testing.T, value []byte) []string {
 	return k.Scopes
 }
 
-// keepAsOld keeps the answer kept for owner under key again, as a row of the old form (the actor ann alone) under oldKey, at the time at;
-// strip leaves out the scope names, as a row kept before they were has none.
-func keepAsOld(t *testing.T, st model.Store, owner, key, oldKey string, at time.Time, strip bool) {
+// keepUnder keeps the answer kept for owner under key again, for newOwner under newKey, at the time at; strip leaves out the scope names,
+// as a row of a store fault has none.
+func keepUnder(t *testing.T, st model.Store, owner, key, newOwner, newKey string, at time.Time, strip bool) {
 	t.Helper()
 	var k model.KeyRecord
 	if err := st.Do(context.Background(), func(tx model.Tx) (err error) { k, _, err = tx.LoadKey(owner, key, time.Time{}); return }); err != nil || k.Key == "" {
 		t.Fatalf("the key %q of %q: %+v, %v", key, owner, k, err)
 	}
-	k.Actor, k.Key, k.At = "ann", oldKey, at
+	k.Actor, k.Key, k.At = newOwner, newKey, at
 	if strip {
 		var m map[string]any
 		if err := json.Unmarshal(k.Value, &m); err != nil {
@@ -160,9 +159,9 @@ func keepAsOld(t *testing.T, st model.Store, owner, key, oldKey string, at time.
 	}
 }
 
-// replayOldForm (law 4, the upgrade): a row of the old form (the actor alone) replays while it is younger than KeyTTL and no longer after,
-// strictly: at exactly at + KeyTTL it is a new write. A row without names asks its own op's. An unchecked write keeps the names it asked.
-func replayOldForm(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
+// replayKeptNames (laws 2 and 4): an unchecked write keeps the names it asked; a key older than KeyTTL is a new write; a row without names
+// is a store fault, answered 500 and never as no names.
+func replayKeptNames(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
 	rs := []model.Resource{order}
 	st := mk(t, rs)
 	h, err := rest.Handler(rs, st)
@@ -183,44 +182,16 @@ func replayOldForm(t *testing.T, mk func(t *testing.T, rs []model.Resource) mode
 		t.Errorf("an unchecked write keeps the names it asked: %v", got)
 	}
 
-	keepAsOld(t, st, owner, "k", "old1", time.Now(), false)
-	if r := post(person, "old1"); r.code != 201 || !replayed(r) || r.body != first.body {
-		t.Errorf("a key kept before the upgrade: %d replayed %v %s", r.code, replayed(r), r.body)
-	}
-	keepAsOld(t, st, owner, "k", "old2", time.Now().Add(-rest.KeyTTL-time.Minute), false)
+	keepUnder(t, st, owner, "k", owner, "old2", time.Now().Add(-rest.KeyTTL-time.Minute), false)
 	if r := post(person, "old2"); r.code != 201 || replayed(r) || r.body == first.body {
-		t.Errorf("an old-form key older than KeyTTL: %d replayed %v, want a new write", r.code, replayed(r))
+		t.Errorf("a key older than KeyTTL: %d replayed %v, want a new write", r.code, replayed(r))
 	}
 
-	// the boundary on the instant of the request itself: the row at one microsecond past it replays, the row at exactly it does not (a Store
-	// that keeps microseconds keeps the second one a little before it, which is no replay either)
-	for _, c := range []struct {
-		key    string
-		shift  func(since time.Time) time.Time
-		replay bool
-	}{
-		{"edge-in", func(since time.Time) time.Time { return since.Truncate(time.Microsecond).Add(time.Microsecond) }, true},
-		{"edge-at", func(since time.Time) time.Time { return since }, false},
-	} {
-		pinned := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			ctx := model.WithAt(req.Context())
-			keepAsOld(t, st, owner, "k", c.key, c.shift(model.AtFrom(ctx).Add(-rest.KeyTTL)), false)
-			h.ServeHTTP(w, req.WithContext(ctx))
-		})
-		r := post(asVia(pinned, "ann", "", nil), c.key)
-		if r.code != 201 || replayed(r) != c.replay || (r.body == first.body) != c.replay {
-			t.Errorf("%s: %d replayed %v, want replayed %v", c.key, r.code, replayed(r), c.replay)
+	keepUnder(t, st, owner, "k", owner, "bare", time.Now(), true)
+	for _, h := range []http.Handler{person, asVia(h, "ann", "", []string{"orders:read", "orders:create"})} {
+		if r := post(h, "bare"); r.code != 500 || replayed(r) {
+			t.Errorf("a kept row without names: %d replayed %v %s, want a store fault (500)", r.code, replayed(r), r.body)
 		}
-	}
-
-	keepAsOld(t, st, owner, "k", "old3", time.Now(), true)
-	checked := func(scopes ...string) http.Handler { return asVia(h, "ann", "", scopes) }
-	r := post(checked("orders:read"), "old3")
-	if r.code != 403 || !strings.Contains(r.body, `"insufficient_scope"`) || !strings.Contains(r.body, `"orders:create"`) {
-		t.Errorf("an old row replayed by a token without its op's scope: %d %s", r.code, r.body)
-	}
-	if r := post(checked("orders:read", "orders:create"), "old3"); !replayed(r) {
-		t.Errorf("an old row replayed by a token with it: %d %s", r.code, r.body)
 	}
 }
 
@@ -334,21 +305,7 @@ func replayUncheckedMoveWithEdit(t *testing.T, mk func(t *testing.T, rs []model.
 	}
 }
 
-// keepUnder keeps the answer kept for owner under key again, for newOwner under newKey, at the time at.
-func keepUnder(t *testing.T, st model.Store, owner, key, newOwner, newKey string, at time.Time) {
-	t.Helper()
-	var k model.KeyRecord
-	if err := st.Do(context.Background(), func(tx model.Tx) (err error) { k, _, err = tx.LoadKey(owner, key, time.Time{}); return }); err != nil || k.Key == "" {
-		t.Fatalf("the key %q of %q: %+v, %v", key, owner, k, err)
-	}
-	k.Actor, k.Key, k.At = newOwner, newKey, at
-	if err := st.Do(context.Background(), func(tx model.Tx) error { return tx.SaveKey(k, time.Now().Add(-rest.KeyTTL)) }); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// replayKeyOwners (law 4): a key kept before the upgrade under an empty actor (its old form is "") still replays, and an expired row that
-// is not yet purged is replaced by the new write of the same key.
+// replayKeyOwners (law 4): an expired row that is not yet purged is replaced by the new write of the same key.
 func replayKeyOwners(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
 	rs := []model.Resource{order}
 	st := mk(t, rs)
@@ -358,11 +315,7 @@ func replayKeyOwners(t *testing.T, mk func(t *testing.T, rs []model.Resource) mo
 	}
 	post := func(key string) reply { return call(h, "POST", "/orders", `{"number":"A"}`, "Idempotency-Key", key) }
 	first := post("k")
-	keepUnder(t, st, model.ViaSep, "k", "", "old", time.Now())
-	if r := post("old"); r.code != 201 || !replayed(r) || r.body != first.body {
-		t.Errorf("a key kept under an empty actor before the upgrade: %d replayed %v %s", r.code, replayed(r), r.body)
-	}
-	keepUnder(t, st, model.ViaSep, "k", model.ViaSep, "exp", time.Now().Add(-rest.KeyTTL-time.Minute))
+	keepUnder(t, st, model.ViaSep, "k", model.ViaSep, "exp", time.Now().Add(-rest.KeyTTL-time.Minute), false)
 	again := post("exp")
 	if again.code != 201 || replayed(again) || again.body == first.body {
 		t.Fatalf("an expired row of the same key: %d replayed %v, want a new write", again.code, replayed(again))
