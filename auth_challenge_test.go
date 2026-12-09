@@ -60,7 +60,7 @@ func (AskedTwice) Hook() Hook {
 // and an edit: both); a hook that asks for scopes is asked first and its refusal names its own (it must name them all); over 32 it is a
 // plain 403, never cut short.
 func TestOneChallengeNamesEveryScope(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		f := newScoped(t, mk, []Interface{AskedTwice{}})
 		_, _, b := f.call("admin|asked_twices:create", "POST", "/asked_twices", `{}`)
 		one := "/asked_twices/" + idOf(t, b)
@@ -187,12 +187,12 @@ func TestResourceScopesAreCheckedAtStart(t *testing.T) {
 		{[]Option{auth, WithResourceScopes("a", "b", "a")}, `"a" is named twice`},
 		{[]Option{auth, WithResourceScopes(many...)}, "more than 32"},
 	} {
-		_, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), append([]Option{InMemory()}, c.opts...)...)...)
+		_, err := pgNew(t, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), c.opts...)...)
 		if err == nil || !strings.Contains(err.Error(), c.want) || exitCode(err) != 2 {
 			t.Errorf("%q: %v", c.want, err)
 		}
 	}
-	if _, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory(), auth, WithResourceScopes(many[:32]...))...); err != nil {
+	if _, err := pgNew(t, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), auth, WithResourceScopes(many[:32]...))...); err != nil {
 		t.Errorf("32 scopes: %v", err)
 	}
 }

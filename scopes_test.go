@@ -115,7 +115,7 @@ func TestTheScopeNamesComeFromTheSchema(t *testing.T) {
 // TestTheScopeCheckIsPerToken: a token whose Principal.CheckScopes is false is not checked, one whose CheckScopes is true is. A request
 // with no principal is never checked.
 func TestTheScopeCheckIsPerToken(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		f := newScoped(t, mk, []Interface{Purchase{}})
 		if c, _, b := f.call("n-u|purchases:read", "POST", "/purchases", `{}`); c != 201 {
 			t.Errorf("a reader creates when its token is not checked: %d %s", c, b)
@@ -126,7 +126,7 @@ func TestTheScopeCheckIsPerToken(t *testing.T) {
 			t.Errorf("a create with its scope: %d %s", c, b)
 		}
 		// no principal, no check: an App with no WithAuth
-		_, ts := memoryApp(t, []Interface{Purchase{}})
+		_, ts := postgresApp(t, []Interface{Purchase{}})
 		if c, _, b := hdo(t, "POST", ts.URL+"/purchases", `{}`); c != 201 {
 			t.Errorf("no principal: %d %s", c, b)
 		}
@@ -137,7 +137,7 @@ func TestTheScopeCheckIsPerToken(t *testing.T) {
 // reads; a `pay` token reads nothing and cannot create; a `create` token answers 201 with its record and then reads nothing, its own
 // records included; a token with no scope of it (or only an IdP's own names) is asked for purchases:read.
 func TestScopeExactName(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		f := newScoped(t, mk, []Interface{Purchase{}})
 		_, _, b := f.call("admin|purchases:create purchases:update", "POST", "/purchases", `{}`)
 		one := "/purchases/" + idOf(t, b)
@@ -191,7 +191,7 @@ func (Strongbox) Fields() []Field {
 // TestAWriteNeedsTheScopeOfItsMove: the route, a raw PATCH of the edge and a plain edit each ask for their own scope; a move and an edit
 // need both.
 func TestAWriteNeedsTheScopeOfItsMove(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		f := newScoped(t, mk, []Interface{Purchase{}})
 		fresh := func() string {
 			_, _, b := f.call("admin|purchases:create", "POST", "/purchases", `{}`)
@@ -240,7 +240,7 @@ func TestAWriteNeedsTheScopeOfItsMove(t *testing.T) {
 // TestTheRuleIsAskedBeforeTheScope: a denial stays a denial, so a token without the scope is not told to ask for it when the rule would
 // refuse it anyway; and the control of a move the token lacks the scope for is kept, unless the rule denies it.
 func TestTheRuleIsAskedBeforeTheScope(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		f := newScoped(t, mk, []Interface{Purchase{}}, owned)
 		_, _, b := f.call("admin|purchases:create", "POST", "/purchases", `{}`)
 		one := "/purchases/" + idOf(t, b)

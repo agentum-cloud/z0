@@ -61,7 +61,7 @@ const uuid0 = "00000000-0000-4000-8000-000000000000"
 // challenge on a record the actor can get, the 404 of an absent id on one it cannot (no scope in the answer, none in the log), and the
 // 403 of a create; a plain error, a panic and a scope that cannot be sent keep their answers.
 func TestAHookThatAsksForScopesRefusesAsARuleDoes(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		f := newScoped(t, mk, []Interface{Coffer{}})
 		const alice, bob = "n-alice|", "n-bob|"
 		make1 := func(tok, owner, mode string) string {
@@ -177,7 +177,7 @@ func TestAHookThatAsksForScopesRefusesAsARuleDoes(t *testing.T) {
 // TestAHookScopeRefusalOfABatchItemRollsTheBatchBack: the batch answers the 403 of the item with its challenge, or the 404 of an item on
 // a record the actor cannot get, and commits none of the others.
 func TestAHookScopeRefusalOfABatchItemRollsTheBatchBack(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		f := newScoped(t, mk, []Interface{Coffer{}})
 		_, _, b := f.call("n-alice|", "POST", "/coffers", `{"owner":"n-alice","mode":"patch:scope"}`)
 		mine := idOf(t, b)
@@ -262,7 +262,7 @@ func (RelayLeg) Hook() Hook {
 // TestAnInnerWriteThatAsksForScopesFailsTheOuterWriteWithThatAnswer: the 403 the inner write would answer alone, and nothing is stored.
 func TestAnInnerWriteThatAsksForScopesFailsTheOuterWriteWithThatAnswer(t *testing.T) {
 	t.Parallel()
-	for _, pg := range []bool{false, true} {
+	for _, pg := range []bool{true} {
 		t.Run(fmt.Sprint("postgres=", pg), func(t *testing.T) {
 			t.Parallel()
 			url := writerServer(t, pg, Relay{}, RelayLeg{})
@@ -297,7 +297,7 @@ func (Swallow) Hook() Hook {
 // write as the Writer did (422), not with a 403 that would hide the fault.
 func TestAFaultOfTheHookWriterWinsOverItsScopeRefusal(t *testing.T) {
 	t.Parallel()
-	for _, pg := range []bool{false, true} {
+	for _, pg := range []bool{true} {
 		t.Run(fmt.Sprint("postgres=", pg), func(t *testing.T) {
 			t.Parallel()
 			url := writerServer(t, pg, Swallow{})
@@ -368,7 +368,7 @@ func TestADatabaseErrorOfTheHookReaderWinsOverItsScopeRefusal(t *testing.T) {
 // TestTheProbeOffersTheControlAHookWouldRefuseForScopes: the probe runs no hook, so a document offers the control of a write whose
 // hook would answer the 403 (the offer is no promise).
 func TestTheProbeOffersTheControlAHookWouldRefuseForScopes(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		f := newScoped(t, mk, []Interface{Coffer{}})
 		c, _, b := f.call("n-alice|", "POST", "/coffers", `{"owner":"n-alice","mode":"patch:scope"}`)
 		if c != 201 {

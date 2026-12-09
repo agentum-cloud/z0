@@ -89,7 +89,7 @@ func orderStatus(t *testing.T, body string) (status string, version string) {
 // TestTheOrderLifecycleIsMoves: the moves over REST, a raw PATCH on an edge as the move for the rule and the outbox, the batch, the
 // controls, the request id, and the refusals of a move from the wrong state.
 func TestTheOrderLifecycleIsMoves(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		s := &sink{}
 		_, ts := mk(t, []Interface{Purchase{}}, withHandler(th("h1", s.handle)), quick)
 		url := ts.URL + "/purchases"
@@ -184,7 +184,7 @@ func send2(t *testing.T, url, body string) (int, http.Header, string) {
 // TestARuleThatDeniesAMoveRefusesItAndHidesItsControl: the control and the write ask the rule the same Move.
 func TestARuleThatDeniesAMoveRefusesItAndHidesItsControl(t *testing.T) {
 	t.Parallel()
-	a, ts := memoryApp(t, []Interface{Purchase{}}, owned)
+	a, ts := postgresApp(t, []Interface{Purchase{}}, owned)
 	_, _, b := hdo(t, "POST", ts.URL+"/purchases", `{}`)
 	var o struct{ ID string }
 	_ = json.Unmarshal([]byte(b), &o)
@@ -212,7 +212,7 @@ func TestTheRequestIDIsOneForTheRequest(t *testing.T) {
 		if on {
 			opts = append(opts, WithRequestIDHeader())
 		}
-		_, ts := memoryApp(t, []Interface{Purchase{}}, opts...)
+		_, ts := postgresApp(t, []Interface{Purchase{}}, opts...)
 		_, h, _ := hdo(t, "GET", ts.URL+"/purchases", "", "X-Request-Id", good)
 		if got := h.Get("X-Request-Id"); (got == good) != on || got == "" {
 			t.Errorf("option %v: the id of a request that sent %s is %q", on, good, got)
@@ -222,7 +222,7 @@ func TestTheRequestIDIsOneForTheRequest(t *testing.T) {
 			t.Errorf("option %v: a bad id was kept: %q", on, got)
 		}
 	}
-	_, ts := memoryApp(t, []Interface{Purchase{}})
+	_, ts := postgresApp(t, []Interface{Purchase{}})
 	_, h1, b := hdo(t, "POST", ts.URL+"/purchases", `{}`, "Idempotency-Key", "k1")
 	_, h2, b2 := hdo(t, "POST", ts.URL+"/purchases", `{}`, "Idempotency-Key", "k1")
 	if h2.Get("Idempotent-Replayed") != "true" || b != b2 || h1.Get("X-Request-Id") == "" || h1.Get("X-Request-Id") != h2.Get("X-Request-Id") {
@@ -232,7 +232,7 @@ func TestTheRequestIDIsOneForTheRequest(t *testing.T) {
 
 // TestTwoRacingMovesHaveOneWinner: two pays with one version: one 200 and one 412.
 func TestTwoRacingMovesHaveOneWinner(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		_, ts := mk(t, []Interface{Purchase{}})
 		_, _, b := hdo(t, "POST", ts.URL+"/purchases", `{}`)
 		var o struct{ ID string }
@@ -280,7 +280,7 @@ func TestBadMovesAreRefusedAtStart(t *testing.T) {
 		"has another action with no To":      {Act("x").Sets("s"), Act("y").Sets("s")},
 	} {
 		wrongMoves = ms
-		_, err := New([]Interface{Wrong{}}, append(allowAllSeed([]Interface{Wrong{}}), InMemory())...)
+		_, err := pgNew(t, []Interface{Wrong{}}, allowAllSeed([]Interface{Wrong{}})...)
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("moves %v: want an error with %q, got %v", ms, want, err)
 		}
@@ -288,12 +288,12 @@ func TestBadMovesAreRefusedAtStart(t *testing.T) {
 	// every action string and every route word is refused as a move's name
 	for _, name := range []string{"get", "list", "create", "update", "patch", "delete", "restore", "read", "search", "batch", "mcp", "healthz"} {
 		wrongMoves = []Action{Act(name).Sets("s", "b").From("a")}
-		if _, err := New([]Interface{Wrong{}}, append(allowAllSeed([]Interface{Wrong{}}), InMemory())...); err == nil || !strings.Contains(err.Error(), "the name is one of the operations") {
+		if _, err := pgNew(t, []Interface{Wrong{}}, allowAllSeed([]Interface{Wrong{}})...); err == nil || !strings.Contains(err.Error(), "the name is one of the operations") {
 			t.Errorf("a move named %q: %v", name, err)
 		}
 	}
 	wrongMoves = []Action{Act("x").Sets("s", "b").From("a"), Act("y").Sets("s").Input("n")}
-	if a, err := New([]Interface{Wrong{}}, append(allowAllSeed([]Interface{Wrong{}}), InMemory())...); err != nil {
+	if a, err := pgNew(t, []Interface{Wrong{}}, allowAllSeed([]Interface{Wrong{}})...); err != nil {
 		t.Errorf("good moves: %v", err)
 	} else {
 		a.Close()
@@ -318,7 +318,7 @@ func waitEvents(t *testing.T, s *sink, n int) []Event {
 // TestAMovePlusAnEditAsksTheRuleTwice: a PATCH that makes an edge and edits another field is the move and the plain patch to the
 // rule; a move with only its own input asks once.
 func TestAMovePlusAnEditAsksTheRuleTwice(t *testing.T) {
-	_, ts := memoryApp(t, []Interface{Purchase{}})
+	_, ts := postgresApp(t, []Interface{Purchase{}})
 	_, _, b := hdo(t, "POST", ts.URL+"/purchases", `{}`)
 	var o struct{ ID string }
 	_ = json.Unmarshal([]byte(b), &o)
@@ -356,7 +356,7 @@ func (Pairing) Actions() []Action {
 // TestAWriteThatMakesTwoMovesIsRefused: the moves of two fields in one write are one too many; each alone is fine.
 func TestAWriteThatMakesTwoMovesIsRefused(t *testing.T) {
 	t.Parallel()
-	_, ts := memoryApp(t, []Interface{Pairing{}})
+	_, ts := postgresApp(t, []Interface{Pairing{}})
 	_, _, b := hdo(t, "POST", ts.URL+"/pairings", `{}`)
 	var o struct{ ID string }
 	_ = json.Unmarshal([]byte(b), &o)
@@ -373,7 +373,7 @@ func TestAWriteThatMakesTwoMovesIsRefused(t *testing.T) {
 // TestAMoveAnyRouteIsTheMoveItMakes: POST /purchases/{id}/reopen {"status":"paid"} makes the edge pay, so the rule, the scope check
 // and the outbox see pay (what a PATCH of the same body is), never the route's own name.
 func TestAMoveAnyRouteIsTheMoveItMakes(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		s := &sink{}
 		f := newScoped(t, mk, []Interface{Purchase{}}, withHandler(th("h1", s.handle, "purchase")), quick, owned) // not the tables' events
 		fresh := func() string {
@@ -454,7 +454,7 @@ func steeredSpy(_ context.Context, req Request) {
 // TestAHookThatSteersTheRouteIsJudgedByTheFinalRecord: the route keeps only its From check; the move is the one the final record makes,
 // for the rule and the outbox, as a PATCH of the same body.
 func TestAHookThatSteersTheRouteIsJudgedByTheFinalRecord(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		s := &sink{}
 		_, ts := mk(t, []Interface{Steered{}}, withHandler(th("h2", s.handle)), quick)
 		fresh := func() string {
@@ -503,7 +503,7 @@ func (Owned) Actions() []Action { return []Action{Act("pay").Sets("status", "pai
 
 // TestAMovePlusAnEditIsHeldToThePatchScope: eve may pay bob's record, not patch it, so her pay with an edit is refused.
 func TestAMovePlusAnEditIsHeldToThePatchScope(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		f := newScoped(t, mk, []Interface{Owned{}})
 		_, _, b := f.call("n-bob|", "POST", "/owneds", `{}`)
 		one := "/owneds/" + idOf(t, b)
@@ -537,7 +537,7 @@ func TestTwoMovesMayNotShareAnOperationID(t *testing.T) {
 		"two resources":          {FooBarBaz{}, BarBaz{}}, // run_foo_bar_baz twice
 		"the list of a resource": {Listed{}},              // list_x_listed
 	} {
-		if _, err := New(schemas, append(allowAllSeed(schemas), InMemory())...); err == nil || !strings.Contains(err.Error(), "is another operation's") {
+		if _, err := pgNew(t, schemas, allowAllSeed(schemas)...); err == nil || !strings.Contains(err.Error(), "is another operation's") {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -546,7 +546,7 @@ func TestTwoMovesMayNotShareAnOperationID(t *testing.T) {
 // TestTheAnswerOfTheAuthLayerHasTheRequestID: a 401 has the X-Request-Id too, the request's own when the option trusts it.
 func TestTheAnswerOfTheAuthLayerHasTheRequestID(t *testing.T) {
 	good := "0b9c8f6e-1d2a-4c3b-8a4d-5e6f70819a2b"
-	f := newScoped(t, memoryApp, []Interface{Purchase{}}, WithRequestIDHeader())
+	f := newScoped(t, postgresApp, []Interface{Purchase{}}, WithRequestIDHeader())
 	for _, path := range []string{"/purchases", "/openapi.json", "/mcp"} {
 		c, h, _ := hdo(t, "GET", f.url+path, "")
 		if c != http.StatusUnauthorized || h.Get("X-Request-Id") == "" {
@@ -567,7 +567,7 @@ func TestTheAnswerOfTheAuthLayerHasTheRequestID(t *testing.T) {
 // optional too.
 func TestAMoveWithNothingToInputIsPostedWithNoBody(t *testing.T) {
 	t.Parallel()
-	_, ts := memoryApp(t, []Interface{Purchase{}})
+	_, ts := postgresApp(t, []Interface{Purchase{}})
 	_, _, b := hdo(t, "POST", ts.URL+"/purchases", `{}`)
 	one := ts.URL + "/purchases/" + idOf(t, b)
 	if c, _, b := hdo(t, "POST", one+"/cancel", "", "If-Match", `"1"`); c != 200 {
@@ -581,7 +581,7 @@ func TestAMoveWithNothingToInputIsPostedWithNoBody(t *testing.T) {
 // TestOpenAPIAsksForTheBodyOfAMoveAnyOnly: a move that ends in the value of the body needs one; the others may be posted bare.
 func TestOpenAPIAsksForTheBodyOfAMoveAnyOnly(t *testing.T) {
 	t.Parallel()
-	_, ts := memoryApp(t, []Interface{Purchase{}})
+	_, ts := postgresApp(t, []Interface{Purchase{}})
 	_, _, b := hdo(t, "GET", ts.URL+"/openapi.json", "")
 	var doc struct {
 		Paths map[string]struct {

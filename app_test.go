@@ -21,10 +21,10 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// memoryApp serves an App of the schemas with InMemory on a loopback httptest server.
-func memoryApp(t *testing.T, schemas []Interface, opts ...Option) (*App, *httptest.Server) {
+// postgresApp serves an App of the schemas on a scratch database of PostgreSQL, on a loopback httptest server.
+func postgresApp(t *testing.T, schemas []Interface, opts ...Option) (*App, *httptest.Server) {
 	t.Helper()
-	return memoryAppEnv(t, os.Getenv, schemas, opts...)
+	return postgresAppEnv(t, os.Getenv, schemas, opts...)
 }
 
 // newEnv is New with the environment getenv gives (what New reads from the process): a test passes the variable in, and needs no t.Setenv.
@@ -36,10 +36,11 @@ func newEnv(getenv func(string) string, schemas []Interface, opts ...Option) (*A
 	return newApp(context.Background(), rs, getenv, os.Stderr, newConfig(opts))
 }
 
-// memoryAppEnv is memoryApp over the environment getenv gives.
-func memoryAppEnv(t *testing.T, getenv func(string) string, schemas []Interface, opts ...Option) (*App, *httptest.Server) {
+// postgresAppEnv is postgresApp over the environment getenv gives.
+func postgresAppEnv(t *testing.T, getenv func(string) string, schemas []Interface, opts ...Option) (*App, *httptest.Server) {
 	t.Helper()
-	a, err := newEnv(getenv, schemas, append(append([]Option{InMemory()}, allowAllSeed(schemas)...), opts...)...)
+	opts = append(allowAllSeed(schemas), opts...)
+	a, err := newEnv(getenv, schemas, append(opts, pgStore(t, schemas, opts...))...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +76,7 @@ func send(t *testing.T, method, url, body, host string, h ...string) (int, strin
 
 func TestNewServesTheWholeServiceInMemory(t *testing.T) {
 	t.Parallel()
-	_, ts := memoryApp(t, []Interface{Order{}})
+	_, ts := postgresApp(t, []Interface{Order{}})
 	if c, b := send(t, "POST", ts.URL+"/orders", `{"number":"A1"}`, ""); c != 201 || !strings.Contains(b, `"number":"A1"`) {
 		t.Fatalf("create: %d %s", c, b)
 	}
@@ -96,8 +97,8 @@ func TestNewServesTheWholeServiceInMemory(t *testing.T) {
 
 func TestTwoAppsInOneProcessKeepTheirOwnSchemasAndRecords(t *testing.T) {
 	t.Parallel()
-	_, a := memoryApp(t, []Interface{Order{}})
-	_, b := memoryApp(t, []Interface{Note{}})
+	_, a := postgresApp(t, []Interface{Order{}})
+	_, b := postgresApp(t, []Interface{Note{}})
 	if c, _ := send(t, "POST", a.URL+"/orders", `{"number":"A1"}`, ""); c != 201 {
 		t.Fatalf("create: %d", c)
 	}
@@ -115,7 +116,7 @@ func TestTwoAppsInOneProcessKeepTheirOwnSchemasAndRecords(t *testing.T) {
 // A handler of the user's in front of the App names the actor; created_by comes out, and the Idempotency-Key is the actor's.
 func TestWithActorInAUserMiddlewareFillsCreatedBy(t *testing.T) {
 	t.Parallel()
-	a, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory())...)
+	a, err := pgNew(t, []Interface{Order{}}, allowAllSeed([]Interface{Order{}})...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +141,7 @@ func TestWithActorInAUserMiddlewareFillsCreatedBy(t *testing.T) {
 func TestNewReturnsTheProblemsAtOnceAndRunPrintsThemAndExits1(t *testing.T) {
 	t.Parallel()
 	bad := []Interface{nilField{}, badValues{}, bareEnum{}}
-	a, err := New(bad, append(allowAllSeed(bad), InMemory())...)
+	a, err := pgNew(t, bad, allowAllSeed(bad)...)
 	if err == nil || a != nil {
 		t.Fatalf("%v %v", a, err)
 	}
@@ -199,7 +200,7 @@ func mustResources(t *testing.T) []model.Resource {
 // The service on a loopback address answers only to the Host of the machine itself, on every path.
 func TestRebinding(t *testing.T) {
 	t.Parallel()
-	_, ts := memoryApp(t, []Interface{Order{}})
+	_, ts := postgresApp(t, []Interface{Order{}})
 	paths := []string{"/", "/orders", "/orders/x", "/openapi.json", "/_explorer", "/mcp", "/nowhere"}
 	for _, p := range paths {
 		for _, m := range []string{"GET", "DELETE"} {
@@ -226,7 +227,7 @@ func TestRebinding(t *testing.T) {
 // A request with no Host (HTTP/1.0, a proxy health check) is answered: a browser always sends one, so none is no rebinding.
 func TestNoHost(t *testing.T) {
 	t.Parallel()
-	_, ts := memoryApp(t, []Interface{Order{}})
+	_, ts := postgresApp(t, []Interface{Order{}})
 	conn, err := net.Dial("tcp", ts.Listener.Addr().String())
 	if err != nil {
 		t.Fatal(err)
@@ -244,7 +245,7 @@ func TestNoHost(t *testing.T) {
 // (an embedder) and by Run.
 func TestAllowedHosts(t *testing.T) {
 	t.Parallel()
-	_, ts := memoryAppEnv(t, envOf("Z0_ALLOWED_HOSTS", " API.Example.com, ,shop.example.com "), []Interface{Order{}})
+	_, ts := postgresAppEnv(t, envOf("Z0_ALLOWED_HOSTS", " API.Example.com, ,shop.example.com "), []Interface{Order{}})
 	for _, p := range []string{"/", "/orders", "/openapi.json", "/_explorer"} {
 		for _, h := range []string{"api.example.com", "Api.Example.COM:8443", "shop.example.com"} {
 			if c, _ := send(t, "GET", ts.URL+p, "", h); c != 200 {
@@ -276,7 +277,7 @@ func TestAllowedHosts(t *testing.T) {
 func TestAnAllowedHostThatIsNoExactNameIsRefused(t *testing.T) {
 	t.Parallel()
 	for _, bad := range []string{"*.example.com", "*", "api.example.com:8443", "https://api.example.com", "api.example.com/x", "a b.example.com", "user@x.com", "x.com?", "x.com#f", "100%", "a\nb.example.com", "[::1]", "bücher.example"} {
-		_, err := newEnv(envOf("Z0_ALLOWED_HOSTS", "ok.example.com,"+bad), []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory())...)
+		_, err := newEnv(envOf("Z0_ALLOWED_HOSTS", "ok.example.com,"+bad), []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), pgStore(t, []Interface{Order{}}, allowAllSeed([]Interface{Order{}})...))...)
 		if err == nil || exitCode(err) != 2 || !strings.Contains(err.Error(), strconv.Quote(bad)) || !strings.Contains(err.Error(), "exact") {
 			t.Errorf("%q: %v", bad, err)
 		}
@@ -303,7 +304,7 @@ func TestRunAcceptsTheAllowedHosts(t *testing.T) {
 // reaches it.
 func TestRebindingAppliesToANonLoopbackBind(t *testing.T) {
 	t.Parallel()
-	a, err := newEnv(envOf("Z0_ALLOWED_HOSTS", "api.example.com"), []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory())...)
+	a, err := newEnv(envOf("Z0_ALLOWED_HOSTS", "api.example.com"), []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), pgStore(t, []Interface{Order{}}, allowAllSeed([]Interface{Order{}})...))...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -330,7 +331,7 @@ func TestRebindingAppliesToANonLoopbackBind(t *testing.T) {
 
 func TestACrossOriginWriteOfABrowserIsRefusedAndAnyOtherClientIsNot(t *testing.T) {
 	t.Parallel()
-	_, ts := memoryApp(t, []Interface{Order{}})
+	_, ts := postgresApp(t, []Interface{Order{}})
 	_, port, _ := net.SplitHostPort(ts.Listener.Addr().String())
 	self := "http://127.0.0.1:" + port
 	post := func(h ...string) (int, string) {
@@ -410,7 +411,7 @@ func TestInterfaceIsSealedByTheEmbeddedSchema(t *testing.T) {
 // /healthz answers 200 in an app whose resources are closed by a policy, and stays behind the Host guard.
 func TestHealthzIsOutsideThePolicyAndBehindTheHostGuard(t *testing.T) {
 	t.Parallel()
-	_, ts := memoryApp(t, []Interface{Doc{}, Member{}, Order{}})
+	_, ts := postgresApp(t, []Interface{Doc{}, Member{}, Order{}})
 	resp, err := http.Get(ts.URL + "/healthz")
 	if err != nil {
 		t.Fatal(err)
@@ -433,7 +434,7 @@ func TestHealthzIsOutsideThePolicyAndBehindTheHostGuard(t *testing.T) {
 // An origin of Z0_TRUSTED_ORIGINS may write from a browser; any other origin still gets 403 invalid_origin.
 func TestATrustedOriginMayWriteFromABrowser(t *testing.T) {
 	t.Parallel()
-	_, ts := memoryAppEnv(t, envOf("Z0_TRUSTED_ORIGINS", " https://app.example.com , "), []Interface{Order{}})
+	_, ts := postgresAppEnv(t, envOf("Z0_TRUSTED_ORIGINS", " https://app.example.com , "), []Interface{Order{}})
 	_, b := send(t, "POST", ts.URL+"/orders", `{}`, "", "Origin", "https://app.example.com", "Sec-Fetch-Site", "cross-site")
 	if strings.Contains(b, "invalid_origin") {
 		t.Errorf("a trusted origin: %s", b)
@@ -449,7 +450,7 @@ func TestATrustedOriginMayWriteFromABrowser(t *testing.T) {
 func TestAMalformedTrustedOriginIsRefusedAtStart(t *testing.T) {
 	t.Parallel()
 	for _, bad := range []string{"*", "*.example.com", "app.example.com", "ftp://x.example.com", "https://x.example.com/path", "https://x.example.com/", "https://u@x.example.com", "https://x.example.com?q=1", "https://", "https://*.example.com", "HTTPS://app.example.com", "https://App.Example.com", "https://a.com:99999", "https://a.com:0", "https://a.com:", "https://a.com?", "https://a.com#", "https://a.com#x", "https://a.*.com"} {
-		_, err := newEnv(envOf("Z0_TRUSTED_ORIGINS", "https://ok.example.com,"+bad), []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory())...)
+		_, err := newEnv(envOf("Z0_TRUSTED_ORIGINS", "https://ok.example.com,"+bad), []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), pgStore(t, []Interface{Order{}}, allowAllSeed([]Interface{Order{}})...))...)
 		if err == nil || exitCode(err) != 2 || !strings.Contains(err.Error(), strconv.Quote(bad)) {
 			t.Errorf("%q: %v", bad, err)
 		}

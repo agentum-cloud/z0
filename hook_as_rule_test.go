@@ -34,7 +34,7 @@ func (Vestibule) Hook() Hook {
 // refuses (and the 404 of a record it hides), and a plain 403 where the rule would allow; nothing is stored.
 func TestAHookRefusesAnUpdateAsTheRule(t *testing.T) {
 	t.Parallel()
-	a, err := New([]Interface{Vestibule{}}, append(allowAllSeed([]Interface{Vestibule{}}), InMemory())...)
+	a, err := pgNew(t, []Interface{Vestibule{}}, allowAllSeed([]Interface{Vestibule{}})...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func (Foyer) Hook() Hook { return Vestibule{}.Hook() }
 // hook lets through is still refused for the field.
 func TestAHookRefusesAsTheRuleBeforeTheImmutableCheck(t *testing.T) {
 	t.Parallel()
-	a, err := New([]Interface{Foyer{}}, append(allowAllSeed([]Interface{Foyer{}}), InMemory())...)
+	a, err := pgNew(t, []Interface{Foyer{}}, allowAllSeed([]Interface{Foyer{}})...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func TestAHookRefusesAsTheRuleBeforeTheImmutableCheck(t *testing.T) {
 // A create Hook that returns ErrAsRule gets the answer of the rule, and is refused even where the rule would allow.
 func TestAHookRefusesAsTheRule(t *testing.T) {
 	t.Parallel()
-	a, err := New([]Interface{Vestibule{}}, append(allowAllSeed([]Interface{Vestibule{}}), InMemory())...)
+	a, err := pgNew(t, []Interface{Vestibule{}}, allowAllSeed([]Interface{Vestibule{}})...)
 	if err != nil {
 		t.Fatal(err)
 	}

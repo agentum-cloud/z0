@@ -16,7 +16,7 @@ import (
 // The timeout of a list is a setting of core, listed with the app's own, Live, bounded, and what the PostgreSQL store reads in every read.
 func TestTheListTimeoutIsALiveSettingOfCore(t *testing.T) {
 	t.Parallel()
-	_, ts := memoryApp(t, []Interface{Tuned{}}, WithSettings(sMax))
+	_, ts := postgresApp(t, []Interface{Tuned{}}, WithSettings(sMax))
 	_, b := send(t, "GET", ts.URL+"/openapi.json", "", "")
 	var doc struct {
 		S map[string]struct {
@@ -96,7 +96,7 @@ func TestAnAppWithNoSettingsReadsWithTheDefaultTimeout(t *testing.T) {
 // K of a path is a setting of core: not Live, high impact, bounded, and what both stores read in every walk.
 func TestThePathDepthIsASettingOfCore(t *testing.T) {
 	t.Parallel()
-	_, ts := memoryApp(t, []Interface{Tuned{}}, WithSettings(sMax))
+	_, ts := postgresApp(t, []Interface{Tuned{}}, WithSettings(sMax))
 	_, b := send(t, "GET", ts.URL+"/openapi.json", "", "")
 	var doc struct {
 		S map[string]struct {

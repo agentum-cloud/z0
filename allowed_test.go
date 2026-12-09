@@ -321,7 +321,7 @@ func TestAllowedInAHandler(t *testing.T) {
 		}
 		return nil
 	}}
-	a, err := New([]Interface{Verdict{}, Portal{}}, append(allowAllSeed([]Interface{Verdict{}, Portal{}}), InMemory(), withHandler(h))...)
+	a, err := pgNew(t, []Interface{Verdict{}, Portal{}}, append(allowAllSeed([]Interface{Verdict{}, Portal{}}), withHandler(h))...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -462,7 +462,7 @@ func TestAllowedFromSeveralGoroutinesOfAHook(t *testing.T) {
 // The MCP door, which reaches the API in this process, refuses the context of a question as well.
 func TestTheContextOfAQuestionDoesNotActThroughMCP(t *testing.T) {
 	t.Parallel()
-	a, err := New([]Interface{Verdict{}, Portal{}}, append(allowAllSeed([]Interface{Verdict{}, Portal{}}), InMemory())...)
+	a, err := pgNew(t, []Interface{Verdict{}, Portal{}}, allowAllSeed([]Interface{Verdict{}, Portal{}})...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -503,7 +503,7 @@ func TestTheContextOfAQuestionNeverActs(t *testing.T) {
 		apiCode.Store(int32(w.Code))
 		return nil
 	}}
-	a, err := New([]Interface{Verdict{}, Portal{}}, append(allowAllSeed([]Interface{Verdict{}, Portal{}}), InMemory(), withHandler(h))...)
+	a, err := pgNew(t, []Interface{Verdict{}, Portal{}}, append(allowAllSeed([]Interface{Verdict{}, Portal{}}), withHandler(h))...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -648,7 +648,7 @@ func TestTheContextOfAQuestionReachesNoMiddleware(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			// the tables of Verdict and Portal; Article has none, so it is closed
-			a, err := New([]Interface{Verdict{}, Portal{}, Article{}}, append(allowAllSeed([]Interface{Verdict{}, Portal{}}), append([]Option{InMemory()}, opts...)...)...)
+			a, err := pgNew(t, []Interface{Verdict{}, Portal{}, Article{}}, append(allowAllSeed([]Interface{Verdict{}, Portal{}}), opts...)...)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -717,13 +717,13 @@ func TestAPublicPathSeesNoPrincipalOfTheContext(t *testing.T) {
 	}
 	public := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { seen <- "public:" + name(r.Context()) })
 	for _, withAuth := range []bool{false, true} {
-		opts := []Option{InMemory(), WithMiddleware(probe), WithPublic(public, "/pub")}
+		opts := []Option{WithMiddleware(probe), WithPublic(public, "/pub")}
 		paths := []string{"/pub"}
 		if withAuth {
 			opts = append(opts, WithAuth(authRes, verdictVerifier, "https://idp.example.com"))
 			paths = append(paths, "/healthz", "/_explorer", "/.well-known/oauth-protected-resource")
 		}
-		a, err := New([]Interface{Verdict{}, Portal{}}, append(allowAllSeed([]Interface{Verdict{}, Portal{}}), opts...)...)
+		a, err := pgNew(t, []Interface{Verdict{}, Portal{}}, append(allowAllSeed([]Interface{Verdict{}, Portal{}}), opts...)...)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -41,7 +41,7 @@ func (Squatter) Hook() Hook {
 // through its Writer makes no step, so the pointer and the status stay as the activation left them and the create of the Hook is refused.
 func TestAnAppHookCannotMakeAnActivationStep(t *testing.T) {
 	t.Parallel()
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		_, ts := mk(t, []Interface{Squatter{}}, withOpenRules(), withOpenFlowRules(), withOpenFlowRules("squatter"), asAnn)
 		flow, v1 := flowFixture(t, ts.URL, "squat")
 		_, _, b := hdo(t, "POST", ts.URL+"/flow_versions", `{"flow_id":"`+flow+`","definition":{"steps":[{"stepId":"d","delay":"1h"}]}}`)
@@ -75,7 +75,7 @@ func TestAnAppHookCannotMakeAnActivationStep(t *testing.T) {
 // (the pointer moves), and a deny row on activate refuses it, 403, with the version left as it was.
 func TestAHookActivatesAVersionAsTheActor(t *testing.T) {
 	t.Parallel()
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		status := func(base, v string) any {
 			_, _, b := hdo(t, "GET", base+"/flow_versions/"+v, "")
 			var m map[string]any
@@ -144,7 +144,7 @@ func (Forger) Hook() Hook {
 // patch refuses the Hook's, whatever method the Writer it holds has.
 func TestAnAppHookCannotForgeAStep(t *testing.T) {
 	t.Parallel()
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		opts := append(seedTables(table{ForgeTarget{}, denyAction("patch")}), withOpenFlowRules("forger"), asAnn)
 		_, ts := mk(t, []Interface{ForgeTarget{}, Forger{}}, opts...)
 		code, _, b := hdo(t, "POST", ts.URL+"/forge_targets", `{"secret":"ok"}`)

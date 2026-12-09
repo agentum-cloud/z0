@@ -31,7 +31,7 @@ func TestWithCrossOriginLeavesItsExactPathsToTheirHandler(t *testing.T) {
 	verify := func(context.Context, string) (Principal, error) {
 		return Principal{Actor: "u1", Audience: []string{"http://127.0.0.1"}}, nil
 	}
-	_, ts := memoryApp(t, []Interface{Order{}}, WithAuth("http://127.0.0.1", verify, "https://idp.example.com"), WithPublic(public, "/in", "/closed"),
+	_, ts := postgresApp(t, []Interface{Order{}}, WithAuth("http://127.0.0.1", verify, "https://idp.example.com"), WithPublic(public, "/in", "/closed"),
 		WithMiddleware(mw), WithCrossOrigin("/in"), WithCrossOrigin("/me"))
 	cross := []string{"Origin", "https://spa.example.com", "Sec-Fetch-Site", "cross-site"}
 	pre := append([]string{"Access-Control-Request-Method", "POST"}, cross...)
@@ -59,7 +59,7 @@ func TestWithCrossOriginLeavesItsExactPathsToTheirHandler(t *testing.T) {
 		t.Error(<-seen)
 	}
 	for _, path := range []string{"/orders", "/mcp", "/", "x", "/a/../b"} {
-		if _, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory(), WithCrossOrigin(path))...); err == nil || !strings.Contains(err.Error(), "WithCrossOrigin") {
+		if _, err := pgNew(t, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), WithCrossOrigin(path))...); err == nil || !strings.Contains(err.Error(), "WithCrossOrigin") {
 			t.Errorf("%q: %v", path, err)
 		}
 	}

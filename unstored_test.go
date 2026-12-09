@@ -37,7 +37,7 @@ func TestUnstoredHasNoTableNoRouteNoPath(t *testing.T) {
 	if code != 0 || strings.Contains(ddl, `"lobbies"`) || !strings.Contains(ddl, `"mailings"`) {
 		t.Errorf("ddl: exit %d, %s\n%s", code, e, ddl)
 	}
-	a, err := New([]Interface{Lobby{}, Mailing{}}, InMemory(), WithSeed(lobbySeed(anyoneCreates)))
+	a, err := pgNew(t, []Interface{Lobby{}, Mailing{}}, WithSeed(lobbySeed(anyoneCreates)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func (Stay) Edges() []Edge   { return []Edge{To("lobby", Lobby{})} }
 // naming all it declares.
 func TestUnstoredRefusesWhatNeedsATable(t *testing.T) {
 	t.Parallel()
-	_, err := New([]Interface{Kiosk{}, Mailing{}}, InMemory())
+	_, err := pgNew(t, []Interface{Kiosk{}, Mailing{}})
 	if err == nil || strings.Count(err.Error(), "Unstored") != 1 {
 		t.Fatalf("a kiosk: %v", err)
 	}
@@ -126,7 +126,7 @@ func TestUnstoredRefusesWhatNeedsATable(t *testing.T) {
 			t.Errorf("the fault does not name %s: %v", s, err)
 		}
 	}
-	if _, err := New([]Interface{Lobby{}, Stay{}}, InMemory()); err == nil || !strings.Contains(err.Error(), "edge lobby of stay") {
+	if _, err := pgNew(t, []Interface{Lobby{}, Stay{}}); err == nil || !strings.Contains(err.Error(), "edge lobby of stay") {
 		t.Errorf("an edge to a lobby: %v", err)
 	}
 }
@@ -137,7 +137,7 @@ func TestUnstoredIsJudgedByItsTable(t *testing.T) {
 	ask := Request{Resource: "lobby", Op: OpCreate, New: map[string]any{"title": "x"}}
 	ann := Principal{Actor: "ann", Kind: KindPerson}
 	for name, opts := range map[string][]Option{"a row": {WithSeed(lobbySeed(anyoneCreates))}, "no table": {WithDecisionTables(nil)}} {
-		a, err := New([]Interface{Lobby{}, Mailing{}}, append(opts, InMemory())...)
+		a, err := pgNew(t, []Interface{Lobby{}, Mailing{}}, opts...)
 		if err != nil {
 			t.Fatal(err)
 		}

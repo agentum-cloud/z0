@@ -65,7 +65,7 @@ func TestInsufficientScopeIsAChallengeOnTheAPI(t *testing.T) {
 		t.Errorf("a reader lists: %d %s", w.Code, w.Body)
 	}
 	// without WithAuth there is no principal: the rows deny, 403 forbidden, no challenge
-	a, err := newApp(context.Background(), resourcesOf(t, Ledger{}), envOf(), io.Discard, newConfig(append([]Option{InMemory()}, allowAllSeed([]Interface{Ledger{}})...)))
+	a, err := newApp(context.Background(), resourcesOf(t, Ledger{}), envOf(), io.Discard, newConfig(append(append([]Option(nil), allowAllSeed([]Interface{Ledger{}})...), pgStore(t, []Interface{Ledger{}}, allowAllSeed([]Interface{Ledger{}})...))))
 	if err != nil {
 		t.Fatal(err)
 	}

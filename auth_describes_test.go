@@ -46,7 +46,7 @@ func TestAuthTheAPIDescribesItsAuthentication(t *testing.T) {
 		t.Errorf("explorer with WithAuth: %d, no marker", p.Code)
 	}
 
-	plain, err := newApp(context.Background(), resourcesOf(t, Bare{}), envOf(), io.Discard, newConfig([]Option{InMemory(), withOpenRules()}))
+	plain, err := newApp(context.Background(), resourcesOf(t, Bare{}), envOf(), io.Discard, newConfig([]Option{withOpenRules(), pgStore(t, []Interface{Bare{}}, withOpenRules()), pgStore(t, []Interface{Bare{}}, withOpenRules(), pgStore(t, []Interface{Bare{}}, withOpenRules())), pgStore(t, []Interface{Bare{}}, withOpenRules(), pgStore(t, []Interface{Bare{}}, withOpenRules()), pgStore(t, []Interface{Bare{}}, withOpenRules(), pgStore(t, []Interface{Bare{}}, withOpenRules())))}))
 	if err != nil {
 		t.Fatal(err)
 	}

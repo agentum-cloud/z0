@@ -66,7 +66,7 @@ func handlersApp(t *testing.T, names []string, f func(name string, ctx context.C
 			return nil
 		}}))
 	}
-	a, ts := memoryApp(t, []Interface{Cashbook{}, Bond{}, Keeper{}, Lockbox{}, Wicket{}}, opts...)
+	a, ts := postgresApp(t, []Interface{Cashbook{}, Bond{}, Keeper{}, Lockbox{}, Wicket{}}, opts...)
 	takeInternalAsks()
 	if c, b := send(t, "POST", ts.URL+"/wickets", `{"title":"wake"}`, "", hdr...); c != 201 {
 		t.Fatalf("%d %s", c, b)
@@ -363,7 +363,7 @@ func TestTheOutboxRowOfAnInternalWriteNamesTheHandler(t *testing.T) {
 		})
 		return nil
 	}}
-	_, ts := memoryApp(t, []Interface{Cashbook{}, Wicket{}}, withHandler(audit), withHandler(engine))
+	_, ts := postgresApp(t, []Interface{Cashbook{}, Wicket{}}, withHandler(audit), withHandler(engine))
 	if c, b := send(t, "POST", ts.URL+"/wickets", `{"title":"w"}`, ""); c != 201 {
 		t.Fatalf("%d %s", c, b)
 	}

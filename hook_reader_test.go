@@ -73,7 +73,7 @@ func cartServer(t *testing.T, pg bool) (string, *pgxpool.Pool) {
 			t.Fatal(err)
 		}
 	} else {
-		a, err := New([]Interface{Cart{}, CartLine{}}, append(allowAllSeed([]Interface{Cart{}, CartLine{}}), InMemory())...)
+		a, err := pgNew(t, []Interface{Cart{}, CartLine{}}, allowAllSeed([]Interface{Cart{}, CartLine{}})...)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -89,7 +89,7 @@ func cartServer(t *testing.T, pg bool) (string, *pgxpool.Pool) {
 // the item before it wrote, in the same transaction.
 func TestAHookReadsInTheTransactionOfTheWrite(t *testing.T) {
 	t.Parallel()
-	for _, pg := range []bool{false, true} {
+	for _, pg := range []bool{true} {
 		t.Run(map[bool]string{false: "memory", true: "postgres"}[pg], func(t *testing.T) {
 			t.Parallel()
 			url, _ := cartServer(t, pg)
@@ -119,7 +119,7 @@ func (Spy) Hook() Hook {
 // A Reader a hook keeps answers an error after the hook has returned, and the Reader of a context that is no hook's answers one.
 func TestTheReaderOfAHookIsValidOnlyInsideTheCall(t *testing.T) {
 	t.Parallel()
-	a, err := New([]Interface{Spy{}}, append(allowAllSeed([]Interface{Spy{}}), InMemory())...)
+	a, err := pgNew(t, []Interface{Spy{}}, allowAllSeed([]Interface{Spy{}})...)
 	if err != nil {
 		t.Fatal(err)
 	}

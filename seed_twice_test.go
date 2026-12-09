@@ -21,7 +21,7 @@ var seedSchemas = []Interface{Lobby{}, Mailing{}}
 func seededOn(t *testing.T, store string, opts ...Option) (*App, string) {
 	t.Helper()
 	if store == "memory" {
-		a, err := New(seedSchemas, append(opts, InMemory())...)
+		a, err := pgNew(t, seedSchemas, opts...)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -50,7 +50,7 @@ func seededOn(t *testing.T, store string, opts ...Option) (*App, string) {
 // Two WithSeed, one resource each: both tables are in force after the start, the second does not drop the first.
 func TestSeedTwiceConcatenated(t *testing.T) {
 	t.Parallel()
-	for _, store := range []string{"memory", "postgres"} {
+	for _, store := range []string{"postgres"} {
 		t.Run(store, func(t *testing.T) {
 			t.Parallel()
 			a, _ := seededOn(t, store, WithSeed(lobbySeed(anyoneCreates)), WithSeed(mailingSeed(anyoneCreates)))
@@ -78,7 +78,7 @@ func TestSeedSameResourceTwice(t *testing.T) {
 		"a resource": {[]Option{WithSeed(lobbySeed(anyoneCreates)), WithSeed(again)}, []string{`"lobby"`, `"lobbies"`, `"lobbies-again"`, "WithSeed 1", "WithSeed 2"}},
 		"a name":     {[]Option{WithSeed(lobbySeed(anyoneCreates)), WithSeed(sameName)}, []string{`"lobbies"`, `"lobby"`, `"mailing"`, "WithSeed 1", "WithSeed 2"}},
 	} {
-		if _, err := New(seedSchemas, append(c.opts, InMemory())...); err == nil {
+		if _, err := pgNew(t, seedSchemas, c.opts...); err == nil {
 			t.Errorf("%s: New started", name)
 		} else {
 			for _, w := range c.want {

@@ -58,7 +58,7 @@ func validates(t *testing.T, schema json.RawMessage, body string) bool {
 func TestANodeIsDrawnFromTheCatalogueRow(t *testing.T) {
 	t.Parallel()
 	ops := nodeOps(t, Purchase{}, Docket{})
-	_, ts := memoryApp(t, []Interface{Purchase{}, Docket{}})
+	_, ts := postgresApp(t, []Interface{Purchase{}, Docket{}})
 	_, _, doc := hdo(t, "GET", ts.URL+"/openapi.json", "")
 	var api struct {
 		Paths map[string]map[string]json.RawMessage
@@ -101,7 +101,7 @@ func TestANodeIsDrawnFromTheCatalogueRow(t *testing.T) {
 func TestAnInputSchemaIsWhatTheRouteAccepts(t *testing.T) {
 	t.Parallel()
 	ops := nodeOps(t, Purchase{}, Docket{})
-	_, ts := memoryApp(t, []Interface{Docket{}})
+	_, ts := postgresApp(t, []Interface{Docket{}})
 	good, bad := `{"state":"open","title":"x"}`, `{"state":"open","title":"x","extra":1}`
 	if s, _, b := hdo(t, "POST", ts.URL+"/dockets", good); s != 201 || !validates(t, ops["create_docket"].InputSchema, good) {
 		t.Errorf("good create: %d %s", s, b)
@@ -129,7 +129,7 @@ func TestAnInputSchemaIsWhatTheRouteAccepts(t *testing.T) {
 // TestTheFormIsTheFieldsOfTheHypermedia: Fields of a write is the _fields of the document, and of a move the _fields of its control.
 func TestTheFormIsTheFieldsOfTheHypermedia(t *testing.T) {
 	ops := nodeOps(t, Purchase{})
-	_, ts := memoryApp(t, []Interface{Purchase{}})
+	_, ts := postgresApp(t, []Interface{Purchase{}})
 	_, _, b := hdo(t, "POST", ts.URL+"/purchases", `{}`)
 	var o struct{ ID string }
 	_ = json.Unmarshal([]byte(b), &o)

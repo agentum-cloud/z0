@@ -23,7 +23,7 @@ func (Dryling) Fields() []Field { return []Field{String("name").MaxLen(20).Defau
 // rule, the hook and the unique-free checks answer as they do for a real batch; and no record, no line is there after it, on both stores.
 func TestADryRunBatchAnswersAndKeepsNothing(t *testing.T) {
 	t.Parallel()
-	for _, pg := range []bool{false, true} {
+	for _, pg := range []bool{true} {
 		t.Run(map[bool]string{false: "memory", true: "postgres"}[pg], func(t *testing.T) {
 			t.Parallel()
 			url := writerServer(t, pg, Voucher{}, VoucherLine{}) // a resource with a rule closes the others, so the rule has a server of its own
@@ -63,7 +63,7 @@ func TestADryRunBatchAnswersAndKeepsNothing(t *testing.T) {
 // A rule refusal covers a delete of a record that exists: the dry run answers the 403 and the record is still there.
 func TestADryRunDeleteOfARecordThatExistsIsRefused(t *testing.T) {
 	t.Parallel()
-	for _, pg := range []bool{false, true} {
+	for _, pg := range []bool{true} {
 		t.Run(map[bool]string{false: "memory", true: "postgres"}[pg], func(t *testing.T) {
 			t.Parallel()
 			url := writerServer(t, pg, Dryling{})

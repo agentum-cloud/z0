@@ -104,7 +104,7 @@ func TestAHighImpactRowIsMarkedOnEverySurface(t *testing.T) {
 			t.Errorf("%s: effect %q, want %q", key, effects[key], want)
 		}
 	}
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		_, ts := mk(t, []Interface{Purchase{}, Deed{}})
 		hyper := []string{"Accept", "application/vnd.z0+json"}
 		pid := highID(t, func() string { _, _, b := hdo(t, "POST", ts.URL+"/purchases", `{}`); return b }())
@@ -207,7 +207,7 @@ func TestAHighImpactRowIsMarkedOnEverySurface(t *testing.T) {
 
 // TestAnAppWithNoHighImpactRowWritesNoMember: no OpenAPI extension and no control member, so its documents are what they were.
 func TestAnAppWithNoHighImpactRowWritesNoMember(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		_, ts := mk(t, []Interface{Jotting{}})
 		id := highID(t, func() string { _, _, b := hdo(t, "POST", ts.URL+"/jottings", `{}`); return b }())
 		for _, url := range []string{"/jottings/" + id, "/jottings", "/", "/openapi.json"} {
@@ -256,7 +256,7 @@ func TestAControlIsMarkedExactlyWhenItsCatalogueRowIsHighImpact(t *testing.T) {
 	for _, o := range ops {
 		effects[o.Resource+"."+o.Name] = o.Effect
 	}
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		_, ts := mk(t, schemas)
 		hyper := []string{"Accept", "application/vnd.z0+json"}
 		seen := 0

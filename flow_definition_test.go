@@ -42,7 +42,7 @@ func (Payout) Edges() []Edge { return []Edge{To("refund_request", RefundRequest{
 // definition as a new draft version of one flow and answers the status and the body.
 func definitionApp(t *testing.T) (*httptest.Server, func(def string) (int, string)) {
 	t.Helper()
-	_, ts := memoryApp(t, []Interface{RefundRequest{}, Payout{}}, withOpenRules(), withOpenFlowRules(), asAnn)
+	_, ts := postgresApp(t, []Interface{RefundRequest{}, Payout{}}, withOpenRules(), withOpenFlowRules(), asAnn)
 	code, _, b := hdo(t, "POST", ts.URL+"/flows", `{"name":"refunds"}`)
 	var f struct{ ID string }
 	if err := json.Unmarshal([]byte(b), &f); code != 201 || err != nil {
@@ -258,8 +258,8 @@ func onlyCreateDecisions(c *config) {
 // that is there, by its name and by its id, exactly as of one that is not.
 func TestSaveFindsOnlyTheTablesTheCallerMayRead(t *testing.T) {
 	t.Parallel()
-	_, ts := memoryApp(t, []Interface{RefundRequest{}, Payout{}}, withOpenRules(), withOpenFlowRules(), asAnn)
-	_, tsClosed := memoryApp(t, []Interface{RefundRequest{}, Payout{}}, withOpenFlowRules(), onlyCreateDecisions, asAnn)
+	_, ts := postgresApp(t, []Interface{RefundRequest{}, Payout{}}, withOpenRules(), withOpenFlowRules(), asAnn)
+	_, tsClosed := postgresApp(t, []Interface{RefundRequest{}, Payout{}}, withOpenFlowRules(), onlyCreateDecisions, asAnn)
 	made := func(url string) (flowID, tableID string) {
 		var f, d struct{ ID string }
 		_, _, b := hdo(t, "POST", url+"/flows", `{"name":"refunds"}`)
@@ -300,7 +300,7 @@ func TestSaveAsksTheReadOfATableAsTheAgentThatSaves(t *testing.T) {
 		b, _ := json.Marshal(ts)
 		WithSeed(b)(c)
 	}
-	_, ts := memoryApp(t, []Interface{RefundRequest{}, Payout{}}, withOpenFlowRules(), noBotReads, asTestActor)
+	_, ts := postgresApp(t, []Interface{RefundRequest{}, Payout{}}, withOpenFlowRules(), noBotReads, asTestActor)
 	var f struct{ ID string }
 	_, _, b := hdo(t, "POST", ts.URL+"/flows", `{"name":"refunds"}`)
 	_ = json.Unmarshal([]byte(b), &f)
@@ -329,7 +329,7 @@ func TestASaveRefusedToTheAgentTellsItNothingOfTheFlows(t *testing.T) {
 		b, _ := json.Marshal(ts)
 		WithSeed(b)(c)
 	}
-	_, ts := memoryApp(t, []Interface{RefundRequest{}, Payout{}}, withOpenFlowRules("flow", "flow_run", "flow_step", "flow_wait"), noBotSaves, asTestActor)
+	_, ts := postgresApp(t, []Interface{RefundRequest{}, Payout{}}, withOpenFlowRules("flow", "flow_run", "flow_step", "flow_wait"), noBotSaves, asTestActor)
 	var f struct{ ID string }
 	_, _, b := hdo(t, "POST", ts.URL+"/flows", `{"name":"refunds"}`)
 	_ = json.Unmarshal([]byte(b), &f)

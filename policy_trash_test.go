@@ -46,8 +46,6 @@ func trashApp(t *testing.T, pg bool, schemas ...Interface) *App {
 		url := scratch(t)
 		exec(t, url, seededDDL(t, schemas))
 		env = envOf("DATABASE_URL", url)
-	} else {
-		opts = append(opts, InMemory())
 	}
 	a, err := newEnv(env, schemas, opts...)
 	if err != nil {
@@ -61,7 +59,7 @@ func trashApp(t *testing.T, pg bool, schemas ...Interface) *App {
 // list with include_deleted shows it, the list without it does not, and the bin of another, deleted or not, is refused as a missing one is.
 func TestAGetOfADeletedRecordAgreesWithTheListOfDeletedOnes(t *testing.T) {
 	t.Parallel()
-	for _, pg := range []bool{false, true} {
+	for _, pg := range []bool{true} {
 		t.Run(map[bool]string{false: "memory", true: "postgres"}[pg], func(t *testing.T) {
 			t.Parallel()
 			a := trashApp(t, pg, Bin{})
@@ -101,7 +99,7 @@ func TestAGetOfADeletedRecordAgreesWithTheListOfDeletedOnes(t *testing.T) {
 // does not say whether a record exists.
 func TestARefusedGetOfADeletedRecordSaysNothingAboutIt(t *testing.T) {
 	t.Parallel()
-	for _, pg := range []bool{false, true} {
+	for _, pg := range []bool{true} {
 		t.Run(map[bool]string{false: "memory", true: "postgres"}[pg], func(t *testing.T) {
 			t.Parallel()
 			a := trashApp(t, pg, Vault{})

@@ -45,7 +45,7 @@ func (HookSetOptional) Hook() Hook {
 // leaves it out is the usual 400, a replace or a patch keeps it, and the declaration needs a Hook.
 func TestAHookSetFieldIsFilledByTheHookOfACreate(t *testing.T) {
 	t.Parallel()
-	a, err := New([]Interface{Stamped{}, Forgetful{}}, append(allowAllSeed([]Interface{Stamped{}, Forgetful{}}), InMemory())...)
+	a, err := pgNew(t, []Interface{Stamped{}, Forgetful{}}, allowAllSeed([]Interface{Stamped{}, Forgetful{}})...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestAHookSetFieldIsFilledByTheHookOfACreate(t *testing.T) {
 	if c, b := asUser(a, "", "PUT", "/stampeds/"+id, `{"name":"z","serial":"other"}`, "If-Match", `"3"`); c != 400 || !strings.Contains(b, `"generated"`) {
 		t.Errorf("replace naming another serial: %d %s, want 400 generated", c, b)
 	}
-	if _, err := New([]Interface{HookSetNoHook{}}, append(allowAllSeed([]Interface{HookSetNoHook{}}), InMemory())...); err == nil || !strings.Contains(err.Error(), "HookSet") {
+	if _, err := pgNew(t, []Interface{HookSetNoHook{}}, allowAllSeed([]Interface{HookSetNoHook{}})...); err == nil || !strings.Contains(err.Error(), "HookSet") {
 		t.Errorf("a HookSet field without a Hook: %v, want a refusal that names HookSet", err)
 	}
 }
@@ -89,7 +89,7 @@ func (HookSetDefault) Hook() Hook {
 // the check judges the client's body, before the defaults go in.
 func TestACreateNamingAHookSetDefaultIsRefused(t *testing.T) {
 	t.Parallel()
-	a, err := New([]Interface{HookSetDefault{}}, append(allowTables(HookSetDefault{}), InMemory())...)
+	a, err := pgNew(t, []Interface{HookSetDefault{}}, allowTables(HookSetDefault{})...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestACreateNamingAHookSetDefaultIsRefused(t *testing.T) {
 // on create and on patch.
 func TestAnOptionalHookSetFieldMayStayEmpty(t *testing.T) {
 	t.Parallel()
-	a, err := New([]Interface{HookSetOptional{}}, append(allowTables(HookSetOptional{}), InMemory())...)
+	a, err := pgNew(t, []Interface{HookSetOptional{}}, allowTables(HookSetOptional{})...)
 	if err != nil {
 		t.Fatal(err)
 	}

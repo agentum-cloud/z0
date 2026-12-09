@@ -20,7 +20,7 @@ func TestTheCatalogueIsWhatTheSurfacesServe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, ts := memoryApp(t, schemas)
+	_, ts := postgresApp(t, schemas)
 
 	var ids, names []string
 	for _, o := range ops {

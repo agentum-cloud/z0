@@ -224,7 +224,7 @@ func TestAModuleNameIsRefusedWhenItWouldBeAmbiguous(t *testing.T) {
 		"no res":  {[]Option{noRes}, "no resource of the app"},
 		"no op":   {[]Option{noOp}, "neither a write operation nor an action"},
 	} {
-		_, err := New([]Interface{ModNote{}}, append([]Option{InMemory()}, c.opts...)...)
+		_, err := pgNew(t, []Interface{ModNote{}}, c.opts...)
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: New answered %v, want %q", name, err, c.want)
 		}
@@ -258,7 +258,7 @@ func TestOneNameForAFuncAndAFunclessHandlerIsRefused(t *testing.T) {
 	_, withFunc := WithHandler(Handler{Name: "z0_mod", Func: (&sink{}).handle})
 	_, noFunc := WithHandler(Handler{Name: "z0_mod"})
 	for name, opts := range map[string][]Option{"func first": {withFunc, noFunc}, "func last": {noFunc, withFunc}} {
-		_, err := New([]Interface{ModNote{}}, append([]Option{InMemory()}, opts...)...)
+		_, err := pgNew(t, []Interface{ModNote{}}, opts...)
 		if err == nil || !strings.Contains(err.Error(), "given to two handlers") {
 			t.Errorf("%s: New answered %v, want a refusal", name, err)
 		}
@@ -277,7 +277,7 @@ func TestAFunclessHandlerWithAnOutboxMemberIsRefused(t *testing.T) {
 	} {
 		h.Name = "z0_mod"
 		_, opt := WithHandler(h)
-		if _, err := New([]Interface{ModNote{}}, InMemory(), opt); err == nil || !strings.Contains(err.Error(), "has no Func") {
+		if _, err := pgNew(t, []Interface{ModNote{}}, opt); err == nil || !strings.Contains(err.Error(), "has no Func") {
 			t.Errorf("%s: New answered %v, want a refusal naming the missing Func", name, err)
 		}
 	}

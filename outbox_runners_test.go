@@ -63,7 +63,7 @@ func TestRunnersMakeASlowHandlerFastAndDoNotDelayASibling(t *testing.T) {
 		return nil
 	})
 	slowH.Runners = 4
-	_, ts := memoryApp(t, []Interface{Order{}}, withHandler(slowH), withHandler(th("fast", func(context.Context, http.Handler, Event) error { fast.Add(1); return nil })), quick)
+	_, ts := postgresApp(t, []Interface{Order{}}, withHandler(slowH), withHandler(th("fast", func(context.Context, http.Handler, Event) error { fast.Add(1); return nil })), quick)
 	start := time.Now()
 	for i := range 20 {
 		if c, b := send(t, "POST", ts.URL+"/orders", fmt.Sprintf(`{"number":"A%d"}`, i), ""); c != 201 {
@@ -97,7 +97,7 @@ func TestTheLeaseOfAHandlerIsItsOwn(t *testing.T) {
 		return nil
 	})
 	h.Lease, h.Runners = time.Second, 2
-	_, ts := memoryApp(t, []Interface{Order{}}, withHandler(h), quick)
+	_, ts := postgresApp(t, []Interface{Order{}}, withHandler(h), quick)
 	if c, b := send(t, "POST", ts.URL+"/orders", `{"number":"A1"}`, ""); c != 201 {
 		t.Fatalf("create: %d %s", c, b)
 	}
@@ -121,7 +121,7 @@ func TestRetryAtNeverBuriesAndTheSiblingIsCalledOnce(t *testing.T) {
 		}
 		return nil
 	})
-	_, ts := memoryApp(t, []Interface{Order{}}, withHandler(a), withHandler(th("sib", func(context.Context, http.Handler, Event) error { sibling.Add(1); return nil })), quick)
+	_, ts := postgresApp(t, []Interface{Order{}}, withHandler(a), withHandler(th("sib", func(context.Context, http.Handler, Event) error { sibling.Add(1); return nil })), quick)
 	if c, b := send(t, "POST", ts.URL+"/orders", `{"number":"A1"}`, ""); c != 201 {
 		t.Fatalf("create: %d %s", c, b)
 	}

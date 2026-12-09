@@ -129,7 +129,7 @@ func wantPatches(t *testing.T, ts *httptest.Server, cs ...wPatch) {
 // The member grants nothing: the patch is judged anew. Listed amount, a deny row on the amount the write leaves refuses it (403 with the
 // row), a row on $new against $old refuses a raise; a field the member does not list (given by the patch rows, hidden by the get) passes.
 func TestWritableHintOnly(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		for _, deny := range []struct{ key, cond, refused string }{
 			{"cap", `{"field":"amount","gt":100}`, `{"amount":200}`},
 			{"no-raise", `{"field":"$new.amount","gt":{"ref":"$old.amount"}}`, `{"amount":60}`},
@@ -148,7 +148,7 @@ func TestWritableHintOnly(t *testing.T) {
 // The list is the union of the fields of the TRUE allow rows of the patch: a row that is false on the record, and one that cannot be
 // judged, give nothing (and the unjudgeable one never frees). A shown field outside the list is refused by the default.
 func TestWritableCovers(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		ts := wApp(t, mk,
 			wRow("read", "allow", readA, ""),
 			wRow("edit", "allow", patchA, `["title","amount"]`),
@@ -164,7 +164,7 @@ func TestWritableCovers(t *testing.T) {
 
 // A field the get hides is never listed, even one the patch rows give; a get that shows everything leaves the patch's list as it is.
 func TestWritableMasked(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		hidden := wApp(t, mk, wRow("read", "allow", readA, `["title","amount","rank"]`), wRow("edit", "allow", patchA, `["title","note"]`))
 		wantWritable(t, hidden, newWslip(t, hidden, wBody), "title")
 		shown := wApp(t, mk, wRow("read", "allow", readA, ""), wRow("edit", "allow", patchA, `["title"]`))
@@ -175,7 +175,7 @@ func TestWritableMasked(t *testing.T) {
 // No member when nothing limits a field: no row lists fields; a true free row beside a true limiting row, on the patch and on the get.
 // One side limiting (the patch's rows, or the get's) makes the member.
 func TestWritableFree(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		for _, c := range []struct {
 			name string
 			rows []string
@@ -205,7 +205,7 @@ func TestWritableFree(t *testing.T) {
 // hides every field of a record it is true on (the record is no longer a get's), and the patch that makes it so answers a control that
 // lists none; the same patch to a record the deny row leaves alone has no member.
 func TestWritableAbsentBesideAMask(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		ts := wApp(t, mk, wRow("read", "allow", readA, ""), wRow("hide", "deny", readA, "", `{"field":"rank","gt":5}`), wRow("edit", "allow", patchA, ""))
 		for _, c := range []struct {
 			rank      string
@@ -235,7 +235,7 @@ func (Wrec) Fields() []Field {
 // The list names only the fields a patch body may name: not an Immutable one and not a Generated one, though the rows give them and the
 // get shows them; and the core refuses a patch that names them.
 func TestWritableNamesOnlyWhatAPatchMayName(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		table := strings.NewReplacer(`"wslips"`, `"wrecs"`, `"wslip"`, `"wrec"`).Replace(wTable)
 		rows := wRow("read", "allow", readA, `["title","code","num"]`) + `,` + wRow("edit", "allow", patchA, "")
 		_, ts := mk(t, []Interface{Wrec{}}, WithSeed([]byte(table+rows+`]}}]`)))
@@ -260,7 +260,7 @@ func TestWritableNamesOnlyWhatAPatchMayName(t *testing.T) {
 // The mask a wrapper adds after the table counts too: under a table that lists no field, the row of a Redacted setting (stamped open by an
 // older release) shows no value, so its patch control lists the fields but the value; the row of an open key has no member.
 func TestWritableOfARedactedSetting(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		hidden := &Setting[string]{Key: "t.net.hosts", Default: "a", OneOf: []string{"a", "b"}, Live: true, Redacted: true}
 		open := &Setting[string]{Key: "t.net.port", Default: "a", OneOf: []string{"a", "b"}, Live: true}
 		_, ts := mk(t, []Interface{HidOvr{}}, WithSettingsResource("hid_ovrs"), WithSettings(hidden, open))
@@ -285,7 +285,7 @@ func TestWritableOfARedactedSetting(t *testing.T) {
 // Fail closed: a control the rule leaves out has no member; a control that stays with no verdict (a deny row no row decides, a token that
 // lacks the scope of the patch: the server answers its 403 on submit) offers no field, and never the absent member that says every one.
 func TestWritableFailClosed(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		none := wApp(t, mk, wRow("read", "allow", readA, ""), wRow("edit", "allow", patchA, "", `{"field":"note","eq":"other"}`))
 		if present, writable, _ := patchOf(t, none, newWslip(t, none, wBody)); present || writable {
 			t.Errorf("the only allow row is false: patch offered %v with a member %v", present, writable)
@@ -315,7 +315,7 @@ func TestWritableFailClosed(t *testing.T) {
 // A probe with no verdict keeps the control with the empty list: a rule that fails, and a refusal a stronger login lifts (the write is the
 // 401 that carries the step-up).
 func TestWritableWithNoVerdict(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		t.Cleanup(func() { decide.Assembled = nil }) // the postgres half is skipped inside wApp, before the reset below: the hook must not outlive the subtest
 		decide.Assembled = func(j *decide.Judge) {
 			j.Around = func(_ string, rule model.Rule) model.Rule {
@@ -347,7 +347,7 @@ func TestWritableWithNoVerdict(t *testing.T) {
 // A visitor's list comes from the rows that admit a visitor, for the patch and the get alike: a row that does not read $request.anonymous
 // gives it nothing, and without such a row of the patch the control is left out.
 func TestWritableOfAVisitor(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		anon := `{"field":"$request.anonymous","eq":true}`
 		verify := func(_ context.Context, tok string) (Principal, error) {
 			return Principal{Actor: "u-" + tok, Kind: KindPerson, Audience: bothAud}, nil
@@ -484,7 +484,7 @@ func TestWritableReadsAListOnce(t *testing.T) {
 
 // The probe's one evaluation gives the list: the rule is asked as many times with the rows' fields as without.
 func TestWritableNoExtraWork(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		run := func(patchFields string) (asks int) {
 			decide.Assembled = func(j *decide.Judge) {
 				j.Around = func(_ string, rule model.Rule) model.Rule {

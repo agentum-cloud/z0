@@ -115,7 +115,7 @@ func TestLimitsOfARequest(t *testing.T) {
 	t.Parallel()
 	var deadline time.Time
 	var ok bool
-	app, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory())...)
+	app, err := pgNew(t, []Interface{Order{}}, allowAllSeed([]Interface{Order{}})...)
 	if err != nil {
 		t.Fatal(err)
 	}

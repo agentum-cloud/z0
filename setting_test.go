@@ -86,7 +86,7 @@ func TestAWrongSettingRefusesTheStart(t *testing.T) {
 		{"key twice", `"t.api.max_page" is declared twice`, WithSettings(sMax, dup)},
 		{"same setting twice", "declared twice", WithSettings(sMax, sMax)},
 	} {
-		if _, err := New([]Interface{Memo{}}, append(allowAllSeed([]Interface{Memo{}}), InMemory(), c.opt)...); err == nil || !strings.Contains(err.Error(), c.want) {
+		if _, err := pgNew(t, []Interface{Memo{}}, append(allowAllSeed([]Interface{Memo{}}), c.opt)...); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: New: %v", c.name, err)
 		}
 		for _, cmd := range [][]string{{"ddl"}, {"serve"}} {
@@ -105,11 +105,11 @@ func TestAWrongSettingRefusesTheStart(t *testing.T) {
 func TestAKeyOfTwoModulesIsRefused(t *testing.T) {
 	t.Parallel()
 	dup := &Setting[int]{Key: "t.api.max_page", Default: 1, Min: 1, Max: 2}
-	_, err := New([]Interface{Memo{}}, append(allowAllSeed([]Interface{Memo{}}), InMemory(), WithSettings(sMax), WithSettings(dup))...)
+	_, err := pgNew(t, []Interface{Memo{}}, append(allowAllSeed([]Interface{Memo{}}), WithSettings(sMax), WithSettings(dup))...)
 	if err == nil || !strings.Contains(err.Error(), "declared twice") || exitCode(err) != 2 {
 		t.Fatalf("%v", err)
 	}
-	if _, err := New([]Interface{Memo{}}, append(allowAllSeed([]Interface{Memo{}}), InMemory(), WithSettings(sMax, sDur, sOn, sTag, sFix))...); err != nil {
+	if _, err := pgNew(t, []Interface{Memo{}}, append(allowAllSeed([]Interface{Memo{}}), WithSettings(sMax, sDur, sOn, sTag, sFix))...); err != nil {
 		t.Fatalf("right declarations are refused: %v", err)
 	}
 }

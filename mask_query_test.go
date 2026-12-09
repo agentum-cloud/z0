@@ -74,7 +74,7 @@ func idsOf(p lockerPage) []string {
 // records that hide it as NULL (last ascending, first descending, by id), and a cursor carries no hidden value; pages of one record
 // return every record once, in the order of one page.
 func TestMaskFilterSortCursor(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		base, ids := lockers(t, mk, []string{personCreates, lockerReaders, openPouches},
 			[2]any{"closed", 1}, [2]any{"open", 2}, [2]any{"closed", 3}, [2]any{"open", 4}, [2]any{"closed", 5})
 		closed := []string{ids[0], ids[2], ids[4]}
@@ -134,7 +134,7 @@ func (Satchel) Fields() []Field { return []Field{String("title").MaxLen(20), Tex
 func TestMaskAPageWeighsTheMaskedRecords(t *testing.T) {
 	seed := []byte(`[{"name":"satchels","resource":"satchel","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},` +
 		`{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[` + personCreates + `,` + lockerReaders + `]}}]`)
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		for _, size := range []int{1, 1<<20 - 64} {
 			_, ts := mk(t, []Interface{Satchel{}}, WithAuth(authRes, kindVerifier, "https://idp.example.com"), WithSeed(seed), WithAnonymous())
 			body := fmt.Sprintf(`{"title":"t","body":%q}`, strings.Repeat("x", size))
@@ -153,7 +153,7 @@ func TestMaskAPageWeighsTheMaskedRecords(t *testing.T) {
 // A row whose condition reads a field it hides still tells of that field through the records it shows (not proved in Lean): rank-three
 // shows only the locker of rank 3, without its rank, and so says that its rank is 3.
 func TestMaskARowThatReadsAHiddenFieldTellsItByItsRecords(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		base, ids := lockers(t, mk, []string{personCreates, rankThree}, [2]any{"a", 1}, [2]any{"b", 3})
 		p := listPouches(t, base, "")
 		if got := idsOf(p); !slices.Equal(got, []string{ids[1]}) {

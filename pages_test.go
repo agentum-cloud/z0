@@ -118,11 +118,10 @@ type pageFix struct {
 
 // newPages is an app with Order, WithAuth, a login and a logout at public paths and WithPages("/app"). The page at /app/call?m=&to=&body= calls
 // the api as the page; /app/cache sets a Cache-Control and a Vary of its own. Z0_TRUSTED_ORIGINS holds https://evil.example.
-func newPages(t *testing.T, opts ...Option) *pageFix { return newPagesOn(t, false, opts...) }
+func newPages(t *testing.T, opts ...Option) *pageFix { return newPagesOn(t, true, opts...) }
 
-// pagesOnBothStores runs f on the memory store and on PostgreSQL (skipped when none answers).
+// pagesOnBothStores runs f on PostgreSQL.
 func pagesOnBothStores(t *testing.T, f func(t *testing.T, pg bool)) {
-	t.Run("memory", func(t *testing.T) { f(t, false) })
 	t.Run("postgres", func(t *testing.T) { f(t, true) })
 }
 
@@ -212,8 +211,6 @@ func newPagesOn(t *testing.T, pg bool, opts ...Option) *pageFix {
 			t.Fatalf("ddl: %d %s", code, errs.String())
 		}
 		exec(t, url, out.String())
-	} else {
-		all = append([]Option{InMemory()}, all...)
 	}
 	a, err := newApp(context.Background(), resourcesOf(t, Order{}), env, io.Discard, newConfig(all))
 	if err != nil {
@@ -528,8 +525,9 @@ func newPagesWith(t *testing.T, v Verifier) *pageFix {
 			f.seen.mu.Unlock()
 		})
 	}
-	opts := append([]Option{InMemory(), WithAuth(authRes, v, "https://idp.example.com"), WithPublic(http.NotFoundHandler(), "/login"),
-		WithPages("/app", pages, Session{Cookie: sidCookie, Verify: v, Login: "/login"})}, allowAllSeed([]Interface{Order{}})...)
+	opts := append([]Option{WithAuth(authRes, v, "https://idp.example.com"), WithPublic(http.NotFoundHandler(), "/login"),
+		WithPages("/app", pages, Session{Cookie: sidCookie, Verify: v, Login: "/login"})},
+		allowAllSeed([]Interface{Order{}})...)
 	a, err := newApp(context.Background(), resourcesOf(t, Order{}), envOf(), io.Discard, newConfig(opts))
 	if err != nil {
 		t.Fatal(err)
@@ -729,7 +727,7 @@ func TestPagesTheDeclarationIsChecked(t *testing.T) {
 		{"nil pages", []Option{auth, pub, WithPages("/app", nil, sess(sidCookie, "/login"))}, false},
 		{"nil Verify", []Option{auth, pub, WithPages("/app", ok, Session{Cookie: sidCookie, Login: "/login"})}, false},
 	} {
-		a, err := newApp(context.Background(), resourcesOf(t, Order{}), envOf(), io.Discard, newConfig(append([]Option{InMemory()}, c.opts...)))
+		a, err := newApp(context.Background(), resourcesOf(t, Order{}), envOf(), io.Discard, newConfig(append(append([]Option(nil), c.opts...), pgStore(t, []Interface{Order{}}, c.opts...))))
 		if a != nil {
 			a.Close()
 		}
@@ -738,8 +736,8 @@ func TestPagesTheDeclarationIsChecked(t *testing.T) {
 		}
 	}
 	// a function that makes no handler
-	if _, err := newApp(context.Background(), resourcesOf(t, Order{}), envOf(), io.Discard, newConfig([]Option{InMemory(), auth, pub,
-		WithPages("/app", func(http.Handler) http.Handler { return nil }, sess(sidCookie, "/login"))})); err == nil || exitCode(err) != 2 {
+	if _, err := newApp(context.Background(), resourcesOf(t, Order{}), envOf(), io.Discard, newConfig([]Option{auth, pub, WithPages("/app", func(http.Handler) http.Handler { return nil }, sess(sidCookie, "/login")), pgStore(t, []Interface{Order{}}, auth, pub,
+		WithPages("/app", func(http.Handler) http.Handler { return nil }, sess(sidCookie, "/login")))})); err == nil || exitCode(err) != 2 {
 		t.Errorf("a function that made no handler: %v", err)
 	}
 }

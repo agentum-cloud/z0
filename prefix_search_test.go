@@ -83,7 +83,7 @@ var openMugs = []string{personCreates, mugReaders, mugOpen}
 // letter of a pattern is a letter (%, _ and \), the case and the accents of the fold are ignored, and a prefix in NFD finds a value in NFC;
 // and every item of a prefix page is in the unfiltered list.
 func TestPrefixExact(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		base, ids := mugs(t, mk, openMugs, []mug{
 			{"Nguyễn Văn An", "", 1}, {"Nguyễn Thị Ba", "", 9}, {"Trần Nguyên", "", 1}, {"NGUYEN Cuong", "", 2},
 			{"ab", "", 1}, {"a%", "", 1}, {"a_", "", 1}, {`a\x`, "", 1}, {"Ab", "", 1},
@@ -131,7 +131,7 @@ func TestPrefixFoldIsOne(t *testing.T) {
 	if got := foldForTest("Nguyễn"); got != "nguyen" {
 		t.Errorf("fold(Nguyễn) = %q", got)
 	}
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		recs := []mug{{"Đức", "", 1}, {"Duc", "", 1}}
 		base, ids := mugs(t, mk, openMugs, recs)
 		if p, _ := listMugs(t, base, "name_prefix=duc"); !slices.Equal(idsOf(p), []string{ids[1]}) { // the default has no table of a language
@@ -150,7 +150,7 @@ func TestPrefixFoldIsOne(t *testing.T) {
 // TestPrefixEmpty: an empty prefix, and one that folds to nothing, is no filter, not 400: the unfiltered list, a record with no note
 // included.
 func TestPrefixEmpty(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		base, ids := mugs(t, mk, openMugs, []mug{{"open", "ngu", 1}, {"shut", "", 1}})
 		all, _ := listMugs(t, base, "")
 		for _, q := range []string{"name_prefix=", "note_prefix=", "name_prefix=" + url.QueryEscape("́")} {
@@ -164,7 +164,7 @@ func TestPrefixEmpty(t *testing.T) {
 // TestPrefixPaging: pages of 1 and of 2 over records of one rank, so equal sort keys, return every match once in the order of the
 // unfiltered list; the cursor holds the sort key and the id of the last record and no hidden value.
 func TestPrefixPaging(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		var recs []mug
 		for _, n := range []string{"Nguyen A", "Nguyễn B", "NGUYEN C", "Tran D", "Nguyen E"} {
 			recs = append(recs, mug{n, "", 1})
@@ -195,7 +195,7 @@ func TestPrefixPaging(t *testing.T) {
 // TestPrefixHiddenNone: a note the table hides answers 200 and an empty page, the same body as a field that is NULL everywhere, and
 // changing the hidden value changes no byte; a field that is no Search is 400 as before.
 func TestPrefixHiddenNone(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		ask := func(note string) string {
 			base, _ := mugs(t, mk, openMugs, []mug{{"shut", note, 1}})
 			p, body := listMugs(t, base, "note_prefix=ngu")
@@ -220,7 +220,7 @@ func TestPrefixHiddenNone(t *testing.T) {
 // TestPrefixBounds: the text is bounded (400 above), a prefix given twice is 400, and the folded column is in no answer, no document and no
 // OpenAPI.
 func TestPrefixBounds(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		base, _ := mugs(t, mk, openMugs, []mug{{"open", "nguyen", 1}})
 		get := func(q string) int { c, _, _ := hdo(t, "GET", base+"?"+q, "", bearerOf("person")...); return c }
 		if c := get("name_prefix=" + strings.Repeat("a", 256)); c != 200 {
@@ -280,12 +280,12 @@ func TestSearchFoldRefused(t *testing.T) {
 		"empty":      func(string) string { return "" },
 		"long":       func(string) string { return strings.Repeat("a", 8192) }, // deterministic and its own fold, but far longer than its text
 	} {
-		_, err := New([]Interface{Mug{}}, InMemory(), WithSearchFold(fold))
+		_, err := pgNew(t, []Interface{Mug{}}, WithSearchFold(fold))
 		if err == nil || !strings.Contains(err.Error(), "WithSearchFold") {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	a, err := New([]Interface{Mug{}}, InMemory(), WithSearchFold(strings.ToLower))
+	a, err := pgNew(t, []Interface{Mug{}}, WithSearchFold(strings.ToLower))
 	if err != nil {
 		t.Fatalf("a good fold: %v", err)
 	}
@@ -310,7 +310,7 @@ func normalizeIDs(body string) string {
 // TestPrefixControlOffersWhatIsShown: the search control of a list names a prefix parameter for a field some record shows to the person,
 // and none for a field their rows show on no record; the list still answers the parameter (200, an empty page) as before.
 func TestPrefixControlOffersWhatIsShown(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		names := func(rows []string) []string {
 			base, _ := mugs(t, mk, rows, []mug{{"shut", "ngu", 1}})
 			code, _, body := hdo(t, "GET", base, "", append(bearerOf("person"), "Accept", "application/vnd.z0+json")...)
@@ -346,7 +346,7 @@ func TestPrefixControlOffersWhatIsShown(t *testing.T) {
 // answer of a create nor a page holds the folded column.
 func TestPrefixThroughMCP(t *testing.T) {
 	t.Parallel()
-	a, err := New([]Interface{Mug{}}, append(allowTables(Mug{}), InMemory(), withOpenRules())...)
+	a, err := pgNew(t, []Interface{Mug{}}, append(allowTables(Mug{}), withOpenRules())...)
 	if err != nil {
 		t.Fatal(err)
 	}

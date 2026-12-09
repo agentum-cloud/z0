@@ -57,7 +57,7 @@ func TestTheActionStringsAreFixed(t *testing.T) {
 	}
 
 	s := &sink{}
-	_, ts := memoryApp(t, []Interface{Journal{}}, withHandler(th("h1", s.handle)), quick)
+	_, ts := postgresApp(t, []Interface{Journal{}}, withHandler(th("h1", s.handle)), quick)
 	url := ts.URL + "/journals"
 	seenSince()
 	// a real write of each operation: the rule is asked with that string (it may be asked about get too, to see the record)

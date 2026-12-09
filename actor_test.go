@@ -25,7 +25,7 @@ func TestAnActorHoldingTheChainMarkIsRefusedOnEveryStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	for name, opt := range map[string]Option{"memory": InMemory(), "postgres": WithPool(pool)} {
+	for name, opt := range map[string]Option{"postgres": WithPool(pool)} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			a, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), opt)...)
@@ -53,7 +53,7 @@ func TestAnActorThatIsNotTextIsRefusedOnEveryStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	for name, opt := range map[string]Option{"memory": InMemory(), "postgres": WithPool(pool)} {
+	for name, opt := range map[string]Option{"postgres": WithPool(pool)} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			a, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), opt)...)

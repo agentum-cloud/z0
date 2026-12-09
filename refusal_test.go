@@ -22,7 +22,7 @@ func (StaleSeal) Hook() Hook {
 
 func TestAHookAnswersStaleRecord(t *testing.T) {
 	t.Parallel()
-	a, err := New([]Interface{StaleSeal{}}, append(allowAllSeed([]Interface{StaleSeal{}}), InMemory())...)
+	a, err := pgNew(t, []Interface{StaleSeal{}}, allowAllSeed([]Interface{StaleSeal{}})...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +55,7 @@ func (StaleParcel) Hook() Hook {
 func TestAStaleRecordIsHiddenAndCapped(t *testing.T) {
 	t.Parallel()
 	actor := "ann"
-	a, err := New([]Interface{StaleParcel{}}, append(allowAllSeed([]Interface{StaleParcel{}}), InMemory())...)
+	a, err := pgNew(t, []Interface{StaleParcel{}}, allowAllSeed([]Interface{StaleParcel{}})...)
 	if err != nil {
 		t.Fatal(err)
 	}

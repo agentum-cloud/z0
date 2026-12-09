@@ -17,7 +17,7 @@ import (
 // restore of it.
 func TestImmutableHasNoChange(t *testing.T) {
 	t.Parallel()
-	a, err := New([]Interface{Mailing{}}, InMemory())
+	a, err := pgNew(t, []Interface{Mailing{}})
 	if err != nil {
 		t.Fatal(err)
 	}

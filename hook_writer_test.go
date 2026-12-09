@@ -73,7 +73,7 @@ func writerServer(t *testing.T, pg bool, schemas ...Interface) string {
 		t.Cleanup(func() { a.Close() })
 		h = a
 	} else {
-		a, err := New(schemas, append(allowAllSeed(schemas), InMemory())...)
+		a, err := pgNew(t, schemas, allowAllSeed(schemas)...)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -89,7 +89,7 @@ func writerServer(t *testing.T, pg bool, schemas ...Interface) string {
 // GET shows it. A line the hook of the ledger refuses fails the submit with that text: the invoice stays a draft and no line is kept.
 func TestAHookWritesThroughTheWriterAtomically(t *testing.T) {
 	t.Parallel()
-	for _, pg := range []bool{false, true} {
+	for _, pg := range []bool{true} {
 		t.Run(map[bool]string{false: "memory", true: "postgres"}[pg], func(t *testing.T) {
 			t.Parallel()
 			url := writerServer(t, pg, Voucher{}, VoucherLine{})
@@ -251,7 +251,7 @@ func count(t *testing.T, url, path, what string) int {
 }
 
 func eachStore(t *testing.T, f func(t *testing.T, url string)) {
-	for _, pg := range []bool{false, true} {
+	for _, pg := range []bool{true} {
 		t.Run(map[bool]string{false: "memory", true: "postgres"}[pg], func(t *testing.T) { f(t, writerServer(t, pg, fixSchemas...)) })
 	}
 }
@@ -816,7 +816,7 @@ func TestTheAnswerHoldsTheVersionAnInnerPartWriteBumped(t *testing.T) {
 func TestTheInnerWriteDoesNotInheritTheMoveOfTheOuter(t *testing.T) {
 	note(func() { noted.moves = nil })
 	s := &sink{}
-	_, ts := memoryApp(t, []Interface{Voucher{}, VoucherLine{}}, withHandler(th("h1", s.handle)), quick)
+	_, ts := postgresApp(t, []Interface{Voucher{}, VoucherLine{}}, withHandler(th("h1", s.handle)), quick)
 	_, tag, b := saleCall(t, "POST", ts.URL+"/vouchers", "", `{}`)
 	id := idOf(t, b)
 	if c, _, b := saleCall(t, "POST", ts.URL+"/vouchers/"+id+"/submit", tag, ""); c != 200 {
@@ -836,7 +836,7 @@ func TestTheInnerWriteDoesNotInheritTheMoveOfTheOuter(t *testing.T) {
 // Each inner write has its event, in the commit of the outer and with its request id; a refused submit leaves none.
 func TestEveryInnerWriteHasItsEventWithTheRequestOfTheOuter(t *testing.T) {
 	s := &sink{}
-	_, ts := memoryApp(t, []Interface{Voucher{}, VoucherLine{}}, withHandler(th("h2", s.handle)), quick)
+	_, ts := postgresApp(t, []Interface{Voucher{}, VoucherLine{}}, withHandler(th("h2", s.handle)), quick)
 	_, tag, b := saleCall(t, "POST", ts.URL+"/vouchers", "", `{}`)
 	saleCall(t, "POST", ts.URL+"/vouchers/"+idOf(t, b)+"/submit", tag, "")
 	_, tag, b = saleCall(t, "POST", ts.URL+"/vouchers", "", `{"memo":"bad"}`)

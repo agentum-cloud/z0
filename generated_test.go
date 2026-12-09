@@ -63,7 +63,7 @@ func saleServer(t *testing.T, onPostgres bool) string {
 			t.Fatal(err)
 		}
 	} else {
-		a, err := New([]Interface{Sale{}}, append(allowAllSeed([]Interface{Sale{}}), InMemory())...)
+		a, err := pgNew(t, []Interface{Sale{}}, allowAllSeed([]Interface{Sale{}})...)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -129,7 +129,7 @@ func TestAWriteAnswersWhatTheDatabaseStored(t *testing.T) {
 // is 400 invalid_record with the code generated; a replace or a patch that repeats the stored value is fine, so a client may send
 // back what it read.
 func TestAClientCannotWriteAGeneratedField(t *testing.T) {
-	for _, pg := range []bool{false, true} {
+	for _, pg := range []bool{true} {
 		t.Run(map[bool]string{false: "memory", true: "postgres"}[pg], func(t *testing.T) {
 			url := saleServer(t, pg)
 			if c, _, b := saleCall(t, "POST", url+"/sales", "", `{"customer":"Ann","qty":3,"number":"mine"}`); c != 400 || !strings.Contains(b, `"generated"`) || !strings.Contains(b, "/number") {
@@ -182,7 +182,7 @@ func (GenDefault) Fields() []Field { return []Field{String("a").Generated().Defa
 func TestAGeneratedFieldCannotBeSecretOrHaveADefault(t *testing.T) {
 	t.Parallel()
 	for _, s := range []Interface{GenSecret{}, GenDefault{}} {
-		if _, err := New([]Interface{s}, append(allowAllSeed([]Interface{s}), InMemory())...); err == nil || !strings.Contains(err.Error(), "Generated") {
+		if _, err := pgNew(t, []Interface{s}, allowAllSeed([]Interface{s})...); err == nil || !strings.Contains(err.Error(), "Generated") {
 			t.Errorf("%T: %v, want a refusal that names Generated", s, err)
 		}
 	}
@@ -198,7 +198,7 @@ func (Counted) Hook() Hook {
 // A Hook cannot give a Generated field a value: z0 puts it back as it had it, as it does a system field.
 func TestAHookCannotSetAGeneratedField(t *testing.T) {
 	t.Parallel()
-	a, err := New([]Interface{Counted{}}, append(allowAllSeed([]Interface{Counted{}}), InMemory())...)
+	a, err := pgNew(t, []Interface{Counted{}}, allowAllSeed([]Interface{Counted{}})...)
 	if err != nil {
 		t.Fatal(err)
 	}

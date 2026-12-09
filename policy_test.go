@@ -49,7 +49,7 @@ func (Note2) Fields() []Field { return []Field{String("title").MaxLen(50)} }
 // The delete a rule refuses is refused the same way on every surface: the resource path, POST /batch and the MCP run tool.
 func TestAPolicyIsNotBypassedByBatchOrMCP(t *testing.T) {
 	t.Parallel()
-	a, err := New([]Interface{Note2{}}, append(allowAllSeed([]Interface{Note2{}}), InMemory())...)
+	a, err := pgNew(t, []Interface{Note2{}}, allowAllSeed([]Interface{Note2{}})...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func idOf(t *testing.T, body string) string {
 
 func newPageApp(t *testing.T) *App {
 	t.Helper()
-	a, err := New([]Interface{Page{}, Remark{}}, append(allowAllSeed([]Interface{Page{}, Remark{}}), InMemory())...)
+	a, err := pgNew(t, []Interface{Page{}, Remark{}}, allowAllSeed([]Interface{Page{}, Remark{}})...)
 	if err != nil {
 		t.Fatal(err)
 	}

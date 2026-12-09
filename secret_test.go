@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/migrate"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
@@ -40,39 +39,35 @@ const (
 
 // secretApp serves the schemas over a memory store ("memory") or over a PostgreSQL database of its own ("postgres": the test is
 // skipped when none answers), and returns the store, which the test can read raw.
-func secretApp(t *testing.T, backend string, schemas ...Interface) (url string, store model.Store) {
+func secretApp(t *testing.T, schemas ...Interface) (url string, store model.Store) {
 	t.Helper()
-	return appOver(t, backend, nil, schemas...)
+	return appOver(t, nil, schemas...)
 }
 
 // appOver is secretApp with a handler around the API, which a test uses to say who acts.
-func appOver(t *testing.T, backend string, wrap func(http.Handler) http.Handler, schemas ...Interface) (url string, store model.Store) {
+func appOver(t *testing.T, wrap func(http.Handler) http.Handler, schemas ...Interface) (url string, store model.Store) {
 	t.Helper()
 	if seed := allowAllSeed(schemas); seed != nil { // ported rules (S24 to S26): the app New makes, its tables in force
-		return seededOver(t, backend, wrap, schemas, seed)
+		return seededOver(t, wrap, schemas, seed)
 	}
 	rs, err := resources(schemas)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if backend == "postgres" {
-		pool, err := pgxpool.New(t.Context(), scratch(t))
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(pool.Close)
-		ddl, err := migrate.DDL(rs)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := pool.Exec(t.Context(), ddl); err != nil {
-			t.Fatal(err)
-		}
-		if store, err = postgres.New(t.Context(), pool, rs); err != nil {
-			t.Fatal(err)
-		}
-	} else {
-		store = memstore.New(rs...)
+	pool, err := pgxpool.New(t.Context(), scratch(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	ddl, err := migrate.DDL(rs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), ddl); err != nil {
+		t.Fatal(err)
+	}
+	if store, err = postgres.New(t.Context(), pool, rs); err != nil {
+		t.Fatal(err)
 	}
 	h, err := newHandler(rs, store, newConfig(nil))
 	if err != nil {
@@ -87,21 +82,17 @@ func appOver(t *testing.T, backend string, wrap func(http.Handler) http.Handler,
 }
 
 // seededOver is appOver for schemas whose tables are seeded: New serves them, so the judge answers with the rows of seed.
-func seededOver(t *testing.T, backend string, wrap func(http.Handler) http.Handler, schemas []Interface, seed []Option) (string, model.Store) {
+func seededOver(t *testing.T, wrap func(http.Handler) http.Handler, schemas []Interface, seed []Option) (string, model.Store) {
 	t.Helper()
-	opts := append(seed, InMemory())
-	if backend == "postgres" {
-		pool, err := pgxpool.New(t.Context(), scratch(t))
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(pool.Close)
-		if _, err := pool.Exec(t.Context(), seededDDL(t, schemas)); err != nil {
-			t.Fatal(err)
-		}
-		opts = append(seed, WithPool(pool))
+	pool, err := pgxpool.New(t.Context(), scratch(t))
+	if err != nil {
+		t.Fatal(err)
 	}
-	a, err := New(schemas, opts...)
+	t.Cleanup(pool.Close)
+	if _, err := pool.Exec(t.Context(), seededDDL(t, schemas)); err != nil {
+		t.Fatal(err)
+	}
+	a, err := New(schemas, append(seed, WithPool(pool))...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,14 +106,11 @@ func seededOver(t *testing.T, backend string, wrap func(http.Handler) http.Handl
 	return ts.URL, a.store
 }
 
-// onEachStore runs f on the memory store and on PostgreSQL: what the stores keep, give back to a rule and cut by size is the
-// store's, so a test that only the memory store ran would say nothing of the other.
+// onEachStore runs f on PostgreSQL: what the store keeps, gives back to a rule and cuts by size is the store's.
 func onEachStore(t *testing.T, f func(t *testing.T, app func(...Interface) (string, model.Store))) {
-	for _, backend := range []string{"memory", "postgres"} {
-		t.Run(backend, func(t *testing.T) {
-			f(t, func(schemas ...Interface) (string, model.Store) { return secretApp(t, backend, schemas...) })
-		})
-	}
+	t.Run("postgres", func(t *testing.T) {
+		f(t, func(schemas ...Interface) (string, model.Store) { return secretApp(t, schemas...) })
+	})
 }
 
 // storedRows are the raw rows of a resource, newest first.

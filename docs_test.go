@@ -30,7 +30,7 @@ const authFragment = `{
 
 func docsOf(t *testing.T, opts ...Option) map[string]any {
 	t.Helper()
-	_, ts := memoryApp(t, []Interface{Order{}}, opts...)
+	_, ts := postgresApp(t, []Interface{Order{}}, opts...)
 	code, body := send(t, "GET", ts.URL+"/openapi.json", "", "", "Authorization", "Bearer x")
 	if code != 200 {
 		t.Fatalf("/openapi.json: %d %s", code, body)
@@ -104,8 +104,8 @@ func TestWithDocsMergesTheRoutes(t *testing.T) {
 	}
 	walk(doc)
 	// The entry is not changed by it (the MCP server is not given the fragment at all).
-	_, ts := memoryApp(t, []Interface{Order{}}, WithPublic(h, "/auth/login", "/auth/token"), WithDocs([]byte(authFragment)))
-	_, plain := memoryApp(t, []Interface{Order{}}, WithPublic(h, "/auth/login", "/auth/token"))
+	_, ts := postgresApp(t, []Interface{Order{}}, WithPublic(h, "/auth/login", "/auth/token"), WithDocs([]byte(authFragment)))
+	_, plain := postgresApp(t, []Interface{Order{}}, WithPublic(h, "/auth/login", "/auth/token"))
 	if _, a := sendAccept(t, ts.URL+"/", "application/vnd.z0+json"); true {
 		if _, b := sendAccept(t, plain.URL+"/", "application/vnd.z0+json"); a != b {
 			t.Errorf("the entry changed:\n%s\n%s", a, b)
@@ -158,7 +158,7 @@ func TestWithDocsDescribesAProtectedRoute(t *testing.T) {
 		t.Errorf("with no token: security %v", sec)
 	}
 	half := WithDocs([]byte(`{"paths": {"/x": {"get": {"security": [{"bearer": []}], "responses": {}}, "post": {"responses": {}}}}}`))
-	if _, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory(), half)...); err == nil || !strings.Contains(err.Error(), `"/x" is not a path given to WithPublic`) {
+	if _, err := pgNew(t, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), half)...); err == nil || !strings.Contains(err.Error(), `"/x" is not a path given to WithPublic`) {
 		t.Errorf("one operation without the requirement: %v", err)
 	}
 }
@@ -200,7 +200,7 @@ func TestWithDocsRefusesWhatIsNotRight(t *testing.T) {
 		"too deep":         {[]Option{pub, frag(strings.Repeat(`{"a":`, 20000) + "1" + strings.Repeat("}", 20000))}, "too deeply nested"},
 		"operation is not": {[]Option{pub, frag(`{"paths": {"/other": {"post": 3}}}`)}, `post "/other" is not an operation`},
 	} {
-		_, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), append([]Option{InMemory()}, c.opts...)...)...)
+		_, err := pgNew(t, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), c.opts...)...)
 		if err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), "WithDocs") || exitCode(err) != 2 {
 			t.Errorf("%s: New: %v, want %q and exit 2", name, err, c.want)
 		}
@@ -222,7 +222,7 @@ func TestWithDocsRefusalTextIsStableAndOrderFree(t *testing.T) {
 	var first string
 	for i, opts := range [][]Option{{pub, f1, f2}, {f2, f1, pub}, {f1, pub, f2}, {f2, pub, f1}} {
 		for j := 0; j < 10; j++ {
-			_, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), append([]Option{InMemory()}, opts...)...)...)
+			_, err := pgNew(t, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), opts...)...)
 			if err == nil {
 				t.Fatal("accepted")
 			}
@@ -246,7 +246,7 @@ func TestWithDocsDocumentIsOrderFree(t *testing.T) {
 		{WithPublic(h, "/a", "/b"), WithDocs([]byte(a)), WithDocs([]byte(b))},
 		{WithDocs([]byte(b)), WithDocs([]byte(a)), WithPublic(h, "/b", "/a")},
 	} {
-		_, ts := memoryApp(t, []Interface{Order{}}, opts...)
+		_, ts := postgresApp(t, []Interface{Order{}}, opts...)
 		_, body := send(t, "GET", ts.URL+"/openapi.json", "", "", "Authorization", "Bearer x")
 		docs = append(docs, body)
 	}
@@ -267,7 +267,7 @@ func TestWithDocsDocumentFaultTextIsStable(t *testing.T) {
 		if i%2 == 1 {
 			opts = []Option{f2, f1, pub}
 		}
-		_, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), append([]Option{InMemory()}, opts...)...)...)
+		_, err := pgNew(t, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), opts...)...)
 		if err == nil || !strings.Contains(err.Error(), `schema "problem"`) {
 			t.Fatalf("%v", err)
 		}
@@ -285,7 +285,7 @@ func TestWithDocsComponentsFaultTextIsStable(t *testing.T) {
 	f := WithDocs([]byte(`{"components": {"responses": {}, "parameters": {}, "securitySchemes": {}, "headers": {}, "examples": {}}}`))
 	var first string
 	for i := 0; i < 40; i++ {
-		_, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory(), WithPublic(http.NotFoundHandler(), "/a"), f)...)
+		_, err := pgNew(t, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), WithPublic(http.NotFoundHandler(), "/a"), f)...)
 		if err == nil || !strings.Contains(err.Error(), "components.examples") {
 			t.Fatalf("%v", err)
 		}
@@ -300,7 +300,7 @@ func TestWithDocsComponentsFaultTextIsStable(t *testing.T) {
 // A fault found twice is said once.
 func TestWithDocsSaysAFaultOnce(t *testing.T) {
 	t.Parallel()
-	_, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory(), WithPublic(http.NotFoundHandler(), "/a"),
+	_, err := pgNew(t, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), WithPublic(http.NotFoundHandler(), "/a"),
 		WithDocs([]byte(`{"components": {"schemas": {"t": {"allOf": [{"$ref": "#/components/schemas/q"}, {"$ref": "#/components/schemas/q"}]}}}}`)))...)
 
 	if err == nil || strings.Count(err.Error(), `"#/components/schemas/q"`) != 1 {

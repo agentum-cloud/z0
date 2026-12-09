@@ -121,7 +121,7 @@ func internalApp(t *testing.T, f func(ctx context.Context, api http.Handler)) *A
 		once.Do(func() { f(ctx, api); close(done) })
 		return nil
 	}}
-	a, ts := memoryApp(t, []Interface{Cashbook{}, Conduit{}, Lockbox{}, Wicket{}}, withHandler(h))
+	a, ts := postgresApp(t, []Interface{Cashbook{}, Conduit{}, Lockbox{}, Wicket{}}, withHandler(h))
 	takeInternalAsks()
 	if c, b := send(t, "POST", ts.URL+"/wickets", `{"title":"wake"}`, ""); c != 201 {
 		t.Fatalf("%d %s", c, b)
@@ -195,7 +195,7 @@ func equalInts(a, b []int) bool {
 // Nothing a client or a caller supplies sets Internal: not the HTTP pipeline with every header and field one can think of, not batch, not MCP,
 // not a context with WithPrincipal handed to the public ServeHTTP.
 func TestNothingButAHandlersAPISetsInternal(t *testing.T) {
-	a, ts := memoryApp(t, []Interface{Cashbook{}, Conduit{}, Lockbox{}, Wicket{}})
+	a, ts := postgresApp(t, []Interface{Cashbook{}, Conduit{}, Lockbox{}, Wicket{}})
 	takeInternalAsks()
 	for name, h := range map[string]map[string]string{
 		"plain":     nil,

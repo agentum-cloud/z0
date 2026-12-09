@@ -45,7 +45,7 @@ func TestTheCatalogueRouteServesTheOperationsInOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	want, _ := json.Marshal(ops)
-	_, ts := memoryApp(t, schemas)
+	_, ts := postgresApp(t, schemas)
 	code, hdr, body := hdo(t, "GET", ts.URL+"/catalogue.json", "")
 	if code != 200 || !strings.HasPrefix(hdr.Get("Content-Type"), "application/json") {
 		t.Fatalf("/catalogue.json: %d %v", code, hdr)
@@ -95,7 +95,7 @@ func TestTheCatalogueRouteServesTheOperationsInOrder(t *testing.T) {
 // empty list.
 func TestTheCatalogueRouteRefusesWhatItDoesNotKnow(t *testing.T) {
 	t.Parallel()
-	_, ts := memoryApp(t, []Interface{Docket{}})
+	_, ts := postgresApp(t, []Interface{Docket{}})
 	for _, q := range []string{"?resource=nothing", "?resource=", "?other=1", "?resource=docket&other=1", "?resource=docket&resource=docket", "?resource=docket&resource=nothing"} {
 		code, _, body := hdo(t, "GET", ts.URL+"/catalogue.json"+q, "")
 		if code != 400 || !strings.Contains(body, `"invalid_query"`) {
@@ -110,7 +110,7 @@ func TestTheCatalogueRouteRefusesWhatItDoesNotKnow(t *testing.T) {
 // TestTheCatalogueRouteIsNotLinked: no entry link names it (the relations are Promised, adding one is not this change).
 func TestTheCatalogueRouteIsNotLinked(t *testing.T) {
 	t.Parallel()
-	_, ts := memoryApp(t, []Interface{Docket{}})
+	_, ts := postgresApp(t, []Interface{Docket{}})
 	_, _, root := hdo(t, "GET", ts.URL+"/", "", "Accept", "application/vnd.z0+json")
 	if strings.Contains(root, "catalogue") {
 		t.Errorf("the entry links the catalogue: %.300s", root)
@@ -132,7 +132,7 @@ func TestTheCatalogueRouteHasTheAccessRuleOfTheOpenAPIDocument(t *testing.T) {
 	both("no token", func(p string) int { return f.do("GET", p).Code }, 401)
 	both("bad token", func(p string) int { return f.do("GET", p, bearerOf("nope")...).Code }, 401)
 
-	_, ts := memoryApp(t, []Interface{Order{}})
+	_, ts := postgresApp(t, []Interface{Order{}})
 	both("no WithAuth", func(p string) int { c, _, _ := hdo(t, "GET", ts.URL+p, ""); return c }, 200)
 
 	v := anonBlog(t)

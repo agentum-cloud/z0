@@ -52,7 +52,7 @@ func pollEvery(t *testing.T, d time.Duration) {
 
 func TestTheSettingsResourceIsPolledAndChecked(t *testing.T) {
 	pollEvery(t, 50*time.Millisecond)
-	_, ts := memoryApp(t, []Interface{Tuned{}, Ovr{}}, WithSettings(sMax), WithSettingsResource("ovrs"))
+	_, ts := postgresApp(t, []Interface{Tuned{}, Ovr{}}, WithSettings(sMax), WithSettingsResource("ovrs"))
 	if c, b := send(t, "POST", ts.URL+"/ovrs", `{"key":"nope.no.key","value":"7"}`, ""); c != 422 {
 		t.Fatalf("unknown key: %d %s", c, b)
 	}
@@ -89,7 +89,7 @@ func TestTheSettingsResourceShapeRefusesTheStart(t *testing.T) {
 		"bad fields":       {[]Interface{BadOvr{}}, []Option{WithSettingsResource("bad_ovrs")}, "must be Unique"},
 		"no active":        {[]Interface{BadOvr{}}, []Option{WithSettingsResource("bad_ovrs")}, "Enum with the value active"},
 	} {
-		_, err := New(tc.rs, append(allowAllSeed(tc.rs), append(tc.opts, InMemory(), WithSettings(sMax))...)...)
+		_, err := pgNew(t, tc.rs, append(allowAllSeed(tc.rs), append(tc.opts, WithSettings(sMax))...)...)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v", name, err)
 		}
@@ -98,7 +98,7 @@ func TestTheSettingsResourceShapeRefusesTheStart(t *testing.T) {
 	for i := range maxSettingKeys + 1 {
 		many = append(many, &Setting[bool]{Key: "t.many." + strings.Repeat("a", 1) + string(rune('a'+i%26)) + string(rune('a'+i/26%26)) + string(rune('a'+i/676))})
 	}
-	if _, err := New([]Interface{Ovr{}}, append(allowAllSeed([]Interface{Ovr{}}), InMemory(), WithSettings(many...), WithSettingsResource("ovrs"))...); err == nil || !strings.Contains(err.Error(), "at most 1000") {
+	if _, err := pgNew(t, []Interface{Ovr{}}, append(allowAllSeed([]Interface{Ovr{}}), WithSettings(many...), WithSettingsResource("ovrs"))...); err == nil || !strings.Contains(err.Error(), "at most 1000") {
 		t.Errorf("1,001 settings: %v", err)
 	}
 }
@@ -110,7 +110,7 @@ func TestThePollReadsEveryPageOfTheRows(t *testing.T) {
 	for i := range decls {
 		decls[i] = &Setting[int]{Key: fmt.Sprintf("t.bulk.k%03d", i), Default: 1, Min: 1, Max: 1000, Live: true}
 	}
-	a, ts := memoryApp(t, []Interface{Ovr{}}, WithSettings(decls...), WithSettingsResource("ovrs"))
+	a, ts := postgresApp(t, []Interface{Ovr{}}, WithSettings(decls...), WithSettingsResource("ovrs"))
 	for i := range decls {
 		if c, b := send(t, "POST", ts.URL+"/ovrs", fmt.Sprintf(`{"key":"t.bulk.k%03d","value":"7"}`, i), ""); c != 201 {
 			t.Fatalf("row %d: %d %s", i, c, b)
@@ -192,7 +192,7 @@ func TestAStaleOpenStampOfARedactedKeyHidesTheValue(t *testing.T) {
 	t.Parallel()
 	hidden := &Setting[string]{Key: "t.net.hosts", Default: "a", OneOf: []string{"a", "b"}, Live: true, Redacted: true}
 	open := &Setting[string]{Key: "t.net.port", Default: "a", OneOf: []string{"a", "b"}, Live: true}
-	a, err := New([]Interface{HidOvr{}}, append(allowAllSeed([]Interface{HidOvr{}}), InMemory(), WithSettingsResource("hid_ovrs"), WithSettings(hidden, open))...)
+	a, err := pgNew(t, []Interface{HidOvr{}}, append(allowAllSeed([]Interface{HidOvr{}}), WithSettingsResource("hid_ovrs"), WithSettings(hidden, open))...)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -32,7 +32,7 @@ func TestAReadGuardNarrowsEveryRoadOfARead(t *testing.T) {
 	for name, opts := range map[string][]Option{"a table": {WithSeed(guardedSeed)}} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			_, ts := memoryApp(t, []Interface{Guarded{}, Unguarded{}}, opts...)
+			_, ts := postgresApp(t, []Interface{Guarded{}, Unguarded{}}, opts...)
 			var ids [2]string
 			for i, kind := range []string{"open", "hidden"} {
 				code, _, body := hdo(t, "POST", ts.URL+"/guardeds", `{"kind":"`+kind+`","note":"`+kind+`-note"}`)

@@ -51,7 +51,7 @@ func TestAnEventIsACloudEvent(t *testing.T) {
 
 // TestADeliveredCreateAndMoveAreCloudEvents: the events a handler gets for a create and a move, on both stores.
 func TestADeliveredCreateAndMoveAreCloudEvents(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		s := &sink{}
 		_, ts := mk(t, []Interface{Purchase{}}, withHandler(th("h1", s.handle)), quick)
 		c, _, b := hdo(t, "POST", ts.URL+"/purchases", `{}`)

@@ -130,7 +130,8 @@ func newAuthAt(t *testing.T, resource string, v Verifier, schemas []Interface, o
 	if v == nil {
 		v = verifier(f.calls)
 	}
-	c := newConfig(append(append([]Option{InMemory(), WithAuth(resource, v, "https://idp.example.com"), f.seen.inner()}, allowAllSeed(schemas)...), opts...))
+	all := append(append([]Option{WithAuth(resource, v, "https://idp.example.com"), f.seen.inner()}, allowAllSeed(schemas)...), opts...)
+	c := newConfig(append(all, pgStore(t, schemas, all...)))
 	a, err := newApp(context.Background(), resourcesOf(t, schemas...), envOf(), io.Discard, c)
 	if err != nil {
 		t.Fatal(err)
@@ -504,7 +505,7 @@ func TestAuthNewRefusesWhatIsNotRight(t *testing.T) {
 		{"http port 80", []Option{WithAuth("http://localhost:80", ok, idp)}, "canonical"},
 		{"twice", []Option{WithAuth(authRes, ok, idp), WithAuth(authRes, ok, idp)}, "twice"},
 	} {
-		_, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), append([]Option{InMemory()}, c.opts...)...)...)
+		_, err := pgNew(t, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), c.opts...)...)
 		if err == nil || !strings.Contains(err.Error(), c.want) || exitCode(err) != 2 {
 			t.Errorf("%s: %v", c.name, err)
 		}
@@ -514,7 +515,7 @@ func TestAuthNewRefusesWhatIsNotRight(t *testing.T) {
 		}
 	}
 	for _, good := range []string{authRes, "https://api.example.com/base", "https://api.example.com:8443", "http://localhost:8080", "http://127.0.0.1:8080", "http://[::1]:8080"} {
-		a, err := newApp(context.Background(), resourcesOf(t, Order{}), envOf(), io.Discard, newConfig([]Option{InMemory(), WithAuth(good, ok, idp, "https://tenant.example.com/", "http://localhost:9000")}))
+		a, err := newApp(context.Background(), resourcesOf(t, Order{}), envOf(), io.Discard, newConfig([]Option{WithAuth(good, ok, idp, "https://tenant.example.com/", "http://localhost:9000"), pgStore(t, []Interface{Order{}}, WithAuth(good, ok, idp, "https://tenant.example.com/", "http://localhost:9000")), pgStore(t, []Interface{Order{}}, WithAuth(good, ok, idp, "https://tenant.example.com/", "http://localhost:9000"), pgStore(t, []Interface{Order{}}, WithAuth(good, ok, idp, "https://tenant.example.com/", "http://localhost:9000"))), pgStore(t, []Interface{Order{}}, WithAuth(good, ok, idp, "https://tenant.example.com/", "http://localhost:9000"), pgStore(t, []Interface{Order{}}, WithAuth(good, ok, idp, "https://tenant.example.com/", "http://localhost:9000")), pgStore(t, []Interface{Order{}}, WithAuth(good, ok, idp, "https://tenant.example.com/", "http://localhost:9000"), pgStore(t, []Interface{Order{}}, WithAuth(good, ok, idp, "https://tenant.example.com/", "http://localhost:9000"))))}))
 		if err != nil {
 			t.Errorf("%s: %v", good, err)
 			continue
@@ -527,8 +528,9 @@ func TestAuthWithAPolicyWarnsNothing(t *testing.T) {
 	t.Parallel()
 	var e syncBuffer
 	ok := func(context.Context, string) (Principal, error) { return Principal{}, nil }
-	a, err := newApp(context.Background(), resourcesOf(t, Memo{}), envOf("Z0_STORE", "memory"), &e,
-		newConfig(append([]Option{InMemory(), WithAuth(authRes, ok, "https://idp.example.com")}, allowAllSeed([]Interface{Memo{}})...)))
+	a, err := newApp(context.Background(), resourcesOf(t, Memo{}), envOf(), &e,
+		newConfig(append([]Option{WithAuth(authRes, ok, "https://idp.example.com")}, allowAllSeed([]Interface{Memo{}})...)))
+
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -31,7 +31,7 @@ func (Pinned) Hook() Hook {
 // The hook of a delete refuses in REST, in /batch and in the MCP run tool, with its text, and the record stays.
 func TestAHookRefusesADeleteInRESTBatchAndMCP(t *testing.T) {
 	t.Parallel()
-	a, err := New([]Interface{Pinned{}}, append(allowAllSeed([]Interface{Pinned{}}), InMemory())...)
+	a, err := pgNew(t, []Interface{Pinned{}}, allowAllSeed([]Interface{Pinned{}})...)
 	if err != nil {
 		t.Fatal(err)
 	}

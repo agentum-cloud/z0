@@ -46,7 +46,7 @@ const shareRows = `[{"key":"written","when":{"all":[{"field":"$actor.present","e
 
 func treeServer(t *testing.T) (do func(user, method, path, body string, hdr ...string) (int, string), url string) {
 	t.Helper()
-	a, err := New([]Interface{Folder{}, Share{}}, append(seedInputsTables(inputsTable{Folder{}, folderInputs, folderRows}, inputsTable{Share{}, "[]", shareRows}), InMemory(), WithMiddleware(stampUser(&trail{}, "auth")))...)
+	a, err := pgNew(t, []Interface{Folder{}, Share{}}, append(seedInputsTables(inputsTable{Folder{}, folderInputs, folderRows}, inputsTable{Share{}, "[]", shareRows}), WithMiddleware(stampUser(&trail{}, "auth")))...)
 	if err != nil {
 		t.Fatal(err)
 	}

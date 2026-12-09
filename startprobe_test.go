@@ -134,7 +134,7 @@ func plural(t *testing.T, s Interface) string { return resourcesOf(t, s)[0].Plur
 // acknowledgement lets it listen with a warning, and only the value 1 is one. On both stores.
 func TestStartProbeDecidesBeforeAnythingIsBound(t *testing.T) {
 	t.Parallel()
-	for _, pg := range []bool{false, true} {
+	for _, pg := range []bool{true} {
 		name := map[bool]string{false: "memory", true: "postgres"}[pg]
 		t.Run(name, func(t *testing.T) {
 			schemas := []Interface{ProbeOpen{}}
@@ -178,7 +178,7 @@ func TestStartProbeDecidesBeforeAnythingIsBound(t *testing.T) {
 // A closed app (the rule of z0 init with devNoLogin false) listens anywhere with nothing said, with the acknowledgement or without.
 func TestStartProbeClosedAppListensAnywhereInSilence(t *testing.T) {
 	t.Parallel()
-	for _, pg := range []bool{false, true} {
+	for _, pg := range []bool{true} {
 		t.Run(map[bool]string{false: "memory", true: "postgres"}[pg], func(t *testing.T) {
 			t.Parallel()
 			schemas := []Interface{ProbeClosed{}}
@@ -254,7 +254,7 @@ func TestStartProbeSkipsAnAppWithAuthBecauseNoUserNeverReachesARule(t *testing.T
 func TestStartProbeIsNotRunByNewNorByStdioMCP(t *testing.T) {
 	t.Parallel()
 	var ne syncBuffer
-	a, err := newApp(context.Background(), resourcesOf(t, ProbeOpen{}), envOf("Z0_STORE", "memory"), &ne, newConfig(append(allowAllSeed([]Interface{ProbeOpen{}}), InMemory())))
+	a, err := newApp(context.Background(), resourcesOf(t, ProbeOpen{}), envOf(), &ne, newConfig(append(allowAllSeed([]Interface{ProbeOpen{}}), pgStore(t, []Interface{ProbeOpen{}}, allowAllSeed([]Interface{ProbeOpen{}})...))))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +287,7 @@ func TestStartProbeUsesOneReadOnlyTransaction(t *testing.T) {
 	t.Parallel()
 	schemas := []Interface{ProbeOpen{}, ProbeGet{}, ProbeFile{}}
 	rs := resourcesOf(t, schemas...)
-	a, err := newApp(context.Background(), rs, envOf("Z0_STORE", "memory"), os.Stderr, newConfig(append(allowAllSeed(schemas), InMemory())))
+	a, err := newApp(context.Background(), rs, envOf(), os.Stderr, newConfig(append(allowAllSeed(schemas), pgStore(t, schemas, allowAllSeed(schemas)...))))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -340,7 +340,7 @@ func (s failingStore) View(ctx context.Context, fn func(model.Tx) error) error {
 func TestStartProbeFailsOnAnErrorOfTheDatabase(t *testing.T) {
 	t.Parallel()
 	rs := resourcesOf(t, ProbeReads{})
-	a, err := newApp(context.Background(), rs, envOf("Z0_STORE", "memory"), os.Stderr, newConfig(append(probeReadsSeed(), InMemory())))
+	a, err := newApp(context.Background(), rs, envOf(), os.Stderr, newConfig(append(probeReadsSeed(), pgStore(t, []Interface{ProbeReads{}}, probeReadsSeed()...))))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -359,7 +359,7 @@ func TestStartProbeFailsOnAnErrorOfTheDatabase(t *testing.T) {
 func TestStartProbeTurnsAPanicIntoARefusalToStart(t *testing.T) {
 	t.Parallel()
 	rs := resourcesOf(t, ProbeReads{})
-	a, err := newApp(context.Background(), rs, envOf("Z0_STORE", "memory"), os.Stderr, newConfig(append(probeReadsSeed(), InMemory())))
+	a, err := newApp(context.Background(), rs, envOf(), os.Stderr, newConfig(append(probeReadsSeed(), pgStore(t, []Interface{ProbeReads{}}, probeReadsSeed()...))))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -17,7 +17,7 @@ func TestAllowedUndetermined(t *testing.T) {
 	)
 	ask := Request{Resource: "lobby", Op: OpCreate, New: map[string]any{"title": "x"}}
 	ann := Principal{Actor: "ann", Kind: KindPerson}
-	for _, store := range []string{"memory", "postgres"} {
+	for _, store := range []string{"postgres"} {
 		for _, c := range []struct {
 			name                 string
 			opts                 []Option

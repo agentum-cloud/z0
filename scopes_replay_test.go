@@ -15,7 +15,7 @@ import (
 // patch, move, patch with a move and an edit, delete} in plain JSON and z0 Hypermedia, and for a batch. One missing name is the 403 that
 // names it; the read is asked only when the answer shows a record (a plain delete's 204 shows none).
 func TestReplayAsksTheRowsOp(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		f := newScoped(t, mk, []Interface{Purchase{}})
 		const all = "purchases:read purchases:create purchases:update purchases:delete purchases:pay"
 		fresh := func() string {
@@ -89,7 +89,7 @@ func TestReplayAsksTheRowsOp(t *testing.T) {
 // replay shows a record only to a token that may get it: with no read it keeps the status and the header and has an empty body, never a
 // 403 that names read.
 func TestReplayIsNoWiderThanGet(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		f := newScoped(t, mk, []Interface{Purchase{}})
 		h := []string{"Idempotency-Key", "c1"}
 		if c, _, b := f.call("u|purchases:create", "POST", "/purchases", `{}`, h...); c != 201 {
@@ -116,7 +116,7 @@ func personToken(ctx context.Context, tok string) (Principal, error) {
 // (the refusal is tolerated). The activate was never needed, so it is not kept as a name, and the replay is not a 403 that sends the
 // client to write a second key.
 func TestAToleratedActivateIsNoNeededName(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		a, ts := mk(t, []Interface{StatusKey{}}, WithAuth(authRes, personToken, "https://idp.example.com"))
 		f := &scoped{ts.URL, a}
 		const tok = "u|status_keys:create status_keys:read"

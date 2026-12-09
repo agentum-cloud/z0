@@ -75,9 +75,9 @@ func asActor(next http.Handler) http.Handler {
 
 // onEachStoreAs is onEachStore with the actor of a request taken from X-Actor.
 func onEachStoreAs(t *testing.T, schemas []Interface, f func(t *testing.T, u string, store model.Store, backend string)) {
-	for _, backend := range []string{"memory", "postgres"} {
+	for _, backend := range []string{"postgres"} {
 		t.Run(backend, func(t *testing.T) {
-			u, store := appOver(t, backend, asActor, schemas...)
+			u, store := appOver(t, asActor, schemas...)
 			f(t, u, store, backend)
 		})
 	}
@@ -530,7 +530,7 @@ func TestAPrincipalThatActsThroughAnAgentIsRecordedWithIt(t *testing.T) {
 		}
 		return p, nil
 	}
-	_, ts := memoryApp(t, folioSchemas, WithAuth("http://127.0.0.1", verify, "https://idp.example.com"))
+	_, ts := postgresApp(t, folioSchemas, WithAuth("http://127.0.0.1", verify, "https://idp.example.com"))
 	call := func(token, method, path, body string, want int, h ...string) string {
 		t.Helper()
 		c, b := send(t, method, ts.URL+path, body, "", append([]string{"Authorization", "Bearer " + token}, h...)...)
@@ -558,7 +558,7 @@ func TestAPrincipalThatActsThroughAnAgentIsRecordedWithIt(t *testing.T) {
 // An agent name that is not text is refused like an actor that is not: it would fail the statement that stores the writers.
 func TestAnAgentThatIsNotTextIsRefused(t *testing.T) {
 	t.Parallel()
-	a, err := New(folioSchemas, append(allowAllSeed(folioSchemas), InMemory())...)
+	a, err := pgNew(t, folioSchemas, allowAllSeed(folioSchemas)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -608,7 +608,7 @@ func TestTheApproversOwnAgentIsCountedByTheExample(t *testing.T) {
 		}
 		return p, nil
 	}
-	_, ts := memoryApp(t, folioSchemas, WithAuth("http://127.0.0.1", verify, "https://idp.example.com"))
+	_, ts := postgresApp(t, folioSchemas, WithAuth("http://127.0.0.1", verify, "https://idp.example.com"))
 	call := func(token, method, path, body string, want int, h ...string) string {
 		t.Helper()
 		c, b := send(t, method, ts.URL+path, body, "", append([]string{"Authorization", "Bearer " + token}, h...)...)

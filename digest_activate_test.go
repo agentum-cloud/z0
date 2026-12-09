@@ -36,10 +36,10 @@ var anyValue = regexp.MustCompile(`[pw]_[A-Za-z0-9_-]{43}`)
 // value into the answer of the activate.
 func TestAWriterCreateInsideAnActivateNeverFillsItsAnswer(t *testing.T) {
 	t.Parallel()
-	for _, backend := range []string{"memory", "postgres"} {
+	for _, backend := range []string{"postgres"} {
 		t.Run(backend, func(t *testing.T) {
 			t.Parallel()
-			u, store := appOver(t, backend, digestActor, Key{}, ActivateWriter{})
+			u, store := appOver(t, digestActor, Key{}, ActivateWriter{})
 			_, body := send(t, "POST", u+"/activate_writers", `{"name":"mine"}`, "", asHeader("agent", "bot", "")...)
 			id, _ := decode(t, body)["id"].(string)
 			if id == "" {

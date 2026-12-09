@@ -28,7 +28,7 @@ var goldenTime = regexp.MustCompile(`\d{4}-\d\d-\d\dT[0-9:.]+Z`)
 // (times replaced; -update rewrites them: do it only to review a change of the document grammar).
 func TestTheDocumentsOfAnAppWithNoHighImpactRowAreTheBytesOfBefore(t *testing.T) {
 	const id = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		_, ts := mk(t, []Interface{Plain{}})
 		if code, _, b := hdo(t, "POST", ts.URL+"/plains", `{"id":"`+id+`","note":"a"}`); code != 201 {
 			t.Fatalf("create: %d %s", code, b)

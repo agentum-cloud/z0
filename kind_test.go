@@ -109,7 +109,7 @@ func TestARuleReadsTheKindAndTheAgentOfTheRequest(t *testing.T) {
 
 // A request with no Principal (no WithAuth) is unknown.
 func TestARequestWithNoPrincipalIsUnknown(t *testing.T) {
-	_, ts := memoryApp(t, []Interface{Deal{}})
+	_, ts := postgresApp(t, []Interface{Deal{}})
 	takeAsks()
 	if c, b := send(t, "POST", ts.URL+"/deals", `{}`, ""); c != 201 {
 		t.Fatalf("%d %s", c, b)
@@ -155,7 +155,7 @@ func TestAllowedAsksAsAVisitor(t *testing.T) {
 	named := `{"key":"named","when":{"all":[{"field":"$actor.id","eq":"anonymous"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
 	ask := Request{Resource: "mailing", Op: OpCreate, New: map[string]any{"title": "x"}}
 	for row, want := range map[string]bool{visitor: true, named: false} {
-		a, err := New([]Interface{Mailing{}, Deal{}}, InMemory(), WithSeed(mailingSeed(row)))
+		a, err := pgNew(t, []Interface{Mailing{}, Deal{}}, WithSeed(mailingSeed(row)))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -178,7 +178,7 @@ func TestAVisitorWriteNeedsARowOnVisitors(t *testing.T) {
 		row            string
 		person, anyone bool
 	}{{everyone, true, false}, {anyoneCreates, true, false}, {visitor, false, true}} {
-		a, err := New([]Interface{Mailing{}, Deal{}}, InMemory(), WithSeed(mailingSeed(c.row)))
+		a, err := pgNew(t, []Interface{Mailing{}, Deal{}}, WithSeed(mailingSeed(c.row)))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -269,7 +269,7 @@ func inAHandler(t *testing.T, calls []apiCall) []int {
 		done <- codes
 		return nil
 	}}
-	a, err := New([]Interface{Deal{}}, append(allowAllSeed([]Interface{Deal{}}), InMemory(), withHandler(h))...)
+	a, err := pgNew(t, []Interface{Deal{}}, append(allowAllSeed([]Interface{Deal{}}), withHandler(h))...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -371,7 +371,7 @@ func TestAWordThatIsNotAKindIsUnknown(t *testing.T) {
 
 // The public ServeHTTP reads no WithPrincipal: the request runs with no actor and no kind.
 func TestWithPrincipalIsIgnoredByServeHTTP(t *testing.T) {
-	a, err := New([]Interface{Deal{}}, append(allowAllSeed([]Interface{Deal{}}), InMemory())...)
+	a, err := pgNew(t, []Interface{Deal{}}, allowAllSeed([]Interface{Deal{}})...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -506,7 +506,7 @@ func TestNoSystemKind(t *testing.T) {
 		t.Errorf("the kinds a row may test hold the system: %v", dec.Kinds)
 	}
 	system := `{"key":"z0","when":{"all":[{"field":"$request.kind","eq":"system"}]},"then":{"effect":"allow"}}`
-	if a, err := New([]Interface{Mailing{}}, InMemory(), WithSeed(mailingSeed(anyoneCreates, system))); err == nil {
+	if a, err := pgNew(t, []Interface{Mailing{}}, WithSeed(mailingSeed(anyoneCreates, system))); err == nil {
 		a.Close()
 		t.Error("a row on $request.kind \"system\" started")
 	}
@@ -531,8 +531,9 @@ func TestTheInvoiceMailerRowAdmitsOnlyItsHandler(t *testing.T) {
 			return nil
 		}}
 	}
-	a, err := New([]Interface{Mailing{}}, InMemory(), WithSeed(mailingSeed(anyoneCreates, invoiceMailer)),
+	a, err := pgNew(t, []Interface{Mailing{}}, WithSeed(mailingSeed(anyoneCreates, invoiceMailer)),
 		withHandler(patcher("send_invoice", "sent")), withHandler(patcher("other", "other")))
+
 	if err != nil {
 		t.Fatal(err)
 	}

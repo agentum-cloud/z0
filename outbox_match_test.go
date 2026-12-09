@@ -72,7 +72,7 @@ func (s *matchSeen) all() []Request {
 // made through the Writer the request of the outer write, copied for each call so that a Match that changes it changes nothing for
 // the next. Event.Tags reaches the handler's Func, and the Func's own copy is not the stored row.
 func TestAMatchSeesTheMoveTheOuterWriteAndNoSecret(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		var quotes, lines, after matchSeen
 		qs, ls := &sink{}, &sink{}
 		tagOf := func(r Request) []string {
@@ -182,7 +182,7 @@ func TestAMatchSeesTheMoveTheOuterWriteAndNoSecret(t *testing.T) {
 // A handler without a Match and one with it, on one resource: a write the Match selects leaves a row of each and one it does not
 // select a row of the first only; each row is delivered once, with its tags or none.
 func TestAHandlerWithAMatchAndOneWithoutAreEachDeliveredOnce(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		all, sent := &sink{}, &sink{}
 		_, ts := mk(t, []Interface{Quote{}, QuoteLine{}},
 			withHandler(Handler{Name: "all", Func: all.handle, Resources: []string{"quote"}}),

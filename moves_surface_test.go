@@ -13,13 +13,15 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // TestMCPRunsAMoveByItsName: an agent opens the record, sees the control `pay`, runs it with the version, and cannot run the move the
 // record no longer offers.
 func TestMCPRunsAMoveByItsName(t *testing.T) {
 	t.Parallel()
-	_, ts := memoryApp(t, []Interface{Purchase{}})
+	_, ts := postgresApp(t, []Interface{Purchase{}})
 	_, _, b := hdo(t, "POST", ts.URL+"/purchases", `{}`)
 	var o struct{ ID string }
 	_ = json.Unmarshal([]byte(b), &o)
@@ -42,7 +44,7 @@ func TestMCPRunsAMoveByItsName(t *testing.T) {
 // TestAMoveControlNamesItsInputFieldsOnly: the control of a move says in `fields` the inputs it takes (the explorer draws those and no
 // others), a move without input has none and no body type, and a MoveAny asks for the field it ends in.
 func TestAMoveControlNamesItsInputFieldsOnly(t *testing.T) {
-	_, ts := memoryApp(t, []Interface{Purchase{}})
+	_, ts := postgresApp(t, []Interface{Purchase{}})
 	_, _, b := hdo(t, "POST", ts.URL+"/purchases", `{}`)
 	var o struct{ ID string }
 	_ = json.Unmarshal([]byte(b), &o)
@@ -78,7 +80,7 @@ func TestAMoveControlNamesItsInputFieldsOnly(t *testing.T) {
 // Deny of that hides it; a rule that denies once the input is there refuses the write and keeps the control.
 func TestTheProbeLeavesTheInputOut(t *testing.T) {
 	t.Parallel()
-	a, ts := memoryApp(t, []Interface{Purchase{}}, owned)
+	a, ts := postgresApp(t, []Interface{Purchase{}}, owned)
 	_, _, b := hdo(t, "POST", ts.URL+"/purchases", `{"cancel_reason":"old"}`)
 	var o struct{ ID string }
 	_ = json.Unmarshal([]byte(b), &o)
@@ -106,7 +108,7 @@ func (Parcel) Actions() []Action { return []Action{Act("pay").Sets("status", "pa
 // is in (never action_refused), and the owner learns the state only after the version.
 func TestAHiddenRecordNeverAnswersAboutItsState(t *testing.T) {
 	t.Parallel()
-	a, err := New([]Interface{Parcel{}}, append(allowAllSeed([]Interface{Parcel{}}), InMemory())...)
+	a, err := pgNew(t, []Interface{Parcel{}}, allowAllSeed([]Interface{Parcel{}})...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +144,7 @@ func TestAHiddenRecordNeverAnswersAboutItsState(t *testing.T) {
 // a Strict field exists.
 func TestOpenAPISaysTheMoves(t *testing.T) {
 	t.Parallel()
-	_, ts := memoryApp(t, []Interface{Purchase{}})
+	_, ts := postgresApp(t, []Interface{Purchase{}})
 	_, _, doc := hdo(t, "GET", ts.URL+"/openapi.json", "")
 	var d struct {
 		Paths map[string]map[string]any
@@ -199,11 +201,11 @@ func TestOpenAPISaysTheMoves(t *testing.T) {
 	if !strings.Contains(doc, "action_refused") {
 		t.Errorf("the document of an app with moves does not list action_refused")
 	}
-	_, ts2 := memoryApp(t, []Interface{Note{}})
+	_, ts2 := postgresApp(t, []Interface{Note{}})
 	if _, _, doc2 := hdo(t, "GET", ts2.URL+"/openapi.json", ""); !strings.Contains(doc2, "action_refused") || strings.Contains(doc2, `"pay"`) {
 		t.Errorf("the document of an app whose only moves are core's decision_version ones lists action_refused, and no move of its own")
 	}
-	_, ts3 := memoryApp(t, []Interface{Shipment{}})
+	_, ts3 := postgresApp(t, []Interface{Shipment{}})
 	if _, _, doc3 := hdo(t, "GET", ts3.URL+"/openapi.json", ""); !strings.Contains(doc3, "action_refused") {
 		t.Errorf("the document of an app with a Strict field does not list action_refused")
 	}
@@ -212,25 +214,33 @@ func TestOpenAPISaysTheMoves(t *testing.T) {
 // appMaker makes an App on one store and serves it.
 type appMaker func(*testing.T, []Interface, ...Option) (*App, *httptest.Server)
 
-// postgresApp is memoryApp on a scratch database of the PostgreSQL 18 (the test is skipped when none answers), with the tables of the DDL.
-func postgresApp(t *testing.T, schemas []Interface, opts ...Option) (*App, *httptest.Server) {
+// pgStore is WithPool over a scratch database of the PostgreSQL 18 with the tables of the DDL of schemas and opts (the options a test gives
+// New, its seed too: a handler needs the outbox table). A test that fails when no PostgreSQL answers: it is never skipped.
+func pgStore(t *testing.T, schemas []Interface, opts ...Option) Option {
 	t.Helper()
-	return postgresAppWith(t, nil, schemas, opts...)
+	return pgStoreWith(t, nil, schemas, opts...)
 }
 
-// postgresAppWith is postgresApp over a pool that tune (when not nil) has changed before it opens, for a tracer.
-func postgresAppWith(t *testing.T, tune func(*pgxpool.Config), schemas []Interface, opts ...Option) (*App, *httptest.Server) {
+// pgNew is New over pgStore of the same options.
+func pgNew(t *testing.T, schemas []Interface, opts ...Option) (*App, error) {
+	t.Helper()
+	return New(schemas, slices.Concat(opts, []Option{pgStore(t, schemas, opts...)})...) // a fresh slice: opts may be a test table's
+}
+
+// pgStoreWith is pgStore over a pool that tune (when not nil) has changed before it opens, for a tracer.
+func pgStoreWith(t *testing.T, tune func(*pgxpool.Config), schemas []Interface, opts ...Option) Option {
 	t.Helper()
 	u := scratch(t)
-	var out, errs syncBuffer // the DDL of the options too: a handler needs the outbox table
-	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &out, &errs, schemas, append(allowAllSeed(schemas), opts...)...); code != 0 {
-		t.Fatalf("ddl: %d %s", code, errs.String())
+	var out, errs syncBuffer
+	// ponytail: options the ddl command refuses are options New refuses too, and such a test asserts New's error: the database stays empty.
+	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &out, &errs, schemas, opts...); code == 0 {
+		exec(t, u, out.String())
 	}
-	exec(t, u, out.String())
 	cfg, err := pgxpool.ParseConfig(u)
 	if err != nil {
 		t.Fatal(err)
 	}
+	cfg.MaxConns = testdb.MaxConns
 	if tune != nil {
 		tune(cfg)
 	}
@@ -239,7 +249,14 @@ func postgresAppWith(t *testing.T, tune func(*pgxpool.Config), schemas []Interfa
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	a, err := New(schemas, append(allowAllSeed(schemas), append([]Option{WithPool(pool)}, opts...)...)...)
+	return WithPool(pool)
+}
+
+// postgresAppWith is postgresApp over a pool that tune (when not nil) has changed before it opens, for a tracer.
+func postgresAppWith(t *testing.T, tune func(*pgxpool.Config), schemas []Interface, opts ...Option) (*App, *httptest.Server) {
+	t.Helper()
+	opts = append(allowAllSeed(schemas), opts...)
+	a, err := New(schemas, append(opts, pgStoreWith(t, tune, schemas, opts...))...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,14 +265,7 @@ func postgresAppWith(t *testing.T, tune func(*pgxpool.Config), schemas []Interfa
 	return a, ts
 }
 
-// onBothStores runs a test on the memory store and on PostgreSQL, where a write is SERIALIZABLE and a loser of a race is rerun.
-func onBothStores(t *testing.T, test func(*testing.T, appMaker)) {
-	t.Run("memory", func(t *testing.T) { test(t, memoryApp) })
-	t.Run("postgres", func(t *testing.T) { test(t, postgresApp) })
-}
-
-// onPostgres runs a test on PostgreSQL only: the flow engine needs it (SERIALIZABLE, FOR SHARE and the outbox, which the memory store only
-// imitates), so the flow tests have no memory half. The subtest keeps the name "postgres" of onBothStores.
+// onPostgres runs a test on PostgreSQL, where a write is SERIALIZABLE and a loser of a race is rerun. The subtest is named "postgres".
 func onPostgres(t *testing.T, test func(*testing.T, appMaker)) {
 	t.Run("postgres", func(t *testing.T) { test(t, postgresApp) })
 }

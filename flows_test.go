@@ -48,7 +48,7 @@ var asAnn = WithMiddleware(func(next http.Handler) http.Handler {
 // TestFlowResourcesClosed: the five flow resources are core's, and with no table in force every road to them is 403, whichever the method.
 func TestFlowResourcesClosed(t *testing.T) {
 	t.Parallel()
-	_, ts := memoryApp(t, []Interface{Bare{}})
+	_, ts := postgresApp(t, []Interface{Bare{}})
 	id := "5b7c0f0e-3a0e-4f35-9d1a-0d6a3a4f9a11"
 	for plural, c := range map[string]struct {
 		moves []string
@@ -99,7 +99,7 @@ var versionLifeCases = []struct {
 func TestVersionLifeShared(t *testing.T) {
 	for _, c := range versionLifeCases {
 		t.Run(c.name, func(t *testing.T) {
-			onBothStores(t, func(t *testing.T, mk appMaker) {
+			onPostgres(t, func(t *testing.T, mk appMaker) {
 				_, ts := mk(t, []Interface{Bare{}}, withOpenRules(), withOpenFlowRules(), asAnn)
 				do := func(method, path, body string, h ...string) (int, string) {
 					code, _, b := hdo(t, method, ts.URL+path, body, h...)
@@ -299,7 +299,7 @@ func engineApp(t *testing.T, mk appMaker, names []string, setup func(base string
 // TestFlowRunsEngineOnly: a run, a step and a wait are written by the handler z0_flow through its api and by nobody else: not a client, not
 // another handler, not that handler without the mark (WithoutInternal). A client's move of a run is a patch of its status and nothing else.
 func TestFlowRunsEngineOnly(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		var fid, vid string
 		const target = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
 		var run, step, wait string
@@ -384,7 +384,7 @@ func TestFlowRunsEngineOnly(t *testing.T) {
 // run that is done frees the slot; with the flag off, or for another flow, there is no limit. The second is the 409 unique_conflict of the
 // index, on the memory store (the predicate in Go) and on PostgreSQL (the partial index).
 func TestOneLiveRunIndex(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		const rec1, rec2 = "7c9e6679-7425-40de-944b-e07fc1f90ae7", "9f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f"
 		got := map[string]string{}
 		var fa, va, fb, vb, fc, vc string
@@ -453,7 +453,7 @@ func TestOneLiveRunIndex(t *testing.T) {
 // TestOnePerRecordDefault: a flow asks for one live run per record unless it says otherwise (the column is TRUE at its creation), and the option
 // changes only while no run of the flow is live (running, paused, incident or compensating); a run that is done frees it.
 func TestOnePerRecordDefault(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		var fid, vid string
 		got := map[string]string{}
 		engineApp(t, mk, []string{fl.HandlerName}, func(base string) { fid, vid = flowFixture(t, base, "opt") }, map[string]func(context.Context, http.Handler){
@@ -504,7 +504,7 @@ func TestTheEnginesHandlerNameIsReserved(t *testing.T) {
 	t.Parallel()
 	nop := func(context.Context, http.Handler, Event) error { return nil }
 	for name, opts := range map[string][]Option{"with tables": {owned}, "without tables": nil} {
-		_, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), append([]Option{InMemory(), withHandler(Handler{Name: fl.HandlerName, Func: nop})}, opts...)...)...)
+		_, err := pgNew(t, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), append([]Option{withHandler(Handler{Name: fl.HandlerName, Func: nop})}, opts...)...)...)
 		if err == nil || !strings.Contains(err.Error(), "flow engine's own") || exitCode(err) != 2 {
 			t.Errorf("%s: %v", name, err)
 		}

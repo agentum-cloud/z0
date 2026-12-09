@@ -72,7 +72,7 @@ func (s *sink) ops(t *testing.T, want ...string) []Event {
 
 func TestAHandlerGetsOneEventPerWriteAndNoActor(t *testing.T) {
 	s := &sink{}
-	_, ts := memoryApp(t, []Interface{Order{}}, withHandler(th("h1", s.handle)), quick)
+	_, ts := postgresApp(t, []Interface{Order{}}, withHandler(th("h1", s.handle)), quick)
 	c, b := send(t, "POST", ts.URL+"/orders", `{"number":"A1"}`, "")
 	if c != 201 {
 		t.Fatalf("create: %d %s", c, b)
@@ -119,7 +119,7 @@ func TestCloseWaitsForTheHandlerInFlightButNotLonger(t *testing.T) {
 	defer close(release)
 	handlerGrace.Set(100 * time.Millisecond)
 	defer handlerGrace.Set(0)
-	a, ts := memoryApp(t, []Interface{Order{}}, quick, withHandler(th("h3", func(ctx context.Context, _ http.Handler, e Event) error {
+	a, ts := postgresApp(t, []Interface{Order{}}, quick, withHandler(th("h3", func(ctx context.Context, _ http.Handler, e Event) error {
 		select {
 		case in <- struct{}{}:
 		default:
@@ -322,7 +322,7 @@ func (o *order) wait(t *testing.T, n int) []string {
 // Several handlers each see every event once when all succeed, one after another in the order given.
 func TestSeveralHandlersEachSeeEveryEventOnceInOrder(t *testing.T) {
 	var o order
-	_, ts := memoryApp(t, []Interface{Order{}}, withHandler(th("h14", o.handler("a", nil))), withHandler(th("h15", o.handler("b", nil))), withHandler(th("h16", o.handler("c", nil))), quick)
+	_, ts := postgresApp(t, []Interface{Order{}}, withHandler(th("h14", o.handler("a", nil))), withHandler(th("h15", o.handler("b", nil))), withHandler(th("h16", o.handler("c", nil))), quick)
 	for i := range 3 {
 		if c, b := send(t, "POST", ts.URL+"/orders", `{"number":"A`+string(rune('1'+i))+`"}`, ""); c != 201 {
 			t.Fatalf("create: %d %s", c, b)
@@ -361,7 +361,7 @@ func TestAFailingHandlerIsCalledAgainAndItsSiblingIsNot(t *testing.T) {
 				if second { // the first succeeds and the second fails: still both again
 					a, b = o.handler("a", nil), o.handler("b", fail)
 				}
-				_, ts := memoryApp(t, []Interface{Order{}}, withHandler(th("h17", a)), withHandler(th("h18", b)), quick)
+				_, ts := postgresApp(t, []Interface{Order{}}, withHandler(th("h17", a)), withHandler(th("h18", b)), quick)
 				if c, b := send(t, "POST", ts.URL+"/orders", `{"number":"A1"}`, ""); c != 201 {
 					t.Fatalf("create: %d %s", c, b)
 				}
@@ -386,7 +386,7 @@ func TestAFailingMessageDoesNotStopTheNextOnes(t *testing.T) {
 	var o order
 	bad := func(n int) error { return errors.New("always") }
 	var seen sync.Map
-	_, ts := memoryApp(t, []Interface{Order{}, Note{}}, withHandler(th("h19", o.handler("a", bad), "order")), withHandler(th("h20", func(_ context.Context, _ http.Handler, e Event) error {
+	_, ts := postgresApp(t, []Interface{Order{}, Note{}}, withHandler(th("h19", o.handler("a", bad), "order")), withHandler(th("h20", func(_ context.Context, _ http.Handler, e Event) error {
 		seen.Store(e.Resource, true)
 		return nil
 	}, "note")),
@@ -408,7 +408,7 @@ func TestAFailingMessageDoesNotStopTheNextOnes(t *testing.T) {
 // A handler is for its own resources, and the outbox holds the events of all of them: the events of a resource nobody named are not made.
 func TestSeveralHandlersGetTheEventsOfTheirOwnResources(t *testing.T) {
 	var o order
-	_, ts := memoryApp(t, []Interface{Order{}, Note{}}, withHandler(th("h21", o.handler("a", nil), "order")), withHandler(th("h22", o.handler("b", nil), "note")), withHandler(th("h23", o.handler("all", nil))), quick)
+	_, ts := postgresApp(t, []Interface{Order{}, Note{}}, withHandler(th("h21", o.handler("a", nil), "order")), withHandler(th("h22", o.handler("b", nil), "note")), withHandler(th("h23", o.handler("all", nil))), quick)
 	if c, b := send(t, "POST", ts.URL+"/notes", `{"body":"x"}`, ""); c != 201 {
 		t.Fatalf("note: %d %s", c, b)
 	}
@@ -449,7 +449,7 @@ func TestCloseWaitsForEveryHandlerInFlight(t *testing.T) {
 	handlerGrace.Set(5 * time.Second)
 	defer handlerGrace.Set(0)
 	var second atomic.Bool
-	a, ts := memoryApp(t, []Interface{Order{}}, quick, withHandler(th("h27", nopHandler)), withHandler(th("h28", func(context.Context, http.Handler, Event) error {
+	a, ts := postgresApp(t, []Interface{Order{}}, quick, withHandler(th("h27", nopHandler)), withHandler(th("h28", func(context.Context, http.Handler, Event) error {
 		in <- struct{}{}
 		<-release
 		second.Store(true)
@@ -496,7 +496,7 @@ func TestWithHandlerNameIsRefused(t *testing.T) {
 		for _, h := range hs {
 			opts = append(opts, withHandler(h))
 		}
-		if a, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), append([]Option{InMemory()}, opts...)...)...); err == nil || exitCode(err) != 2 {
+		if a, err := pgNew(t, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), opts...)...); err == nil || exitCode(err) != 2 {
 			if a != nil {
 				a.Close()
 			}
@@ -511,17 +511,17 @@ func TestWithHandlerNameIsRefused(t *testing.T) {
 		}
 	}
 	for _, n := range []string{"a", "a_1", "a" + strings.Repeat("b", 39)} { // one character, digit and underscore, 40 characters
-		a, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory(), withHandler(Handler{Name: n, Func: nop}))...)
+		a, err := pgNew(t, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), withHandler(Handler{Name: n, Func: nop}))...)
 		if err != nil {
 			t.Fatalf("the Name %q: %v", n, err)
 		}
 		a.Close()
 	}
-	_, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory(), withHandler(Handler{Func: nop}))...)
+	_, err := pgNew(t, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), withHandler(Handler{Func: nop}))...)
 	if err == nil || !strings.Contains(err.Error(), "of handler 1 is required") {
 		t.Errorf("an empty Name: %v", err)
 	}
-	_, err = New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory(), withHandler(Handler{}))...)
+	_, err = pgNew(t, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), withHandler(Handler{}))...)
 	if err == nil || !strings.Contains(err.Error(), "handler 1") {
 		t.Errorf("a Handler with no Name and no Func names its position: %v", err)
 	}
@@ -536,7 +536,7 @@ func TestAFunclessHandlerIsOnlyAnAuthority(t *testing.T) {
 		"nil":          {withHandler(th("h11", nil))},
 		"nil after ok": {withHandler(th("h12", nop)), withHandler(th("h13", nil))},
 	} {
-		a, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), append([]Option{InMemory()}, opts...)...)...)
+		a, err := pgNew(t, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), opts...)...)
 		if err != nil {
 			t.Errorf("%s: New: %v", name, err)
 			continue

@@ -36,7 +36,7 @@ func grantInfos() []FieldInfo {
 // region y order is not found. The stores agree on any such filter (the BoundCondition store suite).
 func TestGrantConditionScopesTheOrdersOfARegion(t *testing.T) {
 	t.Parallel()
-	a, err := New([]Interface{GrantOrder{}}, append(allowAllSeed([]Interface{GrantOrder{}}), InMemory(), WithMiddleware(stampUser(&trail{}, "auth")))...)
+	a, err := pgNew(t, []Interface{GrantOrder{}}, append(allowAllSeed([]Interface{GrantOrder{}}), WithMiddleware(stampUser(&trail{}, "auth")))...)
 	if err != nil {
 		t.Fatal(err)
 	}

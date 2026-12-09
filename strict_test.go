@@ -43,7 +43,7 @@ var mergeHdr = []string{"Content-Type", "application/merge-patch+json"}
 // TestAStrictFieldOverREST: the create starts at the Default, a plain PATCH and PUT of the field are refused unless they are an edge,
 // and a refusal says action_refused after the version is checked.
 func TestAStrictFieldOverREST(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		_, ts := mk(t, []Interface{Shipment{}})
 		if c, _, b := hdo(t, "POST", ts.URL+"/shipments", `{"status":"shipped"}`); c != 400 || !strings.Contains(b, "action_refused") {
 			t.Errorf("a create at shipped: %d %s", c, b)
@@ -79,7 +79,7 @@ func TestAStrictFieldOverREST(t *testing.T) {
 // TestABatchJudgesStrictMovesInOrder: [pay, ship] is the walk new, paid, shipped; [ship, pay] fails at its first item and, the batch
 // being atomic, leaves the record where it was.
 func TestABatchJudgesStrictMovesInOrder(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		_, ts := mk(t, []Interface{Shipment{}})
 		one := newShipment(t, ts.URL)
 		id := one[strings.LastIndex(one, "/")+1:]
@@ -122,13 +122,13 @@ func TestAStrictFieldIsRefusedAtStartWithoutItsParts(t *testing.T) {
 		"a Strict field must be an Enum": {String("s").Default("a").Strict(), nil},
 	} {
 		strictWrong, strictWrongMoves = []Field{tc.f}, tc.ms
-		_, err := New([]Interface{StrictWrong{}}, append(allowAllSeed([]Interface{StrictWrong{}}), InMemory())...)
+		_, err := pgNew(t, []Interface{StrictWrong{}}, allowAllSeed([]Interface{StrictWrong{}})...)
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("want an error with %q, got %v", want, err)
 		}
 	}
 	strictWrong, strictWrongMoves = []Field{Enum("s").Values("a", "b").Default("a").Strict()}, to
-	if a, err := New([]Interface{StrictWrong{}}, append(allowAllSeed([]Interface{StrictWrong{}}), InMemory())...); err != nil {
+	if a, err := pgNew(t, []Interface{StrictWrong{}}, allowAllSeed([]Interface{StrictWrong{}})...); err != nil {
 		t.Errorf("a good Strict field: %v", err)
 	} else {
 		a.Close()

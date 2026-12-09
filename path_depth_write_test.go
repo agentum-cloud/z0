@@ -28,7 +28,7 @@ func (Dept) Edges() []Edge   { return []Edge{To("parent", Dept{}).Optional()} }
 // read the records above the parent: K and a depth would measure them), by POST, PUT and PATCH, and the setting is what the check reads.
 func TestAWriteThatPassesThePathDepthIsA422(t *testing.T) {
 	t.Parallel()
-	_, ts := memoryApp(t, []Interface{Dept{}}, WithSettings(sMax), withSource(map[string]string{"z0.policy.path_depth": "2"}))
+	_, ts := postgresApp(t, []Interface{Dept{}}, WithSettings(sMax), withSource(map[string]string{"z0.policy.path_depth": "2"}))
 	make := func(parent string) (int, string, string) {
 		body := `{}`
 		if parent != "" {
@@ -193,7 +193,7 @@ func linksPastK(t *testing.T, url string) {
 
 func TestALinkThatPassesThePathDepthIsA422(t *testing.T) {
 	t.Parallel()
-	_, ts := memoryApp(t, linkSchemas, WithSettings(sMax), withSource(map[string]string{"z0.policy.path_depth": "2"}))
+	_, ts := postgresApp(t, linkSchemas, WithSettings(sMax), withSource(map[string]string{"z0.policy.path_depth": "2"}))
 	linksPastK(t, ts.URL)
 }
 

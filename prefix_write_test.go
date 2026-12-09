@@ -62,13 +62,9 @@ func writeSeed() []byte {
 
 var mugSchemas = []Interface{Mug{}, Scribe{}}
 
-// mugStores runs test on the memory store (pool nil) and on PostgreSQL (its pool, to read the folded column), over Mug and Scribe.
+// mugStores runs test on PostgreSQL (its pool, to read the folded column), over Mug and Scribe.
 func mugStores(t *testing.T, test func(t *testing.T, a *App, ts *httptest.Server, pool *pgxpool.Pool), opts ...Option) {
 	opts = append([]Option{WithAuth(authRes, kindVerifier, "https://idp.example.com"), WithSeed(writeSeed()), WithAnonymous()}, opts...)
-	t.Run("memory", func(t *testing.T) {
-		a, ts := memoryApp(t, mugSchemas, opts...)
-		test(t, a, ts, nil)
-	})
 	t.Run("postgres", func(t *testing.T) {
 		u := scratch(t)
 		var out, errs syncBuffer
@@ -404,7 +400,7 @@ func (Tome) Fields() []Field { return []Field{String("text").MaxLen(500).Filter(
 // TestPrefixWidestFold: 500 characters that the fold widens the most (U+FDFA gives 18 letters: 1,500 bytes become over 16,000) are
 // written, and found by a prefix, on both stores: the entry of the folded index stays within what PostgreSQL takes.
 func TestPrefixWidestFold(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		seed := `[{"name":"tomes","resource":"tome","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],` +
 			`"default":{"effect":"deny"},"rows":[{"key":"all","when":{"all":[{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}]}}]`
 		_, ts := mk(t, []Interface{Tome{}}, WithAuth(authRes, kindVerifier, "https://idp.example.com"), WithSeed([]byte(seed)), WithAnonymous())

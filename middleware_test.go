@@ -65,7 +65,7 @@ func mcpSessionAs(t *testing.T, url, user string) *mcp.ClientSession {
 
 func newMiddlewareApp(t *testing.T, opts ...Option) *App {
 	t.Helper()
-	a, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), append([]Option{InMemory()}, opts...)...)...)
+	a, err := pgNew(t, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestTwoMiddlewaresTheFirstGivenIsOutermost(t *testing.T) {
 
 func TestWithMiddlewareNilIsRefused(t *testing.T) {
 	t.Parallel()
-	if _, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory(), WithMiddleware(nil))...); err == nil || exitCode(err) != 2 {
+	if _, err := pgNew(t, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), WithMiddleware(nil))...); err == nil || exitCode(err) != 2 {
 		t.Errorf("New: %v", err)
 	}
 	var e strings.Builder

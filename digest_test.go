@@ -47,9 +47,9 @@ func digestActor(h http.Handler) http.Handler {
 // digestApp is the Key service on the memory store and on PostgreSQL, with the actor of the headers.
 func digestApp(t *testing.T, f func(t *testing.T, u string, store model.Store)) {
 	t.Helper()
-	for _, backend := range []string{"memory", "postgres"} {
+	for _, backend := range []string{"postgres"} {
 		t.Run(backend, func(t *testing.T) {
-			u, store := appOver(t, backend, digestActor, Key{})
+			u, store := appOver(t, digestActor, Key{})
 			f(t, u, store)
 		})
 	}
@@ -358,9 +358,9 @@ func (DigestHooked) Hook() Hook {
 
 // Go-must: no Hook ever reads a plaintext (it sees the field and the hint absent), and what it sets in them is overwritten by core.
 func TestNoHookReadsAPlaintext(t *testing.T) {
-	for _, backend := range []string{"memory", "postgres"} {
+	for _, backend := range []string{"postgres"} {
 		t.Run(backend, func(t *testing.T) {
-			u, store := appOver(t, backend, digestActor, DigestHooked{})
+			u, store := appOver(t, digestActor, DigestHooked{})
 			vaultSeen.Lock()
 			vaultSeen.token, vaultSeen.hint = nil, nil
 			vaultSeen.Unlock()
@@ -383,9 +383,9 @@ func TestNoHookReadsAPlaintext(t *testing.T) {
 
 // Go-must: the Hook of an activate is told Request.Move activate and holds no plaintext (the resource declares no move of that name).
 func TestTheHookSeesTheActivateMoveAndNoValue(t *testing.T) {
-	for _, backend := range []string{"memory", "postgres"} {
+	for _, backend := range []string{"postgres"} {
 		t.Run(backend, func(t *testing.T) {
-			u, store := appOver(t, backend, digestActor, DigestHooked{})
+			u, store := appOver(t, digestActor, DigestHooked{})
 			vaultSeen.Lock()
 			vaultSeen.moves, vaultSeen.patchSeen = nil, nil
 			vaultSeen.Unlock()
@@ -430,9 +430,9 @@ func (AnnsKey) Fields() []Field {
 
 func digestAppOf(t *testing.T, schemas []Interface, f func(t *testing.T, u string, store model.Store)) {
 	t.Helper()
-	for _, backend := range []string{"memory", "postgres"} {
+	for _, backend := range []string{"postgres"} {
 		t.Run(backend, func(t *testing.T) {
-			u, store := appOver(t, backend, digestActor, schemas...)
+			u, store := appOver(t, digestActor, schemas...)
 			f(t, u, store)
 		})
 	}
@@ -556,7 +556,7 @@ func TestThePurgeRetiresExpiredPendingKeysOnly(t *testing.T) {
 // The Hook runs once per attempt: two runs of it show the retry happened (a vacuous pass is a one-attempt create).
 func TestADigestCollisionIsRetriedWithANewDraw(t *testing.T) {
 	create := func(t *testing.T, held string) (val string, attempts int, store model.Store) {
-		u, store := appOver(t, "postgres", digestActor, DigestHooked{})
+		u, store := appOver(t, digestActor, DigestHooked{})
 		cryptotest.SetGlobalRandom(t, 7) // after the app is up: what it draws from here on is the same in both runs
 		if err := store.Do(t.Context(), func(tx model.Tx) error {
 			return tx.Insert("digest_hooked", model.NewRecord(model.Record{"name": "held", "token": held}, model.Stamp{At: time.Now(), By: "seed"}))
@@ -606,7 +606,7 @@ func TestADigestCollisionIsRetriedWithANewDraw(t *testing.T) {
 // so A's write fails to serialize and runs again; B's value is the one shown and committed, and A's answer holds no value: the value A drew
 // in its first attempt is forgotten with the attempt.
 func TestAForcedRetryOfAnActivateForgetsTheValueOfItsFirstAttempt(t *testing.T) {
-	u, store := appOver(t, "postgres", digestActor, DigestHooked{})
+	u, store := appOver(t, digestActor, DigestHooked{})
 	c, body := send(t, "POST", u+"/digest_hookeds", `{"name":"a"}`, "", asHeader("agent", "bot", "")...)
 	id, _ := decode(t, body)["id"].(string)
 	if c != 201 || id == "" {
@@ -689,10 +689,10 @@ func (DigestNester) Hook() Hook {
 // holds no value of the inner, and no key is made.
 func TestANestedDigestCreateIsRefused(t *testing.T) {
 	t.Parallel()
-	for _, backend := range []string{"memory", "postgres"} {
+	for _, backend := range []string{"postgres"} {
 		t.Run(backend, func(t *testing.T) {
 			t.Parallel()
-			u, store := appOver(t, backend, digestActor, Key{}, DigestNester{})
+			u, store := appOver(t, digestActor, Key{}, DigestNester{})
 			c, body := send(t, "POST", u+"/digest_nesters", `{"name":"outer"}`, "", person...)
 			if c < 400 || strings.Contains(body, `"token"`) {
 				t.Errorf("outer create: %d %s, want a refusal that holds no value", c, body)
@@ -758,9 +758,9 @@ func (NoteTarget) Hook() Hook {
 // activate asks for (another record of the same resource, or another resource) is judged by its own action, never as activate. The table of
 // NoteTarget refuses the action activate, so the activate itself fails if the nested patch of the note were judged as one.
 func TestAWriteNestedInAnActivateIsJudgedByItsOwnAction(t *testing.T) {
-	for _, backend := range []string{"memory", "postgres"} {
+	for _, backend := range []string{"postgres"} {
 		t.Run(backend, func(t *testing.T) {
-			u, store := appOver(t, backend, digestActor, ActivateNester{}, NoteTarget{})
+			u, store := appOver(t, digestActor, ActivateNester{}, NoteTarget{})
 			nest.Lock()
 			nest.moves = map[string][]string{} // a person's create asks the Hook of NoteTarget the activate too: the setup is told to it
 			nest.Unlock()
@@ -799,7 +799,7 @@ func TestAWriteNestedInAnActivateIsJudgedByItsOwnAction(t *testing.T) {
 // Go-must (Go test only, not modelled): a handler's Match is given no digest, and the value is in no event: the Event of the row holds ids and
 // metadata only, and the Match's New holds neither the value nor the digest.
 func TestNoMatchOrEventHoldsADigest(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		var seen matchSeen
 		verify := func(context.Context, string) (Principal, error) {
 			return Principal{Actor: "ann", Kind: KindPerson, Audience: []string{"http://127.0.0.1"}}, nil

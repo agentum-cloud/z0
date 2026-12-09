@@ -47,7 +47,7 @@ const coreNote = "z0: closed, no rule: " + coreClosed + "\n  every request to th
 func TestAnAppWithNoRuleStartsClosedAndSaysHowToOpenIt(t *testing.T) {
 	t.Parallel()
 	var e syncBuffer
-	a, err := newApp(context.Background(), resourcesOf(t, Bare{}, Bare2{}), envOf("Z0_STORE", "memory"), &e, newConfig([]Option{InMemory()}))
+	a, err := newApp(context.Background(), resourcesOf(t, Bare{}, Bare2{}), envOf(), &e, newConfig([]Option{pgStore(t, []Interface{Bare{}, Bare2{}})}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestAnAppWithNoRuleStartsClosedAndSaysHowToOpenIt(t *testing.T) {
 func TestTheClosedNoteNamesWhatNoTableRules(t *testing.T) {
 	t.Parallel()
 	var e syncBuffer
-	a, err := newApp(context.Background(), resourcesOf(t, Alpha{}, Bare{}), envOf("Z0_STORE", "memory"), &e, newConfig([]Option{InMemory(), WithDecisionTables(nil)}))
+	a, err := newApp(context.Background(), resourcesOf(t, Alpha{}, Bare{}), envOf(), &e, newConfig([]Option{WithDecisionTables(nil)}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestTheClosedNoteNamesWhatNoTableRules(t *testing.T) {
 // batch (dry run or not), the named move, MCP and the explorer's data. A record cannot be made, so none is read either.
 func TestAnAppWithNoRuleOpensNothing(t *testing.T) {
 	t.Parallel()
-	_, ts := memoryApp(t, []Interface{Bare{}, Unruled{}})
+	_, ts := postgresApp(t, []Interface{Bare{}, Unruled{}})
 	id := "5b7c0f0e-3a0e-4f35-9d1a-0d6a3a4f9a11"
 	refused := func(what string, code int, body string) {
 		t.Helper()
@@ -147,7 +147,7 @@ func TestNoPublicRoadReachesAResourceWithNoRule(t *testing.T) {
 	id := "5b7c0f0e-3a0e-4f35-9d1a-0d6a3a4f9a11"
 	for name, opts := range roads {
 		t.Run(name, func(t *testing.T) {
-			_, ts := memoryApp(t, []Interface{Bare{}}, opts...)
+			_, ts := postgresApp(t, []Interface{Bare{}}, opts...)
 			for _, c := range []struct{ method, path, body string }{
 				{"GET", "/bares", ""}, {"POST", "/bares", `{"n":"a"}`}, {"DELETE", "/bares/" + id, ""},
 			} {
@@ -163,7 +163,7 @@ func TestNoPublicRoadReachesAResourceWithNoRule(t *testing.T) {
 // TestAResourceWithoutARuleStaysClosedInAnAppWithOne: the runtime rule is unchanged: a resource with no rule answers 403.
 func TestAResourceWithoutARuleStaysClosedInAnAppWithOne(t *testing.T) {
 	t.Parallel()
-	_, ts := memoryApp(t, []Interface{Order{}, Bare{}}, allowTables(Order{})...)
+	_, ts := postgresApp(t, []Interface{Order{}, Bare{}}, allowTables(Order{})...)
 	if code, _, body := hdo(t, "GET", ts.URL+"/bares", ""); code != 403 || !strings.Contains(body, "forbidden") {
 		t.Errorf("a resource with no rule: %d %s", code, body)
 	}
@@ -179,7 +179,7 @@ func TestTheStartNamesTheClosedResources(t *testing.T) {
 	start := func(opts []Option, schemas ...Interface) string {
 		t.Helper()
 		var e syncBuffer
-		a, err := newApp(context.Background(), resourcesOf(t, schemas...), envOf("Z0_STORE", "memory"), &e, newConfig(append([]Option{InMemory()}, opts...)))
+		a, err := newApp(context.Background(), resourcesOf(t, schemas...), envOf(), &e, newConfig(append(append([]Option(nil), opts...), pgStore(t, schemas, opts...))))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -205,7 +205,7 @@ func TestThePolicyPageQuotesTheStartTexts(t *testing.T) {
 	stderr := func(schemas []Interface, opts ...Option) string {
 		t.Helper()
 		var e syncBuffer
-		a, err := newApp(context.Background(), resourcesOf(t, schemas...), envOf("Z0_STORE", "memory"), &e, newConfig(append([]Option{InMemory()}, opts...)))
+		a, err := newApp(context.Background(), resourcesOf(t, schemas...), envOf(), &e, newConfig(append(append([]Option(nil), opts...), pgStore(t, schemas, opts...))))
 		if err != nil {
 			return "z0: " + err.Error()
 		}
@@ -249,7 +249,7 @@ func TestASchemaWithAGoRuleMethodDoesNotStart(t *testing.T) {
 		schema           Interface
 		resource, method string
 	}{{GoPolicy{}, "go_policy", "Policy"}, {GoPublic{}, "go_public", "Public"}, {GoGuard{}, "go_guard", "ReadGuard"}} {
-		_, err := New([]Interface{c.schema}, InMemory())
+		_, err := pgNew(t, []Interface{c.schema})
 		if err == nil || !strings.Contains(err.Error(), `resource "`+c.resource+`": `+c.method+`()`) || !strings.Contains(err.Error(), "write a permission table for "+c.resource) {
 			t.Errorf("%s: %v", c.method, err)
 		}

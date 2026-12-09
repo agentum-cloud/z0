@@ -57,7 +57,7 @@ func (Job) Hook() Hook {
 // The hook runs in /batch and in the MCP run tool, as it does on the resource path: they call the same engine.
 func TestAHookRunsInBatchAndMCP(t *testing.T) {
 	t.Parallel()
-	a, err := New([]Interface{Hooked{}}, append(allowAllSeed([]Interface{Hooked{}}), InMemory())...)
+	a, err := pgNew(t, []Interface{Hooked{}}, allowAllSeed([]Interface{Hooked{}})...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestAHookRunsInBatchAndMCP(t *testing.T) {
 // can get the record and a 404 where not.
 func TestAHookHasOneRunAndItsCheckIsHidden(t *testing.T) {
 	// not parallel: hookCalls counts the hook of every Job in the package, and a parallel test that writes a Job would count here
-	a, err := New([]Interface{Job{}}, append(allowAllSeed([]Interface{Job{}}), InMemory())...)
+	a, err := pgNew(t, []Interface{Job{}}, allowAllSeed([]Interface{Job{}})...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +135,7 @@ func TestAHookDeclarationFaults(t *testing.T) {
 		{wrongHook{}, `resource "wrong_hook": Hook is func(*z0.wrongHook) func() (receiver first), want func (wrongHook) Hook() z0.Hook`},
 		{nilHook{}, `resource "nil_hook": Hook() returned no hook`},
 	} {
-		if _, err := New([]Interface{c.s}, append(allowAllSeed([]Interface{c.s}), InMemory())...); err == nil || !strings.Contains(err.Error(), c.want) {
+		if _, err := pgNew(t, []Interface{c.s}, allowAllSeed([]Interface{c.s})...); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%T: %v, want %q", c.s, err, c.want)
 		}
 	}
@@ -143,7 +143,7 @@ func TestAHookDeclarationFaults(t *testing.T) {
 
 func TestTheOpenAPIOfAHookedResourceHasItsRefusal(t *testing.T) {
 	t.Parallel()
-	a, err := New([]Interface{Hooked{}}, append(allowAllSeed([]Interface{Hooked{}}), InMemory())...)
+	a, err := pgNew(t, []Interface{Hooked{}}, allowAllSeed([]Interface{Hooked{}})...)
 	if err != nil {
 		t.Fatal(err)
 	}

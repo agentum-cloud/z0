@@ -53,7 +53,7 @@ func answersItsOutputSchema(t *testing.T, schema Interface, batch string) {
 			next.ServeHTTP(w, r.WithContext(model.WithActor(r.Context(), model.Actor{ID: "ann", Kind: KindPerson})))
 		})
 	})
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		{
 			_, ts := mk(t, schemas, open, ann, withOpenFlowRules("flow", "flow_version"))
 			base := ts.URL

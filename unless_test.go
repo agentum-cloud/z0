@@ -28,7 +28,7 @@ const slipnoteRows = `[{"key":"not-mine","when":{"all":[{"field":"$request.actio
 // record whose deny field is empty is denied.
 func TestUnlessGetAndListAgreeOnEveryRecord(t *testing.T) {
 	t.Parallel()
-	a, err := New([]Interface{Slipnote{}}, append(allowAllSeed([]Interface{Slipnote{}}), InMemory(), WithMiddleware(stampUser(&trail{}, "auth")))...)
+	a, err := pgNew(t, []Interface{Slipnote{}}, append(allowAllSeed([]Interface{Slipnote{}}), WithMiddleware(stampUser(&trail{}, "auth")))...)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -86,7 +86,7 @@ func TestTheBodySchemasRequireWhatTheServerRequires(t *testing.T) {
 // A Generated field is given by the database and a body that names it with another value is a 400, so a typed client must be able to
 // create and replace without it: neither body schema requires it, and both list it readOnly (as the system fields are).
 func TestTheBodySchemasDoNotRequireAGeneratedField(t *testing.T) {
-	for _, pg := range []bool{false, true} {
+	for _, pg := range []bool{true} {
 		t.Run(map[bool]string{false: "memory", true: "postgres"}[pg], func(t *testing.T) {
 			url := saleServer(t, pg)
 			c, _, doc := saleCall(t, "GET", url+"/openapi.json", "", "")
@@ -150,7 +150,7 @@ func (Sealer) Hook() Hook {
 // requires it, a Secret one included (a create without it is 201).
 func TestTheBodySchemasDoNotRequireAHookSetField(t *testing.T) {
 	t.Parallel()
-	a, err := New([]Interface{Stamped{}, Sealer{}}, append(allowAllSeed([]Interface{Stamped{}, Sealer{}}), InMemory())...)
+	a, err := pgNew(t, []Interface{Stamped{}, Sealer{}}, allowAllSeed([]Interface{Stamped{}, Sealer{}})...)
 	if err != nil {
 		t.Fatal(err)
 	}

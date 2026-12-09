@@ -71,7 +71,7 @@ func TestACheckRefusesAWrongOptionEverywhere(t *testing.T) {
 		{"nil middleware", "WithMiddleware is given a nil function", WithMiddleware(nil)},
 		{"handler of no resource", `WithHandler names "nope", which is no resource of the app`, withHandler(Handler{Name: "ok", Func: nop, Resources: []string{"nope"}})},
 	} {
-		if _, err := New([]Interface{Memo{}}, append(allowAllSeed([]Interface{Memo{}}), InMemory(), c.opt)...); err == nil || !strings.Contains(err.Error(), c.want) {
+		if _, err := pgNew(t, []Interface{Memo{}}, append(allowAllSeed([]Interface{Memo{}}), c.opt)...); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: New: %v", c.name, err)
 		}
 		for _, cmd := range [][]string{{"ddl"}, {"mcp"}, {"serve"}, {"migrate", "check"}} {
@@ -149,7 +149,7 @@ func TestStdioPurgesTheKeys(t *testing.T) {
 // Close stops the purge of an App made by New.
 func TestCloseStopsThePurge(t *testing.T) {
 	n := countPurges(t)
-	a, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory())...)
+	a, err := pgNew(t, []Interface{Order{}}, allowAllSeed([]Interface{Order{}})...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ func TestCloseWaitsForThePurge(t *testing.T) {
 		return 0, nil
 	}
 	purgeStore.Store(&slow)
-	a, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory())...)
+	a, err := pgNew(t, []Interface{Order{}}, allowAllSeed([]Interface{Order{}})...)
 	if err != nil {
 		t.Fatal(err)
 	}
