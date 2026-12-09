@@ -14,7 +14,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -828,9 +827,10 @@ func TestTheInnerWriteDoesNotInheritTheMoveOfTheOuter(t *testing.T) {
 			t.Errorf("the hooks of the lines saw the moves %q, want none", noted.moves)
 		}
 	})
-	es := s.ops(t, "create", "patch", "create", "create")
-	if es[1].Action != "submit" || es[2].Action != "" || es[3].Action != "" {
-		t.Errorf("actions %q %q %q", es[1].Action, es[2].Action, es[3].Action)
+	for _, e := range s.waitN(t, 4) { // by content: the submit's patch names its move, the voucher's create and its two lines none
+		if want := map[Op]string{"patch": "submit"}[e.Op]; e.Action != want {
+			t.Errorf("%s of %s: action %q, want %q", e.Op, e.Resource, e.Action, want)
+		}
 	}
 }
 
@@ -844,22 +844,9 @@ func TestEveryInnerWriteHasItsEventWithTheRequestOfTheOuter(t *testing.T) {
 	if c, _, _ := saleCall(t, "POST", ts.URL+"/vouchers/"+idOf(t, b)+"/submit", tag, ""); c != 422 {
 		t.Fatalf("a refused submit: %d", c)
 	}
-	// PostgreSQL delivers the events of one due instant in no set order: find them by content.
-	var es []Event
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		s.mu.Lock()
-		es = append([]Event(nil), s.events...)
-		s.mu.Unlock()
-		if len(es) == 5 {
-			break
-		}
-	}
-	if len(es) != 5 {
-		t.Fatalf("%d events, want 5", len(es))
-	}
 	var patch Event
 	var lines, vouchers []Event
-	for _, e := range es {
+	for _, e := range s.waitN(t, 5) {
 		switch {
 		case e.Op == "patch":
 			patch = e

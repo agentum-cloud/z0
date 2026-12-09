@@ -210,7 +210,7 @@ func TestStartProbeReadsTheTableAsARequestWould(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			code, out, errs := serveOf(t, pgEnv(t, tc.schemas, "Z0_LISTEN", "127.0.0.1:0"), tc.schemas, tc.opts...)
+			code, out, errs := serveOf(t, envOf("DATABASE_URL", pgDB(t, tc.schemas, append(allowAllSeed(tc.schemas), tc.opts...)...), "Z0_LISTEN", "127.0.0.1:0"), tc.schemas, tc.opts...)
 			if code != 0 || !strings.Contains(out, "serving on") {
 				t.Fatalf("%d %q %q", code, out, errs)
 			}

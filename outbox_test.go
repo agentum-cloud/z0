@@ -48,6 +48,24 @@ func (s *sink) handle(ctx context.Context, _ http.Handler, e Event) error {
 	return nil
 }
 
+// waitN is the n events the handler gets: PostgreSQL delivers the events of one due instant in no set order, so a test finds them by content.
+func (s *sink) waitN(t *testing.T, n int) []Event {
+	t.Helper()
+	var es []Event
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		s.mu.Lock()
+		es = append([]Event(nil), s.events...)
+		s.mu.Unlock()
+		if len(es) >= n {
+			break
+		}
+	}
+	if len(es) != n {
+		t.Fatalf("%d events, want %d", len(es), n)
+	}
+	return es
+}
+
 func (s *sink) ops(t *testing.T, want ...string) []Event {
 	t.Helper()
 	var got []string

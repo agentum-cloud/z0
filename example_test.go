@@ -40,7 +40,7 @@ func ExampleSchema() {
 
 // New returns an http.Handler: mount it on your own server, behind your own authentication, which names the actor.
 func ExampleNew() {
-	store, drop := z0.PoolFor([]z0.Interface{Invoice{}}) // your own database: z0.WithPool(pool)
+	store, drop := z0.PoolFor([]z0.Interface{Invoice{}}, z0.WithSeed([]byte(invoiceSeed))) // your own database: z0.WithPool(pool)
 	defer drop()
 	app, err := z0.New([]z0.Interface{Invoice{}}, store, z0.WithSeed([]byte(invoiceSeed)))
 	if err != nil {
@@ -79,7 +79,7 @@ func ExampleWithAuth() {
 		}
 		return z0.Principal{}, z0.ErrInvalidToken
 	}
-	store, drop := z0.PoolFor([]z0.Interface{Invoice{}})
+	store, drop := z0.PoolFor([]z0.Interface{Invoice{}}, z0.WithSeed([]byte(invoiceSeed)))
 	defer drop()
 	app, err := z0.New([]z0.Interface{Invoice{}}, store, z0.WithSeed([]byte(invoiceSeed)), z0.WithAuth(api, verify, "https://idp.example.com"))
 	if err != nil {

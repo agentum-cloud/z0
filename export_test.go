@@ -27,9 +27,9 @@ func (e *exampleT) drop() {
 
 // PoolFor is the store of an Example (documentation, with no *testing.T): WithPool over a scratch database with the tables of schemas,
 // and the function that drops it, to be deferred before the app's Close.
-func PoolFor(schemas []Interface) (Option, func()) {
+func PoolFor(schemas []Interface, opts ...Option) (Option, func()) {
 	e := &exampleT{}
-	return pgStoreWith(e, nil, schemas, allowAllSeed(schemas)...), e.drop
+	return pgStoreWith(e, nil, schemas, opts...), e.drop
 }
 
 // withSpy tells f of each request the rule of resource is asked, before the rule answers: a test double that records, as identity's Spy;
