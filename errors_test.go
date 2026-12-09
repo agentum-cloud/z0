@@ -9,15 +9,28 @@ import (
 	"fmt"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 )
 
-// lines are where each declaration below put its builder: a Fields method records the line after its own Caller call.
-var lines = map[string]int{}
+// lines are where each declaration below put its builder: a Fields method records the line after its own Caller call. The tests
+// run in parallel, so the map is read and written under its lock.
+var (
+	linesMu sync.Mutex
+	lines   = map[string]int{}
+)
 
 func mark(name string) {
 	_, _, l, _ := runtime.Caller(1)
+	linesMu.Lock()
+	defer linesMu.Unlock()
 	lines[name] = l + 1
+}
+
+func line(name string) int {
+	linesMu.Lock()
+	defer linesMu.Unlock()
+	return lines[name]
 }
 
 type typoA struct{ Schema }
@@ -54,7 +67,7 @@ func TestEveryTypoIsReportedAtItsLine(t *testing.T) {
 	}
 	got := strings.Split(err.Error(), "\n")
 	for i, name := range []string{"a", "b", "c", "d"} {
-		want := fmt.Sprintf("errors_test.go:%d: resource \"typo%s\": field \"%s\"", lines[name], name, name)
+		want := fmt.Sprintf("errors_test.go:%d: resource \"typo%s\": field \"%s\"", line(name), name, name)
 		if len(got) != 4 || !strings.HasPrefix(got[i], want) {
 			t.Fatalf("line %d: want prefix %q in\n%s", i, want, err)
 		}
@@ -81,7 +94,7 @@ func TestDuplicateReservedAndEnumDefaultTogether(t *testing.T) {
 		t.Fatal("no error")
 	}
 	got := strings.Split(err.Error(), "\n")
-	l := lines["m1"]
+	l := line("m1")
 	for i, want := range []string{
 		fmt.Sprintf("errors_test.go:%d: resource \"many_faults\": field \"x\" is duplicated", l+2),
 		fmt.Sprintf("errors_test.go:%d: resource \"many_faults\": field \"id\" is duplicated or reserved", l+3),
@@ -110,8 +123,8 @@ func TestAResourceFaultIsAtItsFieldsMethod(t *testing.T) {
 		t.Fatal("no error")
 	}
 	got := strings.Split(err.Error(), "\n")
-	first := fmt.Sprintf("errors_test.go:%d: resource \"typoa\": name or plural", lines["a"]-2)
-	if len(got) != 4 || !strings.HasPrefix(got[0], first) || !strings.HasPrefix(got[3], fmt.Sprintf("errors_test.go:%d: resource \"odd_plural\": plural", lines["op"]-2)) {
+	first := fmt.Sprintf("errors_test.go:%d: resource \"typoa\": name or plural", line("a")-2)
+	if len(got) != 4 || !strings.HasPrefix(got[0], first) || !strings.HasPrefix(got[3], fmt.Sprintf("errors_test.go:%d: resource \"odd_plural\": plural", line("op")-2)) {
 		t.Fatalf("\n%s", err)
 	}
 }
@@ -191,7 +204,7 @@ func TestSevenMistakesAreSevenLines(t *testing.T) {
 		t.Fatalf("%d lines, want 7:\n%s", len(got), err)
 	}
 	for i, name := range []string{"a", "b", "c", "d", "e", "f", "g"} {
-		want := fmt.Sprintf("errors_test.go:%d: resource \"seven\": field \"%s\"", lines["seven"]+1+i, name)
+		want := fmt.Sprintf("errors_test.go:%d: resource \"seven\": field \"%s\"", line("seven")+1+i, name)
 		if !strings.HasPrefix(got[i], want) {
 			t.Errorf("line %d: want prefix %q in %q", i, want, got[i])
 		}
