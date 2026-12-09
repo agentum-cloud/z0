@@ -59,12 +59,12 @@ type flowRun struct{ Schema }
 // Fields lists the run.
 func (flowRun) Fields() []Field {
 	return []Field{
-		JSON("input").Optional().Comment("The record that started the run, or the body of a manual start."),
-		String("started_by").MaxLen(255).Optional().Comment("Who started the run; written by the engine."),
-		JSON("started_via").Optional().Comment("The ids of the accounts the starter acted through (its Via: an agent for a person, the chain of the flow that started this one); written by the engine."),
-		String("trigger_key").MaxLen(255).Optional().Unique().Comment("One run for each event, each due instant; written by the engine."),
-		String("record_id").MaxLen(36).Optional().Filter().Comment("The record that started the run, empty for a schedule; written by the engine."),
-		Bool("one_per_record").Default(false).Comment("Copied from the flow in the transaction that makes the run: one live run of the flow for the record."),
+		JSON("input").Optional().Immutable().Comment("The record that started the run, or the body of a manual start."),
+		String("started_by").MaxLen(255).Optional().Immutable().Comment("Who started the run; written by the engine."),
+		JSON("started_via").Optional().Immutable().Comment("The ids of the accounts the starter acted through (its Via: an agent for a person, the chain of the flow that started this one); written by the engine."),
+		String("trigger_key").MaxLen(255).Optional().Unique().Immutable().Comment("One run for each event, each due instant; written by the engine."),
+		String("record_id").MaxLen(36).Optional().Filter().Immutable().Comment("The record that started the run, empty for a schedule; written by the engine."),
+		Bool("one_per_record").Default(false).Immutable().Comment("Copied from the flow in the transaction that makes the run: one live run of the flow for the record."),
 		Enum("status").Values(fl.RunRunning, fl.RunPaused, fl.RunIncident, fl.RunCompensating, fl.RunDone, fl.RunCompensated, fl.RunTerminated).Default(fl.RunRunning).Filter(),
 		String("node").MaxLen(100).Optional().Comment("The stepId the run is at."),
 		Int("try").Min(1).Default(1).Comment("The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry move."),

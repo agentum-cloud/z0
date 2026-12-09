@@ -112,8 +112,8 @@ func engineOnly(mayCreate hook) hook {
 }
 
 // runServer are the fields of a run that no client writes, not even with a move: the move changes the status and nothing else (and the try, for
-// the moves that say so: moveRun).
-var runServer = []string{"flow_id", "flow_version_id", "input", "started_by", "started_via", "trigger_key", "record_id", "one_per_record", "node", "paused_at", "planned", "plan", "undoing", DueKey}
+// the moves that say so: moveRun). The fields only a create sets are Immutable in the schema.
+var runServer = []string{"node", "paused_at", "planned", "plan", "undoing", DueKey}
 
 // intOf reads a stored whole number.
 func intOf(v any) int64 {
