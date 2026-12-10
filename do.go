@@ -94,10 +94,7 @@ func Do(ctx context.Context, auth Authority, fn func(tx Tx) error, opts ...TxOpt
 	case auth.ctx == nil:
 		return errors.New("z0.Do: the Authority is the zero value: make one with z0.As")
 	}
-	st, ok := a.store.(*postgres.Store)
-	if !ok {
-		return errors.New("z0.Do: the app does not run on PostgreSQL")
-	}
+	st := a.store.(*postgres.Store) // the store openStore made: no other one runs an app (a test may wrap it, and then calls no Do)
 	var o postgres.RunOptions
 	for _, opt := range opts {
 		if opt.apply != nil {

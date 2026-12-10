@@ -513,7 +513,11 @@ func newAPI(rs []model.Resource, store model.Store, c config) (http.Handler, err
 		_, _ = w.Write(spec)
 	}))
 	if model.HasFile(rs) {
-		rows, st := filesOf(store.(*postgres.Store), c) // the one store there is
+		pg, ok := store.(*postgres.Store) // the one store there is; newHandler takes the interface, which tests wrap
+		if !ok {
+			return nil, fmt.Errorf("files need the PostgreSQL store, not %T", store)
+		}
+		rows, st := filesOf(pg, c)
 		ropts = append(ropts, rest.WithFiles(st, rows))
 	}
 	ops, err := operationsOf(rs)
