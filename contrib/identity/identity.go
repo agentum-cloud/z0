@@ -30,10 +30,6 @@ import (
 // application admit one by one (docs/identity.md "The rows of the module").
 const moduleName = "identity"
 
-// formerName is the name the module was registered with before it took a plain one: a stored table that still names it is told the new name
-// (z0.Handler.Renamed), so a deployed app's tables are fixed by saving a new version, not by a migration.
-const formerName = "z0_identity"
-
 // newestMigration is the newest file of Migrations() whose columns New looks for (a later file changes data only).
 const newestMigration = "20261218000004_identity_mfa_challenge.sql"
 
@@ -168,7 +164,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	if m.provider() {
 		only = slices.Concat(userOnly, signingOnly, grantOnly)
 	}
-	m.self, m.selfOpt = z0.WithHandler(z0.Handler{Name: moduleName, Renamed: []string{formerName}, Needs: m.needs(), Only: only})
+	m.self, m.selfOpt = z0.WithHandler(z0.Handler{Name: moduleName, Needs: m.needs(), Only: only})
 	dummy, err := m.hash.make(ctx, "dummy password never matched")
 	if err != nil {
 		return nil, err

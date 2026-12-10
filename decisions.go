@@ -230,12 +230,8 @@ func (c *config) judged(rs []model.Resource) []model.Resource {
 	o := c.decisions
 	o.Needs = c.needsAt     // an activation that would fail a handler's Need is refused, as the start is
 	o.Handlers = []string{} // the catalogue's names of $request.handler: every registered mark, z0_flow among them; never nil (nil checks none)
-	o.Renamed = map[string]string{}
 	for _, m := range c.marks {
 		o.Handlers = append(o.Handlers, m.Name)
-		for _, old := range m.Renamed {
-			o.Renamed[old] = m.Name
-		}
 	}
 	j := dec.New(rs, allowed, o)
 	c.judge = j

@@ -10,8 +10,8 @@ import (
 	"testing"
 )
 
-// TestOnlyHandlerAPISetsTheInternalMark: Request.Internal is true only for a request made through the api of a handler or by a module as
-// itself, so an Actor's Handler (the mark) is set to anything but the literal "" or what the context carries already (InternalFrom) in two
+// TestOnlyHandlerAPISetsTheInternalMark: Request.Handler is not empty only for a request made through the api of a handler or by a module as
+// itself (there is no Request.Internal: the mark is the name), so an Actor's Handler (the mark) is set to anything but the literal "" or what the context carries already (InternalFrom) in two
 // functions of the module only: AsHandler of module.go (whose handle only the app's WithHandler returns; handlerAPI defaults to it, 18.4a)
 // and allowed of internal/engine, which copies the mark of z0's own question (allowedAs: MayCreate, D209; z0.Allowed clears a caller's).
 func TestOnlyHandlerAPISetsTheInternalMark(t *testing.T) {

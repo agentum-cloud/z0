@@ -64,16 +64,12 @@ type Handler struct {
 	// Name identifies the handler: required, unique among the handlers of the app, and of the form [a-z][a-z0-9_]* with at most 40
 	// characters. It is in the log line of a failing delivery, and it is the <Name> of a step key, Event.ID:<Name>:<step>.
 	Name string
-	// Renamed are the names this handler had before (Experimental): a permission table in force that still names one in $request.handler
-	// is warned at start, and refused at save, with the fix, "renamed to <Name>": save a new version of the table with the name replaced,
-	// and activate it. The rows are not rewritten.
-	Renamed []string
 	// Func is called once per [Event] of Resources, at least once: see [WithHandler]. A nil Func makes the handler a name only: it then has no Resources, Match, Runners, Lease or Attempts, or it is refused.
 	Func func(ctx context.Context, api http.Handler, e Event) error
 	// Resources are the resources whose writes this handler is for; every resource when empty.
 	Resources []string
 	// Match, when set, chooses the writes this handler gets (Experimental). It is called when a write is made, inside its transaction,
-	// with the [Request] of the write: Resource, Op, Action, Actor, At, ID, Writers, Outer and Internal, and Old (the record before, nil for a
+	// with the [Request] of the write: Resource, Op, Action, Actor, At, ID, Writers, Outer and Handler, and Old (the record before, nil for a
 	// create) and New (the record after, nil for a delete; on a restore the restored record, where a Rule gets no New), both without
 	// their Secret fields. It returns the tags this write carries for the handler, in [Event.Tags]; no tag, and the
 	// write leaves no row for this handler. A nil Match gives the handler every

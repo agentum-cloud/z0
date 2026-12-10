@@ -24,9 +24,9 @@ Like every resource they are **closed** until a permission table opens them. The
 ([policy.md](policy.md), "The first policy") open them: an owner reads, authors and activates flows and versions, starts a run by hand and reads
 runs, steps and waits; nobody writes a step or a wait, and **no row opens an action of a run**: who may `pause`, `resume`, `retry`, `terminate` or
 `compensate` a run is a row an app adds to the table of `flow_runs` ("Who may move a run" below). The same tables let
-the engine's own requests through (`$request.internal` with `$request.handler` `z0_flow`), which are its bookkeeping. An app that was started
-before these tables existed has the five closed until it writes them. A table of `flows` an app writes itself needs the row of the seed that lets the engine `patch` a flow (`engine-cursor`: `$request.internal`
-and `$request.handler` `z0_flow`): without it the engine cannot write the cursor of a date trigger (`flows.scanned_until`), and no date makes a run. A
+the engine's own requests through (`$request.handler` `z0_flow`), which are its bookkeeping. An app that was started
+before these tables existed has the five closed until it writes them. A table of `flows` an app writes itself needs the row of the seed that lets the engine `patch` a flow (`engine-cursor`: `$request.handler`
+`z0_flow`): without it the engine cannot write the cursor of a date trigger (`flows.scanned_until`), and no date makes a run. A
 schedule needs no such row: it keeps no cursor.
 
 **A flow holds nothing until a row names it.** What a flow may do is rows of the tables of the resources it touches, naming its id

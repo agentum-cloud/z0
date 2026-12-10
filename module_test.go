@@ -211,17 +211,6 @@ func create(resource string, body map[string]any) func(Tx) error {
 	return func(tx Tx) error { _, err := tx.Create(resource, body); return err }
 }
 
-// Handler.Renamed reaches the judge's catalogue: the old name maps to the registered one.
-func TestARenamedHandlerReachesTheCatalogue(t *testing.T) {
-	t.Parallel()
-	_, opt := WithHandler(Handler{Name: "app_mod", Renamed: []string{"app_old"}})
-	c := newConfig([]Option{opt})
-	c.judged(nil)
-	if got := c.judge.App().Renamed["app_old"]; got != "app_mod" {
-		t.Errorf("app_old is renamed to %q, want app_mod", got)
-	}
-}
-
 // Only core's own registration (newConfig, the flow engine's z0_flow) takes a z0_ name: every WithHandler of one is refused, the prefix being
 // z0_ at the start of a name.
 func TestOnlyCoreMayTakeTheZ0Prefix(t *testing.T) {
