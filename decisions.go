@@ -168,6 +168,9 @@ func (c *config) judged(rs []model.Resource) []model.Resource {
 				only[n.Resource] = map[string]string{}
 			}
 			only[n.Resource][string(n.Op)] = m.Name
+			if n.Op == OpPatch || n.Op == OpUpdate { // a PUT and a PATCH both modify the record: one claim covers both
+				only[n.Resource][string(OpPatch)], only[n.Resource][string(OpUpdate)] = m.Name, m.Name
+			}
 		}
 	}
 	out := fl.Hooks(j.Hooks(rs), allowed, readAsRun, flowWaitTimeout.Get)

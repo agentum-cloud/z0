@@ -93,8 +93,9 @@ type Handler struct {
 	// Only are the writes this handler alone makes: a request for one that does not carry this handler's mark ([AsHandler], [AsHandlerFor], a
 	// Hook's write inside their Do, the handler's write-back) is refused with [ErrForbidden] before any row is asked, so no row and no
 	// activation can open it (Experimental). An entry names a resource of the app and a write operation or an action of it; one entry has
-	// one owner. Every action is a patch to the engine, so {Resource, OpPatch} covers each action of the resource too, and it may not be
-	// claimed by one handler while another claims an action of the resource. List the entry in Needs as well, for the start check of its row.
+	// one owner. A PUT and a PATCH both modify the record, so {Resource, OpPatch} and {Resource, OpUpdate} are one claim that covers both.
+	// Every action is a patch to the engine, so that claim covers each action of the resource too, and it may not be claimed by one handler
+	// while another claims an action of the resource. List the entry in Needs as well, for the start check of its row.
 	Only []Need
 
 	mark *handlerMark // the registration, set in the Handler [WithHandler] returns: what AsHandler accepts
@@ -135,14 +136,18 @@ func (c config) handlerFault(rs []model.Resource) error {
 			}
 		}
 	}
-	owner := map[Need]string{} // the handler of each Only entry
+	owner := map[Need]string{} // the handler of each Only entry; a PUT and a PATCH both modify the record, so update is keyed as patch: one claim
 	for _, h := range c.marks {
 		for _, n := range h.Only {
 			write(h.Name, "Only", n)
-			if o, ok := owner[n]; ok && o != h.Name {
+			k := n
+			if k.Op == OpUpdate {
+				k.Op = OpPatch
+			}
+			if o, ok := owner[k]; ok && o != h.Name {
 				errs = append(errs, fmt.Errorf("WithHandler %q: the Only %s of %q is %q's already: one entry has one owner", h.Name, n.Op, n.Resource, o))
 			}
-			owner[n] = h.Name
+			owner[k] = h.Name
 		}
 	}
 	for _, h := range c.marks { // every action is a patch to the engine: the owner of {res, patch} would refuse any other owner of an action of res

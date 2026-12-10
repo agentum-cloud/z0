@@ -153,6 +153,17 @@ func TestAnOnlyPatchCoversADerivedAction(t *testing.T) {
 	}
 }
 
+// Only on patch covers a PUT too: both modify the record, so one claim covers both, and a person's PUT is 403 under the allow-all table.
+func TestAnOnlyPatchCoversAPut(t *testing.T) {
+	t.Parallel()
+	w, _ := onlyWorld(t, []Need{{"chore", OpPatch}})
+	_, m := w.call("POST", "/chores", `{}`)
+	id, _ := m["id"].(string)
+	if code, _, b := hdo(t, "PUT", w.base+"/chores/"+id, `{"body":"put","ref":"","stage":"open"}`, "If-Match", `"1"`, "Content-Type", "application/json"); id == "" || code != 403 {
+		t.Errorf("ann's PUT of chore %q: %d %s, want 403", id, code, b)
+	}
+}
+
 // The world line of L4 (G17): inside the handler's own Do an app Hook's Writer keeps the mark, so it can make an Only create. That is the
 // app's own Go code running with the handler's authority, not a request's.
 func TestAnAppHookInsideTheHandlersDoKeepsTheMarkForAnOnlyCreate(t *testing.T) {
@@ -179,7 +190,7 @@ func TestAnOnlyActionIsNoControlAndAllowedSaysNo(t *testing.T) {
 }
 
 // New refuses an Only of no resource, of a name that is no write operation and no action, an entry claimed by two handlers, and an
-// action of a resource whose patch another handler claims.
+// action of a resource whose patch or update another handler claims, and a patch and an update of one resource split between two handlers.
 func TestWithHandlerRefusesABadOnly(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
@@ -190,6 +201,8 @@ func TestWithHandlerRefusesABadOnly(t *testing.T) {
 		"no action":       {[]Need{{"chore", "nope"}}, nil, "neither a write operation nor an action"},
 		"two owners":      {[]Need{{"chore", "rebase"}}, []Need{{"chore", "rebase"}}, "one entry has one owner"},
 		"under the patch": {[]Need{{"chore", OpPatch}}, []Need{{"chore", "close"}}, "covers every action"},
+		"under the put":   {[]Need{{"chore", OpUpdate}}, []Need{{"chore", "close"}}, "covers every action"},
+		"put and patch":   {[]Need{{"chore", OpPatch}}, []Need{{"chore", OpUpdate}}, "one entry has one owner"},
 		"good":            {[]Need{{"chore", OpPatch}, {"chore", "close"}}, []Need{{"chore", OpCreate}}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
