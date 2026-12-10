@@ -169,7 +169,7 @@ func (w *walker) open(n Node) bool {
 		}
 	}
 	return slices.ContainsFunc(n.Vals, func(v Value) bool {
-		return v.List || v.Kind == Arith || v.Kind == Aggregate || v.Kind == Values || v.Kind == Path || v.Kind == Ref && (w.isInput(v.Slot) || w.recordOuter(v.Slot))
+		return v.List || v.Kind == Arith || v.Kind == Call || v.Kind == Aggregate || v.Kind == Values || v.Kind == Path || v.Kind == Ref && (w.isInput(v.Slot) || w.recordOuter(v.Slot))
 	})
 }
 
@@ -381,6 +381,8 @@ func (w *walker) computed(v Value, want Field) (operand, bool) {
 		return operand{e: constant("", nil)}, true
 	case Arith:
 		return w.arith(v)
+	case Call:
+		return w.call(v)
 	case Aggregate:
 		return w.aggregate(v)
 	case Ref:
