@@ -13,7 +13,6 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
-	"github.com/agentum-cloud/z0/internal/storetest"
 )
 
 // TestRowsOfTheFirstReleaseBehaveAsDocumented: testdata/outbox-v0.1.0.sql holds a row of z0_outbox in each status, as v0.1.0
@@ -21,7 +20,7 @@ import (
 // of docs/outbox.md "Upgrading from v0.3.0" (testdata/upgrade-v0.3.0.sql, the same text: internal/repo checks it), on a table in the shape of v0.3.0; after it the store must claim, retry, bury,
 // deliver and purge them as the page says.
 func TestRowsOfTheFirstReleaseBehaveAsDocumented(t *testing.T) {
-	db := newDB(t, storetest.Resources())
+	db := newDB(t, Resources())
 	const indexdef = `SELECT indexdef FROM pg_indexes WHERE indexname = 'z0_outbox_due_idx'`
 	var want string
 	if err := db.QueryRow(t.Context(), indexdef).Scan(&want); err != nil {
@@ -181,7 +180,7 @@ func TestRowsOfTheFirstReleaseBehaveAsDocumented(t *testing.T) {
 
 // The "run all the dead rows again" SQL of docs/outbox.md (the line is read from the page and run) makes a buried row pending, and the claim takes it.
 func TestTheRequeueSQLOfTheOutboxPageRunsABuriedRowAgain(t *testing.T) {
-	s := newStore(t, storetest.Resources()).(*postgres.Store)
+	s := newStore(t, Resources()).(*postgres.Store)
 	now := time.Now().UTC().Add(time.Hour) // ahead of the clock of the database: its now() in the requeue may be ahead of this clock
 	m := model.Message{Handler: "h", Event: model.Event{ID: model.NewID(), Resource: "order", RecordID: model.NewID(), Op: model.OpCreate, Version: 1, At: now.Add(-2 * time.Hour)}}
 	if err := s.Do(t.Context(), func(tx model.Tx) error { return tx.EnqueueAll([]model.Message{m}) }); err != nil {
@@ -228,7 +227,7 @@ func TestTheRequeueSQLOfTheOutboxPageRunsABuriedRowAgain(t *testing.T) {
 
 // An empty list of tags is stored as NULL, as docs/outbox.md says: a read cannot tell, so the column is asked.
 func TestAnEmptyListOfTagsIsStoredAsNULL(t *testing.T) {
-	s := newStore(t, storetest.Resources()).(*postgres.Store)
+	s := newStore(t, Resources()).(*postgres.Store)
 	m := model.Message{Handler: "h", Event: model.Event{ID: model.NewID(), Resource: "order", RecordID: model.NewID(), Op: model.OpCreate, Version: 1, At: time.Now(), Tags: []string{}}}
 	if err := s.Do(t.Context(), func(tx model.Tx) error { return tx.EnqueueAll([]model.Message{m}) }); err != nil {
 		t.Fatal(err)

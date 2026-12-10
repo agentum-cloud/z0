@@ -105,7 +105,7 @@ func (h batchHandler) batch(w http.ResponseWriter, req *http.Request) {
 		problem(w, http.StatusBadRequest, codeInvalidHeader, "a dry run keeps nothing; send it without Idempotency-Key")
 		return
 	}
-	by := stampOf(req)
+	by := model.StampOf(req.Context())
 	rh := h.resourceHandler
 	for _, op := range ops {
 		rh.batched = append(rh.batched, op.r)

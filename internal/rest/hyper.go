@@ -282,7 +282,7 @@ func (h resourceHandler) collectionDoc(req *http.Request, recs []model.Record, e
 
 // entry answers the root of the service: a link to every resource and to every page (the explorer, the OpenAPI document).
 // A browser, which asks for text/html, is sent to the explorer when there is one.
-func entry(rs []model.Resource, base string, pages map[string]extra) http.HandlerFunc {
+func entry(rs []model.Resource, base string, pages map[string]extra, linked map[string]string) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		root := rootOf(base, req)
 		links := map[string]any{"self": link(root + "/")}
@@ -294,6 +294,9 @@ func entry(rs []model.Resource, base string, pages map[string]extra) http.Handle
 			_, path, _ := strings.Cut(pattern, " ")
 			hrefs[p.rel] = root + path
 			links[p.rel] = link(hrefs[p.rel])
+		}
+		for rel, path := range linked {
+			links[rel] = link(root + path)
 		}
 		if href, ok := hrefs["service-doc"]; ok && wantsHTML(req) {
 			http.Redirect(w, req, href, http.StatusSeeOther)

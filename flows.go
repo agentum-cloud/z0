@@ -34,7 +34,7 @@ type flowVersion struct{ Schema }
 // Fields lists the version.
 func (flowVersion) Fields() []Field {
 	return []Field{
-		JSON("definition").Comment("The flow as data: trigger, steps."),
+		JSON("definition").grammar(fl.DefinitionGrammar).Comment("The flow as data: trigger, steps. Its JSON Schema is the entry z0_flow_definition of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/flow.md."),
 		String("trigger_type").MaxLen(100).Optional().HookSet().Filter().Comment("The operation event the definition is triggered by, <resource>.<op|action>; written by the save, never by a client."),
 		Enum("status").Values(versionlife.StatusDraft, versionlife.StatusActive, versionlife.StatusRetired, versionlife.StatusDiscarded).Default(versionlife.StatusDraft).Strict().Filter(),
 		Time(fl.ActivatedKey).Optional().HookSet().Comment("The instant of the latest activation; stamped by the activation, never written by a client. No due instant before it makes a run of the version."),
@@ -67,6 +67,7 @@ func (flowRun) Fields() []Field {
 		Bool("one_per_record").Default(false).Immutable().Comment("Copied from the flow in the transaction that makes the run: one live run of the flow for the record."),
 		Enum("status").Values(fl.RunRunning, fl.RunPaused, fl.RunIncident, fl.RunCompensating, fl.RunDone, fl.RunCompensated, fl.RunTerminated).Default(fl.RunRunning).Filter(),
 		String("node").MaxLen(100).Optional().Comment("The stepId the run is at."),
+		String("why").MaxLen(40).Optional().Comment("The code of the incident, empty unless the run is one; written by the engine."),
 		Int("try").Min(1).Default(1).HookSet().Comment("The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry action."),
 		Time("paused_at").Optional().HookSet().Comment("The database time of the pause; empty when the run is not paused."),
 		Bool("planned").Default(false).Comment("True once the undo plan of a compensation is made; written by the engine."),

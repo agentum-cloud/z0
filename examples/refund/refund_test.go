@@ -94,11 +94,11 @@ func TestRefund150Expires(t *testing.T) {
 // lets a person compensate is added to these.
 const (
 	ownersRow = `{"key":"owners","then":{"effect":"allow"},"when":{"all":[{"field":"$request.action","in":["get","list","create"]},{"field":"$actor.id","in":["admin"]}]}}`
-	engineRow = `{"key":"engine","then":{"effect":"allow"},"when":{"all":[{"field":"$request.action","in":["get","list","create","update","patch"]},{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"z0_flow"}]}}`
+	engineRow = `{"key":"engine","then":{"effect":"allow"},"when":{"all":[{"field":"$request.action","in":["get","list","create","update","patch"]},{"field":"$request.handler","eq":"z0_flow"}]}}`
 )
 
 // TestRefundCompensateAfterWait: a request of 150 is held and waits, a manager approves it, and the table has no row that lets the flow pay, so the
-// payment is never sent (no step row) and the run is an incident with the hold still on the request. A person with a row for the move `compensate` undoes the step
+// payment is never sent (its one step row is failed, code not_allowed, no effect) and the run is an incident with the hold still on the request. A person with a row for the move `compensate` undoes the step
 // before the wait: the hold is released once (one undo step), the run is compensated, and the same move asked again changes nothing.
 func TestRefundCompensateAfterWait(t *testing.T) {
 	w := newWorld(t)
@@ -115,7 +115,7 @@ func TestRefundCompensateAfterWait(t *testing.T) {
 	if got := w.ends(run); got != "incident" {
 		t.Fatalf("the run is %s: %v", got, w.steps(run))
 	}
-	if st := w.steps(run); st["hold"]["status"] != "completed" || st["pay"] != nil || w.get("clerk", "/refund_requests/"+req)["hold"] != "held" {
+	if st := w.steps(run); st["hold"]["status"] != "completed" || code(st["pay"]) != "not_allowed" || st["pay"]["status"] != "failed" || w.get("clerk", "/refund_requests/"+req)["hold"] != "held" {
 		t.Fatalf("before the undo: %v", st)
 	}
 	if code := w.move("admin", "/flow_runs/"+run, "compensate"); code != 403 {

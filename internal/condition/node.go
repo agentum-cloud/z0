@@ -26,6 +26,7 @@ const (
 	Aggregate                  // {"count": {"resource": "r", "where": {...}}}, and sum, min, max, mean, median of a field: an input's only
 	Values                     // {"values": {"resource": "r", "field": "f", "where": {...}}}: a list, the value of an input only
 	Path                       // {"path": {"resource": "r", "key": "k", "edge": "e", "down": true, "from": v}}: a list, the value of an input only
+	Call                       // {"round": [x, 2]}, and trim, length, abs, concat, min, max, split_part, fold, date: a built-in function (call.go)
 )
 
 // Value is one value of an atom: a literal (Text is the string, or the number as written; Bool is a boolean literal, IsBool says
@@ -42,8 +43,8 @@ type Value struct {
 	Dur    time.Duration
 	List   bool // a Ref to a list input that is the whole right side of an in or a not_in, written with no brackets
 
-	Fn       string  // the operator of an Arith, the function of an Aggregate, "values" or "path"
-	Args     []Value // the two of an Arith; the from of a Path
+	Fn       string  // the operator of an Arith, the function of an Aggregate or a Call, "values" or "path"
+	Args     []Value // the two of an Arith; the arguments of a Call; the from of a Path
 	Resource string  // of an Aggregate, Values and a Path
 	Key      string  // of a Path: the child edge of a join resource, "" for a self edge
 	Down     bool    // of a Path: walk the self edge in reverse, to every descendant
@@ -387,6 +388,8 @@ func (b *builder) value(v JSON) Value {
 		}
 		if len(v.Members) == 1 {
 			switch name := model.ExprOp(v.Members[0].Name); {
+			case isCall(v.Members[0].Name) && v.Members[0].Value.Kind == ArrayValue: // min and max of a list are functions, of an object the aggregates
+				return b.call(v.Members[0])
 			case name == model.ExprAdd || name == model.ExprSub || name == model.ExprMul || name == model.ExprDiv:
 				return b.arith(v.Members[0])
 			case slices.Contains(model.Aggs, model.Agg(name)):
@@ -668,7 +671,7 @@ func (v Value) appendJSON(b *bytes.Buffer) {
 	switch v.Kind {
 	case Nil:
 		b.WriteString("null")
-	case Arith:
+	case Arith, Call:
 		b.WriteString(`{` + quote(v.Fn) + `:[`)
 		for i, a := range v.Args {
 			if i > 0 {

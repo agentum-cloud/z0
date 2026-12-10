@@ -1,0 +1,25 @@
+{
+  "trigger": {"type": "sale.submit"},
+  "steps": [
+    {
+      "stepId": "mark_paid",
+      "operationId": "mark_paid_sale",
+      "parameters": {"id": "$input.id"}
+    },
+    {
+      "stepId": "award_points",
+      "when": {"field": "$input.customer_id", "ne": null},
+      "operationId": "create_loyalty_credit",
+      "requestBody": {
+        "sale_id": "$input.id",
+        "customer_id": "$input.customer_id",
+        "points": "$input.points"
+      }
+    },
+    {
+      "stepId": "issue_receipt",
+      "operationId": "create_receipt",
+      "requestBody": {"sale_id": "$input.id"}
+    }
+  ]
+}

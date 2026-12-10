@@ -41,7 +41,7 @@ func TestTheScheduleRotatesAnOldKeyOnlyWhenTheSettingIsOn(t *testing.T) {
 }
 
 // moduleCreatesClientsRow is the row of the app for the module's own create of a declared client.
-const moduleCreatesClientsRow = `{"key":"module-creates-clients","when":{"all":[{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
+const moduleCreatesClientsRow = `{"key":"module-creates-clients","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
 
 // WithClients: the module makes each declared client at the start when no live client has its ID, with the secret the app gave (kept as a
 // digest), as a static client; a client that exists is left as it is, whatever the declaration says now; the rows must admit the module's create.

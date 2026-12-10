@@ -192,7 +192,7 @@ type enrolled struct {
 // POST /mfa/totp/confirm), spends the challenge, turns the factor on and calls issue, in the same transaction, with the methods `pwd otp mfa`;
 // issue asks the rows of session first. Nothing of it is kept when issue refuses (loginForbidden: the transaction rolls back). A wrong code
 // counts a try on the challenge (loginRefused), and the throttle of the account counts it too (loginThrottled).
-func (m *Module) confirmEnrol(r *http.Request, challenge, code string, issue func(tx pgx.Tx, userID string, amr []string) error) (out enrolled, st loginStatus, wait time.Duration, err error) {
+func (m *Module) confirmEnrol(r *http.Request, challenge, code string, issue func(ctx context.Context, tx pgx.Tx, userID string, amr []string) error) (out enrolled, st loginStatus, wait time.Duration, err error) {
 	ctx := r.Context()
 	userID, _, ok, err := m.enrolUser(ctx, challenge)
 	switch {
@@ -251,7 +251,7 @@ func (m *Module) confirmEnrol(r *http.Request, challenge, code string, issue fun
 		if e = m.markFactor(ctx, dtx, userID, true); e != nil {
 			return e
 		}
-		if e = issue(tx, userID, joinedAMR(amr)); e != nil { // the rows may have changed since the challenge: nothing above is kept
+		if e = issue(dtx.Context(), tx, userID, joinedAMR(amr)); e != nil { // the rows may have changed since the challenge: nothing above is kept; they are asked on the Do's context, so a row reading the factor just written sees it
 			return e
 		}
 		done = true
@@ -285,12 +285,12 @@ func (m *Module) loginEnrolConfirm(w http.ResponseWriter, r *http.Request) {
 	}
 	fam := newUUID()
 	var p pair
-	out, st, wait, err := m.confirmEnrol(r, b.Challenge, b.Code, func(tx pgx.Tx, userID string, amr []string) (e error) {
-		if e = m.askSession(r.Context(), tx, personAsk(userID, amr)); e != nil {
+	out, st, wait, err := m.confirmEnrol(r, b.Challenge, b.Code, func(ctx context.Context, tx pgx.Tx, userID string, amr []string) (e error) {
+		if e = m.askSession(ctx, tx, personAsk(userID, amr)); e != nil {
 			return e
 		}
 		g := grant{family: fam, actor: userID, scopes: m.opt.scopes, aud: m.audiences(), amr: amr, kind: string(z0.KindPerson)}
-		p, e = m.insertPair(r.Context(), tx, g, g.aud)
+		p, e = m.insertPair(ctx, tx, g, g.aud)
 		return e
 	})
 	switch st {

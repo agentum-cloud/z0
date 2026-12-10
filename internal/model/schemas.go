@@ -59,6 +59,17 @@ func ReplaceSchema(r Resource) map[string]any {
 	return s
 }
 
+// Grammars are the entries of components/schemas that the fields of r refer to by their Grammar.
+func Grammars(r Resource) map[string]any {
+	out := map[string]any{}
+	for _, f := range r.Fields {
+		if f.Grammar != nil {
+			maps.Copy(out, f.Grammar.Schemas)
+		}
+	}
+	return out
+}
+
 // IssuedSchema is the record as the answer of a create or an activate of a resource with a Digest field has it: Schema and the value z0 made,
 // read-only, which is in no other schema. It is not required: an answer to an agent, or a replay, holds none.
 func IssuedSchema(r Resource) map[string]any {

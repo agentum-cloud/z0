@@ -8,7 +8,6 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
-	"github.com/agentum-cloud/z0/internal/storetest"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -17,7 +16,7 @@ import (
 // connection, no statement of that connection has been planned generically. Without the setting PostgreSQL switches to a generic plan after
 // five executions when it looks no dearer, and that plan misjudges a list bound to one actor.
 func TestTenListsOfAScopeWithAnInPlanNoGenericPlan(t *testing.T) {
-	rs := storetest.GuardResources()
+	rs := GuardResources()
 	doc := rs[1]
 	doc.Peers = map[string]model.Resource{"doc": doc}
 	cfg := newDB(t, rs).Config()

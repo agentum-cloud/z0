@@ -9,12 +9,11 @@ import (
 	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
-	"github.com/agentum-cloud/z0/internal/storetest"
 )
 
 // A claim writes the owner of the row of z0_files, a release clears it and sets released_at, and neither touches a byte.
 func TestAClaimAndAReleaseWriteTheRowOfTheFile(t *testing.T) {
-	db := newDB(t, storetest.Resources())
+	db := newDB(t, Resources())
 	s := newStoreOver(t, db)
 	ctx := t.Context()
 	files := s.(model.FileStore)

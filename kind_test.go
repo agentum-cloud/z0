@@ -258,7 +258,7 @@ func inAHandler(t *testing.T, calls []apiCall) []int {
 		for _, c := range calls {
 			cx := ctx
 			if c.p != nil {
-				cx = WithPrincipal(ctx, *c.p)
+				cx = WithAuthority(ctx, As(*c.p))
 			}
 			req := httptest.NewRequestWithContext(cx, c.method, c.path, strings.NewReader(c.body))
 			req.Header.Set("Content-Type", "application/json")
@@ -293,18 +293,19 @@ func dealPost(p *Principal, title string) apiCall {
 	return apiCall{p, "POST", "/deals", `{"title":"` + title + `"}`}
 }
 
-// A handler's api: a request with WithPrincipal runs as p, its kind lowered to a service at most and never raised (unknown stays
-// unknown, and so does a word that is not a kind, "system" included); one without runs as a service with no actor.
-func TestAHandlerAPIRunsAsTheWithPrincipalPrincipalAtMostAService(t *testing.T) {
+// A handler's api: a request with WithAuthority(As(p)) runs as p, its kind kept, never narrowed (18.4a: presence is $actor.direct), and
+// never raised (unknown stays unknown, and so does a word that is not a kind, "system" included); one without is the handler's own write,
+// with no actor and the kind unknown (D234).
+func TestAHandlerAPIRunsAsItsAuthorityWithNoNarrowing(t *testing.T) {
 	calls := []apiCall{
 		dealPost(&Principal{Actor: "pat", Kind: KindPerson, Via: "bot"}, "p"),
 		dealPost(&Principal{Actor: "pat", Kind: KindUnknown}, "u"),
 		dealPost(nil, "none"),
 	}
 	want := map[string]dealAsk{
-		"p":    {"create", KindService, "bot", "pat", "p"},
+		"p":    {"create", KindPerson, "bot", "pat", "p"},
 		"u":    {"create", KindUnknown, "", "pat", "u"},
-		"none": {"create", KindService, "", "", "none"},
+		"none": {"create", KindUnknown, "", "", "none"},
 	}
 	for w := range oddKinds {
 		title := "odd-" + w
@@ -369,14 +370,14 @@ func TestAWordThatIsNotAKindIsUnknown(t *testing.T) {
 	}
 }
 
-// The public ServeHTTP reads no WithPrincipal: the request runs with no actor and no kind.
-func TestWithPrincipalIsIgnoredByServeHTTP(t *testing.T) {
+// A10: the public ServeHTTP reads no WithAuthority: the request runs with no actor and no kind.
+func TestWithAuthorityIsIgnoredByServeHTTP(t *testing.T) {
 	a, err := pgNew(t, []Interface{Deal{}}, allowAllSeed([]Interface{Deal{}})...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(a.Close)
-	ctx := WithPrincipal(context.Background(), Principal{Actor: "pat", Kind: KindPerson})
+	ctx := WithAuthority(context.Background(), As(Principal{Actor: "pat", Kind: KindPerson}))
 	req := httptest.NewRequestWithContext(ctx, "POST", "/deals", strings.NewReader(`{}`))
 	req.Host = "localhost"
 	req.Header.Set("Content-Type", "application/json")
@@ -464,8 +465,9 @@ func TestAVerifiersSystemKindIsUnknown(t *testing.T) {
 	}
 }
 
-// A handler's write-back without WithPrincipal reaches the rule as a service with an empty actor (round table 55 B, Q1).
-func TestAHandlersWriteBackIsAServiceWithNoActor(t *testing.T) {
+// A handler's write-back without WithAuthority reaches the rule as the handler's own write: no actor, the kind unknown (D234; it was a
+// service before 18.4a, round table 55 B).
+func TestAHandlersWriteBackIsUnknownWithNoActor(t *testing.T) {
 	if codes := inAHandler(t, []apiCall{dealPost(nil, "wb")}); len(codes) != 1 || codes[0] != 201 {
 		t.Fatalf("%v", codes)
 	}
@@ -473,7 +475,7 @@ func TestAHandlersWriteBackIsAServiceWithNoActor(t *testing.T) {
 	for _, k := range takeAsks() {
 		if k.Title == "wb" {
 			found = true
-			if k.Kind != KindService || k.Actor != "" || k.Via != "" {
+			if k.Kind != KindUnknown || k.Actor != "" || k.Via != "" {
 				t.Errorf("%+v", k)
 			}
 		}

@@ -155,6 +155,8 @@ CREATE TABLE "oauth_grants" (
   "scopes" text NOT NULL,
   "audience" text NOT NULL,
   "consent_kind" text NOT NULL,
+  "consent_amr" text NULL,
+  "consent_auth_time" timestamptz NULL,
   "revoked_at" timestamptz NULL,
   PRIMARY KEY ("id")
 );
@@ -347,6 +349,7 @@ CREATE TABLE "flow_runs" (
   "one_per_record" boolean NOT NULL,
   "status" text NOT NULL,
   "node" text NULL,
+  "why" text NULL,
   "try" bigint NOT NULL,
   "paused_at" timestamptz NULL,
   "planned" boolean NOT NULL,

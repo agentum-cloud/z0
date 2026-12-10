@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -23,7 +24,7 @@ type Bond struct{ Schema }
 func (Bond) Fields() []Field { return []Field{String("title").MaxLen(20).Default("")} }
 
 // bondRows allow a request only when it is Internal and through the handler "owner".
-const bondRows = `[{"key":"owner-handler","when":{"all":[{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"owner"}]},"then":{"effect":"allow"}}]`
+const bondRows = `[{"key":"owner-handler","when":{"all":[{"field":"$request.handler","eq":"owner"}]},"then":{"effect":"allow"}}]`
 
 type Keeper struct{ Schema }
 
@@ -66,6 +67,9 @@ func handlersApp(t *testing.T, names []string, f func(name string, ctx context.C
 			return nil
 		}}))
 	}
+	if !slices.Contains(names, "owner") { // the rows of Bond name the handler "owner": a name no handler has is refused
+		opts = append(opts, withHandler(Handler{Name: "owner"}))
+	}
 	a, ts := postgresApp(t, []Interface{Cashbook{}, Bond{}, Keeper{}, Lockbox{}, Wicket{}}, opts...)
 	takeInternalAsks()
 	if c, b := send(t, "POST", ts.URL+"/wickets", `{"title":"wake"}`, "", hdr...); c != 201 {
@@ -98,23 +102,23 @@ func TestARuleNamesTheHandlerThatMayWrite(t *testing.T) {
 	checkAsks(t, asks)
 	var other bool
 	for _, a := range asks {
-		other = other || a.Resource == "bond" && a.Handler == "other" && a.Internal
+		other = other || a.Resource == "bond" && a.Handler == "other"
 	}
 	if !other {
 		t.Error("the rule never saw the request of the other handler with its name")
 	}
 }
 
-// WithoutInternal sends a request through the api of a handler as its principal alone: no Internal, no Handler, and the kind a service at most.
-func TestWithoutInternalSendsARequestAsThePrincipalAlone(t *testing.T) {
+// WithAuthority(As(p)) sends a request through the api of a handler as p alone: no Internal, no Handler, p's own kind with no narrowing
+// (18.4a: WithPrincipal narrowed it to a service); with no authority the request is the handler's own, marked.
+func TestAsThroughTheAPISendsARequestAsThePrincipalAlone(t *testing.T) {
 	var codes []int
 	internalApp(t, func(ctx context.Context, api http.Handler) {
-		pat := Principal{Actor: "pat", Kind: KindPerson}
-		plain := WithoutInternal(WithPrincipal(ctx, pat))
+		plain := WithAuthority(ctx, As(Principal{Actor: "pat", Kind: KindPerson}))
 		codes = []int{
 			apiDo(plain, api, "POST", "/wickets", `{"title":"p"}`),
 			apiDo(plain, api, "POST", "/cashbooks", `{"title":"p"}`),
-			apiDo(WithPrincipal(ctx, pat), api, "POST", "/cashbooks", `{"title":"i"}`),
+			apiDo(ctx, api, "POST", "/cashbooks", `{"title":"i"}`),
 		}
 	})
 	if !equalInts(codes, []int{201, 403, 201}) {
@@ -125,11 +129,11 @@ func TestWithoutInternalSendsARequestAsThePrincipalAlone(t *testing.T) {
 	checkAsks(t, asks)
 	for _, a := range asks {
 		switch {
-		case a.Resource == "wicket" && a.Op == OpCreate && a.Actor == "pat" && a.Kind == KindService && !a.Internal:
+		case a.Resource == "wicket" && a.Op == OpCreate && a.Actor == "pat" && a.Kind == KindPerson && a.Handler == "":
 			plain++
-		case a.Resource == "cashbook" && a.Internal && a.Handler == "h":
+		case a.Resource == "cashbook" && a.Handler == "h":
 			marked++
-		case a.Resource == "cashbook" && a.Actor == "pat" && !a.Internal:
+		case a.Resource == "cashbook" && a.Actor == "pat" && a.Handler == "":
 			plain++
 		}
 	}
@@ -138,9 +142,9 @@ func TestWithoutInternalSendsARequestAsThePrincipalAlone(t *testing.T) {
 	}
 }
 
-// An authenticated context handed to the api (a person's or an agent's, as the authentication of a client's request leaves it) is a service
-// at most when the request is Internal: no class the policy engine says z0 never sends.
-func TestAnAuthenticatedContextThroughTheAPIIsAServiceAtMost(t *testing.T) {
+// An authenticated context handed to the api (a person's or an agent's, as the authentication of a client's request leaves it, or WithActor's)
+// does not act: the request is the handler's own, no actor and the kind unknown (18.4a A2, A10: the actor was kept, narrowed to a service).
+func TestAnAuthenticatedContextThroughTheAPIIsTheHandlersOwn(t *testing.T) {
 	internalApp(t, func(ctx context.Context, api http.Handler) {
 		for _, p := range []Principal{{Actor: "ann", Kind: KindPerson}, {Actor: "bob", Kind: KindAgent, Via: "key-1"}} {
 			apiDo(authConfig{}.into(ctx, p), api, "POST", "/wickets", `{"title":"a"}`)
@@ -151,15 +155,15 @@ func TestAnAuthenticatedContextThroughTheAPIIsAServiceAtMost(t *testing.T) {
 	checkAsks(t, asks)
 	seen := map[string]Kind{}
 	for _, a := range asks {
-		if a.Resource == "wicket" && a.Op == OpCreate && a.Internal {
+		if a.Resource == "wicket" && a.Op == OpCreate && a.Handler != "" {
 			seen[a.Actor] = a.Kind
 			if a.Kind == KindPerson || a.Kind == KindAgent {
 				t.Errorf("an Internal request of kind %s: %+v", a.Kind, a)
 			}
 		}
 	}
-	if seen["ann"] != KindService || seen["bob"] != KindService || len(seen) != 3 {
-		t.Errorf("kinds %v, want ann and bob as services", seen)
+	if k, ok := seen[""]; !ok || k != KindUnknown || len(seen) != 1 {
+		t.Errorf("kinds by actor %v, want no actor, kind unknown, only", seen)
 	}
 }
 
@@ -183,7 +187,7 @@ func TestAKeptInternalContextIsNotTheNetworks(t *testing.T) {
 		t.Errorf("the public ServeHTTP wrote a Cashbook on a kept Internal context")
 	}
 	for _, k := range takeInternalAsks() {
-		if k.Internal {
+		if k.Handler != "" {
 			t.Errorf("a request of the public ServeHTTP is Internal: %+v", k)
 		}
 	}
@@ -313,7 +317,7 @@ func TestAClientActorCannotBeTheOwnerOfTheEnginesKeys(t *testing.T) {
 
 // A client of a signed-in app, whatever its kind, never makes a request Internal: the forgery test of an app whose clients have actors.
 func TestASignedInClientNeverMakesARequestInternal(t *testing.T) {
-	f := newAuth(t, kindVerifier, []Interface{Cashbook{}, Bond{}, Wicket{}})
+	f := newAuth(t, kindVerifier, []Interface{Cashbook{}, Bond{}, Wicket{}}, withHandler(Handler{Name: "owner"}))
 	takeInternalAsks()
 	for _, tok := range []string{"person", "agent", "service", "unknown", "system", "admin"} {
 		for _, path := range []string{"/cashbooks", "/bonds", "/wickets"} {
@@ -334,7 +338,7 @@ func TestASignedInClientNeverMakesARequestInternal(t *testing.T) {
 		t.Fatalf("only %d asks: the test saw too little", len(asks))
 	}
 	for _, a := range asks {
-		if a.Internal {
+		if a.Handler != "" {
 			t.Errorf("a signed-in client makes an Internal request: %+v", a)
 		}
 	}
@@ -359,7 +363,7 @@ func TestTheOutboxRowOfAnInternalWriteNamesTheHandler(t *testing.T) {
 	var once sync.Once
 	engine := Handler{Name: "engine", Resources: []string{"wicket"}, Func: func(ctx context.Context, api http.Handler, _ Event) error {
 		once.Do(func() {
-			apiDo(WithPrincipal(ctx, Principal{Actor: "svc", Kind: KindService}), api, "POST", "/cashbooks", `{"title":"c"}`)
+			apiDo(ctx, api, "POST", "/cashbooks", `{"title":"c"}`)
 		})
 		return nil
 	}}

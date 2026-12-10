@@ -83,44 +83,88 @@ const (
 	pay      = `{"stepId":"pay","operationId":"create_payout","requestBody":{"refund_request_id":"$input.id","amount":"$input.amount"}}`
 )
 
+// saveRefusals are the definitions the save refuses, each with the code and the pointer of its fault; the grammar test reads them too.
+var saveRefusals = map[string]struct{ def, code, at string }{
+	"unknown operationId":      {`{"steps":[{"stepId":"a","operationId":"nope"}]}`, "unknown_operation", "/definition/steps/0/operationId"},
+	"an own resource":          {`{"steps":[{"stepId":"a","operationId":"get_flow","parameters":{"id":"x"}}]}`, "module_resource", "/definition/steps/0/operationId"},
+	"a later step":             {`{` + onCreate + `"steps":[{"stepId":"a","operationId":"get_refund_request","parameters":{"id":"$steps.b.x"}},{"stepId":"b","operationId":"get_refund_request","parameters":{"id":"$input.id"},"outputs":{"x":"$response.body#/id"}}]}`, "unknown_path", "/definition/steps/0/parameters/id"},
+	"no trigger, no input":     {`{"steps":[{"stepId":"a","operationId":"get_refund_request","parameters":{"id":"$input.id"}}]}`, "unknown_path", "/definition/steps/0/parameters/id"},
+	"an output not answered":   {`{` + onCreate + `"steps":[{"stepId":"a","operationId":"get_refund_request","parameters":{"id":"$input.id"},"outputs":{"x":"$response.body#/nope"}}]}`, "unknown_path", "/definition/steps/0/outputs/x"},
+	"an output of a Secret":    {`{` + onCreate + `"steps":[{"stepId":"a","operationId":"get_refund_request","parameters":{"id":"$input.id"},"outputs":{"x":"$response.body#/pin"}}]}`, "secret_field", "/definition/steps/0/outputs/x"},
+	"delay zero":               {`{"steps":[{"stepId":"a","delay":"0s"}]}`, "bad_duration", "/definition/steps/0/delay"},
+	"delay negative":           {`{"steps":[{"stepId":"a","delay":"-1h"}]}`, "bad_duration", "/definition/steps/0/delay"},
+	"delay not a duration":     {`{"steps":[{"stepId":"a","delay":"soon"}]}`, "bad_duration", "/definition/steps/0/delay"},
+	"self trigger":             {`{"trigger":{"type":"payout.create"},"steps":[{"stepId":"a","operationId":"create_payout","requestBody":{"amount":1}}]}`, "self_trigger", "/definition/steps/0/operationId"},
+	"unknown event":            {`{"trigger":{"type":"refund_request.explode"},"steps":[` + pay + `]}`, "unknown_event", "/definition/trigger/type"},
+	"an own resource event":    {`{"trigger":{"type":"flow_run.create"},"steps":[{"stepId":"a","delay":"1h"}]}`, "module_resource", "/definition/trigger/type"},
+	"criteria off the input":   {`{"trigger":{"type":"refund_request.create","criteria":{"field":"amount","gt":1}},"steps":[{"stepId":"a","delay":"1h"}]}`, "", "/definition/trigger/criteria"},
+	"fields on a create":       {`{"trigger":{"type":"refund_request.create","fields":["amount"]},"steps":[{"stepId":"a","delay":"1h"}]}`, "schema", "/definition/trigger/fields"},
+	"fields, a Secret":         {`{"trigger":{"type":"refund_request.update","fields":["pin"]},"steps":[{"stepId":"a","delay":"1h"}]}`, "unknown_path", "/definition/trigger/fields/0"},
+	"fields, no such field":    {`{"trigger":{"type":"refund_request.patch","fields":["nope"]},"steps":[{"stepId":"a","delay":"1h"}]}`, "unknown_path", "/definition/trigger/fields/0"},
+	"expect, a 404":            {`{"steps":[{"stepId":"a","operationId":"get_refund_request","parameters":{"id":"x"},"expect":["not_found"]}]}`, "bad_code", "/definition/steps/0/expect/0"},
+	"expect, the old name":     {`{"steps":[{"stepId":"a","operationId":"get_refund_request","parameters":{"id":"x"},"expect":["move_refused"]}]}`, "bad_code", "/definition/steps/0/expect/0"},
+	"an unknown decision":      {`{"steps":[{"stepId":"a","operationId":"evaluate_decision","parameters":{"id":"no-such-table"}}]}`, "unknown_decision", "/definition/steps/0/parameters/id"},
+	"a Secret read":            {`{` + onCreate + `"steps":[{"stepId":"a","operationId":"create_payout","requestBody":{"amount":"$input.pin"}}]}`, "secret_field", "/definition/steps/0/requestBody/amount"},
+	"a Secret written":         {`{"steps":[{"stepId":"a","operationId":"create_refund_request","requestBody":{"pin":"1234"}}]}`, "secret_field", "/definition/steps/0/requestBody/pin"},
+	"a schedule of 30 seconds": {`{"trigger":{"schedule":{"every":"30s"}},"steps":[{"stepId":"a","delay":"1h"}]}`, "bad_duration", "/definition/trigger/schedule/every"},   // the rest is TestScheduleSaveRefusals
+	"an at trigger":            {`{"trigger":{"at":{"resource":"invoice"}},"steps":[{"stepId":"a","delay":"1h"}]}`, "unknown_resource", "/definition/trigger/at/resource"}, // the rest is TestAtSaveRefusals
+	"a duplicate stepId":       {`{"steps":[{"stepId":"a","delay":"1h"},{"stepId":"a","delay":"1h"}]}`, "duplicate_name", "/definition/steps/1/stepId"},
+	"two actions":              {`{"steps":[{"stepId":"a","delay":"1h","wait":{}}]}`, "one_action", "/definition/steps/0"},
+	"an unknown member":        {`{"steps":[{"stepId":"a","delay":"1h","sleep":1}]}`, "unknown_member", "/definition/steps/0/sleep"},
+	"the option of a flow":     {`{"one_run_per_record":true,"steps":[{"stepId":"a","delay":"1h"}]}`, "unknown_member", "/definition/one_run_per_record"},
+	"no step":                  {`{"steps":[]}`, "schema", "/definition/steps"},
+}
+
 // TestSaveRefusals: a save of a version refuses what draft §4 forbids, every fault with the JSON Pointer of its place.
 func TestSaveRefusals(t *testing.T) {
 	t.Parallel()
 	_, save := definitionApp(t)
-	for name, c := range map[string]struct{ def, code, at string }{
-		"unknown operationId":      {`{"steps":[{"stepId":"a","operationId":"nope"}]}`, "unknown_operation", "/definition/steps/0/operationId"},
-		"an own resource":          {`{"steps":[{"stepId":"a","operationId":"get_flow","parameters":{"id":"x"}}]}`, "module_resource", "/definition/steps/0/operationId"},
-		"a later step":             {`{` + onCreate + `"steps":[{"stepId":"a","operationId":"get_refund_request","parameters":{"id":"$steps.b.x"}},{"stepId":"b","operationId":"get_refund_request","parameters":{"id":"$input.id"},"outputs":{"x":"$response.body#/id"}}]}`, "unknown_path", "/definition/steps/0/parameters/id"},
-		"no trigger, no input":     {`{"steps":[{"stepId":"a","operationId":"get_refund_request","parameters":{"id":"$input.id"}}]}`, "unknown_path", "/definition/steps/0/parameters/id"},
-		"an output not answered":   {`{` + onCreate + `"steps":[{"stepId":"a","operationId":"get_refund_request","parameters":{"id":"$input.id"},"outputs":{"x":"$response.body#/nope"}}]}`, "unknown_path", "/definition/steps/0/outputs/x"},
-		"an output of a Secret":    {`{` + onCreate + `"steps":[{"stepId":"a","operationId":"get_refund_request","parameters":{"id":"$input.id"},"outputs":{"x":"$response.body#/pin"}}]}`, "secret_field", "/definition/steps/0/outputs/x"},
-		"delay zero":               {`{"steps":[{"stepId":"a","delay":"0s"}]}`, "bad_duration", "/definition/steps/0/delay"},
-		"delay negative":           {`{"steps":[{"stepId":"a","delay":"-1h"}]}`, "bad_duration", "/definition/steps/0/delay"},
-		"delay not a duration":     {`{"steps":[{"stepId":"a","delay":"soon"}]}`, "bad_duration", "/definition/steps/0/delay"},
-		"self trigger":             {`{"trigger":{"type":"payout.create"},"steps":[{"stepId":"a","operationId":"create_payout","requestBody":{"amount":1}}]}`, "self_trigger", "/definition/steps/0/operationId"},
-		"unknown event":            {`{"trigger":{"type":"refund_request.explode"},"steps":[` + pay + `]}`, "unknown_event", "/definition/trigger/type"},
-		"an own resource event":    {`{"trigger":{"type":"flow_run.create"},"steps":[{"stepId":"a","delay":"1h"}]}`, "module_resource", "/definition/trigger/type"},
-		"criteria off the input":   {`{"trigger":{"type":"refund_request.create","criteria":{"field":"amount","gt":1}},"steps":[{"stepId":"a","delay":"1h"}]}`, "", "/definition/trigger/criteria"},
-		"fields on a create":       {`{"trigger":{"type":"refund_request.create","fields":["amount"]},"steps":[{"stepId":"a","delay":"1h"}]}`, "schema", "/definition/trigger/fields"},
-		"fields, a Secret":         {`{"trigger":{"type":"refund_request.update","fields":["pin"]},"steps":[{"stepId":"a","delay":"1h"}]}`, "unknown_path", "/definition/trigger/fields/0"},
-		"fields, no such field":    {`{"trigger":{"type":"refund_request.patch","fields":["nope"]},"steps":[{"stepId":"a","delay":"1h"}]}`, "unknown_path", "/definition/trigger/fields/0"},
-		"expect, a 404":            {`{"steps":[{"stepId":"a","operationId":"get_refund_request","parameters":{"id":"x"},"expect":["not_found"]}]}`, "bad_code", "/definition/steps/0/expect/0"},
-		"expect, the old name":     {`{"steps":[{"stepId":"a","operationId":"get_refund_request","parameters":{"id":"x"},"expect":["move_refused"]}]}`, "bad_code", "/definition/steps/0/expect/0"},
-		"an unknown decision":      {`{"steps":[{"stepId":"a","operationId":"evaluate_decision","parameters":{"id":"no-such-table"}}]}`, "unknown_decision", "/definition/steps/0/parameters/id"},
-		"a Secret read":            {`{` + onCreate + `"steps":[{"stepId":"a","operationId":"create_payout","requestBody":{"amount":"$input.pin"}}]}`, "secret_field", "/definition/steps/0/requestBody/amount"},
-		"a Secret written":         {`{"steps":[{"stepId":"a","operationId":"create_refund_request","requestBody":{"pin":"1234"}}]}`, "secret_field", "/definition/steps/0/requestBody/pin"},
-		"a schedule of 30 seconds": {`{"trigger":{"schedule":{"every":"30s"}},"steps":[{"stepId":"a","delay":"1h"}]}`, "bad_duration", "/definition/trigger/schedule/every"},   // the rest is TestScheduleSaveRefusals
-		"an at trigger":            {`{"trigger":{"at":{"resource":"invoice"}},"steps":[{"stepId":"a","delay":"1h"}]}`, "unknown_resource", "/definition/trigger/at/resource"}, // the rest is TestAtSaveRefusals
-		"a duplicate stepId":       {`{"steps":[{"stepId":"a","delay":"1h"},{"stepId":"a","delay":"1h"}]}`, "duplicate_name", "/definition/steps/1/stepId"},
-		"two actions":              {`{"steps":[{"stepId":"a","delay":"1h","wait":{}}]}`, "one_action", "/definition/steps/0"},
-		"an unknown member":        {`{"steps":[{"stepId":"a","delay":"1h","sleep":1}]}`, "unknown_member", "/definition/steps/0/sleep"},
-		"the option of a flow":     {`{"one_run_per_record":true,"steps":[{"stepId":"a","delay":"1h"}]}`, "unknown_member", "/definition/one_run_per_record"},
-		"no step":                  {`{"steps":[]}`, "schema", "/definition/steps"},
-	} {
+	for name, c := range saveRefusals {
 		t.Run(name, func(t *testing.T) {
 			code, body := save(c.def)
 			refusedAt(t, code, body, c.code, c.at)
 		})
+	}
+}
+
+// TestAnUnknownOperationIdListsTheCloseOnes: the refusal keeps its code and its pointer and says which ids a step may call that share the
+// most words with the one it gave (at most 12, only ones the save would accept); a caller the table refuses is told none of them.
+func TestAnUnknownOperationIdListsTheCloseOnes(t *testing.T) {
+	t.Parallel()
+	_, save := definitionApp(t)
+	closeOnes := func(id string) []string {
+		code, body := save(`{"steps":[{"stepId":"a","operationId":"` + id + `"}]}`)
+		refusedAt(t, code, body, "unknown_operation", "/definition/steps/0/operationId")
+		var a struct {
+			Errors []struct{ Code, Detail string }
+		}
+		_ = json.Unmarshal([]byte(body), &a)
+		for _, e := range a.Errors {
+			if e.Code == "unknown_operation" {
+				_, rest, _ := strings.Cut(e.Detail, "close ones: ")
+				rest, _, _ = strings.Cut(rest, ";")
+				return strings.Split(rest, ", ")
+			}
+		}
+		t.Fatalf("no unknown_operation in %s", body)
+		return nil
+	}
+	if l := closeOnes("approve_request_refund"); l[0] != "approve_refund_request" {
+		t.Errorf("the closest of approve_request_refund: %v", l)
+	}
+	l := closeOnes("zzz")
+	if len(l) != 12 {
+		t.Errorf("an id with no word in common lists %d, want 12: %v", len(l), l)
+	}
+	for _, id := range l {
+		if strings.HasPrefix(id, "list_") || strings.HasSuffix(id, "_flow") || strings.Contains(id, "flow_") {
+			t.Errorf("%s is listed and the save would refuse it", id)
+		}
+	}
+	_, ts := postgresApp(t, []Interface{RefundRequest{}, Payout{}}) // no table in force: the create of a version is refused first
+	code, _, body := hdo(t, "POST", ts.URL+"/flow_versions", `{"flow_id":"5b7c0f0e-3a0e-4f35-9d1a-0d6a3a4f9a11","definition":{"steps":[{"stepId":"a","operationId":"nope"}]}}`)
+	if code != 403 || strings.Contains(body, "close ones") || strings.Contains(body, "approve_refund_request") {
+		t.Errorf("a refused caller: %d %.200s", code, body)
 	}
 }
 
@@ -373,6 +417,24 @@ func TestASaveRefusedToTheAgentTellsItNothingOfTheFlows(t *testing.T) {
 			t.Errorf("an agent the table refuses saves for flow %s: %d %s, want the 403 of the table", flow, code, body)
 		}
 	}
+}
+
+// TestNoFlowIsNamedLikeAnID: a policy names a flow by its name and the judge reads its id, so no flow is named like an id (the twin of
+// TestNoTableIsNamedLikeAnID): the Hook of flows refuses such a name at the create and at a rename.
+func TestNoFlowIsNamedLikeAnID(t *testing.T) {
+	t.Parallel()
+	ts, _ := definitionApp(t)
+	const shaped = "5b7c0f0e-3a0e-4f35-9d1a-0d6a3a4f9a11"
+	code, _, body := hdo(t, "POST", ts.URL+"/flows", `{"name":"`+shaped+`"}`)
+	refusedAt(t, code, body, "bad_name", "/name")
+	var f struct{ ID string }
+	code, _, body = hdo(t, "POST", ts.URL+"/flows", `{"name":"other"}`)
+	if err := json.Unmarshal([]byte(body), &f); code != 201 || err != nil {
+		t.Fatalf("flow: %d %s", code, body)
+	}
+	_, h, _ := hdo(t, "GET", ts.URL+"/flows/"+f.ID, "")
+	code, _, body = hdo(t, "PATCH", ts.URL+"/flows/"+f.ID, `{"name":"`+shaped+`"}`, "If-Match", h.Get("ETag"), "Content-Type", "application/merge-patch+json")
+	refusedAt(t, code, body, "bad_name", "/name")
 }
 
 // TestNoTableIsNamedLikeAnID: a value of the shape of an id is an id only, so a table is never named so: the Hook of decisions refuses such a

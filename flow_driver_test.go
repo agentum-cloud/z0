@@ -229,8 +229,8 @@ func TestARunActsAsItsFlowForItsStarter(t *testing.T) {
 			}
 			asked++
 			if p.Via != "bob" || p.Kind != KindService || len(p.Scopes) != 0 || p.CheckScopes || len(p.Claims) != 4 || p.Claims["token_kind"] != "run" || p.Claims["run_id"] != run || p.Claims["key"] != fl.KeyForward || p.Claims["node"] == "" ||
-				req.Internal || req.Handler != "" || req.At.IsZero() {
-				t.Fatalf("%+v internal %v handler %q", p, req.Internal, req.Handler)
+				req.Handler != "" || req.At.IsZero() {
+				t.Fatalf("%+v handler %q", p, req.Handler)
 			}
 		}
 		if asked < 2 {
@@ -243,7 +243,7 @@ func TestARunActsAsItsFlowForItsStarter(t *testing.T) {
 }
 
 // TA2 (old TestAFlowHoldsOnlyWhatARowNamesItFor) and TestNoRowIs403ThenIncident: a flow holds nothing until a row names its id; the call the rules
-// refuse has no step row, the run is an incident and nothing was made.
+// refuse has one failed row (18.38), the run is an incident and nothing was made.
 func TestAFlowHoldsOnlyWhatARowNamesItFor(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
@@ -253,8 +253,8 @@ func TestAFlowHoldsOnlyWhatARowNamesItFor(t *testing.T) {
 		if got := w.ends(run); got != fl.RunIncident {
 			t.Fatalf("%s", got)
 		}
-		if st := w.steps(run); len(st) != 0 {
-			t.Errorf("a step the rules refuse has a row: %v", st)
+		if st := w.steps(run); len(st) != 1 || st["mk"]["status"] != fl.StepFailed || codeOf(st["mk"]) != fl.CallNotAllowed { // 18.38: it had no row
+			t.Errorf("a step the rules refuse has one failed row: %v", st)
 		}
 		if n := len(w.refunds()); n != 0 {
 			t.Errorf("%d refunds were made", n)

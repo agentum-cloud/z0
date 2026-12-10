@@ -18,7 +18,6 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
-	"github.com/agentum-cloud/z0/internal/storetest"
 	"github.com/agentum-cloud/z0/internal/testdb"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -81,15 +80,15 @@ func TestStoreThroughPgBouncer(t *testing.T) {
 		}
 		return s
 	}
-	storetest.Run(t, mk)
-	storetest.RunAPI(t, mk)
-	storetest.RunOutbox(t, mk)
-	storetest.RunRunner(t, mk)
+	Run(t, mk)
+	RunAPI(t, mk)
+	RunOutbox(t, mk)
+	RunRunner(t, mk)
 }
 
 func TestThroughPgBouncer(t *testing.T) {
 	ctx := context.Background()
-	rs := storetest.Resources()
+	rs := Resources()
 	direct := newDB(t, rs)
 	pool := pooled(t, direct)
 	s, err := postgres.New(ctx, pool, rs)
@@ -188,7 +187,7 @@ func (c commitDropper) Write(b []byte) (int, error) {
 // TestALostCommitIsOutcomeUnknown: a connection that drops after COMMIT was sent leaves a write that may be done, so it is not run again
 // and the API answers 503 outcome_unknown; the same, through the pooler.
 func TestALostCommitIsOutcomeUnknown(t *testing.T) {
-	rs := storetest.Resources()
+	rs := Resources()
 	direct := newDB(t, rs)
 	pooler := os.Getenv("Z0_TEST_PGBOUNCER")
 	if pooler == "" {
@@ -224,7 +223,7 @@ func TestALostCommitIsOutcomeUnknown(t *testing.T) {
 			if !errors.Is(err, model.ErrOutcomeUnknown) || commits.Load() != 1 {
 				t.Fatalf("a lost COMMIT is ErrOutcomeUnknown and the transaction is not run again: %v after %d runs", err, commits.Load())
 			}
-			code, body, err := storetest.Post(rs, s, "/orders", `{"number":"lost"}`)
+			code, body, err := Post(rs, s, "/orders", `{"number":"lost"}`)
 			if err != nil || code != http.StatusServiceUnavailable || !strings.Contains(body, "outcome_unknown") {
 				t.Fatalf("POST answers %d %s (%v), want 503 outcome_unknown", code, body, err)
 			}
@@ -235,7 +234,7 @@ func TestALostCommitIsOutcomeUnknown(t *testing.T) {
 // TestAKilledBackendAtCommitIsOutcomeUnknown: the backend dies after the transaction's last statement and before COMMIT (a restart, a
 // fail-over); the client hears a FATAL from the server or from the pooler, not silence, and the write is still not run again.
 func TestAKilledBackendAtCommitIsOutcomeUnknown(t *testing.T) {
-	rs := storetest.Resources()
+	rs := Resources()
 	direct := newDB(t, rs)
 	pooler := os.Getenv("Z0_TEST_PGBOUNCER")
 	if pooler == "" {
@@ -287,7 +286,7 @@ func TestAKilledBackendAtCommitIsOutcomeUnknown(t *testing.T) {
 // TestAContextDoneBeforeCommitIsNotOutcomeUnknown: COMMIT was never sent, so the write is not done and the caller is told the
 // request ended, not that the outcome is unknown.
 func TestAContextDoneBeforeCommitIsNotOutcomeUnknown(t *testing.T) {
-	rs := storetest.Resources()
+	rs := Resources()
 	pool := poolOf(t, newDB(t, rs), "", nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -304,7 +303,7 @@ func TestAContextDoneBeforeCommitIsNotOutcomeUnknown(t *testing.T) {
 // TestAnErrorAtCommitThatIsNoLostConnectionIsFinal: a deferred foreign key fails at COMMIT with a PgError of its own; it is returned
 // as it is, not as an unknown outcome, and the transaction is not run again.
 func TestAnErrorAtCommitThatIsNoLostConnectionIsFinal(t *testing.T) {
-	rs := storetest.Resources()
+	rs := Resources()
 	direct := newDB(t, rs)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

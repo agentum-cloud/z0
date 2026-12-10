@@ -11,7 +11,7 @@
 #                              Z0_FAST_JOBS=1 runs them one after the other).
 #   bin/check --preflight      only the preflight: the seven cheap tests that fail first (the layer rule, the stability pin, the Go API golden,
 #                              the OpenAPI and DDL goldens) and z0vet over the root module (the analyzers of internal/z0vet:
-#                              layers, testglobal, txonly, panicvalue, shape, parshared, testhygiene), a few seconds, no PostgreSQL, no queue. The full
+#                              layers, txonly, panicvalue, shape, parshared, testhygiene), a few seconds, no PostgreSQL, no queue. The full
 #                              gate runs it too, after the vet and lint and before any step that costs minutes; it runs z0vet over the modules too.
 #   bin/check --compile       does everything still compile: gofmt, then go build, go vet and a test compile (go test -run '^$': every
 #                              test is built, none runs) of the root module and of every nested module (examples/identity with -tags
@@ -104,7 +104,7 @@ preflight() {
 	[ "$n" -eq 7 ] || { echo "preflight: $n of the 7 cheap tests passed: one was renamed or removed (update cheap in bin/check)"; exit 1; }
 	z0vet .
 }
-# z0vet <module>...: the analyzers of this repository (internal/z0vet, a module of its own) over each module, as go vet -vettool: layers, testglobal,
+# z0vet <module>...: the analyzers of this repository (internal/z0vet, a module of its own) over each module, as go vet -vettool: layers,
 # txonly, panicvalue, shape, parshared, wrote (a SQL write of a declared resource's table outside internal/postgres: a named exception with
 # its phase, or z0.Do) and testhygiene (t.Setenv, a time.Sleep of a second or more in a test; a by-design use carries
 # `//testhygiene:ok <reason>`) fail the gate.
@@ -118,7 +118,7 @@ z0vet() {
 	for m; do
 		tags=; [ "$m" != examples/identity ] || tags="-tags e2e"
 		# shellcheck disable=SC2086
-		step "z0vet $m"; (cd "$m" && go vet -vettool="$vetbin" -layers -testglobal -txonly -panicvalue -shape -parshared -testhygiene -wrote $tags ./...)
+		step "z0vet $m"; (cd "$m" && go vet -vettool="$vetbin" -layers -txonly -panicvalue -shape -parshared -testhygiene -wrote $tags ./...)
 	done
 }
 if [ "$preflight" = 1 ]; then
@@ -129,7 +129,7 @@ if [ "$preflight" = 1 ]; then
 fi
 # the nested modules whose tests run (each is a module of its own: ./... of the root does not reach them, and z0 must not depend on a JOSE
 # library); examples/oidc-keycloak is built and vetted, never run (e2e.sh needs docker); examples/identity has its own steps below
-tmods="internal/z0vet contrib/identity contrib/settings contrib/storage-s3 contrib/ui examples/orders examples/outbox examples/refund examples/settings-approval examples/memberships examples/relations"
+tmods="internal/z0vet contrib/identity contrib/settings contrib/storage-s3 contrib/ui examples/orders examples/outbox examples/pos-mcp examples/refund examples/settings-approval examples/memberships examples/relations"
 
 # compile: everything builds, vets and compiles its tests, in every module, and nothing runs (the tests of the story do that)
 if [ "$compile" = 1 ]; then

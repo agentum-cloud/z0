@@ -11,14 +11,13 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
-	"github.com/agentum-cloud/z0/internal/storetest"
 	"github.com/jackc/pgx/v5"
 )
 
 // A field in or not in a list of 20,000 values that names no record judged is IN (subquery), which PostgreSQL hashes once; the answer is the
 // same as when it was written = ANY(ARRAY(...)) (no member is NULL: the query says IS NOT NULL).
 func TestAListOfValuesNamingNoRecordIsAnINSubquery(t *testing.T) {
-	rs := storetest.GuardResources()
+	rs := GuardResources()
 	doc := rs[1]
 	doc.Peers = map[string]model.Resource{"doc": doc}
 	s := newStore(t, rs).(*postgres.Store)

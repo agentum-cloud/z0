@@ -158,12 +158,8 @@
           "when": {
             "all": [
               {
-                "field": "$request.internal",
-                "eq": true
-              },
-              {
                 "field": "$request.handler",
-                "eq": "z0_identity"
+                "eq": "identity"
               },
               {
                 "field": "$request.action",
@@ -176,7 +172,7 @@
           "key": "module-creates-clients",
           "then": {"effect": "allow"},
           "when": {"all": [
-            {"field": "$request.handler", "eq": "z0_identity"},
+            {"field": "$request.handler", "eq": "identity"},
             {"field": "$request.action", "eq": "create"}
           ]}
         },
@@ -219,7 +215,7 @@
             "all": [
               {
                 "field": "$request.handler",
-                "eq": "z0_identity"
+                "eq": "identity"
               },
               {
                 "field": "$request.action",
@@ -250,7 +246,7 @@
             "all": [
               {
                 "field": "$request.handler",
-                "eq": "z0_identity"
+                "eq": "identity"
               },
               {
                 "field": "$request.action",
@@ -328,6 +324,34 @@
           }
         },
         {
+          "key": "person-ends-own-by-identity",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.handler",
+                "eq": "identity"
+              },
+              {
+                "field": "$request.action",
+                "eq": "delete"
+              },
+              {
+                "field": "$request.kind",
+                "eq": "person"
+              },
+              {
+                "field": "actor",
+                "eq": {
+                  "ref": "$actor.id"
+                }
+              }
+            ]
+          }
+        },
+        {
           "key": "admin-ends-grants",
           "then": {
             "effect": "allow"
@@ -365,16 +389,16 @@
           "when": {
             "all": [
               {
-                "field": "$request.internal",
-                "eq": true
-              },
-              {
                 "field": "$request.handler",
-                "eq": "z0_identity"
+                "eq": "identity"
               },
               {
                 "field": "$request.action",
                 "eq": "delete"
+              },
+              {
+                "field": "$request.kind",
+                "eq": "unknown"
               }
             ]
           }
@@ -408,12 +432,8 @@
           "when": {
             "all": [
               {
-                "field": "$request.internal",
-                "eq": true
-              },
-              {
                 "field": "$request.handler",
-                "eq": "z0_identity"
+                "eq": "identity"
               },
               {
                 "field": "$request.action",
@@ -442,8 +462,7 @@
           "key": "module-ends-keys",
           "then": {"effect": "allow"},
           "when": {"all": [
-            {"field": "$request.internal", "eq": true},
-            {"field": "$request.handler", "eq": "z0_identity"},
+            {"field": "$request.handler", "eq": "identity"},
             {"field": "$request.action", "eq": "delete"}
           ]}
         }
@@ -462,7 +481,7 @@
           "key": "identity-writes-user",
           "then": {"effect": "allow"},
           "when": {"all": [
-            {"field": "$request.handler", "eq": "z0_identity"},
+            {"field": "$request.handler", "eq": "identity"},
             {"field": "$request.action", "in": ["create", "proof", "change", "factor"]}
           ]}
         }

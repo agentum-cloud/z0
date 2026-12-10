@@ -76,7 +76,7 @@ type Operation struct {
 	Group        string          `json:"group,omitempty"`         // the resource, "" for batch
 	Fields       []FormField     `json:"fields,omitempty"`        // the input form: the _fields entries of the hypermedia documents for this operation; none when it has no body
 	Query        []FormField     `json:"query,omitempty"`         // of an operation that answers a page: the fields of the search control (the filters, sort, limit), as the hypermedia list offers them to a person who may list everything
-	InputSchema  json.RawMessage `json:"input_schema,omitempty"`  // the JSON Schema of the body, nil when the operation takes none; every $ref inlined
+	InputSchema  json.RawMessage `json:"input_schema,omitempty"`  // the JSON Schema of the body, nil when the operation takes none; every $ref inlined, but the recursive entries of a grammar, which are its own $defs
 	OutputSchema json.RawMessage `json:"output_schema,omitempty"` // the JSON Schema of a success answer (the record, a page, the batch answer), nil for none; every $ref inlined
 	Outputs      []string        `json:"outputs"`                 // the ports of the node: always "ok" and "error"; error carries the problem document, its code one of Errors
 }
@@ -160,6 +160,33 @@ func publicOperation(r *model.Resource, path string, o model.Operation, n rest.N
 	}
 	op.Fields, op.Query = formFields(n.Fields), formFields(n.Query)
 	return op
+}
+
+// compactOperation is the row of /catalogue.json?view=compact: what names an operation and what it takes, with no schema. input and
+// query are the names of the fields of its form and of its search control; an empty member is left out.
+func compactOperation(o Operation) map[string]any {
+	row := map[string]any{"id": o.ID, "name": o.Name, "method": o.Method, "path": o.Path, "effect": o.Effect}
+	set := func(k string, v []string) {
+		if len(v) > 0 {
+			row[k] = v
+		}
+	}
+	names := func(fs []FormField) (out []string) {
+		for _, f := range fs {
+			out = append(out, f.Name)
+		}
+		return out
+	}
+	set("input", names(o.Fields))
+	set("query", names(o.Query))
+	set("from", o.From)
+	if o.Resource != "" {
+		row["resource"] = o.Resource
+	}
+	if o.To != "" {
+		row["to"] = o.To
+	}
+	return row
 }
 
 // formFields reads the entries of a hypermedia document as the struct that names their members.

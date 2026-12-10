@@ -332,8 +332,11 @@ func TestRevokeRacesRefresh(t *testing.T) {
 	}
 }
 
-// Under the shipped rows (testdata/tables.json) a person ends their own consent with their login or through the connected applications, and a
-// token issued to an OAuth client does not, even the person's own and whatever its scopes (the same gate as own-change of the keys); it reads.
+// Under the shipped rows (testdata/tables.json) a person ends their own consent with their login (the API's DELETE /oauth_grants, a verifier's
+// $actor.direct: own-grants-end) or through the connected applications (DELETE /apps here, the account page in
+// TestTheShippedRowsLetAPersonEndTheirConsentInTheirBrowser: the handler's delete for the person, which has no $actor.direct:
+// own-grants-end-by-identity), and a token issued to an OAuth client does not, by either path, even the person's own and whatever its scopes (the
+// same gate as own-change of the keys); it reads.
 func TestShippedRowsGateTheGrantDelete(t *testing.T) {
 	t.Parallel()
 	tables, err := os.ReadFile("testdata/tables.json")
@@ -351,6 +354,9 @@ func TestShippedRowsGateTheGrantDelete(t *testing.T) {
 	_, _, h := l.r.do(t, "GET", path, l.annTok, "")
 	if c, out, _ := l.r.do(t, "DELETE", path, access, "", "If-Match", h.Get("ETag")); c != 403 {
 		t.Errorf("the client token deletes the grant: %d %v", c, out)
+	}
+	if c, _, _ := l.r.do(t, "DELETE", "/auth/apps/"+gid, access, ""); c == 204 { // the connected applications take the person's login alone, whatever the handler's row says
+		t.Errorf("the client token ends the grant through DELETE /apps: %d", c)
 	}
 	if l.live(t, gid) != 2 {
 		t.Errorf("%d live tokens after a refused delete", l.live(t, gid))

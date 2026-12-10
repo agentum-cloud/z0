@@ -413,8 +413,8 @@ func TestAnActivationThatDropsAHandlersNeedIsRefused(t *testing.T) {
 		t.Fatalf("ann's draft: %d %v", c, out)
 	}
 	c, out, _ = d.do(t, "POST", "/decision_versions/"+s(out, "id")+"/activate", annTok, "", "If-Match", `"1"`)
-	if c != 422 || !strings.Contains(fmt.Sprint(out), `the handler "z0_identity" has no row`) || !strings.Contains(fmt.Sprint(out), "user admits it to create") {
-		t.Errorf("the activation without the module's row: %d %v, want 422 naming z0_identity and user create", c, out)
+	if c != 422 || !strings.Contains(fmt.Sprint(out), `the handler "identity" has no row`) || !strings.Contains(fmt.Sprint(out), "user admits it to create") {
+		t.Errorf("the activation without the module's row: %d %v, want 422 naming identity and user create", c, out)
 	}
 	if now := ownerText(t, d.pool, `SELECT active_version_id FROM decisions WHERE resource = 'user'`); now != before {
 		t.Errorf("the table of user in force: %s, was %s", now, before)

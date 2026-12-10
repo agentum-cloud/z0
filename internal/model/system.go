@@ -203,6 +203,9 @@ type Actor struct {
 	Kind Kind
 	// Token is what the verified token of the request says beyond the actor; nil when the request has no token. A new Actor has none.
 	Token *Token
+	// Handler is the mark of the engine's own bookkeeping: the name of the handler whose write this is (z0.AsHandler, the api of a handler), "" for
+	// every other request. Only code of z0 sets it: no header, token or caller outside the process can.
+	Handler string
 }
 
 // Token is the part of a verified token a request keeps: its scopes, audience and claims, and whether z0 checks the scopes against the names of
@@ -225,36 +228,24 @@ func ActorFrom(ctx context.Context) Actor {
 	return a
 }
 
-type internalKey struct{}
+// InternalFrom is the name of the handler whose mark the requests under ctx carry (Actor.Handler), "" for any other request.
+func InternalFrom(ctx context.Context) string { return ActorFrom(ctx).Handler }
 
-// WithInternal returns a context that marks the requests made under it as the engine's own bookkeeping, made through the api of the handler
-// named handler, or clears the mark when handler is "". Only the api handed to an outbox handler sets it; the key is private to this package,
-// so no header, token or caller outside the process can.
-func WithInternal(ctx context.Context, handler string) context.Context {
-	return context.WithValue(ctx, internalKey{}, handler)
-}
-
-// InternalFrom is the name of the handler whose api the requests under ctx are made through, "" for any other request.
-func InternalFrom(ctx context.Context) string {
-	h, _ := ctx.Value(internalKey{}).(string)
-	return h
-}
-
-type moduleDoKey struct{}
-
-// WithHandlerDo marks ctx as the context of a Do that acts as the module name (z0.AsHandler): the writes a Hook asks for inside it keep the
-// module's mark (see ForHookWrite). It does not set the mark itself; WithInternal does.
-func WithHandlerDo(ctx context.Context, name string) context.Context {
-	return context.WithValue(ctx, moduleDoKey{}, name)
-}
-
-// ForHookWrite is ctx for a write a Hook asks for: it keeps the module's mark inside a Do of that module, and clears the mark for every other
-// request (a handler's api write included, whose inner writes the rules judge unmarked).
-func ForHookWrite(ctx context.Context) context.Context {
-	if m, _ := ctx.Value(moduleDoKey{}).(string); m != "" && m == InternalFrom(ctx) {
+// Unmarked is ctx with the handler mark of its actor cleared: a question, a network request and a person's own act are never the engine's own
+// bookkeeping, whatever mark the context they came from carried.
+func Unmarked(ctx context.Context) context.Context {
+	a := ActorFrom(ctx)
+	if a.Handler == "" {
 		return ctx
 	}
-	return WithInternal(ctx, "")
+	a.Handler = ""
+	return WithActor(ctx, a)
+}
+
+// StampOf is the time and the principal that a write under ctx is stamped with.
+func StampOf(ctx context.Context) Stamp {
+	a := ActorFrom(ctx)
+	return Stamp{At: AtFrom(ctx), By: a.ID, Kind: a.Kind, Via: a.Via}
 }
 
 type atKey struct{}

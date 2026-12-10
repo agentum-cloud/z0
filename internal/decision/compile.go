@@ -367,12 +367,12 @@ func (p *Plan) parse(t Table) error {
 	return nil
 }
 
-// known is an atom the request alone decides, judged: on the action, the kind, the token's kind, anonymous, internal, the handler or the
+// known is an atom the request alone decides, judged: on the action, the kind, the token's kind, anonymous, the handler or the
 // actor and its chain, against literals or references that are not NULL. ok is false for another one.
 func (p *Plan) known(f Facts, atom condition.Node) (v model.Tri, ok bool) {
 	env := f.env(p.res)
 	slot, name, _ := strings.Cut(strings.TrimPrefix(atom.Field, "$"), ".")
-	if !strings.HasPrefix(atom.Field, "$") || slot != "actor" && (slot != "request" || !slices.Contains([]string{"action", "kind", "anonymous", "internal", "handler", "token"}, name)) {
+	if !strings.HasPrefix(atom.Field, "$") || slot != "actor" && (slot != "request" || !slices.Contains([]string{"action", "kind", "anonymous", "handler", "token"}, name)) {
 		return model.TriUnknown, false
 	}
 	for _, x := range atom.Vals {

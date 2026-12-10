@@ -298,7 +298,7 @@ func (a authConfig) admit(ctx context.Context, token, aud string) (Principal, in
 // into is ctx with the actor of p, which holds its token (see principal).
 func (a authConfig) into(ctx context.Context, p Principal) context.Context {
 	p.Kind = model.NarrowKind(p.Kind, KindPerson) // a word that is not a kind is unknown
-	ctx = model.WithActor(ctx, model.Actor{ID: p.Actor, Via: p.Via, Kind: p.Kind, Token: &model.Token{Scopes: p.Scopes, Audience: p.Audience, Claims: p.Claims, Check: a.checks(p)}})
+	ctx = model.WithActor(ctx, model.Actor{ID: p.Actor, Via: p.Via, Kind: p.Kind, Token: &model.Token{Scopes: p.Scopes, Audience: p.Audience, Claims: p.Claims, Check: a.checks(p)}, Handler: model.InternalFrom(ctx)})
 	if p.Claims["token_kind"] == "run" { // the token of a flow run: every write it makes asks its run, in the write's own transaction (docs/flow.md)
 		ctx = model.WithTxGuard(ctx, fl.TokenGuard(claimStr(p.Claims, "run_id"), claimStr(p.Claims, "key"), claimStr(p.Claims, "node")))
 	}

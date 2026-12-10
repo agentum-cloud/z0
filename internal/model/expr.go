@@ -26,6 +26,7 @@ const (
 	ExprDiv   = ExprOp("/")    // truncated toward zero at 12 places; by zero it cannot be computed
 	ExprAgg   = ExprOp("agg")  // Agg of Field over the live records of Resource that satisfy every filter
 	ExprFail  = ExprOp("fail") // cannot be computed
+	ExprFn    = ExprOp("fn")   // Fn of Args, one of call.go
 	// The two lists, read only on the right of in and not_in and as the Args[0] of a path.
 	ExprValues = ExprOp("values") // the non-empty Field of the live records of Resource that satisfy every filter
 	ExprPath   = ExprOp("path")   // Args[0] and every ancestor along the edge Field of Resource (every descendant when Down); Key is a join resource's child edge, "" a self edge
@@ -60,7 +61,8 @@ type Expr struct {
 	Field    string
 	Key      string  // ExprPath
 	Down     bool    // ExprPath: walk the self edge in reverse, to the rows that point at the one reached
-	Args     []*Expr // two, of an arithmetic; the from of a path
+	Fn       Fn      // ExprFn
+	Args     []*Expr // two, of an arithmetic; the arguments of a function; the from of a path
 	Agg      Agg
 	Resource string
 	Conds    []Cond
@@ -79,11 +81,12 @@ func (e *Expr) MarshalJSON() ([]byte, error) {
 		Field string  `json:"field,omitempty"`
 		Key   string  `json:"key,omitempty"`
 		Down  bool    `json:"down,omitempty"`
+		Fn    Fn      `json:"fn,omitempty"`
 		Args  []*Expr `json:"args,omitempty"`
 		Agg   Agg     `json:"agg,omitempty"`
 		Res   string  `json:"res,omitempty"`
 		Where []wire  `json:"where,omitempty"`
-	}{e.Op, Types[e.Type].Name, e.Value, e.Field, e.Key, e.Down, e.Args, e.Agg, e.Resource, digestWire(e.Where)})
+	}{e.Op, Types[e.Type].Name, e.Value, e.Field, e.Key, e.Down, e.Fn, e.Args, e.Agg, e.Resource, digestWire(e.Where)})
 }
 
 // Canon is the canonical encoding of a checked or bound e: two with one Canon are one value on one record in one snapshot, so an
@@ -283,6 +286,20 @@ func (e *Expr) eval(tx Tx, rec Record) (v any, ok bool, err error) {
 			return nil, false, err
 		}
 		v, ok = Arith(e.Op, a, b)
+		return v, ok, nil
+	case ExprFn:
+		vals, computed := make([]any, len(e.Args)), true
+		for i, a := range e.Args {
+			x, aok, err := a.eval(tx, rec)
+			if err != nil {
+				return nil, false, err
+			}
+			vals[i], computed = x, computed && aok
+		}
+		if !computed {
+			return nil, false, nil
+		}
+		v, ok = Call(e.Fn, vals)
 		return v, ok, nil
 	}
 	return nil, false, fmt.Errorf("cannot compute %q", e.Op)
@@ -540,6 +557,25 @@ func (r Resource) expr(e *Expr, size *scopeSize) (*Expr, error) {
 				return nil, fmt.Errorf("the scope of %s computes with a %s", r.Name, Types[x.Type].Name)
 			}
 			out.Args[i] = x
+		}
+	case ExprFn:
+		sig, known := fnSigs[e.Fn]
+		if !known || len(e.Args) != len(sig.in) {
+			return nil, fmt.Errorf("the scope of %s has a function %q that does not take %d values", r.Name, e.Fn, len(e.Args))
+		}
+		out.Type, out.Args = sig.out, make([]*Expr, len(e.Args))
+		for i, a := range e.Args {
+			x, err := r.expr(a, size)
+			if err != nil {
+				return nil, err
+			}
+			if x.typed() && (sig.in[i] == String && x.Type != String || sig.in[i] != String && !Numeric(x.Type)) {
+				return nil, fmt.Errorf("the scope of %s gives %q a %s", r.Name, e.Fn, Types[x.Type].Name)
+			}
+			out.Args[i] = x
+		}
+		if _, ok := out.RoundScale(); e.Fn == FnRound && !ok { // S is written in the rule, so the twin is written once
+			return nil, fmt.Errorf("the scope of %s rounds to a place count that is not a whole number from 0 to %d", r.Name, MaxRoundScale)
 		}
 	default:
 		return nil, fmt.Errorf("the scope of %s has an expression %q", r.Name, e.Op)

@@ -13,7 +13,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	fl "github.com/agentum-cloud/z0/internal/flow"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/outbox"
 )
@@ -46,6 +45,9 @@ func callHandler(ctx context.Context, h Handler, api http.Handler, e Event) (err
 			err = fmt.Errorf("handler %s: %w", h.Name, err)
 		}
 	}()
+	if e.RequestID != "" { // the delivery's Do and api writes are of the request that made the event; an event of no request mints one each
+		ctx = model.WithRequestID(ctx, e.RequestID)
+	}
 	return h.Func(ctx, api, e)
 }
 
@@ -67,7 +69,7 @@ type Handler struct {
 	// Resources are the resources whose writes this handler is for; every resource when empty.
 	Resources []string
 	// Match, when set, chooses the writes this handler gets (Experimental). It is called when a write is made, inside its transaction,
-	// with the [Request] of the write: Resource, Op, Action, Actor, At, ID, Writers, Outer and Internal, and Old (the record before, nil for a
+	// with the [Request] of the write: Resource, Op, Action, Actor, At, ID, Writers, Outer and Handler, and Old (the record before, nil for a
 	// create) and New (the record after, nil for a delete; on a restore the restored record, where a Rule gets no New), both without
 	// their Secret fields. It returns the tags this write carries for the handler, in [Event.Tags]; no tag, and the
 	// write leaves no row for this handler. A nil Match gives the handler every
@@ -131,8 +133,12 @@ func RetryAt(t time.Time) error { return &outbox.WaitError{At: t} }
 
 var handlerName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,39}$`)
 
+// reservedName is the names of core's own handlers (z0_flow, ...): an app's rows copied from a seed must not pass to a handler of the app
+// that takes the same name. Only core's own registration (newConfig) may take one; every WithHandler of one is refused.
+var reservedName = regexp.MustCompile(`^z0_`)
+
 // handlerFault is why the handlers are refused, nil when none is: the one name space of the marks, so a Name that is empty, not allowed, the
-// flow engine's or used twice, a member out of bounds, a Func-less handler with a member only the outbox reads, a Need that names no resource
+// reserved (z0_, unless z0's own code registers it) or used twice, a member out of bounds, a Func-less handler with a member only the outbox reads, a Need that names no resource
 // or no write operation.
 func (c config) handlerFault(rs []model.Resource) error {
 	seen := map[string]bool{}
@@ -218,8 +224,8 @@ func (c config) handlerFault(rs []model.Resource) error {
 			errs = append(errs, fmt.Errorf("WithHandler: the Name of handler %d is required", i+1))
 		case !handlerName.MatchString(h.Name):
 			errs = append(errs, fmt.Errorf("WithHandler: the Name %q of handler %d must match [a-z][a-z0-9_]* and have at most 40 characters", h.Name, i+1))
-		case h.Name == fl.HandlerName && (c.flow == nil || i != len(c.marks)-1): // the engine's handler is the last, made by newConfig
-			errs = append(errs, fmt.Errorf("WithHandler: the Name %q is the flow engine's own: take another", h.Name))
+		case reservedName.MatchString(h.Name) && !h.ours: // z0_flow, the engine's, is made by newConfig
+			errs = append(errs, fmt.Errorf("WithHandler: the Name %q begins with z0_, which only core registers: take another", h.Name))
 		case seen[h.Name]:
 			errs = append(errs, fmt.Errorf("WithHandler: the Name %q is given to two handlers", h.Name))
 		case h.Func == nil && (len(h.Resources) > 0 || h.Match != nil || h.Runners != 0 || h.Lease != 0 || h.Attempts != 0):

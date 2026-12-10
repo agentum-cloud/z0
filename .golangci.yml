@@ -1,8 +1,7 @@
 version: "2"
 
 # The default linters (errcheck, govet, ineffassign, staticcheck, unused), plus the
-# quality gate: gocyclo, funlen and dupl on production code. Tests and the shared
-# store suite (internal/storetest, test code in a package) are excluded.
+# quality gate: gocyclo, funlen and dupl on production code. Tests are excluded.
 #
 # The thresholds are today's maxima, rounded up, and only go down: lower gocyclo by
 # 5 and funlen (lines by 10, statements by 5) with each minor release, as the
@@ -28,11 +27,11 @@ linters:
       threshold: 100
   exclusions:
     rules:
-      - path: (_test\.go|internal/storetest/)
+      - path: _test\.go
         linters: [gocyclo, funlen, dupl]
       # a test asserts the exact, unwrapped error a call returns (err == io.EOF, err.(*exec.ExitError), a %v in a fixture's message), and
-      # storetest and storagetest are test code in a package: errorlint is for the errors a caller of production code may receive wrapped
-      - path: (_test\.go|internal/storetest/|storagetest/)
+      # storagetest is test code in a package: errorlint is for the errors a caller of production code may receive wrapped
+      - path: (_test\.go|storagetest/)
         linters: [errorlint]
 
 # Every finding shown, not the first three of a kind.

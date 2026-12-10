@@ -93,13 +93,13 @@ func TestAClientCannotSetStatusByPatch(t *testing.T) {
 
 // A restore brings an override back held to the bounds of the release that restores it.
 func TestRestoreIsHeldToTheBoundsOfNow(t *testing.T) {
-	newPG(t)
-	a := release(t, 100)
+	db := newPG(t)
+	a := release(t, db, 100)
 	id := str(a.must(201, "ann", "POST", "/settings", `{"key":"shop.api.page","value":"40"}`), "id")
 	a.must(204, "ann", "DELETE", "/settings/"+id, ``)
 	a.waitProbe("20 5 10")
-	n := release(t, 30) // 40 is outside its bounds
-	etag := `"2.z0"`    // created at version 1, deleted at 2
+	n := release(t, db, 30) // 40 is outside its bounds
+	etag := `"2.z0"`        // created at version 1, deleted at 2
 	if c, m := n.call("ann", "POST", "/settings/"+id+"/restore", ``, etag); c != 422 {
 		t.Fatalf("a restore of an override outside the bounds: %d %v", c, m)
 	}

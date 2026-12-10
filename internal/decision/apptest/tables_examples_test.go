@@ -27,7 +27,6 @@ type tableCase struct {
 	resource, move, kind string
 	allow                bool
 	via, handler         string
-	internal             bool
 	scopes, amr          string
 	age                  time.Duration // since the login
 	record               map[string]any
@@ -36,7 +35,7 @@ type tableCase struct {
 func (c tableCase) answer(t *testing.T, p *decision.Plan) bool {
 	t.Helper()
 	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	req := z0.Request{Resource: c.resource, At: at, Kind: z0.Kind(c.kind), Actor: "ann", Via: c.via, Handler: c.handler, Internal: c.internal}
+	req := z0.Request{Resource: c.resource, At: at, Kind: z0.Kind(c.kind), Actor: "ann", Via: c.via, Handler: c.handler}
 	if c.kind == "" {
 		req.Actor, req.Anonymous = "", true
 	}
@@ -109,18 +108,17 @@ func TestExampleTables(t *testing.T) {
 			{resource: "flow", move: "get", kind: "service"},
 			{resource: "flow_run", move: "get", kind: "person", allow: true},
 			{resource: "flow_run", move: "create", kind: "person"},
-			{resource: "flow_run", move: "create", kind: "service", handler: "z0_flow", internal: true, allow: true},
-			{resource: "flow_run", move: "create", kind: "service", handler: "z0_flow"},
-			{resource: "flow_run", move: "create", kind: "service", handler: "other", internal: true},
-			{resource: "flow_run", move: "delete", kind: "service", handler: "z0_flow", internal: true},
+			{resource: "flow_run", move: "create", kind: "service", handler: "z0_flow", allow: true},
+			{resource: "flow_run", move: "create", kind: "service", handler: "other"},
+			{resource: "flow_run", move: "delete", kind: "service", handler: "z0_flow"},
 			{resource: "flow_run", move: "terminate", kind: "person", allow: true},
 			{resource: "flow_run", move: "terminate", kind: "agent"},
 			{resource: "flow_run", move: "retry", kind: "person", via: "bot"},
-			{resource: "flow_step", move: "patch", kind: "service", handler: "z0_flow", internal: true, allow: true},
+			{resource: "flow_step", move: "patch", kind: "service", handler: "z0_flow", allow: true},
 			{resource: "flow_step", move: "patch", kind: "person"},
 			{resource: "flow_wait", move: "list", kind: "person", allow: true},
 			{resource: "flow_wait", move: "create", kind: "person"},
-			{resource: "flow_wait", move: "update", kind: "service", handler: "z0_flow", internal: true, allow: true},
+			{resource: "flow_wait", move: "update", kind: "service", handler: "z0_flow", allow: true},
 		},
 		"settings-approval": {
 			{resource: "setting", move: "confirm", kind: "person", scopes: rw, record: shown, allow: true},

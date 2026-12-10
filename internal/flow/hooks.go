@@ -50,6 +50,9 @@ func Hooks(rs []model.Resource, allowed func(context.Context, model.Request) err
 				if err := spec.GuardPointer(req, rec); err != nil {
 					return err
 				}
+				if err := versionlife.NameNotID(req, rec); err != nil {
+					return err
+				}
 				if !isEngine(req) && !versionlife.SameJSON(req.Old[CursorKey], rec[CursorKey]) {
 					return model.FieldError{Field: "/" + CursorKey, Code: "server_field", Detail: "written by the flow engine alone"}
 				}
@@ -93,7 +96,7 @@ func guardOneRun(ctx context.Context, req model.Request, rec map[string]any) err
 }
 
 // isEngine says req is the engine's own bookkeeping: made through the api of its handler, which only core hands out.
-func isEngine(req model.Request) bool { return req.Internal && req.Handler == HandlerName }
+func isEngine(req model.Request) bool { return req.Handler == HandlerName }
 
 // hook is a Hook of a resource only the engine writes. A create is first asked of the rules (mayCreate), as core's other create hooks do, so a
 // caller with no right is told by the rule, not by this refusal, that the resource is there.
@@ -113,7 +116,7 @@ func engineOnly(mayCreate hook) hook {
 
 // runServer are the fields of a run that no client writes, not even with a move: the move changes the status and nothing else (and the try, for
 // the moves that say so: moveRun). The fields only a create sets are Immutable in the schema.
-var runServer = []string{"node", "planned", DueKey}
+var runServer = []string{"node", "why", "planned", DueKey}
 
 // intOf reads a stored whole number.
 func intOf(v any) int64 {
@@ -155,7 +158,8 @@ func engineMove(ctx context.Context, req model.Request, rec map[string]any) erro
 // moveRun is what a client's move of a run does besides its status: pause writes the database's time of the pause, and any move that leaves
 // paused clears it; retry adds one to the try (the rows the engine makes next are the next try) and is refused to a run that began to compensate;
 // compensate adds one too, except to an incident met while compensating before the plan, which goes on on the same try; terminate and compensate
-// cancel the waits of the run in the same transaction (a write of the Hook, judged as a step of the move), and no other move changes the try. A
+// cancel the waits of the run in the same transaction (a write of the Hook, judged as a step of the move), and no other move changes the try;
+// compensate is refused (nothing_to_undo) when no step of the run can be undone, and then cancels nothing. A
 // wait's deadline is never written by a pause or a resume: a run that waits keeps the end it had.
 func moveRun(ctx context.Context, req model.Request, rec map[string]any) error {
 	next := json.Number(strconv.FormatInt(intOf(req.Old["try"])+1, 10)) // a whole number in the Record form
@@ -171,11 +175,16 @@ func moveRun(ctx context.Context, req model.Request, rec map[string]any) error {
 			return err
 		}
 		rec["try"] = next
+		rec["node"], rec["why"] = nil, nil // the incident is over; terminate keeps them, the record of why the run ended
 	case MoveCompensate:
+		if err := nothingToUndo(ctx, req.Old); err != nil { // before anything is written or cancelled: the run stays whole
+			return err
+		}
 		if req.Old["undoing"] != true || req.Old["planned"] == true { // an incident met while compensating, before the plan, goes on on the same try
 			rec["try"] = next
 		}
 		rec["undoing"] = true
+		rec["node"], rec["why"] = nil, nil
 		return cancelWaits(ctx, versionlife.Str(req.Old, "id"))
 	case "terminate":
 		return cancelWaits(ctx, versionlife.Str(req.Old, "id"))

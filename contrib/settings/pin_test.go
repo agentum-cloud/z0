@@ -15,7 +15,8 @@ import (
 func TestThePinRefusesEveryWriteOfItsRowAndLetsGo(t *testing.T) {
 	pin := func(v string) { t.Setenv("Z0_SETTINGS", v) } //testhygiene:ok the app reads the process environment, as in production
 	pin(`{"shop.api.max_page": 3}`)
-	call, get := start(t)
+	db := newPG(t)
+	call, get := start(t, db)
 	if get() != 3 {
 		t.Fatalf("the pin: %d", get())
 	}
@@ -24,7 +25,7 @@ func TestThePinRefusesEveryWriteOfItsRowAndLetsGo(t *testing.T) {
 	}
 
 	pin("")
-	call, get = start(t)
+	call, get = start(t, db)
 	if get() != 50 {
 		t.Fatalf("nothing was stored: %d", get())
 	}
@@ -37,7 +38,7 @@ func TestThePinRefusesEveryWriteOfItsRowAndLetsGo(t *testing.T) {
 	waitFor(t, 7, get)
 
 	pin(`{"shop.api.max_page": 3}`)
-	call, get = start(t)
+	call, get = start(t, db)
 	if get() != 3 {
 		t.Fatalf("the pin over the stored 7: %d", get())
 	}
@@ -58,7 +59,7 @@ func TestThePinRefusesEveryWriteOfItsRowAndLetsGo(t *testing.T) {
 	}
 
 	pin("")
-	call, get = start(t)
+	call, get = start(t, db)
 	if get() != 7 {
 		t.Fatalf("the pin is gone, the stored row comes back: %d", get())
 	}
@@ -73,14 +74,15 @@ func TestThePinRefusesEveryWriteOfItsRowAndLetsGo(t *testing.T) {
 func TestAPinRefusesConfirmAndRestoreOfRowsFromBefore(t *testing.T) {
 	pin := func(v string) { t.Setenv("Z0_SETTINGS", v) } //testhygiene:ok the app reads the process environment, as in production
 	pin("")
-	h := newHI(t)
+	db := newPG(t)
+	h := newHIOn(t, db)
 	pending := str(h.must(201, "ann", "POST", "/settings", `{"key":"shop.api.rate","value":"20"}`), "id")
 	h.must(200, "ann", "PATCH", "/settings/"+pending, `{"proposal":"set","proposed_value":"30"}`)
 	gone := str(h.must(201, "ann", "POST", "/settings", `{"key":"shop.api.fixed","value":"7"}`), "id")
 	h.must(204, "ann", "DELETE", "/settings/"+gone, ``)
 
 	pin(`{"shop.api.rate": 3, "shop.api.fixed": 4}`)
-	h = newHI(t)
+	h = newHIOn(t, db)
 	confirm := func() (int, map[string]any) {
 		return h.call("ann", "PATCH", "/settings/"+pending, `{"proposal":"none","proposed_value":"30"}`)
 	}
@@ -92,7 +94,7 @@ func TestAPinRefusesConfirmAndRestoreOfRowsFromBefore(t *testing.T) {
 	}
 
 	pin("")
-	h = newHI(t)
+	h = newHIOn(t, db)
 	for name, call := range map[string]func() (int, map[string]any){"confirm": confirm, "restore": restore} {
 		if code, m := call(); code != 200 {
 			t.Errorf("%s once the pin is gone: %d %v", name, code, m)

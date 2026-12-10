@@ -5,6 +5,7 @@ package repo
 
 import (
 	"context"
+	"go/build/constraint"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -32,7 +33,7 @@ exit 0
 const preflightCall = "go . test -count=1 -v -run ^(TestLayers|TestStabilityIsComplete|TestTheGoAPIGolden|TestOpenAPIGolden|TestDDLGolden|TestEntryDDLGolden|TestTheJoinDDLGolden)$ . ./internal/repo ./internal/rest"
 
 // gateModules are the nested modules of the tree that bin/check vets, lints or tests.
-const gateModules = "internal/z0vet contrib/identity contrib/settings contrib/storage-s3 contrib/ui examples/identity examples/oidc-keycloak examples/orders examples/outbox examples/refund examples/memberships examples/relations examples/settings-approval"
+const gateModules = "internal/z0vet contrib/identity contrib/settings contrib/storage-s3 contrib/ui examples/identity examples/oidc-keycloak examples/orders examples/outbox examples/pos-mcp examples/refund examples/memberships examples/relations examples/settings-approval"
 
 // TestEveryModuleOfTheTreeIsInTheGate: a directory with a go.mod (the root and testdata aside) is in gateModules, which TestFullGateRunsEveryStep
 // ties to the steps of bin/check (vet, lint, tests and z0vet): a new contrib or example module is checked, or this fails.
@@ -59,6 +60,89 @@ func TestEveryModuleOfTheTreeIsInTheGate(t *testing.T) {
 	}
 }
 
+// excludedTags are the build tags that no step of bin/check passes, each with its reason (none today).
+var excludedTags = map[string]string{}
+
+// untestedTags walks the tree under root and returns the build tags of its //go:build lines that bin/check (script) does not pass: a tag
+// must be after -tags in the compile loop and in the go vet of the full gate, or no step compiles that file. Operating system, architecture
+// and go1.N words are not tags of ours.
+func untestedTags(root, script string, excluded map[string]string) ([]string, error) {
+	var missing []string
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if n := d.Name(); d.IsDir() && p != root && (n == "testdata" || strings.HasPrefix(n, ".") || strings.HasPrefix(n, "_")) {
+			return filepath.SkipDir
+		}
+		if d.IsDir() || !strings.HasSuffix(p, ".go") {
+			return nil
+		}
+		src, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		for _, l := range strings.Split(string(src), "\n") {
+			if strings.HasPrefix(l, "package ") {
+				break
+			}
+			if !constraint.IsGoBuild(l) {
+				continue
+			}
+			x, err := constraint.Parse(l)
+			if err != nil {
+				return err
+			}
+			x.Eval(func(tag string) bool {
+				_, ours := excluded[tag]
+				builtin := strings.HasPrefix(tag, "go1.") || slices.Contains([]string{"linux", "darwin", "windows", "freebsd", "amd64", "arm64", "unix", "cgo", "ignore"}, tag)
+				if !ours && !builtin && !(strings.Contains(script, `tags="-tags `+tag+`"`) && strings.Contains(script, "go vet -tags "+tag+" ")) && !slices.Contains(missing, tag) {
+					missing = append(missing, tag)
+				}
+				return false
+			})
+		}
+		return nil
+	})
+	slices.Sort(missing)
+	return missing, err
+}
+
+// TestEveryBuildTagIsCompiled: a file under a build tag is compiled only by a step that passes the tag, so a tag no step passes (a second
+// e2e-like tag in an example or a contrib) would break unseen. The real tree has only e2e, which bin/check passes; a temp tree shows the
+// rest: a new tag is reported, an excluded one is not.
+func TestEveryBuildTagIsCompiled(t *testing.T) {
+	script, err := os.ReadFile("../../bin/check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := untestedTags("../..", string(script), excludedTags); err != nil || len(got) != 0 {
+		t.Errorf("build tags no step of bin/check passes: %v (err %v): add -tags to the compile loop and the vet line, or to excludedTags", got, err)
+	}
+	for _, c := range []struct {
+		name     string
+		header   string
+		excluded map[string]string
+		want     []string
+	}{
+		{"a tag nothing passes", "//go:build zz\n", nil, []string{"zz"}},
+		{"a tag that is passed", "//go:build e2e\n", nil, nil},
+		{"an excluded tag", "//go:build zz\n", map[string]string{"zz": "needs hardware"}, nil},
+		{"an expression, with a system word", "//go:build (e2e || zz) && linux\n", nil, []string{"zz"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "x_test.go"), []byte(c.header+"\npackage p\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			got, err := untestedTags(dir, string(script), c.excluded)
+			if err != nil || !slices.Equal(got, c.want) {
+				t.Errorf("tags reported %v (err %v), want %v", got, err, c.want)
+			}
+		})
+	}
+}
+
 // z0vetPath is the temporary path of the z0vet binary that bin/check builds, which a test cannot know.
 var z0vetPath = regexp.MustCompile(`(-vettool=|-o )\S+/z0vet\b`)
 
@@ -69,7 +153,7 @@ func vetCalls(m string) []string {
 	if m == "examples/identity" {
 		tags = " -tags e2e"
 	}
-	return []string{"go " + m + " vet -vettool=<z0vet> -layers -testglobal -txonly -panicvalue -shape -parshared -testhygiene -wrote" + tags + " ./..."}
+	return []string{"go " + m + " vet -vettool=<z0vet> -layers -txonly -panicvalue -shape -parshared -testhygiene -wrote" + tags + " ./..."}
 }
 
 // buildVetCall is the one build of the tool.

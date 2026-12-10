@@ -68,7 +68,6 @@ func unixOf(v any) time.Time {
 type Facts struct {
 	action, kind, actor string
 	anonymous, present  bool
-	internal            bool   // the request is the engine's own bookkeeping: Request.Internal
 	handler             string // the handler whose api made it: Request.Handler, "" for none
 	at                  time.Time
 	ids, writers        []string
@@ -83,7 +82,7 @@ type Facts struct {
 }
 
 func FactsOf(res model.Resource, req model.Request, cr Credential) Facts {
-	f := Facts{action: cmp.Or(req.Action, string(req.Op)), kind: cmp.Or(string(req.Kind), "unknown"), actor: req.Actor, anonymous: req.Anonymous, internal: req.Internal, handler: req.Handler, at: req.At,
+	f := Facts{action: cmp.Or(req.Action, string(req.Op)), kind: cmp.Or(string(req.Kind), "unknown"), actor: req.Actor, anonymous: req.Anonymous, handler: req.Handler, at: req.At,
 		present: req.Actor != "", held: cr.Held, scopes: cr.Scopes, amr: cr.AMR, authTime: cr.AuthTime, old: req.Old, new: req.New}
 	if f.present && req.Via != "" {
 		f.via = model.ViaIDs(req.Via)
@@ -121,8 +120,8 @@ func isSystem(name string) bool { return model.IsSystem(name) && name != model.W
 // $actor.writer_via are the actor and the agent behind them, as $request.writers is asked for each.
 func (f Facts) env(res model.Resource) condition.Env {
 	actor := map[string]any{"present": f.present}
-	request := map[string]any{"action": f.action, "kind": f.kind, "anonymous": f.anonymous, "internal": f.internal, "handler": f.handler} // the handler is "" for a request through none, as the kind is "unknown": a value, so a deny row on one handler leaves a person alone
-	if f.handler != "" {                                                                                                                  // the reference is NULL for none
+	request := map[string]any{"action": f.action, "kind": f.kind, "anonymous": f.anonymous, "handler": f.handler} // the handler is "" for a request through none, as the kind is "unknown": a value, so a deny row on one handler leaves a person alone
+	if f.handler != "" {                                                                                          // the reference is NULL for none
 		request[handlerRef] = f.handler
 	}
 	set := func(m map[string]any, name, v string) {
@@ -157,13 +156,13 @@ func (f Facts) env(res model.Resource) condition.Env {
 		}
 	}
 	field := func(name, kind string) condition.Field { return condition.Field{Name: name, Kind: kind} }
-	return condition.Env{At: at, Slots: map[string]condition.Slot{
+	return condition.Env{At: at, Fold: res.FoldOf(), Slots: map[string]condition.Slot{
 		condition.Subject: {Fields: FieldsOf(res)},
 		"old":             {Fields: FieldsOf(res), Rec: f.old},
 		"new":             {Fields: FieldsOf(res), Rec: f.new},
 		"actor": {Rec: actor, Fields: []condition.Field{field("id", "string"), field("present", "bool"), field("direct", "bool"), field("via", "[]string"),
 			field("writer", "string"), field("writer_via", "string")}},
-		"request": {Rec: request, Fields: []condition.Field{field("action", "string"), field("kind", "string"), field("anonymous", "bool"), field("internal", "bool"),
+		"request": {Rec: request, Fields: []condition.Field{field("action", "string"), field("kind", "string"), field("anonymous", "bool"),
 			field("handler", "string"), field(handlerRef, "string"), field("token", "string"), field("at", "time"), field("scopes", "[]string"),
 			field("writers", "[]string"), field("amr", "[]string"), field("auth_age", "int")}},
 	}}

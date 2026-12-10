@@ -10,14 +10,13 @@ import (
 	"time"
 
 	"github.com/agentum-cloud/z0/internal/postgres"
-	"github.com/agentum-cloud/z0/internal/storetest"
 	"github.com/jackc/pgx/v5"
 )
 
 // A claim reads the tail of the outbox by its index and never scans the table: a scan of 100,000 rows costs 40 ms, and under
 // SERIALIZABLE it reads a lock on the whole table, so every write of the app that enqueues a message would conflict with every claim.
 func TestAClaimDoesNotScanTheOutboxTable(t *testing.T) {
-	s := newStore(t, storetest.Resources()).(*postgres.Store)
+	s := newStore(t, Resources()).(*postgres.Store)
 	stop := errors.New("rolled back")
 	var scans int64
 	err := s.RunForTest(t.Context(), func(tx pgx.Tx) error {
@@ -62,7 +61,7 @@ func seedTagged(dueAt, tags string) string {
 // claimPlan is the plan of the claim over the rows seed inserts, all due long ago, in a transaction that is rolled back.
 func claimPlan(t *testing.T, seed string) (plan string) {
 	t.Helper()
-	s := newStore(t, storetest.Resources()).(*postgres.Store)
+	s := newStore(t, Resources()).(*postgres.Store)
 	stop := errors.New("rolled back")
 	err := s.RunForTest(t.Context(), func(tx pgx.Tx) error {
 		if _, err := tx.Exec(t.Context(), seed); err != nil {

@@ -13,7 +13,7 @@ application, and your table reads it. The code below is `examples/memberships`, 
 - **Key**: a token a person mints for a script or an agent. It has the kind agent or service ([identity.md](identity.md)).
 - **Chain**: when an agent acts for a person, `Actor` is the person and `Via` is the agent (`$actor.via`). The agent has the rights of
   the person, no more.
-- **Empty actor**: a request with no sign-in, or a handler's write-back without `WithPrincipal` (kind `z0.KindService`, told by `$request.handler`). A row that allows needs `$actor.present` true, so that no request with no user is let in by it.
+- **Empty actor**: a request with no sign-in, or a handler's own write (kind `z0.KindUnknown`, told by `$request.handler`). A row that allows needs `$actor.present` true, so that no request with no user is let in by it.
   `serve` refuses to listen outside loopback while a table lets it in ([auth.md](auth.md), "A table that lets a request with no user in").
 
 ## Roles are not in the core

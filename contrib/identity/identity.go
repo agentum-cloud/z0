@@ -28,13 +28,13 @@ import (
 
 // moduleName is the name the module is registered with (z0.WithHandler): $request.handler of the writes it makes as itself, which the rows of the
 // application admit one by one (docs/identity.md "The rows of the module").
-const moduleName = "z0_identity"
+const moduleName = "identity"
 
 // newestMigration is the newest file of Migrations() whose columns New looks for (a later file changes data only).
 const newestMigration = "20261218000004_identity_mfa_challenge.sql"
 
 // mfaFailedAtMigration is the file that adds identity.mfa.failed_at, from which the count of wrong TOTP codes decays.
-const mfaFailedAtMigration = "20261224000000_identity_mfa_failed_at.sql"
+const mfaFailedAtMigration = "20261230000000_identity_mfa_failed_at.sql"
 
 // credentialsMigration is the file that adds users.credentials_changed_at, which the verifier of a key reads.
 const credentialsMigration = "20261222000000_identity_user_credentials_changed_at.sql"
@@ -217,7 +217,7 @@ func (m *Module) Resources() []z0.Interface {
 	return []z0.Interface{User{}, APIKey{}, Session{}}
 }
 
-// needs are the writes the module makes as itself, each of which the app must have a row for $request.handler = z0_identity (the start of the
+// needs are the writes the module makes as itself, each of which the app must have a row for $request.handler = identity (the start of the
 // app refuses naming the missing one; docs/identity.md "The rows the module needs"). A write of the module that goes through the
 // engine as the module itself adds its Need here.
 func (m *Module) needs() []z0.Need {

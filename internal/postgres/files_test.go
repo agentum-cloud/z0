@@ -15,7 +15,6 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
-	"github.com/agentum-cloud/z0/internal/storetest"
 	"github.com/agentum-cloud/z0/storagetest"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -31,7 +30,7 @@ func fileRow(t *testing.T, db *pgxpool.Pool, state string) string {
 }
 
 func filesOver(t *testing.T) (*postgres.Files, *pgxpool.Pool) {
-	db := newDB(t, storetest.Resources())
+	db := newDB(t, Resources())
 	s := newStoreOver(t, db).(*postgres.Store)
 	return s.Files(), db
 }

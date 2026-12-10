@@ -37,7 +37,7 @@ func TestRunnersAndLeaseOfAHandlerAreChecked(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			tc.h.Name, tc.h.Func = "h", nopHandler
-			err := config{marks: []*handlerMark{{tc.h}}}.handlerFault(nil)
+			err := config{marks: []*handlerMark{{Handler: tc.h}}}.handlerFault(nil)
 			if (err == nil) != (tc.fail == "") || (err != nil && !strings.Contains(err.Error(), tc.fail)) {
 				t.Errorf("handlerFault = %v, want %q", err, tc.fail)
 			}

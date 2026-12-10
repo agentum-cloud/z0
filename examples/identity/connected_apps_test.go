@@ -169,7 +169,10 @@ func TestATokenOfAClientNeverReachesTheRoutesOfAPerson(t *testing.T) {
 
 // The consent example rows decide: with no row for the grants the person may not list or end them (403, nothing changes), as for any action.
 func TestTheRowsOfZ0ConsentDecideWhoMayListAndEndTheirGrants(t *testing.T) {
-	for _, cut := range [][]string{{"person-reads-own"}, {"person-ends-own"}, {"person-reads-own", "person-ends-own"}} {
+	// DELETE /apps/{id} and the page end a grant through the module's handler for the person (withdrawIf), so the row that admits it is
+	// person-ends-own-by-identity: module-ends-grants is narrowed to the module's own revocation (kind unknown), and decides nothing here.
+	// person-ends-own is the row of the API's own DELETE /oauth_grants/{id}, cut in contrib/identity (TestShippedRowsGateTheGrantDelete).
+	for _, cut := range [][]string{{"person-reads-own"}, {"person-ends-own-by-identity"}, {"person-reads-own", "person-ends-own-by-identity"}} {
 		r := newRig(t, func(tables []any) []any {
 			for _, e := range tables {
 				if e := e.(map[string]any); e["name"] == "consent-oauth_grant" {
@@ -184,7 +187,7 @@ func TestTheRowsOfZ0ConsentDecideWhoMayListAndEndTheirGrants(t *testing.T) {
 		r.connect(b, annMail, appA)
 		r.connect(b, annMail, appB)
 		ann, id, idB := r.login(annMail), r.grantID(annMail, appA), r.grantID(annMail, appB)
-		canList, canEnd := !slices.Contains(cut, "person-reads-own"), !slices.Contains(cut, "person-ends-own")
+		canList, canEnd := !slices.Contains(cut, "person-reads-own"), !slices.Contains(cut, "person-ends-own-by-identity")
 		if st, _ := r.apps(ann); st != map[bool]int{true: 200, false: 403}[canList] {
 			t.Errorf("cut %v: list %d", cut, st)
 		}

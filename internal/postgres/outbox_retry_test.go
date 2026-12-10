@@ -8,13 +8,12 @@ import (
 	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
-	"github.com/agentum-cloud/z0/internal/storetest"
 )
 
 // A 40001 raised by the INSERT of an outbox row is retried like one of any other statement of the write: the write commits once, with one
 // row per message, and the error never reaches the caller. The trigger fails the first INSERT only (a sequence is not rolled back).
 func TestASerializationFailureAtTheOutboxInsertIsRetried(t *testing.T) {
-	db := newDB(t, storetest.Resources())
+	db := newDB(t, Resources())
 	if _, err := db.Exec(t.Context(), `CREATE SEQUENCE outbox_fail_once;
 		CREATE FUNCTION outbox_fail_once_fn() RETURNS trigger LANGUAGE plpgsql AS $$
 		BEGIN

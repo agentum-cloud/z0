@@ -15,11 +15,23 @@ type Option func(*options)
 
 type options struct {
 	basePath string
-	bearer   bool             // the service needs a bearer token: the OpenAPI document says so
-	pages    map[string]extra // pages served at a fixed path, by pattern: "GET /_explorer"
-	docs     []Docs           // WithDocs: fragments merged into the OpenAPI document
-	files    *files           // WithFiles
-	trustID  bool             // WithRequestIDHeader: a valid X-Request-Id is the id of the request
+	bearer   bool              // the service needs a bearer token: the OpenAPI document says so
+	pages    map[string]extra  // pages served at a fixed path, by pattern: "GET /_explorer"
+	docs     []Docs            // WithDocs: fragments merged into the OpenAPI document
+	files    *files            // WithFiles
+	trustID  bool              // WithRequestIDHeader: a valid X-Request-Id is the id of the request
+	links    map[string]string // WithLink: relation to path, linked from the entry with no route of its own
+}
+
+// WithLink links the entry of the service to path (from the root, with its query: "/catalogue.json?view=compact") under the relation
+// rel, and serves nothing: the path is a page WithPage made, linked a second time with a query of its own.
+func WithLink(rel, path string) Option {
+	return func(o *options) {
+		if o.links == nil {
+			o.links = map[string]string{}
+		}
+		o.links[rel] = path
+	}
 }
 
 // headerRequestID is the header that carries the id of a request, in the answer and (when WithRequestIDHeader) in the request.

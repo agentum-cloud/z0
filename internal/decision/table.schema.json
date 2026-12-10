@@ -1,0 +1,80 @@
+{
+  "z0_decision_table": {
+    "description": "A decision table: hit, inputs, outputs, default, rows. A permission table (the table of a resource) has hit PRIORITY, the outputs effect (values deny, allow) and optionally fields, and rows {key, when, then: {effect, fields}}. A value table has the outputs it gives and in then a value for each. A deny row wins over an allow row; a request no row allows is denied. docs/policy.md has the whole grammar.",
+    "type": "object",
+    "required": ["hit", "outputs", "rows"],
+    "additionalProperties": false,
+    "properties": {
+      "hit": {"enum": ["PRIORITY", "FIRST"], "description": "a permission table is PRIORITY; FIRST is for a value table"},
+      "inputs": {
+        "type": "array",
+        "description": "named values computed for the record judged, in order: {name, value}; a value table may also take {name, type} from its caller",
+        "items": {
+          "oneOf": [
+            {"type": "object", "required": ["name", "value"], "additionalProperties": false, "properties": {"name": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$"}, "value": {"$ref": "#/components/schemas/z0_input_value"}}},
+            {"type": "object", "required": ["name", "type"], "additionalProperties": false, "properties": {"name": {"type": "string", "minLength": 1, "maxLength": 63}, "type": {"enum": ["int", "decimal", "string", "bool"]}}}
+          ]
+        }
+      },
+      "outputs": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 16,
+        "items": {
+          "type": "object",
+          "required": ["name"],
+          "additionalProperties": false,
+          "properties": {
+            "name": {"type": "string", "minLength": 1, "maxLength": 63},
+            "values": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 63}, "description": "the closed list of values, first first when the table is PRIORITY"},
+            "type": {"enum": ["int", "decimal", "string", "bool", "list"]}
+          }
+        }
+      },
+      "default": {"type": "object", "description": "what a request that no row matches gets: {\"effect\": \"deny\"} for a permission table"},
+      "rows": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": ["key", "then"],
+          "additionalProperties": false,
+          "properties": {
+            "key": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$"},
+            "when": {"$ref": "#/components/schemas/z0_condition"},
+            "then": {
+              "type": "object",
+              "description": "a value for each output by name. In a permission table it holds effect (allow or deny) and, on an allow row, optionally fields (the fields a patch may change); a value table's outputs may be named so too, so the save judges them."
+            }
+          }
+        }
+      }
+    }
+  },
+  "z0_input_value": {
+    "description": "The value of an input: null, a value of a condition, an aggregate {\"count\": {resource, where}} (or sum, min, max, mean, median of a field), a list {\"values\": {resource, field, where}} or {\"path\": {resource, edge, key, down, from}}.",
+    "anyOf": [
+      {"type": "null"},
+      {"$ref": "#/components/schemas/z0_value"},
+      {"type": "object", "minProperties": 1, "maxProperties": 1, "propertyNames": {"enum": ["+", "-", "*", "/"]}, "additionalProperties": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"$ref": "#/components/schemas/z0_input_value"}}},
+      {
+        "type": "object",
+        "minProperties": 1,
+        "maxProperties": 1,
+        "propertyNames": {"enum": ["count", "sum", "min", "max", "mean", "median"]},
+        "additionalProperties": {"type": "object", "required": ["resource"], "additionalProperties": false, "properties": {"resource": {"type": "string"}, "field": {"type": "string"}, "where": {"$ref": "#/components/schemas/z0_condition"}}}
+      },
+      {
+        "type": "object",
+        "required": ["values"],
+        "additionalProperties": false,
+        "properties": {"values": {"type": "object", "required": ["resource", "field"], "additionalProperties": false, "properties": {"resource": {"type": "string"}, "field": {"type": "string"}, "where": {"$ref": "#/components/schemas/z0_condition"}}}}
+      },
+      {
+        "type": "object",
+        "required": ["path"],
+        "additionalProperties": false,
+        "properties": {"path": {"type": "object", "required": ["resource", "edge", "from"], "additionalProperties": false, "properties": {"resource": {"type": "string"}, "key": {"type": "string"}, "edge": {"type": "string"}, "down": {"type": "boolean"}, "from": {"$ref": "#/components/schemas/z0_input_value"}}}}
+      }
+    ]
+  }
+}

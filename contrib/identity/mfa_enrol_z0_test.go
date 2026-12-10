@@ -285,6 +285,24 @@ func TestEnrolConfirmsOnlyItsOwnFactor(t *testing.T) {
 	r.confirmWith(t, third, r.code(t, own, 0), 200, "")
 }
 
+// 18.4a A9 (the probe): the confirm writes the factor and asks the rows of session in the same transaction, so a row that reads the user's
+// mfa_confirmed_at (count(user ...)) sees the factor the confirm has just written, and admits the login. The table is put in force between the
+// secret and the confirm, as TestEnrolConfirmAskedAgain does.
+func TestEnrolConfirmRowReadsFactorJustWritten(t *testing.T) {
+	t.Parallel()
+	r := forcedRig(t, true)
+	r.midStep(t)
+	ch := r.forced(t, enrolPW)
+	secret := r.secretOf(t, ch)
+	input := `{"name":"factor","value":{"count":{"resource":"user","where":{"all":[{"field":"id","eq":{"ref":"$actor.id"}},{"field":"mfa_confirmed_at","ne":null}]}}}}`
+	needs := `{"key":"needs-factor","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$input.factor","eq":0}]},"then":{"effect":"deny"}}`
+	setTable(t, r.srv.URL, "session", rowsTable(input, needsMFARow, needs, issueRow))
+	out := r.confirmWith(t, ch, r.code(t, secret, 0), 200, "")
+	if s(out, "access_token") == "" {
+		t.Errorf("the confirm: %v", out)
+	}
+}
+
 // A table that decides nothing about the login, and one that refuses it with a factor too, make no challenge: only a refusal a factor lifts does.
 func TestEnrolUndeterminedNoChallenge(t *testing.T) {
 	t.Parallel()

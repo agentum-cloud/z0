@@ -11,7 +11,6 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
-	"github.com/agentum-cloud/z0/internal/storetest"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -60,13 +59,13 @@ func testTheActorIsLocalToItsTransaction(t *testing.T, pool *pgxpool.Pool, rs []
 }
 
 func TestTheActorIsLocalToItsTransaction(t *testing.T) {
-	rs := storetest.Resources()
+	rs := Resources()
 	direct := newDB(t, rs)
 	testTheActorIsLocalToItsTransaction(t, poolOf(t, direct, "", func(c *pgxpool.Config) { c.MaxConns = 1 }), rs)
 }
 
 func TestTheActorIsLocalToItsTransactionBehindPgBouncer(t *testing.T) {
-	rs := storetest.Resources()
+	rs := Resources()
 	testTheActorIsLocalToItsTransaction(t, pooled(t, newDB(t, rs)), rs)
 }
 
@@ -87,7 +86,7 @@ func (*setConfigs) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndDa
 // An app that sets no actor pays no statement in a write; one that does pays one per transaction inside its BEGIN (no round trip of its own), again on each run of a retried write.
 // A read carries its own settings in its BEGIN (the actor rides the same statement), one statement and no round trip of its own.
 func TestTheActorCostsOneStatementAndNoneWithoutAnActor(t *testing.T) {
-	rs := storetest.Resources()
+	rs := Resources()
 	var seen setConfigs
 	s, err := postgres.New(t.Context(), poolOf(t, newDB(t, rs), "", func(c *pgxpool.Config) { c.ConnConfig.Tracer = &seen }), rs)
 	if err != nil {

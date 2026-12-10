@@ -10,10 +10,7 @@ A red preflight stops the gate before the race tests start; a renamed test fails
 `bin/check --preflight` runs only that step, and `z0vet` over the root module.
 `z0vet` is the vet tool of this repository (`internal/z0vet`, a module of its own, so that z0's `go.mod` does not take `golang.org/x/tools`):
 analyzers that every module is checked with, as `go vet -vettool`, in seconds and with no PostgreSQL. `layers` is the layer rule of
-`TestLayers` (the same table, `internal/layerrule`) with the position of the import. `testglobal` reports a package variable that a test
-assigns and the code of the package reads: the value belongs to the app (an option, a field of what runs) or to the test (a
-parameter). A `sync/atomic` type or a comment `guarded by <mutex>` only stops the race and keeps the tests coupled through one package
-global; `testglobal:serial` and why is for a variable that only the goroutine of the test reads. `txonly` reports a write, a `Begin` or a `BeginTx` that is not SERIALIZABLE on a pool or a connection (a plain
+`TestLayers` (the same table, `internal/layerrule`) with the position of the import. `txonly` reports a write, a `Begin` or a `BeginTx` that is not SERIALIZABLE on a pool or a connection (a plain
 constant `SELECT` is allowed, `-txonly.reads` reports those too; the doc of the analyzer lists what it does not see); a function that must run outside `z0.Serializable` is in the table of
 `internal/z0vet/txonly`, with its reason. `parshared` reports two tests that call `t.Parallel` and write one package-level `sync.Map` or map
 under the same constant key (they run at the same time and read each other's value): give each test a key of its own. `panicvalue` reports the value of a `recover()` reaching a log, an error, a row or any call but as
@@ -24,12 +21,12 @@ the tree: a package below `internal/rest`, `internal/mcp` or `internal/explorer`
 else runs a write by `z0.Serializable`. `layers` also keeps a module of `contrib/` to the root package, `storagetest`, `lifecycle` and its own
 packages. `testhygiene` reports a `t.Setenv` (which stops a test from being
 parallel) and a `time.Sleep` of a second or more in a test; a use the code under test needs by design carries `//testhygiene:ok <reason>`.
-All seven fail the gate. Build it with `go build ./cmd/z0vet` in `internal/z0vet`
-and run `go vet -vettool=<binary> -testglobal ./...` to run one analyzer alone.
+All six fail the gate. Build it with `go build ./cmd/z0vet` in `internal/z0vet`
+and run `go vet -vettool=<binary> -txonly ./...` to run one analyzer alone.
 `bin/check --compile` answers one question, whether everything still compiles: gofmt, then `go build`, `go vet` and a test compile
 (`go test -run '^$'`, which builds every test and runs none) in the root module and in every nested module. It runs no test, no linter and no
 PostgreSQL, so it is quick, and it catches a changed signature that breaks a caller in another module. Run it after every commit; it never replaces
-the tests or `bin/check`.
+the tests or `bin/check`. Every tracked example is built by it, and a build tag (`//go:build x`) must be in the gate's `-tags`, or no step compiles that file.
 `bin/check --web` is the gate of the browser package `contrib/ui/web` and nothing else: no Go, no PostgreSQL, no queue, about half a minute.
 It runs `pnpm run web` (the TypeScript check, oxlint, ESLint with the local `z0` rules, dependency-cruiser, knip, jscpd and the Vitest
 tests), then builds the app twice into two temporary folders and compares them byte for byte (the build must be reproducible), compares the

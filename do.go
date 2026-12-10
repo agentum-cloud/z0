@@ -32,11 +32,12 @@ type Authority struct {
 }
 
 // As is the authority of p: every write of the Do is judged as the API judges a request of p (its Actor, Via, Kind, Scopes and token, and
-// the check of scopes when p has CheckScopes), with no narrowing: it is p's own act, through the code of a module. The request has no
-// [Request].Internal and no Handler. The zero Principal acts as a visitor (Experimental).
+// the check of scopes when p has CheckScopes), with no narrowing: it is p's own act, through the code of a module. The claims token_kind,
+// auth_time and amr of p are dropped: only a verifier of a request says a login happened, so no module's code acts as a login ($actor.direct
+// is false, $request.amr and $request.auth_age are NULL). The request has no Handler. The zero Principal acts as a visitor (Experimental).
 func As(p Principal) Authority {
 	return Authority{func(ctx context.Context) (context.Context, bool) {
-		return asPrincipal(model.WithInternal(ctx, ""), p)
+		return asPrincipal(model.Unmarked(ctx), withoutLogin(p))
 	}}
 }
 
@@ -117,8 +118,7 @@ func Do(ctx context.Context, auth Authority, fn func(tx Tx) error, opts ...TxOpt
 func inTx(actx context.Context, peers map[string]model.Resource, raw pgx.Tx, mtx model.Tx, fn func(tx Tx) error) error {
 	state := &doState{}
 	c := context.WithValue(actx, doKey{}, state)
-	who := model.ActorFrom(c)
-	d := engine.NewDirect(c, mtx, peers, model.Stamp{At: model.AtFrom(c), By: who.ID, Kind: who.Kind, Via: who.Via})
+	d := engine.NewDirect(c, mtx, peers, model.StampOf(c))
 	c = model.WithAsker(c, d.Allowed) // z0.Allowed(tx.Context(), ...) reads this transaction
 	err := fn(Tx{state: state, ctx: c, d: d, raw: raw})
 	if f := state.failed(); f != nil {

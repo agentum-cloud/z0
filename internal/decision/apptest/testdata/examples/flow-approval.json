@@ -290,10 +290,6 @@
               {
                 "eq": "z0_flow",
                 "field": "$request.handler"
-              },
-              {
-                "eq": true,
-                "field": "$request.internal"
               }
             ]
           }
@@ -361,10 +357,6 @@
               {
                 "eq": "z0_flow",
                 "field": "$request.handler"
-              },
-              {
-                "eq": true,
-                "field": "$request.internal"
               }
             ]
           }
@@ -432,10 +424,6 @@
               {
                 "eq": "z0_flow",
                 "field": "$request.handler"
-              },
-              {
-                "eq": true,
-                "field": "$request.internal"
               }
             ]
           }

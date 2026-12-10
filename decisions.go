@@ -42,7 +42,7 @@ type decisionVersion struct{ Schema }
 // Fields lists the version.
 func (decisionVersion) Fields() []Field {
 	return []Field{
-		JSON("table").Comment("The table: hit, inputs, outputs, default, rows."),
+		JSON("table").grammar(dec.TableGrammar).Comment("The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/policy.md."),
 		String("reason").MaxLen(500).Optional().Comment("Why this change."),
 		JSON("warnings").Optional().HookSet().Comment("What the save says of the table it kept, as {code, pointer, detail}; written by the save, never by a client."),
 		Enum("status").Values(dec.StatusDraft, dec.StatusActive, dec.StatusRetired, dec.StatusDiscarded).Default(dec.StatusDraft).Strict().Filter(),
@@ -222,10 +222,17 @@ func declare(ctx context.Context, a *App, c config, owners []string, stderr io.W
 func (c *config) judged(rs []model.Resource) []model.Resource {
 	allowed := func(ctx context.Context, req model.Request) error {
 		req.Actor, req.Kind = "", ""
-		return Allowed(ctx, req, principal(model.ActorFrom(ctx))) // the actor of the context: its Via is part of who asks, a row on $actor.via reads it
+		if a := model.ActorFrom(ctx); a.ID == "" && a.Handler != "" { // a handler's own write (AsHandler): no id, so no Principal; it asks as itself
+			return allowedOwn(ctx, req)
+		}
+		return allowedAs(ctx, req, principal(model.ActorFrom(ctx))) // the actor of the context: its Via is part of who asks, a row on $actor.via reads it
 	}
 	o := c.decisions
-	o.Needs = c.needsAt // an activation that would fail a handler's Need is refused, as the start is
+	o.Needs = c.needsAt     // an activation that would fail a handler's Need is refused, as the start is
+	o.Handlers = []string{} // the catalogue's names of $request.handler: every registered mark, z0_flow among them; never nil (nil checks none)
+	for _, m := range c.marks {
+		o.Handlers = append(o.Handlers, m.Name)
+	}
 	j := dec.New(rs, allowed, o)
 	c.judge = j
 	if dec.Assembled != nil {

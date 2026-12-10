@@ -22,6 +22,9 @@ func checkTable(f *faults, cat App, res model.Resource, t Table, tp string) {
 			return
 		}
 	}
+	for i := range inputs {
+		inputs[i].Value.Each(func(v *condition.Value) { refuseDate(f, v, fmt.Sprintf("%s/inputs/%d", tp, i)) })
+	}
 	env := withRelated(Facts{}.env(res), cat, inputs)
 	for _, rel := range related(inputs) {
 		if _, ok := cat.Resources[rel]; !ok {
@@ -64,6 +67,15 @@ func checkTable(f *faults, cat App, res model.Resource, t Table, tp string) {
 			conditionFaults(f, rp+"/when", err)
 		}
 		c.Atoms(func(a *condition.Node) { checkAtom(f, cat, res, *a, rp+"/when") })
+		c.EachValue(func(v *condition.Value) { refuseDate(f, v, rp+"/when") })
+	}
+}
+
+// refuseDate refuses the function date in a table (Calvin's design 18.53): a flow's when, end, criteria and until take it, a permission table
+// does not.
+func refuseDate(f *faults, v *condition.Value, ptr string) {
+	if v.Kind == condition.Call && v.Fn == condition.FnDate {
+		f.add(ptr, FaultKind, "%s is no function of a permission table: it is computed by Go alone", condition.FnDate)
 	}
 }
 
@@ -195,6 +207,76 @@ func checkNulls(cat App, res model.Resource, t Table) (warns []Warning) {
 	return warns
 }
 
+// The warnings of an atom scan of a row's when ([checkRows]); handler_unknown is refused at save and only a warning at start.
+const (
+	WarnPersonNotDirect = "person_not_direct"
+	WarnHandlerAlone    = "handler_alone"
+	WarnHandlerUnknown  = "handler_unknown"
+)
+
+// checkRows is what an atom scan of each row says, with no analysis of its conjunctions: person_not_direct, an allow row on a high-impact
+// action whose when names kind person and no $actor.direct (a delegation or a run of that person passes it too); handler_alone, an allow
+// row that names $request.handler and no $request.action (every Hook of the resources the handler writes runs with it); handler_unknown, a
+// $request.handler value of any row that no handler of the app registers (with cat.Handlers nil, a catalogue built for a test, none).
+func checkRows(cat App, res model.Resource, t Table) (warns []Warning) {
+	for j, r := range t.Rows {
+		c, err := condition.ParseNode(r.When)
+		if r.When == nil || err != nil {
+			continue
+		}
+		ptr := fmt.Sprintf("/rows/%d/when", j)
+		var person, direct, handler, action bool
+		var acts []string
+		c.Atoms(func(a *condition.Node) {
+			var lits []string
+			for _, v := range a.Vals {
+				if v.Kind == condition.Literal && v.Str {
+					lits = append(lits, v.Text)
+				}
+			}
+			switch a.Field {
+			case "$request.kind":
+				person = person || slices.Contains(lits, "person")
+			case "$actor.direct":
+				direct = true
+			case "$request.action":
+				action, acts = true, append(acts, lits...)
+			case "$request.handler":
+				handler = true
+				for _, h := range lits {
+					if cat.Handlers != nil && !slices.Contains(cat.Handlers, h) {
+						detail := fmt.Sprintf("%q is no value of $request.handler (%s)", h, strings.Join(cat.Handlers, ", "))
+						warns = append(warns, Warning{WarnHandlerUnknown, ptr, detail})
+					}
+				}
+			}
+		})
+		if r.Then.Effect != allow {
+			continue
+		}
+		if !action {
+			acts = actions(res)
+		}
+		if person && !direct && slices.ContainsFunc(acts, func(a string) bool { return highImpact(res, a) }) {
+			warns = append(warns, Warning{WarnPersonNotDirect, ptr, "the row allows a high-impact action to kind person with no $actor.direct: " +
+				"a delegation or a run of that person passes it too; add {\"field\":\"$actor.direct\",\"eq\":true} if only the person's own login may"})
+		}
+		if handler && !action {
+			warns = append(warns, Warning{WarnHandlerAlone, ptr, "the row names $request.handler and no $request.action: every Hook of the " +
+				"resources the handler writes runs with it; name the actions it allows"})
+		}
+	}
+	return warns
+}
+
+// highImpact says the action a of r is declared high impact: a move that carries HighImpact, or a delete r lists in HighImpact.
+func highImpact(r model.Resource, a string) bool {
+	if m, ok := r.MoveByName(a); ok {
+		return m.HighImpact
+	}
+	return a == string(model.OpDelete) && slices.Contains(r.HighImpact, model.OpDelete)
+}
+
 // unguarded is the pointer of the first atom of n (at ptr) that compares a name null says can be NULL with anything but `eq null` or `ne
 // null`, no sibling around it deciding that name, and every such name of n; "" for none.
 func unguarded(n condition.Node, ptr string, null func(string) bool) (first string, names []string) {
@@ -307,7 +389,7 @@ func whereOf(n *condition.Node, before []condition.Input) (ws []model.Where, fie
 					val = &model.Expr{Op: model.ExprAgg} // a computed value: not a constant of the bind
 				}
 			}
-		case x.Kind == condition.Arith:
+		case x.Kind == condition.Arith || x.Kind == condition.Call:
 			val = &model.Expr{Op: model.ExprAdd}
 		}
 		ws = append(ws, model.Where{Field: a.Field, Cmp: a.Op, Value: val})

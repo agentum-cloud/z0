@@ -131,7 +131,7 @@ func pageAPI(api http.Handler) http.Handler {
 		case m.readOnly && r.Method != http.MethodGet && r.Method != http.MethodHead:
 			rest.Authentication(w, http.StatusForbidden, "a page reached by a read makes no write: a write needs a request from the same origin")
 		default:
-			api.ServeHTTP(w, r.WithContext(model.WithInternal(r.Context(), "")))
+			api.ServeHTTP(w, r.WithContext(model.Unmarked(r.Context())))
 		}
 	})
 }

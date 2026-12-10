@@ -10,7 +10,6 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
-	"github.com/agentum-cloud/z0/internal/storetest"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -22,7 +21,7 @@ const leadByteActor = `Á\', true); CREATE TABLE pwned(x int); --`
 // Whatever client_encoding the connection has, and whether backslash_quote allows \' or not, the id is the text that was sent: no
 // part of it runs as SQL, and the transaction sees it equal to the id (compared inside the database, which keeps its own encoding).
 func TestTheActorIsNeverSQLWhateverTheClientEncoding(t *testing.T) {
-	rs := storetest.Resources()
+	rs := Resources()
 	direct := newDB(t, rs)
 	for _, enc := range []string{"SJIS", "GBK", "BIG5"} {
 		for _, bq := range []string{"on", "safe_encoding"} {

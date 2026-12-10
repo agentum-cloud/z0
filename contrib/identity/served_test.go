@@ -35,7 +35,8 @@ func operatorReady(pool *pgxpool.Pool) {
 // operatorOnly puts the operator's rows of the clients and the module's row of the user in force over a bare pool that no app of a test serves.
 func operatorOnly(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
-	app, err := z0.New([]z0.Interface{User{}, OAuthClient{}, OAuthGrant{}}, z0.WithPool(pool), z0.WithDecisionTables([]string{"00000000-0000-4000-8000-00000000000a"}),
+	_, self := z0.WithHandler(z0.Handler{Name: moduleName}) // the seed's rows name the handler, and a row naming none registered is refused
+	app, err := z0.New([]z0.Interface{User{}, OAuthClient{}, OAuthGrant{}}, z0.WithPool(pool), z0.WithDecisionTables([]string{"00000000-0000-4000-8000-00000000000a"}), self,
 		z0.WithSeed([]byte(`[`+userEntry(moduleWritesUser)+`,`+clientEntry(operatorWritesClients)+`]`)))
 	if err != nil {
 		t.Fatal(err)
@@ -91,13 +92,13 @@ func servedWith(m *Module, opts ...z0.Option) http.Handler {
 
 // moduleRow is the row the app writes for the module's own delete of a grant (docs/identity.md "The rows the module needs"): the start of a
 // provider's app refuses to run without one.
-const moduleRow = `{"key":"module-ends-grants","when":{"all":[{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
+const moduleRow = `{"key":"module-ends-grants","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"},{"field":"$request.kind","eq":"unknown"}]},"then":{"effect":"allow"}}`
 
 // moduleKeysActions are the actions the module makes on signing_key: the add of the next key, the rotate, the retire the rotate queues and the rewrap.
 const moduleKeysActions = `"create","rotate","retire","rewrap"`
 
 // moduleClientRow is the row the app writes for the module's own delete of a registered client (a registration that makes room, Prune).
-const moduleClientRow = `{"key":"module-deletes-clients","when":{"all":[{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
+const moduleClientRow = `{"key":"module-deletes-clients","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
 
 // openRegistrationRow is the row an operator writes to open dynamic registration: a visitor (nobody signed in) creates a client.
 const openRegistrationRow = `{"key":"visitors-register","when":{"all":[{"field":"$request.anonymous","eq":true},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
@@ -109,15 +110,15 @@ func keysEntry(actions string) string {
 }
 
 // moduleKeyRow is the row the app writes for the module's own delete of a key (a revoke of a key, a password reset, Prune of the keys that expired).
-const moduleKeyRow = `{"key":"module-ends-keys","when":{"all":[{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
+const moduleKeyRow = `{"key":"module-ends-keys","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
 
 // moduleWritesUser is the row the app writes for the module's writes of a user (a sign-up, CreateUser, AddUser, and the actions proof, change and
 // factor, the operator's reset of a second factor among them): they are the module's alone (z0.Handler.Only), so the row names its handler.
 // moduleCreatesUser admits the create alone. operatorWritesClients is the row for the admin's (a person, adminActor)
 // create and patch of a client.
 const (
-	moduleWritesUser      = `{"key":"identity-writes-user","when":{"all":[{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","in":["create","proof","change","factor"]}]},"then":{"effect":"allow"}}`
-	moduleCreatesUser     = `{"key":"module-creates-user","when":{"all":[{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
+	moduleWritesUser      = `{"key":"identity-writes-user","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","in":["create","proof","change","factor"]}]},"then":{"effect":"allow"}}`
+	moduleCreatesUser     = `{"key":"module-creates-user","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
 	operatorWritesClients = `{"key":"admin-writes-clients","when":{"all":[{"field":"$request.action","in":["create","patch"]},{"field":"$request.kind","eq":"person"},{"field":"$actor.id","eq":"00000000-0000-4000-8000-0000000000ad"}]},"then":{"effect":"allow"}}`
 )
 
@@ -135,7 +136,7 @@ func userEntry(rows ...string) string {
 func signingEntry(actions string) string {
 	rows := ""
 	if actions != "" {
-		rows = `{"key":"module-signs","when":{"all":[{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","in":[` + actions + `]}]},"then":{"effect":"allow"}}`
+		rows = `{"key":"module-signs","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","in":[` + actions + `]}]},"then":{"effect":"allow"}}`
 	}
 	return `{"name":"signing_key","resource":"signing_key","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + rows + `]}}`
 }
@@ -149,8 +150,8 @@ func clientEntry(rows ...string) string {
 // kind lowered to the client's ceiling). personWritesGrant is the same row for a person alone (testdata/tables.json), for the tests of a
 // kind it refuses.
 const (
-	identityWritesGrant = `{"key":"identity-writes-grant","when":{"all":[{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","in":["create","widen"]},{"field":"actor","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
-	personWritesGrant   = `{"key":"identity-writes-grant","when":{"all":[{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","in":["create","widen"]},{"field":"$request.kind","eq":"person"},{"field":"actor","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
+	identityWritesGrant = `{"key":"identity-writes-grant","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","in":["create","widen"]},{"field":"actor","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
+	personWritesGrant   = `{"key":"identity-writes-grant","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","in":["create","widen"]},{"field":"$request.kind","eq":"person"},{"field":"actor","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
 )
 
 // grantEntry is the seed entry of the table of oauth_grant of the app served(m) makes when the test gives no seed: a person gives a consent of their

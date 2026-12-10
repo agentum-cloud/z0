@@ -209,6 +209,9 @@ func (b *FieldBuilder) Search() *FieldBuilder { b.f.Search = true; return b }
 // Sort lets a list be sorted by the field, and gives it an index. Only a required Int, Time, Date or Decimal can be sorted.
 func (b *FieldBuilder) Sort() *FieldBuilder { b.f.Sort = true; return b }
 
+// grammar gives a JSON field the schema of its document: only core's own resources set one (no exported method: a public JSON Schema for the fields of an app is the owner's call).
+func (b *FieldBuilder) grammar(g *model.Grammar) *FieldBuilder { b.f.Grammar = g; return b }
+
 // Comment describes the field in words for people and agents: it is the description of the field in the OpenAPI document and in the
 // forms of the hypermedia API (so the explorer and the MCP tools show it). It is 1 to 500 characters.
 func (b *FieldBuilder) Comment(text string) *FieldBuilder {

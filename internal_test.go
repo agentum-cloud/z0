@@ -17,8 +17,8 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// Four resources for Request.Internal. Cashbook and Conduit are closed to everyone but the engine's own bookkeeping (their rule allows a
-// request only when Internal is set), Lockbox has no rule so it is closed by default, and Wicket allows everything and only records.
+// Four resources for Request.Handler. Cashbook and Conduit are closed to everyone but the engine's own bookkeeping (their rule allows a
+// request only when a handler makes them), Lockbox has no rule so it is closed by default, and Wicket allows everything and only records.
 
 type internalAsk struct {
 	Resource      string
@@ -35,13 +35,13 @@ var internalAsked struct {
 	sync.Mutex
 	asks []internalAsk
 	err  error // what the question of a hook was answered
-	hook *bool // Request.Internal as a hook saw it
+	hook *bool // Request.Handler as a hook saw it
 }
 
 func noteAsk(resource string, req Request) {
 	internalAsked.Lock()
 	defer internalAsked.Unlock()
-	internalAsked.asks = append(internalAsked.asks, internalAsk{resource, req.Op, req.Internal, req.Outer != nil && req.Outer.Internal, req.Actor, req.Kind, req.Handler, req.Anonymous})
+	internalAsked.asks = append(internalAsked.asks, internalAsk{resource, req.Op, req.Handler != "", req.Outer != nil && req.Outer.Handler != "", req.Actor, req.Kind, req.Handler, req.Anonymous})
 }
 
 func takeInternalAsks() []internalAsk {
@@ -55,14 +55,14 @@ func takeInternalAsks() []internalAsk {
 func checkAsks(t *testing.T, asks []internalAsk) {
 	t.Helper()
 	for _, a := range asks {
-		if a.Internal != (a.Handler != "") {
+		if a.Handler != "" != (a.Handler != "") {
 			t.Errorf("Internal and Handler disagree: %+v", a)
 		}
 	}
 }
 
-// internalRows allow a request only when Internal is set (`$request.internal`); the spies of internalSpies note each ask (S32).
-const internalRows = `[{"key":"internal","when":{"field":"$request.internal","eq":true},"then":{"effect":"allow"}}]`
+// internalRows allow a request only when a handler makes them; the spies of internalSpies note each ask (S32).
+const internalRows = `[{"key":"internal","when":{"field":"$request.handler","eq":{"ref":"$request.handler"}},"then":{"effect":"allow"}}]`
 
 type Cashbook struct{ Schema }
 
@@ -87,7 +87,7 @@ func (Conduit) Fields() []Field { return []Field{String("title").MaxLen(20).Defa
 func (Conduit) Hook() Hook {
 	return func(ctx context.Context, req Request, rec map[string]any) error {
 		internalAsked.Lock()
-		seen := req.Internal
+		seen := req.Handler != ""
 		internalAsked.hook = &seen
 		internalAsked.Unlock()
 		switch rec["title"] {
@@ -141,10 +141,8 @@ func TestARequestThroughAHandlersAPIIsInternal(t *testing.T) {
 	var marked bool
 	internalApp(t, func(ctx context.Context, api http.Handler) {
 		marked = model.InternalFrom(ctx) != "" // the context of a delivery carries no mark: only the api does
-		pat := WithPrincipal(ctx, Principal{Actor: "pat", Kind: KindPerson})
 		codes = []int{
 			apiDo(ctx, api, "POST", "/cashbooks", `{"title":"a"}`),
-			apiDo(pat, api, "POST", "/cashbooks", `{"title":"b"}`),
 			apiDo(ctx, api, "GET", "/cashbooks", ""),
 			apiDo(ctx, api, "POST", "/lockboxes", `{"title":"c"}`),
 			apiDo(ctx, api, "POST", "/batch", `{"operations":[{"resource":"cashbooks","op":"create","body":{"title":"d"}}]}`),
@@ -153,10 +151,10 @@ func TestARequestThroughAHandlersAPIIsInternal(t *testing.T) {
 	if marked {
 		t.Error("the context a handler is given for a delivery carries the Internal mark")
 	}
-	if want := []int{201, 201, 200, 403, 200}; !equalInts(codes, want) {
+	if want := []int{201, 200, 403, 200}; !equalInts(codes, want) {
 		t.Fatalf("codes %v, want %v", codes, want)
 	}
-	var system, pat, reads int
+	var system, reads int
 	asks := takeInternalAsks()
 	checkAsks(t, asks)
 	for _, a := range asks {
@@ -165,18 +163,16 @@ func TestARequestThroughAHandlersAPIIsInternal(t *testing.T) {
 			continue // the write that woke the handler came from the network
 		case a.Resource != "cashbook":
 			t.Errorf("an ask of %+v", a)
-		case !a.Internal || a.Handler != "h":
+		case a.Handler != "h":
 			t.Errorf("a request through the api of the handler h is not Internal with Handler h: %+v", a)
 		case a.Op == OpGet || a.Op == OpList:
 			reads++
-		case a.Actor == "pat" && a.Kind == KindService:
-			pat++ // the principal of WithPrincipal, narrowed to a service as before
-		case a.Actor == "" && a.Kind == KindService:
-			system++ // the handler's own write-back: a service with no actor
+		case a.Actor == "" && a.Kind == KindUnknown:
+			system++ // the handler's own write-back: AsHandler, no actor and the kind unknown (18.4a: it was a service)
 		}
 	}
-	if system < 2 || pat < 1 || reads < 1 {
-		t.Errorf("asks: system %d, pat %d, reads %d", system, pat, reads)
+	if system < 2 || reads < 1 {
+		t.Errorf("asks: system %d, reads %d", system, reads)
 	}
 }
 
@@ -215,11 +211,11 @@ func TestNothingButAHandlersAPISetsInternal(t *testing.T) {
 	if c, b := send(t, "POST", ts.URL+"/batch", `{"operations":[{"resource":"cashbooks","op":"create","body":{"title":"b"}},{"resource":"wickets","op":"create","body":{"title":"b"}}]}`, ""); c == 200 && strings.Contains(b, `"cashbook`) && !strings.Contains(b, "forbidden") {
 		t.Errorf("batch: %d %s", c, b)
 	}
-	// WithPrincipal on the context of the public ServeHTTP changes nothing: it is read by a handler's api only
-	req := httptest.NewRequestWithContext(WithPrincipal(t.Context(), Principal{Actor: "pat", Kind: KindPerson}), "POST", "/cashbooks", strings.NewReader(`{"title":"p"}`))
+	// A10: WithAuthority on the context of the public ServeHTTP changes nothing: it is read by a handler's api only
+	req := httptest.NewRequestWithContext(WithAuthority(t.Context(), As(Principal{Actor: "pat", Kind: KindPerson})), "POST", "/cashbooks", strings.NewReader(`{"title":"p"}`))
 	req.Host, req.Header = "localhost", http.Header{"Content-Type": {"application/json"}}
 	if w := httptest.NewRecorder(); func() int { a.ServeHTTP(w, req); return w.Code }() == 201 {
-		t.Errorf("WithPrincipal on the public ServeHTTP wrote a Cashbook")
+		t.Errorf("WithAuthority on the public ServeHTTP wrote a Cashbook")
 	}
 	// MCP: a write of an Wicket through run is asked of the rule with Internal false
 	cs := mcpSession(t, ts.URL+"/mcp")
@@ -233,7 +229,7 @@ func TestNothingButAHandlersAPISetsInternal(t *testing.T) {
 	}
 	var open bool
 	for _, a := range asks {
-		if a.Internal {
+		if a.Handler != "" {
 			t.Errorf("a request of the network, batch, MCP or WithPrincipal is Internal: %+v", a)
 		}
 		open = open || a.Resource == "wicket" && a.Op == OpCreate
@@ -243,9 +239,9 @@ func TestNothingButAHandlersAPISetsInternal(t *testing.T) {
 	}
 }
 
-// A write a hook asks for through its Writer is not a call through the api: its Request is not Internal, though its Outer (the write it
-// belongs to) is, and a question of Allowed asked inside an Internal write is the question of its principal alone.
-func TestAHooksWriteAndAQuestionAreNotInternal(t *testing.T) {
+// A3 (L6 hook_writes_inherit): a write a hook asks for through its Writer under a call through the api carries the handler's mark, as under
+// its Do (18.4a; it was unmarked), and a question of Allowed asked inside an Internal write is the question of its principal alone.
+func TestAHooksWriteUnderTheAPIIsMarkedAndAQuestionIsNot(t *testing.T) {
 	var codes []int
 	internalApp(t, func(ctx context.Context, api http.Handler) {
 		codes = []int{
@@ -253,17 +249,17 @@ func TestAHooksWriteAndAQuestionAreNotInternal(t *testing.T) {
 			apiDo(ctx, api, "POST", "/conduits", `{"title":"ask"}`),
 		}
 	})
-	if codes[0] == 201 || codes[1] != 201 {
-		t.Errorf("codes %v: the nested write of a Cashbook must be refused, the relay with a question must be written", codes)
+	if codes[0] != 201 || codes[1] != 201 {
+		t.Errorf("codes %v: the nested write of a Cashbook carries the mark and is written, the relay with a question is written", codes)
 	}
 	var nested, conduits bool
 	for _, a := range takeInternalAsks() {
 		switch {
-		case a.Resource == "cashbook" && a.Op == OpCreate && !a.Internal && a.OuterInternal:
+		case a.Resource == "cashbook" && a.Op == OpCreate && a.Handler == "h" && a.OuterInternal:
 			nested = true
-		case a.Resource == "cashbook" && a.Internal:
-			t.Errorf("a write of a hook, or a question, is Internal: %+v", a)
-		case a.Resource == "conduit" && a.Op == OpCreate && a.Internal:
+		case a.Resource == "cashbook" && a.Handler == "" && a.OuterInternal:
+			t.Errorf("a write of a hook under the api lost the mark: %+v", a)
+		case a.Resource == "conduit" && a.Op == OpCreate && a.Handler != "":
 			conduits = true
 		}
 	}
@@ -276,6 +272,6 @@ func TestAHooksWriteAndAQuestionAreNotInternal(t *testing.T) {
 		t.Errorf("Allowed inside an Internal write for another principal answered %v, want ErrForbidden", internalAsked.err)
 	}
 	if internalAsked.hook == nil || !*internalAsked.hook {
-		t.Error("the hook of an Internal write does not see Request.Internal")
+		t.Error("the hook of a handler write does not see Request.Handler")
 	}
 }

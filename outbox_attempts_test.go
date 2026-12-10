@@ -172,7 +172,7 @@ func TestAttemptsOfAHandlerAreChecked(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			err := config{marks: []*handlerMark{{Handler{Name: "h", Func: nopHandler, Attempts: tc.n}}}}.handlerFault(nil)
+			err := config{marks: []*handlerMark{{Handler: Handler{Name: "h", Func: nopHandler, Attempts: tc.n}}}}.handlerFault(nil)
 			if (err == nil) != (tc.fail == "") || (err != nil && !strings.Contains(err.Error(), tc.fail)) {
 				t.Errorf("handlerFault = %v, want %q", err, tc.fail)
 			}

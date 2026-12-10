@@ -171,17 +171,16 @@ func WithoutMCP() Option { return func(c *config) { c.noMCP = true } }
 // then hold (docs/outbox.md).
 //
 // api is the handler of the App's own API, without the Host check, the deadline and the [WithMiddleware] functions of requests from
-// outside. h writes back through it as a request like any other, as the system (no actor) unless its context carries [WithPrincipal]
-// or [WithActor] (a service at most, with no token of its own), and the policy decides what that may do. Every request through it has
-// [Request.Internal] set and [Request.Handler] = h.Name, so a rule may let one handler write a resource closed to clients; [WithoutInternal]
-// takes both off. Give the write-back the Idempotency-Key of its step, Event.ID:<h.Name>:<step>: then it is made once however often the
+// outside. h writes back through it as a request like any other, as [AsHandler](h) (no actor, the kind unknown, [Request.Internal] set and
+// [Request.Handler] = h.Name, as a [Do] of that authority) unless its context carries another with [WithAuthority]; the actor the context
+// carried is never used, and the policy decides what that may do. Give the write-back the Idempotency-Key of its step, Event.ID:<h.Name>:<step>: then it is made once however often the
 // event is delivered; the key is kept under an owner of the handler's own, apart from every client's.
 //
 // WithHandler may be given several times, so that several modules each react to a write. An event goes to every handler whose resources
 // include its own, one after another in the order given, with the same [Event]. It is delivered when all of them return nil. When
 // one fails (an error, a panic) the others still run, and the event is delivered again to all of them, so every handler must do each step of its
 // effect once per event. A handler keys each step it writes back or sends by [Event.ID], the Name of its [Handler] and the step ("<Event.ID>:<Name>:<step>"), or
-// two handlers that write back for one event would collide on the Idempotency-Key. A Name that is empty, not of the form [a-z][a-z0-9_]* with at most 40 characters, the flow engine's or given to two handlers is refused, by [New] and by [Run] (exit 2); the Name is in the log line of a failing delivery.
+// two handlers that write back for one event would collide on the Idempotency-Key. A Name that is empty, not of the form [a-z][a-z0-9_]* with at most 40 characters, beginning with z0_ (reserved for core's own handlers, such as the flow engine's z0_flow) or given to two handlers is refused, by [New] and by [Run] (exit 2); the Name is in the log line of a failing delivery.
 //
 // It returns the Handler too, with its registration: the handle of [AsHandler], which lets code that holds it act as the handler with [Do]
 // (a handler's own authority; keep it in the package that registers the handler). Such a request has no actor, the kind unknown, [Request].Internal set and
@@ -189,8 +188,11 @@ func WithoutMCP() Option { return func(c *config) { c.noMCP = true } }
 // carries the mark. A write the rows refuse fails the [Do] with [ErrForbidden] and is logged with the handler, the resource and the operation.
 // A Handler with no Func has no outbox, no table and no runner (and no Resources, Match, Runners, Lease or Attempts): it is only this
 // authority. A Need of a Handler names a resource of the app and a write operation or the name of an action the resource declares.
-func WithHandler(h Handler) (Handler, Option) {
-	m := &handlerMark{h}
+func WithHandler(h Handler) (Handler, Option) { return registerHandler(h, false) }
+
+// registerHandler is WithHandler; ours says that core itself registers it (newConfig, the flow engine's z0_flow), so it may take a z0_ name.
+func registerHandler(h Handler, ours bool) (Handler, Option) {
+	m := &handlerMark{Handler: h, ours: ours}
 	m.Needs, m.Only = slices.Clone(h.Needs), slices.Clone(h.Only) // the mark's own: a later write to the returned handle's lists changes nothing
 	h.mark = m
 	return h, func(c *config) {
@@ -366,7 +368,7 @@ func newConfig(opts []Option) config {
 	c.settings = append(slices.Clone(c.settings), coreSettings...) // core's, whether or not the app registers its own
 	if c.decisions.Tables {                                        // a flow exists only where a permission table is in force: the driver of the runs is a handler of the app, the last one
 		c.flow = &flowEngine{}
-		_, register := WithHandler(c.flow.handler())
+		_, register := registerHandler(c.flow.handler(), true)
 		register(&c)
 	}
 	return c

@@ -16,7 +16,7 @@ person; a run can be paused, resumed, retried, terminated and compensated.
 |---|---|
 | `flows` | a name (unique), a title, `active_version_id` (written by an activation only) and `one_run_per_record` (default true) |
 | `flow_versions` | the definition as JSON, `status` `draft` `active` `retired` `discarded`; a draft is edited; actions `activate` and `discard` |
-| `flow_runs` | one run of a version: `input`, `started_by`, `trigger_key` (unique), `record_id`, `status`, `node`; `paused_at` while paused |
+| `flow_runs` | one run of a version: `input`, `started_by`, `trigger_key` (unique), `record_id`, `status`, `node`, `why`; `paused_at` while paused; `node` and `why` are the step an incident stopped at and its code, written by the engine |
 | `flow_steps` | one try of one step of a run, with its `outcome`; written by the engine, read by people |
 | `flow_waits` | the wait of a run for a record, with its absolute `deadline` and its `status`; written by the engine, read by people |
 
@@ -24,9 +24,9 @@ Like every resource they are **closed** until a permission table opens them. The
 ([policy.md](policy.md), "The first policy") open them: an owner reads, authors and activates flows and versions, starts a run by hand and reads
 runs, steps and waits; nobody writes a step or a wait, and **no row opens an action of a run**: who may `pause`, `resume`, `retry`, `terminate` or
 `compensate` a run is a row an app adds to the table of `flow_runs` ("Who may move a run" below). The same tables let
-the engine's own requests through (`$request.internal` with `$request.handler` `z0_flow`), which are its bookkeeping. An app that was started
-before these tables existed has the five closed until it writes them. A table of `flows` an app writes itself needs the row of the seed that lets the engine `patch` a flow (`engine-cursor`: `$request.internal`
-and `$request.handler` `z0_flow`): without it the engine cannot write the cursor of a date trigger (`flows.scanned_until`), and no date makes a run. A
+the engine's own requests through (`$request.handler` `z0_flow`), which are its bookkeeping. An app that was started
+before these tables existed has the five closed until it writes them. A table of `flows` an app writes itself needs the row of the seed that lets the engine `patch` a flow (`engine-cursor`: `$request.handler`
+`z0_flow`): without it the engine cannot write the cursor of a date trigger (`flows.scanned_until`), and no date makes a run. A
 schedule needs no such row: it keeps no cursor.
 
 **A flow holds nothing until a row names it.** What a flow may do is rows of the tables of the resources it touches, naming its id
@@ -59,11 +59,15 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
 - **`wait`** has no output: `$steps.<wait step>.<anything>` is refused at the save, since a wait that times out ends the run and one that
   matched has nothing to give but that it did.
 - **`delay`**: a duration written as in Go (`72h`). **`when`**: false skips the step, not computable is an incident. **`end`**: true ends
-  the run, done.
+  the run, done. A condition may use the built-in functions of [policy](policy.md#conditions-as-data), `date` too (computed when the
+  condition is judged, so over literals, `ref`s and `now`). `fold` in a flow is the default fold, not the app's `WithSearchFold`.
 - **`expect`**: the refusals by state that a step treats as a result: `action_refused`, `unique_conflict`, `stale_record`,
   `precondition_failed`. The step is `failed` with that code, a later `when` reads it, and the run goes on. Any other refusal is an incident.
 - A save is checked at once; a fault comes back with the JSON Pointer of the member (`/definition/steps/1/wait/until`). A definition never holds
   a secret.
+- An `operationId` that is none lists the ones a step may call that are close to it.
+- The schema of a definition is the entry `z0_flow_definition` of `components/schemas` in `/openapi.json`, and under `$defs` of the
+  `input_schema` of a row of `/catalogue.json`; its conditions refer to `z0_condition`. The `definition` field links it.
 
 ## A run
 
@@ -76,7 +80,7 @@ value tells nothing); a record the starter cannot read answers as one that is no
 `flow_not_allowed` (an answer of its own: the starter may read it, the flow may not).
 When a write triggers a run, the engine first reads the record as the flow's account with the chain the run will have. That run does not exist yet, so
 the read has no token kind (`$request.token` is empty, and `$actor.direct` is false) and carries the claim `trigger_key`: a table that admits the flow's
-reads only on `$request.token eq run` refuses it, and the trigger then makes no run (one line in the log). A run copies the flow's `one_run_per_record` in the transaction that makes it, whatever the engine's request says. While it is set, a flow has one live run (`running`, `paused`, `incident`, `compensating`) for a record, and a second
+reads only on `$request.token eq run` refuses it, and the trigger then makes no run (one line in the log). A step's `call` is sent as the run, whose token is `run` (`$request.token eq run`), and is never `$actor.direct`. A run copies the flow's `one_run_per_record` in the transaction that makes it, whatever the engine's request says. While it is set, a flow has one live run (`running`, `paused`, `incident`, `compensating`) for a record, and a second
 trigger makes none. A run keeps the version it started with, though another is activated or its own is retired.
 
 Each call is one request with the key `Idempotency-Key` = run, step, try: an answer that is lost is sent again under the same key, so the
@@ -116,6 +120,10 @@ effect is made once. A refused call is an incident, with the steps already done 
   whose write woke it, the approver, is in no request of the run. "Approved before it is paid" is a row of the operation that pays, reading
   the record; a row on `$actor.via` that stops an agent also stops a flow that agent started (`examples/refund`, scenarios 18 and 19).
   An operation removed from the app while a run waits makes the run an incident when it would send.
+- **A policy names a flow.** A table writes `{"flow": "<name>"}` in place of the flow's id on `$actor.id` and `$actor.via`; the save of the
+  version stores the id of the live flow of that name, when the saver may read it ([policy.md](policy.md), `$actor.id`). The name is
+  resolved once: renaming the flow moves nothing, and a flow deleted and made again under its name is another account the table does not
+  name. A flow's name never has the shape of an id. A seed table (`WithSeed`) writes the id.
 
 ## Schedules
 
@@ -188,6 +196,11 @@ effect is made once. A refused call is an incident, with the steps already done 
   are made only for a run that is running; the row of an undo, only for a run that compensates with its plan, for a step in it.
 - **A run that the driver cannot go on with** (it panics, or the api refuses a row of the run for a reason no waiting mends) is an incident, written in
   a transaction of its own; the other runs go on.
+- **An incident says why.** The run keeps the step it stopped at (`node`) and the code (`why`, at most 40 characters, the engine alone writes both): the
+  code of the step's refused call, or `when`, `value`, `end`, `chain`, `wait_timeout`, or `driver` (a fault of the driver, with no `node`). A call refused
+  before it was sent (`not_allowed`: the rules say no; `read_refused`: the account may not read the record; `operation_gone`) leaves ONE `failed` row of its
+  step, `no` `{status, code}`, no effect, and no `expect` can walk past it. `retry` and `compensate` clear `node` and `why`; `terminate` keeps them, the
+  record of why the run ended. The rows of the failed tries stay: they are the history of the incidents.
 
 ## Pause and resume
 
@@ -225,7 +238,7 @@ operation the undo calls that names the flow's id, since the undo is a call of t
 ## Compensate
 
 `compensate` (from `running`, `paused` and `incident`) undoes what the run did: the `compensate` call of each completed step, last first, then the run is
-`compensated` and each undone step too.
+`compensated` and each undone step too. It needs a step that declares `compensate` and was sent or done.
 
 ```json
 {"stepId": "reserve", "operationId": "create_reservation", "outputs": {"rid": "$response.body#/id"},
@@ -241,6 +254,10 @@ operation the undo calls that names the flow's id, since the undo is a call of t
   The plan is refused (a fault `step_unknown`) while such a step is left. A step whose outcome stayed unknown past the window its key is remembered
   in (`outcome_unknown`) may have an effect that nothing can find: it is never left out of a plan, so the plan is refused (a fault `outcome_unknown`)
   and the run stays an `incident`; `terminate` ends it, and a person looks at the target.
+- **Nothing to undo.** `compensate` of a run in which no step that declares `compensate` was sent or applied (no row `active`, `completed`,
+  `compensated`, or `failed` with `outcome_unknown`) is 422 `nothing_to_undo`: the run stays as it was, a wait stays `waiting`, and `retry` and
+  `terminate` still apply. A step in flight that is then refused leaves an empty plan: the run is an `incident` with `why` `nothing_to_undo`,
+  never `compensated`; `terminate` ends it.
 - **Each undo** is a row of `flow_steps` of the node `undo:<step>` and is sent under `run:step:undo:try`, `try` being the run's (the action
   adds one). The step's own row becomes `compensated` when its undo is completed.
 - **A refused undo** makes the run an `incident` again, and `retry` is refused (the run never goes forward again): `compensate` again

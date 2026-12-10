@@ -1,0 +1,60 @@
+{
+  "z0_condition": {
+    "description": "A condition: {\"all\": [...]}, {\"any\": [...]}, or an atom {\"field\": name, <one operator>: value}. The operators are eq, ne (a value or null), lt, lte, gt, gte, has, lacks (a value) and in, not_in (a list of 1 to 200 values, or {\"ref\": \"$input.x\"}). There is no not: say what is allowed. docs/policy.md has the whole grammar.",
+    "oneOf": [
+      {
+        "type": "object",
+        "required": ["all"],
+        "additionalProperties": false,
+        "properties": {"all": {"type": "array", "minItems": 1, "items": {"$ref": "#/components/schemas/z0_condition"}}}
+      },
+      {
+        "type": "object",
+        "required": ["any"],
+        "additionalProperties": false,
+        "properties": {"any": {"type": "array", "minItems": 1, "items": {"$ref": "#/components/schemas/z0_condition"}}}
+      },
+      {
+        "type": "object",
+        "required": ["field"],
+        "additionalProperties": false,
+        "properties": {
+          "field": {"type": "string", "pattern": "^(\\$[a-z]+\\.[A-Za-z_][A-Za-z0-9_]{0,63}(\\.[A-Za-z_][A-Za-z0-9_]{0,63})?|[A-Za-z_][A-Za-z0-9_]{0,63})$", "description": "a field of the record, or $request.f, $actor.f, $record.f, $old.f, $new.f, $input.x, $steps.id.x"},
+          "eq": {"oneOf": [{"type": "null"}, {"$ref": "#/components/schemas/z0_value"}]},
+          "ne": {"oneOf": [{"type": "null"}, {"$ref": "#/components/schemas/z0_value"}]},
+          "lt": {"$ref": "#/components/schemas/z0_value"},
+          "lte": {"$ref": "#/components/schemas/z0_value"},
+          "gt": {"$ref": "#/components/schemas/z0_value"},
+          "gte": {"$ref": "#/components/schemas/z0_value"},
+          "has": {"$ref": "#/components/schemas/z0_value"},
+          "lacks": {"$ref": "#/components/schemas/z0_value"},
+          "in": {"oneOf": [{"type": "array", "minItems": 1, "maxItems": 200, "items": {"$ref": "#/components/schemas/z0_value"}}, {"type": "object", "required": ["ref"], "additionalProperties": false, "properties": {"ref": {"type": "string"}}}]},
+          "not_in": {"oneOf": [{"type": "array", "minItems": 1, "maxItems": 200, "items": {"$ref": "#/components/schemas/z0_value"}}, {"type": "object", "required": ["ref"], "additionalProperties": false, "properties": {"ref": {"type": "string"}}}]}
+        },
+        "oneOf": [
+          {"required": ["eq"]},
+          {"required": ["ne"]},
+          {"required": ["lt"]},
+          {"required": ["lte"]},
+          {"required": ["gt"]},
+          {"required": ["gte"]},
+          {"required": ["has"]},
+          {"required": ["lacks"]},
+          {"required": ["in"]},
+          {"required": ["not_in"]}
+        ]
+      }
+    ]
+  },
+  "z0_value": {
+    "description": "A value of a condition: a string, a number, a boolean, {\"ref\": \"$slot.field\"} (or $steps.id.field), {\"now\": \"-72h\"} (a fixed duration of h, m and s, at most ten years) or an arithmetic {\"+\": [a, b]} (also -, *, /).",
+    "oneOf": [
+      {"type": "string"},
+      {"type": "number"},
+      {"type": "boolean"},
+      {"type": "object", "required": ["ref"], "additionalProperties": false, "properties": {"ref": {"type": "string", "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]{0,63}(\\.[A-Za-z_][A-Za-z0-9_]{0,63}){1,2}$"}}},
+      {"type": "object", "required": ["now"], "additionalProperties": false, "properties": {"now": {"type": "string", "pattern": "^[+-]?([0-9]{1,9}[hms])+$"}}},
+      {"type": "object", "minProperties": 1, "maxProperties": 1, "propertyNames": {"enum": ["+", "-", "*", "/"]}, "additionalProperties": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"oneOf": [{"type": "null"}, {"$ref": "#/components/schemas/z0_value"}]}}}
+    ]
+  }
+}

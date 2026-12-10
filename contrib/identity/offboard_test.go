@@ -63,7 +63,7 @@ func TestAnIssueRacingADisableIsRefusedOrRevoked(t *testing.T) {
 		},
 		"browser session": func(t *testing.T, m *Module, _ *pgxpool.Pool, uid string) func(context.Context, pgx.Tx) error {
 			write, _ := m.newBrowser(httptest.NewRequest("GET", "/", nil))
-			return func(_ context.Context, tx pgx.Tx) error { return write(tx, uid, []string{"pwd"}) }
+			return func(ctx context.Context, tx pgx.Tx) error { return write(ctx, tx, uid, []string{"pwd"}) }
 		},
 		"pending second step": func(t *testing.T, m *Module, pool *pgxpool.Pool, uid string) func(context.Context, pgx.Tx) error {
 			factorOf(t, m, pool, uid, true)
@@ -94,7 +94,7 @@ func TestAnIssueForADisabledUserWritesNothing(t *testing.T) {
 		t.Error("a pair for a disabled user")
 	}
 	write, _ := m.newBrowser(httptest.NewRequest("GET", "/", nil))
-	if err := m.serializable(ctx, false, func(tx pgx.Tx) error { return write(tx, uid, []string{"pwd"}) }); err == nil {
+	if err := m.serializable(ctx, false, func(tx pgx.Tx) error { return write(ctx, tx, uid, []string{"pwd"}) }); err == nil {
 		t.Error("a browser session for a disabled user")
 	}
 	if n := countWhere(t, pool, "identity.token", "actor = $1::uuid", uid); n != 0 {

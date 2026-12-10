@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -68,7 +69,7 @@ func (ModBox) Hook() Hook {
 }
 
 // The four resources of the rows: ModRowed lets the module in by its handler and a person by their kind; ModBare has a row on the kind service
-// alone; ModDeny denies the module and allows the rest; ModInternal has a row on $request.internal alone.
+// alone; ModDeny denies the module and allows the rest; ModInternal has a row on $request.handler alone.
 type ModRowed struct{ Schema }
 type ModBare struct{ Schema }
 type ModDeny struct{ Schema }
@@ -80,11 +81,11 @@ func (ModDeny) Fields() []Field     { return []Field{String("body").MaxLen(20).D
 func (ModInternal) Fields() []Field { return []Field{String("body").MaxLen(20).Default("")} }
 
 const (
-	modRowedRows = `[{"key":"mod","when":{"field":"$request.handler","eq":"z0_mod"},"then":{"effect":"allow"}},` +
+	modRowedRows = `[{"key":"mod","when":{"field":"$request.handler","eq":"app_mod"},"then":{"effect":"allow"}},` +
 		`{"key":"person","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"allow"}}]`
 	modBareRows     = `[{"key":"svc","when":{"field":"$request.kind","eq":"service"},"then":{"effect":"allow"}}]`
-	modDenyRows     = `[{"key":"no-mod","when":{"field":"$request.handler","eq":"z0_mod"},"then":{"effect":"deny"}},` + allowRow + `]`
-	modInternalRows = `[{"key":"int","when":{"field":"$request.internal","eq":true},"then":{"effect":"allow"}}]`
+	modDenyRows     = `[{"key":"no-mod","when":{"field":"$request.handler","eq":"app_mod"},"then":{"effect":"deny"}},` + allowRow + `]`
+	modInternalRows = `[{"key":"int","when":{"field":"$request.handler","eq":"app_mod"},"then":{"effect":"allow"}}]`
 )
 
 // ModHooked: a note-like resource whose create Hook writes a ModGated ("gated") or a ModClosed ("closed") or refuses ("refuse"). ModGated has a
@@ -126,7 +127,7 @@ func (ModGated) Hook() Hook {
 }
 
 const (
-	modGatedRows  = `[{"key":"mod","when":{"field":"$request.handler","eq":"z0_mod"},"then":{"effect":"allow"}}]`
+	modGatedRows  = `[{"key":"mod","when":{"field":"$request.handler","eq":"app_mod"},"then":{"effect":"allow"}}]`
 	modClosedRows = `[{"key":"person","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"allow"}}]`
 )
 
@@ -167,6 +168,14 @@ func modSeed() []Option {
 // modNew is an App of the Mod resources on a scratch PostgreSQL database, and the error New answered.
 func modNew(t *testing.T, opts ...Option) (*App, *pgxpool.Pool, error) {
 	t.Helper()
+	var c config // the seed rows name the handler app_mod, and a row naming no registered handler is refused (RT83 A3): register it unless the test did
+	for _, o := range opts {
+		o(&c)
+	}
+	if !slices.ContainsFunc(c.marks, func(m *handlerMark) bool { return m.Name == "app_mod" }) {
+		_, o := WithHandler(Handler{Name: "app_mod"})
+		opts = append(opts, o)
+	}
 	modSeen.mu.Lock()
 	modSeen.keys, modSeen.lines, modSeen.asked, modSeen.askers, modSeen.gated = nil, nil, nil, nil, nil
 	modSeen.mu.Unlock()
@@ -202,17 +211,36 @@ func create(resource string, body map[string]any) func(Tx) error {
 	return func(tx Tx) error { _, err := tx.Create(resource, body); return err }
 }
 
-// A second WithHandler of one name, a name that is no name, the flow engine's and a Need that names no
-// resource or no write are refused at assembly.
+// Only core's own registration (newConfig, the flow engine's z0_flow) takes a z0_ name: every WithHandler of one is refused, the prefix being
+// z0_ at the start of a name.
+func TestOnlyCoreMayTakeTheZ0Prefix(t *testing.T) {
+	t.Parallel()
+	if !reservedName.MatchString("z0_flow") || reservedName.MatchString("app_z0_x") {
+		t.Error("the reserved prefix is z0_ at the start of a name")
+	}
+	h, _ := WithHandler(Handler{Name: "z0_probe"})
+	if err := (config{marks: []*handlerMark{h.mark}}).handlerFault(nil); err == nil || !strings.Contains(err.Error(), "begins with z0_") {
+		t.Errorf("WithHandler of a z0_ name: handlerFault answered %v", err)
+	}
+	c := newConfig([]Option{func(c *config) { c.decisions.Tables = true }}) // the tables wired: newConfig registers z0_flow
+	if i := slices.IndexFunc(c.marks, func(m *handlerMark) bool { return m.Name == "z0_flow" }); i < 0 {
+		t.Fatal("newConfig registered no z0_flow")
+	}
+	if err := c.handlerFault(nil); err != nil && strings.Contains(err.Error(), "begins with z0_") {
+		t.Errorf("core's own z0_flow is refused: %v", err)
+	}
+}
+
+// A second WithHandler of one name, a name that is no name and a Need that names no resource or no write are refused at assembly (the
+// reserved prefix z0_: TestTheZ0PrefixIsCores).
 func TestAModuleNameIsRefusedWhenItWouldBeAmbiguous(t *testing.T) {
 	t.Parallel()
-	_, o1 := WithHandler(Handler{Name: "z0_mod"})
-	_, o2 := WithHandler(Handler{Name: "z0_mod"})
+	_, o1 := WithHandler(Handler{Name: "app_mod"})
+	_, o2 := WithHandler(Handler{Name: "app_mod"})
 	_, bad := WithHandler(Handler{Name: "Bad Name"})
-	_, flow := WithHandler(Handler{Name: "z0_flow"})
-	_, noRes := WithHandler(Handler{Name: "z0_other", Needs: []Need{{"nothing", OpCreate}}})
-	_, noOp := WithHandler(Handler{Name: "z0_third", Needs: []Need{{"mod_note", OpGet}}})
-	_, h := WithHandler(Handler{Name: "z0_mod", Func: (&sink{}).handle})
+	_, noRes := WithHandler(Handler{Name: "app_other", Needs: []Need{{"nothing", OpCreate}}})
+	_, noOp := WithHandler(Handler{Name: "app_third", Needs: []Need{{"mod_note", OpGet}}})
+	_, h := WithHandler(Handler{Name: "app_mod", Func: (&sink{}).handle})
 	for name, c := range map[string]struct {
 		opts []Option
 		want string
@@ -220,7 +248,6 @@ func TestAModuleNameIsRefusedWhenItWouldBeAmbiguous(t *testing.T) {
 		"twice":   {[]Option{o1, o2}, "given to two handlers"},
 		"handler": {[]Option{o1, h}, "given to two handlers"},
 		"bad":     {[]Option{bad}, "must match"},
-		"flow":    {[]Option{flow}, "flow engine's own"},
 		"no res":  {[]Option{noRes}, "no resource of the app"},
 		"no op":   {[]Option{noOp}, "neither a write operation nor an action"},
 	} {
@@ -234,7 +261,7 @@ func TestAModuleNameIsRefusedWhenItWouldBeAmbiguous(t *testing.T) {
 // A Handler with no Func is a module: its mark is registered (its Needs are checked at start, AsHandler of it acts) and it has no outbox
 // row and no runner.
 func TestAHandlerWithNoFuncHasNoOutbox(t *testing.T) {
-	m, opt := WithHandler(Handler{Name: "z0_mod", Needs: []Need{{"mod_rowed", OpCreate}}})
+	m, opt := WithHandler(Handler{Name: "app_mod", Needs: []Need{{"mod_rowed", OpCreate}}})
 	if c := newConfig([]Option{opt}); len(c.handlers) != 0 || len(c.marks) != 1 {
 		t.Errorf("config has %d handlers and %d marks, want 0 and 1", len(c.handlers), len(c.marks))
 	}
@@ -243,11 +270,11 @@ func TestAHandlerWithNoFuncHasNoOutbox(t *testing.T) {
 		t.Errorf("the handle of a Func-less handler: %v", err)
 	}
 	var n int // the app's own handlers (core's) keep the table; the Func-less one has no row in it
-	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM z0_outbox WHERE handler = 'z0_mod'`).Scan(&n); err != nil || n != 0 {
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM z0_outbox WHERE handler = 'app_mod'`).Scan(&n); err != nil || n != 0 {
 		t.Errorf("z0_outbox holds %d rows for the Func-less handler (%v), want 0", n, err)
 	}
-	_, bare := WithHandler(Handler{Name: "z0_mod", Needs: []Need{{"mod_bare", OpCreate}}})
-	if _, _, err := modNew(t, bare); err == nil || !strings.Contains(err.Error(), `"z0_mod" has no row`) {
+	_, bare := WithHandler(Handler{Name: "app_mod", Needs: []Need{{"mod_bare", OpCreate}}})
+	if _, _, err := modNew(t, bare); err == nil || !strings.Contains(err.Error(), `"app_mod" has no row`) {
 		t.Errorf("a Need with no row: New answered %v, want a refusal at start", err)
 	}
 }
@@ -255,8 +282,8 @@ func TestAHandlerWithNoFuncHasNoOutbox(t *testing.T) {
 // One name is one handler: a Func handler and a Func-less one of one name are refused, in either order.
 func TestOneNameForAFuncAndAFunclessHandlerIsRefused(t *testing.T) {
 	t.Parallel()
-	_, withFunc := WithHandler(Handler{Name: "z0_mod", Func: (&sink{}).handle})
-	_, noFunc := WithHandler(Handler{Name: "z0_mod"})
+	_, withFunc := WithHandler(Handler{Name: "app_mod", Func: (&sink{}).handle})
+	_, noFunc := WithHandler(Handler{Name: "app_mod"})
 	for name, opts := range map[string][]Option{"func first": {withFunc, noFunc}, "func last": {noFunc, withFunc}} {
 		_, err := pgNew(t, []Interface{ModNote{}}, opts...)
 		if err == nil || !strings.Contains(err.Error(), "given to two handlers") {
@@ -275,7 +302,7 @@ func TestAFunclessHandlerWithAnOutboxMemberIsRefused(t *testing.T) {
 		"lease":     {Lease: time.Minute},
 		"attempts":  {Attempts: 3},
 	} {
-		h.Name = "z0_mod"
+		h.Name = "app_mod"
 		_, opt := WithHandler(h)
 		if _, err := pgNew(t, []Interface{ModNote{}}, opt); err == nil || !strings.Contains(err.Error(), "has no Func") {
 			t.Errorf("%s: New answered %v, want a refusal naming the missing Func", name, err)
@@ -285,19 +312,20 @@ func TestAFunclessHandlerWithAnOutboxMemberIsRefused(t *testing.T) {
 
 // AsHandler of a Handler the app did not register (a literal, the zero value) cannot act, whatever its name.
 func TestAsHandlerOfALiteralHandlerIsRefused(t *testing.T) {
-	_, opt := WithHandler(Handler{Name: "z0_mod"})
+	_, opt := WithHandler(Handler{Name: "app_mod"})
 	a, _ := modApp(t, opt)
-	for name, h := range map[string]Handler{"literal": {Name: "z0_mod"}, "zero": {}} {
+	for name, h := range map[string]Handler{"literal": {Name: "app_mod"}, "zero": {}} {
 		if err := Do(a.Context(t.Context()), AsHandler(h), create("mod_rowed", map[string]any{})); err == nil || !strings.Contains(err.Error(), "cannot act here") {
 			t.Errorf("%s handler: %v, want a refusal", name, err)
 		}
 	}
 }
 
-// One name with a Func and a handle has two paths and each keeps its stamps: the api write-back is kind service and its Hook's writes are
-// unmarked; the Do of AsHandler has no kind and its Hook's writes keep the mark. Neither carries an actor.
-func TestAHandlersApiAndItsDoKeepTheirStamps(t *testing.T) {
-	h, opt := WithHandler(Handler{Name: "z0_mod", Func: (&sink{}).handle})
+// A1, A3 (L6 one_authority_two_transports, hook_writes_inherit): one name with a Func and a handle sends ONE request on both transports: the
+// api write-back and the Do of AsHandler are kind unknown with the mark and no actor, and a Hook's writes keep the mark on both (18.4a: the
+// write-back's Hook writes were unmarked before).
+func TestAHandlersApiAndItsDoAreOneRequest(t *testing.T) {
+	h, opt := WithHandler(Handler{Name: "app_mod", Func: (&sink{}).handle})
 	a, pool := modApp(t, opt)
 	ctx := a.Context(t.Context())
 	post := func(resource, body string) int {
@@ -305,7 +333,7 @@ func TestAHandlersApiAndItsDoKeepTheirStamps(t *testing.T) {
 		req.Host = "localhost"
 		req.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
-		handlerAPI(a.h, "z0_mod").ServeHTTP(w, req)
+		handlerAPI(a.h, "app_mod").ServeHTTP(w, req)
 		return w.Code
 	}
 	if err := Do(ctx, AsHandler(h), create("mod_rowed", map[string]any{"body": "do"})); err != nil {
@@ -320,23 +348,23 @@ func TestAHandlersApiAndItsDoKeepTheirStamps(t *testing.T) {
 	if len(asked) != 2 || askers[0] || askers[1] {
 		t.Fatalf("the rule was asked %d times (principals %v), want 2 and none", len(asked), askers)
 	}
-	for i, kind := range []model.Kind{model.KindUnknown, model.KindService} {
-		if r := asked[i]; !r.Internal || r.Handler != "z0_mod" || r.Actor != "" || r.Kind != kind {
-			t.Errorf("request %d (0 the Do, 1 the api) was %+v, want internal, handler z0_mod, no actor, kind %v", i, r, kind)
+	for i := range 2 {
+		if r := asked[i]; r.Handler != "app_mod" || r.Actor != "" || r.Kind != model.KindUnknown {
+			t.Errorf("request %d (0 the Do, 1 the api) was %+v, want internal, handler app_mod, no actor, kind unknown", i, r)
 		}
 	}
 	if err := Do(ctx, AsHandler(h), create("mod_hooked", map[string]any{"body": "gated"})); err != nil {
 		t.Errorf("the Do whose Hook writes a gated line: %v", err)
 	}
-	if code := post("mod_hookeds", `{"body":"gated"}`); code == http.StatusCreated || rowsIn(t, pool, "mod_gateds") != 1 {
-		t.Errorf("the api write whose Hook writes a gated line answered %d with %d lines, want a refusal and the Do's one line", code, rowsIn(t, pool, "mod_gateds"))
+	if code := post("mod_hookeds", `{"body":"gated"}`); code != http.StatusCreated || rowsIn(t, pool, "mod_gateds") != 2 {
+		t.Errorf("the api write whose Hook writes a gated line answered %d with %d lines, want 201 and two lines", code, rowsIn(t, pool, "mod_gateds"))
 	}
 }
 
-// G14 one_name_two_paths: for ONE name with a Func and a handle, a row on the kind service admits the write-back (kind service) and refuses
-// the Do of AsHandler (kind unknown); a row on $request.handler = the name admits both.
-func TestOneNameTwoPathsAKindRowAdmitsTheWriteBackOnly(t *testing.T) {
-	h, opt := WithHandler(Handler{Name: "z0_mod", Func: (&sink{}).handle})
+// A2 (L6 one_name_one_request, replaces G14 one_name_two_paths): for ONE name with a Func and a handle, a row on the kind service refuses
+// both the write-back and the Do of AsHandler (kind unknown on both); a row on $request.handler = the name admits both.
+func TestOneNameOneRequestAKindRowAdmitsNeither(t *testing.T) {
+	h, opt := WithHandler(Handler{Name: "app_mod", Func: (&sink{}).handle})
 	a, _ := modApp(t, opt)
 	ctx := a.Context(t.Context())
 	post := func(resource string) int {
@@ -344,11 +372,11 @@ func TestOneNameTwoPathsAKindRowAdmitsTheWriteBackOnly(t *testing.T) {
 		req.Host = "localhost"
 		req.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
-		handlerAPI(a.h, "z0_mod").ServeHTTP(w, req)
+		handlerAPI(a.h, "app_mod").ServeHTTP(w, req)
 		return w.Code
 	}
-	if code := post("mod_bares"); code != http.StatusCreated {
-		t.Errorf("a kind-service row and the write-back: %d, want 201", code)
+	if code := post("mod_bares"); code != http.StatusForbidden {
+		t.Errorf("a kind-service row and the write-back: %d, want 403", code)
 	}
 	if err := Do(ctx, AsHandler(h), create("mod_bare", map[string]any{"body": "x"})); !errors.Is(err, ErrForbidden) {
 		t.Errorf("a kind-service row and the Do: %v, want ErrForbidden", err)
@@ -369,7 +397,7 @@ func TestAsHandlerIsTheHandlersOwnRequest(t *testing.T) {
 	old := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(old) })
-	m, opt := WithHandler(Handler{Name: "z0_mod"})
+	m, opt := WithHandler(Handler{Name: "app_mod"})
 	a, pool := modApp(t, opt, withHandler(Handler{Name: "rec", Func: (&sink{}).handle}))
 	ctx := a.Context(t.Context())
 	svc := Principal{Actor: "key", Kind: KindService}
@@ -384,12 +412,12 @@ func TestAsHandlerIsTheHandlersOwnRequest(t *testing.T) {
 	modSeen.mu.Lock()
 	asked, askers := modSeen.asked, modSeen.askers
 	modSeen.mu.Unlock()
-	if len(asked) != 1 || !asked[0].Internal || asked[0].Handler != "z0_mod" || asked[0].Actor != "" || asked[0].Kind != model.KindUnknown || askers[0] || asked[0].Outer != nil {
+	if len(asked) != 1 || asked[0].Handler != "app_mod" || asked[0].Actor != "" || asked[0].Kind != model.KindUnknown || askers[0] || asked[0].Outer != nil {
 		t.Errorf("the rule was asked %+v (principal %v)", asked, askers)
 	}
 	var by string
-	if err := pool.QueryRow(t.Context(), `SELECT internal_by FROM z0_outbox WHERE resource = 'mod_rowed' AND handler = 'rec'`).Scan(&by); err != nil || by != "z0_mod" {
-		t.Errorf("the outbox row names %q (%v), want z0_mod", by, err)
+	if err := pool.QueryRow(t.Context(), `SELECT internal_by FROM z0_outbox WHERE resource = 'mod_rowed' AND handler = 'rec'`).Scan(&by); err != nil || by != "app_mod" {
+		t.Errorf("the outbox row names %q (%v), want app_mod", by, err)
 	}
 
 	if err := Do(ctx, As(svc), create("mod_rowed", map[string]any{})); !errors.Is(err, ErrForbidden) {
@@ -406,7 +434,7 @@ func TestAsHandlerIsTheHandlersOwnRequest(t *testing.T) {
 	if !errors.Is(err, ErrForbidden) || errors.Is(err, ErrUndetermined) {
 		t.Errorf("a deny row for the module: %v, want ErrForbidden only", err)
 	}
-	for _, want := range []string{"module=z0_mod resource=mod_bare op=create", "module=z0_mod resource=mod_deny op=create"} {
+	for _, want := range []string{"module=app_mod resource=mod_bare op=create", "module=app_mod resource=mod_deny op=create"} {
 		if !strings.Contains(logs.String(), want) {
 			t.Errorf("no log line with %q in %s", want, logs.String())
 		}
@@ -415,7 +443,7 @@ func TestAsHandlerIsTheHandlersOwnRequest(t *testing.T) {
 		t.Errorf("a write the rows admit was logged as refused: %s", logs.String())
 	}
 
-	other, _ := WithHandler(Handler{Name: "z0_mod"}) // a handle whose option the app never got
+	other, _ := WithHandler(Handler{Name: "app_mod"}) // a handle whose option the app never got
 	for name, auth := range map[string]Authority{"zero": AsHandler(Handler{}), "not issued": AsHandler(other)} {
 		if err := Do(ctx, auth, create("mod_rowed", map[string]any{})); err == nil || !strings.Contains(err.Error(), "cannot act here") {
 			t.Errorf("%s handle: %v, want a refusal", name, err)
@@ -430,7 +458,7 @@ func TestAModuleThatMayNotReadARecordGetsNotFoundAndALogLine(t *testing.T) {
 	old := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(old) })
-	m, opt := WithHandler(Handler{Name: "z0_mod"})
+	m, opt := WithHandler(Handler{Name: "app_mod"})
 	a, _ := modApp(t, opt)
 	ctx := a.Context(t.Context())
 	var id string
@@ -451,14 +479,14 @@ func TestAModuleThatMayNotReadARecordGetsNotFoundAndALogLine(t *testing.T) {
 	if err := Do(ctx, AsHandler(m), update); !errors.Is(err, ErrNotFound) || errors.Is(err, ErrForbidden) {
 		t.Errorf("the module with no row: %v, want ErrNotFound only", err)
 	}
-	if want := "module=z0_mod resource=mod_bare op=update"; !strings.Contains(logs.String(), want) {
+	if want := "module=app_mod resource=mod_bare op=update"; !strings.Contains(logs.String(), want) {
 		t.Errorf("no log line with %q in %s", want, logs.String())
 	}
 }
 
-// A row on $request.internal alone admits a handler's write-back and the module, not a person.
+// A row on $request.handler alone admits a handler's write-back and the module, not a person.
 func TestARowOnInternalAdmitsTheHandlerAndTheModule(t *testing.T) {
-	m, opt := WithHandler(Handler{Name: "z0_mod"})
+	m, opt := WithHandler(Handler{Name: "app_mod"})
 	a, _ := modApp(t, opt)
 	ctx := a.Context(t.Context())
 	if err := Do(ctx, AsHandler(m), create("mod_internal", map[string]any{})); err != nil {
@@ -467,7 +495,7 @@ func TestARowOnInternalAdmitsTheHandlerAndTheModule(t *testing.T) {
 	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/mod_internals", strings.NewReader(`{"body":"h"}`))
 	req.Host = "localhost"
 	req.Header.Set("Content-Type", "application/json")
-	if w := httptest.NewRecorder(); func() int { handlerAPI(a.h, "other").ServeHTTP(w, req); return w.Code }() != http.StatusCreated {
+	if w := httptest.NewRecorder(); func() int { handlerAPI(a.h, "app_mod").ServeHTTP(w, req); return w.Code }() != http.StatusCreated {
 		t.Errorf("the handler's write-back was refused")
 	}
 	if err := Do(ctx, As(ann), create("mod_internal", map[string]any{})); !errors.Is(err, ErrForbidden) {
@@ -530,7 +558,7 @@ func TestTheHookOfADeleteWritesThroughItsWriter(t *testing.T) {
 	lines := modSeen.lines
 	modSeen.mu.Unlock()
 	if len(lines) != 1 || lines[0].Op != OpDelete || lines[0].Actor != "ann" || lines[0].Outer == nil || lines[0].Outer.Resource != "mod_box" ||
-		lines[0].Outer.Op != OpDelete || lines[0].Outer.New != nil || lines[0].Internal {
+		lines[0].Outer.Op != OpDelete || lines[0].Outer.New != nil || lines[0].Handler != "" {
 		t.Errorf("the line's delete was judged as %+v", lines)
 	}
 	err := Do(ctx, As(ann), func(tx Tx) error { _, err := tx.Delete("mod_box", doomed["id"].(string)); return err })
@@ -542,13 +570,13 @@ func TestTheHookOfADeleteWritesThroughItsWriter(t *testing.T) {
 // The start: it refuses naming each row the app has not written for a module (no row, a deny row), not one that is there; WithStart runs after
 // it with the app's context, so it may Do as the module, and its error stops New.
 func TestTheStartChecksTheRowsOfAModuleThenRunsWithStart(t *testing.T) {
-	_, opt := WithHandler(Handler{Name: "z0_mod", Needs: []Need{{"mod_bare", OpCreate}, {"mod_deny", OpCreate}, {"mod_rowed", OpCreate}}})
+	_, opt := WithHandler(Handler{Name: "app_mod", Needs: []Need{{"mod_bare", OpCreate}, {"mod_deny", OpCreate}, {"mod_rowed", OpCreate}}})
 	started := false
 	_, _, err := modNew(t, opt, WithStart(func(context.Context) error { started = true; return nil }))
 	if err == nil || started {
 		t.Fatalf("New answered %v, WithStart ran %v: want a refusal and no start", err, started)
 	}
-	for _, want := range []string{`"z0_mod" has no row`, "mod_bare", `"z0_mod" is denied`, "mod_deny"} {
+	for _, want := range []string{`"app_mod" has no row`, "mod_bare", `"app_mod" is denied`, "mod_deny"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the refusal %q lacks %q", err, want)
 		}
@@ -557,7 +585,7 @@ func TestTheStartChecksTheRowsOfAModuleThenRunsWithStart(t *testing.T) {
 		t.Errorf("the refusal names the resource whose row is there: %v", err)
 	}
 
-	m, opt := WithHandler(Handler{Name: "z0_mod", Needs: []Need{{"mod_rowed", OpCreate}, {"mod_rowed", OpPatch}, {"mod_rowed", OpDelete}}})
+	m, opt := WithHandler(Handler{Name: "app_mod", Needs: []Need{{"mod_rowed", OpCreate}, {"mod_rowed", OpPatch}, {"mod_rowed", OpDelete}}})
 	a, pool, err := modNew(t, opt, WithStart(func(ctx context.Context) error {
 		return Do(ctx, AsHandler(m), create("mod_rowed", map[string]any{"body": "start"}))
 	}))
@@ -617,8 +645,8 @@ func TestAVersionTheDoActivatedDecidesItsLaterWrites(t *testing.T) {
 
 // A Hook's Writer write inside an AsHandler Do keeps the module's mark: the rows the app wrote for the module, per resource and op, judge it, with
 // Outer. A person's Do, a handler's api write and a resource the module has no row for do not get it, and the refusal fails the Do loudly.
-func TestTheWritesAHookAsksInAModulesDoAreTheModulesOwn(t *testing.T) {
-	m, opt := WithHandler(Handler{Name: "z0_mod"})
+func TestTheWritesAHookAsksInAModulesDoOrApiAreTheModulesOwn(t *testing.T) {
+	m, opt := WithHandler(Handler{Name: "app_mod"})
 	a, pool := modApp(t, opt)
 	ctx := a.Context(t.Context())
 
@@ -628,7 +656,7 @@ func TestTheWritesAHookAsksInAModulesDoAreTheModulesOwn(t *testing.T) {
 	modSeen.mu.Lock()
 	gated := modSeen.gated
 	modSeen.mu.Unlock()
-	if len(gated) != 1 || !gated[0].Internal || gated[0].Handler != "z0_mod" || gated[0].Actor != "" || gated[0].Outer == nil || gated[0].Outer.Resource != "mod_hooked" {
+	if len(gated) != 1 || gated[0].Handler != "app_mod" || gated[0].Actor != "" || gated[0].Outer == nil || gated[0].Outer.Resource != "mod_hooked" {
 		t.Errorf("the line was judged as %+v, want the module's request with the note as Outer", gated)
 	}
 	if n := rowsIn(t, pool, "mod_gateds"); n != 1 {
@@ -646,14 +674,14 @@ func TestTheWritesAHookAsksInAModulesDoAreTheModulesOwn(t *testing.T) {
 		t.Errorf("a person's note whose Hook writes a gated line: %v (%d lines), want ErrForbidden and the one line", err, rowsIn(t, pool, "mod_gateds"))
 	}
 
-	// a handler's api write is marked, but the writes its Hook asks for are judged unmarked, as before
+	// A3: a handler's api write is the module's own request, as its Do is: the writes its Hook asks for keep the mark (18.4a; they were unmarked)
 	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/mod_hookeds", strings.NewReader(`{"body":"gated"}`))
 	req.Host = "localhost"
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
-	handlerAPI(a.h, "z0_mod").ServeHTTP(w, req)
-	if w.Code == http.StatusCreated || rowsIn(t, pool, "mod_gateds") != 1 {
-		t.Errorf("a handler's api write named like the module: %d with %d lines, want a refusal and the one line", w.Code, rowsIn(t, pool, "mod_gateds"))
+	handlerAPI(a.h, "app_mod").ServeHTTP(w, req)
+	if w.Code != http.StatusCreated || rowsIn(t, pool, "mod_gateds") != 2 {
+		t.Errorf("a handler's api write named like the module: %d with %d lines, want 201 and two lines", w.Code, rowsIn(t, pool, "mod_gateds"))
 	}
 }
 
@@ -708,7 +736,7 @@ func TestAllowedInADoReadsTheDosOwnTransaction(t *testing.T) {
 // AsHandler from the context of a request (RevokeGrant's documented ctx): the person's token, actor, claims and scope check do not ride on the
 // module's request. A scope-checked token that does not name the resource would refuse the module's write, and a rule would see a Principal.
 func TestAsHandlerFromARequestsContextCarriesNoPrincipalAndNoScopeCheck(t *testing.T) {
-	m, opt := WithHandler(Handler{Name: "z0_mod"})
+	m, opt := WithHandler(Handler{Name: "app_mod"})
 	a, _ := modApp(t, opt)
 	pctx := authConfig{}.into(a.Context(t.Context()), Principal{Actor: "ann", Kind: KindPerson, Scopes: []string{"nothing:read"}, CheckScopes: true})
 	if _, ok := PrincipalFrom(pctx); !ok {
@@ -725,10 +753,10 @@ func TestAsHandlerFromARequestsContextCarriesNoPrincipalAndNoScopeCheck(t *testi
 }
 
 // As(p) from a context a handler marked (a handler's api call that reaches a module's code): p's write is p's own, never the handler's or a
-// module's. A row on $request.internal alone would admit it as the module if As kept the mark.
+// module's. A row on $request.handler alone would admit it as the module if As kept the mark.
 func TestAsClearsAMarkTheContextCarries(t *testing.T) {
 	a, _ := modApp(t)
-	marked := model.WithInternal(a.Context(t.Context()), "z0_mod")
+	marked := model.WithActor(a.Context(t.Context()), model.Actor{Handler: "app_mod"})
 	if err := Do(marked, As(ann), create("mod_internal", map[string]any{})); !errors.Is(err, ErrForbidden) {
 		t.Errorf("a person's write from a marked context: %v, want ErrForbidden", err)
 	}

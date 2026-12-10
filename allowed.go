@@ -6,6 +6,7 @@ package z0
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"strings"
 	"unicode/utf8"
@@ -37,7 +38,7 @@ var ErrUndetermined = model.ErrUndetermined
 // unknown), Scopes, Audience and Claims are p's ([PrincipalFrom] in a rule), the check of scopes is p's CheckScopes, and At and ID are req's
 // when set, else those of the context (the instant and the id of the request a Hook is running in, else the time of the question and none);
 // the chain of writes of that request is not inherited: the rule meets no Outer, as p's own request would not have one.
-// The audience of p is not checked, as with [WithPrincipal]: the question never left the process, so there is no token of another service
+// The audience of p is not checked, as with [As]: the question never left the process, so there is no token of another service
 // to refuse; the caller vouches for p. Resource, Op, Action, Old, New and Writers say what is asked, in the
 // shape a real request of that operation has: a get, a delete and a restore name the stored record (Old), an update and a patch carry Old
 // and New, a create New only, a list neither; any other shape, and an Outer, are refused. A deleted record is asked about by a restore and
@@ -47,13 +48,21 @@ var ErrUndetermined = model.ErrUndetermined
 // the answer is never yes by default: the errors are an error that matches [ErrForbidden] (the rules say no, or the question cannot be asked
 // as a real request), the database's error (the transaction may be run again by the Store) and the error of a Hook's context that has
 // returned; only nil is a yes, and the caller treats every other error as "not allowed", ErrForbidden being the only one that says the rules refused ([ErrUndetermined] says, besides, that no row decided: a deny row's refusal does not match it). The rule meets p in a context made for the question: marked, so that no request, handler api or
-// mcp command runs from it as p, and with no Reader and no Writer of a hook. A refusal holds no rule text and no row. Inside a [Hook] it reads through the transaction of the
+// mcp command runs from it as p, and with no Reader and no Writer of a hook; req's Internal and Handler are dropped, so the question is
+// never a handler's own. A refusal holds no rule text and no row. Inside a [Hook] it reads through the transaction of the
 // write (a rule's Exists sees the rows the write sees) and writes nothing; anywhere else it reads in a snapshot of its own.
 //
 //	if err := z0.Allowed(ctx, z0.Request{Resource: "order", Op: z0.OpCreate, New: rec}, who); err != nil {
 //		return err // who may not create it
 //	}
 func Allowed(ctx context.Context, req Request, p Principal) error {
+	req.Handler = "" // a caller's question is never marked: only z0's own (allowedAs) carries the mark of the write it asks for
+	return allowedAs(ctx, req, p)
+}
+
+// allowedAs is Allowed with req's handler mark kept: the create question of a version life (versionlife.MayCreate), whose req is the
+// engine's own Request of a write, so a handler's create is asked with its mark, as its write is judged (D209).
+func allowedAs(ctx context.Context, req Request, p Principal) error {
 	ask := model.AskerFrom(ctx)
 	qctx, ok := questionAs(ctx, p)
 	if ask == nil || !ok {
@@ -73,7 +82,22 @@ func questionAs(ctx context.Context, p Principal) (context.Context, bool) {
 	if !ok {
 		return nil, false
 	}
-	return model.WithStepQueue(model.WithHookWriter(model.WithReader(model.WithQuestion(ctx), nil), nil), nil), true
+	return markQuestion(ctx), true
+}
+
+// markQuestion is ctx as a rule meets it in a question: marked, with no Reader and no Writer of a hook.
+func markQuestion(ctx context.Context) context.Context {
+	return model.WithStepQueue(model.WithHookWriter(model.WithReader(model.WithQuestion(ctx), nil), nil), nil)
+}
+
+// allowedOwn is allowedAs for the write's own authority: the question is asked in ctx's Actor as it is, so it carries what the write
+// carries (an AsHandler write has the handler's mark and no id, and is no visitor), never an Actor rebuilt from a Principal.
+func allowedOwn(ctx context.Context, req Request) error {
+	ask := model.AskerFrom(ctx)
+	if ask == nil || model.IsQuestion(ctx) {
+		return &model.Refusal{Resource: req.Resource}
+	}
+	return ask(markQuestion(ctx), req)
 }
 
 // asPrincipal is ctx as the API builds it for a request of p (actor, via, kind, scopes, token): what a question and [As] share. A visitor
@@ -86,9 +110,22 @@ func asPrincipal(ctx context.Context, p Principal) (context.Context, bool) {
 		return nil, false
 	}
 	if visitor {
-		return model.WithActor(ctx, model.Actor{Anonymous: true}), true
+		return model.WithActor(ctx, model.Actor{Anonymous: true, Handler: model.InternalFrom(ctx)}), true
 	}
 	return authConfig{}.into(ctx, p), true
+}
+
+// withoutLogin is p without the claims only a verifier may set: token_kind, auth_time and amr (the login of a person, $actor.direct and the
+// age of the login). A module's code names a Principal, so it cannot say "this is a login". The map stays non-nil when p had one, or a
+// Principal with only a token_kind and no actor would turn into a visitor.
+func withoutLogin(p Principal) Principal {
+	if p.Claims != nil {
+		p.Claims = maps.Clone(p.Claims)
+		delete(p.Claims, "token_kind")
+		delete(p.Claims, "auth_time")
+		delete(p.Claims, "amr")
+	}
+	return p
 }
 
 // WriteInsufficientScope answers r when err, an error of [Allowed], refuses for scopes the token lacks: the 403 insufficient_scope the

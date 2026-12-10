@@ -391,7 +391,7 @@ func (m *Module) revokeToken(ctx context.Context, token, clientID string) (ended
 	return ended, err
 }
 
-// revokeKey deletes the key a holder presents (RFC 7009), as the module (z0.Do: the Hook, the app's row for $request.handler = z0_identity, the
+// revokeKey deletes the key a holder presents (RFC 7009), as the module (z0.Do: the Hook, the app's row for $request.handler = identity, the
 // outbox row), and says whether it was live. A key that is deleted already changes nothing; a client's request for a key is errNotTheirs. A row of
 // the app that refuses the delete is an error, and the key stays live.
 func (m *Module) revokeKey(ctx context.Context, token, clientID string) (ended bool, err error) {
@@ -524,7 +524,7 @@ const (
 // pruneClients; the rows stay, soft-deleted), pruneBatch rows a statement with a short pause after a full one, and returns how many. It never deletes a live token: a token is live until its
 // expires_at, a refresh token that was used stays until then so that its reuse is still seen, and a revoked token stays until its own
 // expiry. Call it now and then (a cron, a timer): nothing runs it for you. A provider's registered clients go through the engine, as the module
-// (z0.Do, one outbox row each, the app's row for $request.handler = z0_identity): its ctx is the app's ([z0.App.Context]), and a row of the app that
+// (z0.Do, one outbox row each, the app's row for $request.handler = identity): its ctx is the app's ([z0.App.Context]), and a row of the app that
 // refuses the delete makes Prune return the error with the clients left.
 func (m *Module) Prune(ctx context.Context) (int64, error) {
 	var total int64
@@ -576,7 +576,7 @@ func (m *Module) Prune(ctx context.Context) (int64, error) {
 const keysToPrune = `(expires_at < now() OR EXISTS (SELECT 1 FROM users u WHERE u.id = api_keys.actor::uuid AND u.credentials_changed_at >= api_keys.created_at))`
 
 // pruneKeys deletes, as the module (z0.Do, keysPerDo a Do with the pause of the other statements after a full one, the Hook, the app's row for
-// $request.handler = z0_identity, one outbox row each), the keys that have expired and the keys a credential change left (made before the
+// $request.handler = identity, one outbox row each), the keys that have expired and the keys a credential change left (made before the
 // owner's credentials_changed_at), and returns how many. The delete is a soft delete, as any delete of the engine. A row that refuses it is an
 // error and the keys stay. It needs a ctx that is one of an app ([z0.App.Context]) only when such a key exists.
 func (m *Module) pruneKeys(ctx context.Context) (int64, error) {
@@ -607,7 +607,7 @@ func (m *Module) pruneKeys(ctx context.Context) (int64, error) {
 // pruneClientsBatch is how many clients one Do of pruneClients deletes: z0 caps the writes of one Do (a thousand, the writes of the Hooks included).
 const pruneClientsBatch = 500
 
-// pruneClients deletes, as the module (z0.AsHandler: the Hook, the row of the app for $request.handler = z0_identity, the outbox row of each delete),
+// pruneClients deletes, as the module (z0.AsHandler: the Hook, the row of the app for $request.handler = identity, the outbox row of each delete),
 // the registered clients nobody holds a consent for, after the time the setting gives, pruneClientsBatch a Do with the pause of the other
 // statements after a full one, and returns how many. The delete is a soft delete, as any delete of the engine (the row stays as the record of who the
 // client was) and the trigger revokes what tokens are left. A refusal of the rows is an error, logged by z0, and the clients stay. A provider's Prune

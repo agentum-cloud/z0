@@ -166,6 +166,9 @@ func TestTimeoutIsIncidentNoSend(t *testing.T) {
 		if w.waitStatus(run) != fl.WaitTimeout || st["approval"]["status"] != fl.StepFailed || codeOf(st["approval"]) != fl.IncidentWaitTimeout || st["mk"] != nil {
 			t.Errorf("the wait %v, the steps %v", w.waits(run), st)
 		}
+		if r := w.run(run); r["why"] != fl.IncidentWaitTimeout || r["node"] != "approval" { // 18.38: the run says why
+			t.Errorf("the run says %v at %v", r["why"], r["node"])
+		}
 		if n := len(w.refunds()); n != 1 {
 			t.Errorf("%d refunds", n)
 		}
