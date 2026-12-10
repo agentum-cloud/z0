@@ -572,7 +572,7 @@ func TestAllowedRefusesWhatNoRealRequestIs(t *testing.T) {
 		// a caller's mark is dropped, not refused (18.4a, design Q4): the plain create is asked (TestAllowedDropsACallersMarkAndZ0sOwnQuestionKeepsIt)
 		"an internal mark": {Request{Resource: "verdict", Op: OpCreate, New: rec, Internal: true}, true},
 		"a handler name":   {Request{Resource: "verdict", Op: OpCreate, New: rec, Handler: "h"}, true},
-		"an unknown op":            {Request{Resource: "verdict", Op: "frob", Old: rec, New: rec}, false},
+		"an unknown op":    {Request{Resource: "verdict", Op: "frob", Old: rec, New: rec}, false},
 	} {
 		if err := Allowed(ctx, c.req, p); (err == nil) != c.ok {
 			t.Errorf("%s: %v, want ok=%v", name, err, c.ok)
