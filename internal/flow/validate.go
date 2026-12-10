@@ -571,9 +571,8 @@ func (v *checker) body(at string, x any, op operation) {
 			v.fail(p, "secret_field", "a flow never holds a secret")
 		case f.ServerSet(), f.Given() && op.Body == model.BodyCreate: // what a run refuses for every value; an update or a patch may repeat the stored value of a Generated, HookSet or Immutable field, which only the run can compare
 			v.fail(p, model.CodeGenerated, "no body writes "+k+": the database, the module or z0 gives it")
-		case f.Strict && op.Move == nil:
-			v.fail(p, "strict_field", "only an action changes it")
-		default:
+		default: // a Strict field too: a create may name its Default, a patch or a replace its stored value or an action's edge (StrictFault), which only the run can compare
+
 			v.value(p, b[k], op.resource, k)
 		}
 	}

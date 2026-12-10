@@ -49,12 +49,20 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 		omit = append(omit, codeHookRefused)
 	}
 	fieldCodes := model.FieldCodes
-	for code, has := range map[string]func(model.Field) bool{
-		model.CodeImmutable: func(f model.Field) bool { return f.Immutable },
-		model.CodeGenerated: func(f model.Field) bool { return f.Given() }, // a Digest resource's created_at answers it too, and it has a Digest field
-		model.CodeTooDeep:   func(f model.Field) bool { return f.Type == model.JSON },
+	for code, has := range map[string]func(model.Resource, model.Field) bool{
+		model.CodeImmutable: func(r model.Resource, f model.Field) bool { // an Immutable field, or the Input of an action r.Only gives (onlyFault)
+			return f.Immutable || slices.ContainsFunc(r.Moves, func(m model.Move) bool {
+				_, only := r.Only[m.Name]
+				_, patch := r.Only[string(model.OpPatch)]
+				return (only || patch) && slices.Contains(m.Input, f.Name)
+			})
+		},
+		model.CodeGenerated: func(_ model.Resource, f model.Field) bool { return f.Given() }, // a Digest resource's created_at answers it too, and it has a Digest field
+		model.CodeTooDeep:   func(_ model.Resource, f model.Field) bool { return f.Type == model.JSON },
 	} {
-		if !slices.ContainsFunc(rs, func(r model.Resource) bool { return slices.ContainsFunc(r.Fields, has) }) {
+		if !slices.ContainsFunc(rs, func(r model.Resource) bool {
+			return slices.ContainsFunc(r.Fields, func(f model.Field) bool { return has(r, f) })
+		}) {
 			fieldCodes = slices.DeleteFunc(slices.Clone(fieldCodes), func(c string) bool { return c == code })
 		}
 	}

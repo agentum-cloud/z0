@@ -36,6 +36,27 @@ func TestOpenAPIListsGeneratedForADigestOrHint(t *testing.T) {
 	}
 }
 
+// Go-must (18.27a F7): the OpenAPI lists the code immutable for a service whose only such field is the Input of an action r.Only gives (a
+// body of another handler naming it answers immutable), and not for one whose action is no Only.
+func TestOpenAPIListsImmutableForAnOnlyInput(t *testing.T) {
+	r := model.Resource{Name: "note", Plural: "notes", Fields: []model.Field{{Name: "text", Type: model.String}, {Name: "memo", Type: model.String}},
+		Moves: []model.Move{{Name: "remark", Input: []string{"memo"}}}}
+	only := r
+	only.Only = map[string]string{"remark": "h"}
+	for name, c := range map[string]struct {
+		r    model.Resource
+		want bool
+	}{"an action of no handler": {r, false}, "an Only action's Input": {only, true}} {
+		got, err := OpenAPI(model.Link([]model.Resource{c.r}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if has := bytes.Contains(got, []byte(`"immutable"`)); has != c.want {
+			t.Errorf("%s: the document lists immutable: %v, want %v", name, has, c.want)
+		}
+	}
+}
+
 // Go-must: the OpenAPI of a resource with a Digest field names the value in the answers that carry it and in no other schema: the record,
 // the create body and the patch body hold no member for it; the 201 of the create and the 200 of the activate answer a schema that adds it,
 // read-only, and say the answer is not cached.
