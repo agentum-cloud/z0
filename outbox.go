@@ -94,8 +94,10 @@ type Handler struct {
 	// Hook's write inside their Do, the handler's write-back) is refused with [ErrForbidden] before any row is asked, so no row and no
 	// activation can open it (Experimental). An entry names a resource of the app and a write operation or an action of it; one entry has
 	// one owner. A PUT and a PATCH both modify the record, so {Resource, OpPatch} and {Resource, OpUpdate} are one claim that covers both.
-	// Every action is a patch to the engine, so that claim covers each action of the resource too, and it may not be claimed by one handler
-	// while another claims an action of the resource. List the entry in Needs as well, for the start check of its row.
+	// Every action and every read-only operation is a patch to the engine, so that claim takes each action and each read-only operation of
+	// the resource too, and it may not be claimed by one handler while another claims one of them. Two writes of the engine's own pass by
+	// no claim, since no request makes them: the purge of the pending records of a Digest resource that were never activated, and
+	// StampRedacted. List the entry in Needs as well, for the start check of its row.
 	Only []Need
 
 	mark *handlerMark // the registration, set in the Handler [WithHandler] returns: what AsHandler accepts
