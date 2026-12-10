@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -276,40 +275,6 @@ func TestDeleteAndRestoreCarryNoApproval(t *testing.T) {
 	}
 	if c := g.confirm("bob", id, "9"); c != 403 {
 		t.Errorf("confirm after a delete and a restore: %d", c)
-	}
-}
-
-// The operator's force of a key is outside the rows (docs/settings.md), and it does not carry an approval over: it bumps the version and
-// clears the proposal, so what was approved before it applies nothing, and the next proposal needs approvals of its own version.
-func TestForceCarriesNoApprovalOver(t *testing.T) {
-	g := newRig(t)
-	_, m := g.propose("alice", "shop.api.page", "30")
-	id := m["id"].(string)
-	g.mustApprove("bob", id)
-	const logged = `SELECT count(*)::text FROM z0_operator_log WHERE reason = 'test'`
-	before := g.scalar(logged)
-	cmd := exec.Command(os.Args[0], "settings", "force", "-reason", "test", "shop.api.page", "70")
-	cmd.Env = append(os.Environ(), "SETTINGS_APP=1", "DATABASE_URL="+g.dsn) // the child's own environment, not the test's
-	var out bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &out
-	if err := cmd.Run(); err != nil {
-		t.Fatalf("force: %v %s", err, out.String())
-	}
-	if p, v := g.state(id); p != "none" || v != "70" {
-		t.Fatalf("after the force: %s %q", p, v)
-	}
-	b, _ := strconv.Atoi(before)
-	if n := g.scalar(logged); n != strconv.Itoa(b+1) {
-		t.Errorf("the force leaves one operator log row with its reason: %s rows after %s", n, before)
-	}
-	if c := g.confirm("bob", id, "30"); c != 200 || g.value(id) != "70" { // nothing pending: the row stays as it is
-		t.Errorf("a confirm of what was approved before the force: %d, value %q", c, g.value(id))
-	}
-	if c := g.patch("alice", id, `{"proposal":"set","proposed_value":"40"}`); c != 200 {
-		t.Fatalf("propose again: %d", c)
-	}
-	if c := g.confirm("bob", id, "40"); c != 403 {
-		t.Errorf("confirm of a proposal made after the force, on the approval made before it: %d", c)
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -34,7 +35,7 @@ import (
 // two variables in conflict).
 //
 // The commands are serve (the default; it answers until SIGINT or SIGTERM), ddl, mcp (MCP on stdin and stdout against
-// the same service, with the same environment), migrate diff NAME, migrate down NAME, migrate lint, migrate check, migrate hash, settings force KEY VALUE, policy force-activate VERSION and init --owner OWNER
+// the same service, with the same environment), migrate diff NAME, migrate down NAME, migrate lint, migrate check, migrate hash and init --owner OWNER
 // (the first decision tables for OWNER, an id or what [WithOwnerLookup] turns into one, before anyone has a table in force).
 //
 // The environment says where the records are kept: DATABASE_URL is a PostgreSQL whose tables the team made from the
@@ -60,12 +61,6 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 	}
 	if cmd == "migrate" {
 		return migrateCommand(ctx, rest, getenv, stdout, stderr, schemas, newConfig(opts))
-	}
-	if cmd == "settings" {
-		return settingsCommand(ctx, rest, getenv, stdin, stdout, stderr, schemas, newConfig(opts))
-	}
-	if cmd == "policy" {
-		return policyCommand(ctx, rest, getenv, stdout, stderr, schemas, newConfig(opts))
 	}
 	if cmd == "init" {
 		return initCommand(ctx, rest, getenv, stdout, stderr, schemas, newConfig(opts))
@@ -275,8 +270,6 @@ var commands = []struct{ use, does string }{
 	{"migrate lint", "analyze the migrations"},
 	{"migrate check", "fail when the migrations do not reach the declarations"},
 	{"migrate hash", "write atlas.sum for the migration files, after one was added by hand"},
-	{"settings force KEY VALUE", "set one setting as the operator, audited (-reason TEXT is required; VALUE - reads stdin)"},
-	{"policy force-activate VERSION", "put a checked or retired policy version in force as the operator, audited (-reason TEXT is required)"},
 	{"init --owner OWNER", "put the first decision tables in force for the owner, an email address or an id, audited; refused when one is in force"},
 }
 
@@ -484,16 +477,24 @@ func initCommand(ctx context.Context, args []string, getenv func(string) string,
 			return fail(1, err)
 		}
 	}
-	var digest string
-	if err := store.Do(wctx, func(tx model.Tx) (err error) { digest, err = c.judge.Init(wctx, tx, id); return err }); err != nil {
+	if err := store.Do(wctx, func(tx model.Tx) error { return c.judge.Init(wctx, tx, id) }); err != nil {
 		return fail(1, err)
 	}
 	made := ""
 	if created {
 		made = " (created)"
 	}
-	_, _ = fmt.Fprintf(stdout, "z0: init: owner: %s%s, the first decision tables are in force (now %s), logged in %s\n", id, made, short(digest), databaseOf(getenv("DATABASE_URL")))
+	_, _ = fmt.Fprintf(stdout, "z0: init: owner: %s%s, the first decision tables are in force, in %s\n", id, made, databaseOf(getenv("DATABASE_URL")))
 	return 0
+}
+
+// databaseOf names the database of a URL as host:port/name, so the operator sees which one was changed; never the user or the password.
+func databaseOf(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return "a database (its address is not a URL)"
+	}
+	return "db " + u.Host + "/" + strings.TrimPrefix(u.Path, "/")
 }
 
 // mcpCommand serves MCP on stdin and stdout against the service serve would run: the same store, the same check at start, and logs on stderr only.

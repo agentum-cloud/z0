@@ -69,9 +69,6 @@ func TestInitOwnerSub(t *testing.T) {
 	if n := countOf(t, u, `SELECT count(*) FROM decisions WHERE resource = 'session'`); n != 0 {
 		t.Errorf("a table of session: %d", n)
 	}
-	if n := logCount(t, u); n != 1 {
-		t.Errorf("operator log rows: %d, want 1", n)
-	}
 }
 
 // A lookup that makes the user says so: the answer carries the id it made, which is the owner.
@@ -101,8 +98,8 @@ func TestInitOwnerVerifiedOnly(t *testing.T) {
 	if code != 1 || out != "" || !strings.Contains(errs, "not verified") {
 		t.Fatalf("init: %d %q %q", code, out, errs)
 	}
-	if n := countOf(t, u, `SELECT count(*) FROM decisions`); n != 0 || logCount(t, u) != 0 {
-		t.Errorf("written: %d decisions, %d log rows", n, logCount(t, u))
+	if n := countOf(t, u, `SELECT count(*) FROM decisions`); n != 0 {
+		t.Errorf("written: %d decisions", n)
 	}
 }
 
@@ -118,8 +115,8 @@ func TestInitTwiceRefused(t *testing.T) {
 	if code != 1 || out != "" || asked || !strings.Contains(errs, "in force") {
 		t.Fatalf("second init: %d %q %q, lookup asked %v", code, out, errs, asked)
 	}
-	if n := countOf(t, u, `SELECT count(*) FROM decision_versions`); n != 9 || logCount(t, u) != 1 {
-		t.Errorf("versions %d (want 9), log rows %d (want 1)", n, logCount(t, u))
+	if n := countOf(t, u, `SELECT count(*) FROM decision_versions`); n != 9 {
+		t.Errorf("versions %d (want 9)", n)
 	}
 }
 
@@ -137,9 +134,6 @@ func TestInitRefusedWhenAnyOfTheThreeHasATable(t *testing.T) {
 	var o, e syncBuffer
 	if code := run(context.Background(), []string{"init", "--owner", "ann"}, envOf("DATABASE_URL", u), nil, &o, &e, initSchemas, seed); code != 1 || !strings.Contains(e.String(), "decision_approval") {
 		t.Fatalf("init: %d %q %q", code, o.String(), e.String())
-	}
-	if n := logCount(t, u); n != 1 { // the start's
-		t.Errorf("operator log rows: %d, want the start's one", n)
 	}
 }
 
@@ -185,7 +179,29 @@ func TestInitRefusesAWrongSetup(t *testing.T) {
 			t.Errorf("%s: exit %d, want 2 (%q)", name, code, e.String())
 		}
 	}
-	if n := countOf(t, u, `SELECT count(*) FROM decisions`); n != 0 || logCount(t, u) != 0 {
-		t.Errorf("written: %d decisions, %d log rows", n, logCount(t, u))
+	if n := countOf(t, u, `SELECT count(*) FROM decisions`); n != 0 {
+		t.Errorf("written: %d decisions", n)
 	}
+}
+
+// databaseOf names host:port/name and never the user or the password.
+func TestTheDatabaseOfTheInitLineHasNoPassword(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]string{
+		"postgres://admin:s3cret@db.example:5432/shop?sslmode=disable": "db db.example:5432/shop",
+		"postgresql://admin:s3cret@10.0.0.5/shop":                      "db 10.0.0.5/shop",
+		"host=db user=admin password=s3cret dbname=shop":               "a database (its address is not a URL)",
+	} {
+		if got := databaseOf(in); got != want || strings.Contains(got, "s3cret") || strings.Contains(got, "admin") {
+			t.Errorf("databaseOf(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// do2 is do with options.
+func do2(t *testing.T, getenv func(string) string, schemas []Interface, opts []Option, args ...string) (code int, stdout, stderr string) {
+	t.Helper()
+	var o, e syncBuffer
+	code = run(context.Background(), args, getenv, nil, &o, &e, schemas, append(allowAllSeed(schemas), opts...)...)
+	return code, o.String(), e.String()
 }

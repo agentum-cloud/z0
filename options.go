@@ -86,15 +86,15 @@ func closedNote(names string, stderr io.Writer) {
 	}
 }
 
-// extra is the tables beyond the resources': the outbox, when a handler is registered, the operator log, when the settings are kept in a
-// resource, and the two tables of the files, when a resource has a File field.
+// extra is the tables beyond the resources': the outbox, when a handler is registered, the owner declarations, when the app wires decision
+// tables, and the two tables of the files, when a resource has a File field.
 func (c config) extra(rs []model.Resource) []model.Table {
 	var ts []model.Table
 	if len(c.handlers) > 0 {
 		ts = append(ts, model.OutboxTable)
 	}
-	if _, ok := c.settingsResource(rs); ok || c.decisions.Tables { // WithDecisionTables gives force-activate
-		ts = append(ts, model.OperatorLogTable)
+	if c.decisions.Tables {
+		ts = append(ts, model.OwnerTable)
 	}
 	if model.HasFile(rs) {
 		ts = append(ts, model.FilesTable, model.FileChunksTable)

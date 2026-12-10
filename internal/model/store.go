@@ -163,7 +163,7 @@ type Tx interface {
 	PurgeKeys(before time.Time) (int, error)
 
 	OutboxTx
-	OperatorLogTx
+	OwnerTx
 	FileTx
 }
 

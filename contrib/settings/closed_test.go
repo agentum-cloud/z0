@@ -54,16 +54,14 @@ func TestWithNoPolicyTheSettingsAreClosed(t *testing.T) {
 // admits everyone: its confirm applies, so the refusals above are the kernel's closed default and not a missing row.
 func TestWithNoRulesNothingChangesAnOverrideOrItsProposal(t *testing.T) {
 	newPG(t)
-	if code, out, errOut := force(t, "", "-reason", "seed", "shop.api.rate", "50"); code != 0 {
-		t.Fatalf("force: %d %q %q", code, out, errOut)
-	}
 	ctx := context.Background()
 	c, err := pgx.Connect(ctx, os.Getenv("DATABASE_URL"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = c.Close(ctx) }()
-	if _, err := c.Exec(ctx, `UPDATE settings SET proposal = 'set', proposed_value = '60' WHERE key = 'shop.api.rate'`); err != nil {
+	if _, err := c.Exec(ctx, `INSERT INTO settings (id, version, created_at, updated_at, key, value, status, proposal, proposed_value, base, redacted)
+		VALUES (gen_random_uuid(), 1, now(), now(), 'shop.api.rate', '50', 'active', 'set', '60', 'shop.api.rate', false)`); err != nil {
 		t.Fatal(err)
 	}
 	var id string

@@ -107,7 +107,7 @@ func NewDB(t testing.TB, rs ...model.Resource) *pgxpool.Pool {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	ddl, err := migrate.DDL(rs, model.OutboxTable, model.OperatorLogTable, model.FilesTable, model.FileChunksTable)
+	ddl, err := migrate.DDL(rs, model.OutboxTable, model.OwnerTable, model.FilesTable, model.FileChunksTable)
 	if err != nil {
 		t.Fatal(err)
 	}

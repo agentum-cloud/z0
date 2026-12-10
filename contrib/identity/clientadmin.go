@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
@@ -38,7 +37,7 @@ type ClientSpec struct {
 	Method                 string   // none, client_secret_basic or client_secret_post; empty is none
 	Trusted                bool     // skips the consent page, never the consent question
 	NoPKCE                 bool     // a conformance client that does not send a challenge: it needs NoPKCEReason (ASVS 5.0 V10.4.6 L2 does not allow it)
-	NoPKCEReason           string   // why PKCE is off: one row of z0_operator_log is written with the client, in one transaction, no secret in it
+	NoPKCEReason           string   // why PKCE is off: required, and kept nowhere (the operator log is gone; 18.2d-2 gives it a place)
 	Resource               string   // the https address of the resource server the client is (it needs a secret), "" for none
 	// Actor is the id of the user a machine acts as: the client then signs in as itself (client_credentials). It needs a secret, an agent or
 	// service ceiling, no redirect address and neither openid nor offline_access among its scopes. It never changes.
@@ -109,10 +108,6 @@ func AddClient(ctx context.Context, pool *pgxpool.Pool, s ClientSpec) (id, secre
 	if s.Actor != "" {
 		rec["actor"] = s.Actor
 	}
-	why := ""
-	if s.NoPKCE {
-		why = s.NoPKCEReason
-	}
 	err = operate(ctx, pool, func(tx z0.Tx) error {
 		if s.Actor != "" { // the actor is a live user: read in the transaction that writes the client
 			var live bool
@@ -123,10 +118,8 @@ func AddClient(ctx context.Context, pool *pgxpool.Pool, s ClientSpec) (id, secre
 				return errActorNotLive
 			}
 		}
-		if _, e := tx.Create("oauth_client", rec); e != nil {
-			return e
-		}
-		return logNoPKCE(tx, id, why)
+		_, e := tx.Create("oauth_client", rec)
+		return e
 	})
 	if err != nil {
 		return "", "", err
@@ -139,21 +132,6 @@ var errNoPKCEReason = errors.New("identity: turning PKCE off for a client needs 
 var errPublicPKCE = errors.New("identity: PKCE is never turned off for a public client (auth method none): it has no secret, so the challenge is all that proves it is the one that asked (add --confidential for a client that may do without)")
 
 var errActorNotLive = errors.New("identity: the actor is the id of a live user")
-
-// logNoPKCE appends, in the transaction of the write, one row of z0_operator_log (the client and the reason, no secret) when a reason is given.
-// The table belongs to an app with a settings resource; without it PKCE would go off with no trace, so the write is refused and nothing is
-// written.
-func logNoPKCE(tx z0.Tx, clientID, reason string) error {
-	if reason == "" {
-		return nil
-	}
-	_, e := tx.SQL().Exec(tx.Context(), `INSERT INTO z0_operator_log (id, at, actor, kind, action, key, reason) VALUES (gen_random_uuid(), now(), 'operator', 'system', 'identity.client.no_pkce', $1, $2)`, clientID, reason)
-	var pg *pgconn.PgError
-	if errors.As(e, &pg) && pg.Code == "42P01" {
-		return errors.New("identity: the table z0_operator_log does not exist (the application has no settings resource): PKCE is not turned off, since it would leave no trace")
-	}
-	return e
-}
 
 // checkMachine judges a client with an actor, before any read.
 func checkMachine(s ClientSpec) error {
@@ -212,7 +190,7 @@ func RotateClientSecret(ctx context.Context, pool *pgxpool.Pool, id string, over
 // ClientChange is what [SetClient] changes: a nil field is left alone.
 type ClientChange struct {
 	Trusted *bool
-	// NoPKCE changes a static client only. Turning PKCE off (true) needs NoPKCEReason, written to z0_operator_log in the same transaction.
+	// NoPKCE changes a static client only. Turning PKCE off (true) needs NoPKCEReason, which is kept nowhere (18.2d-2).
 	NoPKCE       *bool
 	NoPKCEReason string
 	Ceiling      *string
@@ -237,14 +215,11 @@ func SetClient(ctx context.Context, pool *pgxpool.Pool, id string, c ClientChang
 		c.Resource = &res // c is a copy: the caller's string stays
 	}
 	var pkce *bool
-	why := ""
 	if c.NoPKCE != nil {
 		v := !*c.NoPKCE
 		pkce = &v
-		if *c.NoPKCE {
-			if why = strings.TrimSpace(c.NoPKCEReason); why == "" {
-				return errNoPKCEReason
-			}
+		if *c.NoPKCE && strings.TrimSpace(c.NoPKCEReason) == "" {
+			return errNoPKCEReason
 		}
 	}
 	return operate(ctx, pool, func(tx z0.Tx) error {
@@ -279,11 +254,9 @@ func SetClient(ctx context.Context, pool *pgxpool.Pool, id string, c ClientChang
 			patch["resource"] = *c.Resource
 		}
 		if len(patch) > 0 {
-			if _, e = tx.Patch("oauth_client", fmt.Sprint(cl["id"]), patch); e != nil {
-				return e
-			}
+			_, e = tx.Patch("oauth_client", fmt.Sprint(cl["id"]), patch)
 		}
-		return logNoPKCE(tx, id, why)
+		return e
 	})
 }
 

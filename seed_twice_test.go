@@ -74,35 +74,11 @@ func TestSeedSameResourceTwice(t *testing.T) {
 				}
 			}
 		}
-		for _, args := range [][]string{{"serve"}, {"ddl"}, {"init", "--owner", "ann"}, {"policy", "force-activate", "-reason", "r", "seed"}} {
+		for _, args := range [][]string{{"serve"}, {"ddl"}, {"init", "--owner", "ann"}} {
 			var o, e syncBuffer
 			if code := run(context.Background(), args, pgEnv(t, seedSchemas), nil, &o, &e, seedSchemas, c.opts...); code != 2 || !strings.Contains(e.String(), "WithSeed") {
 				t.Errorf("%s, %v: exit %d, %q", name, args, code, e.String())
 			}
-		}
-	}
-}
-
-// `policy force-activate seed` puts back the tables of every WithSeed: a new version in force of each, the one before retired.
-func TestSeedForceActivateBoth(t *testing.T) {
-	t.Parallel()
-	_, u := seededOn(t, "postgres", WithDecisionTables([]string{"ann"}), WithSeed(lobbySeed(anyoneCreates)), WithSeed(mailingSeed(anyoneCreates)))
-	count := func(resource, status string) int {
-		return countOf(t, u, `SELECT count(*) FROM decision_versions v JOIN decisions d ON d.id = v.decision_id WHERE d.resource = $1 AND v.status = $2`, resource, status)
-	}
-	for _, r := range []string{"lobby", "mailing"} {
-		if n := count(r, "active"); n != 1 {
-			t.Fatalf("%s after the start: %d active versions", r, n)
-		}
-	}
-	opts := []Option{WithDecisionTables([]string{"ann"}), WithSeed(lobbySeed(anyoneCreates)), WithSeed(mailingSeed(anyoneCreates))}
-	var o, e syncBuffer
-	if code := run(context.Background(), []string{"policy", "force-activate", "-reason", "back", "seed"}, envOf("DATABASE_URL", u), nil, &o, &e, seedSchemas, opts...); code != 0 {
-		t.Fatalf("force-activate: %d %q %q", code, o.String(), e.String())
-	}
-	for _, r := range []string{"lobby", "mailing"} {
-		if a, old := count(r, "active"), count(r, "retired"); a != 1 || old != 1 {
-			t.Errorf("%s after force-activate: %d active, %d retired, want 1 and 1", r, a, old)
 		}
 	}
 }

@@ -370,10 +370,9 @@ func flagGiven(fs *flag.FlagSet, name string) (given bool) {
 	return given
 }
 
-// resetHorizon is the operator's override of the horizon (like policy force-activate, outside the module's API and its Hook): in one
-// SERIALIZABLE transaction it clears the stored horizon, records 0 as the max-age seen (so the add-next that follows is not read as a
-// lowering) and appends one row of z0_operator_log: the reason, no value. The table belongs to an app with a settings resource; without
-// it the override would leave no trace, so the command refuses and writes nothing.
+// resetHorizon is the operator's override of the horizon (outside the module's API and its Hook): in one SERIALIZABLE transaction it clears
+// the stored horizon and records 0 as the max-age seen (so the add-next that follows is not read as a lowering). The reason is required and
+// kept nowhere (the operator log is gone; 18.2d-2 gives it a place).
 // ponytail: no retry on 40001, the operator runs the command again.
 func resetHorizon(ctx context.Context, pool *pgxpool.Pool, reason string, stdout io.Writer) error {
 	if reason == "" {
@@ -385,14 +384,6 @@ func resetHorizon(ctx context.Context, pool *pgxpool.Pool, reason string, stdout
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	if _, err := tx.Exec(ctx, `INSERT INTO identity.signing_horizon (max_age_ms) VALUES (0) ON CONFLICT (id) DO UPDATE SET max_age_ms = 0, horizon = NULL`); err != nil {
-		return err
-	}
-	_, err = tx.Exec(ctx, `INSERT INTO z0_operator_log (id, at, actor, kind, action, key, reason) VALUES (gen_random_uuid(), now(), 'operator', 'system', 'identity.horizon.reset', 'identity.keys.jwks_max_age', $1)`, reason)
-	var pg *pgconn.PgError
-	if errors.As(err, &pg) && pg.Code == "42P01" {
-		return errors.New("the table z0_operator_log does not exist (the application has no settings resource): the horizon is not cleared, since it would leave no trace")
-	}
-	if err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {

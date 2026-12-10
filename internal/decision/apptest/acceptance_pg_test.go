@@ -392,7 +392,7 @@ func forceOf(t *testing.T, pool *pgxpool.Pool, owners []string, seed ...byte) fu
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	st, err := postgres.New(ctx, pool, slices.Collect(maps.Values(j.App().Resources)), model.OperatorLogTable)
+	st, err := postgres.New(ctx, pool, slices.Collect(maps.Values(j.App().Resources)), model.OwnerTable)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -462,7 +462,7 @@ func TestSeedOnePath(t *testing.T) {
 	if got := a.text(`SELECT count(*) || ' ' || string_agg(action || ' ' || key, ',') FROM z0_operator_log`); got != "1 policy.seed seed" {
 		t.Fatalf("the start logged %q", got)
 	}
-	pg, err := postgres.New(context.Background(), pool, slices.Collect(maps.Values(j.App().Resources)), model.OperatorLogTable)
+	pg, err := postgres.New(context.Background(), pool, slices.Collect(maps.Values(j.App().Resources)), model.OwnerTable)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -505,7 +505,7 @@ type countingTx struct {
 	n *int
 }
 
-func (c countingTx) AppendOperatorLog(r model.OperatorLogRow) error {
+func (c countingTx) AppendOperatorLog(r model.OwnerRow) error {
 	*c.n++
 	return c.Tx.AppendOperatorLog(r)
 }

@@ -6,12 +6,9 @@ package decision
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	_ "embed" // the seed tables
 	"encoding/json"
-	"errors"
 	"fmt"
-	"hash"
 	"log/slog"
 	"maps"
 	"strings"
@@ -25,9 +22,6 @@ import (
 //go:embed seeds/decisions.json
 var seedTables []byte
 
-// SeedVersion is what `policy force-activate` takes for a version: this engine only puts the seed's tables back.
-const SeedVersion = "seed"
-
 // Start seeds an app that has never had a decision (deleted ones count), and compiles every permission table in force, so that one the
 // deploy made invalid is said at start and not at its first request. It returns the resources no table in force rules, sorted.
 func (j *Judge) Start(ctx context.Context, tx model.Tx) ([]string, error) {
@@ -39,7 +33,7 @@ func (j *Judge) Start(ctx context.Context, tx model.Tx) ([]string, error) {
 		if len(j.owners) == 0 {
 			slog.Warn("policy: no owner (z0.WithDecisionTables, <app> init --owner): nobody may change the decision tables, and a resource with none is closed")
 		}
-		if _, err := j.Seed(ctx, tx, "policy.seed", "the first tables"); err != nil {
+		if err := j.Seed(ctx, tx, "the first tables"); err != nil {
 			return nil, err
 		}
 		if len(j.owners) > 0 {
@@ -49,23 +43,10 @@ func (j *Judge) Start(ctx context.Context, tx model.Tx) ([]string, error) {
 	return j.untabled(tx)
 }
 
-// Force is `policy force-activate -reason TEXT seed`, the way back in of the operator: the seed's tables become new versions in force,
-// whatever is in force now. It returns the digest of what it wrote.
-func (j *Judge) Force(ctx context.Context, tx model.Tx, version, reason string) (string, error) {
-	if version != SeedVersion {
-		return "", fmt.Errorf("this engine puts the seed's tables back: the version is %q, not %q", SeedVersion, version)
-	}
-	if len(j.owners) == 0 {
-		return "", errors.New("no owner is named (WithDecisionTables): the seed's tables would let nobody in")
-	}
-	return j.Seed(ctx, tx, "policy.force_activate", reason)
-}
-
-// Seed is the one path of the seed, for the start and `policy force-activate`: core's three tables for the owners (none without an
-// owner) and the app's own ([z0.WithSeed]) are each put in force as a new version, through tx and outside every rule and hook, and one row
-// of the operator log says so (action, the digest, reason). It returns the digest of what it wrote; "" and no row when there was nothing.
-func (j *Judge) Seed(ctx context.Context, tx model.Tx, action, reason string) (string, error) {
-	return j.seedFor(ctx, tx, action, reason, j.owners, true)
+// Seed is the one path of the seed, for the start: core's three tables for the owners (none without an owner) and the app's own
+// ([z0.WithSeed]) are each put in force as a new version, through tx and outside every rule and hook.
+func (j *Judge) Seed(ctx context.Context, tx model.Tx, reason string) error {
+	return j.seedFor(ctx, tx, reason, j.owners, true)
 }
 
 // CanInit says whether `init --owner` may run: it is refused (an error naming the resource) when the permission table of any of core's
@@ -84,48 +65,39 @@ func (j *Judge) CanInit(tx model.Tx) error {
 
 // Init is `init --owner`: the seed path with the owner the operator named, and not the owners of the options: core's three tables for
 // owner, and the app's own ([z0.WithSeed]) too when no decision ever was (the start has not run: it would find decisions and seed nothing),
-// as the one row "policy.init" of the operator log. It is refused as CanInit says, in the transaction that writes. It returns the digest.
-func (j *Judge) Init(ctx context.Context, tx model.Tx, owner string) (string, error) {
+// as the tables of the seed path. It is refused as CanInit says, in the transaction that writes.
+func (j *Judge) Init(ctx context.Context, tx model.Tx, owner string) error {
 	if err := j.CanInit(tx); err != nil {
-		return "", err
+		return err
 	}
 	ever, err := tx.List(ResDecision, model.Query{IncludeDeleted: true, SortField: "created_at", SortType: model.Time, Limit: 1})
 	if err != nil {
-		return "", err
+		return err
 	}
-	return j.seedFor(ctx, tx, "policy.init", "init --owner", []string{owner}, len(ever) == 0)
+	return j.seedFor(ctx, tx, "init --owner", []string{owner}, len(ever) == 0)
 }
 
 // seedFor is Seed with the owners of core's tables and whether the app's own tables go in force too.
-func (j *Judge) seedFor(ctx context.Context, tx model.Tx, action, reason string, owners []string, app bool) (string, error) {
+func (j *Judge) seedFor(ctx context.Context, tx model.Tx, reason string, owners []string, app bool) error {
 	by := model.Stamp{At: model.AtFrom(ctx)}
-	h := sha256.New()
-	wrote := false
 	if len(owners) > 0 {
 		list, err := json.Marshal(owners)
 		if err != nil {
-			return "", err
+			return err
 		}
-		if err := j.putTables(tx, bytes.ReplaceAll(seedTables, []byte(`["@owners"]`), list), reason, by, h); err != nil {
-			return "", err
+		if err := j.putTables(tx, bytes.ReplaceAll(seedTables, []byte(`["@owners"]`), list), reason, by); err != nil {
+			return err
 		}
-		wrote = true
 	}
 	for _, doc := range j.seed {
 		if !app {
 			break
 		}
-		if err := j.putTables(tx, doc, reason, by, h); err != nil {
-			return "", err
+		if err := j.putTables(tx, doc, reason, by); err != nil {
+			return err
 		}
-		wrote = true
 	}
-	if !wrote {
-		return "", nil
-	}
-	digest := fmt.Sprintf("%x", h.Sum(nil))
-	return digest, tx.AppendOperatorLog(model.OperatorLogRow{ID: model.NewID(), At: by.At, Actor: "operator", Kind: "system", Action: action,
-		Key: SeedVersion, NewDigest: digest, Reason: reason, RequestID: model.RequestIDFrom(ctx)})
+	return nil
 }
 
 // seedTable is one entry of a seed document.
@@ -175,8 +147,8 @@ func CheckSeeds(docs [][]byte) error {
 	return nil
 }
 
-// putTables puts the tables of doc (the form of seeds/decisions.json) in force as new versions, and adds doc to h.
-func (j *Judge) putTables(tx model.Tx, doc []byte, reason string, by model.Stamp, h hash.Hash) error {
+// putTables puts the tables of doc (the form of seeds/decisions.json) in force as new versions.
+func (j *Judge) putTables(tx model.Tx, doc []byte, reason string, by model.Stamp) error {
 	tables, err := parseSeed(doc)
 	if err != nil {
 		return err
@@ -194,7 +166,6 @@ func (j *Judge) putTables(tx model.Tx, doc []byte, reason string, by model.Stamp
 			return fmt.Errorf("policy: the seed table of %s: %w", t.Resource, err)
 		}
 	}
-	h.Write(doc)
 	return nil
 }
 
