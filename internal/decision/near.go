@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -149,7 +150,11 @@ func (j *Judge) name(ctx context.Context, rd model.Reader, p *Plan, in source, r
 		}
 		return err
 	}
+	// hidden says no answer of get shows field to the caller: z0 cuts a Secret from every answer, whatever the mask says (model.Hide).
 	hidden := func(field string) (bool, error) {
+		if f, _ := p.res.Field(field); f.Secret {
+			return true, nil
+		}
 		if err := load(); err != nil {
 			return false, err
 		}
@@ -226,7 +231,13 @@ func (j *Judge) name(ctx context.Context, rd model.Reader, p *Plan, in source, r
 			changed = append(changed, c)
 		}
 	}
-	for f := range mask {
+	hides := slices.Collect(maps.Keys(mask))
+	for _, f := range p.res.Fields {
+		if f.Secret {
+			hides = append(hides, f.Name)
+		}
+	}
+	for _, f := range hides {
 		if no, err := hidden(f); err != nil {
 			return err
 		} else if no {

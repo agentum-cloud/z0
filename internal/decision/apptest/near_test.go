@@ -72,7 +72,7 @@ func newNear(t *testing.T) nearWorld { t.Helper(); return newNearOf(t, saleInput
 // newNearOf is newNear with the inputs and the rows of the table of Sale given.
 func newNearOf(t *testing.T, inputs, rows string) nearWorld {
 	t.Helper()
-	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}, Bin{}, Sale{}})
+	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}, Bin{}, Sale{}, Pinbox{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -314,6 +314,43 @@ func TestRevNearChangedIsNotAnOracle(t *testing.T) {
 	}
 	if got[0] != got[1] {
 		t.Errorf("near by stored price 100 and 500: %v, want the same", got)
+	}
+}
+
+// Pinbox keeps a pin no answer holds (a Secret is cut by z0 from every answer, not by the table's mask).
+type Pinbox struct{ z0.Schema }
+
+func (Pinbox) Fields() []z0.Field {
+	return []z0.Field{z0.String("pin").Secret(), z0.Int("qty"), z0.String("note").Optional()}
+}
+
+// 18.41 H4: a Secret field counts as hidden for the candidates. ann's get rows give every field, so the mask hides nothing, yet she can never
+// read pin; row edit lists only note. A patch that sends pin=1234 must give the same near whether the stored pin is 1234 or 9999.
+func TestRevNearSecretIsNotAnOracle(t *testing.T) {
+	w := newNearOf(t, "", readRow)
+	rows := `{"key":"read","when":{"field":"$request.action","in":["get","list"]},"then":{"effect":"allow"}},` +
+		`{"key":"edit","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"qty","gte":100}]},"then":{"effect":"allow","fields":["note"]}}`
+	w.open.Store(true)
+	w.want(200, "POST", w.draft(w.decision("pinbox-access", "pinbox"), "seed", permTable("", rows))+"/activate", "")
+	var got []string
+	for _, pin := range []string{"1234", "9999"} {
+		w.open.Store(true)
+		code, out, h := send(t, "ann", http.MethodPost, w.url+"/pinboxes", `{"pin":"`+pin+`","qty":1,"note":"x"}`)
+		w.open.Store(false)
+		var m map[string]any
+		if err := json.Unmarshal([]byte(out), &m); err != nil || m["id"] == nil {
+			t.Fatalf("create %d %s", code, out)
+		}
+		code, out, _ = send(t, "ann", http.MethodPatch, w.url+"/pinboxes/"+m["id"].(string), `{"pin":"1234"}`, "If-Match", h.Get("ETag"), "Content-Type", "application/merge-patch+json")
+		var p map[string]any
+		if err := json.Unmarshal([]byte(out), &p); err != nil || code != http.StatusForbidden {
+			t.Fatalf("patch %d %s, want 403", code, out)
+		}
+		b, _ := json.Marshal(p["near"])
+		got = append(got, string(b))
+	}
+	if got[0] != got[1] {
+		t.Errorf("near by stored pin 1234 and 9999: %v, want the same", got)
 	}
 }
 
