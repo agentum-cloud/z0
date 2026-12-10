@@ -14,8 +14,8 @@ import (
 )
 
 // The flow-approval example lets the engine's own handler write the runs, the steps and the waits through its api (a row on
-// $request.internal and $request.handler, for the actions of reading, creating and updating: no delete and no restore), so closed by default
-// does not bury its bookkeeping, and lets nobody else write them: not another handler, not the engine's request of no handler, not a client of
+// $request.handler, for the actions of reading, creating and updating: no delete and no restore), so closed by default
+// does not bury its bookkeeping, and lets nobody else write them: not another handler, not a client of
 // any kind. The evaluator and the compiled decision say the same. The resources are core's.
 func TestTheShippedFlowTemplateLetsTheEnginesHandlerWriteItsOwnRows(t *testing.T) {
 	b, err := os.ReadFile("testdata/tables/flow-approval.json")
@@ -43,7 +43,7 @@ func TestTheShippedFlowTemplateLetsTheEnginesHandlerWriteItsOwnRows(t *testing.T
 		}
 	}
 	via := func(res string, op z0.Op, handler string) z0.Request {
-		return z0.Request{Resource: res, Op: op, Kind: z0.KindService, Internal: handler != "", Handler: handler}
+		return z0.Request{Resource: res, Op: op, Kind: z0.KindService, Handler: handler}
 	}
 	person := func(res string, op z0.Op) z0.Request {
 		return z0.Request{Resource: res, Op: op, Actor: "ann", Kind: z0.KindPerson}
@@ -53,19 +53,18 @@ func TestTheShippedFlowTemplateLetsTheEnginesHandlerWriteItsOwnRows(t *testing.T
 			req  z0.Request
 			want bool
 		}{
-			"the engine's handler creates":    {via(res, z0.OpCreate, fl.HandlerName), true},
-			"the engine's handler updates":    {via(res, z0.OpUpdate, fl.HandlerName), true},
-			"the engine's handler reads":      {via(res, z0.OpGet, fl.HandlerName), true},
-			"the engine's handler lists":      {via(res, z0.OpList, fl.HandlerName), true},
-			"the engine's handler patches":    {via(res, z0.OpPatch, fl.HandlerName), true},
-			"the engine's handler deletes":    {via(res, z0.OpDelete, fl.HandlerName), false},
-			"the engine's handler restores":   {via(res, z0.OpRestore, fl.HandlerName), false},
-			"another handler creates":         {via(res, z0.OpCreate, "other"), false},
-			"the system outside a handler":    {via(res, z0.OpCreate, ""), false},
-			"a person creates":                {person(res, z0.OpCreate), false},
-			"a person reads":                  {person(res, z0.OpGet), true},
-			"a person updates":                {person(res, z0.OpUpdate), false},
-			"an internal request, no handler": {z0.Request{Resource: res, Op: z0.OpCreate, Kind: z0.KindService, Internal: true}, false},
+			"the engine's handler creates":  {via(res, z0.OpCreate, fl.HandlerName), true},
+			"the engine's handler updates":  {via(res, z0.OpUpdate, fl.HandlerName), true},
+			"the engine's handler reads":    {via(res, z0.OpGet, fl.HandlerName), true},
+			"the engine's handler lists":    {via(res, z0.OpList, fl.HandlerName), true},
+			"the engine's handler patches":  {via(res, z0.OpPatch, fl.HandlerName), true},
+			"the engine's handler deletes":  {via(res, z0.OpDelete, fl.HandlerName), false},
+			"the engine's handler restores": {via(res, z0.OpRestore, fl.HandlerName), false},
+			"another handler creates":       {via(res, z0.OpCreate, "other"), false},
+			"the system outside a handler":  {via(res, z0.OpCreate, ""), false},
+			"a person creates":              {person(res, z0.OpCreate), false},
+			"a person reads":                {person(res, z0.OpGet), true},
+			"a person updates":              {person(res, z0.OpUpdate), false},
 		} {
 			d := tables[res]
 			a, err := onTable(d).Eval(cat, nil, c.req, decision.Credential{}, nil)

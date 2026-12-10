@@ -91,12 +91,12 @@ func (m *Module) signing(ctx context.Context) context.Context {
 }
 
 // module is the module the key serves: its own, or, for a SigningKey listed by hand, the module of the context, and only for the module's own Do
-// (the AsHandler handle sets Internal and the handler); a write from any other source gets nil, and the provider is off for it.
+// (the AsHandler handle sets the handler); a write from any other source gets nil, and the provider is off for it.
 func (s SigningKey) module(ctx context.Context, req z0.Request) *Module {
 	if s.m != nil {
 		return s.m
 	}
-	if !req.Internal || req.Handler != moduleName {
+	if req.Handler != moduleName {
 		return nil
 	}
 	m, _ := ctx.Value(moduleKey{}).(*Module)
@@ -117,7 +117,7 @@ func (s SigningKey) Hook() z0.Hook {
 			}
 			return keepsKey(req, rec, "retire_at")
 		case req.Action == "rewrap": // the module's alone: Only refuses any other request, but after this Hook, so the Hook refuses it first and never opens the key
-			if !req.Internal || req.Handler != moduleName {
+			if req.Handler != moduleName {
 				return z0.ErrAsRule // a plain 403 where the rows allow: the 403 Only gives, before the Hook opens the key
 			}
 			return s.rewrap(ctx, req, rec)
@@ -166,7 +166,7 @@ func keepsKey(req z0.Request, rec map[string]any, free ...string) error {
 // (Module.AddNextKey) is no caller of that kind (it has no actor and no kind): the Do that carries it judges it by the rows of the module, after
 // this Hook.
 func (s SigningKey) addNext(ctx context.Context, req z0.Request, rec map[string]any) error {
-	if !req.Internal || req.Handler != moduleName {
+	if req.Handler != moduleName {
 		p, ok := z0.PrincipalFrom(ctx)
 		if !ok { // an app without WithAuth
 			p = z0.Principal{Actor: req.Actor, Kind: req.Kind, Via: req.Via}
@@ -194,7 +194,7 @@ func (s SigningKey) addNext(ctx context.Context, req z0.Request, rec map[string]
 	if err != nil {
 		return err
 	}
-	if req.Internal && req.Handler == moduleName {
+	if req.Handler == moduleName {
 		// The first key of an algorithm is published to nobody yet: the start rotates it at once, in the second transaction of firstKey, so it
 		// proposes no wait. (The trigger honours the proposal only while no sight of the max-age is recorded: with one, the key waits for it.)
 		act, err := z0.ReaderFrom(ctx).List(req.Resource, 1, z0.Eq("alg", alg), z0.Eq("status", "active"))

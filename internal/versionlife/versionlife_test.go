@@ -16,8 +16,8 @@ import (
 func TestMayCreateAsksWithTheMarkOfTheWrite(t *testing.T) {
 	var got model.Request
 	yes := func(_ context.Context, r model.Request) error { got = r; return nil }
-	req := model.Request{Resource: "decision_version", Op: model.OpCreate, Actor: "pat", Via: "bot", Internal: true, Handler: "z0_mod"}
-	if err := MayCreate(context.Background(), yes, req, map[string]any{"table": 1}); err != nil || !got.Internal || got.Handler != "z0_mod" ||
+	req := model.Request{Resource: "decision_version", Op: model.OpCreate, Actor: "pat", Via: "bot", Handler: "z0_mod"}
+	if err := MayCreate(context.Background(), yes, req, map[string]any{"table": 1}); err != nil || got.Handler != "z0_mod" ||
 		got.Actor != "pat" || got.Via != "bot" || got.Op != model.OpCreate || got.New["table"] != 1 {
 		t.Errorf("asked %+v (%v), want the create with the mark, the actor and the agent of the write", got, err)
 	}

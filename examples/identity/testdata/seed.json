@@ -156,10 +156,6 @@
           "when": {
             "all": [
               {
-                "field": "$request.internal",
-                "eq": true
-              },
-              {
                 "field": "$request.handler",
                 "eq": "identity"
               },
@@ -355,10 +351,6 @@
           "when": {
             "all": [
               {
-                "field": "$request.internal",
-                "eq": true
-              },
-              {
                 "field": "$request.handler",
                 "eq": "identity"
               },
@@ -398,10 +390,6 @@
           "when": {
             "all": [
               {
-                "field": "$request.internal",
-                "eq": true
-              },
-              {
                 "field": "$request.handler",
                 "eq": "identity"
               },
@@ -432,7 +420,6 @@
           "key": "module-ends-keys",
           "then": {"effect": "allow"},
           "when": {"all": [
-            {"field": "$request.internal", "eq": true},
             {"field": "$request.handler", "eq": "identity"},
             {"field": "$request.action", "eq": "delete"}
           ]}

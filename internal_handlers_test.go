@@ -24,7 +24,7 @@ type Bond struct{ Schema }
 func (Bond) Fields() []Field { return []Field{String("title").MaxLen(20).Default("")} }
 
 // bondRows allow a request only when it is Internal and through the handler "owner".
-const bondRows = `[{"key":"owner-handler","when":{"all":[{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"owner"}]},"then":{"effect":"allow"}}]`
+const bondRows = `[{"key":"owner-handler","when":{"all":[{"field":"$request.handler","eq":"owner"}]},"then":{"effect":"allow"}}]`
 
 type Keeper struct{ Schema }
 
@@ -102,7 +102,7 @@ func TestARuleNamesTheHandlerThatMayWrite(t *testing.T) {
 	checkAsks(t, asks)
 	var other bool
 	for _, a := range asks {
-		other = other || a.Resource == "bond" && a.Handler == "other" && a.Internal
+		other = other || a.Resource == "bond" && a.Handler == "other"
 	}
 	if !other {
 		t.Error("the rule never saw the request of the other handler with its name")
@@ -129,11 +129,11 @@ func TestAsThroughTheAPISendsARequestAsThePrincipalAlone(t *testing.T) {
 	checkAsks(t, asks)
 	for _, a := range asks {
 		switch {
-		case a.Resource == "wicket" && a.Op == OpCreate && a.Actor == "pat" && a.Kind == KindPerson && !a.Internal:
+		case a.Resource == "wicket" && a.Op == OpCreate && a.Actor == "pat" && a.Kind == KindPerson && a.Handler == "":
 			plain++
-		case a.Resource == "cashbook" && a.Internal && a.Handler == "h":
+		case a.Resource == "cashbook" && a.Handler == "h":
 			marked++
-		case a.Resource == "cashbook" && a.Actor == "pat" && !a.Internal:
+		case a.Resource == "cashbook" && a.Actor == "pat" && a.Handler == "":
 			plain++
 		}
 	}
@@ -155,7 +155,7 @@ func TestAnAuthenticatedContextThroughTheAPIIsTheHandlersOwn(t *testing.T) {
 	checkAsks(t, asks)
 	seen := map[string]Kind{}
 	for _, a := range asks {
-		if a.Resource == "wicket" && a.Op == OpCreate && a.Internal {
+		if a.Resource == "wicket" && a.Op == OpCreate && a.Handler != "" {
 			seen[a.Actor] = a.Kind
 			if a.Kind == KindPerson || a.Kind == KindAgent {
 				t.Errorf("an Internal request of kind %s: %+v", a.Kind, a)
@@ -187,7 +187,7 @@ func TestAKeptInternalContextIsNotTheNetworks(t *testing.T) {
 		t.Errorf("the public ServeHTTP wrote a Cashbook on a kept Internal context")
 	}
 	for _, k := range takeInternalAsks() {
-		if k.Internal {
+		if k.Handler != "" {
 			t.Errorf("a request of the public ServeHTTP is Internal: %+v", k)
 		}
 	}
@@ -338,7 +338,7 @@ func TestASignedInClientNeverMakesARequestInternal(t *testing.T) {
 		t.Fatalf("only %d asks: the test saw too little", len(asks))
 	}
 	for _, a := range asks {
-		if a.Internal {
+		if a.Handler != "" {
 			t.Errorf("a signed-in client makes an Internal request: %+v", a)
 		}
 	}

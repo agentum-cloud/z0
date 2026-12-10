@@ -466,8 +466,7 @@ type Request struct {
 
 	Kind Kind
 
-	Internal bool
-	Handler  string
+	Handler string
 	// contains filtered or unexported fields
 }
 

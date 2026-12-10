@@ -93,7 +93,7 @@ func guardOneRun(ctx context.Context, req model.Request, rec map[string]any) err
 }
 
 // isEngine says req is the engine's own bookkeeping: made through the api of its handler, which only core hands out.
-func isEngine(req model.Request) bool { return req.Internal && req.Handler == HandlerName }
+func isEngine(req model.Request) bool { return req.Handler == HandlerName }
 
 // hook is a Hook of a resource only the engine writes. A create is first asked of the rules (mayCreate), as core's other create hooks do, so a
 // caller with no right is told by the rule, not by this refusal, that the resource is there.

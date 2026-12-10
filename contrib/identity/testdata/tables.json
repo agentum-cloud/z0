@@ -12,20 +12,20 @@
     {"key": "own-read", "when": {"all": [{"field": "$request.action", "in": ["get", "list"]}, {"field": "actor", "eq": {"ref": "$actor.id"}}]}, "then": {"effect": "allow"}},
     {"key": "own-change", "when": {"all": [{"field": "$request.action", "in": ["update", "patch", "delete"]}, {"field": "$request.scopes", "has": "identity:keys"}, {"field": "actor", "eq": {"ref": "$actor.id"}}]}, "then": {"effect": "allow"}},
     {"key": "admin-ends-keys", "when": {"all": [{"field": "$request.action", "in": ["get", "list", "delete"]}, {"field": "$request.kind", "eq": "person"}, {"field": "$actor.direct", "eq": true}, {"field": "$actor.id", "eq": "00000000-0000-4000-8000-0000000000ad"}]}, "then": {"effect": "allow"}},
-    {"key": "module-ends-keys", "when": {"all": [{"field": "$request.internal", "eq": true}, {"field": "$request.handler", "eq": "identity"}, {"field": "$request.action", "eq": "delete"}]}, "then": {"effect": "allow"}}
+    {"key": "module-ends-keys", "when": {"all": [{"field": "$request.handler", "eq": "identity"}, {"field": "$request.action", "eq": "delete"}]}, "then": {"effect": "allow"}}
   ]}},
   {"name": "oauth_grant", "resource": "oauth_grant", "table": {"hit": "PRIORITY", "outputs": [{"name": "effect", "values": ["deny", "allow"]}], "default": {"effect": "deny"}, "rows": [
     {"key": "identity-writes-grant", "when": {"all": [{"field": "$request.handler", "eq": "identity"}, {"field": "$request.action", "in": ["create", "widen"]}, {"field": "$request.kind", "eq": "person"}, {"field": "actor", "eq": {"ref": "$actor.id"}}]}, "then": {"effect": "allow"}},
     {"key": "own-grants", "when": {"all": [{"field": "$request.action", "in": ["get", "list"]}, {"field": "actor", "eq": {"ref": "$actor.id"}}]}, "then": {"effect": "allow"}},
     {"key": "own-grants-end", "when": {"all": [{"field": "$request.action", "eq": "delete"}, {"field": "$actor.direct", "eq": true}, {"field": "actor", "eq": {"ref": "$actor.id"}}]}, "then": {"effect": "allow"}},
     {"key": "admin-ends-grants", "when": {"all": [{"field": "$request.action", "in": ["get", "list", "delete"]}, {"field": "$request.kind", "eq": "person"}, {"field": "$actor.direct", "eq": true}, {"field": "$actor.id", "eq": "00000000-0000-4000-8000-0000000000ad"}]}, "then": {"effect": "allow"}},
-    {"key": "module-ends-grants", "when": {"all": [{"field": "$request.internal", "eq": true}, {"field": "$request.handler", "eq": "identity"}, {"field": "$request.action", "eq": "delete"}]}, "then": {"effect": "allow"}}
+    {"key": "module-ends-grants", "when": {"all": [{"field": "$request.handler", "eq": "identity"}, {"field": "$request.action", "eq": "delete"}]}, "then": {"effect": "allow"}}
   ]}},
   {"name": "signing_key", "resource": "signing_key", "table": {"hit": "PRIORITY", "outputs": [{"name": "effect", "values": ["deny", "allow"]}], "default": {"effect": "deny"}, "rows": [
-    {"key": "module-signs", "when": {"all": [{"field": "$request.internal", "eq": true}, {"field": "$request.handler", "eq": "identity"}, {"field": "$request.action", "in": ["create", "rotate", "retire", "rewrap"]}]}, "then": {"effect": "allow"}}
+    {"key": "module-signs", "when": {"all": [{"field": "$request.handler", "eq": "identity"}, {"field": "$request.action", "in": ["create", "rotate", "retire", "rewrap"]}]}, "then": {"effect": "allow"}}
   ]}},
   {"name": "oauth_client", "resource": "oauth_client", "table": {"hit": "PRIORITY", "outputs": [{"name": "effect", "values": ["deny", "allow"]}], "default": {"effect": "deny"}, "rows": [
-    {"key": "module-deletes-clients", "when": {"all": [{"field": "$request.internal", "eq": true}, {"field": "$request.handler", "eq": "identity"}, {"field": "$request.action", "eq": "delete"}]}, "then": {"effect": "allow"}},
+    {"key": "module-deletes-clients", "when": {"all": [{"field": "$request.handler", "eq": "identity"}, {"field": "$request.action", "eq": "delete"}]}, "then": {"effect": "allow"}},
     {"key": "operator-writes-clients", "when": {"all": [{"field": "$request.action", "in": ["create", "patch"]}, {"field": "$request.kind", "eq": "person"}, {"field": "$actor.id", "eq": "cli"}]}, "then": {"effect": "allow"}}
   ]}}
 ]

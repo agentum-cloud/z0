@@ -91,7 +91,7 @@ func TestOneAuthorityIsOneRequestOnBothTransports(t *testing.T) {
 			}
 			d, okD := askedOf(doBody)
 			p, okP := askedOf(apiBody)
-			if !okD || !okP || d.Actor != p.Actor || d.Kind != p.Kind || d.Via != p.Via || d.Internal != p.Internal || d.Handler != p.Handler {
+			if !okD || !okP || d.Actor != p.Actor || d.Kind != p.Kind || d.Via != p.Via || d.Handler != p.Handler {
 				t.Errorf("%s: the rule was asked %+v by the Do and %+v by the api", c.name, d, p)
 			}
 		}
@@ -221,11 +221,11 @@ func TestAllowedDropsACallersMarkAndZ0sOwnQuestionKeepsIt(t *testing.T) {
 	_, opt := WithHandler(Handler{Name: "app_mod"})
 	a, _ := modApp(t, opt)
 	ctx := a.Context(t.Context())
-	gated := Request{Resource: "mod_gated", Op: OpCreate, New: map[string]any{"memo": "x"}, Internal: true, Handler: "app_mod"}
+	gated := Request{Resource: "mod_gated", Op: OpCreate, New: map[string]any{"memo": "x"}, Handler: "app_mod"}
 	if err := Allowed(ctx, gated, Principal{Actor: "pat"}); !errors.Is(err, ErrForbidden) {
 		t.Errorf("a caller's marked question on the handler's row: %v, want ErrForbidden", err)
 	}
-	rowed := Request{Resource: "mod_rowed", Op: OpCreate, New: map[string]any{"body": "x"}, Internal: true, Handler: "app_mod"}
+	rowed := Request{Resource: "mod_rowed", Op: OpCreate, New: map[string]any{"body": "x"}, Handler: "app_mod"}
 	if err := Allowed(ctx, rowed, Principal{Actor: "pat", Kind: KindPerson}); err != nil {
 		t.Errorf("a caller's marked question a person's row admits: %v, want yes (the mark dropped, not refused)", err)
 	}

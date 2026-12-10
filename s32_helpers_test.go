@@ -35,7 +35,7 @@ func askSpy(resource string) func(context.Context, Request) {
 // wicketSpy notes the questions of Wicket, and whether one met a token of a request in its context.
 func wicketSpy(ctx context.Context, req Request) {
 	noteAsk("wicket", req)
-	if _, ok := PrincipalFrom(ctx); ok && req.Internal && req.New["title"] == "s" { // the one write of that test whose context carries a token
+	if _, ok := PrincipalFrom(ctx); ok && req.Handler != "" && req.New["title"] == "s" { // the one write of that test whose context carries a token
 		wicketSawPrincipal.Store(true)
 	}
 }

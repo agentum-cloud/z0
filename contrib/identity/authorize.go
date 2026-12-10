@@ -526,7 +526,8 @@ func (m *Module) issueCode(ctx context.Context, id string, bs bsession) (loc str
 func (m *Module) writeGrant(ctx context.Context, bs bsession, c client, scopes, aud []string) error {
 	actor, clientID, audience := bs.actor, c.id, strings.Join(aud, " ")
 	kind := consentKind(c, bs)
-	who := z0.Principal{Actor: actor, Kind: kind, Claims: bs.claims()}
+	who := m.who(bs)
+	who.Kind = kind
 	op := z0.OpCreate
 	err := z0.Do(ctx, z0.AsHandlerFor(m.self, who), func(tx z0.Tx) error {
 		// the client is read live, in this transaction (a client's row is a Hook-ended record: the delete of the client ends every grant it can see, and a

@@ -55,7 +55,7 @@ var ErrUndetermined = model.ErrUndetermined
 //		return err // who may not create it
 //	}
 func Allowed(ctx context.Context, req Request, p Principal) error {
-	req.Internal, req.Handler = false, "" // a caller's question is never marked: only z0's own (allowedAs) carries the mark of the write it asks for
+	req.Handler = "" // a caller's question is never marked: only z0's own (allowedAs) carries the mark of the write it asks for
 	return allowedAs(ctx, req, p)
 }
 

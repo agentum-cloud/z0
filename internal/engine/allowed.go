@@ -31,7 +31,7 @@ func allowed(ctx context.Context, rd *reader, peers map[string]model.Resource, r
 	r.Peers = peers // a peer's own Peers is nil
 	asked := request(ctx, r, req.Op)
 	asked.Action, asked.IncludeDeleted = req.Action, req.IncludeDeleted
-	asked.Internal, asked.Handler = req.Handler != "", req.Handler // the mark of z0's own question only: z0.Allowed clears a caller's
+	asked.Handler = req.Handler // the mark of z0's own question only: z0.Allowed clears a caller's
 	if !req.At.IsZero() {
 		asked.At = req.At
 	}
@@ -70,7 +70,7 @@ func allowed(ctx context.Context, rd *reader, peers map[string]model.Resource, r
 // patch or an update; the deleted ones are asked of a get and a list; no chain of outer requests is taken from the caller (the mark is z0's
 // own: z0.Allowed clears it). Anything else is a refusal: a question with no record would be answered by a rule's scope with no record to test it against.
 func shaped(req model.Request) bool {
-	if req.Outer != nil || req.Internal != (req.Handler != "") || len(req.Writers) > 0 && req.Old == nil || req.Action != "" && req.Op != model.OpUpdate && req.Op != model.OpPatch ||
+	if req.Outer != nil || len(req.Writers) > 0 && req.Old == nil || req.Action != "" && req.Op != model.OpUpdate && req.Op != model.OpPatch ||
 		req.IncludeDeleted && req.Op != model.OpGet && req.Op != model.OpList {
 		return false
 	}

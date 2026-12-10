@@ -69,7 +69,7 @@ func (ModBox) Hook() Hook {
 }
 
 // The four resources of the rows: ModRowed lets the module in by its handler and a person by their kind; ModBare has a row on the kind service
-// alone; ModDeny denies the module and allows the rest; ModInternal has a row on $request.internal alone.
+// alone; ModDeny denies the module and allows the rest; ModInternal has a row on $request.handler alone.
 type ModRowed struct{ Schema }
 type ModBare struct{ Schema }
 type ModDeny struct{ Schema }
@@ -85,7 +85,7 @@ const (
 		`{"key":"person","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"allow"}}]`
 	modBareRows     = `[{"key":"svc","when":{"field":"$request.kind","eq":"service"},"then":{"effect":"allow"}}]`
 	modDenyRows     = `[{"key":"no-mod","when":{"field":"$request.handler","eq":"app_mod"},"then":{"effect":"deny"}},` + allowRow + `]`
-	modInternalRows = `[{"key":"int","when":{"field":"$request.internal","eq":true},"then":{"effect":"allow"}}]`
+	modInternalRows = `[{"key":"int","when":{"field":"$request.handler","eq":"app_mod"},"then":{"effect":"allow"}}]`
 )
 
 // ModHooked: a note-like resource whose create Hook writes a ModGated ("gated") or a ModClosed ("closed") or refuses ("refuse"). ModGated has a
@@ -360,7 +360,7 @@ func TestAHandlersApiAndItsDoAreOneRequest(t *testing.T) {
 		t.Fatalf("the rule was asked %d times (principals %v), want 2 and none", len(asked), askers)
 	}
 	for i := range 2 {
-		if r := asked[i]; !r.Internal || r.Handler != "app_mod" || r.Actor != "" || r.Kind != model.KindUnknown {
+		if r := asked[i]; r.Handler != "app_mod" || r.Actor != "" || r.Kind != model.KindUnknown {
 			t.Errorf("request %d (0 the Do, 1 the api) was %+v, want internal, handler app_mod, no actor, kind unknown", i, r)
 		}
 	}
@@ -423,7 +423,7 @@ func TestAsHandlerIsTheHandlersOwnRequest(t *testing.T) {
 	modSeen.mu.Lock()
 	asked, askers := modSeen.asked, modSeen.askers
 	modSeen.mu.Unlock()
-	if len(asked) != 1 || !asked[0].Internal || asked[0].Handler != "app_mod" || asked[0].Actor != "" || asked[0].Kind != model.KindUnknown || askers[0] || asked[0].Outer != nil {
+	if len(asked) != 1 || asked[0].Handler != "app_mod" || asked[0].Actor != "" || asked[0].Kind != model.KindUnknown || askers[0] || asked[0].Outer != nil {
 		t.Errorf("the rule was asked %+v (principal %v)", asked, askers)
 	}
 	var by string
@@ -495,7 +495,7 @@ func TestAModuleThatMayNotReadARecordGetsNotFoundAndALogLine(t *testing.T) {
 	}
 }
 
-// A row on $request.internal alone admits a handler's write-back and the module, not a person.
+// A row on $request.handler alone admits a handler's write-back and the module, not a person.
 func TestARowOnInternalAdmitsTheHandlerAndTheModule(t *testing.T) {
 	m, opt := WithHandler(Handler{Name: "app_mod"})
 	a, _ := modApp(t, opt)
@@ -569,7 +569,7 @@ func TestTheHookOfADeleteWritesThroughItsWriter(t *testing.T) {
 	lines := modSeen.lines
 	modSeen.mu.Unlock()
 	if len(lines) != 1 || lines[0].Op != OpDelete || lines[0].Actor != "ann" || lines[0].Outer == nil || lines[0].Outer.Resource != "mod_box" ||
-		lines[0].Outer.Op != OpDelete || lines[0].Outer.New != nil || lines[0].Internal {
+		lines[0].Outer.Op != OpDelete || lines[0].Outer.New != nil || lines[0].Handler != "" {
 		t.Errorf("the line's delete was judged as %+v", lines)
 	}
 	err := Do(ctx, As(ann), func(tx Tx) error { _, err := tx.Delete("mod_box", doomed["id"].(string)); return err })
@@ -667,7 +667,7 @@ func TestTheWritesAHookAsksInAModulesDoOrApiAreTheModulesOwn(t *testing.T) {
 	modSeen.mu.Lock()
 	gated := modSeen.gated
 	modSeen.mu.Unlock()
-	if len(gated) != 1 || !gated[0].Internal || gated[0].Handler != "app_mod" || gated[0].Actor != "" || gated[0].Outer == nil || gated[0].Outer.Resource != "mod_hooked" {
+	if len(gated) != 1 || gated[0].Handler != "app_mod" || gated[0].Actor != "" || gated[0].Outer == nil || gated[0].Outer.Resource != "mod_hooked" {
 		t.Errorf("the line was judged as %+v, want the module's request with the note as Outer", gated)
 	}
 	if n := rowsIn(t, pool, "mod_gateds"); n != 1 {
@@ -764,7 +764,7 @@ func TestAsHandlerFromARequestsContextCarriesNoPrincipalAndNoScopeCheck(t *testi
 }
 
 // As(p) from a context a handler marked (a handler's api call that reaches a module's code): p's write is p's own, never the handler's or a
-// module's. A row on $request.internal alone would admit it as the module if As kept the mark.
+// module's. A row on $request.handler alone would admit it as the module if As kept the mark.
 func TestAsClearsAMarkTheContextCarries(t *testing.T) {
 	a, _ := modApp(t)
 	marked := model.WithActor(a.Context(t.Context()), model.Actor{Handler: "app_mod"})

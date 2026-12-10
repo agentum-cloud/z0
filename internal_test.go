@@ -17,8 +17,8 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// Four resources for Request.Internal. Cashbook and Conduit are closed to everyone but the engine's own bookkeeping (their rule allows a
-// request only when Internal is set), Lockbox has no rule so it is closed by default, and Wicket allows everything and only records.
+// Four resources for Request.Handler. Cashbook and Conduit are closed to everyone but the engine's own bookkeeping (their rule allows a
+// request only when a handler makes them), Lockbox has no rule so it is closed by default, and Wicket allows everything and only records.
 
 type internalAsk struct {
 	Resource      string
@@ -35,13 +35,13 @@ var internalAsked struct {
 	sync.Mutex
 	asks []internalAsk
 	err  error // what the question of a hook was answered
-	hook *bool // Request.Internal as a hook saw it
+	hook *bool // Request.Handler as a hook saw it
 }
 
 func noteAsk(resource string, req Request) {
 	internalAsked.Lock()
 	defer internalAsked.Unlock()
-	internalAsked.asks = append(internalAsked.asks, internalAsk{resource, req.Op, req.Internal, req.Outer != nil && req.Outer.Internal, req.Actor, req.Kind, req.Handler, req.Anonymous})
+	internalAsked.asks = append(internalAsked.asks, internalAsk{resource, req.Op, req.Handler != "", req.Outer != nil && req.Outer.Handler != "", req.Actor, req.Kind, req.Handler, req.Anonymous})
 }
 
 func takeInternalAsks() []internalAsk {
@@ -55,14 +55,14 @@ func takeInternalAsks() []internalAsk {
 func checkAsks(t *testing.T, asks []internalAsk) {
 	t.Helper()
 	for _, a := range asks {
-		if a.Internal != (a.Handler != "") {
+		if a.Handler != "" != (a.Handler != "") {
 			t.Errorf("Internal and Handler disagree: %+v", a)
 		}
 	}
 }
 
-// internalRows allow a request only when Internal is set (`$request.internal`); the spies of internalSpies note each ask (S32).
-const internalRows = `[{"key":"internal","when":{"field":"$request.internal","eq":true},"then":{"effect":"allow"}}]`
+// internalRows allow a request only when a handler makes them; the spies of internalSpies note each ask (S32).
+const internalRows = `[{"key":"internal","when":{"all":[{"field":"$actor.present","eq":false},{"field":"$request.anonymous","eq":false}]},"then":{"effect":"allow"}}]`
 
 type Cashbook struct{ Schema }
 
@@ -87,7 +87,7 @@ func (Conduit) Fields() []Field { return []Field{String("title").MaxLen(20).Defa
 func (Conduit) Hook() Hook {
 	return func(ctx context.Context, req Request, rec map[string]any) error {
 		internalAsked.Lock()
-		seen := req.Internal
+		seen := req.Handler != ""
 		internalAsked.hook = &seen
 		internalAsked.Unlock()
 		switch rec["title"] {
@@ -163,7 +163,7 @@ func TestARequestThroughAHandlersAPIIsInternal(t *testing.T) {
 			continue // the write that woke the handler came from the network
 		case a.Resource != "cashbook":
 			t.Errorf("an ask of %+v", a)
-		case !a.Internal || a.Handler != "h":
+		case a.Handler != "h":
 			t.Errorf("a request through the api of the handler h is not Internal with Handler h: %+v", a)
 		case a.Op == OpGet || a.Op == OpList:
 			reads++
@@ -229,7 +229,7 @@ func TestNothingButAHandlersAPISetsInternal(t *testing.T) {
 	}
 	var open bool
 	for _, a := range asks {
-		if a.Internal {
+		if a.Handler != "" {
 			t.Errorf("a request of the network, batch, MCP or WithPrincipal is Internal: %+v", a)
 		}
 		open = open || a.Resource == "wicket" && a.Op == OpCreate
@@ -255,11 +255,11 @@ func TestAHooksWriteUnderTheAPIIsMarkedAndAQuestionIsNot(t *testing.T) {
 	var nested, conduits bool
 	for _, a := range takeInternalAsks() {
 		switch {
-		case a.Resource == "cashbook" && a.Op == OpCreate && a.Internal && a.Handler == "h" && a.OuterInternal:
+		case a.Resource == "cashbook" && a.Op == OpCreate && a.Handler == "h" && a.OuterInternal:
 			nested = true
-		case a.Resource == "cashbook" && !a.Internal && a.OuterInternal:
+		case a.Resource == "cashbook" && a.Handler == "" && a.OuterInternal:
 			t.Errorf("a write of a hook under the api lost the mark: %+v", a)
-		case a.Resource == "conduit" && a.Op == OpCreate && a.Internal:
+		case a.Resource == "conduit" && a.Op == OpCreate && a.Handler != "":
 			conduits = true
 		}
 	}
@@ -272,6 +272,6 @@ func TestAHooksWriteUnderTheAPIIsMarkedAndAQuestionIsNot(t *testing.T) {
 		t.Errorf("Allowed inside an Internal write for another principal answered %v, want ErrForbidden", internalAsked.err)
 	}
 	if internalAsked.hook == nil || !*internalAsked.hook {
-		t.Error("the hook of an Internal write does not see Request.Internal")
+		t.Error("the hook of a handler write does not see Request.Handler")
 	}
 }

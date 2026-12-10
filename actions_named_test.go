@@ -364,7 +364,7 @@ func TestAHandlerDoAsAPersonKeepsKindAndHandler(t *testing.T) {
 		t.Fatalf("the rule was asked %d times, want 2", len(asked))
 	}
 	for i, p := range []Principal{alice, bot} {
-		if r := asked[i]; !r.Internal || r.Handler != "app_mod" || r.Actor != p.Actor || r.Via != p.Via || r.Kind != p.Kind {
+		if r := asked[i]; r.Handler != "app_mod" || r.Actor != p.Actor || r.Via != p.Via || r.Kind != p.Kind {
 			t.Errorf("request %d was %+v, want internal, handler app_mod, actor %q, via %q, kind %v", i, r, p.Actor, p.Via, p.Kind)
 		}
 	}

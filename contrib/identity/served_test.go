@@ -92,13 +92,13 @@ func servedWith(m *Module, opts ...z0.Option) http.Handler {
 
 // moduleRow is the row the app writes for the module's own delete of a grant (docs/identity.md "The rows the module needs"): the start of a
 // provider's app refuses to run without one.
-const moduleRow = `{"key":"module-ends-grants","when":{"all":[{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
+const moduleRow = `{"key":"module-ends-grants","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
 
 // moduleKeysActions are the actions the module makes on signing_key: the add of the next key, the rotate, the retire the rotate queues and the rewrap.
 const moduleKeysActions = `"create","rotate","retire","rewrap"`
 
 // moduleClientRow is the row the app writes for the module's own delete of a registered client (a registration that makes room, Prune).
-const moduleClientRow = `{"key":"module-deletes-clients","when":{"all":[{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
+const moduleClientRow = `{"key":"module-deletes-clients","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
 
 // openRegistrationRow is the row an operator writes to open dynamic registration: a visitor (nobody signed in) creates a client.
 const openRegistrationRow = `{"key":"visitors-register","when":{"all":[{"field":"$request.anonymous","eq":true},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
@@ -110,7 +110,7 @@ func keysEntry(actions string) string {
 }
 
 // moduleKeyRow is the row the app writes for the module's own delete of a key (a revoke of a key, a password reset, Prune of the keys that expired).
-const moduleKeyRow = `{"key":"module-ends-keys","when":{"all":[{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
+const moduleKeyRow = `{"key":"module-ends-keys","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
 
 // moduleWritesUser is the row the app writes for the module's writes of a user (a sign-up, CreateUser, AddUser, and the actions proof, change and
 // factor, the operator's reset of a second factor among them): they are the module's alone (z0.Handler.Only), so the row names its handler.
@@ -136,7 +136,7 @@ func userEntry(rows ...string) string {
 func signingEntry(actions string) string {
 	rows := ""
 	if actions != "" {
-		rows = `{"key":"module-signs","when":{"all":[{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"identity"},{"field":"$request.action","in":[` + actions + `]}]},"then":{"effect":"allow"}}`
+		rows = `{"key":"module-signs","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","in":[` + actions + `]}]},"then":{"effect":"allow"}}`
 	}
 	return `{"name":"signing_key","resource":"signing_key","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + rows + `]}}`
 }
