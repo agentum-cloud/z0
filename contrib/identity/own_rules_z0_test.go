@@ -83,7 +83,7 @@ var (
 
 // moduleEndsGrants is the row the app writes for the module (docs/identity.md "The rows the module needs"): the operator's or the host's
 // revocation of a grant, no end user acting, is the module's own delete; a provider's start refuses to run without it.
-const moduleEndsGrants = `{"key":"module-ends-grants","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
+const moduleEndsGrants = `{"key":"module-ends-grants","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"},{"field":"$request.kind","eq":"unknown"}]},"then":{"effect":"allow"}}`
 
 // moduleEndsKeys is the row the app writes for the module's own delete of a key (a revoke of a key, a password reset, Prune of the keys that expired):
 // every app of the module needs one.

@@ -92,7 +92,7 @@ func servedWith(m *Module, opts ...z0.Option) http.Handler {
 
 // moduleRow is the row the app writes for the module's own delete of a grant (docs/identity.md "The rows the module needs"): the start of a
 // provider's app refuses to run without one.
-const moduleRow = `{"key":"module-ends-grants","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
+const moduleRow = `{"key":"module-ends-grants","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"},{"field":"$request.kind","eq":"unknown"}]},"then":{"effect":"allow"}}`
 
 // moduleKeysActions are the actions the module makes on signing_key: the add of the next key, the rotate, the retire the rotate queues and the rewrap.
 const moduleKeysActions = `"create","rotate","retire","rewrap"`

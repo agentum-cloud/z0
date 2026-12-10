@@ -385,6 +385,10 @@
               {
                 "field": "$request.action",
                 "eq": "delete"
+              },
+              {
+                "field": "$request.kind",
+                "eq": "unknown"
               }
             ]
           }
