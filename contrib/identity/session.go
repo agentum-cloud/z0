@@ -543,7 +543,10 @@ func (m *Module) Prune(ctx context.Context) (int64, error) {
 		return total, err
 	}
 	n, err = m.pruneClients(ctx)
-	return total + n, err
+	if err != nil {
+		return total + n, err
+	}
+	return total + n, m.rotateDue(ctx)
 }
 
 // keysToPrune picks the live keys Prune deletes: a key that has expired, and a key made before the last change of its owner's credentials (the

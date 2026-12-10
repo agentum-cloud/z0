@@ -81,7 +81,7 @@ const (
 // Verify is a z0.Verifier for the tokens of the module: an access token or a key. A refresh token, a token of another prefix, one
 // that is not shaped as the module makes them, and a token with no live row are refused (an error that wraps z0.ErrInvalidToken)
 // before or by ONE indexed SELECT; there is no cache, so a revoked token stops at once. A pool or context error is returned as it is
-// (z0 answers 503): never anonymous. A token issued to an OAuth client has CheckScopes set: z0 holds it to the scopes the user consented to. The Principal has the scopes and audiences of the row as they are, and Claims "token_kind"
+// (z0 answers 503): never anonymous. A token issued to an OAuth client and a key have CheckScopes set: z0 holds them to the scopes the user consented to or the minter chose. A person's own login is not set: z0 checks it only when its scopes hold a name of the catalogue. The Principal has the scopes and audiences of the row as they are, and Claims "token_kind"
 // ("access" or "key"), "token_id", "exp" (Unix seconds; absent for a key that does not expire) and, for an access token, "auth_time" (Unix seconds) and "amr". Its Kind: an access token has the kind
 // and the Via its row stores (a login's is a person's, with no Via; a row that stores any other word is refused and logged); a key has the kind its minter gave it, agent or service (an agent key has Via, its id); a key minted before the kind existed is
 // [z0.KindUnknown] until it is minted again.
@@ -121,7 +121,7 @@ func (m *Module) Verify(ctx context.Context, token string) (z0.Principal, error)
 				slog.Warn("identity: last_used_at of a key was not written", "error", err)
 			}
 		}
-		p := z0.Principal{Actor: actor, Scopes: strings.Fields(scopes), Audience: strings.Fields(aud), Kind: keyKind(kind), Claims: map[string]any{
+		p := z0.Principal{Actor: actor, Scopes: strings.Fields(scopes), Audience: strings.Fields(aud), Kind: keyKind(kind), CheckScopes: true, Claims: map[string]any{ // a key has the scope list its minter chose: z0 holds it to that list
 			"token_kind": "key", "token_id": id}}
 		if expires != nil {
 			p.Claims["exp"] = expires.Unix()

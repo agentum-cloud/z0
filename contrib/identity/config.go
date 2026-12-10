@@ -102,7 +102,7 @@ type options struct {
 	algs                   []string
 	jwksAge, retiredWindow time.Duration
 	pages                  http.Handler
-	noFirstKey             bool // WithoutFirstKey
+	clients                []ClientSpec // WithClients
 }
 
 // WithScopes lists the scopes the module may carry, beyond identity:keys, which it always has. A login gets all of them, a key any

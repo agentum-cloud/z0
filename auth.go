@@ -26,10 +26,12 @@ import (
 // Principal is who a verified token says is acting. Actor is what [WithActor] gets: never empty, valid text. When an AI agent acts for
 // a person, Actor is the person and Via names the agent: a resource that keeps its writers records both (Experimental). Scopes are the scopes
 // of the token, which z0 carries: a row of a permission table reads them as $request.scopes and denies when the scope it needs is missing, and z0
-// checks them itself against the names of the schema ([Scopes]) only when CheckScopes is true (Experimental), after the table and only
-// for a request that has a Principal. CheckScopes is for a verifier whose tokens carry the names the schema derives, as the identity
-// module's do; a verifier that wants every token checked sets it on each Principal it returns, and a token of an outside IdP leaves it
-// false, since its own scope names would refuse every request. Audience is what the token was issued for; z0 requires its own
+// checks them itself against the names of the schema ([Scopes]) whenever the token holds at least one name of the catalogue (the names the
+// schemas derive and the ones given to [WithDecisionTables]) or CheckScopes is true (Experimental), after the table and only for a
+// request that has a Principal: such a token was issued for this API, so notes:read never deletes. A token whose names are all outside the
+// catalogue (an outside IdP's openid, profile) is judged by the table alone. A name is derived by this release of this app: a verifier whose
+// tokens outlive a schema change, or whose tokens must always be held to their scopes (as the identity module's keys are), sets CheckScopes
+// on each Principal it returns. Audience is what the token was issued for; z0 requires its own
 // address in it. Claims is what else the verifier keeps. Kind says whether the token is a person's, an agent's or a service's: the
 // issuer of the token sets it, and a verifier that leaves it empty gives [KindUnknown], which is never a person (Experimental).
 type Principal struct {
@@ -94,9 +96,16 @@ type authConfig struct {
 	resource string
 	verify   Verifier
 	issuers  []string
-	anon     bool         // WithAnonymous: a request with no Authorization header is a visitor (not on /mcp)
-	scopes   []string     // WithResourceScopes: what every 401 asks for and the metadata lists
-	pages    *pagesConfig // WithPages: the prefix under which the session cookie is read, nil when none
+	anon     bool            // WithAnonymous: a request with no Authorization header is a visitor (not on /mcp)
+	scopes   []string        // WithResourceScopes: what every 401 asks for and the metadata lists
+	pages    *pagesConfig    // WithPages: the prefix under which the session cookie is read, nil when none
+	names    map[string]bool // the catalogue: every scope name z0 derives, plus the ones WithDecisionTables names; set once by assemble
+}
+
+// checks is THE trigger of the automatic check of scopes (ScopeCheck.lean `checked`): the verifier asked for it (CheckScopes), or the token
+// holds at least one name of the catalogue. It reads the Principal's CheckScopes and Scopes only: no verifier, audience or token kind.
+func (a authConfig) checks(p Principal) bool {
+	return p.CheckScopes || slices.ContainsFunc(p.Scopes, func(s string) bool { return a.names[s] })
 }
 
 const (
@@ -289,7 +298,7 @@ func (a authConfig) admit(ctx context.Context, token, aud string) (Principal, in
 // into is ctx with the actor of p, which holds its token (see principal).
 func (a authConfig) into(ctx context.Context, p Principal) context.Context {
 	p.Kind = model.NarrowKind(p.Kind, KindPerson) // a word that is not a kind is unknown
-	ctx = model.WithActor(ctx, model.Actor{ID: p.Actor, Via: p.Via, Kind: p.Kind, Token: &model.Token{Scopes: p.Scopes, Audience: p.Audience, Claims: p.Claims, Check: p.CheckScopes}})
+	ctx = model.WithActor(ctx, model.Actor{ID: p.Actor, Via: p.Via, Kind: p.Kind, Token: &model.Token{Scopes: p.Scopes, Audience: p.Audience, Claims: p.Claims, Check: a.checks(p)}})
 	if p.Claims["token_kind"] == "run" { // the token of a flow run: every write it makes asks its run, in the write's own transaction (docs/flow.md)
 		ctx = model.WithTxGuard(ctx, fl.TokenGuard(claimStr(p.Claims, "run_id"), claimStr(p.Claims, "key"), claimStr(p.Claims, "node")))
 	}

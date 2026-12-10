@@ -19,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	dec "github.com/agentum-cloud/z0/internal/decision"
 	"github.com/agentum-cloud/z0/internal/engine"
 	"github.com/agentum-cloud/z0/internal/explorer"
 	fl "github.com/agentum-cloud/z0/internal/flow"
@@ -152,6 +153,12 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 		closedNote(plurals(rs), stderr)
 	}
 	rs = c.judged(rs)
+	if c.auth != nil { // the catalogue of the automatic scope check: the names the resources derive and the app names (c.auth is shared with newApp and mcpCommand)
+		c.auth.names = map[string]bool{}
+		for _, n := range dec.AppOf(rs, c.decisions.Scopes...).ScopeNames() {
+			c.auth.names[n] = true
+		}
+	}
 	rs = c.hideStale(withPathDepth(c.spied(rs)))
 	if c.searchFold != nil { // nil leaves each resource the default of the model
 		rs = slices.Clone(rs)

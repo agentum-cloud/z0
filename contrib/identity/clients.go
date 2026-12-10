@@ -119,34 +119,22 @@ func (o OAuthClient) Hook() z0.Hook {
 			rec["client_id"], rec["owner"] = randomID(24), ownerOf(req.Actor)
 			rec["source"] = sourceAPI // whatever the body says: static is the operator's alone (z0identity), dynamic is made by POST /register
 		}
-		// Three values widen a client past what any registrant should give it: trusted, pkce_required false and kind_ceiling person. No row of the
-		// policy admits a who for them and no caller of the API sets them: the operator does, with z0identity (the database access they already
-		// hold). A value already stored may stay while the rest of the client is changed or the value is lowered.
-		for _, f := range []string{"kind_ceiling", "trusted", "pkce_required"} {
-			if elevating(f, rec[f]) && (create || !same(req.Old[f], rec[f])) && !operated {
-				return z0.FieldError{Field: "/" + f, Code: "operator_only", Detail: "this value is set by the operator with z0identity client, never through the API"}
-			}
-		}
+		// What widens a client past what a registrant should give it (trusted, pkce_required false, a person ceiling, a secret, a resource, an
+		// actor) is for the rows of the app: a row names the who and, in its `fields` (a patch) or its conditions on the record (a create), the
+		// values it admits (docs/identity.md "The rows of the module").
 		if o.declared != nil {
 			as, _ := rec["allowed_scopes"].(string)
 			if i := slices.IndexFunc(strings.Fields(as), func(s string) bool { return !slices.Contains(o.declared, s) }); i >= 0 {
 				return z0.FieldError{Field: "/allowed_scopes", Code: "unknown_scope", Detail: "a client's scopes are among the ones the application declares: " + strings.Fields(as)[i] + " is not"}
 			}
 		}
-		// A resource server asks about other clients' tokens, and a machine acts as a user: which one, and which replaced secret still proves it,
-		// is the operator's word alone.
-		for _, f := range []string{"resource", "actor", "secret_previous", "secret_previous_until"} {
-			if !operated && (create && rec[f] != nil || !create && !same(req.Old[f], rec[f])) {
-				if _, ok := rec[f]; !ok {
-					rec[f] = nil // a member the write removed: the pointer of the refusal must resolve
-				}
-				return z0.FieldError{Field: "/" + f, Code: "operator_only", Detail: "this value of a client is set by the operator with z0identity client, never through the API"}
-			}
-		}
 		actor, _ := rec["actor"].(string)
 		if actor != "" { // no redirect address: /authorize never matches, the client has the one grant client_credentials
 			if l, ok := rec["redirect_uris"].([]any); !ok || len(l) != 0 {
 				return z0.FieldError{Field: "/redirect_uris", Code: "invalid_redirect_uris", Detail: "a client with an actor signs in as itself (client_credentials) and has no redirect address"}
+			}
+			if err := checkMachine(rec); err != nil {
+				return err
 			}
 		} else if err := checkRedirects(rec["redirect_uris"]); err != nil {
 			return z0.FieldError{Field: "/redirect_uris", Code: "invalid_redirect_uris", Detail: err.Error()}
@@ -156,14 +144,6 @@ func (o OAuthClient) Hook() z0.Hook {
 		}
 		if a, _ := rec["id_token_alg"].(string); a != "" && o.algs != nil && !slices.Contains(o.algs, a) {
 			return z0.FieldError{Field: "/id_token_alg", Code: "unsupported_alg", Detail: "the module signs ID tokens with " + strings.Join(o.algs, ", ") + " only (never none or an HMAC)"}
-		}
-		// A secret is never a registrant's choice (RFC 6749 2.3.1, 10.10): the API makes public clients only, and a confidential client (a
-		// secret of 256 random bits, kept as a digest, shown once) is made by the operator with z0identity client add --confidential.
-		if s, _ := rec["secret"].(string); s != "" && (create || !same(req.Old["secret"], s)) && !operated {
-			return z0.FieldError{Field: "/secret", Code: "operator_only", Detail: "a client secret is made by the operator with z0identity client add --confidential, never chosen through the API"}
-		}
-		if m := rec["token_endpoint_auth_method"]; (m != authNone || actor != "") && (create || !same(req.Old["token_endpoint_auth_method"], m)) && !operated { // a machine keeps its secret
-			return z0.FieldError{Field: "/token_endpoint_auth_method", Code: "operator_only", Detail: "a client made through the API is public (none, with PKCE): a confidential client is made by the operator with z0identity client add --confidential"}
 		}
 		return nil
 	}
@@ -234,17 +214,6 @@ func endGrantsOfClient(ctx context.Context, clientID string) error {
 // grantsPerDelete is the cap of the writes the Hooks of one write may queue (a thousand), and the client's own delete is one of them: a client with this
 // many live grants or more is refused, one with fewer has them ended by its delete.
 const grantsPerDelete = 1000
-
-// elevating reports whether v is the value of field f that only the operator sets.
-func elevating(f string, v any) bool {
-	switch f {
-	case "trusted":
-		return v == true
-	case "pkce_required":
-		return v == false
-	}
-	return v == "person" // kind_ceiling
-}
 
 // randomID is n random bytes in base64url.
 func randomID(n int) string {

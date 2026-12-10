@@ -125,6 +125,14 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	if !credentials {
 		return nil, errors.New("identity: the column public.users.credentials_changed_at does not exist: apply " + credentialsMigration + " of identity.Migrations() (or run z0 migrate diff: the resource User has the field), which the verifier of a key reads")
 	}
+	if len(opt.clients) > 0 && cfg.Issuer == "" {
+		return nil, errors.New("identity: WithClients needs Config.Issuer: the clients are the provider's")
+	}
+	for _, s := range opt.clients {
+		if err := checkSpec(s); err != nil {
+			return nil, err
+		}
+	}
 	if len(opt.previousKEKs) > 0 && (!isKEK(opt.kek) || slices.ContainsFunc(opt.previousKEKs, notKEK)) {
 		return nil, errors.New("identity: WithPreviousKeyEncryptionKeys needs WithKeyEncryptionKey, and every key is 32 bytes")
 	}
@@ -213,6 +221,9 @@ func (m *Module) needs() []z0.Need {
 	}
 	// grantOnly is not here: a consent is the person's (the row names the person, and no start probe stands for one), and an app with no row
 	// for it refuses every consent at run time, as it did before Only.
+	if len(m.opt.clients) > 0 {
+		own = append(own, z0.Need{Resource: "oauth_client", Op: z0.OpCreate}) // WithClients: the declared clients, made at the start
+	}
 	return append(own, []z0.Need{
 		{Resource: "oauth_grant", Op: z0.OpDelete},  // RevokeGrant: the operator or the host ends a grant, no end user acting
 		{Resource: "oauth_client", Op: z0.OpDelete}, // a registration that makes room, and Prune: a registered client nobody holds a consent for goes
@@ -243,10 +254,10 @@ func (m *Module) options() []z0.Option {
 		clientAuth = append(clientAuth, tokenPath, revokePath, introspectPath)
 	}
 	opts := []z0.Option{m.selfOpt}
-	if m.provider() && !m.opt.noFirstKey {
-		opts = append(opts, z0.WithStart(m.start)) // the first key of each algorithm, after the app checked the rows of the module, before it serves
+	if m.provider() {
+		opts = append(opts, z0.WithStart(m.start)) // the first key of each algorithm, the rewrap and the declared clients, after the app checked the rows of the module, before it serves
 	}
-	return append(opts, z0.WithOwnerLookup(m.self, ownerKey, m.resolveOwner), z0.WithCrossOrigin(cross...), z0.WithPublic(m.Public(), m.PublicPaths()...), z0.WithPublicAuthorization(clientAuth...), z0.WithLoginMethods(loginMethods...), z0.WithDocs(m.docs()), z0.WithMiddleware(m.bearerRoutes), z0.WithSettings(slices.Concat(m.life.all(), []z0.AnySetting{m.keys.maxAge, m.keys.retired}, m.thrSet.all(), m.acct.all(), m.prov.all(), m.reg.all())...))
+	return append(opts, z0.WithOwnerLookup(m.self, ownerKey, m.resolveOwner), z0.WithCrossOrigin(cross...), z0.WithPublic(m.Public(), m.PublicPaths()...), z0.WithPublicAuthorization(clientAuth...), z0.WithLoginMethods(loginMethods...), z0.WithDocs(m.docs()), z0.WithMiddleware(m.bearerRoutes), z0.WithSettings(slices.Concat(m.life.all(), []z0.AnySetting{m.keys.maxAge, m.keys.retired, m.keys.rotate}, m.thrSet.all(), m.acct.all(), m.prov.all(), m.reg.all())...))
 }
 
 // PublicPaths are the exact paths of the routes of the module that need no token.

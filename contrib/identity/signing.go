@@ -274,12 +274,13 @@ func WithSigningAlgorithms(algs ...string) Option {
 
 // keySettings are the settings of the keys: how long a client may cache the JWKS, and how long a retired key stays in it. A longer window
 // keeps a key trusted that an operator wanted gone.
-type keySettings struct{ maxAge, retired *z0.Setting[time.Duration] }
+type keySettings struct{ maxAge, retired, rotate *z0.Setting[time.Duration] }
 
 func newKeySettings(o options) keySettings {
 	return keySettings{
 		maxAge:  dur("identity.keys.jwks_max_age", "How long a client may keep the JWKS (Cache-Control max-age); a next key signs no earlier than this after it was published.", o.jwksAge, 0, 24*time.Hour),
 		retired: dur("identity.keys.retired_window", "How long a retired signing key stays in the JWKS: at least the life of the longest token it signed.", o.retiredWindow, time.Minute, 30*day),
+		rotate:  dur("identity.keys.rotate_every", "How old the active signing key of an algorithm may get before Prune publishes a next key, and rotates it in once the JWKS max-age has passed: 0 is off (the keys rotate when the app calls AddNextKey and Rotate).", 0, 0, 3650*day),
 	}
 }
 
@@ -383,6 +384,48 @@ func (m *Module) start(ctx context.Context) error {
 	for _, alg := range m.algs() {
 		if err := m.firstKey(ctx, alg); err != nil {
 			return fmt.Errorf("identity: the first signing key: %w", err)
+		}
+	}
+	if len(m.opt.previousKEKs) > 0 { // the sealed rows of an older key encryption key are sealed again under the current one, as the module
+		if n, unopened, err := m.Rewrap(ctx); err != nil {
+			return fmt.Errorf("identity: rewrap at the start: %w", err)
+		} else if n > 0 || len(unopened) > 0 {
+			slog.Info("identity: rewrap at the start", "resealed", n, "unopened", unopened)
+		}
+	}
+	return m.ensureClients(ctx)
+}
+
+// rotateDue is the schedule of the signing keys (the setting identity.keys.rotate_every, 0 is off), run by [Module.Prune]: for each algorithm, a
+// next key is rotated in once the JWKS max-age has passed since it was published (ErrKeyNotPublished is "not yet"), and when there is none and the
+// active key is older than the period, one is published. Nothing is made while the setting is 0. ctx is the context of an app.
+func (m *Module) rotateDue(ctx context.Context) error {
+	every := m.keys.rotate.Get(ctx)
+	if !m.provider() || every <= 0 {
+		return nil
+	}
+	for _, alg := range m.algs() {
+		var hasNext, old bool
+		if err := m.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM signing_keys WHERE alg = $1 AND status = 'next' AND deleted_at IS NULL),
+			EXISTS (SELECT 1 FROM signing_keys WHERE alg = $1 AND status = 'active' AND deleted_at IS NULL AND created_at <= now() - make_interval(secs => $2))`,
+			alg, every.Seconds()).Scan(&hasNext, &old); err != nil {
+			return err
+		}
+		var err error
+		switch {
+		case hasNext:
+			_, err = m.Rotate(ctx, alg)
+			if errors.Is(err, ErrKeyNotPublished) || errors.Is(err, ErrNoNextKey) {
+				err = nil
+			}
+		case old:
+			_, err = m.AddNextKey(ctx, alg)
+			if errors.Is(err, ErrNextKeyExists) {
+				err = nil
+			}
+		}
+		if err != nil {
+			return fmt.Errorf("identity: the scheduled rotation of %s: %w", alg, err)
 		}
 	}
 	return nil
