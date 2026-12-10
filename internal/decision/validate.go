@@ -22,6 +22,9 @@ func checkTable(f *faults, cat App, res model.Resource, t Table, tp string) {
 			return
 		}
 	}
+	for i := range inputs {
+		inputs[i].Value.Each(func(v *condition.Value) { refuseDate(f, v, fmt.Sprintf("%s/inputs/%d", tp, i)) })
+	}
 	env := withRelated(Facts{}.env(res), cat, inputs)
 	for _, rel := range related(inputs) {
 		if _, ok := cat.Resources[rel]; !ok {
@@ -64,6 +67,15 @@ func checkTable(f *faults, cat App, res model.Resource, t Table, tp string) {
 			conditionFaults(f, rp+"/when", err)
 		}
 		c.Atoms(func(a *condition.Node) { checkAtom(f, cat, res, *a, rp+"/when") })
+		c.EachValue(func(v *condition.Value) { refuseDate(f, v, rp+"/when") })
+	}
+}
+
+// refuseDate refuses the function date in a table (Calvin's design 18.53): a flow's when, end, criteria and until take it, a permission table
+// does not.
+func refuseDate(f *faults, v *condition.Value, ptr string) {
+	if v.Kind == condition.Call && v.Fn == condition.FnDate {
+		f.add(ptr, FaultKind, "%s is no function of a permission table: it is computed by Go alone", condition.FnDate)
 	}
 }
 
@@ -307,7 +319,7 @@ func whereOf(n *condition.Node, before []condition.Input) (ws []model.Where, fie
 					val = &model.Expr{Op: model.ExprAgg} // a computed value: not a constant of the bind
 				}
 			}
-		case x.Kind == condition.Arith:
+		case x.Kind == condition.Arith || x.Kind == condition.Call:
 			val = &model.Expr{Op: model.ExprAdd}
 		}
 		ws = append(ws, model.Where{Field: a.Field, Cmp: a.Op, Value: val})

@@ -9,6 +9,7 @@ package model
 import (
 	"math"
 	"math/big"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -44,6 +45,12 @@ var fnSigs = map[Fn]struct {
 	FnMin:       {[]Type{Decimal, Decimal}, Decimal},
 	FnMax:       {[]Type{Decimal, Decimal}, Decimal},
 	FnSplitPart: {[]Type{String, String, Decimal}, String},
+}
+
+// Sig is the types of the arguments and of the value of fn; ok is false for a name that is no function of Call.
+func Sig(fn Fn) (in []Type, out Type, ok bool) {
+	s, ok := fnSigs[fn]
+	return slices.Clone(s.in), s.out, ok
 }
 
 // TextOK says s can be computed on and stored: PostgreSQL holds no U+0000 and no invalid UTF-8 (Z0laws.Builtins, review M1).

@@ -157,7 +157,7 @@ func (f Facts) env(res model.Resource) condition.Env {
 		}
 	}
 	field := func(name, kind string) condition.Field { return condition.Field{Name: name, Kind: kind} }
-	return condition.Env{At: at, Slots: map[string]condition.Slot{
+	return condition.Env{At: at, Fold: res.FoldOf(), Slots: map[string]condition.Slot{
 		condition.Subject: {Fields: FieldsOf(res)},
 		"old":             {Fields: FieldsOf(res), Rec: f.old},
 		"new":             {Fields: FieldsOf(res), Rec: f.new},

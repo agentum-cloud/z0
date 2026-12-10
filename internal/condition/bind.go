@@ -68,6 +68,8 @@ type Env struct {
 	// Worst keeps an all or an any whose members are NULLs only as a group, where a bind folds it to one NULL: a fact left NULL by a count
 	// at save is an open atom of some request, so the save's tree is never smaller than a request's. Only the save's count sets it.
 	Worst bool
+	// Fold is the app's text fold, which the function fold runs; nil is model.DefaultFold.
+	Fold model.TextFold
 }
 
 var typeOfKind = func() map[string]model.Type {
@@ -125,7 +127,7 @@ func (n Node) Bind(env Env) (model.Cond, error) {
 	if env.At.IsZero() {
 		return model.Cond{}, errors.New("condition: the environment has no instant")
 	}
-	w := walker{slots: env.Slots, at: env.At, worst: env.Worst}
+	w := walker{slots: env.Slots, at: env.At, worst: env.Worst, fold: env.Fold}
 	w.define(env.Inputs)
 	c := w.node(n, Subject)
 	if err := w.f.err(); err != nil {
@@ -141,6 +143,7 @@ type walker struct {
 	check bool
 	worst bool // Env.Worst
 	at    time.Time
+	fold  model.TextFold // Env.Fold
 
 	declared map[string]bool    // the names of the inputs
 	bound    map[string]operand // the inputs read so far
