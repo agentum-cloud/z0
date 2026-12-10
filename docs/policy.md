@@ -567,6 +567,8 @@ A module is code of the app that writes core's resources as itself (`z0.Do(ctx, 
 the handler "ledger" has no row: no row of the table of invoice admits it to create; write one for $request.handler = "ledger"
 ```
 
+The same check is asked when a version of a table is activated, in the activation's transaction, on the version being activated: an activation that would leave a registered handler's Need with no row (or with a row that denies it) is refused with a 422 that names the handler and the Need, and the table in force stays. So no owner can put in force a table that stops the next start, and a hand-over (a set of owners never declared before) is never blocked by an old owner's table.
+
 The row that fixes it, for a module `ledger` that creates and updates `invoice`:
 
 ```json

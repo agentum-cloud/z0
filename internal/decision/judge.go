@@ -76,12 +76,12 @@ type Judge struct {
 	// requests through while it sets a state up. Production leaves it nil.
 	Around func(resource string, rule model.Rule) model.Rule
 
-	cat  App
+	cat   App
 	core  func(ctx context.Context, req model.Request) error // whether core's rules allow req as the actor of ctx: only the root knows
 	needs func(ctx context.Context, resource string) error   // Options.Needs
 	seed  [][]byte
-	mu   sync.Mutex
-	seen map[string]compiledTable // by resource
+	mu    sync.Mutex
+	seen  map[string]compiledTable // by resource
 }
 
 // New is the judge of the resources rs of an app.
