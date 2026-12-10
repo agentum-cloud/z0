@@ -46,12 +46,12 @@ type SigningKey struct {
 // Fields: kid is the RFC 7638 thumbprint of the public key.
 func (SigningKey) Fields() []z0.Field {
 	return []z0.Field{
-		z0.String("kid").MaxLen(64).Unique().HookSet().Comment("The id of the key: the thumbprint of its public key."),
+		z0.String("kid").MaxLen(64).Unique().HookSet().Immutable().Comment("The id of the key: the thumbprint of its public key."),
 		z0.String("alg").MaxLen(10).Filter().Comment("RS256 or ES256."),
-		z0.JSON("public_jwk").HookSet().Comment("The public key as a JWK: what the JWKS lists."),
+		z0.JSON("public_jwk").HookSet().Immutable().Comment("The public key as a JWK: what the JWKS lists."),
 		z0.String("private_enc").MaxLen(4000).Secret().HookSet().Comment("The private key, sealed with the key encryption key; never in an answer."),
 		z0.Enum("status").Values("next", "active", "retired").Default("next").Strict().Filter().Comment("next: published and not signing; active: signing; retired: only verifies."),
-		z0.Time("not_before").HookSet().Comment("A next key becomes active no earlier than this: the time clients and resource servers had to fetch it."),
+		z0.Time("not_before").HookSet().Immutable().Comment("A next key becomes active no earlier than this: the time clients and resource servers had to fetch it."),
 		z0.Time("retire_at").Optional().Comment("Of a retired key: when it leaves the JWKS."),
 	}
 }
@@ -150,9 +150,10 @@ func (s SigningKey) rewrap(ctx context.Context, req z0.Request, rec map[string]a
 	return nil
 }
 
-// keepsKey refuses a write that changes anything of the key but status and the fields named in free.
+// keepsKey refuses a write that changes anything of the key but status and the fields named in free; kid, public_jwk and not_before are
+// Immutable, which the engine holds after the Hook.
 func keepsKey(req z0.Request, rec map[string]any, free ...string) error {
-	for _, k := range []string{"kid", "alg", "public_jwk", "private_enc", "not_before", "retire_at"} {
+	for _, k := range []string{"alg", "private_enc", "retire_at"} {
 		if !slices.Contains(free, k) && fmt.Sprint(req.Old[k]) != fmt.Sprint(rec[k]) {
 			return fmt.Errorf("%s: a key never changes but by its life", k)
 		}
