@@ -121,7 +121,9 @@ func readsOf(n *condition.Node, inputs []condition.Input, op model.Op) (own, oth
 
 // name is the [nameFn] of the judge: it sets Near of the refusal w of req by the table in force p (the version in) when the caller could have
 // read that table, and chooses the row and names its conjuncts by told facts only, what the caller could compute by reads it may already
-// make (docs/policy.md):
+// make (docs/policy.md). The rule: near is a function only of what the 403 says without it (the code, decision, row and step-up) and of the
+// told facts, so every input to the naming, the decision whether to name included, must be one of those and never a value the caller
+// cannot see (TestNearIsNoOracle):
 //  1. the table: the caller may get its version, else nothing is named and nothing is read;
 //  2. each conjunct by what it reads, before any row is chosen ([Plan.nearest]): a field of the record, when the get mask of the caller shows
 //     it; another resource, when the caller's list of it is all of it (no scope) and the get mask of it hides nothing; never the stored

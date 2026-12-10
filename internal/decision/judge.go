@@ -484,8 +484,9 @@ func givers(as []match, name string) []match {
 
 // refusal names the row that refused, in the order of the table: a deny row that is true; else one that cannot be judged; else, when no
 // allow row is true, one of them that cannot be judged; else the default. A row on the record is judged by holds (nil: no record).
-// undecided says no row decided: a row could not be judged, or no allow row is true and no deny row is (the default). nearable says the allow
-// rows refused, no deny row did: the answer may name the allow row nearest ([Plan.nearest]).
+// undecided says no row decided: a row could not be judged, or no allow row is true and no deny row is (the default). nearable says no deny
+// row fired or could not be judged, whatever the allow rows said (whether one is true may rest on a field the caller cannot see, and the
+// wire says "default" either way): the answer may name the allow row nearest ([Plan.nearest]).
 func (p *Plan) refusal(req model.Request, cr Credential, holds func(model.Cond) (bool, error)) (row, code string, undecided, nearable bool, err error) {
 	as, ds, _, _, err := p.Gather(req, cr)
 	if err != nil {
@@ -519,7 +520,7 @@ func (p *Plan) refusal(req model.Request, cr Credential, holds func(model.Cond) 
 	for _, m := range as {
 		v, err := judged(m)
 		if err != nil || v == model.TriTrue { // an allow row is true: what refuses is the fields it gives, or the new record
-			return rowDefault, model.CodeRefused, false, false, err
+			return rowDefault, model.CodeRefused, false, true, err
 		}
 		if v == model.TriUnknown && unknown == "" {
 			unknown = m.row.key

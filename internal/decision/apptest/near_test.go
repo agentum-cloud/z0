@@ -257,64 +257,12 @@ func (w nearWorld) sale(qty, price int) (string, string) {
 	return m["id"].(string), h.Get("ETag")
 }
 
-// patchNote patches the note of the sale id as ann and returns the near of the answer, nil for none.
-func (w nearWorld) patchNote(id, etag string) any {
+// tableOf puts rows in force as the permission table of resource, while the app is open.
+func (w nearWorld) tableOf(resource, rows string) {
 	w.t.Helper()
-	code, got, _ := send(w.t, "ann", http.MethodPatch, w.url+"/sales/"+id, `{"note":"y"}`, "If-Match", etag, "Content-Type", "application/merge-patch+json")
-	var p map[string]any
-	if err := json.Unmarshal([]byte(got), &p); err != nil || code != http.StatusForbidden {
-		w.t.Fatalf("patch %d %s, want 403", code, got)
-	}
-	return p["near"]
-}
-
-// 18.41 H1: whether there is a near does not depend on a field the caller's get hides. The price is hidden from ann; the row edit tests it
-// through $old, which Gather would fold to a constant and drop the row on.
-func TestRevNearPresenceLeaksAHiddenOldField(t *testing.T) {
-	w := newNearOf(t, "", readRow+`,{"key":"edit","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"$old.price","lte":100},{"field":"qty","gte":100}]},"then":{"effect":"allow"}}`)
-	var got []string
-	for _, price := range []int{500, 50} {
-		b, _ := json.Marshal(w.patchNote(w.sale(1, price)))
-		got = append(got, string(b))
-	}
-	if got[0] != got[1] || !strings.Contains(got[0], `"row":"edit"`) || !strings.Contains(got[0], `["/rows/1/when/all/2"]`) {
-		t.Errorf("near by hidden price 500 and 50: %v, want the same row edit naming only /rows/1/when/all/2", got)
-	}
-}
-
-// 18.41 H2: the row chosen does not count a conjunct the caller is not told of (the hidden price of row-a).
-func TestRevNearRowLeaksAHiddenField(t *testing.T) {
-	w := newNearOf(t, "", readRow+
-		`,{"key":"row-a","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"price","lte":100},{"field":"qty","gte":100},{"field":"note","eq":"zz"}]},"then":{"effect":"allow"}}`+
-		`,{"key":"row-b","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"qty","gte":100},{"field":"note","eq":"zz"}]},"then":{"effect":"allow"}}`)
-	var got []string
-	for _, price := range []int{500, 50} {
-		b, _ := json.Marshal(w.patchNote(w.sale(1, price)))
-		got = append(got, string(b))
-	}
-	if got[0] != got[1] || !strings.Contains(got[0], `"row":"row-a"`) {
-		t.Errorf("near by hidden price 500 and 50: %v, want the same, row-a (a tie of told conjuncts, table order)", got)
-	}
-}
-
-// 18.41 H3: the candidates do not depend on whether a patch changes a hidden field. ann sends price=100 (hidden from her); row-c lists only
-// note, so it is no candidate whether or not the stored price is 100, and near is the same.
-func TestRevNearChangedIsNotAnOracle(t *testing.T) {
-	w := newNearOf(t, "", readRow+`,{"key":"row-c","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"qty","gte":100}]},"then":{"effect":"allow","fields":["note"]}}`)
-	var got []string
-	for _, price := range []int{100, 500} {
-		id, etag := w.sale(1, price)
-		code, out, _ := send(t, "ann", http.MethodPatch, w.url+"/sales/"+id, `{"price":100}`, "If-Match", etag, "Content-Type", "application/merge-patch+json")
-		var p map[string]any
-		if err := json.Unmarshal([]byte(out), &p); err != nil || code != http.StatusForbidden {
-			t.Fatalf("patch %d %s, want 403", code, out)
-		}
-		b, _ := json.Marshal(p["near"])
-		got = append(got, string(b))
-	}
-	if got[0] != got[1] {
-		t.Errorf("near by stored price 100 and 500: %v, want the same", got)
-	}
+	w.open.Store(true)
+	defer w.open.Store(false)
+	w.want(200, "POST", w.draft(w.decision(resource+"-access", resource), "seed", permTable("", rows))+"/activate", "")
 }
 
 // Pinbox keeps a pin no answer holds (a Secret is cut by z0 from every answer, not by the table's mask).
@@ -324,33 +272,70 @@ func (Pinbox) Fields() []z0.Field {
 	return []z0.Field{z0.String("pin").Secret(), z0.Int("qty"), z0.String("note").Optional()}
 }
 
-// 18.41 H4: a Secret field counts as hidden for the candidates. ann's get rows give every field, so the mask hides nothing, yet she can never
-// read pin; row edit lists only note. A patch that sends pin=1234 must give the same near whether the stored pin is 1234 or 9999.
-func TestRevNearSecretIsNotAnOracle(t *testing.T) {
-	w := newNearOf(t, "", readRow)
-	rows := `{"key":"read","when":{"field":"$request.action","in":["get","list"]},"then":{"effect":"allow"}},` +
-		`{"key":"edit","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"qty","gte":100}]},"then":{"effect":"allow","fields":["note"]}}`
-	w.open.Store(true)
-	w.want(200, "POST", w.draft(w.decision("pinbox-access", "pinbox"), "seed", permTable("", rows))+"/activate", "")
-	var got []string
-	for _, pin := range []string{"1234", "9999"} {
-		w.open.Store(true)
-		code, out, h := send(t, "ann", http.MethodPost, w.url+"/pinboxes", `{"pin":"`+pin+`","qty":1,"note":"x"}`)
-		w.open.Store(false)
-		var m map[string]any
-		if err := json.Unmarshal([]byte(out), &m); err != nil || m["id"] == nil {
-			t.Fatalf("create %d %s", code, out)
-		}
-		code, out, _ = send(t, "ann", http.MethodPatch, w.url+"/pinboxes/"+m["id"].(string), `{"pin":"1234"}`, "If-Match", h.Get("ETag"), "Content-Type", "application/merge-patch+json")
-		var p map[string]any
-		if err := json.Unmarshal([]byte(out), &p); err != nil || code != http.StatusForbidden {
-			t.Fatalf("patch %d %s, want 403", code, out)
-		}
-		b, _ := json.Marshal(p["near"])
-		got = append(got, string(b))
-	}
-	if got[0] != got[1] {
-		t.Errorf("near by stored pin 1234 and 9999: %v, want the same", got)
+const (
+	patchIs    = `{"field":"$request.action","eq":"patch"}`
+	readAll    = `{"key":"read","when":{"field":"$request.action","in":["get","list"]},"then":{"effect":"allow"}}`
+	qtyAtLeast = `{"field":"qty","gte":100}`
+)
+
+// TestNearIsNoOracle is the rule of near (docs/policy.md): near is a function of what the 403 says without it (code, decision, row,
+// step-up) and of the told facts. Each case is a table, a caller (ann) and a write, with two stored records that differ only in a value ann
+// cannot see (a masked field or a Secret); the whole 403 must be byte-identical for both, near included. H1 to H5 are the reviewer's cases
+// of 18.41.
+func TestNearIsNoOracle(t *testing.T) {
+	sale := func(price int) string { return `{"qty":1,"price":` + strconv.Itoa(price) + `,"note":"x"}` }
+	pin := func(pin string) string { return `{"pin":"` + pin + `","qty":1,"note":"x"}` }
+	for _, c := range []struct {
+		name, resource, path, rows string
+		records                    [2]string
+		patch                      string
+		has                        string // a text the body holds, when the case also pins what near says
+	}{
+		{"H1 presence by a hidden $old field", "sale", "/sales",
+			readRow + `,{"key":"edit","when":{"all":[` + patchIs + `,{"field":"$old.price","lte":100},` + qtyAtLeast + `]},"then":{"effect":"allow"}}`,
+			[2]string{sale(500), sale(50)}, `{"note":"y"}`, `"row":"edit"`},
+		{"H2 row chosen by a hidden field", "sale", "/sales",
+			readRow + `,{"key":"row-a","when":{"all":[` + patchIs + `,{"field":"price","lte":100},` + qtyAtLeast + `,{"field":"note","eq":"zz"}]},"then":{"effect":"allow"}}` +
+				`,{"key":"row-b","when":{"all":[` + patchIs + `,` + qtyAtLeast + `,{"field":"note","eq":"zz"}]},"then":{"effect":"allow"}}`,
+			[2]string{sale(500), sale(50)}, `{"note":"y"}`, `"row":"row-a"`},
+		{"H3 candidates by whether a hidden field changed", "sale", "/sales",
+			readRow + `,{"key":"row-c","when":{"all":[` + patchIs + `,` + qtyAtLeast + `]},"then":{"effect":"allow","fields":["note"]}}`,
+			[2]string{sale(100), sale(500)}, `{"price":100}`, ""},
+		{"H4 a Secret field", "pinbox", "/pinboxes",
+			readAll + `,{"key":"edit","when":{"all":[` + patchIs + `,` + qtyAtLeast + `]},"then":{"effect":"allow","fields":["note"]}}`,
+			[2]string{pin("1234"), pin("9999")}, `{"pin":"1234"}`, ""},
+		{"H5 whether an allow row is true on a hidden field", "sale", "/sales",
+			readRow + `,{"key":"row-p","when":{"all":[` + patchIs + `,{"field":"price","lte":100}]},"then":{"effect":"allow","fields":["note"]}}` +
+				`,{"key":"row-q","when":{"all":[` + patchIs + `,` + qtyAtLeast + `]},"then":{"effect":"allow"}}`,
+			[2]string{sale(500), sale(50)}, `{"qty":5}`, `"row":"row-q"`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := newNearOf(t, "", c.rows) // the table of Sale; Pinbox has none yet
+			if c.resource != "sale" {
+				w.tableOf(c.resource, c.rows)
+			}
+			var got []string
+			for _, rec := range c.records {
+				w.open.Store(true)
+				code, out, h := send(t, "ann", http.MethodPost, w.url+c.path, rec)
+				w.open.Store(false)
+				var m map[string]any
+				if err := json.Unmarshal([]byte(out), &m); err != nil || m["id"] == nil {
+					t.Fatalf("create %d %s", code, out)
+				}
+				code, out, _ = send(t, "ann", http.MethodPatch, w.url+c.path+"/"+m["id"].(string), c.patch, "If-Match", h.Get("ETag"), "Content-Type", "application/merge-patch+json")
+				if code != http.StatusForbidden {
+					t.Fatalf("patch %d %s, want 403", code, out)
+				}
+				got = append(got, out)
+			}
+			if got[0] != got[1] {
+				t.Errorf("the 403 depends on a value the caller cannot see:\n%s\n%s", got[0], got[1])
+			}
+			if !strings.Contains(got[0], c.has) {
+				t.Errorf("the 403 lacks %s: %s", c.has, got[0])
+			}
+		})
 	}
 }
 
