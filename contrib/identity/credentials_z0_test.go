@@ -387,15 +387,15 @@ func TestTheKeysTheModuleEndsLeaveOutboxRows(t *testing.T) {
 
 func digestOfToken(token string) []byte { d := sha256.Sum256([]byte(token)); return d[:] }
 
-// A row that refuses the person's patch of their own user fails the reset loudly: the answer is 503, the old password still logs in, the new one
+// A row that refuses the module's proof of the user fails the reset loudly: the answer is 503, the old password still logs in, the new one
 // does not, the keys authenticate and the user has no stamp.
 func TestARefusedPatchOfTheUserFailsTheResetLoudly(t *testing.T) {
 	out := logInto(t)
 	c := newCreds(t, 0, nil)
-	deny := `{"key":"no-patch","when":{"all":[{"field":"$request.action","eq":"patch"}]},"then":{"effect":"deny"}}`
-	setTable(t, c.r.srv.URL, "user", rowsTable("", deny, ownUserRow, personPatchesUser, personCreatesUser))
+	deny := `{"key":"no-proof","when":{"all":[{"field":"$request.action","eq":"proof"}]},"then":{"effect":"deny"}}`
+	setTable(t, c.r.srv.URL, "user", rowsTable("", deny, ownUserRow, moduleWritesUser))
 	if code, body := c.reset(t, "a brand new password"); code != 503 {
-		t.Errorf("the reset under a deny row for the person's patch: %d %v, want 503", code, body)
+		t.Errorf("the reset under a deny row for the proof: %d %v, want 503", code, body)
 	}
 	if code, _ := c.r.login(t, credEmail, "a brand new password"); code != 401 {
 		t.Errorf("the new password of a failed reset: %d", code)
@@ -542,7 +542,7 @@ func TestTheUseOfAKeyRacingItsRevoke(t *testing.T) {
 // body names it, on a patch and on a create, and the column stays empty.
 func TestNoWriteThroughTheApiSetsTheStamp(t *testing.T) {
 	t.Parallel()
-	c := newCreds(t, 0, seedOf(tableOf("user", "", allowAllRow, personPatchesUser), keyTable, noteTable))
+	c := newCreds(t, 0, seedOf(tableOf("user", "", allowAllRow), keyTable, noteTable))
 	acc := s(c.tk, "access_token")
 	_, _, h := c.r.do(t, "GET", "/users/"+c.id, acc, "")
 	code, body, _ := c.r.do(t, "PATCH", "/users/"+c.id, acc, `{"credentials_changed_at":"2020-01-01T00:00:00Z"}`, "If-Match", h.Get("ETag"))

@@ -54,29 +54,11 @@
           ]}
         },
         {
-          "key": "person-creates-user",
+          "key": "module-writes-user",
           "then": {"effect": "allow"},
           "when": {"all": [
-            {"field": "$request.action", "eq": "create"},
-            {"field": "$request.kind", "eq": "person"}
-          ]}
-        },
-        {
-          "key": "person-patches-own-user",
-          "then": {"effect": "allow", "fields": ["email", "email_key", "email_verified_at", "mfa_confirmed_at", "credentials_changed_at"]},
-          "when": {"all": [
-            {"field": "$request.action", "eq": "patch"},
-            {"field": "$request.kind", "eq": "person"},
-            {"field": "id", "eq": {"ref": "$actor.id"}}
-          ]}
-        },
-        {
-          "key": "operator-patches-user",
-          "then": {"effect": "allow"},
-          "when": {"all": [
-            {"field": "$request.action", "eq": "patch"},
-            {"field": "$request.kind", "eq": "person"},
-            {"field": "$actor.id", "eq": "cli"}
+            {"field": "$request.handler", "eq": "z0_identity"},
+            {"field": "$request.action", "in": ["create", "proof", "change", "factor"]}
           ]}
         }
       ]

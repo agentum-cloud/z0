@@ -49,6 +49,12 @@ type rig struct {
 
 func newRig(t *testing.T, schemas []z0.Interface, ddl string, edit func(*identity.Config)) *rig {
 	t.Helper()
+	return newUsersRig(t, schemas, ddl, edit, userTable)
+}
+
+// newUsersRig is newRig with users as the table of user.
+func newUsersRig(t *testing.T, schemas []z0.Interface, ddl string, edit func(*identity.Config), users string) *rig {
+	t.Helper()
 	pool := identity.NewDB(t, nil)
 	if _, err := pool.Exec(context.Background(), `CREATE TABLE probes (id uuid PRIMARY KEY, version bigint NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL,
 		created_by text, created_kind text, created_via text, updated_by text, deleted_at timestamptz, deleted_by text, name text NOT NULL)`); err != nil {
@@ -68,7 +74,7 @@ func newRig(t *testing.T, schemas []z0.Interface, ddl string, edit func(*identit
 		t.Fatal(err)
 	}
 	t.Cleanup(m.Close)
-	app, err := z0.New(append(schemas, Probe{}, identity.Session{}, identity.APIKey{}), append(append(m.Options(), z0.WithPool(pool), z0.WithAuth(resource, verify, "https://idp.example")), seedOf(userTable, tableOf("api_key", "", moduleEndsKeys), tableOf("probe", "", allowAllRow))...)...)
+	app, err := z0.New(append(schemas, Probe{}, identity.Session{}, identity.APIKey{}), append(append(m.Options(), z0.WithPool(pool), z0.WithAuth(resource, verify, "https://idp.example")), seedOf(users, tableOf("api_key", "", moduleEndsKeys), tableOf("probe", "", allowAllRow))...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,7 +235,45 @@ func (User) Fields() []z0.Field {
 	return append(identity.User{}.Fields(), z0.String("display_name").MaxLen(50).Optional())
 }
 
-// TestUserExtendedByEmbedding: the application's User, with a field of its own, is served, and the module's rule still guards it.
+// Hook is the application's own, and does not call identity.User{}.Hook(): the module's members are still guarded by the engine (Only, Immutable,
+// HookSet), not by the Hook.
+func (User) Hook() z0.Hook {
+	return func(context.Context, z0.Request, map[string]any) error { return nil }
+}
+
+// An application's User whose Hook does not call the module's opens no member of the module: under rows that allow every write of a user, a
+// person's actions are 403 and a PATCH of a member is 400, as with the module's Hook.
+func TestAnAppUserHookCannotOpenAMember(t *testing.T) {
+	t.Parallel()
+	r := newUsersRig(t, []z0.Interface{User{}}, `ALTER TABLE users ADD COLUMN display_name text`, nil, tableOf("user", "", allowAllRow))
+	ann, err := r.m.CreateUser(r.app.Context(context.Background()), "ann@example.com", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.pool.Exec(context.Background(), `UPDATE users SET mfa_confirmed_at = now(), credentials_changed_at = now(), external_id = 'ext-0' WHERE id = $1`, ann.ID); err != nil {
+		t.Fatal(err)
+	}
+	tok := "p-" + ann.ID
+	etag := func() string { _, _, h := r.do(t, "GET", "/users/"+ann.ID, tok, ""); return h.Get("ETag") }
+	for action, body := range actionBodies {
+		if code, out, _ := r.do(t, "POST", "/users/"+ann.ID+"/"+action, tok, body, "If-Match", etag()); code != 403 {
+			t.Errorf("%s: %d %s, want 403", action, code, out)
+		}
+	}
+	for body, want := range memberPatches {
+		if code, out, _ := r.do(t, "PATCH", "/users/"+ann.ID, tok, body, "If-Match", etag()); code != 400 || !strings.Contains(out, `"`+want+`"`) {
+			t.Errorf("PATCH %s: %d %s, want 400 %s", body, code, out, want)
+		}
+	}
+	if code, out, _ := r.do(t, "POST", "/users", tok, `{"email":"eve@example.com","email_key":"eve@example.com"}`); code != 403 {
+		t.Errorf("POST /users: %d %s, want 403", code, out)
+	}
+	if code, out, _ := r.do(t, "PATCH", "/users/"+ann.ID, tok, `{"display_name":"Ann"}`, "If-Match", etag()); code != 200 {
+		t.Errorf("the control, a field of the application: %d %s, want 200", code, out)
+	}
+}
+
+// TestUserExtendedByEmbedding: the application's User, with a field of its own, is served, and the rows judge it.
 func TestUserExtendedByEmbedding(t *testing.T) {
 	t.Parallel()
 	r := newRig(t, []z0.Interface{User{}}, `ALTER TABLE users ADD COLUMN display_name text`, nil)
@@ -241,8 +285,8 @@ func TestUserExtendedByEmbedding(t *testing.T) {
 	if code, _, _ := r.do(t, "GET", "/users/"+bob.ID, "t-"+ann.ID, ""); code != 404 {
 		t.Errorf("GET another: %d", code)
 	}
-	// a person patches their own user under the shipped row, which names the members of the module's purposes in its `fields`: a member the
-	// application added is not open to it (without the `fields` this is a 200)
+	// a person patches their own user under the shipped rows, which let a person read it and the module write it: a member the application added
+	// is not open to the person
 	code, body, h := r.do(t, "GET", "/users/"+ann.ID, "p-"+ann.ID, "")
 	if code != 200 || h.Get("ETag") == "" {
 		t.Fatalf("GET own as a person: %d %s", code, body)

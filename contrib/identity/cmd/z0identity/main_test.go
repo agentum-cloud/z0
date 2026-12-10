@@ -49,7 +49,7 @@ func TestAPasswordIsNeverAnArgumentAndNothingSecretIsPrinted(t *testing.T) {
 	}
 }
 
-// cmdDB makes a database of its own for a test (skipped when no PostgreSQL answers), with the schema and the migrations of the module,
+// cmdDB makes a database of its own for a test (it fails when no PostgreSQL answers), with the schema and the migrations of the module,
 // and returns a connection to it and its address.
 func cmdDB(t *testing.T) (db *pgx.Conn, url string) { return cmdDBRows(t, operatorRows) }
 
@@ -63,7 +63,7 @@ func cmdDBRows(t *testing.T, rows map[string]string) (db *pgx.Conn, url string) 
 	}
 	admin, err := pgx.Connect(ctx, base)
 	if err != nil {
-		t.Skipf("no PostgreSQL: %v", err)
+		t.Fatalf("no PostgreSQL (the tests need one; Z0_TEST_PG names it): %v", err)
 	}
 	t.Cleanup(func() { _ = admin.Close(ctx) })
 	name := fmt.Sprintf("z0_identity_cmd_%d", time.Now().UnixNano())
@@ -100,7 +100,7 @@ func cmdDBRows(t *testing.T, rows map[string]string) (db *pgx.Conn, url string) 
 	return db, url
 }
 
-// TestTheCommandsRunOnADatabase makes a database of its own (skipped when none answers), runs user add and the two key commands on it.
+// TestTheCommandsRunOnADatabase makes a database of its own (it fails when none answers), runs user add and the two key commands on it.
 func TestTheCommandsRunOnADatabase(t *testing.T) {
 	ctx := context.Background()
 	db, url := cmdDB(t)
@@ -378,7 +378,7 @@ func rowsInForce(t *testing.T, url, kekHex string, rows map[string]string) {
 func TestADeniedOperatorPatchSaysTheRowsMayBeTheCause(t *testing.T) {
 	ctx := context.Background()
 	db, url := cmdDBRows(t, map[string]string{
-		"user":         operatorRows["user"][:strings.Index(operatorRows["user"], `,{"key":"operator-patches-user"`)], // a person creates a user: nobody patches one
+		"user":         `,{"key":"module-creates-user","when":{"all":[{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`, // the module creates a user: no factor action
 		"oauth_client": `,{"key":"operator-creates-clients","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","eq":"person"},{"field":"$actor.id","eq":"cli"}]},"then":{"effect":"allow"}}`,
 	})
 	env := map[string]string{"DATABASE_URL": url}
@@ -411,11 +411,10 @@ func TestADeniedOperatorPatchSaysTheRowsMayBeTheCause(t *testing.T) {
 	}
 }
 
-// operatorRows are the rows the application writes for the operator (the principal of the command line: a person named cli), per resource:
-// a person's create of a user, the operator's patch of a user (the reset of a second factor), the operator's create and patch of a client.
+// operatorRows are the rows the application writes for the command line, per resource: the module's writes of a user (the create, and the action
+// factor of the reset of a second factor: the command writes a user as the module's handler), the operator's (the principal of the command line:
+// a person named cli) create and patch of a client.
 var operatorRows = map[string]string{
-	"user": `,{"key":"person-creates-user","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}` +
-		`,{"key":"person-patches-own-user","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"$request.kind","eq":"person"},{"field":"id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow","fields":["email","email_key","email_verified_at","mfa_confirmed_at","credentials_changed_at"]}}` +
-		`,{"key":"operator-patches-user","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"$request.kind","eq":"person"},{"field":"$actor.id","eq":"cli"}]},"then":{"effect":"allow"}}`,
+	"user":         `,{"key":"module-writes-user","when":{"all":[{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","in":["create","proof","change","factor"]}]},"then":{"effect":"allow"}}`,
 	"oauth_client": `,{"key":"operator-writes-clients","when":{"all":[{"field":"$request.action","in":["create","patch"]},{"field":"$request.kind","eq":"person"},{"field":"$actor.id","eq":"cli"}]},"then":{"effect":"allow"}}`,
 }

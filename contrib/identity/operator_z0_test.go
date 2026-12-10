@@ -104,13 +104,14 @@ func TestEveryWriteOfTheOperatorIsThePersonCli(t *testing.T) {
 }
 
 // A row that denies the operator fails the command with the engine's error, and nothing is written: the rows are the application's word, the
-// command has no way round them. A user and a client are made under rows that let the operator create only; the patches then fail.
+// command has no way round them. A user and a client are made under rows that let the operator (the module's handler, for a user) create only;
+// the patches and the reset of a factor then fail.
 func TestADenyRowFailsTheOperatorLoudlyAndWritesNothing(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	t.Run("patches refused", func(t *testing.T) {
 		pool := newDB(t, nil)
-		rowsApp(t, pool, []string{personCreatesUser}, []string{operatorCreatesClients})
+		rowsApp(t, pool, []string{moduleCreatesUser}, []string{operatorCreatesClients})
 		acct, err := AddUser(ctx, pool, "ann@example.com", "correct horse battery")
 		if err != nil {
 			t.Fatal(err)
@@ -144,7 +145,7 @@ func TestADenyRowFailsTheOperatorLoudlyAndWritesNothing(t *testing.T) {
 	})
 	t.Run("creates refused", func(t *testing.T) {
 		pool := newDB(t, nil)
-		rowsApp(t, pool, []string{operatorPatchesUser}, []string{operatorPatchesClients})
+		rowsApp(t, pool, nil, []string{operatorPatchesClients})
 		if _, err := AddUser(ctx, pool, "ann@example.com", "correct horse battery"); !errors.Is(err, z0.ErrForbidden) {
 			t.Errorf("AddUser under no row that lets it: %v, want z0.ErrForbidden", err)
 		}
@@ -238,8 +239,8 @@ func TestOnlyTheOperatorsKeyAdmitsTheOperatorOnlyValues(t *testing.T) {
 	}
 }
 
-// The operator's patch of a user is admitted by the Hook of User under the module's key alone: a principal named cli with a row that lets it
-// patch any user cannot change the second factor, the address or the credentials of anyone.
+// The members of a user change only by the module's actions (Immutable) or the application's own SQL (HookSet): a principal named cli, or the
+// person, with a row that lets it patch any user cannot change the second factor, the address or the credentials of anyone.
 func TestAPrincipalNamedCliWithRowsPatchesNoProtectedFieldOfAUser(t *testing.T) {
 	t.Parallel()
 	pool := newDB(t, nil)
@@ -268,7 +269,7 @@ func TestAPrincipalNamedCliWithRowsPatchesNoProtectedFieldOfAUser(t *testing.T) 
 func TestOnlyAPersonNamedCliPassesTheOperatorsRows(t *testing.T) {
 	t.Parallel()
 	pool := newDB(t, nil)
-	app := rowsApp(t, pool, []string{operatorPatchesUser}, []string{operatorWritesClients})
+	app := rowsApp(t, pool, nil, []string{operatorWritesClients})
 	ctx := app.Context(context.Background())
 	create := func(p z0.Principal) error {
 		return z0.Do(ctx, z0.As(p), func(tx z0.Tx) error {

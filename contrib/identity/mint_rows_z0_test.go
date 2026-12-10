@@ -24,7 +24,7 @@ func mintSeed(inputs, rows string) []z0.Option {
 	if rows != "" {
 		rows += ","
 	}
-	return []z0.Option{z0.WithSeed([]byte(`[` + table("api_key", inputs, rows+allow) + `,` + table("note", "", allow) + `,` + table("user", "", personPatchesUser+","+personCreatesUser) + `]`))}
+	return []z0.Option{z0.WithSeed([]byte(`[` + table("api_key", inputs, rows+allow) + `,` + table("note", "", allow) + `,` + table("user", "", moduleWritesUser) + `]`))}
 }
 
 // The mint is a create of api_key judged by its table: a deny row refuses it with that row; the digest is in api_keys.digest and never

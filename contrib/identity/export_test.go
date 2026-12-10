@@ -100,6 +100,11 @@ func (m *Module) MarkVerified(ctx context.Context, id string, signup bool) (chan
 	return changed, err
 }
 
+// ActUser makes the action of the user id as the module's own code does: in one Do of the module's handler for that person.
+func (m *Module) ActUser(ctx context.Context, id, action string, set map[string]any) error {
+	return m.asPerson(ctx, id, func(tx z0.Tx) error { return actUser(tx, id, action, set) })
+}
+
 // SetLeftKeysDeadline sets how long the deletes after a reset's commit may run (a test makes them fail with a nanosecond).
 func (m *Module) SetLeftKeysDeadline(d time.Duration) { m.leftKeys = d }
 

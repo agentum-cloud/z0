@@ -39,7 +39,7 @@ func (k *keyRules) tables() (user, key string) {
 	}
 	const create, mine = `{"field":"$request.action","eq":"create"}`, `{"field":"created_by","eq":{"ref":"$actor.id"}}`
 	const activate = `{"field":"$request.action","eq":"activate"}` // a person's create is judged as the activate too
-	users, keys := []string{ownUserRow, personPatchesUser, personCreatesUser}, []string{ownKeyReads, ownKeyWrites}
+	users, keys := []string{ownUserRow, moduleWritesUser}, []string{ownKeyReads, ownKeyWrites}
 	if k.allowWrites.Load() {
 		users = append(users, row("user-writes", "allow", `{"field":"$request.action","in":["update","patch","delete","restore"]}`, `{"field":"id","eq":{"ref":"$actor.id"}}`))
 		keys = append(keys, row("key-writes", "allow", `{"field":"$request.action","in":["update","patch"]}`, mine))
@@ -84,7 +84,7 @@ func (k *keyRules) seed(t *testing.T, r **tokRig, extra ...string) []z0.Option {
 
 // noRules as the options of newAppRig make an app with no rule for anybody: its keys and users are closed, and the one table of the keys has the
 // rows the module needs (the app does not start without them). A nil list gets ownSeed.
-var noRules = seedOf(tableOf("api_key", "", moduleEndsKeys), tableOf("user", "", personPatchesUser, personCreatesUser))
+var noRules = seedOf(tableOf("api_key", "", moduleEndsKeys), tableOf("user", "", moduleWritesUser))
 
 // keyRig is newAppRig on the tables of k; the rig counts the creates of a key asked of the rows (k.asked) and runs k.onJudge at the next one.
 func keyRig(t *testing.T, k *keyRules, send identity.Sender, appOpts ...z0.Option) *tokRig {
@@ -446,7 +446,7 @@ func TestEngineVerificationIsTheModulesOwn(t *testing.T) {
 	url := "/users/" + id
 	etag := func() string { _, _, h := r.do(t, "GET", url, acc, ""); return h.Get("ETag") }
 	for name, body := range map[string]string{"email_key": `{"email_key":"eve@example.com"}`, "email_verified_at": `{"email_verified_at":"2020-01-01T00:00:00Z"}`, "external_id": `{"external_id":"x-1"}`} {
-		if c, o, _ := r.do(t, "PATCH", url, acc, body, "If-Match", etag()); c != 422 && c != 403 {
+		if c, o, _ := r.do(t, "PATCH", url, acc, body, "If-Match", etag()); c != 400 && c != 422 { // the field (Immutable, HookSet) or the Hook (a key apart from its address)
 			t.Errorf("patch of %s: %d %v", name, c, o)
 		}
 	}
@@ -521,8 +521,12 @@ func TestEngineLoginIdentityOfAnAccountIsTheModulesOwn(t *testing.T) {
 		"the verification":             `{"email_verified_at":null}`,
 		"email with a mixed-case copy": `{"email":"Ann@Example.com"}`,
 	} {
-		if c, o, _ := r.do(t, "PATCH", url, acc, body, "If-Match", etag()); c != 422 {
-			t.Errorf("patch of %s: %d %v, want 422", name, c, o)
+		want := 400 // the field: Immutable, or HookSet for the disabled mark
+		if name == "email alone" {
+			want = 422 // the Hook: an address apart from its key
+		}
+		if c, o, _ := r.do(t, "PATCH", url, acc, body, "If-Match", etag()); c != want {
+			t.Errorf("patch of %s: %d %v, want %d", name, c, o, want)
 		}
 	}
 	_, rec, _ := r.do(t, "GET", url, acc, "")
@@ -534,10 +538,10 @@ func TestEngineLoginIdentityOfAnAccountIsTheModulesOwn(t *testing.T) {
 	if c, o, _ := r.do(t, "PUT", url, acc, string(b), "If-Match", etag()); c != 200 {
 		t.Errorf("a record sent back whole and unchanged: %d %v", c, o)
 	}
-	put["external_id"] = "x-1" // the application's own SQL sets it: no purpose frees it for the API
+	put["external_id"] = "x-1" // the application's own SQL sets it (HookSet): the API cannot
 	b, _ = json.Marshal(put)
-	if c, o, _ := r.do(t, "PUT", url, acc, string(b), "If-Match", etag()); c != 422 {
-		t.Errorf("put with another external_id: %d %v, want 422", c, o)
+	if c, o, _ := r.do(t, "PUT", url, acc, string(b), "If-Match", etag()); c != 400 {
+		t.Errorf("put with another external_id: %d %v, want 400", c, o)
 	}
 	put["external_id"] = rec["external_id"]
 	put["email"] = "victim@example.com"

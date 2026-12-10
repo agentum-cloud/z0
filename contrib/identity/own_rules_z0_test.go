@@ -61,15 +61,14 @@ func seedOf(tables ...string) []z0.Option {
 	return []z0.Option{z0.WithDecisionTables([]string{ownerID}, "notes:read", "notes:write", "identity:keys"), z0.WithSeed([]byte("[" + strings.Join(tables, ",") + "]"))}
 }
 
-// personCreatesUser is the row the app writes so that a person's sign-up (the new user as the actor) and CreateUser (the principal of the caller)
-// pass the engine's judge: the Hook of User then admits them only under the key the module sets around its Do.
-const personCreatesUser = `{"key":"person-creates-user","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}`
+// moduleWritesUser is the row the app writes for the module's writes of a user (docs/identity.md "The rows the module needs"): the create (a
+// sign-up, CreateUser, AddUser) and the actions proof, change and factor. They are the module's alone (z0.Handler.Only): the row says yes to
+// the module's handler, and no other request reaches them whatever the rows say. The start refuses to run without it.
+const moduleWritesUser = `{"key":"module-writes-user","when":{"all":[{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","in":["create","proof","change","factor"]}]},"then":{"effect":"allow"}}`
 
-// operatorPatchesUser and operatorWritesClients are the rows the app writes for the operator (the principal of the command line: a person named
-// cli): the patch of a user (the reset of a second factor) and the create and patch of a client. They are data on the kind and the actor; the
-// Hooks admit the operator-only values under the operator's key alone, whatever these rows say.
+// operatorWritesClients is the row the app writes for the operator (the principal of the command line: a person named cli): the create and patch
+// of a client. It is data on the kind and the actor; the Hook admits the operator-only values under the operator's key alone, whatever it says.
 const (
-	operatorPatchesUser   = `{"key":"operator-patches-user","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"$request.kind","eq":"person"},{"field":"$actor.id","eq":"cli"}]},"then":{"effect":"allow"}}`
 	operatorWritesClients = `{"key":"operator-writes-clients","when":{"all":[{"field":"$request.action","in":["create","patch"]},{"field":"$request.kind","eq":"person"},{"field":"$actor.id","eq":"cli"}]},"then":{"effect":"allow"}}`
 	// seededClientRows are the rows of the table of oauth_client of an app of a provider that gives nothing else: the module's delete and the operator.
 	seededClientRows = moduleDeletesClients + `,` + operatorWritesClients
@@ -77,7 +76,7 @@ const (
 
 // userTable, keyTable and noteTable are the tables of ownRows.
 var (
-	userTable = tableOf("user", "", ownUserRow, personPatchesUser, personCreatesUser, operatorPatchesUser)
+	userTable = tableOf("user", "", ownUserRow, moduleWritesUser)
 	keyTable  = tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, personActivates, loginRequiredKeyRow, moduleEndsKeys)
 	noteTable = tableOf("note", "", noteRows...)
 )
@@ -89,11 +88,6 @@ const moduleEndsGrants = `{"key":"module-ends-grants","when":{"all":[{"field":"$
 // moduleEndsKeys is the row the app writes for the module's own delete of a key (a revoke of a key, a password reset, Prune of the keys that expired):
 // every app of the module needs one.
 const moduleEndsKeys = `{"key":"module-ends-keys","when":{"all":[{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
-
-// personPatchesUser is the row the app writes so that a person's own patch of their user (a proof of the address or of a password reset, a new
-// address, a second factor: the module's Do, as that person) passes the engine's judge; the Hook of User admits the members of each only under the
-// key the module sets around its Do.
-const personPatchesUser = `{"key":"person-patches-own-user","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"$request.kind","eq":"person"},{"field":"id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow","fields":["email","email_key","email_verified_at","mfa_confirmed_at","credentials_changed_at"]}}`
 
 // moduleDeletesClients is the row the app writes for the module's own delete of a registered client (a registration that makes room, Prune): the
 // start of a provider's app refuses to run without one.

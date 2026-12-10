@@ -5,6 +5,8 @@ package identity_test
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -14,38 +16,89 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-// protectedWrites are the writes of the members of a user that belong to the module: the verified flag, the factors, the address, the stamp of a
-// credential change and the external id, each set and cleared.
-var protectedWrites = map[string]string{
-	"the verified flag cleared": `{"email_verified_at":null}`,
-	"the verified flag set":     `{"email_verified_at":"2001-01-01T00:00:00Z"}`,
-	"a factor cleared":          `{"mfa_confirmed_at":null}`,
-	"a factor set":              `{"mfa_confirmed_at":"2001-01-01T00:00:00Z"}`,
-	"the address alone":         `{"email":"victim@example.com"}`,
-	"the address and its key":   `{"email":"victim@example.com","email_key":"victim@example.com"}`,
-	"the stamp set":             `{"credentials_changed_at":"2001-01-01T00:00:00Z"}`,
-	"the stamp cleared":         `{"credentials_changed_at":null}`,
-	"the external id set":       `{"external_id":"x-1"}`,
-	"the external id cleared":   `{"external_id":null}`,
+// guardRig is an app whose rows allow every write of a user (and the start runs: no table check refuses them), with ann signed up, her factor
+// confirmed and the members of the module all set, so that every write below would change one.
+func guardRig(t *testing.T) (r *tokRig, id, access string) {
+	t.Helper()
+	r = newAppRig(t, nil, nil, seedOf(tableOf("user", "", allowAllRow), keyTable, noteTable), newKEK())
+	id, tk := r.user(t, "ann@example.com")
+	access = s(tk, "access_token")
+	r.confirmed(t, access)
+	r.sql(t, `UPDATE users SET credentials_changed_at = '2000-01-01T00:00:00Z', external_id = 'ext-0' WHERE id = $1`, id)
+	return r, id, access
 }
 
-// Rows that allow every write of a user do not let a request of the API write the members that are the module's, whoever sends it: the person,
-// and an agent that acts for the person with the person's token (an agent-kind principal). The Hook refuses each, and the record stays as it was.
-// (A flow step has no token: it is in the next test, a Do of the principal the flow driver builds.)
-func TestNoDirectWriteOfAMemberOfTheModuleByAnyPrincipal(t *testing.T) {
+// snapshot is the whole record of the user id.
+func (r *tokRig) snapshot(t *testing.T, id string) (md5 string) {
+	t.Helper()
+	if err := r.pool.QueryRow(context.Background(), `SELECT md5(u::text) FROM users u WHERE id = $1`, id).Scan(&md5); err != nil {
+		t.Fatal(err)
+	}
+	return md5
+}
+
+// memberPatches are PATCHes of the members of a user that are the module's, each with the code the engine refuses it with: Immutable (only the
+// module's actions change them) or HookSet (only the application's own SQL sets them). The address goes with its key, which the Hook keeps.
+var memberPatches = map[string]string{
+	`{"email_verified_at":null}`:                                      "immutable",
+	`{"email_verified_at":"2001-01-01T00:00:00Z"}`:                    "immutable",
+	`{"mfa_confirmed_at":null}`:                                       "immutable",
+	`{"mfa_confirmed_at":"2001-01-01T00:00:00Z"}`:                     "immutable",
+	`{"credentials_changed_at":null}`:                                 "immutable",
+	`{"credentials_changed_at":"2001-01-01T00:00:00Z"}`:               "immutable",
+	`{"email":"victim@example.com","email_key":"victim@example.com"}`: "immutable",
+	`{"external_id":"x-1"}`:                                           "generated",
+	`{"external_id":null}`:                                            "generated",
+	`{"disabled_at":"2001-01-01T00:00:00Z"}`:                          "generated",
+}
+
+// actionBodies are the module's three actions as a request of the API would send them.
+var actionBodies = map[string]string{
+	"proof":  `{"email_verified_at":"2001-01-01T00:00:00Z","credentials_changed_at":"2001-01-01T00:00:00Z"}`,
+	"change": `{"email":"victim@example.com","email_key":"victim@example.com","email_verified_at":"2001-01-01T00:00:00Z"}`,
+	"factor": `{"mfa_confirmed_at":null}`,
+}
+
+// The Q7 stop test: the action factor clears mfa_confirmed_at with an explicit null (a factor removed or reset), and sets it.
+func TestTheFactorActionClearsMfaConfirmedAt(t *testing.T) {
+	t.Parallel()
+	r := newAppRig(t, nil, nil, seedOf(tableOf("user", "", allowAllRow), keyTable, noteTable), newKEK())
+	id, _ := r.user(t, "ann@example.com")
+	ctx := r.app.Context(context.Background())
+	for _, v := range []any{"2001-01-01T00:00:00Z", nil} {
+		if err := r.m.ActUser(ctx, id, "factor", map[string]any{"mfa_confirmed_at": v}); err != nil {
+			t.Fatalf("factor %v: %v", v, err)
+		}
+		var null bool
+		if err := r.pool.QueryRow(ctx, `SELECT mfa_confirmed_at IS NULL FROM users WHERE id = $1`, id).Scan(&null); err != nil || null != (v == nil) {
+			t.Errorf("after factor %v: mfa_confirmed_at is null %v (%v)", v, null, err)
+		}
+	}
+}
+
+// A person cannot prove their own address by the route: the action proof is the module's alone, so every row allowing it changes nothing.
+func TestAPersonCannotProveTheirOwnAddressByTheRoute(t *testing.T) {
 	t.Parallel()
 	r := newAppRig(t, nil, nil, seedOf(tableOf("user", "", allowAllRow), keyTable, noteTable), newKEK())
 	id, tk := r.user(t, "ann@example.com")
 	access := s(tk, "access_token")
-	r.confirmed(t, access)
-	r.sql(t, `UPDATE users SET credentials_changed_at = '2000-01-01T00:00:00Z', external_id = 'ext-0' WHERE id = $1`, id)
-	snapshot := func() (md5 string) {
-		if err := r.pool.QueryRow(context.Background(), `SELECT md5(u::text) FROM users u WHERE id = $1`, id).Scan(&md5); err != nil {
-			t.Fatal(err)
-		}
-		return md5
+	r.sql(t, `UPDATE users SET email_verified_at = NULL WHERE id = $1`, id)
+	_, _, h := r.do(t, "GET", "/users/"+id, access, "")
+	if c, out, _ := r.do(t, "POST", "/users/"+id+"/proof", access, `{"email_verified_at":"2001-01-01T00:00:00Z"}`, "If-Match", h.Get("ETag")); c != 403 {
+		t.Errorf("ann proves her own address: %d %v, want 403", c, out)
 	}
-	before := snapshot()
+	if n := r.count(t, `SELECT count(*) FROM users WHERE email_verified_at IS NOT NULL`); n != 0 {
+		t.Errorf("%d users verified by the route", n)
+	}
+}
+
+// Rows that allow every write of a user do not let a request of the API, or a Do of the application, write a member of the module, whoever it is
+// as: the person, an agent holding the person's token, a flow step (a Do of the principal the flow driver builds). The actions are the module's
+// alone (403), a PATCH of a member is refused by the field (400), and the record stays as it was.
+func TestNoDirectWriteOfAMemberOfTheModuleByAnyPrincipal(t *testing.T) {
+	t.Parallel()
+	r, id, access := guardRig(t)
+	before := r.snapshot(t, id)
 	for who, edit := range map[string]func(z0.Principal) z0.Principal{
 		"the person": func(p z0.Principal) z0.Principal { return p },
 		"an agent holding the person's token": func(p z0.Principal) z0.Principal {
@@ -54,79 +107,79 @@ func TestNoDirectWriteOfAMemberOfTheModuleByAnyPrincipal(t *testing.T) {
 		},
 	} {
 		r.edit.Store(edit)
-		for name, body := range protectedWrites {
+		for action, body := range actionBodies {
 			_, _, h := r.do(t, "GET", "/users/"+id, access, "")
-			c, out, _ := r.do(t, "PATCH", "/users/"+id, access, body, "If-Match", h.Get("ETag"))
-			if c != 422 {
-				t.Errorf("%s writes %s: %d %v, want the Hook's 422 though every row allows it", who, name, c, out)
+			if c, out, _ := r.do(t, "POST", "/users/"+id+"/"+action, access, body, "If-Match", h.Get("ETag")); c != 403 {
+				t.Errorf("%s makes %s: %d %v, want 403", who, action, c, out)
 			}
 		}
-		if after := snapshot(); after != before {
-			t.Errorf("%s changed the record of the user", who)
+		for body, code := range memberPatches {
+			_, _, h := r.do(t, "GET", "/users/"+id, access, "")
+			if c, out, _ := r.do(t, "PATCH", "/users/"+id, access, body, "If-Match", h.Get("ETag")); c != 400 || !says(out, code) {
+				t.Errorf("%s patches %s: %d %v, want 400 %s", who, body, c, out, code)
+			}
 		}
 	}
-}
-
-// The same from the application's own code: a Do as the person with no key, and a Do whose context carries a key of the test's own type shaped like
-// the module's (the module's key type is unexported, so no code of another package can make one): the Hook refuses every member of the module.
-// A flow step has no token (the HTTP path answers 401 for such a principal), so its case is a Do of the principal the flow driver builds (a service,
-// Via the person, the claims of a run): accepted as the test of a flow step, since the engine judges both the same way.
-func TestADoOfTheAppAsAPersonCannotWriteAMemberOfTheModule(t *testing.T) {
-	t.Parallel()
-	r := newAppRig(t, nil, nil, seedOf(tableOf("user", "", allowAllRow), keyTable, noteTable), newKEK())
-	id, _ := r.user(t, "ann@example.com")
-	type forgedKey struct{}
-	type forgedWrite struct{ purpose, actor string }
-	at := "2001-01-01T00:00:00Z"
 	app := r.app.Context(context.Background())
-	for who, ctx := range map[string]context.Context{
-		"no key":       app,
-		"a forged key": context.WithValue(app, forgedKey{}, forgedWrite{"proof", id}),
+	for as, p := range map[string]z0.Principal{
+		"the person":            {Actor: id, Kind: z0.KindPerson},
+		"an agent for them":     {Actor: id, Via: "an-agent", Kind: z0.KindAgent},
+		"a flow step (service)": {Actor: "00000000-0000-4000-8000-0000000000f1", Via: id, Kind: z0.KindService, Claims: map[string]any{"token_kind": "run", "run_id": "r1"}},
 	} {
-		for as, p := range map[string]z0.Principal{
-			"the person":            {Actor: id, Kind: z0.KindPerson},
-			"an agent for them":     {Actor: id, Via: "an-agent", Kind: z0.KindAgent},
-			"a flow step (service)": {Actor: "00000000-0000-4000-8000-0000000000f1", Via: id, Kind: z0.KindService, Claims: map[string]any{"token_kind": "run", "run_id": "r1"}},
-		} {
-			for name, set := range map[string]map[string]any{
-				"the verified flag": {"email_verified_at": nil},
-				"a factor":          {"mfa_confirmed_at": at},
-				"the address":       {"email": "victim@example.com", "email_key": "victim@example.com"},
-				"the stamp":         {"credentials_changed_at": at},
-				"the external id":   {"external_id": "x-1"},
-				"every member":      {"email_verified_at": at, "mfa_confirmed_at": at, "credentials_changed_at": at, "external_id": "x-1"},
-			} {
-				err := z0.Do(ctx, z0.As(p), func(tx z0.Tx) error {
-					_, e := tx.Patch("user", id, set)
-					return e
-				})
-				if err == nil || !strings.Contains(err.Error(), "does not change") {
-					t.Errorf("%s, %s writes %s: %v, want the Hook's refusal", who, as, name, err)
-				}
+		for action, body := range actionBodies {
+			var set map[string]any
+			_ = json.Unmarshal([]byte(body), &set)
+			err := z0.Do(app, z0.As(p), func(tx z0.Tx) error { _, e := tx.Action("user", id, action, set); return e })
+			if !errors.Is(err, z0.ErrForbidden) {
+				t.Errorf("a Do of %s makes %s: %v, want ErrForbidden", as, action, err)
 			}
 		}
+		err := z0.Do(app, z0.As(p), func(tx z0.Tx) error { _, e := tx.Patch("user", id, map[string]any{"mfa_confirmed_at": nil}); return e })
+		if err == nil {
+			t.Errorf("a Do of %s patches mfa_confirmed_at", as)
+		}
 	}
-	if n := r.count(t, `SELECT count(*) FROM users WHERE external_id IS NOT NULL OR mfa_confirmed_at IS NOT NULL OR credentials_changed_at IS NOT NULL`); n != 0 {
-		t.Errorf("%d users carry a member of the module that a Do wrote", n)
+	if after := r.snapshot(t, id); after != before {
+		t.Errorf("the record of the user changed")
 	}
 }
 
-// The application's own User embeds identity.User and keeps its Hook (promoted): the guard is the same through the embedding, so a create or a patch
-// with no key is refused for every member, whatever type of key a caller puts in the context.
-func TestTheAppsEmbeddedUserKeepsTheModulesGuard(t *testing.T) {
+// says reports whether the body of an answer names the code (quoted).
+func says(out map[string]any, code string) bool {
+	b, _ := json.Marshal(out)
+	return strings.Contains(string(b), `"`+code+`"`)
+}
+
+// Every create of a user is the module's: a person's POST /users and a Do of the application as a person are refused under rows that allow it.
+func TestEveryUserCreateNeedsTheHandlerMark(t *testing.T) {
 	t.Parallel()
-	hook := User{}.Hook()
-	type forgedKey struct{}
-	for name, ctx := range map[string]context.Context{"no key": context.Background(), "a forged key": context.WithValue(context.Background(), forgedKey{}, struct{ purpose, actor string }{"create", "u1"})} {
-		old := map[string]any{"id": "u1", "email": "a@example.com", "email_key": "a@example.com"}
-		for _, f := range []string{"email_verified_at", "disabled_at", "external_id", "mfa_confirmed_at", "credentials_changed_at"} {
-			rec := map[string]any{"id": "u1", "email": "a@example.com", "email_key": "a@example.com", f: "x"}
-			if hook(ctx, z0.Request{Op: z0.OpPatch, Actor: "u1", Old: old}, rec) == nil {
-				t.Errorf("%s: a patch of %s is admitted", name, f)
-			}
-			if hook(ctx, z0.Request{Op: z0.OpCreate, Actor: "u1"}, rec) == nil {
-				t.Errorf("%s: a create with %s is admitted", name, f)
-			}
+	r, _, access := guardRig(t)
+	if c, out, _ := r.do(t, "POST", "/users", access, `{"email":"eve@example.com","email_key":"eve@example.com"}`); c != 403 {
+		t.Errorf("a person's POST /users: %d %v, want 403", c, out)
+	}
+	err := z0.Do(r.app.Context(context.Background()), z0.As(z0.Principal{Actor: "00000000-0000-4000-8000-0000000000e1", Kind: z0.KindPerson}), func(tx z0.Tx) error {
+		_, e := tx.Create("user", map[string]any{"email": "eve@example.com", "email_key": "eve@example.com"})
+		return e
+	})
+	if !errors.Is(err, z0.ErrForbidden) {
+		t.Errorf("a Do as a person creates a user: %v, want ErrForbidden", err)
+	}
+	if n := r.count(t, `SELECT count(*) FROM users WHERE email_key = 'eve@example.com'`); n != 0 {
+		t.Errorf("%d users made outside the module", n)
+	}
+}
+
+// A person sees no control of proof, change or factor on their own user, though the rows allow every write: the controls ask the same judge.
+func TestAPersonSeesNoProofChangeOrFactorControl(t *testing.T) {
+	t.Parallel()
+	r, id, access := guardRig(t)
+	c, out, _ := r.do(t, "GET", "/users/"+id, access, "", "Accept", "application/vnd.z0+json")
+	if _, ok := out["_controls"]; c != 200 || !ok {
+		t.Fatalf("GET own: %d %v, want 200 with controls", c, out)
+	}
+	for _, a := range []string{"proof", "change", "factor"} {
+		if _, ok := out["_controls"].(map[string]any)[a]; ok {
+			t.Errorf("a person sees the control %s", a)
 		}
 	}
 }
