@@ -308,6 +308,8 @@ type Handler struct {
 	Attempts int
 
 	Needs []Need
+
+	Only []Need
 	// contains filtered or unexported fields
 }
 
