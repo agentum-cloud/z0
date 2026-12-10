@@ -165,8 +165,8 @@ func stepHook(mayCreate hook) hook {
 		switch req.Op {
 		case model.OpCreate:
 			skipped := rec["status"] == StepSkipped && versionlife.SameJSON(rec["outcome"], map[string]any{"skipped": map[string]any{}}) // one write: no crash between the row and its answer
-			if !skipped && !waitEnded(rec) && (rec["status"] != StepActive || rec["outcome"] != nil) {
-				return model.FieldError{Field: "/status", Code: "bad_step", Detail: "a step starts active with no answer, skipped, or the end of a wait"}
+			if !skipped && !endedAtCreate(rec) && (rec["status"] != StepActive || rec["outcome"] != nil) {
+				return model.FieldError{Field: "/status", Code: "bad_step", Detail: "a step starts active with no answer, skipped, the end of a wait, or a call refused before it was sent"}
 			}
 			// the row of a step is made when it may send: a run that does not run makes none (a stop that commits between the settle of a wait and the
 			// row, or a pause, leaves the step unmade); the row of an undo is made for a step of the plan of a run that compensates
@@ -199,9 +199,10 @@ func stepHook(mayCreate hook) hook {
 	}
 }
 
-// waitEnded says rec is the row of a wait step made already over, in one write: completed as matched, or failed with a code of a wait. The wait
-// step has no row while it waits (its flow_waits row is its state), and the row it ends in is made by the driver once the wait has ended.
-func waitEnded(rec map[string]any) bool {
+// endedAtCreate says rec is the row of a step made already over, in one write: a wait completed as matched, a wait failed with a code of a wait
+// (the wait step has no row while it waits: its flow_waits row is its state, and the row it ends in is made once the wait has ended), or a call
+// refused before anything was sent, failed with a status and a code of CallRefusals.
+func endedAtCreate(rec map[string]any) bool {
 	switch rec["status"] {
 	case StepCompleted:
 		return versionlife.SameJSON(rec["outcome"], map[string]any{"ok": map[string]any{"outcome": WaitMatched}})
@@ -209,7 +210,10 @@ func waitEnded(rec map[string]any) bool {
 		o, _ := rec["outcome"].(map[string]any)
 		no, _ := o["no"].(map[string]any)
 		code, _ := no["code"].(string)
-		return len(o) == 1 && len(no) == 1 && slices.Contains(WaitIncidents, code)
+		if len(o) != 1 {
+			return false
+		}
+		return len(no) == 1 && slices.Contains(WaitIncidents, code) || len(no) == 2 && no["status"] != nil && slices.Contains(CallRefusals, code)
 	}
 	return false
 }

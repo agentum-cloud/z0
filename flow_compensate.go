@@ -80,7 +80,7 @@ func (r *flowRunner) undo(run map[string]any, tag string, steps []fl.Step, rows 
 		}
 		return r.call(run, tag, us, urow, rd)
 	}
-	return false, r.settle(tag, fl.RunCompensated)
+	return false, r.settle(tag, fl.RunCompensated, "", "")
 }
 
 // undone marks the row of a step whose undo is completed: compensated.

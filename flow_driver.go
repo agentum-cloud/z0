@@ -393,7 +393,7 @@ func (r *flowRunner) stuck() error {
 	if status := flowStr(run, "status"); status != fl.RunRunning && status != fl.RunCompensating {
 		return nil
 	}
-	return r.settle(tag, fl.RunIncident)
+	return r.incident(tag, fl.WhyDriver, "")
 }
 
 // drive does the steps of the run, one after another, until it ends, must wait (RetryAt) or is no longer running.
@@ -420,7 +420,7 @@ func (r *flowRunner) drive() error {
 		steps, err := fl.StepsOf(ver["definition"])
 		if err != nil {
 			slog.Warn("flow: the run is an incident", "run", r.id, "why", err.Error())
-			return r.settle(tag, fl.RunIncident)
+			return r.settle(tag, fl.RunIncident, "", fl.WhyDriver)
 		}
 		rows, ok := r.rows()
 		if !ok {
@@ -439,9 +439,17 @@ func (r *flowRunner) drive() error {
 	return RetryAt(wall())
 }
 
-// settle moves the run to status, with the version of the run it read: a run a person moved meanwhile is read again.
-func (r *flowRunner) settle(tag, status string) error {
-	switch code, m, _ := r.do(r.ctx, "PATCH", "/flow_runs/"+r.id, map[string]any{"status": status}, "If-Match", tag); {
+// settle moves the run to status, with the version of the run it read: a run a person moved meanwhile is read again. An incident also writes why
+// (the code, at most 40 characters) and the step it stopped at (none, for a fault of the driver).
+func (r *flowRunner) settle(tag, status, node, why string) error {
+	body := map[string]any{"status": status}
+	if why != "" {
+		body["why"] = why[:min(len(why), 40)]
+		if node != "" {
+			body["node"] = node
+		}
+	}
+	switch code, m, _ := r.do(r.ctx, "PATCH", "/flow_runs/"+r.id, body, "If-Match", tag); {
 	case code == 200:
 		return nil
 	case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), "ended"): // a run that is over does not change: another runner or a stop was first
@@ -454,10 +462,11 @@ func (r *flowRunner) settle(tag, status string) error {
 	return later()
 }
 
-// incident moves the run to incident for a reason of the engine (fl.Why*) and says it in the log: the run keeps no error of its own.
+// incident moves the run to incident for a reason (a code: fl.Why*, or the code of the step's refused call), writes it on the run with the step, and
+// says it in the log.
 func (r *flowRunner) incident(tag, why, step string) error {
 	slog.Warn("flow: the run is an incident", "run", r.id, "why", why, "step", step)
-	return r.settle(tag, fl.RunIncident)
+	return r.settle(tag, fl.RunIncident, step, why)
 }
 
 // outcomeOf is the member of the outcome of a step row, "ok" or "no".
@@ -477,7 +486,7 @@ func stepKept(s fl.Step, row map[string]any) (map[string]any, bool) {
 		}
 		return map[string]any{}, true
 	case fl.StepFailed:
-		if code := flowStr(outcomeOf(row, "no"), "code"); slices.Contains(s.Expect, code) {
+		if code := flowStr(outcomeOf(row, "no"), "code"); slices.Contains(s.Expect, code) && !slices.Contains(fl.CallRefusals, code) { // a call the rules refused is never walked past
 			return map[string]any{"code": code}, true
 		}
 	}
@@ -505,18 +514,14 @@ func (r *flowRunner) advance(run map[string]any, tag string, def any, steps []fl
 			case err != nil || t == model.TriUnknown:
 				return false, r.incident(tag, fl.WhyEnd, s.ID)
 			case t == model.TriTrue:
-				return false, r.settle(tag, fl.RunDone)
+				return false, r.settle(tag, fl.RunDone, "", "")
 			}
 			continue
 		}
 		retried := false
 		if flowStr(row, "status") == fl.StepFailed { // a refusal the step kept and did not list, or the end of a wait: the run stops, the steps stay
 			if tryOf(row) >= try { // the failure of this try; a lower try is one an operator retried: the step is made again, as the run's try
-				why := fl.WhyCall
-				if s.Wait != nil {
-					why = flowStr(outcomeOf(row, "no"), "code")
-				}
-				return false, r.incident(tag, why, s.ID)
+				return false, r.incident(tag, cmp.Or(flowStr(outcomeOf(row, "no"), "code"), fl.WhyCall), s.ID)
 			}
 			row, retried = nil, true
 		}
@@ -536,7 +541,7 @@ func (r *flowRunner) advance(run map[string]any, tag string, def any, steps []fl
 		}
 		return r.call(run, tag, s, row, rd)
 	}
-	return false, r.settle(tag, fl.RunDone)
+	return false, r.settle(tag, fl.RunDone, "", "")
 }
 
 // skip makes the row of a step whose `when` is FALSE, already skipped: one write, so that no crash leaves an active row for a step that was
@@ -608,12 +613,16 @@ func (r *flowRunner) answer(row map[string]any, status string, outcome map[strin
 }
 
 // call sends the call of a step as the account of the run's flow. The first time, the record it acts on is read as that account, the rules are
-// asked once whether it may send, and only then the row of the step is made, with the version of the record: a step the rules refuse has no row.
+// asked once whether it may send, and only then the row of the step is made, with the version of the record. A call refused before it is sent (the
+// rules say no, the record cannot be read, the operation is gone) is made as a failed row with its code (refused): the run then ends in an incident
+// like any refused call, and nothing was sent.
 func (r *flowRunner) call(run map[string]any, tag string, s fl.Step, row map[string]any, rd fl.Reading) (bool, error) {
 	op, res, found := r.e.ops.Find(s.Operation)
 	if !found {
-		slog.Warn("flow: the run is an incident", "run", r.id, "why", "the app no longer has the operation "+s.Operation)
-		return false, r.settle(tag, fl.RunIncident)
+		if row != nil { // made before: it may have been sent, so its row stays as it is
+			return false, r.incident(tag, fl.CallOperationGone, s.ID)
+		}
+		return r.refused(s, tryOf(run), http.StatusNotFound, fl.CallOperationGone)
 	}
 	for _, v := range []*map[string]any{&s.Parameters, &s.Body} { // the values as they read now: a reference to a step that did not complete cannot be sent
 		bound := make(map[string]any, len(*v))
@@ -643,8 +652,7 @@ func (r *flowRunner) call(run map[string]any, tag string, s fl.Step, row map[str
 					ifMatch = etag
 				}
 			case code >= 400 && code < 500 && code != 408 && code != 429: // the account may not read it, or it is gone: no row, no send
-				slog.Warn("flow: the run is an incident", "run", r.id, "why", fmt.Sprint("the record the call acts on was refused: ", code))
-				return false, r.settle(tag, fl.RunIncident)
+				return r.refused(s, try, code, fl.CallReadRefused)
 			default:
 				return false, later()
 			}
@@ -652,8 +660,7 @@ func (r *flowRunner) call(run map[string]any, tag string, s fl.Step, row map[str
 		switch err := Allowed(r.ctx, callRequest(op, res, id, s.Body, old), pr); {
 		case err == nil:
 		case errors.Is(err, ErrForbidden):
-			slog.Warn("flow: the run is an incident", "run", r.id, "why", "the rules do not allow it to make the call of "+s.ID)
-			return false, r.settle(tag, fl.RunIncident)
+			return r.refused(s, try, http.StatusForbidden, fl.CallNotAllowed)
 		default:
 			return false, later()
 		}
@@ -668,6 +675,14 @@ func (r *flowRunner) call(run map[string]any, tag string, s fl.Step, row map[str
 		return true, nil
 	}
 	return r.send(as, op, res, s, row, id, ifMatch, try)
+}
+
+// refused makes the row of a step whose call was refused before it was sent: failed, with the status and the code, in one write.
+func (r *flowRunner) refused(s fl.Step, try, status int, code string) (bool, error) {
+	slog.Warn("flow: a call was refused before it was sent", "run", r.id, "step", s.ID, "code", code)
+	b := stepBody(r.id, s, try, "")
+	b["status"], b["outcome"] = fl.StepFailed, map[string]any{"no": map[string]any{"status": status, "code": code}}
+	return r.makeRow(b)
 }
 
 // send makes the effect: the request of the call under the key run:step:try, the same one however often it is sent. What the step keeps of the

@@ -248,6 +248,9 @@ func TestRefusedUndoIsIncident(t *testing.T) {
 		if rows := w.stepRows(run, "undo:b"); len(rows) != 1 || rows[0]["status"] != fl.StepFailed || w.stepRows(run, "undo:a") != nil {
 			t.Fatalf("the refused undo: %v", rows)
 		}
+		if r := w.run(run); r["node"] != "b" || r["why"] != fl.WhyUndo { // 18.38
+			t.Errorf("the run says %v at %v", r["why"], r["node"])
+		}
 		if code := w.move(run, "retry"); code < 400 || code >= 500 {
 			t.Errorf("retry after the plan: %d, want a refusal", code)
 		}

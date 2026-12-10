@@ -372,8 +372,11 @@ func TestApprovedKindGenerated(t *testing.T) {
 		if got := w.ends(run); got != fl.RunIncident {
 			t.Fatalf("%s: %v", got, w.steps(run))
 		}
-		if st := w.steps(run); st["approval"]["status"] != fl.StepCompleted || st["pay"] != nil || pays.count() != 0 {
+		if st := w.steps(run); st["approval"]["status"] != fl.StepCompleted || st["pay"]["status"] != fl.StepFailed || codeOf(st["pay"]) != fl.CallNotAllowed || pays.count() != 0 { // 18.38: the refused pay has a failed row
 			t.Errorf("steps %v, %d sends", st, pays.count())
+		}
+		if r := w.run(run); r["node"] != "pay" || r["why"] != fl.CallNotAllowed {
+			t.Errorf("the run says %v at %v", r["why"], r["node"])
 		}
 		if r := w.record("/chargebacks/" + rec); r["status"] != "approved" {
 			t.Errorf("the agent's approval was paid: %v", r)
@@ -403,6 +406,9 @@ func TestHiddenRecordIncident(t *testing.T) {
 		if st := w.steps(run); w.waitStatus(run) != fl.WaitGone || codeOf(st["approval"]) != fl.IncidentWaitReadRefused || st["pay"] != nil || pays.count() != 0 {
 			t.Errorf("the wait %v, the steps %v, %d sends", w.waits(run), st, pays.count())
 		}
+		if r := w.run(run); r["node"] != "approval" || r["why"] != fl.IncidentWaitReadRefused { // 18.38
+			t.Errorf("the run says %v at %v", r["why"], r["node"])
+		}
 	})
 }
 
@@ -424,6 +430,9 @@ func TestDeletedRecordIncident(t *testing.T) {
 		}
 		if st := w.steps(run); w.waitStatus(run) != fl.WaitGone || codeOf(st["approval"]) != fl.IncidentWaitRecordGone || st["pay"] != nil || pays.count() != 0 {
 			t.Errorf("the wait %v, the steps %v, %d sends", w.waits(run), st, pays.count())
+		}
+		if r := w.run(run); r["node"] != "approval" || r["why"] != fl.IncidentWaitRecordGone { // 18.38
+			t.Errorf("the run says %v at %v", r["why"], r["node"])
 		}
 	})
 }
@@ -522,6 +531,9 @@ func TestFlowsThatStartEachOtherStopAtTheChainBound(t *testing.T) {
 			switch r["status"] {
 			case fl.RunIncident:
 				incidents++
+				if r["why"] != fl.WhyChain || r["node"] != nil { // 18.38: the bound, no step
+					t.Errorf("the run at the bound says %v at %v", r["why"], r["node"])
+				}
 			case fl.RunDone:
 				done++
 			}
@@ -632,8 +644,11 @@ func TestRemovedOperationIncident(t *testing.T) {
 	if got := w2.ends(run); got != fl.RunIncident {
 		t.Fatalf("%s: %v", got, w2.steps(run))
 	}
-	if r := w2.record("/chargebacks/" + rec); r["status"] != "approved" || w2.steps(run)["pay"] != nil || w2.waitStatus(run) != fl.WaitMatched {
+	if r := w2.record("/chargebacks/" + rec); r["status"] != "approved" || codeOf(w2.steps(run)["pay"]) != fl.CallOperationGone || w2.waitStatus(run) != fl.WaitMatched { // 18.38: a failed row, not none
 		t.Errorf("the chargeback %v, the steps %v, the wait %v", r, w2.steps(run), w2.waits(run))
+	}
+	if r := w2.run(run); r["node"] != "pay" || r["why"] != fl.CallOperationGone {
+		t.Errorf("the run says %v at %v", r["why"], r["node"])
 	}
 }
 
