@@ -42,16 +42,41 @@ func (d *Direct) Allowed(ctx context.Context, req model.Request) error {
 // is a write operation or the name of a move of the resource, which the rows ask as a patch that is that move. It is the start's check that
 // the app wrote the rows of a module (z0.WithHandler); an error of the database is returned as it is.
 func (d *Direct) Admitted(resource string, op model.Op) error {
-	r, ok := d.peers[resource]
+	return admitted(d.ctx, &reader{tx: d.tx, peers: d.peers}, resource, op)
+}
+
+// HookAdmitted is [Direct.Admitted] asked inside a Hook, in the transaction of its write, as the actor and the mark ctx carries (the Hook's
+// context, which the caller may mark): the check of a handler's Needs as a table is activated.
+func HookAdmitted(ctx context.Context, resource string, op model.Op) error {
+	hr, ok := model.ReaderFrom(ctx).(*hookReader)
+	if !ok {
+		return errors.New("z0: HookAdmitted is asked inside a Hook only")
+	}
+	if hr.done.Load() {
+		return errReaderClosed
+	}
+	hr.mu.Lock()
+	defer hr.mu.Unlock()
+	rd := &reader{tx: hr.rd.tx, peers: hr.rd.peers} // its own mask: the Hook's reader keeps its own
+	err := admitted(ctx, rd, resource, op)
+	if rd.dbErr != nil {
+		hr.rd.fail(rd.dbErr) // the write fails with the database's error, whatever the Hook does with this one
+	}
+	return err
+}
+
+// admitted is the one Admitted: the rule of resource asked for op with no record, through rd.
+func admitted(ctx context.Context, rd *reader, resource string, op model.Op) error {
+	r, ok := rd.peers[resource]
 	if !ok {
 		return fmt.Errorf("z0: the app has no resource %q", resource)
 	}
-	r.Peers = d.peers
-	req := request(d.ctx, r, op)
+	r.Peers = rd.peers
+	req := request(ctx, r, op)
 	if m, ok := r.MoveByName(string(op)); ok {
 		req.Op, req.Action = model.OpPatch, m.Name
 	}
-	_, err := ruleScope(d.ctx, &reader{tx: d.tx, peers: d.peers}, r, req)
+	_, err := ruleScope(ctx, rd, r, req)
 	return err
 }
 

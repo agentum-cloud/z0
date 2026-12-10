@@ -5,6 +5,7 @@ package identity_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -392,5 +393,90 @@ func TestInitOwnerIsTheDeclaration(t *testing.T) {
 	d.restart(t, annMail)
 	if now := written(t, d.pool); now != before {
 		t.Errorf("the start after init wrote: %s, was %s", now, before)
+	}
+}
+
+// F1 (probe P1): the owner ann activates a table of user without the module's row (identity-writes-user): the activation is refused with a 422
+// naming the handler and the Need, and the table in force stays. A version that keeps the row activates. The hand-over to a new address
+// and to an existing verified user both start: an old owner cannot block the recovery.
+func TestAnActivationThatDropsAHandlersNeedIsRefused(t *testing.T) {
+	d := newDeploy(t, annMail)
+	annTok := d.codeLogin(t, d.tokRig, annMail)
+	before := ownerText(t, d.pool, `SELECT active_version_id FROM decisions WHERE resource = 'user'`)
+	d0 := ownerText(t, d.pool, `SELECT id::text FROM decisions WHERE resource = 'user'`)
+	c, out, _ := d.do(t, "POST", "/decision_versions", annTok, `{"decision_id":"`+d0+`","table":`+rowsTable("", ownUserRow)+`}`)
+	if c != 201 {
+		t.Fatalf("ann's draft: %d %v", c, out)
+	}
+	c, out, _ = d.do(t, "POST", "/decision_versions/"+s(out, "id")+"/activate", annTok, "", "If-Match", `"1"`)
+	if c != 422 || !strings.Contains(fmt.Sprint(out), `the handler "z0_identity" has no row`) || !strings.Contains(fmt.Sprint(out), "user admits it to create") {
+		t.Errorf("the activation without the module's row: %d %v, want 422 naming z0_identity and user create", c, out)
+	}
+	if now := ownerText(t, d.pool, `SELECT active_version_id FROM decisions WHERE resource = 'user'`); now != before {
+		t.Errorf("the table of user in force: %s, was %s", now, before)
+	}
+	if c, _ := manage(t, d.tokRig, annTok, "user", rowsTable("", moduleWritesUser, ownUserRow)); c != 200 {
+		t.Errorf("the activation that keeps the row: %d, want 200", c)
+	}
+	d.restart(t, bobMail) // (b) a new address
+	ch, code := d.signup(t, d.mails, "carol@example.com", "carol's own password 1")
+	if c, out := d.prove(t, ch, "carol@example.com", "verify", code, ""); c != 200 {
+		t.Fatalf("carol's proof: %d %v", c, out)
+	}
+	d.restart(t, "carol@example.com") // (c) an existing verified user
+}
+
+// F4 (D2), F2: an unverified user with one credential set by SQL (its sign-up's password removed), and a disabled verified user, by its
+// address and by its id in upper case: each refuses the start that declares it, and nothing is written. With no credential, or a token that
+// has expired, the user starts as the owner.
+func TestEveryCredentialOfAnUnverifiedOwnerRefusesTheStart(t *testing.T) {
+	const token = `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at)
+		VALUES (sha256(gen_random_uuid()::text::bytea), gen_random_uuid(), '%s', gen_random_uuid(), $1::uuid, '{}', '{}', now(), '{pwd}', now() + interval '%s')`
+	const disabled = `UPDATE users SET email_verified_at = now(), disabled_at = now() WHERE id = $1::uuid`
+	byMail := func(string) string { return annMail }
+	cases := []struct {
+		name, sql, refused string
+		owner              func(id string) string
+	}{
+		{"no credential", ``, "", byMail},
+		{"an expired token", fmt.Sprintf(token, "access", "-1 hour"), "", byMail},
+		{"a token", fmt.Sprintf(token, "access", "1 hour"), "pre-hijacked", byMail},
+		{"a live session", fmt.Sprintf(token, "browser", "1 hour"), "pre-hijacked", byMail},
+		{"a key", `INSERT INTO api_keys (id, version, created_at, updated_at, name, actor, scopes, audience, status, minted_by_token)
+			VALUES (gen_random_uuid(), 1, now(), now(), 'k', $1, '', '', 'active', '')`, "pre-hijacked", byMail},
+		{"an external identity", `UPDATE users SET external_id = 'ext-1' WHERE id = $1::uuid`, "pre-hijacked", byMail},
+		{"a confirmed factor", `UPDATE users SET mfa_confirmed_at = now() WHERE id = $1::uuid`, "pre-hijacked", byMail},
+		{"disabled", disabled, "disabled", byMail},
+		{"disabled, by its id in upper case", disabled, "disabled", strings.ToUpper},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			d := newDeploy(t, "")
+			d.signup(t, d.mails, annMail, "the stranger's password")
+			id := liveID(t, d.pool, annMail)
+			if _, err := d.pool.Exec(context.Background(), `DELETE FROM identity.password WHERE user_id = $1::uuid`, id); err != nil {
+				t.Fatal(err)
+			}
+			if c.sql != "" {
+				if _, err := d.pool.Exec(context.Background(), c.sql, id); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := written(t, d.pool)
+			t.Setenv("Z0_OWNER", c.owner(id))
+			_, err := d.start(t)
+			if c.refused == "" {
+				if err != nil || tablesNaming(t, d.pool, id) != "8" {
+					t.Errorf("the start: %v, want ann declared", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), c.refused) {
+				t.Errorf("the start: %v, want %q", err, c.refused)
+			}
+			if now := written(t, d.pool); now != before {
+				t.Errorf("a refused start wrote: %s, was %s", now, before)
+			}
+		})
 	}
 }

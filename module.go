@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/agentum-cloud/z0/internal/engine"
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
@@ -107,23 +108,56 @@ func (a *App) start(ctx context.Context, c config, owners []string, rs []model.R
 func (a *App) checkRows(ctx context.Context, m *handlerMark) error {
 	var missing []error
 	err := Do(ctx, AsHandler(Handler{mark: m}), func(tx Tx) error {
-		missing = nil // fn runs again after a serialization failure
-		for _, n := range m.Needs {
-			err := tx.d.Admitted(n.Resource, n.Op)
-			ref, refused := errors.AsType[*model.Refusal](err)
-			switch {
-			case err == nil:
-			case !refused:
-				return err
-			case ref.Undecided || ref.Why != nil && ref.Why.Undecided:
-				missing = append(missing, fmt.Errorf("the handler %q has no row: no row of the table of %s admits it to %s; write one for $request.handler = %q", m.Name, n.Resource, n.Op, m.Name))
-			default:
-				missing = append(missing, fmt.Errorf("the handler %q is denied: a row of the table of %s refuses it to %s", m.Name, n.Resource, n.Op))
-			}
-		}
-		return nil
+		var err error
+		missing, err = unadmitted(m, "", tx.d.Admitted) // fn runs again after a serialization failure: missing is set anew
+		return err
 	})
 	return errors.Join(append(missing, err)...)
+}
+
+// needsAt is the check of the start (unadmitted) asked as a table of resource is activated, in the transaction of the activation, of every
+// handler with a Need on resource: ctx is the Hook's, in which the rule of resource judges by the version being activated. Its error names
+// each handler and Need that version would leave with no row, and refuses the activation (one rule, checked at the start and here).
+func (c *config) needsAt(ctx context.Context, resource string) error {
+	var missing []error
+	for _, m := range c.marks {
+		if !slices.ContainsFunc(m.Needs, func(n Need) bool { return n.Resource == resource }) {
+			continue
+		}
+		hctx, ok := AsHandler(Handler{mark: m}).ctx(ctx)
+		if !ok {
+			return errors.New("z0: the activation's context is not one of this app: the Needs of its handlers cannot be checked")
+		}
+		got, err := unadmitted(m, resource, func(res string, op model.Op) error { return engine.HookAdmitted(hctx, res, op) })
+		if err != nil {
+			return err
+		}
+		missing = append(missing, got...)
+	}
+	return errors.Join(missing...)
+}
+
+// unadmitted asks admitted for each Need of m (those on resource; "" asks every one) whether any row admits the handler, and names each that
+// none does; an error that is no refusal (the database's) is returned as it is.
+func unadmitted(m *handlerMark, resource string, admitted func(string, model.Op) error) ([]error, error) {
+	var missing []error
+	for _, n := range m.Needs {
+		if resource != "" && n.Resource != resource {
+			continue
+		}
+		err := admitted(n.Resource, n.Op)
+		ref, refused := errors.AsType[*model.Refusal](err)
+		switch {
+		case err == nil:
+		case !refused:
+			return nil, err
+		case ref.Undecided || ref.Why != nil && ref.Why.Undecided:
+			missing = append(missing, fmt.Errorf("the handler %q has no row: no row of the table of %s admits it to %s; write one for $request.handler = %q", m.Name, n.Resource, n.Op, m.Name))
+		default:
+			missing = append(missing, fmt.Errorf("the handler %q is denied: a row of the table of %s refuses it to %s", m.Name, n.Resource, n.Op))
+		}
+	}
+	return missing, nil
 }
 
 // logRefused logs a write of a handler that the rules refused, or that found no record (the record is absent, or the rows do not let the handler

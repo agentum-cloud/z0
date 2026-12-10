@@ -93,8 +93,27 @@ func (j *Judge) spec() versionlife.Spec {
 			}
 			return map[string]any{"warnings": ws}, nil
 		},
+		Activating: func(ctx context.Context, parent, rec map[string]any) error {
+			if j.needs == nil {
+				return nil
+			}
+			res := Str(parent, "resource")
+			a := activating{resource: res, in: source{decision: Str(parent, "name"), version: Str(rec, "id")}, table: rec["table"]}
+			return j.needs(context.WithValue(ctx, activatingKey{}, a), res)
+		},
 	}
 }
+
+// activating is the table of a version being activated, which the rule of its resource judges by in the context of [Options.Needs]: the
+// version that would be in force once the activation is stored.
+type (
+	activatingKey struct{}
+	activating    struct {
+		resource string
+		in       source
+		table    any
+	}
+)
 
 // mayCreate asks the rules whether the caller may create rec, for a Hook to call before it reads: a no is model.ErrAsRule, which core
 // answers as the rule does, so the hook tells a caller with no right nothing about other records.

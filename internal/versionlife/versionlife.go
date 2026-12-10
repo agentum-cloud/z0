@@ -38,6 +38,8 @@ type Spec struct {
 	// Check judges the content of rec against its parent, as a draft is saved and as a version is activated, and returns the HookSet fields
 	// the save writes, each one even when empty (not an activation). at is the instant of the request that saves or activates, the clock of the database. Nil checks nothing.
 	Check func(ctx context.Context, at time.Time, parent, rec map[string]any) (set map[string]any, err error)
+	// Activating judges rec as it is activated, after Check, in the transaction of the activation: an error refuses it. Nil asks nothing.
+	Activating func(ctx context.Context, parent, rec map[string]any) error
 }
 
 // MayCreate asks allowed whether the caller may create rec; it is the MayCreate of a Spec whose core rules are allowed.
@@ -140,6 +142,11 @@ func (s Spec) activate(ctx context.Context, req model.Request, rec map[string]an
 	}
 	if s.Check != nil {
 		if _, err := s.Check(ctx, req.At, parent, rec); err != nil {
+			return err
+		}
+	}
+	if s.Activating != nil {
+		if err := s.Activating(ctx, parent, rec); err != nil {
 			return err
 		}
 	}

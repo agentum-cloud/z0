@@ -63,6 +63,9 @@ type Options struct {
 	Seed         [][]byte // the documents of WithSeed, in the order given
 	Scopes       []string
 	LoginMethods []string
+	// Needs is the check of the handlers' Needs on a resource, asked in the transaction of the activation of a table of it (ctx is the Hook's,
+	// with the table being activated in force for its rule): an error refuses the activation. Nil asks nothing.
+	Needs func(ctx context.Context, resource string) error
 }
 
 // judge is core's judge of every resource: the version in force of the permission table of a resource, read in the transaction of the
@@ -74,8 +77,9 @@ type Judge struct {
 	Around func(resource string, rule model.Rule) model.Rule
 
 	cat  App
-	core func(ctx context.Context, req model.Request) error // whether core's rules allow req as the actor of ctx: only the root knows
-	seed [][]byte
+	core  func(ctx context.Context, req model.Request) error // whether core's rules allow req as the actor of ctx: only the root knows
+	needs func(ctx context.Context, resource string) error   // Options.Needs
+	seed  [][]byte
 	mu   sync.Mutex
 	seen map[string]compiledTable // by resource
 }
@@ -84,7 +88,7 @@ type Judge struct {
 func New(rs []model.Resource, allowed func(ctx context.Context, req model.Request) error, o Options) *Judge {
 	cat := AppOf(rs, o.Scopes...)
 	cat.LoginMethods = o.LoginMethods
-	return &Judge{cat: cat, core: allowed, seed: o.Seed}
+	return &Judge{cat: cat, core: allowed, needs: o.Needs, seed: o.Seed}
 }
 
 // Assembled, when not nil, is given the judge of every app the root assembles: how a test package above the root reaches the resources
@@ -134,7 +138,18 @@ func (j *Judge) Rules(resource string) model.Rule {
 		if model.IsStep(req) { // judged as the move it is a step of, which the table in force before it allowed
 			return model.Allow(), nil
 		}
-		in, p, err := j.inForce(rd, resource)
+		var (
+			in  source
+			p   *Plan
+			err error
+		)
+		if a, ok := ctx.Value(activatingKey{}).(activating); ok && a.resource == resource { // the Needs asked as a version is activated
+			var raw []byte
+			raw, err = json.Marshal(a.table)
+			in, p = a.in, PlanOf(j.cat, resource, raw)
+		} else {
+			in, p, err = j.inForce(rd, resource)
+		}
 		switch {
 		case err != nil:
 			return model.Deny(), err

@@ -224,7 +224,9 @@ func (c *config) judged(rs []model.Resource) []model.Resource {
 		req.Actor, req.Kind = "", ""
 		return Allowed(ctx, req, principal(model.ActorFrom(ctx))) // the actor of the context: its Via is part of who asks, a row on $actor.via reads it
 	}
-	j := dec.New(rs, allowed, c.decisions)
+	o := c.decisions
+	o.Needs = c.needsAt // an activation that would fail a handler's Need is refused, as the start is
+	j := dec.New(rs, allowed, o)
 	c.judge = j
 	if dec.Assembled != nil {
 		dec.Assembled(j)
