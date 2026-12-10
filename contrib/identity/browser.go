@@ -87,10 +87,9 @@ func (m *Module) newBrowser(r *http.Request) (write func(tx pgx.Tx, actor string
 				return e
 			}
 		}
-		_, e := tx.Exec(ctx, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, used_at, principal_kind)
-			VALUES ($1, gen_random_uuid(), 'browser', $2, $3, '{}', '{}', now(), $4, now() + $5::float8 * interval '1 second', now(), 'person')`,
-			d, fam, actor, amr, abs.Seconds())
-		return e
+		return wrote(tx.Exec(ctx, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, used_at, principal_kind)
+			SELECT $1, gen_random_uuid(), 'browser', $2, $3, '{}', '{}', now(), $4, now() + $5::float8 * interval '1 second', now(), 'person' WHERE `+canActSQL("$3"),
+			d, fam, actor, amr, abs.Seconds()))
 	}
 	set = func(w http.ResponseWriter) {
 		http.SetCookie(w, &http.Cookie{Name: cookieSession, Value: tok, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: int(abs / time.Second)})

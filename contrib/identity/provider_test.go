@@ -957,7 +957,8 @@ func TestAPasswordChangeKeepsClientFamiliesAndAResetEndsThemAndTheirCodes(t *tes
 	if n := countWhere(t, pool, "identity.token", "actor = $1::uuid AND revoked_at IS NULL", uid); n != 0 {
 		t.Errorf("a reset left %d rows live", n)
 	}
-	if n := countWhere(t, pool, "oauth_grants", "revoked_at IS NULL"); n != 1 {
-		t.Errorf("a reset changed the grants: %d live", n)
+	// a reset is a credential change: the grants older than its stamp are dead at its commit (every reader refuses them) and deleted after it
+	if n := countWhere(t, pool, "oauth_grants", "revoked_at IS NULL AND deleted_at IS NULL"); n != 0 {
+		t.Errorf("a reset left %d grants live", n)
 	}
 }

@@ -38,7 +38,7 @@ func (m *Module) pendingStep(ctx context.Context, tx pgx.Tx, userID string, amr 
 	tok, d := newToken(prefixPending)
 	tag, err := tx.Exec(ctx, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind)
 		SELECT $1, gen_random_uuid(), 'mfa', $2, $3::uuid, '{}', '{}', now(), $4, now() + $5::float8 * interval '1 second', 'person'
-		WHERE EXISTS (SELECT 1 FROM identity.mfa WHERE user_id = $3::uuid AND confirmed_at IS NOT NULL)`, d, newUUID(), userID, amr, m.acct.pendingTTL.Get(ctx).Seconds())
+		WHERE EXISTS (SELECT 1 FROM identity.mfa WHERE user_id = $3::uuid AND confirmed_at IS NOT NULL) AND `+canActSQL("$3"), d, newUUID(), userID, amr, m.acct.pendingTTL.Get(ctx).Seconds())
 	if err != nil || tag.RowsAffected() == 0 {
 		return "", err
 	}
@@ -127,7 +127,7 @@ func (m *Module) secondStep(r *http.Request, challenge, code, recovery string, i
 		return "", loginForbidden, 0, nil
 	case err == nil && j.locked:
 		return "", loginLocked, 0, nil
-	case errors.Is(err, errSpent), err == nil && !done:
+	case errors.Is(err, errSpent), errors.Is(err, errCannotAct), err == nil && !done:
 		return "", loginRefused, 0, nil
 	case err != nil:
 		return "", loginBusy, 0, err

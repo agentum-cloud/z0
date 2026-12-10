@@ -267,12 +267,17 @@ func (m *Module) peekRequest(ctx context.Context, id string) (a areq, found bool
 	return a, err == nil, err
 }
 
+// grantStale is the condition on oauth_grants that a grant was last written (created or widened: updated_at) at or before the user's last credential
+// change (credentials_changed_at, which credentialsStamp makes later than every live grant): such a grant is dead for every reader, and a consent
+// makes it fresh again (the widen writes updated_at), asking for its scopes alone ([Module.writeGrant]).
+const grantStale = `EXISTS (SELECT 1 FROM users su WHERE su.id::text = oauth_grants.actor AND su.credentials_changed_at >= oauth_grants.updated_at)`
+
 // covers says the live grant of the user for the client and the resource of the request (a grant is for one resource: a scope consented
 // for another never counts) holds every scope of the request.
 // kind is the kind a token would have now (the lower of the client's ceiling and the session's): a grant consented at a lower kind does not cover it.
 func covers(ctx context.Context, q queryer, actor, client string, scopes, aud []string, kind z0.Kind) (bool, error) {
 	var gs, gk string
-	err := q.QueryRow(ctx, `SELECT scopes, consent_kind FROM oauth_grants WHERE actor = $1 AND client_id = $2 AND audience = $3 AND revoked_at IS NULL AND deleted_at IS NULL`,
+	err := q.QueryRow(ctx, `SELECT scopes, consent_kind FROM oauth_grants WHERE actor = $1 AND client_id = $2 AND audience = $3 AND revoked_at IS NULL AND deleted_at IS NULL AND NOT `+grantStale,
 		actor, client, strings.Join(aud, " ")).Scan(&gs, &gk)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
@@ -477,7 +482,7 @@ func (m *Module) issueCode(ctx context.Context, id string, bs bsession) (loc str
 		}
 		var gid string
 		var gs, gk string
-		e = tx.QueryRow(ctx, `SELECT id::text, scopes, consent_kind FROM oauth_grants WHERE actor = $1 AND client_id = $2 AND audience = $3 AND revoked_at IS NULL AND deleted_at IS NULL`,
+		e = tx.QueryRow(ctx, `SELECT id::text, scopes, consent_kind FROM oauth_grants WHERE actor = $1 AND client_id = $2 AND audience = $3 AND revoked_at IS NULL AND deleted_at IS NULL AND NOT `+grantStale,
 			bs.actor, c.id, strings.Join(a.audience, " ")).Scan(&gid, &gs, &gk)
 		if errors.Is(e, pgx.ErrNoRows) {
 			return errNoGrant // rolls the consumption back: the user may consent and go on
@@ -497,10 +502,15 @@ func (m *Module) issueCode(ctx context.Context, id string, bs bsession) (loc str
 		if e = m.askSession(ctx, tx, browserAsk(c, bs, kind)); e != nil {
 			return e
 		}
-		if _, e = tx.Exec(ctx, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind, client_id, grant_id,
+		e = wrote(tx.Exec(ctx, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind, client_id, grant_id,
 				redirect_uri, code_challenge, nonce)
-			VALUES ($1, gen_random_uuid(), 'code', $2, $3, $4, $5, $6, $7, now() + $8::float8 * interval '1 second', $9, $10, $11::uuid, $12, NULLIF($13, ''), NULLIF($14, ''))`,
-			digest, fam, bs.actor, scopes, aud, bs.authTime, bs.amr, m.prov.code.Get(ctx).Seconds(), string(kind), c.id, gid, a.redirect, a.challenge, a.nonce); e != nil {
+			SELECT $1, gen_random_uuid(), 'code', $2, $3, $4, $5, $6, $7, now() + $8::float8 * interval '1 second', $9, $10, $11::uuid, $12, NULLIF($13, ''), NULLIF($14, '')
+			WHERE `+canActSQL("$3"),
+			digest, fam, bs.actor, scopes, aud, bs.authTime, bs.amr, m.prov.code.Get(ctx).Seconds(), string(kind), c.id, gid, a.redirect, a.challenge, a.nonce))
+		if errors.Is(e, errCannotAct) {
+			return errRequestGone // the user is disabled or gone: the consumption rolls back, nothing is issued
+		}
+		if e != nil {
 			return e
 		}
 		p := url.Values{"code": {tok}}
@@ -540,7 +550,8 @@ func (m *Module) writeGrant(ctx context.Context, bs bsession, c client, scopes, 
 			}
 		}
 		var gid, gs string
-		switch err := tx.SQL().QueryRow(tx.Context(), `SELECT id::text, scopes FROM oauth_grants WHERE actor = $1 AND client_id = $2 AND audience = $3 AND revoked_at IS NULL AND deleted_at IS NULL`,
+		// a stale grant is widened to the scopes of this consent alone: what it held before the credentials changed is not given back
+		switch err := tx.SQL().QueryRow(tx.Context(), `SELECT id::text, CASE WHEN `+grantStale+` THEN '' ELSE scopes END FROM oauth_grants WHERE actor = $1 AND client_id = $2 AND audience = $3 AND revoked_at IS NULL AND deleted_at IS NULL`,
 			actor, clientID, audience).Scan(&gid, &gs); {
 		case errors.Is(err, pgx.ErrNoRows):
 			gid, gs = "", ""
@@ -589,7 +600,7 @@ func (m *Module) recordScopes(c client, stored, asked []string) []string {
 // all of them or to none, never to scopes the user only consented to at the lower kind.
 func (m *Module) askedScopes(ctx context.Context, bs bsession, c client, scopes, aud []string) ([]string, error) {
 	var gs, gk string
-	err := m.pool.QueryRow(ctx, `SELECT scopes, consent_kind FROM oauth_grants WHERE actor = $1 AND client_id = $2 AND audience = $3 AND revoked_at IS NULL AND deleted_at IS NULL`,
+	err := m.pool.QueryRow(ctx, `SELECT scopes, consent_kind FROM oauth_grants WHERE actor = $1 AND client_id = $2 AND audience = $3 AND revoked_at IS NULL AND deleted_at IS NULL AND NOT `+grantStale,
 		bs.actor, c.id, strings.Join(aud, " ")).Scan(&gs, &gk)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && z0.NarrowKind(z0.NarrowKind(z0.ParseKind(c.ceiling), bs.kind), z0.ParseKind(gk)) == z0.NarrowKind(z0.ParseKind(c.ceiling), bs.kind)) {
 		return scopes, nil

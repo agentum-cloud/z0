@@ -61,9 +61,9 @@ func (m *Module) enrolStep(ctx context.Context, tx pgx.Tx, userID string, amr []
 		return "", errNoMFA
 	}
 	tok, d := newToken(prefixEnrol)
-	_, err = tx.Exec(ctx, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind)
-		VALUES ($1, gen_random_uuid(), 'enrol', $2, $3::uuid, '{}', '{}', now(), $4, now() + $5::float8 * interval '1 second', 'person')`,
-		d, newUUID(), userID, amr, m.acct.pendingTTL.Get(ctx).Seconds())
+	err = wrote(tx.Exec(ctx, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind)
+		SELECT $1, gen_random_uuid(), 'enrol', $2, $3::uuid, '{}', '{}', now(), $4, now() + $5::float8 * interval '1 second', 'person' WHERE `+canActSQL("$3"),
+		d, newUUID(), userID, amr, m.acct.pendingTTL.Get(ctx).Seconds()))
 	return tok, err
 }
 
@@ -261,7 +261,7 @@ func (m *Module) confirmEnrol(r *http.Request, challenge, code string, issue fun
 	case errors.Is(err, errSessionRefused):
 		m.event(r, "enrol", "denied", "user", userID)
 		return out, loginForbidden, 0, nil
-	case errors.Is(err, errSpent), err == nil && !done:
+	case errors.Is(err, errSpent), errors.Is(err, errCannotAct), err == nil && !done:
 		m.event(r, "enrol", "refused", "user", userID)
 		return out, loginRefused, 0, nil
 	case err != nil:

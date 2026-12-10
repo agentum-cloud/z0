@@ -200,27 +200,17 @@ func (m *Module) win(ctx context.Context, dtx z0.Tx, purpose, key, userID string
 		if emailKey != key {
 			return refusedCode, "", nil
 		}
-		// ONE patch of the user (a record is written once in a Do): the instant of the credential change, which stops every older key at the
-		// commit, and the address verified when it was not
-		stamp, e := credentialsStamp(dtx, userID)
-		if e != nil {
-			return refusedCode, "", e
-		}
-		set := map[string]any{"credentials_changed_at": stamp}
-		if v == nil {
-			set["email_verified_at"] = instant(dtx)
-		}
-		if err = actUser(dtx, userID, "proof", set); err != nil {
-			return refusedCode, "", err
-		}
 		if _, err = tx.Exec(ctx, `INSERT INTO identity.password (user_id, hash, changed_at) VALUES ($1, $2, now())
 			ON CONFLICT (user_id) DO UPDATE SET hash = EXCLUDED.hash, changed_at = now()`, userID, hash); err != nil {
 			return refusedCode, "", err
 		}
-		if err = revokeTokensOf(ctx, tx, userID); err != nil {
-			return refusedCode, "", err
+		// ONE patch of the user: the instant of the credential change, which stops every older key and grant at the commit, and the address
+		// verified when it was not
+		set := map[string]any{}
+		if v == nil {
+			set["email_verified_at"] = instant(dtx)
 		}
-		err = deleteOpenCodes(ctx, tx, userID)
+		err = m.endCredentialsOf(dtx, userID, "proof", set)
 	case purposeChange:
 		address := key // a row of this module always has the address as typed
 		if typed != nil {
