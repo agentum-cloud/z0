@@ -743,15 +743,7 @@ func TestAllowsAreRead_TheHookFillsTheClient(t *testing.T) {
 	if err := hook(ctx, z0.Request{Op: z0.OpUpdate, Kind: z0.KindPerson, Actor: "ann", Old: old}, n); err != nil {
 		t.Errorf("a ceiling lowered: %v", err)
 	}
-	// client_id and owner do not change
-	n2 := map[string]any{}
-	for k, v := range old {
-		n2[k] = v
-	}
-	n2["owner"] = "ann"
-	if err := hook(ctx, z0.Request{Op: z0.OpUpdate, Kind: z0.KindPerson, Actor: "ann", Old: old}, n2); err == nil {
-		t.Error("the owner of a client changed")
-	}
+	// client_id and owner do not change: they are Immutable, which the engine holds after the Hook (client_api_z0_test.go, 18.27b P7)
 }
 
 // seedFamily makes a grant and a live family of a client for a user, as a code redemption would.

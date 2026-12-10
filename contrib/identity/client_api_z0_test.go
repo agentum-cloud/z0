@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/agentum-cloud/z0/contrib/identity"
@@ -55,6 +56,13 @@ func TestAClientCreatedByAPersonThroughTheAPIHasTheSourceAPI_Spec_MCPauthsec9(t 
 		t.Logf("%s: %d %v", method, c, out)
 		if got := source("Notes 0"); got != "api" {
 			t.Errorf("%s of the source: %d, now %q", method, c, got)
+		}
+	}
+	// 18.27b P7: client_id and owner are Immutable, so core's 400 immutable answers a change of either (the Hook's hand check, a 422, is gone)
+	for _, f := range []string{"client_id", "owner"} {
+		c, out, _ := r.do(t, "PATCH", "/oauth_clients/"+id, "application/json", `{"`+f+`":"other"}`, append(auth, "If-Match", etag)...)
+		if c != http.StatusBadRequest || !strings.Contains(fmt.Sprint(out), "immutable") {
+			t.Errorf("a PATCH of %s: %d %v, want 400 immutable", f, c, out)
 		}
 	}
 	if _, _, err := identity.AddClient(context.Background(), r.pool, identity.ClientSpec{Name: "Operator app", RedirectURIs: []string{"https://app.example.com/cb"}, Scopes: []string{"notes:read"}}); err != nil || source("Operator app") != "static" {

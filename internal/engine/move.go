@@ -121,7 +121,7 @@ func onlyFault(ctx context.Context, r model.Resource, old, rec model.Record) err
 			}
 		}
 	}
-	if field, why := view.StrictFault(old, rec, func(f string) bool { return slices.Contains(closed, f) }); field != "" {
+	if field, why := view.StrictFault(old, rec, closed);field != "" {
 		return newInvalid([]FieldError{{Field: "/" + field, Code: model.CodeMoveRefused, Detail: why}})
 	}
 	if old != nil {

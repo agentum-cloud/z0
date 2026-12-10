@@ -110,11 +110,9 @@ func (o OAuthClient) Hook() z0.Hook {
 			return errors.New("the operator makes a static client with the id it gives")
 		}
 		// the way a client authenticates never flips (confidential or public): PKCE may be off only for a confidential client, so a client that
-		// turned public would take a code issued with no challenge
-		for _, f := range []string{"client_id", "owner", "token_endpoint_auth_method"} {
-			if !create && !same(req.Old[f], rec[f]) {
-				return errors.New("the member " + f + " of a client does not change")
-			}
+		// turned public would take a code issued with no challenge. client_id and owner are Immutable: the engine refuses their change.
+		if !create && !same(req.Old["token_endpoint_auth_method"], rec["token_endpoint_auth_method"]) {
+			return errors.New("the member token_endpoint_auth_method of a client does not change")
 		}
 		switch {
 		case registering: // POST /register: the module chose the id and the source; the owner is the requester, none for a visitor
