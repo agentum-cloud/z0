@@ -23,7 +23,9 @@ func (Casket) Fields() []Field {
 	return []Field{String("name").MaxLen(20).Default(""), String("tag").MaxLen(40).Default(""), String("seal").MaxLen(20).HookSet().Default("s0"),
 		String("code").MaxLen(20).Optional().HookSet()}
 }
-func (Casket) Actions() []Action { return []Action{Act("rewrap"), Act("retag"), Act("recode").Input("code")} }
+func (Casket) Actions() []Action {
+	return []Action{Act("rewrap"), Act("retag"), Act("recode").Input("code")}
+}
 func (Casket) Hook() Hook {
 	return func(ctx context.Context, req Request, rec map[string]any) error {
 		if req.Action == "rewrap" || req.Action == "retag" {
@@ -52,9 +54,9 @@ func (Casket) Hook() Hook {
 // lockerApp is an App of the lockers under rows.
 func lockerApp(t *testing.T, rows string) *App {
 	t.Helper()
-	a, err := pgNew(t, []Interface{Casket{}}, seedTables(table{Casket{}, rows})...)
-	if err != nil {
-		t.Fatal(err)
+	a, casketApp := pgNew(t, []Interface{Casket{}}, seedTables(table{Casket{}, rows})...)
+	if casketApp != nil {
+		t.Fatal(casketApp)
 	}
 	t.Cleanup(func() { a.Close() })
 	return a
@@ -121,7 +123,11 @@ func TestH4AWriterOrADoCannotWriteAHookSetField(t *testing.T) {
 	a := lockerApp(t, "["+allowRow+"]")
 	ctx := a.Context(t.Context())
 	var id string
-	if err := Do(ctx, As(ann), func(tx Tx) error { rec, err := tx.Create("casket", map[string]any{}); id, _ = rec["id"].(string); return err }); err != nil {
+	if err := Do(ctx, As(ann), func(tx Tx) error {
+		rec, err := tx.Create("casket", map[string]any{})
+		id, _ = rec["id"].(string)
+		return err
+	}); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"w-create", "w-patch", "w-update"} {
