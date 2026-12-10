@@ -110,7 +110,7 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 		}
 	}
 	mux.HandleFunc("POST /batch", batchHandler{resourceHandler{r: model.Resource{Name: "batch"}, store: store, base: o.basePath}, byPlural}.batch)
-	mux.HandleFunc("GET /{$}", entry(rs, o.basePath, o.pages))
+	mux.HandleFunc("GET /{$}", entry(rs, o.basePath, o.pages, o.links))
 	for pattern, p := range o.pages {
 		mux.HandleFunc(pattern, p.h)
 	}

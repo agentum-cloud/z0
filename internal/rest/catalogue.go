@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"maps"
 	"net/http"
+	"net/url"
 	"slices"
+	"strings"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -116,16 +118,30 @@ type resourceDoc struct {
 	Fields  []model.FieldVocab `json:"fields"`  // the fields a Where accepts, with the comparisons each takes
 }
 
+// compactDoc is ?view=compact: the rows of the operations with no schema, and the way to each resource's full page.
+type compactDoc struct {
+	Operations []map[string]any  `json:"operations"`
+	Resources  []compactResource `json:"resources"`
+}
+
+type compactResource struct {
+	Name string `json:"name"`
+	Href string `json:"href"`
+}
+
 // CataloguePage serves GET /catalogue.json: ops, the operations of rs in the order given (resourceOf names the resource of one, "" for
 // the batch), the problem codes, and the vocabulary of every resource. ?resource=<name> keeps one resource's rows and vocabulary; an
-// unknown name, a repeated parameter or another parameter is 400 invalid_query. It is served as /openapi.json is, beside the routes,
-// so the same access rule meets it; no entry links to it.
-func CataloguePage[T any](rs []model.Resource, ops []T, resourceOf func(T) string) http.HandlerFunc {
+// unknown name, a repeated parameter or another parameter is 400 invalid_query. ?view=compact (the only view) answers instead the
+// rows compact makes of ops and, of each resource, its name and the href of its full page under base (WithBasePath): the list that
+// fits an MCP answer. It is served as /openapi.json is, beside the routes, so the same access rule meets it; the entry links the
+// compact view (WithLink).
+func CataloguePage[T any](rs []model.Resource, ops []T, resourceOf func(T) string, compact func(T) map[string]any, base string) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		q := req.URL.Query()
 		name := q.Get("resource")
-		if len(q) > 1 || len(q["resource"]) != len(q) || len(q["resource"]) > 1 {
-			problem(w, http.StatusBadRequest, codeInvalidQuery, "the only parameter of the catalogue is resource, once")
+		_, byView := q["view"]
+		if len(q["resource"]) > 1 || len(q["view"]) > 1 || len(q) != len(q["resource"])+len(q["view"]) || byView && q.Get("view") != "compact" {
+			problem(w, http.StatusBadRequest, codeInvalidQuery, "the parameters of the catalogue are resource and view=compact, each once")
 			return
 		}
 		doc := struct {
@@ -137,17 +153,35 @@ func CataloguePage[T any](rs []model.Resource, ops []T, resourceOf func(T) strin
 			problem(w, http.StatusBadRequest, codeInvalidQuery, "resource "+name+" is not a resource of the service")
 			return
 		}
-		for _, op := range ops {
-			if _, ok := q["resource"]; !ok || resourceOf(op) == name {
-				doc.Operations = append(doc.Operations, op)
+		_, byName := q["resource"]
+		var out any = &doc
+		if byView {
+			cd := compactDoc{Operations: []map[string]any{}, Resources: []compactResource{}}
+			root := strings.TrimRight(rootOf(base, req), "/")
+			for _, op := range ops {
+				if !byName || resourceOf(op) == name {
+					cd.Operations = append(cd.Operations, compact(op))
+				}
+			}
+			for _, r := range rs {
+				if !byName || r.Name == name {
+					cd.Resources = append(cd.Resources, compactResource{r.Name, root + "/catalogue.json?resource=" + url.QueryEscape(r.Name)})
+				}
+			}
+			out = cd
+		} else {
+			for _, op := range ops {
+				if !byName || resourceOf(op) == name {
+					doc.Operations = append(doc.Operations, op)
+				}
+			}
+			for _, r := range rs {
+				if !byName || r.Name == name {
+					doc.Resources = append(doc.Resources, resourceDoc{r.Name, r.Actions(), r.Vocabulary()})
+				}
 			}
 		}
-		for _, r := range rs {
-			if _, ok := q["resource"]; !ok || r.Name == name {
-				doc.Resources = append(doc.Resources, resourceDoc{r.Name, r.Actions(), r.Vocabulary()})
-			}
-		}
-		b, err := json.Marshal(doc)
+		b, err := json.Marshal(out)
 		if err != nil {
 			problem(w, http.StatusInternalServerError, codeInternal, "the catalogue could not be written")
 			return

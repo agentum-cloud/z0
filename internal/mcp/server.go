@@ -40,6 +40,7 @@ const (
 const Instructions = `This server drives one z0 service by its own documents. Call open with no arguments first. ` +
 	`Every document lists _controls (what you may do now) and _links (where you may go). ` +
 	`Never build an address: use only an href a document gave, copied exactly. ` +
+	`The entry's catalogue link lists every operation (operationId, method, input names); open a resource's href in it for the full rows. ` +
 	`To change data, call run with the href of the record or collection that shows the control, and the control's name. ` +
 	`A control with high_impact: true pays, deletes or sends outside: ask the person before you run it, or before you send its operation in a batch. ` +
 	`A write to a record needs version: the etag of your last open or run of it. ` +
@@ -87,7 +88,8 @@ func New(zurl string, opts ...Option) (*mcp.Server, error) {
 		Name: "open",
 		Description: "Reads a document of the service. href: an href from a document, copied exactly; empty for the entry. " +
 			"Returns status, etag, url and the document. The document lists its _fields (type, required, options, default, limits), " +
-			"its _links (rel and href; next, when present, is the next page: open that href) and its _controls (what run can do now). Read-only.",
+			"its _links (rel and href; next, when present, is the next page: open that href) and its _controls (what run can do now). The entry's catalogue link lists every operation (operationId, method, input names); " +
+			"open a resource's href in it for the full rows. Read-only.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: &no},
 	}, s.open)
 	runSchema, err := jsonschema.For[RunIn](nil)
