@@ -160,7 +160,7 @@ here and wired by the password reset and change flows.
 
 ## Provider keys, JWKS and the first user
 
-`Config.Issuer`, `WithKeyEncryptionKey`, `WithSigningAlgorithms`, `WithJWKSMaxAge` and `WithRetiredKeyWindow` turn on the signing keys (resource `SigningKey`, table `signing_keys`, migrations `20261203000003` and `20261203000004`), `/.well-known/jwks.json`, the RFC 8414 document, `Module.AddNextKey`, `Module.Rotate`, `Module.Sign`; through the API, `POST /signing_keys` and the actions `rotate` and `retire` (only as the step of a rotate), held by the trigger of `signing_keys` and the horizon `identity.signing_horizon` (migrations `20261212000000` to `20261214000000` and `20261216000000`; settings `identity.keys.jwks_max_age` and `identity.keys.retired_window`); `identity.AddUser` and `cmd/z0identity` (`user add`, `key add-next`, `key rotate`) are the operator's way in: `user add` is the bootstrap for a closed app (the first person, with no sign-up and no mail; the password is read from standard input, never from an argument, and nothing secret is printed). The operator's commands write as the person `cli` through the engine, so the application writes the rows that let it (`identity-writes-user` for `user add` and `mfa reset`, and `operator-writes-clients`: [docs/identity.md](../../docs/identity.md), "The operator"); an owner the deploy declares by address (`Z0_OWNER`, `init --owner`) is made by the start, unverified, through the engine. The guide is [docs/identity.md](../../docs/identity.md#the-provider-keys-the-jwks-and-the-first-user); the JOSE code (RS256 and ES256 on the standard library, a verifier whose algorithm the caller pins and the key decides) is `internal/jose`.
+`Config.Issuer`, `WithKeyEncryptionKey`, `WithSigningAlgorithms`, `WithJWKSMaxAge` and `WithRetiredKeyWindow` turn on the signing keys (resource `SigningKey`, table `signing_keys`, migrations `20261203000003` and `20261203000004`), `/.well-known/jwks.json`, the RFC 8414 document, `Module.AddNextKey`, `Module.Rotate`, `Module.Sign`; through the API, `POST /signing_keys` and the actions `rotate` and `retire` (only as the step of a rotate), held by the trigger of `signing_keys` and the horizon `identity.signing_horizon` (migrations `20261212000000` to `20261214000000` and `20261216000000`; settings `identity.keys.jwks_max_age` and `identity.keys.retired_window`). There is no operator and no command (`identity.AddUser` and `cmd/z0identity` are gone): the first person of a closed app is the owner the deploy declares by address (`Z0_OWNER`, `init --owner`), made by the start, unverified, through the engine; the rest is an admin's rows (`admin-writes-clients`, and the admin's actions coming in 18.2d-2: [docs/identity.md](../../docs/identity.md), "There is no operator"). The guide is [docs/identity.md](../../docs/identity.md#the-provider-keys-the-jwks-and-the-first-user); the JOSE code (RS256 and ES256 on the standard library, a verifier whose algorithm the caller pins and the key decides) is `internal/jose`.
 
 ## The authorization server
 
@@ -240,11 +240,11 @@ password) keeps the password: that is the honest path. A reset replaces the pass
 
 ## The second factor
 
-TOTP and recovery codes, asked on every path that ends in a login. The routes, the answers, `amr`, the written deviations and `z0identity mfa reset` are in
+TOTP and recovery codes, asked on every path that ends in a login. The routes, the answers, `amr`, the written deviations and the admin's reset of a factor (coming in 18.2d-2) are in
 [docs/identity.md](../../docs/identity.md#the-second-factor).
 
-The operator's commands beside it are `z0identity session end --email ADDRESS` (ends every session of a person) and `z0identity kek rewrap` (after a change
-of the key encryption key); both, the lockout, the security events and the cryptographic inventory are in [docs/identity.md](../../docs/identity.md).
+There is no command: the end of a person's sessions is an admin's action coming in 18.2d-2, and the rewrap after a change
+of the key encryption key is `Module.Rewrap`; both, the lockout, the security events and the cryptographic inventory are in [docs/identity.md](../../docs/identity.md).
 
 ## The throttle
 

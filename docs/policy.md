@@ -125,8 +125,8 @@ What some rows must say, because the code asks them:
   members of a key the verifier reads cannot be changed by a row (a Hook refuses it); a key is created only at `POST /keys`, never at
   `POST /api_keys`. The key limit is the deny row `key-limit`; the fresh login of a mint is the module's, a row `login-required` on `$request.auth_age` may only tighten it.
 - **The OAuth clients and consent.** `trusted`, `pkce_required` false and the `person` ceiling of an `oauth_client` are never written
-  through the API: the Hook refuses them with the field code `operator_only`, for every kind, whatever a row says, and the operator
-  sets them with `z0identity client add` and `z0identity client set`. Consent is a create of `oauth_grants` asked with `z0.Allowed`,
+  through the API: the Hook refuses them with the field code `operator_only`, for every kind, whatever a row says, and the deploy
+  sets them with `identity.WithClients` (coming in 18.2d-2; the command `z0identity client add|set` is gone). Consent is a create of `oauth_grants` asked with `z0.Allowed`,
   by the actor of the browser session, with the kind of that session lowered to the client's ceiling, before the consent page and
   before a trusted client skips it. What a token of the grant may be is the lower of the client's ceiling and the session's kind, taken
   by the provider at every issue, so a row cannot widen it. The rows of `examples/identity/testdata/seed.json` are an example.
@@ -552,7 +552,7 @@ deny on every table: a deny on every table locks out keys and agents (they never
 to enrol one, where a row on `session` makes the login ask for the enrolment ([identity.md](identity.md), "A forced enrolment"; the pages
 show `mfa_enroll`). A row on `amr` without `auth_age` lets an agent through for the whole life of its token. A row on `otp` rather than on
 `mfa` also accepts a mail login with a recovery code (`["email","otp"]`: mailbox plus a recovery code, no authenticator). A person who lost
-the factor is let back by `z0identity mfa reset`; a table that shuts out everyone but the owners is replaced through the API by an owner, and one that shuts the owners out too is replaced by declaring a set of owners that was never declared before ("The first policy"), which puts core's eight tables back in force.
+the factor is let back by an admin's reset (an action of `user`, coming in 18.2d-2; the command `z0identity mfa reset` is gone); a table that shuts out everyone but the owners is replaced through the API by an owner, and one that shuts the owners out too is replaced by declaring a set of owners that was never declared before ("The first policy"), which puts core's eight tables back in force.
 - `$actor.id`: the id of the actor, NULL with no actor (then folded). It takes `eq`, `ne`, `in` and `not_in` (a list of 1 to 200 ids); against constants it is judged once.
 - `$actor.via`: the ids an actor acts through, a set (`has` and `lacks`). A person acting for themselves has the empty set, a person acting through an agent has the agent's id; with no actor it is NULL.
   It is also the list of an `in` or a `not_in`: `{"field":"created_by","in":{"ref":"$actor.via"}}` ("the record was created by an agent this
