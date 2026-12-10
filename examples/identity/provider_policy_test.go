@@ -36,6 +36,8 @@ const (
 	annMail     = "ann@example.com"
 	bobMail     = "bob@example.com"
 	userSecret  = "correct horse battery"
+	// userHash is the argon2id hash of userSecret (the module's parameters), so a test makes a user with a password without a sign-up.
+	userHash = "$argon2id$v=19$m=19456,t=2,p=1$lIr7li3o1NSjFaFh/3gIjQ$vd7Og4qayqw+Y4leCBO6lTUnIHkJgPLDr4pEZoXgXxo"
 )
 
 // kindField is the hidden field of the consent page that names the kind it shows; the form posts it back.
@@ -165,7 +167,11 @@ func newRig(t *testing.T, edit func(tables []any) []any) *rig {
 	t.Cleanup(app.Close)
 	r := &rig{t: t, pool: pool, h: app}
 	for _, mail := range []string{annMail, bobMail} {
-		if _, err := identity.AddUser(ctx, pool, mail, userSecret); err != nil {
+		a, err := m.CreateUser(app.Context(ctx), mail, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO identity.password (user_id, hash, changed_at) VALUES ($1, $2, now())`, a.ID, userHash); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -298,12 +304,16 @@ func (b *browser) redeem(clientID, code, verifier string) (int, map[string]any) 
 	return w.Code, out
 }
 
-// operatorClient registers a client as the operator does (the CLI's code): the API may not set a person ceiling or trusted.
+// operatorClient makes a static client by SQL, as an app's deploy would (the API may not set a person ceiling or trusted).
 func (r *rig) operatorClient(name, ceiling string, trusted bool) string {
 	r.t.Helper()
-	id, _, err := identity.AddClient(context.Background(), r.pool, identity.ClientSpec{Name: name, RedirectURIs: []string{appCallback},
-		Scopes: []string{"notes:read", "notes:write"}, Ceiling: ceiling, Trusted: trusted})
-	if err != nil {
+	var b [12]byte
+	_, _ = rand.Read(b[:])
+	id := hex.EncodeToString(b[:])
+	if _, err := r.pool.Exec(context.Background(), `INSERT INTO oauth_clients (id, version, created_at, updated_at, created_by, created_kind, client_id, name, redirect_uris, post_logout_redirect_uris,
+		allowed_scopes, kind_ceiling, token_endpoint_auth_method, pkce_required, trusted, source)
+		VALUES (gen_random_uuid(), 1, now(), now(), 'cli', 'person', $1, $2, jsonb_build_array($3::text), '[]', 'notes:read notes:write', $4, 'none', true, $5, 'static')`,
+		id, name, appCallback, ceiling, trusted); err != nil {
 		r.t.Fatal(err)
 	}
 	return id

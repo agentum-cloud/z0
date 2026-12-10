@@ -30,6 +30,10 @@ func TestAMachineClientThroughTheAPI_Spec_RFC6749_4_4(t *testing.T) {
 	if err := r.pool.QueryRow(ctx, `SELECT id FROM oauth_clients WHERE client_id = $1`, cid).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
+	// a rotated machine client: a previous secret still inside its window, so the API's patch of either column is a change
+	if _, err := r.pool.Exec(ctx, `UPDATE oauth_clients SET secret_previous = 'sha256:aa', secret_previous_until = now() + interval '1 hour' WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
 	write := func(method, body string) (int, string) {
 		t.Helper()
 		_, _, h := r.do(t, "GET", "/oauth_clients/"+id, "", "", auth...)
