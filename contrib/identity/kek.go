@@ -99,7 +99,7 @@ func (m *Module) Rewrap(ctx context.Context) (resealed int, unopened []string, e
 			if t.engine != "" {
 				err = z0.Do(m.signing(ctx), z0.AsHandler(m.self), func(tx z0.Tx) error {
 					return batch(tx.Context(), tx.SQL(), func(r sealedRow, _ string) (int64, error) { // the Hook of the key seals it again
-						_, err := tx.Patch(t.engine, r.ID, map[string]any{})
+						_, err := tx.Action(t.engine, r.ID, "rewrap", nil)
 						return 1, err
 					})
 				})

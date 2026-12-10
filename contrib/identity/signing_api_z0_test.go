@@ -231,6 +231,31 @@ func TestAKeyIsOnlyAddedAndRotated(t *testing.T) {
 	}
 }
 
+// The rewrap is the module's alone (z0.Handler.Only): under rows that allow every write of a key, a person's POST .../rewrap is 403 and an
+// empty PATCH is refused, and the sealed key stays as it was.
+func TestRewrapIsAnOnlyAction(t *testing.T) {
+	t.Parallel()
+	kek := make([]byte, 32)
+	_, _ = rand.Read(kek)
+	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, providerSeed(noteTable, tableOf("signing_key", "", allowAllRow)), identity.WithKeyEncryptionKey(kek))
+	_, tk := r.user(t, "ann@example.com")
+	acc := s(tk, "access_token")
+	var id, sealed string
+	if err := r.pool.QueryRow(context.Background(), `SELECT id::text, private_enc FROM signing_keys WHERE status = 'active'`).Scan(&id, &sealed); err != nil {
+		t.Fatal(err)
+	}
+	_, _, h := r.do(t, "GET", "/signing_keys/"+id, acc, "")
+	if c, out, _ := r.do(t, "POST", "/signing_keys/"+id+"/rewrap", acc, `{}`, "If-Match", h.Get("ETag")); c != 403 {
+		t.Errorf("a person's rewrap: %d %v, want 403", c, out)
+	}
+	if c, out, _ := r.do(t, "PATCH", "/signing_keys/"+id, acc, `{}`, "If-Match", h.Get("ETag")); c < 400 {
+		t.Errorf("an empty patch: %d %v, want a refusal", c, out)
+	}
+	if n := r.count(t, `SELECT count(*) FROM signing_keys WHERE id = '`+id+`' AND private_enc = '`+sealed+`'`); n != 1 {
+		t.Error("the key was sealed again")
+	}
+}
+
 // Two rotates of one key at once: one wins and one key is active; two creates at once: one next key.
 func TestTwoRotatesAndTwoCreatesAtOnceLeaveOneKey(t *testing.T) {
 	t.Parallel()

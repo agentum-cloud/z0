@@ -360,11 +360,12 @@ func TestEngineFrozenMembersOfAKey(t *testing.T) {
 	for name, body := range map[string]string{"scopes": `{"scopes":"notes:read notes:write identity:keys"}`, "audience": `{"audience":"x"}`, "actor": `{"actor":"` + bobID + `"}`,
 		"kind": `{"kind":"person"}`, "expires_at": `{"expires_at":"2099-01-01T00:00:00Z"}`, "all at once": `{"scopes":"notes:write","expires_at":null,"kind":"person"}`,
 		"prefix": `{"prefix":"z0k_zzzzzz"}`, "minted_by_family": `{"minted_by_family":"x"}`} {
-		want := 422
-		if name == "prefix" { // the hint is core's: a body that names it is refused as `generated`
-			want = 400
+		// the members the verifier reads change by no write; the hint is core's: a body that names it is refused as `generated`
+		code := "immutable"
+		if name == "prefix" {
+			code = "generated"
 		}
-		if c, o, _ := r.do(t, "PATCH", url, acc, body, "If-Match", etag()); c != want && c != 403 {
+		if c, o, _ := r.do(t, "PATCH", url, acc, body, "If-Match", etag()); c != 400 || !says(o, code) {
 			t.Errorf("patch of %s: %d %v", name, c, o)
 		}
 	}

@@ -64,13 +64,18 @@ func (SigningKey) Indexes() []z0.Index {
 	return []z0.Index{z0.Unique("alg", "status").WhereIn("status", "active", "next").Deferred()}
 }
 
-// Actions: rotate makes the next key the signing one; retire is the step rotate queues for the active key, and no request makes it alone.
+// Actions: rotate makes the next key the signing one; retire is the step rotate queues for the active key, and no request makes it alone;
+// rewrap seals the private key again under the current key encryption key, the module's alone (signingOnly).
 func (SigningKey) Actions() []z0.Action {
 	return []z0.Action{
 		z0.Act("rotate").Sets("status", "active").From("next").Comment("Make the next key the signing one; the active key is retired in the same transaction."),
 		z0.Act("retire").Sets("status", "retired").From("active").Input("retire_at").Comment("Retire the active key: only as the step of a rotate."),
+		z0.Act("rewrap").Comment("Seal the private key again under the current key encryption key: the identity handler's alone."),
 	}
 }
+
+// signingOnly are the writes of a signing key the module alone makes (z0.Handler.Only): the rewrap.
+var signingOnly = []z0.Need{{Resource: "signing_key", Op: "rewrap"}}
 
 // moduleKey is the context key under which the module gives itself to the Do of its own key writes (the start, AddNextKey, Rotate, Rewrap), so
 // that a SigningKey listed by hand (the declaration `ddl` and `migrate` need before any module exists, m == nil) can still serve the module's
@@ -108,14 +113,14 @@ func (s SigningKey) Hook() z0.Hook {
 				return errors.New("a key is retired by the rotate that makes another one active, never by itself")
 			}
 			return keepsKey(req, rec, "retire_at")
-		case req.Op == z0.OpPatch && req.Action == "" && req.Internal && req.Handler == moduleName:
+		case req.Action == "rewrap": // the module's alone: Only refuses every other request before the Hook
 			return s.rewrap(ctx, req, rec)
 		}
 		return errors.New("a signing key is added and rotated, nothing else: it is never edited or deleted")
 	}
 }
 
-// rewrap is the one patch there is, and the module's own ([Module.Rewrap]): the body is empty and the Hook seals the private key again under
+// rewrap is the action rewrap, the module's own ([Module.Rewrap]): the body is empty and the Hook seals the private key again under
 // the current key encryption key. Nothing else of the key changes, its status included.
 func (s SigningKey) rewrap(ctx context.Context, req z0.Request, rec map[string]any) error {
 	m := s.module(ctx, req)

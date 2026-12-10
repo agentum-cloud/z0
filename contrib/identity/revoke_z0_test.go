@@ -282,7 +282,8 @@ func TestGrantRestoreRefused(t *testing.T) {
 	}
 }
 
-// Every other write of the API stays refused, whoever the rows let: a grant is made and changed by the consent page.
+// Every other write of the API stays refused, whoever the rows let: a grant is made and changed by the consent page (the create, 422), and its
+// members are Immutable (a patch or a put, 400).
 func TestGrantPatchStillRefused(t *testing.T) {
 	t.Parallel()
 	l := newLeaving(t)
@@ -294,10 +295,14 @@ func TestGrantPatchStillRefused(t *testing.T) {
 		"patch":  {"PATCH", path, `{"scopes":"notes:read notes:write"}`},
 		"put":    {"PUT", path, `{"actor":"` + l.ann + `","client_id":"` + l.client + `","scopes":"notes:write","audience":"` + resource + `","consent_kind":"person"}`},
 		"create": {"POST", "/oauth_grants", `{"actor":"` + l.bob + `","client_id":"x","scopes":"notes:read","audience":"` + resource + `","consent_kind":"person"}`},
-		"clear":  {"PATCH", path, `{"revoked_at":null}`},
+		"revoke": {"PATCH", path, `{"revoked_at":"2001-01-01T00:00:00Z"}`},
 	} {
-		if got, out, _ := l.r.do(t, c[0], c[1], l.bobTok, c[2], "If-Match", h.Get("ETag")); got != 422 {
-			t.Errorf("%s: %d %v", name, got, out)
+		want := 400
+		if name == "create" {
+			want = 422
+		}
+		if got, out, _ := l.r.do(t, c[0], c[1], l.bobTok, c[2], "If-Match", h.Get("ETag")); got != want {
+			t.Errorf("%s: %d %v, want %d", name, got, out, want)
 		}
 	}
 	if c, _, _ := l.r.do(t, "GET", "/notes", access, ""); c != 200 || l.live(t, gid) != 2 {

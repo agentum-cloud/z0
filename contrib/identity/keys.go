@@ -36,14 +36,14 @@ type APIKey struct{ z0.Schema }
 func (APIKey) Fields() []z0.Field {
 	return []z0.Field{
 		z0.String("name").MaxLen(100).Comment("What the key is for."),
-		z0.String("actor").MaxLen(255).Filter().Comment("The id of the user the key acts as."),
+		z0.String("actor").MaxLen(255).Filter().Immutable().Comment("The id of the user the key acts as."),
 		z0.String("prefix").HintOf("digest", 10).Comment("The first characters of the key, to tell keys apart; none while the key is pending."),
-		z0.String("scopes").MaxLen(2000).Comment("The scopes of the key, separated by spaces."),
-		z0.String("audience").MaxLen(2000).Comment("The addresses the key is for, separated by spaces."),
-		z0.Time("expires_at").Optional().Comment("When the key stops working; none: it does not expire."),
+		z0.String("scopes").MaxLen(2000).Immutable().Comment("The scopes of the key, separated by spaces."),
+		z0.String("audience").MaxLen(2000).Immutable().Comment("The addresses the key is for, separated by spaces."),
+		z0.Time("expires_at").Optional().Immutable().Comment("When the key stops working; none: it does not expire."),
 		z0.Time("last_used_at").Generated().Comment("The last use, to the minute: usage tracking written by the verifier, so a use changes no version and no ETag."),
-		z0.String("minted_by_family").MaxLen(36).Optional().Comment("The family of tokens the key was made from; informational, revoking the family does not revoke the key."),
-		z0.String("kind").MaxLen(10).Optional().Comment("What the key was declared at its mint: agent or service; none for a key made before the kind existed."),
+		z0.String("minted_by_family").MaxLen(36).Optional().Immutable().Comment("The family of tokens the key was made from; informational, revoking the family does not revoke the key."),
+		z0.String("kind").MaxLen(10).Optional().Immutable().Comment("What the key was declared at its mint: agent or service; none for a key made before the kind existed."),
 		z0.Enum("status").Values(statusPending, statusActive).Default(statusPending).Strict().Comment("pending: made, not yet activated by a person, no key exists; active: the key works. Moves by activate alone."),
 		z0.String("digest").Digest(prefixKey).Comment("The SHA-256 of the key, in hex: the key itself is shown once and kept nowhere."),
 		z0.String("minted_by_token").Secret().HookSet().Comment("The minter's access token at the mint, which a trigger finds live or refuses the key: always empty here."),
@@ -63,9 +63,6 @@ const moveActivate = "activate"
 func (APIKey) Actions() []z0.Action {
 	return []z0.Action{z0.Act(moveActivate).Sets("status", statusActive).From(statusPending)}
 }
-
-// frozen are the members only the module writes (last_used_at too, but it is Generated: z0 itself refuses a client that sets it).
-var frozen = []string{"actor", "prefix", "scopes", "audience", "expires_at", "minted_by_family", "kind"}
 
 // minting marks a write only this module makes (a client cannot set it): the mint's create, and the activate route of a pending key. It holds
 // what the gate of the mint read in code: the id of the minter's access token (the trigger reads it again in the write's transaction) and its
@@ -94,8 +91,8 @@ func within(held, want []string) bool {
 }
 
 // activateGate is the gate of the mint for the action activate, which a person's create that ends active is too, asked in code whatever the
-// rows of the table say: the write is one the module gated (a person's access token of a login, not a client's, fresh, with no Via: see
-// activate and mint), the caller is the key's actor, the token holds identity:keys and the key's scopes and audiences. A refusal is the
+// rows of the table say: the write is one the module gated (a person's access token of a login, fresh: see activate and mint; core makes the
+// activate for a direct person alone), the caller is the key's actor, the token holds identity:keys and the key's scopes and audiences. A refusal is the
 // rule's answer (ErrAsRule: 403, 404 for a key the caller cannot get, so no key is told of), and a missing scope is the scope challenge.
 func activateGate(ctx context.Context, req z0.Request) error {
 	mk, ok := ctx.Value(mintingKey{}).(minting)
@@ -103,7 +100,7 @@ func activateGate(ctx context.Context, req z0.Request) error {
 		return errors.New("a key is activated at POST /api_keys/{id}/activate")
 	}
 	actor, _ := req.Old["actor"].(string)
-	if req.Kind != z0.KindPerson || req.Via != "" || actor == "" || actor != req.Actor {
+	if actor == "" || actor != req.Actor {
 		return z0.ErrAsRule
 	}
 	scopes, _ := req.Old["scopes"].(string)
@@ -119,8 +116,8 @@ func activateGate(ctx context.Context, req z0.Request) error {
 
 // Hook refuses every create of a key made through the API but the mint's (POST {Prefix}/keys), whose key's scopes it keeps within the
 // minter's (the engine answers insufficient_scope with its challenge) and whose minter's token it names. It never sees the key: core makes
-// it after the Hook. It refuses the activate (the route's, or the person's create that ends active) unless it passes activateGate. It refuses a change of a
-// frozen member of an update or a patch whoever rules the keys: the verifier reads them, so no rule may widen a key or give it to another user.
+// it after the Hook. It refuses the activate (the route's, or the person's create that ends active) unless it passes activateGate. The members
+// the verifier reads are Immutable, so no rule may widen a key or give it to another user.
 // It refuses a restore whoever rules the keys: a deleted key stays revoked (a restore would skip the checks of the mint).
 func (APIKey) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
@@ -133,14 +130,6 @@ func (APIKey) Hook() z0.Hook {
 			}
 			mk, _ := ctx.Value(mintingKey{}).(minting) // the gate found it
 			rec["minted_by_token"] = mk.token          // the trigger api_keys_activator_check finds the token live in this write, as the mint's
-		}
-		if req.Op == z0.OpUpdate || req.Op == z0.OpPatch {
-			for _, f := range frozen {
-				if !same(req.Old[f], rec[f]) {
-					return errors.New("the member " + f + " of a key does not change")
-				}
-			}
-			return nil
 		}
 		if req.Op != z0.OpCreate {
 			return nil
@@ -359,16 +348,13 @@ func activateRoute(r *http.Request) bool {
 }
 
 // activate is the gate of the mint for the route of the activate, read before the engine sees the request and kept in code whatever the
-// rows say: only a person's access token of a login (a key, an agent, a delegated token and a client's token are 403), still live and fresh
-// (the 401 step-up past reauthWindow), judged by minter as for a mint. The rest of the gate needs the key (its actor, scopes and audiences)
-// and is activateGate's, inside the write: this route reads no key, so a caller who may not get one learns nothing of it.
+// rows say: only an access token of a login (a key and a client's token are refused by bearer; core activates for a direct person alone, so an
+// agent and a delegated token are 403), still live and fresh (the 401 step-up past reauthWindow), judged by minter as for a mint. The rest of
+// the gate needs the key (its actor, scopes and audiences) and is activateGate's, inside the write: this route reads no key, so a caller who
+// may not get one learns nothing of it.
 func (m *Module) activate(w http.ResponseWriter, r *http.Request, next http.Handler) {
 	p, tokenID, ok := bearer(w, r)
 	if !ok {
-		return
-	}
-	if p.Via != "" || p.Kind != z0.KindPerson {
-		problem(w, http.StatusForbidden, "forbidden", "only a person's access token activates a key", 0)
 		return
 	}
 	tok, ref, err := m.minter(r.Context(), tokenID, p.Actor, nil)

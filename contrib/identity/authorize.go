@@ -520,7 +520,7 @@ func (m *Module) issueCode(ctx context.Context, id string, bs bsession) (loc str
 // new ones, at the kind of the consent) at the instant of the Do. No answer, or a no, writes nothing (errNotAllowed).
 //
 // The write is ONE z0.Do as the person (their kind, narrowed to the client's ceiling, and the claims of the session): the engine creates the
-// grant, or patches the scopes and the consent kind of the live one, so the rows of oauth_grant for the person (create, and patch to widen),
+// grant, or widens the scopes and the consent kind of the live one (the action widen), so the rows of oauth_grant for the person (create and widen),
 // the Hook and the outbox row judge and record it as any write of the person's. A row that refuses, or hides the live grant, is errNotAllowed and is
 // logged: the consent fails and nothing is written. consentingKey tells the Hook this is the consent page's write and not the person's API call.
 func (m *Module) writeGrant(ctx context.Context, bs bsession, c client, scopes, aud []string) error {
@@ -553,8 +553,8 @@ func (m *Module) writeGrant(ctx context.Context, bs bsession, c client, scopes, 
 		}
 		rec := map[string]any{"scopes": strings.Join(written, " "), "consent_kind": string(kind)}
 		if gid != "" {
-			op = z0.OpPatch
-			_, err := tx.Patch("oauth_grant", gid, rec)
+			op = "widen"
+			_, err := tx.Action("oauth_grant", gid, "widen", rec)
 			return err
 		}
 		op = z0.OpCreate

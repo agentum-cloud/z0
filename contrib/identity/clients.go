@@ -377,22 +377,28 @@ func (OAuthGrant) Indexes() []z0.Index {
 // Fields of a grant.
 func (OAuthGrant) Fields() []z0.Field {
 	return []z0.Field{
-		z0.String("actor").MaxLen(255).Filter().Comment("The id of the user who consented."),
-		z0.String("client_id").MaxLen(255).Filter().Comment("The client the user consented to: its random id, or its Client Identifier URL."),
-		z0.String("scopes").MaxLen(2000).Comment("The scopes, separated by spaces."),
-		z0.String("audience").MaxLen(2000).Comment("The address of the resource the grant is for: a person consents to a client for one resource at a time."),
-		z0.Enum("consent_kind").Values("person", "agent", "service").Comment("The kind the user consented at (the lower of the session's kind and the client's ceiling then): a token of the grant is never higher, whatever the ceiling becomes."),
-		z0.Time("revoked_at").Optional().Comment("Set: the grant is withdrawn and every token hung on it is revoked; nothing clears it."),
+		z0.String("actor").MaxLen(255).Filter().Immutable().Comment("The id of the user who consented."),
+		z0.String("client_id").MaxLen(255).Filter().Immutable().Comment("The client the user consented to: its random id, or its Client Identifier URL."),
+		z0.String("scopes").MaxLen(2000).Immutable().Comment("The scopes, separated by spaces."),
+		z0.String("audience").MaxLen(2000).Immutable().Comment("The address of the resource the grant is for: a person consents to a client for one resource at a time."),
+		z0.Enum("consent_kind").Values("person", "agent", "service").Immutable().Comment("The kind the user consented at (the lower of the session's kind and the client's ceiling then): a token of the grant is never higher, whatever the ceiling becomes."),
+		z0.Time("revoked_at").Optional().Immutable().Comment("Set: the grant is withdrawn and every token hung on it is revoked; nothing clears it."),
 	}
+}
+
+// Actions: widen is the consent page's write of a live grant, its scopes and the kind they were consented at. Every other member stays as the
+// create wrote it (Immutable).
+func (OAuthGrant) Actions() []z0.Action {
+	return []z0.Action{z0.Act("widen").Input("scopes", "consent_kind")}
 }
 
 // consentingKey is the context key of the consent page's write: its value is the actor who consents. Only the module sets it, around the Do of
 // writeGrant, so a request of the API never carries it.
 type consentingKey struct{}
 
-// Hook lets a delete through (the rows say who may), lets the consent page's own create and widening through (the context key the page sets, for the
-// actor who consents, and nothing of the grant but its scopes and consent kind changing), and refuses every other write, whoever the rows let: a
-// person never makes or widens a grant of their own through the API.
+// Hook lets a delete through (the rows say who may), lets the consent page's own create and widen through (the context key the page sets, for the
+// actor who consents), and refuses every other write, whoever the rows let: a person never makes or widens a grant of their own through the API.
+// The members change by no other write (Immutable).
 func (OAuthGrant) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
 		if err := notTheOperator(ctx, req); err != nil {
@@ -407,11 +413,6 @@ func (OAuthGrant) Hook() z0.Hook {
 			who, ok := ctx.Value(consentingKey{}).(string)
 			if !ok || who == "" || req.Actor != who || !same(rec["actor"], who) {
 				break
-			}
-			for _, f := range []string{"actor", "client_id", "audience", "revoked_at"} {
-				if req.Op == z0.OpPatch && !same(req.Old[f], rec[f]) {
-					return errors.New("the member " + f + " of a grant does not change")
-				}
 			}
 			return nil
 		}

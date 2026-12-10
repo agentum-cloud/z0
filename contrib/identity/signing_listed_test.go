@@ -30,8 +30,12 @@ func TestAHandListedSigningKeyServesOnlyTheModulesOwnDo(t *testing.T) {
 
 	// The module's own Do: the Hook seals the key again (the module's rewrap), through a key listed by hand.
 	rec := maps.Clone(old)
-	if err := hook(own, req(z0.OpPatch, "", true, moduleName), rec); err != nil || rec["private_enc"] == old["private_enc"] {
+	if err := hook(own, req(z0.OpPatch, "rewrap", true, moduleName), rec); err != nil || rec["private_enc"] == old["private_enc"] {
 		t.Fatalf("the module's own write through a hand-listed key: %v, sealed again: %v", err, rec["private_enc"] != old["private_enc"])
+	}
+	// an empty patch is no rewrap, even the module's own: the action is
+	if err := hook(own, req(z0.OpPatch, "", true, moduleName), maps.Clone(old)); err == nil {
+		t.Error("an empty patch of the module sealed the key again")
 	}
 
 	for name, c := range map[string]struct {

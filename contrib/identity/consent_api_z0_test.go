@@ -6,15 +6,16 @@ package identity_test
 import (
 	"context"
 	"crypto/rand"
+	"fmt"
 	"testing"
 
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
-// The consent page makes and widens a grant as the person, but a person never does, through the API, whatever the rows of the app allow: the
-// Hook of the grant admits the create and the patch only under the context key the consent page sets, so a direct POST, PUT or PATCH is refused
-// (422 hook_refused) and the grant stays as the consent made it.
-func TestAPersonCannotMakeOrWidenAGrantThroughTheAPI(t *testing.T) {
+// The consent page makes and widens a grant as the person, but a person never does, through the API, whatever the rows of the app allow: each
+// member of a grant is Immutable, so a PUT or a PATCH of any of them is 400 immutable, and the Hook of the grant admits the create and the
+// widen only under the context key the consent page sets (422 hook_refused). The grant stays as the consent made it.
+func TestPatchOfAGrantMemberIsImmutable(t *testing.T) {
 	t.Parallel()
 	kek := make([]byte, 32)
 	_, _ = rand.Read(kek)
@@ -31,15 +32,20 @@ func TestAPersonCannotMakeOrWidenAGrantThroughTheAPI(t *testing.T) {
 	}
 	_, _, h := r.do(t, "GET", "/oauth_grants/"+gid, acc, "")
 	body := `{"actor":"` + id + `","client_id":"c1","scopes":"notes:read notes:write","audience":"x","consent_kind":"person"}`
-	for name, call := range map[string][3]string{
-		"a create of a grant of another client": {"POST", "/oauth_grants", `{"actor":"` + id + `","client_id":"c2","scopes":"notes:read","audience":"x","consent_kind":"person"}`},
-		"a patch that widens the scopes":        {"PATCH", "/oauth_grants/" + gid, `{"scopes":"notes:read notes:write"}`},
-		"a put that widens the scopes":          {"PUT", "/oauth_grants/" + gid, body},
-		"a patch that raises the kind":          {"PATCH", "/oauth_grants/" + gid, `{"consent_kind":"agent"}`},
+	for name, call := range map[string][4]string{
+		"a create of a grant of another client": {"POST", "/oauth_grants", `{"actor":"` + id + `","client_id":"c2","scopes":"notes:read","audience":"x","consent_kind":"person"}`, "422"},
+		"the widen of the route":                {"POST", "/oauth_grants/" + gid + "/widen", `{"scopes":"notes:read notes:write","consent_kind":"person"}`, "422"},
+		"a put that widens the scopes":          {"PUT", "/oauth_grants/" + gid, body, "400"},
+		"a patch of actor":                      {"PATCH", "/oauth_grants/" + gid, `{"actor":"00000000-0000-4000-8000-0000000000b0"}`, "400"},
+		"a patch of client_id":                  {"PATCH", "/oauth_grants/" + gid, `{"client_id":"c2"}`, "400"},
+		"a patch of scopes":                     {"PATCH", "/oauth_grants/" + gid, `{"scopes":"notes:read notes:write"}`, "400"},
+		"a patch of audience":                   {"PATCH", "/oauth_grants/" + gid, `{"audience":"y"}`, "400"},
+		"a patch of consent_kind":               {"PATCH", "/oauth_grants/" + gid, `{"consent_kind":"agent"}`, "400"},
+		"a patch of revoked_at":                 {"PATCH", "/oauth_grants/" + gid, `{"revoked_at":"2001-01-01T00:00:00Z"}`, "400"},
 	} {
 		c, out, _ := r.do(t, call[0], call[1], acc, call[2], "If-Match", h.Get("ETag"))
-		if c != 422 || s(out, "code") != "hook_refused" {
-			t.Errorf("%s: %d %v, want 422 hook_refused", name, c, out)
+		if want := map[string]string{"422": "hook_refused", "400": "immutable"}[call[3]]; fmt.Sprint(c) != call[3] || !says(out, want) {
+			t.Errorf("%s: %d %v, want %s %s", name, c, out, call[3], want)
 		}
 	}
 	if n := r.count(t, `SELECT count(*) FROM oauth_grants WHERE actor = '`+id+`' AND revoked_at IS NULL AND deleted_at IS NULL AND version = 1 AND scopes = 'notes:read' AND consent_kind = 'person'`); n != 1 {

@@ -160,7 +160,11 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	}
 	m := &Module{pool: pool, cfg: cfg, opt: opt, life: newLifetimes(opt), keys: newKeySettings(opt), thrSet: newThrottleSettings(), acct: newAccountSettings(cfg, opt), prov: newProviderSettings(), reg: newRegistrationSettings(), fetch: newFetcher(), cimdSlots: make(chan struct{}, 8), consent: allowedConsent{}, allowed: z0.Allowed, hash: newHasher(), slots: make(chan struct{}, mailSlots), leftKeys: 30 * time.Second}
 	m.thr = &throttle{m: m}
-	m.self, m.selfOpt = z0.WithHandler(z0.Handler{Name: moduleName, Needs: m.needs(), Only: userOnly})
+	only := userOnly
+	if m.provider() {
+		only = append(slices.Clone(userOnly), signingOnly...)
+	}
+	m.self, m.selfOpt = z0.WithHandler(z0.Handler{Name: moduleName, Needs: m.needs(), Only: only})
 	dummy, err := m.hash.make(ctx, "dummy password never matched")
 	if err != nil {
 		return nil, err
@@ -213,7 +217,7 @@ func (m *Module) needs() []z0.Need {
 		{Resource: "signing_key", Op: z0.OpCreate},  // AddNextKey
 		{Resource: "signing_key", Op: "rotate"},     // Rotate
 		{Resource: "signing_key", Op: "retire"},     // the retire of the active key that the Hook of a rotate queues
-		{Resource: "signing_key", Op: z0.OpPatch},   // Rewrap: the sealed key sealed again under the current key encryption key
+		{Resource: "signing_key", Op: "rewrap"},     // Rewrap: the sealed key sealed again under the current key encryption key (signingOnly)
 	}...)
 }
 
