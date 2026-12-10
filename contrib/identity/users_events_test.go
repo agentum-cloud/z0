@@ -48,27 +48,3 @@ func TestCreateUserOutsideAnAppMakesNoUser(t *testing.T) {
 		t.Errorf("AddUser needs no app of the caller: %v", err)
 	}
 }
-
-// ResetSecondFactor clears mfa_confirmed_at with the factor, as a write of the user (the version moves), and leaves no event: it runs with no app.
-func TestResetSecondFactorClearsTheField(t *testing.T) {
-	t.Parallel()
-	m := newModule(t, newDB(t, nil), nil)
-	ctx := context.Background()
-	id := signed(t, m, "ann@example.com", "correct horse battery", true)
-	if _, err := m.pool.Exec(ctx, `INSERT INTO identity.mfa (user_id, sealed, confirmed_at) VALUES ($1, 'x', now())`, id); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := m.pool.Exec(ctx, `UPDATE users SET mfa_confirmed_at = now() WHERE id = $1`, id); err != nil {
-		t.Fatal(err)
-	}
-	operatorReady(m.pool)
-	got, err := ResetSecondFactor(ctx, m.pool, "ann@example.com")
-	if err != nil || got != id {
-		t.Fatalf("ResetSecondFactor: %q %v", got, err)
-	}
-	var at *string
-	var version int
-	if err := m.pool.QueryRow(ctx, `SELECT mfa_confirmed_at::text, version FROM users WHERE id = $1`, id).Scan(&at, &version); err != nil || at != nil || version != 2 {
-		t.Errorf("after the reset: mfa_confirmed_at %v, version %d (%v), want null and 2", at, version, err)
-	}
-}

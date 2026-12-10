@@ -16,7 +16,6 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
 )
@@ -489,46 +488,4 @@ func (m *Module) mfaRemove(w http.ResponseWriter, r *http.Request) {
 	m.tell(r, judgment.used, PurposeRecoveryCodeUsed)
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusNoContent)
-}
-
-// ErrNoSecondFactor is what [ResetSecondFactor] returns when no live user of the address has a factor.
-var ErrNoSecondFactor = errors.New("identity: no user of this address has a second factor")
-
-// ResetSecondFactor deletes the factor and the recovery codes of the user of an address, for a person who lost both: the next login needs
-// no second step. It returns the user's id. It writes as the operator, as [AddUser] does (the command z0identity mfa reset, which logs who
-// did): the codes and the factor are the module's own tables, in the Do of the action factor that clears mfa_confirmed_at of the user, which
-// the module's row judges (the operator carries the module's mark: docs/identity.md) and which leaves its outbox rows, naming the operator. A refusal is the error of the call and nothing changed. The Do is the one of [AddUser]: the module's resources over pool.
-func ResetSecondFactor(ctx context.Context, pool *pgxpool.Pool, email string) (userID string, err error) {
-	key, err := EmailKey(email)
-	if err != nil {
-		return "", err
-	}
-	err = operate(ctx, pool, func(tx z0.Tx) error {
-		userID = ""
-		users, e := tx.List("user", 1, z0.Eq("email_key", key))
-		if e != nil {
-			return e
-		}
-		if len(users) == 0 {
-			return ErrNoSecondFactor
-		}
-		id, _ := users[0]["id"].(string)
-		sql := tx.SQL()
-		if _, e := sql.Exec(tx.Context(), `DELETE FROM identity.recovery WHERE user_id = $1`, id); e != nil {
-			return e
-		}
-		tag, e := sql.Exec(tx.Context(), `DELETE FROM identity.mfa WHERE user_id = $1`, id)
-		if e != nil {
-			return e
-		}
-		if tag.RowsAffected() == 0 {
-			return ErrNoSecondFactor
-		}
-		userID = id
-		if users[0]["mfa_confirmed_at"] == nil {
-			return nil
-		}
-		return actUser(tx, id, "factor", map[string]any{"mfa_confirmed_at": nil})
-	})
-	return userID, err
 }

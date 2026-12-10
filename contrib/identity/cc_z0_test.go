@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"testing"
-	"time"
 
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
@@ -23,11 +22,7 @@ func TestAMachineClientThroughTheAPI_Spec_RFC6749_4_4(t *testing.T) {
 	auth := []string{"Authorization", "Bearer " + tok}
 	r.mode.Store("open")
 	ctx := context.Background()
-	cid, _, err := identity.AddClient(ctx, r.pool, identity.ClientSpec{Name: "Robot", Method: "client_secret_post", Scopes: []string{"notes:read"}, Actor: actor})
-	if err != nil {
-		t.Fatal(err)
-	}
-	secret, err := identity.RotateClientSecret(ctx, r.pool, cid, time.Hour)
+	cid, secret, err := identity.AddClient(ctx, r.pool, identity.ClientSpec{Name: "Robot", Method: "client_secret_post", Scopes: []string{"notes:read"}, Actor: actor})
 	if err != nil {
 		t.Fatal(err)
 	}

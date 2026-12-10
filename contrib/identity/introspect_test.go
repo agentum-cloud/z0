@@ -20,16 +20,13 @@ import (
 
 const rsA, rsB = "https://a.rs.example/api", "https://b.rs.example"
 
-// rs makes a confidential client and, when resource is not "", gives it the resource as z0identity client set does.
+// rs makes a confidential client and, when resource is not "", gives it the resource, normalised as the module stores it.
 func rs(t *testing.T, pool *pgxpool.Pool, resource string) cfx {
 	t.Helper()
-	operatorReady(pool) // the rows of the operator are in force before SetClient
 	c := newClient(t, pool, func(o *cOpts) { o.method, o.secret = authBasic, "s3cret-of-the-rs" })
 	c.secret = "s3cret-of-the-rs"
 	if resource != "" {
-		if err := SetClient(context.Background(), pool, c.id, ClientChange{Resource: &resource}); err != nil {
-			t.Fatal(err)
-		}
+		exec(t, pool, `UPDATE oauth_clients SET resource = $2 WHERE client_id = $1`, c.id, normalResource(resource))
 	}
 	return c
 }
@@ -305,14 +302,7 @@ func TestOnlyTheOperatorGivesAClientAResource(t *testing.T) {
 	if _, _, err := AddClient(ctx, pool, spec); err == nil {
 		t.Error("two clients are one resource")
 	}
-	other := newClient(t, pool, nil)
-	res := rsB
-	if err := SetClient(ctx, pool, other.id, ClientChange{Resource: &res}); !errors.Is(err, ErrNoClient) {
-		t.Errorf("a public client took a resource: %v", err)
-	}
-	if err := SetClient(ctx, pool, id, ClientChange{Resource: &res}); err != nil {
-		t.Fatal(err)
-	}
+	exec(t, pool, `UPDATE oauth_clients SET resource = $2 WHERE client_id = $1`, id, rsB)
 	exec(t, pool, `UPDATE oauth_clients SET deleted_at = now() WHERE client_id = $1`, id) // a deleted owner frees its resource
 	spec.Resource = rsB
 	if _, _, err := AddClient(ctx, pool, spec); err != nil {

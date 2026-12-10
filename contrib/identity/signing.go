@@ -377,12 +377,6 @@ func (m *Module) newRow(alg, status string) (keyRow, error) {
 	return keyRow{p.KID, alg, string(jwk), sealed, status}, nil
 }
 
-// WithoutFirstKey leaves the start that makes the first signing key out of [Module.Options] (the start of the module still checks nothing else:
-// the rows of the app are checked by the app on every start). It is for a command that builds an app of the module's resources only to write as the
-// module ([Module.AddNextKey], [Module.Rotate], [Module.Rewrap]) and never serves: a command must make no key as a side effect of that. The
-// first key, when an algorithm has none, is the application's own start.
-func WithoutFirstKey() Option { return func(o *options) { o.noFirstKey = true } }
-
 // start is the WithStart function of the module: the first key of each algorithm that has no active one. The app has checked the rows of the
 // module before it runs, on every start (a restart under rows that refuse the module fails there, naming them).
 func (m *Module) start(ctx context.Context) error {

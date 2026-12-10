@@ -5,6 +5,7 @@ package identity
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -215,17 +216,15 @@ func TestClientCredentialsScopeAndResource_Spec_RFC8707_2(t *testing.T) {
 func TestClientSecretRotationKeepsAtMostTwo(t *testing.T) {
 	t.Parallel()
 	m, pool, _ := pm(t)
-	ctx := context.Background()
 	c, _ := machine(t, m, nil)
 	works := func(secret string) bool {
 		st, _, _ := ccAsk(t, m, cfx{c.id, secret}, nil)
 		return st == 200
 	}
-	rotate := func(overlap time.Duration) string {
-		s, err := RotateClientSecret(ctx, pool, c.id, overlap)
-		if err != nil {
-			t.Fatal(err)
-		}
+	rotate := func(overlap time.Duration) string { // what a rotation writes (the operator's command is gone): a new secret, the old one kept for the overlap
+		s := randomID(32)
+		exec(t, pool, `UPDATE oauth_clients SET secret_previous = CASE WHEN $3::float8 > 0 THEN secret END, secret_previous_until = CASE WHEN $3::float8 > 0 THEN now() + $3::float8 * interval '1 second' END, secret = $2 WHERE client_id = $1`,
+			c.id, secretDigestP+hex.EncodeToString(digestOf(s)), overlap.Seconds())
 		return s
 	}
 	first := c.secret
@@ -245,23 +244,13 @@ func TestClientSecretRotationKeepsAtMostTwo(t *testing.T) {
 	if works(third) || !works(fourth) {
 		t.Error("overlap 0 does not end the old secret now")
 	}
-	if _, err := RotateClientSecret(ctx, pool, c.id, -time.Second); err == nil {
-		t.Error("a negative overlap")
-	}
-	public := newClient(t, pool, nil)
-	viaAPI := newClient(t, pool, func(o *cOpts) { o.source, o.method, o.secret = sourceAPI, authBasic, "s" })
-	for name, id := range map[string]string{"public": public.id, "api": viaAPI.id, "none": "nobody"} {
-		if _, err := RotateClientSecret(ctx, pool, id, 0); err == nil {
-			t.Errorf("rotated the secret of %s", name)
-		}
-	}
 }
 
-func TestOnlyTheOperatorMakesAMachineClient(t *testing.T) {
+func TestOnlyTheModuleMakesAMachineClient(t *testing.T) {
 	t.Parallel()
 	m, pool, _ := pm(t)
 	ctx := context.Background()
-	c, actor := machine(t, m, nil)
+	_, actor := machine(t, m, nil)
 	spec := ClientSpec{Name: "robot", Method: authBasic, Scopes: []string{"notes:read"}, Actor: actor}
 	for name, edit := range map[string]func(*ClientSpec){
 		"redirect":       func(s *ClientSpec) { s.RedirectURIs = []string{cb} },
@@ -277,11 +266,6 @@ func TestOnlyTheOperatorMakesAMachineClient(t *testing.T) {
 			t.Errorf("added: %s", name)
 		}
 	}
-	person := "person"
-	if err := SetClient(ctx, pool, c.id, ClientChange{Ceiling: &person}); err == nil {
-		t.Error("a machine became a person")
-	}
-
 	hook := OAuthClient{}.Hook()
 	row := func(over map[string]any) map[string]any {
 		r := map[string]any{"redirect_uris": []any{cb}, "kind_ceiling": "agent", "token_endpoint_auth_method": authNone, "pkce_required": true, "trusted": false}

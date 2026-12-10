@@ -84,9 +84,6 @@ func credentialsStamp(dtx z0.Tx, userID string) (string, error) {
 // by the application's own SQL (HookSet). An application that wraps this Hook must call it and keep its refusal.
 func (User) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
-		if err := notTheOperator(ctx, req); err != nil {
-			return err
-		}
 		switch req.Op {
 		case z0.OpRestore:
 			return errors.New("a user that was deleted is not restored")

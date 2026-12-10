@@ -87,9 +87,6 @@ func (OAuthClient) Fields() []z0.Field {
 // live grant of the client (endGrantsOfClient).
 func (o OAuthClient) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
-		if err := notTheOperator(ctx, req); err != nil {
-			return err
-		}
 		switch req.Op {
 		case z0.OpRestore:
 			return errors.New("a client that was deleted is not restored")
@@ -105,9 +102,9 @@ func (o OAuthClient) Hook() z0.Hook {
 			return errors.New("a registration makes the one dynamic client it was given")
 		}
 		create := req.Op == z0.OpCreate
-		operated := operating(ctx, req) // the operator's own write (AddClient, SetClient, RotateClientSecret): the values only it gives are its word
+		operated := req.Internal && req.Handler == moduleName // the module's own write (the static clients of the start): the values only it gives are its word
 		if operated && (registering || create && (rec["client_id"] == nil || !same(rec["source"], sourceStatic))) {
-			return errors.New("the operator makes a static client with the id it gives")
+			return errors.New("the module makes a static client with the id it gives")
 		}
 		// the way a client authenticates never flips (confidential or public): PKCE may be off only for a confidential client, so a client that
 		// turned public would take a code issued with no challenge. client_id and owner are Immutable: the engine refuses their change.
@@ -397,9 +394,6 @@ var grantOnly = []z0.Need{{Resource: "oauth_grant", Op: z0.OpCreate}, {Resource:
 // alone (grantOnly), every member is Immutable (a PATCH or a PUT that changes one is core's 400 immutable), and the rows say who deletes.
 func (OAuthGrant) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, _ map[string]any) error {
-		if err := notTheOperator(ctx, req); err != nil {
-			return err
-		}
 		if req.Op == z0.OpRestore {
 			return errors.New("a grant that was ended is not restored: the consent page makes a new one")
 		}

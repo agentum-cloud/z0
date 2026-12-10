@@ -77,8 +77,8 @@ func TestAClientAuthMethodDoesNotFlip(t *testing.T) {
 	}
 }
 
-// TestTheOperatorSetsTheElevatingValues uses AddClient and SetClient, the code of z0identity client.
-func TestTheOperatorSetsTheElevatingValues(t *testing.T) {
+// TestTheModuleSetsTheElevatingValues: the module's own write (the fixture AddClient) gives the three values the API refuses.
+func TestTheModuleSetsTheElevatingValues(t *testing.T) {
 	t.Parallel()
 	pool := newDB(t, nil)
 	operatorOnly(t, pool)
@@ -98,30 +98,8 @@ func TestTheOperatorSetsTheElevatingValues(t *testing.T) {
 	if strings.Contains(stored, secret) || by != "cli" {
 		t.Errorf("secret and author: %q %s", stored, by)
 	}
-	// a change of the operator's: trusted turned on again and the ceiling lowered
-	exec(t, pool, `UPDATE oauth_clients SET trusted = false WHERE client_id = $1`, id)
-	yes, agent := true, "agent"
-	if err := SetClient(ctx, pool, id, ClientChange{Trusted: &yes, Ceiling: &agent}); err != nil {
-		t.Fatal(err)
-	}
-	var trusted bool
-	var ceiling string
-	if err := pool.QueryRow(ctx, `SELECT trusted, kind_ceiling FROM oauth_clients WHERE client_id = $1`, id).Scan(&trusted, &ceiling); err != nil {
-		t.Fatal(err)
-	}
-	if !trusted || ceiling != "agent" {
-		t.Errorf("after set: %v %s", trusted, ceiling)
-	}
-	// a dynamic client, an unknown one, a bad ceiling and a bad redirect
-	exec(t, pool, `UPDATE oauth_clients SET source = 'dynamic' WHERE client_id = $1`, id)
-	if err := SetClient(ctx, pool, id, ClientChange{Trusted: &yes}); !errors.Is(err, ErrNoClient) {
-		t.Errorf("a dynamic client: %v", err)
-	}
-	if err := SetClient(ctx, pool, "nope", ClientChange{Trusted: &yes}); !errors.Is(err, ErrNoClient) {
-		t.Errorf("an unknown client: %v", err)
-	}
-	bad := "root"
-	if err := SetClient(ctx, pool, id, ClientChange{Ceiling: &bad}); err == nil {
+	// a bad ceiling and a bad redirect
+	if _, _, err := AddClient(ctx, pool, ClientSpec{Name: "x", RedirectURIs: []string{cb}, Scopes: []string{"a"}, Ceiling: "root"}); err == nil {
 		t.Error("a ceiling that is not a kind")
 	}
 	if _, _, err := AddClient(ctx, pool, ClientSpec{Name: "x", RedirectURIs: []string{"http://evil.example.com/cb"}, Scopes: []string{"a"}}); err == nil {

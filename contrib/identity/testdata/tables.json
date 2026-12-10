@@ -26,6 +26,6 @@
   ]}},
   {"name": "oauth_client", "resource": "oauth_client", "table": {"hit": "PRIORITY", "outputs": [{"name": "effect", "values": ["deny", "allow"]}], "default": {"effect": "deny"}, "rows": [
     {"key": "module-deletes-clients", "when": {"all": [{"field": "$request.internal", "eq": true}, {"field": "$request.handler", "eq": "z0_identity"}, {"field": "$request.action", "eq": "delete"}]}, "then": {"effect": "allow"}},
-    {"key": "operator-writes-clients", "when": {"all": [{"field": "$request.action", "in": ["create", "patch"]}, {"field": "$request.kind", "eq": "person"}, {"field": "$actor.id", "eq": "cli"}]}, "then": {"effect": "allow"}}
+    {"key": "admin-writes-clients", "when": {"all": [{"field": "$request.action", "in": ["create", "patch"]}, {"field": "$request.kind", "eq": "person"}, {"field": "$actor.id", "eq": "cli"}]}, "then": {"effect": "allow"}}
   ]}}
 ]

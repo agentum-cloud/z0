@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
@@ -21,11 +20,7 @@ func (r *regRig) machine(t *testing.T) url.Values {
 	t.Helper()
 	ctx := context.Background()
 	actor, _ := r.person(t, "robot@example.com")
-	cid, _, err := identity.AddClient(ctx, r.pool, identity.ClientSpec{Name: "Robot", Method: "client_secret_post", Scopes: []string{"notes:read"}, Actor: actor, Ceiling: "service"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	secret, err := identity.RotateClientSecret(ctx, r.pool, cid, time.Hour)
+	cid, secret, err := identity.AddClient(ctx, r.pool, identity.ClientSpec{Name: "Robot", Method: "client_secret_post", Scopes: []string{"notes:read"}, Actor: actor, Ceiling: "service"})
 	if err != nil {
 		t.Fatal(err)
 	}
