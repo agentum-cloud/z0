@@ -232,6 +232,44 @@ func TestAllowedDropsACallersMarkAndZ0sOwnQuestionKeepsIt(t *testing.T) {
 	if err := allowedAs(ctx, gated, Principal{Actor: "pat"}); err != nil {
 		t.Errorf("z0's own marked question of an actor on the handler's row: %v, want yes", err)
 	}
-	// ponytail: the same question as the zero Principal (what MayCreate under AsHandler asks: principal() of an actor with no id) is refused,
-	// as a visitor's create; open question to the lead, HANDOFF-18-4a-2b.md.
+}
+
+// A8 end to end (D209, the lead's ruling of 2b): the create question of a version, asked through the real path (the judge's own Asker, as a
+// Hook asks it), carries the Authority of the write it predicts, so the question and the write agree under each authority. The table of
+// decision_version has a row for $request.handler = z0_mod; an AsHandler write has no actor id, and its question must not become a visitor's.
+func TestMayCreateAndTheWriteAgreeUnderEachAuthority(t *testing.T) {
+	m, opt := WithHandler(Handler{Name: "z0_mod"})
+	a, _ := modApp(t, opt, owned)
+	ctx := a.Context(t.Context())
+	owner := Principal{Actor: tableOwner, Kind: KindPerson}
+	var did string
+	if err := Do(ctx, As(owner), func(tx Tx) error {
+		ds, err := tx.List("decision", 1, Eq("resource", "mod_line"))
+		if err == nil && len(ds) == 1 {
+			did, _ = ds[0]["id"].(string)
+		}
+		return err
+	}); err != nil || did == "" {
+		t.Fatalf("the decision of mod_line: %q, %v", did, err)
+	}
+	activate(t, a, "", decision{}, `[{"key":"owners","when":{"field":"$actor.id","in":["`+tableOwner+`"]},"then":{"effect":"allow"}},`+
+		`{"key":"mod","when":{"all":[{"field":"$request.handler","eq":"z0_mod"},{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow"}}]`) // the edge of a version reads its decision
+	activate(t, a, "", decisionVersion{}, `[{"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list","create","update","patch","delete","restore","discard","activate"]},`+
+		`{"field":"$actor.id","in":["`+tableOwner+`"]}]},"then":{"effect":"allow"}},`+
+		`{"key":"mod","when":{"field":"$request.handler","eq":"z0_mod"},"then":{"effect":"allow"}}]`)
+	for name, c := range map[string]struct {
+		auth Authority
+		yes  bool
+	}{
+		"AsHandler":    {AsHandler(m), true},
+		"AsHandlerFor": {AsHandlerFor(m, owner), true},
+		"an owner":     {As(owner), true},
+		"a person":     {As(ann), false},
+		"a visitor":    {As(Principal{}), false},
+	} {
+		err := Do(ctx, c.auth, create("decision_version", map[string]any{"decision_id": did, "table": tableOf("[]")}))
+		if c.yes && err != nil || !c.yes && !errors.Is(err, ErrForbidden) {
+			t.Errorf("%s: the write of a version answered %v, want yes %v (the question and the write must agree)", name, err, c.yes)
+		}
+	}
 }

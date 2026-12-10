@@ -222,6 +222,9 @@ func declare(ctx context.Context, a *App, c config, owners []string, stderr io.W
 func (c *config) judged(rs []model.Resource) []model.Resource {
 	allowed := func(ctx context.Context, req model.Request) error {
 		req.Actor, req.Kind = "", ""
+		if a := model.ActorFrom(ctx); a.ID == "" && a.Handler != "" { // a handler's own write (AsHandler): no id, so no Principal; it asks as itself
+			return allowedOwn(ctx, req)
+		}
 		return allowedAs(ctx, req, principal(model.ActorFrom(ctx))) // the actor of the context: its Via is part of who asks, a row on $actor.via reads it
 	}
 	o := c.decisions

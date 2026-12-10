@@ -81,7 +81,22 @@ func questionAs(ctx context.Context, p Principal) (context.Context, bool) {
 	if !ok {
 		return nil, false
 	}
-	return model.WithStepQueue(model.WithHookWriter(model.WithReader(model.WithQuestion(ctx), nil), nil), nil), true
+	return markQuestion(ctx), true
+}
+
+// markQuestion is ctx as a rule meets it in a question: marked, with no Reader and no Writer of a hook.
+func markQuestion(ctx context.Context) context.Context {
+	return model.WithStepQueue(model.WithHookWriter(model.WithReader(model.WithQuestion(ctx), nil), nil), nil)
+}
+
+// allowedOwn is allowedAs for the write's own authority: the question is asked in ctx's Actor as it is, so it carries what the write
+// carries (an AsHandler write has the handler's mark and no id, and is no visitor), never an Actor rebuilt from a Principal.
+func allowedOwn(ctx context.Context, req Request) error {
+	ask := model.AskerFrom(ctx)
+	if ask == nil || model.IsQuestion(ctx) {
+		return &model.Refusal{Resource: req.Resource}
+	}
+	return ask(markQuestion(ctx), req)
 }
 
 // asPrincipal is ctx as the API builds it for a request of p (actor, via, kind, scopes, token): what a question and [As] share. A visitor
