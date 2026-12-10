@@ -13,8 +13,8 @@ import (
 // TestAnActionWithNoInputRefusesABody (18.30, D237): an action that declares no Input takes no member, so a body that names one is a 400
 // unknown_field (as the same member sent to an action with an Input is), not ignored; no body and the empty object still work.
 func TestAnActionWithNoInputRefusesABody(t *testing.T) {
-	r := model.Resource{Name: "job", Plural: "jobs", Moves: []model.Move{{Name: "go", Field: "s", To: "x"}},
-		Fields: []model.Field{{Name: "s", Type: model.String, MaxLength: 5, Optional: true}}}
+	r := model.Resource{Name: "job", Plural: "jobs", Moves: []model.Move{{Name: "go", Field: "state", To: "done", From: []string{"new"}}},
+		Fields: []model.Field{{Name: "s", Type: model.String, MaxLength: 5, Optional: true}, {Name: "state", Type: model.String, Enum: []string{"new", "done"}, Default: "new", Strict: true}}}
 	h, err := Handler([]model.Resource{r}, testdb.NewStore(t, r))
 	if err != nil {
 		t.Fatal(err)
