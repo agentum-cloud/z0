@@ -62,7 +62,7 @@ func TestScenario18AgentProposesPersonAccepts(t *testing.T) {
 	if c := w.move("carol", "/agent_tasks/"+vtask, "accept"); c != 200 {
 		t.Fatalf("the person accepts: %d", c)
 	}
-	if got := w.ends(vrun); got != "incident" || w.steps(vrun)["apply"] != nil {
+	if got := w.ends(vrun); got != "incident" || code(w.steps(vrun)["apply"]) != "not_allowed" {
 		t.Errorf("the vip run is %s: %v", got, w.steps(vrun))
 	}
 	if tk := w.get("admin", "/tickets/"+vip); tk["category"] != nil || tk["version"] != float64(1) {
