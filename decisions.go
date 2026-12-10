@@ -7,12 +7,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"unicode"
 
 	dec "github.com/agentum-cloud/z0/internal/decision"
 	fl "github.com/agentum-cloud/z0/internal/flow"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/postgres"
 )
 
 // The decision tables are core resources of every app: a decision, the versions of its table and the approvals of a version. The
@@ -86,9 +88,12 @@ func (decisionApproval) Indexes() []Index {
 // coreSchemas are the schema types core declares for every app, after the app's own.
 var coreSchemas = []Interface{decision{}, decisionVersion{}, decisionApproval{}, flow{}, flowVersion{}, flowRun{}, flowStep{}, flowWait{}}
 
-// WithDecisionTables wires what core does not yet do itself of the decision tables (Experimental): at start,
-// while the app has never had a decision, the first tables of the three decision resources for the actor ids owners (empty ids are
-// dropped) and those of [WithSeed]; and scopes no operation names, which a $request.scopes cell may then test (one word of at most 255 bytes).
+// WithDecisionTables wires what core does not yet do itself of the decision tables (Experimental): the owners the deploy declares when
+// Z0_OWNER (a comma list, which wins) is not set, the actor ids that manage the decision tables (empty ids are dropped), and scopes no
+// operation names, which a $request.scopes cell may then test (one word of at most 255 bytes). The start declares the set once: a set never
+// declared puts core's tables in force for its owners (and those of [WithSeed] when the app never had a decision) and withdraws every
+// pending approval; a set declared before changes nothing; no set declares nothing (the tables of [WithSeed] go in force on a store that
+// never had a decision, and nobody manages the decision tables).
 func WithDecisionTables(owners []string, scopes ...string) Option {
 	return func(c *config) {
 		for _, id := range owners {
@@ -140,10 +145,38 @@ func WithSeed(data []byte) Option {
 // WithOwnerLookup gives `<app> init --owner ARG` (Experimental) the function that turns ARG into the id of the owner, the actor id the
 // first decision tables name: a module that keeps the users gives it from its Options (contrib/identity: an email address makes a user
 // whose address is verified, or finds the verified one; an unverified user is refused). created says the lookup made the user. It runs
-// once, after init has seen that no table of the decision resources is in force, in a transaction of its own. Without it ARG is the id
-// as given (the sub of an IdP's token). Given twice is refused (exit 2).
+// once, before the declaration of the id it answers, in a transaction of its own. Without it ARG is the id as given (the sub of an IdP's
+// token). Given twice is refused (exit 2).
 func WithOwnerLookup(f func(ctx context.Context, arg string) (id string, created bool, err error)) Option {
 	return func(c *config) { c.ownerLookup, c.ownerLookups = f, c.ownerLookups+1 }
+}
+
+// ownerSet is the owner set the deploy declares: Z0_OWNER (a comma list) when it is set, else the owners of WithDecisionTables, in its one
+// stored form (dec.OwnerSet).
+func ownerSet(getenv func(string) string, c config) []string {
+	if env := getenv("Z0_OWNER"); strings.TrimSpace(env) != "" {
+		return dec.OwnerSet(strings.Split(env, ","))
+	}
+	return dec.OwnerSet(c.decisions.Owners)
+}
+
+// declare is the owner declaration of the start and of `init --owner`, in one SERIALIZABLE transaction of store, run again on 40001 (the
+// loser of two starts of one set then finds the winner's row and writes nothing): the set owners, written once (dec.Judge.Declare), then the
+// compile of every table in force, which names the resources none rules. A set declared before that is not the last one is a warning.
+func declare(ctx context.Context, store *postgres.Store, c config, peers map[string]model.Resource, owners []string, stderr io.Writer) (inserted bool, closed []string, err error) {
+	ctx = model.WithRequestID(model.WithAt(ctx), model.NewID())
+	var last bool
+	err = store.Do(ctx, func(tx model.Tx) (err error) {
+		if inserted, last, err = c.judge.Declare(ctx, tx, owners, peers); err != nil {
+			return err
+		}
+		closed, err = c.judge.Start(tx)
+		return err
+	})
+	if err == nil && len(owners) > 0 && !inserted && !last {
+		_, _ = fmt.Fprintf(stderr, "z0: warning: the owners %s were declared before and are not the last set declared: nothing is changed (an old release?)\n", strings.Join(owners, ", "))
+	}
+	return inserted, closed, err
 }
 
 // judged is rs with core's judge: the hooks of the three decision resources and the evaluate row of decision, and the judge as the one rule of every resource: with no table in

@@ -418,11 +418,9 @@ func migrateCommand(ctx context.Context, args []string, getenv func(string) stri
 // maxOwner is the longest OWNER of init, in bytes.
 const maxOwner = 255
 
-// initCommand runs `init --owner OWNER`: the first decision tables for the owner, put in force as the operator, outside the API (no token,
-// rule or hook applies; whoever runs the binary with the database credentials is the operator), through the seed path of the start
-// (the judge's Init). OWNER is an id as given, or what [WithOwnerLookup] makes of it (an email address:
-// the verified user, made when there is none). The refusal comes first: a table of the three decision resources in force exits 1 before the
-// lookup runs, so no user is made for a refused command. Nothing is written for a wrong setup (exit 2).
+// initCommand runs `init --owner OWNER`: the declaration of the start (declare) with the one owner OWNER, then it exits. OWNER is an id as
+// given, or what [WithOwnerLookup] makes of it (an email address: the verified user, made when there is none). A set declared before
+// changes nothing and says so (exit 0). Nothing is written for a wrong setup (exit 2).
 func initCommand(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer, schemas []Interface, c config) int {
 	if len(args) > 0 && isHelp(args[0]) {
 		_, _ = io.WriteString(stdout, usage())
@@ -456,15 +454,17 @@ func initCommand(ctx context.Context, args []string, getenv func(string) string,
 	case !c.decisions.Tables:
 		return fail(2, "the app wires no decision tables (z0.WithDecisionTables)")
 	}
+	ers := rs // the resources with the handlers' outbox, as the start serves them: the seed's events reach them
+	if len(c.handlers) > 0 {
+		if ers, err = model.EnableOutbox(rs, c.outboxHandlers()); err != nil {
+			return fail(2, err)
+		}
+	}
 	store, closeStore, err := openStore(ctx, rs, getenv, stderr, c)
 	if err != nil {
 		return fail(exitCode(err), err)
 	}
 	defer closeStore()
-	wctx := model.WithRequestID(model.WithAt(ctx), model.NewID())
-	if err := store.Do(wctx, c.judge.CanInit); err != nil {
-		return fail(1, err)
-	}
 	id, created := who, false
 	if c.ownerLookup != nil {
 		lctx, cancel := context.WithTimeout(ctx, requestTimeout)
@@ -477,14 +477,18 @@ func initCommand(ctx context.Context, args []string, getenv func(string) string,
 			return fail(1, err)
 		}
 	}
-	if err := store.Do(wctx, func(tx model.Tx) error { return c.judge.Init(wctx, tx, id) }); err != nil {
+	inserted, _, err := declare(ctx, store, c, peersOf(ers), []string{id}, stderr)
+	if err != nil {
 		return fail(1, err)
 	}
-	made := ""
+	made, said := "", "already declared: nothing is changed"
 	if created {
 		made = " (created)"
 	}
-	_, _ = fmt.Fprintf(stdout, "z0: init: owner: %s%s, the first decision tables are in force, in %s\n", id, made, databaseOf(getenv("DATABASE_URL")))
+	if inserted {
+		said = "declared: the decision tables are in force for it"
+	}
+	_, _ = fmt.Fprintf(stdout, "z0: init: owner: %s%s %s, in %s\n", id, made, said, databaseOf(getenv("DATABASE_URL")))
 	return 0
 }
 

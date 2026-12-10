@@ -7,9 +7,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"slices"
+	"strings"
 
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/postgres"
 )
 
 // handlerMark is what a registered [Handler] is: its Name, which is $request.handler of its writes, and the writes it needs rows for. It
@@ -63,8 +67,22 @@ func WithStart(f func(ctx context.Context) error) Option {
 // and [Allowed] (Experimental). It carries no actor and no Principal.
 func (a *App) Context(ctx context.Context) context.Context { return a.carry(ctx) }
 
-// start runs what the options ask of the start: the check of the rows of each handler's Needs, then the WithStart functions. ctx is the app's.
-func (a *App) start(ctx context.Context, c config) error {
+// start runs what the options ask of the start: the declaration of owners (where decision tables are wired), then the check of the rows of
+// each handler's Needs, then the WithStart functions. ctx is the app's.
+func (a *App) start(ctx context.Context, c config, owners []string, rs []model.Resource, stderr io.Writer) error {
+	if c.decisions.Tables { // every resource no table in force rules is closed, whatever its Go Policy
+		_, names, err := declare(ctx, a.store.(*postgres.Store), c, a.peers, owners, stderr)
+		if err != nil {
+			return err
+		}
+		var closed []string
+		for _, r := range rs {
+			if slices.Contains(names, r.Name) {
+				closed = append(closed, r.Plural)
+			}
+		}
+		closedNote(strings.Join(closed, ", "), stderr)
+	}
 	ctx = a.carry(ctx)
 	for _, m := range c.marks {
 		if len(m.Needs) == 0 {

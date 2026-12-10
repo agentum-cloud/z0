@@ -44,12 +44,13 @@ func update(tx model.Tx, resource string, rec model.Record) error {
 	return err
 }
 
-// emit enqueues the rows of a write that succeeded, in the transaction of the write: it is the one place the outbox is
-// written, so every Op below ends with it and a refused write (which returns before) leaves nothing. The message holds
+// Emit enqueues the rows of a write that succeeded, in the transaction of the write: it is the one place the outbox is
+// written, so every Op below ends with it and a refused write (which returns before) leaves nothing; the seeds of the owner
+// declaration, written outside the Ops, call it for each of their writes. The message holds
 // ids and metadata, never the record's data. It does nothing when no handler holds the resource (the resource says so). A handler
 // with a Match gets a row only when its Match, called here with the write's own request, answers a tag; a Match that panics
 // fails the write, so a committed write never lacks a row its handler was promised.
-func emit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, move string, old, rec model.Record, by model.Stamp) error {
+func Emit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, move string, old, rec model.Record, by model.Stamp) error {
 	if len(r.Outbox) == 0 {
 		return nil
 	}
@@ -215,7 +216,7 @@ func commit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old
 	if err != nil {
 		return nil, err
 	}
-	if err := emit(ctx, tx, r, op, derived(ctx, r, old, rec), old, rec, by); err != nil {
+	if err := Emit(ctx, tx, r, op, derived(ctx, r, old, rec), old, rec, by); err != nil {
 		return out, err
 	}
 	if ran, err := runQueue(ctx, tx, r, op, old, rec); err != nil {
@@ -294,7 +295,7 @@ func OpCreate(ctx context.Context, tx model.Tx, r model.Resource, rec model.Reco
 	if err != nil || pending == nil {
 		return out, err
 	}
-	return out, emit(ctx, tx, r, model.OpPatch, model.ActivateMove, pending, rec, by) // the activate's event and rows, beside the create's
+	return out, Emit(ctx, tx, r, model.OpPatch, model.ActivateMove, pending, rec, by) // the activate's event and rows, beside the create's
 }
 
 // target is the record id of r the operation op works on, read raw, and the record mk makes of it (nil mk: none, for a delete

@@ -13,8 +13,8 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// 15.7 S34: `<app> init --owner OWNER` puts the first decision tables of core's three resources in force for the owner, through the one seed
-// path of the start, outside every rule. It refuses an app whose three resources already have a table.
+// 15.7 S34, turned by 18.2b: `<app> init --owner OWNER` is the owner declaration of the start with the one owner OWNER: core's tables in
+// force for it, outside every rule, once per set.
 
 var initSchemas = []Interface{Alpha{}}
 
@@ -103,25 +103,25 @@ func TestInitOwnerVerifiedOnly(t *testing.T) {
 	}
 }
 
-// The second init is refused before its lookup runs (a user is not made for a refused command), and writes nothing.
-func TestInitTwiceRefused(t *testing.T) {
+// 18.2b (D3, Q13): init is the declaration of the start: the same owner a second time writes nothing, says so and exits 0.
+func TestInitTheSameOwnerTwiceWritesNothing(t *testing.T) {
 	t.Parallel()
 	u := initDB(t)
-	if code, out, errs := initRun(t, u, nil, "--owner", "ann"); code != 0 {
+	if code, out, errs := initRun(t, u, nil, "--owner", "ann"); code != 0 || !strings.Contains(out, "ann declared") {
 		t.Fatalf("first init: %d %q %q", code, out, errs)
 	}
-	asked := false
-	code, out, errs := initRun(t, u, func(context.Context, string) (string, bool, error) { asked = true; return "bob", true, nil }, "--owner", "bob")
-	if code != 1 || out != "" || asked || !strings.Contains(errs, "in force") {
-		t.Fatalf("second init: %d %q %q, lookup asked %v", code, out, errs, asked)
+	code, out, errs := initRun(t, u, nil, "--owner", "ann")
+	if code != 0 || !strings.Contains(out, "ann already declared") {
+		t.Fatalf("second init: %d %q %q", code, out, errs)
 	}
 	if n := countOf(t, u, `SELECT count(*) FROM decision_versions`); n != 9 {
 		t.Errorf("versions %d (want 9)", n)
 	}
 }
 
-// One table in force of any of the three is enough to refuse: the owner of the others is not changed behind its back.
-func TestInitRefusedWhenAnyOfTheThreeHasATable(t *testing.T) {
+// 18.2b (D8): an init after a table of the three is in force is a hand-over, as a start with a new set is: core's tables name the owner,
+// that of decision_approval included.
+func TestInitAfterATableIsInForceHandsOver(t *testing.T) {
 	t.Parallel()
 	u := initDB(t)
 	tbl, err := json.Marshal(tableOf("[" + allowRow + "]"))
@@ -132,8 +132,11 @@ func TestInitRefusedWhenAnyOfTheThreeHasATable(t *testing.T) {
 	a := start(t, envOf("DATABASE_URL", u), initSchemas, seed) // the start puts the app's table in force, here one of core's three
 	a.stop(t)
 	var o, e syncBuffer
-	if code := run(context.Background(), []string{"init", "--owner", "ann"}, envOf("DATABASE_URL", u), nil, &o, &e, initSchemas, seed); code != 1 || !strings.Contains(e.String(), "decision_approval") {
+	if code := run(context.Background(), []string{"init", "--owner", "ann"}, envOf("DATABASE_URL", u), nil, &o, &e, initSchemas, seed); code != 0 || !strings.Contains(o.String(), "ann declared") {
 		t.Fatalf("init: %d %q %q", code, o.String(), e.String())
+	}
+	if n := namesOf(t, u, "ann"); n != 8 {
+		t.Errorf("tables naming ann: %d, want core's eight", n)
 	}
 }
 

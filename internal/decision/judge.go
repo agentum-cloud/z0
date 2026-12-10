@@ -73,19 +73,18 @@ type Judge struct {
 	// requests through while it sets a state up. Production leaves it nil.
 	Around func(resource string, rule model.Rule) model.Rule
 
-	cat    App
-	core   func(ctx context.Context, req model.Request) error // whether core's rules allow req as the actor of ctx: only the root knows
-	owners []string
-	seed   [][]byte
-	mu     sync.Mutex
-	seen   map[string]compiledTable // by resource
+	cat  App
+	core func(ctx context.Context, req model.Request) error // whether core's rules allow req as the actor of ctx: only the root knows
+	seed [][]byte
+	mu   sync.Mutex
+	seen map[string]compiledTable // by resource
 }
 
 // New is the judge of the resources rs of an app.
 func New(rs []model.Resource, allowed func(ctx context.Context, req model.Request) error, o Options) *Judge {
 	cat := AppOf(rs, o.Scopes...)
 	cat.LoginMethods = o.LoginMethods
-	return &Judge{cat: cat, core: allowed, owners: o.Owners, seed: o.Seed}
+	return &Judge{cat: cat, core: allowed, seed: o.Seed}
 }
 
 // Assembled, when not nil, is given the judge of every app the root assembles: how a test package above the root reaches the resources

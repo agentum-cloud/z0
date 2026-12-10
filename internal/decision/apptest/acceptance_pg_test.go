@@ -419,7 +419,13 @@ func TestSeedOnePath(t *testing.T) {
 		}
 		return tables
 	}
-	start := func(ctx context.Context, tx model.Tx) error { _, err := j.Start(ctx, tx); return err }
+	start := func(ctx context.Context, tx model.Tx) error { // the declaration of the start with the same set, then its compile
+		if _, _, err := j.Declare(ctx, tx, []string{"ann"}, nil); err != nil {
+			return err
+		}
+		_, err := j.Start(tx)
+		return err
+	}
 	before := a.text(`SELECT count(*) FILTER (WHERE status = 'active') || ' ' || count(*) FILTER (WHERE status = 'retired') FROM decision_versions`)
 	was := run(start) // the app start above seeded it already
 	if logged != 0 {
@@ -433,15 +439,18 @@ func TestSeedOnePath(t *testing.T) {
 	}
 }
 
-// countingTx counts the owner declarations its writes make.
+// countingTx counts the owner declarations its writes make (a set declared before makes none).
 type countingTx struct {
 	model.Tx
 	n *int
 }
 
-func (c countingTx) DeclareOwners(r model.OwnerRow) (bool, error) {
-	*c.n++
-	return c.Tx.DeclareOwners(r)
+func (c countingTx) DeclareOwners(r model.OwnerRow) (bool, bool, error) {
+	inserted, last, err := c.Tx.DeclareOwners(r)
+	if inserted {
+		*c.n++
+	}
+	return inserted, last, err
 }
 
 // inForceTables is each resource with a decision, and the table of its version in force, sorted.

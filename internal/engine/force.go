@@ -34,7 +34,7 @@ func StampRedacted(ctx context.Context, tx model.Tx, r model.Resource, redacted 
 			if err := tx.Update(r.Name, rec); err != nil {
 				return err
 			}
-			if err := emit(ctx, tx, r, model.OpUpdate, "", old, rec, by); err != nil {
+			if err := Emit(ctx, tx, r, model.OpUpdate, "", old, rec, by); err != nil {
 				return err
 			}
 		}

@@ -165,21 +165,6 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 	if err != nil {
 		return nil, err
 	}
-	if c.decisions.Tables { // the seed, then every resource no table in force rules is closed, whatever its Go Policy
-		var names []string
-		sctx := model.WithRequestID(model.WithAt(ctx), model.NewID())
-		if err := store.Do(sctx, func(tx model.Tx) (err error) { names, err = c.judge.Start(sctx, tx); return err }); err != nil {
-			closeStore()
-			return nil, err
-		}
-		var closed []string
-		for _, r := range rs {
-			if slices.Contains(names, r.Name) {
-				closed = append(closed, r.Plural)
-			}
-		}
-		closedNote(strings.Join(closed, ", "), stderr)
-	}
 	api, err := newHandler(ers, store, c)
 	if err != nil {
 		closeStore()
@@ -234,7 +219,7 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 	for _, m := range c.marks {
 		a.marks[m.Name] = m
 	}
-	if err := a.start(ctx, c); err != nil { // the rows of the modules and the WithStart functions, before anything serves or delivers
+	if err := a.start(ctx, c, ownerSet(getenv, c), rs, stderr); err != nil { // the owners, the rows of the modules and the WithStart functions, before anything serves or delivers
 		stop()
 		closeStore()
 		return nil, err

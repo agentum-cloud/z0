@@ -25,6 +25,7 @@ type OwnerRow struct {
 
 // OwnerTx is the part of a Tx that keeps the owner declarations.
 type OwnerTx interface {
-	// DeclareOwners writes the row in this transaction unless a row with the same OwnersKey exists; it says whether it wrote one.
-	DeclareOwners(OwnerRow) (inserted bool, err error)
+	// DeclareOwners writes the row in this transaction unless a row with the same OwnersKey exists; it says whether it wrote one, and
+	// whether the set is the last one declared (always when it wrote; else whether the newest row is the set).
+	DeclareOwners(OwnerRow) (inserted, last bool, err error)
 }
