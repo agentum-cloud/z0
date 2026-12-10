@@ -30,8 +30,8 @@ const (
 	authPost  = "client_secret_post"
 )
 
-// The sources of a client: a static one is made by the operator (z0identity client add, AddClient) and is the only one the consent page presents as
-// the operator's; an api one is created through the API by a person, an agent or a service (the Hook writes it, never the request); a dynamic one is
+// The sources of a client: a static one is declared by the deploy (WithClients) and is the only one the consent page presents as
+// the deploy's; an api one is created through the API by a person, an agent or a service (the Hook writes it, never the request); a dynamic one is
 // registered by the client itself (POST /register). The consent page says that every client but a static one made itself known.
 const (
 	sourceStatic  = "static"
@@ -75,7 +75,7 @@ func (OAuthClient) Fields() []z0.Field {
 		z0.Enum("source").Values(sourceStatic, sourceAPI, sourceDynamic).Default(sourceAPI).Immutable().Comment("How the client was made: static by the operator, api through the API (written by the module, never by the request), dynamic by the client itself. A dynamic client never carries trusted or pkce_required false."),
 		z0.String("secret").MaxLen(200).Secret().Optional().Comment("The sha256 digest of the secret of a confidential client: made by the module (WithClients, a rotation), never chosen by a registrant, never shown."),
 		z0.String("resource").MaxLen(maxResource).Unique().Optional().Comment("The https address of the resource server this confidential client is (RFC 8707): tokens may be issued for it, and the client may ask at /introspect about those tokens only. Set by the module's own write; a registrant's rows leave it out."),
-		z0.String("secret_previous").MaxLen(200).Secret().Optional().Comment("The digest of the secret a rotation replaced (z0identity client secret), accepted until secret_previous_until."),
+		z0.String("secret_previous").MaxLen(200).Secret().Optional().Comment("The digest of the secret a rotation replaced (none exists yet: deferred to 18.6), accepted until secret_previous_until."),
 		z0.Time("secret_previous_until").Optional().Comment("When the replaced secret stops working."),
 		z0.String("actor").MaxLen(36).Optional().Immutable().Comment("The id of the user a machine acts as: a client with one signs in as itself (client_credentials) and has no redirect address. Set by the module's own write (WithClients); a registrant's rows leave it out."),
 		z0.String("owner").MaxLen(255).Optional().Immutable().Filter().Comment("The id of the user who registered the client."),
@@ -114,10 +114,10 @@ func (o OAuthClient) Hook() z0.Hook {
 		switch {
 		case registering: // POST /register: the module chose the id and the source; the owner is the requester, none for a visitor
 			rec["owner"] = ownerOf(req.Actor)
-		case operated: // the operator made the client_id and the source (static), and is no owner
+		case operated: // the module made the client_id and the source (static), and is no owner
 		case create:
 			rec["client_id"], rec["owner"] = randomID(24), ownerOf(req.Actor)
-			rec["source"] = sourceAPI // whatever the body says: static is the operator's alone (z0identity), dynamic is made by POST /register
+			rec["source"] = sourceAPI // whatever the body says: static is the module's alone (WithClients), dynamic is made by POST /register
 		}
 		// The secret and the one a rotation replaced are the module's alone: a Secret never steers a row and a create has no `fields`, so no row can
 		// keep them from a registrant. Only the module's own write (WithClients) sets them; a patch may repeat what the record holds.

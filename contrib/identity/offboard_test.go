@@ -5,6 +5,7 @@ package identity
 
 import (
 	"context"
+	"errors"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -138,5 +139,71 @@ func TestAGrantMadeBeforeAStampIsRefusedAtUse(t *testing.T) {
 	exec(t, pool, `UPDATE oauth_grants SET updated_at = $2 WHERE actor = $1`, uid, at.Add(time.Second)) // a consent after the stamp, as the widen writes it
 	if !covered() {
 		t.Error("a grant written after the stamp does not cover")
+	}
+}
+
+// The enrolment challenge is an issue too: a disabled user gets no row from it, whatever the rows of session say (a direct call: the login that
+// reaches it has read the user before, so only the fragment of the INSERT refuses here).
+func TestAnEnrolForADisabledUserWritesNothing(t *testing.T) {
+	t.Parallel()
+	m, pool, _ := pm(t)
+	ctx := context.Background()
+	m.opt.kek = make([]byte, 32)
+	uid := signed(t, m, "ann@example.com", goodPassword, true)
+	exec(t, pool, `UPDATE users SET disabled_at = now() WHERE id = $1`, uid)
+	err := m.serializable(ctx, false, func(tx pgx.Tx) error {
+		_, e := m.enrolStep(ctx, tx, uid, []string{"pwd"}, errSessionRefused)
+		return e
+	})
+	if !errors.Is(err, errCannotAct) {
+		t.Errorf("an enrolment for a disabled user: %v", err)
+	}
+	if n := countWhere(t, pool, "identity.token", "actor = $1::uuid AND kind = 'enrol'", uid); n != 0 {
+		t.Errorf("%d enrol rows for a disabled user", n)
+	}
+}
+
+// A reset makes a grant stale (it is read as none); the person consents again and that re-consent is a widen that stamps updated_at after the
+// stamp: the grant works again, with the scopes of this consent alone (what it held before the reset is not given back).
+func TestAReConsentAfterAResetMakesTheGrantWorkAgain(t *testing.T) {
+	t.Parallel()
+	m, pool, _ := pm(t)
+	ctx := context.Background()
+	uid := signed(t, m, "ann@example.com", goodPassword, true)
+	c := newClient(t, pool, nil)
+	cl, aud := client{id: c.id, ceiling: "person"}, []string{apiRes}
+	bs := bsession{actor: uid, kind: z0.KindPerson}
+	covered := func(scope string) bool {
+		ok, err := covers(ctx, pool, uid, c.id, []string{scope}, aud, z0.KindPerson)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	if err := m.writeGrant(appCtx(m), bs, cl, []string{"notes:read"}, aud); err != nil {
+		t.Fatal(err)
+	}
+	if !covered("notes:read") {
+		t.Fatal("a fresh grant covers its scope")
+	}
+	stamp, err := m.credentialsStamp(ctx, pool, uid) // what the Do of a reset writes
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(t, pool, `UPDATE users SET credentials_changed_at = $2::timestamptz WHERE id = $1`, uid, stamp)
+	if covered("notes:read") {
+		t.Fatal("a grant older than the stamp covers a scope")
+	}
+	if err = m.writeGrant(appCtx(m), bs, cl, []string{"notes:write"}, aud); err != nil {
+		t.Fatalf("the re-consent: %v", err)
+	}
+	if !covered("notes:write") {
+		t.Error("the re-consent did not make the grant live again")
+	}
+	if covered("notes:read") {
+		t.Error("a scope the grant held before the reset came back")
+	}
+	if got := grants(t, pool, uid); len(got) != 1 {
+		t.Errorf("the grants: %q", got)
 	}
 }
