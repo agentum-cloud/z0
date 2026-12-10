@@ -105,8 +105,8 @@ func (a *App) checkRows(ctx context.Context, m *handlerMark) error {
 	return errors.Join(append(missing, err)...)
 }
 
-// logRefused logs a write of a module that the rules refused, or that found no record (the record is absent, or the rows do not let the module
-// read it: the same answer, as a person is given): the resource, the operation and the module, never a record.
+// logRefused logs a write of a handler that the rules refused, or that found no record (the record is absent, or the rows do not let the handler
+// read it: the same answer, as a person is given): the resource, the operation and the handler, never a record.
 func logRefused(ctx context.Context, resource, op string, err error) {
 	h := model.InternalFrom(ctx)
 	switch {

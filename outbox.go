@@ -56,7 +56,7 @@ var handlerGrace = tunable{def: 30 * time.Second}
 // tuneOutbox, when a test sets it, adjusts the runner (its lease and poll) before it starts. Atomic, like handlerGrace.
 var tuneOutbox atomic.Pointer[func(*outbox.Runner)]
 
-// Handler is one reaction to the writes of an app, or a module's own authority, given to [WithHandler] (Experimental). Fields may be added:
+// Handler is one reaction to the writes of an app, or a handler's own authority, given to [WithHandler] (Experimental). Fields may be added:
 // build it with field names. A Handler with no Func reacts to nothing: it is only a name the app gives rows to, for [AsHandler].
 type Handler struct {
 	// Name identifies the handler: required, unique among the handlers of the app, and of the form [a-z][a-z0-9_]* with at most 40
@@ -98,6 +98,16 @@ type Handler struct {
 	// the resource too, and it may not be claimed by one handler while another claims one of them. Two writes of the engine's own pass by
 	// no claim, since no request makes them: the purge of the pending records of a Digest resource that were never activated, and
 	// StampRedacted. List the entry in Needs as well, for the start check of its row.
+	//
+	// Only guards the effect of an Only action, not only its name. For a request without this handler's mark, the action's Enum field acts
+	// as Strict (a create starts at the Default; a change goes only by an edge, which is the action and is refused; a value no longer in the
+	// Enum does not go back to the Default when the Default is the action's To) and its Input fields as Immutable: a create leaves them empty
+	// or at their Default, and a PUT or a PATCH that changes one (null to 0 included) is refused. Empty is absent or null, never the zero
+	// value of the type. The record is judged after the Hook, so a Hook's write is held to it too. A handler that claims one action is such
+	// a request for another handler's actions. New refuses a declaration in which the effect of an Only action can be made by an action of
+	// another handler or of none: the same To on its field, any action on the field of an Only action with no To (and any action with no To
+	// on the field of an Only one), or the same Input field; and an Only action whose To is its field's Default, unless {Resource, OpCreate}
+	// is Only with the same handler.
 	Only []Need
 
 	mark *handlerMark // the registration, set in the Handler [WithHandler] returns: what AsHandler accepts

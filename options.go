@@ -182,7 +182,7 @@ func WithoutMCP() Option { return func(c *config) { c.noMCP = true } }
 // two handlers that write back for one event would collide on the Idempotency-Key. A Name that is empty, not of the form [a-z][a-z0-9_]* with at most 40 characters, the flow engine's or given to two handlers is refused, by [New] and by [Run] (exit 2); the Name is in the log line of a failing delivery.
 //
 // It returns the Handler too, with its registration: the handle of [AsHandler], which lets code that holds it act as the handler with [Do]
-// (a module's own authority; keep it in the module's package). Such a request has no actor, the kind unknown, [Request].Internal set and
+// (a handler's own authority; keep it in the package that registers the handler). Such a request has no actor, the kind unknown, [Request].Internal set and
 // [Request].Handler = Name, so a row on $request.handler = Name admits it and no row on a kind does; a request from the network never
 // carries the mark. A write the rows refuse fails the [Do] with [ErrForbidden] and is logged with the handler, the resource and the operation.
 // A Handler with no Func has no outbox, no table and no runner (and no Resources, Match, Runners, Lease or Attempts): it is only this
