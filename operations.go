@@ -162,6 +162,33 @@ func publicOperation(r *model.Resource, path string, o model.Operation, n rest.N
 	return op
 }
 
+// compactOperation is the row of /catalogue.json?view=compact: what names an operation and what it takes, with no schema. input and
+// query are the names of the fields of its form and of its search control; an empty member is left out.
+func compactOperation(o Operation) map[string]any {
+	row := map[string]any{"id": o.ID, "name": o.Name, "method": o.Method, "path": o.Path, "effect": o.Effect}
+	set := func(k string, v []string) {
+		if len(v) > 0 {
+			row[k] = v
+		}
+	}
+	names := func(fs []FormField) (out []string) {
+		for _, f := range fs {
+			out = append(out, f.Name)
+		}
+		return out
+	}
+	set("input", names(o.Fields))
+	set("query", names(o.Query))
+	set("from", o.From)
+	if o.Resource != "" {
+		row["resource"] = o.Resource
+	}
+	if o.To != "" {
+		row["to"] = o.To
+	}
+	return row
+}
+
 // formFields reads the entries of a hypermedia document as the struct that names their members.
 func formFields(docs []map[string]any) (out []FormField) {
 	for _, d := range docs {

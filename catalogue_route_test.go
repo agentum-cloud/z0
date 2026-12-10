@@ -4,7 +4,11 @@
 package z0
 
 import (
+	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -107,13 +111,195 @@ func TestTheCatalogueRouteRefusesWhatItDoesNotKnow(t *testing.T) {
 	}
 }
 
-// TestTheCatalogueRouteIsNotLinked: no entry link names it (the relations are Promised, adding one is not this change).
-func TestTheCatalogueRouteIsNotLinked(t *testing.T) {
+// compactCatalogue is ?view=compact, as the tests read it.
+type compactCatalogue struct {
+	Operations []struct {
+		ID       string   `json:"id"`
+		Resource string   `json:"resource"`
+		Name     string   `json:"name"`
+		Method   string   `json:"method"`
+		Path     string   `json:"path"`
+		Effect   string   `json:"effect"`
+		Input    []string `json:"input"`
+		Query    []string `json:"query"`
+		From     []string `json:"from"`
+		To       string   `json:"to"`
+	} `json:"operations"`
+	Resources []struct {
+		Name string `json:"name"`
+		Href string `json:"href"`
+	} `json:"resources"`
+}
+
+func fieldNames(fs []FormField) (out []string) {
+	for _, f := range fs {
+		out = append(out, f.Name)
+	}
+	return out
+}
+
+// TestTheCompactCatalogueListsEveryOperationWithNoSchema: one row per operation in the order of the full page, its input names the names of
+// the full row's fields, no schema and no problem table anywhere, and each resource's href opens the plain ?resource= page.
+func TestTheCompactCatalogueListsEveryOperationWithNoSchema(t *testing.T) {
 	t.Parallel()
+	schemas := []Interface{Purchase{}, Docket{}}
+	ops, err := Operations(schemas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, ts := postgresApp(t, schemas)
+	code, _, body := hdo(t, "GET", ts.URL+"/catalogue.json?view=compact", "")
+	if code != 200 {
+		t.Fatalf("view=compact: %d %.200s", code, body)
+	}
+	var d compactCatalogue
+	if err := json.Unmarshal([]byte(body), &d); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Operations) != len(ops) {
+		t.Fatalf("%d rows, want %d", len(d.Operations), len(ops))
+	}
+	for i, o := range ops {
+		r := d.Operations[i]
+		if r.ID != o.ID || r.Resource != o.Resource || r.Name != o.Name || r.Method != o.Method || r.Path != o.Path || r.Effect != string(o.Effect) ||
+			r.To != o.To || !slices.Equal(r.From, o.From) || !slices.Equal(r.Input, fieldNames(o.Fields)) || !slices.Equal(r.Query, fieldNames(o.Query)) {
+			t.Errorf("row %d: %+v, want the row of %s", i, r, o.ID)
+		}
+	}
+	for _, no := range []string{"input_schema", "output_schema", `"problems"`, `"fields"`, `"errors"`} {
+		if strings.Contains(body, no) {
+			t.Errorf("the compact page has %s", no)
+		}
+	}
+	if len(d.Resources) != 2+3+5 {
+		t.Fatalf("resources: %+v", d.Resources)
+	}
+	for _, r := range d.Resources {
+		if !strings.HasPrefix(r.Href, "/catalogue.json?resource="+r.Name) {
+			t.Errorf("href of %s: %s", r.Name, r.Href)
+		}
+	}
+	code, _, full := hdo(t, "GET", ts.URL+d.Resources[0].Href, "")
+	_, _, plain := hdo(t, "GET", ts.URL+"/catalogue.json?resource="+d.Resources[0].Name, "")
+	if code != 200 || full != plain || !strings.Contains(full, `"input_schema"`) {
+		t.Errorf("the href of %s: %d, equal to the plain page %v", d.Resources[0].Name, code, full == plain)
+	}
+}
+
+// TestTheCompactCatalogueFiltersAndRefuses: the two parameters combine; an unknown view, a repeated view and a third parameter are 400
+// invalid_query; the access rule is the OpenAPI document's.
+func TestTheCompactCatalogueFiltersAndRefuses(t *testing.T) {
+	t.Parallel()
+	_, ts := postgresApp(t, []Interface{Docket{}, Purchase{}})
+	_, _, body := hdo(t, "GET", ts.URL+"/catalogue.json?view=compact&resource=docket", "")
+	var d compactCatalogue
+	if err := json.Unmarshal([]byte(body), &d); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Operations) == 0 || len(d.Resources) != 1 || d.Resources[0].Name != "docket" {
+		t.Fatalf("view=compact&resource=docket: %.300s", body)
+	}
+	for _, o := range d.Operations {
+		if o.Resource != "docket" {
+			t.Errorf("the filter kept %s of %s", o.ID, o.Resource)
+		}
+	}
+	for _, q := range []string{"?view=other", "?view=", "?view=compact&view=compact", "?view=compact&other=1", "?view=compact&resource=nothing", "?resource=docket&view=compact&view=other"} {
+		code, _, b := hdo(t, "GET", ts.URL+"/catalogue.json"+q, "")
+		if code != 400 || !strings.Contains(b, `"invalid_query"`) {
+			t.Errorf("%s: %d %.120s", q, code, b)
+		}
+	}
+	f := newAuth(t, nil, []Interface{Order{}})
+	if c := f.do("GET", "/catalogue.json?view=compact", bearerOf("rest")...).Code; c != 200 {
+		t.Errorf("with a token: %d", c)
+	}
+	if c := f.do("GET", "/catalogue.json?view=compact").Code; c != 401 {
+		t.Errorf("with no token: %d", c)
+	}
+}
+
+// TestTheEntryLinksTheCompactCatalogue: the entry has _links.catalogue, with the root the other pages have, under a base path and under
+// http.StripPrefix; the full page stays the same, with no relation of its own.
+func TestTheEntryLinksTheCompactCatalogue(t *testing.T) {
+	t.Parallel()
+	hyper := []string{"Accept", "application/vnd.z0+json"}
 	_, ts := postgresApp(t, []Interface{Docket{}})
-	_, _, root := hdo(t, "GET", ts.URL+"/", "", "Accept", "application/vnd.z0+json")
-	if strings.Contains(root, "catalogue") {
-		t.Errorf("the entry links the catalogue: %.300s", root)
+	_, _, root := hdo(t, "GET", ts.URL+"/", "", hyper...)
+	if !strings.Contains(root, `"catalogue":{"href":"/catalogue.json?view=compact"}`) || strings.Contains(root, `"href":"/catalogue.json"`) {
+		t.Errorf("the entry: %.400s", root)
+	}
+
+	h := handlerFor(t, []Interface{Docket{}}, WithBasePath("/api"))
+	r := httptest.NewRequest("GET", "/", nil)
+	r.Header.Set("Accept", hyper[1])
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if !strings.Contains(w.Body.String(), `"catalogue":{"href":"/api/catalogue.json?view=compact"}`) {
+		t.Errorf("under a base path: %.400s", w.Body)
+	}
+
+	mux := http.NewServeMux()
+	mux.Handle("/api/", http.StripPrefix("/api", handlerFor(t, []Interface{Docket{}})))
+	ps := httptest.NewServer(mux)
+	t.Cleanup(ps.Close)
+	_, _, root = hdo(t, "GET", ps.URL+"/api/", "", hyper...)
+	if !strings.Contains(root, `"catalogue":{"href":"/api/catalogue.json?view=compact"}`) || !strings.Contains(root, `"service-desc":{"href":"/api/openapi.json"}`) {
+		t.Errorf("under StripPrefix: %.400s", root)
+	}
+	_, _, page := hdo(t, "GET", ps.URL+"/api/catalogue.json?view=compact", "")
+	if !strings.Contains(page, `"href":"/api/catalogue.json?resource=docket"`) {
+		t.Errorf("the resource href under StripPrefix: %.300s", page)
+	}
+}
+
+// TestTheCatalogueOverMCPFitsTheAnswerLimit: open with no href, the catalogue link, then a resource's href: both answers are returned; the
+// whole page is still refused as too long; the instructions and the description of open name the link.
+func TestTheCatalogueOverMCPFitsTheAnswerLimit(t *testing.T) {
+	t.Parallel()
+	ts := httptest.NewServer(handlerFor(t, []Interface{Order{}, Purchase{}, Docket{}}))
+	t.Cleanup(ts.Close)
+	cs := mcpSession(t, ts.URL+"/mcp")
+	var entry struct {
+		Document struct {
+			Links struct {
+				Catalogue struct{ Href string } `json:"catalogue"`
+			} `json:"_links"`
+		}
+	}
+	text, isErr := tool(t, cs, "open", nil)
+	if err := json.Unmarshal([]byte(text), &entry); isErr || err != nil || entry.Document.Links.Catalogue.Href == "" {
+		t.Fatalf("the entry: %v %v %.300s", isErr, err, text)
+	}
+	text, isErr = tool(t, cs, "open", map[string]any{"href": entry.Document.Links.Catalogue.Href})
+	if isErr || len(text) > 30000 {
+		t.Fatalf("the compact catalogue: %v, %d characters: %.200s", isErr, len(text), text)
+	}
+	var page struct {
+		Document compactCatalogue
+	}
+	if err := json.Unmarshal([]byte(text), &page); err != nil || len(page.Document.Resources) == 0 {
+		t.Fatalf("the compact catalogue: %v %.300s", err, text)
+	}
+	for _, r := range page.Document.Resources {
+		if r.Name != "docket" {
+			continue
+		}
+		if text, isErr = tool(t, cs, "open", map[string]any{"href": r.Href}); isErr || !strings.Contains(text, `"input_schema"`) {
+			t.Errorf("the href of docket: %v %.200s", isErr, text)
+		}
+	}
+	if text, isErr = tool(t, cs, "open", map[string]any{"href": "/catalogue.json"}); !isErr || !strings.Contains(text, "too long") {
+		t.Errorf("the whole page: %v %.200s", isErr, text)
+	}
+	tools, err := cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tl := range tools.Tools {
+		if tl.Name == "open" && !strings.Contains(tl.Description, "catalogue link") {
+			t.Errorf("the description of open: %s", tl.Description)
+		}
 	}
 }
 
