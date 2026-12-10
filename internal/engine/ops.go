@@ -389,6 +389,9 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 // then end, what each does with the record it found and what target left of it (nil for a delete and a restore), and the field mask
 // of the decision.
 func finish(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id string, ifMatch int64, mk func(model.Record) (model.Record, error), end func(old, rec model.Record, shown map[string]model.Cond) (model.Record, bool, error)) (model.Record, bool, error) {
+	if r.Immutable && op != model.OpDelete { // the catalogue has no such row, so no route reaches here: z0.Do and a Hook's Writer do
+		return nil, false, &HookRefusal{Msg: "the " + r.Name + " resource is Immutable: a record of it is created and deleted, never changed", fault: true}
+	}
 	rd := &reader{tx: tx, peers: r.Peers}
 	old, rec, ok, err := target(ctx, tx, r, op, id, mk, rd)
 	if err != nil || !ok {

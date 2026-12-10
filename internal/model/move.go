@@ -140,7 +140,7 @@ var fileWords = []string{"upload", "download", "open"}
 
 // checkMoves is the faults of the moves of r: a name that is
 // reserved or repeated, a field that is no Enum, a value outside the Enum, a self-loop, two moves with one (field, from, to), two MoveAny of one field, and an Input that is
-// no field, Generated, or another move's field. A move with no Field (no Enum) has none of the Enum checks; an Immutable Input is legal: the
+// no field, Given (Generated, HookSet, a Digest or a hint), or another move's field. A move with no Field (no Enum) has none of the Enum checks; an Immutable Input is legal: the
 // move the route names is the one write that changes it.
 func (r Resource) checkMoves() (ps []*Problem) {
 	for _, f := range r.Fields {
@@ -172,8 +172,8 @@ func (r Resource) checkMoves() (ps []*Problem) {
 				fault("Input %q is no field of the resource", name)
 			case name == m.Field:
 				fault("Input %q is the field the action changes", name)
-			case g.Generated:
-				fault("Input %q cannot be written: the database makes it", name)
+			case g.Given():
+				fault("Input %q cannot be written: the database, the module or z0 gives it", name)
 			case slices.ContainsFunc(r.Moves, func(o Move) bool { return o.Field == name }):
 				fault("Input %q is the field of another action", name)
 			}
@@ -190,8 +190,8 @@ func (r Resource) checkMoves() (ps []*Problem) {
 			fault("%q is no Enum field", m.Field)
 			continue
 		}
-		if f.Immutable || f.Generated {
-			fault("%q is Immutable or Generated: no write changes it after the create", m.Field)
+		if f.Immutable || f.Given() {
+			fault("%q is Immutable, Generated or HookSet: no body changes it after the create", m.Field)
 			continue
 		}
 		if digest && m.Name == ActivateMove {

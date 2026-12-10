@@ -569,6 +569,10 @@ func (v *checker) body(at string, x any, op operation) {
 			v.fail(p, "unknown_path", "no "+k+" in "+op.ID)
 		case f.Secret:
 			v.fail(p, "secret_field", "a flow never holds a secret")
+		case f.Given(): // the run's code: no body writes it
+			v.fail(p, model.CodeGenerated, "no body writes "+k+": the database, the module or z0 gives it")
+		case f.Immutable && (op.Body == model.BodyRecord || op.Body == model.BodyPatch): // a move's Input may hold one; a create sets it
+			v.fail(p, model.CodeImmutable, k+" is set when the record is created and never changed")
 		case f.Strict && op.Move == nil:
 			v.fail(p, "strict_field", "only an action changes it")
 		default:

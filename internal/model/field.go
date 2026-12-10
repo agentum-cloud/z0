@@ -94,11 +94,15 @@ type Field struct {
 	Title bool
 }
 
-// Patchable says a patch body may name the field to change it: not one the database gives (Generated), the module gives (HookSet) or
-// z0 makes (a Digest and its hint), not an Immutable one, and not a Strict one, which changes by its move.
-func (f Field) Patchable() bool {
-	return !f.Generated && !f.HookSet && !f.Digest && f.Hint == "" && !f.Immutable && !f.Strict
-}
+// ServerSet says z0 itself gives the field its value: a Digest field, and the hint of one.
+func (f Field) ServerSet() bool { return f.Digest || f.Hint != "" }
+
+// Given says no body writes the field: the database gives it (Generated), the module (HookSet) or z0 (ServerSet).
+func (f Field) Given() bool { return f.Generated || f.HookSet || f.ServerSet() }
+
+// Patchable says a patch body may name the field to change it: not a Given one, not an Immutable one, and not a Strict one, which changes
+// by its move.
+func (f Field) Patchable() bool { return !f.Given() && !f.Immutable && !f.Strict }
 
 // ImmutableText is the sentence the OpenAPI description of an Immutable field ends with.
 const ImmutableText = "Immutable: set on create, never changed."

@@ -86,6 +86,45 @@ func TestOutputOfATable(t *testing.T) {
 	}
 }
 
+// TestStepWritesWhatTheRunRefuses (18.27a G4): a step that names a field no body writes (Generated, HookSet, the hint of a Digest), or an
+// Immutable one on an update or a patch, is refused when the version is saved, with the code the run would answer; an Immutable field on a
+// create is fine.
+func TestStepWritesWhatTheRunRefuses(t *testing.T) {
+	c := newCatalogue([]model.Resource{{Name: "other", Plural: "others", Fields: []model.Field{{Name: "name", Type: model.String}}}, {Name: "item", Plural: "items", Fields: []model.Field{
+		{Name: "name", Type: model.String},
+		{Name: "code", Type: model.String, Immutable: true},
+		{Name: "gen", Type: model.String, Optional: true, Generated: true},
+		{Name: "hs", Type: model.String, Optional: true, HookSet: true},
+		{Name: "hint", Type: model.String, Optional: true, Hint: "tok", MaxLength: 4},
+	}}}, nil)
+	for name, c2 := range map[string]struct{ op, body, code, field string }{
+		"generated on create": {"create_item", `{"name":"a","code":"c","gen":"x"}`, "generated", "gen"},
+		"hookset on create":   {"create_item", `{"name":"a","code":"c","hs":"x"}`, "generated", "hs"},
+		"hint on create":      {"create_item", `{"name":"a","code":"c","hint":"x"}`, "generated", "hint"},
+		"hookset on patch":    {"patch_item", `{"hs":"x"}`, "generated", "hs"},
+		"immutable on patch":  {"patch_item", `{"code":"c"}`, "immutable", "code"},
+		"immutable on update": {"update_item", `{"name":"a","code":"c"}`, "immutable", "code"},
+		"immutable on create": {"create_item", `{"name":"a","code":"c"}`, "", ""},
+		"a plain patch":       {"patch_item", `{"name":"b"}`, "", ""},
+	} {
+		params := ""
+		if c2.op != "create_item" {
+			params = `"parameters":{"id":"$input.id"},`
+		}
+		def := `{"trigger":{"type":"other.create"},"steps":[{"stepId":"s","operationId":"` + c2.op + `",` + params + `"requestBody":` + c2.body + `}]}`
+		_, _, errs := validate([]byte(def), c, time.Now(), none)
+		if c2.code == "" {
+			if len(errs) > 0 {
+				t.Errorf("%s: refused: %v", name, errs)
+			}
+			continue
+		}
+		if len(errs) != 1 || errs[0].Code != c2.code || !strings.HasSuffix(errs[0].Field, "/requestBody/"+c2.field) {
+			t.Errorf("%s: faults %+v, want %s at /requestBody/%s", name, errs, c2.code, c2.field)
+		}
+	}
+}
+
 // FuzzValidate: whatever the bytes, the check answers and never panics, and a definition it accepts is accepted again as it stands (the check of
 // an activation reads what the save wrote), with every fault at a pointer that names a member of the document.
 func FuzzValidate(f *testing.F) {

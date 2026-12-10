@@ -270,7 +270,7 @@ func TestBadMovesAreRefusedAtStart(t *testing.T) {
 		"needs From":                         {Act("x").Sets("s", "b")},
 		"is the field the action changes":    {Act("x").Sets("s", "b").From("a").Input("s")},
 		"Sets takes at most one value":       {Act("x").Sets("s", "a", "b").From("a")},
-		"is Immutable or Generated":          {Act("x").Sets("fixed", "b").From("a")},
+		"is Immutable, Generated or HookSet": {Act("x").Sets("fixed", "b").From("a")},
 		"Input \"gen\" cannot be written":    {Act("x").Sets("s", "b").From("a").Input("gen")},
 		"is no field of the resource":        {Act("x").Sets("s", "b").From("a").Input("nope")},
 		"From \"zzz\" is not a value":        {Act("x").Sets("s", "b").From("zzz")},
@@ -297,6 +297,33 @@ func TestBadMovesAreRefusedAtStart(t *testing.T) {
 		t.Errorf("good moves: %v", err)
 	} else {
 		a.Close()
+	}
+}
+
+// WrongHookSet has HookSet fields, for the actions that name them.
+type WrongHookSet struct{ Schema }
+
+func (WrongHookSet) Fields() []Field {
+	return []Field{Enum("s").Values("a", "b").Default("a"), Enum("hs").Values("a", "b").HookSet().Optional(), String("hx").MaxLen(5).HookSet().Optional()}
+}
+func (WrongHookSet) Hook() Hook {
+	return func(context.Context, Request, map[string]any) error { return nil }
+}
+func (WrongHookSet) Actions() []Action { return hookSetMoves }
+
+var hookSetMoves []Action // not wrongMoves: that one is read by the tests that list every schema
+
+// 18.27a G2: an action whose Input or whose field is a HookSet field can never run (every route answers 400 generated): New refuses it.
+func TestAnActionOfAHookSetFieldIsRefusedAtStart(t *testing.T) {
+	for want, ms := range map[string][]Action{
+		"Input \"hx\" cannot be written":     {Act("x").Sets("s", "b").From("a").Input("hx")},
+		"is Immutable, Generated or HookSet": {Act("x").Sets("hs", "b").From("a")},
+	} {
+		hookSetMoves = ms
+		_, err := pgNew(t, []Interface{WrongHookSet{}}, allowAllSeed([]Interface{WrongHookSet{}})...)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("moves %v: want an error with %q, got %v", ms, want, err)
+		}
 	}
 }
 

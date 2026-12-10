@@ -15,7 +15,8 @@ import (
 // The tests of Lean L4c (z0-laws Z0laws/HookSetEdit.lean, H1 to H4): a HookSet field is no edit of the request. An action whose Hook
 // changes one is asked of the rows as the action alone; no body writes one.
 
-// A Casket is the law's witness: seal and code are HookSet, rewrap and retag have no Input, recode's Input is code. Its Hook re-seals on
+// A Casket is the law's witness: seal and code are HookSet, rewrap and retag have no Input, recode's Input is name (an Input that is HookSet is
+// refused by New, 18.27a G2). Its Hook re-seals on
 // rewrap and retag, and retag changes the plain tag too. A create named w-create, w-patch or w-update writes seal through its Writer, on a
 // new locker or on the one its tag names (H4).
 type Casket struct{ Schema }
@@ -25,7 +26,7 @@ func (Casket) Fields() []Field {
 		String("code").MaxLen(20).Optional().HookSet()}
 }
 func (Casket) Actions() []Action {
-	return []Action{Act("rewrap"), Act("retag"), Act("recode").Input("code")}
+	return []Action{Act("rewrap"), Act("retag"), Act("recode").Input("name")}
 }
 func (Casket) Hook() Hook {
 	return func(ctx context.Context, req Request, rec map[string]any) error {
@@ -85,8 +86,7 @@ func TestH1H3AHookSetFieldIsNoEditOfTheRequest(t *testing.T) {
 }
 
 // H2: a body naming a HookSet field with another value than the stored one is 400 generated on a create (any value), a patch, a replace
-// and a batch item; the route of an action with an Input answers unknown_field for a HookSet field that is not one, generated for one
-// that is (an action with no Input reads no body); a replace that repeats the stored value passes, and (verdict F4) a replace that leaves the field out keeps it, never its Default.
+// and a batch item; the route of an action answers unknown_field for a HookSet field, which is no Input of any action (New refuses one); a replace that repeats the stored value passes, and (verdict F4) a replace that leaves the field out keeps it, never its Default.
 func TestH2NoBodyWritesAHookSetField(t *testing.T) {
 	t.Parallel()
 	a := lockerApp(t, "["+allowRow+"]")
@@ -100,8 +100,8 @@ func TestH2NoBodyWritesAHookSetField(t *testing.T) {
 		{"patch", "PATCH", "/caskets/" + id, `{"seal":"x"}`, model.CodeGenerated},
 		{"replace", "PUT", "/caskets/" + id, `{"name":"a","tag":"","seal":"x"}`, model.CodeGenerated},
 		{"batch item", "POST", "/batch", `{"operations":[{"resource":"caskets","op":"patch","id":"` + id + `","if_match":1,"body":{"seal":"x"}}]}`, model.CodeGenerated},
-		{"recode naming seal", "POST", "/caskets/" + id + "/recode", `{"seal":"x"}`, model.CodeUnknownField}, // rewrap has no Input: its route reads no body
-		{"recode naming its Input", "POST", "/caskets/" + id + "/recode", `{"code":"x"}`, model.CodeGenerated},
+		{"recode naming seal", "POST", "/caskets/" + id + "/recode", `{"seal":"x"}`, model.CodeUnknownField}, // seal is no Input of recode
+		{"recode naming code", "POST", "/caskets/" + id + "/recode", `{"code":"x"}`, model.CodeUnknownField},
 	} {
 		if c, b := asUser(a, "", s.method, s.path, s.body, "If-Match", `"1"`); c == 200 || c == 201 || !strings.Contains(b, `"`+s.code+`"`) {
 			t.Errorf("%s: %d %s, want a refusal %s", s.what, c, b, s.code)

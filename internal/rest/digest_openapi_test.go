@@ -4,12 +4,37 @@
 package rest
 
 import (
+	"bytes"
 	jsonv2 "encoding/json/v2"
 	"slices"
 	"testing"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
+
+// Go-must (18.27a G3): the OpenAPI lists the code generated for a service whose only special field is a Digest or a hint (a body naming
+// either answers it), and not for one with neither.
+func TestOpenAPIListsGeneratedForADigestOrHint(t *testing.T) {
+	plain := model.Resource{Name: "note", Plural: "notes", Fields: []model.Field{{Name: "text", Type: model.String}}}
+	token := model.Field{Name: "token", Type: model.String, Digest: true, DigestPrefix: "p_", Secret: true, Unique: true, Optional: true, MaxLength: model.DigestLen}
+	hint := model.Field{Name: "hint", Type: model.String, Hint: "token", Optional: true, MaxLength: 6}
+	for name, c := range map[string]struct {
+		r    model.Resource
+		want bool
+	}{
+		"no special field": {plain, false},
+		"a Digest":         {model.Resource{Name: "key", Plural: "keys", Fields: []model.Field{token}}, true},
+		"a hint":           {model.Resource{Name: "key", Plural: "keys", Fields: []model.Field{token, hint}}, true},
+	} {
+		got, err := OpenAPI(model.Link([]model.Resource{c.r}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if has := bytes.Contains(got, []byte(`"generated"`)); has != c.want {
+			t.Errorf("%s: the document lists generated: %v, want %v", name, has, c.want)
+		}
+	}
+}
 
 // Go-must: the OpenAPI of a resource with a Digest field names the value in the answers that carry it and in no other schema: the record,
 // the create body and the patch body hold no member for it; the 201 of the create and the 200 of the activate answer a schema that adds it,

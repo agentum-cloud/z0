@@ -111,8 +111,8 @@ func normalize(r model.Resource, rec model.Record) {
 func PrepareCreate(r model.Resource, rec model.Record) error {
 	chosen, has := rec["id"]
 	id, ok := model.ClientID(chosen)
-	named := checkGenerated(r, nil, rec)                                                         // the client's body, before prepare puts the defaults in
-	err := prepare(r, rec, false, func(f model.Field) bool { return f.HookSet || serverSet(f) }) // the hook gives these their value: checked after it; z0 makes a digest and its hint (checkGenerated refuses a body that names them)
+	named := checkGenerated(r, nil, rec)                                                          // the client's body, before prepare puts the defaults in
+	err := prepare(r, rec, false, func(f model.Field) bool { return f.HookSet || f.ServerSet() }) // the hook gives these their value: checked after it; z0 makes a digest and its hint (checkGenerated refuses a body that names them)
 	if err == nil {
 		err = named // the other faults of the body come first, as they did when this ran in OpCreate
 	}
@@ -153,7 +153,7 @@ func checkImmutable(r model.Resource, old, rec model.Record, open []string) erro
 func checkGenerated(r model.Resource, old, body model.Record) error {
 	var errs []FieldError
 	for _, f := range r.Fields {
-		if _, named := body[f.Name]; named && serverSet(f) { // a digest and its hint are refused with any value, a repeat of the stored one included
+		if _, named := body[f.Name]; named && f.ServerSet() { // a digest and its hint are refused with any value, a repeat of the stored one included
 			errs = append(errs, FieldError{Field: "/" + f.Name, Code: model.CodeGenerated, Detail: fmt.Sprintf("field %q is made by z0 and shown once, in the answer of POST /%s", f.Name, r.Plural)})
 			continue
 		}
@@ -170,9 +170,6 @@ func checkGenerated(r model.Resource, old, body model.Record) error {
 	}
 	return newInvalid(errs)
 }
-
-// serverSet says z0 itself gives the field its value: a Digest field, and the hint of one.
-func serverSet(f model.Field) bool { return f.Digest || f.Hint != "" }
 
 // sameValue says a and b, both of the type of f and checked, are one value: by the order of the type when it has one (so Int
 // -0 is 0), else as they are. None is the same as none and nothing else.
@@ -197,7 +194,7 @@ func PrepareReplace(r model.Resource, rec model.Record) error {
 	}
 	err := prepare(r, rec, false, func(f model.Field) bool {
 		_, sent := rec[f.Name] // prepare calls skip after it has put the Defaults into rec, so sent is always true for a field that has a Default
-		return (f.Secret || f.HookSet) && !sent || serverSet(f)
+		return (f.Secret || f.HookSet) && !sent || f.ServerSet()
 	})
 	for name, sent := range empty {
 		if sent {
