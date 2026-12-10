@@ -3728,6 +3728,18 @@
                       }
                     ]
                   },
+                  "properties": {
+                    "expect": {
+                      "items": {
+                        "enum": [
+                          "action_refused",
+                          "unique_conflict",
+                          "stale_record",
+                          "precondition_failed"
+                        ]
+                      }
+                    }
+                  },
                   "required": [
                     "operationId"
                   ]
@@ -3808,13 +3820,18 @@
                         "required": [
                           "compensate"
                         ]
-                      },
-                      {
-                        "required": [
-                          "expect"
-                        ]
                       }
                     ]
+                  },
+                  "properties": {
+                    "expect": {
+                      "items": {
+                        "enum": [
+                          "wait_timeout"
+                        ]
+                      },
+                      "maxItems": 1
+                    }
                   },
                   "required": [
                     "wait"
@@ -3866,13 +3883,14 @@
                   "$ref": "#/components/schemas/z0_condition"
                 },
                 "expect": {
-                  "description": "the refusals of a state that are a result, not an incident",
+                  "description": "the refusals of a state that are a result, not an incident; a wait lists wait_timeout only",
                   "items": {
                     "enum": [
                       "action_refused",
                       "unique_conflict",
                       "stale_record",
-                      "precondition_failed"
+                      "precondition_failed",
+                      "wait_timeout"
                     ]
                   },
                   "maxItems": 4,

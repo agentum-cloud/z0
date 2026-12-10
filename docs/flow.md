@@ -56,13 +56,17 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
 - **a table**: `evaluate_decision` with the name of a table (its id is fixed when the version is saved). A permission table is asked for
   `record_id` and `action`; a value table for `inputs`, an object whose references are read like parameters. Its outputs are kept as
   `$response.body#/outputs/<name>` and read as text; the step keeps the id of the row that answered and of the version, never the table.
-- **`wait`** has no output: `$steps.<wait step>.<anything>` is refused at the save, since a wait that times out ends the run and one that
-  matched has nothing to give but that it did.
+- **`wait`** has no output, unless it lists `expect: ["wait_timeout"]`: then `$steps.<wait step>.code` is read, and it is the only thing
+  readable. A wait that timed out has the code `wait_timeout`; one that matched has no code (NULL). The step after is a branch written with
+  `when`: `{"field": "$steps.approval.code", "ne": null}` runs after a timeout, `"eq": null` after a match. `eq "wait_timeout"` on a matched
+  wait is undetermined, so it would be an incident. The other codes of a wait (`wait_record_gone`, `wait_read_refused`, `wait_deadline_invalid`)
+  stay incidents, and `expect` takes no other code on a wait.
 - **`delay`**: a duration written as in Go (`72h`). **`when`**: false skips the step, not computable is an incident. **`end`**: true ends
   the run, done. A condition may use the built-in functions of [policy](policy.md#conditions-as-data), `date` too (computed when the
   condition is judged, so over literals, `ref`s and `now`). `fold` in a flow is the default fold, not the app's `WithSearchFold`.
 - **`expect`**: the refusals by state that a step treats as a result: `action_refused`, `unique_conflict`, `stale_record`,
   `precondition_failed`. The step is `failed` with that code, a later `when` reads it, and the run goes on. Any other refusal is an incident.
+  A `wait` lists `wait_timeout` the same way (see **`wait`** above).
 - A save is checked at once; a fault comes back with the JSON Pointer of the member (`/definition/steps/1/wait/until`). A definition never holds
   a secret.
 - An `operationId` that is none lists the ones a step may call that are close to it.
@@ -99,14 +103,15 @@ effect is made once. A refused call is an incident, with the steps already done 
 - **Two ways to wake.** Every write of a record some run waits for leaves an outbox row for the engine, and each waiting run has a row of its
   own, due at the earlier of its deadline and now plus P (`z0.flow.wait_poll`, default 5 minutes, 10 seconds to 1 hour): a lost wake costs P
   at most. A write that leaves no event (a `Part` child's bump of its parent) is seen within P.
-- **A timeout is an incident** (`wait_timeout`, kept on the step of the wait); nothing after the wait is sent. The deadline is absolute:
+- **A timeout is an incident** (`wait_timeout`, kept on the step of the wait); nothing after the wait is sent. A wait that lists
+  `expect: ["wait_timeout"]` is not: its step is `failed` with that code, and the run goes on. The deadline is absolute:
   `timeout` or `z0.flow.wait_timeout` (default 7 days) from the moment of entering, at most 90 days.
 - **`timeout` or `deadline`, one of the two** (both is a fault `one_of` at the save). `deadline` is an instant: an RFC 3339 literal with an offset,
   after the save and after the activation (`past_deadline`), or `$input.<field>` or `$steps.<step>.<output>` of kind time (a date has no time of day, so it is refused,
   `not_an_instant`). A reference is read once, when the wait is made, and never again: editing the record later moves nothing. A deadline further
   than 90 days away is cut to 90 days; one that is NULL, or no instant, at that moment makes no wait: the step is `failed` with
   `wait_deadline_invalid` and the run an incident, and nothing after it is sent. A deadline already past when the wait is made is a `timeout` at once
-  (an incident `wait_timeout`) unless `until` is true then.
+  (an incident `wait_timeout`, or the run goes on when the wait lists it in `expect`) unless `until` is true then.
 - A record deleted, or no longer readable by
   the flow's account, while the run waits ends the wait `gone` (`ended_code` says `wait_record_gone` for a record that is not there and
   `wait_read_refused` for one the account may not read), and the run in an incident with that code; one the account cannot read when the wait is
@@ -270,5 +275,5 @@ operation the undo calls that names the flow's id, since the undo is a call of t
 ## Not in this release
 
 Waiting for a message that is no record,
-several records in one step, parallel branches, loops and a step that goes on after a timeout are not planned. z0 follows the execution of a
+several records in one step, parallel branches and loops are not planned. z0 follows the execution of a
 subset of BPMN 2.0.2 and does not claim conformance.

@@ -410,7 +410,7 @@ func (v *checker) step(i int, x any) {
 		out = v.call(at, o, true)
 	default:
 		for _, k := range callMembers {
-			if _, has := o[k]; has {
+			if _, has := o[k]; has && (!wait || k != "expect") { // a wait may list expect: wait_timeout
 				code := "one_action"
 				if k == "compensate" && wait {
 					code = "no_compensate"
@@ -422,6 +422,9 @@ func (v *checker) step(i int, x any) {
 			v.dur(at+"/delay", o["delay"], 0)
 		} else {
 			v.wait(at+"/wait", o["wait"])
+			if e, has := o["expect"]; has {
+				out = append(out, v.expect(at+"/expect", e, []string{IncidentWaitTimeout}))
+			}
 		}
 	}
 	if nodeName.MatchString(id) && !v.steps[id] {
@@ -462,14 +465,19 @@ func (v *checker) call(at string, o map[string]any, own bool) []condition.Field 
 		out = v.outputs(at+"/outputs", x, op)
 	}
 	if e, has := o["expect"]; has {
-		for i, c := range v.list(at+"/expect", e, len(Expectable)) {
-			if s, _ := c.(string); !slices.Contains(Expectable, s) {
-				v.fail(at+"/expect/"+strconv.Itoa(i), "bad_code", "allowed: "+strings.Join(Expectable, " "))
-			}
-		}
-		out = append(out, condition.Field{Name: "code", Kind: model.Types[model.String].Name})
+		out = append(out, v.expect(at+"/expect", e, Expectable))
 	}
 	return out
+}
+
+// expect checks the codes a step lists in expect against the ones it may list, and answers the field `code` the step then keeps.
+func (v *checker) expect(at string, x any, allowed []string) condition.Field {
+	for i, c := range v.list(at, x, len(allowed)) {
+		if s, _ := c.(string); !slices.Contains(allowed, s) {
+			v.fail(at+"/"+strconv.Itoa(i), "bad_code", "allowed: "+strings.Join(allowed, " "))
+		}
+	}
+	return condition.Field{Name: "code", Kind: model.Types[model.String].Name}
 }
 
 // operation is the operation of an id a step may call.

@@ -210,6 +210,25 @@ func TestWaitSaveChecks(t *testing.T) {
 	if code, body := save(wait(`{` + rec + `,` + until + `}`)); code != 201 {
 		t.Fatalf("a wait with the default timeout: %d %s", code, body)
 	}
+	// 18.55: a wait may list wait_timeout, and a later step then reads its code; without expect the code is no output of the wait
+	expecting := func(expect string) string {
+		return `{` + onCreate + `"steps":[{"stepId":"w",` + expect + `"wait":{` + rec + `,` + until + `}},{"stepId":"d","when":{"field":"$steps.w.code","ne":null},"delay":"1h"}]}`
+	}
+	if code, body := save(expecting(`"expect":["wait_timeout"],`)); code != 201 {
+		t.Fatalf("a wait that lists wait_timeout: %d %s", code, body)
+	}
+	for name, c := range map[string]struct{ def, code, at string }{
+		"the code without expect":     {expecting(``), "unknown_path", "/definition/steps/1/when"},
+		"expect, a gone record":       {expecting(`"expect":["wait_record_gone"],`), "bad_code", "/definition/steps/0/expect/0"},
+		"expect, a refusal of a call": {expecting(`"expect":["action_refused"],`), "bad_code", "/definition/steps/0/expect/0"},
+		"expect, two codes":           {expecting(`"expect":["wait_timeout","wait_timeout"],`), "too_large", "/definition/steps/0/expect"},
+		"expect on a delay":           {`{` + onCreate + `"steps":[{"stepId":"d","delay":"1h","expect":["wait_timeout"]}]}`, "one_action", "/definition/steps/0/expect"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			code, body := save(c.def)
+			refusedAt(t, code, body, c.code, c.at)
+		})
+	}
 	for name, c := range map[string]struct{ def, code, at string }{
 		"no such resource":    {wait(`{"record":{"resource":"nope","id":"$input.id"},` + until + `}`), "unknown_resource", "/definition/steps/0/wait/record/resource"},
 		"an own resource":     {wait(`{"record":{"resource":"flow_run","id":"$input.id"},"until":{"field":"status","eq":"done"}}`), "module_resource", "/definition/steps/0/wait/record/resource"},
