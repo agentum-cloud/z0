@@ -132,12 +132,18 @@ func WithWriter(rec, old Record, w Author) {
 	rec[WritersField] = writersValue(set)
 }
 
+// IsSystem says name is a key z0 sets itself, which no write changes by choosing: a system field or the set of writers.
+func IsSystem(name string) bool {
+	return name == WritersField || slices.ContainsFunc(SystemFields, func(s systemField) bool { return s.Name == name })
+}
+
 // StripSystem removes the system fields a client sent; they are read-only. The set of writers goes with them.
 func StripSystem(rec Record) {
-	for _, f := range SystemFields {
-		delete(rec, f.Name)
+	for k := range rec {
+		if IsSystem(k) {
+			delete(rec, k)
+		}
 	}
-	delete(rec, WritersField)
 }
 
 // StampBump is old as the write of a Part child leaves it: one version more and updated_* set. It changes nothing else.

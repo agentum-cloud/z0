@@ -115,11 +115,7 @@ func onlyFault(ctx context.Context, r model.Resource, old, rec model.Record) err
 	view.Fields = slices.Clone(r.Fields)
 	var closed, inputs []string // the fields whose stale step would make a non-owned action's To; its Inputs
 	for _, m := range r.Moves {
-		o, ok := r.Only[m.Name]
-		if !ok { // a {res, patch} claim takes every action of the resource, so each is Only for the effect too
-			o, ok = r.Only[string(model.OpPatch)]
-		}
-		if !ok || o == h {
+		if o, ok := r.ActionOwner(m.Name); !ok || o == h { // a {res, patch} claim takes every action of the resource, so each is Only for the effect too
 			continue
 		}
 		inputs = append(inputs, m.Input...)

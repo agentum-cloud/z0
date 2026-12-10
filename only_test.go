@@ -239,19 +239,32 @@ func (ReleasedKey) Actions() []Action {
 	return []Action{Act("activate").Sets("status", "active").From("pending"), Act("hold").Sets("status", "held").From("pending"), Act("release").Sets("status", "active").From("held")}
 }
 
+// AnyKey is a key with a second way to active that names no To (a MoveAny of the field, beside the activate).
+type AnyKey struct{ Schema }
+
+func (AnyKey) Fields() []Field {
+	return []Field{String("name"), Enum("status").Values("pending", "active", "held").Default("pending").Strict(), String("token").Digest("p_")}
+}
+func (AnyKey) Actions() []Action {
+	return []Action{Act("activate").Sets("status", "active").From("pending"), Act("set").Sets("status")}
+}
+
 // Go-must (Lean L5 wf_activate_same_to, op_claim_kills_activate): the activate of a Digest resource is core's Only entry, so New refuses a
-// handler's claim of the activate or of the patch of that resource, and another action that leads the activate's field to its To.
+// handler's claim of the activate or of the patch of that resource, and another action that leads the activate's field to its To or takes
+// any value of it. What is core's is said in resource words: no WithHandler, which the developer could not give the entry to.
 func TestTheActivateIsCoresOnlyEntry(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
 		schema Interface
 		only   []Need
 		want   string
+		core   bool // core's entry is the one said: the text names no WithHandler
 	}{
-		"a handler's activate":  {StatusKey{}, []Need{{"status_key", "activate"}}, "one entry has one owner"},
-		"a handler's patch":     {StatusKey{}, []Need{{"status_key", OpPatch}}, "covers every action"},
-		"another way to active": {ReleasedKey{}, nil, "changes status as the action release"},
-		"good":                  {StatusKey{}, nil, ""},
+		"a handler's activate":   {StatusKey{}, []Need{{"status_key", "activate"}}, "is core's: only the route of the activate", true},
+		"a handler's patch":      {StatusKey{}, []Need{{"status_key", OpPatch}}, "its action activate is core's", true},
+		"another way to active":  {ReleasedKey{}, nil, "the action release changes status as the action activate does", true},
+		"a MoveAny of the field": {AnyKey{}, nil, "the action set changes status as the action activate does", true},
+		"good":                   {StatusKey{}, nil, "", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -259,6 +272,9 @@ func TestTheActivateIsCoresOnlyEntry(t *testing.T) {
 			_, err := pgNew(t, []Interface{c.schema}, h)
 			if (err == nil) != (c.want == "") || err != nil && !strings.Contains(err.Error(), c.want) {
 				t.Errorf("New: %v, want %q", err, c.want)
+			}
+			if err != nil && c.core && strings.Contains(err.Error(), "z0:core") {
+				t.Errorf("New: %v, names core's owner string", err)
 			}
 		})
 	}

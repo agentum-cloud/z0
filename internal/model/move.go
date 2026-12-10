@@ -140,12 +140,9 @@ func (r Resource) Edits(m Move, old, rec map[string]any) []string {
 			out = append(out, f.Name)
 		}
 	}
-	system := func(k string) bool {
-		return k == WritersField || slices.ContainsFunc(SystemFields, func(s systemField) bool { return s.Name == k })
-	}
 	for _, side := range []map[string]any{old, rec} {
 		for k := range side {
-			if _, declared := r.Field(k); !declared && !own(k) && !system(k) && !slices.Contains(out, k) && !reflect.DeepEqual(old[k], rec[k]) {
+			if _, declared := r.Field(k); !declared && !own(k) && !IsSystem(k) && !slices.Contains(out, k) && !reflect.DeepEqual(old[k], rec[k]) {
 				out = append(out, k)
 			}
 		}
@@ -172,6 +169,16 @@ func SameValue(f Field, a, b any) bool {
 		return c(a, b) == 0
 	}
 	return reflect.DeepEqual(a, b)
+}
+
+// ActionOwner is the owner of the action (or write operation) name in r.Only: its own entry, else the {r, patch} entry, which takes every
+// action of the resource. ok is false when no handler and not core claims it. The one definition the engine, the assembly's check and
+// the OpenAPI document read.
+func (r Resource) ActionOwner(name string) (owner string, ok bool) {
+	if owner, ok = r.Only[name]; !ok {
+		owner, ok = r.Only[string(OpPatch)]
+	}
+	return owner, ok
 }
 
 // MoveByName is the move of that name, if r declares one.

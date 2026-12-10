@@ -113,14 +113,8 @@ func FactsOf(res model.Resource, req model.Request, cr Credential) Facts {
 }
 
 // isSystem says name is a system field (model.SystemFields): z0 sets it itself, a write never changes it by choosing, and no row names it.
-func isSystem(name string) bool {
-	for _, s := range model.SystemFields {
-		if s.Name == name {
-			return true
-		}
-	}
-	return false
-}
+// Not the set of writers: a body that names it is not a field of the resource, as before (Evaluator.known).
+func isSystem(name string) bool { return model.IsSystem(name) && name != model.WritersField }
 
 // env is what the binder reads of the request: the fields of the record asked, and the slots actor and request. A key that is absent is
 // NULL. $old and $new are the record before and after the write; $actor.writer and

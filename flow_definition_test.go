@@ -42,7 +42,13 @@ func (Payout) Edges() []Edge { return []Edge{To("refund_request", RefundRequest{
 // definition as a new draft version of one flow and answers the status and the body.
 func definitionApp(t *testing.T) (*httptest.Server, func(def string) (int, string)) {
 	t.Helper()
-	_, ts := postgresApp(t, []Interface{RefundRequest{}, Payout{}}, withOpenRules(), withOpenFlowRules(), asAnn)
+	return definitionAppOf(t, RefundRequest{}, Payout{})
+}
+
+// definitionAppOf is definitionApp over other resources.
+func definitionAppOf(t *testing.T, schemas ...Interface) (*httptest.Server, func(def string) (int, string)) {
+	t.Helper()
+	_, ts := postgresApp(t, schemas, withOpenRules(), withOpenFlowRules(), asAnn)
 	code, _, b := hdo(t, "POST", ts.URL+"/flows", `{"name":"refunds"}`)
 	var f struct{ ID string }
 	if err := json.Unmarshal([]byte(b), &f); code != 201 || err != nil {
@@ -125,6 +131,19 @@ func TestSaveKeepsAStrictFieldWrite(t *testing.T) {
 	_, save := definitionApp(t)
 	if code, body := save(`{"steps":[{"stepId":"a","operationId":"create_refund_request","requestBody":{"status":"approved"}}]}`); code != 201 {
 		t.Fatalf("a step writing a Strict field: %d %s, want 201", code, body)
+	}
+}
+
+// TestSaveRefusesWhatCoreOwns (18.27c I2): a run is no person, so the activate of a Digest resource, which only core's route makes, is
+// refused at the save as every run refuses it; an action of no owner is saved.
+func TestSaveRefusesWhatCoreOwns(t *testing.T) {
+	t.Parallel()
+	_, save := definitionAppOf(t, StatusKey{}, RefundRequest{})
+	const id = `"00000000-0000-4000-8000-000000000000"`
+	code, body := save(`{"steps":[{"stepId":"a","operationId":"activate_status_key","parameters":{"id":` + id + `}}]}`)
+	refusedAt(t, code, body, "not_supported", "/definition/steps/0/operationId")
+	if code, body := save(`{"steps":[{"stepId":"a","operationId":"approve_refund_request","parameters":{"id":` + id + `}}]}`); code != 201 {
+		t.Errorf("a step that is an action of no owner: %d %s, want 201", code, body)
 	}
 }
 

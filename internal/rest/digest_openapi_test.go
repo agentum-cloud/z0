@@ -43,10 +43,12 @@ func TestOpenAPIListsImmutableForAnOnlyInput(t *testing.T) {
 		Moves: []model.Move{{Name: "remark", Input: []string{"memo"}}}}
 	only := r
 	only.Only = map[string]string{"remark": "h"}
+	patch := r
+	patch.Only = map[string]string{string(model.OpPatch): "h"} // {res, patch} takes every action of the resource (Resource.ActionOwner)
 	for name, c := range map[string]struct {
 		r    model.Resource
 		want bool
-	}{"an action of no handler": {r, false}, "an Only action's Input": {only, true}} {
+	}{"an action of no handler": {r, false}, "an Only action's Input": {only, true}, "the patch claim takes every action": {patch, true}} {
 		got, err := OpenAPI(model.Link([]model.Resource{c.r}))
 		if err != nil {
 			t.Fatal(err)

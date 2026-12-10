@@ -240,13 +240,17 @@ func (c *config) judged(rs []model.Resource) []model.Resource {
 			only[n.Resource] = map[string]string{}
 		}
 		only[n.Resource][string(n.Op)] = n.owner
-		if n.Op == OpPatch || n.Op == OpUpdate { // a PUT and a PATCH both modify the record: one claim covers both
-			only[n.Resource][string(OpPatch)], only[n.Resource][string(OpUpdate)] = n.owner, n.owner
+		if n.Op == OpPatch { // onlyClaims keys a PUT as a patch: one claim covers both
+			only[n.Resource][string(OpUpdate)] = n.owner
 		}
 	}
-	out := fl.Hooks(j.Hooks(rs), allowed, readAsRun, flowWaitTimeout.Get)
+	hooked := j.Hooks(rs)
+	for i := range hooked { // before the flow engine reads them: the save of a flow refuses a step core's route alone makes
+		hooked[i].Only = only[hooked[i].Name]
+	}
+	out := fl.Hooks(hooked, allowed, readAsRun, flowWaitTimeout.Get)
 	for i := range out {
-		out[i].Policy, out[i].Only = j.Rules(out[i].Name), only[out[i].Name]
+		out[i].Policy = j.Rules(out[i].Name)
 	}
 	return out
 }

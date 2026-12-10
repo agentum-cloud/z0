@@ -483,6 +483,8 @@ func (v *checker) operation(at string, x any) (operation, bool) {
 		v.fail(at, "unknown_operation", "allowed: an operationId of the app")
 	case OwnResource(op.resource.Name):
 		v.fail(at, "module_resource", "the engine's own resources cannot be called by a flow")
+	case op.Move != nil && ownedByCore(op):
+		v.fail(at, faultNotSupported, "a run is no person: the write "+op.Move.Name+" of "+op.resource.Name+" is made by core's own route alone")
 	case op.Op == "" || op.Result == model.ResultPage || op.Result == model.ResultFile || op.Result == model.ResultBatch:
 		v.fail(at, faultNotSupported, "a step calls no list, upload or download")
 	case op.Effect != model.EffectRead && !op.Idempotent:
@@ -493,6 +495,12 @@ func (v *checker) operation(at string, x any) (operation, bool) {
 		return op, true
 	}
 	return operation{}, false
+}
+
+// ownedByCore says the move of op is an Only entry of core (the activate of a Digest resource): no step makes it, as no run does.
+func ownedByCore(op operation) bool {
+	o, _ := op.resource.ActionOwner(op.Move.Name)
+	return o == model.CoreOwner
 }
 
 func (v *checker) parameters(at string, x any, op operation) {

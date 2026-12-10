@@ -158,41 +158,52 @@ func (c config) handlerFault(rs []model.Resource) error {
 	claims := c.onlyClaims(rs)
 	owner := map[Need]string{} // the owner of each Only entry; a PUT and a PATCH both modify the record, so update is keyed as patch: one claim
 	for _, cl := range claims {
-		k := cl.Need
-		if k.Op == OpUpdate {
-			k.Op = OpPatch
+		if o, ok := owner[cl.Need]; ok && o != cl.owner {
+			if o == model.CoreOwner { // core's entry is the resource's, not a handler's to take
+				errs = append(errs, fmt.Errorf("WithHandler %q: the Only %s of %q is core's: only the route of the activate of a key makes a key active, and no handler claims it", cl.owner, cl.Op, cl.Resource))
+			} else {
+				errs = append(errs, fmt.Errorf("WithHandler %q: the Only %s of %q is %q's already: one entry has one owner", cl.owner, cl.Op, cl.Resource, o))
+			}
 		}
-		if o, ok := owner[k]; ok && o != cl.owner {
-			errs = append(errs, fmt.Errorf("WithHandler %q: the Only %s of %q is %q's already: one entry has one owner", cl.owner, cl.Op, cl.Resource, o))
-		}
-		owner[k] = cl.owner
+		owner[cl.Need] = cl.owner
 	}
 	for _, cl := range claims { // every action is a patch to the engine: the owner of {res, patch} would refuse any other owner of an action of res
 		if o, ok := owner[Need{cl.Resource, OpPatch}]; ok && !isWrite(cl.Op) && o != cl.owner {
-			errs = append(errs, fmt.Errorf("WithHandler %q: the Only patch of %q covers every action of the resource, and its action %s is %q's", o, cl.Resource, cl.Op, cl.owner))
+			if cl.owner == model.CoreOwner {
+				errs = append(errs, fmt.Errorf("WithHandler %q: the Only patch of %q covers every action of the resource, and its action %s is core's: only the route of the activate of a key makes a key active", o, cl.Resource, cl.Op))
+			} else {
+				errs = append(errs, fmt.Errorf("WithHandler %q: the Only patch of %q covers every action of the resource, and its action %s is %q's", o, cl.Resource, cl.Op, cl.owner))
+			}
 		}
-	}
-	actionOwner := func(res, action string) (string, bool) { // an action's own claim, else the resource's patch claim, which takes every action (onlyFault)
-		if o, ok := owner[Need{res, Op(action)}]; ok {
-			return o, true
-		}
-		o, ok := owner[Need{res, OpPatch}]
-		return o, ok
 	}
 	for _, r := range rs { // an Only action's effect is its handler's alone (Lean L4b, wfRes): no action of another handler, or of none, makes it
+		draft := model.Resource{Name: r.Name, Only: map[string]string{}} // r's Only as the assembly will give it: the owner method reads it
+		for k, o := range owner {
+			if k.Resource == r.Name {
+				draft.Only[string(k.Op)] = o
+			}
+		}
 		for _, m := range r.Moves {
-			o, ok := actionOwner(r.Name, m.Name)
+			o, ok := draft.ActionOwner(m.Name)
 			if !ok {
 				continue
 			}
 			for _, m2 := range r.Moves {
-				o2, _ := actionOwner(r.Name, m2.Name)
+				o2, _ := draft.ActionOwner(m2.Name)
 				switch {
-				case m2.Name == m.Name || o2 == o:
+				case m2.Name == m.Name || o2 == o || o2 == model.CoreOwner: // a pair with core's action is said once, from core's side
 				case m.Field != "" && m2.Field == m.Field && (m.Any || m2.Any || m2.To == m.To):
-					errs = append(errs, fmt.Errorf("WithHandler %q: the Only action %s of %q changes %s as the action %s, which is not its own, does: give both to one handler", o, m.Name, r.Name, m.Field, m2.Name))
+					if o == model.CoreOwner {
+						errs = append(errs, fmt.Errorf("resource %q: the action %s changes %s as the action %s does: only the route of the activate of a key makes a key active", r.Name, m2.Name, m.Field, m.Name))
+					} else {
+						errs = append(errs, fmt.Errorf("WithHandler %q: the Only action %s of %q changes %s as the action %s, which is not its own, does: give both to one handler", o, m.Name, r.Name, m.Field, m2.Name))
+					}
 				case slices.ContainsFunc(m2.Input, func(f string) bool { return slices.Contains(m.Input, f) }):
-					errs = append(errs, fmt.Errorf("WithHandler %q: the Only action %s of %q shares an Input with the action %s, which is not its own: give both to one handler", o, m.Name, r.Name, m2.Name))
+					if o == model.CoreOwner {
+						errs = append(errs, fmt.Errorf("resource %q: the action %s shares an Input with the action %s, which only the route of the activate of a key makes: give it other fields", r.Name, m2.Name, m.Name))
+					} else {
+						errs = append(errs, fmt.Errorf("WithHandler %q: the Only action %s of %q shares an Input with the action %s, which is not its own: give both to one handler", o, m.Name, r.Name, m2.Name))
+					}
 				}
 			}
 			f, _ := r.Field(m.Field)
@@ -236,6 +247,7 @@ type onlyClaim struct {
 
 // onlyClaims are the Only entries of the app, the one list handlerFault checks and the assembly gives the engine: core owns the activate
 // of every Digest resource (only the write its route makes gives a key its value, Lean L5 activate_is_only), then each handler's entries.
+// A PUT and a PATCH both modify the record: an update entry is a patch entry here, so the one claim is one entry.
 func (c config) onlyClaims(rs []model.Resource) []onlyClaim {
 	var out []onlyClaim
 	for _, r := range rs {
@@ -245,6 +257,9 @@ func (c config) onlyClaims(rs []model.Resource) []onlyClaim {
 	}
 	for _, h := range c.marks {
 		for _, n := range h.Only {
+			if n.Op == OpUpdate {
+				n.Op = OpPatch
+			}
 			out = append(out, onlyClaim{h.Name, n})
 		}
 	}

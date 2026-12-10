@@ -52,9 +52,8 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 	for code, has := range map[string]func(model.Resource, model.Field) bool{
 		model.CodeImmutable: func(r model.Resource, f model.Field) bool { // an Immutable field, or the Input of an action r.Only gives (onlyFault)
 			return f.Immutable || slices.ContainsFunc(r.Moves, func(m model.Move) bool {
-				_, only := r.Only[m.Name]
-				_, patch := r.Only[string(model.OpPatch)]
-				return (only || patch) && slices.Contains(m.Input, f.Name)
+				_, only := r.ActionOwner(m.Name)
+				return only && slices.Contains(m.Input, f.Name)
 			})
 		},
 		model.CodeGenerated: func(_ model.Resource, f model.Field) bool { return f.Given() }, // a Digest resource's created_at answers it too, and it has a Digest field
