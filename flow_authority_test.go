@@ -676,3 +676,183 @@ func TestRestartAndNewVersion(t *testing.T) {
 }
 
 func mustJSON(v any) string { b, _ := json.Marshal(v); return string(b) }
+
+// A policy names a flow by its name when it is saved and holds its id from then on (18.43): the judge never sees a name.
+
+// namedChargebackRows is chargebackRows with the flow "refunds" named in place of the pasted id.
+var namedChargebackRows = strings.ReplaceAll(chargebackRows("@F"), `"@F"`, `{"flow":"refunds"}`)
+
+const tableOwnerActor = tableOwner + ":person"
+
+// saveChargebackRows saves rows as a draft version of the table of chargeback, as the tables' owner does, and answers the status and body.
+func (w *flowWorld) saveChargebackRows(rows string) (int, string) {
+	w.t.Helper()
+	_, _, b := w.as(tableOwnerActor, "GET", "/decisions?resource=chargeback", "")
+	var ds struct{ Items []struct{ ID string } }
+	if err := json.Unmarshal([]byte(b), &ds); err != nil || len(ds.Items) != 1 {
+		w.t.Fatalf("the decision of chargeback: %s", b)
+	}
+	table, _ := json.Marshal(tableOf(rows))
+	code, _, b := w.as(tableOwnerActor, "POST", "/decision_versions", `{"decision_id":"`+ds.Items[0].ID+`","table":`+string(table)+`}`)
+	return code, b
+}
+
+// activateDraft activates the draft version of a table (the first activation, so "1") as the tables' owner.
+func (w *flowWorld) activateDraft(version string) (int, string) {
+	w.t.Helper()
+	code, _, b := w.as(tableOwnerActor, "POST", "/decision_versions/"+version+"/activate", "", "If-Match", `"1"`)
+	return code, b
+}
+
+func idOfBody(t *testing.T, body string) string {
+	t.Helper()
+	var v struct{ ID string }
+	if err := json.Unmarshal([]byte(body), &v); err != nil || v.ID == "" {
+		t.Fatalf("no id in %s", body)
+	}
+	return v.ID
+}
+
+// setUpNamed is setUp with the table of chargeback written with the name of the flow; it answers the flow, its version, and the version of the table.
+func (w *flowWorld) setUpNamed(def string) (fid, vid, table string) {
+	w.t.Helper()
+	fid, vid = w.flow("refunds", def)
+	code, body := w.saveChargebackRows(namedChargebackRows)
+	if code != 201 {
+		w.t.Fatalf("a table that names the flow: %d %s", code, body)
+	}
+	table = idOfBody(w.t, body)
+	if code, body := w.activateDraft(table); code != 200 {
+		w.t.Fatalf("activate the table: %d %s", code, body)
+	}
+	activateTable(w.t, w.app, "", Remittance{}, remittanceTable(fid))
+	w.activateVersion(vid)
+	return fid, vid, table
+}
+
+// paidBy makes a chargeback, has carol approve it and says whether the flow's pay was made (the run is done, the chargeback paid) or refused
+// (the run is an incident, the chargeback as the approval left it).
+func (w *flowWorld) paidBy(fid string, pays *payCalls) bool {
+	w.t.Helper()
+	rec := w.chargeback("bob:person", 150)
+	run := w.waitRuns(fid, 1)[0]["id"].(string)
+	w.parked(run)
+	if code, _, b := w.approve("carol:person", rec, ""); code != 200 {
+		w.t.Fatalf("approve: %d %s", code, b)
+	}
+	got := w.ends(run)
+	paid := w.record("/chargebacks/" + rec)["status"] == "paid"
+	if (got == fl.RunDone) != paid || paid != (pays.count() == 1) {
+		w.t.Fatalf("the run is %s, paid %v, %d sends: %v", got, paid, pays.count(), w.steps(run))
+	}
+	return paid
+}
+
+// TestTableNamesFlowStoredAsID: a table saved with {"flow": "refunds"} reads, once saved, the id of the flow and no name; the flow it names pays.
+func TestTableNamesFlowStoredAsID(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		quickPoll(t)
+		pays := tapPays(t)
+		w := newAuthWorld(t, mk)
+		fid, _, table := w.setUpNamed(cbDef(cbWait, cbPay))
+		_, _, b := w.as(tableOwnerActor, "GET", "/decision_versions/"+table, "")
+		if !strings.Contains(b, `"`+fid+`"`) || strings.Contains(b, `"flow":`) || strings.Contains(b, `"refunds"`) {
+			t.Errorf("the saved version does not hold the id alone: %s", b)
+		}
+		if !w.paidBy(fid, pays) {
+			t.Errorf("the flow named by the table was not paid")
+		}
+	})
+}
+
+// TestRenamedFlowIsStillJudgedByID: the flow is renamed after the table was saved; the table holds its id, so the flow still pays.
+func TestRenamedFlowIsStillJudgedByID(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		quickPoll(t)
+		pays := tapPays(t)
+		w := newAuthWorld(t, mk)
+		fid, _, _ := w.setUpNamed(cbDef(cbWait, cbPay))
+		if code, _, b := w.as("ann:person", "PATCH", "/flows/"+fid, `{"name":"renamed"}`, "If-Match", w.etag("/flows/"+fid), "Content-Type", "application/merge-patch+json"); code != 200 {
+			t.Fatalf("rename: %d %s", code, b)
+		}
+		if !w.paidBy(fid, pays) {
+			t.Errorf("the renamed flow was not paid")
+		}
+	})
+}
+
+// TestRecreatedFlowInheritsNothing: the flow is deleted and another is made with its name; the table holds the id of the first, so the new one is
+// paid nothing: its account may not read the chargeback, so its trigger makes no run and nothing is sent.
+func TestRecreatedFlowInheritsNothing(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		quickPoll(t)
+		pays := tapPays(t)
+		w := newAuthWorld(t, mk)
+		fid := w.make("/flows", `{"name":"refunds"}`)
+		code, body := w.saveChargebackRows(namedChargebackRows)
+		if code != 201 {
+			t.Fatalf("a table that names the flow: %d %s", code, body)
+		}
+		if code, b := w.activateDraft(idOfBody(t, body)); code != 200 {
+			t.Fatalf("activate the table: %d %s", code, b)
+		}
+		if code, _, b := w.as("ann:person", "DELETE", "/flows/"+fid, "", "If-Match", w.etag("/flows/"+fid)); code != 200 && code != 204 {
+			t.Fatalf("delete the flow: %d %s", code, b)
+		}
+		again, vid := w.flow("refunds", cbDef(cbPay))
+		w.activateVersion(vid)
+		if again == fid {
+			t.Fatal("the flow was made again with the same id")
+		}
+		w.chargeback("bob:person", 150)
+		w.quiet() // the trigger of the new flow made no run: its account may not even read the chargeback (a 403 the engine logs)
+		if runs := w.runsOf(again, 0); len(runs) != 0 || pays.count() != 0 {
+			t.Errorf("the new flow of the name of the old one made %d runs and %d sends", len(runs), pays.count())
+		}
+	})
+}
+
+// TestUnreadableFlowIsUnknownFlow: a save by someone the rules of flow refuse a get is told "unknown_flow" of a flow that is there exactly as of
+// one that is not: the same code, the same pointer, the same words, and no id.
+func TestUnreadableFlowIsUnknownFlow(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		noOwnerGets := func(c *config) {
+			ts := []map[string]any{{"name": "allow-flow", "resource": "flow", "table": tableOf(`[` + allowRow + `,{"key":"no-owner-gets","when":{"all":[{"field":"$actor.id","eq":"` + tableOwner + `"},{"field":"$request.action","eq":"get"}]},"then":{"effect":"deny"}}]`)}}
+			b, _ := json.Marshal(ts)
+			WithSeed(b)(c)
+		}
+		w := worldOf(t, mk, []Interface{Chargeback{}, Remittance{}}, owned, withOpenFlowRules("flow_version", "flow_run", "flow_step", "flow_wait"), noOwnerGets, asTestActor)
+		fid := w.make("/flows", `{"name":"refunds"}`)
+		answer := func(name string) (int, string) {
+			code, body := w.saveChargebackRows(strings.ReplaceAll(namedChargebackRows, `"refunds"`, `"`+name+`"`))
+			return code, strings.ReplaceAll(body, name, "NAME")
+		}
+		codeThere, there := answer("refunds")
+		codeNone, none := answer("nowhere")
+		if codeThere != 422 || !strings.Contains(there, `unknown_flow at \"/rows/3/when/all/0/eq\"`) {
+			t.Errorf("a flow that is there: %d %s, want the 422 unknown_flow at the first name", codeThere, there)
+		}
+		if codeThere != codeNone || there != none || strings.Contains(there, fid) {
+			t.Errorf("a flow that is there: %d %s; one that is not: %d %s", codeThere, there, codeNone, none)
+		}
+	})
+}
+
+// TestActivationOfRefDraftAfterDelete: a draft saved with the name holds the id; the flow is deleted; the activation re-resolves nothing and
+// succeeds, and the id it holds is the id of a flow that is gone, so it grants nothing live.
+func TestActivationOfRefDraftAfterDelete(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newAuthWorld(t, mk)
+		fid := w.make("/flows", `{"name":"refunds"}`) // a flow with no version: a version in force is not deleted, and a flow it names is not either
+		code, body := w.saveChargebackRows(namedChargebackRows)
+		if code != 201 || !strings.Contains(body, `"`+fid+`"`) {
+			t.Fatalf("the draft: %d %s", code, body)
+		}
+		if code, _, b := w.as("ann:person", "DELETE", "/flows/"+fid, "", "If-Match", w.etag("/flows/"+fid)); code != 200 && code != 204 {
+			t.Fatalf("delete the flow: %d %s", code, b)
+		}
+		if code, b := w.activateDraft(idOfBody(t, body)); code != 200 {
+			t.Errorf("activate the draft of a flow that is gone: %d %s", code, b)
+		}
+	})
+}

@@ -116,6 +116,10 @@ effect is made once. A refused call is an incident, with the steps already done 
   whose write woke it, the approver, is in no request of the run. "Approved before it is paid" is a row of the operation that pays, reading
   the record; a row on `$actor.via` that stops an agent also stops a flow that agent started (`examples/refund`, scenarios 18 and 19).
   An operation removed from the app while a run waits makes the run an incident when it would send.
+- **A policy names a flow.** A table writes `{"flow": "<name>"}` in place of the flow's id on `$actor.id` and `$actor.via`; the save of the
+  version stores the id of the live flow of that name, when the saver may read it ([policy.md](policy.md), `$actor.id`). The name is
+  resolved once: renaming the flow moves nothing, and a flow deleted and made again under its name is another account the table does not
+  name. A flow's name never has the shape of an id. A seed table (`WithSeed`) writes the id.
 
 ## Schedules
 
