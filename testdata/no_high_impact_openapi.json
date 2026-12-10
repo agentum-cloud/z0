@@ -672,7 +672,7 @@
           },
           "table": {
             "$ref": "#/components/schemas/z0_decision_table",
-            "description": "The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI, and /catalogue.json?resource=decision_version); the words are in docs/policy.md.",
+            "description": "The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/policy.md.",
             "x-z0-kind": "json"
           },
           "updated_at": {
@@ -763,7 +763,7 @@
           },
           "table": {
             "$ref": "#/components/schemas/z0_decision_table",
-            "description": "The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI, and /catalogue.json?resource=decision_version); the words are in docs/policy.md.",
+            "description": "The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/policy.md.",
             "x-z0-kind": "json"
           },
           "updated_at": {
@@ -828,7 +828,7 @@
             "x-z0-strict": true
           },
           "table": {
-            "description": "The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI, and /catalogue.json?resource=decision_version); the words are in docs/policy.md. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
+            "description": "The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/policy.md. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
             "x-z0-kind": "json"
           },
           "warnings": {
@@ -896,7 +896,7 @@
           },
           "table": {
             "$ref": "#/components/schemas/z0_decision_table",
-            "description": "The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI, and /catalogue.json?resource=decision_version); the words are in docs/policy.md.",
+            "description": "The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/policy.md.",
             "x-z0-kind": "json"
           },
           "updated_at": {
@@ -2197,7 +2197,7 @@
           },
           "definition": {
             "$ref": "#/components/schemas/z0_flow_definition",
-            "description": "The flow as data: trigger, steps. Its JSON Schema is the entry z0_flow_definition of components/schemas (OpenAPI, and /catalogue.json?resource=flow_version); the words are in docs/flow.md.",
+            "description": "The flow as data: trigger, steps. Its JSON Schema is the entry z0_flow_definition of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/flow.md.",
             "x-z0-kind": "json"
           },
           "deleted_at": {
@@ -2289,7 +2289,7 @@
           },
           "definition": {
             "$ref": "#/components/schemas/z0_flow_definition",
-            "description": "The flow as data: trigger, steps. Its JSON Schema is the entry z0_flow_definition of components/schemas (OpenAPI, and /catalogue.json?resource=flow_version); the words are in docs/flow.md.",
+            "description": "The flow as data: trigger, steps. Its JSON Schema is the entry z0_flow_definition of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/flow.md.",
             "x-z0-kind": "json"
           },
           "deleted_at": {
@@ -2365,7 +2365,7 @@
             ]
           },
           "definition": {
-            "description": "The flow as data: trigger, steps. Its JSON Schema is the entry z0_flow_definition of components/schemas (OpenAPI, and /catalogue.json?resource=flow_version); the words are in docs/flow.md. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
+            "description": "The flow as data: trigger, steps. Its JSON Schema is the entry z0_flow_definition of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/flow.md. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
             "x-z0-kind": "json"
           },
           "flow_id": {
@@ -2430,7 +2430,7 @@
           },
           "definition": {
             "$ref": "#/components/schemas/z0_flow_definition",
-            "description": "The flow as data: trigger, steps. Its JSON Schema is the entry z0_flow_definition of components/schemas (OpenAPI, and /catalogue.json?resource=flow_version); the words are in docs/flow.md.",
+            "description": "The flow as data: trigger, steps. Its JSON Schema is the entry z0_flow_definition of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/flow.md.",
             "x-z0-kind": "json"
           },
           "deleted_at": {
@@ -3638,26 +3638,7 @@
                   "type": "string"
                 },
                 "then": {
-                  "properties": {
-                    "effect": {
-                      "enum": [
-                        "allow",
-                        "deny"
-                      ]
-                    },
-                    "fields": {
-                      "description": "on an allow row: the fields a patch may change",
-                      "items": {
-                        "maxLength": 63,
-                        "minLength": 1,
-                        "type": "string"
-                      },
-                      "maxItems": 64,
-                      "minItems": 1,
-                      "type": "array",
-                      "uniqueItems": true
-                    }
-                  },
+                  "description": "a value for each output by name. In a permission table it holds effect (allow or deny) and, on an allow row, optionally fields (the fields a patch may change); a value table's outputs may be named so too, so the save judges them.",
                   "type": "object"
                 },
                 "when": {

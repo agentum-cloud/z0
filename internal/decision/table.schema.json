@@ -43,10 +43,7 @@
             "when": {"$ref": "#/components/schemas/z0_condition"},
             "then": {
               "type": "object",
-              "properties": {
-                "effect": {"enum": ["allow", "deny"]},
-                "fields": {"type": "array", "minItems": 1, "maxItems": 64, "uniqueItems": true, "items": {"type": "string", "minLength": 1, "maxLength": 63}, "description": "on an allow row: the fields a patch may change"}
-              }
+              "description": "a value for each output by name. In a permission table it holds effect (allow or deny) and, on an allow row, optionally fields (the fields a patch may change); a value table's outputs may be named so too, so the save judges them."
             }
           }
         }

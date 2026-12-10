@@ -172,6 +172,7 @@ func TestTheGrammarsAcceptWhatTheCodeAccepts(t *testing.T) {
 	}
 	for _, c := range []string{
 		`{"hit":"FIRST","inputs":[{"name":"amount","type":"int"}],"outputs":[{"name":"tier","values":["a","b"]},{"name":"n","type":"int"}],"default":{"tier":"a","n":0},"rows":[{"key":"big","when":{"field":"amount","gt":100},"then":{"tier":"b","n":1}}]}`,
+		`{"hit":"FIRST","outputs":[{"name":"effect","type":"string"},{"name":"fields","type":"string"}],"default":{"effect":"low","fields":"x"},"rows":[{"key":"k","then":{"effect":"high","fields":"y"}}]}`,
 		permission + `"inputs":[{"name":"p","value":{"path":{"resource":"folder","key":"k","edge":"e","down":true,"from":{"ref":"$record.id"}}}},{"name":"s","value":{"sum":{"resource":"r","field":"f"}}},{"name":"t","value":{"+":[{"count":{"resource":"r"}},1]}}],"rows":[]}`,
 		`{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"rows":[{"key":"k","then":{"effect":"allow","fields":["a","b"]}}]}`,
 	} {
@@ -239,7 +240,6 @@ func TestTheGrammarsRefuseWhatTheCodeRefuses(t *testing.T) {
 		"a table with an unknown key": permission + `"rows":[],"extra":1}`,
 		"a table without rows":        permission[:len(permission)-1] + `}`,
 		"a row without a key":         permission + `"rows":[{"then":{"effect":"allow"}}]}`,
-		"an effect that is none":      permission + `"rows":[{"key":"k","then":{"effect":"maybe"}}]}`,
 	} {
 		if shape(g.table, doc) == nil {
 			t.Errorf("%s: the grammar accepts what the save refuses: %s", name, doc)
@@ -282,7 +282,7 @@ func refsOf(v any, out *[]string) {
 
 // TestACoreJSONFieldCarriesItsGrammar: the create operation of a flow version has the grammar as the schema of its definition (a $ref to
 // one entry of components/schemas), its _fields entry says where, a plain JSON field of an app keeps the generic description, and every
-// $ref of the OpenAPI document and of the catalogue resolves inside it.
+// $ref of the OpenAPI document resolves inside it (the rows of the catalogue stand alone: the next test).
 func TestACoreJSONFieldCarriesItsGrammar(t *testing.T) {
 	t.Parallel()
 	ops, err := Operations([]Interface{Sheet{}})
@@ -301,7 +301,7 @@ func TestACoreJSONFieldCarriesItsGrammar(t *testing.T) {
 		switch op.ID {
 		case "create_flow_version":
 			d := prop(op, "definition")
-			if d["$ref"] != "#/components/schemas/z0_flow_definition" || d["x-z0-kind"] != "json" {
+			if d["$ref"] != "#/$defs/z0_flow_definition" || d["x-z0-kind"] != "json" {
 				t.Errorf("the definition of a flow version: %v", d)
 			}
 			i := slices.IndexFunc(op.Fields, func(f FormField) bool { return f.Name == "definition" })
@@ -325,30 +325,84 @@ func TestACoreJSONFieldCarriesItsGrammar(t *testing.T) {
 		t.Errorf("a patch of a JSON field with a grammar has the generic schema, got %v", p)
 	}
 	do := jsonApp(t)
-	for _, doc := range []string{"/openapi.json", "/catalogue.json"} {
-		_, body := do("GET", doc, "")
-		var v struct {
-			Components struct{ Schemas map[string]any }
+	_, body := do("GET", "/openapi.json", "")
+	var v struct {
+		Components struct{ Schemas map[string]any }
+	}
+	if err := json.Unmarshal([]byte(body), &v); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"z0_flow_definition", "z0_decision_table", "z0_condition", "z0_value", "z0_input_value"} {
+		if v.Components.Schemas[name] == nil {
+			t.Errorf("/openapi.json has no entry %s", name)
 		}
-		if err := json.Unmarshal([]byte(body), &v); err != nil {
-			t.Fatalf("%s: %v", doc, err)
+	}
+	var all any
+	_ = json.Unmarshal([]byte(body), &all)
+	var refs []string
+	refsOf(all, &refs)
+	for _, r := range refs {
+		if name, ok := strings.CutPrefix(r, "#/components/schemas/"); !ok || v.Components.Schemas[name] == nil {
+			t.Errorf("/openapi.json: the reference %s dangles", r)
 		}
-		for _, name := range []string{"z0_flow_definition", "z0_decision_table", "z0_condition", "z0_value", "z0_input_value"} {
-			if v.Components.Schemas[name] == nil {
-				t.Errorf("%s has no entry %s", doc, name)
+	}
+	if _, body := do("GET", "/catalogue.json?view=compact", ""); strings.Contains(body, "$defs") || strings.Contains(body, "components") {
+		t.Errorf("the compact view carries the grammars: %.200s", body)
+	}
+}
+
+// TestARowThatCarriesAGrammarStandsAlone: every schema of every row, in Operations and in /catalogue.json, resolves with no document around
+// it (no #/components/ reference is left); the rows that take or answer a definition or a table hold the grammar entries under their own
+// $defs, and the schema of a definition refuses what the grammar refuses.
+func TestARowThatCarriesAGrammarStandsAlone(t *testing.T) {
+	t.Parallel()
+	ops, err := Operations([]Interface{Sheet{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	do := jsonApp(t)
+	_, body := do("GET", "/catalogue.json", "")
+	var cat struct{ Operations []Operation }
+	if err := json.Unmarshal([]byte(body), &cat); err != nil {
+		t.Fatal(err)
+	}
+	if len(cat.Operations) != len(ops) {
+		t.Fatalf("the catalogue has %d rows, Operations %d", len(cat.Operations), len(ops))
+	}
+	withDefs := map[string]bool{}
+	for _, op := range append(ops, cat.Operations...) {
+		for _, s := range []json.RawMessage{op.InputSchema, op.OutputSchema} {
+			if s == nil {
+				continue
 			}
-		}
-		var all any
-		_ = json.Unmarshal([]byte(body), &all)
-		var refs []string
-		refsOf(all, &refs)
-		for _, r := range refs {
-			if name, ok := strings.CutPrefix(r, "#/components/schemas/"); !ok || v.Components.Schemas[name] == nil {
-				t.Errorf("%s: the reference %s dangles", doc, r)
+			var sch jsonschema.Schema
+			if err := json.Unmarshal(s, &sch); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := sch.Resolve(nil); err != nil || strings.Contains(string(s), "#/components/") {
+				t.Errorf("%s: the schema does not stand alone: %v", op.ID, err)
+			}
+			if len(sch.Defs) > 0 {
+				withDefs[op.ID] = true
 			}
 		}
 	}
-	if _, body := do("GET", "/catalogue.json?view=compact", ""); strings.Contains(body, "components") {
-		t.Errorf("the compact view carries the grammars: %.200s", body)
+	for _, id := range []string{"create_flow_version", "update_flow_version", "create_decision_version", "update_decision_version", "batch"} {
+		if !withDefs[id] {
+			t.Errorf("%s: no grammar under $defs", id)
+		}
+	}
+	if withDefs["create_sheet"] {
+		t.Error("the row of a plain JSON field holds a grammar")
+	}
+	var create Operation
+	for _, op := range ops {
+		if op.ID == "create_flow_version" {
+			create = op
+		}
+	}
+	if validates(t, create.InputSchema, `{"flow_id":"6b3a55e0-3c4a-4c6e-9e0f-1d2c3b4a5f60","definition":{"steps":[{"stepId":"a","delay":"1h","extra":1}]}}`) ||
+		!validates(t, create.InputSchema, `{"flow_id":"6b3a55e0-3c4a-4c6e-9e0f-1d2c3b4a5f60","definition":{"steps":[{"stepId":"a","delay":"1h"}]}}`) {
+		t.Error("the row of a flow version does not judge the shape of a definition")
 	}
 }
