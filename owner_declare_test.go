@@ -410,7 +410,7 @@ func TestAnOldOwnerLosesManagementAtTheHandOver(t *testing.T) {
 		"create a flow":      func(tx Tx) error { _, err := tx.Create("flow", map[string]any{"name": "ann-flow"}); return err },
 	} {
 		// her own draft is one she may no longer read, so it is a record that is not there for her: the same answer as a person is given
-		if err := ownerAs(t, a, "ann", fn); !errors.Is(err, ErrForbidden) && !(name == "activate her draft" && errors.Is(err, ErrNotFound)) {
+		if err := ownerAs(t, a, "ann", fn); !errors.Is(err, ErrForbidden) && (name != "activate her draft" || !errors.Is(err, ErrNotFound)) {
 			t.Errorf("ann after the hand-over, %s: %v, want ErrForbidden", name, err)
 		}
 	}
