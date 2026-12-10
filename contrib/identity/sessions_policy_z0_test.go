@@ -125,6 +125,31 @@ func TestEndingTheOtherSessionsAsksThePolicyForABrowserSession(t *testing.T) {
 	}
 }
 
+// A table of `session` with no row that lets a delete (a deny for every delete) refuses DELETE {Prefix}/sessions only where a browser session is
+// live. With none, the other API logins are ended whatever the rows say: the question is about the cookie of the pages, not about a login.
+func TestAClosedSessionTableStillEndsTheOtherAPILoginsWhenNoBrowserSessionLives(t *testing.T) {
+	t.Parallel()
+	var say atomic.Bool
+	var kind atomic.Value
+	r := policyRig(t, &say, &kind)
+	r.user(t, "ann@example.com")
+	_, second := r.do2(t, "ann@example.com")
+	_, third := r.do2(t, "ann@example.com")
+	issue := `{"key":"issue","when":{"field":"$request.action","eq":"create"},"then":{"effect":"allow"}}`
+	denyDelete := `{"key":"no-end","when":{"field":"$request.action","eq":"delete"},"then":{"effect":"deny"}}`
+	r.setSession(t, issue, denyDelete)
+	c, out, _ := r.do(t, "DELETE", "/auth/sessions", third, "")
+	if c != 200 || out["ended"] != float64(2) {
+		t.Fatalf("a deny of every delete, no browser session live: %d %v, want 200 and the 2 other logins ended", c, out)
+	}
+	if c, _, _ := r.do(t, "GET", "/auth/sessions", second, ""); c != 401 {
+		t.Errorf("an API login left live after DELETE /sessions: %d", c)
+	}
+	if c, _, _ := r.do(t, "GET", "/auth/sessions", third, ""); c != 200 {
+		t.Errorf("the caller's own login after DELETE /sessions: %d", c)
+	}
+}
+
 // Who has connected applications is the rows of the policy, not the code: an agent's login reaches the rules at the routes of the applications, which
 // answer by the kind, and a client's token still never reaches them.
 func TestTheKindOfTheCallerOfTheAppsRoutesIsLeftToThePolicy(t *testing.T) {

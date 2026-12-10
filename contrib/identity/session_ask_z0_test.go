@@ -5,6 +5,7 @@ package identity_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -113,6 +114,22 @@ func TestSessionDenyRowRefusesLogin(t *testing.T) {
 	r.setSession(t, needsMFARow, issueRow)
 	r.sql(t, `DELETE FROM identity.attempt`)
 	r.call(t, "POST", "/auth/login", "", `{"email":"y@example.com","password":"a brand new password"}`, 503, "mfa_unavailable")
+}
+
+// A question that cannot be answered (the rows of session cannot be read: not a refusal, no "no" of the rows) is the 503 of every route that issues,
+// never a login and never a 403: nothing is issued, and the same login goes through once the rows answer.
+func TestSessionAskThatFailsIs503AndIssuesNothing(t *testing.T) {
+	t.Parallel()
+	r := newTokRig(t)
+	r.user(t, "ann@example.com")
+	r.sql(t, `DELETE FROM identity.attempt`)
+	before := r.tokens(t)
+	body := `{"email":"ann@example.com","password":"correct horse battery"}`
+	r.m.FailIssues(errors.New("the store is down"))
+	r.call(t, "POST", "/auth/login", "", body, 503, "unavailable")
+	if n := r.tokens(t); n != before {
+		t.Errorf("a login whose question failed left %d token rows, were %d", n, before)
+	}
 }
 
 // A user with a confirmed factor gets the second step first, under an allow-all table; the question is put after it and sees the joined amr.

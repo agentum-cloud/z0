@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -48,7 +49,10 @@ func TestAnOpenWriteTransactionStallsNothing(t *testing.T) {
 		if _, err := tx.Exec(ctx, `SELECT 1`); err != nil {
 			t.Fatal(err)
 		}
-		timer := time.AfterFunc(2*time.Second, func() { _ = tx.Rollback(ctx) })
+		// A wait for the open transaction would end only when the timer ends it, so the test asks whether the answers came while it was still
+		// open (never how fast: a loaded machine takes seconds for a login, 1.4 s was seen); the timer is long against any load.
+		var ended atomic.Bool
+		timer := time.AfterFunc(20*time.Second, func() { ended.Store(true); _ = tx.Rollback(ctx) })
 		start := time.Now()
 		if c, b, _ := r.do(t, "POST", "/auth/login", "", `{"email":"ann@example.com","password":"correct horse battery"}`, "X-Forwarded-For", fmt.Sprint(name)); c != 200 {
 			t.Errorf("%s: login %d %s", name, c, b)
@@ -59,8 +63,8 @@ func TestAnOpenWriteTransactionStallsNothing(t *testing.T) {
 			t.Errorf("%s: GET %d %s", name, c, b)
 		}
 		get := time.Since(start)
-		if login > time.Second || get > time.Second {
-			t.Errorf("%s: login took %v, GET %v, while a write transaction was open", name, login, get)
+		if ended.Load() {
+			t.Errorf("%s: login took %v, GET %v: they waited for the write transaction to end", name, login, get)
 		}
 		timer.Stop()
 		_ = tx.Rollback(ctx)
