@@ -422,7 +422,7 @@ func TestRecordsOnlyALoginKindIsDirect(t *testing.T) {
 	}
 }
 
-// The same over HTTP on both stores: a row on direct reads a person's login and API key as direct, and a principal with no token kind, the trigger's
+// The same over HTTP on PostgreSQL: a row on direct reads a person's login and API key as direct, and a principal with no token kind, the trigger's
 // pre-read and a run's call as not direct, by an allow row and by a deny row on not-direct.
 func TestRecordsOnlyALoginKindIsDirectOverHTTP(t *testing.T) {
 	for _, store := range stores() {

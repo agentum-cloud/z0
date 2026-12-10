@@ -49,7 +49,7 @@ func TestAnEventIsACloudEvent(t *testing.T) {
 	}
 }
 
-// TestADeliveredCreateAndMoveAreCloudEvents: the events a handler gets for a create and a move, on both stores.
+// TestADeliveredCreateAndMoveAreCloudEvents: the events a handler gets for a create and a move, on PostgreSQL.
 func TestADeliveredCreateAndMoveAreCloudEvents(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		s := &sink{}

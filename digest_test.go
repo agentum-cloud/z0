@@ -354,59 +354,51 @@ func (DigestHooked) Hook() Hook {
 
 // Go-must: no Hook ever reads a plaintext (it sees the field and the hint absent), and what it sets in them is overwritten by core.
 func TestNoHookReadsAPlaintext(t *testing.T) {
-	for _, backend := range []string{"postgres"} {
-		t.Run(backend, func(t *testing.T) {
-			u, store := appOver(t, digestActor, DigestHooked{})
-			vaultSeen.Lock()
-			vaultSeen.token, vaultSeen.hint = nil, nil
-			vaultSeen.Unlock()
-			c, body := send(t, "POST", u+"/digest_hookeds", `{"name":"a"}`, "", person...)
-			val, _ := decode(t, body)["token"].(string)
-			if c != 201 || !keyShape.MatchString(val) {
-				t.Fatalf("create: %d %s", c, body)
-			}
-			vaultSeen.Lock()
-			defer vaultSeen.Unlock()
-			if len(vaultSeen.token) != 1 || vaultSeen.token[0] != nil || vaultSeen.hint[0] != nil {
-				t.Errorf("the Hook saw token %v and hint %v, want both absent", vaultSeen.token, vaultSeen.hint)
-			}
-			if r := storedRows(t, store, "digest_hooked")[0]; r["token"] != model.DigestHex(val) || r["hint"] != val[:6] {
-				t.Errorf("stored %v / %v, want core's digest and hint of the generated value, not the Hook's", r["token"], r["hint"])
-			}
-		})
+	u, store := appOver(t, digestActor, DigestHooked{})
+	vaultSeen.Lock()
+	vaultSeen.token, vaultSeen.hint = nil, nil
+	vaultSeen.Unlock()
+	c, body := send(t, "POST", u+"/digest_hookeds", `{"name":"a"}`, "", person...)
+	val, _ := decode(t, body)["token"].(string)
+	if c != 201 || !keyShape.MatchString(val) {
+		t.Fatalf("create: %d %s", c, body)
+	}
+	vaultSeen.Lock()
+	defer vaultSeen.Unlock()
+	if len(vaultSeen.token) != 1 || vaultSeen.token[0] != nil || vaultSeen.hint[0] != nil {
+		t.Errorf("the Hook saw token %v and hint %v, want both absent", vaultSeen.token, vaultSeen.hint)
+	}
+	if r := storedRows(t, store, "digest_hooked")[0]; r["token"] != model.DigestHex(val) || r["hint"] != val[:6] {
+		t.Errorf("stored %v / %v, want core's digest and hint of the generated value, not the Hook's", r["token"], r["hint"])
 	}
 }
 
 // Go-must: the Hook of an activate is told Request.Move activate and holds no plaintext (the resource declares no move of that name).
 func TestTheHookSeesTheActivateMoveAndNoValue(t *testing.T) {
-	for _, backend := range []string{"postgres"} {
-		t.Run(backend, func(t *testing.T) {
-			u, store := appOver(t, digestActor, DigestHooked{})
-			vaultSeen.Lock()
-			vaultSeen.moves, vaultSeen.patchSeen = nil, nil
-			vaultSeen.Unlock()
-			c, body := send(t, "POST", u+"/digest_hookeds", `{"name":"a"}`, "", asHeader("agent", "bot", "")...)
-			id, _ := decode(t, body)["id"].(string)
-			if c != 201 || id == "" {
-				t.Fatalf("pending create: %d %s", c, body)
-			}
-			c, body = send(t, "POST", u+"/digest_hookeds/"+id+"/activate", "", "", append(person, "If-Match", `"1"`)...)
-			val, _ := decode(t, body)["token"].(string)
-			if c != 200 || !keyShape.MatchString(val) {
-				t.Fatalf("activate: %d %s", c, body)
-			}
-			vaultSeen.Lock()
-			defer vaultSeen.Unlock()
-			if len(vaultSeen.moves) != 1 || vaultSeen.moves[0] != "activate" {
-				t.Errorf("the Hook of the activate saw the moves %q, want [activate]", vaultSeen.moves)
-			}
-			if !reflect.DeepEqual(vaultSeen.patchSeen, []any{nil, nil}) {
-				t.Errorf("the Hook of the activate was given token and hint %v, want both absent", vaultSeen.patchSeen)
-			}
-			if r := storedRows(t, store, "digest_hooked")[0]; r["token"] != model.DigestHex(val) {
-				t.Errorf("stored %v, want the digest of the value shown", r["token"])
-			}
-		})
+	u, store := appOver(t, digestActor, DigestHooked{})
+	vaultSeen.Lock()
+	vaultSeen.moves, vaultSeen.patchSeen = nil, nil
+	vaultSeen.Unlock()
+	c, body := send(t, "POST", u+"/digest_hookeds", `{"name":"a"}`, "", asHeader("agent", "bot", "")...)
+	id, _ := decode(t, body)["id"].(string)
+	if c != 201 || id == "" {
+		t.Fatalf("pending create: %d %s", c, body)
+	}
+	c, body = send(t, "POST", u+"/digest_hookeds/"+id+"/activate", "", "", append(person, "If-Match", `"1"`)...)
+	val, _ := decode(t, body)["token"].(string)
+	if c != 200 || !keyShape.MatchString(val) {
+		t.Fatalf("activate: %d %s", c, body)
+	}
+	vaultSeen.Lock()
+	defer vaultSeen.Unlock()
+	if len(vaultSeen.moves) != 1 || vaultSeen.moves[0] != "activate" {
+		t.Errorf("the Hook of the activate saw the moves %q, want [activate]", vaultSeen.moves)
+	}
+	if !reflect.DeepEqual(vaultSeen.patchSeen, []any{nil, nil}) {
+		t.Errorf("the Hook of the activate was given token and hint %v, want both absent", vaultSeen.patchSeen)
+	}
+	if r := storedRows(t, store, "digest_hooked")[0]; r["token"] != model.DigestHex(val) {
+		t.Errorf("stored %v, want the digest of the value shown", r["token"])
 	}
 }
 
@@ -426,12 +418,8 @@ func (AnnsKey) Fields() []Field {
 
 func digestAppOf(t *testing.T, schemas []Interface, f func(t *testing.T, u string, store model.Store)) {
 	t.Helper()
-	for _, backend := range []string{"postgres"} {
-		t.Run(backend, func(t *testing.T) {
-			u, store := appOver(t, digestActor, schemas...)
-			f(t, u, store)
-		})
-	}
+	u, store := appOver(t, digestActor, schemas...)
+	f(t, u, store)
 }
 
 // Go-must: the rule is asked the move activate whether or not the resource declares it: a table that lets a
@@ -685,18 +673,13 @@ func (DigestNester) Hook() Hook {
 // holds no value of the inner, and no key is made.
 func TestANestedDigestCreateIsRefused(t *testing.T) {
 	t.Parallel()
-	for _, backend := range []string{"postgres"} {
-		t.Run(backend, func(t *testing.T) {
-			t.Parallel()
-			u, store := appOver(t, digestActor, Key{}, DigestNester{})
-			c, body := send(t, "POST", u+"/digest_nesters", `{"name":"outer"}`, "", person...)
-			if c < 400 || strings.Contains(body, `"token"`) {
-				t.Errorf("outer create: %d %s, want a refusal that holds no value", c, body)
-			}
-			if n := len(storedRows(t, store, "key")); n != 0 {
-				t.Errorf("%d keys made by a nested create, want none", n)
-			}
-		})
+	u, store := appOver(t, digestActor, Key{}, DigestNester{})
+	c, body := send(t, "POST", u+"/digest_nesters", `{"name":"outer"}`, "", person...)
+	if c < 400 || strings.Contains(body, `"token"`) {
+		t.Errorf("outer create: %d %s, want a refusal that holds no value", c, body)
+	}
+	if n := len(storedRows(t, store, "key")); n != 0 {
+		t.Errorf("%d keys made by a nested create, want none", n)
 	}
 }
 
@@ -754,41 +737,37 @@ func (NoteTarget) Hook() Hook {
 // activate asks for (another record of the same resource, or another resource) is judged by its own action, never as activate. The table of
 // NoteTarget refuses the action activate, so the activate itself fails if the nested patch of the note were judged as one.
 func TestAWriteNestedInAnActivateIsJudgedByItsOwnAction(t *testing.T) {
-	for _, backend := range []string{"postgres"} {
-		t.Run(backend, func(t *testing.T) {
-			u, store := appOver(t, digestActor, ActivateNester{}, NoteTarget{})
-			nest.Lock()
-			nest.moves = map[string][]string{} // a person's create asks the Hook of NoteTarget the activate too: the setup is told to it
-			nest.Unlock()
-			agent := asHeader("agent", "bot", "")
-			_, body := send(t, "POST", u+"/activate_nesters", `{"name":"mine"}`, "", agent...)
-			id, _ := decode(t, body)["id"].(string)
-			_, body = send(t, "POST", u+"/activate_nesters", `{"name":"other"}`, "", agent...)
-			sibling, _ := decode(t, body)["id"].(string)
-			_, body = send(t, "POST", u+"/note_targets", `{"name":"n"}`, "", person...)
-			note, _ := decode(t, body)["id"].(string)
-			if id == "" || sibling == "" || note == "" {
-				t.Fatalf("setup: ids %q %q %q", id, sibling, note)
-			}
-			nest.Lock()
-			nest.sibling, nest.note, nest.moves = sibling, note, map[string][]string{}
-			nest.Unlock()
-			c, body := send(t, "POST", u+"/activate_nesters/"+id+"/activate", "", "", append(person, "If-Match", `"1"`)...)
-			if val, _ := decode(t, body)["token"].(string); c != 200 || !keyShape.MatchString(val) {
-				t.Fatalf("activate: %d %s, want 200 and the value (the nested patch of the note is a patch, which its table allows)", c, body)
-			}
-			nest.Lock()
-			defer nest.Unlock()
-			if got := nest.moves["note_target"]; len(got) != 1 || got[0] != "" {
-				t.Errorf("the Hook of the nested note saw the moves %q, want [\"\"]", got)
-			}
-			if got := nest.moves["activate_nester"]; len(got) != 2 || got[0] != "activate" || got[1] != "" {
-				t.Errorf("the Hooks of the activate and the nested sibling saw the moves %q, want [activate \"\"]", got)
-			}
-			if r := storedRows(t, store, "note_target")[0]; r["name"] != "touched" {
-				t.Errorf("the nested patch of the note did not run: %v", r)
-			}
-		})
+	u, store := appOver(t, digestActor, ActivateNester{}, NoteTarget{})
+	nest.Lock()
+	nest.moves = map[string][]string{} // a person's create asks the Hook of NoteTarget the activate too: the setup is told to it
+	nest.Unlock()
+	agent := asHeader("agent", "bot", "")
+	_, body := send(t, "POST", u+"/activate_nesters", `{"name":"mine"}`, "", agent...)
+	id, _ := decode(t, body)["id"].(string)
+	_, body = send(t, "POST", u+"/activate_nesters", `{"name":"other"}`, "", agent...)
+	sibling, _ := decode(t, body)["id"].(string)
+	_, body = send(t, "POST", u+"/note_targets", `{"name":"n"}`, "", person...)
+	note, _ := decode(t, body)["id"].(string)
+	if id == "" || sibling == "" || note == "" {
+		t.Fatalf("setup: ids %q %q %q", id, sibling, note)
+	}
+	nest.Lock()
+	nest.sibling, nest.note, nest.moves = sibling, note, map[string][]string{}
+	nest.Unlock()
+	c, body := send(t, "POST", u+"/activate_nesters/"+id+"/activate", "", "", append(person, "If-Match", `"1"`)...)
+	if val, _ := decode(t, body)["token"].(string); c != 200 || !keyShape.MatchString(val) {
+		t.Fatalf("activate: %d %s, want 200 and the value (the nested patch of the note is a patch, which its table allows)", c, body)
+	}
+	nest.Lock()
+	defer nest.Unlock()
+	if got := nest.moves["note_target"]; len(got) != 1 || got[0] != "" {
+		t.Errorf("the Hook of the nested note saw the moves %q, want [\"\"]", got)
+	}
+	if got := nest.moves["activate_nester"]; len(got) != 2 || got[0] != "activate" || got[1] != "" {
+		t.Errorf("the Hooks of the activate and the nested sibling saw the moves %q, want [activate \"\"]", got)
+	}
+	if r := storedRows(t, store, "note_target")[0]; r["name"] != "touched" {
+		t.Errorf("the nested patch of the note did not run: %v", r)
 	}
 }
 

@@ -398,7 +398,7 @@ type Tome struct{ Schema }
 func (Tome) Fields() []Field { return []Field{String("text").MaxLen(500).Filter().Search()} }
 
 // TestPrefixWidestFold: 500 characters that the fold widens the most (U+FDFA gives 18 letters: 1,500 bytes become over 16,000) are
-// written, and found by a prefix, on both stores: the entry of the folded index stays within what PostgreSQL takes.
+// written, and found by a prefix, on PostgreSQL: the entry of the folded index stays within what PostgreSQL takes.
 func TestPrefixWidestFold(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		seed := `[{"name":"tomes","resource":"tome","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],` +

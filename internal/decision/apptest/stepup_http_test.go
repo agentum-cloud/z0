@@ -99,7 +99,7 @@ var (
 	fresh       = row("fresh", "allow", `{"field":"$request.auth_age","lte":300}`)
 )
 
-// 15.7 S18, the laws of Z0laws StepUp over HTTP on both stores, for a row on the request alone: challenge_iff_lift (a refusal the
+// 15.7 S18, the laws of Z0laws StepUp over HTTP on PostgreSQL, for a row on the request alone: challenge_iff_lift (a refusal the
 // stronger login lifts is the 401 that asks for it, one that nothing lifts the 403), challenge_lifts (the login asked is let in),
 // reask_pure (the challenged write stores nothing) and no_amr_no_challenge (a key, a client_credentials token, an undetermined row).
 func TestStepUpARowOnTheRequestChallengesListGetAndWrites(t *testing.T) {

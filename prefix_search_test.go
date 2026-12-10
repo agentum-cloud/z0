@@ -120,7 +120,7 @@ func TestPrefixExact(t *testing.T) {
 	})
 }
 
-// TestPrefixFoldIsOne: fold is a function of the text alone, the same on the value and on the prefix, in both stores; an app replaces it
+// TestPrefixFoldIsOne: fold is a function of the text alone, the same on the value and on the prefix; an app replaces it
 // with one option, and z0 holds no table of a language: the default leaves đ alone.
 func TestPrefixFoldIsOne(t *testing.T) {
 	for _, s := range []string{"Nguyễn", "NGUYỄN", "nguyễn", "Straße", "ﬁle", "Đức"} {

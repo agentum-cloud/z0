@@ -26,7 +26,7 @@ func viaVerify(ctx context.Context, tok string) (z0.Principal, error) {
 var viaTrial = TableJSON("", RowJSON("read", "allow", `{"field":"$request.action","in":["get","list"]}`),
 	RowJSON("not-through-the-owner", "deny", `{"field":"owner","in":{"ref":"$actor.via"}}`))
 
-// The goldens of via_trial, get and list, on both stores: ai's record is refused through ai and admitted directly or through another
+// The goldens of via_trial, get and list, on PostgreSQL: ai's record is refused through ai and admitted directly or through another
 // agent; a record with no owner is admitted directly (in [] is FALSE: [] is never bound as NULL) and refused through any agent (a NULL
 // owner in a non-empty list is NULL, not FALSE). A visitor has no actor and the row read does not name visitors: it reads nothing (S25).
 func TestViaInTheTrialRow(t *testing.T) {

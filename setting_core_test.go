@@ -93,7 +93,7 @@ func TestAnAppWithNoSettingsReadsWithTheDefaultTimeout(t *testing.T) {
 	}
 }
 
-// K of a path is a setting of core: not Live, high impact, bounded, and what both stores read in every walk.
+// K of a path is a setting of core: not Live, high impact, bounded, and what PostgreSQL reads in every walk.
 func TestThePathDepthIsASettingOfCore(t *testing.T) {
 	t.Parallel()
 	_, ts := postgresApp(t, []Interface{Tuned{}}, WithSettings(sMax))
