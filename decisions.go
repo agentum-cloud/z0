@@ -161,9 +161,18 @@ func (c *config) judged(rs []model.Resource) []model.Resource {
 	if c.flow != nil {
 		c.flow.ops = fl.NewOps(rs)
 	}
+	only := map[string]map[string]string{} // the Only entries of the handlers, by resource (handlerFault has checked them)
+	for _, m := range c.marks {
+		for _, n := range m.Only {
+			if only[n.Resource] == nil {
+				only[n.Resource] = map[string]string{}
+			}
+			only[n.Resource][string(n.Op)] = m.Name
+		}
+	}
 	out := fl.Hooks(j.Hooks(rs), allowed, readAsRun, flowWaitTimeout.Get)
 	for i := range out {
-		out[i].Policy = j.Rules(out[i].Name)
+		out[i].Policy, out[i].Only = j.Rules(out[i].Name), only[out[i].Name]
 	}
 	return out
 }

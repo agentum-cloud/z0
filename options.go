@@ -189,7 +189,7 @@ func WithoutMCP() Option { return func(c *config) { c.noMCP = true } }
 // authority. A Need of a Handler names a resource of the app and a write operation or the name of an action the resource declares.
 func WithHandler(h Handler) (Handler, Option) {
 	m := &handlerMark{h}
-	m.Needs = slices.Clone(h.Needs) // the mark's own: a later write to the returned handle's Needs changes nothing
+	m.Needs, m.Only = slices.Clone(h.Needs), slices.Clone(h.Only) // the mark's own: a later write to the returned handle's lists changes nothing
 	h.mark = m
 	return h, func(c *config) {
 		c.marks = append(c.marks, m)

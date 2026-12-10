@@ -1,0 +1,205 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package z0
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+
+	fl "github.com/agentum-cloud/z0/internal/flow"
+)
+
+// An Chore has a no-Enum action rebase and an Enum action close that a PATCH of its stage derives. The handler of the tests claims its
+// create, rebase and close with Only; every table is allow-all, so only Only refuses (Lean L4, only_write_by_handler, G15 to G17).
+type Chore struct{ Schema }
+
+func (Chore) Fields() []Field {
+	return []Field{String("body").MaxLen(20).Default(""), String("ref").MaxLen(20).Default(""), Enum("stage").Values("open", "closed").Default("open")}
+}
+func (Chore) Actions() []Action {
+	return []Action{Act("rebase").Input("ref"), Act("close").Sets("stage", "closed").From("open")}
+}
+
+// A ChoreNote's Hook writes a chore through its Writer: mode "create" makes one, mode "close" patches the stage of target to closed.
+type ChoreNote struct{ Schema }
+
+func (ChoreNote) Fields() []Field {
+	return []Field{String("mode").MaxLen(12).Default(""), String("target").MaxLen(40).Default("")}
+}
+func (ChoreNote) Hook() Hook {
+	return func(ctx context.Context, req Request, rec map[string]any) error {
+		if req.Op != OpCreate {
+			return nil
+		}
+		switch rec["mode"] {
+		case "create":
+			_, err := WriterFrom(ctx).Create("chore", map[string]any{"body": "inner"})
+			return err
+		case "close":
+			return WriterFrom(ctx).Patch("chore", rec["target"].(string), map[string]any{"stage": "closed"})
+		}
+		return nil
+	}
+}
+
+func init() {
+	rowsOf[reflect.TypeOf(Chore{})] = "[" + allowRow + "]"
+	rowsOf[reflect.TypeOf(ChoreNote{})] = "[" + allowRow + "]"
+}
+
+var choreOnly = []Need{{"chore", OpCreate}, {"chore", "rebase"}, {"chore", "close"}}
+
+// onlyWorld is an App of the chores and their notes with the handler h, which claims choreOnly, and every request of a client ann's.
+func onlyWorld(t *testing.T, only []Need, opts ...Option) (*flowWorld, Handler) {
+	t.Helper()
+	h, o := WithHandler(Handler{Name: "chores", Only: only})
+	return worldOf(t, postgresApp, []Interface{Chore{}, ChoreNote{}}, append([]Option{o, asAnnUnlessOwner}, opts...)...), h
+}
+
+// choreBy is a chore made by the authority a.
+func choreBy(t *testing.T, w *flowWorld, a Authority) map[string]any {
+	t.Helper()
+	var rec map[string]any
+	if err := Do(w.app.Context(t.Context()), a, func(tx Tx) (err error) { rec, err = tx.Create("chore", map[string]any{}); return err }); err != nil {
+		t.Fatalf("the handler's create: %v", err)
+	}
+	return rec
+}
+
+// A person's route to an Only action is 403 under the allow-all table.
+func TestAPersonsRouteToAnOnlyActionIsForbidden(t *testing.T) {
+	t.Parallel()
+	w, h := onlyWorld(t, choreOnly)
+	id := choreBy(t, w, AsHandler(h))["id"].(string)
+	if code, _, b := hdo(t, "POST", w.base+"/chores/"+id+"/rebase", `{"ref":"x"}`, "If-Match", `"1"`); code != 403 {
+		t.Errorf("ann's rebase: %d %s, want 403", code, b)
+	}
+	if code, _, b := hdo(t, "POST", w.base+"/chores", `{}`); code != 403 {
+		t.Errorf("ann's create: %d %s, want 403", code, b)
+	}
+}
+
+// z0.Do as a person makes neither an Only action nor an Only create.
+func TestAnAsDoCannotMakeAnOnlyWrite(t *testing.T) {
+	t.Parallel()
+	w, h := onlyWorld(t, choreOnly)
+	ctx := w.app.Context(t.Context())
+	id := choreBy(t, w, AsHandler(h))["id"].(string)
+	if err := Do(ctx, As(ann), func(tx Tx) error { _, err := tx.Action("chore", id, "rebase", map[string]any{"ref": "x"}); return err }); !errors.Is(err, ErrForbidden) {
+		t.Errorf("ann's Do of rebase: %v, want ErrForbidden", err)
+	}
+	if err := Do(ctx, As(ann), create("chore", map[string]any{})); !errors.Is(err, ErrForbidden) || rowsIn(t, w.pool, "chores") != 1 {
+		t.Errorf("ann's Do of a create: %v (%d chores), want ErrForbidden and the one chore", err, rowsIn(t, w.pool, "chores"))
+	}
+}
+
+// The handler makes its Only writes, as itself and for a person.
+func TestTheHandlersDoMakesItsOnlyWrites(t *testing.T) {
+	t.Parallel()
+	w, h := onlyWorld(t, choreOnly)
+	for _, a := range []Authority{AsHandler(h), AsHandlerFor(h, ann)} {
+		id := choreBy(t, w, a)["id"].(string)
+		if err := Do(w.app.Context(t.Context()), a, func(tx Tx) error { _, err := tx.Action("chore", id, "rebase", map[string]any{"ref": "x"}); return err }); err != nil {
+			t.Errorf("the handler's rebase: %v", err)
+		}
+	}
+}
+
+// A Hook of another resource, in a person's request, cannot create a chore through its Writer: the whole write is refused.
+// A flow step that creates one is refused too: the run is an incident.
+func TestAHookWriterAndAFlowStepCannotMakeAnOnlyCreate(t *testing.T) {
+	quickPoll(t)
+	w, _ := onlyWorld(t, choreOnly, owned, withOpenFlowRules())
+	if err := Do(w.app.Context(t.Context()), As(ann), create("chore_note", map[string]any{"mode": "create"})); !errors.Is(err, ErrForbidden) {
+		t.Errorf("ann's note whose Hook creates a chore: %v, want ErrForbidden", err)
+	}
+	if n, m := rowsIn(t, w.pool, "chores"), rowsIn(t, w.pool, "chore_notes"); n != 0 || m != 0 {
+		t.Errorf("%d chores and %d notes after the refusal, want none", n, m)
+	}
+	before := rowsIn(t, w.pool, "chores")
+	fid, vid := w.flow("chores", `{"trigger":{"type":"chore_note.create"},"steps":[{"stepId":"make","operationId":"create_chore","requestBody":{"body":"run"}}]}`)
+	w.activateVersion(vid)
+	w.make("/chore_notes", `{}`)
+	run := w.theRun(fid)
+	if got := w.ends(run); got != fl.RunIncident || rowsIn(t, w.pool, "chores") != before {
+		t.Errorf("the run that creates a chore: %s %v (%d chores, %d before), want an incident and none made", got, w.steps(run), rowsIn(t, w.pool, "chores"), before)
+	}
+}
+
+// A Hook's Writer has no action, but its PATCH of the stage derives close, an Only action: judged by its action, it is refused (L4's F2).
+func TestAHookWritersPatchThatDerivesAnOnlyActionIsRefused(t *testing.T) {
+	t.Parallel()
+	w, h := onlyWorld(t, choreOnly)
+	id := choreBy(t, w, AsHandler(h))["id"].(string)
+	err := Do(w.app.Context(t.Context()), As(ann), create("chore_note", map[string]any{"mode": "close", "target": id}))
+	var stage string
+	if qerr := w.pool.QueryRow(t.Context(), `SELECT stage FROM chores WHERE id = $1`, id).Scan(&stage); !errors.Is(err, ErrForbidden) || qerr != nil || stage != "open" {
+		t.Errorf("ann's note whose Hook closes the chore: %v, the stage %q (%v), want ErrForbidden and open", err, stage, qerr)
+	}
+}
+
+// Only on patch covers every action of the resource: a person's PATCH that derives close is 403 under the allow-all table (G15).
+func TestAnOnlyPatchCoversADerivedAction(t *testing.T) {
+	t.Parallel()
+	w, _ := onlyWorld(t, []Need{{"chore", OpPatch}})
+	_, m := w.call("POST", "/chores", `{}`)
+	id, _ := m["id"].(string)
+	if code, _, b := hdo(t, "PATCH", w.base+"/chores/"+id, `{"stage":"closed"}`, "If-Match", `"1"`, "Content-Type", "application/merge-patch+json"); id == "" || code != 403 {
+		t.Errorf("ann's PATCH that closes chore %q: %d %s, want 403", id, code, b)
+	}
+}
+
+// The world line of L4 (G17): inside the handler's own Do an app Hook's Writer keeps the mark, so it can make an Only create. That is the
+// app's own Go code running with the handler's authority, not a request's.
+func TestAnAppHookInsideTheHandlersDoKeepsTheMarkForAnOnlyCreate(t *testing.T) {
+	t.Parallel()
+	w, h := onlyWorld(t, choreOnly)
+	if err := Do(w.app.Context(t.Context()), AsHandler(h), create("chore_note", map[string]any{"mode": "create"})); err != nil || rowsIn(t, w.pool, "chores") != 1 {
+		t.Errorf("the handler's note whose Hook creates a chore: %v (%d chores), want nil and one", err, rowsIn(t, w.pool, "chores"))
+	}
+}
+
+// An Only action is no control a person is offered, and z0.Allowed answers no for it.
+func TestAnOnlyActionIsNoControlAndAllowedSaysNo(t *testing.T) {
+	t.Parallel()
+	w, h := onlyWorld(t, choreOnly)
+	rec := choreBy(t, w, AsHandler(h))
+	id := rec["id"].(string)
+	if code, _, b := hdo(t, "GET", w.base+"/chores/"+id, "", "Accept", "application/vnd.z0+json"); code != 200 || !strings.Contains(b, `"_controls"`) || strings.Contains(b, `"rebase"`) || strings.Contains(b, `"close"`) {
+		t.Errorf("ann's GET: %d %s, want 200 with no rebase or close control", code, b)
+	}
+	err := Allowed(w.app.Context(t.Context()), Request{Resource: "chore", Op: OpPatch, Action: "rebase", Old: rec, New: rec}, ann)
+	if !errors.Is(err, ErrForbidden) {
+		t.Errorf("Allowed of ann's rebase: %v, want ErrForbidden", err)
+	}
+}
+
+// New refuses an Only of no resource, of a name that is no write operation and no action, an entry claimed by two handlers, and an
+// action of a resource whose patch another handler claims.
+func TestWithHandlerRefusesABadOnly(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		a, b []Need
+		want string
+	}{
+		"no resource":     {[]Need{{"nope", OpCreate}}, nil, "no resource of the app"},
+		"no action":       {[]Need{{"chore", "nope"}}, nil, "neither a write operation nor an action"},
+		"two owners":      {[]Need{{"chore", "rebase"}}, []Need{{"chore", "rebase"}}, "one entry has one owner"},
+		"under the patch": {[]Need{{"chore", OpPatch}}, []Need{{"chore", "close"}}, "covers every action"},
+		"good":            {[]Need{{"chore", OpPatch}, {"chore", "close"}}, []Need{{"chore", OpCreate}}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, a := WithHandler(Handler{Name: "one", Only: c.a})
+			_, b := WithHandler(Handler{Name: "two", Only: c.b})
+			_, err := pgNew(t, []Interface{Chore{}}, a, b)
+			if (err == nil) != (c.want == "") || err != nil && !strings.Contains(err.Error(), c.want) {
+				t.Errorf("New: %v, want %q", err, c.want)
+			}
+		})
+	}
+}

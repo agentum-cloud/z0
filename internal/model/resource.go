@@ -34,6 +34,9 @@ type Resource struct {
 	// Policy is the rule of the resource, nil when it has none: a resource with no rule is closed. Peers is every resource of the app by name, for a rule that reads
 	// another and for the check of a reference (filled by Link; a peer's own Peers is nil).
 	Policy Rule
+	// Only maps a write operation or an action name of the resource to the one handler whose marked requests alone may make it (z0.Handler.Only,
+	// filled by the assembly): the engine refuses any other request for it before the rule is asked. nil when no handler claims one.
+	Only map[string]string
 	// HighImpact is the operations of the resource declared high impact besides its moves: only OpDelete in v0.4.0. It sets the
 	// Effect of that row (Catalogue); nothing else reads it.
 	HighImpact []Op

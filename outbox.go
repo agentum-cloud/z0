@@ -90,6 +90,12 @@ type Handler struct {
 	// Name: the start of the app refuses to run, naming it, when the table in force of the resource has none that admits Op (Experimental).
 	// They need PostgreSQL: the check runs a [Do].
 	Needs []Need
+	// Only are the writes this handler alone makes: a request for one that does not carry this handler's mark ([AsHandler], [AsHandlerFor], a
+	// Hook's write inside their Do, the handler's write-back) is refused with [ErrForbidden] before any row is asked, so no row and no
+	// activation can open it (Experimental). An entry names a resource of the app and a write operation or an action of it; one entry has
+	// one owner. Every action is a patch to the engine, so {Resource, OpPatch} covers each action of the resource too, and it may not be
+	// claimed by one handler while another claims an action of the resource. List the entry in Needs as well, for the start check of its row.
+	Only []Need
 
 	mark *handlerMark // the registration, set in the Handler [WithHandler] returns: what AsHandler accepts
 }
@@ -116,6 +122,36 @@ var handlerName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,39}$`)
 func (c config) handlerFault(rs []model.Resource) error {
 	seen := map[string]bool{}
 	var errs []error
+	isWrite := func(op Op) bool { return slices.Contains([]Op{OpCreate, OpUpdate, OpPatch, OpDelete, OpRestore}, op) }
+	// write checks that n names a resource of the app and a write operation or an action of it
+	write := func(h, member string, n Need) {
+		i := slices.IndexFunc(rs, func(r model.Resource) bool { return r.Name == n.Resource })
+		switch {
+		case i < 0:
+			errs = append(errs, fmt.Errorf("WithHandler %q: the %s names %q, which is no resource of the app", h, member, n.Resource))
+		case !isWrite(n.Op):
+			if _, ok := rs[i].MoveByName(string(n.Op)); !ok {
+				errs = append(errs, fmt.Errorf("WithHandler %q: the %s of %q names %q, which is neither a write operation nor an action of the resource", h, member, n.Resource, n.Op))
+			}
+		}
+	}
+	owner := map[Need]string{} // the handler of each Only entry
+	for _, h := range c.marks {
+		for _, n := range h.Only {
+			write(h.Name, "Only", n)
+			if o, ok := owner[n]; ok && o != h.Name {
+				errs = append(errs, fmt.Errorf("WithHandler %q: the Only %s of %q is %q's already: one entry has one owner", h.Name, n.Op, n.Resource, o))
+			}
+			owner[n] = h.Name
+		}
+	}
+	for _, h := range c.marks { // every action is a patch to the engine: the owner of {res, patch} would refuse any other owner of an action of res
+		for _, n := range h.Only {
+			if o, ok := owner[Need{n.Resource, OpPatch}]; ok && !isWrite(n.Op) && o != h.Name {
+				errs = append(errs, fmt.Errorf("WithHandler %q: the Only action %s of %q is under the Only patch of %q, which covers every action of the resource", h.Name, n.Op, n.Resource, o))
+			}
+		}
+	}
 	for i, h := range c.marks {
 		switch {
 		case h.Name == "":
@@ -137,15 +173,7 @@ func (c config) handlerFault(rs []model.Resource) error {
 		}
 		seen[h.Name] = true
 		for _, n := range h.Needs {
-			i := slices.IndexFunc(rs, func(r model.Resource) bool { return r.Name == n.Resource })
-			switch {
-			case i < 0:
-				errs = append(errs, fmt.Errorf("WithHandler %q: the Need names %q, which is no resource of the app", h.Name, n.Resource))
-			case !slices.Contains([]Op{OpCreate, OpUpdate, OpPatch, OpDelete, OpRestore}, n.Op):
-				if _, ok := rs[i].MoveByName(string(n.Op)); !ok {
-					errs = append(errs, fmt.Errorf("WithHandler %q: the Need of %q names %q, which is neither a write operation nor an action of the resource", h.Name, n.Resource, n.Op))
-				}
-			}
+			write(h.Name, "Need", n)
 		}
 	}
 	return errors.Join(errs...)

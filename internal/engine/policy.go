@@ -176,6 +176,12 @@ func checkToken(ctx context.Context, r model.Resource, req model.Request, fs []m
 
 // ruleScope is scopeWith without the check of the token: what the rule of r allows. It keeps the field mask of the decision in rd.mask.
 func ruleScope(ctx context.Context, rd *reader, r model.Resource, req model.Request) ([]model.Where, error) {
+	// a handler-only write (r.Only), before any row: its op and its action, named or derived, are both asked, so neither key hides the other
+	for _, k := range [...]string{string(req.Op), req.Action} {
+		if h, ok := r.Only[k]; ok && h != req.Handler {
+			return nil, &model.Refusal{Resource: r.Name}
+		}
+	}
 	if r.Policy == nil { // z0 gives the engine no resource without a rule (the assembly closes them): this is the engine's own test fixtures
 		return nil, nil
 	}
