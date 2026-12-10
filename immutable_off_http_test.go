@@ -30,6 +30,41 @@ func (Frozen) Hook() Hook {
 
 func init() { rowsOf[reflect.TypeOf(Frozen{})] = "[" + allowRow + "]" }
 
+// An Approver is a resource whose Hook, on a create, asks the Writer to patch a record of core's decision_approval (Immutable: a withdrawn
+// or live approval is never changed).
+type Approver struct{ Schema }
+
+func (Approver) Fields() []Field { return []Field{String("memo").MaxLen(20).Default("")} }
+func (Approver) Hook() Hook {
+	return func(ctx context.Context, req Request, rec map[string]any) error {
+		if req.Op == OpCreate {
+			return WriterFrom(ctx).Patch("decision_approval", "9b2f1c3e-0d4a-4f5e-8a6b-7c8d9e0f1a2b", map[string]any{"reason": "x"})
+		}
+		return nil
+	}
+}
+
+func init() { rowsOf[reflect.TypeOf(Approver{})] = "[" + allowRow + "]" }
+
+// 18.27a F5: a Hook's Writer.Patch of a decision_approval fails, whatever the record: the guard of an Immutable resource comes first.
+func TestAHooksWriterCannotPatchADecisionApproval(t *testing.T) {
+	url := scratch(t)
+	schemas := []Interface{Approver{}}
+	exec(t, url, seededDDL(t, schemas))
+	a, err := newEnv(envOf("DATABASE_URL", url), schemas, allowAllSeed(schemas)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { a.Close() })
+	err = Do(a.carry(t.Context()), As(ann), func(tx Tx) error {
+		_, err := tx.Create("approver", map[string]any{"memo": "x"})
+		return err
+	})
+	if err == nil || !strings.Contains(err.Error(), "Immutable") {
+		t.Errorf("a Hook that patches a decision_approval: the Do answered %v, want an error that says Immutable", err)
+	}
+}
+
 // 18.27a G1: Resource.Immutable holds off HTTP: a Do and a Hook's Writer cannot update, patch, restore or move a record of it either
 // (a Go error, no wire code); a delete still passes; the HTTP answers are what they were.
 func TestAnImmutableResourceHoldsInADoAndInAHooksWriter(t *testing.T) {

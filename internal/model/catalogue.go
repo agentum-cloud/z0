@@ -184,9 +184,12 @@ func (op Operation) Key(r Resource) string { return r.Name + "." + op.Name }
 // Catalogue lists the operations of r, in a fixed order: the table, then the moves.
 func Catalogue(r Resource) []Operation {
 	rows := table(r)
-	moves := r.Moves
-	if _, digest := r.DigestField(); digest && !slices.ContainsFunc(moves, func(m Move) bool { return m.Name == ActivateMove }) {
-		moves = append(slices.Clone(moves), Move{Name: ActivateMove}) // the core move of a Digest resource: it makes the value of a pending record
+	var moves []Move // an action and the activate are patches: an Immutable resource has none (Changes)
+	if r.Changes(OpPatch) {
+		moves = r.Moves
+		if _, digest := r.DigestField(); digest && !slices.ContainsFunc(moves, func(m Move) bool { return m.Name == ActivateMove }) {
+			moves = append(slices.Clone(moves), Move{Name: ActivateMove}) // the core move of a Digest resource: it makes the value of a pending record
+		}
 	}
 	for _, m := range moves {
 		rows = append(rows, moveRow(r, m))
@@ -306,12 +309,10 @@ func table(r Resource) []Operation {
 			Outcomes: []Outcome{{400, TextBadHeader, Always, "invalid_header"}, notFound, {409, TextClash, IfUnique, "unique_conflict"}},
 		}),
 	}
-	if r.Immutable { // list, create, get and delete: a record never changes and a deleted one never comes back
-		del := rows[5]
-		del.Summary = "hide the record for good"
-		return []Operation{rows[0], rows[1], rows[2], del}
+	if !r.Changes(OpRestore) { // an Immutable resource: list, create, get and delete; a deleted record never comes back
+		rows[5].Summary = "hide the record for good"
 	}
-	return rows
+	return slices.DeleteFunc(rows, func(o Operation) bool { return !r.Changes(o.Op) })
 }
 
 // BatchOperation is the one write that belongs to no resource: POST /batch, with every resource's operations in its body. rs are the

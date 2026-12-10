@@ -261,22 +261,22 @@ func (Wrong) Actions() []Action { return wrongMoves }
 
 func TestBadMovesAreRefusedAtStart(t *testing.T) {
 	for want, ms := range map[string][]Action{
-		"the name is one of the operations":  {Act("patch").Sets("s", "b").From("a")},
-		"the name is used by another action": {Act("proceed").Sets("s", "b").From("a"), Act("proceed").Sets("s", "a").From("b")},
-		"is also the edge of another action": {Act("x").Sets("s", "b").From("a"), Act("y").Sets("s", "b").From("a")},
-		"an action that goes nowhere":        {Act("x").Sets("s", "a").From("a")},
-		"is not a value of the Enum":         {Act("x").Sets("s", "zzz").From("a")},
-		"is no Enum field":                   {Act("x").Sets("n", "b").From("a")},
-		"needs From":                         {Act("x").Sets("s", "b")},
-		"is the field the action changes":    {Act("x").Sets("s", "b").From("a").Input("s")},
-		"Sets takes at most one value":       {Act("x").Sets("s", "a", "b").From("a")},
-		"is Immutable, Generated or HookSet": {Act("x").Sets("fixed", "b").From("a")},
-		"Input \"gen\" cannot be written":    {Act("x").Sets("s", "b").From("a").Input("gen")},
-		"is no field of the resource":        {Act("x").Sets("s", "b").From("a").Input("nope")},
-		"From \"zzz\" is not a value":        {Act("x").Sets("s", "b").From("zzz")},
-		"is the field of another action":     {Act("x").Sets("s", "b").From("a").Input("t"), Act("y").Sets("t", "b").From("a")},
-		"the name must match":                {Act("Bad Name").Sets("s", "b").From("a")},
-		"has another action with no To":      {Act("x").Sets("s"), Act("y").Sets("s")},
+		"the name is one of the operations":                    {Act("patch").Sets("s", "b").From("a")},
+		"the name is used by another action":                   {Act("proceed").Sets("s", "b").From("a"), Act("proceed").Sets("s", "a").From("b")},
+		"is also the edge of another action":                   {Act("x").Sets("s", "b").From("a"), Act("y").Sets("s", "b").From("a")},
+		"an action that goes nowhere":                          {Act("x").Sets("s", "a").From("a")},
+		"is not a value of the Enum":                           {Act("x").Sets("s", "zzz").From("a")},
+		"is no Enum field":                                     {Act("x").Sets("n", "b").From("a")},
+		"needs From":                                           {Act("x").Sets("s", "b")},
+		"is the field the action changes":                      {Act("x").Sets("s", "b").From("a").Input("s")},
+		"Sets takes at most one value":                         {Act("x").Sets("s", "a", "b").From("a")},
+		"is Immutable, Generated, HookSet, a Digest or a hint": {Act("x").Sets("fixed", "b").From("a")},
+		"Input \"gen\" cannot be written":                      {Act("x").Sets("s", "b").From("a").Input("gen")},
+		"is no field of the resource":                          {Act("x").Sets("s", "b").From("a").Input("nope")},
+		"From \"zzz\" is not a value":                          {Act("x").Sets("s", "b").From("zzz")},
+		"is the field of another action":                       {Act("x").Sets("s", "b").From("a").Input("t"), Act("y").Sets("t", "b").From("a")},
+		"the name must match":                                  {Act("Bad Name").Sets("s", "b").From("a")},
+		"has another action with no To":                        {Act("x").Sets("s"), Act("y").Sets("s")},
 	} {
 		wrongMoves = ms
 		_, err := pgNew(t, []Interface{Wrong{}}, allowAllSeed([]Interface{Wrong{}})...)
@@ -316,8 +316,8 @@ var hookSetMoves []Action // not wrongMoves: that one is read by the tests that 
 // 18.27a G2: an action whose Input or whose field is a HookSet field can never run (every route answers 400 generated): New refuses it.
 func TestAnActionOfAHookSetFieldIsRefusedAtStart(t *testing.T) {
 	for want, ms := range map[string][]Action{
-		"Input \"hx\" cannot be written":     {Act("x").Sets("s", "b").From("a").Input("hx")},
-		"is Immutable, Generated or HookSet": {Act("x").Sets("hs", "b").From("a")},
+		"Input \"hx\" cannot be written":                       {Act("x").Sets("s", "b").From("a").Input("hx")},
+		"is Immutable, Generated, HookSet, a Digest or a hint": {Act("x").Sets("hs", "b").From("a")},
 	} {
 		hookSetMoves = ms
 		_, err := pgNew(t, []Interface{WrongHookSet{}}, allowAllSeed([]Interface{WrongHookSet{}})...)

@@ -165,6 +165,32 @@ CREATE INDEX "decision_approvals_updated_at_id_idx" ON "decision_approvals" ("up
 
 CREATE INDEX "decision_approvals_decision_version_id_created_at_id_idx" ON "decision_approvals" ("decision_version_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
+CREATE TABLE "setting_approvals" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "record_version" bigint NOT NULL,
+  "reason" text NULL,
+  "setting_id" uuid NOT NULL,
+  PRIMARY KEY ("id"),
+  CONSTRAINT "setting_approvals_setting_id_fkey" FOREIGN KEY ("setting_id") REFERENCES "settings" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
+);
+
+CREATE UNIQUE INDEX "setting_approvals_setting_id_record_version_created_by_idx" ON "setting_approvals" ("setting_id", "record_version", "created_by") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "setting_approvals_created_at_id_idx" ON "setting_approvals" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "setting_approvals_updated_at_id_idx" ON "setting_approvals" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "setting_approvals_setting_id_created_at_id_idx" ON "setting_approvals" ("setting_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
 CREATE TABLE "flows" (
   "id" uuid NOT NULL,
   "version" bigint NOT NULL,

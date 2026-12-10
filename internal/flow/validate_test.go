@@ -86,9 +86,9 @@ func TestOutputOfATable(t *testing.T) {
 	}
 }
 
-// TestStepWritesWhatTheRunRefuses (18.27a G4): a step that names a field no body writes (Generated, HookSet, the hint of a Digest), or an
-// Immutable one on an update or a patch, is refused when the version is saved, with the code the run would answer; an Immutable field on a
-// create is fine.
+// TestStepWritesWhatTheRunRefuses (18.27a G4, F2, F6): a step is refused when the version is saved for what the run refuses for every value: a
+// Digest field or its hint in any step, a Generated or HookSet field in a create; the code is the one the run answers. What depends on the
+// value stays with the run: an update or a patch may name a Generated, HookSet or Immutable field (a PUT must repeat a required Immutable one).
 func TestStepWritesWhatTheRunRefuses(t *testing.T) {
 	c := newCatalogue([]model.Resource{{Name: "other", Plural: "others", Fields: []model.Field{{Name: "name", Type: model.String}}}, {Name: "item", Plural: "items", Fields: []model.Field{
 		{Name: "name", Type: model.String},
@@ -96,14 +96,17 @@ func TestStepWritesWhatTheRunRefuses(t *testing.T) {
 		{Name: "gen", Type: model.String, Optional: true, Generated: true},
 		{Name: "hs", Type: model.String, Optional: true, HookSet: true},
 		{Name: "hint", Type: model.String, Optional: true, Hint: "tok", MaxLength: 4},
+		{Name: "tok", Type: model.String, Optional: true, Digest: true, MaxLength: 64},
 	}}}, nil)
 	for name, c2 := range map[string]struct{ op, body, code, field string }{
 		"generated on create": {"create_item", `{"name":"a","code":"c","gen":"x"}`, "generated", "gen"},
 		"hookset on create":   {"create_item", `{"name":"a","code":"c","hs":"x"}`, "generated", "hs"},
 		"hint on create":      {"create_item", `{"name":"a","code":"c","hint":"x"}`, "generated", "hint"},
-		"hookset on patch":    {"patch_item", `{"hs":"x"}`, "generated", "hs"},
-		"immutable on patch":  {"patch_item", `{"code":"c"}`, "immutable", "code"},
-		"immutable on update": {"update_item", `{"name":"a","code":"c"}`, "immutable", "code"},
+		"digest on patch":     {"patch_item", `{"tok":"x"}`, "generated", "tok"},
+		"hint on update":      {"update_item", `{"name":"a","code":"c","hint":"x"}`, "generated", "hint"},
+		"hookset on patch":    {"patch_item", `{"hs":"x"}`, "", ""},               // the run compares it with the stored value
+		"immutable on patch":  {"patch_item", `{"code":"c"}`, "", ""},             // so does it for an Immutable field
+		"immutable on update": {"update_item", `{"name":"a","code":"c"}`, "", ""}, // a PUT must repeat a required Immutable field
 		"immutable on create": {"create_item", `{"name":"a","code":"c"}`, "", ""},
 		"a plain patch":       {"patch_item", `{"name":"b"}`, "", ""},
 	} {

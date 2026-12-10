@@ -63,10 +63,18 @@ type Resource struct {
 	// permission tables (its vocabulary) see it. With no table in force it is closed, as any resource.
 	Unstored bool
 	// Immutable says a record of the resource is never changed once created: it may be deleted, but the catalogue has no update,
-	// patch or restore row, so no route (a request answers 405), no OpenAPI path, no control and no /mcp reach for them.
+	// patch or restore row, so no route (a request answers 405), no OpenAPI path, no control and no /mcp reach for them, and the engine
+	// refuses them as well for a Do and a Hook's Writer (see Changes). It declares no action and no Digest field.
 	Immutable bool
 
 	vocab *vocab // set by Link: see Vocabulary
+}
+
+// Changes says a write of kind op may change a record of r once it is created. An Immutable resource is created and deleted, never
+// changed: for it an update, a patch, a restore, an action (a patch) and the activate of a Digest field are no row of the catalogue (Catalogue)
+// and no write of the engine (finish); New refuses a declaration that could not run (check). This is the one place of that rule.
+func (r Resource) Changes(op Op) bool {
+	return !r.Immutable || op != OpUpdate && op != OpPatch && op != OpRestore
 }
 
 // Unique is one unique tuple of a resource: Names are its members (see Resource.Uniques). Field limits it to the records where that
@@ -282,6 +290,9 @@ func (r Resource) check() (ps []*Problem) {
 	}
 	ps = append(ps, r.checkUniques()...)
 	ps = append(ps, r.checkMoves()...)
+	if _, digest := r.DigestField(); r.Immutable && (len(r.Moves) > 0 || digest) { // the one write of either is a patch, which Changes refuses
+		ps = append(ps, bad(r.Name, "", "resource %q is Immutable: a record of it is created and deleted, never changed, so it can declare no action and no Digest field (their one write is a patch)", r.Name))
+	}
 	// the filter parameters are made from sound fields only
 	params := map[string]bool{}
 	for _, lp := range ListParams {

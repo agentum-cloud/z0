@@ -191,7 +191,7 @@ func (r Resource) checkMoves() (ps []*Problem) {
 			continue
 		}
 		if f.Immutable || f.Given() {
-			fault("%q is Immutable, Generated or HookSet: no body changes it after the create", m.Field)
+			fault("%q is Immutable, Generated, HookSet, a Digest or a hint: no body changes it after the create", m.Field)
 			continue
 		}
 		if digest && m.Name == ActivateMove {

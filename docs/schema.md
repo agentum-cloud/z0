@@ -375,7 +375,10 @@ may be deleted, never updated, patched or restored. The catalogue has no update,
 route (a PUT or PATCH of a record answers 405, its restore path does not exist), no OpenAPI path, no control, no batch operation and
 no `/mcp` tool. Core's `decision_approval` and contrib/settings' `setting_approval` declare it: an approval is withdrawn by its delete
 and never comes back. The same holds off HTTP: `z0.Do` (`Tx.Update`, `Tx.Patch`, `Tx.Restore`, `Tx.Action`) and the Writer of a Hook
-refuse every write of such a record but a create and a delete, with a Go error (an `engine` refusal that says the resource is Immutable) and no wire code.
+refuse every write of such a record but a create and a delete, with a Go error (an `engine` refusal that says the resource is Immutable) and no wire code of its own. So a write
+over HTTP whose Hook's Writer updates, patches or restores such a record fails too: the request answers 422 `hook_refused` with that message
+(it answered 200 before; this is intended). The rule is one predicate, `Resource.Changes(op)`, which the catalogue and the engine both read; `New` refuses an
+Immutable resource that declares an action or a `Digest` field, since the one write of either is a patch and could never run.
 
 How to declare and use relations, with runnable examples (reading across, `expand`, a parent with its children, tenancy): [relations.md](relations.md).
 
