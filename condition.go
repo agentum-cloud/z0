@@ -144,8 +144,8 @@ func (c Condition) Bind(env Env) (Filter, error) {
 	return c.n.Bind(e)
 }
 
-// Match says whether rec, a record of the schema s in the Record form, satisfies f: the engine's own check, the one the memory store
-// lists with. The Record form is what a stored record holds: a string for text, a decimal, an instant, a date, an id and an enum, a
+// Match says whether rec, a record of the schema s in the Record form, satisfies f: the engine's own check, the one a write judges
+// a record with in Go. The Record form is what a stored record holds: a string for text, a decimal, an instant, a date, an id and an enum, a
 // json.Number for an Int, a bool; a value of any other shape (a float64, an int, a time.Time, a list) is an error that names the field,
 // never a panic. A [Filter] that reads an aggregate needs a transaction and is refused.
 func Match(s Interface, f Filter, rec map[string]any) (bool, error) {
