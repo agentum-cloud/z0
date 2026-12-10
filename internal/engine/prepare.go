@@ -196,7 +196,7 @@ func PrepareReplace(r model.Resource, rec model.Record) error {
 		}
 	}
 	err := prepare(r, rec, false, func(f model.Field) bool {
-		_, sent := rec[f.Name]
+		_, sent := rec[f.Name] // prepare calls skip after it has put the Defaults into rec, so sent is always true for a field that has a Default
 		return (f.Secret || f.HookSet) && !sent || serverSet(f)
 	})
 	for name, sent := range empty {

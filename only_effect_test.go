@@ -30,6 +30,16 @@ func (Whim) Actions() []Action {
 	return []Action{Act("reset").Sets("phase", "new").From("done"), Act("finish").Sets("phase", "done").From("new")}
 }
 
+// A Hunch has an Optional phase and a note; its reset leads the phase to the Default (S3: an absent phase is kept, not changed).
+type Hunch struct{ Schema }
+
+func (Hunch) Fields() []Field {
+	return []Field{Enum("phase").Values("new", "done").Default("new").Optional(), String("note").MaxLen(20).Default("")}
+}
+func (Hunch) Actions() []Action {
+	return []Action{Act("reset").Sets("phase", "new").From("done")}
+}
+
 // A Twin has several ways to one stage and two actions with one Input, for the checks of New (G22, G26).
 type Twin struct{ Schema }
 
@@ -47,6 +57,7 @@ func (Twin) Actions() []Action {
 func init() {
 	rowsOf[reflect.TypeOf(Whim{})] = "[" + allowRow + "]"
 	rowsOf[reflect.TypeOf(Twin{})] = "[" + allowRow + "]"
+	rowsOf[reflect.TypeOf(Hunch{})] = "[" + allowRow + "]"
 }
 
 const mergeCT = "application/merge-patch+json"
@@ -227,6 +238,25 @@ func TestOnlyG26TheStaleStepToAnOnlyDefaultIsClosed(t *testing.T) {
 	wantBad(t, "ann's stale step to new", code, b, model.CodeMoveRefused)
 	if code, _, b := hdo(t, "POST", w.base+"/whims", `{}`); code != 403 {
 		t.Errorf("ann's create: %d %s, want 403", code, b)
+	}
+}
+
+// S3 (REV-absent): with {hunch, create} and reset the handler's and phase NULL, ann's PATCH of another field keeps the absent phase: 200,
+// not a refusal that prints %!q(<nil>).
+func TestOnlyS3AnAbsentValueKeptIsNoChange(t *testing.T) {
+	t.Parallel()
+	h, o := WithHandler(Handler{Name: "hunches", Only: []Need{{"hunch", OpCreate}, {"hunch", "reset"}}})
+	w := worldOf(t, postgresApp, []Interface{Hunch{}}, o, asAnnUnlessOwner)
+	var rec map[string]any
+	if err := Do(w.app.Context(t.Context()), AsHandler(h), func(tx Tx) (err error) { rec, err = tx.Create("hunch", map[string]any{}); return err }); err != nil {
+		t.Fatal(err)
+	}
+	id := rec["id"].(string)
+	if _, err := w.pool.Exec(t.Context(), `UPDATE hunches SET phase = NULL WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, b := hdo(t, "PATCH", w.base+"/hunches/"+id, `{"note":"x"}`, "If-Match", `"1"`, "Content-Type", mergeCT); code != 200 {
+		t.Errorf("ann's PATCH of note on a record whose phase is NULL: %d %s, want 200", code, b)
 	}
 }
 

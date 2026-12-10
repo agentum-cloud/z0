@@ -5,6 +5,7 @@ package z0
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -149,16 +150,30 @@ func TestH4AWriterOrADoCannotWriteAHookSetField(t *testing.T) {
 	}
 }
 
-// Q-c2: a {chore, patch} claim takes every action of the resource, so each is Only for the effect too: ann's create born at close's To,
+// A Tally has an action close and an action rebase, and none that leads to the Default: a patch claim alone is a good declaration for it
+// (a Chore's reopen leads to the Default, so New asks {chore, create} too, S1).
+type Tally struct{ Schema }
+
+func (Tally) Fields() []Field {
+	return []Field{String("ref").MaxLen(20).Default(""), Enum("stage").Values("open", "closed").Default("open")}
+}
+func (Tally) Actions() []Action {
+	return []Action{Act("close").Sets("stage", "closed").From("open"), Act("rebase").Input("ref")}
+}
+
+func init() { rowsOf[reflect.TypeOf(Tally{})] = "[" + allowRow + "]" }
+
+// Q-c2: a {tally, patch} claim takes every action of the resource, so each is Only for the effect too: ann's create born at close's To,
 // or with rebase's Input, is refused.
 func TestOnlyAPatchClaimGuardsTheEffectOfEveryAction(t *testing.T) {
 	t.Parallel()
-	w, _ := onlyWorld(t, []Need{{"chore", OpPatch}})
-	code, _, b := hdo(t, "POST", w.base+"/chores", `{"stage":"closed"}`)
+	_, o := WithHandler(Handler{Name: "tallies", Only: []Need{{"tally", OpPatch}}})
+	w := worldOf(t, postgresApp, []Interface{Tally{}}, o, asAnnUnlessOwner)
+	code, _, b := hdo(t, "POST", w.base+"/tallies", `{"stage":"closed"}`)
 	wantBad(t, "ann's create born closed", code, b, model.CodeMoveRefused)
-	code, _, b = hdo(t, "POST", w.base+"/chores", `{"ref":"x"}`)
+	code, _, b = hdo(t, "POST", w.base+"/tallies", `{"ref":"x"}`)
 	wantBad(t, "ann's create with ref", code, b, model.CodeImmutable)
-	if code, _, b := hdo(t, "POST", w.base+"/chores", `{}`); code != 201 {
+	if code, _, b := hdo(t, "POST", w.base+"/tallies", `{}`); code != 201 {
 		t.Errorf("ann's create: %d %s, want 201", code, b)
 	}
 }

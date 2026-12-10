@@ -126,8 +126,10 @@ func onlyFault(ctx context.Context, r model.Resource, old, rec model.Record) err
 	}
 	for _, name := range closed {
 		f, _ := r.Field(name)
-		if o, _ := old[name].(string); old != nil && rec[name] != o && !slices.Contains(f.Enum, o) {
-			return newInvalid([]FieldError{{Field: "/" + name, Code: model.CodeMoveRefused, Detail: fmt.Sprintf("%q cannot become %q: the action that leads there is another handler's", o, rec[name])}})
+		o, _ := old[name].(string)
+		n, _ := rec[name].(string) // an absent value is "" on both sides: kept is no step (Lean strictOk, val 0 = 0)
+		if old != nil && n != o && !slices.Contains(f.Enum, o) {
+			return newInvalid([]FieldError{{Field: "/" + name, Code: model.CodeMoveRefused, Detail: fmt.Sprintf("%q cannot become %q: the action that leads there is another handler's", o, n)}})
 		}
 	}
 	if old != nil {

@@ -256,6 +256,28 @@ func TestRewrapIsAnOnlyAction(t *testing.T) {
 	}
 }
 
+// The Hook of an Only action runs before the Only refusal, so the rewrap case keeps its own guard (S2): a person's POST .../rewrap of a key
+// whose sealed private key does not open is 403, never the open's error, and the Hook did not open the key.
+func TestAPersonsRewrapIsRefusedBeforeTheKeyIsOpened(t *testing.T) {
+	t.Parallel()
+	kek := make([]byte, 32)
+	_, _ = rand.Read(kek)
+	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, providerSeed(noteTable, tableOf("signing_key", "", allowAllRow)), identity.WithKeyEncryptionKey(kek))
+	_, tk := r.user(t, "ann@example.com")
+	acc := s(tk, "access_token")
+	var id string
+	if err := r.pool.QueryRow(context.Background(), `SELECT id::text FROM signing_keys WHERE status = 'active'`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	_, _, h := r.do(t, "GET", "/signing_keys/"+id, acc, "")
+	r.exec(t, `ALTER TABLE signing_keys DISABLE TRIGGER USER`)
+	r.exec(t, `UPDATE signing_keys SET private_enc = 'not-sealed' WHERE id = '`+id+`'`)
+	r.exec(t, `ALTER TABLE signing_keys ENABLE TRIGGER USER`)
+	if c, out, _ := r.do(t, "POST", "/signing_keys/"+id+"/rewrap", acc, `{}`, "If-Match", h.Get("ETag")); c != 403 {
+		t.Errorf("a person's rewrap of a key that does not open: %d %v, want 403 (the Hook opened the key before the refusal)", c, out)
+	}
+}
+
 // Two rotates of one key at once: one wins and one key is active; two creates at once: one next key.
 func TestTwoRotatesAndTwoCreatesAtOnceLeaveOneKey(t *testing.T) {
 	t.Parallel()

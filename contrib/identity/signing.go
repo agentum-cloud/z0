@@ -116,7 +116,10 @@ func (s SigningKey) Hook() z0.Hook {
 				return errors.New("a key is retired by the rotate that makes another one active, never by itself")
 			}
 			return keepsKey(req, rec, "retire_at")
-		case req.Action == "rewrap": // the module's alone: Only refuses every other request before the Hook
+		case req.Action == "rewrap": // the module's alone: Only refuses any other request, but after this Hook, so the Hook refuses it first and never opens the key
+			if !req.Internal || req.Handler != moduleName {
+				return z0.ErrAsRule // a plain 403 where the rows allow: the 403 Only gives, before the Hook opens the key
+			}
 			return s.rewrap(ctx, req, rec)
 		}
 		return errors.New("a signing key is added and rotated, nothing else: it is never edited or deleted")

@@ -157,9 +157,8 @@ func TestAHookWritersPatchThatDerivesAnOnlyActionIsRefused(t *testing.T) {
 // Only on patch covers every action of the resource: a person's PATCH that derives close is 403 under the allow-all table (G15).
 func TestAnOnlyPatchCoversADerivedAction(t *testing.T) {
 	t.Parallel()
-	w, _ := onlyWorld(t, []Need{{"chore", OpPatch}})
-	_, m := w.call("POST", "/chores", `{}`)
-	id, _ := m["id"].(string)
+	w, h := onlyWorld(t, []Need{{"chore", OpPatch}, {"chore", OpCreate}})
+	id := choreBy(t, w, AsHandler(h))["id"].(string)
 	if code, _, b := hdo(t, "PATCH", w.base+"/chores/"+id, `{"stage":"closed"}`, "If-Match", `"1"`, "Content-Type", "application/merge-patch+json"); id == "" || code != 403 {
 		t.Errorf("ann's PATCH that closes chore %q: %d %s, want 403", id, code, b)
 	}
@@ -168,9 +167,8 @@ func TestAnOnlyPatchCoversADerivedAction(t *testing.T) {
 // Only on patch covers a PUT too: both modify the record, so one claim covers both, and a person's PUT is 403 under the allow-all table.
 func TestAnOnlyPatchCoversAPut(t *testing.T) {
 	t.Parallel()
-	w, _ := onlyWorld(t, []Need{{"chore", OpPatch}})
-	_, m := w.call("POST", "/chores", `{}`)
-	id, _ := m["id"].(string)
+	w, h := onlyWorld(t, []Need{{"chore", OpPatch}, {"chore", OpCreate}})
+	id := choreBy(t, w, AsHandler(h))["id"].(string)
 	if code, _, b := hdo(t, "PUT", w.base+"/chores/"+id, `{"body":"put","ref":"","stage":"open"}`, "If-Match", `"1"`, "Content-Type", "application/json"); id == "" || code != 403 {
 		t.Errorf("ann's PUT of chore %q: %d %s, want 403", id, code, b)
 	}
@@ -215,7 +213,9 @@ func TestWithHandlerRefusesABadOnly(t *testing.T) {
 		"under the patch": {[]Need{{"chore", OpPatch}}, []Need{{"chore", "close"}}, "covers every action"},
 		"under the put":   {[]Need{{"chore", OpUpdate}}, []Need{{"chore", "close"}}, "covers every action"},
 		"put and patch":   {[]Need{{"chore", OpPatch}}, []Need{{"chore", OpUpdate}}, "one entry has one owner"},
-		"good":            {[]Need{{"chore", OpPatch}, {"chore", "close"}}, []Need{{"chore", OpCreate}}, ""},
+		"good":            {[]Need{{"chore", OpPatch}, {"chore", "close"}, {"chore", OpCreate}}, nil, ""},
+		"patch alone":     {[]Need{{"chore", OpPatch}}, nil, "leads stage to its Default"},                         // reopen's To is the Default: the patch claim takes it, so create is needed (S1)
+		"patch, create 2": {[]Need{{"chore", OpPatch}}, []Need{{"chore", OpCreate}}, "leads stage to its Default"}, // create by another handler is no help
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
