@@ -137,7 +137,7 @@ func PrepareCreate(r model.Resource, rec model.Record) error {
 func checkImmutable(r model.Resource, old, rec model.Record, open []string) error {
 	var errs []FieldError
 	for _, f := range r.Fields {
-		if f.Immutable && !slices.Contains(open, f.Name) && !sameValue(f, old[f.Name], rec[f.Name]) {
+		if f.Immutable && !slices.Contains(open, f.Name) && !model.SameValue(f, old[f.Name], rec[f.Name]) {
 			errs = append(errs, FieldError{Field: "/" + f.Name, Code: model.CodeImmutable, Detail: fmt.Sprintf("field %q cannot be changed after the record is created", f.Name)})
 		}
 	}
@@ -156,7 +156,7 @@ func checkGenerated(r model.Resource, old, body model.Record) error {
 			errs = append(errs, FieldError{Field: "/" + f.Name, Code: model.CodeGenerated, Detail: fmt.Sprintf("field %q is made by z0 and shown once, in the answer of POST /%s", f.Name, r.Plural)})
 			continue
 		}
-		if v, named := body[f.Name]; (f.Generated || f.HookSet) && named && (old == nil || !sameValue(f, old[f.Name], v)) {
+		if v, named := body[f.Name]; (f.Generated || f.HookSet) && named && (old == nil || !model.SameValue(f, old[f.Name], v)) {
 			who := "the database"
 			if f.HookSet {
 				who = "the module"
@@ -169,9 +169,6 @@ func checkGenerated(r model.Resource, old, body model.Record) error {
 	}
 	return newInvalid(errs)
 }
-
-// sameValue is model.SameValue: one value of the type of f.
-var sameValue = model.SameValue
 
 // PrepareReplace is Prepare for a replace (PUT): a Secret field the body leaves out is not required, as the client cannot read it
 // back, nor is a HookSet field, which the client cannot write; OpUpdate keeps the stored value. A Secret sent as null is removed

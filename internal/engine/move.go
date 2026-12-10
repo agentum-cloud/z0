@@ -144,7 +144,7 @@ func onlyFault(ctx context.Context, r model.Resource, old, rec model.Record) err
 	var errs []FieldError
 	for _, name := range inputs {
 		f, _ := r.Field(name)
-		if v := rec[name]; v != nil && !sameValue(f, v, model.DefaultValue(f)) {
+		if v := rec[name]; v != nil && !model.SameValue(f, v, model.DefaultValue(f)) {
 			errs = append(errs, FieldError{Field: "/" + name, Code: model.CodeImmutable, Detail: fmt.Sprintf("field %q is set by the handler of its action: a new record leaves it empty or at its Default", name)})
 		}
 	}

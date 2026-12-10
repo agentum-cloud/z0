@@ -140,7 +140,9 @@ func (r Resource) Edits(m Move, old, rec map[string]any) []string {
 			out = append(out, f.Name)
 		}
 	}
-	system := func(k string) bool { return k == WritersField || slices.ContainsFunc(SystemFields, func(s systemField) bool { return s.Name == k }) }
+	system := func(k string) bool {
+		return k == WritersField || slices.ContainsFunc(SystemFields, func(s systemField) bool { return s.Name == k })
+	}
 	for _, side := range []map[string]any{old, rec} {
 		for k := range side {
 			if _, declared := r.Field(k); !declared && !own(k) && !system(k) && !slices.Contains(out, k) && !reflect.DeepEqual(old[k], rec[k]) {
@@ -152,17 +154,14 @@ func (r Resource) Edits(m Move, old, rec map[string]any) []string {
 	return out
 }
 
-// sameAsked is SameValue for the records a rule may be asked of unchecked (z0.Allowed, a table's tests): a value not in the checked form
-// of f's type differs from any other.
-func sameAsked(f Field, a, b any) (same bool) {
-	if reflect.DeepEqual(a, b) {
-		return true
+// sameAsked is SameValue for the records a rule may be asked of unchecked (z0.Allowed, a table's tests): a value the Check of f's type
+// refuses is no value of f, so it is the same as itself alone and the field reads as changed (closed). A plain false, as the decision layer
+// reads a fact of the wrong type (decision.CredentialOf: a claim of another Go type is NULL, no error). Only an ordered type's Compare reads
+// the Go type, so only it is checked.
+func sameAsked(f Field, a, b any) bool {
+	if t := Types[f.Type]; t.Compare != nil && a != nil && b != nil && (!t.Check(a) || !t.Check(b)) {
+		return reflect.DeepEqual(a, b)
 	}
-	defer func() {
-		if recover() != nil {
-			same = false
-		}
-	}()
 	return SameValue(f, a, b)
 }
 

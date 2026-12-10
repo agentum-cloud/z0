@@ -4,6 +4,7 @@
 package z0
 
 import (
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -20,27 +21,38 @@ func (DoKey) Actions() []Action {
 }
 
 // A Tx cannot create a Digest resource, nor activate one: it would mint a value nothing ever shows (a dead credential with an outbox row). Both
-// fail the Do, whatever fn does with the error, and commit nothing.
+// fail the Do, whatever fn does with the error, and commit nothing. The create is refused by its Digest check; the activate of a pending key
+// the actor can read is a write off core's route, refused as the Only entry refuses it: 403, no special case (Lean L5 activate_is_only).
 func TestDoCannotMakeOrActivateADigestResource(t *testing.T) {
 	a, pool := doApp(t)
 	ctx := a.carry(t.Context())
-	for name, c := range map[string]func(tx Tx) error{
-		"create": func(tx Tx) error { _, err := tx.Create("do_key", map[string]any{"name": "k"}); return err },
-		"activate": func(tx Tx) error {
-			_, err := tx.Action("do_key", "00000000-0000-4000-8000-000000000001", "activate", nil)
-			return err
-		},
+	const id = "00000000-0000-4000-8000-000000000001"
+	if _, err := pool.Exec(t.Context(), `INSERT INTO do_keys (id, version, created_at, updated_at, name, status) VALUES ($1, 1, now(), now(), 'k', 'pending')`, id); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		write func(tx Tx) error
+		is    func(error) bool
+	}{
+		"create": {func(tx Tx) error { _, err := tx.Create("do_key", map[string]any{"name": "k"}); return err },
+			func(err error) bool { return err != nil && strings.Contains(err.Error(), "Digest") }},
+		"activate of a key the actor reads": {func(tx Tx) error { _, err := tx.Action("do_key", id, "activate", nil); return err },
+			func(err error) bool { return errors.Is(err, ErrForbidden) }},
 	} {
 		var swallowed error
 		err := Do(ctx, As(ann), func(tx Tx) error {
 			if err := privateRow(tx); err != nil {
 				return err
 			}
-			swallowed = c(tx)
+			swallowed = c.write(tx)
 			return nil
 		})
-		if swallowed == nil || !strings.Contains(swallowed.Error(), "Digest") || err == nil || rowsIn(t, pool, "do_private")+rowsIn(t, pool, "do_keys")+rowsIn(t, pool, "z0_outbox") != 0 {
-			t.Errorf("%s: the write answered %v, the Do %v, want a Digest refusal from both and nothing committed", name, swallowed, err)
+		var status string
+		if err := pool.QueryRow(t.Context(), `SELECT status FROM do_keys WHERE id = $1`, id).Scan(&status); err != nil {
+			t.Fatal(err)
+		}
+		if !c.is(swallowed) || err == nil || rowsIn(t, pool, "do_private")+rowsIn(t, pool, "z0_outbox") != 0 || rowsIn(t, pool, "do_keys") != 1 || status != "pending" {
+			t.Errorf("%s: the write answered %v, the Do %v, want the refusal from both and nothing committed", name, swallowed, err)
 		}
 	}
 }

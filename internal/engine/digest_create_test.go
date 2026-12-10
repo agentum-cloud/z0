@@ -347,9 +347,12 @@ func TestOnlyCoresRouteMakesTheActivate(t *testing.T) {
 	ann := model.WithActor(t.Context(), model.Actor{ID: "ann", Kind: model.KindPerson})
 	by := model.Stamp{At: at, By: "ann", Kind: model.KindPerson}
 	var other string
-	forge := func(ctx context.Context, req model.Request, _ map[string]any) error {
+	forge := func(ctx context.Context, req model.Request, rec map[string]any) error {
 		if req.Action == model.ActivateMove && other != "" {
 			return model.WriterFrom(ctx).Patch("key", other, map[string]any{"status": "active"})
+		}
+		if req.Op == model.OpPatch && rec["name"] == "hooked" { // a PATCH of the name whose Hook activates that very key
+			rec["status"] = "active"
 		}
 		return nil
 	}
@@ -358,8 +361,15 @@ func TestOnlyCoresRouteMakesTheActivate(t *testing.T) {
 	k1 := f.pending(at)
 	m, _ := f.r.MoveByName(model.ActivateMove)
 	for name, write := range map[string]func(tx model.Tx) error{
-		"a PATCH":   func(tx model.Tx) error { _, _, err := engine.OpPatch(ann, tx, f.r, k1, model.Record{"status": "active"}, by, 0); return err },
+		"a PATCH": func(tx model.Tx) error {
+			_, _, err := engine.OpPatch(ann, tx, f.r, k1, model.Record{"status": "active"}, by, 0)
+			return err
+		},
 		"an OpMove": func(tx model.Tx) error { _, _, err := engine.OpMove(ann, tx, f.r, m, k1, nil, by, 0); return err },
+		"a PATCH of the name whose Hook": func(tx model.Tx) error {
+			_, _, err := engine.OpPatch(ann, tx, f.r, k1, model.Record{"name": "hooked"}, by, 0)
+			return err
+		},
 	} {
 		if err := f.store.Do(ann, write); !refused(err) {
 			t.Errorf("%s of activate: %v, want a refusal of Only", name, err)

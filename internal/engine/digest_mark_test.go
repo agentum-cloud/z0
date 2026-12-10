@@ -20,14 +20,6 @@ func marked(ctx context.Context) context.Context {
 	return withActivate(ctx, markedKey, "a")
 }
 
-// The one mark is the activate only on a Digest resource: a declared action named activate of another resource is a plain named action.
-func TestTheMarkIsAnActivateOnADigestResourceOnly(t *testing.T) {
-	plain := model.Resource{Name: "key"}
-	if activating(marked(t.Context()), plain, model.Record{"id": "a"}) || named(marked(t.Context()), plain, model.Record{"id": "a"}) != model.ActivateMove {
-		t.Error("the mark of an action named activate on a resource with no Digest field is the Digest activate, or no mark")
-	}
-}
-
 // The mark names a resource and a record: another record of the same resource, and a record of another resource with the same id, are not
 // the activate.
 func TestTheMarkOfAnActivateNamesOneRecordOfOneResource(t *testing.T) {

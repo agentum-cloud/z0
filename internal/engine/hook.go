@@ -77,7 +77,7 @@ func runHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Reque
 	normalize(r, next)
 	user := maps.Clone(next)
 	model.StripSystem(user)
-	unchanged := func(f model.Field) bool { return f.Secret && sameValue(f, rec[f.Name], next[f.Name]) } // checked before the hook
+	unchanged := func(f model.Field) bool { return f.Secret && model.SameValue(f, rec[f.Name], next[f.Name]) } // checked before the hook
 	if err := check(r, user, unchanged); err != nil {
 		return nil, err
 	}
