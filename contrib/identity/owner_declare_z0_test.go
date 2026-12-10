@@ -21,31 +21,39 @@ import (
 )
 
 // 18.2b, roles.md §2 tests 1 to 8 with identity's lookup: the deploy declares the owners by address (Z0_OWNER), once per set, in the start's
-// transaction; the person proves the address by an email code. No t.Parallel: Z0_OWNER is the process's environment (t.Setenv).
+// transaction; the person proves the address by an email code. The set is passed as the owners of WithDecisionTables, which the start takes
+// when Z0_OWNER is not set (the same ownerSet and the same comma list as the variable), so no test sets the environment and each can be parallel.
 
 const annMail, bobMail = "ann@example.com", "bob@example.com"
 
-// deployRig is a tokRig whose app was started with Z0_OWNER as the test set it, and the options to start it again on the same database.
+// deployRig is a tokRig whose app was started with the owner set the test gave, and the options to start it again on the same database.
 type deployRig struct {
 	*tokRig
 	mails inbox
-	opts  []z0.Option
+	extra []z0.Option
 }
 
-// newDeploy starts the first app on an empty database with Z0_OWNER=owners ("" leaves the set of WithDecisionTables, ownerID).
+// options is the seed of note's table and extra, with the owners as a comma list ("" leaves the set of ownSeed, ownerID). ownSeed's first
+// option is its WithDecisionTables (seedOf), which the set replaces: the scopes are seedOf's.
+func (d *deployRig) options(owners string) []z0.Option {
+	seed := ownSeed(noteTable)
+	if owners != "" {
+		seed[0] = z0.WithDecisionTables(strings.Split(owners, ","), "notes:read", "notes:write", "identity:keys")
+	}
+	return append(seed, d.extra...)
+}
+
+// newDeploy starts the first app on an empty database with the owner set owners (a comma list; "" leaves the set of ownSeed, ownerID).
 func newDeploy(t *testing.T, owners string, opts ...z0.Option) *deployRig {
 	t.Helper()
-	if owners != "" {
-		t.Setenv("Z0_OWNER", owners)
-	}
-	mails := make(inbox, 20)
-	opts = append(ownSeed(noteTable), opts...)
-	return &deployRig{tokRig: newAppRig(t, nil, mails.send, opts), mails: mails, opts: opts}
+	d := &deployRig{mails: make(inbox, 20), extra: opts}
+	d.tokRig = newAppRig(t, nil, d.mails.send, d.options(owners))
+	return d
 }
 
-// start starts another app (a new deploy, or a replica) on the database of d with the Z0_OWNER of now; safe to call from several goroutines.
-func (d *deployRig) start(t *testing.T) (*tokRig, error) {
-	app, err := z0.New(append(d.m.Resources(), Note{}), append(append(d.m.Options(), z0.WithPool(d.pool), z0.WithAuth(resource, withOwner(d.m.Verify), d.m.Issuer())), d.opts...)...)
+// start starts another app (a new deploy, or a replica) on the database of d with the owner set owners; safe to call from several goroutines.
+func (d *deployRig) start(t *testing.T, owners string) (*tokRig, error) {
+	app, err := z0.New(append(d.m.Resources(), Note{}), append(append(d.m.Options(), z0.WithPool(d.pool), z0.WithAuth(resource, withOwner(d.m.Verify), d.m.Issuer())), d.options(owners)...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -55,11 +63,10 @@ func (d *deployRig) start(t *testing.T) (*tokRig, error) {
 	return r, nil
 }
 
-// restart is start with Z0_OWNER=owners, which fails the test on an error.
+// restart is start, which fails the test on an error.
 func (d *deployRig) restart(t *testing.T, owners string) *tokRig {
 	t.Helper()
-	t.Setenv("Z0_OWNER", owners)
-	r, err := d.start(t)
+	r, err := d.start(t, owners)
 	if err != nil {
 		t.Fatalf("the start with %q: %v", owners, err)
 	}
@@ -248,11 +255,10 @@ func TestAnOldReplicaChangesNothing(t *testing.T) {
 func TestReplicasStartingTogetherWriteOnce(t *testing.T) {
 	d := newDeploy(t, "")
 	before := ownerText(t, d.pool, `SELECT (count(*) + 8)::text FROM decision_versions`)
-	t.Setenv("Z0_OWNER", annMail)
 	var wg sync.WaitGroup
 	errs := make([]error, 2)
 	for i := range errs {
-		wg.Go(func() { _, errs[i] = d.start(t) })
+		wg.Go(func() { _, errs[i] = d.start(t, annMail) })
 	}
 	wg.Wait()
 	for _, err := range errs {
@@ -274,8 +280,7 @@ func TestAPreHijackedAddressIsRefused(t *testing.T) {
 	d := newDeploy(t, "")
 	d.signup(t, d.mails, annMail, "the stranger's password")
 	before := written(t, d.pool)
-	t.Setenv("Z0_OWNER", annMail)
-	if _, err := d.start(t); err == nil || !strings.Contains(err.Error(), "pre-hijacked") {
+	if _, err := d.start(t, annMail); err == nil || !strings.Contains(err.Error(), "pre-hijacked") {
 		t.Errorf("the start: %v, want the pre-hijack refused", err)
 	}
 	if now := written(t, d.pool); now != before {
@@ -333,8 +338,7 @@ func TestARecreatedAddressWithAPasswordIsRefused(t *testing.T) {
 	}
 	d.signup(t, d.mails, annMail, "the stranger's password")
 	before := written(t, d.pool)
-	t.Setenv("Z0_OWNER", annMail+","+bobMail)
-	if _, err := d.start(t); err == nil || !strings.Contains(err.Error(), "pre-hijacked") {
+	if _, err := d.start(t, annMail+","+bobMail); err == nil || !strings.Contains(err.Error(), "pre-hijacked") {
 		t.Errorf("the start: %v, want the pre-hijack refused", err)
 	}
 	if now := written(t, d.pool); now != before {
@@ -463,8 +467,7 @@ func TestEveryCredentialOfAnUnverifiedOwnerRefusesTheStart(t *testing.T) {
 				}
 			}
 			before := written(t, d.pool)
-			t.Setenv("Z0_OWNER", c.owner(id))
-			_, err := d.start(t)
+			_, err := d.start(t, c.owner(id))
 			if c.refused == "" {
 				if err != nil || tablesNaming(t, d.pool, id) != "8" {
 					t.Errorf("the start: %v, want ann declared", err)
