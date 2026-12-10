@@ -16,20 +16,21 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/settings"
 )
 
-// pgURL is the database newPG made last: while DATABASE_URL still names it, the test has its database and newPG is a no-op.
-var pgURL string
+// pg is the database of one test: its url, and the option that makes an App use a pool of it.
+type pg struct {
+	url string
+	opt z0.Option
+}
 
-// newPG makes a database of its own with the table of the overrides and points DATABASE_URL at it, once per test. With no PostgreSQL it fails.
-func newPG(t *testing.T) {
+// newPG makes a database of its own with the table of the overrides and a pool of it, closed with the test. With no PostgreSQL it fails.
+func newPG(t *testing.T) pg {
 	t.Helper()
-	if pgURL != "" && os.Getenv("DATABASE_URL") == pgURL {
-		return
-	}
 	admin := "postgres://z0:z0@127.0.0.1:5464/postgres?sslmode=disable"
 	if u := os.Getenv("Z0_TEST_PG"); u != "" {
 		admin = u
@@ -58,12 +59,16 @@ func newPG(t *testing.T) {
 	if _, err := d.Exec(ctx, string(schema)); err != nil {
 		t.Fatal(err)
 	}
-	pgURL = u.String()
-	t.Setenv("DATABASE_URL", pgURL) //testhygiene:ok the apps of about 90 tests open this database by DATABASE_URL (release); WithPool when the package is next touched (docs/deferred.md)
+	pool, err := pgxpool.New(ctx, u.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	return pg{u.String(), z0.WithPool(pool)}
 }
 
 // release is one App of a deployment: the bounds of its release for the live setting page, the restart setting fixed and rate.
-func release(t *testing.T, maxPage int) hi {
+func release(t *testing.T, db pg, maxPage int) hi {
 	t.Helper()
 	page := &z0.Setting[int]{Key: "shop.api.page", Default: 20, Min: 1, Max: maxPage, Live: true}
 	fx := &z0.Setting[int]{Key: "shop.api.fixed", Default: 5, Min: 1, Max: 100}
@@ -71,7 +76,7 @@ func release(t *testing.T, maxPage int) hi {
 	pr := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = fmt.Fprintf(w, "%d %d %d", page.Get(r.Context()), fx.Get(r.Context()), rt.Get(r.Context()))
 	})
-	app, err := z0.New([]z0.Interface{settings.Setting{}}, append(testOptions(),
+	app, err := z0.New([]z0.Interface{settings.Setting{}}, append(testOptions(), db.opt,
 		z0.WithSettings(page, fx, rt), z0.WithAuth(aud, verifyHI, "https://idp.test"), z0.WithPublic(pr, "/probe"))...)
 	if err != nil {
 		t.Fatal(err)
@@ -83,20 +88,20 @@ func release(t *testing.T, maxPage int) hi {
 }
 
 func TestTwoInstancesOnePostgreSQL(t *testing.T) {
-	newPG(t)
-	a := release(t, 100)
-	b := release(t, 100)
+	db := newPG(t)
+	a := release(t, db, 100)
+	b := release(t, db, 100)
 	// a live change by one instance is seen by the other within the poll; a restart-only one is not, until a restart. The live write is
 	// the second: the loader reads every setting from one snapshot, so when b answers the page, it has read the restart-only row too.
 	a.must(201, "ann", "POST", "/settings", `{"key":"shop.api.fixed","value":"9"}`)
 	pid := str(a.must(201, "ann", "POST", "/settings", `{"key":"shop.api.page","value":"40"}`), "id")
 	b.waitProbe("40 5 10")
-	c := release(t, 100) // started after the change
+	c := release(t, db, 100) // started after the change
 	if got := c.probe(); got != "40 9 10" {
 		t.Fatalf("a restart setting at the next start: %s", got)
 	}
 	// a release whose bounds refuse the stored override answers the default, and the admin sees the row
-	n := release(t, 30)
+	n := release(t, db, 30)
 	if got := n.probe(); got != "20 9 10" {
 		t.Fatalf("an override outside the bounds of this release: %s", got)
 	}
@@ -127,9 +132,9 @@ var revealRows = []byte(`[{"name":"settings","resource":"setting","table":{"hit"
 
 // releaseHosts is an App of a release that declares the setting shop.net.hosts as mode says: "open", "redacted", or "" (not declared), under
 // revealRows.
-func releaseHosts(t *testing.T, mode string) string {
+func releaseHosts(t *testing.T, db pg, mode string) string {
 	t.Helper()
-	opts := append(settings.Options(), z0.WithDecisionTables(nil, "settings:reveal"), z0.WithSeed(revealRows), z0.WithAuth(aud, verifyAll, "https://idp.test"))
+	opts := append(settings.Options(), db.opt, z0.WithDecisionTables(nil, "settings:reveal"), z0.WithSeed(revealRows), z0.WithAuth(aud, verifyAll, "https://idp.test"))
 	if mode != "" {
 		opts = append(opts, z0.WithSettings(&z0.Setting[string]{Key: "shop.net.hosts", Default: "a", OneOf: []string{"a", secret}, Live: true, Redacted: mode == "redacted"}))
 	}
@@ -146,8 +151,8 @@ func releaseHosts(t *testing.T, mode string) string {
 // The visibility of a value follows the declaration of the release that serves the read: a row written when the key was open is stamped
 // redacted at the start of a release that marks it Redacted, or no longer declares the key, and the Q4 row hides it.
 func TestAStoredRowFollowsTheDeclarationNow(t *testing.T) {
-	newPG(t)
-	old := releaseHosts(t, "open")
+	db := newPG(t)
+	old := releaseHosts(t, db, "open")
 	code, body := do(t, old, "admin", "POST", "/settings", `{"key":"shop.net.hosts@eu","value":"\"`+secret+`\""}`)
 	if code != 201 {
 		t.Fatalf("store: %d %s", code, body)
@@ -155,7 +160,7 @@ func TestAStoredRowFollowsTheDeclarationNow(t *testing.T) {
 	if code, body = do(t, old, "reader", "GET", "/settings", ""); code != 200 || !strings.Contains(body, secret) {
 		t.Fatalf("an open key is read by settings:read: %d %s", code, body)
 	}
-	for mode, now := range map[string]string{"redacted": releaseHosts(t, "redacted"), "undeclared": releaseHosts(t, "")} {
+	for mode, now := range map[string]string{"redacted": releaseHosts(t, db, "redacted"), "undeclared": releaseHosts(t, db, "")} {
 		for _, p := range []string{"/settings", "/settings?base=shop.net.hosts", "/settings?key=shop.net.hosts@eu&expand=value"} {
 			if code, body := do(t, now, "reader", "GET", p, ""); code == 200 && (strings.Contains(body, secret) || strings.Contains(body, "shop.net.hosts")) {
 				t.Errorf("%s: a settings:read holder reads %s: %d %s", mode, p, code, body)
@@ -165,7 +170,7 @@ func TestAStoredRowFollowsTheDeclarationNow(t *testing.T) {
 			t.Errorf("%s: a holder of settings:reveal does not see the row: %d %s", mode, code, body)
 		}
 	}
-	gone := releaseHosts(t, "")
+	gone := releaseHosts(t, db, "")
 	_, list := do(t, gone, "reveal", "GET", "/settings", "")
 	var rows struct{ Items []struct{ ID string } }
 	_ = json.Unmarshal([]byte(list), &rows)

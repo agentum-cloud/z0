@@ -64,19 +64,18 @@ type hi struct {
 	url string
 }
 
-func newHI(t *testing.T, extra ...z0.Option) hi { return newHIOf(t, settings.Setting{}, extra...) }
+func newHI(t *testing.T, extra ...z0.Option) hi { return newHIOn(t, newPG(t), extra...) }
 
-// newHIOf is newHI over the settings type of the app: the module's or an app's own with another Policy.
-func newHIOf(t *testing.T, schema z0.Interface, extra ...z0.Option) hi {
+// newHIOn is newHI on a database of the test's, which another App of it shares (a restart).
+func newHIOn(t *testing.T, db pg, extra ...z0.Option) hi {
 	t.Helper()
-	return newHIWith(t, schema, testOptions(), extra...)
+	return newHIWith(t, db, settings.Setting{}, testOptions(), extra...)
 }
 
-// newHIWith is newHIOf over the options the module and its rules come with.
-func newHIWith(t *testing.T, schema z0.Interface, base []z0.Option, extra ...z0.Option) hi {
+// newHIWith is newHIOn over the settings type of the app and the options the module and its rules come with.
+func newHIWith(t *testing.T, db pg, schema z0.Interface, base []z0.Option, extra ...z0.Option) hi {
 	t.Helper()
-	newPG(t)
-	app, err := z0.New([]z0.Interface{schema}, append(append(base,
+	app, err := z0.New([]z0.Interface{schema}, append(append(base, db.opt,
 		z0.WithSettings(rate, fixed, limit, marker), z0.WithAuth(aud, verifyHI, "https://idp.test"), z0.WithPublic(probeHI, "/probe")), extra...)...)
 	if err != nil {
 		t.Fatal(err)
