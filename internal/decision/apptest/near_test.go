@@ -297,6 +297,26 @@ func TestRevNearRowLeaksAHiddenField(t *testing.T) {
 	}
 }
 
+// 18.41 H3: the candidates do not depend on whether a patch changes a hidden field. ann sends price=100 (hidden from her); row-c lists only
+// note, so it is no candidate whether or not the stored price is 100, and near is the same.
+func TestRevNearChangedIsNotAnOracle(t *testing.T) {
+	w := newNearOf(t, "", readRow+`,{"key":"row-c","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"qty","gte":100}]},"then":{"effect":"allow","fields":["note"]}}`)
+	var got []string
+	for _, price := range []int{100, 500} {
+		id, etag := w.sale(1, price)
+		code, out, _ := send(t, "ann", http.MethodPatch, w.url+"/sales/"+id, `{"price":100}`, "If-Match", etag, "Content-Type", "application/merge-patch+json")
+		var p map[string]any
+		if err := json.Unmarshal([]byte(out), &p); err != nil || code != http.StatusForbidden {
+			t.Fatalf("patch %d %s, want 403", code, out)
+		}
+		b, _ := json.Marshal(p["near"])
+		got = append(got, string(b))
+	}
+	if got[0] != got[1] {
+		t.Errorf("near by stored price 100 and 500: %v, want the same", got)
+	}
+}
+
 // 18.41 M1: the probe of a control names nothing; its refusal is sent to no one.
 func TestRevProbeNames(t *testing.T) {
 	w := newNearOf(t, "", readRow+`,{"key":"edit","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"qty","gte":100}]},"then":{"effect":"allow"}}`)

@@ -142,12 +142,16 @@ func (j *Judge) name(ctx context.Context, rd model.Reader, p *Plan, in source, r
 	cr := credentialFrom(ctx)
 	var mask map[string]model.Cond
 	masked, shown, listed := false, map[string]bool{}, map[string]bool{}
-	hidden := func(field string) (bool, error) {
+	load := func() (err error) {
 		if !masked {
 			masked = true
-			if mask, err = p.Mask(req, cr); err != nil {
-				return false, err
-			}
+			mask, err = p.Mask(req, cr)
+		}
+		return err
+	}
+	hidden := func(field string) (bool, error) {
+		if err := load(); err != nil {
+			return false, err
 		}
 		c, ok := mask[field]
 		if !ok {
@@ -209,7 +213,27 @@ func (j *Judge) name(ctx context.Context, rd model.Reader, p *Plan, in source, r
 		}
 		return true, nil
 	}
-	near, err := p.nearest(req, cr, FactsOf(p.res, req, cr).changed, holds, told)
+	// The fields a write changes, as the caller may know them: a changed field the mask shows, and every field it hides whether or not it
+	// changed, for whether a hidden field changed says whether the stored value equals the value sent (18.41 H3).
+	if err := load(); err != nil {
+		return err
+	}
+	var changed []string
+	for _, c := range FactsOf(p.res, req, cr).changed {
+		if no, err := hidden(c); err != nil {
+			return err
+		} else if !no {
+			changed = append(changed, c)
+		}
+	}
+	for f := range mask {
+		if no, err := hidden(f); err != nil {
+			return err
+		} else if no {
+			changed = append(changed, f)
+		}
+	}
+	near, err := p.nearest(req, cr, changed, holds, told)
 	if err != nil || near == nil {
 		return err
 	}
