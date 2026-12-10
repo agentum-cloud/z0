@@ -54,7 +54,8 @@ func logInto(t *testing.T) *moduleLogBuf {
 func TestARevokeGrantTheModuleIsRefusedForIsAnErrorAndTheGrantStaysLive(t *testing.T) {
 	l := newLeaving(t)
 	gid, access, refresh := l.grant(t, l.ann)
-	setTable(t, l.r.srv.URL, "oauth_grant", rowsTable("", `{"key":"no-module","when":{"all":[{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"deny"}}`, ownGrants, moduleEndsGrants))
+	// the deny names a field of the record: a version that denies the module's delete of every grant is refused at its activation (its Need)
+	setTable(t, l.r.srv.URL, "oauth_grant", rowsTable("", `{"key":"no-module","when":{"all":[{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","eq":"delete"},{"field":"client_id","eq":"`+l.client+`"}]},"then":{"effect":"deny"}}`, ownGrants, moduleEndsGrants))
 	out := logInto(t)
 	found, err := l.r.m.RevokeGrant(l.r.app.Context(context.Background()), l.ann, l.client)
 	switch {

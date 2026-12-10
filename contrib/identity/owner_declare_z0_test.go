@@ -480,3 +480,23 @@ func TestEveryCredentialOfAnUnverifiedOwnerRefusesTheStart(t *testing.T) {
 		})
 	}
 }
+
+// The activation key (internal/decision, set only for the Needs callback of the table being activated) changes no other question: a version
+// that is refused at its activation is never read by a request. With the candidate (no row for the module) refused, a sign-up outside the
+// activation, the module's create of a user on the same resource, is judged by the table in force and is accepted; the candidate would deny it.
+func TestTheActivationKeyChangesNoOtherQuestion(t *testing.T) {
+	d := newDeploy(t, annMail)
+	annTok := d.codeLogin(t, d.tokRig, annMail)
+	d0 := ownerText(t, d.pool, `SELECT id::text FROM decisions WHERE resource = 'user'`)
+	c, out, _ := d.do(t, "POST", "/decision_versions", annTok, `{"decision_id":"`+d0+`","table":`+rowsTable("", ownUserRow)+`}`)
+	if c != 201 {
+		t.Fatalf("ann's draft: %d %v", c, out)
+	}
+	if c, out, _ = d.do(t, "POST", "/decision_versions/"+s(out, "id")+"/activate", annTok, "", "If-Match", `"1"`); c != 422 {
+		t.Fatalf("the activation without the module's row: %d %v, want 422", c, out)
+	}
+	ch, code := d.signup(t, d.mails, "carol@example.com", "carol's own password 1") // fatal unless 202
+	if c, out := d.prove(t, ch, "carol@example.com", "verify", code, ""); c != 200 {
+		t.Errorf("carol's proof under the table in force: %d %v", c, out)
+	}
+}

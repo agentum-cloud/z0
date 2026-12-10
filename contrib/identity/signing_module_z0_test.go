@@ -6,11 +6,7 @@ package identity_test
 import (
 	"context"
 	"crypto/rand"
-	"errors"
-	"log/slog"
 	"net/http"
-	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -39,24 +35,6 @@ func moduleKeysRig(t *testing.T) *tokRig {
 		identity.WithKeyEncryptionKey(kek), identity.WithJWKSMaxAge(0), identity.WithRetiredKeyWindow(time.Hour))
 	rows.url = r.srv.URL
 	return r
-}
-
-// keyLog is a log sink the tests read while the app's goroutines may write to it.
-type keyLog struct {
-	mu sync.Mutex
-	b  strings.Builder
-}
-
-func (l *keyLog) Write(p []byte) (int, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.b.Write(p)
-}
-
-func (l *keyLog) String() string {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.b.String()
 }
 
 // AddNextKey is a create of a next key and Rotate is the move rotate, each the module's own: an outbox row for each write (op, no actor, the
@@ -95,8 +73,8 @@ func TestAddNextKeyAndRotateLeaveTheirOutboxRows(t *testing.T) {
 	}
 }
 
-// A write the rows refuse (a row removed after the start) is an error of AddNextKey or Rotate, never a silent skip, and it is logged with the
-// module; nothing is written, and a rotate that cannot retire the active key leaves both keys as they were.
+// A version of the signing_key table that has no row for one of the module's writes (create, rotate, retire) is refused when it is activated
+// (phase 2c: one rule at the start and at the activation), so the rows in force still admit the module.
 func TestARefusedAddNextKeyOrRotateIsAnErrorAndIsLogged(t *testing.T) {
 	for name, c := range map[string]struct {
 		keep   string // the actions the module's row still has
@@ -114,36 +92,16 @@ func TestARefusedAddNextKeyOrRotateIsAnErrorAndIsLogged(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			setTable(t, r.srv.URL, "signing_key", rowsTable("", moduleSigns(c.keep)))
-			out := &keyLog{}
-			old := slog.Default()
-			slog.SetDefault(slog.New(slog.NewTextHandler(out, nil)))
-			t.Cleanup(func() { slog.SetDefault(old) })
+			// a version that drops an action the module needs is refused at its activation (its Need): the rows in force stay, so the call works
+			putTable(t, r.srv.URL, "signing_key", rowsTable("", moduleSigns(c.keep)), 422)
 			var err error
 			if c.rotate {
 				_, err = r.m.Rotate(ctx, "RS256")
 			} else {
 				_, err = r.m.AddNextKey(ctx, "RS256")
 			}
-			// no row for the module: refused (the create) or, a record being in question that its rows do not let it read, not found (as a person is told)
-			if !errors.Is(err, z0.ErrForbidden) && !errors.Is(err, z0.ErrNotFound) {
-				t.Fatalf("the call answered %v, want an error that matches z0.ErrForbidden or z0.ErrNotFound", err)
-			}
-			if got := out.String(); !strings.Contains(got, "z0_identity") || !strings.Contains(got, "signing_key") {
-				t.Errorf("the refusal is not logged with the module and the resource:\n%s", got)
-			}
-			wantNext := 0
-			if c.rotate {
-				wantNext = 1
-			}
-			if n := r.count(t, `SELECT count(*) FROM signing_keys WHERE status = 'next'`); n != wantNext {
-				t.Errorf("%d next keys, want %d", n, wantNext)
-			}
-			if n := r.count(t, `SELECT count(*) FROM signing_keys WHERE status = 'active'`); n != 1 {
-				t.Errorf("%d active keys, want the one there was", n)
-			}
-			if n := r.count(t, `SELECT count(*) FROM signing_keys WHERE status = 'retired'`); n != 0 {
-				t.Errorf("%d retired keys after a refusal", n)
+			if err != nil {
+				t.Fatalf("the call after the refused version answered %v, want the table in force unchanged", err)
 			}
 		})
 	}

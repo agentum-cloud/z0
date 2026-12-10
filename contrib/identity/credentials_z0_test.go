@@ -392,7 +392,8 @@ func digestOfToken(token string) []byte { d := sha256.Sum256([]byte(token)); ret
 func TestARefusedPatchOfTheUserFailsTheResetLoudly(t *testing.T) {
 	out := logInto(t)
 	c := newCreds(t, 0, nil)
-	deny := `{"key":"no-proof","when":{"all":[{"field":"$request.action","eq":"proof"}]},"then":{"effect":"deny"}}`
+	// the deny names a field of the record: a version that denies every proof is refused at its activation (the module's Need)
+	deny := `{"key":"no-proof","when":{"all":[{"field":"$request.action","eq":"proof"},{"field":"id","eq":"` + c.id + `"}]},"then":{"effect":"deny"}}`
 	setTable(t, c.r.srv.URL, "user", rowsTable("", deny, ownUserRow, moduleWritesUser))
 	if code, body := c.reset(t, "a brand new password"); code != 503 {
 		t.Errorf("the reset under a deny row for the proof: %d %v, want 503", code, body)
@@ -421,7 +422,8 @@ func TestARefusedPatchOfTheUserFailsTheResetLoudly(t *testing.T) {
 func TestAResetSucceedsWhenTheRowsRefuseTheModulesDeleteOfAKey(t *testing.T) {
 	out := logInto(t)
 	c := newCreds(t, 0, nil)
-	deny := `{"key":"no-module","when":{"all":[{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"deny"}}`
+	// the deny names a field of the record: a version that denies the module's delete of every key is refused at its activation (its Need)
+	deny := `{"key":"no-module","when":{"all":[{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","eq":"delete"},{"field":"actor","eq":"` + c.id + `"}]},"then":{"effect":"deny"}}`
 	setTable(t, c.r.srv.URL, "api_key", rowsTable("", deny, ownKeyReads, ownKeyWrites, personMints, personActivates, loginRequiredKeyRow, moduleEndsKeys))
 	if code, body := c.reset(t, "a brand new password"); code != 200 {
 		t.Fatalf("the reset under a deny row for the module's key delete: %d %v, want 200", code, body)

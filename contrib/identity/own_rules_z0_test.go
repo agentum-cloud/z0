@@ -157,6 +157,12 @@ func withOwner(verify z0.Verifier) z0.Verifier {
 // setTable puts a new version of the table of res in force through the API of the app at url: the owner adds it and activates it.
 func setTable(t *testing.T, url, res, table string) {
 	t.Helper()
+	putTable(t, url, res, table, 200)
+}
+
+// putTable is setTable whose activation answers want: 422 is a version that drops a Need of a handler, refused with the table in force unchanged.
+func putTable(t *testing.T, url, res, table string, want int) {
+	t.Helper()
 	call := func(method, path, body string, want int) map[string]any {
 		t.Helper()
 		req, _ := http.NewRequest(method, url+path, strings.NewReader(body))
@@ -185,7 +191,7 @@ func setTable(t *testing.T, url, res, table string) {
 	}
 	d, _ := ds[0].(map[string]any)["id"].(string)
 	v, _ := call("POST", "/decision_versions", `{"decision_id":"`+d+`","table":`+table+`}`, 201)["id"].(string)
-	call("POST", "/decision_versions/"+v+"/activate", "", 200)
+	call("POST", "/decision_versions/"+v+"/activate", "", want)
 }
 
 // flag and value are switches of a test's rows: a Store puts the rows they choose in force (sync, once the app runs; before, the seed reads them).

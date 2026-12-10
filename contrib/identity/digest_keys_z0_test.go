@@ -92,7 +92,7 @@ func TestAPendingKeyNeverAuthenticates(t *testing.T) {
 	if c, o, _ := r.do(t, "POST", "/api_keys/"+id+"/activate", acc, "{}", "If-Match", h.Get("ETag")); c != 403 {
 		t.Fatalf("the activate with no row that allows it: %d %v", c, o)
 	}
-	setTable(t, r.srv.URL, "api_key", rowsTable("", ownKeyReads, ownKeyWrites, personMints, personActivates))
+	setTable(t, r.srv.URL, "api_key", rowsTable("", ownKeyReads, ownKeyWrites, personMints, personActivates, moduleEndsKeys))
 	c, got, _ := r.do(t, "POST", "/api_keys/"+id+"/activate", acc, "{}", "If-Match", h.Get("ETag"))
 	key := s(got, "digest")
 	if c != 200 || key == "" {
