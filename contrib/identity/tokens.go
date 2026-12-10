@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -103,10 +104,14 @@ func (m *Module) Verify(ctx context.Context, token string) (z0.Principal, error)
 			slog.Error("identity: an access token row stores a kind that is not one", "token_id", id, "principal_kind", stored)
 			return z0.Principal{}, invalidToken()
 		}
-		if clientID == "" {
-			scopes = nil // a person's own login carries no scope names and is not checked (Calvin, 2026-12-10; ScopeCheck.lean): the table alone judges it. The row keeps the list, which the mint reads as the ceiling of a key
+		// A person's own login carries no scope names and is not checked (Calvin, 2026-12-10; ScopeCheck.lean): the table alone judges it. The row
+		// keeps the list, which the mint reads as the ceiling of a key. Only a login that holds the module's whole list is such: one whose stored
+		// list was narrowed (no path does that today) keeps its scopes and is checked, so the rule does not rest on that staying true.
+		unchecked := clientID == "" && sameScopes(scopes, m.opt.scopes)
+		if unchecked {
+			scopes = nil
 		}
-		return z0.Principal{Actor: actor, Via: via, Scopes: scopes, Audience: aud, Kind: kind, CheckScopes: clientID != "", Claims: map[string]any{
+		return z0.Principal{Actor: actor, Via: via, Scopes: scopes, Audience: aud, Kind: kind, CheckScopes: !unchecked, Claims: map[string]any{
 			"token_kind": "access", "token_id": id, "auth_time": authTime.Unix(), "amr": amr, "client_id": clientID, "exp": expires.Unix()}}, nil
 	case shaped(token, prefixKey):
 		var id, actor, scopes, aud, kind string
@@ -135,6 +140,11 @@ func (m *Module) Verify(ctx context.Context, token string) (z0.Principal, error)
 		return p, nil
 	}
 	return z0.Principal{}, invalidToken() // a refresh token, or none of ours: before any query
+}
+
+// sameScopes says two lists hold the same names, whatever the order and repeats.
+func sameScopes(a, b []string) bool {
+	return !slices.ContainsFunc(a, func(s string) bool { return !slices.Contains(b, s) }) && !slices.ContainsFunc(b, func(s string) bool { return !slices.Contains(a, s) })
 }
 
 // keyKind is the kind a key row stores: an agent or a service, as the column allows. Any other word, a person included (a key is never a

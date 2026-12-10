@@ -263,7 +263,7 @@ func (m *Module) options() []z0.Option {
 	if m.provider() {
 		clientAuth = append(clientAuth, tokenPath, revokePath, introspectPath)
 	}
-	return append([]z0.Option{m.selfOpt},z0.WithOwnerLookup(m.self, ownerKey, m.resolveOwner), z0.WithCrossOrigin(cross...), z0.WithPublic(m.Public(), m.PublicPaths()...), z0.WithPublicAuthorization(clientAuth...), z0.WithLoginMethods(loginMethods...), z0.WithDocs(m.docs()), z0.WithMiddleware(m.bearerRoutes), z0.WithSettings(slices.Concat(m.life.all(), []z0.AnySetting{m.keys.maxAge, m.keys.retired, m.keys.rotate}, m.thrSet.all(), m.acct.all(), m.prov.all(), m.reg.all())...))
+	return append([]z0.Option{m.selfOpt}, z0.WithOwnerLookup(m.self, ownerKey, m.resolveOwner), z0.WithCrossOrigin(cross...), z0.WithPublic(m.Public(), m.PublicPaths()...), z0.WithPublicAuthorization(clientAuth...), z0.WithLoginMethods(loginMethods...), z0.WithDocs(m.docs()), z0.WithMiddleware(m.bearerRoutes), z0.WithSettings(slices.Concat(m.life.all(), []z0.AnySetting{m.keys.maxAge, m.keys.retired, m.keys.rotate}, m.thrSet.all(), m.acct.all(), m.prov.all(), m.reg.all())...))
 }
 
 // PublicPaths are the exact paths of the routes of the module that need no token.

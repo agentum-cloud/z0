@@ -854,7 +854,7 @@ func TestRefreshNeverWidens(t *testing.T) {
 		t.Fatalf("%d %v", code, tk2)
 	}
 	p, err := m.Verify(ctx, str(tk2, "access_token"))
-	if err != nil || len(p.Scopes) != 0 || strings.Join(p.Audience, " ") != tokResource { // a login's Principal carries no scope names; the row (the mint's ceiling) has the list
+	if err != nil || strings.Join(p.Scopes, " ") != "identity:keys" || !p.CheckScopes || strings.Join(p.Audience, " ") != tokResource { // a login narrowed to a list keeps it and is checked (only the module's whole list is unchecked)
 		t.Errorf("%+v %v", p, err)
 	}
 	if code, body, _ := formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", str(tk2, "refresh_token"), "resource", tokResource+"/mcp"); code != 400 || body["error"] != "invalid_target" {

@@ -56,7 +56,7 @@ func TestWithClientsMakesEachDeclaredClientOnceWithTheAppsSecret(t *testing.T) {
 	pool := newDB(t, nil)
 	k := kek(t)
 	start := func(s ClientSpec) error {
-		m, err := New(ctx, pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"}, WithKeyEncryptionKey(k), WithClients(s))
+		m, err := New(ctx, pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"}, WithScopes("a"), WithKeyEncryptionKey(k), WithClients(s))
 		if err != nil {
 			return err
 		}
@@ -88,7 +88,7 @@ func TestWithClientsMakesEachDeclaredClientOnceWithTheAppsSecret(t *testing.T) {
 	}
 	// without the row for the module's create the app does not start
 	noRow := newDB(t, nil)
-	m, err := New(ctx, noRow, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"}, WithKeyEncryptionKey(k), WithClients(spec))
+	m, err := New(ctx, noRow, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"}, WithScopes("a"), WithKeyEncryptionKey(k), WithClients(spec))
 	if err != nil {
 		t.Fatal(err)
 	}

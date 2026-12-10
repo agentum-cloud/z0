@@ -130,7 +130,9 @@ func createClient(tx z0.Tx, rec map[string]any) error {
 
 // checkMachine is the Hook's judgment of a client with an actor (a machine): confidential, an agent or a service, no ID token and no refresh token.
 func checkMachine(rec map[string]any) error {
-	fault := func(field, code, detail string) error { return z0.FieldError{Field: "/" + field, Code: code, Detail: detail} }
+	fault := func(field, code, detail string) error {
+		return z0.FieldError{Field: "/" + field, Code: code, Detail: detail}
+	}
 	scopes := strings.Fields(fmt.Sprint(rec["allowed_scopes"]))
 	switch {
 	case rec["token_endpoint_auth_method"] == authNone:

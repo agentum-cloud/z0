@@ -34,7 +34,7 @@ func TestALoginWithNoWithScopesReadsItsOwnUserAndMakesAKey(t *testing.T) {
 	if c, out, _ := r.do(t, "GET", "/users/"+id, access, ""); c != 200 {
 		t.Errorf("a login with no scope names reads its own user: %d %v", c, out)
 	}
-	if c, out, _ := r.do(t, "POST", "/auth/keys", access, `{"name":"k","kind":"agent","scopes":[],"audience":["`+resource+`"]}`); c != 201 {
+	if c, out, _ := r.do(t, "POST", "/auth/keys", access, `{"name":"k","kind":"agent","scopes":["identity:keys"],"audience":["`+resource+`"]}`); c != 201 {
 		t.Errorf("a login with no scope names makes a key: %d %v", c, out)
 	}
 }

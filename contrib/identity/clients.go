@@ -50,7 +50,7 @@ const (
 // as it is. The module's Hook fills client_id (random) and owner (the requester). What widens a client (trusted, pkce_required false, a person
 // ceiling, a secret, a resource, an actor, a way of authenticating but none) is for the rows: a registrant's rows state the safe values in their
 // conditions on a create and list the fields a patch may change. The secret is made by the module (WithClients, a rotation), kept as a sha256
-// digest and in no answer; a Secret never steers a row, so only the `fields` of a patch keep it from a registrant. The Hook of a delete ends every live grant of the client through the engine
+// digest and in no answer; a Secret never steers a row, so the Hook refuses a request that sets it or the replaced one. The Hook of a delete ends every live grant of the client through the engine
 // (a delete of oauth_grant for each, as an inner write of the delete): the rows of oauth_grant must let the actor of the delete end them,
 // so a person who deletes a client needs a row for that; a client with 1000 grants or more is refused until [Module.EndGrantsOf].
 type OAuthClient struct {
@@ -118,6 +118,15 @@ func (o OAuthClient) Hook() z0.Hook {
 		case create:
 			rec["client_id"], rec["owner"] = randomID(24), ownerOf(req.Actor)
 			rec["source"] = sourceAPI // whatever the body says: static is the operator's alone (z0identity), dynamic is made by POST /register
+		}
+		// The secret and the one a rotation replaced are the module's alone: a Secret never steers a row and a create has no `fields`, so no row can
+		// keep them from a registrant. Only the module's own write (WithClients) sets them; a patch may repeat what the record holds.
+		if !operated {
+			for _, f := range []string{"secret", "secret_previous", "secret_previous_until"} {
+				if create && rec[f] != nil || !create && !same(req.Old[f], rec[f]) {
+					return z0.FieldError{Field: "/" + f, Code: "module_only", Detail: "the member " + f + " of a client is set by the module (WithClients, a rotation), never by a request"}
+				}
+			}
 		}
 		// What widens a client past what a registrant should give it (trusted, pkce_required false, a person ceiling, a secret, a resource, an
 		// actor) is for the rows of the app: a row names the who and, in its `fields` (a patch) or its conditions on the record (a create), the

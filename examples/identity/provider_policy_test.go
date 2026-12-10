@@ -407,12 +407,12 @@ func TestClientRegistrationIsJudgedByTheClientsRowsLikeAnyRequest(t *testing.T) 
 	if err := r.pool.QueryRow(context.Background(), `SELECT owner FROM oauth_clients WHERE client_id = $1`, id).Scan(&owner); err != nil || owner == "" {
 		t.Errorf("the client records its owner: %q %v", owner, err)
 	}
-	if st, out, _ := r.apiClient(ann, "Elevated", "person"); st < 400 || !strings.Contains(out, "operator_only") {
-		t.Errorf("a person ceiling is the operator's: %d %s", st, out)
+	if st, out, _ := r.apiClient(ann, "Elevated", "person"); st != 403 {
+		t.Errorf("a person ceiling is refused by the rows: %d %s", st, out)
 	}
 	st, out = r.api(ann, "POST", "/oauth_clients", fmt.Sprintf(`{"name":"Trusted","redirect_uris":[%q],"allowed_scopes":"notes:read","kind_ceiling":"agent","trusted":true}`, appCallback))
-	if st < 400 || !strings.Contains(out, "operator_only") {
-		t.Errorf("trusted is the operator's: %d %s", st, out)
+	if st != 403 {
+		t.Errorf("trusted is refused by the rows: %d %s", st, out)
 	}
 	if n := r.count(`SELECT count(*) FROM oauth_clients WHERE name IN ('Elevated', 'Trusted')`); n != 0 {
 		t.Errorf("a refused registration left %d rows", n)

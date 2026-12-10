@@ -301,7 +301,7 @@ func TestRewrapRacingARotationLosesNeither(t *testing.T) {
 	pool := newDB(t, tr)
 	old := provider(t, pool, kekIssuer, WithKeyEncryptionKey(older), WithJWKSMaxAge(0))
 	both := provider(t, pool, kekIssuer, WithKeyEncryptionKey(newer), WithPreviousKeyEncryptionKeys(older), WithJWKSMaxAge(0)) // its start rewrapped the active key
-	next, err := old.AddNextKey(appCtx(old), "RS256") // sealed with the old key, after that start: the one row left to rewrap
+	next, err := old.AddNextKey(appCtx(old), "RS256")                                                                          // sealed with the old key, after that start: the one row left to rewrap
 	if err != nil {
 		t.Fatal(err)
 	}

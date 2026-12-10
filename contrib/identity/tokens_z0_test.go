@@ -405,7 +405,8 @@ func TestMintEscalation(t *testing.T) {
 		}
 	}
 	// a caller with fewer scopes and audiences than the module has
-	_, _ = r.pool.Exec(ctx, `UPDATE identity.token SET scopes = '{identity:keys,notes:read}', audience = ARRAY[$1] WHERE kind = 'access'`, resource)
+	// (a login whose list was narrowed is held to it, so the list names api_keys:create, the scope of the mint's route)
+	_, _ = r.pool.Exec(ctx, `UPDATE identity.token SET scopes = '{identity:keys,notes:read,api_keys:create}', audience = ARRAY[$1] WHERE kind = 'access'`, resource)
 	n := keys()
 	r.mint(t, acc, `{"name":"k","kind":"agent","scopes":["notes:write"],"audience":["`+resource+`"]}`, 403)
 	r.mint(t, acc, `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`/mcp"]}`, 403)
@@ -416,10 +417,10 @@ func TestMintEscalation(t *testing.T) {
 	}
 	r.mint(t, acc, `{`+ok+`}`, 201) // a subset is fine
 	// a key copies only the scopes its minter holds exactly: notes:write does not let it mint notes:read
-	_, _ = r.pool.Exec(ctx, `UPDATE identity.token SET scopes = '{identity:keys,notes:write}' WHERE kind = 'access'`)
+	_, _ = r.pool.Exec(ctx, `UPDATE identity.token SET scopes = '{identity:keys,notes:write,api_keys:create}' WHERE kind = 'access'`)
 	r.mint(t, acc, `{`+ok+`}`, 403)
 	// no identity:keys
-	_, _ = r.pool.Exec(ctx, `UPDATE identity.token SET scopes = '{notes:read}' WHERE kind = 'access'`)
+	_, _ = r.pool.Exec(ctx, `UPDATE identity.token SET scopes = '{notes:read,api_keys:create}' WHERE kind = 'access'`)
 	r.mint(t, acc, `{`+ok+`}`, 403)
 	if keys() != n+1 {
 		t.Errorf("keys: %d, want %d", keys(), n+1)

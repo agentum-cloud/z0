@@ -23,8 +23,8 @@ type Note struct{ z0.Schema }
 func (Note) Fields() []z0.Field { return []z0.Field{z0.String("text").MaxLen(100)} }
 
 const noteSeed = `[{"name":"notes","resource":"note","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
- {"key":"read","then":{"effect":"allow"},"when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.scopes","has":"read"}]}},
- {"key":"write","then":{"effect":"allow"},"when":{"all":[{"field":"$request.action","not_in":["get","list"]},{"field":"$request.scopes","has":"write"}]}}]}}]`
+ {"key":"read","then":{"effect":"allow"},"when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.scopes","has":"notes:read"}]}},
+ {"key":"write","then":{"effect":"allow"},"when":{"all":[{"field":"$request.action","not_in":["get","list"]},{"field":"$request.scopes","has":"notes:create"}]}}]}}]`
 
 func appOf(t *testing.T, p *provider) *z0.App {
 	t.Helper()
@@ -33,7 +33,7 @@ func appOf(t *testing.T, p *provider) *z0.App {
 		t.Fatal(err)
 	}
 	app, err := z0.New([]z0.Interface{Note{}}, poolOption(t), z0.WithAuth(resource, v, p.srv.URL),
-		z0.WithDecisionTables(nil, "read", "write"), z0.WithSeed([]byte(noteSeed))) // scopes no operation names, so a row may test them
+		z0.WithDecisionTables(nil), z0.WithSeed([]byte(noteSeed))) // a token that names catalogue scopes is held to them too: the rows test the names of the schema
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,8 +59,8 @@ func TestThroughZ0(t *testing.T) {
 	p := newProvider(t, a)
 	app := appOf(t, p)
 	exp := time.Now().Add(time.Hour).Unix()
-	tok := func(k key, kv ...any) string {
-		return k.sign(t, p.claims(append([]any{"exp", exp, "sub", "ann"}, kv...)...))
+	tok := func(k key, kv ...any) string { // the scopes of the schema's names, a read and a create
+		return k.sign(t, p.claims(append([]any{"exp", exp, "sub", "ann", "scope", "notes:read notes:create"}, kv...)...))
 	}
 	body := `{"text":"hello"}`
 
@@ -83,7 +83,7 @@ func TestThroughZ0(t *testing.T) {
 		{"another issuer", tok(a, "iss", "https://evil.example.com"), 401},
 		{"signed by a key not published", tok(newKey(t, "a", "ES256")), 401},
 		{"garbage", "not-a-jwt", 401},
-		{"a rule that reads the scopes: read only", tok(a, "scope", "read"), 403},
+		{"a rule that reads the scopes: read only", tok(a, "scope", "notes:read"), 403},
 	} {
 		w := call(app, "POST", "/notes", body, c.tok)
 		if w.Code != c.want {
@@ -93,7 +93,7 @@ func TestThroughZ0(t *testing.T) {
 			t.Errorf("%s: WWW-Authenticate %q", c.name, w.Header().Get("WWW-Authenticate"))
 		}
 	}
-	if w := call(app, "GET", "/notes", "", tok(a, "scope", "read")); w.Code != 200 {
+	if w := call(app, "GET", "/notes", "", tok(a, "scope", "notes:read")); w.Code != 200 {
 		t.Errorf("read scope on GET: %d", w.Code)
 	}
 
