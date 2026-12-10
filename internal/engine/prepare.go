@@ -185,12 +185,28 @@ func sameValue(f model.Field, a, b any) bool {
 
 // PrepareReplace is Prepare for a replace (PUT): a Secret field the body leaves out is not required, as the client cannot read it
 // back, nor is a HookSet field, which the client cannot write; OpUpdate keeps the stored value. A Secret sent as null is removed
-// (refused when required); a HookSet field sent with another value than the stored one is refused by checkGenerated.
+// (refused when required); a HookSet field sent with another value than the stored one is refused by checkGenerated. No Default goes
+// into a HookSet field the body leaves out or sends as null: checkGenerated judges the client's body, as in PrepareCreate, and an omitted
+// one keeps the stored value, never its Default (Lean L4c, H2).
 func PrepareReplace(r model.Resource, rec model.Record) error {
-	return prepare(r, rec, false, func(f model.Field) bool {
+	empty := map[string]bool{} // the HookSet members the body leaves out (false) or sends as null (true)
+	for _, f := range r.Fields {
+		if v, sent := rec[f.Name]; f.HookSet && v == nil {
+			empty[f.Name] = sent
+		}
+	}
+	err := prepare(r, rec, false, func(f model.Field) bool {
 		_, sent := rec[f.Name]
 		return (f.Secret || f.HookSet) && !sent || serverSet(f)
 	})
+	for name, sent := range empty {
+		if sent {
+			rec[name] = nil
+		} else {
+			delete(rec, name)
+		}
+	}
+	return err
 }
 
 // keepSecrets is rec with each Secret or HookSet field it leaves out, and each Generated field, set as old has it.

@@ -65,14 +65,15 @@ func (SigningKey) Indexes() []z0.Index {
 }
 
 // Actions: rotate makes the next key the signing one; retire is the step rotate queues for the active key, and no request makes it alone;
-// rewrap seals the private key again under the current key encryption key, the module's alone (signingOnly). Its Input is private_enc, the
-// one member it changes: the Hook writes it (HookSet, so a body that names it is refused), and the engine asks the rows for the rewrap alone,
-// not for a patch beside it (an action's change outside its Input is asked of the rows as a patch too).
+// rewrap seals the private key again under the current key encryption key, the module's alone (signingOnly). It has no Input: the one
+// member it changes is private_enc, which is HookSet, so no body writes it and the Hook re-seals it; a HookSet change is no edit of the
+// request, so the engine asks the rows for the rewrap alone, not for a patch beside it. As an Input, private_enc would be an Only Input,
+// which a person's create could not set, and the create's Hook seals it.
 func (SigningKey) Actions() []z0.Action {
 	return []z0.Action{
 		z0.Act("rotate").Sets("status", "active").From("next").Comment("Make the next key the signing one; the active key is retired in the same transaction."),
 		z0.Act("retire").Sets("status", "retired").From("active").Input("retire_at").Comment("Retire the active key: only as the step of a rotate."),
-		z0.Act("rewrap").Input("private_enc").Comment("Seal the private key again under the current key encryption key: the identity handler's alone."),
+		z0.Act("rewrap").Comment("Seal the private key again under the current key encryption key: the identity handler's alone."),
 	}
 }
 

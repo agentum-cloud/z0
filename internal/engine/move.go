@@ -101,7 +101,11 @@ func onlyFault(ctx context.Context, r model.Resource, old, rec model.Record) err
 	view.Fields = slices.Clone(r.Fields)
 	var closed, inputs []string // the fields whose stale step would make a non-owned action's To; its Inputs
 	for _, m := range r.Moves {
-		if o, ok := r.Only[m.Name]; !ok || o == h {
+		o, ok := r.Only[m.Name]
+		if !ok { // a {res, patch} claim takes every action of the resource, so each is Only for the effect too
+			o, ok = r.Only[string(model.OpPatch)]
+		}
+		if !ok || o == h {
 			continue
 		}
 		inputs = append(inputs, m.Input...)
@@ -142,11 +146,12 @@ func onlyFault(ctx context.Context, r model.Resource, old, rec model.Record) err
 	return nil
 }
 
-// edits lists the declared fields old and rec differ in, other than the field of move m and its Input.
+// edits lists the declared fields old and rec differ in, other than the field of move m, its Input and a HookSet field (Lean L4c,
+// HookSetEdit): no body writes a HookSet field (checkGenerated), so its change is the Hook's, never an edit of the request.
 func edits(r model.Resource, m model.Move, old, rec model.Record) []string {
 	var out []string
 	for _, f := range r.Fields {
-		if f.Name != m.Field && !slices.Contains(m.Input, f.Name) && !sameValue(f, old[f.Name], rec[f.Name]) {
+		if !f.HookSet && f.Name != m.Field && !slices.Contains(m.Input, f.Name) && !sameValue(f, old[f.Name], rec[f.Name]) {
 			out = append(out, f.Name)
 		}
 	}

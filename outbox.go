@@ -103,7 +103,9 @@ type Handler struct {
 	// as Strict (a create starts at the Default; a change goes only by an edge, which is the action and is refused; a value no longer in the
 	// Enum does not go back to the Default when the Default is the action's To) and its Input fields as Immutable: a create leaves them empty
 	// or at their Default, and a PUT or a PATCH that changes one (null to 0 included) is refused. Empty is absent or null, never the zero
-	// value of the type. The record is judged after the Hook, so a Hook's write is held to it too. A handler that claims one action is such
+	// value of the type. Under a {Resource, OpPatch} claim every action of the resource is such an Only action, so a create by another
+	// request starts at the Default of each Enum field an action sets and leaves each Input empty or at its Default. The record is judged
+	// after the Hook, so a Hook's write is held to it too. A handler that claims one action is such
 	// a request for another handler's actions. New refuses a declaration in which the effect of an Only action can be made by an action of
 	// another handler or of none: the same To on its field, any action on the field of an Only action with no To (and any action with no To
 	// on the field of an Only one), or the same Input field; and an Only action whose To is its field's Default, unless {Resource, OpCreate}

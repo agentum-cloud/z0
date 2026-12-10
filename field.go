@@ -256,10 +256,12 @@ func (b *FieldBuilder) Generated() *FieldBuilder { b.f.Generated, b.f.Optional =
 
 // HookSet says the Hook of the resource gives the field its value when a record is created (a key it makes, a number it draws): the
 // body of a create is not held to the field before the hook, and a body that names it is 400 invalid_record, code generated (it is
-// read-only in the OpenAPI document); after the hook it is required as any field, so a hook that leaves it out is the usual 400. Its
-// column is NOT NULL: it cannot be Optional or have a Default (a field that can be empty, or has a default, needs no HookSet), and a
-// resource that has a HookSet field has a Hook. A replace or a patch that leaves it out keeps the stored value (a replace is not refused
-// as required); one that names another value is 400 generated. Experimental.
+// read-only in the OpenAPI document); after the hook it is required as any field, so a hook that leaves it out is the usual 400. It may
+// be Optional or have a Default, as any field, and a resource whose HookSet field is required has a Hook. A replace or a patch that leaves
+// it out keeps the stored value, never the Default (a replace is not refused as required); one that names another value is 400 generated. Since no body writes it, its change is never an edit of the request: an
+// action whose Hook changes it is asked of the rows as the action alone, not as a patch beside it. So the Hook owns what it puts there:
+// a Hook that copies a request value (an Input, say) into a HookSet field makes that value writable under the action's rows alone.
+// Experimental.
 func (b *FieldBuilder) HookSet() *FieldBuilder { b.f.HookSet = true; return b }
 
 // Digest makes the field a key that z0 generates and shows once: the value is prefix and 32 bytes of crypto/rand in base64url (43
