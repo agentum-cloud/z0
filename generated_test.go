@@ -32,14 +32,15 @@ CREATE FUNCTION sales_number() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
   NEW.total := NEW.qty * 10; RETURN NEW; END $$;
 CREATE TRIGGER sales_number BEFORE INSERT OR UPDATE ON sales FOR EACH ROW EXECUTE FUNCTION sales_number();`
 
-func saleServer(t *testing.T, onPostgres bool) string {
+// saleServer serves the Sale API over a database: with the trigger and the default of saleTrigger, or (withTrigger false) with neither.
+func saleServer(t *testing.T, withTrigger bool) string {
 	t.Helper()
 	rs, err := resources([]Interface{Sale{}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var h http.Handler
-	if onPostgres {
+	if withTrigger {
 		pool, err := pgxpool.New(t.Context(), scratch(t))
 		if err != nil {
 			t.Fatal(err)
