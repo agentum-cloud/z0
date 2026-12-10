@@ -84,6 +84,9 @@ func (Setting) Hook() z0.Hook {
 			return fmt.Errorf("read_only: %q is read from the process at the start and cannot be stored", key)
 		}
 		info, known := z0.LookupSetting(ctx, key)
+		if info.Pinned { // the deploy fixed it (Z0_SETTINGS): no write of its row, a delete or a reset included
+			return fmt.Errorf("read_only: %q is pinned by the deploy and cannot be changed", key)
+		}
 		if req.Op != z0.OpDelete {
 			rec["redacted"] = info.Redacted || !known // fail closed: an undeclared key is hidden like a Redacted one
 		}

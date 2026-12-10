@@ -517,6 +517,7 @@ type SettingInfo struct {
 	Scope    string
 	Live     bool
 	Redacted bool
+	Pinned   bool
 }
 
 func (s *Setting[T]) Committed(ctx context.Context) (T, error)

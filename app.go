@@ -143,6 +143,11 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 	if err := c.check(rs); err != nil {
 		return nil, err
 	}
+	pins, err := c.pinsOf(getenv("Z0_SETTINGS")) // after check: the declarations hold; before the API, whose document marks the pinned keys
+	if err != nil {
+		return nil, wrongSetup(err)
+	}
+	c.pins = pins
 	if !c.decisions.Tables { // no tables wired: every resource is closed
 		closedNote(plurals(rs), stderr)
 	}

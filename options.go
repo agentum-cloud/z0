@@ -48,6 +48,7 @@ type config struct {
 	settings       []AnySetting                  // WithSettings; checked by config.check
 	settingSrc     settingSource                 // where the stored values come from: none until a module gives one
 	settingsRes    string                        // WithSettingsResource: the resource that holds the overrides
+	pins           pinSet                        // Z0_SETTINGS, read and checked by assemble
 	storage        Storage                       // WithStorage; nil for the default of the store
 	decisions      dec.Options                   // WithDecisionTables, WithSeed
 	judge          *dec.Judge                    // core's judge, set at assembly

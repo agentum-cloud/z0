@@ -37,7 +37,7 @@ n := MaxPage.Get(ctx) // 50 until an administrator stores another value
 
 ## The list of settings
 
-`/openapi.json` has one top-level member `x-z0-settings` (core's two keys at least, below): for each key the JSON Schema of the value (`integer` with `minimum` and `maximum`, which a redacted one leaves out, a duration as an integer of milliseconds with `x-z0-unit: "ms"`, `string` with `enum`, `boolean`), its `default`, `live`, `high_impact`, `redacted`, `scope` and `description`. It holds declarations only: never a stored value, never a value of the environment of the process. Like the rest of the document it is not open to a visitor.
+`/openapi.json` has one top-level member `x-z0-settings` (core's two keys at least, below): for each key the JSON Schema of the value (`integer` with `minimum` and `maximum`, which a redacted one leaves out, a duration as an integer of milliseconds with `x-z0-unit: "ms"`, `string` with `enum`, `boolean`), its `default`, `live`, `high_impact`, `redacted`, `scope`, `description` and, for a key the deploy pins (below), `pinned: true`. It holds declarations only: never a stored value, never a value of the environment of the process (the pin shows as a flag, never as its value). Like the rest of the document it is not open to a visitor.
 
 ## The settings of core
 
@@ -56,6 +56,10 @@ The defaults are tuning, not promised ([stability](stability.md)).
 - A secret: a password, a token, a key or a database URL is never a setting, not even a redacted one. Give it to the process in its environment.
 - The startup configuration of the process (`Z0_LISTEN`, `Z0_ALLOWED_HOSTS`, `DATABASE_URL`): it is read before any setting is, and is never listed.
 - A preset or a template: a setting has one default.
+
+## Pinning a value at the deploy
+
+`Z0_SETTINGS` is a JSON object of key and value, read at the start: `Z0_SETTINGS='{"shop.api.max_page": 30}'` (a duration is whole milliseconds, as stored). Each key must be a setting the app declares, with no qualifier, and each value must pass its check (type, bounds, `OneOf`); otherwise the start is refused (`New` returns the error, `Run` exits 2). A pin is never stored. It is laid over the stored values at every read: Default < stored < pin, so `Get` and `Committed` answer the pin, and the list of settings marks the key `pinned`. A pinned key cannot be changed through the API: `CheckSetting` refuses it, and the module's Hook refuses every write of its row (a create, an update, a proposal, a reset, a delete, a restore, a qualified row too) with 422 `read_only`. The next start without the pin releases it: the rows stored meanwhile are untouched and answer again. Pinning is how a deployment fixes a setting for everyone, with no person acting in the app (there is no command that writes a setting). A secret is still never a setting.
 
 ## Storing values
 

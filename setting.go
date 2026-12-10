@@ -195,6 +195,9 @@ func (c config) settingsDocs() (rest.Docs, bool) {
 	for _, s := range c.settings {
 		if s != nil && !reflect.ValueOf(s).IsNil() {
 			d := s.decl()
+			if _, ok := c.pins[d.key]; ok { // the flag only, never the pinned value
+				d.entry["pinned"] = true
+			}
 			m[d.key] = d.entry
 		}
 	}
@@ -335,7 +338,7 @@ func (s *Setting[T]) Committed(ctx context.Context) (T, error) {
 		return s.Get(ctx), nil
 	}
 	d, ok := snap.decls[s.Key]
-	if !ok || d.id != any(s) || !d.live {
+	if _, pinned := snap.pin[s.Key]; !ok || d.id != any(s) || !d.live || pinned { // a pin is not stored: Get answers it
 		return s.Get(ctx), nil
 	}
 	var raw json.RawMessage
@@ -390,6 +393,9 @@ func CheckSetting(ctx context.Context, key string, raw json.RawMessage) error {
 	case qualified && !settingQual.MatchString(q):
 		return &settingFault{"/value", fmt.Sprintf("the qualifier of %q must match [a-z0-9_-] and have at most 64 characters", key)}
 	}
+	if _, pinned := snap.pin[base]; pinned {
+		return &settingFault{"/value", fmt.Sprintf("%q is pinned by the deploy (Z0_SETTINGS) and cannot be changed", key)}
+	}
 	if err := d.check(raw); err != nil {
 		return &settingFault{"/value", err.Error()}
 	}
@@ -436,11 +442,42 @@ func settingsOf(ctx context.Context, c config, st model.Store, rs []model.Resour
 	for i, s := range c.settings {
 		decls[i] = s.decl()
 	}
-	snap, err := newSettingSnap(ctx, decls, src)
+	snap, err := pinnedSettingSnap(ctx, decls, src, c.pins)
 	if snap != nil {
 		snap.res = res
 	}
 	return snap, src, err
+}
+
+// pinSet is the values the deploy pins with Z0_SETTINGS: key and the JSON of its value, each checked by its declaration at the start.
+type pinSet map[string]json.RawMessage
+
+// pinsOf reads Z0_SETTINGS, a JSON object of key and value. Each key must be a setting the app declares (with no qualifier) and each
+// value must pass its check: the start is refused otherwise. Nothing is stored.
+func (c config) pinsOf(env string) (pinSet, error) {
+	if strings.TrimSpace(env) == "" {
+		return nil, nil
+	}
+	var m pinSet
+	if err := json.Unmarshal([]byte(env), &m); err != nil {
+		return nil, fmt.Errorf("Z0_SETTINGS must be a JSON object of setting key and value: %w", err)
+	}
+	decls := make(map[string]settingDecl, len(c.settings))
+	for _, s := range c.settings {
+		d := s.decl()
+		decls[d.key] = d
+	}
+	var errs []error
+	for k, raw := range m {
+		d, ok := decls[k]
+		if !ok {
+			errs = append(errs, fmt.Errorf("Z0_SETTINGS: %q is no setting of this app", k))
+		} else if err := d.check(raw); err != nil {
+			errs = append(errs, fmt.Errorf("Z0_SETTINGS: %q %w", k, err))
+		}
+	}
+	slices.SortFunc(errs, func(a, b error) int { return strings.Compare(a.Error(), b.Error()) })
+	return m, errors.Join(errs...)
 }
 
 // settingSource is where the values an administrator stored are read from, once at the start; a module that stores them gives one.
@@ -457,6 +494,7 @@ type settingSnap struct {
 	vals  atomic.Pointer[map[string]any]
 	src   settingSource // where the values are read from (nil: none); [Setting.Committed] reads it
 	res   string        // the resource of the overrides, "" when src is another source
+	pin   pinSet        // Z0_SETTINGS: laid over the stored values at every swap, never stored; nil when none
 
 	mu     sync.Mutex        // guards the two sets below: one entry per key at most, so they do not grow with the values stored
 	logged map[string]string // key: the (cut) value of the last refused value logged for it
@@ -465,7 +503,12 @@ type settingSnap struct {
 
 // newSettingSnap reads the stored values from src (none when it is nil) for the settings decls.
 func newSettingSnap(ctx context.Context, decls []settingDecl, src settingSource) (*settingSnap, error) {
-	n := &settingSnap{decls: make(map[string]settingDecl, len(decls)), src: src, logged: map[string]string{}, unreg: map[any]error{}}
+	return pinnedSettingSnap(ctx, decls, src, nil)
+}
+
+// pinnedSettingSnap is newSettingSnap with the values pin holds over the stored ones.
+func pinnedSettingSnap(ctx context.Context, decls []settingDecl, src settingSource, pin pinSet) (*settingSnap, error) {
+	n := &settingSnap{decls: make(map[string]settingDecl, len(decls)), src: src, pin: pin, logged: map[string]string{}, unreg: map[any]error{}}
 	for _, d := range decls {
 		n.decls[d.key] = d
 	}
@@ -490,9 +533,14 @@ func (n *settingSnap) swap(ctx context.Context, m map[string]json.RawMessage) {
 // decode is the values of m that a setting declared now accepts; a refused one is logged, once for a key and value.
 func (n *settingSnap) decode(ctx context.Context, m map[string]json.RawMessage) map[string]any {
 	out := make(map[string]any, len(m))
+	for k, raw := range n.pin { // Default < stored < pin; the start has checked each pin, so it decodes
+		if v, err := n.decls[k].decode(raw); err == nil {
+			out[k] = v
+		}
+	}
 	for k, raw := range m {
 		d, ok := n.decls[k] // a key with a qualifier, or of no setting declared now, is none of Get's
-		if !ok {
+		if _, pinned := n.pin[k]; !ok || pinned {
 			continue
 		}
 		v, err := d.decode(raw)
@@ -569,6 +617,7 @@ type SettingInfo struct {
 	Scope    string // "" when the declaration names none
 	Live     bool
 	Redacted bool // its value is not for every reader: a module that stores it hides it from a reader without the reveal scope
+	Pinned   bool // the deploy pinned it (Z0_SETTINGS): a module that stores overrides refuses every write of its row, qualified rows too
 }
 
 // LookupSetting is the declaration of key (a qualifier, "@q", is cut), false when the app declares none. It needs the context of a
@@ -580,7 +629,8 @@ func LookupSetting(ctx context.Context, key string) (SettingInfo, bool) {
 	}
 	base, _, _ := strings.Cut(key, "@")
 	d, ok := snap.decls[base]
-	return SettingInfo{Key: d.key, Scope: d.scope, Live: d.live, Redacted: d.redacted}, ok
+	_, pinned := snap.pin[base]
+	return SettingInfo{Key: d.key, Scope: d.scope, Live: d.live, Redacted: d.redacted, Pinned: pinned}, ok
 }
 
 // IsStartupSetting says whether key is of the startup tier, z0.http. and z0.db.: read from the process at the start, never stored.
@@ -597,7 +647,8 @@ func DeclaredSettings(ctx context.Context) []SettingInfo {
 	}
 	out := make([]SettingInfo, 0, len(snap.decls))
 	for _, d := range snap.decls {
-		out = append(out, SettingInfo{Key: d.key, Scope: d.scope, Live: d.live, Redacted: d.redacted})
+		_, pinned := snap.pin[d.key]
+		out = append(out, SettingInfo{Key: d.key, Scope: d.scope, Live: d.live, Redacted: d.redacted, Pinned: pinned})
 	}
 	return out
 }
