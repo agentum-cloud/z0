@@ -48,10 +48,10 @@ func testMayImport(from, to string) bool {
 // database helper (the root reaches it from test files only, testMay); the helper opens postgres and migrate; the test support of
 // internal/decision/apptest may import the helper. So production code never imports internal/testdb.
 func leafMay(from, to string) bool {
-	switch {
-	case from == ".":
+	switch from {
+	case ".":
 		return to != "internal/testdb"
-	case from == "internal/testdb":
+	case "internal/testdb":
 		return to == "internal/postgres" || to == "internal/migrate"
 	}
 	return to == "internal/testdb" && strings.HasPrefix(from, "internal/decision/apptest")
