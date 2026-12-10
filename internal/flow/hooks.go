@@ -50,6 +50,9 @@ func Hooks(rs []model.Resource, allowed func(context.Context, model.Request) err
 				if err := spec.GuardPointer(req, rec); err != nil {
 					return err
 				}
+				if err := versionlife.NameNotID(req, rec); err != nil {
+					return err
+				}
 				if !isEngine(req) && !versionlife.SameJSON(req.Old[CursorKey], rec[CursorKey]) {
 					return model.FieldError{Field: "/" + CursorKey, Code: "server_field", Detail: "written by the flow engine alone"}
 				}

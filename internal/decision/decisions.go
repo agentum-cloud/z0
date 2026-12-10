@@ -61,8 +61,8 @@ func (j *Judge) decisionHook(ctx context.Context, req model.Request, rec map[str
 		return err
 	}
 	// a flow names a table by its name or its id, and a value of the shape of an id is an id only: no table is named so
-	if n, _ := rec["name"].(string); versionlife.IDShaped(n) && (req.Old == nil || req.Old["name"] != rec["name"]) {
-		return model.FieldError{Field: "/name", Code: "bad_name", Detail: "a name is never shaped like an id (a UUID)"}
+	if err := versionlife.NameNotID(req, rec); err != nil {
+		return err
 	}
 	if r, ok := rec["resource"].(string); ok && req.Old == nil {
 		if _, found := j.cat.Resources[r]; !found {
@@ -78,8 +78,13 @@ func (j *Judge) spec() versionlife.Spec {
 		Parent: ResDecision, Version: ResVersion, ParentKey: "decision_id", Pointer: "active_version_id",
 		Frozen:    []string{"table", "reason"},
 		MayCreate: j.mayCreate,
-		Check: func(_ context.Context, _ time.Time, parent, rec map[string]any) (map[string]any, error) {
-			t, err := checkVersionTable(j.cat, parent, rec)
+		Check: func(ctx context.Context, _ time.Time, parent, rec map[string]any) (map[string]any, error) {
+			// a table names a flow by its name when it is saved, and holds its id from then on: the judge never sees a name
+			table, fs, changed := resolveFlowRefs(rec["table"], func(n string) (string, bool) { return j.flowID(ctx, n) })
+			if err := fs.err(); err != nil {
+				return nil, err
+			}
+			t, err := checkVersionTable(j.cat, parent, map[string]any{"table": table})
 			if err != nil {
 				return nil, err
 			}
@@ -91,7 +96,11 @@ func (j *Judge) spec() versionlife.Spec {
 				}
 				ws = l
 			}
-			return map[string]any{"warnings": ws}, nil
+			set := map[string]any{"warnings": ws}
+			if changed {
+				set["table"] = table
+			}
+			return set, nil
 		},
 		Activating: func(ctx context.Context, parent, rec map[string]any) error {
 			if j.needs == nil {

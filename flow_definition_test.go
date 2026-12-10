@@ -375,6 +375,24 @@ func TestASaveRefusedToTheAgentTellsItNothingOfTheFlows(t *testing.T) {
 	}
 }
 
+// TestNoFlowIsNamedLikeAnID: a policy names a flow by its name and the judge reads its id, so no flow is named like an id (the twin of
+// TestNoTableIsNamedLikeAnID): the Hook of flows refuses such a name at the create and at a rename.
+func TestNoFlowIsNamedLikeAnID(t *testing.T) {
+	t.Parallel()
+	ts, _ := definitionApp(t)
+	const shaped = "5b7c0f0e-3a0e-4f35-9d1a-0d6a3a4f9a11"
+	code, _, body := hdo(t, "POST", ts.URL+"/flows", `{"name":"`+shaped+`"}`)
+	refusedAt(t, code, body, "bad_name", "/name")
+	var f struct{ ID string }
+	code, _, body = hdo(t, "POST", ts.URL+"/flows", `{"name":"other"}`)
+	if err := json.Unmarshal([]byte(body), &f); code != 201 || err != nil {
+		t.Fatalf("flow: %d %s", code, body)
+	}
+	_, h, _ := hdo(t, "GET", ts.URL+"/flows/"+f.ID, "")
+	code, _, body = hdo(t, "PATCH", ts.URL+"/flows/"+f.ID, `{"name":"`+shaped+`"}`, "If-Match", h.Get("ETag"), "Content-Type", "application/merge-patch+json")
+	refusedAt(t, code, body, "bad_name", "/name")
+}
+
 // TestNoTableIsNamedLikeAnID: a value of the shape of an id is an id only, so a table is never named so: the Hook of decisions refuses such a
 // name at the create and at a rename, and a reference of that shape finds the table of that id, never one of that name.
 func TestNoTableIsNamedLikeAnID(t *testing.T) {
