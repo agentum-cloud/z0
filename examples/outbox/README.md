@@ -5,5 +5,4 @@ for `task` and a row for the handler's actor `tasks-bot`), put in force at the f
 brings its own `z0.WithAuth`; the tables are changed by their owners, `ann` and `bob`, as `TestTheTestPeopleCanChangeThePolicy` does with a
 test verifier.
 
-This example is a module of its own and runs on PostgreSQL: the memory store does not run the seed, so every resource would
-be closed (`outbox.Options` logs a warning). Its tests use the PostgreSQL of `Z0_TEST_PG` (default `127.0.0.1:5464`) and are skipped when none answers.
+This example is a module of its own and runs on PostgreSQL. Its tests use the PostgreSQL of `Z0_TEST_PG` (default `127.0.0.1:5464`) and are skipped when none answers.

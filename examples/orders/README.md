@@ -5,7 +5,7 @@ Customers, products and orders, served by `z0.Run`. Who may do what is data: `po
 themselves, which `alice` and `bob` manage (`z0.WithDecisionTables`, `z0.WithSeed`); after that a table is changed through the API, never by
 editing the file again. The resources declare no rule of their own.
 
-This example is a module of its own. The engine reads its seed from PostgreSQL: with `Z0_STORE=memory` the app refuses to start and says why.
+This example is a module of its own. The engine reads its seed from PostgreSQL, so `DATABASE_URL` must name a database.
 
 ```
 createdb orders

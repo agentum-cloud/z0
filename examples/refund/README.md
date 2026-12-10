@@ -11,5 +11,5 @@ action `compensate` (and for `patch`, which the action's own write needs) on `fl
 once because the flow's account has a row for `release`. The other tests (`scenarios_*_test.go`) are the trial
 scenarios 1, 2, 3, 10, 11, 13, 16, 18, 19 and 20 of a small ERP, each with the resources, rows and flow it needs, and what it shows.
 
-This example is a module of its own and runs on PostgreSQL: the memory store does not run the seed. Its tests use the PostgreSQL of `Z0_TEST_PG`
+This example is a module of its own and runs on PostgreSQL. Its tests use the PostgreSQL of `Z0_TEST_PG`
 (default `127.0.0.1:5464`) and are skipped when none answers.

@@ -19,7 +19,7 @@ Needs docker (OrbStack or Docker Desktop), Go, curl and python3. Keycloak is on 
 
 ```bash
 docker compose -p z0-keycloak-example up -d      # Keycloak, with realm.json imported (about 10 s)
-go run .                                         # on 127.0.0.1:8181; the app, with the memory store; DATABASE_URL uses PostgreSQL, Z0_LISTEN and Z0_RESOURCE move it
+go run .                                         # on 127.0.0.1:8181; the app, on the PostgreSQL of DATABASE_URL; Z0_LISTEN and Z0_RESOURCE move it
 docker compose -p z0-keycloak-example down -v    # when done
 ```
 

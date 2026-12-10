@@ -8,7 +8,7 @@ same version, same outputs of the steps before.
 Flows are part of core (Experimental, [stability.md](stability.md)). A flow starts from a write, from a schedule, from a date a record holds, or by a
 person; a run can be paused, resumed, retried, terminated and compensated.
 
-**The flow engine needs PostgreSQL: the in-memory store does not run flows.** The engine relies on SERIALIZABLE writes, a row lock inside them and the outbox, which the in-memory store only imitates.
+**The flow engine needs PostgreSQL**, as every app of z0 does: it relies on SERIALIZABLE writes, a row lock inside them and the outbox.
 
 ## The five resources
 

@@ -261,7 +261,7 @@ Before `serve` binds a port it asks the table of every resource, once, in one re
 - open on loopback: one warning;
 - closed: nothing is said, on any address.
 
-An app under `WithAuth` is not asked: the verifier must name an actor (an empty one is a 500) and a request with no token is a 401, so no request with no user reaches a table. `New` and the stdio `mcp` command do not ask either. The question costs 0.26 ms on the memory store and 0.38 ms on PostgreSQL for 200 resources whose tables read nothing; a table that reads costs one query for each distinct read, not for each call (the probe remembers what it read), so it adds nothing you can feel to a start.
+An app under `WithAuth` is not asked: the verifier must name an actor (an empty one is a 500) and a request with no token is a 401, so no request with no user reaches a table. `New` and the stdio `mcp` command do not ask either. The question costs 0.38 ms on PostgreSQL for 200 resources whose tables read nothing; a table that reads costs one query for each distinct read, not for each call (the probe remembers what it read), so it adds nothing you can feel to a start.
 
 The probe asks with no record, so a row on a field of the record is the scope it makes. Only a refusal counts as closed (no table in force, a deny, a table that fails): an allow row counts as open even when its condition on the record narrows to nothing at run time, and a row on `$actor.id` or `$actor.present` is judged with no actor, so a table whose allow rows all read the actor is closed. An error of the database is not a table, and neither is a panic of the judge: the start exits 1 with it. The check is made at the start only: a table activated later, or a row on `$request.at` that opens at a later time, is not asked again.
 

@@ -247,7 +247,6 @@ A Hook sees the value as Go values and must write it back as the same: `map[stri
 - z0 leaves its column out of the `INSERT` and the `UPDATE`, so the database provides it, and every write reads its row back (`RETURNING`): the answer of a create, a replace and a patch, its `ETag` and its outbox message come from the stored row, and so do a get and a list. A trigger that numbers a record is in the `201`.
 - A replace or a patch never clears it. A create does not require it: it is `Optional()`. A Hook cannot set it: z0 puts back what it had.
 - It cannot be `Secret()` or have a `Default`: the schema is refused, exit 1, naming the field.
-- The memory store (`Z0_STORE=memory`, `InMemory()`) runs no trigger, so the field stays empty there.
 - A trigger that changes a declared column of a stored row without bumping `version` (an `AFTER` trigger, a trigger of another table, SQL run around z0) gives two bodies the same strong `ETag`. A `BEFORE` trigger on the row being written is safe: z0 sets `version` in the same write.
 - What the author gives the column survives the migrations: a trigger, a column default and a PostgreSQL generated column (`GENERATED ALWAYS AS`, with the column type z0 declares) in a hand-written file. `migrate check`, `diff` and the start check ignore the default and the generated expression of the column of a `Generated` field, so no `DROP DEFAULT` or `DROP EXPRESSION` is written. A field that is not `Generated` is still held to its declaration.
 - A table and a Hook see the record z0 builds, before the database changes it: a row on a `Generated` field (`region eq "eu"`) never allows a create, and a trigger that changes a column a row names can move the row out of the actor's reach after the check, although the answer shows it. Name fields the client writes.
@@ -561,7 +560,7 @@ How the status, the actions, the controls, anonymous reads, the retry and the ou
 
 `z0.Run(schema.All, options...)` is the whole program: it reads `os.Args`, runs a command and exits.
 
-To embed z0 in a program of your own, `z0.New(schema.All, options...)` returns an `*App`: an `http.Handler` (the API, `/openapi.json`, the explorer and `/mcp`, behind the guard below) that you mount on your own server. `Close` stops what `New` started. `WithPool(pool)` hands it your `*pgxpool.Pool` (`Close` leaves it open) and `InMemory()` keeps the records in memory; with neither, the environment decides, and both are refused. `z0.WithActor(ctx, id)` puts the actor on a request context, in a middleware of yours: it fills `created_by` and `updated_by` and owns the `Idempotency-Key`s. Who may do what is the resource's permission table, never a method: [policy.md](policy.md). `_, opt := z0.WithHandler(z0.Handler{Name: "mail", Func: h, Resources: []string{"order"}})`, with `opt` given to `New` or `Run`, hands every successful write of those resources (all when `Resources` is empty) to your function as an event, from the transaction of the write, at least once, with the API to write back through: [outbox.md](outbox.md).
+To embed z0 in a program of your own, `z0.New(schema.All, options...)` returns an `*App`: an `http.Handler` (the API, `/openapi.json`, the explorer and `/mcp`, behind the guard below) that you mount on your own server. `Close` stops what `New` started. `WithPool(pool)` hands it your `*pgxpool.Pool` (`Close` leaves it open); without it, `DATABASE_URL` names the database. `z0.WithActor(ctx, id)` puts the actor on a request context, in a middleware of yours: it fills `created_by` and `updated_by` and owns the `Idempotency-Key`s. Who may do what is the resource's permission table, never a method: [policy.md](policy.md). `_, opt := z0.WithHandler(z0.Handler{Name: "mail", Func: h, Resources: []string{"order"}})`, with `opt` given to `New` or `Run`, hands every successful write of those resources (all when `Resources` is empty) to your function as an event, from the transaction of the write, at least once, with the API to write back through: [outbox.md](outbox.md).
 
 | Command | Does |
 |---|---|
@@ -582,12 +581,11 @@ not answer, a start check failed, a file it cannot read), a declaration error (t
 (`migrate lint` found a finding, `migrate check` found a difference, `migrate down` found a statement that loses data and was not allowed); 2 it was refused before any contact, because the command line or the environment is wrong (an unknown command or flag, a
 variable with a bad value, two variables in conflict, no store named). Flags come before `NAME`. `-dir` defaults to `z0/migrations`.
 
-The environment says where the records are kept:
+The environment says where the records are kept and how the service is reached:
 
 | Variable | Meaning |
 |---|---|
 | `DATABASE_URL` | a PostgreSQL whose tables your team made from `ddl` or the migrations |
-| `Z0_STORE=memory` | development only: keeps the records in memory, lost at exit; it runs no trigger, so a check that lives in a trigger does not run on it |
 | `PORT` | binds `localhost:PORT` (`localhost:8080` when neither this nor `Z0_LISTEN` is set) |
 | `Z0_LISTEN=host:port` | binds as given (`:8080` is every interface); with `PORT` too, `Z0_LISTEN` wins (a PaaS presets `PORT`) and `serve` says so on stderr |
 | `Z0_ALLOWED_HOSTS` | comma list of the names accepted as `Host` besides `localhost` and IP addresses (the public name of a deployment behind a proxy that forwards it); each is matched exactly, in lower case, with no wildcard, against the `Host` of the request without its port: write a name (`app.example.com`); an entry that is not a plain name, only letters, digits, `-`, `_` and `.` (a wildcard, a port, a URL), is refused at start, exit 2, naming the entry |
@@ -598,7 +596,7 @@ The environment says where the records are kept:
 
 Without `WithAuth` there is no authentication, so `serve` asks the table of every resource, before it binds a port, whether a request with no user may do anything, and says what it found (the texts are in [auth.md](auth.md) "A table that lets a request with no user in"): open on loopback warns, open elsewhere refuses (exit 2) unless `Z0_ALLOW_NO_SIGN_IN=1`, closed says nothing (`New` and the stdio `mcp` command do not ask). The `Host` of every request, on any address, must be an IP address, `localhost` or a name of `Z0_ALLOWED_HOSTS` (a request with no `Host`, as HTTP/1.0 health checks send, is accepted: a browser always sends one) (else 403 `invalid_host`: a page of another site cannot reach the service by DNS rebinding), and a browser request from another origin is refused (403 `invalid_origin`): a front end served from another origin gets it on every write, so serve it from the same origin as the API, or list the origin of the front end in `Z0_TRUSTED_ORIGINS` (a comma list of exact origins, `https://app.example.com`: scheme, host and optional port, no wildcard; an entry that is not one is refused at start with exit 2). Inside Docker or behind a proxy the connection arrives on a non-loopback address and the rule is the same: set `Z0_ALLOWED_HOSTS=api.example.com` for the name clients use. A request by IP (`http://10.0.0.5:8080`) or `localhost` needs nothing.
 
-Behind PgBouncer or another pooler, see "Behind a pooler" in the README. Exactly one of `DATABASE_URL` and `Z0_STORE=memory` is set; none or both is refused. The development database is never `DATABASE_URL`: `migrate`
+Behind PgBouncer or another pooler, see "Behind a pooler" in the README. `DATABASE_URL` must be set (or `WithPool` given); none is refused. The development database is never `DATABASE_URL`: `migrate`
 refuses a database that holds tables of its own, and leaves it empty again.
 
 Options: `WithBasePath("/api")` when a reverse proxy removes a prefix before the request arrives; `WithoutExplorer()` leaves out

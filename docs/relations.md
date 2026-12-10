@@ -2,7 +2,7 @@
 
 z0 has one relation mechanism, the edge `z0.To`, and documents the rest as recipes over it. The Go
 block is `examples/relations/relations.go` and the transcripts are what `examples/relations/example_test.go` prints, against a PostgreSQL (the policy is
-`policy/seed.json`, which the memory store does not run: see its README). Every section runs there but the frozen record, which was run by hand and is not in the example.
+`policy/seed.json`: see its README). Every section runs there but the frozen record, which was run by hand and is not in the example.
 
 ```go
 // Package relations declares the relations of docs/relations.md: a one-to-many edge, a join resource, and the tables of policy/seed.json that keep a tenant's records together.

@@ -25,4 +25,4 @@ The bundle is `dist/` (the build of `web/`, committed; `dist.hash` is the hash o
 
 The Hook of the theme is the one door, for a person and for an agent alike. Core records `created_kind` and `created_via` on every record; the pointer keeps its own `set_kind` and `set_via` (a Hook field, no SQL, no writer), because core records the kind and the agent of a creation only, not of a later write.
 
-The tests run in this module, on the memory store and on PostgreSQL (the PostgreSQL ones are skipped when none answers at `Z0_TEST_PG`): `cd contrib/ui && go test ./...`. `testdata/schema.sql` holds the tables z0 prints for the two resources.
+The tests run in this module, on the PostgreSQL of `Z0_TEST_PG` (skipped when none answers): `cd contrib/ui && go test ./...`. `testdata/schema.sql` holds the tables z0 prints for the two resources.
