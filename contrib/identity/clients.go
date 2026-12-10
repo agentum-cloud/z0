@@ -395,20 +395,17 @@ func (OAuthGrant) Actions() []z0.Action {
 // grantOnly are the writes of a grant the handler alone makes (z0.Handler.Only): the consent page's create and widen.
 var grantOnly = []z0.Need{{Resource: "oauth_grant", Op: z0.OpCreate}, {Resource: "oauth_grant", Op: "widen"}}
 
-// Hook lets a delete through (the rows say who may), and the create and the widen, which the engine admits from the handler alone (grantOnly),
-// and refuses every other write, whoever the rows let. The members change by no other write (Immutable).
+// Hook refuses a restore whoever the rows let, and lets every other write through: the engine admits the create and the widen from the handler
+// alone (grantOnly), every member is Immutable (a PATCH or a PUT that changes one is core's 400 immutable), and the rows say who deletes.
 func (OAuthGrant) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, _ map[string]any) error {
 		if err := notTheOperator(ctx, req); err != nil {
 			return err
 		}
-		switch {
-		case req.Op == z0.OpDelete, req.Op == z0.OpCreate, req.Action == "widen":
-			return nil
-		case req.Op == z0.OpRestore:
+		if req.Op == z0.OpRestore {
 			return errors.New("a grant that was ended is not restored: the consent page makes a new one")
 		}
-		return errors.New("a grant is made by the consent page of the provider, not here")
+		return nil
 	}
 }
 

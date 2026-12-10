@@ -282,8 +282,8 @@ func TestGrantRestoreRefused(t *testing.T) {
 	}
 }
 
-// Every other write of the API stays refused, whoever the rows let: a grant is made and changed by the consent page (the create, 422), and its
-// members are Immutable (a patch or a put, 400).
+// Every other write of the API stays refused, whoever the rows let: a grant is made and widened by the handler alone (Only: the create, 403),
+// and its members are Immutable (a patch or a put, 400).
 func TestGrantPatchStillRefused(t *testing.T) {
 	t.Parallel()
 	l := newLeaving(t)
@@ -299,7 +299,7 @@ func TestGrantPatchStillRefused(t *testing.T) {
 	} {
 		want := 400
 		if name == "create" {
-			want = 422
+			want = 403
 		}
 		if got, out, _ := l.r.do(t, c[0], c[1], l.bobTok, c[2], "If-Match", h.Get("ETag")); got != want {
 			t.Errorf("%s: %d %v, want %d", name, got, out, want)

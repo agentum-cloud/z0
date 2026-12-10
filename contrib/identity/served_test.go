@@ -145,11 +145,16 @@ func clientEntry(rows ...string) string {
 	return `{"name":"oauth_client","resource":"oauth_client","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + strings.Join(rows, ",") + `]}}`
 }
 
-// identityWritesGrant is the row of the consent (docs/identity.md): the handler's create and widen of a grant for a person, their own.
-const identityWritesGrant = `{"key":"identity-writes-grant","when":{"all":[{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","in":["create","widen"]},{"field":"$request.kind","eq":"person"},{"field":"actor","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
+// identityWritesGrant is the row of the consent: the handler's create and widen of a grant of the person's own, at any kind (the session's
+// kind lowered to the client's ceiling). personWritesGrant is the same row for a person alone (testdata/tables.json), for the tests of a
+// kind it refuses.
+const (
+	identityWritesGrant = `{"key":"identity-writes-grant","when":{"all":[{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","in":["create","widen"]},{"field":"actor","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
+	personWritesGrant   = `{"key":"identity-writes-grant","when":{"all":[{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","in":["create","widen"]},{"field":"$request.kind","eq":"person"},{"field":"actor","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
+)
 
 // grantEntry is the seed entry of the table of oauth_grant of the app served(m) makes when the test gives no seed: a person gives a consent of their
-// own (identityWritesGrant) and ends the grants that are their own, and the module ends any.
+// own at any kind (identityWritesGrant) and ends the grants that are their own, and the module ends any.
 const grantEntry = `{"name":"oauth_grant","resource":"oauth_grant","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},` +
 	`"rows":[` + identityWritesGrant + `,{"key":"own-delete","when":{"all":[{"field":"$request.action","eq":"delete"},{"field":"actor","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}},` + moduleRow + `]}}`
 

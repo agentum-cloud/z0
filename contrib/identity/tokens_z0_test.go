@@ -281,15 +281,16 @@ func TestKeyAsBearerEndToEnd(t *testing.T) {
 			t.Errorf("bob %ss ann's key: %d", method, c)
 		}
 	}
-	// the owner renames; nothing else changes; nobody creates; delete revokes for good; restore is refused
+	// the owner renames; nothing else changes (the members the verifier reads are Immutable: core's 400 immutable, whatever the rows say);
+	// nobody creates; delete revokes for good; restore is refused
 	etag := func() string { _, _, h := r.do(t, "GET", "/api_keys/"+s(api, "id"), acc, ""); return h.Get("ETag") }
 	if c, out, _ := r.do(t, "PATCH", "/api_keys/"+s(api, "id"), acc, `{"name":"renamed"}`, "If-Match", etag()); c != 200 || out["name"] != "renamed" {
 		t.Errorf("rename: %d %v", c, out)
 	}
 	for name, body := range map[string]string{"scopes": `{"scopes":"notes:read notes:write"}`, "audience": `{"audience":"x"}`, "actor": `{"actor":"someone"}`,
 		"expiry": `{"expires_at":"2099-01-01T00:00:00Z"}`, "minted_by_family": `{"minted_by_family":"x"}`, "kind": `{"kind":"service"}`} {
-		if c, out, _ := r.do(t, "PATCH", "/api_keys/"+s(api, "id"), acc, body, "If-Match", etag()); c != 422 {
-			t.Errorf("patch of %s: %d %v", name, c, out)
+		if c, out, _ := r.do(t, "PATCH", "/api_keys/"+s(api, "id"), acc, body, "If-Match", etag()); c != 400 || !says(out, "immutable") {
+			t.Errorf("patch of %s: %d %v, want 400 immutable", name, c, out)
 		}
 	}
 	// the hint and the digest are core's (a Digest field): a body that names one is refused as `generated` before the Hook is asked
