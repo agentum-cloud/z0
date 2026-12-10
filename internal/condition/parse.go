@@ -18,6 +18,8 @@ import (
 	"io"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // The bounds of a document. A condition's tree is cut off at the depth and node counts of a scope (model.MaxScopeDepth,
@@ -121,15 +123,13 @@ func (f *faults) pushIdx(i int)    { f.path = append(f.path, seg{idx: i}) }
 func (f *faults) pop()             { f.path = f.path[:len(f.path)-1] }
 func (f *faults) full() bool       { return len(f.list) >= MaxFaults }
 
-var pointerEscape = strings.NewReplacer("~", "~0", "/", "~1")
-
 // pointer writes the pointer of the path and extra (a member name below it, "" for none), cut to maxPointerLen at a character boundary.
 func (f *faults) pointer(extra string, hasExtra bool) string {
 	var b strings.Builder
 	w := func(s seg) {
 		b.WriteByte('/')
 		if s.key {
-			b.WriteString(pointerEscape.Replace(cut(s.name, maxTokenLen)))
+			b.WriteString(model.PointerToken(cut(s.name, maxTokenLen)))
 		} else {
 			fmt.Fprint(&b, s.idx)
 		}

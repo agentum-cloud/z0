@@ -65,8 +65,6 @@ func (v *checker) fail(at, code, detail string) {
 	v.errs = append(v.errs, model.FieldError{Field: at, Code: code, Detail: detail})
 }
 
-func esc(s string) string { return strings.NewReplacer("~", "~0", "/", "~1").Replace(s) }
-
 func keys[V any](m map[string]V) []string {
 	out := make([]string, 0, len(m))
 	for k := range m {
@@ -115,7 +113,7 @@ func resolves(x any, p string) bool {
 	if rest != "" {
 		rest = "/" + rest
 	}
-	seg = strings.NewReplacer("~1", "/", "~0", "~").Replace(seg)
+	seg = model.PointerUnescape(seg)
 	switch t := x.(type) {
 	case map[string]any:
 		c, ok := t[seg]
@@ -145,7 +143,7 @@ func dups(dec *json.Decoder, at string, out func(string)) error {
 				return err
 			}
 			k, _ := kt.(string)
-			child := at + "/" + esc(k)
+			child := at + "/" + model.PointerToken(k)
 			if seen[k] {
 				out(child)
 			}
@@ -174,7 +172,7 @@ func (v *checker) object(at string, x any, allowed ...string) (map[string]any, b
 	}
 	for _, k := range keys(o) {
 		if !slices.Contains(allowed, k) {
-			v.fail(at+"/"+esc(k), faultUnknownMember, "allowed: "+strings.Join(allowed, " "))
+			v.fail(at+"/"+model.PointerToken(k), faultUnknownMember, "allowed: "+strings.Join(allowed, " "))
 		}
 	}
 	return o, true
@@ -512,7 +510,7 @@ func (v *checker) parameters(at string, x any, op operation) {
 	}
 	for _, k := range keys(p) {
 		if k != "id" || !need {
-			v.fail(at+"/parameters/"+esc(k), "unknown_parameter", "allowed: the path parameters of "+op.ID)
+			v.fail(at+"/parameters/"+model.PointerToken(k), "unknown_parameter", "allowed: the path parameters of "+op.ID)
 		}
 	}
 	val, given := p["id"]
@@ -562,7 +560,7 @@ func (v *checker) body(at string, x any, op operation) {
 		return
 	}
 	for _, k := range keys(b) {
-		p := at + "/" + esc(k)
+		p := at + "/" + model.PointerToken(k)
 		if op.ID == EvaluateID {
 			if !slices.Contains(allowed, k) {
 				v.fail(p, "unknown_path", "allowed: "+strings.Join(allowed, " "))
@@ -599,7 +597,7 @@ func (v *checker) inputs(at string, x any) {
 		if !isRef || !strings.HasPrefix(s, "$") {
 			continue
 		}
-		p := at + "/" + esc(k)
+		p := at + "/" + model.PointerToken(k)
 		if !reference.MatchString(s) {
 			v.fail(p, "bad_expression", "allowed: $input.<field> or $steps.<step>.<output>")
 			continue
@@ -649,7 +647,7 @@ func (v *checker) outputs(at string, x any, op operation) []condition.Field {
 	}
 	var out []condition.Field
 	for _, name := range keys(m) {
-		p := at + "/" + esc(name)
+		p := at + "/" + model.PointerToken(name)
 		src, _ := m[name].(string)
 		ref := outputRef.FindStringSubmatch(src)
 		switch {
