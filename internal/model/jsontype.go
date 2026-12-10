@@ -16,7 +16,7 @@ import (
 
 // The JSON type holds any JSON value as jsonb. The Record holds it decoded (map[string]any, []any, string, json.Number, bool, nil
 // inside a container), numbers as the text PostgreSQL's numeric prints, so a Store gives back what it was given. An answer writes
-// the members of an object sorted by name (encoding/json does), which is what both Stores and every surface share.
+// the members of an object sorted by name (encoding/json does), which is what the Store and every surface share.
 const (
 	MaxJSONBytes  = 1 << 20 // the most bytes of an encoded value
 	MaxJSONDepth  = 64      // the most levels of arrays and objects, the top one counted

@@ -64,7 +64,7 @@ const MaxSafeInt = 1<<53 - 1
 //   - Normal form round trip: a value in its normal form (Normalize, then Fit) goes through the column and comes back
 //     the same, so dec(enc(x)) == x for every x a handler lets through.
 //   - Compare is the SQL order: where Ordered is set, the order Compare gives two Record values is the order of the column,
-//     ascending and descending, so a memory Store, PostgreSQL and a cursor agree.
+//     ascending and descending, so PostgreSQL, a cursor and a filter in Go agree.
 //   - The decoder receives the Go values pgx gives, not the SQL text: int64, time.Time, [16]byte for a uuid,
 //     netip.Prefix for inet and for cidr, a driver.Valuer for numeric, string for text. dec returns nil for
 //     anything else, so a changed driver shows as a missing value, never a wrong one.

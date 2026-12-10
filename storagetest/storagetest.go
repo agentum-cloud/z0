@@ -1,7 +1,7 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// Package storagetest is the contract of a [z0.Storage], written once so that every adapter (the PostgreSQL and memory ones of z0,
+// Package storagetest is the contract of a [z0.Storage], written once so that every adapter (the PostgreSQL one of z0,
 // the S3 one of contrib/storage-s3, yours) runs the same tests. Experimental.
 package storagetest
 

@@ -175,7 +175,7 @@ func (s *Store) Do(ctx context.Context, fn func(tx model.Tx) error) error {
 // View runs fn in one read-only REPEATABLE READ transaction, so every read of fn sees the same snapshot and a
 // write fails in the database as well as in pgTx. It takes no SIREAD locks, so the read-only anomaly of
 // SERIALIZABLE writers stays possible; SERIALIZABLE READ ONLY DEFERRABLE would close it at the price of waiting.
-// Each read costs BEGIN, its statement and COMMIT. Only the memory Store is run twice by storetest.Rerun.
+// Each read costs BEGIN, its statement and COMMIT.
 func (s *Store) View(ctx context.Context, fn func(tx model.Tx) error) error {
 	opts := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
 	timeout := DefaultListTimeout

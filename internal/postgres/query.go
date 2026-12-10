@@ -261,7 +261,7 @@ func (tx *pgTx) List(resource string, q model.Query) ([]model.Record, error) {
 	if len(where) > 0 {
 		sql += " WHERE " + strings.Join(where, " AND ")
 	}
-	// NULL sorts last ascending and first descending (the default of PostgreSQL), as memstore does
+	// NULL sorts last ascending and first descending (the default of PostgreSQL)
 	sql += fmt.Sprintf(` ORDER BY %s %s, "id" %s LIMIT %s`, sortBy, dir, dir, arg(q.Limit))
 	recs, err := t.rows(tx.ctx, tx.q, q.Answer, masked, sql, args...)
 	if recs == nil {

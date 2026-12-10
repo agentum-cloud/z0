@@ -1,7 +1,7 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// Package fixture holds the resource the compile tests run the compiled tables on, in both stores: its table is whatever the test installs.
+// Package fixture holds the resource the compile tests run the compiled tables on: its table is whatever the test installs.
 package fixture
 
 import "github.com/agentum-cloud/z0"

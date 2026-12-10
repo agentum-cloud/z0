@@ -718,7 +718,7 @@ func apiReferences(t *testing.T, h http.Handler) {
 }
 
 // apiClientID: a create may carry its own id, a UUID version 4 in lower case; the primary key
-// counts the deleted records, and the same answers come from both stores.
+// counts the deleted records.
 func apiClientID(t *testing.T, h http.Handler) {
 	const id = "3f2b8c1e-5d4a-4b7e-9a60-1c2d3e4f5a6b"
 	r := call(h, "POST", "/orders", `{"number":"A","id":"`+id+`"}`)

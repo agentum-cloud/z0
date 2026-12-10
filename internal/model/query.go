@@ -27,7 +27,7 @@ type Where struct {
 	Resource string
 	// Left is the expression a comparison tests instead of Field; nil tests the column. A Value, or an element of a list, may be an *Expr.
 	Left *Expr
-	// Fold, of a Prefix, is the Fold the Value was made with: the memory store folds the stored value with it. PostgreSQL reads the column
+	// Fold, of a Prefix, is the Fold the Value was made with: [Matches] folds the stored value with it. PostgreSQL reads the column
 	// <Field>_fold, which was written with the same Fold, and ignores it. It is no part of a cursor's digest.
 	Fold TextFold
 }

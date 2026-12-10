@@ -9,8 +9,7 @@ import (
 )
 
 // Storage keeps the bytes of the files that a [File] field names. The key is the file id and nothing else. The default is the
-// PostgreSQL storage with a PostgreSQL store (chunks of 256 KiB in z0_file_chunks) and a memory one with the memory store; give another
-// with [WithStorage]. Experimental.
+// PostgreSQL storage (chunks of 256 KiB in z0_file_chunks); give another with [WithStorage]. Experimental.
 type Storage interface {
 	// Put reads r to its end, keeps the bytes under id and says how many they are and their SHA-256 in hex. It writes nothing it
 	// cannot finish: a read error leaves the file to the caller, who calls Delete.

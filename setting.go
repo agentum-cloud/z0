@@ -60,7 +60,7 @@ var listTimeout = &Setting[time.Duration]{
 	Doc: "How long one read may run in the database before it is cancelled; a slow read holds a connection the whole app shares.",
 }
 
-// pathDepth is K, the most steps a path of a condition walks, in both stores. Not Live: a walk over the deepest chain of a table is read at
+// pathDepth is K, the most steps a path of a condition walks. Not Live: a walk over the deepest chain of a table is read at
 // the start, and a lower K makes a list that is computed today not computable (Z0laws Path.pathK).
 var pathDepth = &Setting[int]{
 	Key: "z0.policy.path_depth", Default: model.DefaultPathDepth, Min: 1, Max: 1024,

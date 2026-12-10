@@ -66,8 +66,7 @@ func (a *App) carry(ctx context.Context) context.Context {
 }
 
 // New validates the schemas, opens the store and returns the service. The schemas are the generated list (schema.All), or the
-// types by hand. The store is the one [WithPool] or [InMemory] names, else the one the environment names: DATABASE_URL, or
-// Z0_STORE=memory. New checks a database against the declarations, as Run does at start, and listens on nothing.
+// types by hand. The store is PostgreSQL: the pool [WithPool] gives, else the one DATABASE_URL names. New checks a database against the declarations, as Run does at start, and listens on nothing.
 //
 // A request has no actor unless a handler before the App gives its context one with [WithActor]; the actor fills created_by and
 // updated_by, and owns the Idempotency-Keys of its requests. There is no authentication in z0 itself, so whoever reaches the App can
@@ -360,8 +359,7 @@ func (a *App) Close() {
 // [FieldBuilder.Search]: the records that hold a folded text already included. Run it once after a change of [WithSearchFold], or of the
 // version of golang.org/x/text the default fold comes from, and once every replica runs the release that made the change: until then the
 // stored texts are the old ones and a prefix search finds by the old rule. It runs in batches of records, never under a lock on the table, is
-// safe to run again and while the app serves (a record written meanwhile is folded by its own write), and does nothing for the in-memory
-// store, which keeps no folded text. Experimental.
+// safe to run again and while the app serves (a record written meanwhile is folded by its own write). Experimental.
 func (a *App) RefoldSearch(ctx context.Context, resource string) error {
 	r, ok := a.peers[resource]
 	if !ok {

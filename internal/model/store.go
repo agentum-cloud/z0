@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package model holds what the other packages share: the declaration of a resource and its fields, the types of the values, the
-// record and its system fields, the query, and the Store and Tx contract that memstore and postgres keep.
+// record and its system fields, the query, and the Store and Tx contract that postgres keeps.
 package model
 
 import (

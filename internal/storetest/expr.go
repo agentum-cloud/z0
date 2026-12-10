@@ -57,7 +57,7 @@ func (r rowsTx) Aggregate(resource string, g model.Agg, field string, filters []
 	return v, ok, nil
 }
 
-// Members is the two lists in plain Go, a path as a fixed point over all the rows: no queue, unlike the walk of the memory store, and no depth K (a test of it builds a chain).
+// Members is the two lists in plain Go, a path as a fixed point over all the rows: no queue and no depth K (a test of it builds a chain).
 func (r rowsTx) Members(e *model.Expr) ([]any, bool, error) {
 	out := []any{}
 	add := func(v any) bool {

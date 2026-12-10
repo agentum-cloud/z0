@@ -27,7 +27,7 @@
 // CI keeps the list current with go generate ./... && git diff --exit-code.
 //
 // The resource is named after the type (Order is order, its plural is orders); a schema that has a Plural() string method names
-// its own plural. Z0_STORE=memory keeps the records in memory.
+// its own plural.
 //
 // Every record has the system fields id (a UUID v4), version (its ETag), created_at, updated_at and deleted_at with the matching
 // _by fields; a client cannot write them (but a create may carry its own id, a UUID v4) and a schema cannot declare a field of the same name. Delete hides a record and restore

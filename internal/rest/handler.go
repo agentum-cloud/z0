@@ -134,7 +134,7 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 			}
 		}()
 		// The one check of the actor, before any rule or store: a NUL byte or invalid UTF-8 would fail every statement of
-		// PostgreSQL (and pass the memory store), and the id is never altered to make it fit. The id is one id: the mark between the ids of a chain
+		// PostgreSQL, and the id is never altered to make it fit. The id is one id: the mark between the ids of a chain
 		// would split it into two when it starts a run; a Via holds the mark on purpose, so only the id is checked for it.
 		a := model.ActorFrom(req.Context())
 		if bad := func(s string) bool { return !utf8.ValidString(s) || strings.ContainsRune(s, 0) }; bad(a.ID) || bad(a.Via) || strings.Contains(a.ID, model.ViaSep) {
@@ -200,7 +200,7 @@ func (p *statusProbe) Write(b []byte) (int, error) { return len(b), nil }
 func (p *statusProbe) WriteHeader(code int)        { p.code = code }
 
 // id is the id of the request path in its canonical form, or "" when the path
-// holds no UUID, which no record has. Both Stores see the same text.
+// holds no UUID, which no record has.
 func (h resourceHandler) id(req *http.Request) string { return model.CanonicalID(req.PathValue("id")) }
 
 type resourceHandler struct {

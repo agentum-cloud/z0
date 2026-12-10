@@ -13,7 +13,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/rest"
 )
 
-// runAnonymousAPI: a visitor (no token) reads what the rule allows, on both stores: the published articles, not a draft (a 404, as an
+// runAnonymousAPI: a visitor (no token) reads what the rule allows: the published articles, not a draft (a 404, as an
 // absent id), and nothing of a resource whose rule refuses a visitor; a write is a 401.
 func runAnonymousAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
 	article := model.Resource{Name: "article", Plural: "articles", Fields: []model.Field{

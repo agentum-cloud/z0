@@ -109,7 +109,7 @@ type Message struct {
 // ponytail: no cap on the number of tags; the ceiling is the size of the row, so add a cap when a real flow needs hundreds of them.
 //
 // CheckTags is why tags cannot be stored, nil when they can: a tag is plain text, so a NUL byte or a byte sequence that is not UTF-8
-// is refused, by every Store alike (PostgreSQL would refuse it, so the memory store does too).
+// is refused before the write (PostgreSQL would refuse it, text cannot hold a NUL byte).
 func CheckTags(tags []string) error {
 	for _, t := range tags {
 		if strings.IndexByte(t, 0) >= 0 || !utf8.ValidString(t) {
