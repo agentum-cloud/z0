@@ -132,6 +132,22 @@ func ConstOf(c Cond) (Tri, bool) {
 	return TriUnknown, false
 }
 
+// CanHold says c may be TRUE on some record: a NULL never is, an All needs every part to be able to, an Any one, an Unless its allow side, and
+// any other atom may. It reads the shape alone, so a row whose bound condition cannot hold is left out of a plan before any record is read.
+func CanHold(c Cond) bool {
+	switch c.op {
+	case Null:
+		return false
+	case All:
+		return !slices.ContainsFunc(c.subs, func(s Cond) bool { return !CanHold(s) })
+	case Any:
+		return slices.ContainsFunc(c.subs, CanHold)
+	case Unless:
+		return len(c.subs) == 0 || CanHold(c.subs[0])
+	}
+	return true
+}
+
 // Fold is the All or the Any (op) of cs with its constants simplified as Kleene's logic does: the same value on every record.
 func Fold(op Cmp, cs ...Cond) Cond {
 	unit, zero := TriTrue, TriFalse
@@ -701,6 +717,18 @@ func Matches(tx Tx, fs []Where, rec Record) (bool, error) {
 		}
 	}
 	return true, nil
+}
+
+// HoldsOn is the test of a condition on the record rec in hand: whether rec meets c, scoped as r scopes a rule's condition. An aggregate or a
+// list in c reads tx (nil when c has none). The one closure the engine's naming, the probe and the explainers share.
+func HoldsOn(r Resource, tx Tx, rec Record) func(Cond) (bool, error) {
+	return func(c Cond) (bool, error) {
+		fs, err := r.Scope([]Cond{c})
+		if err != nil {
+			return false, err
+		}
+		return Matches(tx, fs, rec)
+	}
 }
 
 // AskOnce is tx that answers an aggregate or a list asked again, by the same Canon, from the first time: for one judgement of one record,

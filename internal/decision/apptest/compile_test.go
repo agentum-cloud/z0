@@ -174,6 +174,27 @@ func TestCompileTheAnswerCarriesTheDecidingRowKeys(t *testing.T) {
 	}
 }
 
+// An allow row that holds a NULL the request leaves (here the amr of a token that says nothing of its login) beside a test of the record is
+// no row the answer rests on: the bound condition cannot be TRUE, and the trace leaves it out (model.CanHold).
+func TestCompileAnAllowRowOnANullOfTheRequestIsNotInTheTrace(t *testing.T) {
+	w := seeded(t)
+	doc := Checked(t, w.Cat, "item", TableJSON("",
+		RowJSON("mfa", "allow", listAll+`,{"field":"$request.amr","has":"mfa"},{"field":"label","eq":"a"}`), RowJSON("open", "allow", listAll)))
+	c := decision.Compile(w.Cat, w.Cat.Resources["item"], doc)
+	req := z0.Request{Resource: "item", Op: z0.OpList, Actor: "ann", Kind: z0.KindPerson}
+	for name, c2 := range map[string]struct {
+		cr    decision.Credential
+		allow []string
+	}{
+		"no amr (NULL)":  {decision.Credential{Held: true}, []string{"open"}},
+		"an amr with it": {decision.Credential{Held: true, AMR: []string{"mfa"}}, []string{"mfa", "open"}},
+	} {
+		if _, tr, err := onPlan(c).Decide(req, c2.cr); err != nil || !slices.Equal(tr.Allow, c2.allow) {
+			t.Errorf("%s: %+v %v", name, tr, err)
+		}
+	}
+}
+
 // The writers are judged in Go, on a write of a resource that keeps writers: an empty writers set fires the deny row.
 func TestCompileTheWritersCellIsJudgedInGoOnWritesOnly(t *testing.T) {
 	cat := catalogue(t)

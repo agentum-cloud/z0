@@ -441,12 +441,9 @@ func whyOut(ctx context.Context, rd *reader, r model.Resource, rec model.Record,
 		return nil, nil
 	}
 	var readErr error
+	on := model.HoldsOn(r, rd.readTx(), rec)
 	holds := func(c model.Cond) (bool, error) {
-		fs, err := r.Scope([]model.Cond{c})
-		if err != nil {
-			return false, err
-		}
-		in, err := model.Matches(rd.readTx(), fs, rec)
+		in, err := on(c)
 		readErr = cmp.Or(readErr, err)
 		return in, err
 	}

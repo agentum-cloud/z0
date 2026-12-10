@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"slices"
 	"sort"
-	"strings"
 
 	"github.com/agentum-cloud/z0/internal/condition"
 	"github.com/agentum-cloud/z0/internal/model"
@@ -263,24 +262,6 @@ func permitted(as []match, changed []string) (f model.Cond, always, ok bool) {
 	return model.CondAny(alts...), false, true
 }
 
-// certain walks the condition of a row knowing the request only. An atom the request does not decide counts as holding unless fires is
-// asked: a deny row fires for sure only through atoms that are known and not false, an allow row may match unless one is known false or NULL.
-func (p *Plan) certain(f Facts, n *condition.Node, fires bool) bool {
-	switch {
-	case n == nil:
-		return true // no condition
-	case n.Op == model.All:
-		return !slices.ContainsFunc(n.Subs, func(k condition.Node) bool { return !p.certain(f, &k, fires) })
-	case n.Op == model.Any:
-		return slices.ContainsFunc(n.Subs, func(k condition.Node) bool { return p.certain(f, &k, fires) })
-	}
-	v, known := p.known(f, *n)
-	if !known {
-		return !fires
-	}
-	return v == model.TriTrue || fires && v == model.TriUnknown // a NULL never lets an allow row hold; on a deny row it fires
-}
-
 // Gather is the allow rows and the deny rows that may hold for the request, each as the filter its record leaves, the fields the write
 // changes, and the trace.
 func (p *Plan) Gather(req model.Request, cr Credential) (as, ds []match, changed []string, tr Trace, err error) {
@@ -300,9 +281,9 @@ func (p *Plan) Gather(req model.Request, cr Credential) (as, ds []match, changed
 			}
 			v, constantly := model.ConstOf(m.f)
 			m.always = constantly && (v == model.TriTrue || v == model.TriUnknown && r.then.Effect == deny)
-			// never TRUE for this request: a constant that is not always, or an allow row with a NULL or FALSE atom of the request alone
-			// (the binder does not fold an all[] that holds a NULL)
-			if constantly && !m.always || !constantly && r.then.Effect == allow && !p.certain(fa, r.when, false) {
+			// never TRUE for this request: a constant that is not always, or an allow row that holds a NULL the request leaves (the binder
+			// does not fold an all[] that holds a NULL)
+			if constantly && !m.always || !constantly && r.then.Effect == allow && !model.CanHold(m.f) {
 				continue
 			}
 		}
@@ -365,28 +346,4 @@ func (p *Plan) parse(t Table) error {
 		p.rows = append(p.rows, row)
 	}
 	return nil
-}
-
-// known is an atom the request alone decides, judged: on the action, the kind, the token's kind, anonymous, the handler or the
-// actor and its chain, against literals or references that are not NULL. ok is false for another one.
-func (p *Plan) known(f Facts, atom condition.Node) (v model.Tri, ok bool) {
-	env := f.env(p.res)
-	slot, name, _ := strings.Cut(strings.TrimPrefix(atom.Field, "$"), ".")
-	if !strings.HasPrefix(atom.Field, "$") || slot != "actor" && (slot != "request" || !slices.Contains([]string{"action", "kind", "anonymous", "handler", "token"}, name)) {
-		return model.TriUnknown, false
-	}
-	for _, x := range atom.Vals {
-		slot, name, _ := strings.Cut(strings.TrimPrefix(x.RefText(), "$"), ".")
-		switch {
-		case x.Kind == condition.Ref && ((slot != "request" && slot != "actor") || env.Slots[slot].Rec[name] == nil):
-			return model.TriUnknown, false // a reference the request leaves NULL, or to the record or an input
-		case x.Kind != condition.Ref && x.Kind != condition.Literal && x.Kind != condition.Nil:
-			return model.TriUnknown, false // computed: an arithmetic, an offset of now
-		}
-	}
-	fl, err := atom.Bind(env)
-	if err != nil {
-		return model.TriUnknown, false
-	}
-	return model.ConstOf(fl)
 }

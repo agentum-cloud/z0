@@ -182,19 +182,29 @@ func (s source) refuse(row, code string) model.Decision {
 // inForce is the decision of resource and its version in force, compiled; a nil plan: there is none (the source names the decision
 // when one names resource).
 func (j *Judge) inForce(rd model.Reader, resource string) (source, *Plan, error) {
-	ds, err := rd.List("decision", 1, model.CondEq("resource", resource))
-	if err != nil || len(ds) == 0 {
-		return source{}, nil, err
-	}
-	in := source{decision: Str(ds[0], "name"), version: Str(ds[0], "active_version_id")}
-	if in.version == "" {
-		return in, nil, nil
-	}
-	v, found, err := rd.Get("decision_version", in.version)
-	if err != nil || !found || v["status"] != StatusActive || v["decision_id"] != ds[0]["id"] {
+	in, table, ok, err := inForce(rd, resource)
+	if err != nil || !ok {
 		return in, nil, err
 	}
-	return in, j.compiled(resource, v["table"]), nil
+	return in, j.compiled(resource, table), nil
+}
+
+// inForce is the one reader of what is in force for resource: the source that names its decision (set when a decision names resource) and
+// the table of the live active version of that decision, with ok false when there is none. The version must be the decision's own.
+func inForce(rd model.Reader, resource string) (in source, table any, ok bool, err error) {
+	ds, err := rd.List(ResDecision, 1, model.CondEq("resource", resource))
+	if err != nil || len(ds) == 0 {
+		return source{}, nil, false, err
+	}
+	in = source{decision: Str(ds[0], "name"), version: Str(ds[0], "active_version_id")}
+	if in.version == "" {
+		return in, nil, false, nil
+	}
+	v, found, err := rd.Get(ResVersion, in.version)
+	if err != nil || !found || v["status"] != StatusActive || v["decision_id"] != ds[0]["id"] {
+		return in, nil, false, err
+	}
+	return in, v["table"], true, nil
 }
 
 // compiled is the plan of the table of resource against the running catalogue. A table that names what the catalogue lacks gives a closed
@@ -547,10 +557,10 @@ func (p *Plan) refusal(req model.Request, cr Credential, holds func(model.Cond) 
 
 // untabled are the resources of the app that no table in force rules, sorted: what a start that wires the tables names as closed. It
 // compiles each table in force.
-func (j *Judge) untabled(tx model.Tx) ([]string, error) {
+func (j *Judge) untabled(rd model.Reader) ([]string, error) {
 	var out []string
 	for name := range j.cat.Resources {
-		table, in, err := inForce(tx, name)
+		_, table, in, err := inForce(rd, name)
 		if err != nil {
 			return nil, err
 		}
@@ -562,22 +572,4 @@ func (j *Judge) untabled(tx model.Tx) ([]string, error) {
 	}
 	slices.Sort(out)
 	return out, nil
-}
-
-// inForce is the table in force of the permission table of resource name (the live active version of its decision), and whether there is one.
-func inForce(tx model.Tx, name string) (table any, in bool, err error) {
-	ds, err := tx.List(ResDecision, model.Query{Filters: []model.Where{{Field: "resource", Type: model.String, Cmp: model.Eq, Value: name}},
-		SortField: "created_at", SortType: model.Time, Limit: 1})
-	if err != nil || len(ds) != 1 {
-		return nil, false, err
-	}
-	id := Str(ds[0], "active_version_id")
-	if id == "" {
-		return nil, false, nil
-	}
-	v, found, err := tx.Get(ResVersion, id)
-	if err != nil || !found || v["status"] != StatusActive || !model.IsLive(v) {
-		return nil, false, err
-	}
-	return v["table"], true, nil
 }

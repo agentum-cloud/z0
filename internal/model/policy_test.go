@@ -19,6 +19,31 @@ var scopeFixture = Resource{Name: "doc", Plural: "docs", Fields: []Field{
 	{Name: "public", Type: Bool},
 }}
 
+// CanHold reads the shape of a bound condition: a NULL never holds, an All needs every part, an Any one, an Unless its allow side.
+func TestCanHold(t *testing.T) {
+	atom, null, no := CondEq("title", "x"), CondTri(TriUnknown), CondTri(TriFalse)
+	for name, c := range map[string]struct {
+		cond Cond
+		want bool
+	}{
+		"an atom":               {atom, true},
+		"NULL":                  {null, false},
+		"FALSE":                 {no, false},
+		"TRUE":                  {CondTri(TriTrue), true},
+		"an all with a NULL":    {CondAll(atom, null), false},
+		"an all of atoms":       {CondAll(atom, atom), true},
+		"an any with one atom":  {CondAny(null, atom), true},
+		"an any of NULLs":       {CondAny(null, no), false},
+		"an unless, allow side": {CondUnless(null, atom), false},
+		"an unless that holds":  {CondUnless(atom, null), true},
+		"nested":                {CondAll(CondAny(null, atom), CondAll(atom, null)), false},
+	} {
+		if got := CanHold(c.cond); got != c.want {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
+	}
+}
+
 const someID = "3F2B8C1E-5D4A-4E9B-8A7C-1D2E3F4A5B6C"
 
 func TestScopeGivesFiltersOfTheFieldTypes(t *testing.T) {

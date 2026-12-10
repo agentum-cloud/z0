@@ -29,7 +29,7 @@ func (p *Plan) nearest(req model.Request, cr Credential, changed []string, holds
 	var best *model.Near
 	for i := range p.rows {
 		r := &p.rows[i]
-		if r.then.Effect != allow || r.when == nil || visitor && !readsVisitor(r.when) || !p.certain(fa, r.when, false) ||
+		if r.then.Effect != allow || r.when == nil || visitor && !readsVisitor(r.when) || !p.certain(fa, r.when) ||
 			r.then.HasFields && slices.ContainsFunc(changed, func(c string) bool { return !slices.Contains(r.then.Fields, c) }) {
 			continue
 		}
@@ -70,6 +70,46 @@ func (p *Plan) nearest(req model.Request, cr Credential, changed []string, holds
 		}
 	}
 	return best, nil
+}
+
+// certain says an allow row may match the request, knowing only the atoms the request alone decides ([Plan.known]); any other atom counts as
+// holding, so it names no value the caller may not see.
+// ponytail (18.12 question to the lead): the name list in known stays for nearest only; compile.go uses model.CanHold on the bound condition.
+func (p *Plan) certain(f Facts, n *condition.Node) bool {
+	switch {
+	case n == nil:
+		return true // no condition
+	case n.Op == model.All:
+		return !slices.ContainsFunc(n.Subs, func(k condition.Node) bool { return !p.certain(f, &k) })
+	case n.Op == model.Any:
+		return slices.ContainsFunc(n.Subs, func(k condition.Node) bool { return p.certain(f, &k) })
+	}
+	v, known := p.known(f, *n)
+	return !known || v == model.TriTrue // a NULL never lets an allow row hold
+}
+
+// known is an atom the request alone decides, judged: on the action, the kind, the token's kind, anonymous, the handler or the
+// actor and its chain, against literals or references that are not NULL. ok is false for another one.
+func (p *Plan) known(f Facts, atom condition.Node) (v model.Tri, ok bool) {
+	env := f.env(p.res)
+	slot, name, _ := strings.Cut(strings.TrimPrefix(atom.Field, "$"), ".")
+	if !strings.HasPrefix(atom.Field, "$") || slot != "actor" && (slot != "request" || !slices.Contains([]string{"action", "kind", "anonymous", "handler", "token"}, name)) {
+		return model.TriUnknown, false
+	}
+	for _, x := range atom.Vals {
+		slot, name, _ := strings.Cut(strings.TrimPrefix(x.RefText(), "$"), ".")
+		switch {
+		case x.Kind == condition.Ref && ((slot != "request" && slot != "actor") || env.Slots[slot].Rec[name] == nil):
+			return model.TriUnknown, false // a reference the request leaves NULL, or to the record or an input
+		case x.Kind != condition.Ref && x.Kind != condition.Literal && x.Kind != condition.Nil:
+			return model.TriUnknown, false // computed: an arithmetic, an offset of now
+		}
+	}
+	fl, err := atom.Bind(env)
+	if err != nil {
+		return model.TriUnknown, false
+	}
+	return model.ConstOf(fl)
 }
 
 // readsOf is what the condition n of a request of op reads, sorted: own, the fields of the target record (a field of an atom, $old.f,
