@@ -606,7 +606,7 @@ func WithLoginMethods(names ...string) Option
 
 func WithMiddleware(mw func(http.Handler) http.Handler) Option
 
-func WithOwnerLookup(f func(ctx context.Context, arg string) (id string, created bool, err error)) Option
+func WithOwnerLookup(h Handler, key func(owner string) (string, error), resolve func(tx Tx, key string) (id string, err error)) Option
 
 func WithPages(prefix string, pages func(api http.Handler) http.Handler, s Session) Option
 
