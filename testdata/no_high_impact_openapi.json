@@ -671,7 +671,8 @@
             "x-z0-strict": true
           },
           "table": {
-            "description": "The table: hit, inputs, outputs, default, rows. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
+            "$ref": "#/components/schemas/z0_decision_table",
+            "description": "The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI, and /catalogue.json?resource=decision_version); the words are in docs/policy.md.",
             "x-z0-kind": "json"
           },
           "updated_at": {
@@ -761,7 +762,8 @@
             "x-z0-strict": true
           },
           "table": {
-            "description": "The table: hit, inputs, outputs, default, rows. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
+            "$ref": "#/components/schemas/z0_decision_table",
+            "description": "The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI, and /catalogue.json?resource=decision_version); the words are in docs/policy.md.",
             "x-z0-kind": "json"
           },
           "updated_at": {
@@ -826,7 +828,7 @@
             "x-z0-strict": true
           },
           "table": {
-            "description": "The table: hit, inputs, outputs, default, rows. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
+            "description": "The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI, and /catalogue.json?resource=decision_version); the words are in docs/policy.md. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
             "x-z0-kind": "json"
           },
           "warnings": {
@@ -893,7 +895,8 @@
             "x-z0-strict": true
           },
           "table": {
-            "description": "The table: hit, inputs, outputs, default, rows. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
+            "$ref": "#/components/schemas/z0_decision_table",
+            "description": "The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI, and /catalogue.json?resource=decision_version); the words are in docs/policy.md.",
             "x-z0-kind": "json"
           },
           "updated_at": {
@@ -2193,7 +2196,8 @@
             "type": "string"
           },
           "definition": {
-            "description": "The flow as data: trigger, steps. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
+            "$ref": "#/components/schemas/z0_flow_definition",
+            "description": "The flow as data: trigger, steps. Its JSON Schema is the entry z0_flow_definition of components/schemas (OpenAPI, and /catalogue.json?resource=flow_version); the words are in docs/flow.md.",
             "x-z0-kind": "json"
           },
           "deleted_at": {
@@ -2284,7 +2288,8 @@
             "type": "string"
           },
           "definition": {
-            "description": "The flow as data: trigger, steps. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
+            "$ref": "#/components/schemas/z0_flow_definition",
+            "description": "The flow as data: trigger, steps. Its JSON Schema is the entry z0_flow_definition of components/schemas (OpenAPI, and /catalogue.json?resource=flow_version); the words are in docs/flow.md.",
             "x-z0-kind": "json"
           },
           "deleted_at": {
@@ -2360,7 +2365,7 @@
             ]
           },
           "definition": {
-            "description": "The flow as data: trigger, steps. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
+            "description": "The flow as data: trigger, steps. Its JSON Schema is the entry z0_flow_definition of components/schemas (OpenAPI, and /catalogue.json?resource=flow_version); the words are in docs/flow.md. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
             "x-z0-kind": "json"
           },
           "flow_id": {
@@ -2424,7 +2429,8 @@
             "type": "string"
           },
           "definition": {
-            "description": "The flow as data: trigger, steps. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
+            "$ref": "#/components/schemas/z0_flow_definition",
+            "description": "The flow as data: trigger, steps. Its JSON Schema is the entry z0_flow_definition of components/schemas (OpenAPI, and /catalogue.json?resource=flow_version); the words are in docs/flow.md.",
             "x-z0-kind": "json"
           },
           "deleted_at": {
@@ -3334,6 +3340,346 @@
         ],
         "type": "object"
       },
+      "z0_condition": {
+        "description": "A condition: {\"all\": [...]}, {\"any\": [...]}, or an atom {\"field\": name, \u003cone operator\u003e: value}. The operators are eq, ne (a value or null), lt, lte, gt, gte, has, lacks (a value) and in, not_in (a list of 1 to 200 values, or {\"ref\": \"$input.x\"}). There is no not: say what is allowed. docs/policy.md has the whole grammar.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "all": {
+                "items": {
+                  "$ref": "#/components/schemas/z0_condition"
+                },
+                "minItems": 1,
+                "type": "array"
+              }
+            },
+            "required": [
+              "all"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "any": {
+                "items": {
+                  "$ref": "#/components/schemas/z0_condition"
+                },
+                "minItems": 1,
+                "type": "array"
+              }
+            },
+            "required": [
+              "any"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "oneOf": [
+              {
+                "required": [
+                  "eq"
+                ]
+              },
+              {
+                "required": [
+                  "ne"
+                ]
+              },
+              {
+                "required": [
+                  "lt"
+                ]
+              },
+              {
+                "required": [
+                  "lte"
+                ]
+              },
+              {
+                "required": [
+                  "gt"
+                ]
+              },
+              {
+                "required": [
+                  "gte"
+                ]
+              },
+              {
+                "required": [
+                  "has"
+                ]
+              },
+              {
+                "required": [
+                  "lacks"
+                ]
+              },
+              {
+                "required": [
+                  "in"
+                ]
+              },
+              {
+                "required": [
+                  "not_in"
+                ]
+              }
+            ],
+            "properties": {
+              "eq": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/z0_value"
+                  }
+                ]
+              },
+              "field": {
+                "description": "a field of the record, or $request.f, $actor.f, $record.f, $old.f, $new.f, $input.x, $steps.id.x",
+                "pattern": "^(\\$[a-z]+\\.[A-Za-z_][A-Za-z0-9_]{0,63}(\\.[A-Za-z_][A-Za-z0-9_]{0,63})?|[A-Za-z_][A-Za-z0-9_]{0,63})$",
+                "type": "string"
+              },
+              "gt": {
+                "$ref": "#/components/schemas/z0_value"
+              },
+              "gte": {
+                "$ref": "#/components/schemas/z0_value"
+              },
+              "has": {
+                "$ref": "#/components/schemas/z0_value"
+              },
+              "in": {
+                "oneOf": [
+                  {
+                    "items": {
+                      "$ref": "#/components/schemas/z0_value"
+                    },
+                    "maxItems": 200,
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "ref": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "ref"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              "lacks": {
+                "$ref": "#/components/schemas/z0_value"
+              },
+              "lt": {
+                "$ref": "#/components/schemas/z0_value"
+              },
+              "lte": {
+                "$ref": "#/components/schemas/z0_value"
+              },
+              "ne": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/z0_value"
+                  }
+                ]
+              },
+              "not_in": {
+                "oneOf": [
+                  {
+                    "items": {
+                      "$ref": "#/components/schemas/z0_value"
+                    },
+                    "maxItems": 200,
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "ref": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "ref"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "field"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "z0_decision_table": {
+        "additionalProperties": false,
+        "description": "A decision table: hit, inputs, outputs, default, rows. A permission table (the table of a resource) has hit PRIORITY, the outputs effect (values deny, allow) and optionally fields, and rows {key, when, then: {effect, fields}}. A value table has the outputs it gives and in then a value for each. A deny row wins over an allow row; a request no row allows is denied. docs/policy.md has the whole grammar.",
+        "properties": {
+          "default": {
+            "description": "what a request that no row matches gets: {\"effect\": \"deny\"} for a permission table",
+            "type": "object"
+          },
+          "hit": {
+            "description": "a permission table is PRIORITY; FIRST is for a value table",
+            "enum": [
+              "PRIORITY",
+              "FIRST"
+            ]
+          },
+          "inputs": {
+            "description": "named values computed for the record judged, in order: {name, value}; a value table may also take {name, type} from its caller",
+            "items": {
+              "oneOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$",
+                      "type": "string"
+                    },
+                    "value": {
+                      "$ref": "#/components/schemas/z0_input_value"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "value"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "maxLength": 63,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "type": {
+                      "enum": [
+                        "int",
+                        "decimal",
+                        "string",
+                        "bool"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "type"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "type": "array"
+          },
+          "outputs": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "maxLength": 63,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": {
+                  "enum": [
+                    "int",
+                    "decimal",
+                    "string",
+                    "bool",
+                    "list"
+                  ]
+                },
+                "values": {
+                  "description": "the closed list of values, first first when the table is PRIORITY",
+                  "items": {
+                    "maxLength": 63,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "type": "object"
+            },
+            "maxItems": 16,
+            "minItems": 1,
+            "type": "array"
+          },
+          "rows": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "key": {
+                  "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+                  "type": "string"
+                },
+                "then": {
+                  "properties": {
+                    "effect": {
+                      "enum": [
+                        "allow",
+                        "deny"
+                      ]
+                    },
+                    "fields": {
+                      "description": "on an allow row: the fields a patch may change",
+                      "items": {
+                        "maxLength": 63,
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "maxItems": 64,
+                      "minItems": 1,
+                      "type": "array",
+                      "uniqueItems": true
+                    }
+                  },
+                  "type": "object"
+                },
+                "when": {
+                  "$ref": "#/components/schemas/z0_condition"
+                }
+              },
+              "required": [
+                "key",
+                "then"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "hit",
+          "outputs",
+          "rows"
+        ],
+        "type": "object"
+      },
       "z0_document": {
         "description": "a z0 Hypermedia document (docs/hypermedia.md): the members of a record, then _links, _fields and _controls",
         "properties": {
@@ -3354,6 +3700,589 @@
           "_links"
         ],
         "type": "object"
+      },
+      "z0_flow_definition": {
+        "additionalProperties": false,
+        "description": "The definition of a flow: a trigger and 1 to 100 steps. The shape only: the save also judges meaning (an operationId of the app, a reference to an earlier step, a duration within bounds). docs/flow.md has the words.",
+        "properties": {
+          "steps": {
+            "items": {
+              "additionalProperties": false,
+              "oneOf": [
+                {
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "delay"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "wait"
+                        ]
+                      }
+                    ]
+                  },
+                  "required": [
+                    "operationId"
+                  ]
+                },
+                {
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "operationId"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "wait"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "parameters"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "requestBody"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "outputs"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "compensate"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "expect"
+                        ]
+                      }
+                    ]
+                  },
+                  "required": [
+                    "delay"
+                  ]
+                },
+                {
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "operationId"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "delay"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "parameters"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "requestBody"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "outputs"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "compensate"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "expect"
+                        ]
+                      }
+                    ]
+                  },
+                  "required": [
+                    "wait"
+                  ]
+                }
+              ],
+              "properties": {
+                "compensate": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "operationId": {
+                      "type": "string"
+                    },
+                    "parameters": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "type": [
+                            "string",
+                            "number",
+                            "boolean"
+                          ]
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "requestBody": {
+                      "additionalProperties": {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean",
+                          "object"
+                        ]
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "operationId"
+                  ],
+                  "type": "object"
+                },
+                "delay": {
+                  "description": "a Go duration of more than zero (72h, 90m)",
+                  "type": "string"
+                },
+                "end": {
+                  "$ref": "#/components/schemas/z0_condition"
+                },
+                "expect": {
+                  "description": "the refusals of a state that are a result, not an incident",
+                  "items": {
+                    "enum": [
+                      "action_refused",
+                      "unique_conflict",
+                      "stale_record",
+                      "precondition_failed"
+                    ]
+                  },
+                  "maxItems": 4,
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "operationId": {
+                  "description": "a call: an operationId of the app (the entry of /catalogue.json)",
+                  "type": "string"
+                },
+                "outputs": {
+                  "additionalProperties": {
+                    "pattern": "^\\$response\\.body#/[a-z][a-z0-9_]*(/[a-z][a-z0-9_]*)?$",
+                    "type": "string"
+                  },
+                  "description": "name: $response.body#/field",
+                  "propertyNames": {
+                    "pattern": "^[a-z][a-z0-9_]{0,39}$"
+                  },
+                  "type": "object"
+                },
+                "parameters": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": [
+                        "string",
+                        "number",
+                        "boolean"
+                      ]
+                    }
+                  },
+                  "type": "object"
+                },
+                "requestBody": {
+                  "additionalProperties": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean",
+                      "object"
+                    ]
+                  },
+                  "description": "field: value, a value being a literal or a reference ($input.f, $steps.id.output)",
+                  "type": "object"
+                },
+                "stepId": {
+                  "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                  "type": "string"
+                },
+                "wait": {
+                  "additionalProperties": false,
+                  "not": {
+                    "required": [
+                      "timeout",
+                      "deadline"
+                    ]
+                  },
+                  "properties": {
+                    "deadline": {
+                      "description": "an RFC 3339 instant after the save, or a reference to a field of kind time",
+                      "type": "string"
+                    },
+                    "record": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "description": "a reference: $input.f or $steps.id.output",
+                          "type": "string"
+                        },
+                        "resource": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "resource",
+                        "id"
+                      ],
+                      "type": "object"
+                    },
+                    "timeout": {
+                      "description": "a Go duration of more than zero, at most 90 days",
+                      "type": "string"
+                    },
+                    "until": {
+                      "$ref": "#/components/schemas/z0_condition"
+                    }
+                  },
+                  "required": [
+                    "record",
+                    "until"
+                  ],
+                  "type": "object"
+                },
+                "when": {
+                  "$ref": "#/components/schemas/z0_condition"
+                }
+              },
+              "required": [
+                "stepId"
+              ],
+              "type": "object"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "type": "array"
+          },
+          "trigger": {
+            "description": "What starts a run: exactly one of an event (type), a schedule or a date (at). No trigger: a run is started by hand.",
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "criteria": {
+                    "$ref": "#/components/schemas/z0_condition"
+                  },
+                  "fields": {
+                    "description": "with an update or a patch: the fields that must change",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 64,
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  "type": {
+                    "description": "\u003cresource\u003e.\u003ccreate|update|patch|delete|restore|action\u003e of the app",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "schedule": {
+                    "oneOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "every": {
+                            "description": "a Go duration of at least a minute (24h, 90m)",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "every"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "cron": {
+                            "description": "five fields",
+                            "type": "string"
+                          },
+                          "tz": {
+                            "description": "an IANA time zone",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "cron"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "schedule"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "at": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "field": {
+                        "description": "a Filter field of kind time or date",
+                        "type": "string"
+                      },
+                      "offset": {
+                        "description": "a Go duration, negative for before the date (-720h)",
+                        "type": "string"
+                      },
+                      "resource": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "resource",
+                      "field"
+                    ],
+                    "type": "object"
+                  },
+                  "criteria": {
+                    "$ref": "#/components/schemas/z0_condition"
+                  }
+                },
+                "required": [
+                  "at"
+                ],
+                "type": "object"
+              }
+            ]
+          }
+        },
+        "required": [
+          "steps"
+        ],
+        "type": "object"
+      },
+      "z0_input_value": {
+        "anyOf": [
+          {
+            "type": "null"
+          },
+          {
+            "$ref": "#/components/schemas/z0_value"
+          },
+          {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/z0_input_value"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "maxProperties": 1,
+            "minProperties": 1,
+            "propertyNames": {
+              "enum": [
+                "+",
+                "-",
+                "*",
+                "/"
+              ]
+            },
+            "type": "object"
+          },
+          {
+            "additionalProperties": {
+              "additionalProperties": false,
+              "properties": {
+                "field": {
+                  "type": "string"
+                },
+                "resource": {
+                  "type": "string"
+                },
+                "where": {
+                  "$ref": "#/components/schemas/z0_condition"
+                }
+              },
+              "required": [
+                "resource"
+              ],
+              "type": "object"
+            },
+            "maxProperties": 1,
+            "minProperties": 1,
+            "propertyNames": {
+              "enum": [
+                "count",
+                "sum",
+                "min",
+                "max",
+                "mean",
+                "median"
+              ]
+            },
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "values": {
+                "additionalProperties": false,
+                "properties": {
+                  "field": {
+                    "type": "string"
+                  },
+                  "resource": {
+                    "type": "string"
+                  },
+                  "where": {
+                    "$ref": "#/components/schemas/z0_condition"
+                  }
+                },
+                "required": [
+                  "resource",
+                  "field"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "values"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "path": {
+                "additionalProperties": false,
+                "properties": {
+                  "down": {
+                    "type": "boolean"
+                  },
+                  "edge": {
+                    "type": "string"
+                  },
+                  "from": {
+                    "$ref": "#/components/schemas/z0_input_value"
+                  },
+                  "key": {
+                    "type": "string"
+                  },
+                  "resource": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "resource",
+                  "edge",
+                  "from"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The value of an input: null, a value of a condition, an aggregate {\"count\": {resource, where}} (or sum, min, max, mean, median of a field), a list {\"values\": {resource, field, where}} or {\"path\": {resource, edge, key, down, from}}."
+      },
+      "z0_value": {
+        "description": "A value of a condition: a string, a number, a boolean, {\"ref\": \"$slot.field\"} (or $steps.id.field), {\"now\": \"-72h\"} (a fixed duration of h, m and s, at most ten years) or an arithmetic {\"+\": [a, b]} (also -, *, /).",
+        "oneOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "number"
+          },
+          {
+            "type": "boolean"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "ref": {
+                "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]{0,63}(\\.[A-Za-z_][A-Za-z0-9_]{0,63}){1,2}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "now": {
+                "pattern": "^[+-]?([0-9]{1,9}[hms])+$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "now"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": {
+              "items": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/z0_value"
+                  }
+                ]
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "maxProperties": 1,
+            "minProperties": 1,
+            "propertyNames": {
+              "enum": [
+                "+",
+                "-",
+                "*",
+                "/"
+              ]
+            },
+            "type": "object"
+          }
+        ]
       }
     }
   },

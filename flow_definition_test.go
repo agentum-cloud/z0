@@ -127,6 +127,47 @@ func TestSaveRefusals(t *testing.T) {
 	}
 }
 
+// TestAnUnknownOperationIdListsTheCloseOnes: the refusal keeps its code and its pointer and says which ids a step may call that share the
+// most words with the one it gave (at most 12, only ones the save would accept); a caller the table refuses is told none of them.
+func TestAnUnknownOperationIdListsTheCloseOnes(t *testing.T) {
+	t.Parallel()
+	_, save := definitionApp(t)
+	closeOnes := func(id string) []string {
+		code, body := save(`{"steps":[{"stepId":"a","operationId":"` + id + `"}]}`)
+		refusedAt(t, code, body, "unknown_operation", "/definition/steps/0/operationId")
+		var a struct {
+			Errors []struct{ Code, Detail string }
+		}
+		_ = json.Unmarshal([]byte(body), &a)
+		for _, e := range a.Errors {
+			if e.Code == "unknown_operation" {
+				_, rest, _ := strings.Cut(e.Detail, "close ones: ")
+				rest, _, _ = strings.Cut(rest, ";")
+				return strings.Split(rest, ", ")
+			}
+		}
+		t.Fatalf("no unknown_operation in %s", body)
+		return nil
+	}
+	if l := closeOnes("approve_request_refund"); l[0] != "approve_refund_request" {
+		t.Errorf("the closest of approve_request_refund: %v", l)
+	}
+	l := closeOnes("zzz")
+	if len(l) != 12 {
+		t.Errorf("an id with no word in common lists %d, want 12: %v", len(l), l)
+	}
+	for _, id := range l {
+		if strings.HasPrefix(id, "list_") || strings.HasSuffix(id, "_flow") || strings.Contains(id, "flow_") {
+			t.Errorf("%s is listed and the save would refuse it", id)
+		}
+	}
+	_, ts := postgresApp(t, []Interface{RefundRequest{}, Payout{}}) // no table in force: the create of a version is refused first
+	code, _, body := hdo(t, "POST", ts.URL+"/flow_versions", `{"flow_id":"5b7c0f0e-3a0e-4f35-9d1a-0d6a3a4f9a11","definition":{"steps":[{"stepId":"a","operationId":"nope"}]}}`)
+	if code != 403 || strings.Contains(body, "close ones") || strings.Contains(body, "approve_refund_request") {
+		t.Errorf("a refused caller: %d %.200s", code, body)
+	}
+}
+
 // TestSaveKeepsAStrictFieldWrite: a save refuses only what a run refuses for every value. A create may name the Default and a patch the
 // stored value or an edge, so a step that writes a Strict field is saved and the run answers for the value it gets.
 func TestSaveKeepsAStrictFieldWrite(t *testing.T) {

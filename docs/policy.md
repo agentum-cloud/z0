@@ -22,6 +22,8 @@ and an author read and change their own:
 - `hit` is `PRIORITY`, `outputs` the `effect` (`deny`, `allow`) and optionally `fields`, `default` `{"effect": "deny"}`. `inputs` is an ordered
   list of named values a row reads as `$input.name`: an expression, an aggregate of another resource or a list ([Conditions as
   data](#conditions-as-data)).
+- The JSON Schema of a table is the entry `z0_decision_table` of `components/schemas` in `/openapi.json` and in `/catalogue.json` (it refers to
+  `z0_condition`): the shape only, the save judges the meaning.
 - A row is `{"key", "when", "then"}`. `when` is a condition (an atom, or `all` and `any` of them; left out: every request), `then` is
   `{"effect": "allow" | "deny"}`; an allow row may carry `fields`: what a get shows and a patch may change ([below](#the-fields-a-read-shows)).
 - An atom names its source in the field: `$request.f` or `$actor.f` ([what a table sees of the request](#what-a-table-sees-of-the-request)),
