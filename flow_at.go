@@ -45,7 +45,7 @@ func (r *flowRunner) scan(ev Event, ver map[string]any, a fl.At) error {
 	now := r.e.now()
 	if now.After(from) {
 		// A read of the flow's account, as a trigger's pre-read is: no run exists yet, so no run token, and the trigger key it will have.
-		as := WithoutInternal(WithPrincipal(context.WithoutCancel(r.ctx), Principal{Actor: fid, Kind: KindService, Claims: map[string]any{"trigger_key": fl.KeyAt + fid}}))
+		as := WithAuthority(context.WithoutCancel(r.ctx), As(Principal{Actor: fid, Kind: KindService, Claims: map[string]any{"trigger_key": fl.KeyAt + fid}}))
 		bound := func(t time.Time) string {
 			if field.Type == model.Date { // a date has no time: a bound cut to its day keeps every record that can lie inside, the exact test is made below
 				return t.UTC().Format(time.DateOnly)

@@ -294,9 +294,10 @@ func TestAsHandlerOfALiteralHandlerIsRefused(t *testing.T) {
 	}
 }
 
-// One name with a Func and a handle has two paths and each keeps its stamps: the api write-back is kind service and its Hook's writes are
-// unmarked; the Do of AsHandler has no kind and its Hook's writes keep the mark. Neither carries an actor.
-func TestAHandlersApiAndItsDoKeepTheirStamps(t *testing.T) {
+// A1, A3 (L6 one_authority_two_transports, hook_writes_inherit): one name with a Func and a handle sends ONE request on both transports: the
+// api write-back and the Do of AsHandler are kind unknown with the mark and no actor, and a Hook's writes keep the mark on both (18.4a: the
+// write-back's Hook writes were unmarked before).
+func TestAHandlersApiAndItsDoAreOneRequest(t *testing.T) {
 	h, opt := WithHandler(Handler{Name: "z0_mod", Func: (&sink{}).handle})
 	a, pool := modApp(t, opt)
 	ctx := a.Context(t.Context())
@@ -320,22 +321,22 @@ func TestAHandlersApiAndItsDoKeepTheirStamps(t *testing.T) {
 	if len(asked) != 2 || askers[0] || askers[1] {
 		t.Fatalf("the rule was asked %d times (principals %v), want 2 and none", len(asked), askers)
 	}
-	for i, kind := range []model.Kind{model.KindUnknown, model.KindService} {
-		if r := asked[i]; !r.Internal || r.Handler != "z0_mod" || r.Actor != "" || r.Kind != kind {
-			t.Errorf("request %d (0 the Do, 1 the api) was %+v, want internal, handler z0_mod, no actor, kind %v", i, r, kind)
+	for i := range 2 {
+		if r := asked[i]; !r.Internal || r.Handler != "z0_mod" || r.Actor != "" || r.Kind != model.KindUnknown {
+			t.Errorf("request %d (0 the Do, 1 the api) was %+v, want internal, handler z0_mod, no actor, kind unknown", i, r)
 		}
 	}
 	if err := Do(ctx, AsHandler(h), create("mod_hooked", map[string]any{"body": "gated"})); err != nil {
 		t.Errorf("the Do whose Hook writes a gated line: %v", err)
 	}
-	if code := post("mod_hookeds", `{"body":"gated"}`); code == http.StatusCreated || rowsIn(t, pool, "mod_gateds") != 1 {
-		t.Errorf("the api write whose Hook writes a gated line answered %d with %d lines, want a refusal and the Do's one line", code, rowsIn(t, pool, "mod_gateds"))
+	if code := post("mod_hookeds", `{"body":"gated"}`); code != http.StatusCreated || rowsIn(t, pool, "mod_gateds") != 2 {
+		t.Errorf("the api write whose Hook writes a gated line answered %d with %d lines, want 201 and two lines", code, rowsIn(t, pool, "mod_gateds"))
 	}
 }
 
-// G14 one_name_two_paths: for ONE name with a Func and a handle, a row on the kind service admits the write-back (kind service) and refuses
-// the Do of AsHandler (kind unknown); a row on $request.handler = the name admits both.
-func TestOneNameTwoPathsAKindRowAdmitsTheWriteBackOnly(t *testing.T) {
+// A2 (L6 one_name_one_request, replaces G14 one_name_two_paths): for ONE name with a Func and a handle, a row on the kind service refuses
+// both the write-back and the Do of AsHandler (kind unknown on both); a row on $request.handler = the name admits both.
+func TestOneNameOneRequestAKindRowAdmitsNeither(t *testing.T) {
 	h, opt := WithHandler(Handler{Name: "z0_mod", Func: (&sink{}).handle})
 	a, _ := modApp(t, opt)
 	ctx := a.Context(t.Context())
@@ -347,8 +348,8 @@ func TestOneNameTwoPathsAKindRowAdmitsTheWriteBackOnly(t *testing.T) {
 		handlerAPI(a.h, "z0_mod").ServeHTTP(w, req)
 		return w.Code
 	}
-	if code := post("mod_bares"); code != http.StatusCreated {
-		t.Errorf("a kind-service row and the write-back: %d, want 201", code)
+	if code := post("mod_bares"); code != http.StatusForbidden {
+		t.Errorf("a kind-service row and the write-back: %d, want 403", code)
 	}
 	if err := Do(ctx, AsHandler(h), create("mod_bare", map[string]any{"body": "x"})); !errors.Is(err, ErrForbidden) {
 		t.Errorf("a kind-service row and the Do: %v, want ErrForbidden", err)
@@ -467,7 +468,7 @@ func TestARowOnInternalAdmitsTheHandlerAndTheModule(t *testing.T) {
 	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/mod_internals", strings.NewReader(`{"body":"h"}`))
 	req.Host = "localhost"
 	req.Header.Set("Content-Type", "application/json")
-	if w := httptest.NewRecorder(); func() int { handlerAPI(a.h, "other").ServeHTTP(w, req); return w.Code }() != http.StatusCreated {
+	if w := httptest.NewRecorder(); func() int { handlerAPI(a.h, "z0_mod").ServeHTTP(w, req); return w.Code }() != http.StatusCreated {
 		t.Errorf("the handler's write-back was refused")
 	}
 	if err := Do(ctx, As(ann), create("mod_internal", map[string]any{})); !errors.Is(err, ErrForbidden) {
@@ -617,7 +618,7 @@ func TestAVersionTheDoActivatedDecidesItsLaterWrites(t *testing.T) {
 
 // A Hook's Writer write inside an AsHandler Do keeps the module's mark: the rows the app wrote for the module, per resource and op, judge it, with
 // Outer. A person's Do, a handler's api write and a resource the module has no row for do not get it, and the refusal fails the Do loudly.
-func TestTheWritesAHookAsksInAModulesDoAreTheModulesOwn(t *testing.T) {
+func TestTheWritesAHookAsksInAModulesDoOrApiAreTheModulesOwn(t *testing.T) {
 	m, opt := WithHandler(Handler{Name: "z0_mod"})
 	a, pool := modApp(t, opt)
 	ctx := a.Context(t.Context())
@@ -646,14 +647,14 @@ func TestTheWritesAHookAsksInAModulesDoAreTheModulesOwn(t *testing.T) {
 		t.Errorf("a person's note whose Hook writes a gated line: %v (%d lines), want ErrForbidden and the one line", err, rowsIn(t, pool, "mod_gateds"))
 	}
 
-	// a handler's api write is marked, but the writes its Hook asks for are judged unmarked, as before
+	// A3: a handler's api write is the module's own request, as its Do is: the writes its Hook asks for keep the mark (18.4a; they were unmarked)
 	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/mod_hookeds", strings.NewReader(`{"body":"gated"}`))
 	req.Host = "localhost"
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	handlerAPI(a.h, "z0_mod").ServeHTTP(w, req)
-	if w.Code == http.StatusCreated || rowsIn(t, pool, "mod_gateds") != 1 {
-		t.Errorf("a handler's api write named like the module: %d with %d lines, want a refusal and the one line", w.Code, rowsIn(t, pool, "mod_gateds"))
+	if w.Code != http.StatusCreated || rowsIn(t, pool, "mod_gateds") != 2 {
+		t.Errorf("a handler's api write named like the module: %d with %d lines, want 201 and two lines", w.Code, rowsIn(t, pool, "mod_gateds"))
 	}
 }
 

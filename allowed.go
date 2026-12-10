@@ -37,7 +37,7 @@ var ErrUndetermined = model.ErrUndetermined
 // unknown), Scopes, Audience and Claims are p's ([PrincipalFrom] in a rule), the check of scopes is p's CheckScopes, and At and ID are req's
 // when set, else those of the context (the instant and the id of the request a Hook is running in, else the time of the question and none);
 // the chain of writes of that request is not inherited: the rule meets no Outer, as p's own request would not have one.
-// The audience of p is not checked, as with [WithPrincipal]: the question never left the process, so there is no token of another service
+// The audience of p is not checked, as with [As]: the question never left the process, so there is no token of another service
 // to refuse; the caller vouches for p. Resource, Op, Action, Old, New and Writers say what is asked, in the
 // shape a real request of that operation has: a get, a delete and a restore name the stored record (Old), an update and a patch carry Old
 // and New, a create New only, a list neither; any other shape, and an Outer, are refused. A deleted record is asked about by a restore and
@@ -54,6 +54,15 @@ var ErrUndetermined = model.ErrUndetermined
 //		return err // who may not create it
 //	}
 func Allowed(ctx context.Context, req Request, p Principal) error {
+	if req.Internal || req.Handler != "" { // no caller marks a question: only z0's own (allowedAs) carries the mark of the write it asks for
+		return &model.Refusal{Resource: req.Resource}
+	}
+	return allowedAs(ctx, req, p)
+}
+
+// allowedAs is Allowed with req's handler mark kept: the create question of a version life (versionlife.MayCreate), whose req is the
+// engine's own Request of a write, so a handler's create is asked with its mark, as its write is judged (D209).
+func allowedAs(ctx context.Context, req Request, p Principal) error {
 	ask := model.AskerFrom(ctx)
 	qctx, ok := questionAs(ctx, p)
 	if ask == nil || !ok {

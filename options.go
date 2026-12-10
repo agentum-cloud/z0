@@ -171,10 +171,9 @@ func WithoutMCP() Option { return func(c *config) { c.noMCP = true } }
 // then hold (docs/outbox.md).
 //
 // api is the handler of the App's own API, without the Host check, the deadline and the [WithMiddleware] functions of requests from
-// outside. h writes back through it as a request like any other, as the system (no actor) unless its context carries [WithPrincipal]
-// or [WithActor] (a service at most, with no token of its own), and the policy decides what that may do. Every request through it has
-// [Request.Internal] set and [Request.Handler] = h.Name, so a rule may let one handler write a resource closed to clients; [WithoutInternal]
-// takes both off. Give the write-back the Idempotency-Key of its step, Event.ID:<h.Name>:<step>: then it is made once however often the
+// outside. h writes back through it as a request like any other, as [AsHandler](h) (no actor, the kind unknown, [Request.Internal] set and
+// [Request.Handler] = h.Name, as a [Do] of that authority) unless its context carries another with [WithAuthority]; the actor the context
+// carried is never used, and the policy decides what that may do. Give the write-back the Idempotency-Key of its step, Event.ID:<h.Name>:<step>: then it is made once however often the
 // event is delivered; the key is kept under an owner of the handler's own, apart from every client's.
 //
 // WithHandler may be given several times, so that several modules each react to a write. An event goes to every handler whose resources

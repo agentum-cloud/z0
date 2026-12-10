@@ -222,7 +222,7 @@ func declare(ctx context.Context, a *App, c config, owners []string, stderr io.W
 func (c *config) judged(rs []model.Resource) []model.Resource {
 	allowed := func(ctx context.Context, req model.Request) error {
 		req.Actor, req.Kind = "", ""
-		return Allowed(ctx, req, principal(model.ActorFrom(ctx))) // the actor of the context: its Via is part of who asks, a row on $actor.via reads it
+		return allowedAs(ctx, req, principal(model.ActorFrom(ctx))) // the actor of the context: its Via is part of who asks, a row on $actor.via reads it
 	}
 	o := c.decisions
 	o.Needs = c.needsAt // an activation that would fail a handler's Need is refused, as the start is

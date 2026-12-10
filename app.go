@@ -378,51 +378,38 @@ func WithActor(ctx context.Context, id string) context.Context {
 	return model.WithActor(ctx, model.Actor{ID: id})
 }
 
-type handlerPrincipalKey struct{}
+type authorityKey struct{}
 
-// WithPrincipal returns a context for the request a handler of [WithHandler] sends through its api: the request runs as p (its Actor, Via,
-// Scopes and CheckScopes), not as the plain write-back, a service with no actor (Experimental). Its kind is narrowed to [KindService] at most: a handler acting later for
-// someone is a service, never a person, so it cannot approve. Its audience is not checked, since the request never left the process. Only
-// the api of a handler reads it: the public ServeHTTP of the App ignores it, so no request from the network, and no embedding app that
-// passes it, runs as p.
-func WithPrincipal(ctx context.Context, p Principal) context.Context {
-	return context.WithValue(ctx, handlerPrincipalKey{}, p)
+// WithAuthority returns a context for the request a handler of [WithHandler] sends through its api: the request runs as auth, exactly as a
+// write of a [Do] under auth is judged, stamped and evented (Experimental): [AsHandler] for the handler's own write, [AsHandlerFor] for the
+// handler acting for a person, [As] for a principal's own act with no mark. With none, the request is the handler's own, [AsHandler] of
+// it. Only the api of a handler reads it: the public ServeHTTP of the App ignores it, so no request from the network, and no embedding app
+// that passes it, runs as auth.
+func WithAuthority(ctx context.Context, auth Authority) context.Context {
+	return context.WithValue(ctx, authorityKey{}, auth)
 }
 
-type withoutInternalKey struct{}
-
-// WithoutInternal returns a context for a request through the api of a handler that is NOT the engine's own bookkeeping: its Request has
-// neither Internal nor Handler, so a rule judges it as the principal of [WithPrincipal] alone (Experimental). A module sends the effect of a
-// step that acts for someone (a flow's call) this way, so that no rule that opens a resource to Internal requests opens it to that step. It can
-// only take the mark away: the public ServeHTTP ignores it, and nothing can add the mark.
-func WithoutInternal(ctx context.Context) context.Context {
-	return context.WithValue(ctx, withoutInternalKey{}, true)
-}
-
-// handlerAPI is api as the handler named name gets it: a request through it runs as the Principal of WithPrincipal, kind narrowed to a service,
-// when its context carries one, else as the actor of [WithActor], with its kind narrowed to a service too and no token of its own, else as a
-// service with no actor, which a row tells by $request.handler (no request is z0 itself). Nothing outside the process can set it. Every request
-// through it has Request.Internal set and Request.Handler = name unless [WithoutInternal] was applied, and no other path sets them.
+// handlerAPI is api as the handler named name gets it: a request through it runs as the Authority of [WithAuthority] its context carries,
+// else as [AsHandler] of the handler, the one authority a [Do] takes too. Whatever actor the context carried (a Do's, a kept request's) is
+// replaced. An Authority that cannot act (a Principal As refuses, a handle the app did not issue) is a 403, logged.
 func handlerAPI(api http.Handler, name string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
-		mark := name // the one place that sets Request.Internal
-		if plain, _ := ctx.Value(withoutInternalKey{}).(bool); plain {
-			mark = "" // a mark a kept context may carry
+		auth, ok := ctx.Value(authorityKey{}).(Authority)
+		if !ok || auth.ctx == nil {
+			var h Handler
+			if a, _ := ctx.Value(appKey{}).(*App); a != nil {
+				h.mark = a.marks[name]
+			}
+			auth = AsHandler(h)
 		}
-		marked := model.ActorFrom(ctx)
-		marked.Handler = mark
-		ctx = model.WithActor(ctx, marked) // into and the branches below keep the mark
-		if p, ok := ctx.Value(handlerPrincipalKey{}).(Principal); ok {
-			p.Kind = model.NarrowKind(p.Kind, KindService)
-			ctx = authConfig{}.into(ctx, p)
-		} else if a := model.ActorFrom(ctx); a.ID == "" { // no WithPrincipal and no WithActor: the handler's own write-back
-			ctx = model.WithActor(ctx, model.Actor{Kind: KindService, Handler: mark})
-		} else { // WithActor, or the context of an authenticated request: a service at most, and no token of that request
-			a.Kind, a.Anonymous, a.Token = model.NarrowKind(a.Kind, KindService), false, nil
-			ctx = model.WithActor(ctx, a)
+		actx, ok := auth.ctx(ctx)
+		if !ok {
+			slog.ErrorContext(ctx, "z0: a handler's api request has an authority that cannot act here", "module", name, "method", r.Method, "path", r.URL.Path)
+			rest.Authentication(w, http.StatusForbidden, "the authority of this request cannot act")
+			return
 		}
-		api.ServeHTTP(w, r.WithContext(ctx))
+		api.ServeHTTP(w, r.WithContext(actx))
 	})
 }
 

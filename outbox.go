@@ -46,6 +46,9 @@ func callHandler(ctx context.Context, h Handler, api http.Handler, e Event) (err
 			err = fmt.Errorf("handler %s: %w", h.Name, err)
 		}
 	}()
+	if e.RequestID != "" { // the delivery's Do and api writes are of the request that made the event; an event of no request mints one each
+		ctx = model.WithRequestID(ctx, e.RequestID)
+	}
 	return h.Func(ctx, api, e)
 }
 

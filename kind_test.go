@@ -258,7 +258,7 @@ func inAHandler(t *testing.T, calls []apiCall) []int {
 		for _, c := range calls {
 			cx := ctx
 			if c.p != nil {
-				cx = WithPrincipal(ctx, *c.p)
+				cx = WithAuthority(ctx, As(*c.p))
 			}
 			req := httptest.NewRequestWithContext(cx, c.method, c.path, strings.NewReader(c.body))
 			req.Header.Set("Content-Type", "application/json")
@@ -369,14 +369,14 @@ func TestAWordThatIsNotAKindIsUnknown(t *testing.T) {
 	}
 }
 
-// The public ServeHTTP reads no WithPrincipal: the request runs with no actor and no kind.
-func TestWithPrincipalIsIgnoredByServeHTTP(t *testing.T) {
+// A10: the public ServeHTTP reads no WithAuthority: the request runs with no actor and no kind.
+func TestWithAuthorityIsIgnoredByServeHTTP(t *testing.T) {
 	a, err := pgNew(t, []Interface{Deal{}}, allowAllSeed([]Interface{Deal{}})...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(a.Close)
-	ctx := WithPrincipal(context.Background(), Principal{Actor: "pat", Kind: KindPerson})
+	ctx := WithAuthority(context.Background(), As(Principal{Actor: "pat", Kind: KindPerson}))
 	req := httptest.NewRequestWithContext(ctx, "POST", "/deals", strings.NewReader(`{}`))
 	req.Host = "localhost"
 	req.Header.Set("Content-Type", "application/json")

@@ -331,7 +331,7 @@ func TestFlowRunsEngineOnly(t *testing.T) {
 				c, _, b = apiReq(ctx, api, "POST", "/flow_waits", body(run)["flow_waits"])
 				note("engine flow_waits", c)
 				wait = id(b)
-				c, _, _ = apiReq(WithoutInternal(ctx), api, "POST", "/flow_runs", body("")["flow_runs"])
+				c, _, _ = apiReq(WithAuthority(ctx, As(Principal{})), api, "POST", "/flow_runs", body("")["flow_runs"])
 				note("unmarked", c)
 			},
 		})

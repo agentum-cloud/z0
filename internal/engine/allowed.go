@@ -31,6 +31,7 @@ func allowed(ctx context.Context, rd *reader, peers map[string]model.Resource, r
 	r.Peers = peers // a peer's own Peers is nil
 	asked := request(ctx, r, req.Op)
 	asked.Action, asked.IncludeDeleted = req.Action, req.IncludeDeleted
+	asked.Internal, asked.Handler = req.Handler != "", req.Handler // the mark of z0's own question only: z0.Allowed refuses a caller's
 	if !req.At.IsZero() {
 		asked.At = req.At
 	}
@@ -66,10 +67,10 @@ func allowed(ctx context.Context, rd *reader, peers map[string]model.Resource, r
 
 // shaped says req is one a real request of its operation can be: a get, a delete and a restore name the stored record (Old) and carry no New;
 // an update and a patch carry both; a create carries New only; a list neither; the writers belong to a stored record; a move belongs to a
-// patch or an update; the deleted ones are asked of a get and a list; no chain of outer requests and no Internal mark is taken from the caller. Anything else is
-// a refusal: a question with no record would be answered by a rule's scope with no record to test it against.
+// patch or an update; the deleted ones are asked of a get and a list; no chain of outer requests is taken from the caller (the mark is z0's
+// own: z0.Allowed refuses it). Anything else is a refusal: a question with no record would be answered by a rule's scope with no record to test it against.
 func shaped(req model.Request) bool {
-	if req.Outer != nil || req.Internal || req.Handler != "" || len(req.Writers) > 0 && req.Old == nil || req.Action != "" && req.Op != model.OpUpdate && req.Op != model.OpPatch ||
+	if req.Outer != nil || req.Internal != (req.Handler != "") || len(req.Writers) > 0 && req.Old == nil || req.Action != "" && req.Op != model.OpUpdate && req.Op != model.OpPatch ||
 		req.IncludeDeleted && req.Op != model.OpGet && req.Op != model.OpList {
 		return false
 	}

@@ -341,7 +341,7 @@ func TestTerminateWindows(t *testing.T) {
 
 // runCtx is the context of a call of the run: its flow's account, the claims of its token.
 func runCtx(w *flowWorld, flow, run, key, node string) context.Context {
-	return WithoutInternal(WithPrincipal(w.app.carry(w.t.Context()), Principal{Actor: flow, Via: "bob", Kind: KindService,
+	return WithAuthority(w.app.carry(w.t.Context()), As(Principal{Actor: flow, Via: "bob", Kind: KindService,
 		Claims: map[string]any{"token_kind": "run", "run_id": run, "key": key, "node": node}}))
 }
 
