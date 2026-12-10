@@ -233,7 +233,11 @@ func checkRows(cat App, res model.Resource, t Table) (warns []Warning) {
 				handler = true
 				for _, h := range lits {
 					if cat.Handlers != nil && !slices.Contains(cat.Handlers, h) {
-						warns = append(warns, Warning{WarnHandlerUnknown, ptr, fmt.Sprintf("%q is no value of $request.handler (%s)", h, strings.Join(cat.Handlers, ", "))})
+						detail := fmt.Sprintf("%q is no value of $request.handler (%s)", h, strings.Join(cat.Handlers, ", "))
+						if now, ok := cat.Renamed[h]; ok {
+							detail += fmt.Sprintf("; renamed to %q: save a new version of the table of %s with the name replaced, and activate it", now, res.Name)
+						}
+						warns = append(warns, Warning{WarnHandlerUnknown, ptr, detail})
 					}
 				}
 			}

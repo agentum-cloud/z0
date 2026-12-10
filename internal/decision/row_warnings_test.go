@@ -115,3 +115,30 @@ func TestAnUnknownHandlerIsRefusedAtSaveAndWarnedAtStart(t *testing.T) {
 		t.Errorf("%d warnings at start, want one naming the handler: %s", n, logs.String())
 	}
 }
+
+// A handler that was renamed (Handler.Renamed): a table in force that still names the old name is warned with the fix, the new name and the
+// steps; a name that was never a handler's gets none.
+func TestAStoredTableWithAHandlersOldNameIsToldTheNewName(t *testing.T) {
+	var logs bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	j := New([]model.Resource{warnItem}, nil, Options{Handlers: []string{"identity"}, Renamed: map[string]string{"z0_identity": "identity"}})
+	var table any
+	body := `{"all":[{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","eq":"create"}]}`
+	if err := json.Unmarshal(oneRow("allow", body), &table); err != nil {
+		t.Fatal(err)
+	}
+	j.compiled("item", table)
+	if got := logs.String(); !strings.Contains(got, "handler_unknown: item") || !strings.Contains(got, `renamed to \"identity\": save a new version of the table of item with the name replaced, and activate it`) {
+		t.Errorf("no fix in the warning: %s", got)
+	}
+	logs.Reset()
+	if err := json.Unmarshal(oneRow("allow", strings.Replace(body, "z0_identity", "z0_other", 1)), &table); err != nil {
+		t.Fatal(err)
+	}
+	j.compiled("item", table)
+	if got := logs.String(); !strings.Contains(got, "z0_other") || strings.Contains(got, "renamed to") {
+		t.Errorf("a name no handler had: %s", got)
+	}
+}

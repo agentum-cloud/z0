@@ -17,7 +17,7 @@ import (
 )
 
 // A changed client document ends the consents given to the old one as the MODULE: the engine deletes each grant (the Hook, the rows of oauth_grant
-// for $request.handler = z0_identity, the outbox row of the delete) in the transaction that stores the new document and revokes the tokens of the
+// for $request.handler = identity, the outbox row of the delete) in the transaction that stores the new document and revokes the tokens of the
 // client.
 
 // countRows runs a query that selects one count.
@@ -117,7 +117,7 @@ func TestAChangedDocumentLeavesTheOutboxRowOfEachDelete(t *testing.T) {
 func TestAChangedDocumentTheModuleMayNotEndFailsLoudlyAndEndsNothing(t *testing.T) {
 	// the row names the client: the start's own probe of the module's row (a record with no client) is not refused, a delete of this client's grant is
 	r, access := changedDoc(t, func(id string) string {
-		return `{"key":"no-module","when":{"all":[{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","eq":"delete"},{"field":"client_id","eq":"` + id + `"}]},"then":{"effect":"deny"}}`
+		return `{"key":"no-module","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"},{"field":"client_id","eq":"` + id + `"}]},"then":{"effect":"deny"}}`
 	})
 	out := logInto(t)
 	_, chal := pkce()
@@ -133,7 +133,7 @@ func TestAChangedDocumentTheModuleMayNotEndFailsLoudlyAndEndsNothing(t *testing.
 	if n := countRows(t, r.pool, `SELECT count(*) FROM z0_outbox WHERE resource = 'oauth_grant' AND op = 'delete'`); n != 0 {
 		t.Errorf("%d outbox rows of a delete after a refusal", n)
 	}
-	if got := out.String(); !strings.Contains(got, "z0_identity") || !strings.Contains(got, "oauth_grant") {
+	if got := out.String(); !strings.Contains(got, "identity") || !strings.Contains(got, "oauth_grant") {
 		t.Errorf("the refusal is not logged with the module and the resource:\n%s", got)
 	}
 	if n := countWhere(t, r.pool, "identity.client_metadata", "url = $1 AND scopes LIKE '%notes:write%' AND scopes NOT LIKE '%notes:read%'", r.id); n != 0 {

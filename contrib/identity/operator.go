@@ -30,7 +30,7 @@ func operator() z0.Principal { return z0.Principal{Actor: operatorActor, Kind: z
 // What the application's own code adds (a Hook on its own User) does not run here: the app holds the module's resources only.
 // ponytail: the operator carries the module's mark until 18.2d-2, which gives the operator's writes their own actions and rows.
 func operate(ctx context.Context, pool *pgxpool.Pool, fn func(tx z0.Tx) error) error {
-	h, opt := reservedHandler(z0.Handler{Name: moduleName})
+	h, opt := z0.WithHandler(z0.Handler{Name: moduleName})
 	app, err := z0.New([]z0.Interface{User{}, OAuthClient{}, OAuthGrant{}}, z0.WithPool(pool), opt)
 	if err != nil {
 		return err

@@ -27,7 +27,8 @@ const (
 // the app, open until the test ends: what the rows say is all that judges a write of it.
 func rowsApp(t *testing.T, pool *pgxpool.Pool, userRows, clientRows []string) *z0.App {
 	t.Helper()
-	app, err := z0.New([]z0.Interface{User{}, OAuthClient{}, OAuthGrant{}}, z0.WithPool(pool), z0.WithDecisionTables([]string{ownerID}),
+	_, self := z0.WithHandler(z0.Handler{Name: moduleName}) // the rows name the handler, and a row naming none registered is refused
+	app, err := z0.New([]z0.Interface{User{}, OAuthClient{}, OAuthGrant{}}, z0.WithPool(pool), z0.WithDecisionTables([]string{ownerID}), self,
 		z0.WithSeed([]byte(`[`+userEntry(userRows...)+`,`+clientEntry(clientRows...)+`]`)))
 	if err != nil {
 		t.Fatal(err)

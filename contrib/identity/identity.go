@@ -24,18 +24,15 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
-	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // moduleName is the name the module is registered with (z0.WithHandler): $request.handler of the writes it makes as itself, which the rows of the
 // application admit one by one (docs/identity.md "The rows of the module").
-const moduleName = "z0_identity"
+const moduleName = "identity"
 
-// reservedHandler is z0.WithHandler for the module's own name: z0_ is reserved for core and its modules, which register through
-// internal/model.Reserved, a package an app cannot import. The one place the module takes it.
-func reservedHandler(h z0.Handler) (z0.Handler, z0.Option) {
-	return model.Reserved[z0.Handler, z0.Option](h)
-}
+// formerName is the name the module was registered with before it took a plain one: a stored table that still names it is told the new name
+// (z0.Handler.Renamed), so a deployed app's tables are fixed by saving a new version, not by a migration.
+const formerName = "z0_identity"
 
 // newestMigration is the newest file of Migrations() whose columns New looks for (a later file changes data only).
 const newestMigration = "20261218000004_identity_mfa_challenge.sql"
@@ -171,7 +168,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	if m.provider() {
 		only = slices.Concat(userOnly, signingOnly, grantOnly)
 	}
-	m.self, m.selfOpt = reservedHandler(z0.Handler{Name: moduleName, Needs: m.needs(), Only: only})
+	m.self, m.selfOpt = z0.WithHandler(z0.Handler{Name: moduleName, Renamed: []string{formerName}, Needs: m.needs(), Only: only})
 	dummy, err := m.hash.make(ctx, "dummy password never matched")
 	if err != nil {
 		return nil, err
@@ -210,7 +207,7 @@ func (m *Module) Resources() []z0.Interface {
 	return []z0.Interface{User{}, APIKey{}, Session{}}
 }
 
-// needs are the writes the module makes as itself, each of which the app must have a row for $request.handler = z0_identity (the start of the
+// needs are the writes the module makes as itself, each of which the app must have a row for $request.handler = identity (the start of the
 // app refuses naming the missing one; docs/identity.md "The rows the module needs"). A write of the module that goes through the
 // engine as the module itself adds its Need here.
 func (m *Module) needs() []z0.Need {

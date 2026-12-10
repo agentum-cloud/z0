@@ -33,8 +33,9 @@ var loginKinds = []string{"session", "access", "key", "oauth"}
 type App struct {
 	Resources    map[string]model.Resource
 	Scopes       []string
-	LoginMethods []string // the closed domain of $request.amr; none declared: an open string (core names no method of a login)
-	Handlers     []string // the names of the registered handlers, the domain of $request.handler (handler_unknown); nil: a test's, not checked
+	LoginMethods []string          // the closed domain of $request.amr; none declared: an open string (core names no method of a login)
+	Handlers     []string          // the names of the registered handlers, the domain of $request.handler (handler_unknown); nil: a test's, not checked
+	Renamed      map[string]string // a handler's old name to its name (Handler.Renamed): handler_unknown adds the fix
 }
 
 // AppOf is the App of the resources rs and the module's scopes.
@@ -64,7 +65,8 @@ type Options struct {
 	Seed         [][]byte // the documents of WithSeed, in the order given
 	Scopes       []string
 	LoginMethods []string
-	Handlers     []string // the names of the app's handlers (WithHandler), set at assembly
+	Handlers     []string          // the names of the app's handlers (WithHandler), set at assembly
+	Renamed      map[string]string // a handler's old name to its name (Handler.Renamed), set at assembly
 	// Needs is the check of the handlers' Needs on a resource, asked in the transaction of the activation of a table of it (ctx is the Hook's,
 	// with the table being activated in force for its rule): an error refuses the activation. Nil asks nothing.
 	Needs func(ctx context.Context, resource string) error
@@ -89,7 +91,7 @@ type Judge struct {
 // New is the judge of the resources rs of an app.
 func New(rs []model.Resource, allowed func(ctx context.Context, req model.Request) error, o Options) *Judge {
 	cat := AppOf(rs, o.Scopes...)
-	cat.LoginMethods, cat.Handlers = o.LoginMethods, o.Handlers
+	cat.LoginMethods, cat.Handlers, cat.Renamed = o.LoginMethods, o.Handlers, o.Renamed
 	return &Judge{cat: cat, core: allowed, needs: o.Needs, seed: o.Seed}
 }
 

@@ -180,7 +180,7 @@ func WithoutMCP() Option { return func(c *config) { c.noMCP = true } }
 // include its own, one after another in the order given, with the same [Event]. It is delivered when all of them return nil. When
 // one fails (an error, a panic) the others still run, and the event is delivered again to all of them, so every handler must do each step of its
 // effect once per event. A handler keys each step it writes back or sends by [Event.ID], the Name of its [Handler] and the step ("<Event.ID>:<Name>:<step>"), or
-// two handlers that write back for one event would collide on the Idempotency-Key. A Name that is empty, not of the form [a-z][a-z0-9_]* with at most 40 characters, beginning with z0_ (reserved for core's handlers, such as the flow engine's z0_flow, and those of z0's contrib modules, such as z0_identity) or given to two handlers is refused, by [New] and by [Run] (exit 2); the Name is in the log line of a failing delivery.
+// two handlers that write back for one event would collide on the Idempotency-Key. A Name that is empty, not of the form [a-z][a-z0-9_]* with at most 40 characters, beginning with z0_ (reserved for core's own handlers, such as the flow engine's z0_flow) or given to two handlers is refused, by [New] and by [Run] (exit 2); the Name is in the log line of a failing delivery.
 //
 // It returns the Handler too, with its registration: the handle of [AsHandler], which lets code that holds it act as the handler with [Do]
 // (a handler's own authority; keep it in the package that registers the handler). Such a request has no actor, the kind unknown, [Request].Internal set and
@@ -190,11 +190,7 @@ func WithoutMCP() Option { return func(c *config) { c.noMCP = true } }
 // authority. A Need of a Handler names a resource of the app and a write operation or the name of an action the resource declares.
 func WithHandler(h Handler) (Handler, Option) { return registerHandler(h, false) }
 
-func init() { // the way in for core and the contrib modules (internal/model.Reserved): an app cannot import it
-	model.WithReserved = func(h any) (any, any) { return registerHandler(h.(Handler), true) }
-}
-
-// registerHandler is WithHandler; ours says that z0's own code (core, a contrib module) registers it, so it may take a z0_ name.
+// registerHandler is WithHandler; ours says that core itself registers it (newConfig, the flow engine's z0_flow), so it may take a z0_ name.
 func registerHandler(h Handler, ours bool) (Handler, Option) {
 	m := &handlerMark{Handler: h, ours: ours}
 	m.Needs, m.Only = slices.Clone(h.Needs), slices.Clone(h.Only) // the mark's own: a later write to the returned handle's lists changes nothing

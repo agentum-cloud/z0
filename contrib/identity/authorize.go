@@ -520,7 +520,7 @@ func (m *Module) issueCode(ctx context.Context, id string, bs bsession) (loc str
 // The write is ONE z0.Do by the handler for the person (z0.AsHandlerFor: their kind, narrowed to the client's ceiling, and the claims of the
 // session): the engine creates the grant, or widens the scopes and the consent kind of the live one (the action widen). Both are the handler's
 // alone (z0.Handler.Only, grantOnly), so no request of the API makes them, and the row of oauth_grant that admits this write (for the handler
-// z0_identity, the person, their own grant) IS the consent question: asked by the write itself, on every run of the transaction, with the
+// identity, the person, their own grant) IS the consent question: asked by the write itself, on every run of the transaction, with the
 // record it writes, so a question and a write never disagree. A row that refuses, or hides the live grant, is errNotAllowed and is logged:
 // the consent fails and nothing is written.
 func (m *Module) writeGrant(ctx context.Context, bs bsession, c client, scopes, aud []string) error {
@@ -603,7 +603,7 @@ func (m *Module) askedScopes(ctx context.Context, bs bsession, c client, scopes,
 // RevokeGrant withdraws the grants of a user for a client, the one of each resource, and revokes every family hung on them (the code, the access and the refresh tokens
 // and every rotation of them) in ONE transaction. A redemption or a rotation racing it conflicts and runs again, so nothing is left live.
 // It reports whether a live grant was found. ctx is the app's (a request's, or App.Context's). No end user acts here (the operator or the host
-// does), so each grant is deleted by the engine as the module itself (z0.AsHandler), and the row of the app for $request.handler = z0_identity
+// does), so each grant is deleted by the engine as the module itself (z0.AsHandler), and the row of the app for $request.handler = identity
 // judges it (docs/identity.md "The rows the module needs"). A refusal of the rows or a grant they hide is an ERROR (it matches z0.ErrForbidden
 // or z0.ErrNotFound) and is logged: nothing was ended, the grants and their tokens are still live, and the caller must know; it is never found false.
 func (m *Module) RevokeGrant(ctx context.Context, actor, clientID string) (found bool, err error) {

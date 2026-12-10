@@ -10,10 +10,9 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-// TestTheZ0PrefixIsCoresAndItsModules (RT83 A4): an app (this package is one) registers no handler named z0_..., so rows copied from a
-// module's seed never pass to a handler of the app's that takes the module's name: z0_identity and z0_flow are refused with the tables wired
-// and without them; another name is the app's to take. Identity's own z0_identity is accepted: every app test of contrib/identity starts it.
-func TestTheZ0PrefixIsCoresAndItsModules(t *testing.T) {
+// TestTheZ0PrefixIsCores (RT83 A4, RT85 Q7): z0_ is core's alone. No WithHandler takes a name z0_..., in an app or a module (the name that
+// identity had, z0_identity, included): z0_flow is refused with the tables wired and without them; another name is the app's to take.
+func TestTheZ0PrefixIsCores(t *testing.T) {
 	t.Parallel()
 	schemas := []z0.Interface{dslThing{}, dslOwner{}}
 	seed := z0.WithSeed([]byte(dslSeed))

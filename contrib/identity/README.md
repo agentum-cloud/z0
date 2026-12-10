@@ -145,7 +145,7 @@ spaces. The key itself is in no column of it (the column `digest` is its hex SHA
 is a whole example, started by a test: `user` `own-record` (a user reads their own record); `api_key` with the input `keys` (a count of the
 key's actor's live keys) and the rows `key-limit` (a create when that actor has 100 keys: deny), `login-required` (an example of tightening the module's 10 minutes: a create from a login
 older than the row's seconds, `$request.auth_age`, or with no `auth_time`: deny), `person-mints` (a person's own access token,
-acting directly), `own-read` and `own-change` (with `identity:keys`); `oauth_grant` `identity-writes-grant` (the handler `z0_identity` makes a person's consent of their own, a create, and widens one, the action `widen`:
+acting directly), `own-read` and `own-change` (with `identity:keys`); `oauth_grant` `identity-writes-grant` (the handler `identity` makes a person's consent of their own, a create, and widens one, the action `widen`:
 both are the handler's alone, `Only`; the kind asked is the session's lowered to the client's ceiling, and this example names the kind person) and `own-grants` and `own-grants-end` (a person lists their own, and ends them acting directly, never with a token issued to a client: `GET`/`DELETE /apps`).
 The rows judge; the code keeps the limits above (the kind, the scopes and audiences within the caller's, the end).
 

@@ -211,28 +211,39 @@ func create(resource string, body map[string]any) func(Tx) error {
 	return func(tx Tx) error { _, err := tx.Create(resource, body); return err }
 }
 
-// Core and the contrib modules register through internal/model.Reserved, which marks the handler as z0's own: it may take a z0_ name, the
-// public WithHandler may not (the prefix is z0_ at the start of a name).
-func TestOnlyReservedMayTakeTheZ0Prefix(t *testing.T) {
+// Handler.Renamed reaches the judge's catalogue: the old name maps to the registered one.
+func TestARenamedHandlerReachesTheCatalogue(t *testing.T) {
 	t.Parallel()
-	if !reservedName.MatchString("z0_identity") || reservedName.MatchString("app_z0_x") {
+	_, opt := WithHandler(Handler{Name: "app_mod", Renamed: []string{"app_old"}})
+	c := newConfig([]Option{opt})
+	c.judged(nil)
+	if got := c.judge.App().Renamed["app_old"]; got != "app_mod" {
+		t.Errorf("app_old is renamed to %q, want app_mod", got)
+	}
+}
+
+// Only core's own registration (newConfig, the flow engine's z0_flow) takes a z0_ name: every WithHandler of one is refused, the prefix being
+// z0_ at the start of a name.
+func TestOnlyCoreMayTakeTheZ0Prefix(t *testing.T) {
+	t.Parallel()
+	if !reservedName.MatchString("z0_flow") || reservedName.MatchString("app_z0_x") {
 		t.Error("the reserved prefix is z0_ at the start of a name")
 	}
-	for _, ours := range []bool{false, true} {
-		h, _ := registerHandler(Handler{Name: "z0_probe"}, ours)
-		err := config{marks: []*handlerMark{h.mark}}.handlerFault(nil)
-		if ours && err != nil || !ours && (err == nil || !strings.Contains(err.Error(), "begins with z0_")) {
-			t.Errorf("ours=%v: handlerFault answered %v", ours, err)
-		}
+	h, _ := WithHandler(Handler{Name: "z0_probe"})
+	if err := (config{marks: []*handlerMark{h.mark}}).handlerFault(nil); err == nil || !strings.Contains(err.Error(), "begins with z0_") {
+		t.Errorf("WithHandler of a z0_ name: handlerFault answered %v", err)
 	}
-	h, _ := model.Reserved[Handler, Option](Handler{Name: "z0_probe"})
-	if h.mark == nil || !h.mark.ours {
-		t.Error("model.Reserved did not mark the handler as z0's own")
+	c := newConfig([]Option{func(c *config) { c.decisions.Tables = true }}) // the tables wired: newConfig registers z0_flow
+	if i := slices.IndexFunc(c.marks, func(m *handlerMark) bool { return m.Name == "z0_flow" }); i < 0 {
+		t.Fatal("newConfig registered no z0_flow")
+	}
+	if err := c.handlerFault(nil); err != nil && strings.Contains(err.Error(), "begins with z0_") {
+		t.Errorf("core's own z0_flow is refused: %v", err)
 	}
 }
 
 // A second WithHandler of one name, a name that is no name and a Need that names no resource or no write are refused at assembly (the
-// reserved prefix z0_: TestTheZ0PrefixIsCoresAndItsModules).
+// reserved prefix z0_: TestTheZ0PrefixIsCores).
 func TestAModuleNameIsRefusedWhenItWouldBeAmbiguous(t *testing.T) {
 	t.Parallel()
 	_, o1 := WithHandler(Handler{Name: "app_mod"})

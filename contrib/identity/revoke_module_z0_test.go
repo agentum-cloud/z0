@@ -17,7 +17,7 @@ import (
 )
 
 // RevokeGrant: a revocation no end user acts in (the operator or the host calls it) is the MODULE's own delete of the
-// grant, judged by the row of the app for $request.handler = z0_identity, never by a person's rows. A refusal or a grant the rows hide is an error to
+// grant, judged by the row of the app for $request.handler = identity, never by a person's rows. A refusal or a grant the rows hide is an error to
 // the caller, logged: the grant and its tokens are still live and the caller must know.
 
 // moduleLogBuf is a log sink the tests read while the app's goroutines may write to it.
@@ -55,7 +55,7 @@ func TestARevokeGrantTheModuleIsRefusedForIsAnErrorAndTheGrantStaysLive(t *testi
 	l := newLeaving(t)
 	gid, access, refresh := l.grant(t, l.ann)
 	// the deny names a field of the record: a version that denies the module's delete of every grant is refused at its activation (its Need)
-	setTable(t, l.r.srv.URL, "oauth_grant", rowsTable("", `{"key":"no-module","when":{"all":[{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","eq":"delete"},{"field":"client_id","eq":"`+l.client+`"}]},"then":{"effect":"deny"}}`, ownGrants, moduleEndsGrants))
+	setTable(t, l.r.srv.URL, "oauth_grant", rowsTable("", `{"key":"no-module","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"},{"field":"client_id","eq":"`+l.client+`"}]},"then":{"effect":"deny"}}`, ownGrants, moduleEndsGrants))
 	out := logInto(t)
 	found, err := l.r.m.RevokeGrant(l.r.app.Context(context.Background()), l.ann, l.client)
 	switch {
@@ -66,7 +66,7 @@ func TestARevokeGrantTheModuleIsRefusedForIsAnErrorAndTheGrantStaysLive(t *testi
 	case !strings.Contains(err.Error(), "still live"):
 		t.Errorf("the error does not say the grant is still live: %v", err)
 	}
-	if got := out.String(); !strings.Contains(got, "z0_identity") || !strings.Contains(got, "oauth_grant") {
+	if got := out.String(); !strings.Contains(got, "identity") || !strings.Contains(got, "oauth_grant") {
 		t.Errorf("the refusal is not logged with the module and the resource:\n%s", got)
 	}
 	if n := l.r.count(t, `SELECT count(*) FROM oauth_grants WHERE id = '`+gid+`' AND revoked_at IS NULL AND deleted_at IS NULL`); n != 1 || l.live(t, gid) != 2 {
@@ -92,7 +92,7 @@ func TestARevokeGrantTheModuleIsRefusedForIsAnErrorAndTheGrantStaysLive(t *testi
 func TestARevokeGrantTheModuleCannotSeeIsAnErrorAndTheGrantStaysLive(t *testing.T) {
 	l := newLeaving(t)
 	gid, _, _ := l.grant(t, l.ann)
-	setTable(t, l.r.srv.URL, "oauth_grant", rowsTable("", `{"key":"hide","when":{"all":[{"field":"$request.handler","eq":"z0_identity"},{"field":"client_id","eq":"`+l.client+`"}]},"then":{"effect":"deny"}}`, ownGrants, moduleEndsGrants))
+	setTable(t, l.r.srv.URL, "oauth_grant", rowsTable("", `{"key":"hide","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"client_id","eq":"`+l.client+`"}]},"then":{"effect":"deny"}}`, ownGrants, moduleEndsGrants))
 	out := logInto(t)
 	found, err := l.r.m.RevokeGrant(l.r.app.Context(context.Background()), l.ann, l.client)
 	switch {
@@ -116,7 +116,7 @@ func TestARevokeGrantIsNotJudgedByThePersonsRows(t *testing.T) {
 	t.Parallel()
 	ev := &grantEvents{}
 	l := newLeavingOn(t, append(ownSeed(noteTable, tableOf("oauth_grant", "", moduleEndsGrants)), ev.option()))
-	setTable(t, l.r.srv.URL, "oauth_grant", rowsTable("", `{"key":"no-person","when":{"field":"$request.handler","ne":"z0_identity"},"then":{"effect":"deny"}}`, moduleEndsGrants))
+	setTable(t, l.r.srv.URL, "oauth_grant", rowsTable("", `{"key":"no-person","when":{"field":"$request.handler","ne":"identity"},"then":{"effect":"deny"}}`, moduleEndsGrants))
 	gid, access, refresh := l.grant(t, l.ann)
 	other, _, _ := l.grant(t, l.bob)
 	if c, _, _ := l.r.do(t, "DELETE", "/auth/apps/"+other, l.bobTok, ""); c != 403 && c != 404 || l.live(t, other) != 2 {
@@ -158,7 +158,7 @@ func TestAProviderAppWithNoRowForTheModuleDoesNotStart(t *testing.T) {
 		app.Close()
 		t.Fatal("the app started with no row for the module")
 	}
-	for _, want := range []string{`the handler "z0_identity" has no row`, "oauth_grant", "delete"} {
+	for _, want := range []string{`the handler "identity" has no row`, "oauth_grant", "delete"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the start error does not name %q: %v", want, err)
 		}

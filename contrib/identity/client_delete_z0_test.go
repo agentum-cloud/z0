@@ -21,7 +21,7 @@ import (
 // A client's delete is the engine's: the Hook of the client lists EVERY live grant of it and ends each as an inner write (the rows of oauth_grant judge
 // it, the outbox row of each is left, the trigger revokes its tokens), all in the one transaction of the delete.
 
-// deleteClientAsModule deletes the client with this client_id through the engine, as the module (the row of the app for $request.handler = z0_identity).
+// deleteClientAsModule deletes the client with this client_id through the engine, as the module (the row of the app for $request.handler = identity).
 func deleteClientAsModule(t *testing.T, m *Module, clientID string) error {
 	t.Helper()
 	var id string
@@ -149,7 +149,7 @@ func TestAClientDeleteAGrantRowRefusesFailsLoudly(t *testing.T) {
 	if n := deleteOutbox(t, pool, c.id); n != 0 {
 		t.Errorf("%d outbox rows of a refused delete", n)
 	}
-	if !strings.Contains(out.String(), "a module's write") || !strings.Contains(out.String(), "z0_identity") {
+	if !strings.Contains(out.String(), "a module's write") || !strings.Contains(out.String(), "identity") {
 		t.Errorf("the refusal is not logged with the module:\n%s", out.String())
 	}
 }

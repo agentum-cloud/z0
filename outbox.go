@@ -64,6 +64,10 @@ type Handler struct {
 	// Name identifies the handler: required, unique among the handlers of the app, and of the form [a-z][a-z0-9_]* with at most 40
 	// characters. It is in the log line of a failing delivery, and it is the <Name> of a step key, Event.ID:<Name>:<step>.
 	Name string
+	// Renamed are the names this handler had before (Experimental): a permission table in force that still names one in $request.handler
+	// is warned at start, and refused at save, with the fix, "renamed to <Name>": save a new version of the table with the name replaced,
+	// and activate it. The rows are not rewritten.
+	Renamed []string
 	// Func is called once per [Event] of Resources, at least once: see [WithHandler]. A nil Func makes the handler a name only: it then has no Resources, Match, Runners, Lease or Attempts, or it is refused.
 	Func func(ctx context.Context, api http.Handler, e Event) error
 	// Resources are the resources whose writes this handler is for; every resource when empty.
@@ -133,9 +137,8 @@ func RetryAt(t time.Time) error { return &outbox.WaitError{At: t} }
 
 var handlerName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,39}$`)
 
-// reservedName is the names of core's and its modules' handlers (z0_flow, z0_identity, ...): an app's rows copied from a module's seed must not
-// pass to a handler of the app that takes the same name. Core and the contrib modules register through internal/model.Reserved, which an
-// app cannot import.
+// reservedName is the names of core's own handlers (z0_flow, ...): an app's rows copied from a seed must not pass to a handler of the app
+// that takes the same name. Only core's own registration (newConfig) may take one; every WithHandler of one is refused.
 var reservedName = regexp.MustCompile(`^z0_`)
 
 // handlerFault is why the handlers are refused, nil when none is: the one name space of the marks, so a Name that is empty, not allowed, the

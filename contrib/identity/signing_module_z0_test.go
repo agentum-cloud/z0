@@ -19,7 +19,7 @@ import (
 )
 
 // The module adds the next key and rotates as ITSELF through the engine: the Hook of the key, the rows of signing_key for $request.handler =
-// z0_identity (the create, the rotate and the retire the rotate queues) and the outbox rows of each write.
+// identity (the create, the rotate and the retire the rotate queues) and the outbox rows of each write.
 
 // heardKeys is a handler of signing_key that selects every write: an outbox row is made for each.
 func heardKeys() z0.Option {
@@ -49,7 +49,7 @@ func TestAddNextKeyAndRotateLeaveTheirOutboxRows(t *testing.T) {
 	ctx := r.app.Context(context.Background())
 	rows := func(where string) int {
 		t.Helper()
-		return r.count(t, `SELECT count(*) FROM z0_outbox WHERE resource = 'signing_key' AND handler = 'keys' AND internal_by = 'z0_identity' AND coalesce(actor, '') = '' AND `+where)
+		return r.count(t, `SELECT count(*) FROM z0_outbox WHERE resource = 'signing_key' AND handler = 'keys' AND internal_by = 'identity' AND coalesce(actor, '') = '' AND `+where)
 	}
 	// the start of the app made the first key: a create and a rotate of the module, each with its outbox row (the rotate has no key to retire)
 	if n, m := rows(`op = 'create'`), rows(`op = 'patch' AND action = 'rotate'`); n != 1 || m != 1 || rows(`action = 'retire'`) != 0 {
@@ -113,7 +113,7 @@ func TestARefusedAddNextKeyOrRotateIsAnErrorAndIsLogged(t *testing.T) {
 			if !errors.Is(err, z0.ErrForbidden) && !errors.Is(err, z0.ErrNotFound) {
 				t.Fatalf("the call answered %v, want an error that matches z0.ErrForbidden or z0.ErrNotFound", err)
 			}
-			if got := out.String(); !strings.Contains(got, "z0_identity") || !strings.Contains(got, "signing_key") {
+			if got := out.String(); !strings.Contains(got, "identity") || !strings.Contains(got, "signing_key") {
 				t.Errorf("the refusal is not logged with the module and the resource:\n%s", got)
 			}
 			wantNext := 0

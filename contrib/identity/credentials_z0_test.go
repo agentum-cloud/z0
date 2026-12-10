@@ -423,7 +423,7 @@ func TestAResetSucceedsWhenTheRowsRefuseTheModulesDeleteOfAKey(t *testing.T) {
 	out := logInto(t)
 	c := newCreds(t, 0, nil)
 	// the deny names a field of the record: a version that denies the module's delete of every key is refused at its activation (its Need)
-	deny := `{"key":"no-module","when":{"all":[{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","eq":"delete"},{"field":"actor","eq":"` + c.id + `"}]},"then":{"effect":"deny"}}`
+	deny := `{"key":"no-module","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"},{"field":"actor","eq":"` + c.id + `"}]},"then":{"effect":"deny"}}`
 	setTable(t, c.r.srv.URL, "api_key", rowsTable("", deny, ownKeyReads, ownKeyWrites, personMints, personActivates, loginRequiredKeyRow, moduleEndsKeys))
 	if code, body := c.reset(t, "a brand new password"); code != 200 {
 		t.Fatalf("the reset under a deny row for the module's key delete: %d %v, want 200", code, body)

@@ -128,7 +128,7 @@ var (
 
 // evictUnused deletes the oldest registered client that nobody holds a consent for (of the requester when one is named, else of all): a flood of
 // registrations nobody uses is pruned after unused_ttl, but must not keep a new registration out until then. A client with a live grant is never deleted.
-// The module deletes it (z0.AsHandler: the Hook, the row of the app for $request.handler = z0_identity, the outbox row; a soft delete, as any delete of
+// The module deletes it (z0.AsHandler: the Hook, the row of the app for $request.handler = identity, the outbox row; a soft delete, as any delete of
 // the engine, so the counts of the limits, which look at the rows not deleted, see it gone); the trigger revokes the tokens that are left. It reports
 // whether a client went. SERIALIZABLE: a consent that races the delete aborts one of them.
 func (m *Module) evictUnused(ctx context.Context, requester string) (gone bool, err error) {

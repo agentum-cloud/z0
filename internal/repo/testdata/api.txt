@@ -295,6 +295,8 @@ func Gte(field string, v any) Filter
 type Handler struct {
 	Name string
 
+	Renamed []string
+
 	Func func(ctx context.Context, api http.Handler, e Event) error
 
 	Resources []string

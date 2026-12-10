@@ -31,9 +31,6 @@ func TestContribAndExamplesUseThePublicAPIOnly(t *testing.T) {
 			seen++
 			for _, im := range f.Imports {
 				p, _ := strconv.Unquote(im.Path.Value)
-				if p == internal+"model" && path == "../../contrib/identity/identity.go" { // model.Reserved, the way a contrib module takes a z0_ name (RT83 A4)
-					continue
-				}
 				if strings.HasPrefix(p, internal) {
 					t.Errorf("%s imports %s: use the public API of z0, or move what it needs out of internal/", path, p)
 				}

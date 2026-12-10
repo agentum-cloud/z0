@@ -89,7 +89,7 @@ func TestDeleteAppLeavesTheOutboxRowOfTheDeleteAndEndsTheTokensTogether(t *testi
 func TestDeleteAppRefusedByARowEndsNothingAndAnotherPersonsIdIsStill404(t *testing.T) {
 	t.Parallel()
 	ev := &grantEvents{}
-	deny := `{"key":"no-end","when":{"all":[{"field":"$request.action","eq":"delete"},{"field":"$request.handler","ne":"z0_identity"}]},"then":{"effect":"deny"}}` // the person's, not the module's
+	deny := `{"key":"no-end","when":{"all":[{"field":"$request.action","eq":"delete"},{"field":"$request.handler","ne":"identity"}]},"then":{"effect":"deny"}}` // the person's, not the module's
 	l := newLeavingOn(t, append(ownSeed(noteTable, tableOf("oauth_grant", "", deny, ownGrants, moduleEndsGrants)), ev.option()))
 	gid, access, _ := l.grant(t, l.ann)
 	if c, _, _ := l.r.do(t, "DELETE", "/auth/apps/"+gid, l.annTok, ""); c != 403 {
