@@ -195,7 +195,7 @@ Sender: func(ctx context.Context, m identity.Message) error {
 		// the text MUST say what the code is for and carry "if you did not ask for this, ignore this message"
 		return mailer.Send(ctx, m.To, subject(m.Locale, m.Purpose), body(m.Locale, m.Purpose, m.Code)+"\n"+ignoreIfNotYou(m.Locale))
 	case identity.PurposeAccountExists, identity.PurposePasswordChanged, identity.PurposeEmailChanged, identity.PurposeFactorLocked,
-		identity.PurposeFactorAdded, identity.PurposeFactorRemoved, identity.PurposeRecoveryCodeUsed: // no code
+		identity.PurposeFactorAdded, identity.PurposeFactorRemoved, identity.PurposeFactorReset, identity.PurposeRecoveryCodeUsed: // no code
 		return mailer.Send(ctx, m.To, subject(m.Locale, m.Purpose), body(m.Locale, m.Purpose, ""))
 	}
 	return nil
@@ -240,10 +240,10 @@ password) keeps the password: that is the honest path. A reset replaces the pass
 
 ## The second factor
 
-TOTP and recovery codes, asked on every path that ends in a login. The routes, the answers, `amr`, the written deviations and the admin's reset of a factor (coming in 18.2d-2) are in
+TOTP and recovery codes, asked on every path that ends in a login. The routes, the answers, `amr`, the written deviations and the admin's reset of a factor (`factor_reset`) are in
 [docs/identity.md](../../docs/identity.md#the-second-factor).
 
-There is no command: the end of a person's sessions is an admin's action coming in 18.2d-2, and the rewrap after a change
+There is no command: the end of a person's sessions is the admin's action `end_sessions` (with `factor_reset`, `disable` and `enable`: `POST {Prefix}/users/{id}/{action}`, judged by the admin's rows), and the rewrap after a change
 of the key encryption key is `Module.Rewrap`; both, the lockout, the security events and the cryptographic inventory are in [docs/identity.md](../../docs/identity.md).
 
 ## The throttle
