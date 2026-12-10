@@ -59,7 +59,8 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
 - **`wait`** has no output: `$steps.<wait step>.<anything>` is refused at the save, since a wait that times out ends the run and one that
   matched has nothing to give but that it did.
 - **`delay`**: a duration written as in Go (`72h`). **`when`**: false skips the step, not computable is an incident. **`end`**: true ends
-  the run, done.
+  the run, done. A condition may use the built-in functions of [policy](policy.md#conditions-as-data), `date` too (computed when the
+  condition is judged, so over literals, `ref`s and `now`).
 - **`expect`**: the refusals by state that a step treats as a result: `action_refused`, `unique_conflict`, `stale_record`,
   `precondition_failed`. The step is `failed` with that code, a later `when` reads it, and the run goes on. Any other refusal is an incident.
 - A save is checked at once; a fault comes back with the JSON Pointer of the member (`/definition/steps/1/wait/until`). A definition never holds
