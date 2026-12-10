@@ -19,9 +19,27 @@ import (
 
 const aud = "https://policy.test"
 
-var allScopes = []string{
-	"decisions:read", "decisions:create", "decisions:update", "decision_versions:read", "decision_versions:create", "decision_versions:update",
-	"decision_approvals:read", "decision_approvals:create", "decision_approvals:delete",
+// allScopes is every scope name of the schemas of this package's apps and of core's decision resources: z0 checks the scopes of a token that
+// holds one name of the catalogue (docs/policy.md), so "holds every scope" is the whole catalogue, not a few names.
+var allScopes = catalogueScopes(
+	[]z0.Interface{Refund{}, RefundApproval{}, IndexedApproval{}},
+	[]z0.Interface{Note{}, Seat{}},
+	[]z0.Interface{Sale{}, Bin{}, Pinbox{}},
+	[]z0.Interface{S3Bucket{}, HTTPLog{}, APIKey{}},
+	[]z0.Interface{Folder{}, Team{}, TeamLink{}, Share{}, Paper{}},
+)
+
+func catalogueScopes(groups ...[]z0.Interface) []string {
+	var out []string
+	for _, g := range groups {
+		names, err := z0.Scopes(g)
+		if err != nil {
+			panic(err)
+		}
+		out = append(out, names...)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // verify: ann is a person who holds every scope; bot an agent that holds every scope; viaann is ann with the agent bot behind the token;

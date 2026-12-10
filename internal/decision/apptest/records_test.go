@@ -46,7 +46,7 @@ func recVerify(_ context.Context, tok string) (z0.Principal, error) {
 	p := z0.Principal{Actor: tok, Kind: z0.KindPerson, Audience: []string{itemAud, itemAud + "/mcp"}, Claims: map[string]any{"token_kind": "access"}} // a login: only a login's kind is direct
 	switch tok {
 	case worldOwner:
-		p.Scopes = ownerScopes
+		p.Scopes = allScopes // the owner creates the records too: it is checked, as it holds names of the catalogue
 	case "mona", "bob":
 	case "viabot": // mona, through an agent
 		p.Actor, p.Via = "mona", "bot"
