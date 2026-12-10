@@ -234,7 +234,7 @@ operation the undo calls that names the flow's id, since the undo is a call of t
 ## Compensate
 
 `compensate` (from `running`, `paused` and `incident`) undoes what the run did: the `compensate` call of each completed step, last first, then the run is
-`compensated` and each undone step too.
+`compensated` and each undone step too. It needs a step that declares `compensate` and was sent or done.
 
 ```json
 {"stepId": "reserve", "operationId": "create_reservation", "outputs": {"rid": "$response.body#/id"},
@@ -250,6 +250,10 @@ operation the undo calls that names the flow's id, since the undo is a call of t
   The plan is refused (a fault `step_unknown`) while such a step is left. A step whose outcome stayed unknown past the window its key is remembered
   in (`outcome_unknown`) may have an effect that nothing can find: it is never left out of a plan, so the plan is refused (a fault `outcome_unknown`)
   and the run stays an `incident`; `terminate` ends it, and a person looks at the target.
+- **Nothing to undo.** `compensate` of a run in which no step that declares `compensate` was sent or applied (no row `active`, `completed`,
+  `compensated`, or `failed` with `outcome_unknown`) is 422 `nothing_to_undo`: the run stays as it was, a wait stays `waiting`, and `retry` and
+  `terminate` still apply. A step in flight that is then refused leaves an empty plan: the run is an `incident` with `why` `nothing_to_undo`,
+  never `compensated`; `terminate` ends it.
 - **Each undo** is a row of `flow_steps` of the node `undo:<step>` and is sent under `run:step:undo:try`, `try` being the run's (the action
   adds one). The step's own row becomes `compensated` when its undo is completed.
 - **A refused undo** makes the run an `incident` again, and `retry` is refused (the run never goes forward again): `compensate` again
