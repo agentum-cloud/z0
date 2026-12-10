@@ -53,11 +53,11 @@ resource that is not named leaves no row in it. A restore of a record that is no
 - **No actor in the context, and the API to write back through.** `h` runs with a context that holds no actor. `api` is the
   handler of the app's own API, `/openapi.json` and (except under `<app> mcp` and with `WithoutMCP`) `/mcp` included, without the Host check, the 30-second deadline and the
   `WithMiddleware` functions of requests from outside (the handler is your program, not a client to authenticate). What such a middleware puts in the context of a request, a tenant
-  or any value of your own, is therefore **not** there for a write-back: `h` sets what the rows need, the actor with
-  `z0.WithActor` and the rest with its own context values. A write
+  or any value of your own, is therefore **not** there for a write-back: `h` sets what the rows need, the authority with
+  `z0.WithAuthority` and the rest with its own context values. A write
   through `api` is a request like any other: the guard of the policy, the version check, the Idempotency-Key and the outbox
-  all apply, and it has **no standing of its own**: it is the anonymous actor unless `h` sets one with
-  `z0.WithActor(ctx, id)` on the request it makes, and then the policy decides what that id may do. A policy that refuses the
+  all apply, and it has **no standing of its own**: it is the handler's own authority (`z0.AsHandler`) unless `h` sets another with
+  `z0.WithAuthority(ctx, z0.As(p))` on the request it makes (`z0.WithActor` is not read there), and then the policy decides what that may do. A policy that refuses the
   id answers the write-back 403, and `h` gets that status: decide whether it is a failure to retry or not. There is no `Reader`
   for the handler: a read is a `GET` through `api`, under the same policy. When the app stops (`Close`, or the signal of `Run`),
   the handler in flight has 30 seconds to end; after that the message stays claimed until its lease ends and another runner
@@ -277,7 +277,7 @@ func (f *Effects) Handle(ctx context.Context, api http.Handler, e z0.Event) erro
 		return nil
 	}
 	if e.Op == z0.OpCreate {
-		req := httptest.NewRequestWithContext(z0.WithActor(ctx, Bot), "PATCH", "/tasks/"+e.RecordID, strings.NewReader(`{"status":"seen"}`))
+		req := httptest.NewRequestWithContext(z0.WithAuthority(ctx, z0.As(z0.Principal{Actor: Bot})), "PATCH", "/tasks/"+e.RecordID, strings.NewReader(`{"status":"seen"}`))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("If-Match", fmt.Sprintf(`"%d"`, e.Version))
 		req.Header.Set("Idempotency-Key", e.ID+":tasks:1") // step 1 of the handler "tasks"

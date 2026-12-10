@@ -40,7 +40,7 @@ func (f *Effects) Handle(ctx context.Context, api http.Handler, e z0.Event) erro
 		return nil
 	}
 	if e.Op == z0.OpCreate {
-		req := httptest.NewRequestWithContext(z0.WithActor(ctx, Bot), "PATCH", "/tasks/"+e.RecordID, strings.NewReader(`{"status":"seen"}`))
+		req := httptest.NewRequestWithContext(z0.WithAuthority(ctx, z0.As(z0.Principal{Actor: Bot})), "PATCH", "/tasks/"+e.RecordID, strings.NewReader(`{"status":"seen"}`))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("If-Match", fmt.Sprintf(`"%d"`, e.Version))
 		req.Header.Set("Idempotency-Key", e.ID+":tasks:1") // step 1 of the handler "tasks"

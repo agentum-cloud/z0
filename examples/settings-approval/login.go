@@ -20,7 +20,7 @@ func trialVerify(_ context.Context, token string) (z0.Principal, error) {
 	case "carol":
 		p.Scopes = append(p.Scopes, "settings:reveal")
 	case "viewer":
-		p.Scopes = []string{"settings:read"}
+		p.Scopes = []string{"settings:read", "setting_approvals:read"}
 	case "bot":
 		p.Kind = z0.KindAgent
 	case "viabot": // alice acting through the agent bot
