@@ -6,22 +6,26 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"sync"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/examples/orders/z0/schema"
 )
 
 const audience = "http://localhost:8080"
 
-// policyScopes are the scopes a person needs to change the policy; a login has every scope here.
-var policyScopes = []string{"decisions:read", "decisions:create", "decisions:update", "decisions:delete", "decision_versions:read", "decision_versions:create",
-	"decision_versions:update", "decision_versions:delete", "decision_versions:discard", "decision_versions:activate", "decision_approvals:read",
-	"decision_approvals:create", "decision_approvals:delete"}
+// trialScopes are the scopes of the app, the policy's among them: a login has every one (z0 checks a token that holds a name of the catalogue).
+var trialScopes = sync.OnceValues(func() ([]string, error) { return z0.Scopes(schema.All) })
 
 // trialVerify is a TRIAL login: the bearer token is the user, alice or bob, and both are persons. It believes whatever the caller writes.
 func trialVerify(_ context.Context, token string) (z0.Principal, error) {
 	switch token {
 	case "alice", "bob":
-		return z0.Principal{Actor: token, Kind: z0.KindPerson, Audience: []string{audience}, Scopes: policyScopes}, nil
+		scopes, err := trialScopes()
+		if err != nil {
+			return z0.Principal{}, err
+		}
+		return z0.Principal{Actor: token, Kind: z0.KindPerson, Audience: []string{audience}, Scopes: scopes}, nil
 	}
 	return z0.Principal{}, z0.ErrInvalidToken
 }

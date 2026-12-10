@@ -1217,8 +1217,8 @@ export interface components {
              * @enum {string}
              */
             status?: "draft" | "active" | "retired" | "discarded";
-            /** @description The table: hit, inputs, outputs, default, rows. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) */
-            table?: unknown;
+            /** @description The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/policy.md. */
+            table?: components["schemas"]["z0_decision_table"];
             /** Format: date-time */
             readonly updated_at: string;
             readonly updated_by?: string;
@@ -1253,8 +1253,8 @@ export interface components {
              * @enum {string}
              */
             status?: "draft" | "active" | "retired" | "discarded";
-            /** @description The table: hit, inputs, outputs, default, rows. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) */
-            table: unknown;
+            /** @description The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/policy.md. */
+            table: components["schemas"]["z0_decision_table"];
             /** Format: date-time */
             readonly updated_at?: string;
             readonly updated_by?: string;
@@ -1273,7 +1273,7 @@ export interface components {
             reason?: string | null;
             /** @enum {string|null} */
             status?: "draft" | "active" | "retired" | "discarded" | null;
-            /** @description The table: hit, inputs, outputs, default, rows. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) */
+            /** @description The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/policy.md. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) */
             table?: unknown;
             /** @description What the save says of the table it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client. */
             readonly warnings?: unknown;
@@ -1301,8 +1301,8 @@ export interface components {
              * @enum {string}
              */
             status?: "draft" | "active" | "retired" | "discarded";
-            /** @description The table: hit, inputs, outputs, default, rows. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) */
-            table: unknown;
+            /** @description The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/policy.md. */
+            table: components["schemas"]["z0_decision_table"];
             /** Format: date-time */
             readonly updated_at?: string;
             readonly updated_by?: string;
@@ -1847,8 +1847,8 @@ export interface components {
             readonly created_by?: string;
             readonly created_kind?: string;
             readonly created_via?: string;
-            /** @description The flow as data: trigger, steps. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) */
-            definition?: unknown;
+            /** @description The flow as data: trigger, steps. Its JSON Schema is the entry z0_flow_definition of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/flow.md. */
+            definition?: components["schemas"]["z0_flow_definition"];
             /** Format: date-time */
             readonly deleted_at?: string;
             readonly deleted_by?: string;
@@ -1883,8 +1883,8 @@ export interface components {
             readonly created_by?: string;
             readonly created_kind?: string;
             readonly created_via?: string;
-            /** @description The flow as data: trigger, steps. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) */
-            definition: unknown;
+            /** @description The flow as data: trigger, steps. Its JSON Schema is the entry z0_flow_definition of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/flow.md. */
+            definition: components["schemas"]["z0_flow_definition"];
             /** Format: date-time */
             readonly deleted_at?: string;
             readonly deleted_by?: string;
@@ -1917,7 +1917,7 @@ export interface components {
              * @description The instant of the latest activation; stamped by the activation, never written by a client. No due instant before it makes a run of the version. Set by z0 or the module, never by a client.
              */
             readonly activated_at?: string | null;
-            /** @description The flow as data: trigger, steps. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) */
+            /** @description The flow as data: trigger, steps. Its JSON Schema is the entry z0_flow_definition of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/flow.md. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) */
             definition?: unknown;
             /**
              * Format: uuid
@@ -1940,8 +1940,8 @@ export interface components {
             readonly created_by?: string;
             readonly created_kind?: string;
             readonly created_via?: string;
-            /** @description The flow as data: trigger, steps. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) */
-            definition: unknown;
+            /** @description The flow as data: trigger, steps. Its JSON Schema is the entry z0_flow_definition of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/flow.md. */
+            definition: components["schemas"]["z0_flow_definition"];
             /** Format: date-time */
             readonly deleted_at?: string;
             readonly deleted_by?: string;
@@ -2307,6 +2307,12 @@ export interface components {
                 /** @description what the operation of a batch answers with */
                 status?: number;
             }[];
+            /** @description with the code forbidden or undetermined, when a decision table refused and the caller may read what it names: the allow row nearest to letting the request through; failed are JSON Pointers (RFC 6901) into the table of the version, one for each top-level condition of the row that is false or unknown; no value is ever sent */
+            near?: {
+                failed: string[];
+                row: string;
+                version_id: string;
+            };
             /** @description with the code forbidden or undetermined, when a decision table refused: the key of its row that refused, or default */
             row?: string;
             /** @description with the code insufficient_scope: the scopes the token lacks, separated by spaces; a service with WithAuth also names them in its challenge header */
@@ -2390,11 +2396,171 @@ export interface components {
             /** Format: int64 */
             readonly version?: number;
         };
+        /** @description A condition: {"all": [...]}, {"any": [...]}, or an atom {"field": name, <one operator>: value}. The operators are eq, ne (a value or null), lt, lte, gt, gte, has, lacks (a value) and in, not_in (a list of 1 to 200 values, or {"ref": "$input.x"}). There is no not: say what is allowed. docs/policy.md has the whole grammar. */
+        z0_condition: {
+            all: components["schemas"]["z0_condition"][];
+        } | {
+            any: components["schemas"]["z0_condition"][];
+        } | ({
+            eq?: null | components["schemas"]["z0_value"];
+            /** @description a field of the record, or $request.f, $actor.f, $record.f, $old.f, $new.f, $input.x, $steps.id.x */
+            field: string;
+            gt?: components["schemas"]["z0_value"];
+            gte?: components["schemas"]["z0_value"];
+            has?: components["schemas"]["z0_value"];
+            in?: components["schemas"]["z0_value"][] | {
+                ref: string;
+            };
+            lacks?: components["schemas"]["z0_value"];
+            lt?: components["schemas"]["z0_value"];
+            lte?: components["schemas"]["z0_value"];
+            ne?: null | components["schemas"]["z0_value"];
+            not_in?: components["schemas"]["z0_value"][] | {
+                ref: string;
+            };
+        } & (unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown));
+        /** @description A decision table: hit, inputs, outputs, default, rows. A permission table (the table of a resource) has hit PRIORITY, the outputs effect (values deny, allow) and optionally fields, and rows {key, when, then: {effect, fields}}. A value table has the outputs it gives and in then a value for each. A deny row wins over an allow row; a request no row allows is denied. docs/policy.md has the whole grammar. */
+        z0_decision_table: {
+            /** @description what a request that no row matches gets: {"effect": "deny"} for a permission table */
+            default?: Record<string, never>;
+            /**
+             * @description a permission table is PRIORITY; FIRST is for a value table
+             * @enum {unknown}
+             */
+            hit: "PRIORITY" | "FIRST";
+            /** @description named values computed for the record judged, in order: {name, value}; a value table may also take {name, type} from its caller */
+            inputs?: ({
+                name: string;
+                value: components["schemas"]["z0_input_value"];
+            } | {
+                name: string;
+                /** @enum {unknown} */
+                type: "int" | "decimal" | "string" | "bool";
+            })[];
+            outputs: {
+                name: string;
+                /** @enum {unknown} */
+                type?: "int" | "decimal" | "string" | "bool" | "list";
+                /** @description the closed list of values, first first when the table is PRIORITY */
+                values?: string[];
+            }[];
+            rows: {
+                key: string;
+                /** @description a value for each output by name. In a permission table it holds effect (allow or deny) and, on an allow row, optionally fields (the fields a patch may change); a value table's outputs may be named so too, so the save judges them. */
+                then: Record<string, never>;
+                when?: components["schemas"]["z0_condition"];
+            }[];
+        };
         /** @description a z0 Hypermedia document (docs/hypermedia.md): the members of a record, then _links, _fields and _controls */
         z0_document: {
             _controls?: Record<string, never>;
             _fields?: Record<string, never>[];
             _links: Record<string, never>;
+        };
+        /** @description The definition of a flow: a trigger and 1 to 100 steps. The shape only: the save also judges meaning (an operationId of the app, a reference to an earlier step, a duration within bounds). docs/flow.md has the words. */
+        z0_flow_definition: {
+            steps: ({
+                compensate?: {
+                    operationId: string;
+                    parameters?: {
+                        id?: string | number | boolean;
+                    };
+                    requestBody?: {
+                        [key: string]: string | number | boolean | Record<string, never>;
+                    };
+                };
+                /** @description a Go duration of more than zero (72h, 90m) */
+                delay?: string;
+                end?: components["schemas"]["z0_condition"];
+                /** @description the refusals of a state that are a result, not an incident */
+                expect?: ("action_refused" | "unique_conflict" | "stale_record" | "precondition_failed")[];
+                /** @description a call: an operationId of the app (the entry of /catalogue.json) */
+                operationId?: string;
+                /** @description name: $response.body#/field */
+                outputs?: {
+                    [key: string]: string;
+                };
+                parameters?: {
+                    id?: string | number | boolean;
+                };
+                /** @description field: value, a value being a literal or a reference ($input.f, $steps.id.output) */
+                requestBody?: {
+                    [key: string]: string | number | boolean | Record<string, never>;
+                };
+                stepId: string;
+                wait?: {
+                    /** @description an RFC 3339 instant after the save, or a reference to a field of kind time */
+                    deadline?: string;
+                    record: {
+                        /** @description a reference: $input.f or $steps.id.output */
+                        id: string;
+                        resource: string;
+                    };
+                    /** @description a Go duration of more than zero, at most 90 days */
+                    timeout?: string;
+                    until: components["schemas"]["z0_condition"];
+                };
+                when?: components["schemas"]["z0_condition"];
+            } & (unknown | unknown | unknown))[];
+            /** @description What starts a run: exactly one of an event (type), a schedule or a date (at). No trigger: a run is started by hand. */
+            trigger?: {
+                criteria?: components["schemas"]["z0_condition"];
+                /** @description with an update or a patch: the fields that must change */
+                fields?: string[];
+                /** @description <resource>.<create|update|patch|delete|restore|action> of the app */
+                type: string;
+            } | {
+                schedule: {
+                    /** @description a Go duration of at least a minute (24h, 90m) */
+                    every: string;
+                } | {
+                    /** @description five fields */
+                    cron: string;
+                    /** @description an IANA time zone */
+                    tz?: string;
+                };
+            } | {
+                at: {
+                    /** @description a Filter field of kind time or date */
+                    field: string;
+                    /** @description a Go duration, negative for before the date (-720h) */
+                    offset?: string;
+                    resource: string;
+                };
+                criteria?: components["schemas"]["z0_condition"];
+            };
+        };
+        /** @description The value of an input: null, a value of a condition, an aggregate {"count": {resource, where}} (or sum, min, max, mean, median of a field), a list {"values": {resource, field, where}} or {"path": {resource, edge, key, down, from}}. */
+        z0_input_value: null | components["schemas"]["z0_value"] | {
+            [key: string]: components["schemas"]["z0_input_value"][];
+        } | {
+            [key: string]: {
+                field?: string;
+                resource: string;
+                where?: components["schemas"]["z0_condition"];
+            };
+        } | {
+            values: {
+                field: string;
+                resource: string;
+                where?: components["schemas"]["z0_condition"];
+            };
+        } | {
+            path: {
+                down?: boolean;
+                edge: string;
+                from: components["schemas"]["z0_input_value"];
+                key?: string;
+                resource: string;
+            };
+        };
+        /** @description A value of a condition: a string, a number, a boolean, {"ref": "$slot.field"} (or $steps.id.field), {"now": "-72h"} (a fixed duration of h, m and s, at most ten years) or an arithmetic {"+": [a, b]} (also -, *, /). */
+        z0_value: string | number | boolean | {
+            ref: string;
+        } | {
+            now: string;
+        } | {
+            [key: string]: (null | components["schemas"]["z0_value"])[];
         };
     };
     responses: {
