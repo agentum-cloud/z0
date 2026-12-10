@@ -166,6 +166,10 @@ hidden edge expands nothing), the answer of a write shows what a get of the reco
 get's rows at the replay, not by those of the first answer. The controls of a hypermedia document are probed on the masked record, so a
 row whose condition reads a hidden field offers as if the field were empty.
 
+A row that lists `fields` for a patch or an action is asked the fields the write changes and no others: a hook-set field (no body
+writes one), and, for an action, its own field and its `Input` (the action is judged as the action) are not counted. A field the write
+changes that the row does not list refuses it, as before.
+
 The `patch` control of a hypermedia document also says which fields the person may change: `writable` ([hypermedia.md](hypermedia.md#6-controls)),
 the fields a patch body may name (not a generated, immutable, hook-set, digest or strict field, nor a hint), in the order of the schema,
 that a true allow row of the patch gives and the get shows (a row that lists no `fields` gives every one). It comes from the one
