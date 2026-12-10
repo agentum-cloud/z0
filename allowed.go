@@ -6,6 +6,7 @@ package z0
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"strings"
 	"unicode/utf8"
@@ -112,6 +113,19 @@ func asPrincipal(ctx context.Context, p Principal) (context.Context, bool) {
 		return model.WithActor(ctx, model.Actor{Anonymous: true, Handler: model.InternalFrom(ctx)}), true
 	}
 	return authConfig{}.into(ctx, p), true
+}
+
+// withoutLogin is p without the claims only a verifier may set: token_kind, auth_time and amr (the login of a person, $actor.direct and the
+// age of the login). A module's code names a Principal, so it cannot say "this is a login". The map stays non-nil when p had one, or a
+// Principal with only a token_kind and no actor would turn into a visitor.
+func withoutLogin(p Principal) Principal {
+	if p.Claims != nil {
+		p.Claims = maps.Clone(p.Claims)
+		delete(p.Claims, "token_kind")
+		delete(p.Claims, "auth_time")
+		delete(p.Claims, "amr")
+	}
+	return p
 }
 
 // WriteInsufficientScope answers r when err, an error of [Allowed], refuses for scopes the token lacks: the 403 insufficient_scope the

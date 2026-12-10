@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -108,8 +109,8 @@ func (AuthOpen) Fields() []Field    { return []Field{String("body").MaxLen(20).D
 func (AuthConfirm) Fields() []Field { return []Field{String("body").MaxLen(20).Default("")} }
 
 // A4 (RT82 probe): a handler acting for a person (Do of AsHandlerFor, its api write-back) and a module's Do of As carry the person's kind with
-// no narrowing, so a row on the kind alone admits all three; the confirm row ($actor.direct) refuses a Principal with no login token kind and
-// admits the request's own Principal (a verifier's, with token_kind session) on all three.
+// no narrowing, so a row on the kind alone admits all three; the confirm row ($actor.direct) refuses all three, with a login token kind in the
+// claims of the Principal too (F2: As and AsHandlerFor drop it). The request's own Principal passes it: TestOnlyAVerifierSaysALogin.
 func TestAPersonRowAdmitsAHandlerForAPersonAndTheConfirmRowWantsALogin(t *testing.T) {
 	h, opt := WithHandler(Handler{Name: "app_mod"})
 	schemas := []Interface{AuthOpen{}, AuthConfirm{}}
@@ -128,7 +129,7 @@ func TestAPersonRowAdmitsAHandlerForAPersonAndTheConfirmRowWantsALogin(t *testin
 		p                Principal
 		plural, resource string
 		ok               bool
-	}{{bare, "auth_opens", "auth_open", true}, {own, "auth_opens", "auth_open", true}, {bare, "auth_confirms", "auth_confirm", false}, {own, "auth_confirms", "auth_confirm", true}} {
+	}{{bare, "auth_opens", "auth_open", true}, {own, "auth_opens", "auth_open", true}, {bare, "auth_confirms", "auth_confirm", false}, {own, "auth_confirms", "auth_confirm", false}} {
 		forP := AsHandlerFor(h, c.p)
 		doAs := Do(ctx, As(c.p), create(c.resource, map[string]any{}))
 		doFor := Do(ctx, forP, create(c.resource, map[string]any{}))
@@ -270,6 +271,110 @@ func TestMayCreateAndTheWriteAgreeUnderEachAuthority(t *testing.T) {
 		err := Do(ctx, c.auth, create("decision_version", map[string]any{"decision_id": did, "table": tableOf("[]")}))
 		if c.yes && err != nil || !c.yes && !errors.Is(err, ErrForbidden) {
 			t.Errorf("%s: the write of a version answered %v, want yes %v (the question and the write must agree)", name, err, c.yes)
+		}
+	}
+}
+
+// AuthFresh admits a request whose login is known: one that has an amr or an age of its login.
+type AuthFresh struct{ Schema }
+
+func (AuthFresh) Fields() []Field { return []Field{String("body").MaxLen(20).Default("")} }
+
+// loginClaims are the claims a verifier gives a person's login.
+func loginClaims() map[string]any {
+	return map[string]any{"token_kind": "session", "amr": []string{"pwd", "otp"}, "auth_time": time.Now().Unix()}
+}
+
+// loginApp is an app with the rows of AuthConfirm (a login, $actor.direct) and AuthFresh (a known amr or login age), and with edge set behind
+// a verifier whose token "login" is pat's login (the api of a handler is then no door for a test: the edge asks for the token). saved answers
+// the Principal the edge gave the last request.
+func loginApp(t *testing.T, edge bool) (a *App, h Handler, saved func() Principal) {
+	t.Helper()
+	h, opt := WithHandler(Handler{Name: "app_mod"})
+	var mu sync.Mutex
+	var last Principal
+	verify := func(_ context.Context, tok string) (Principal, error) {
+		if tok != "login" {
+			return Principal{}, ErrInvalidToken
+		}
+		return Principal{Actor: "pat", Kind: KindPerson, Audience: restAud, Claims: loginClaims()}, nil
+	}
+	capture := WithMiddleware(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if p, ok := PrincipalFrom(r.Context()); ok {
+				mu.Lock()
+				last = p
+				mu.Unlock()
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	opts := append(seedTables(
+		table{AuthConfirm{}, `[{"key":"p","when":{"all":[{"field":"$request.kind","eq":"person"},{"field":"$actor.direct","eq":true}]},"then":{"effect":"allow"}}]`},
+		table{AuthFresh{}, `[{"key":"amr","when":{"field":"$request.amr","ne":null},"then":{"effect":"allow"}},` +
+			`{"key":"age","when":{"field":"$request.auth_age","ne":null},"then":{"effect":"allow"}}]`}), opt)
+	if edge {
+		opts = append(opts, WithAuth(authRes, verify, "https://idp.example.com"), capture)
+	}
+	a, err := pgNew(t, []Interface{AuthConfirm{}, AuthFresh{}}, opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a, h, func() Principal { mu.Lock(); defer mu.Unlock(); return last }
+}
+
+// post sends a POST of {} to path with the bearer token of the verifier, through the whole edge, and answers the status.
+func post(a *App, path, bearer string) int {
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{}`))
+	req.Host = "localhost"
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+bearer)
+	w := httptest.NewRecorder()
+	a.ServeHTTP(w, req)
+	return w.Code
+}
+
+// F2 (option C): only a verifier of a request says a login happened. The Principal the request's own edge built passes the confirm row and
+// the rows on the amr and the login age; the same Principal given to As or AsHandlerFor (a replay: a handler saved it, a later delivery acts
+// as it) is no login, and neither is a Principal code made with the claims by hand. Do and the api under the Authority agree.
+func TestOnlyAVerifierSaysALogin(t *testing.T) {
+	a, _, saved := loginApp(t, true)
+	if code := post(a, "/auth_confirms", "login"); code != http.StatusCreated {
+		t.Fatalf("the confirm row refused the request's own login: %d", code)
+	}
+	if code := post(a, "/auth_freshes", "login"); code != http.StatusCreated {
+		t.Fatalf("the rows on the amr and the age refused the request's own login: %d", code)
+	}
+	replay := saved()
+	if replay.Claims["token_kind"] != "session" {
+		t.Fatalf("the edge's Principal carries no login: %v", replay.Claims)
+	}
+	plain, h, _ := loginApp(t, false) // the api of a handler under an Authority: an app with no edge to ask for a token
+	ctx := plain.Context(t.Context())
+	byHand := Principal{Actor: "pat", Kind: KindPerson, Claims: loginClaims()}
+	for pname, p := range map[string]Principal{"a replay": replay, "by hand": byHand} {
+		for aname, auth := range map[string]Authority{"As": As(p), "AsHandlerFor": AsHandlerFor(h, p)} {
+			for _, c := range []struct{ resource, plural string }{{"auth_confirm", "auth_confirms"}, {"auth_fresh", "auth_freshes"}} {
+				if err := Do(ctx, auth, create(c.resource, map[string]any{})); !errors.Is(err, ErrForbidden) {
+					t.Errorf("%s, Do(%s) of %s: %v, want ErrForbidden", pname, aname, c.resource, err)
+				}
+				if code := apiAs(plain, ctx, &auth, c.plural, `{}`); code != http.StatusForbidden {
+					t.Errorf("%s, the api under %s of %s: %d, want 403", pname, aname, c.resource, code)
+				}
+			}
+		}
+	}
+}
+
+// Allowed asks and executes nothing, so it keeps the claims of the Principal it is given: the request's own Principal is answered yes by the
+// rows of a login, as the request itself would be (the module that asks may skip the question anyway).
+func TestAllowedKeepsTheLoginClaims(t *testing.T) {
+	a, _, _ := loginApp(t, false)
+	ctx := a.Context(t.Context())
+	p := Principal{Actor: "pat", Kind: KindPerson, Claims: loginClaims()}
+	for _, r := range []string{"auth_confirm", "auth_fresh"} {
+		if err := Allowed(ctx, Request{Resource: r, Op: OpCreate, New: map[string]any{}}, p); err != nil {
+			t.Errorf("Allowed of %s with a login: %v, want yes", r, err)
 		}
 	}
 }

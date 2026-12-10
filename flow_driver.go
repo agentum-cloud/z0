@@ -286,6 +286,14 @@ func forCall(p Principal, key, node string) Principal {
 	return p
 }
 
+// asRun is the authority of a run's call: [As] keeps no token_kind, and the run's is the one claim that is real (the engine's own, it makes
+// the write ask its run, fl.TokenGuard), so it is built without the strip.
+func asRun(p Principal) Authority {
+	return Authority{func(ctx context.Context) (context.Context, bool) {
+		return asPrincipal(model.Unmarked(ctx), p)
+	}}
+}
+
 // claimStr is a claim that is text, "" for any other.
 func claimStr(claims map[string]any, k string) string { s, _ := claims[k].(string); return s }
 
@@ -628,7 +636,7 @@ func (r *flowRunner) call(run map[string]any, tag string, s fl.Step, row map[str
 	}
 	kind, node := keyOf(s)
 	pr := forCall(principalOf(run), kind, node)
-	as := WithAuthority(context.WithoutCancel(r.ctx), As(pr))
+	as := WithAuthority(context.WithoutCancel(r.ctx), asRun(pr))
 	id, _ := s.Parameters["id"].(string)
 	record := "/" + res.Plural + "/" + url.PathEscape(id)
 	ifMatch, try := flowStr(row, "if_match"), tryOf(run)

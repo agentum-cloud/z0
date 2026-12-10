@@ -44,8 +44,9 @@ func AsHandler(h Handler) Authority {
 }
 
 // AsHandlerFor is the authority of the handler h acting for the person p (Experimental): its writes carry the handler's mark, as
-// [AsHandler]'s do ($request.handler is h's Name, its Hook's writes keep it), and p's Actor, Via, Kind, Scopes and token, as [As]'s do, so
-// a row on the kind sees p's kind and never a higher one. Where a request principal exists the handler passes it (PrincipalFrom of the
+// [AsHandler]'s do ($request.handler is h's Name, its Hook's writes keep it), and p's Actor, Via, Kind, Scopes and other claims, as [As]'s do, so
+// a row on the kind sees p's kind and never a higher one. As [As] does, it drops the claims token_kind, auth_time and amr of p: the mark
+// of the handler is the guarantee a row tests, never a login. Where a request principal exists the handler passes it (PrincipalFrom of the
 // request's context), never one it builds. The start check of the Needs asks as the zero actor, so a row a Need relies on tests
 // $request.handler, never the kind. A Handler the app did not register, or a Principal [As] refuses, cannot act.
 func AsHandlerFor(h Handler, p Principal) Authority {
@@ -54,7 +55,7 @@ func AsHandlerFor(h Handler, p Principal) Authority {
 		if !ok {
 			return nil, false
 		}
-		return asPrincipal(ctx, p)
+		return asPrincipal(ctx, withoutLogin(p))
 	}}
 }
 
