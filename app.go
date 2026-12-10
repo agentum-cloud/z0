@@ -322,7 +322,7 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		rest.Authentication(w, http.StatusForbidden, "this context was made to ask a question and cannot act")
 		return
 	}
-	ctx, cancel := context.WithTimeout(a.carry(model.WithInternal(r.Context(), "")), a.timeout) // a mark a kept context carries is not the network's
+	ctx, cancel := context.WithTimeout(a.carry(model.Unmarked(r.Context())), a.timeout) // a mark a kept context carries is not the network's
 	defer cancel()
 	defer func() { // a WithPublic handler and a middleware run outside the recover of the API: net/http would log the value of their panic, which may be a credential
 		if p := recover(); p != nil {
@@ -406,16 +406,18 @@ func WithoutInternal(ctx context.Context) context.Context {
 func handlerAPI(api http.Handler, name string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
+		mark := name // the one place that sets Request.Internal
 		if plain, _ := ctx.Value(withoutInternalKey{}).(bool); plain {
-			ctx = model.WithInternal(ctx, "") // a mark a kept context may carry
-		} else {
-			ctx = model.WithInternal(ctx, name) // the one place that sets Request.Internal
+			mark = "" // a mark a kept context may carry
 		}
+		marked := model.ActorFrom(ctx)
+		marked.Handler = mark
+		ctx = model.WithActor(ctx, marked) // into and the branches below keep the mark
 		if p, ok := ctx.Value(handlerPrincipalKey{}).(Principal); ok {
 			p.Kind = model.NarrowKind(p.Kind, KindService)
 			ctx = authConfig{}.into(ctx, p)
 		} else if a := model.ActorFrom(ctx); a.ID == "" { // no WithPrincipal and no WithActor: the handler's own write-back
-			ctx = model.WithActor(ctx, model.Actor{Kind: KindService})
+			ctx = model.WithActor(ctx, model.Actor{Kind: KindService, Handler: mark})
 		} else { // WithActor, or the context of an authenticated request: a service at most, and no token of that request
 			a.Kind, a.Anonymous, a.Token = model.NarrowKind(a.Kind, KindService), false, nil
 			ctx = model.WithActor(ctx, a)

@@ -86,7 +86,7 @@ func asPrincipal(ctx context.Context, p Principal) (context.Context, bool) {
 		return nil, false
 	}
 	if visitor {
-		return model.WithActor(ctx, model.Actor{Anonymous: true}), true
+		return model.WithActor(ctx, model.Actor{Anonymous: true, Handler: model.InternalFrom(ctx)}), true
 	}
 	return authConfig{}.into(ctx, p), true
 }

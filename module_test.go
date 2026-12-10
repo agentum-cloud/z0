@@ -728,7 +728,7 @@ func TestAsHandlerFromARequestsContextCarriesNoPrincipalAndNoScopeCheck(t *testi
 // module's. A row on $request.internal alone would admit it as the module if As kept the mark.
 func TestAsClearsAMarkTheContextCarries(t *testing.T) {
 	a, _ := modApp(t)
-	marked := model.WithInternal(a.Context(t.Context()), "z0_mod")
+	marked := model.WithActor(a.Context(t.Context()), model.Actor{Handler: "z0_mod"})
 	if err := Do(marked, As(ann), create("mod_internal", map[string]any{})); !errors.Is(err, ErrForbidden) {
 		t.Errorf("a person's write from a marked context: %v, want ErrForbidden", err)
 	}

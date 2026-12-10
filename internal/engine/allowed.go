@@ -92,5 +92,5 @@ func withoutChain(ctx context.Context) context.Context {
 	for _, k := range []any{chainKey{}, queueKey{}, depthKey{}, outerKey{}, actionKey{}} {
 		ctx = context.WithValue(ctx, k, nil)
 	}
-	return model.WithInternal(ctx, "") // a question is never the engine's own bookkeeping, whatever write it was asked in
+	return model.Unmarked(ctx) // a question is never the engine's own bookkeeping, whatever write it was asked in
 }

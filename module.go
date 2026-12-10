@@ -36,8 +36,7 @@ func AsHandler(h Handler) Authority {
 		if a == nil || h.mark == nil || a.marks[h.mark.Name] != h.mark {
 			return nil, false
 		}
-		ctx = model.WithActor(ctx, model.Actor{})
-		return model.WithHandlerDo(model.WithInternal(ctx, h.mark.Name), h.mark.Name), true
+		return model.WithActor(ctx, model.Actor{Handler: h.mark.Name}), true
 	}}
 }
 
