@@ -72,7 +72,7 @@ func catalogueOf(schemas []z0.Interface, opts ...z0.Option) (decision.App, error
 }
 
 // judgeOf is the judge z0.New builds of schemas and opts, with no store behind it (opts must not give one): a test that runs the judge's
-// Start or Force over a store of its own.
+// Start or Force over a store of its own. The one error it drops is the nobody pool's "the database does not answer".
 func judgeOf(schemas []z0.Interface, opts ...z0.Option) (*decision.Judge, error) {
 	nobody, err := pgxpool.New(context.Background(), "postgres://nobody@127.0.0.1:1/none?connect_timeout=1") // lazy: no connection is made here
 	if err != nil {
@@ -85,6 +85,9 @@ func judgeOf(schemas []z0.Interface, opts ...z0.Option) (*decision.Judge, error)
 	}
 	if j == nil {
 		return nil, errors.Join(errors.New("z0.New built no judge"), err)
+	}
+	if err != nil && !strings.Contains(err.Error(), "the database does not answer") { // any other error is the test's to see
+		return nil, err
 	}
 	return j, nil
 }
