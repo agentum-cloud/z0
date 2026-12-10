@@ -838,6 +838,17 @@ func TestUnreadableFlowIsUnknownFlow(t *testing.T) {
 	})
 }
 
+// TestSeedNamesNoFlow: a seed table keeps the id of a flow: a name in it stops the start (the table reader's value_not_scalar, no Check of a
+// version resolves it) and is never left unresolved (a seed is the developer's file, whose flow ids are stable; RT85 decision 1).
+func TestSeedNamesNoFlow(t *testing.T) {
+	t.Parallel()
+	b, _ := json.Marshal([]map[string]any{{"name": "chargebacks", "resource": "chargeback", "table": tableOf(`[{"key":"flow","when":{"field":"$actor.id","eq":{"flow":"refunds"}},"then":{"effect":"allow"}}]`)}})
+	_, err := pgNew(t, []Interface{Chargeback{}}, WithSeed(b))
+	if err == nil || !strings.Contains(err.Error(), "the seed table of chargeback") || !strings.Contains(err.Error(), "value_not_scalar") {
+		t.Errorf("a seed that names a flow: %v", err)
+	}
+}
+
 // TestActivationOfRefDraftAfterDelete: a draft saved with the name holds the id; the flow is deleted; the activation re-resolves nothing and
 // succeeds, and the id it holds is the id of a flow that is gone, so it grants nothing live.
 func TestActivationOfRefDraftAfterDelete(t *testing.T) {
