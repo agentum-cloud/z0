@@ -12,7 +12,8 @@ import (
 
 // TestOnlyHandlerAPISetsTheInternalMark: Request.Internal is true only for a request made through the api of a handler or by a module as
 // itself, so an Actor's Handler (the mark) is set to anything but the literal "" or what the context carries already (InternalFrom) in two
-// functions of the module only, handlerAPI of app.go and AsHandler of module.go (whose handle only the app's WithHandler returns).
+// functions of the module only: AsHandler of module.go (whose handle only the app's WithHandler returns; handlerAPI defaults to it, 18.4a)
+// and allowed of internal/engine, which copies the mark of z0's own question (allowedAs: MayCreate, D209; z0.Allowed clears a caller's).
 func TestOnlyHandlerAPISetsTheInternalMark(t *testing.T) {
 	// keeps says the value of a Handler is no new mark: "" clears it, InternalFrom(ctx) carries the one ctx has.
 	keeps := func(v ast.Expr) bool {
@@ -68,7 +69,7 @@ func TestOnlyHandlerAPISetsTheInternalMark(t *testing.T) {
 		}
 	}
 	slices.Sort(sites)
-	if want := []string{"../../app.go:handlerAPI", "../../app.go:handlerAPI", "../../module.go:AsHandler"}; !slices.Equal(sites, want) {
+	if want := []string{"../../internal/engine/allowed.go:allowed", "../../module.go:AsHandler"}; !slices.Equal(sites, want) {
 		t.Errorf("a mark is set in %v, want %v", sites, want)
 	}
 }
