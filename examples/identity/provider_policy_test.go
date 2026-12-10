@@ -198,7 +198,10 @@ func TestAPersonNamedCliPatchesNoClient(t *testing.T) {
 	if err := r.pool.QueryRow(context.Background(), `SELECT id::text FROM oauth_clients LIMIT 1`).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
-	patch := func(tx z0.Tx) error { _, e := tx.Patch("oauth_client", id, map[string]any{"name": "renamed"}); return e }
+	patch := func(tx z0.Tx) error {
+		_, e := tx.Patch("oauth_client", id, map[string]any{"name": "renamed"})
+		return e
+	}
 	if err := as("cli", patch); !errors.Is(err, z0.ErrNotFound) && !errors.Is(err, z0.ErrForbidden) {
 		t.Errorf("a person named cli patches a client of another: %v, want a refusal", err)
 	}
