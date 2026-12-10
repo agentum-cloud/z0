@@ -11,6 +11,7 @@ import (
 	"maps"
 	"net/http"
 	"path"
+	"runtime"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -180,7 +181,7 @@ func WithoutMCP() Option { return func(c *config) { c.noMCP = true } }
 // include its own, one after another in the order given, with the same [Event]. It is delivered when all of them return nil. When
 // one fails (an error, a panic) the others still run, and the event is delivered again to all of them, so every handler must do each step of its
 // effect once per event. A handler keys each step it writes back or sends by [Event.ID], the Name of its [Handler] and the step ("<Event.ID>:<Name>:<step>"), or
-// two handlers that write back for one event would collide on the Idempotency-Key. A Name that is empty, not of the form [a-z][a-z0-9_]* with at most 40 characters, the flow engine's or given to two handlers is refused, by [New] and by [Run] (exit 2); the Name is in the log line of a failing delivery.
+// two handlers that write back for one event would collide on the Idempotency-Key. A Name that is empty, not of the form [a-z][a-z0-9_]* with at most 40 characters, beginning with z0_ (reserved for core's handlers, such as the flow engine's z0_flow, and those of z0's contrib modules, such as z0_identity) or given to two handlers is refused, by [New] and by [Run] (exit 2); the Name is in the log line of a failing delivery.
 //
 // It returns the Handler too, with its registration: the handle of [AsHandler], which lets code that holds it act as the handler with [Do]
 // (a handler's own authority; keep it in the package that registers the handler). Such a request has no actor, the kind unknown, [Request].Internal set and
@@ -189,7 +190,10 @@ func WithoutMCP() Option { return func(c *config) { c.noMCP = true } }
 // A Handler with no Func has no outbox, no table and no runner (and no Resources, Match, Runners, Lease or Attempts): it is only this
 // authority. A Need of a Handler names a resource of the app and a write operation or the name of an action the resource declares.
 func WithHandler(h Handler) (Handler, Option) {
-	m := &handlerMark{h}
+	pc := make([]uintptr, 1)
+	runtime.Callers(2, pc) // the caller of WithHandler: its package says whether z0's own code registers the name (the prefix z0_ is reserved)
+	caller, _ := runtime.CallersFrames(pc).Next()
+	m := &handlerMark{Handler: h, ours: z0Code.MatchString(caller.Function)}
 	m.Needs, m.Only = slices.Clone(h.Needs), slices.Clone(h.Only) // the mark's own: a later write to the returned handle's lists changes nothing
 	h.mark = m
 	return h, func(c *config) {

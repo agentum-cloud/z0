@@ -228,7 +228,11 @@ func (c *config) judged(rs []model.Resource) []model.Resource {
 		return allowedAs(ctx, req, principal(model.ActorFrom(ctx))) // the actor of the context: its Via is part of who asks, a row on $actor.via reads it
 	}
 	o := c.decisions
-	o.Needs = c.needsAt // an activation that would fail a handler's Need is refused, as the start is
+	o.Needs = c.needsAt     // an activation that would fail a handler's Need is refused, as the start is
+	o.Handlers = []string{} // the catalogue's names of $request.handler: every registered mark, z0_flow among them; never nil (nil checks none)
+	for _, m := range c.marks {
+		o.Handlers = append(o.Handlers, m.Name)
+	}
 	j := dec.New(rs, allowed, o)
 	c.judge = j
 	if dec.Assembled != nil {

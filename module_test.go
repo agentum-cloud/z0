@@ -202,14 +202,38 @@ func create(resource string, body map[string]any) func(Tx) error {
 	return func(tx Tx) error { _, err := tx.Create(resource, body); return err }
 }
 
-// A second WithHandler of one name, a name that is no name, the flow engine's and a Need that names no
-// resource or no write are refused at assembly.
+// z0Code, which keeps the prefix z0_ for core and its modules, knows z0's own code by the function name of WithHandler's caller: the root
+// package and a contrib module (their tests too) are z0's; an app, the root's external tests and the examples are not.
+func TestZ0CodeIsTheRootAndTheContribModules(t *testing.T) {
+	t.Parallel()
+	for fn, want := range map[string]bool{
+		"github.com/agentum-cloud/z0.newConfig":                                true,
+		"github.com/agentum-cloud/z0/contrib/identity.(*Module).options":       true,
+		"github.com/agentum-cloud/z0/contrib/identity_test.TestX.func1":        true,
+		"github.com/agentum-cloud/z0/contrib/settings.New":                     true,
+		"github.com/agentum-cloud/z0_test.TestTheZ0PrefixIsCoresAndItsModules": false,
+		"github.com/agentum-cloud/z0/examples/refund.main":                     false,
+		"github.com/agentum-cloud/z0/internal/flow.x":                          false,
+		"github.com/agentum-cloud/z0contrib.New":                               false,
+		"example.com/app/github.com/agentum-cloud/z0.main":                     false,
+		"main.main": false,
+	} {
+		if z0Code.MatchString(fn) != want {
+			t.Errorf("%s: z0's own code %v, want %v", fn, !want, want)
+		}
+	}
+	if !reservedName.MatchString("z0_identity") || reservedName.MatchString("app_z0_x") {
+		t.Error("the reserved prefix is z0_ at the start of a name")
+	}
+}
+
+// A second WithHandler of one name, a name that is no name and a Need that names no resource or no write are refused at assembly (the
+// reserved prefix z0_: TestTheZ0PrefixIsCoresAndItsModules).
 func TestAModuleNameIsRefusedWhenItWouldBeAmbiguous(t *testing.T) {
 	t.Parallel()
 	_, o1 := WithHandler(Handler{Name: "z0_mod"})
 	_, o2 := WithHandler(Handler{Name: "z0_mod"})
 	_, bad := WithHandler(Handler{Name: "Bad Name"})
-	_, flow := WithHandler(Handler{Name: "z0_flow"})
 	_, noRes := WithHandler(Handler{Name: "z0_other", Needs: []Need{{"nothing", OpCreate}}})
 	_, noOp := WithHandler(Handler{Name: "z0_third", Needs: []Need{{"mod_note", OpGet}}})
 	_, h := WithHandler(Handler{Name: "z0_mod", Func: (&sink{}).handle})
@@ -220,7 +244,6 @@ func TestAModuleNameIsRefusedWhenItWouldBeAmbiguous(t *testing.T) {
 		"twice":   {[]Option{o1, o2}, "given to two handlers"},
 		"handler": {[]Option{o1, h}, "given to two handlers"},
 		"bad":     {[]Option{bad}, "must match"},
-		"flow":    {[]Option{flow}, "flow engine's own"},
 		"no res":  {[]Option{noRes}, "no resource of the app"},
 		"no op":   {[]Option{noOp}, "neither a write operation nor an action"},
 	} {

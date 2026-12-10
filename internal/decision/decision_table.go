@@ -137,7 +137,7 @@ func CheckDecisionTable(cat App, resource string, data []byte) (DecisionTable, e
 	}
 	checkTable(&f, cat, res, t.Table, "")
 	if len(f) == 0 {
-		t.Warnings = append(checkReads(&f, cat, t.Inputs, ""), checkNulls(cat, res, t.Table)...)
+		t.Warnings = append(append(checkReads(&f, cat, t.Inputs, ""), checkNulls(cat, res, t.Table)...), checkRows(cat, res, t.Table)...)
 	}
 	if !perm || len(f) > 0 {
 		// ponytail: a value table is not counted at save: each of its rows is its own read of core, refused at run time past the bounds

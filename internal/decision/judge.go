@@ -34,6 +34,7 @@ type App struct {
 	Resources    map[string]model.Resource
 	Scopes       []string
 	LoginMethods []string // the closed domain of $request.amr; none declared: an open string (core names no method of a login)
+	Handlers     []string // the names of the registered handlers, the domain of $request.handler (handler_unknown); nil: a test's, not checked
 }
 
 // AppOf is the App of the resources rs and the module's scopes.
@@ -63,6 +64,7 @@ type Options struct {
 	Seed         [][]byte // the documents of WithSeed, in the order given
 	Scopes       []string
 	LoginMethods []string
+	Handlers     []string // the names of the app's handlers (WithHandler), set at assembly
 	// Needs is the check of the handlers' Needs on a resource, asked in the transaction of the activation of a table of it (ctx is the Hook's,
 	// with the table being activated in force for its rule): an error refuses the activation. Nil asks nothing.
 	Needs func(ctx context.Context, resource string) error
@@ -87,7 +89,7 @@ type Judge struct {
 // New is the judge of the resources rs of an app.
 func New(rs []model.Resource, allowed func(ctx context.Context, req model.Request) error, o Options) *Judge {
 	cat := AppOf(rs, o.Scopes...)
-	cat.LoginMethods = o.LoginMethods
+	cat.LoginMethods, cat.Handlers = o.LoginMethods, o.Handlers
 	return &Judge{cat: cat, core: allowed, needs: o.Needs, seed: o.Seed}
 }
 
@@ -201,9 +203,15 @@ func (j *Judge) compiled(resource string, table any) *Plan {
 	if c, ok := j.seen[resource]; ok && c.raw == string(raw) {
 		return c.plan
 	}
-	p := PlanOf(j.cat, resource, raw)
+	t, err := CheckDecisionTable(j.cat, resource, raw)
+	p := planOf(j.cat, resource, t, err)
 	if p.Closed != "" {
 		slog.Warn("closed, no rule: "+resource, "error", p.Closed)
+	}
+	for _, w := range t.Warnings { // a handler that left the code: its rows stay in force, said once, never refused (refused at save)
+		if w.Code == WarnHandlerUnknown {
+			slog.Warn("policy: "+w.Code+": "+resource, "pointer", w.Pointer, "detail", w.Detail)
+		}
 	}
 	if j.seen == nil {
 		j.seen = map[string]compiledTable{}
@@ -216,6 +224,11 @@ func (j *Judge) compiled(resource string, table any) *Plan {
 // its reason.
 func PlanOf(cat App, resource string, raw []byte) *Plan {
 	t, err := CheckDecisionTable(cat, resource, raw)
+	return planOf(cat, resource, t, err)
+}
+
+// planOf is the plan of t, the table of resource as [CheckDecisionTable] gave it with err.
+func planOf(cat App, resource string, t DecisionTable, err error) *Plan {
 	if err != nil {
 		return &Plan{Closed: resource + ": " + err.Error()}
 	}

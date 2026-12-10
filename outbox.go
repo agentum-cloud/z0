@@ -13,7 +13,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	fl "github.com/agentum-cloud/z0/internal/flow"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/outbox"
 )
@@ -134,8 +133,16 @@ func RetryAt(t time.Time) error { return &outbox.WaitError{At: t} }
 
 var handlerName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,39}$`)
 
+// reservedName is the names of core's and its modules' handlers (z0_flow, z0_identity, ...): an app's rows copied from a module's seed must not
+// pass to a handler of the app that takes the same name. z0Code is the function name of a caller in z0's own code, core's root package or a
+// contrib module: WithHandler reads it from its caller's frame, so no app holds it (the root's external tests, package z0_test, are an app).
+var (
+	reservedName = regexp.MustCompile(`^z0_`)
+	z0Code       = regexp.MustCompile(`^github\.com/agentum-cloud/z0(/contrib/[^.]+)?\.`)
+)
+
 // handlerFault is why the handlers are refused, nil when none is: the one name space of the marks, so a Name that is empty, not allowed, the
-// flow engine's or used twice, a member out of bounds, a Func-less handler with a member only the outbox reads, a Need that names no resource
+// reserved (z0_, unless z0's own code registers it) or used twice, a member out of bounds, a Func-less handler with a member only the outbox reads, a Need that names no resource
 // or no write operation.
 func (c config) handlerFault(rs []model.Resource) error {
 	seen := map[string]bool{}
@@ -221,8 +228,8 @@ func (c config) handlerFault(rs []model.Resource) error {
 			errs = append(errs, fmt.Errorf("WithHandler: the Name of handler %d is required", i+1))
 		case !handlerName.MatchString(h.Name):
 			errs = append(errs, fmt.Errorf("WithHandler: the Name %q of handler %d must match [a-z][a-z0-9_]* and have at most 40 characters", h.Name, i+1))
-		case h.Name == fl.HandlerName && (c.flow == nil || i != len(c.marks)-1): // the engine's handler is the last, made by newConfig
-			errs = append(errs, fmt.Errorf("WithHandler: the Name %q is the flow engine's own: take another", h.Name))
+		case reservedName.MatchString(h.Name) && !h.ours: // z0_flow, the engine's, is made by newConfig
+			errs = append(errs, fmt.Errorf("WithHandler: the Name %q begins with z0_, which only core and its modules register: take another", h.Name))
 		case seen[h.Name]:
 			errs = append(errs, fmt.Errorf("WithHandler: the Name %q is given to two handlers", h.Name))
 		case h.Func == nil && (len(h.Resources) > 0 || h.Match != nil || h.Runners != 0 || h.Lease != 0 || h.Attempts != 0):

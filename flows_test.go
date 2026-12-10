@@ -497,16 +497,3 @@ func TestOnePerRecordDefault(t *testing.T) {
 		}
 	})
 }
-
-// TestTheEnginesHandlerNameIsReserved: an app's handler named z0_flow is refused for what it is, the engine's own name, with the tables wired
-// (where the engine's handler exists) and without them (where it would be accepted and shadow the name a later start takes).
-func TestTheEnginesHandlerNameIsReserved(t *testing.T) {
-	t.Parallel()
-	nop := func(context.Context, http.Handler, Event) error { return nil }
-	for name, opts := range map[string][]Option{"with tables": {owned}, "without tables": nil} {
-		_, err := pgNew(t, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), append([]Option{withHandler(Handler{Name: fl.HandlerName, Func: nop})}, opts...)...)...)
-		if err == nil || !strings.Contains(err.Error(), "flow engine's own") || exitCode(err) != 2 {
-			t.Errorf("%s: %v", name, err)
-		}
-	}
-}

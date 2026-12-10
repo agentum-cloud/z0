@@ -17,8 +17,11 @@ import (
 )
 
 // handlerMark is what a registered [Handler] is: its Name, which is $request.handler of its writes, and the writes it needs rows for. It
-// holds the Handler as given, with no mark of its own.
-type handlerMark struct{ Handler }
+// holds the Handler as given, with no mark of its own, and whether z0's own code registered it (core or a contrib module: [z0Code]).
+type handlerMark struct {
+	Handler
+	ours bool
+}
 
 // A Need is one kind of write a handler makes as itself: the start of the app refuses to run unless the table in force of Resource has a row
 // that admits Op for $request.handler = the handler's Name (Experimental). Op is a write operation or the name of an action of the resource.

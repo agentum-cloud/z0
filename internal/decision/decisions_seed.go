@@ -226,7 +226,7 @@ func (j *Judge) putTables(ctx context.Context, tx model.Tx, peers map[string]mod
 		if keep != nil && !keep(t.Resource) {
 			continue
 		}
-		if _, err := CheckDecisionTable(j.cat, t.Resource, t.Table); err != nil {
+		if _, err := saved(CheckDecisionTable(j.cat, t.Resource, t.Table)); err != nil {
 			return fmt.Errorf("policy: the seed table of %s: %w", t.Resource, err)
 		}
 		if err := putInForce(ctx, tx, peers, t, by, reason); err != nil {
