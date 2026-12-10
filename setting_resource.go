@@ -33,9 +33,8 @@ const settingsPage = 200
 // WithSettingsResource says the resource named name (its name or its plural) holds the overrides of the settings (Experimental): a
 // String `key` that is Unique, a String `value` (the JSON text of the value) and an Enum `status` with `active`. Core reads the
 // rows whose status is active, as itself with no rule, at the start and again every second, so a change of a Live setting applies on
-// every instance within a second. Core writes the resource only for `settings force`, the operator's command, and, when it has a Bool
-// `redacted`, at each start to stamp it on every row (whether the key is Redacted or not declared now); a module that stores the values
-// for the API does the rest (contrib/settings).
+// every instance within a second. Core writes the resource only, when it has a Bool `redacted`, at each start to stamp it on every
+// row (whether the key is Redacted or not declared now); a module that stores the values for the API does the rest (contrib/settings).
 func WithSettingsResource(name string) Option { return func(c *config) { c.settingsRes = name } }
 
 // settingsResource is the resource named by [WithSettingsResource], false when the option is not given or names none.

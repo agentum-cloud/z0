@@ -74,7 +74,7 @@ func init() {
 	}
 }
 
-// seededDDL is the DDL of schemas with their allow-all tables (and so the operator log the tables need), for a database a seeded app
+// seededDDL is the DDL of schemas with their allow-all tables (and so the owner table they need), for a database a seeded app
 // then serves.
 func seededDDL(t *testing.T, schemas []Interface) string {
 	t.Helper()

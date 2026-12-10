@@ -7,7 +7,7 @@
 //	z0identity mfa reset --email ADDRESS (a person who lost the authenticator and the recovery codes)
 //	z0identity session end --email ADDRESS   (ends every login and browser session of a person; API keys stay)
 //	z0identity key add-next [--alg RS256|ES256]    (needs Z0_IDENTITY_KEK, the key encryption key, 64 hex digits, and Z0_IDENTITY_ISSUER)
-//	z0identity key add-next --jwks-max-age 0s --reason TEXT   (a conformance run: clears the horizon, see docs/identity.md; one row of z0_operator_log)
+//	z0identity key add-next --jwks-max-age 0s --reason TEXT   (a conformance run: clears the horizon, see docs/identity.md; the reason is not stored)
 //	z0identity key rotate [--alg RS256|ES256]
 //	z0identity kek rewrap    (needs Z0_IDENTITY_KEK, the new key encryption key, and Z0_IDENTITY_ISSUER; Z0_IDENTITY_KEK_PREVIOUS, the old ones, comma-separated)
 //	z0identity client add --name NAME --redirect URI [--redirect URI ...] --scope "a b" [--ceiling person|agent|service] [--confidential] [--auth none|client_secret_basic|client_secret_post] [--trusted] [--no-pkce --reason TEXT] [--resource URI]
@@ -17,8 +17,7 @@
 //
 // client add and client set give the three values the API never gives anyone (trusted, no PKCE, a person ceiling) and record operator as who
 // did. --no-pkce (a client with pkce_required false does not meet ASVS 5.0 V10.4.6, L2: use it for a conformance client only) needs --reason
-// TEXT, which goes with the client into one row of z0_operator_log in the same transaction; without that table the command refuses and writes
-// nothing. --resource makes a confidential client a resource server: tokens may be issued for the https address, and the client may ask at
+// TEXT, which is not stored (the operator log is gone). --resource makes a confidential client a resource server: tokens may be issued for the https address, and the client may ask at
 // /introspect about them. client add prints the id and, for a client that authenticates, its secret: shown this once.
 //
 // kek rewrap seals every sealed row again with Z0_IDENTITY_KEK and prints how many it did and the rows that open with no key given; it

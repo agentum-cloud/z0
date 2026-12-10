@@ -76,7 +76,7 @@ const grantsTable = `{"name":"grants","resource":"oauth_grant","table":{"hit":"P
 // oauth_client given and the tables more (WithSeed), with no Go rule: a visitor's write is admitted only by a row.
 func newSeededRegRig(t *testing.T, rate, maxClients int, row string, more ...string) *regRig {
 	t.Helper()
-	pool := identity.NewDB(t, nil) // its schema has the operator log the seed writes to
+	pool := identity.NewDB(t, nil) // its schema has the owner table the seed writes to
 	kek := make([]byte, 32)
 	_, _ = rand.Read(kek)
 	cfg := identity.Config{Prefix: "/auth", Resource: resource, SignupOpen: true, Issuer: "http://localhost", TrustedProxies: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}}

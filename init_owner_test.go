@@ -14,7 +14,7 @@ import (
 )
 
 // 15.7 S34: `<app> init --owner OWNER` puts the first decision tables of core's three resources in force for the owner, through the one seed
-// path of the start, outside every rule, with one row of the operator log. It refuses an app whose three resources already have a table.
+// path of the start, outside every rule. It refuses an app whose three resources already have a table.
 
 var initSchemas = []Interface{Alpha{}}
 

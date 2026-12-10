@@ -420,7 +420,7 @@ const maxOwner = 255
 
 // initCommand runs `init --owner OWNER`: the first decision tables for the owner, put in force as the operator, outside the API (no token,
 // rule or hook applies; whoever runs the binary with the database credentials is the operator), through the seed path of the start
-// (the judge's Init), with one row of z0_operator_log. OWNER is an id as given, or what [WithOwnerLookup] makes of it (an email address:
+// (the judge's Init). OWNER is an id as given, or what [WithOwnerLookup] makes of it (an email address:
 // the verified user, made when there is none). The refusal comes first: a table of the three decision resources in force exits 1 before the
 // lookup runs, so no user is made for a refused command. Nothing is written for a wrong setup (exit 2).
 func initCommand(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer, schemas []Interface, c config) int {

@@ -88,7 +88,7 @@ var coreSchemas = []Interface{decision{}, decisionVersion{}, decisionApproval{},
 
 // WithDecisionTables wires what core does not yet do itself of the decision tables (Experimental): at start,
 // while the app has never had a decision, the first tables of the three decision resources for the actor ids owners (empty ids are
-// dropped) and those of [WithSeed]; `policy force-activate -reason TEXT seed`, which puts the same tables back; and scopes no operation names, which a $request.scopes cell may then test (one word of at most 255 bytes).
+// dropped) and those of [WithSeed]; and scopes no operation names, which a $request.scopes cell may then test (one word of at most 255 bytes).
 func WithDecisionTables(owners []string, scopes ...string) Option {
 	return func(c *config) {
 		for _, id := range owners {
