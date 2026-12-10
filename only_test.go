@@ -18,10 +18,20 @@ import (
 type Chore struct{ Schema }
 
 func (Chore) Fields() []Field {
-	return []Field{String("body").MaxLen(20).Default(""), String("ref").MaxLen(20).Default(""), Enum("stage").Values("open", "closed").Default("open")}
+	return []Field{String("body").MaxLen(20).Default(""), String("ref").MaxLen(20).Default(""), Int("n").Optional(), Enum("stage").Values("open", "held", "closed").Default("open")}
 }
 func (Chore) Actions() []Action {
-	return []Action{Act("rebase").Input("ref"), Act("close").Sets("stage", "closed").From("open")}
+	return []Action{Act("rebase").Input("ref", "n"), Act("close").Sets("stage", "closed").From("open"), Act("reopen").Sets("stage", "open").From("closed")}
+}
+
+// A Chore's Hook closes the chore whose body says "hookclose" (G25: the effect is judged on the record after the Hook).
+func (Chore) Hook() Hook {
+	return func(_ context.Context, _ Request, rec map[string]any) error {
+		if rec["body"] == "hookclose" {
+			rec["stage"] = "closed"
+		}
+		return nil
+	}
 }
 
 // A ChoreNote's Hook writes a chore through its Writer: mode "create" makes one, mode "close" patches the stage of target to closed.
@@ -41,6 +51,8 @@ func (ChoreNote) Hook() Hook {
 			return err
 		case "close":
 			return WriterFrom(ctx).Patch("chore", rec["target"].(string), map[string]any{"stage": "closed"})
+		case "rebase":
+			return WriterFrom(ctx).Patch("chore", rec["target"].(string), map[string]any{"ref": "forged"})
 		}
 		return nil
 	}

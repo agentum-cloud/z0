@@ -159,6 +159,27 @@ func (c config) handlerFault(rs []model.Resource) error {
 			}
 		}
 	}
+	for _, r := range rs { // an Only action's effect is its handler's alone (Lean L4b, wfRes): no action of another handler, or of none, makes it
+		for _, m := range r.Moves {
+			o, ok := owner[Need{r.Name, Op(m.Name)}]
+			if !ok {
+				continue
+			}
+			for _, m2 := range r.Moves {
+				switch {
+				case m2.Name == m.Name || owner[Need{r.Name, Op(m2.Name)}] == o:
+				case m.Field != "" && m2.Field == m.Field && (m.Any || m2.Any || m2.To == m.To):
+					errs = append(errs, fmt.Errorf("WithHandler %q: the Only action %s of %q changes %s as the action %s, which is not its own, does: give both to one handler", o, m.Name, r.Name, m.Field, m2.Name))
+				case slices.ContainsFunc(m2.Input, func(f string) bool { return slices.Contains(m.Input, f) }):
+					errs = append(errs, fmt.Errorf("WithHandler %q: the Only action %s of %q shares an Input with the action %s, which is not its own: give both to one handler", o, m.Name, r.Name, m2.Name))
+				}
+			}
+			f, _ := r.Field(m.Field)
+			if d, _ := model.DefaultValue(f).(string); m.Field != "" && !m.Any && m.To == d && owner[Need{r.Name, OpCreate}] != o {
+				errs = append(errs, fmt.Errorf("WithHandler %q: the Only action %s of %q leads %s to its Default %q, where a create starts: claim {%q, create} in Only too", o, m.Name, r.Name, m.Field, d, r.Name))
+			}
+		}
+	}
 	for i, h := range c.marks {
 		switch {
 		case h.Name == "":

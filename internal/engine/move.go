@@ -85,6 +85,60 @@ func checkMoves(ctx context.Context, r model.Resource, old, rec model.Record) er
 	if field, why := r.StrictFault(old, rec); field != "" {
 		return newInvalid([]FieldError{{Field: "/" + field, Code: model.CodeMoveRefused, Detail: why}})
 	}
+	return onlyFault(ctx, r, old, rec)
+}
+
+// onlyFault is the fault of a write that makes the effect of an action r.Only gives to another handler than the request's (Lean L4b,
+// OnlyEffect): for such a request the action's Enum field is Strict (its edges are derived and refused by ruleScope's key check), with
+// no stale step to the Default when the Default is the action's To, and its Input is Immutable, which a create leaves empty (absent or
+// null, never the zero value) or at its Default. The owner's writes are not asked here. It runs on the record after the Hook.
+func onlyFault(ctx context.Context, r model.Resource, old, rec model.Record) error {
+	if len(r.Only) == 0 {
+		return nil
+	}
+	h := request(ctx, r, model.OpPatch).Handler
+	view := r // r as this request sees it: the fields of the actions it does not own are Strict or Immutable
+	view.Fields = slices.Clone(r.Fields)
+	var closed, inputs []string // the fields whose stale step would make a non-owned action's To; its Inputs
+	for _, m := range r.Moves {
+		if o, ok := r.Only[m.Name]; !ok || o == h {
+			continue
+		}
+		inputs = append(inputs, m.Input...)
+		for i, f := range view.Fields {
+			switch {
+			case f.Name == m.Field:
+				view.Fields[i].Strict = true
+				if d, _ := model.DefaultValue(f).(string); !m.Any && m.To == d {
+					closed = append(closed, f.Name)
+				}
+			case slices.Contains(m.Input, f.Name):
+				view.Fields[i].Immutable = true
+			}
+		}
+	}
+	if field, why := view.StrictFault(old, rec); field != "" {
+		return newInvalid([]FieldError{{Field: "/" + field, Code: model.CodeMoveRefused, Detail: why}})
+	}
+	for _, name := range closed {
+		f, _ := r.Field(name)
+		if o, _ := old[name].(string); old != nil && rec[name] != o && !slices.Contains(f.Enum, o) {
+			return newInvalid([]FieldError{{Field: "/" + name, Code: model.CodeMoveRefused, Detail: fmt.Sprintf("%q cannot become %q: the action that leads there is another handler's", o, rec[name])}})
+		}
+	}
+	if old != nil {
+		return checkImmutable(view, old, rec, namedInput(ctx, r, old, rec))
+	}
+	var errs []FieldError
+	for _, name := range inputs {
+		f, _ := r.Field(name)
+		if v := rec[name]; v != nil && !sameValue(f, v, model.DefaultValue(f)) {
+			errs = append(errs, FieldError{Field: "/" + name, Code: model.CodeImmutable, Detail: fmt.Sprintf("field %q is set by the handler of its action: a new record leaves it empty or at its Default", name)})
+		}
+	}
+	if len(errs) > 0 {
+		return newInvalid(errs)
+	}
 	return nil
 }
 
