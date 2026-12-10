@@ -4,11 +4,14 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	_ "embed"
 	"fmt"
 	"log"
+	"net"
 	"net/smtp"
 	"os"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -77,11 +80,9 @@ func main() {
 // sender is where a code goes: the SMTP server at Z0_SMTP_ADDR (default 127.0.0.1:1025, the Mailpit of compose.yaml, whose inbox is
 // http://127.0.0.1:8025), or, when Z0_SMTP_ADDR is "print", the terminal of the app. Never print with a real server: a code is a password
 // for ten minutes. Mailpit accepts any sender and any login, so there is no credential here. A real server needs smtp.PlainAuth and TLS
-// (smtp.SendMail uses STARTTLS when the server offers it), both from your own configuration, never from a file of the repository.
+// (send uses STARTTLS when the server offers it), both from your own configuration, never from a file of the repository.
 // A verify or a reset mail must say what the code is for and end with that last line (docs/identity.md).
-// ponytail: smtp.SendMail has no timeout of its own (a server that never answers holds one of the 64 goroutines until the app stops);
-// use a net.Dialer with a deadline and smtp.NewClient when the server is not yours.
-func sender(_ context.Context, m identity.Message) error {
+func sender(ctx context.Context, m identity.Message) error {
 	addr := env("Z0_SMTP_ADDR", "127.0.0.1:1025")
 	if addr == "print" {
 		_, err := fmt.Printf("mail to=%s purpose=%s code=%s\n", m.To, m.Purpose, m.Code)
@@ -104,7 +105,58 @@ func sender(_ context.Context, m identity.Message) error {
 		body += "If you did not ask for this, ignore this message.\r\n"
 	}
 	msg := "From: noreply@example.test\r\nTo: " + m.To + "\r\nSubject: " + subject + "\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n" + body
-	return smtp.SendMail(addr, nil, "noreply@example.test", []string{m.To}, []byte(msg))
+	return send(ctx, addr, "noreply@example.test", m.To, []byte(msg))
+}
+
+// send is smtp.SendMail with a deadline on the whole exchange: SendMail has none, so a server that never answers would hold one of the
+// 64 delivery goroutines until the app stops.
+func send(ctx context.Context, addr, from, to string, msg []byte) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return err
+	}
+	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return err
+	}
+	deadline, _ := ctx.Deadline()
+	if err := conn.SetDeadline(deadline); err != nil {
+		_ = conn.Close()
+		return err
+	}
+	c, err := smtp.NewClient(conn, host)
+	if err != nil {
+		_ = conn.Close()
+		return err
+	}
+	defer c.Close()
+	if err := c.Hello("localhost"); err != nil {
+		return err
+	}
+	if ok, _ := c.Extension("STARTTLS"); ok {
+		if err := c.StartTLS(&tls.Config{ServerName: host}); err != nil {
+			return err
+		}
+	}
+	if err := c.Mail(from); err != nil {
+		return err
+	}
+	if err := c.Rcpt(to); err != nil {
+		return err
+	}
+	w, err := c.Data()
+	if err != nil {
+		return err
+	}
+	if _, err := w.Write(msg); err != nil {
+		return err
+	}
+	if err := w.Close(); err != nil {
+		return err
+	}
+	return c.Quit()
 }
 
 func env(name, def string) string {
