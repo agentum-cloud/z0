@@ -391,7 +391,7 @@ func TestADeniedOperatorPatchSaysTheRowsMayBeTheCause(t *testing.T) {
 		return out
 	}
 	step([]string{"user", "add", "--email", "first@example.com", "--password-stdin"}, "hunter2hunter2\n")
-	id :=strings.Fields(step([]string{"client", "add", "--name", "c", "--redirect", "https://app.example.com/cb", "--scope", "a", "--confidential"}, ""))[2]
+	id := strings.Fields(step([]string{"client", "add", "--name", "c", "--redirect", "https://app.example.com/cb", "--scope", "a", "--confidential"}, ""))[2]
 	const want = "not found, or the rows do not allow the operator"
 	for name, args := range map[string][]string{
 		"client set":    {"client", "set", "--id", id, "--trusted"},
