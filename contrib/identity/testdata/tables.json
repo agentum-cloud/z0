@@ -1,7 +1,8 @@
 [
   {"name": "user", "resource": "user", "table": {"hit": "PRIORITY", "outputs": [{"name": "effect", "values": ["deny", "allow"]}, {"name": "fields", "type": "list"}], "default": {"effect": "deny"}, "rows": [
     {"key": "own-record", "when": {"all": [{"field": "$request.action", "eq": "get"}, {"field": "id", "eq": {"ref": "$actor.id"}}]}, "then": {"effect": "allow"}},
-    {"key": "identity-writes-user", "when": {"all": [{"field": "$request.handler", "eq": "identity"}, {"field": "$request.action", "in": ["create", "proof", "change", "factor"]}]}, "then": {"effect": "allow"}}
+    {"key": "identity-writes-user", "when": {"all": [{"field": "$request.handler", "eq": "identity"}, {"field": "$request.action", "in": ["create", "proof", "change", "factor"]}]}, "then": {"effect": "allow"}},
+    {"key": "admin-offboards", "when": {"all": [{"field": "$request.action", "in": ["end_sessions", "factor_reset", "disable", "enable"]}, {"field": "$request.kind", "eq": "person"}, {"field": "$actor.id", "eq": "00000000-0000-4000-8000-0000000000ad"}]}, "then": {"effect": "allow"}}
   ]}},
   {"name": "api_key", "resource": "api_key", "table": {"hit": "PRIORITY", "outputs": [{"name": "effect", "values": ["deny", "allow"]}], "default": {"effect": "deny"},
     "inputs": [{"name": "keys", "value": {"count": {"resource": "api_key", "where": {"field": "actor", "eq": {"ref": "$record.actor"}}}}}], "rows": [

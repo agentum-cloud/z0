@@ -32,7 +32,7 @@ func (User) Fields() []z0.Field {
 		z0.String("email").MaxLen(254).Filter().Immutable().Comment("The address as the user typed it."),
 		z0.String("email_key").MaxLen(254).Unique().Immutable().Comment("The address in lower case: what a login matches."),
 		z0.Time("email_verified_at").Optional().Immutable(),
-		z0.Time("disabled_at").Optional().HookSet().Comment("Set: the user cannot log in."),
+		z0.Time("disabled_at").Optional().Immutable().Comment("Set: the user cannot log in. The module's actions disable and enable set and clear it."),
 		z0.String("external_id").MaxLen(255).Unique().Optional().HookSet().Comment("The id of this user in another system: set by the application's own SQL, read-only to the API."),
 		z0.Time("mfa_confirmed_at").Optional().Immutable().Comment("Set when a second factor is confirmed, empty when it is removed or reset: the module's, read-only. A row of session reads it with count(user ...)."),
 		z0.Time("credentials_changed_at").Optional().Immutable().Comment("The instant of the last change that ends the user's keys (a password reset, the proof of an address that had a password): the module's, read-only. A key made before it does not authenticate."),
@@ -40,17 +40,27 @@ func (User) Fields() []z0.Field {
 }
 
 // Actions are the module's writes of a user: proof (a code proved: the address verified, and the instant of a credential change), change (the
-// address swapped for the one a code proved) and factor (a second factor confirmed or removed).
+// address swapped for the one a code proved) and factor (a second factor confirmed or removed); and the four an administrator does through
+// POST {Prefix}/users/{id}/{action}: end_sessions, factor_reset, disable and enable. The module makes these in its own
+// Do for the administrator, so the rows of the application judge the administrator ([userActionsOnly]).
 func (User) Actions() []z0.Action {
 	return []z0.Action{
 		z0.Act("proof").Input("email_verified_at", "credentials_changed_at"),
 		z0.Act("change").Input("email", "email_key", "email_verified_at"),
 		z0.Act("factor").Input("mfa_confirmed_at"),
+		z0.Act("end_sessions").Comment("An administrator ended every login of the user: tokens and sessions, not the keys and not the consents."),
+		z0.Act("factor_reset").Input("mfa_confirmed_at", "credentials_changed_at").Comment("An administrator removed the second factor and its recovery codes, a credential change."),
+		z0.Act("disable").Input("disabled_at", "credentials_changed_at").Comment("An administrator disabled the user: every credential ends, the password and the factors stay."),
+		z0.Act("enable").Input("disabled_at").Comment("An administrator enabled the user: nothing that ended comes back."),
 	}
 }
 
 // userOnly are the writes of a user the module alone makes (z0.Handler.Only): the create and the three actions.
 var userOnly = []z0.Need{{Resource: "user", Op: z0.OpCreate}, {Resource: "user", Op: "proof"}, {Resource: "user", Op: "change"}, {Resource: "user", Op: "factor"}}
+
+// userActionsOnly are the actions of an administrator: the module's alone (z0.Handler.Only) and judged by the rows for the administrator, so
+// they are no Need of the module: an app with no rows for them has them closed.
+var userActionsOnly = []z0.Need{{Resource: "user", Op: "end_sessions"}, {Resource: "user", Op: "factor_reset"}, {Resource: "user", Op: "disable"}, {Resource: "user", Op: "enable"}}
 
 // asPerson runs fn in one [z0.Do] of the module's handler for the person id (the user the write is for): the module's Only writes pass, and the
 // rows of the application judge the rest as that person's own.
@@ -126,8 +136,8 @@ func wrote(tag pgconn.CommandTag, err error) error {
 
 // Hook keeps what the fields cannot: no restore of a deleted user, an address and its key kept together on every write that sets or changes them,
 // and a create with no second factor and no credential change (Immutable lets a create set any member). The rest is the engine's: the create and
-// the actions are the module's alone (Only), the members of the module change only by those actions (Immutable), disabled_at and external_id only
-// by the application's own SQL (HookSet). An application that wraps this Hook must call it and keep its refusal.
+// the actions are the module's alone (Only), the members of the module change only by those actions (Immutable), external_id only by the
+// application's own SQL (HookSet). An application that wraps this Hook must call it and keep its refusal.
 func (User) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
 		switch req.Op {

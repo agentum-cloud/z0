@@ -176,9 +176,9 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	}
 	m := &Module{pool: pool, cfg: cfg, opt: opt, life: newLifetimes(opt), keys: newKeySettings(opt), thrSet: newThrottleSettings(), acct: newAccountSettings(cfg, opt), prov: newProviderSettings(), reg: newRegistrationSettings(), fetch: newFetcher(), cimdSlots: make(chan struct{}, 8), consent: allowedConsent{}, allowed: z0.Allowed, hash: newHasher(), slots: make(chan struct{}, mailSlots), leftKeys: 30 * time.Second}
 	m.thr = &throttle{m: m}
-	only := userOnly
+	only := slices.Concat(userOnly, userActionsOnly)
 	if m.provider() {
-		only = slices.Concat(userOnly, signingOnly, grantOnly)
+		only = slices.Concat(only, signingOnly, grantOnly)
 	}
 	m.self, m.selfOpt = z0.WithHandler(z0.Handler{Name: moduleName, Needs: m.needs(), Only: only})
 	dummy, err := m.hash.make(ctx, "dummy password never matched")
@@ -244,7 +244,7 @@ func (m *Module) needs() []z0.Need {
 
 // Options are what the application passes to z0.New or z0.Run for the routes (and the settings of the token lifetimes, and the lookup of the owners
 // the deploy declares: an address is its user, made unverified with no password when there is none): z0.WithPublic and z0.WithDocs for the routes that need
-// no token, and z0.WithMiddleware for POST {Prefix}/keys, /password and /email, GET {Prefix}/sessions and DELETE {Prefix}/sessions/{id} and the routes of {Prefix}/mfa, which need one (so they are not in the OpenAPI document, which
+// no token, and z0.WithMiddleware for POST {Prefix}/keys, /password and /email, GET {Prefix}/sessions and DELETE {Prefix}/sessions/{id} the routes of {Prefix}/mfa and the administrator's POST {Prefix}/users/{id}/{action}, which need one (so they are not in the OpenAPI document, which
 // describes public routes only).
 func (m *Module) Options() []z0.Option {
 	return append(m.optionsWithStart(), z0.WithSeed([]byte(sessionSeed))) // the first table of session (session_ask.go); an app's own seed may not name that resource

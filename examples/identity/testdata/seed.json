@@ -492,6 +492,15 @@
             {"field": "$request.handler", "eq": "identity"},
             {"field": "$request.action", "in": ["create", "proof", "change", "factor"]}
           ]}
+        },
+        {
+          "key": "admin-offboards",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.action", "in": ["end_sessions", "factor_reset", "disable", "enable"]},
+            {"field": "$request.kind", "eq": "person"},
+            {"field": "$actor.id", "eq": "00000000-0000-4000-8000-0000000000ad"}
+          ]}
         }
       ]
     }
