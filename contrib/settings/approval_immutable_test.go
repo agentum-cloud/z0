@@ -20,9 +20,9 @@ const allowBoth = `[{"name":"allow-setting","resource":"setting","table":{"hit":
 // 18.27a F5: a Do cannot restore a withdrawn (deleted) SettingApproval, nor change a live one: the resource is Immutable, so the engine
 // refuses it for the module's own writes as no route allows it. A delete still withdraws.
 func TestADoCannotRestoreAWithdrawnSettingApproval(t *testing.T) {
-	newPG(t)
+	db := newPG(t)
 	app, err := z0.New([]z0.Interface{settings.Setting{}, settings.SettingApproval{}},
-		append(settings.Options(), z0.WithSeed([]byte(allowBoth)), z0.WithSettings(maxPage), z0.WithAuth(aud, verifyHI, "https://idp.test"))...)
+		append(settings.Options(), db.opt, z0.WithSeed([]byte(allowBoth)), z0.WithSettings(maxPage), z0.WithAuth(aud, verifyHI, "https://idp.test"))...)
 	if err != nil {
 		t.Fatal(err)
 	}

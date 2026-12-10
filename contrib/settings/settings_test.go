@@ -37,11 +37,10 @@ func testOptions() []z0.Option { return ungovernedOptions() }
 
 var maxPage = &z0.Setting[int]{Key: "shop.api.max_page", Default: 50, Min: 1, Max: 100, Live: true}
 
-func start(t *testing.T) (call func(method, path, body string) (int, string), get func() int) {
+func start(t *testing.T, db pg) (call func(method, path, body string) (int, string), get func() int) {
 	t.Helper()
-	newPG(t)
 	app, err := z0.New([]z0.Interface{settings.Setting{}},
-		append(testOptions(), z0.WithSettings(maxPage), z0.WithAuth(aud, verifyAll, "https://idp.test"), z0.WithPublic(probe, "/probe"))...)
+		append(testOptions(), db.opt, z0.WithSettings(maxPage), z0.WithAuth(aud, verifyAll, "https://idp.test"), z0.WithPublic(probe, "/probe"))...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +74,7 @@ func start(t *testing.T) (call func(method, path, body string) (int, string), ge
 }
 
 func TestSetGetResetAndRefusals(t *testing.T) {
-	call, get := start(t)
+	call, get := start(t, newPG(t))
 	if get() != 50 {
 		t.Fatalf("default: %d", get())
 	}
