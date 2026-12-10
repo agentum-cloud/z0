@@ -221,10 +221,15 @@ func pgStore(t *testing.T, schemas []Interface, opts ...Option) Option {
 	return pgStoreWith(t, nil, schemas, opts...)
 }
 
-// pgNew is New over pgStore of the same options.
+// pgNew is New over pgStore of the same options. The app is closed when the test ends, before its pool: an outbox runner left
+// running would log its failed steps into whatever slog default a later test has set.
 func pgNew(t *testing.T, schemas []Interface, opts ...Option) (*App, error) {
 	t.Helper()
-	return New(schemas, slices.Concat([]Option{pgStore(t, schemas, opts...)}, opts)...) // the store first: a test option reads the pool after it; a fresh slice
+	a, err := New(schemas, slices.Concat([]Option{pgStore(t, schemas, opts...)}, opts)...) // the store first: a test option reads the pool after it; a fresh slice
+	if err == nil {
+		t.Cleanup(a.Close)
+	}
+	return a, err
 }
 
 // pgStoreWith is pgStore over a pool that tune (when not nil) has changed before it opens, for a tracer.
