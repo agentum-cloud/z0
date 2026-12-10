@@ -135,6 +135,9 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 	for name, of := range map[string]string{"decision": "the name of the decision table that refused", "row": "the key of its row that refused, or default"} {
 		schemas["problem"].(obj)["properties"].(obj)[name] = obj{"type": "string", "description": "with the code forbidden or undetermined, when a decision table refused: " + of}
 	}
+	schemas["problem"].(obj)["properties"].(obj)["near"] = obj{"type": "object", "description": "with the code forbidden or undetermined, when a decision table refused and the caller may read what it names: the allow row nearest to letting the request through; failed are JSON Pointers (RFC 6901) into the table of the version, one for each top-level condition of the row that is false or unknown; no value is ever sent",
+		"properties": obj{"row": obj{"type": "string"}, "version_id": obj{"type": "string"}, "failed": obj{"type": "array", "items": obj{"type": "string"}}},
+		"required":   []string{"row", "version_id", "failed"}}
 	schemas["z0_document"] = obj{"type": "object", "description": "a z0 Hypermedia document (docs/hypermedia.md): the members of a record, then _links, _fields and _controls",
 		"properties": obj{"_links": obj{"type": "object"}, "_fields": obj{"type": "array", "items": obj{"type": "object"}}, "_controls": obj{"type": "object"}},
 		"required":   []string{"_links"}}

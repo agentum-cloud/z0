@@ -158,7 +158,13 @@ func (j *Judge) Rules(resource string) model.Rule {
 		case p == nil || p.Closed != "": // no table in force: closed
 			return model.Undecided(model.Deny()), nil
 		}
-		return p.answer(rd, in, req, credentialFrom(ctx), model.WritesAsked(ctx) && req.Op == model.OpPatch)
+		var name nameFn // a question (z0.Allowed, the gate's own asks) and a probe name nothing: the depth of the naming is one
+		if j.core != nil && !model.IsQuestion(ctx) && !model.IsProbe(ctx) {
+			name = func(w *model.Why, holds func(model.Cond) (bool, error)) error {
+				return j.name(ctx, rd, p, in, req, w, holds)
+			}
+		}
+		return p.answerNaming(rd, in, req, credentialFrom(ctx), model.WritesAsked(ctx) && req.Op == model.OpPatch, name)
 	}
 	if j.Around != nil {
 		return j.Around(resource, rule)
@@ -240,6 +246,14 @@ func planOf(cat App, resource string, t DecisionTable, err error) *Plan {
 // core's to refuse, and it asks for the row then (z0.Explain). writes asks for the fields a patch may change beside the verdict: the
 // same Gather of the get that gives the mask gives them, so the rule is judged once.
 func (p *Plan) answer(rd model.Reader, in source, req model.Request, cr Credential, writes bool) (model.Decision, error) {
+	return p.answerNaming(rd, in, req, cr, writes, nil)
+}
+
+// nameFn says what a refusal by the allow rows may tell its caller of the row it came nearest to ([Judge.name]); nil: nothing.
+type nameFn func(w *model.Why, holds func(model.Cond) (bool, error)) error
+
+// answerNaming is answer with name asked of each refusal that [Plan.refuse] makes.
+func (p *Plan) answerNaming(rd model.Reader, in source, req model.Request, cr Credential, writes bool, name nameFn) (model.Decision, error) {
 	as, ds, changed, _, err := p.Gather(req, cr)
 	if err != nil {
 		return model.Deny(), err
@@ -285,7 +299,7 @@ func (p *Plan) answer(rd model.Reader, in source, req model.Request, cr Credenti
 		}
 		if stored {
 			return model.Explain(shown(model.Allow(f)), func(holds func(model.Cond) (bool, error)) (model.Decision, error) {
-				return p.refuse(in, req, cr, holds)
+				return p.refuse(in, req, cr, holds, name)
 			}), nil
 		}
 	}
@@ -293,7 +307,7 @@ func (p *Plan) answer(rd model.Reader, in source, req model.Request, cr Credenti
 	if id != "" {
 		holds = onStored(rd, req.Resource, id)
 	}
-	return p.refuse(in, req, cr, holds)
+	return p.refuse(in, req, cr, holds, name)
 }
 
 // mfaACR is the acr_values a challenge asks for when amr `pwd otp mfa` lifts the refusal (OpenID PAPE multi-factor).
@@ -305,14 +319,27 @@ var stepped = []string{"pwd", "otp", "mfa"}
 // refuse is the refusal of req (the row and the code, [Plan.refusal]), and the re-ask of Z0laws StepUp: a refusal `forbidden` of a token
 // whose amr is not empty (a key's is NULL, a client_credentials token's empty) is asked again of the same table, on the same record,
 // with one fact changed at a time: amr `pwd otp mfa`, then a login of age 0, then both. The first that allows makes the refusal the 401
-// challenge that asks for it; none: the plain 403. The re-ask only reads.
-func (p *Plan) refuse(in source, req model.Request, cr Credential, holds func(model.Cond) (bool, error)) (model.Decision, error) {
-	row, code, undecided, err := p.refusal(req, cr, holds)
+// challenge that asks for it; none: the plain 403. The re-ask only reads. A plain 403 by the allow rows is given to name, which says where
+// the request fell short.
+func (p *Plan) refuse(in source, req model.Request, cr Credential, holds func(model.Cond) (bool, error), name nameFn) (model.Decision, error) {
+	d, err := p.refused(in, req, cr, holds)
+	if w := model.WhyOf(d); err == nil && name != nil && w != nil && w.Nearable && !w.StepUp {
+		err = name(w, holds)
+	}
+	if err != nil {
+		return model.Deny(), err
+	}
+	return d, nil
+}
+
+// refused is the decision of [Plan.refuse] before the row nearest is named.
+func (p *Plan) refused(in source, req model.Request, cr Credential, holds func(model.Cond) (bool, error)) (model.Decision, error) {
+	row, code, undecided, nearable, err := p.refusal(req, cr, holds)
 	if err != nil {
 		return model.Deny(), err
 	}
 	d := in.refuse(row, code)
-	model.WhyOf(d).Undecided = undecided
+	model.WhyOf(d).Undecided, model.WhyOf(d).Nearable = undecided, nearable
 	if code != model.CodeRefused || len(cr.AMR) == 0 {
 		return d, nil
 	}
@@ -470,11 +497,13 @@ func givers(as []match, name string) []match {
 
 // refusal names the row that refused, in the order of the table: a deny row that is true; else one that cannot be judged; else, when no
 // allow row is true, one of them that cannot be judged; else the default. A row on the record is judged by holds (nil: no record).
-// undecided says no row decided: a row could not be judged, or no allow row is true and no deny row is (the default).
-func (p *Plan) refusal(req model.Request, cr Credential, holds func(model.Cond) (bool, error)) (row, code string, undecided bool, err error) {
+// undecided says no row decided: a row could not be judged, or no allow row is true and no deny row is (the default). nearable says no deny
+// row fired or could not be judged, whatever the allow rows said (whether one is true may rest on a field the caller cannot see, and the
+// wire says "default" either way): the answer may name the allow row nearest ([Plan.nearest]).
+func (p *Plan) refusal(req model.Request, cr Credential, holds func(model.Cond) (bool, error)) (row, code string, undecided, nearable bool, err error) {
 	as, ds, _, _, err := p.Gather(req, cr)
 	if err != nil {
-		return "", "", false, err
+		return "", "", false, false, err
 	}
 	judged := func(m match) (model.Tri, error) {
 		if m.row.when == nil {
@@ -492,28 +521,28 @@ func (p *Plan) refusal(req model.Request, cr Credential, holds func(model.Cond) 
 	for _, m := range ds {
 		v, err := judged(m)
 		if err != nil || v == model.TriTrue {
-			return m.row.key, model.CodeRefused, false, err
+			return m.row.key, model.CodeRefused, false, false, err
 		}
 		if v == model.TriUnknown && unknown == "" {
 			unknown = m.row.key
 		}
 	}
 	if unknown != "" {
-		return unknown, model.CodeUndetermined, true, nil
+		return unknown, model.CodeUndetermined, true, false, nil
 	}
 	for _, m := range as {
 		v, err := judged(m)
 		if err != nil || v == model.TriTrue { // an allow row is true: what refuses is the fields it gives, or the new record
-			return rowDefault, model.CodeRefused, false, err
+			return rowDefault, model.CodeRefused, false, true, err
 		}
 		if v == model.TriUnknown && unknown == "" {
 			unknown = m.row.key
 		}
 	}
 	if unknown != "" {
-		return unknown, model.CodeUndetermined, true, nil
+		return unknown, model.CodeUndetermined, true, true, nil
 	}
-	return rowDefault, model.CodeRefused, true, nil
+	return rowDefault, model.CodeRefused, true, true, nil
 }
 
 // untabled are the resources of the app that no table in force rules, sorted: what a start that wires the tables names as closed. It

@@ -37,8 +37,20 @@ and an author read and change their own:
 
 A refusal of a table says why: the 403, over REST, `/batch` and `/mcp`, is the problem with `code` `forbidden` (`undetermined` when the table
 could not be computed), `decision` (the table) and `row` (the row's key), and one line of the log (`z0: refused`) names them with the request
-id and `version_id`, which the client never sees. They are public text, never a value of a record or of an input, so name a deny row for what the caller must do
+id and `version_id`, which the client sees only in `near` (below). They are public text, never a value of a record or of an input, so name a deny row for what the caller must do
 (`needs-two-approvals`). A write to a record the actor cannot get is 404 and a visitor 401, whatever the row says.
+
+When no deny row fired (or could not be judged), the 403 also carries `near`, whether or not an allow row is true on the record: `row` is the allow row of this request with the fewest told top-level conditions
+that are false or unknown (table order breaks a tie), `version_id` the version of the table, and `failed` the JSON Pointers into its `table`, one for each such
+condition (`/rows/2/when/all/1`; an `any` group counts as one), so the caller reads the condition in the version and repairs the request. One rule says what is
+told: **a condition is told only if the caller could compute its truth by reads it may already make**, and `near` (whether it is there, its `row`, its `failed`) is
+a function of told conditions only, that is, of nothing but what the 403 says without it (`code`, `decision`, `row`, step-up) and the told facts, the decision whether to name included. The caller must be able to get the version (else there is no `near`). A condition that reads a field of the record the
+caller's get does not show (directly, or through `$old`, or `$new` on an update or a patch), or another resource whose list is not unfiltered for the caller (`all`,
+no field hidden), or `$request.writers`, is not told: it is not judged, counted or named, whatever its value. A row of the request is a candidate unless a
+condition on the request alone (the action, the actor, the token) rules it out, or it lists fields and the write changes another. No value is ever sent, no
+count, price or bound. `near` is computed only for a caller who may be told, with up to two reads of the record for each told condition that reads data, and
+there is no cap; never for the probe of a control in a hypermedia document. A deny row that fired, a step-up 401 and a visitor's 401 carry no `near`; on
+`/batch` and `/mcp` it is at the top level of the problem, as `row` is.
 
 A schema that still declares `Policy()`, `ReadGuard()` or `Public()` does not start: the error names the resource and says to write a
 permission table. A table is the one judge, and nothing in Go ranks above it.
