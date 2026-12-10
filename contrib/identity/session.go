@@ -474,12 +474,7 @@ func (m *Module) endLeftKeys(ctx context.Context, userID string) {
 	if m.provider() {
 		tables = append(tables, [3]string{"oauth_grants", "oauth_grant", `actor = $1 AND revoked_at IS NULL`})
 	}
-	count := `SELECT (SELECT count(*) FROM api_keys WHERE actor = $1 AND deleted_at IS NULL)`
-	if m.provider() {
-		count += ` + (SELECT count(*) FROM oauth_grants WHERE actor = $1 AND revoked_at IS NULL AND deleted_at IS NULL)`
-	}
-	var live int64
-	if err := m.pool.QueryRow(ctx, count, userID).Scan(&live); err == nil && live == 0 {
+	if live, err := m.liveKeys(ctx, userID); err == nil && live == 0 {
 		return
 	}
 	deadline := m.leftKeys
@@ -497,13 +492,23 @@ func (m *Module) endLeftKeys(ctx context.Context, userID string) {
 	if err == nil {
 		return
 	}
-	var left int64 // counted on a context of its own: the deadline may be what failed
-	cctx, stop := context.WithTimeout(ctx, 5*time.Second)
+	cctx, stop := context.WithTimeout(ctx, 5*time.Second) // counted on a context of its own: the deadline may be what failed
 	defer stop()
-	if e := m.pool.QueryRow(cctx, count, userID).Scan(&left); e != nil {
+	left, e := m.liveKeys(cctx, userID)
+	if e != nil {
 		left = -1
 	}
 	slog.Error("identity: keys of a user whose credentials changed are not deleted yet: they do not authenticate and the next Prune deletes them", "user", userID, "left", left, "error", err)
+}
+
+// liveKeys counts the live keys of a user and, for a provider, the live grants: two plain SELECTs, so z0vet sees each statement.
+func (m *Module) liveKeys(ctx context.Context, userID string) (n int64, err error) {
+	if m.provider() {
+		err = m.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM api_keys WHERE actor = $1 AND deleted_at IS NULL) + (SELECT count(*) FROM oauth_grants WHERE actor = $1 AND revoked_at IS NULL AND deleted_at IS NULL)`, userID).Scan(&n)
+		return n, err
+	}
+	err = m.pool.QueryRow(ctx, `SELECT count(*) FROM api_keys WHERE actor = $1 AND deleted_at IS NULL`, userID).Scan(&n)
+	return n, err
 }
 
 // revokeOthers revokes the access and refresh tokens of a user's other sessions and keeps the keys and the caller's family (familyID): a password
