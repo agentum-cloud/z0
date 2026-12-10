@@ -376,7 +376,7 @@ func TestSeedFile(t *testing.T) {
 	a.url = a.start("ann")
 	a.url = a.startSeeded(file, "ann")
 	a.want(403, "POST", "/refunds", `{"amount":1}`) // the app had decisions already: the file is not read
-	if _, err := db.Exec(context.Background(), `TRUNCATE decisions, decision_versions CASCADE`); err != nil {
+	if _, err := db.Exec(context.Background(), `TRUNCATE decisions, decision_versions, z0_owner CASCADE`); err != nil {
 		t.Fatal(err)
 	}
 	a.url = a.startSeeded(file, "ann")

@@ -158,7 +158,7 @@ first, copy the data, then remove the old one.
 | `migrate lint` | analyzes the migrations |
 | `migrate check` | fails when the migrations do not reach the declarations |
 | `migrate hash` | writes `atlas.sum` for the migration files, after you added one by hand |
-| `init --owner OWNER` | puts the first decision tables in force for the owner (an email address or an id); refused when one is in force |
+| `init --owner OWNER` | declares the owner (an email address or an id) as the start does, once per owner set: their decision tables go in force; a set already declared writes nothing |
 
 To work on z0, start the test databases with `docker compose up -d` (PostgreSQL 18 on 127.0.0.1:5464 and PgBouncer in
 transaction mode on 127.0.0.1:6432, user and password z0, see `compose.yaml`), then run `bin/check`. Set `Z0_TEST_PG` or

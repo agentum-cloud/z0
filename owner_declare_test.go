@@ -5,6 +5,7 @@ package z0
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -193,31 +194,74 @@ func TestTheForceCommandsAreGone(t *testing.T) {
 	}
 }
 
-// D4: a declaration that acts retires every pending approval: ann's approval of a draft is withdrawn when bob's set is declared, so it
-// never counts after it.
+// D4: a declaration that acts retires every pending approval. Cat's draft of alpha's table needs two approvals by others than its creator
+// (a table in force for decision_version, put there by bob). Ann approves it under the first set; the set of bob, cat and dan is declared,
+// which withdraws ann's approval; bob's approval is then the only one, so the draft does not activate, and dan's makes two.
 func TestADeclarationRetiresPendingApprovals(t *testing.T) {
 	t.Parallel()
 	u := initDB(t)
-	a := mustStart(t, u, "ann")
+	as := func(a *App, who string, fn func(Tx) error) error {
+		return Do(a.Context(t.Context()), As(Principal{Actor: who, Kind: KindPerson}), fn)
+	}
+	a := mustStart(t, u, "ann,cat,dan")
 	alpha := oneText(t, u, `SELECT id::text FROM decisions WHERE resource = 'alpha'`)
-	ann := As(Principal{Actor: "ann", Kind: KindPerson})
-	if err := Do(a.Context(t.Context()), ann, func(tx Tx) error {
+	var draft string
+	var draftVersion any
+	if err := as(a, "cat", func(tx Tx) error {
 		v, err := tx.Create("decision_version", map[string]any{"decision_id": alpha, "table": tableOf("[" + allowRow + "]")})
-		if err != nil {
-			return err
-		}
-		_, err = tx.Create("decision_approval", map[string]any{"decision_version_id": v["id"], "record_version": v["version"]})
+		draft, draftVersion = v["id"].(string), v["version"]
 		return err
 	}); err != nil {
+		t.Fatal(err)
+	}
+	approve := func(a *App, who string) error {
+		return as(a, who, func(tx Tx) error {
+			_, err := tx.Create("decision_approval", map[string]any{"decision_version_id": draft, "record_version": draftVersion})
+			return err
+		})
+	}
+	if err := approve(a, "ann"); err != nil {
 		t.Fatal(err)
 	}
 	a.Close()
 	if n := countOf(t, u, `SELECT count(*) FROM decision_approvals WHERE deleted_at IS NULL`); n != 1 {
 		t.Fatalf("live approvals before: %d", n)
 	}
-	mustStart(t, u, "bob").Close()
+	a = mustStart(t, u, "bob,cat,dan")
 	if n := countOf(t, u, `SELECT count(*) FROM decision_approvals WHERE deleted_at IS NULL`); n != 0 {
-		t.Errorf("live approvals after bob's declaration: %d, want 0", n)
+		t.Errorf("live approvals after the declaration of bob: %d, want 0", n)
+	}
+	// the table in force for decision_version now: an activation needs two approvals of the version by others than its creator
+	needsTwo := tableOf(`[{"key":"needs-two","when":{"all":[{"field":"$request.action","eq":"activate"},{"field":"$input.others","lt":2}]},"then":{"effect":"deny"}},` +
+		`{"key":"owners","when":{"field":"$actor.id","in":["bob","cat","dan"]},"then":{"effect":"allow"}}]`)
+	needsTwo["inputs"] = json.RawMessage(`[{"name":"others","value":{"count":{"resource":"decision_approval","where":{"all":[` +
+		`{"field":"decision_version_id","eq":{"ref":"$record.id"}},{"field":"record_version","eq":{"ref":"$old.version"}},{"field":"created_by","ne":{"ref":"$record.created_by"}}]}}}}]`)
+	rule := oneText(t, u, `SELECT id::text FROM decisions WHERE resource = 'decision_version'`)
+	var tableVersion string
+	if err := as(a, "bob", func(tx Tx) error {
+		v, err := tx.Create("decision_version", map[string]any{"decision_id": rule, "table": needsTwo})
+		tableVersion, _ = v["id"].(string)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := as(a, "bob", func(tx Tx) error { _, err := tx.Action("decision_version", tableVersion, "activate", nil); return err }); err != nil {
+		t.Fatal(err)
+	}
+	activate := func() error {
+		return as(a, "bob", func(tx Tx) error { _, err := tx.Action("decision_version", draft, "activate", nil); return err })
+	}
+	if err := approve(a, "bob"); err != nil {
+		t.Fatal(err)
+	}
+	if err := activate(); err == nil {
+		t.Fatal("bob's approval alone activated the draft: ann's approval of before the declaration still counted")
+	}
+	if err := approve(a, "dan"); err != nil {
+		t.Fatal(err)
+	}
+	if err := activate(); err != nil {
+		t.Errorf("two approvals of the new owners did not activate the draft: %v", err)
 	}
 }
 

@@ -270,7 +270,7 @@ var commands = []struct{ use, does string }{
 	{"migrate lint", "analyze the migrations"},
 	{"migrate check", "fail when the migrations do not reach the declarations"},
 	{"migrate hash", "write atlas.sum for the migration files, after one was added by hand"},
-	{"init --owner OWNER", "put the first decision tables in force for the owner, an email address or an id, audited; refused when one is in force"},
+	{"init --owner OWNER", "declare the owner (an email address or an id) as the start does, once per owner set: their decision tables go in force; a set already declared writes nothing"},
 }
 
 // words are the words that name the command of a table row, without its arguments (NAME) and the brackets of the default.

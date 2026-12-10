@@ -71,7 +71,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	var postLogout stringList
 	fs.Var(&postLogout, "post-logout-redirect", "a post logout redirect address of the client (repeat for more)")
 	jwksAge := fs.Duration("jwks-max-age", 10*time.Minute, "add-next: how long the new key is published before rotate may use it. Default: identity.keys.jwks_max_age as the table settings stores it, else 10m; give the application's own value when its code sets another. 0s is for a conformance run only: it clears the horizon of the signing keys and needs --reason")
-	reason := fs.String("reason", "", "why the horizon is cleared (key add-next with --jwks-max-age 0s) or PKCE is turned off (client add or set with --no-pkce): written to z0_operator_log")
+	reason := fs.String("reason", "", "why the horizon is cleared (key add-next with --jwks-max-age 0s) or PKCE is turned off (client add or set with --no-pkce): required, and kept until 2d-2 (the operator log is gone, so it is not recorded)")
 	name := fs.String("name", "", "the name of the client")
 	scope := fs.String("scope", "", "the scopes of the client, separated by spaces")
 	ceiling := fs.String("ceiling", "", "the kind ceiling of the client: person, agent or service")
