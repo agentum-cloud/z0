@@ -92,7 +92,7 @@ func servedWith(m *Module, opts ...z0.Option) http.Handler {
 
 // moduleRow is the row the app writes for the module's own delete of a grant (docs/identity.md "The rows the module needs"): the start of a
 // provider's app refuses to run without one.
-const moduleRow = `{"key":"module-ends-grants","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"},{"field":"$request.kind","eq":"unknown"}]},"then":{"effect":"allow"}}`
+const moduleRow = `{"key":"module-ends-grants","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"},{"field":"$request.kind","eq":"unknown"},{"field":"$actor.present","eq":false},{"field":"$request.anonymous","eq":false}]},"then":{"effect":"allow"}}`
 
 // moduleKeysActions are the actions the module makes on signing_key: the add of the next key, the rotate, the retire the rotate queues and the rewrap.
 const moduleKeysActions = `"create","rotate","retire","rewrap"`
@@ -114,12 +114,12 @@ const moduleKeyRow = `{"key":"module-ends-keys","when":{"all":[{"field":"$reques
 
 // moduleWritesUser is the row the app writes for the module's writes of a user (a sign-up, CreateUser, AddUser, and the actions proof, change and
 // factor, the operator's reset of a second factor among them): they are the module's alone (z0.Handler.Only), so the row names its handler.
-// moduleCreatesUser admits the create alone. operatorWritesClients is the row for the operator's (the principal of the command line: a person
-// named cli) create and patch of a client.
+// moduleCreatesUser admits the create alone. operatorWritesClients is the row for the admin's (a person, adminActor)
+// create and patch of a client.
 const (
 	moduleWritesUser      = `{"key":"identity-writes-user","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","in":["create","proof","change","factor"]}]},"then":{"effect":"allow"}}`
 	moduleCreatesUser     = `{"key":"module-creates-user","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
-	operatorWritesClients = `{"key":"operator-writes-clients","when":{"all":[{"field":"$request.action","in":["create","patch"]},{"field":"$request.kind","eq":"person"},{"field":"$actor.id","eq":"cli"}]},"then":{"effect":"allow"}}`
+	operatorWritesClients = `{"key":"admin-writes-clients","when":{"all":[{"field":"$request.action","in":["create","patch"]},{"field":"$request.kind","eq":"person"},{"field":"$actor.id","eq":"00000000-0000-4000-8000-0000000000ad"}]},"then":{"effect":"allow"}}`
 )
 
 // keyEntry is the seed entries of the table of api_key with the rows given, and of the table of user with the row of the module.

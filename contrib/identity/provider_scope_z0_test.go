@@ -14,6 +14,28 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+// A login is unchecked only while its stored list is the module's whole list (ScopeCheck.lean models the login as the whole list): a login row whose
+// list was narrowed (no path of the module does it; the rule does not rest on that) keeps its scopes and z0 holds it to them.
+func TestANarrowedLoginIsHeldToItsScopes(t *testing.T) {
+	t.Parallel()
+	r := newTokRig(t)
+	_, tk := r.user(t, "narrow@example.com")
+	login := s(tk, "access_token")
+	if c, b, _ := r.do(t, "POST", "/notes", login, `{"name":"whole"}`); c != 201 {
+		t.Fatalf("the login with the whole list creates: %d %v", c, b)
+	}
+	r.exec(t, `UPDATE identity.token SET scopes = ARRAY['notes:read'] WHERE kind = 'access' AND client_id IS NULL`)
+	if c, b, _ := r.do(t, "POST", "/notes", login, `{"name":"narrow"}`); c != 403 || b["code"] != "insufficient_scope" || b["scope"] != "notes:create" {
+		t.Errorf("a login narrowed to notes:read creates: %d %v", c, b)
+	}
+	if c, b, _ := r.do(t, "GET", "/notes", login, ""); c != 200 {
+		t.Errorf("a login narrowed to notes:read reads: %d %v", c, b)
+	}
+	if n := r.count(t, `SELECT count(*) FROM notes WHERE name = 'narrow'`); n != 0 {
+		t.Errorf("a refused create wrote %d notes", n)
+	}
+}
+
 // A token issued to an OAuth client is held by z0 to its scopes (Principal.CheckScopes), through the REST routes and through /mcp; a login's
 // token is not (its scopes are all the module has and the app's rules read them). The Rule of "open" notes allows anyone, so only z0's own
 // check can refuse. Spec rows: MCP index:424 (scopes are enforced), ASVS V10.3.2.

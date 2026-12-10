@@ -46,11 +46,14 @@ func newLeaving(t *testing.T) *leaving {
 }
 
 // newLeavingOn is newLeaving with the app's own options (its tables).
-func newLeavingOn(t *testing.T, opts []z0.Option) *leaving {
+func newLeavingOn(t *testing.T, opts []z0.Option) *leaving { return newLeavingMail(t, nil, opts) }
+
+// newLeavingMail is newLeavingOn with a Sender.
+func newLeavingMail(t *testing.T, send identity.Sender, opts []z0.Option) *leaving {
 	t.Helper()
 	kek := make([]byte, 32)
 	_, _ = rand.Read(kek)
-	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, opts, identity.WithKeyEncryptionKey(kek))
+	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, send, opts, identity.WithKeyEncryptionKey(kek))
 	l := &leaving{r: r}
 	var tk map[string]any
 	l.ann, tk = r.user(t, "ann@example.com")

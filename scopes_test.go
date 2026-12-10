@@ -112,13 +112,13 @@ func TestTheScopeNamesComeFromTheSchema(t *testing.T) {
 	}
 }
 
-// TestTheScopeCheckIsPerToken: a token whose Principal.CheckScopes is false is not checked, one whose CheckScopes is true is. A request
-// with no principal is never checked.
+// TestTheScopeCheckIsPerToken: a token whose Principal.CheckScopes is false and that holds no name of the catalogue is not checked, one whose
+// CheckScopes is true is (scopes_auto_test.go: one that holds a name of the catalogue is too). A request with no principal is never checked.
 func TestTheScopeCheckIsPerToken(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		f := newScoped(t, mk, []Interface{Purchase{}})
-		if c, _, b := f.call("n-u|purchases:read", "POST", "/purchases", `{}`); c != 201 {
-			t.Errorf("a reader creates when its token is not checked: %d %s", c, b)
+		if c, _, b := f.call("n-u|openid profile", "POST", "/purchases", `{}`); c != 201 {
+			t.Errorf("a token with no name of the catalogue creates when its Principal does not ask to be checked: %d %s", c, b)
 		}
 		c, h, b := f.call("u|purchases:read", "POST", "/purchases", `{}`)
 		wantScope(t, "a token that asks to be checked", c, h, b, "purchases:create")

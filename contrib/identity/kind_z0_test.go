@@ -19,7 +19,7 @@ func mintBodyOf(kind string) string {
 	if kind != "-" {
 		k = `"kind":"` + kind + `",`
 	}
-	return `{"name":"k",` + k + `"scopes":["notes:read","notes:write"],"audience":["` + resource + `"]}`
+	return `{"name":"k",` + k + `"scopes":["notes:read","notes:write","notes:create"],"audience":["` + resource + `"]}`
 }
 
 // The kind of a token, end to end on PostgreSQL: a login is a person; a key is the agent or the service its minter said, an agent key
@@ -150,7 +150,7 @@ func TestNewNeedsTheNewestMigration(t *testing.T) {
 	pool := identity.NewDB(t, nil)
 	previousRelease(t, pool)
 	_, err := identity.New(context.Background(), pool, identity.Config{Prefix: "/auth", Resource: resource})
-	if err == nil || !strings.Contains(err.Error(), "20261218000004_identity_mfa_challenge.sql") {
+	if err == nil || !strings.Contains(err.Error(), "20261230000000_identity_mfa_failed_at.sql") {
 		t.Fatalf("New: %v", err)
 	}
 	// the second factor's files alone missing, or its validate, or the acr column: refused too
@@ -159,8 +159,23 @@ func TestNewNeedsTheNewestMigration(t *testing.T) {
 		if _, err := pool.Exec(context.Background(), q); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := identity.New(context.Background(), pool, identity.Config{Prefix: "/auth", Resource: resource}); err == nil || !strings.Contains(err.Error(), "identity_mfa_challenge.sql") {
+		if _, err := identity.New(context.Background(), pool, identity.Config{Prefix: "/auth", Resource: resource}); err == nil || !strings.Contains(err.Error(), "identity_mfa_failed_at.sql") {
 			t.Fatalf("New after %s: %v", q, err)
+		}
+	}
+}
+
+// A provider whose database lacks the consent columns of oauth_grants is refused at New, with the file to apply, not at the first consent.
+func TestNewNeedsTheGrantConsentColumns(t *testing.T) {
+	t.Parallel()
+	for _, col := range []string{"consent_amr", "consent_auth_time"} {
+		pool := identity.NewDB(t, nil)
+		if _, err := pool.Exec(context.Background(), `ALTER TABLE oauth_grants DROP COLUMN `+col); err != nil {
+			t.Fatal(err)
+		}
+		_, err := identity.New(context.Background(), pool, identity.Config{Prefix: "/auth", Resource: resource, Issuer: "http://localhost"}, identity.WithKeyEncryptionKey(make([]byte, 32)))
+		if err == nil || !strings.Contains(err.Error(), "20261229000000_identity_grant_consent_login.sql") {
+			t.Errorf("New without %s: %v", col, err)
 		}
 	}
 }

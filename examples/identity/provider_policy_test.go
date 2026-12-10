@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -36,6 +37,8 @@ const (
 	annMail     = "ann@example.com"
 	bobMail     = "bob@example.com"
 	userSecret  = "correct horse battery"
+	// userHash is the argon2id hash of userSecret (the module's parameters), so a test makes a user with a password without a sign-up.
+	userHash = "$argon2id$v=19$m=19456,t=2,p=1$lIr7li3o1NSjFaFh/3gIjQ$vd7Og4qayqw+Y4leCBO6lTUnIHkJgPLDr4pEZoXgXxo"
 )
 
 // kindField is the hidden field of the consent page that names the kind it shows; the form posts it back.
@@ -165,11 +168,46 @@ func newRig(t *testing.T, edit func(tables []any) []any) *rig {
 	t.Cleanup(app.Close)
 	r := &rig{t: t, pool: pool, h: app}
 	for _, mail := range []string{annMail, bobMail} {
-		if _, err := identity.AddUser(ctx, pool, mail, userSecret); err != nil {
+		a, err := m.CreateUser(app.Context(ctx), mail, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO identity.password (user_id, hash, changed_at) VALUES ($1, $2, now())`, a.ID, userHash); err != nil {
 			t.Fatal(err)
 		}
 	}
 	return r
+}
+
+// No row of the seed grants rights to an actor name: a person whose actor is the string cli (an outside subject, anyone) patches no client of
+// another person (the one row for it is admin-writes-clients); the admin the seed names does. (A create is open to any person by `register`.)
+func TestAPersonNamedCliPatchesNoClient(t *testing.T) {
+	r := newRig(t, nil)
+	app := r.h.(*z0.App)
+	as := func(actor string, fn func(tx z0.Tx) error) error {
+		return z0.Do(app.Context(context.Background()), z0.As(z0.Principal{Actor: actor, Kind: z0.KindPerson}), fn)
+	}
+	err := as("someone", func(tx z0.Tx) error {
+		_, e := tx.Create("oauth_client", map[string]any{"name": "c", "redirect_uris": []any{appCallback}, "allowed_scopes": "notes:read", "kind_ceiling": "agent", "token_endpoint_auth_method": "none", "pkce_required": true, "trusted": false})
+		return e
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var id string
+	if err := r.pool.QueryRow(context.Background(), `SELECT id::text FROM oauth_clients LIMIT 1`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	patch := func(tx z0.Tx) error {
+		_, e := tx.Patch("oauth_client", id, map[string]any{"name": "renamed"})
+		return e
+	}
+	if err := as("cli", patch); !errors.Is(err, z0.ErrNotFound) && !errors.Is(err, z0.ErrForbidden) {
+		t.Errorf("a person named cli patches a client of another: %v, want a refusal", err)
+	}
+	if err := as("00000000-0000-4000-8000-0000000000ad", patch); err != nil {
+		t.Errorf("the admin of the seed patches a client: %v", err)
+	}
 }
 
 func (r *rig) serve(req *http.Request) *httptest.ResponseRecorder {
@@ -298,12 +336,16 @@ func (b *browser) redeem(clientID, code, verifier string) (int, map[string]any) 
 	return w.Code, out
 }
 
-// operatorClient registers a client as the operator does (the CLI's code): the API may not set a person ceiling or trusted.
+// operatorClient makes a static client by SQL, as an app's deploy would (the API may not set a person ceiling or trusted).
 func (r *rig) operatorClient(name, ceiling string, trusted bool) string {
 	r.t.Helper()
-	id, _, err := identity.AddClient(context.Background(), r.pool, identity.ClientSpec{Name: name, RedirectURIs: []string{appCallback},
-		Scopes: []string{"notes:read", "notes:write"}, Ceiling: ceiling, Trusted: trusted})
-	if err != nil {
+	var b [12]byte
+	_, _ = rand.Read(b[:])
+	id := hex.EncodeToString(b[:])
+	if _, err := r.pool.Exec(context.Background(), `INSERT INTO oauth_clients (id, version, created_at, updated_at, created_by, created_kind, client_id, name, redirect_uris, post_logout_redirect_uris,
+		allowed_scopes, kind_ceiling, token_endpoint_auth_method, pkce_required, trusted, source)
+		VALUES (gen_random_uuid(), 1, now(), now(), 'cli', 'person', $1, $2, jsonb_build_array($3::text), '[]', 'notes:read notes:write', $4, 'none', true, $5, 'static')`,
+		id, name, appCallback, ceiling, trusted); err != nil {
 		r.t.Fatal(err)
 	}
 	return id
@@ -365,12 +407,12 @@ func TestClientRegistrationIsJudgedByTheClientsRowsLikeAnyRequest(t *testing.T) 
 	if err := r.pool.QueryRow(context.Background(), `SELECT owner FROM oauth_clients WHERE client_id = $1`, id).Scan(&owner); err != nil || owner == "" {
 		t.Errorf("the client records its owner: %q %v", owner, err)
 	}
-	if st, out, _ := r.apiClient(ann, "Elevated", "person"); st < 400 || !strings.Contains(out, "operator_only") {
-		t.Errorf("a person ceiling is the operator's: %d %s", st, out)
+	if st, out, _ := r.apiClient(ann, "Elevated", "person"); st != 403 {
+		t.Errorf("a person ceiling is refused by the rows: %d %s", st, out)
 	}
 	st, out = r.api(ann, "POST", "/oauth_clients", fmt.Sprintf(`{"name":"Trusted","redirect_uris":[%q],"allowed_scopes":"notes:read","kind_ceiling":"agent","trusted":true}`, appCallback))
-	if st < 400 || !strings.Contains(out, "operator_only") {
-		t.Errorf("trusted is the operator's: %d %s", st, out)
+	if st != 403 {
+		t.Errorf("trusted is refused by the rows: %d %s", st, out)
 	}
 	if n := r.count(`SELECT count(*) FROM oauth_clients WHERE name IN ('Elevated', 'Trusted')`); n != 0 {
 		t.Errorf("a refused registration left %d rows", n)

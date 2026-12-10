@@ -5,15 +5,11 @@ package identity
 
 import (
 	"context"
-	"encoding/hex"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
-
-	"github.com/agentum-cloud/z0"
 )
 
 // The consent page is skipped by nobody whose identity the provider cannot know: a public client on a loopback or a private-use address is
@@ -245,37 +241,8 @@ func TestRedirectAddressesOfNativeApps_Spec_RFC8252_7_OAuth2_1_2_3(t *testing.T)
 	}
 }
 
-// A secret is never a registrant's choice: the API makes public clients, a confidential client is the operator's (z0identity client add --confidential).
-func TestAClientSecretIsNeverChosenByARegistrant_Spec_RFC6749_2_3_1_10_10(t *testing.T) {
-	t.Parallel()
-	hook := OAuthClient{}.Hook()
-	run := func(op z0.Op, old map[string]any, secret any, method string) error {
-		rec := map[string]any{"name": "n", "redirect_uris": []any{cb}, "token_endpoint_auth_method": method, "secret": secret, "kind_ceiling": "agent", "trusted": false, "pkce_required": true}
-		return hook(context.Background(), z0.Request{Op: op, Kind: z0.KindPerson, Actor: "u", Old: old}, rec)
-	}
-	digest := secretDigestP + hex.EncodeToString(digestOf("a"))
-	for name, secret := range map[string]string{"short": "s", "long": strings.Repeat("s", 64), "a digest of a chosen value": digest} {
-		var fe z0.FieldError
-		if err := run(z0.OpCreate, nil, secret, authBasic); !errors.As(err, &fe) || fe.Code != "operator_only" {
-			t.Errorf("%s: %v", name, err)
-		}
-	}
-	var fe z0.FieldError
-	if err := run(z0.OpCreate, nil, nil, authBasic); !errors.As(err, &fe) || fe.Field != "/token_endpoint_auth_method" {
-		t.Errorf("a confidential client through the API: %v", err)
-	}
-	if err := run(z0.OpCreate, nil, nil, authNone); err != nil {
-		t.Errorf("a public client: %v", err)
-	}
-	// a client the operator made keeps its secret and its method through a change of something else, and neither can be replaced through the API
-	old := map[string]any{"secret": digest, "token_endpoint_auth_method": authBasic, "kind_ceiling": "agent", "trusted": false, "pkce_required": true, "client_id": nil, "owner": nil}
-	if err := run(z0.OpUpdate, old, digest, authBasic); err != nil {
-		t.Errorf("an unchanged secret: %v", err)
-	}
-	if err := run(z0.OpUpdate, old, strings.Repeat("x", 40), authBasic); !errors.As(err, &fe) || fe.Code != "operator_only" {
-		t.Errorf("a replaced secret: %v", err)
-	}
-}
+// (A secret is never a registrant's choice: the rows leave secret out of the `fields` of a patch and the module alone writes one; see
+// TestARegistrantIsRefusedEachWideningFieldUnderTheShippedRows, RFC 6749 2.3.1 and 10.10.)
 
 // RFC 6749 5.1: a successful answer of /token is JSON with access_token, token_type, expires_in, and the headers Cache-Control no-store and
 // Pragma no-cache, for the code grant and the refresh grant alike.

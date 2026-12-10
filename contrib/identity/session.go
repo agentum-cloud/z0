@@ -43,15 +43,19 @@ type pair struct {
 	scopes          []string
 }
 
-const (
+// The two issuing statements insert only for a user who can act (canActSQL): the answer with no row is errCannotAct (see issued).
+var (
 	insAccess = `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind, via, client_id, grant_id)
-		VALUES ($1, gen_random_uuid(), 'access', $2, $3, $4, $5, COALESCE($6::timestamptz, now()), $7, now() + $8::float8 * interval '1 second',
-		  $9, NULLIF($10::text, ''), NULLIF($11::text, ''), NULLIF($12::text, '')::uuid)`
+		SELECT $1, gen_random_uuid(), 'access', $2, $3, $4, $5, COALESCE($6::timestamptz, now()), $7, now() + $8::float8 * interval '1 second',
+		  $9, NULLIF($10::text, ''), NULLIF($11::text, ''), NULLIF($12::text, '')::uuid WHERE ` + canActSQL("$3")
 	// The refresh token ends at the idle limit, or, at the latest, absolute after the login (auth_time is copied by every refresh).
 	insRefresh = `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind, via, client_id, grant_id)
-		VALUES ($1, gen_random_uuid(), 'refresh', $2, $3, $4, $5, COALESCE($6::timestamptz, now()), $7,
+		SELECT $1, gen_random_uuid(), 'refresh', $2, $3, $4, $5, COALESCE($6::timestamptz, now()), $7,
 		  LEAST(now() + $8::float8 * interval '1 second', COALESCE($6::timestamptz, now()) + $9::float8 * interval '1 second'),
-		  $10, NULLIF($11::text, ''), NULLIF($12::text, ''), NULLIF($13::text, '')::uuid)`
+		  $10, NULLIF($11::text, ''), NULLIF($12::text, ''), NULLIF($13::text, '')::uuid WHERE ` + canActSQL("$3")
+)
+
+const (
 	// The rotation: ONE statement, so that of two that read the same token one writes. It also needs the family alive and the user active.
 	rotateSQL = `UPDATE identity.token t SET used_at = now()
 		WHERE t.digest = $1 AND t.kind = 'refresh' AND t.used_at IS NULL AND t.revoked_at IS NULL AND t.expires_at > now()
@@ -84,7 +88,7 @@ func (m *Module) insertPair(ctx context.Context, tx pgx.Tx, g grant, aud []strin
 	if g.narrowed != nil {
 		accScopes = g.narrowed
 	}
-	if _, err := tx.Exec(ctx, insAccess, accD, g.family, g.actor, accScopes, aud, g.authTime, g.amr, ttl.Seconds(), g.kind, g.via, g.client, g.grantID); err != nil {
+	if err := wrote(tx.Exec(ctx, insAccess, accD, g.family, g.actor, accScopes, aud, g.authTime, g.amr, ttl.Seconds(), g.kind, g.via, g.client, g.grantID)); err != nil {
 		return pair{}, err
 	}
 	// A client's token comes with a refresh token only when the grant holds offline_access (RFC 9700 4.14.2, OIDC Core 11); a login's always does.
@@ -93,8 +97,8 @@ func (m *Module) insertPair(ctx context.Context, tx pgx.Tx, g grant, aud []strin
 	}
 	ref, refD := newToken(prefixRefresh)
 	idle, abs := m.capped(ctx, m.refreshIdle(ctx), g.public, m.life.publicIdle), m.capped(ctx, m.refreshAbsolute(ctx), g.public, m.life.publicAbsolute)
-	if _, err := tx.Exec(ctx, insRefresh, refD, g.family, g.actor, g.scopes, g.aud, g.authTime, g.amr, idle.Seconds(), abs.Seconds(),
-		g.kind, g.via, g.client, g.grantID); err != nil {
+	if err := wrote(tx.Exec(ctx, insRefresh, refD, g.family, g.actor, g.scopes, g.aud, g.authTime, g.amr, idle.Seconds(), abs.Seconds(),
+		g.kind, g.via, g.client, g.grantID)); err != nil {
 		return pair{}, err
 	}
 	return pair{acc, ref, ttl, accScopes}, nil
@@ -420,10 +424,11 @@ func (m *Module) revokeKey(ctx context.Context, token, clientID string) (ended b
 // keysPerDo is how many keys one Do of the module ends: z0 caps the writes of a Do (a thousand, the writes of the Hooks included).
 const keysPerDo = 500
 
-// endKeys deletes, as the module (tx: the Hook, the app's row, one outbox row each), the live keys that cond picks (a condition on api_keys with
-// the args as $1...), at most keysPerDo, and says whether more were left. The first refusal of a row is the error and nothing is deleted.
-func endKeys(tx z0.Tx, cond string, args ...any) (n int64, more bool, err error) {
-	rows, err := tx.SQL().Query(tx.Context(), `SELECT id::text FROM api_keys WHERE deleted_at IS NULL AND `+cond+` ORDER BY id LIMIT `+strconv.Itoa(keysPerDo+1), args...)
+// endLiveRows deletes, as the module (tx: the Hook, the app's row, one outbox row each), the live rows of table (api_keys of the resource api_key, or
+// oauth_grants of oauth_grant) that cond picks (a condition on it with the args as $1...), at most keysPerDo, and says whether more were left. The
+// first refusal of a row is the error and nothing is deleted.
+func endLiveRows(tx z0.Tx, table, resource, cond string, args ...any) (n int64, more bool, err error) {
+	rows, err := tx.SQL().Query(tx.Context(), `SELECT id::text FROM `+table+` WHERE deleted_at IS NULL AND `+cond+` ORDER BY id LIMIT `+strconv.Itoa(keysPerDo+1), args...)
 	if err != nil {
 		return 0, false, err
 	}
@@ -435,11 +440,16 @@ func endKeys(tx z0.Tx, cond string, args ...any) (n int64, more bool, err error)
 		ids = ids[:keysPerDo]
 	}
 	for _, id := range ids {
-		if _, err := tx.Delete("api_key", id); err != nil {
+		if _, err := tx.Delete(resource, id); err != nil {
 			return 0, false, err
 		}
 	}
 	return int64(len(ids)), more, nil
+}
+
+// endKeys is endLiveRows on the keys that cond picks.
+func endKeys(tx z0.Tx, cond string, args ...any) (int64, bool, error) {
+	return endLiveRows(tx, "api_keys", "api_key", cond, args...)
 }
 
 // revokeTokensOf revokes every access and refresh token of a user, in tx: a password reset (the lost password may have been used). The pending rows
@@ -458,8 +468,18 @@ func revokeTokensOf(ctx context.Context, tx pgx.Tx, userID string) error {
 // count of live keys left, never answered: the reset has committed. What is left is ended by the next Prune.
 func (m *Module) endLeftKeys(ctx context.Context, userID string) {
 	ctx = context.WithoutCancel(ctx)
-	var live bool
-	if err := m.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM api_keys WHERE actor = $1 AND deleted_at IS NULL)`, userID).Scan(&live); err == nil && !live {
+	// the keys, and, for a provider, the grants (a grant older than the stamp is refused at its use already, and a connected-applications list
+	// would still show it)
+	tables := [][3]string{{"api_keys", "api_key", `actor = $1`}}
+	if m.provider() {
+		tables = append(tables, [3]string{"oauth_grants", "oauth_grant", `actor = $1 AND revoked_at IS NULL`})
+	}
+	count := `SELECT (SELECT count(*) FROM api_keys WHERE actor = $1 AND deleted_at IS NULL)`
+	if m.provider() {
+		count += ` + (SELECT count(*) FROM oauth_grants WHERE actor = $1 AND revoked_at IS NULL AND deleted_at IS NULL)`
+	}
+	var live int64
+	if err := m.pool.QueryRow(ctx, count, userID).Scan(&live); err == nil && live == 0 {
 		return
 	}
 	deadline := m.leftKeys
@@ -469,8 +489,10 @@ func (m *Module) endLeftKeys(ctx context.Context, userID string) {
 	dctx, cancel := context.WithTimeout(ctx, deadline)
 	defer cancel()
 	var err error
-	for more := true; more && err == nil; {
-		err = z0.Do(dctx, z0.AsHandler(m.self), func(tx z0.Tx) (e error) { _, more, e = endKeys(tx, `actor = $1`, userID); return e })
+	for _, t := range tables {
+		for more := true; more && err == nil; {
+			err = z0.Do(dctx, z0.AsHandler(m.self), func(tx z0.Tx) (e error) { _, more, e = endLiveRows(tx, t[0], t[1], t[2], userID); return e })
+		}
 	}
 	if err == nil {
 		return
@@ -478,7 +500,7 @@ func (m *Module) endLeftKeys(ctx context.Context, userID string) {
 	var left int64 // counted on a context of its own: the deadline may be what failed
 	cctx, stop := context.WithTimeout(ctx, 5*time.Second)
 	defer stop()
-	if e := m.pool.QueryRow(cctx, `SELECT count(*) FROM api_keys WHERE actor = $1 AND deleted_at IS NULL`, userID).Scan(&left); e != nil {
+	if e := m.pool.QueryRow(cctx, count, userID).Scan(&left); e != nil {
 		left = -1
 	}
 	slog.Error("identity: keys of a user whose credentials changed are not deleted yet: they do not authenticate and the next Prune deletes them", "user", userID, "left", left, "error", err)
@@ -543,7 +565,10 @@ func (m *Module) Prune(ctx context.Context) (int64, error) {
 		return total, err
 	}
 	n, err = m.pruneClients(ctx)
-	return total + n, err
+	if err != nil {
+		return total + n, err
+	}
+	return total + n, m.rotateDue(ctx)
 }
 
 // keysToPrune picks the live keys Prune deletes: a key that has expired, and a key made before the last change of its owner's credentials (the

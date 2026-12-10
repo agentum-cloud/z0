@@ -32,7 +32,7 @@ func (User) Fields() []z0.Field {
 		z0.String("email").MaxLen(254).Filter().Immutable().Comment("The address as the user typed it."),
 		z0.String("email_key").MaxLen(254).Unique().Immutable().Comment("The address in lower case: what a login matches."),
 		z0.Time("email_verified_at").Optional().Immutable(),
-		z0.Time("disabled_at").Optional().HookSet().Comment("Set: the user cannot log in."),
+		z0.Time("disabled_at").Optional().Immutable().Comment("Set: the user cannot log in. The module's actions disable and enable set and clear it."),
 		z0.String("external_id").MaxLen(255).Unique().Optional().HookSet().Comment("The id of this user in another system: set by the application's own SQL, read-only to the API."),
 		z0.Time("mfa_confirmed_at").Optional().Immutable().Comment("Set when a second factor is confirmed, empty when it is removed or reset: the module's, read-only. A row of session reads it with count(user ...)."),
 		z0.Time("credentials_changed_at").Optional().Immutable().Comment("The instant of the last change that ends the user's keys (a password reset, the proof of an address that had a password): the module's, read-only. A key made before it does not authenticate."),
@@ -40,17 +40,27 @@ func (User) Fields() []z0.Field {
 }
 
 // Actions are the module's writes of a user: proof (a code proved: the address verified, and the instant of a credential change), change (the
-// address swapped for the one a code proved) and factor (a second factor confirmed or removed).
+// address swapped for the one a code proved) and factor (a second factor confirmed or removed); and the four an administrator does through
+// POST {Prefix}/users/{id}/{action}: end_sessions, factor_reset, disable and enable. The module makes these in its own
+// Do for the administrator, so the rows of the application judge the administrator ([userActionsOnly]).
 func (User) Actions() []z0.Action {
 	return []z0.Action{
 		z0.Act("proof").Input("email_verified_at", "credentials_changed_at"),
 		z0.Act("change").Input("email", "email_key", "email_verified_at"),
 		z0.Act("factor").Input("mfa_confirmed_at"),
+		z0.Act("end_sessions").Comment("An administrator ended every login of the user: tokens and sessions, not the keys and not the consents."),
+		z0.Act("factor_reset").Input("mfa_confirmed_at", "credentials_changed_at").Comment("An administrator removed the second factor and its recovery codes, a credential change."),
+		z0.Act("disable").Input("disabled_at", "credentials_changed_at").Comment("An administrator disabled the user: every credential ends, the password and the factors stay."),
+		z0.Act("enable").Input("disabled_at").Comment("An administrator enabled the user: nothing that ended comes back."),
 	}
 }
 
 // userOnly are the writes of a user the module alone makes (z0.Handler.Only): the create and the three actions.
 var userOnly = []z0.Need{{Resource: "user", Op: z0.OpCreate}, {Resource: "user", Op: "proof"}, {Resource: "user", Op: "change"}, {Resource: "user", Op: "factor"}}
+
+// userActionsOnly are the actions of an administrator: the module's alone (z0.Handler.Only) and judged by the rows for the administrator, so
+// they are no Need of the module: an app with no rows for them has them closed.
+var userActionsOnly = []z0.Need{{Resource: "user", Op: "end_sessions"}, {Resource: "user", Op: "factor_reset"}, {Resource: "user", Op: "disable"}, {Resource: "user", Op: "enable"}}
 
 // asPerson runs fn in one [z0.Do] of the module's handler for the person id (the user the write is for): the module's Only writes pass, and the
 // rows of the application judge the rest as that person's own.
@@ -68,25 +78,68 @@ func actUser(tx z0.Tx, id, action string, set map[string]any) error {
 func instant(tx z0.Tx) string { return z0.At(tx.Context()).UTC().Format(time.RFC3339Nano) }
 
 // credentialsStamp is the instant a change of credentials stamps on the user (credentials_changed_at), in the Do of the change: after the instant of the
-// Do and after the creation instant of every live key of the user, so that the verifier of a key (which refuses a key made at or before the stamp) stops
-// every key of the user that the commit has, whatever the clock of the replica that made it. The keys are read through the Do's own transaction: a mint
-// that commits in between makes a cycle of SERIALIZABLE and one of the two aborts and runs again.
-func credentialsStamp(dtx z0.Tx, userID string) (string, error) {
+// Do, after the creation instant of every live key of the user and after the last write (updated_at: a consent is a create or a widen) of every live
+// grant of the user, so that the verifier of a key (which refuses a key made at or before the stamp) and the readers of a grant (which use a grant only
+// when it is newer than the stamp) stop everything of the user that the commit has, whatever the clock of the replica that made it. They are read through
+// the Do's own transaction: a mint or a consent that commits in between makes a cycle of SERIALIZABLE and one of the two aborts and runs again. A module
+// that is no provider has no grants table.
+func (m *Module) credentialsStamp(ctx context.Context, db queryer, userID string) (string, error) {
+	q := `SELECT greatest($2::timestamptz, (SELECT max(created_at) FROM api_keys WHERE actor = $1 AND deleted_at IS NULL)`
+	if m.provider() {
+		q += `, (SELECT max(updated_at) FROM oauth_grants WHERE actor = $1 AND revoked_at IS NULL AND deleted_at IS NULL)`
+	}
 	var at time.Time
-	err := dtx.SQL().QueryRow(dtx.Context(), `SELECT greatest($2::timestamptz, coalesce(max(created_at), $2::timestamptz)) + interval '1 microsecond'
-		FROM api_keys WHERE actor = $1 AND deleted_at IS NULL`, userID, z0.At(dtx.Context())).Scan(&at)
+	err := db.QueryRow(ctx, q+`) + interval '1 microsecond'`, userID, z0.At(ctx)).Scan(&at)
 	return at.UTC().Format(time.RFC3339Nano), err
+}
+
+// endCredentialsOf is the ONE end of a user's credentials, in the Do of a password reset, of the proof of an address that had a password, and of the
+// actions that follow it (a factor reset, a disable): it stamps the user (credentials_changed_at, with set), makes the action of the user ONCE (a record is
+// written once in a Do), revokes every token of the user and deletes the open codes. What outlives one Do (the keys and grants past the cap) is deleted by
+// [Module.endLeftKeys] after the commit; both already stopped authenticating by the stamp.
+func (m *Module) endCredentialsOf(dtx z0.Tx, userID, action string, set map[string]any) error {
+	stamp, err := m.credentialsStamp(dtx.Context(), dtx.SQL(), userID)
+	if err != nil {
+		return err
+	}
+	if set == nil {
+		set = map[string]any{}
+	}
+	set["credentials_changed_at"] = stamp
+	if err = actUser(dtx, userID, action, set); err != nil {
+		return err
+	}
+	if err = revokeTokensOf(dtx.Context(), dtx.SQL(), userID); err != nil {
+		return err
+	}
+	return deleteOpenCodes(dtx.Context(), dtx.SQL(), userID)
+}
+
+// canActSQL is the ONE condition of every statement that issues a credential (a pair of tokens, a browser session, a code, a second step, an
+// enrolment; the key's trigger identity.key_minter_check holds the same two tests): the user is neither disabled nor gone, read in the transaction
+// that inserts, so a disable that commits between the read and the commit of the issue makes a cycle of SERIALIZABLE and one of the two aborts. actor is
+// the parameter of the user ("$3"). A statement that inserted no row was refused: [errCannotAct].
+func canActSQL(actor string) string {
+	return `EXISTS (SELECT 1 FROM users WHERE id = ` + actor + `::uuid AND disabled_at IS NULL AND deleted_at IS NULL)`
+}
+
+// errCannotAct is an issue of a credential for a user who is disabled or gone.
+var errCannotAct = errors.New("identity: the user is disabled or gone: nothing was issued")
+
+// wrote turns the answer of an issuing INSERT ... WHERE canActSQL into an error when it wrote no row.
+func wrote(tag pgconn.CommandTag, err error) error {
+	if err == nil && tag.RowsAffected() == 0 {
+		return errCannotAct
+	}
+	return err
 }
 
 // Hook keeps what the fields cannot: no restore of a deleted user, an address and its key kept together on every write that sets or changes them,
 // and a create with no second factor and no credential change (Immutable lets a create set any member). The rest is the engine's: the create and
-// the actions are the module's alone (Only), the members of the module change only by those actions (Immutable), disabled_at and external_id only
-// by the application's own SQL (HookSet). An application that wraps this Hook must call it and keep its refusal.
+// the actions are the module's alone (Only), the members of the module change only by those actions (Immutable), external_id only by the
+// application's own SQL (HookSet). An application that wraps this Hook must call it and keep its refusal.
 func (User) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
-		if err := notTheOperator(ctx, req); err != nil {
-			return err
-		}
 		switch req.Op {
 		case z0.OpRestore:
 			return errors.New("a user that was deleted is not restored")
@@ -258,21 +311,10 @@ func (m *Module) markVerified(ctx context.Context, dtx z0.Tx, userID string, sig
 	if signup {
 		return actUser(dtx, userID, "proof", map[string]any{"email_verified_at": at})
 	}
-	stamp, err := credentialsStamp(dtx, userID)
-	if err != nil {
+	if _, err := dtx.SQL().Exec(ctx, `DELETE FROM identity.password WHERE user_id = $1`, userID); err != nil {
 		return err
 	}
-	if err := actUser(dtx, userID, "proof", map[string]any{"email_verified_at": at, "credentials_changed_at": stamp}); err != nil {
-		return err
-	}
-	tx := dtx.SQL()
-	if _, err := tx.Exec(ctx, `DELETE FROM identity.password WHERE user_id = $1`, userID); err != nil {
-		return err
-	}
-	if err := revokeTokensOf(ctx, tx, userID); err != nil {
-		return err
-	}
-	return deleteOpenCodes(ctx, tx, userID)
+	return m.endCredentialsOf(dtx, userID, "proof", map[string]any{"email_verified_at": at})
 }
 
 // deleteOpenCodes deletes the open challenges of a user, in tx: a reset, a change of password or of address, and the proof of an address

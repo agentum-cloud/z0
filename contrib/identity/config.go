@@ -45,7 +45,7 @@ type Config struct {
 // forgotten password). The others carry no code: PurposeAccountExists tells the owner of an address that someone signed up with it,
 // PurposePasswordChanged and PurposeEmailChanged tell the user (the second one goes to the OLD address) that the change happened,
 // PurposeFactorLocked that too many codes of their authenticator were wrong and only a recovery code is taken now, PurposeFactorAdded and
-// PurposeFactorRemoved that a second factor was turned on or removed, PurposeRecoveryCodeUsed that one of their recovery codes was spent
+// PurposeFactorRemoved that a second factor was turned on or removed, PurposeFactorReset that an administrator removed it, PurposeRecoveryCodeUsed that one of their recovery codes was spent
 // (NIST SP 800-63B-4 4.1.2.1, 4.2).
 const (
 	PurposeVerify           = "verify"
@@ -56,6 +56,7 @@ const (
 	PurposeFactorLocked     = "factor_locked"
 	PurposeFactorAdded      = "factor_added"
 	PurposeFactorRemoved    = "factor_removed"
+	PurposeFactorReset      = "factor_reset"
 	PurposeRecoveryCodeUsed = "recovery_code_used"
 )
 
@@ -102,7 +103,7 @@ type options struct {
 	algs                   []string
 	jwksAge, retiredWindow time.Duration
 	pages                  http.Handler
-	noFirstKey             bool // WithoutFirstKey
+	clients                []ClientSpec // WithClients
 }
 
 // WithScopes lists the scopes the module may carry, beyond identity:keys, which it always has. A login gets all of them, a key any

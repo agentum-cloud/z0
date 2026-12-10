@@ -89,15 +89,8 @@ func (v *verifier) principal(payload []byte) (z0.Principal, error) {
 			return z0.Principal{}, fmt.Errorf("%w: refused by the claim mapper", z0.ErrInvalidToken)
 		}
 	}
-	if p.Actor == operatorActor {
-		return bad("the actor is the operator's name")
-	}
 	return p, nil
 }
-
-// operatorActor is the actor of the command line of contrib/identity (z0identity and the functions it calls): the rows of an app name it, so no
-// token of an issuer, whatever its sub, gives that actor. (The package cannot import contrib/identity: its dependencies are a test.)
-const operatorActor = "cli"
 
 // validSub is a string of at most 255 bytes that is not only white space and holds no control or format character (a bidi override, a
 // zero width space, a BOM), no line or paragraph separator, nor U+FFFD, which is what

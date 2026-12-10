@@ -14,7 +14,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -400,7 +399,12 @@ func TestAnAccessTokenOfALoginIsNotForUserinfo_Spec_OIDC_Core_5_3_5(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p, err := m.Verify(context.Background(), login.access); err != nil || !slices.Contains(p.Scopes, "openid") {
+	// the premise: the login's row holds openid (the mint's ceiling); the Principal of a login names no scope
+	var n int
+	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM identity.token WHERE actor = $1 AND 'openid' = ANY(scopes)`, uid).Scan(&n); err != nil || n == 0 {
+		t.Fatalf("the premise: %d %v", n, err)
+	}
+	if p, err := m.Verify(context.Background(), login.access); err != nil || len(p.Scopes) != 0 {
 		t.Fatalf("the premise: %+v %v", p, err)
 	}
 	if w := callUserinfo(h, "GET", login.access, ""); w.Code != 403 {

@@ -168,7 +168,7 @@ func TestEngineJudgesTheMint(t *testing.T) {
 		t.Error("a key made a key")
 	}
 	// the rows allow, and the code keeps its attenuation: no scope the minter's token lacks
-	_, _ = r.pool.Exec(ctx, `UPDATE identity.token SET scopes = '{identity:keys,notes:read}' WHERE kind = 'access'`)
+	_, _ = r.pool.Exec(ctx, `UPDATE identity.token SET scopes = '{identity:keys,notes:read,api_keys:create}' WHERE kind = 'access'`) // narrowed, so held to it: it names the scope of the mint's route
 	if c, out := post(acc, keyBody("agent", "notes:write")); c != 403 {
 		t.Errorf("a wider key: %d %v", c, out)
 	}

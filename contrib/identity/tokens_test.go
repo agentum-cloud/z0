@@ -117,7 +117,7 @@ func TestLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Actor != id || strings.Join(p.Scopes, " ") != "identity:keys notes:read notes:write" || strings.Join(p.Audience, " ") != tokResource+" "+tokResource+"/mcp" ||
+	if p.Actor != id || len(p.Scopes) != 0 || p.CheckScopes || tk["scope"] != "identity:keys notes:read notes:write" || strings.Join(p.Audience, " ") != tokResource+" "+tokResource+"/mcp" ||
 		p.Claims["token_kind"] != "access" || p.Claims["token_id"] == "" || p.Claims["auth_time"].(int64) < time.Now().Add(-time.Minute).Unix() ||
 		strings.Join(p.Claims["amr"].([]string), ",") != "pwd" {
 		t.Errorf("principal: %+v", p)
@@ -388,7 +388,7 @@ func TestRefreshCarriesTheGrant(t *testing.T) {
 	if got := p.Claims["auth_time"].(int64); got < want-5 || got > want+5 || strings.Join(p.Claims["amr"].([]string), ",") != "pwd,otp" {
 		t.Errorf("auth_time and amr were not copied: %v", p.Claims)
 	}
-	if strings.Join(p.Audience, " ") != tokResource+"/mcp" || strings.Join(p.Scopes, " ") != tk["scope"] {
+	if strings.Join(p.Audience, " ") != tokResource+"/mcp" || len(p.Scopes) != 0 { // a login's Principal carries no scope names
 		t.Errorf("principal: %+v", p)
 	}
 	if n := count(t, pool, `SELECT count(*) FROM identity.token WHERE kind = 'refresh' AND cardinality(audience) = 2 AND auth_time < now() - interval '1 day'`); n != 2 {
@@ -854,7 +854,7 @@ func TestRefreshNeverWidens(t *testing.T) {
 		t.Fatalf("%d %v", code, tk2)
 	}
 	p, err := m.Verify(ctx, str(tk2, "access_token"))
-	if err != nil || strings.Join(p.Scopes, " ") != "identity:keys" || strings.Join(p.Audience, " ") != tokResource {
+	if err != nil || strings.Join(p.Scopes, " ") != "identity:keys" || !p.CheckScopes || strings.Join(p.Audience, " ") != tokResource { // a login narrowed to a list keeps it and is checked (only the module's whole list is unchecked)
 		t.Errorf("%+v %v", p, err)
 	}
 	if code, body, _ := formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", str(tk2, "refresh_token"), "resource", tokResource+"/mcp"); code != 400 || body["error"] != "invalid_target" {

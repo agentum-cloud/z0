@@ -31,7 +31,10 @@ import (
 const moduleName = "identity"
 
 // newestMigration is the newest file of Migrations() whose columns New looks for (a later file changes data only).
-const newestMigration = "20261218000004_identity_mfa_challenge.sql"
+const newestMigration = mfaFailedAtMigration
+
+// mfaFailedAtMigration is the file that adds identity.mfa.failed_at, from which the count of wrong TOTP codes decays.
+const mfaFailedAtMigration = "20261230000000_identity_mfa_failed_at.sql"
 
 // credentialsMigration is the file that adds users.credentials_changed_at, which the verifier of a key reads.
 const credentialsMigration = "20261222000000_identity_user_credentials_changed_at.sql"
@@ -97,20 +100,20 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	// One probe: the index of the newest migration of the module, valid (the earlier ones come before it, and the table users and api_keys,
 	// which its first file references, with them), the key trigger of 20261216000000 where the key table has one (the publication wait
 	// lives only there) and the column kind of the resource APIKey, which the app generates.
-	var migrated, keyKind, keyDigest, credentials bool
+	var migrated, keyKind, keyDigest, credentials, failedAt bool
 	if err := pool.QueryRow(ctx, `SELECT
 		EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('identity.token_expires') AND indisvalid)
 		  AND to_regclass('identity.recovery') IS NOT NULL
 		  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'identity' AND table_name = 'mfa' AND column_name = 'failures')
-		  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'identity' AND table_name = 'mfa' AND column_name = 'challenge')
-		  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'identity' AND table_name = 'auth_request' AND column_name = 'acr_mfa')
+		  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'identity' AND table_name = 'mfa' AND column_name = 'challenge')		  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'identity' AND table_name = 'auth_request' AND column_name = 'acr_mfa')
 		  AND EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass('identity.token') AND conname = 'token_kind_check' AND convalidated)
 		  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'mfa_confirmed_at')
 		  AND (to_regproc('signing_key_life') IS NULL OR EXISTS (SELECT 1 FROM pg_proc WHERE oid = to_regproc('signing_key_life') AND prosrc LIKE '%max_age_ms%')),
 		EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'api_keys' AND column_name = 'kind'),
 		to_regclass('public.api_keys_digest_key') IS NOT NULL AND to_regclass('identity.key_digest') IS NULL
 		  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'api_keys' AND column_name = 'status'),
-		EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'credentials_changed_at')`).Scan(&migrated, &keyKind, &keyDigest, &credentials); err != nil {
+		EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'credentials_changed_at'),
+		EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'identity' AND table_name = 'mfa' AND column_name = 'failed_at')`).Scan(&migrated, &keyKind, &keyDigest, &credentials, &failedAt); err != nil {
 		return nil, fmt.Errorf("identity: %w", err)
 	}
 	if !migrated {
@@ -124,6 +127,17 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	}
 	if !credentials {
 		return nil, errors.New("identity: the column public.users.credentials_changed_at does not exist: apply " + credentialsMigration + " of identity.Migrations() (or run z0 migrate diff: the resource User has the field), which the verifier of a key reads")
+	}
+	if !failedAt {
+		return nil, errors.New("identity: the column identity.mfa.failed_at does not exist: apply " + mfaFailedAtMigration + " of identity.Migrations() (the count of wrong second-factor codes decays from it)")
+	}
+	if len(opt.clients) > 0 && cfg.Issuer == "" {
+		return nil, errors.New("identity: WithClients needs Config.Issuer: the clients are the provider's")
+	}
+	for _, s := range opt.clients {
+		if err := checkSpec(s); err != nil {
+			return nil, err
+		}
 	}
 	if len(opt.previousKEKs) > 0 && (!isKEK(opt.kek) || slices.ContainsFunc(opt.previousKEKs, notKEK)) {
 		return nil, errors.New("identity: WithPreviousKeyEncryptionKeys needs WithKeyEncryptionKey, and every key is 32 bytes")
@@ -144,7 +158,9 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 			  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'oauth_clients' AND column_name = 'id_token_alg')
 			  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'oauth_clients' AND column_name = 'resource')
 			  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'oauth_clients' AND column_name = 'post_logout_redirect_uris')
-			  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'identity' AND table_name = 'client_metadata' AND column_name = 'post_logout_redirect_uris'),
+			  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'identity' AND table_name = 'client_metadata' AND column_name = 'post_logout_redirect_uris')
+			  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'oauth_grants' AND column_name = 'consent_amr')
+			  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'oauth_grants' AND column_name = 'consent_auth_time'),
 			EXISTS (SELECT 1 FROM pg_proc WHERE oid = to_regproc('identity.client_deleted') AND prosrc NOT LIKE '%oauth_grants%')`).Scan(&keys, &prov, &clientTrigger); err != nil {
 			return nil, fmt.Errorf("identity: %w", err)
 		}
@@ -152,7 +168,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 			return nil, errors.New("identity: the table signing_keys is missing or old: add identity.SigningKey to the schemas, run z0 migrate diff, then apply 20261203000003_identity_signing_keys.sql, 20261203000004_identity_signing_keys_index.sql, 20261212000000_identity_signing_key_fixed.sql, 20261213000000_identity_signing_key_deferred.sql and 20261214000000_identity_signing_horizon.sql of identity.Migrations()")
 		}
 		if !prov {
-			return nil, errors.New("identity: the provider's tables are missing or old: add identity.OAuthClient and identity.OAuthGrant to the schemas, run z0 migrate diff, then apply 20261204000000_identity_provider.sql, 20261204000001_identity_token_grant_index.sql, 20261204000002_identity_oauth_grants_index.sql and 20261205000000_identity_client_metadata.sql, 20261206000000_identity_oidc.sql, 20261207000000_identity_logout.sql and 20261219000000 to 20261219000002 (a grant for each resource) of identity.Migrations(), and the members id_token_alg and post_logout_redirect_uris of OAuthClient (z0 migrate diff)")
+			return nil, errors.New("identity: the provider's tables are missing or old: add identity.OAuthClient and identity.OAuthGrant to the schemas, run z0 migrate diff, then apply 20261204000000_identity_provider.sql, 20261204000001_identity_token_grant_index.sql, 20261204000002_identity_oauth_grants_index.sql and 20261205000000_identity_client_metadata.sql, 20261206000000_identity_oidc.sql, 20261207000000_identity_logout.sql, 20261219000000 to 20261219000002 (a grant for each resource) and 20261229000000_identity_grant_consent_login.sql (the columns consent_amr and consent_auth_time of oauth_grants) of identity.Migrations(), and the members id_token_alg and post_logout_redirect_uris of OAuthClient (z0 migrate diff)")
 		}
 		if !clientTrigger {
 			return nil, errors.New("identity: the trigger identity.client_deleted still ends the grants of a deleted client in SQL, which no row of the application judges: apply " + clientDeletedMigration + " of identity.Migrations() (the delete of a client then ends them through the engine)")
@@ -160,9 +176,9 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	}
 	m := &Module{pool: pool, cfg: cfg, opt: opt, life: newLifetimes(opt), keys: newKeySettings(opt), thrSet: newThrottleSettings(), acct: newAccountSettings(cfg, opt), prov: newProviderSettings(), reg: newRegistrationSettings(), fetch: newFetcher(), cimdSlots: make(chan struct{}, 8), consent: allowedConsent{}, allowed: z0.Allowed, hash: newHasher(), slots: make(chan struct{}, mailSlots), leftKeys: 30 * time.Second}
 	m.thr = &throttle{m: m}
-	only := userOnly
+	only := slices.Concat(userOnly, userActionsOnly)
 	if m.provider() {
-		only = slices.Concat(userOnly, signingOnly, grantOnly)
+		only = slices.Concat(only, signingOnly, grantOnly)
 	}
 	m.self, m.selfOpt = z0.WithHandler(z0.Handler{Name: moduleName, Needs: m.needs(), Only: only})
 	dummy, err := m.hash.make(ctx, "dummy password never matched")
@@ -213,6 +229,9 @@ func (m *Module) needs() []z0.Need {
 	}
 	// grantOnly is not here: a consent is the person's (the row names the person, and no start probe stands for one), and an app with no row
 	// for it refuses every consent at run time, as it did before Only.
+	if len(m.opt.clients) > 0 {
+		own = append(own, z0.Need{Resource: "oauth_client", Op: z0.OpCreate}) // WithClients: the declared clients, made at the start
+	}
 	return append(own, []z0.Need{
 		{Resource: "oauth_grant", Op: z0.OpDelete},  // RevokeGrant: the operator or the host ends a grant, no end user acting
 		{Resource: "oauth_client", Op: z0.OpDelete}, // a registration that makes room, and Prune: a registered client nobody holds a consent for goes
@@ -225,13 +244,23 @@ func (m *Module) needs() []z0.Need {
 
 // Options are what the application passes to z0.New or z0.Run for the routes (and the settings of the token lifetimes, and the lookup of the owners
 // the deploy declares: an address is its user, made unverified with no password when there is none): z0.WithPublic and z0.WithDocs for the routes that need
-// no token, and z0.WithMiddleware for POST {Prefix}/keys, /password and /email, GET {Prefix}/sessions and DELETE {Prefix}/sessions/{id} and the routes of {Prefix}/mfa, which need one (so they are not in the OpenAPI document, which
+// no token, and z0.WithMiddleware for POST {Prefix}/keys, /password and /email, GET {Prefix}/sessions and DELETE {Prefix}/sessions/{id} the routes of {Prefix}/mfa and the administrator's POST {Prefix}/users/{id}/{action}, which need one (so they are not in the OpenAPI document, which
 // describes public routes only).
 func (m *Module) Options() []z0.Option {
-	return append(m.options(), z0.WithSeed([]byte(sessionSeed))) // the first table of session (session_ask.go); an app's own seed may not name that resource
+	return append(m.optionsWithStart(), z0.WithSeed([]byte(sessionSeed))) // the first table of session (session_ask.go); an app's own seed may not name that resource
 }
 
-// options is Options without the seed of session (a test that runs an app with no table of it).
+// optionsWithStart is options and, for a provider, the start: the first key of each algorithm, the rewrap and the declared clients, after the app
+// checked the rows of the module, before it serves.
+func (m *Module) optionsWithStart() []z0.Option {
+	opts := m.options()
+	if m.provider() {
+		opts = append(opts, z0.WithStart(m.start))
+	}
+	return opts
+}
+
+// options is Options without the seed of session and without the start (a test that runs an app with no table of session, or with no first key).
 func (m *Module) options() []z0.Option {
 	var cross []string // what a script of another origin may call; each of these judges the origin itself (cors.go)
 	if m.provider() {
@@ -242,11 +271,7 @@ func (m *Module) options() []z0.Option {
 	if m.provider() {
 		clientAuth = append(clientAuth, tokenPath, revokePath, introspectPath)
 	}
-	opts := []z0.Option{m.selfOpt}
-	if m.provider() && !m.opt.noFirstKey {
-		opts = append(opts, z0.WithStart(m.start)) // the first key of each algorithm, after the app checked the rows of the module, before it serves
-	}
-	return append(opts, z0.WithOwnerLookup(m.self, ownerKey, m.resolveOwner), z0.WithCrossOrigin(cross...), z0.WithPublic(m.Public(), m.PublicPaths()...), z0.WithPublicAuthorization(clientAuth...), z0.WithLoginMethods(loginMethods...), z0.WithDocs(m.docs()), z0.WithMiddleware(m.bearerRoutes), z0.WithSettings(slices.Concat(m.life.all(), []z0.AnySetting{m.keys.maxAge, m.keys.retired}, m.thrSet.all(), m.acct.all(), m.prov.all(), m.reg.all())...))
+	return append([]z0.Option{m.selfOpt}, z0.WithOwnerLookup(m.self, ownerKey, m.resolveOwner), z0.WithCrossOrigin(cross...), z0.WithPublic(m.Public(), m.PublicPaths()...), z0.WithPublicAuthorization(clientAuth...), z0.WithLoginMethods(loginMethods...), z0.WithDocs(m.docs()), z0.WithMiddleware(m.bearerRoutes), z0.WithSettings(slices.Concat(m.life.all(), []z0.AnySetting{m.keys.maxAge, m.keys.retired, m.keys.rotate}, m.thrSet.all(), m.acct.all(), m.prov.all(), m.reg.all())...))
 }
 
 // PublicPaths are the exact paths of the routes of the module that need no token.

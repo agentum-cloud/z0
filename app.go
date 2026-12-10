@@ -19,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	dec "github.com/agentum-cloud/z0/internal/decision"
 	"github.com/agentum-cloud/z0/internal/engine"
 	"github.com/agentum-cloud/z0/internal/explorer"
 	fl "github.com/agentum-cloud/z0/internal/flow"
@@ -53,6 +54,7 @@ type App struct {
 	flow         *flowEngine               // the driver of the flow runs, nil where no permission table is wired
 	engineAPI    http.Handler              // the api of its handler: what starts a run
 	marks        map[string]*handlerMark   // WithHandler: the registrations AsHandler accepts, by name
+	scopeNames   map[string]bool           // the catalogue of the automatic scope check, nil without WithAuth: what Allowed and As check a Principal against, as a request does
 }
 
 // carry is ctx with the settings of the app: every path that runs code of the app (the token verifier, the middleware, a public handler,
@@ -152,6 +154,12 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 		closedNote(plurals(rs), stderr)
 	}
 	rs = c.judged(rs)
+	if c.auth != nil { // the catalogue of the automatic scope check: the names the resources derive and the app names (c.auth is shared with newApp and mcpCommand)
+		c.auth.names = map[string]bool{}
+		for _, n := range dec.AppOf(rs, c.decisions.Scopes...).ScopeNames() {
+			c.auth.names[n] = true
+		}
+	}
 	rs = c.hideStale(withPathDepth(c.spied(rs)))
 	if c.searchFold != nil { // nil leaves each resource the default of the model
 		rs = slices.Clone(rs)
@@ -223,6 +231,9 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 	a.marks = make(map[string]*handlerMark, len(c.marks))
 	for _, m := range c.marks {
 		a.marks[m.Name] = m
+	}
+	if c.auth != nil {
+		a.scopeNames = c.auth.names
 	}
 	owners, err := ownerSet(getenv, c)
 	if err == nil {

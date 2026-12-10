@@ -57,18 +57,3 @@ func TestAClientCreatedThroughTheAPIIsPresentedAsMadeByItself_Spec_MCPauthsec19(
 		t.Errorf("a client of the operator: %s", body)
 	}
 }
-
-// The operator still sets trusted, pkce_required and the ceiling of a client a person made through the API (source api), as of one it added itself.
-func TestTheOperatorStillSetsAClientMadeThroughTheAPI(t *testing.T) {
-	t.Parallel()
-	pool := newDB(t, nil)
-	operatorOnly(t, pool)
-	c := newClient(t, pool, func(o *cOpts) { o.source = sourceAPI; o.ceiling = "agent" })
-	yes := true
-	if err := SetClient(context.Background(), pool, c.id, ClientChange{Trusted: &yes}); err != nil {
-		t.Fatal(err)
-	}
-	if n := countWhere(t, pool, "oauth_clients", "client_id = $1 AND trusted AND source = 'api'", c.id); n != 1 {
-		t.Errorf("trusted and still api: %d", n)
-	}
-}

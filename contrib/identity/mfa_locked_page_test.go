@@ -18,7 +18,7 @@ func TestMFALoginPageSaysTheFactorIsLocked(t *testing.T) {
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	recovery := strings.Repeat("B", recoveryChars)
 	factorOf(t, m, pool, uid, true, recovery)
-	if _, err := pool.Exec(context.Background(), `UPDATE identity.mfa SET failures = 100`); err != nil {
+	if _, err := pool.Exec(context.Background(), `UPDATE identity.mfa SET failures = 10`); err != nil {
 		t.Fatal(err)
 	}
 	c := oidcClient(t, pool, nil)

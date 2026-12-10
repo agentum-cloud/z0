@@ -65,12 +65,12 @@ type cfx struct{ id, secret string }
 
 type cOpts struct {
 	name, scopes, ceiling, method, secret string
-	source                                string // static (the operator's, the default) or api, as the Hook writes it for a client made through the API
+	source                                string // static (the deploy's, the default) or api, as the Hook writes it for a client made through the API
 	pkce, trusted                         bool
 	redirects                             []string
 }
 
-// newClient inserts a client row: by default one of the operator (source static, as z0identity client add writes it).
+// newClient inserts a client row: by default a declared one (source static, as WithClients writes it).
 func newClient(t *testing.T, pool *pgxpool.Pool, edit func(*cOpts)) cfx {
 	t.Helper()
 	o := cOpts{name: "Notes app", scopes: "notes:read notes:write offline_access", ceiling: "person", method: authNone, source: sourceStatic, pkce: true, redirects: []string{cb}}
@@ -957,7 +957,8 @@ func TestAPasswordChangeKeepsClientFamiliesAndAResetEndsThemAndTheirCodes(t *tes
 	if n := countWhere(t, pool, "identity.token", "actor = $1::uuid AND revoked_at IS NULL", uid); n != 0 {
 		t.Errorf("a reset left %d rows live", n)
 	}
-	if n := countWhere(t, pool, "oauth_grants", "revoked_at IS NULL"); n != 1 {
-		t.Errorf("a reset changed the grants: %d live", n)
+	// a reset is a credential change: the grants older than its stamp are dead at its commit (every reader refuses them) and deleted after it
+	if n := countWhere(t, pool, "oauth_grants", "revoked_at IS NULL AND deleted_at IS NULL"); n != 0 {
+		t.Errorf("a reset left %d grants live", n)
 	}
 }

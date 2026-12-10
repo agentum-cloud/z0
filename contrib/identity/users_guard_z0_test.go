@@ -38,7 +38,7 @@ func (r *tokRig) snapshot(t *testing.T, id string) (md5 string) {
 }
 
 // memberPatches are PATCHes of the members of a user that are the module's, each with the code the engine refuses it with: Immutable (only the
-// module's actions change them) or HookSet (only the application's own SQL sets them). The address goes with its key, which the Hook keeps.
+// module's actions change them) or HookSet (only the application's own SQL sets external_id). The address goes with its key, which the Hook keeps.
 var memberPatches = map[string]string{
 	`{"email_verified_at":null}`:                                      "immutable",
 	`{"email_verified_at":"2001-01-01T00:00:00Z"}`:                    "immutable",
@@ -49,14 +49,18 @@ var memberPatches = map[string]string{
 	`{"email":"victim@example.com","email_key":"victim@example.com"}`: "immutable",
 	`{"external_id":"x-1"}`:                                           "generated",
 	`{"external_id":null}`:                                            "generated",
-	`{"disabled_at":"2001-01-01T00:00:00Z"}`:                          "generated",
+	`{"disabled_at":"2001-01-01T00:00:00Z"}`:                          "immutable",
 }
 
-// actionBodies are the module's three actions as a request of the API would send them.
+// actionBodies are the module's actions (the three of a person's own writes and the five of an administrator) as a request of the API would send them.
 var actionBodies = map[string]string{
-	"proof":  `{"email_verified_at":"2001-01-01T00:00:00Z","credentials_changed_at":"2001-01-01T00:00:00Z"}`,
-	"change": `{"email":"victim@example.com","email_key":"victim@example.com","email_verified_at":"2001-01-01T00:00:00Z"}`,
-	"factor": `{"mfa_confirmed_at":null}`,
+	"proof":        `{"email_verified_at":"2001-01-01T00:00:00Z","credentials_changed_at":"2001-01-01T00:00:00Z"}`,
+	"change":       `{"email":"victim@example.com","email_key":"victim@example.com","email_verified_at":"2001-01-01T00:00:00Z"}`,
+	"factor":       `{"mfa_confirmed_at":null}`,
+	"end_sessions": `{}`,
+	"factor_reset": `{"mfa_confirmed_at":null,"credentials_changed_at":"2001-01-01T00:00:00Z"}`,
+	"disable":      `{"disabled_at":"2001-01-01T00:00:00Z","credentials_changed_at":"2001-01-01T00:00:00Z"}`,
+	"enable":       `{"disabled_at":null}`,
 }
 
 // The Q7 stop test: the action factor clears mfa_confirmed_at with an explicit null (a factor removed or reset), and sets it.

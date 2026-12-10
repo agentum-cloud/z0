@@ -111,7 +111,7 @@ func TestEveryOtherSecurityEventIsLogged_Spec_ASVS_16_3(t *testing.T) {
 	}
 	// mfa_locked: the failure that reaches the cap
 	factorOf(t, m, pool, uid, true)
-	exec(t, pool, `UPDATE identity.mfa SET failures = 99`)
+	exec(t, pool, `UPDATE identity.mfa SET failures = 9`)
 	b := newAgent(t, m)
 	_, chal = pkce()
 	id := reqID(b.do("GET", authz(c, chal), nil))

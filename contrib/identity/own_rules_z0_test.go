@@ -22,17 +22,20 @@ import (
 // The rows of these tests. ownRows are what an app seeds so that a user reads their own record, reads and lists their own keys, renames or
 // deletes one of them with the scope identity:keys, and a person's access token makes a key directly.
 const (
-	allowAllRow  = `{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}`
-	ownUserRow   = `{"key":"own-user","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
-	ownKeyReads  = `{"key":"own-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"actor","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
-	ownKeyWrites = `{"key":"own-writes","when":{"all":[{"field":"$request.action","in":["update","patch","delete"]},{"field":"$request.scopes","has":"identity:keys"},` +
+	allowAllRow = `{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}`
+	ownUserRow  = `{"key":"own-user","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
+	ownKeyReads = `{"key":"own-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"actor","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
+	// ownKeyWrites are two rows: a login (a direct person, which carries no scope names) and a token that holds the scope identity:keys
+	ownKeyWrites = `{"key":"own-writes-login","when":{"all":[{"field":"$request.action","in":["update","patch","delete"]},{"field":"$actor.direct","eq":true},` +
+		`{"field":"$request.kind","eq":"person"},{"field":"actor","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}},` +
+		`{"key":"own-writes","when":{"all":[{"field":"$request.action","in":["update","patch","delete"]},{"field":"$request.scopes","has":"identity:keys"},` +
 		`{"field":"actor","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
 	personMints = `{"key":"person-mints","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","eq":"person"},` +
 		`{"field":"$actor.direct","eq":true},{"field":"$request.token","eq":"access"}]},"then":{"effect":"allow"}}`
 	// personActivates lets a person activate their own pending key (a person's create is judged as the activate too, so without it every
 	// key a person makes stays pending and shows no value)
 	personActivates = `{"key":"person-activates","when":{"all":[{"field":"$request.action","eq":"activate"},{"field":"$request.kind","eq":"person"},` +
-		`{"field":"$actor.direct","eq":true},{"field":"$request.token","eq":"access"},{"field":"$request.scopes","has":"identity:keys"},{"field":"actor","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
+		`{"field":"$actor.direct","eq":true},{"field":"$request.token","eq":"access"},{"field":"actor","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
 )
 
 // noteRows are the rows of Note: notes:read reads, notes:write writes; a note named approve-* only a person makes (the app's own "only a
@@ -43,6 +46,8 @@ var noteRows = []string{
 	`{"key":"open","when":{"field":"name","in":["open-login","open-a","open-b","open-c","open-d"]},"then":{"effect":"allow"}}`,
 	`{"key":"notes-read","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.scopes","has":"notes:read"}]},"then":{"effect":"allow"}}`,
 	`{"key":"notes-write","when":{"all":[{"field":"$request.action","not_in":["get","list"]},{"field":"$request.scopes","has":"notes:write"}]},"then":{"effect":"allow"}}`,
+	// a person's own login carries no scope names and is not checked: the rows admit it as a direct person
+	`{"key":"notes-login","when":{"all":[{"field":"$actor.direct","eq":true},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}`,
 }
 
 // rowsTable is a permission table: the first allow or deny by priority (deny first), deny by default.
@@ -66,12 +71,14 @@ func seedOf(tables ...string) []z0.Option {
 // the module's handler, and no other request reaches them whatever the rows say. The start refuses to run without it.
 const moduleWritesUser = `{"key":"identity-writes-user","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","in":["create","proof","change","factor"]}]},"then":{"effect":"allow"}}`
 
-// operatorWritesClients is the row the app writes for the operator (the principal of the command line: a person named cli): the create and patch
-// of a client. It is data on the kind and the actor; the Hook admits the operator-only values under the operator's key alone, whatever it says.
+// operatorWritesClients is the row the app writes for an administrator (the person adminActor in the fixtures): the create and patch
+// of a client. It is data on the kind and the actor; the Hook admits the operator-only values under the module's key alone, whatever it says.
 const (
-	operatorWritesClients = `{"key":"operator-writes-clients","when":{"all":[{"field":"$request.action","in":["create","patch"]},{"field":"$request.kind","eq":"person"},{"field":"$actor.id","eq":"cli"}]},"then":{"effect":"allow"}}`
+	operatorWritesClients = `{"key":"admin-writes-clients","when":{"all":[{"field":"$request.action","in":["create","patch"]},{"field":"$request.kind","eq":"person"},{"field":"$actor.id","eq":"00000000-0000-4000-8000-0000000000ad"}]},"then":{"effect":"allow"}}`
 	// seededClientRows are the rows of the table of oauth_client of an app of a provider that gives nothing else: the module's delete and the operator.
-	seededClientRows = moduleDeletesClients + `,` + operatorWritesClients
+	seededClientRows = moduleDeletesClients + `,` + moduleCreatesClients + `,` + operatorWritesClients
+	// moduleCreatesClients is the row of WithClients: the module's own create of a declared client (the start refuses without it when clients are declared).
+	moduleCreatesClients = `{"key":"module-creates-clients","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
 )
 
 // userTable, keyTable and noteTable are the tables of ownRows.
@@ -83,7 +90,7 @@ var (
 
 // moduleEndsGrants is the row the app writes for the module (docs/identity.md "The rows the module needs"): the operator's or the host's
 // revocation of a grant, no end user acting, is the module's own delete; a provider's start refuses to run without it.
-const moduleEndsGrants = `{"key":"module-ends-grants","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"},{"field":"$request.kind","eq":"unknown"}]},"then":{"effect":"allow"}}`
+const moduleEndsGrants = `{"key":"module-ends-grants","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"},{"field":"$request.kind","eq":"unknown"},{"field":"$actor.present","eq":false},{"field":"$request.anonymous","eq":false}]},"then":{"effect":"allow"}}`
 
 // moduleEndsKeys is the row the app writes for the module's own delete of a key (a revoke of a key, a password reset, Prune of the keys that expired):
 // every app of the module needs one.

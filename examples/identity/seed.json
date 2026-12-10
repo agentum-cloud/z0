@@ -17,6 +17,16 @@
           ]}
         },
         {
+          "key": "login-own",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.action", "in": ["get", "list", "create", "update", "patch", "delete", "restore"]},
+            {"field": "$actor.direct", "eq": true},
+            {"field": "$request.kind", "eq": "person"},
+            {"any": [{"field": "$request.action", "eq": "create"}, {"field": "created_by", "eq": {"ref": "$actor.id"}}]}
+          ]}
+        },
+        {
           "key": "create",
           "then": {"effect": "allow"},
           "when": {"all": [
@@ -107,6 +117,16 @@
           ]}
         },
         {
+          "key": "login-changes-own",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.action", "in": ["update", "patch", "delete"]},
+            {"field": "$actor.direct", "eq": true},
+            {"field": "$request.kind", "eq": "person"},
+            {"field": "actor", "eq": {"ref": "$actor.id"}}
+          ]}
+        },
+        {
           "key": "person-mints",
           "then": {"effect": "allow"},
           "when": {"all": [
@@ -124,7 +144,6 @@
             {"field": "$request.kind", "eq": "person"},
             {"field": "$actor.direct", "eq": true},
             {"field": "$request.token", "eq": "access"},
-            {"field": "$request.scopes", "has": "identity:keys"},
             {"field": "actor", "eq": {"ref": "$actor.id"}}
           ]}
         },

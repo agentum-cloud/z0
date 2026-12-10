@@ -206,3 +206,23 @@ func TestTheHookRefusesAnActivateTheModuleDidNotGate(t *testing.T) {
 		t.Error("the Hook lets an activate through that no gate of the module read")
 	}
 }
+
+// The key mint is an issue path of the credential end (Offboard L-c): the trigger of the minter reads the user in the inserting transaction, so a
+// mint (and an activate) for a user who is disabled is refused although the minter's token was never revoked.
+func TestAKeyForADisabledUserIsRefusedByTheTrigger(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	r := newAppRig(t, nil, nil, seedOf(userTable, tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, moduleEndsKeys), noteTable))
+	annID, tk := r.user(t, "ann@example.com")
+	pending := s(r.mint(t, s(tk, "access_token"), keyBody("agent"), 201), "id")
+	var token string
+	if err := r.pool.QueryRow(ctx, `SELECT id::text FROM identity.token WHERE actor = $1 AND kind = 'access'`, annID).Scan(&token); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.pool.Exec(ctx, `UPDATE users SET disabled_at = now() WHERE id = $1`, annID); err != nil { // the token stays live: only the user is read
+		t.Fatal(err)
+	}
+	if _, err := r.pool.Exec(ctx, `UPDATE api_keys SET status = 'active', digest = 'd1', minted_by_token = $1 WHERE id = $2`, token, pending); err == nil || !strings.Contains(err.Error(), "no longer valid") {
+		t.Errorf("the activate for a disabled user: %v, want the trigger's refusal", err)
+	}
+}

@@ -68,7 +68,12 @@
                   "person",
                   "agent"
                 ]
-              }
+              },
+              {"field": "trusted", "eq": false},
+              {"field": "pkce_required", "eq": true},
+              {"field": "token_endpoint_auth_method", "eq": "none"},
+              {"field": "resource", "eq": null},
+              {"field": "actor", "eq": null}
             ]
           }
         },
@@ -79,10 +84,7 @@
             "fields": [
               "name",
               "allowed_scopes",
-              "kind_ceiling",
-              "token_endpoint_auth_method",
-              "pkce_required",
-              "trusted"
+              "kind_ceiling"
             ]
           },
           "when": {
@@ -167,12 +169,20 @@
           }
         },
         {
-          "key": "operator-writes-clients",
+          "key": "module-creates-clients",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.handler", "eq": "identity"},
+            {"field": "$request.action", "eq": "create"}
+          ]}
+        },
+        {
+          "key": "admin-writes-clients",
           "then": {"effect": "allow"},
           "when": {"all": [
             {"field": "$request.action", "in": ["create", "patch"]},
             {"field": "$request.kind", "eq": "person"},
-            {"field": "$actor.id", "eq": "cli"}
+            {"field": "$actor.id", "eq": "00000000-0000-4000-8000-0000000000ad"}
           ]}
         }
       ]
@@ -389,6 +399,14 @@
               {
                 "field": "$request.kind",
                 "eq": "unknown"
+              },
+              {
+                "field": "$actor.present",
+                "eq": false
+              },
+              {
+                "field": "$request.anonymous",
+                "eq": false
               }
             ]
           }
@@ -473,6 +491,15 @@
           "when": {"all": [
             {"field": "$request.handler", "eq": "identity"},
             {"field": "$request.action", "in": ["create", "proof", "change", "factor"]}
+          ]}
+        },
+        {
+          "key": "admin-offboards",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.action", "in": ["end_sessions", "factor_reset", "disable", "enable"]},
+            {"field": "$request.kind", "eq": "person"},
+            {"field": "$actor.id", "eq": "00000000-0000-4000-8000-0000000000ad"}
           ]}
         }
       ]

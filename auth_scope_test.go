@@ -41,7 +41,7 @@ func scopeVerifier(_ context.Context, tok string) (Principal, error) {
 	case "reader":
 		return Principal{Actor: "rob", Scopes: []string{"ledgers:read"}, Audience: bothAud}, nil
 	case "writer":
-		return Principal{Actor: "wes", Scopes: []string{"ledgers:read", "ledgers:write"}, Audience: bothAud}, nil
+		return Principal{Actor: "wes", Scopes: []string{"ledgers:read", "ledgers:create", "ledgers:write"}, Audience: bothAud}, nil // ledgers:read is a name of the catalogue: the token is checked, so it holds the create too
 	}
 	return Principal{}, ErrInvalidToken
 }

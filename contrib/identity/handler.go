@@ -287,6 +287,9 @@ func (m *Module) session(w http.ResponseWriter, r *http.Request, userID, amr str
 		m.event(r, "login", "denied", "user", userID, "amr", amr)
 		problem(w, http.StatusForbidden, "access_denied", "the rules of this application do not let this login in", 0)
 		return
+	case errors.Is(err, errCannotAct): // disabled between the check and the issue: nothing was made
+		invalidCredentials(w)
+		return
 	case err != nil:
 		busy(w, "issuing a token failed", err)
 		return

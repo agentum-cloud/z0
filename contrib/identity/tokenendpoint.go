@@ -286,7 +286,7 @@ func (m *Module) codeGrant(w http.ResponseWriter, r *http.Request, c client, f u
 			return e
 		}
 		var gs, ga, gk string
-		e = tx.QueryRow(ctx, `SELECT scopes, audience, consent_kind FROM oauth_grants WHERE id = $1::uuid AND actor = $2 AND client_id = $3 AND revoked_at IS NULL AND deleted_at IS NULL`,
+		e = tx.QueryRow(ctx, `SELECT scopes, audience, consent_kind FROM oauth_grants WHERE id = $1::uuid AND actor = $2 AND client_id = $3 AND revoked_at IS NULL AND deleted_at IS NULL AND NOT `+grantStale,
 			g.grantID, g.actor, c.id).Scan(&gs, &ga, &gk)
 		if errors.Is(e, pgx.ErrNoRows) || (e == nil && !ok) {
 			return errRefused // rolls the use of the code back: nothing is issued, nothing is spent
@@ -379,7 +379,7 @@ func (m *Module) reconsider(ctx context.Context, tx pgx.Tx, g *grant) (live bool
 		return false, err
 	}
 	var gs, ga, gk string
-	err = tx.QueryRow(ctx, `SELECT scopes, audience, consent_kind FROM oauth_grants WHERE id = $1::uuid AND client_id = $2 AND actor = $3 AND revoked_at IS NULL AND deleted_at IS NULL`,
+	err = tx.QueryRow(ctx, `SELECT scopes, audience, consent_kind FROM oauth_grants WHERE id = $1::uuid AND client_id = $2 AND actor = $3 AND revoked_at IS NULL AND deleted_at IS NULL AND NOT `+grantStale,
 		g.grantID, c.id, g.actor).Scan(&gs, &ga, &gk)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil

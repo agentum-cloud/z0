@@ -5,10 +5,12 @@ package identity
 
 import (
 	"context"
+	"errors"
 	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity/internal/jose"
@@ -21,8 +23,11 @@ var NewDB = newDB
 // create of oauth_client and a consent's create or widen of oauth_grant, with who asks. A test double that counts or watches; the rows alone answer.
 func (m *Module) Spy(f func(z0.Request, z0.Principal)) { m.spy.Store(&f) }
 
+// Self is the handle of the module's handler, for a test that acts as it (z0.AsHandlerFor).
+func (m *Module) Self() z0.Handler { return m.self }
+
 // OptionsWithoutSeed is Options with no first table of session: an app built on it has none in force, so it is closed.
-func (m *Module) OptionsWithoutSeed() []z0.Option { return m.options() }
+func (m *Module) OptionsWithoutSeed() []z0.Option { return m.optionsWithStart() }
 
 // allowIssues is the double of the question of an issue to the table of session, for a module a unit test calls with no app: it says yes.
 func allowIssues(m *Module) {
@@ -52,6 +57,71 @@ func VerifiedBy(jwks []byte, jws string) bool {
 	}
 	_, _, err = set.Verify(jws, "RS256")
 	return err == nil
+}
+
+// The fixtures of the tests that need a user or a client with no sign-up and no admin: one Do as the module (its handler), over pool, for the
+// admin (adminActor) the rows of these tests name. The Do is an app's, the module's resources only; the rows in force in the database judge every write,
+// and a refusal is the error of the call.
+const adminActor = "00000000-0000-4000-8000-0000000000ad"
+
+// ErrInvalidPassword is what AddUser returns for a password under 8 characters, over 1,024 bytes or among the most common ones.
+var ErrInvalidPassword = errors.New("identity: " + passwordRule)
+
+func asModule(ctx context.Context, pool *pgxpool.Pool, fn func(tx z0.Tx) error) error {
+	h, opt := z0.WithHandler(z0.Handler{Name: moduleName})
+	app, err := z0.New([]z0.Interface{User{}, OAuthClient{}, OAuthGrant{}}, z0.WithPool(pool), opt)
+	if err != nil {
+		return err
+	}
+	defer app.Close()
+	return z0.Do(app.Context(ctx), z0.AsHandlerFor(h, z0.Principal{Actor: adminActor, Kind: z0.KindPerson}), fn)
+}
+
+// AddClient makes a static client as the module and returns its id and, for a client that authenticates, its secret.
+func AddClient(ctx context.Context, pool *pgxpool.Pool, s ClientSpec) (id, secret string, err error) {
+	id, secret, rec, err := clientRecord(s)
+	if err != nil {
+		return "", "", err
+	}
+	if err = asModule(ctx, pool, func(tx z0.Tx) error { return createClient(tx, rec) }); err != nil {
+		return "", "", err
+	}
+	return id, secret, nil
+}
+
+// AddUser makes a user with a verified address and a password, as the module.
+func AddUser(ctx context.Context, pool *pgxpool.Pool, email, password string) (Account, error) {
+	key, err := EmailKey(email)
+	if err != nil {
+		return Account{}, err
+	}
+	if !passwordOK(password) {
+		return Account{}, ErrInvalidPassword
+	}
+	hash, err := newHasher().make(ctx, password) // before the Do: it can run many times
+	if err != nil {
+		return Account{}, err
+	}
+	newID := newUUID()
+	var id string
+	var made bool
+	err = asModule(ctx, pool, func(tx z0.Tx) error {
+		id, made = "", false
+		var e error
+		id, made, e = tx.CreateIfAbsentOn("user", "email_key", map[string]any{"id": newID, "email": email, "email_key": key, "email_verified_at": instant(tx)})
+		if e != nil || !made {
+			return e
+		}
+		_, e = tx.SQL().Exec(tx.Context(), `INSERT INTO identity.password (user_id, hash, changed_at) VALUES ($1, $2, now())`, id, hash)
+		return e
+	})
+	if err != nil {
+		return Account{}, err
+	}
+	if !made {
+		return Account{}, ErrEmailTaken
+	}
+	return Account{ID: id, Email: email, EmailKey: key}, nil
 }
 
 var HoldPasswordRow, WaitForLocks = holdPasswordRow, waitForLocks

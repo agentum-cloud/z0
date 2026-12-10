@@ -30,8 +30,8 @@ const (
 	authPost  = "client_secret_post"
 )
 
-// The sources of a client: a static one is made by the operator (z0identity client add, AddClient) and is the only one the consent page presents as
-// the operator's; an api one is created through the API by a person, an agent or a service (the Hook writes it, never the request); a dynamic one is
+// The sources of a client: a static one is declared by the deploy (WithClients) and is the only one the consent page presents as
+// the deploy's; an api one is created through the API by a person, an agent or a service (the Hook writes it, never the request); a dynamic one is
 // registered by the client itself (POST /register). The consent page says that every client but a static one made itself known.
 const (
 	sourceStatic  = "static"
@@ -47,10 +47,10 @@ const (
 
 // OAuthClient is the resource of the OAuth clients of the provider, the table oauth_clients: who may write one (register it, change its
 // redirect addresses, its scopes, its ceiling) is for the rows of the policy, with the kind and the actor of the requester and the record
-// as it is. The module's Hook fills client_id (random), owner (the requester), and
-// refuses the three values that only the operator gives (trusted, pkce_required false, a person ceiling: z0identity client add and set).
-// The secret is made by the operator (z0identity client add --confidential), kept as a sha256 digest and in no answer; the operator alone also
-// gives the resource and the actor, and rotates the secret. The Hook of a delete ends every live grant of the client through the engine
+// as it is. The module's Hook fills client_id (random) and owner (the requester). What widens a client (trusted, pkce_required false, a person
+// ceiling, a secret, a resource, an actor, a way of authenticating but none) is for the rows: a registrant's rows state the safe values in their
+// conditions on a create and list the fields a patch may change. The secret is made by the module (WithClients, a rotation), kept as a sha256
+// digest and in no answer; a Secret never steers a row, so the Hook refuses a request that sets it or the replaced one. The Hook of a delete ends every live grant of the client through the engine
 // (a delete of oauth_grant for each, as an inner write of the delete): the rows of oauth_grant must let the actor of the delete end them,
 // so a person who deletes a client needs a row for that; a client with 1000 grants or more is refused until [Module.EndGrantsOf].
 type OAuthClient struct {
@@ -67,17 +67,17 @@ func (OAuthClient) Fields() []z0.Field {
 		z0.JSON("redirect_uris").Comment("The exact redirect addresses of the client: a list of at most 10 absolute https addresses (http only for localhost, 127.0.0.1 and [::1]), no fragment."),
 		z0.JSON("post_logout_redirect_uris").Optional().Comment("The exact addresses a logout the client asked for may return to (RP-Initiated Logout): at most 10, judged as redirect_uris are."),
 		z0.String("allowed_scopes").MaxLen(2000).Comment("The scopes a token of the client may carry, separated by spaces."),
-		z0.Enum("kind_ceiling").Values("person", "agent", "service").Default("agent").Filter().Comment("The most a token of this client may be: the kind of a token is the lower of this and the kind of the person's session. person is set by the operator only (z0identity client)."),
+		z0.Enum("kind_ceiling").Values("person", "agent", "service").Default("agent").Filter().Comment("The most a token of this client may be: the kind of a token is the lower of this and the kind of the person's session. A person ceiling is for the rows to admit."),
 		z0.Enum("token_endpoint_auth_method").Values(authNone, authBasic, authPost).Default(authNone).Comment("How the client proves itself at /token; none needs PKCE."),
 		z0.String("id_token_alg").MaxLen(10).Optional().Comment("The algorithm of the ID tokens issued to the client: RS256 (the default when empty) or another one the module signs with; never none or an HMAC."),
-		z0.Bool("pkce_required").Default(true).Comment("Off only for a conformance client, and only the operator turns it off (z0identity client)."),
-		z0.Bool("trusted").Default(false).Comment("Skips the consent PAGE, never the consent question: a first-party client only, and only the operator sets it (z0identity client)."),
+		z0.Bool("pkce_required").Default(true).Comment("Off only for a conformance client; the rows admit it."),
+		z0.Bool("trusted").Default(false).Comment("Skips the consent PAGE, never the consent question: a first-party client only, and the rows admit it."),
 		z0.Enum("source").Values(sourceStatic, sourceAPI, sourceDynamic).Default(sourceAPI).Immutable().Comment("How the client was made: static by the operator, api through the API (written by the module, never by the request), dynamic by the client itself. A dynamic client never carries trusted or pkce_required false."),
-		z0.String("secret").MaxLen(200).Secret().Optional().Comment("The sha256 digest of the secret of a confidential client: made by the operator (z0identity client add --confidential), never chosen through the API, never shown."),
-		z0.String("resource").MaxLen(maxResource).Unique().Optional().Comment("The https address of the resource server this confidential client is (RFC 8707): tokens may be issued for it, and the client may ask at /introspect about those tokens only. Set by the operator (z0identity client), never through the API."),
-		z0.String("secret_previous").MaxLen(200).Secret().Optional().Comment("The digest of the secret a rotation replaced (z0identity client secret), accepted until secret_previous_until."),
+		z0.String("secret").MaxLen(200).Secret().Optional().Comment("The sha256 digest of the secret of a confidential client: made by the module (WithClients, a rotation), never chosen by a registrant, never shown."),
+		z0.String("resource").MaxLen(maxResource).Unique().Optional().Comment("The https address of the resource server this confidential client is (RFC 8707): tokens may be issued for it, and the client may ask at /introspect about those tokens only. Set by the module's own write; a registrant's rows leave it out."),
+		z0.String("secret_previous").MaxLen(200).Secret().Optional().Comment("The digest of the secret a rotation replaced (none exists yet: deferred to 18.6), accepted until secret_previous_until."),
 		z0.Time("secret_previous_until").Optional().Comment("When the replaced secret stops working."),
-		z0.String("actor").MaxLen(36).Optional().Immutable().Comment("The id of the user a machine acts as: a client with one signs in as itself (client_credentials) and has no redirect address. Set by the operator (z0identity client add --actor), never through the API."),
+		z0.String("actor").MaxLen(36).Optional().Immutable().Comment("The id of the user a machine acts as: a client with one signs in as itself (client_credentials) and has no redirect address. Set by the module's own write (WithClients); a registrant's rows leave it out."),
 		z0.String("owner").MaxLen(255).Optional().Immutable().Filter().Comment("The id of the user who registered the client."),
 	}
 }
@@ -87,9 +87,6 @@ func (OAuthClient) Fields() []z0.Field {
 // live grant of the client (endGrantsOfClient).
 func (o OAuthClient) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
-		if err := notTheOperator(ctx, req); err != nil {
-			return err
-		}
 		switch req.Op {
 		case z0.OpRestore:
 			return errors.New("a client that was deleted is not restored")
@@ -105,9 +102,9 @@ func (o OAuthClient) Hook() z0.Hook {
 			return errors.New("a registration makes the one dynamic client it was given")
 		}
 		create := req.Op == z0.OpCreate
-		operated := operating(ctx, req) // the operator's own write (AddClient, SetClient, RotateClientSecret): the values only it gives are its word
+		operated := req.Handler == moduleName // the module's own write (the static clients of the start): the values only it gives are its word
 		if operated && (registering || create && (rec["client_id"] == nil || !same(rec["source"], sourceStatic))) {
-			return errors.New("the operator makes a static client with the id it gives")
+			return errors.New("the module makes a static client with the id it gives")
 		}
 		// the way a client authenticates never flips (confidential or public): PKCE may be off only for a confidential client, so a client that
 		// turned public would take a code issued with no challenge. client_id and owner are Immutable: the engine refuses their change.
@@ -117,39 +114,36 @@ func (o OAuthClient) Hook() z0.Hook {
 		switch {
 		case registering: // POST /register: the module chose the id and the source; the owner is the requester, none for a visitor
 			rec["owner"] = ownerOf(req.Actor)
-		case operated: // the operator made the client_id and the source (static), and is no owner
+		case operated: // the module made the client_id and the source (static), and is no owner
 		case create:
 			rec["client_id"], rec["owner"] = randomID(24), ownerOf(req.Actor)
-			rec["source"] = sourceAPI // whatever the body says: static is the operator's alone (z0identity), dynamic is made by POST /register
+			rec["source"] = sourceAPI // whatever the body says: static is the module's alone (WithClients), dynamic is made by POST /register
 		}
-		// Three values widen a client past what any registrant should give it: trusted, pkce_required false and kind_ceiling person. No row of the
-		// policy admits a who for them and no caller of the API sets them: the operator does, with z0identity (the database access they already
-		// hold). A value already stored may stay while the rest of the client is changed or the value is lowered.
-		for _, f := range []string{"kind_ceiling", "trusted", "pkce_required"} {
-			if elevating(f, rec[f]) && (create || !same(req.Old[f], rec[f])) && !operated {
-				return z0.FieldError{Field: "/" + f, Code: "operator_only", Detail: "this value is set by the operator with z0identity client, never through the API"}
+		// The secret and the one a rotation replaced are the module's alone: a Secret never steers a row and a create has no `fields`, so no row can
+		// keep them from a registrant. Only the module's own write (WithClients) sets them; a patch may repeat what the record holds.
+		if !operated {
+			for _, f := range []string{"secret", "secret_previous", "secret_previous_until"} {
+				if create && rec[f] != nil || !create && !same(req.Old[f], rec[f]) {
+					return z0.FieldError{Field: "/" + f, Code: "module_only", Detail: "the member " + f + " of a client is set by the module (WithClients, a rotation), never by a request"}
+				}
 			}
 		}
+		// What widens a client past what a registrant should give it (trusted, pkce_required false, a person ceiling, a secret, a resource, an
+		// actor) is for the rows of the app: a row names the who and, in its `fields` (a patch) or its conditions on the record (a create), the
+		// values it admits (docs/identity.md "The rows of the module").
 		if o.declared != nil {
 			as, _ := rec["allowed_scopes"].(string)
 			if i := slices.IndexFunc(strings.Fields(as), func(s string) bool { return !slices.Contains(o.declared, s) }); i >= 0 {
 				return z0.FieldError{Field: "/allowed_scopes", Code: "unknown_scope", Detail: "a client's scopes are among the ones the application declares: " + strings.Fields(as)[i] + " is not"}
 			}
 		}
-		// A resource server asks about other clients' tokens, and a machine acts as a user: which one, and which replaced secret still proves it,
-		// is the operator's word alone.
-		for _, f := range []string{"resource", "actor", "secret_previous", "secret_previous_until"} {
-			if !operated && (create && rec[f] != nil || !create && !same(req.Old[f], rec[f])) {
-				if _, ok := rec[f]; !ok {
-					rec[f] = nil // a member the write removed: the pointer of the refusal must resolve
-				}
-				return z0.FieldError{Field: "/" + f, Code: "operator_only", Detail: "this value of a client is set by the operator with z0identity client, never through the API"}
-			}
-		}
 		actor, _ := rec["actor"].(string)
 		if actor != "" { // no redirect address: /authorize never matches, the client has the one grant client_credentials
 			if l, ok := rec["redirect_uris"].([]any); !ok || len(l) != 0 {
 				return z0.FieldError{Field: "/redirect_uris", Code: "invalid_redirect_uris", Detail: "a client with an actor signs in as itself (client_credentials) and has no redirect address"}
+			}
+			if err := checkMachine(rec); err != nil {
+				return err
 			}
 		} else if err := checkRedirects(rec["redirect_uris"]); err != nil {
 			return z0.FieldError{Field: "/redirect_uris", Code: "invalid_redirect_uris", Detail: err.Error()}
@@ -159,14 +153,6 @@ func (o OAuthClient) Hook() z0.Hook {
 		}
 		if a, _ := rec["id_token_alg"].(string); a != "" && o.algs != nil && !slices.Contains(o.algs, a) {
 			return z0.FieldError{Field: "/id_token_alg", Code: "unsupported_alg", Detail: "the module signs ID tokens with " + strings.Join(o.algs, ", ") + " only (never none or an HMAC)"}
-		}
-		// A secret is never a registrant's choice (RFC 6749 2.3.1, 10.10): the API makes public clients only, and a confidential client (a
-		// secret of 256 random bits, kept as a digest, shown once) is made by the operator with z0identity client add --confidential.
-		if s, _ := rec["secret"].(string); s != "" && (create || !same(req.Old["secret"], s)) && !operated {
-			return z0.FieldError{Field: "/secret", Code: "operator_only", Detail: "a client secret is made by the operator with z0identity client add --confidential, never chosen through the API"}
-		}
-		if m := rec["token_endpoint_auth_method"]; (m != authNone || actor != "") && (create || !same(req.Old["token_endpoint_auth_method"], m)) && !operated { // a machine keeps its secret
-			return z0.FieldError{Field: "/token_endpoint_auth_method", Code: "operator_only", Detail: "a client made through the API is public (none, with PKCE): a confidential client is made by the operator with z0identity client add --confidential"}
 		}
 		return nil
 	}
@@ -237,17 +223,6 @@ func endGrantsOfClient(ctx context.Context, clientID string) error {
 // grantsPerDelete is the cap of the writes the Hooks of one write may queue (a thousand), and the client's own delete is one of them: a client with this
 // many live grants or more is refused, one with fewer has them ended by its delete.
 const grantsPerDelete = 1000
-
-// elevating reports whether v is the value of field f that only the operator sets.
-func elevating(f string, v any) bool {
-	switch f {
-	case "trusted":
-		return v == true
-	case "pkce_required":
-		return v == false
-	}
-	return v == "person" // kind_ceiling
-}
 
 // randomID is n random bytes in base64url.
 func randomID(n int) string {
@@ -399,9 +374,6 @@ var grantOnly = []z0.Need{{Resource: "oauth_grant", Op: z0.OpCreate}, {Resource:
 // alone (grantOnly), every member is Immutable (a PATCH or a PUT that changes one is core's 400 immutable), and the rows say who deletes.
 func (OAuthGrant) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, _ map[string]any) error {
-		if err := notTheOperator(ctx, req); err != nil {
-			return err
-		}
 		if req.Op == z0.OpRestore {
 			return errors.New("a grant that was ended is not restored: the consent page makes a new one")
 		}

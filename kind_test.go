@@ -53,7 +53,7 @@ func takeAsks() []dealAsk {
 }
 
 func kindVerifier(_ context.Context, tok string) (Principal, error) {
-	p := Principal{Actor: "u-" + tok, Scopes: []string{"deals:read", "deals:write"}, Audience: bothAud}
+	p := Principal{Actor: "u-" + tok, Scopes: []string{"deals:view", "deals:write"}, Audience: bothAud} // outside the catalogue: the token is not checked
 	switch tok {
 	case "person":
 		p.Kind = KindPerson
@@ -450,7 +450,7 @@ func TestParseKindIsTheOneVocabulary(t *testing.T) {
 // and stdio ("system" is one of its words); here the principal a rule reads carries unknown as well.
 func TestAVerifiersSystemKindIsUnknown(t *testing.T) {
 	f := newAuth(t, func(context.Context, string) (Principal, error) {
-		return Principal{Actor: "u", Kind: "system", Scopes: []string{"deals:read", "deals:write"}, Audience: bothAud}, nil
+		return Principal{Actor: "u", Kind: "system", Scopes: []string{"deals:view", "deals:write"}, Audience: bothAud}, nil
 	}, []Interface{Deal{}})
 	takeAsks()
 	f.post(t, "/deals", `{}`, "x")

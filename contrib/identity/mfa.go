@@ -16,7 +16,6 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
 )
@@ -27,6 +26,11 @@ const (
 	recoveryCodes = 10
 	recoveryChars = 26 // rand.Text: 130 random bits in base32
 )
+
+// decayedFailures is the count of wrong TOTP codes of a factor now: failures halved for each whole hour since failed_at. The clamp
+// greatest(0, ...) keeps the count when failed_at lies in the future (a clock stepped back); least(31, ...) keeps the shift defined; a NULL
+// failed_at is no decay (greatest ignores a NULL).
+const decayedFailures = `(failures >> least(31, greatest(0, floor(extract(epoch FROM now() - failed_at) / 3600))::int))`
 
 // mfaRoute serves the routes of the second factor under {Prefix}/mfa; it reports whether path is one of them.
 func (m *Module) mfaRoute(w http.ResponseWriter, r *http.Request) bool {
@@ -131,7 +135,7 @@ func (m *Module) mfaState(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		var on bool
-		switch err := tx.QueryRow(r.Context(), `SELECT confirmed_at IS NOT NULL, failures >= $3 FROM identity.mfa
+		switch err := tx.QueryRow(r.Context(), `SELECT confirmed_at IS NOT NULL, `+decayedFailures+` >= $3 FROM identity.mfa
 			WHERE user_id = $1 AND (confirmed_at IS NOT NULL OR created_at > now() - $2::float8 * interval '1 second')`, p.Actor, m.acct.confirmTTL.Get(r.Context()).Seconds(), m.thrSet.maxFailures.Get(r.Context())).Scan(&on, &locked); {
 		case errors.Is(err, pgx.ErrNoRows):
 		case err != nil:
@@ -264,12 +268,12 @@ func (m *Module) secondFactor(ctx context.Context, tx pgx.Tx, userID, code, reco
 		if err != nil {
 			return judged{}, err
 		}
-		_, err = tx.Exec(ctx, `UPDATE identity.mfa SET failures = 0 WHERE user_id = $1`, userID)
+		_, err = tx.Exec(ctx, `UPDATE identity.mfa SET failures = 0, failed_at = NULL WHERE user_id = $1`, userID)
 		return judged{ok: err == nil, used: email}, err
 	}
 	limit := m.thrSet.maxFailures.Get(ctx)
 	var locked bool
-	err := tx.QueryRow(ctx, `SELECT failures >= $2 FROM identity.mfa WHERE user_id = $1 AND confirmed_at IS NOT NULL`, userID, limit).Scan(&locked)
+	err := tx.QueryRow(ctx, `SELECT `+decayedFailures+` >= $2 FROM identity.mfa WHERE user_id = $1 AND confirmed_at IS NOT NULL`, userID, limit).Scan(&locked)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return judged{}, nil
@@ -282,14 +286,14 @@ func (m *Module) secondFactor(ctx context.Context, tx pgx.Tx, userID, code, reco
 	}
 	if ok {
 		// RFC 6238 5.2: a step, and every step before it, is accepted once
-		tag, err := tx.Exec(ctx, `UPDATE identity.mfa SET last_step = $2, failures = 0 WHERE user_id = $1 AND confirmed_at IS NOT NULL AND last_step < $2 AND failures < $3`, userID, step, limit)
+		tag, err := tx.Exec(ctx, `UPDATE identity.mfa SET last_step = $2 WHERE user_id = $1 AND confirmed_at IS NOT NULL AND last_step < $2 AND `+decayedFailures+` < $3`, userID, step, limit)
 		if err != nil || tag.RowsAffected() == 1 {
 			return judged{ok: err == nil}, err
 		}
 	}
 	var crossed bool
 	var email string
-	err = tx.QueryRow(ctx, `UPDATE identity.mfa f SET failures = failures + 1 WHERE user_id = $1 AND confirmed_at IS NOT NULL AND failures < $2
+	err = tx.QueryRow(ctx, `UPDATE identity.mfa f SET failures = `+decayedFailures+` + 1, failed_at = now() WHERE user_id = $1 AND confirmed_at IS NOT NULL AND `+decayedFailures+` < $2
 		RETURNING failures = $2, (SELECT email FROM users u WHERE u.id = f.user_id)`, userID, limit).Scan(&crossed, &email)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return judged{}, nil
@@ -489,46 +493,4 @@ func (m *Module) mfaRemove(w http.ResponseWriter, r *http.Request) {
 	m.tell(r, judgment.used, PurposeRecoveryCodeUsed)
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusNoContent)
-}
-
-// ErrNoSecondFactor is what [ResetSecondFactor] returns when no live user of the address has a factor.
-var ErrNoSecondFactor = errors.New("identity: no user of this address has a second factor")
-
-// ResetSecondFactor deletes the factor and the recovery codes of the user of an address, for a person who lost both: the next login needs
-// no second step. It returns the user's id. It writes as the operator, as [AddUser] does (the command z0identity mfa reset, which logs who
-// did): the codes and the factor are the module's own tables, in the Do of the action factor that clears mfa_confirmed_at of the user, which
-// the module's row judges (the operator carries the module's mark: docs/identity.md) and which leaves its outbox rows, naming the operator. A refusal is the error of the call and nothing changed. The Do is the one of [AddUser]: the module's resources over pool.
-func ResetSecondFactor(ctx context.Context, pool *pgxpool.Pool, email string) (userID string, err error) {
-	key, err := EmailKey(email)
-	if err != nil {
-		return "", err
-	}
-	err = operate(ctx, pool, func(tx z0.Tx) error {
-		userID = ""
-		users, e := tx.List("user", 1, z0.Eq("email_key", key))
-		if e != nil {
-			return e
-		}
-		if len(users) == 0 {
-			return ErrNoSecondFactor
-		}
-		id, _ := users[0]["id"].(string)
-		sql := tx.SQL()
-		if _, e := sql.Exec(tx.Context(), `DELETE FROM identity.recovery WHERE user_id = $1`, id); e != nil {
-			return e
-		}
-		tag, e := sql.Exec(tx.Context(), `DELETE FROM identity.mfa WHERE user_id = $1`, id)
-		if e != nil {
-			return e
-		}
-		if tag.RowsAffected() == 0 {
-			return ErrNoSecondFactor
-		}
-		userID = id
-		if users[0]["mfa_confirmed_at"] == nil {
-			return nil
-		}
-		return actUser(tx, id, "factor", map[string]any{"mfa_confirmed_at": nil})
-	})
-	return userID, err
 }
