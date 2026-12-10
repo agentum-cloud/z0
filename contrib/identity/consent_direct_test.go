@@ -3,47 +3,40 @@
 
 package identity
 
-import (
-	"context"
-	"net/http"
-	"testing"
+import "testing"
 
-	"github.com/agentum-cloud/z0"
-)
-
-// 15.8 delta 4: the person in their own browser is a direct login, and the rows of oauth_grant may say so. The browser session is the module's own
-// fact (the person signed in at its page), so the principal that asks for the consent carries the token kind session; a row on $actor.direct
-// matches it, and a row for what is not direct does not.
-func TestAConsentRowOnDirectMatchesThePersonInTheirOwnBrowser(t *testing.T) {
+// Calvin 2026-12-10 (18.4a F2, option C): the consent is the handler's write for the person, and z0.AsHandlerFor drops the login claims, so the write
+// is never $actor.direct whatever the browser session is: the row that admits it is the one on the handler (the shipped identity-writes-grant), and a
+// row on $actor.direct never does. Only the verifier of a request sets the claims; the questions put to z0.Allowed still carry them (consentSees).
+func TestTheConsentIsAdmittedByTheHandlerRowAndNeverByARowOnDirect(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
-		direct string
-		want   bool
-	}{"direct": {"true", true}, "not direct": {"false", false}} {
+		row  string
+		want bool
+	}{
+		"the shipped row of the handler": {personWritesGrant, true},
+		"a row on direct":                {`{"key":"own-browser","when":{"field":"$actor.direct","eq":true},"then":{"effect":"allow"}}`, false},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			m, pool, _ := pm(t)
 			signed(t, m, "ann@example.com", goodPassword, true)
 			c := newClient(t, pool, nil)
-			m.consent = allowedConsent{} // the rows decide, not the double of pm
-			grants := z0.WithSeed([]byte(`[{"name":"oauth_grant","resource":"oauth_grant","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],` +
-				`"default":{"effect":"deny"},"rows":[{"key":"own-browser","when":{"field":"$actor.direct","eq":` + tc.direct + `},"then":{"effect":"allow"}},` + moduleRow + `]}},` + keysEntry(moduleKeysActions) + `]`))
-			verify := func(context.Context, string) (z0.Principal, error) { return z0.Principal{}, z0.ErrInvalidToken }
-			app, err := z0.New(m.Resources(), append(m.Options(), z0.WithPool(m.pool), grants, z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"))...)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer app.Close()
-			a := newAgent(t, m)
-			a.through = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				r.Host = "localhost"
-				app.ServeHTTP(w, r)
-			})
+			a := grantBrowser(t, m, tc.row)
 			_, chal := pkce()
 			code, w := a.code(c, "ann@example.com", chal)
 			if got := code != ""; got != tc.want {
-				t.Errorf("the consent of the person in their browser under a row on direct=%s: a code is %v, want %v (%d %s)", tc.direct, got, tc.want, w.Code, w.Body)
+				t.Errorf("the consent of the person in their browser under %q: a code is %v, want %v (%d %s)", name, got, tc.want, w.Code, w.Body)
 			}
 		})
 	}
+}
+
+// grantBrowser is a browser that goes through an app whose table of oauth_grant is rows and the module's own row, the rows deciding (not the double of pm).
+func grantBrowser(t *testing.T, m *Module, rows ...string) *agent {
+	t.Helper()
+	m.consent = allowedConsent{}
+	a := newAgent(t, m)
+	a.through = servedWithRows(t, m, "oauth_grant", append(rows, moduleRow)...)
+	return a
 }

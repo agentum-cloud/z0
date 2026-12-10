@@ -314,6 +314,34 @@
           }
         },
         {
+          "key": "person-ends-own-by-identity",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.handler",
+                "eq": "identity"
+              },
+              {
+                "field": "$request.action",
+                "eq": "delete"
+              },
+              {
+                "field": "$request.kind",
+                "eq": "person"
+              },
+              {
+                "field": "actor",
+                "eq": {
+                  "ref": "$actor.id"
+                }
+              }
+            ]
+          }
+        },
+        {
           "key": "admin-ends-grants",
           "then": {
             "effect": "allow"

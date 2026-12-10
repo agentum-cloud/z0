@@ -50,12 +50,13 @@ func logInto(t *testing.T) *moduleLogBuf {
 
 // A deny row for the module (put in force after the start, ahead of its allow) makes RevokeGrant return an error that says the grant is still
 // live, matches z0.ErrForbidden and is logged with the module; the grant, its tokens and the outbox stand. The person's own DELETE /apps is another
-// path, judged by the person's rows, and still works.
+// path: the handler ends the grant for the person (the mark identity too, but the kind person, not the module's own), so a row that names the module
+// by its kind does not meet it, and it still works.
 func TestARevokeGrantTheModuleIsRefusedForIsAnErrorAndTheGrantStaysLive(t *testing.T) {
 	l := newLeaving(t)
 	gid, access, refresh := l.grant(t, l.ann)
 	// the deny names a field of the record: a version that denies the module's delete of every grant is refused at its activation (its Need)
-	setTable(t, l.r.srv.URL, "oauth_grant", rowsTable("", `{"key":"no-module","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"},{"field":"client_id","eq":"`+l.client+`"}]},"then":{"effect":"deny"}}`, ownGrants, moduleEndsGrants))
+	setTable(t, l.r.srv.URL, "oauth_grant", rowsTable("", `{"key":"no-module","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"},{"field":"$request.kind","ne":"person"},{"field":"client_id","eq":"`+l.client+`"}]},"then":{"effect":"deny"}}`, ownGrants, moduleEndsGrants))
 	out := logInto(t)
 	found, err := l.r.m.RevokeGrant(l.r.app.Context(context.Background()), l.ann, l.client)
 	switch {
@@ -116,7 +117,7 @@ func TestARevokeGrantIsNotJudgedByThePersonsRows(t *testing.T) {
 	t.Parallel()
 	ev := &grantEvents{}
 	l := newLeavingOn(t, append(ownSeed(noteTable, tableOf("oauth_grant", "", moduleEndsGrants)), ev.option()))
-	setTable(t, l.r.srv.URL, "oauth_grant", rowsTable("", `{"key":"no-person","when":{"field":"$request.handler","ne":"identity"},"then":{"effect":"deny"}}`, moduleEndsGrants))
+	setTable(t, l.r.srv.URL, "oauth_grant", rowsTable("", `{"key":"no-person","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"deny"}}`, moduleEndsGrants))
 	gid, access, refresh := l.grant(t, l.ann)
 	other, _, _ := l.grant(t, l.bob)
 	if c, _, _ := l.r.do(t, "DELETE", "/auth/apps/"+other, l.bobTok, ""); c != 403 && c != 404 || l.live(t, other) != 2 {

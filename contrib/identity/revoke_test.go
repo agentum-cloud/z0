@@ -548,7 +548,7 @@ func TestADenyRowRefusesTheRevokeOfAGrantAndItIsLogged(t *testing.T) {
 	m, pool, a, b, _ := twoClients(t)
 	h := servedWithRows(t, m, "oauth_grant",
 		`{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}`,
-		`{"key":"no-end","when":{"all":[{"field":"$request.action","eq":"delete"},{"field":"$request.handler","ne":"identity"}]},"then":{"effect":"deny"}}`) // the person's, not the module's
+		`{"key":"no-end","when":{"all":[{"field":"$request.action","eq":"delete"},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"deny"}}`) // the person's (the handler ends it for them, kind person), not the module's own (kind unknown)
 	var out logged
 	old := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&out, nil)))

@@ -380,14 +380,16 @@ func (OAuthGrant) Fields() []z0.Field {
 		z0.String("scopes").MaxLen(2000).Immutable().Comment("The scopes, separated by spaces."),
 		z0.String("audience").MaxLen(2000).Immutable().Comment("The address of the resource the grant is for: a person consents to a client for one resource at a time."),
 		z0.Enum("consent_kind").Values("person", "agent", "service").Immutable().Comment("The kind the user consented at (the lower of the session's kind and the client's ceiling then): a token of the grant is never higher, whatever the ceiling becomes."),
+		z0.String("consent_amr").MaxLen(255).Optional().Immutable().Comment("How the user signed in at the consent: the methods of the browser session (amr), sorted and separated by spaces. Only the handler writes it, so a row reads it as proof."),
+		z0.Time("consent_auth_time").Optional().Immutable().Comment("When the user signed in at the consent: the login time of the browser session (auth_time). Only the handler writes it."),
 		z0.Time("revoked_at").Optional().Immutable().Comment("Set: the grant is withdrawn and every token hung on it is revoked; nothing clears it."),
 	}
 }
 
-// Actions: widen is the consent page's write of a live grant, its scopes and the kind they were consented at. Every other member stays as the
-// create wrote it (Immutable).
+// Actions: widen is the consent page's write of a live grant, its scopes, the kind they were consented at and the login of that consent. Every
+// other member stays as the create wrote it (Immutable).
 func (OAuthGrant) Actions() []z0.Action {
-	return []z0.Action{z0.Act("widen").Input("scopes", "consent_kind")}
+	return []z0.Action{z0.Act("widen").Input("scopes", "consent_kind", "consent_amr", "consent_auth_time")}
 }
 
 // grantOnly are the writes of a grant the handler alone makes (z0.Handler.Only): the consent page's create and widen.

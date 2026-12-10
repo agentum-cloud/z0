@@ -517,8 +517,11 @@ func (m *Module) issueCode(ctx context.Context, id string, bs bsession) (loc str
 // resource, as the request is: aud). A revoked grant is never reused: its row stays revoked and a new one is made. EVERY grant is written
 // here: a trusted client skips the consent page, never the consent question.
 //
-// The write is ONE z0.Do by the handler for the person (z0.AsHandlerFor: their kind, narrowed to the client's ceiling, and the claims of the
-// session): the engine creates the grant, or widens the scopes and the consent kind of the live one (the action widen). Both are the handler's
+// The write is ONE z0.Do by the handler for the person (z0.AsHandlerFor: their kind, narrowed to the client's ceiling; the claims of the session
+// are dropped, only a verifier sets them): the engine creates the grant, or widens the scopes and the consent kind of the live one (the action
+// widen). What the rows may know of the login is written into the record, by the handler and from the verified browser session: consent_amr (its
+// methods, sorted, separated by spaces) and consent_auth_time, on the create and on every widen, so a row reads $new.consent_amr and
+// $new.consent_auth_time (they are Immutable, so no request of the API sets them). Both are the handler's
 // alone (z0.Handler.Only, grantOnly), so no request of the API makes them, and the row of oauth_grant that admits this write (for the handler
 // identity, the person, their own grant) IS the consent question: asked by the write itself, on every run of the transaction, with the
 // record it writes, so a question and a write never disagree. A row that refuses, or hides the live grant, is errNotAllowed and is logged:
@@ -549,7 +552,8 @@ func (m *Module) writeGrant(ctx context.Context, bs bsession, c client, scopes, 
 			return err
 		}
 		written := m.recordScopes(c, strings.Fields(gs), scopes)
-		rec := map[string]any{"scopes": strings.Join(written, " "), "consent_kind": string(kind)}
+		rec := map[string]any{"scopes": strings.Join(written, " "), "consent_kind": string(kind),
+			"consent_amr": strings.Join(slices.Sorted(slices.Values(bs.amr)), " "), "consent_auth_time": bs.authTime}
 		op = z0.OpCreate
 		if gid != "" {
 			op = "widen"
