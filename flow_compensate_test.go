@@ -94,7 +94,10 @@ func (w *flowWorld) incidentAfter(steps ...string) string {
 // aDone waits for the step `a` of the run to be completed: the run has a step that compensate can undo (18.42).
 func (w *flowWorld) aDone(run string) {
 	w.t.Helper()
-	eventually(w.t, "the step a is completed", func() bool { rows := w.stepRows(run, "a"); return len(rows) == 1 && rows[0]["status"] == fl.StepCompleted })
+	eventually(w.t, "the step a is completed", func() bool {
+		rows := w.stepRows(run, "a")
+		return len(rows) == 1 && rows[0]["status"] == fl.StepCompleted
+	})
 }
 
 func (w *flowWorld) until(run, status string) {
