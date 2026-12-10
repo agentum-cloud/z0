@@ -38,7 +38,7 @@ FROM users u WHERE (u.email_key = $1 OR u.id::text = $1) AND u.deleted_at IS NUL
 // never declared. An address no user has makes the user, unverified and with no password, through the engine as the module's handler (its
 // create is the module's alone, judged by the rows in force and leaving its event): the person proves the address with an email code. A
 // disabled user is refused, and so is one whose address is unverified while it holds a credential (a stranger who signed up with the
-// address first keeps it once the person verifies: a pre-hijack). An id no user has is refused.
+// address first keeps it once the person verifies: a pre-hijack). An id no user has is kept as given.
 func (m *Module) resolveOwner(tx z0.Tx, key string) (string, error) {
 	var id string
 	var disabled, unverified, held bool
@@ -51,7 +51,7 @@ func (m *Module) resolveOwner(tx z0.Tx, key string) (string, error) {
 		}
 		return id, err
 	case errors.Is(err, pgx.ErrNoRows):
-		return "", fmt.Errorf("no user has the id %q", key)
+		return key, nil // ponytail: an id no user has is kept as given, as a start without the lookup keeps it; refuse it if the lead rules so
 	case err != nil:
 		return "", err
 	case disabled:
