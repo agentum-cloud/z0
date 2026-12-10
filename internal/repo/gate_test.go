@@ -96,7 +96,7 @@ func untestedTags(root, script string, excluded map[string]string) ([]string, er
 			x.Eval(func(tag string) bool {
 				_, ours := excluded[tag]
 				builtin := strings.HasPrefix(tag, "go1.") || slices.Contains([]string{"linux", "darwin", "windows", "freebsd", "amd64", "arm64", "unix", "cgo", "ignore"}, tag)
-				if !ours && !builtin && !(strings.Contains(script, `tags="-tags `+tag+`"`) && strings.Contains(script, "go vet -tags "+tag+" ")) && !slices.Contains(missing, tag) {
+				if !ours && !builtin && (!strings.Contains(script, `tags="-tags `+tag+`"`) || !strings.Contains(script, "go vet -tags "+tag+" ")) && !slices.Contains(missing, tag) {
 					missing = append(missing, tag)
 				}
 				return false
