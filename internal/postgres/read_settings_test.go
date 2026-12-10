@@ -11,7 +11,6 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
-	"github.com/agentum-cloud/z0/internal/storetest"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -28,7 +27,7 @@ func settingsOf(t *testing.T, ctx context.Context, tx pgx.Tx) (jit, plan, timeou
 // Every read, with an actor or without, runs with no JIT, a plan for its own values and the statement timeout of the list; a write is
 // left as the database has it, and nothing outlasts the transaction.
 func TestEveryReadRunsWithNoJitCustomPlansAndAStatementTimeout(t *testing.T) {
-	rs := storetest.Resources()
+	rs := Resources()
 	s, err := postgres.New(t.Context(), newDB(t, rs), rs)
 	if err != nil {
 		t.Fatal(err)
@@ -63,7 +62,7 @@ func TestEveryReadRunsWithNoJitCustomPlansAndAStatementTimeout(t *testing.T) {
 // A statement past the timeout is cancelled by the database (57014), and the read answers model.ErrTimeout, which wraps the database's
 // error; a read the client cancels is not one.
 func TestAReadPastTheTimeoutIsACancelledStatement(t *testing.T) {
-	rs := storetest.Resources()
+	rs := Resources()
 	s, err := postgres.New(t.Context(), newDB(t, rs), rs)
 	if err != nil {
 		t.Fatal(err)

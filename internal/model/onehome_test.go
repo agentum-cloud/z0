@@ -32,7 +32,7 @@ func nonTestSources(t *testing.T) map[string]string {
 // "Live" (not soft-deleted) is decided by IsLive and LiveSQL and nowhere else.
 func TestLiveHasOneHome(t *testing.T) {
 	for p, src := range nonTestSources(t) {
-		if p == "../model/storekit.go" || strings.HasPrefix(p, "../storetest/") { // storetest is the oracle that checks the Stores
+		if p == "../model/storekit.go" {
 			continue
 		}
 		for _, lit := range []string{`["deleted_at"]`, "deleted_at IS NULL", "deleted_at\" IS NULL"} {
@@ -51,9 +51,6 @@ func TestUUIDHasOneHome(t *testing.T) {
 		t.Errorf("UUIDText(UUIDBytes(%q)) = %q, %v", up, UUIDText(b), ok)
 	}
 	for p, src := range nonTestSources(t) {
-		if strings.HasPrefix(p, "../storetest/") {
-			continue
-		}
 		for _, lit := range []string{`%x-%x-%x-%x-%x`, "pgtype.UUID"} {
 			if strings.Contains(src, lit) {
 				t.Errorf("%s writes or reads a UUID itself (%s): use UUIDText and UUIDBytes", p, lit)

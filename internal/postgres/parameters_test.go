@@ -9,13 +9,12 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0/internal/model"
-	"github.com/agentum-cloud/z0/internal/storetest"
 )
 
 // A scope at the bound of its tree (327 nodes of 200 values) and a filter of 200 values more bind over 65,535 parameters: the Store refuses
 // the read, naming the count, before it sends the statement; PostgreSQL's own error of the protocol never reaches the caller.
 func TestAStatementOfMoreThan65535ParametersIsRefusedBeforeItIsSent(t *testing.T) {
-	rs := storetest.GuardResources()
+	rs := GuardResources()
 	doc := rs[1]
 	s := newStore(t, rs)
 	values := func(from int) []any {

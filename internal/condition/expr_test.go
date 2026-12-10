@@ -1,7 +1,7 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// The parse, check and bound tests of expressions; the judging tests run on PostgreSQL in internal/storetest.
+// The parse, check and bound tests of expressions; the judging tests run on PostgreSQL in internal/postgres (suite_*_test.go).
 
 package condition
 

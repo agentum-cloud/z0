@@ -11,7 +11,6 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
-	"github.com/agentum-cloud/z0/internal/storetest"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -51,7 +50,7 @@ func listPlan(t *testing.T, s *postgres.Store, fs []model.Where) (ids []string, 
 // One input read by ten rows is one lateral, and the plan reads its table no more than for two rows; an input read inside another and
 // beside it is the first lateral, which the second reads. The answer is the Go check's.
 func TestAnInputReadInSeveralPlacesIsOneLateral(t *testing.T) {
-	rs := storetest.GuardResources()
+	rs := GuardResources()
 	block, doc := rs[0], rs[1]
 	doc.Peers = map[string]model.Resource{"block": block}
 	s := newStore(t, rs).(*postgres.Store)
@@ -112,7 +111,7 @@ func TestAnInputReadInSeveralPlacesIsOneLateral(t *testing.T) {
 
 // A tree of the most nodes, each an In of the most values, binds what one statement takes.
 func TestTheLargestTreeOfAScopeRunsOnPostgreSQL(t *testing.T) {
-	rs := storetest.GuardResources()
+	rs := GuardResources()
 	doc := rs[1]
 	s := newStore(t, rs).(*postgres.Store)
 	rec := model.NewRecord(model.Record{"owner": "ann"}, model.Stamp{})

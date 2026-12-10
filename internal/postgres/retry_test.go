@@ -13,7 +13,6 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
-	"github.com/agentum-cloud/z0/internal/storetest"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -28,7 +27,7 @@ func alwaysSerialization(runs *int) func(pgx.Tx) error {
 
 func newRunStore(t *testing.T) *postgres.Store {
 	t.Helper()
-	s, err := postgres.New(context.Background(), newDB(t, storetest.Resources()), storetest.Resources())
+	s, err := postgres.New(context.Background(), newDB(t, Resources()), Resources())
 	if err != nil {
 		t.Fatal(err)
 	}
