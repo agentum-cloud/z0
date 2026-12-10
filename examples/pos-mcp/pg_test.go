@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/agentum-cloud/z0"
@@ -112,7 +113,11 @@ type pos struct {
 func newPOS(t *testing.T) *pos {
 	t.Helper()
 	dsn := create(t)
-	t.Setenv("DATABASE_URL", dsn)
+	pool, err := pgxpool.New(context.Background(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
 	// The cashier is no actor at all; only the calls of /mcp (the stdio client of replay.py, with Z0_ACTOR) act as the owner.
 	asOwner := z0.WithMiddleware(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -122,7 +127,7 @@ func newPOS(t *testing.T) *pos {
 			next.ServeHTTP(w, r)
 		})
 	})
-	app, err := z0.New(schemas(), append(options(), asOwner)...)
+	app, err := z0.New(schemas(), append(options(), asOwner, z0.WithPool(pool))...)
 	if err != nil {
 		t.Fatal(err)
 	}
