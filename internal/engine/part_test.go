@@ -6,6 +6,7 @@ package engine_test
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -90,6 +91,7 @@ func TestTheBumpOfAWholeIsNotAWriteOfIt(t *testing.T) {
 		}
 		msgs = append(msgs, m)
 	}
+	slices.SortFunc(msgs, func(a, b model.Message) int { return strings.Compare(b.Resource, a.Resource) }) // rows of one due instant are claimed in no defined order
 	if len(msgs) != 2 || msgs[0].Resource != "whole" || msgs[0].Version != 1 || msgs[1].Resource != "part" {
 		t.Fatalf("the messages are the whole's create and the part's create, got %+v", msgs)
 	}
