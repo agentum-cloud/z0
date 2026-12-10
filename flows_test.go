@@ -382,7 +382,7 @@ func TestFlowRunsEngineOnly(t *testing.T) {
 
 // TestOneLiveRunIndex: a flow has one live run (running, paused, incident or compensating) for a record, among the runs that ask for it; a
 // run that is done frees the slot; with the flag off, or for another flow, there is no limit. The second is the 409 unique_conflict of the
-// index, on the memory store (the predicate in Go) and on PostgreSQL (the partial index).
+// index of PostgreSQL (the partial index).
 func TestOneLiveRunIndex(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		const rec1, rec2 = "7c9e6679-7425-40de-944b-e07fc1f90ae7", "9f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f"

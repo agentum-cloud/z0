@@ -37,8 +37,8 @@ const (
 	totp = "T0TP-key-77"
 )
 
-// secretApp serves the schemas over a memory store ("memory") or over a PostgreSQL database of its own ("postgres": the test is
-// skipped when none answers), and returns the store, which the test can read raw.
+// secretApp serves the schemas over a PostgreSQL database of its own (the test is skipped when none answers), and returns the store,
+// which the test can read raw.
 func secretApp(t *testing.T, schemas ...Interface) (url string, store model.Store) {
 	t.Helper()
 	return appOver(t, nil, schemas...)

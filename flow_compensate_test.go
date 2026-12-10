@@ -750,8 +750,8 @@ func (Parked) Hook() Hook {
 
 func init() { rowsOf[reflect.TypeOf(Parked{})] = "[" + allowRow + "]" }
 
-// TestForShareOrdersPlan: a call in flight holds its run FOR SHARE until it commits, so a compensate that commits meanwhile waits for it (PostgreSQL;
-// the memory store has one writer), and the plan, made after, sees the answer of that call: the step is completed and its undo is the plan. Nothing the
+// TestForShareOrdersPlan: a call in flight holds its run FOR SHARE until it commits, so a compensate that commits meanwhile waits for it, and the plan,
+// made after, sees the answer of that call: the step is completed and its undo is the plan. Nothing the
 // call made is left out of the plan.
 func TestForShareOrdersPlan(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {

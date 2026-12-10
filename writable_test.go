@@ -373,7 +373,7 @@ func TestWritableOfAVisitor(t *testing.T) {
 }
 
 // selects counts the SELECT (and WITH) statements a pool sends: the reads of the document of a get and of the probe of its controls. A pgx tracer, so
-// that the count needs no seam in the app (the memory store has no statements: the memo it tests is the engine's, above both stores).
+// that the count needs no seam in the app (the memo it tests is the engine's, above the store).
 type selects struct{ n *atomic.Int64 }
 
 func (s selects) count(sql string) {

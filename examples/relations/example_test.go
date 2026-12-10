@@ -17,7 +17,7 @@ const hypermedia = "application/vnd.z0+json"
 // client drives an app with requests; ids are fixed so that the output is the same on every run.
 type client struct{ app *z0.App }
 
-// newClient is an app on a PostgreSQL of its own (skipped when none answers) with the policy of policy/seed.json: the memory store does not run the seed.
+// newClient is an app on a PostgreSQL of its own (skipped when none answers) with the policy of policy/seed.json.
 // ann and bob own the decisions.
 func newClient(t *testing.T) client {
 	t.Helper()

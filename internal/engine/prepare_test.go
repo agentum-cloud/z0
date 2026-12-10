@@ -93,7 +93,7 @@ func TestFaultsAreCappedAt20(t *testing.T) {
 	}
 }
 
-// An Int is written as its number, so a memory store and PostgreSQL answer the same text; what is no Int stays, for Check to refuse.
+// An Int is written as its number, so a value is stored and read back as the same text; what is no Int stays, for Check to refuse.
 func TestPrepareWritesAnIntAsItsNumber(t *testing.T) {
 	for in, want := range map[string]string{"-0": "0", "+1": "1", "007": "7", "-7": "-7", "0": "0", "1e0": "1e0", "1.5": "1.5"} {
 		rec := model.Record{"name": "n", "count": json.Number(in)}

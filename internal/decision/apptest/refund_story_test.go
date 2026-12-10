@@ -12,7 +12,7 @@ import (
 )
 
 // refund_story: a row reads an input computed from the data (the draft's approvals of a refund: here, the items of the same owner), and a
-// list and a get give the same answer on the memory store (Go) and on PostgreSQL (a correlated subquery): a count of 2 or more admits the
+// list and a get give the same answer on PostgreSQL (a correlated subquery): a count of 2 or more admits the
 // owner's items, a sum is not computed over a NULL (so the records of that owner are hidden, never let in), and one item with no owner
 // leaves every count of an owner's items unknown (Cond3 null_field_refuses) unless the where says `owner ne null`.
 func TestRefundStoryACountAndASumReadOtherRecordsOnBothStores(t *testing.T) {

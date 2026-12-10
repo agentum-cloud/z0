@@ -91,7 +91,7 @@ func postgres(t *testing.T) z0.Option {
 
 const resource = "https://api.example.com"
 
-// api is an app (memory store) with the rules of the example. do sends a request as an actor, "" being nobody. An api with tokens
+// api is an app with the rules of the example. do sends a request as an actor, "" being nobody. An api with tokens
 // takes the actor as the bearer token, which the verifier turns into a Principal: that is where an agent acts Via.
 type api struct {
 	t      *testing.T
@@ -105,7 +105,7 @@ func newAPI(t *testing.T, store z0.Option, opts ...z0.Option) api {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// the policy of the example is policy/seed.json, put in force at the first start (a PostgreSQL: the memory store does not run the seed)
+	// the policy of the example is policy/seed.json, put in force at the first start
 	app, err := z0.New(schemas, slices.Concat([]z0.Option{store}, engineOpts, opts)...)
 	if err != nil {
 		t.Fatal(err)
@@ -179,7 +179,7 @@ type world struct {
 	teamA, teamB, docA, docB, annOnA string
 }
 
-// eachWorld runs f on PostgreSQL (skipped when none answers) with a world of its own: the memory store does not run the seed.
+// eachWorld runs f on PostgreSQL (skipped when none answers) with a world of its own.
 func eachWorld(t *testing.T, f func(t *testing.T, w world), opts ...z0.Option) {
 	f(t, newWorld(t, postgres(t), opts...))
 }

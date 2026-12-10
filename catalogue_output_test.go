@@ -14,7 +14,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// TestAnOutputSchemaIsWhatTheRouteAnswers: for every row of two resources and the batch, on the memory store and on PostgreSQL, a request
+// TestAnOutputSchemaIsWhatTheRouteAnswers: for every row of two resources and the batch, a request
 // with a body the input schema accepts answers 2xx, and its body validates against the output schema (an empty body when there is none).
 func TestAnOutputSchemaIsWhatTheRouteAnswers(t *testing.T) {
 	// Purchase has a rule, which would close every other resource of the service: one service for each
