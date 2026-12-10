@@ -12,12 +12,36 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// wantKey carries the name of the move a route asks for (POST /orders/{id}/approve): the one write that must be that move.
-type wantKey struct{}
+// actionKey marks the one write that is the action a route names (POST /orders/{id}/approve, Tx.Action, OpActivate, a create judged as
+// its activate): that write of that record only. A write a Hook asks for, and a question, are their own: runQueue and withoutChain clear it.
+type actionKey struct{}
 
-func wantFrom(ctx context.Context) string {
-	s, _ := ctx.Value(wantKey{}).(string)
-	return s
+type actionMark struct{ resource, id, action string }
+
+func withAction(ctx context.Context, r model.Resource, id, action string) context.Context {
+	return context.WithValue(ctx, actionKey{}, actionMark{r.Name, id, action})
+}
+
+// named is the action the route names for the write of old, "" for any other write.
+func named(ctx context.Context, r model.Resource, old model.Record) string {
+	m, _ := ctx.Value(actionKey{}).(actionMark)
+	if old == nil || m.resource != r.Name || m.id != old["id"] {
+		return ""
+	}
+	return m.action
+}
+
+// namedInput is the Input of the action the route names for the write of old to rec: the Immutable fields that write may change. It
+// opens only when the write is judged as that action: a named route whose record makes another action's edge too, and so is judged as
+// that one (Derive), opens none. A write Derive faults (the route's edge not made) keeps it open: checkMoves refuses it as action_refused.
+// A derived action never opens one.
+func namedInput(ctx context.Context, r model.Resource, old, rec model.Record) []string {
+	name := named(ctx, r, old)
+	if judged, err := r.Derive(old, rec, name); err == nil && judged != name {
+		return nil
+	}
+	m, _ := r.MoveByName(name)
+	return m.Input
 }
 
 // derived is the move a write of old to rec is: what the route asked for, else the edge the two make. The error is held until the rule
@@ -26,24 +50,18 @@ func derived(ctx context.Context, r model.Resource, old, rec model.Record) strin
 	if old == nil { // a create starts a record; it is no step
 		return ""
 	}
-	name, _ := r.Derive(old, rec, wantFrom(ctx))
+	name, _ := r.Derive(old, rec, named(ctx, r, old))
 	if name == "" && activating(ctx, r, old) { // the core move of a Digest resource has no field to derive it from: the rule and the Hook are told its name
 		return model.ActivateMove
 	}
 	return name
 }
 
-// activating says the write of old is the one OpActivate makes.
+// activating says the write of old is the one OpActivate makes (or a create judged as it): the activate of a Digest resource.
 func activating(ctx context.Context, r model.Resource, old model.Record) bool {
-	mark, _ := ctx.Value(activateKey{}).(activateMark)
-	return mark.resource == r.Name && mark.id == old["id"]
+	_, digest := r.DigestField()
+	return digest && named(ctx, r, old) == model.ActivateMove
 }
-
-// activateKey marks the write of OpActivate, so that the Hook and the rule see Request.Move activate: that write of that record only (a
-// write a Hook asks for, or a question, is its own action: runQueue and withoutChain clear the mark next to wantKey).
-type activateKey struct{}
-
-type activateMark struct{ resource, id string }
 
 // checkMoves is the fault of a write that is not a legal step of the declared moves: it makes the moves of two fields, it is not
 // the move the route names, or it breaks a Strict field (it starts a record away from the Default, or changes the field by no edge).
@@ -56,9 +74,9 @@ func checkMoves(ctx context.Context, r model.Resource, old, rec model.Record) er
 				return newInvalid([]FieldError{{Field: "/" + m.Field, Code: model.CodeMoveRefused, Detail: fmt.Sprintf("the action %q is made by POST /%s/{id}/%s alone: it makes the value of the key", name, r.Plural, name)}})
 			}
 		}
-		if _, err := r.Derive(old, rec, wantFrom(ctx)); err != nil {
+		if _, err := r.Derive(old, rec, named(ctx, r, old)); err != nil {
 			field := ""
-			if m, ok := r.MoveByName(wantFrom(ctx)); ok {
+			if m, ok := r.MoveByName(named(ctx, r, old)); ok {
 				field = m.Field
 			}
 			return newInvalid([]FieldError{{Field: "/" + field, Code: model.CodeMoveRefused, Detail: err.Error()}})
@@ -123,8 +141,8 @@ func OpMove(ctx context.Context, tx model.Tx, r model.Resource, m model.Move, id
 		}
 		patch[k] = v
 	}
-	if !m.Any {
+	if !m.Any && m.Field != "" { // a move with no Field writes its Input alone
 		patch[m.Field] = m.To
 	}
-	return OpPatch(context.WithValue(ctx, wantKey{}, m.Name), tx, r, id, patch, by, ifMatch)
+	return OpPatch(withAction(ctx, r, id, m.Name), tx, r, id, patch, by, ifMatch)
 }

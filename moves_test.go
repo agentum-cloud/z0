@@ -270,7 +270,6 @@ func TestBadMovesAreRefusedAtStart(t *testing.T) {
 		"needs From":                         {Act("x").Sets("s", "b")},
 		"is the field the action changes":    {Act("x").Sets("s", "b").From("a").Input("s")},
 		"Sets takes at most one value":       {Act("x").Sets("s", "a", "b").From("a")},
-		"cannot be written after the record": {Act("x").Sets("s", "b").From("a").Input("free")},
 		"is Immutable or Generated":          {Act("x").Sets("fixed", "b").From("a")},
 		"Input \"gen\" cannot be written":    {Act("x").Sets("s", "b").From("a").Input("gen")},
 		"is no field of the resource":        {Act("x").Sets("s", "b").From("a").Input("nope")},
@@ -292,7 +291,8 @@ func TestBadMovesAreRefusedAtStart(t *testing.T) {
 			t.Errorf("a move named %q: %v", name, err)
 		}
 	}
-	wrongMoves = []Action{Act("x").Sets("s", "b").From("a"), Act("y").Sets("s").Input("n")}
+	// 18.2a: an Immutable Input (its route alone changes it) and an action with no Sets are good
+	wrongMoves = []Action{Act("x").Sets("s", "b").From("a").Input("free"), Act("y").Sets("s").Input("n"), Act("z")}
 	if a, err := pgNew(t, []Interface{Wrong{}}, allowAllSeed([]Interface{Wrong{}})...); err != nil {
 		t.Errorf("good moves: %v", err)
 	} else {
@@ -417,7 +417,7 @@ func TestAMoveAnyRouteIsTheMoveItMakes(t *testing.T) {
 	})
 }
 
-// Steered has a hook that turns paid into shipped: the route pay is then the write of the edge ship.
+// Steered has a hook that turns paid into shipped: the route pay is then the write of the edge ship, which the route refuses.
 type Steered struct{ Schema }
 
 func (Steered) Fields() []Field {
@@ -451,9 +451,10 @@ func steeredSpy(_ context.Context, req Request) {
 	}
 }
 
-// TestAHookThatSteersTheRouteIsJudgedByTheFinalRecord: the route keeps only its From check; the move is the one the final record makes,
-// for the rule and the outbox, as a PATCH of the same body.
-func TestAHookThatSteersTheRouteIsJudgedByTheFinalRecord(t *testing.T) {
+// TestAHookThatSteersTheRouteIsRefused: a route is the write of its own move (review 18.2a F1, which turned S24 ruling 1): a Hook that
+// turns pay into ship is a 400 action_refused and writes nothing; a PATCH of the same body is the move the final record makes, for the
+// rule and the outbox.
+func TestAHookThatSteersTheRouteIsRefused(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		s := &sink{}
 		_, ts := mk(t, []Interface{Steered{}}, withHandler(th("h2", s.handle)), quick)
@@ -465,11 +466,10 @@ func TestAHookThatSteersTheRouteIsJudgedByTheFinalRecord(t *testing.T) {
 		steeredSeen.Lock()
 		steeredSeen.asked = nil
 		steeredSeen.Unlock()
-		c, _, b := hdo(t, "POST", one+"/pay", "", "If-Match", `"1"`)
-		if st, _ := orderStatus(t, b); c != 200 || st != "shipped" {
+		if c, _, b := hdo(t, "POST", one+"/pay", "", "If-Match", `"1"`); c != 400 || !strings.Contains(b, "action_refused") {
 			t.Fatalf("pay with a hook that ships: %d %s", c, b)
 		}
-		c, _, b = hdo(t, "PATCH", two, `{"status":"paid"}`, "If-Match", `"1"`, "Content-Type", "application/merge-patch+json")
+		c, _, b := hdo(t, "PATCH", two, `{"status":"paid"}`, "If-Match", `"1"`, "Content-Type", "application/merge-patch+json")
 		if st, _ := orderStatus(t, b); c != 200 || st != "shipped" {
 			t.Fatalf("the PATCH of the same body: %d %s", c, b)
 		}
@@ -477,17 +477,17 @@ func TestAHookThatSteersTheRouteIsJudgedByTheFinalRecord(t *testing.T) {
 		got := strings.Join(steeredSeen.asked, " ")
 		steeredSeen.Unlock()
 		if got != "patch/ship patch/ship" {
-			t.Errorf("the rule was asked %q: the route and its PATCH must ask the move the final record makes", got)
+			t.Errorf("the rule was asked %q: the refused route and the PATCH ask the move the final record makes", got)
 		}
 		var actions []string
-		for _, e := range waitEvents(t, s, 4) {
+		for _, e := range waitEvents(t, s, 3) {
 			actions = append(actions, e.Action)
 		}
-		if got := strings.Join(actions, ","); got != ",,ship,ship" {
+		if got := strings.Join(actions, ","); got != ",,ship" {
 			t.Errorf("the actions of the events: %q", got)
 		}
 		// the From of the route is still its check: pay from shipped is refused
-		if c, _, b := hdo(t, "POST", one+"/pay", "", "If-Match", `"2"`); c != 400 || !strings.Contains(b, "action_refused") {
+		if c, _, b := hdo(t, "POST", two+"/pay", "", "If-Match", `"2"`); c != 400 || !strings.Contains(b, "action_refused") {
 			t.Errorf("pay from shipped: %d %s", c, b)
 		}
 	})

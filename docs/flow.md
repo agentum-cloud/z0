@@ -244,11 +244,11 @@ operation the undo calls that names the flow's id, since the undo is a call of t
   and the run stays an `incident`; `terminate` ends it, and a person looks at the target.
 - **Each undo** is a row of `flow_steps` of the node `undo:<step>` and is sent under `run:step:undo:try`, `try` being the run's (the action
   adds one). The step's own row becomes `compensated` when its undo is completed.
-- **A refused undo** makes the run an `incident` again, and `retry` is refused from then on (the run never goes forward again): `compensate` again
+- **A refused undo** makes the run an `incident` again, and `retry` is refused (the run never goes forward again): `compensate` again
   goes on with the same plan, with the next try, so the undos already done are not done again.
 - **A run that began to compensate never goes forward again.** The action sets `flow_runs.undoing`, and it is never cleared. An incident met while
-  compensating and before the plan is made (the driver failed, an operation was removed) is mended by `retry`, which sets `compensating` again, on
-  the same try, and the compensation goes on from the rows; `retry` is refused once the plan is made (above).
+  compensating and before the plan is made (the driver failed, an operation was removed) is mended by `compensate`, which sets `compensating`
+  again on the same try, and the compensation goes on from the rows; `retry` of a run that began to compensate is refused (`compensating`).
 - **From a run that waits** the wait becomes `cancelled` in the action's transaction, and the plan holds the steps before it.
 
 ## Not in this release

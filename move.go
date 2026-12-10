@@ -15,13 +15,15 @@ import (
 // Action is a named step of an Enum field of a resource, declared by a method Actions() []z0.Action of its schema. It is a route
 // (POST /orders/{id}/approve, with If-Match), a control of the hypermedia document on a record that can take it, an operation of
 // /batch and a tool of MCP; and a write that makes the same step by PATCH is the same action to the Rule, the outbox and the Hook's
-// successors: [Request.Action] names it. Make one with [Act] and [Action.Sets].
+// successors: [Request.Action] names it. Make one with [Act] and [Action.Sets]. An action with no Sets is a named command on any record:
+// it writes its [Action.Input] alone, and no PATCH is ever that action.
 //
 //	func (Order) Actions() []z0.Action {
 //		return []z0.Action{
 //			z0.Act("pay").Sets("status", "paid").From("new"),
 //			z0.Act("cancel").Sets("status", "cancelled").From("new", "paid").Input("cancel_reason"),
 //			z0.Act("reopen").Sets("status"),
+//			z0.Act("rebill").Input("billing_ref"),
 //		}
 //	}
 type Action struct {
@@ -29,7 +31,7 @@ type Action struct {
 	bad string // what is wrong with the Comment, "" for nothing: reported when the schema is read
 }
 
-// Target is the name of the action, its Enum field and the value it leaves there, "" for an action that [Action.Sets] with no value, whose body gives it (Experimental).
+// Target is the name of the action, its Enum field and the value it leaves there, "" for an action that [Action.Sets] with no value, whose body gives it, and field "" for an action with no Sets (Experimental).
 func (m Action) Target() (name, field, to string) { return m.m.Name, m.m.Field, m.m.To }
 
 // Act is the action name; [Action.Sets] says what it changes.
@@ -57,8 +59,9 @@ func (m Action) From(values ...string) Action {
 	return m
 }
 
-// Input names the fields the action's body may set with it: a reason is a field, such as cancel_reason. They are mutable fields
-// of the record other than the action's own, and a field of no other action.
+// Input names the fields the action's body may set with it: a reason is a field, such as cancel_reason. They are fields of the
+// record other than the action's own, not Generated, and a field of no other action. An Immutable one is changed by this action's
+// route (or [Tx.Action]) alone, never by a PATCH or a PUT.
 func (m Action) Input(fields ...string) Action {
 	m.m.Input = slices.Concat(m.m.Input, fields)
 	return m

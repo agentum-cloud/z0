@@ -367,7 +367,7 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 			}
 		}
 		keepDigest(r, old, rec) // the engine alone makes the digest and the hint: whatever the hook left in them goes
-		if err := checkImmutable(r, old, rec); err != nil && !held {
+		if err := checkImmutable(r, old, rec, namedInput(ctx, r, old, rec)); err != nil && !held {
 			return nil, nil, false, fault(err)
 		}
 		req.Action = derived(ctx, r, old, rec) // after the hook, so the rule sees the move of the record the hook left

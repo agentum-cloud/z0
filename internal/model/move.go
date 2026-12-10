@@ -37,10 +37,11 @@ type Move struct {
 // ID is the operationId of the move on r: "approve_order".
 func (m Move) ID(r Resource) string { return m.Name + "_" + r.Name }
 
-// Offered says whether a record in this state can take the move: its value of Field is one of From (any, for MoveAny).
+// Offered says whether a record in this state can take the move: its value of Field is one of From (any, for MoveAny, and every
+// record for a move with no Field).
 func (m Move) Offered(rec map[string]any) bool {
 	v, _ := rec[m.Field].(string)
-	return m.Any || slices.Contains(m.From, v)
+	return m.Field == "" || m.Any || slices.Contains(m.From, v)
 }
 
 // Makes says whether a record that holds old in the field and ends with new is this move's edge.
@@ -58,8 +59,10 @@ func (m Move) Makes(old, new any) bool {
 
 // Derive is the move a write of old to new is, for the rule and the outbox: the first declared edge the final record makes (a MoveTo
 // before a MoveAny, as a PATCH of the same body would), "" when it makes none. want is the move a route names. It decides nothing about
-// the name; it is a check only: a MoveTo route needs the record to be in its From, a MoveAny route needs the write to change the field.
-// The error is the fault of a write that makes the moves of two fields, or that the route's move does not allow; the engine holds it
+// the name; it is a check only: a route whose move has a Field needs the final record, after the Hook, to make that move's edge (a Hook
+// that turns it into another move, or into none, is refused, so the move's Input never opens under another move's row).
+// A move with no Field is never derived: a route that names one is that move, and makes no other with it. A want r does not declare is
+// none. The error is the fault of a write that makes the moves of two fields, or that the route's move does not allow; the engine holds it
 // until the rule has answered.
 func (r Resource) Derive(old, new map[string]any, want string) (string, error) {
 	var made []Move
@@ -75,12 +78,17 @@ func (r Resource) Derive(old, new map[string]any, want string) (string, error) {
 		}
 	}
 	var err error
-	switch w, _ := r.MoveByName(want); {
+	w, named := r.MoveByName(want)
+	switch {
 	case len(fields) > 1:
 		err = fmt.Errorf("the write makes actions of %s together: one action at a time", strings.Join(fields, " and "))
-	case want != "" && w.Any && !slices.ContainsFunc(made, func(m Move) bool { return m.Name == want }),
-		want != "" && !w.Any && !w.Offered(old):
+	case named && w.Field == "" && len(made) > 0:
+		err = fmt.Errorf("the write makes %s with %s: one action at a time", made[0].Name, want)
+	case named && w.Field != "" && !slices.ContainsFunc(made, func(m Move) bool { return m.Name == want }):
 		err = fmt.Errorf("the record cannot %s from where it is to what the body says", want)
+	}
+	if named && w.Field == "" {
+		return want, err
 	}
 	if i := slices.IndexFunc(made, func(m Move) bool { return !m.Any }); i >= 0 {
 		return made[i].Name, err
@@ -131,7 +139,9 @@ func (r Resource) MoveByName(name string) (Move, bool) {
 var fileWords = []string{"upload", "download", "open"}
 
 // checkMoves is the faults of the moves of r: a name that is
-// reserved or repeated, a field that is no Enum, a value outside the Enum, a self-loop, two moves with one (field, from, to), two MoveAny of one field, and an Input that is not a mutable field of the record.
+// reserved or repeated, a field that is no Enum, a value outside the Enum, a self-loop, two moves with one (field, from, to), two MoveAny of one field, and an Input that is
+// no field, Generated, or another move's field. A move with no Field (no Enum) has none of the Enum checks; an Immutable Input is legal: the
+// move the route names is the one write that changes it.
 func (r Resource) checkMoves() (ps []*Problem) {
 	for _, f := range r.Fields {
 		if f.Strict && !slices.ContainsFunc(r.Moves, func(m Move) bool { return m.Field == f.Name }) {
@@ -156,11 +166,26 @@ func (r Resource) checkMoves() (ps []*Problem) {
 			fault("the name is used by another action of the resource")
 		}
 		seen[m.Name] = true
-		f, ok := r.Field(m.Field)
-		if m.Field == "" {
-			fault("Sets is missing: say the Enum field the action changes, Sets(field, to)")
+		for _, name := range m.Input {
+			switch g, ok := r.Field(name); {
+			case !ok:
+				fault("Input %q is no field of the resource", name)
+			case name == m.Field:
+				fault("Input %q is the field the action changes", name)
+			case g.Generated:
+				fault("Input %q cannot be written: the database makes it", name)
+			case slices.ContainsFunc(r.Moves, func(o Move) bool { return o.Field == name }):
+				fault("Input %q is the field of another action", name)
+			}
+		}
+		_, digest := r.DigestField()
+		if m.Field == "" { // an action with no Enum: a named command that writes its Input alone
+			if digest && m.Name == ActivateMove {
+				fault("the activate action of a key must say the field it sets: Sets(field, to)")
+			}
 			continue
 		}
+		f, ok := r.Field(m.Field)
 		if !ok || f.Type != String || len(f.Enum) == 0 {
 			fault("%q is no Enum field", m.Field)
 			continue
@@ -169,7 +194,7 @@ func (r Resource) checkMoves() (ps []*Problem) {
 			fault("%q is Immutable or Generated: no write changes it after the create", m.Field)
 			continue
 		}
-		if _, digest := r.DigestField(); digest && m.Name == ActivateMove {
+		if digest && m.Name == ActivateMove {
 			def, _ := DefaultValue(f).(string)
 			switch {
 			case !f.Strict:
@@ -208,18 +233,6 @@ func (r Resource) checkMoves() (ps []*Problem) {
 					}
 					edges[key] = true
 				}
-			}
-		}
-		for _, name := range m.Input {
-			switch g, ok := r.Field(name); {
-			case !ok:
-				fault("Input %q is no field of the resource", name)
-			case name == m.Field:
-				fault("Input %q is the field the action changes", name)
-			case g.Immutable || g.Generated:
-				fault("Input %q cannot be written after the record is created", name)
-			case slices.ContainsFunc(r.Moves, func(o Move) bool { return o.Field == name }):
-				fault("Input %q is the field of another action", name)
 			}
 		}
 	}

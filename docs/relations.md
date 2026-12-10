@@ -167,6 +167,8 @@ client the job names if it is of the job's own company, and ann's row asks for o
 
 ([policy.md](policy.md#the-record-in-an-aggregate), "The record in an aggregate"). The table checks
 only the write of the child, so the tenant of the parent must be `Immutable()`: else a client moved to another company freezes the jobs that name it.
+An action whose `Input` names the tenant still moves the record ([schema.md](schema.md#actions)): its own row of the table judges that move,
+so give such an action only to whom may move records between companies, or declare none.
 
 ```text
 ann, a job of acme for a client of acme: 201
@@ -178,7 +180,8 @@ ann moves the client of acme to beta: 400 invalid_record
 ```
 
 The `Enum` keeps the example short, but each new tenant is then a code change and a migration. When tenants are data, make the company a
-resource, give each record an edge `z0.To("company", Company{}).Immutable()` and give its table a row on `company_id` (`in` a list of ids).
+resource, give each record an edge `z0.To("company", Company{}).Immutable()` and give its table a row on `company_id` (`in` a list of ids);
+an action that names the edge in its `Input` moves the record to another company, judged by that action's row, as above.
 An `in` takes at most 200 values: a user of more than 200 companies does not fit one row, so let your middleware set one company for each request.
 
 ## What z0 does not do, on purpose

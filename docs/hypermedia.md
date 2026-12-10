@@ -149,7 +149,7 @@ value is refused with `invalid_id` (400, field `/id`), and an id that is taken, 
 | `options` | the only values it may have; for a `ref`, an object `{"href": "/customers", "value": "id"}`: the list the choices are in, and the member of its items that is the value |
 | `minLength`, `maxLength` | bounds of a text, counted in characters |
 | `description` | a sentence for people and agents that says what the field is; absent when its author wrote none |
-| `immutable` | present and true for an `Immutable` field: a create sets it and a replace or a patch cannot change it; absent means false |
+| `immutable` | present and true for an `Immutable` field: only a create, or a control whose `fields` hold it, sets it; absent means false |
 | `minimum`, `maximum` | bounds of an `int` |
 | `strict` | true for a `Strict` field: only the actions that name it (`sets`, §6) change it (way back: schema.md, Strict) |
 | `precision`, `scale` | of a `decimal`, always there: digits in all, after the point (0 allowed) |

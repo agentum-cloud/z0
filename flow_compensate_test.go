@@ -292,9 +292,10 @@ func panicOnPlan(t *testing.T) {
 	})
 }
 
-// TestRetryAfterCompensateResumesIt: a run that began to compensate and became an incident before its plan was made goes on by compensating when it is
-// retried, never forward: the retry answers `compensating`, no step after the delay is made, and the run ends compensated with no effect.
-func TestRetryAfterCompensateResumesIt(t *testing.T) {
+// TestCompensateResumesAnUndoingIncident: a run that began to compensate and became an incident before its plan was made is refused a retry
+// (`compensating`, as a planned one is) and goes on by compensate, on the same try: the record compensate makes is the one the old retry divert
+// made (status compensating; try, undoing, plan, planned and node kept), no step after the delay is made, and the run ends compensated with no effect.
+func TestCompensateResumesAnUndoingIncident(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		panicOnPlan(t)
 		w := newFlowWorld(t, mk)
@@ -305,12 +306,22 @@ func TestRetryAfterCompensateResumesIt(t *testing.T) {
 			t.Fatalf("compensate: %d", code)
 		}
 		w.until(run, fl.RunIncident)
-		if r := w.run(run); r["planned"] != false {
-			t.Fatalf("the run has a plan already: %v", r)
+		was := w.run(run)
+		if was["planned"] != false || was["undoing"] != true {
+			t.Fatalf("the run is not an undoing incident with no plan: %v", was)
 		}
 		code, m := w.call("POST", "/flow_runs/"+run+"/retry", "", "If-Match", w.etag("/flow_runs/"+run))
+		if code != 422 || !strings.Contains(toJSON(m["errors"]), `"code":"compensating"`) { // the Hook's refusal, as of a planned run
+			t.Fatalf("retry of an undoing incident: %d %v", code, m)
+		}
+		code, m = w.call("POST", "/flow_runs/"+run+"/compensate", "", "If-Match", w.etag("/flow_runs/"+run))
 		if code != 200 || m["status"] != fl.RunCompensating {
-			t.Fatalf("retry: %d, the run is %v", code, m["status"])
+			t.Fatalf("compensate: %d, the run is %v", code, m["status"])
+		}
+		for _, k := range []string{"try", "undoing", "plan", "planned", "node"} {
+			if !reflect.DeepEqual(m[k], was[k]) {
+				t.Errorf("compensate changed %s: %v, the incident had %v", k, m[k], was[k])
+			}
 		}
 		w.until(run, fl.RunCompensated)
 		if rows := w.stepRows(run, "mk"); len(rows) != 0 || w.effects() != 0 {
