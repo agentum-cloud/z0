@@ -1,0 +1,95 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package decision
+
+import (
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/agentum-cloud/z0/internal/model"
+)
+
+// 18.41 R7 and the candidates: the allow row with the fewest conjuncts that are not true is the nearest, table order breaks a tie, and a row
+// that cannot give the fields the write changes is no candidate. The record says nothing (holds judges every condition on it unknown), so
+// each conjunct on a field is not true and each conjunct of the request alone is true.
+func TestNearestRow(t *testing.T) {
+	cat := AppOf([]model.Resource{{Name: "item", Plural: "items", Fields: []model.Field{
+		{Name: "title", Type: model.String, Optional: true}, {Name: "note", Type: model.String, Optional: true}}}})
+	table := func(rows ...string) *Plan {
+		t.Helper()
+		body := `{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[`
+		for i, r := range rows {
+			if i > 0 {
+				body += ","
+			}
+			body += r
+		}
+		p := PlanOf(cat, "item", []byte(body+`]}`))
+		if p.Closed != "" {
+			t.Fatal(p.Closed)
+		}
+		return p
+	}
+	is := func(f, v string) string { return `{"field":"` + f + `","eq":"` + v + `"}` }
+	row := func(key, then string, atoms ...string) string {
+		all := ""
+		for i, a := range atoms {
+			if i > 0 {
+				all += ","
+			}
+			all += a
+		}
+		return `{"key":"` + key + `","when":{"all":[` + all + `]},"then":{"effect":"allow"` + then + `}}`
+	}
+	list := is("$request.action", "list")
+	unknown := func(model.Cond) (bool, error) { return false, nil }
+	req := model.Request{Resource: "item", Op: model.OpList, Actor: "ana", Kind: "person", At: time.Now()}
+	nearest := func(p *Plan, changed []string) *model.Near {
+		t.Helper()
+		as, _, _, _, err := p.Gather(req, Credential{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		n, err := p.nearest(req, Credential{}, as, changed, unknown)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	pointers := func(n *model.Near) []string {
+		var out []string
+		for _, f := range n.Failed {
+			out = append(out, f.Pointer)
+		}
+		return out
+	}
+	two := row("two", "", is("title", "a"), is("title", "b"), list)
+	one := row("one", "", is("title", "c"), list)
+	alsoOne := row("also-one", "", is("title", "d"), list)
+
+	if n := nearest(table(two, one), nil); n == nil || n.Row != "one" || !slices.Equal(pointers(n), []string{"/rows/1/when/all/0"}) {
+		t.Errorf("fewer failed conjuncts: want the row one at /rows/1/when/all/0, got %+v", n)
+	}
+	if n := nearest(table(one, alsoOne), nil); n == nil || n.Row != "one" {
+		t.Errorf("a tie goes to the first row of the table: got %+v", n)
+	}
+	if n := nearest(table(two), nil); n == nil || !slices.Equal(pointers(n), []string{"/rows/0/when/all/0", "/rows/0/when/all/1"}) {
+		t.Errorf("every conjunct that is not true is named, in order: got %+v", n)
+	}
+	if n := nearest(table(`{"key":"solo","when":`+is("title", "a")+`,"then":{"effect":"allow"}}`), nil); n == nil || !slices.Equal(pointers(n), []string{"/rows/0/when"}) {
+		t.Errorf("a condition that is one atom is named by the row's when: got %+v", n)
+	}
+	// the fields the write changes: a row that lists fields must list each of them
+	notes := row("notes", `,"fields":["note"]`, is("title", "a"))
+	if n := nearest(table(notes), []string{"title"}); n != nil {
+		t.Errorf("a row that does not list the changed field is no candidate: got %+v", n)
+	}
+	if n := nearest(table(notes, one), []string{"title"}); n == nil || n.Row != "one" {
+		t.Errorf("the row with no list is a candidate beside it: got %+v", n)
+	}
+	if n := nearest(table(notes), []string{"note"}); n == nil || n.Row != "notes" {
+		t.Errorf("a row that lists the changed field is a candidate: got %+v", n)
+	}
+}

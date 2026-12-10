@@ -169,7 +169,7 @@ func (p *Plan) worstRows(action string) (as, ds []match, err error) {
 		r := &p.rows[i]
 		m := match{row: r, always: r.when == nil}
 		if r.when != nil {
-			if m.f, err = p.bind(env, r); err != nil {
+			if m.f, err = p.bindNode(env, r.inputs, r.when); err != nil {
 				return nil, nil, err
 			}
 			v, constant := model.ConstOf(m.f)
@@ -187,11 +187,11 @@ func (p *Plan) worstRows(action string) (as, ds []match, err error) {
 	return as, ds, nil
 }
 
-// bind is the condition of the row r bound in env, with the inputs of its table.
-func (p *Plan) bind(env condition.Env, r *planRow) (model.Cond, error) {
-	env = withRelated(env, p.cat, r.inputs)
-	env.Inputs = r.inputs
-	return r.when.Bind(env)
+// bindNode is the condition n (a row's, or one conjunct of it) bound in env, with the inputs of its table.
+func (p *Plan) bindNode(env condition.Env, inputs []condition.Input, n *condition.Node) (model.Cond, error) {
+	env = withRelated(env, p.cat, inputs)
+	env.Inputs = inputs
+	return n.Bind(env)
 }
 
 // permitted is what the allow rows that may match give a write that changes the fields changed: a record is allowed when a row without
@@ -295,7 +295,7 @@ func (p *Plan) Gather(req model.Request, cr Credential) (as, ds []match, changed
 		}
 		m := match{row: r, always: true}
 		if r.when != nil {
-			if m.f, err = p.bind(fa.env(p.res), r); err != nil {
+			if m.f, err = p.bindNode(fa.env(p.res), r.inputs, r.when); err != nil {
 				return nil, nil, nil, tr, err
 			}
 			v, constantly := model.ConstOf(m.f)

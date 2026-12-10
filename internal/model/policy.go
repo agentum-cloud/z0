@@ -293,6 +293,23 @@ type Why struct {
 	AcrValues                    string
 	MaxAge                       int
 	Undecided                    bool // no row decided: the table is silent on the request, or a row could not be computed (not on the wire)
+	Nearable                     bool // the allow rows refused, none a deny row: Near may be asked for (not on the wire)
+	Near                         *Near
+}
+
+// Near is the allow row a refusal came nearest to: its key, the id of the version of the table, and the top-level conjuncts of its condition
+// that were not true, in the table's order. It names where the request fell short and sends no value.
+type Near struct {
+	Row, Version string
+	Failed       []Failed
+}
+
+// Failed is one conjunct that was not true: its JSON Pointer into the table of the version, the fields of the target record it reads (Own)
+// and the resources it reads (Others). Only Pointer reaches the wire; the rest is what decides whether the caller may be told.
+type Failed struct {
+	Pointer string
+	Own     []string
+	Others  []string
 }
 
 // Explainer is asked when core refuses a record the scope of a decision leaves out: holds says whether that record meets a condition,
