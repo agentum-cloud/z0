@@ -11,7 +11,6 @@ import (
 	"maps"
 	"net/http"
 	"path"
-	"runtime"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -189,11 +188,15 @@ func WithoutMCP() Option { return func(c *config) { c.noMCP = true } }
 // carries the mark. A write the rows refuse fails the [Do] with [ErrForbidden] and is logged with the handler, the resource and the operation.
 // A Handler with no Func has no outbox, no table and no runner (and no Resources, Match, Runners, Lease or Attempts): it is only this
 // authority. A Need of a Handler names a resource of the app and a write operation or the name of an action the resource declares.
-func WithHandler(h Handler) (Handler, Option) {
-	pc := make([]uintptr, 1)
-	runtime.Callers(2, pc) // the caller of WithHandler: its package says whether z0's own code registers the name (the prefix z0_ is reserved)
-	caller, _ := runtime.CallersFrames(pc).Next()
-	m := &handlerMark{Handler: h, ours: z0Code.MatchString(caller.Function)}
+func WithHandler(h Handler) (Handler, Option) { return registerHandler(h, false) }
+
+func init() { // the way in for core and the contrib modules (internal/model.Reserved): an app cannot import it
+	model.WithReserved = func(h any) (any, any) { return registerHandler(h.(Handler), true) }
+}
+
+// registerHandler is WithHandler; ours says that z0's own code (core, a contrib module) registers it, so it may take a z0_ name.
+func registerHandler(h Handler, ours bool) (Handler, Option) {
+	m := &handlerMark{Handler: h, ours: ours}
 	m.Needs, m.Only = slices.Clone(h.Needs), slices.Clone(h.Only) // the mark's own: a later write to the returned handle's lists changes nothing
 	h.mark = m
 	return h, func(c *config) {
@@ -369,7 +372,7 @@ func newConfig(opts []Option) config {
 	c.settings = append(slices.Clone(c.settings), coreSettings...) // core's, whether or not the app registers its own
 	if c.decisions.Tables {                                        // a flow exists only where a permission table is in force: the driver of the runs is a handler of the app, the last one
 		c.flow = &flowEngine{}
-		_, register := WithHandler(c.flow.handler())
+		_, register := registerHandler(c.flow.handler(), true)
 		register(&c)
 	}
 	return c

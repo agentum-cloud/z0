@@ -17,7 +17,7 @@ import (
 )
 
 // handlerMark is what a registered [Handler] is: its Name, which is $request.handler of its writes, and the writes it needs rows for. It
-// holds the Handler as given, with no mark of its own, and whether z0's own code registered it (core or a contrib module: [z0Code]).
+// holds the Handler as given, with no mark of its own, and whether z0's own code registered it (core or a contrib module: internal/model.Reserved).
 type handlerMark struct {
 	Handler
 	ours bool

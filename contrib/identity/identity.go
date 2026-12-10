@@ -24,11 +24,18 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // moduleName is the name the module is registered with (z0.WithHandler): $request.handler of the writes it makes as itself, which the rows of the
 // application admit one by one (docs/identity.md "The rows of the module").
 const moduleName = "z0_identity"
+
+// reservedHandler is z0.WithHandler for the module's own name: z0_ is reserved for core and its modules, which register through
+// internal/model.Reserved, a package an app cannot import. The one place the module takes it.
+func reservedHandler(h z0.Handler) (z0.Handler, z0.Option) {
+	return model.Reserved[z0.Handler, z0.Option](h)
+}
 
 // newestMigration is the newest file of Migrations() whose columns New looks for (a later file changes data only).
 const newestMigration = "20261218000004_identity_mfa_challenge.sql"
@@ -164,7 +171,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	if m.provider() {
 		only = slices.Concat(userOnly, signingOnly, grantOnly)
 	}
-	m.self, m.selfOpt = z0.WithHandler(z0.Handler{Name: moduleName, Needs: m.needs(), Only: only})
+	m.self, m.selfOpt = reservedHandler(z0.Handler{Name: moduleName, Needs: m.needs(), Only: only})
 	dummy, err := m.hash.make(ctx, "dummy password never matched")
 	if err != nil {
 		return nil, err

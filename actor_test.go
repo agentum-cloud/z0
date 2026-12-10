@@ -108,7 +108,7 @@ func TestWithAuthorityOnAScopedContextJudgesAsP(t *testing.T) {
 // A10, A2: the api of a handler never uses the actor its context carries (a kept request's, WithActor's, a Do's): with no WithAuthority the
 // write is AsHandler of the handler, no actor and no token; the api of a name the app did not register cannot act (403).
 func TestHandlerAPIIgnoresTheActorOfItsContext(t *testing.T) {
-	_, opt := WithHandler(Handler{Name: "z0_mod"})
+	_, opt := WithHandler(Handler{Name: "app_mod"})
 	a, _ := modApp(t, opt)
 	ctx := authConfig{}.into(a.Context(t.Context()), Principal{Actor: "ann", Scopes: []string{"mod_internals:read"}, CheckScopes: true})
 	post := func(name string) *httptest.ResponseRecorder {
@@ -119,7 +119,7 @@ func TestHandlerAPIIgnoresTheActorOfItsContext(t *testing.T) {
 		handlerAPI(a.h, name).ServeHTTP(w, req)
 		return w
 	}
-	if w := post("z0_mod"); w.Code != http.StatusCreated || strings.Contains(w.Body.String(), `"created_by"`) {
+	if w := post("app_mod"); w.Code != http.StatusCreated || strings.Contains(w.Body.String(), `"created_by"`) {
 		t.Errorf("the handler's write-back under bob's context: %d %s, want 201 with no created_by", w.Code, w.Body)
 	}
 	if w := post("other"); w.Code != http.StatusForbidden {

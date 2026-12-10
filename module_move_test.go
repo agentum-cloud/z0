@@ -44,12 +44,12 @@ func stepNew(t *testing.T, rows string, opts ...Option) (*App, *pgxpool.Pool, er
 // A Need names a write operation or a move the resource declares: a name that is neither is refused at assembly, naming it.
 func TestANeedMayNameAMoveOfItsResource(t *testing.T) {
 	t.Parallel()
-	_, o := WithHandler(Handler{Name: "z0_mod", Needs: []Need{{"mod_step", "nope"}}})
+	_, o := WithHandler(Handler{Name: "app_mod", Needs: []Need{{"mod_step", "nope"}}})
 	_, err := pgNew(t, []Interface{ModStep{}}, o)
 	if err == nil || !strings.Contains(err.Error(), `"nope"`) || !strings.Contains(err.Error(), "neither a write operation nor an action") {
 		t.Errorf("a Need of a name that is no action:New answered %v", err)
 	}
-	_, o = WithHandler(Handler{Name: "z0_mod", Needs: []Need{{"mod_step", "finish"}}})
+	_, o = WithHandler(Handler{Name: "app_mod", Needs: []Need{{"mod_step", "finish"}}})
 	if _, err := pgNew(t, []Interface{ModStep{}}, o); err != nil && strings.Contains(err.Error(), "neither a write operation nor an action") {
 		t.Errorf("a Need of an action of the resource was refused at assembly: %v", err)
 	}
@@ -58,16 +58,16 @@ func TestANeedMayNameAMoveOfItsResource(t *testing.T) {
 // The start checks the row of a move by the move's name, as the rows ask a move: a row for the create alone does not admit the module to
 // the move, and with the row the module makes the move through its Do.
 func TestTheStartChecksTheRowOfAMove(t *testing.T) {
-	const mod = `{"key":"mod","when":{"all":[{"field":"$request.handler","eq":"z0_mod"},{"field":"$request.action","in":[%s]}]},"then":{"effect":"allow"}}`
+	const mod = `{"key":"mod","when":{"all":[{"field":"$request.handler","eq":"app_mod"},{"field":"$request.action","in":[%s]}]},"then":{"effect":"allow"}}`
 	needs := []Need{{"mod_step", OpCreate}, {"mod_step", "finish"}}
 
-	_, o := WithHandler(Handler{Name: "z0_mod", Needs: needs})
+	_, o := WithHandler(Handler{Name: "app_mod", Needs: needs})
 	_, _, err := stepNew(t, "["+strings.Replace(mod, "%s", `"create","patch"`, 1)+"]", o)
 	if err == nil || !strings.Contains(err.Error(), "mod_step") || !strings.Contains(err.Error(), "finish") || strings.Contains(err.Error(), "to create") {
 		t.Fatalf("no row for the move: New answered %v, want a refusal that names the move and not the create", err)
 	}
 
-	m, o := WithHandler(Handler{Name: "z0_mod", Needs: needs})
+	m, o := WithHandler(Handler{Name: "app_mod", Needs: needs})
 	a, pool, err := stepNew(t, "["+strings.Replace(mod, "%s", `"create","finish"`, 1)+"]", o)
 	if err != nil {
 		t.Fatalf("New with the rows: %v", err)

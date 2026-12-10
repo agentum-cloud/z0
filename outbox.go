@@ -134,12 +134,9 @@ func RetryAt(t time.Time) error { return &outbox.WaitError{At: t} }
 var handlerName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,39}$`)
 
 // reservedName is the names of core's and its modules' handlers (z0_flow, z0_identity, ...): an app's rows copied from a module's seed must not
-// pass to a handler of the app that takes the same name. z0Code is the function name of a caller in z0's own code, core's root package or a
-// contrib module: WithHandler reads it from its caller's frame, so no app holds it (the root's external tests, package z0_test, are an app).
-var (
-	reservedName = regexp.MustCompile(`^z0_`)
-	z0Code       = regexp.MustCompile(`^github\.com/agentum-cloud/z0(/contrib/[^.]+)?\.`)
-)
+// pass to a handler of the app that takes the same name. Core and the contrib modules register through internal/model.Reserved, which an
+// app cannot import.
+var reservedName = regexp.MustCompile(`^z0_`)
 
 // handlerFault is why the handlers are refused, nil when none is: the one name space of the marks, so a Name that is empty, not allowed, the
 // reserved (z0_, unless z0's own code registers it) or used twice, a member out of bounds, a Func-less handler with a member only the outbox reads, a Need that names no resource

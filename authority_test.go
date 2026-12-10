@@ -17,7 +17,7 @@ import (
 
 // The Go-musts of L6 (story 18.4a) that no older test holds: A1, A4, A6, A7, A8 and the one rule of a caller's marked question.
 
-// apiAs sends a POST of body to /plural through the api of the handler z0_mod of a, as auth when auth is set, and answers the status.
+// apiAs sends a POST of body to /plural through the api of the handler app_mod of a, as auth when auth is set, and answers the status.
 func apiAs(a *App, ctx context.Context, auth *Authority, plural, body string) int {
 	if auth != nil {
 		ctx = WithAuthority(ctx, *auth)
@@ -26,7 +26,7 @@ func apiAs(a *App, ctx context.Context, auth *Authority, plural, body string) in
 	req.Host = "localhost"
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
-	handlerAPI(a.h, "z0_mod").ServeHTTP(w, req)
+	handlerAPI(a.h, "app_mod").ServeHTTP(w, req)
 	return w.Code
 }
 
@@ -37,7 +37,7 @@ func stampOf(t *testing.T, pool *pgxpool.Pool, table, body string) stamp {
 	t.Helper()
 	var s stamp
 	if err := pool.QueryRow(t.Context(), `SELECT coalesce(r.created_by, ''), coalesce(r.created_kind, ''), coalesce(r.created_via, ''),
-		coalesce(o.actor, ''), coalesce(o.internal_by, '') FROM `+table+` r JOIN z0_outbox o ON o.record_id = r.id AND o.handler = 'z0_mod'
+		coalesce(o.actor, ''), coalesce(o.internal_by, '') FROM `+table+` r JOIN z0_outbox o ON o.record_id = r.id AND o.handler = 'app_mod'
 		WHERE r.body = $1`, body).Scan(&s.by, &s.kind, &s.via, &s.actor, &s.internalBy); err != nil {
 		t.Fatalf("the stamp of %s %q: %v", table, body, err)
 	}
@@ -59,7 +59,7 @@ func askedOf(body string) (Request, bool) {
 // A1 (L6 one_authority_two_transports): As, AsHandler and AsHandlerFor, each on the Do and on the api write-back, allowed (mod_rowed) and
 // refused (mod_bare): the same verdict, the same stamp and outbox row, and the same request asked of the rule.
 func TestOneAuthorityIsOneRequestOnBothTransports(t *testing.T) {
-	h, opt := WithHandler(Handler{Name: "z0_mod", Func: (&sink{}).handle})
+	h, opt := WithHandler(Handler{Name: "app_mod", Func: (&sink{}).handle})
 	a, pool := modApp(t, opt)
 	ctx := a.Context(t.Context())
 	pat := Principal{Actor: "pat", Kind: KindPerson, Via: "bot"}
@@ -69,8 +69,8 @@ func TestOneAuthorityIsOneRequestOnBothTransports(t *testing.T) {
 		want stamp
 	}{
 		{"as", As(pat), stamp{"pat", "person", "bot", "pat", ""}},
-		{"handler", AsHandler(h), stamp{"", "", "", "", "z0_mod"}},
-		{"for", AsHandlerFor(h, pat), stamp{"pat", "person", "bot", "pat", "z0_mod"}},
+		{"handler", AsHandler(h), stamp{"", "", "", "", "app_mod"}},
+		{"for", AsHandlerFor(h, pat), stamp{"pat", "person", "bot", "pat", "app_mod"}},
 	} {
 		for _, res := range []struct {
 			name, plural string
@@ -111,7 +111,7 @@ func (AuthConfirm) Fields() []Field { return []Field{String("body").MaxLen(20).D
 // no narrowing, so a row on the kind alone admits all three; the confirm row ($actor.direct) refuses a Principal with no login token kind and
 // admits the request's own Principal (a verifier's, with token_kind session) on all three.
 func TestAPersonRowAdmitsAHandlerForAPersonAndTheConfirmRowWantsALogin(t *testing.T) {
-	h, opt := WithHandler(Handler{Name: "z0_mod"})
+	h, opt := WithHandler(Handler{Name: "app_mod"})
 	schemas := []Interface{AuthOpen{}, AuthConfirm{}}
 	a, err := pgNew(t, schemas, append(seedTables(
 		table{AuthOpen{}, `[{"key":"p","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"allow"}}]`},
@@ -145,7 +145,7 @@ func TestAPersonRowAdmitsAHandlerForAPersonAndTheConfirmRowWantsALogin(t *testin
 func TestADeliveryWritesUnderItsEventsRequestID(t *testing.T) {
 	got := make(chan string, 1)
 	var h Handler
-	h, opt := WithHandler(Handler{Name: "z0_mod", Resources: []string{"mod_note"}, Func: func(ctx context.Context, api http.Handler, e Event) error {
+	h, opt := WithHandler(Handler{Name: "app_mod", Resources: []string{"mod_note"}, Func: func(ctx context.Context, api http.Handler, e Event) error {
 		if e.Op != OpCreate {
 			return nil
 		}
@@ -197,7 +197,7 @@ func TestADeliveryWritesUnderItsEventsRequestID(t *testing.T) {
 // A7 (D108): a Principal with no actor and a token (a kind, a login claim) is refused everywhere: the Do of As and of AsHandlerFor, the api
 // under either, and Allowed.
 func TestAnActorlessPrincipalWithATokenCannotAct(t *testing.T) {
-	h, opt := WithHandler(Handler{Name: "z0_mod", Func: (&sink{}).handle})
+	h, opt := WithHandler(Handler{Name: "app_mod", Func: (&sink{}).handle})
 	a, _ := modApp(t, opt)
 	ctx := a.Context(t.Context())
 	p := Principal{Kind: KindPerson, Claims: map[string]any{"token_kind": "session"}} // mod_rowed's person row would admit it
@@ -218,14 +218,14 @@ func TestAnActorlessPrincipalWithATokenCannotAct(t *testing.T) {
 // $request.handler does not answer it (mod_gated) and the question is still asked, not refused (mod_rowed's person row). A8 (D209): z0's own
 // question, allowedAs, the one MayCreate's create question takes, keeps the mark: the row on $request.handler answers yes.
 func TestAllowedDropsACallersMarkAndZ0sOwnQuestionKeepsIt(t *testing.T) {
-	_, opt := WithHandler(Handler{Name: "z0_mod"})
+	_, opt := WithHandler(Handler{Name: "app_mod"})
 	a, _ := modApp(t, opt)
 	ctx := a.Context(t.Context())
-	gated := Request{Resource: "mod_gated", Op: OpCreate, New: map[string]any{"memo": "x"}, Internal: true, Handler: "z0_mod"}
+	gated := Request{Resource: "mod_gated", Op: OpCreate, New: map[string]any{"memo": "x"}, Internal: true, Handler: "app_mod"}
 	if err := Allowed(ctx, gated, Principal{Actor: "pat"}); !errors.Is(err, ErrForbidden) {
 		t.Errorf("a caller's marked question on the handler's row: %v, want ErrForbidden", err)
 	}
-	rowed := Request{Resource: "mod_rowed", Op: OpCreate, New: map[string]any{"body": "x"}, Internal: true, Handler: "z0_mod"}
+	rowed := Request{Resource: "mod_rowed", Op: OpCreate, New: map[string]any{"body": "x"}, Internal: true, Handler: "app_mod"}
 	if err := Allowed(ctx, rowed, Principal{Actor: "pat", Kind: KindPerson}); err != nil {
 		t.Errorf("a caller's marked question a person's row admits: %v, want yes (the mark dropped, not refused)", err)
 	}
@@ -236,9 +236,9 @@ func TestAllowedDropsACallersMarkAndZ0sOwnQuestionKeepsIt(t *testing.T) {
 
 // A8 end to end (D209, the lead's ruling of 2b): the create question of a version, asked through the real path (the judge's own Asker, as a
 // Hook asks it), carries the Authority of the write it predicts, so the question and the write agree under each authority. The table of
-// decision_version has a row for $request.handler = z0_mod; an AsHandler write has no actor id, and its question must not become a visitor's.
+// decision_version has a row for $request.handler = app_mod; an AsHandler write has no actor id, and its question must not become a visitor's.
 func TestMayCreateAndTheWriteAgreeUnderEachAuthority(t *testing.T) {
-	m, opt := WithHandler(Handler{Name: "z0_mod"})
+	m, opt := WithHandler(Handler{Name: "app_mod"})
 	a, _ := modApp(t, opt, owned)
 	ctx := a.Context(t.Context())
 	owner := Principal{Actor: tableOwner, Kind: KindPerson}
@@ -253,10 +253,10 @@ func TestMayCreateAndTheWriteAgreeUnderEachAuthority(t *testing.T) {
 		t.Fatalf("the decision of mod_line: %q, %v", did, err)
 	}
 	activate(t, a, "", decision{}, `[{"key":"owners","when":{"field":"$actor.id","in":["`+tableOwner+`"]},"then":{"effect":"allow"}},`+
-		`{"key":"mod","when":{"all":[{"field":"$request.handler","eq":"z0_mod"},{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow"}}]`) // the edge of a version reads its decision
+		`{"key":"mod","when":{"all":[{"field":"$request.handler","eq":"app_mod"},{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow"}}]`) // the edge of a version reads its decision
 	activate(t, a, "", decisionVersion{}, `[{"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list","create","update","patch","delete","restore","discard","activate"]},`+
 		`{"field":"$actor.id","in":["`+tableOwner+`"]}]},"then":{"effect":"allow"}},`+
-		`{"key":"mod","when":{"field":"$request.handler","eq":"z0_mod"},"then":{"effect":"allow"}}]`)
+		`{"key":"mod","when":{"field":"$request.handler","eq":"app_mod"},"then":{"effect":"allow"}}]`)
 	for name, c := range map[string]struct {
 		auth Authority
 		yes  bool

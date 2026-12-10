@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -65,6 +66,9 @@ func handlersApp(t *testing.T, names []string, f func(name string, ctx context.C
 			once.Do(func() { f(n, ctx, api); wg.Done() })
 			return nil
 		}}))
+	}
+	if !slices.Contains(names, "owner") { // the rows of Bond name the handler "owner": a name no handler has is refused
+		opts = append(opts, withHandler(Handler{Name: "owner"}))
 	}
 	a, ts := postgresApp(t, []Interface{Cashbook{}, Bond{}, Keeper{}, Lockbox{}, Wicket{}}, opts...)
 	takeInternalAsks()
@@ -313,7 +317,7 @@ func TestAClientActorCannotBeTheOwnerOfTheEnginesKeys(t *testing.T) {
 
 // A client of a signed-in app, whatever its kind, never makes a request Internal: the forgery test of an app whose clients have actors.
 func TestASignedInClientNeverMakesARequestInternal(t *testing.T) {
-	f := newAuth(t, kindVerifier, []Interface{Cashbook{}, Bond{}, Wicket{}})
+	f := newAuth(t, kindVerifier, []Interface{Cashbook{}, Bond{}, Wicket{}}, withHandler(Handler{Name: "owner"}))
 	takeInternalAsks()
 	for _, tok := range []string{"person", "agent", "service", "unknown", "system", "admin"} {
 		for _, path := range []string{"/cashbooks", "/bonds", "/wickets"} {
