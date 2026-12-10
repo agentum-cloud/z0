@@ -222,7 +222,7 @@ func TestAllowedDropsACallersMarkAndZ0sOwnQuestionKeepsIt(t *testing.T) {
 	a, _ := modApp(t, opt)
 	ctx := a.Context(t.Context())
 	gated := Request{Resource: "mod_gated", Op: OpCreate, New: map[string]any{"memo": "x"}, Internal: true, Handler: "z0_mod"}
-	if err := Allowed(ctx, gated, Principal{}); !errors.Is(err, ErrForbidden) {
+	if err := Allowed(ctx, gated, Principal{Actor: "pat"}); !errors.Is(err, ErrForbidden) {
 		t.Errorf("a caller's marked question on the handler's row: %v, want ErrForbidden", err)
 	}
 	rowed := Request{Resource: "mod_rowed", Op: OpCreate, New: map[string]any{"body": "x"}, Internal: true, Handler: "z0_mod"}
