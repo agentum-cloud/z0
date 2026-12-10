@@ -36,7 +36,7 @@ func callKey(run string, s fl.Step, try int) string {
 // under its own key (its stored answer is replayed, or it lands, or it is refused: the call is taken while the run compensates and has no plan),
 // and then the plan is asked for (the Hook refuses it while such a step is left and makes it from the rows). With the plan, the undos go in its
 // order, each under its own key; a refused undo is an incident, and `compensate` again goes on from the plan with the next try. When every step is
-// undone the run is `compensated`.
+// undone the run is `compensated`. A plan that is empty (the step in flight was refused) is an incident, `nothing_to_undo`.
 func (r *flowRunner) undo(run map[string]any, tag string, steps []fl.Step, rows map[string]map[string]any) (bool, error) {
 	in, _ := run["input"].(map[string]any)
 	rd := fl.Reading{Input: in, Done: map[string]map[string]any{}}
@@ -56,6 +56,9 @@ func (r *flowRunner) undo(run map[string]any, tag string, steps []fl.Step, rows 
 			return true, nil
 		}
 		return bookkeeping(code)
+	}
+	if len(fl.PlanOf(run)) == 0 { // Lean `empty_plan_is_incident`: a plan of nothing is never `compensated`
+		return false, r.incident(tag, fl.WhyNothing, "")
 	}
 	for _, id := range fl.PlanOf(run) {
 		forward := rows[id]

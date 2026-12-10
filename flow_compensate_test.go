@@ -91,6 +91,15 @@ func (w *flowWorld) incidentAfter(steps ...string) string {
 	return run
 }
 
+// aDone waits for the step `a` of the run to be completed: the run has a step that compensate can undo (18.42).
+func (w *flowWorld) aDone(run string) {
+	w.t.Helper()
+	eventually(w.t, "the step a is completed", func() bool {
+		rows := w.stepRows(run, "a")
+		return len(rows) == 1 && rows[0]["status"] == fl.StepCompleted
+	})
+}
+
 func (w *flowWorld) until(run, status string) {
 	w.t.Helper()
 	eventually(w.t, "the run is "+status, func() bool { return w.run(run)["status"] == status })
@@ -297,14 +306,16 @@ func panicOnPlan(t *testing.T) {
 
 // TestCompensateResumesAnUndoingIncident: a run that began to compensate and became an incident before its plan was made is refused a retry
 // (`compensating`, as a planned one is) and goes on by compensate, on the same try: the record compensate makes is the one the old retry divert
-// made (status compensating; try, undoing, plan, planned and node kept), no step after the delay is made, and the run ends compensated with no effect.
+// made (status compensating; try, undoing, plan, planned and node kept), no step after the delay is made, and the run ends compensated, its one
+// completed step undone (18.42: compensate has a target, a step that declares compensate was sent).
 func TestCompensateResumesAnUndoingIncident(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		panicOnPlan(t)
 		w := newFlowWorld(t, mk)
-		fid, vid := w.flow("hold", defOf(`{"stepId":"hold","delay":"1h"}`, mkStep))
+		fid, vid := w.flow("hold", defOf(reserve("a", 1), `{"stepId":"hold","delay":"1h"}`, mkStep))
 		w.rows(fid)
 		run := w.start(fid, vid, "bob", "", "k1")
+		w.aDone(run)
 		if code := w.move(run, "compensate"); code != 200 {
 			t.Fatalf("compensate: %d", code)
 		}
@@ -327,8 +338,8 @@ func TestCompensateResumesAnUndoingIncident(t *testing.T) {
 			}
 		}
 		w.until(run, fl.RunCompensated)
-		if rows := w.stepRows(run, "mk"); len(rows) != 0 || w.effects() != 0 {
-			t.Errorf("the run went forward: %v, %d effects", rows, w.effects())
+		if rows := w.stepRows(run, "mk"); len(rows) != 0 || w.effects() != 0 || w.liveRefunds(1) != 0 || !reflect.DeepEqual(w.run(run)["plan"], []any{"a"}) {
+			t.Errorf("the run went forward or left its refund: %v, %d effects, %d refunds, plan %v", rows, w.effects(), w.liveRefunds(1), w.run(run)["plan"])
 		}
 	})
 }
@@ -338,7 +349,7 @@ func TestCompensateResumesAnUndoingIncident(t *testing.T) {
 func TestUndoingIsTheEnginesAlone(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
-		fid, vid := w.flow("hand", trigDef(`{"type":"refund.update"}`, "1h"))
+		fid, vid := w.flow("hand", `{"trigger":{"type":"refund.update"},"steps":[`+reserve("a", 1)+`,{"stepId":"hold","delay":"1h"}]}`) // a step that declares compensate: the move has a target
 		w.rows(fid)
 		w.activateVersion(vid)
 		a, b := w.make("/refunds", `{"amount":7}`), w.make("/refunds", `{"amount":8}`)
@@ -354,6 +365,7 @@ func TestUndoingIsTheEnginesAlone(t *testing.T) {
 			t.Fatalf("a good start: %d %v", code, m)
 		}
 		run := m["id"].(string)
+		w.aDone(run)
 		path := "/flow_runs/" + run
 		merge := func(body string) int {
 			code, _, _ := hdo(t, "PATCH", w.base+path, body, "If-Match", w.etag(path), "Content-Type", "application/merge-patch+json")

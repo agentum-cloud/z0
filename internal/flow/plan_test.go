@@ -6,6 +6,7 @@ package flow
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -48,6 +49,72 @@ func TestPlanRefusedWithNoVersion(t *testing.T) {
 	var fault model.FieldError
 	if err := planning(ctx, req, rec); !errors.As(err, &fault) || fault.Code != "not_found" || rec["plan"] != nil {
 		t.Errorf("the plan of a run with no version: %v, plan %v", err, rec["plan"])
+	}
+}
+
+func row(node, status string, code ...string) map[string]any {
+	r := map[string]any{"id": node + status, "node": node, "status": status} // allSteps tells rows apart by id
+	if len(code) > 0 {
+		r["outcome"] = map[string]any{"no": map[string]any{"code": code[0]}}
+	}
+	return r
+}
+
+// TestUndoTargets: a step is a target when it declares an undo, sends, and has a row that was sent or applied (Lean `mayUndo`); each other case is none.
+func TestUndoTargets(t *testing.T) {
+	steps := []Step{
+		{ID: "a", Operation: "op", Undo: &Undo{Operation: "u"}},
+		{ID: "plain", Operation: "op"},
+		{ID: "hold", Delay: time.Hour, Undo: &Undo{Operation: "u"}},
+	}
+	for _, c := range []struct {
+		name string
+		rows []map[string]any
+		want bool
+	}{
+		{"active", []map[string]any{row("a", StepActive)}, true},
+		{"completed", []map[string]any{row("a", StepCompleted)}, true},
+		{"compensated", []map[string]any{row("a", StepCompensated)}, true},
+		{"failed unknown", []map[string]any{row("a", StepFailed, OutcomeUnknown)}, true},
+		{"failed known", []map[string]any{row("a", StepFailed, CallNotAllowed)}, false},
+		{"skipped", []map[string]any{row("a", StepSkipped)}, false},
+		{"no row", nil, false},
+		{"row of the undo only", []map[string]any{row(UndoPrefix+"a", StepCompleted)}, false},
+		{"step with no undo", []map[string]any{row("plain", StepCompleted)}, false},
+		{"delay", []map[string]any{row("hold", StepActive), row("hold", StepCompleted)}, false},
+	} {
+		if got := len(undoTargets(steps, c.rows)) > 0; got != c.want {
+			t.Errorf("%s: targets %v, want some: %v", c.name, undoTargets(steps, c.rows), c.want)
+		}
+	}
+}
+
+// TestPlanIsASubsetOfTheTargets (Lean `plan_has_target`): every step the plan undoes is a target, so a run with no target has an empty plan.
+func TestPlanIsASubsetOfTheTargets(t *testing.T) {
+	call := func(id string, undo bool) any {
+		s := map[string]any{"stepId": id, "operationId": "op"}
+		if undo {
+			s["compensate"] = map[string]any{"operationId": "u"}
+		}
+		return s
+	}
+	def := map[string]any{"steps": []any{call("a", true), call("b", true), call("c", true), call("d", false)}}
+	rows := []map[string]any{row("a", StepCompleted), row("b", StepSkipped), row("c", StepFailed, CallNotAllowed), row("d", StepCompleted), row(UndoPrefix+"a", StepFailed, CallNotAllowed)}
+	ctx := model.WithReader(context.Background(), &pageReader{version: map[string]any{"definition": def}, pages: [][]map[string]any{rows}})
+	req := model.Request{Old: map[string]any{"id": "r", "status": RunCompensating, "flow_version_id": "v"}}
+	rec := map[string]any{"status": RunCompensating, "planned": true}
+	if err := planning(ctx, req, rec); err != nil {
+		t.Fatal(err)
+	}
+	steps, _ := StepsOf(def)
+	targets := undoTargets(steps, rows)
+	for _, id := range PlanOf(rec) {
+		if !slices.Contains(targets, id) {
+			t.Errorf("the plan %v undoes %s, which is no target of %v", PlanOf(rec), id, targets)
+		}
+	}
+	if len(PlanOf(rec)) != 1 {
+		t.Errorf("plan %v, want [a]", PlanOf(rec))
 	}
 }
 
