@@ -158,7 +158,8 @@ func engineMove(ctx context.Context, req model.Request, rec map[string]any) erro
 // moveRun is what a client's move of a run does besides its status: pause writes the database's time of the pause, and any move that leaves
 // paused clears it; retry adds one to the try (the rows the engine makes next are the next try) and is refused to a run that began to compensate;
 // compensate adds one too, except to an incident met while compensating before the plan, which goes on on the same try; terminate and compensate
-// cancel the waits of the run in the same transaction (a write of the Hook, judged as a step of the move), and no other move changes the try. A
+// cancel the waits of the run in the same transaction (a write of the Hook, judged as a step of the move), and no other move changes the try;
+// compensate is refused (nothing_to_undo) when no step of the run can be undone, and then cancels nothing. A
 // wait's deadline is never written by a pause or a resume: a run that waits keeps the end it had.
 func moveRun(ctx context.Context, req model.Request, rec map[string]any) error {
 	next := json.Number(strconv.FormatInt(intOf(req.Old["try"])+1, 10)) // a whole number in the Record form
@@ -176,6 +177,9 @@ func moveRun(ctx context.Context, req model.Request, rec map[string]any) error {
 		rec["try"] = next
 		rec["node"], rec["why"] = nil, nil // the incident is over; terminate keeps them, the record of why the run ended
 	case MoveCompensate:
+		if err := nothingToUndo(ctx, req.Old); err != nil { // before anything is written or cancelled: the run stays whole
+			return err
+		}
 		if req.Old["undoing"] != true || req.Old["planned"] == true { // an incident met while compensating, before the plan, goes on on the same try
 			rec["try"] = next
 		}

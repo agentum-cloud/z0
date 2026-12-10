@@ -27,6 +27,8 @@ const (
 	WhyChain = "chain"
 	// WhyUndo: the undo of a step was refused: the compensation stops, and `compensate` again goes on with the plan.
 	WhyUndo = "undo"
+	// WhyNothing: the plan is empty (the step in flight was refused): there is nothing to undo, and the run is never `compensated`.
+	WhyNothing = "nothing_to_undo"
 	// WhyDriver: the driver itself failed for the run (a panic, a refusal of its own api, a definition it cannot read); no step is named.
 	WhyDriver = "driver"
 )
