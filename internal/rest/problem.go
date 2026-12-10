@@ -335,6 +335,12 @@ func (h resourceHandler) forbidden(w http.ResponseWriter, req *http.Request, err
 		if ref.Why.StepUp { // the same table allows it with a stronger login (Z0laws StepUp): the 401 challenge, with the row
 			status, code, detail = http.StatusUnauthorized, codeStepUp, textStepUp
 			maps.Copy(extra, stepUpLogin(w, req, ref.Why.AcrValues, ref.Why.MaxAge))
+		} else if n := ref.Why.Near; n != nil { // 18.41: the allow row nearest, by the pointers into its version only (no value)
+			failed := make([]string, len(n.Failed))
+			for i, f := range n.Failed {
+				failed[i] = f.Pointer
+			}
+			extra["near"] = map[string]any{"row": n.Row, "version_id": n.Version, "failed": failed}
 		}
 	}
 	if refused && len(ref.Scopes) > 0 {

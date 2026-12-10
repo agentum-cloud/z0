@@ -5,10 +5,12 @@ package apptest
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -186,4 +188,63 @@ func TestNearNamesWhatTheCallerCanCompute(t *testing.T) {
 	if why = w.sell("ann", 1, 5000); why == nil || why.Row != "no-big" || why.Near != nil {
 		t.Errorf("a deny row names itself alone, got %+v", why)
 	}
+}
+
+// problemOf posts body to path as tok and returns the status, the problem it answers with and its text.
+func (w nearWorld) problemOf(tok, path, body string) (int, map[string]any, string) {
+	w.t.Helper()
+	code, got, _ := send(w.t, tok, http.MethodPost, w.url+path, body)
+	var p map[string]any
+	_ = json.Unmarshal([]byte(got), &p)
+	return code, p, got
+}
+
+const saleBody = `{"qty":0,"price":500,"note":"x"}`
+
+// TestNearIsOnTheWire: R9 (the code and the row are what they were), R5 (a visitor is told nothing), R8 (the 403 of a batch and the
+// answer of /mcp carry it, at the top level of the problem).
+func TestNearIsOnTheWire(t *testing.T) {
+	w := newNear(t)
+	want := []any{"/rows/1/when/all/1", "/rows/1/when/all/3"}
+	check := func(who string, status int, p map[string]any, body string) {
+		t.Helper()
+		near, _ := p["near"].(map[string]any)
+		if status != http.StatusForbidden || p["code"] != model.CodeRefused || p["row"] != "default" || p["decision"] != "sale-access" || near == nil {
+			t.Fatalf("%s: %d %s, want a 403 forbidden of the row default with a near", who, status, body)
+		}
+		if near["row"] != "sell" || near["version_id"] == "" || !slices.Equal(near["failed"].([]any), want) {
+			t.Errorf("%s: near %v, want the row sell at %v", who, near, want)
+		}
+		if strings.Contains(body, "onhand") || strings.Contains(body, "500") { // no value is ever sent
+			t.Errorf("%s: the answer holds a value or a field of the data: %s", who, body)
+		}
+	}
+	status, p, body := w.problemOf("ann", "/sales", saleBody)
+	check("create", status, p, body)
+
+	// R5: a visitor has no token: 401, no near
+	if status, p, body = w.problemOf("", "/sales", saleBody); status != http.StatusUnauthorized || p["near"] != nil || strings.Contains(body, "near") {
+		t.Errorf("a visitor: %d %s, want 401 with no near", status, body)
+	}
+
+	// R8: the batch, and /mcp (which returns the same body as text)
+	batch := `{"operations":[{"resource":"sales","op":"create","body":` + saleBody + `}]}`
+	status, p, body = w.problemOf("ann", "/batch", batch)
+	check("batch", status, p, body)
+	args := `{"href":"","control":"batch","input":{"dry_run":true,"operations":[{"resource":"sales","op":"create","body":` + saleBody + `}]}}`
+	out := mcpCall(t, w.url, "ann", "run", args)
+	if !strings.Contains(out, `\"near\":{`) || !strings.Contains(out, `\"/rows/1/when/all/1\"`) || !strings.Contains(out, `\"row\":\"default\"`) {
+		t.Errorf("/mcp: the refusal the AI reads has no near: %s", out)
+	}
+}
+
+// mcpCall calls the tool of /mcp as tok and returns the raw answer.
+func mcpCall(t *testing.T, url, tok, tool, args string) string {
+	t.Helper()
+	body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"` + tool + `","arguments":` + args + `}}`
+	code, out, _ := send(t, tok, http.MethodPost, url+"/mcp", body, "Accept", "application/json, text/event-stream")
+	if code != http.StatusOK {
+		t.Fatalf("mcp %s: %d %s", tool, code, out)
+	}
+	return out
 }
