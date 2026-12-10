@@ -262,23 +262,18 @@ func (RelayLeg) Hook() Hook {
 // TestAnInnerWriteThatAsksForScopesFailsTheOuterWriteWithThatAnswer: the 403 the inner write would answer alone, and nothing is stored.
 func TestAnInnerWriteThatAsksForScopesFailsTheOuterWriteWithThatAnswer(t *testing.T) {
 	t.Parallel()
-	for _, pg := range []bool{true} {
-		t.Run(fmt.Sprint("postgres=", pg), func(t *testing.T) {
-			t.Parallel()
-			url := writerServer(t, Relay{}, RelayLeg{})
-			c, _, b := saleCall(t, "POST", url+"/relays", "", `{"text":"relay"}`)
-			if code, scope := problemOf(b); c != 403 || code != "insufficient_scope" || scope != "legs:write" {
-				t.Errorf("the outer write: %d %s, want the 403 of the inner write", c, b)
-			}
-			for _, p := range []string{"/relays", "/relay_legs"} {
-				_, _, b = saleCall(t, "GET", url+p, "", "")
-				var l struct{ Items []any }
-				_ = json.Unmarshal([]byte(b), &l)
-				if len(l.Items) != 0 {
-					t.Errorf("%s after the refusal: %s, want none", p, b)
-				}
-			}
-		})
+	url := writerServer(t, Relay{}, RelayLeg{})
+	c, _, b := saleCall(t, "POST", url+"/relays", "", `{"text":"relay"}`)
+	if code, scope := problemOf(b); c != 403 || code != "insufficient_scope" || scope != "legs:write" {
+		t.Errorf("the outer write: %d %s, want the 403 of the inner write", c, b)
+	}
+	for _, p := range []string{"/relays", "/relay_legs"} {
+		_, _, b = saleCall(t, "GET", url+p, "", "")
+		var l struct{ Items []any }
+		_ = json.Unmarshal([]byte(b), &l)
+		if len(l.Items) != 0 {
+			t.Errorf("%s after the refusal: %s, want none", p, b)
+		}
 	}
 }
 
@@ -297,15 +292,10 @@ func (Swallow) Hook() Hook {
 // write as the Writer did (422), not with a 403 that would hide the fault.
 func TestAFaultOfTheHookWriterWinsOverItsScopeRefusal(t *testing.T) {
 	t.Parallel()
-	for _, pg := range []bool{true} {
-		t.Run(fmt.Sprint("postgres=", pg), func(t *testing.T) {
-			t.Parallel()
-			url := writerServer(t, Swallow{})
-			c, _, b := saleCall(t, "POST", url+"/swallows", "", `{"text":"x"}`)
-			if code, scope := problemOf(b); c != 422 || code != "hook_refused" || scope != "" {
-				t.Errorf("%d %s, want the 422 hook_refused of the Writer's fault", c, b)
-			}
-		})
+	url := writerServer(t, Swallow{})
+	c, _, b := saleCall(t, "POST", url+"/swallows", "", `{"text":"x"}`)
+	if code, scope := problemOf(b); c != 422 || code != "hook_refused" || scope != "" {
+		t.Errorf("%d %s, want the 422 hook_refused of the Writer's fault", c, b)
 	}
 }
 

@@ -16,8 +16,8 @@ import (
 
 var seedSchemas = []Interface{Lobby{}, Mailing{}}
 
-// seededOn opens the app of seedSchemas with opts over the store ("memory" or "postgres": skipped when no PostgreSQL answers), with a
-// pool of its own on the database when it is PostgreSQL, and gives the URL of that database ("" for memory).
+// seededOn opens the app of seedSchemas with opts over a PostgreSQL database of its own (store is not read; the test is skipped when no
+// PostgreSQL answers), with a pool of its own on it, and gives the URL of that database.
 func seededOn(t *testing.T, store string, opts ...Option) (*App, string) {
 	t.Helper()
 	u := scratch(t)
@@ -42,18 +42,13 @@ func seededOn(t *testing.T, store string, opts ...Option) (*App, string) {
 // Two WithSeed, one resource each: both tables are in force after the start, the second does not drop the first.
 func TestSeedTwiceConcatenated(t *testing.T) {
 	t.Parallel()
-	for _, store := range []string{"postgres"} {
-		t.Run(store, func(t *testing.T) {
-			t.Parallel()
-			a, _ := seededOn(t, store, WithSeed(lobbySeed(anyoneCreates)), WithSeed(mailingSeed(anyoneCreates)))
-			ann := Principal{Actor: "ann", Kind: KindPerson}
-			for _, resource := range []string{"lobby", "mailing"} {
-				ask := Request{Resource: resource, Op: OpCreate, New: map[string]any{"title": "x"}}
-				if err := Allowed(a.carry(t.Context()), ask, ann); err != nil {
-					t.Errorf("%s: its table is not in force: %v", resource, err)
-				}
-			}
-		})
+	a, _ := seededOn(t, "postgres", WithSeed(lobbySeed(anyoneCreates)), WithSeed(mailingSeed(anyoneCreates)))
+	ann := Principal{Actor: "ann", Kind: KindPerson}
+	for _, resource := range []string{"lobby", "mailing"} {
+		ask := Request{Resource: resource, Op: OpCreate, New: map[string]any{"title": "x"}}
+		if err := Allowed(a.carry(t.Context()), ask, ann); err != nil {
+			t.Errorf("%s: its table is not in force: %v", resource, err)
+		}
 	}
 }
 

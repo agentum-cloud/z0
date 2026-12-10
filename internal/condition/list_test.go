@@ -1,7 +1,7 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// The two lists, values and path: parse, check and what bind builds. The judging tests are in internal/memstore.
+// The two lists, values and path: parse, check and what bind builds. The judging tests run on PostgreSQL in internal/storetest.
 
 package condition
 

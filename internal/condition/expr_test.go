@@ -1,7 +1,7 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// The parse, check and bound tests of expressions; the judging tests are in internal/memstore, which this package may not import.
+// The parse, check and bound tests of expressions; the judging tests run on PostgreSQL in internal/storetest.
 
 package condition
 

@@ -125,41 +125,38 @@ func TestAWriteAnswersWhatTheDatabaseStored(t *testing.T) {
 	}
 }
 
-// A client cannot write a Generated field, on either store: a create that names it, a replace or a patch that gives another value
+// A client cannot write a Generated field: a create that names it, a replace or a patch that gives another value
 // is 400 invalid_record with the code generated; a replace or a patch that repeats the stored value is fine, so a client may send
 // back what it read.
 func TestAClientCannotWriteAGeneratedField(t *testing.T) {
-	for _, pg := range []bool{true} {
-		t.Run(map[bool]string{false: "memory", true: "postgres"}[pg], func(t *testing.T) {
-			url := saleServer(t, pg)
-			if c, _, b := saleCall(t, "POST", url+"/sales", "", `{"customer":"Ann","qty":3,"number":"mine"}`); c != 400 || !strings.Contains(b, `"generated"`) || !strings.Contains(b, "/number") {
-				t.Errorf("create naming number: %d %s, want 400 generated on /number", c, b)
-			}
-			if c, _, b := saleCall(t, "POST", url+"/sales", "", `{"customer":"Ann","qty":3,"total":null}`); c != 400 || !strings.Contains(b, "/total") {
-				t.Errorf("create naming total as null: %d %s, want 400 on /total", c, b)
-			}
-			_, etag, b := saleCall(t, "POST", url+"/sales", "", `{"customer":"Ann","qty":3}`)
-			id := idOf(t, b)
-			if pg && !strings.Contains(b, `"number":"SO-`) {
-				t.Fatalf("create: %s", b)
-			}
-			if c, _, b := saleCall(t, "PUT", url+"/sales/"+id, etag, `{"customer":"Ann","qty":3,"number":"other"}`); c != 400 || !strings.Contains(b, `"generated"`) {
-				t.Errorf("put naming another number: %d %s, want 400 generated", c, b)
-			}
-			if c, _, b := saleCall(t, "PATCH", url+"/sales/"+id, etag, `{"number":"other"}`); c != 400 || !strings.Contains(b, `"generated"`) {
-				t.Errorf("patch naming another number: %d %s, want 400 generated", c, b)
-			}
-			// what a get showed may be sent back
-			_, _, got := saleCall(t, "GET", url+"/sales/"+id, "", "")
-			if c, _, b := saleCall(t, "PUT", url+"/sales/"+id, etag, got); c != 200 {
-				t.Errorf("put of what a get showed: %d %s, want 200", c, b)
-			}
-		})
+	url := saleServer(t, true)
+	if c, _, b := saleCall(t, "POST", url+"/sales", "", `{"customer":"Ann","qty":3,"number":"mine"}`); c != 400 || !strings.Contains(b, `"generated"`) || !strings.Contains(b, "/number") {
+		t.Errorf("create naming number: %d %s, want 400 generated on /number", c, b)
+	}
+	if c, _, b := saleCall(t, "POST", url+"/sales", "", `{"customer":"Ann","qty":3,"total":null}`); c != 400 || !strings.Contains(b, "/total") {
+		t.Errorf("create naming total as null: %d %s, want 400 on /total", c, b)
+	}
+	_, etag, b := saleCall(t, "POST", url+"/sales", "", `{"customer":"Ann","qty":3}`)
+	id := idOf(t, b)
+	if !strings.Contains(b, `"number":"SO-`) {
+		t.Fatalf("create: %s", b)
+	}
+	if c, _, b := saleCall(t, "PUT", url+"/sales/"+id, etag, `{"customer":"Ann","qty":3,"number":"other"}`); c != 400 || !strings.Contains(b, `"generated"`) {
+		t.Errorf("put naming another number: %d %s, want 400 generated", c, b)
+	}
+	if c, _, b := saleCall(t, "PATCH", url+"/sales/"+id, etag, `{"number":"other"}`); c != 400 || !strings.Contains(b, `"generated"`) {
+		t.Errorf("patch naming another number: %d %s, want 400 generated", c, b)
+	}
+	// what a get showed may be sent back
+	_, _, got := saleCall(t, "GET", url+"/sales/"+id, "", "")
+	if c, _, b := saleCall(t, "PUT", url+"/sales/"+id, etag, got); c != 200 {
+		t.Errorf("put of what a get showed: %d %s, want 200", c, b)
 	}
 }
 
-// The memory store runs no trigger: a Generated field stays empty there, and a replace or a patch never clears what is stored.
-func TestTheMemoryStoreLeavesAGeneratedFieldEmpty(t *testing.T) {
+// An app over a database with no trigger of its own (saleServer false) leaves a Generated field empty, and a replace or a patch never
+// clears what is stored.
+func TestAGeneratedFieldIsEmptyWhereNoTriggerFillsIt(t *testing.T) {
 	url := saleServer(t, false)
 	c, etag, b := saleCall(t, "POST", url+"/sales", "", `{"customer":"Ann","qty":3}`)
 	if c != 201 || strings.Contains(b, `"number"`) {

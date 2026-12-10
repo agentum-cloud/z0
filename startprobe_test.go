@@ -128,64 +128,54 @@ func freePort(t *testing.T) string {
 func plural(t *testing.T, s Interface) string { return resourcesOf(t, s)[0].Plural }
 
 // A rule that lets a request with no user in decides the start: loopback warns, outside loopback refuses before a port is bound, the
-// acknowledgement lets it listen with a warning, and only the value 1 is one. On both stores.
+// acknowledgement lets it listen with a warning, and only the value 1 is one.
 func TestStartProbeDecidesBeforeAnythingIsBound(t *testing.T) {
 	t.Parallel()
-	for _, pg := range []bool{true} {
-		name := map[bool]string{false: "memory", true: "postgres"}[pg]
-		t.Run(name, func(t *testing.T) {
-			schemas := []Interface{ProbeOpen{}}
-			p := plural(t, ProbeOpen{})
-			port := freePort(t)
-			off := "0.0.0.0:" + port
+	schemas := []Interface{ProbeOpen{}}
+	p := plural(t, ProbeOpen{})
+	port := freePort(t)
+	off := "0.0.0.0:" + port
 
-			code, out, errs := serveOf(t, probeEnv(t, schemas, "Z0_LISTEN", "127.0.0.1:0"), schemas)
-			want := "z0: warning: " + p + " let a request with no user in (rule of probe_open: get, list, create, update, patch, delete, restore); fine on this machine, refused outside it\n"
-			if code != 0 || !strings.Contains(out, "serving on") || errs != want {
-				t.Errorf("loopback: %d %q %q", code, out, errs)
-			}
+	code, out, errs := serveOf(t, probeEnv(t, schemas, "Z0_LISTEN", "127.0.0.1:0"), schemas)
+	want := "z0: warning: " + p + " let a request with no user in (rule of probe_open: get, list, create, update, patch, delete, restore); fine on this machine, refused outside it\n"
+	if code != 0 || !strings.Contains(out, "serving on") || errs != want {
+		t.Errorf("loopback: %d %q %q", code, out, errs)
+	}
 
-			code, out, errs = serveOf(t, probeEnv(t, schemas, "Z0_LISTEN", off), schemas)
-			refusal, _ := noSignIn([]openResource{{plural: p, name: "probe_open", ops: []string{"get", "list", "create", "update", "patch", "delete", "restore"}}}, off, "")
-			if code != 2 || out != "" || errs != refusal {
-				t.Errorf("outside loopback: %d %q %q", code, out, errs)
-			}
-			ln, err := net.Listen("tcp", off) // nothing was bound
-			if err != nil {
-				t.Errorf("the refusal left the port bound: %v", err)
-			} else {
-				_ = ln.Close()
-			}
+	code, out, errs = serveOf(t, probeEnv(t, schemas, "Z0_LISTEN", off), schemas)
+	refusal, _ := noSignIn([]openResource{{plural: p, name: "probe_open", ops: []string{"get", "list", "create", "update", "patch", "delete", "restore"}}}, off, "")
+	if code != 2 || out != "" || errs != refusal {
+		t.Errorf("outside loopback: %d %q %q", code, out, errs)
+	}
+	ln, err := net.Listen("tcp", off) // nothing was bound
+	if err != nil {
+		t.Errorf("the refusal left the port bound: %v", err)
+	} else {
+		_ = ln.Close()
+	}
 
-			code, out, errs = serveOf(t, probeEnv(t, schemas, "Z0_LISTEN", off, "Z0_ALLOW_NO_SIGN_IN", "1"), schemas)
-			if code != 0 || !strings.Contains(out, "serving on") || errs != "z0: warning: Z0_ALLOW_NO_SIGN_IN=1: "+p+" are open to anyone who reaches "+off+"\n" {
-				t.Errorf("acknowledged: %d %q %q", code, out, errs)
-			}
+	code, out, errs = serveOf(t, probeEnv(t, schemas, "Z0_LISTEN", off, "Z0_ALLOW_NO_SIGN_IN", "1"), schemas)
+	if code != 0 || !strings.Contains(out, "serving on") || errs != "z0: warning: Z0_ALLOW_NO_SIGN_IN=1: "+p+" are open to anyone who reaches "+off+"\n" {
+		t.Errorf("acknowledged: %d %q %q", code, out, errs)
+	}
 
-			for _, v := range []string{"yes", "0", "true", " 1"} {
-				code, out, errs = serveOf(t, probeEnv(t, schemas, "Z0_LISTEN", off, "Z0_ALLOW_NO_SIGN_IN", v), schemas)
-				if code != 2 || out != "" || !strings.Contains(errs, "Z0_ALLOW_NO_SIGN_IN=") {
-					t.Errorf("value %q: %d %q %q", v, code, out, errs)
-				}
-			}
-		})
+	for _, v := range []string{"yes", "0", "true", " 1"} {
+		code, out, errs = serveOf(t, probeEnv(t, schemas, "Z0_LISTEN", off, "Z0_ALLOW_NO_SIGN_IN", v), schemas)
+		if code != 2 || out != "" || !strings.Contains(errs, "Z0_ALLOW_NO_SIGN_IN=") {
+			t.Errorf("value %q: %d %q %q", v, code, out, errs)
+		}
 	}
 }
 
 // A closed app (the rule of z0 init with devNoLogin false) listens anywhere with nothing said, with the acknowledgement or without.
 func TestStartProbeClosedAppListensAnywhereInSilence(t *testing.T) {
 	t.Parallel()
-	for _, pg := range []bool{true} {
-		t.Run(map[bool]string{false: "memory", true: "postgres"}[pg], func(t *testing.T) {
-			t.Parallel()
-			schemas := []Interface{ProbeClosed{}}
-			for _, kv := range [][]string{{"Z0_LISTEN", "0.0.0.0:0"}, {"Z0_LISTEN", "127.0.0.1:0"}, {"Z0_LISTEN", "0.0.0.0:0", "Z0_ALLOW_NO_SIGN_IN", "1"}} {
-				code, out, errs := serveOf(t, probeEnv(t, schemas, kv...), schemas)
-				if code != 0 || !strings.Contains(out, "serving on") || errs != "" {
-					t.Errorf("%v: %d %q %q", kv, code, out, errs)
-				}
-			}
-		})
+	schemas := []Interface{ProbeClosed{}}
+	for _, kv := range [][]string{{"Z0_LISTEN", "0.0.0.0:0"}, {"Z0_LISTEN", "127.0.0.1:0"}, {"Z0_LISTEN", "0.0.0.0:0", "Z0_ALLOW_NO_SIGN_IN", "1"}} {
+		code, out, errs := serveOf(t, probeEnv(t, schemas, kv...), schemas)
+		if code != 0 || !strings.Contains(out, "serving on") || errs != "" {
+			t.Errorf("%v: %d %q %q", kv, code, out, errs)
+		}
 	}
 }
 

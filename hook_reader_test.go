@@ -78,21 +78,16 @@ func cartServer(t *testing.T) (string, *pgxpool.Pool) {
 // the item before it wrote, in the same transaction.
 func TestAHookReadsInTheTransactionOfTheWrite(t *testing.T) {
 	t.Parallel()
-	for _, pg := range []bool{true} {
-		t.Run(map[bool]string{false: "memory", true: "postgres"}[pg], func(t *testing.T) {
-			t.Parallel()
-			url, _ := cartServer(t)
-			_, tag, b := saleCall(t, "POST", url+"/carts", "", `{}`)
-			id := idOf(t, b)
-			if c, _, b := saleCall(t, "PATCH", url+"/carts/"+id, tag, `{"state":"submitted"}`); c != 422 || !strings.Contains(b, "hook_refused") || !strings.Contains(b, "a cart with no lines cannot be submitted") {
-				t.Fatalf("submit with no line: %d %s, want 422 hook_refused with the text", c, b)
-			}
-			batch := `{"operations":[{"resource":"cart_lines","op":"create","body":{"sku":"A","cart_id":"` + id + `"}},` +
-				`{"resource":"carts","op":"patch","id":"` + id + `","if_match":1,"body":{"state":"submitted"}}]}`
-			if c, _, b := saleCall(t, "POST", url+"/batch", "", batch); c != 200 || !strings.Contains(b, `"submitted"`) {
-				t.Errorf("batch of a line then the submit: %d %s, want 200: the item sees the line the one before wrote", c, b)
-			}
-		})
+	url, _ := cartServer(t)
+	_, tag, b := saleCall(t, "POST", url+"/carts", "", `{}`)
+	id := idOf(t, b)
+	if c, _, b := saleCall(t, "PATCH", url+"/carts/"+id, tag, `{"state":"submitted"}`); c != 422 || !strings.Contains(b, "hook_refused") || !strings.Contains(b, "a cart with no lines cannot be submitted") {
+		t.Fatalf("submit with no line: %d %s, want 422 hook_refused with the text", c, b)
+	}
+	batch := `{"operations":[{"resource":"cart_lines","op":"create","body":{"sku":"A","cart_id":"` + id + `"}},` +
+		`{"resource":"carts","op":"patch","id":"` + id + `","if_match":1,"body":{"state":"submitted"}}]}`
+	if c, _, b := saleCall(t, "POST", url+"/batch", "", batch); c != 200 || !strings.Contains(b, `"submitted"`) {
+		t.Errorf("batch of a line then the submit: %d %s, want 200: the item sees the line the one before wrote", c, b)
 	}
 }
 

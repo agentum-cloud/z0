@@ -44,15 +44,11 @@ func digestActor(h http.Handler) http.Handler {
 	})
 }
 
-// digestApp is the Key service on the memory store and on PostgreSQL, with the actor of the headers.
+// digestApp is the Key service on PostgreSQL, with the actor of the headers.
 func digestApp(t *testing.T, f func(t *testing.T, u string, store model.Store)) {
 	t.Helper()
-	for _, backend := range []string{"postgres"} {
-		t.Run(backend, func(t *testing.T) {
-			u, store := appOver(t, digestActor, Key{})
-			f(t, u, store)
-		})
-	}
+	u, store := appOver(t, digestActor, Key{})
+	f(t, u, store)
 }
 
 func decode(t *testing.T, body string) map[string]any {

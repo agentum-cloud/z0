@@ -54,39 +54,34 @@ func trashApp(t *testing.T, schemas ...Interface) *App {
 // list with include_deleted shows it, the list without it does not, and the bin of another, deleted or not, is refused as a missing one is.
 func TestAGetOfADeletedRecordAgreesWithTheListOfDeletedOnes(t *testing.T) {
 	t.Parallel()
-	for _, pg := range []bool{true} {
-		t.Run(map[bool]string{false: "memory", true: "postgres"}[pg], func(t *testing.T) {
-			t.Parallel()
-			a := trashApp(t, Bin{})
-			mk := func(owner string, del bool) string {
-				_, b := asUser(a, "alice", "POST", "/bins", `{"title":"t","owner":"`+owner+`"}`)
-				id := idOf(t, b)
-				if del {
-					if c, b := asUser(a, "alice", "DELETE", "/bins/"+id, "", "If-Match", `"1.z0"`); c != 204 && c != 200 {
-						t.Fatalf("delete: %d %s", c, b)
-					}
-				}
-				return id
+	a := trashApp(t, Bin{})
+	mk := func(owner string, del bool) string {
+		_, b := asUser(a, "alice", "POST", "/bins", `{"title":"t","owner":"`+owner+`"}`)
+		id := idOf(t, b)
+		if del {
+			if c, b := asUser(a, "alice", "DELETE", "/bins/"+id, "", "If-Match", `"1.z0"`); c != 204 && c != 200 {
+				t.Fatalf("delete: %d %s", c, b)
 			}
-			gone, live, others := mk("viewer", true), mk("viewer", false), mk("bob", true)
-			hm := []string{"Accept", "application/vnd.z0+json"}
-			c, b := asUser(a, "viewer", "GET", "/bins?include_deleted=true", "")
-			if c != 200 || !strings.Contains(b, gone) || !strings.Contains(b, live) || strings.Contains(b, others) {
-				t.Errorf("the viewer lists with deleted: %d %s", c, b)
-			}
-			if c, b := asUser(a, "viewer", "GET", "/bins", ""); c != 200 || strings.Contains(b, gone) || !strings.Contains(b, live) {
-				t.Errorf("the viewer lists without deleted: %d %s", c, b)
-			}
-			for what, id := range map[string]string{"deleted": gone, "live": live} {
-				if c, b := asUser(a, "viewer", "GET", "/bins/"+id, "", hm...); c != 200 || !strings.Contains(b, id) {
-					t.Errorf("the viewer gets the %s bin the list shows: %d %s", what, c, b)
-				}
-			}
-			ref, want := asUser(a, "viewer", "GET", "/bins/00000000-0000-4000-8000-000000000000", "", hm...)
-			if c, b := asUser(a, "viewer", "GET", "/bins/"+others, "", hm...); c != ref || b != want || (ref != 403 && ref != 404) {
-				t.Errorf("the viewer gets the deleted bin of bob: %d %s, want the answer of a missing id: %d %s", c, b, ref, want)
-			}
-		})
+		}
+		return id
+	}
+	gone, live, others := mk("viewer", true), mk("viewer", false), mk("bob", true)
+	hm := []string{"Accept", "application/vnd.z0+json"}
+	c, b := asUser(a, "viewer", "GET", "/bins?include_deleted=true", "")
+	if c != 200 || !strings.Contains(b, gone) || !strings.Contains(b, live) || strings.Contains(b, others) {
+		t.Errorf("the viewer lists with deleted: %d %s", c, b)
+	}
+	if c, b := asUser(a, "viewer", "GET", "/bins", ""); c != 200 || strings.Contains(b, gone) || !strings.Contains(b, live) {
+		t.Errorf("the viewer lists without deleted: %d %s", c, b)
+	}
+	for what, id := range map[string]string{"deleted": gone, "live": live} {
+		if c, b := asUser(a, "viewer", "GET", "/bins/"+id, "", hm...); c != 200 || !strings.Contains(b, id) {
+			t.Errorf("the viewer gets the %s bin the list shows: %d %s", what, c, b)
+		}
+	}
+	ref, want := asUser(a, "viewer", "GET", "/bins/00000000-0000-4000-8000-000000000000", "", hm...)
+	if c, b := asUser(a, "viewer", "GET", "/bins/"+others, "", hm...); c != ref || b != want || (ref != 403 && ref != 404) {
+		t.Errorf("the viewer gets the deleted bin of bob: %d %s, want the answer of a missing id: %d %s", c, b, ref, want)
 	}
 }
 
@@ -94,40 +89,35 @@ func TestAGetOfADeletedRecordAgreesWithTheListOfDeletedOnes(t *testing.T) {
 // does not say whether a record exists.
 func TestARefusedGetOfADeletedRecordSaysNothingAboutIt(t *testing.T) {
 	t.Parallel()
-	for _, pg := range []bool{true} {
-		t.Run(map[bool]string{false: "memory", true: "postgres"}[pg], func(t *testing.T) {
-			t.Parallel()
-			a := trashApp(t, Vault{})
-			mk := func(owner string, del bool) string {
-				_, b := asUser(a, "writer", "POST", "/vaults", `{"owner":"`+owner+`"}`)
-				id := idOf(t, b)
-				if del {
-					if c, b := asUser(a, "writer", "DELETE", "/vaults/"+id, "", "If-Match", `"1.z0"`); c != 204 && c != 200 {
-						t.Fatalf("delete: %d %s", c, b)
-					}
-				}
-				return id
+	a := trashApp(t, Vault{})
+	mk := func(owner string, del bool) string {
+		_, b := asUser(a, "writer", "POST", "/vaults", `{"owner":"`+owner+`"}`)
+		id := idOf(t, b)
+		if del {
+			if c, b := asUser(a, "writer", "DELETE", "/vaults/"+id, "", "If-Match", `"1.z0"`); c != 204 && c != 200 {
+				t.Fatalf("delete: %d %s", c, b)
 			}
-			ids := map[string]string{"alice's deleted": mk("alice", true), "bob's deleted": mk("bob", true), "bob's live": mk("bob", false), "absent": "00000000-0000-4000-8000-000000000000"}
-			hm := []string{"Accept", "application/vnd.z0+json"}
-			for _, user := range []string{"bob", "alice", ""} {
-				ref, want := asUser(a, user, "GET", "/vaults/"+ids["absent"], "", hm...) // 403 for who reads nothing, 404 for alice, whose scope leaves the id out
-				if ref != 403 && ref != 404 {
-					t.Fatalf("%q gets an absent id: %d %s", user, ref, want)
+		}
+		return id
+	}
+	ids := map[string]string{"alice's deleted": mk("alice", true), "bob's deleted": mk("bob", true), "bob's live": mk("bob", false), "absent": "00000000-0000-4000-8000-000000000000"}
+	hm := []string{"Accept", "application/vnd.z0+json"}
+	for _, user := range []string{"bob", "alice", ""} {
+		ref, want := asUser(a, user, "GET", "/vaults/"+ids["absent"], "", hm...) // 403 for who reads nothing, 404 for alice, whose scope leaves the id out
+		if ref != 403 && ref != 404 {
+			t.Fatalf("%q gets an absent id: %d %s", user, ref, want)
+		}
+		for what, id := range ids {
+			c, b := asUser(a, user, "GET", "/vaults/"+id, "", hm...)
+			if user == "alice" && what == "alice's deleted" {
+				if c != 200 {
+					t.Errorf("alice gets her deleted vault: %d %s", c, b)
 				}
-				for what, id := range ids {
-					c, b := asUser(a, user, "GET", "/vaults/"+id, "", hm...)
-					if user == "alice" && what == "alice's deleted" {
-						if c != 200 {
-							t.Errorf("alice gets her deleted vault: %d %s", c, b)
-						}
-						continue
-					}
-					if c != ref || b != want {
-						t.Errorf("%q gets %s: %d %s, want the answer of an absent id %s", user, what, c, b, want)
-					}
-				}
+				continue
 			}
-		})
+			if c != ref || b != want {
+				t.Errorf("%q gets %s: %d %s, want the answer of an absent id %s", user, what, c, b, want)
+			}
+		}
 	}
 }

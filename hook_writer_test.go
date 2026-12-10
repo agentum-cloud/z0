@@ -78,32 +78,27 @@ func writerServer(t *testing.T, schemas ...Interface) string {
 // GET shows it. A line the hook of the ledger refuses fails the submit with that text: the invoice stays a draft and no line is kept.
 func TestAHookWritesThroughTheWriterAtomically(t *testing.T) {
 	t.Parallel()
-	for _, pg := range []bool{true} {
-		t.Run(map[bool]string{false: "memory", true: "postgres"}[pg], func(t *testing.T) {
-			t.Parallel()
-			url := writerServer(t, Voucher{}, VoucherLine{})
-			lines := func() int {
-				_, _, b := saleCall(t, "GET", url+"/voucher_lines", "", "")
-				return strings.Count(b, `"side"`)
-			}
-			_, tag, b := saleCall(t, "POST", url+"/vouchers", "", `{}`)
-			id := idOf(t, b)
-			c, tag2, b := saleCall(t, "POST", url+"/vouchers/"+id+"/submit", tag, "")
-			if c != 200 || lines() != 2 {
-				t.Fatalf("submit: %d %s, lines %d, want 200 and 2", c, b, lines())
-			}
-			if _, got, _ := saleCall(t, "GET", url+"/vouchers/"+id, "", ""); got != tag2 {
-				t.Errorf("the ETag of the answer %s is not that of a GET %s", tag2, got)
-			}
-			_, tag, b = saleCall(t, "POST", url+"/vouchers", "", `{"memo":"bad"}`)
-			bad := idOf(t, b)
-			if c, _, b := saleCall(t, "POST", url+"/vouchers/"+bad+"/submit", tag, ""); c != 422 || !strings.Contains(b, "a bad line") {
-				t.Errorf("submit with a refused line: %d %s, want 422 with its text", c, b)
-			}
-			if _, _, b := saleCall(t, "GET", url+"/vouchers/"+bad, "", ""); !strings.Contains(b, `"draft"`) || lines() != 2 {
-				t.Errorf("after the refusal: %s, lines %d, want a draft and still 2 lines", b, lines())
-			}
-		})
+	url := writerServer(t, Voucher{}, VoucherLine{})
+	lines := func() int {
+		_, _, b := saleCall(t, "GET", url+"/voucher_lines", "", "")
+		return strings.Count(b, `"side"`)
+	}
+	_, tag, b := saleCall(t, "POST", url+"/vouchers", "", `{}`)
+	id := idOf(t, b)
+	c, tag2, b := saleCall(t, "POST", url+"/vouchers/"+id+"/submit", tag, "")
+	if c != 200 || lines() != 2 {
+		t.Fatalf("submit: %d %s, lines %d, want 200 and 2", c, b, lines())
+	}
+	if _, got, _ := saleCall(t, "GET", url+"/vouchers/"+id, "", ""); got != tag2 {
+		t.Errorf("the ETag of the answer %s is not that of a GET %s", tag2, got)
+	}
+	_, tag, b = saleCall(t, "POST", url+"/vouchers", "", `{"memo":"bad"}`)
+	bad := idOf(t, b)
+	if c, _, b := saleCall(t, "POST", url+"/vouchers/"+bad+"/submit", tag, ""); c != 422 || !strings.Contains(b, "a bad line") {
+		t.Errorf("submit with a refused line: %d %s, want 422 with its text", c, b)
+	}
+	if _, _, b := saleCall(t, "GET", url+"/vouchers/"+bad, "", ""); !strings.Contains(b, `"draft"`) || lines() != 2 {
+		t.Errorf("after the refusal: %s, lines %d, want a draft and still 2 lines", b, lines())
 	}
 }
 
@@ -240,9 +235,7 @@ func count(t *testing.T, url, path, what string) int {
 }
 
 func eachStore(t *testing.T, f func(t *testing.T, url string)) {
-	for _, pg := range []bool{true} {
-		t.Run(map[bool]string{false: "memory", true: "postgres"}[pg], func(t *testing.T) { f(t, writerServer(t, fixSchemas...)) })
-	}
+	f(t, writerServer(t, fixSchemas...))
 }
 
 // A raw PATCH that makes the edge is the move for the Hook as it is for the Rule: the submit writes its two lines.

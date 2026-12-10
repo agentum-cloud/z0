@@ -75,12 +75,8 @@ func asActor(next http.Handler) http.Handler {
 
 // onEachStoreAs is onEachStore with the actor of a request taken from X-Actor.
 func onEachStoreAs(t *testing.T, schemas []Interface, f func(t *testing.T, u string, store model.Store, backend string)) {
-	for _, backend := range []string{"postgres"} {
-		t.Run(backend, func(t *testing.T) {
-			u, store := appOver(t, asActor, schemas...)
-			f(t, u, store, backend)
-		})
-	}
+	u, store := appOver(t, asActor, schemas...)
+	f(t, u, store, "postgres")
 }
 
 var folioSchemas = []Interface{Folio{}, FolioLine{}}
