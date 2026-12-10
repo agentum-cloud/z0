@@ -113,7 +113,7 @@ func AddClient(ctx context.Context, pool *pgxpool.Pool, s ClientSpec) (id, secre
 	if s.NoPKCE {
 		why = s.NoPKCEReason
 	}
-	err = operate(ctx, pool, "", func(tx z0.Tx) error {
+	err = operate(ctx, pool, func(tx z0.Tx) error {
 		if s.Actor != "" { // the actor is a live user: read in the transaction that writes the client
 			var live bool
 			if e := tx.SQL().QueryRow(tx.Context(), `SELECT EXISTS (SELECT 1 FROM users WHERE id::text = $1 AND disabled_at IS NULL AND deleted_at IS NULL)`, s.Actor).Scan(&live); e != nil {
@@ -187,7 +187,7 @@ func RotateClientSecret(ctx context.Context, pool *pgxpool.Pool, id string, over
 		return "", errors.New("identity: the overlap is not negative")
 	}
 	secret = randomID(32)
-	err = operate(ctx, pool, "", func(tx z0.Tx) error {
+	err = operate(ctx, pool, func(tx z0.Tx) error {
 		c, e := clientOf(tx, id)
 		if e != nil {
 			return e
@@ -247,7 +247,7 @@ func SetClient(ctx context.Context, pool *pgxpool.Pool, id string, c ClientChang
 			}
 		}
 	}
-	return operate(ctx, pool, "", func(tx z0.Tx) error {
+	return operate(ctx, pool, func(tx z0.Tx) error {
 		cl, e := clientOf(tx, id)
 		if e != nil {
 			return e

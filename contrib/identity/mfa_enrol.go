@@ -212,7 +212,7 @@ func (m *Module) confirmEnrol(r *http.Request, challenge, code string, issue fun
 	shown, digests := newRecovery()
 	var email string
 	var done bool
-	err = m.asPerson(ctx, writeFactor, userID, func(dtx z0.Tx) error { // the patch of the user is the person's own
+	err = m.asPerson(ctx, userID, func(dtx z0.Tx) error { // the action factor of the user is the module's, for the person's own record
 		tx := dtx.SQL()
 		email, done = "", false
 		var amr []string

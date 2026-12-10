@@ -23,19 +23,20 @@ type operatorKey struct{}
 // $request.kind person and $actor.id cli.
 func operator() z0.Principal { return z0.Principal{Actor: operatorActor, Kind: z0.KindPerson} }
 
-// operate runs fn in one [z0.Do] as the operator, with the keys the Hooks of the user and the client admit the operator's writes under: purpose
-// is what the write of a user is for. The Do is an app's: the module's resources over pool, which no one serves and which starts no module
-// (the command line has no application of its own, and holds the database credentials). The rows in force in the database judge every write, as
-// for any request, and a refusal is the error of the command, never a write that went round it. What the application's own code adds (a Hook
-// on its own User) does not run here: the app holds the module's resources only.
-func operate(ctx context.Context, pool *pgxpool.Pool, purpose userPurpose, fn func(tx z0.Tx) error) error {
-	app, err := z0.New([]z0.Interface{User{}, OAuthClient{}, OAuthGrant{}}, z0.WithPool(pool))
+// operate runs fn in one [z0.Do] of the module's handler for the operator, with the key the Hook of the client admits the operator's writes
+// under. The Do is an app's: the module's resources over pool, which no one serves and which starts no module (the command line has no
+// application of its own, and holds the database credentials). The rows in force in the database judge every write, as for any request
+// (a write of a user by the module's rows, $request.handler), and a refusal is the error of the command, never a write that went round it.
+// What the application's own code adds (a Hook on its own User) does not run here: the app holds the module's resources only.
+// ponytail: the operator carries the module's mark until 18.2d-2, which gives the operator's writes their own actions and rows.
+func operate(ctx context.Context, pool *pgxpool.Pool, fn func(tx z0.Tx) error) error {
+	h, opt := z0.WithHandler(z0.Handler{Name: moduleName})
+	app, err := z0.New([]z0.Interface{User{}, OAuthClient{}, OAuthGrant{}}, z0.WithPool(pool), opt)
 	if err != nil {
 		return err
 	}
 	defer app.Close()
-	ctx = context.WithValue(withUserWrite(app.Context(ctx), purpose, operatorActor), operatorKey{}, operatorActor)
-	return z0.Do(ctx, z0.As(operator()), fn)
+	return z0.Do(context.WithValue(app.Context(ctx), operatorKey{}, operatorActor), z0.AsHandlerFor(h, operator()), fn)
 }
 
 // errNotTheOperator is the refusal of a write by an actor named like the operator that does not carry the operator's key.

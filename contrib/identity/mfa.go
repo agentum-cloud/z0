@@ -86,7 +86,7 @@ const factorLockedDetail = "too many codes of the authenticator were wrong: use 
 func (m *Module) factorTx(w http.ResponseWriter, r *http.Request, c caller, needFresh bool, fn func(z0.Tx) (*factorNo, error)) bool {
 	var gone, stale bool
 	var no *factorNo
-	err := m.asPerson(r.Context(), writeFactor, c.id, func(dtx z0.Tx) error {
+	err := m.asPerson(r.Context(), c.id, func(dtx z0.Tx) error {
 		gone, stale, no = false, false, nil
 		_, fresh, found, err := callerToken(r.Context(), dtx.SQL(), c.tokenID, c.id)
 		switch {
@@ -496,15 +496,14 @@ var ErrNoSecondFactor = errors.New("identity: no user of this address has a seco
 
 // ResetSecondFactor deletes the factor and the recovery codes of the user of an address, for a person who lost both: the next login needs
 // no second step. It returns the user's id. It writes as the operator, as [AddUser] does (the command z0identity mfa reset, which logs who
-// did): the codes and the factor are the module's own tables, in the Do of the patch that clears mfa_confirmed_at of the user, which the
-// rows of the application judge (a row for the operator on a patch of a user: docs/identity.md) and which leaves its outbox rows, naming the
-// operator. A refusal is the error of the call and nothing changed. The Do is the one of [AddUser]: the module's resources over pool.
+// did): the codes and the factor are the module's own tables, in the Do of the action factor that clears mfa_confirmed_at of the user, which
+// the module's row judges (the operator carries the module's mark: docs/identity.md) and which leaves its outbox rows, naming the operator. A refusal is the error of the call and nothing changed. The Do is the one of [AddUser]: the module's resources over pool.
 func ResetSecondFactor(ctx context.Context, pool *pgxpool.Pool, email string) (userID string, err error) {
 	key, err := EmailKey(email)
 	if err != nil {
 		return "", err
 	}
-	err = operate(ctx, pool, writeReset, func(tx z0.Tx) error {
+	err = operate(ctx, pool, func(tx z0.Tx) error {
 		userID = ""
 		users, e := tx.List("user", 1, z0.Eq("email_key", key))
 		if e != nil {
@@ -529,7 +528,7 @@ func ResetSecondFactor(ctx context.Context, pool *pgxpool.Pool, email string) (u
 		if users[0]["mfa_confirmed_at"] == nil {
 			return nil
 		}
-		return patchUser(tx, id, map[string]any{"mfa_confirmed_at": nil})
+		return actUser(tx, id, "factor", map[string]any{"mfa_confirmed_at": nil})
 	})
 	return userID, err
 }

@@ -149,7 +149,7 @@ func (m *Module) signup(w http.ResponseWriter, r *http.Request) {
 	newID := newUUID()
 	var made bool
 	var to string
-	err = z0.Do(withUserWrite(r.Context(), writeSignup, newID), z0.As(z0.Principal{Actor: newID, Kind: z0.KindPerson}), func(tx z0.Tx) error {
+	err = m.asPerson(r.Context(), newID, func(tx z0.Tx) error {
 		made, to = false, ""
 		id, ok, e := tx.CreateIfAbsentOn("user", "email_key", map[string]any{"id": newID, "email": c.Email, "email_key": key})
 		if e != nil {
@@ -159,8 +159,8 @@ func (m *Module) signup(w http.ResponseWriter, r *http.Request) {
 		return tx.SQL().QueryRow(tx.Context(), signupSQL, id, hash, made, ch.id, ch.digest, key, ch.ttl.Seconds()).Scan(&to)
 	})
 	if err != nil {
-		if errors.Is(err, z0.ErrForbidden) { // the rows refuse a person's sign-up: it fails the same for every address, and says nothing of who exists
-			slog.Error("identity: the rows of the application do not let a person create a user: sign-up fails", "error", err)
+		if errors.Is(err, z0.ErrForbidden) { // the rows refuse the module's create: it fails the same for every address, and says nothing of who exists
+			slog.Error("identity: the rows of the application do not let the module create a user: sign-up fails", "error", err)
 		}
 		busy(w, "signup failed", err)
 		return

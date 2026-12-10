@@ -160,7 +160,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	}
 	m := &Module{pool: pool, cfg: cfg, opt: opt, life: newLifetimes(opt), keys: newKeySettings(opt), thrSet: newThrottleSettings(), acct: newAccountSettings(cfg, opt), prov: newProviderSettings(), reg: newRegistrationSettings(), fetch: newFetcher(), cimdSlots: make(chan struct{}, 8), consent: allowedConsent{}, allowed: z0.Allowed, hash: newHasher(), slots: make(chan struct{}, mailSlots), leftKeys: 30 * time.Second}
 	m.thr = &throttle{m: m}
-	m.self, m.selfOpt = z0.WithHandler(z0.Handler{Name: moduleName, Needs: m.needs()})
+	m.self, m.selfOpt = z0.WithHandler(z0.Handler{Name: moduleName, Needs: m.needs(), Only: userOnly})
 	dummy, err := m.hash.make(ctx, "dummy password never matched")
 	if err != nil {
 		return nil, err
@@ -203,19 +203,18 @@ func (m *Module) Resources() []z0.Interface {
 // app refuses naming the missing one; docs/identity.md "The rows the module needs"). A write of the module that goes through the
 // engine as the module itself adds its Need here.
 func (m *Module) needs() []z0.Need {
-	keys := z0.Need{Resource: "api_key", Op: z0.OpDelete} // a revoked key, the keys a password reset ends after its commit, Prune of the keys that expired
+	own := append([]z0.Need{{Resource: "api_key", Op: z0.OpDelete}}, userOnly...) // a revoked key, the keys a password reset ends after its commit, Prune of the keys that expired; the writes of a user
 	if !m.provider() {
-		return []z0.Need{keys} // the grants and the rest are the provider's
+		return own // the grants and the rest are the provider's
 	}
-	return []z0.Need{
-		keys,
+	return append(own, []z0.Need{
 		{Resource: "oauth_grant", Op: z0.OpDelete},  // RevokeGrant: the operator or the host ends a grant, no end user acting
 		{Resource: "oauth_client", Op: z0.OpDelete}, // a registration that makes room, and Prune: a registered client nobody holds a consent for goes
 		{Resource: "signing_key", Op: z0.OpCreate},  // AddNextKey
 		{Resource: "signing_key", Op: "rotate"},     // Rotate
 		{Resource: "signing_key", Op: "retire"},     // the retire of the active key that the Hook of a rotate queues
 		{Resource: "signing_key", Op: z0.OpPatch},   // Rewrap: the sealed key sealed again under the current key encryption key
-	}
+	}...)
 }
 
 // Options are what the application passes to z0.New or z0.Run for the routes (and the settings of the token lifetimes, and the lookup of `init --owner`: an address
@@ -237,7 +236,7 @@ func (m *Module) options() []z0.Option {
 	if m.provider() {
 		clientAuth = append(clientAuth, tokenPath, revokePath, introspectPath)
 	}
-	opts := []z0.Option{m.selfOpt, z0.WithStart(m.checkUserGuard)} // the Hook of the application's User keeps the guard, asked after the rows check
+	opts := []z0.Option{m.selfOpt}
 	if m.provider() && !m.opt.noFirstKey {
 		opts = append(opts, z0.WithStart(m.start)) // the first key of each algorithm, after the app checked the rows of the module, before it serves
 	}

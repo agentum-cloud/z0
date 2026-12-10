@@ -113,23 +113,19 @@ func (m *Module) otpVerify(w http.ResponseWriter, r *http.Request) {
 		right  bool
 	)
 	attempts := m.acct.otpAttempts.Get(r.Context())
-	// The writes of a proof are the person's own (the rows of the app judge them as the user the code is for; the Hook admits the members of the
-	// purpose under the module's key): the user is read before the Do, from the challenge, and the Do judges the challenge again and refuses
-	// another user. A challenge that cannot be judged has no user: the Do acts as a stranger and writes nothing.
+	// The writes of a proof are the module's for the person (its actions proof and change, made only by its handler, for the user the code is
+	// for): the user is read before the Do, from the challenge, and the Do judges the challenge again and refuses another user. A challenge that cannot be judged has no user: the Do acts as a stranger and writes nothing.
 	// The read is a plain SELECT of the same statement as lockSQL ($1 to $4), NULL for a challenge that cannot be judged: it says nothing of who is known.
 	var person *string
 	if e := m.pool.QueryRow(r.Context(), `SELECT (`+ownerExpr+`)::text`+ownerFrom, idDigest(b.Challenge), key, b.Purpose, attempts).Scan(&person); e != nil && !errors.Is(e, pgx.ErrNoRows) {
 		busy(w, "the database could not answer", e)
 		return
 	}
-	actor, purpose := newUUID(), writeProof
+	actor := newUUID()
 	if person != nil {
 		actor = *person
 	}
-	if b.Purpose == purposeChange {
-		purpose = writeChange
-	}
-	err = m.asPerson(r.Context(), purpose, actor, func(dtx z0.Tx) error {
+	err = m.asPerson(r.Context(), actor, func(dtx z0.Tx) error {
 		tx := dtx.SQL()
 		out, userID, old, right = refusedCode, "", "", false
 		var signup bool
@@ -214,7 +210,7 @@ func (m *Module) win(ctx context.Context, dtx z0.Tx, purpose, key, userID string
 		if v == nil {
 			set["email_verified_at"] = instant(dtx)
 		}
-		if err = patchUser(dtx, userID, set); err != nil {
+		if err = actUser(dtx, userID, "proof", set); err != nil {
 			return refusedCode, "", err
 		}
 		if _, err = tx.Exec(ctx, `INSERT INTO identity.password (user_id, hash, changed_at) VALUES ($1, $2, now())
@@ -234,7 +230,7 @@ func (m *Module) win(ctx context.Context, dtx z0.Tx, purpose, key, userID string
 		if err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE email_key = $1 AND deleted_at IS NULL)`, key).Scan(&exists); err != nil || exists {
 			return taken, "", err
 		}
-		if err = patchUser(dtx, userID, map[string]any{"email": address, "email_key": key, "email_verified_at": instant(dtx)}); err != nil {
+		if err = actUser(dtx, userID, "change", map[string]any{"email": address, "email_key": key, "email_verified_at": instant(dtx)}); err != nil {
 			return refusedCode, "", err
 		}
 		err = deleteOpenCodes(ctx, tx, userID)

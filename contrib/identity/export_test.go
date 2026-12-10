@@ -84,7 +84,7 @@ func CountKeyDraws(t interface{ Cleanup(func()) }) *atomic.Int64 {
 // MarkVerified is the proof of the address of the user id as the code of a verify makes it (win), in a transaction of its own, then the deletes of
 // the keys after the commit: it reports whether the address was proved (a verified or an unknown user: no).
 func (m *Module) MarkVerified(ctx context.Context, id string, signup bool) (changed bool, err error) {
-	err = m.asPerson(ctx, writeProof, id, func(tx z0.Tx) error {
+	err = m.asPerson(ctx, id, func(tx z0.Tx) error {
 		changed = false
 		var key string
 		if e := tx.SQL().QueryRow(ctx, `SELECT email_key FROM users WHERE id = $1`, id).Scan(&key); e != nil {

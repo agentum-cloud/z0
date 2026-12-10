@@ -37,7 +37,7 @@ func AddUser(ctx context.Context, pool *pgxpool.Pool, email, password string) (A
 	newID := newUUID()
 	var id string
 	var made bool
-	err = operate(ctx, pool, writeCreate, func(tx z0.Tx) error {
+	err = operate(ctx, pool, func(tx z0.Tx) error {
 		id, made = "", false
 		var e error
 		id, made, e = tx.CreateIfAbsentOn("user", "email_key", map[string]any{"id": newID, "email": email, "email_key": key, "email_verified_at": instant(tx)})

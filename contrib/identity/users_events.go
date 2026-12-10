@@ -13,12 +13,13 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-// The module writes the resource user through the engine (z0.Do, as the person the write is for), so each write leaves the outbox rows of the
-// handlers that match it, in the transaction of the write: a sign-up and a CreateUser (a create), an address verified or changed, a credential
-// change and a second factor confirmed or removed (a patch). A write of a script with no app (AddUser, ResetSecondFactor, `init --owner`) leaves none.
+// The module writes the resource user through the engine (z0.Do of its handler for the person the write is for), so each write leaves the outbox
+// rows of the handlers that match it, in the transaction of the write: a sign-up and a CreateUser (a create), an address verified or changed, a
+// credential change and a second factor confirmed or removed (the actions proof, change and factor). A write of a script with no app (AddUser,
+// ResetSecondFactor, `init --owner`) leaves none.
 
-// markFactor sets mfa_confirmed_at of a user to the instant of the Do (on) or clears it, in the Do of the person userID (key [writeFactor]): the
-// patch of the user that goes with the row of identity.mfa confirmed or deleted in the same transaction. It writes nothing when the field is
+// markFactor sets mfa_confirmed_at of a user to the instant of the Do (on) or clears it, in the module's Do for the person userID (the action
+// factor): the write of the user that goes with the row of identity.mfa confirmed or deleted in the same transaction. It writes nothing when the field is
 // already so.
 func (m *Module) markFactor(ctx context.Context, dtx z0.Tx, userID string, on bool) error {
 	var off bool
@@ -37,5 +38,5 @@ func (m *Module) markFactor(ctx context.Context, dtx z0.Tx, userID string, on bo
 		}
 		at = c.UTC().Format(time.RFC3339Nano)
 	}
-	return patchUser(dtx, userID, map[string]any{"mfa_confirmed_at": at})
+	return actUser(dtx, userID, "factor", map[string]any{"mfa_confirmed_at": at})
 }

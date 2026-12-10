@@ -18,8 +18,8 @@ import (
 func resetOf(t *testing.T, m *Module, uid string) {
 	t.Helper()
 	ctx := appCtx(m)
-	err := m.asPerson(ctx, writeProof, uid, func(tx z0.Tx) error {
-		if err := patchUser(tx, uid, map[string]any{"credentials_changed_at": instant(tx)}); err != nil {
+	err := m.asPerson(ctx, uid, func(tx z0.Tx) error {
+		if err := actUser(tx, uid, "proof", map[string]any{"credentials_changed_at": instant(tx)}); err != nil {
 			return err
 		}
 		return revokeTokensOf(ctx, tx.SQL(), uid)
