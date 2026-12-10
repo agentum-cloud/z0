@@ -66,10 +66,10 @@ func seedOf(tables ...string) []z0.Option {
 // the module's handler, and no other request reaches them whatever the rows say. The start refuses to run without it.
 const moduleWritesUser = `{"key":"identity-writes-user","when":{"all":[{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","in":["create","proof","change","factor"]}]},"then":{"effect":"allow"}}`
 
-// operatorWritesClients is the row the app writes for an administrator (a person named cli in the fixtures): the create and patch
+// operatorWritesClients is the row the app writes for an administrator (the person adminActor in the fixtures): the create and patch
 // of a client. It is data on the kind and the actor; the Hook admits the operator-only values under the module's key alone, whatever it says.
 const (
-	operatorWritesClients = `{"key":"admin-writes-clients","when":{"all":[{"field":"$request.action","in":["create","patch"]},{"field":"$request.kind","eq":"person"},{"field":"$actor.id","eq":"cli"}]},"then":{"effect":"allow"}}`
+	operatorWritesClients = `{"key":"admin-writes-clients","when":{"all":[{"field":"$request.action","in":["create","patch"]},{"field":"$request.kind","eq":"person"},{"field":"$actor.id","eq":"00000000-0000-4000-8000-0000000000ad"}]},"then":{"effect":"allow"}}`
 	// seededClientRows are the rows of the table of oauth_client of an app of a provider that gives nothing else: the module's delete and the operator.
 	seededClientRows = moduleDeletesClients + `,` + operatorWritesClients
 )

@@ -75,7 +75,7 @@ func TestAccountCreateRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	by, kind, via = stamped(t, r, "dee@example.com")
-	is(t, "AddUser: created_by", by, "cli") // the operator: the principal of the command line, a person named cli
+	is(t, "AddUser: created_by", by, "00000000-0000-4000-8000-0000000000ad") // the fixture's admin: the principal of the module's own Do
 	is(t, "AddUser: created_kind", kind, "person")
 	isNull(t, "AddUser: created_via", via)
 }

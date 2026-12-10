@@ -95,7 +95,7 @@ func TestTheModuleSetsTheElevatingValues(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT secret, created_by FROM oauth_clients WHERE client_id = $1`, id).Scan(&stored, &by); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(stored, secret) || by != "cli" {
+	if strings.Contains(stored, secret) || by != adminActor {
 		t.Errorf("secret and author: %q %s", stored, by)
 	}
 	// a bad ceiling and a bad redirect

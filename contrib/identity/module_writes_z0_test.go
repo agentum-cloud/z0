@@ -5,7 +5,9 @@ package identity
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
 	"testing"
 	"time"
 
@@ -17,7 +19,7 @@ import (
 // The module's own writes (the fixtures AddUser and AddClient, one Do of its handler): what the rows judge, and what no other principal can do
 // whatever rows the application wrote.
 
-const patchesClients = `{"key":"patches-clients","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"$request.kind","eq":"person"},{"field":"$actor.id","eq":"cli"}]},"then":{"effect":"allow"}}`
+const patchesClients = `{"key":"patches-clients","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"$request.kind","eq":"person"},{"field":"$actor.id","eq":"00000000-0000-4000-8000-0000000000ad"}]},"then":{"effect":"allow"}}`
 
 // rowsApp puts the given rows of the user and of the client in force over pool (a seed is taken at the first start of a database) and returns
 // the app, open until the test ends: what the rows say is all that judges a write of it.
@@ -124,6 +126,45 @@ func TestOnlyTheModulesOwnWriteAdmitsTheElevatingValues(t *testing.T) {
 	}
 	if n := count(t, pool, `SELECT count(*) FROM oauth_clients WHERE trusted OR NOT pkce_required OR kind_ceiling = 'person' OR secret IS NOT NULL OR resource IS NOT NULL OR actor IS NOT NULL OR source = 'static' OR client_id = 'cli'`); n != 0 {
 		t.Errorf("%d clients carry a value only the module gives", n)
+	}
+}
+
+// No row grants rights to an actor name: under the shipped rows (testdata/tables.json) a person whose actor is the string cli (an outside
+// subject, anyone) creates no client, and the admin the file names does.
+func TestAPersonNamedCliCreatesNoClientUnderTheShippedRows(t *testing.T) {
+	t.Parallel()
+	tables, err := os.ReadFile("testdata/tables.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var entries []map[string]json.RawMessage
+	if err := json.Unmarshal(tables, &entries); err != nil {
+		t.Fatal(err)
+	}
+	var clientTable json.RawMessage
+	for _, e := range entries {
+		if string(e["name"]) == `"oauth_client"` {
+			clientTable, _ = json.Marshal(e)
+		}
+	}
+	pool := newDB(t, nil)
+	app, err := z0.New([]z0.Interface{User{}, OAuthClient{}, OAuthGrant{}}, z0.WithPool(pool), z0.WithDecisionTables([]string{ownerID}),
+		z0.WithSeed([]byte(`[`+userEntry(moduleWritesUser)+`,`+string(clientTable)+`]`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+	create := func(actor string) error {
+		return z0.Do(app.Context(context.Background()), z0.As(z0.Principal{Actor: actor, Kind: z0.KindPerson}), func(tx z0.Tx) error {
+			_, e := tx.Create("oauth_client", map[string]any{"name": "c", "redirect_uris": []any{cb}, "allowed_scopes": "a", "kind_ceiling": "agent", "token_endpoint_auth_method": authNone, "pkce_required": true, "trusted": false})
+			return e
+		})
+	}
+	if err := create("cli"); !errors.Is(err, z0.ErrForbidden) {
+		t.Errorf("a person named cli creates a client: %v, want z0.ErrForbidden", err)
+	}
+	if err := create(adminActor); err != nil {
+		t.Errorf("the admin of the shipped rows creates a client: %v", err)
 	}
 }
 

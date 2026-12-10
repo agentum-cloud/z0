@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -176,6 +177,34 @@ func newRig(t *testing.T, edit func(tables []any) []any) *rig {
 		}
 	}
 	return r
+}
+
+// No row of the seed grants rights to an actor name: a person whose actor is the string cli (an outside subject, anyone) patches no client of
+// another person (the one row for it is admin-writes-clients); the admin the seed names does. (A create is open to any person by `register`.)
+func TestAPersonNamedCliPatchesNoClient(t *testing.T) {
+	r := newRig(t, nil)
+	app := r.h.(*z0.App)
+	as := func(actor string, fn func(tx z0.Tx) error) error {
+		return z0.Do(app.Context(context.Background()), z0.As(z0.Principal{Actor: actor, Kind: z0.KindPerson}), fn)
+	}
+	err := as("someone", func(tx z0.Tx) error {
+		_, e := tx.Create("oauth_client", map[string]any{"name": "c", "redirect_uris": []any{appCallback}, "allowed_scopes": "notes:read", "kind_ceiling": "agent", "token_endpoint_auth_method": "none", "pkce_required": true, "trusted": false})
+		return e
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var id string
+	if err := r.pool.QueryRow(context.Background(), `SELECT id::text FROM oauth_clients LIMIT 1`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	patch := func(tx z0.Tx) error { _, e := tx.Patch("oauth_client", id, map[string]any{"name": "renamed"}); return e }
+	if err := as("cli", patch); !errors.Is(err, z0.ErrNotFound) && !errors.Is(err, z0.ErrForbidden) {
+		t.Errorf("a person named cli patches a client of another: %v, want a refusal", err)
+	}
+	if err := as("00000000-0000-4000-8000-0000000000ad", patch); err != nil {
+		t.Errorf("the admin of the seed patches a client: %v", err)
+	}
 }
 
 func (r *rig) serve(req *http.Request) *httptest.ResponseRecorder {

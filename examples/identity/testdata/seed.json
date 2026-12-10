@@ -176,7 +176,7 @@
           "when": {"all": [
             {"field": "$request.action", "in": ["create", "patch"]},
             {"field": "$request.kind", "eq": "person"},
-            {"field": "$actor.id", "eq": "cli"}
+            {"field": "$actor.id", "eq": "00000000-0000-4000-8000-0000000000ad"}
           ]}
         }
       ]

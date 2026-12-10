@@ -57,9 +57,9 @@ func VerifiedBy(jwks []byte, jws string) bool {
 }
 
 // The fixtures of the tests that need a user or a client with no sign-up and no admin: one Do as the module (its handler), over pool, for the
-// person cli the rows of these tests name. The Do is an app's, the module's resources only; the rows in force in the database judge every write,
+// admin (adminActor) the rows of these tests name. The Do is an app's, the module's resources only; the rows in force in the database judge every write,
 // and a refusal is the error of the call.
-const operatorActor = "cli"
+const adminActor = "00000000-0000-4000-8000-0000000000ad"
 
 // ErrInvalidPassword is what AddUser returns for a password under 8 characters, over 1,024 bytes or among the most common ones.
 var ErrInvalidPassword = errors.New("identity: " + passwordRule)
@@ -74,7 +74,7 @@ func asModule(ctx context.Context, pool *pgxpool.Pool, fn func(tx z0.Tx) error) 
 		return err
 	}
 	defer app.Close()
-	return z0.Do(app.Context(ctx), z0.AsHandlerFor(h, z0.Principal{Actor: operatorActor, Kind: z0.KindPerson}), fn)
+	return z0.Do(app.Context(ctx), z0.AsHandlerFor(h, z0.Principal{Actor: adminActor, Kind: z0.KindPerson}), fn)
 }
 
 // AddClient makes a static client as the module and returns its id and, for a client that authenticates, its secret.
