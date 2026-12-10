@@ -113,7 +113,7 @@ func newTracedRig(t *testing.T, tr pgx.QueryTracer, edit func(*identity.Config),
 	if edit != nil {
 		edit(&cfg)
 	}
-	m, err := identity.New(context.Background(), pool, cfg, append([]identity.Option{identity.WithScopes("notes:read", "notes:write")}, opts...)...)
+	m, err := identity.New(context.Background(), pool, cfg, append([]identity.Option{identity.WithScopes("notes:read", "notes:write", "notes:create", "users:read", "api_keys:read", "api_keys:update", "api_keys:delete")}, opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +235,7 @@ func TestKeyAsBearerEndToEnd(t *testing.T) {
 		t.Errorf("a key reads: %d %v", c, out)
 	}
 	c, out, hdr := r.do(t, "POST", "/notes", key, `{"name":"b"}`)
-	if c != 403 || out["code"] != "forbidden" { // ruling S23-2: a key runs no scope check, the rows refuse
+	if c != 403 || out["code"] != "insufficient_scope" { // a key is held to the scopes of its minter's choice: a create needs notes:create
 		t.Errorf("a read key writes: %d %v %v", c, out, hdr)
 	}
 	if c, _, _ := r.do(t, "GET", "/mcp", key, ""); c != 401 {
@@ -732,8 +732,9 @@ func TestKeysResourceChangesNeedTheKeysScope(t *testing.T) {
 	_, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
 	target := r.mint(t, acc, `{"name":"target","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201)
-	weak := s(r.mint(t, acc, `{"name":"weak","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201), "key")
-	strong := s(r.mint(t, acc, `{"name":"strong","kind":"agent","scopes":["identity:keys"],"audience":["`+resource+`"]}`, 201), "key")
+	weak := s(r.mint(t, acc, `{"name":"weak","kind":"agent","scopes":["api_keys:read","api_keys:update","api_keys:delete"],"audience":["`+resource+`"]}`, 201), "key")
+	strong := s(r.mint(t, acc, `{"name":"strong","kind":"agent","scopes":["identity:keys","api_keys:read","api_keys:update","api_keys:delete"],"audience":["`+resource+`"]}`, 201), "key")
+	onlyNotes := s(r.mint(t, acc, `{"name":"notes","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201), "key")
 	url := "/api_keys/" + s(target, "id")
 	etag := func(tok string) string { _, _, h := r.do(t, "GET", url, tok, ""); return h.Get("ETag") }
 	if c, _, _ := r.do(t, "GET", "/api_keys", weak, ""); c != 200 {
@@ -743,8 +744,12 @@ func TestKeysResourceChangesNeedTheKeysScope(t *testing.T) {
 		t.Errorf("a weak key reads: %d", c)
 	}
 	c, out, hdr := r.do(t, "PATCH", url, weak, `{"name":"renamed"}`, "If-Match", etag(weak))
-	if c != 403 || out["code"] != "forbidden" { // ruling S23-2: a key runs no scope check, the rows refuse
+	if c != 403 || out["code"] != "forbidden" { // the scopes of the catalogue hold; the rows then want identity:keys of a key
 		t.Errorf("a weak key renames: %d %v %v", c, out, hdr)
+	}
+	// a key that holds only notes:read is refused a delete by the automatic check (api_keys:delete), before any row
+	if c, out, _ := r.do(t, "DELETE", url, onlyNotes, "", "If-Match", etag(weak)); c != 403 || out["code"] != "insufficient_scope" {
+		t.Errorf("a key with only notes:read deletes a key: %d %v", c, out)
 	}
 	if c, _, _ := r.do(t, "DELETE", url, weak, "", "If-Match", etag(weak)); c != 403 {
 		t.Errorf("a weak key deletes: %d", c)

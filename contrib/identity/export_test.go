@@ -24,7 +24,7 @@ var NewDB = newDB
 func (m *Module) Spy(f func(z0.Request, z0.Principal)) { m.spy.Store(&f) }
 
 // OptionsWithoutSeed is Options with no first table of session: an app built on it has none in force, so it is closed.
-func (m *Module) OptionsWithoutSeed() []z0.Option { return m.options() }
+func (m *Module) OptionsWithoutSeed() []z0.Option { return m.optionsWithStart() }
 
 // allowIssues is the double of the question of an issue to the table of session, for a module a unit test calls with no app: it says yes.
 func allowIssues(m *Module) {
@@ -63,9 +63,6 @@ const adminActor = "00000000-0000-4000-8000-0000000000ad"
 
 // ErrInvalidPassword is what AddUser returns for a password under 8 characters, over 1,024 bytes or among the most common ones.
 var ErrInvalidPassword = errors.New("identity: " + passwordRule)
-
-// ClientSpec is the spec of a static client of AddClient.
-type ClientSpec = clientSpec
 
 func asModule(ctx context.Context, pool *pgxpool.Pool, fn func(tx z0.Tx) error) error {
 	h, opt := z0.WithHandler(z0.Handler{Name: moduleName})
@@ -123,10 +120,6 @@ func AddUser(ctx context.Context, pool *pgxpool.Pool, email, password string) (A
 	}
 	return Account{ID: id, Email: email, EmailKey: key}, nil
 }
-
-// WithoutFirstKey leaves the start that makes the first signing key out of [Module.Options]: the state of a database whose first start was
-// another app's, which the start tests build.
-func WithoutFirstKey() Option { return func(o *options) { o.noFirstKey = true } }
 
 var HoldPasswordRow, WaitForLocks = holdPasswordRow, waitForLocks
 

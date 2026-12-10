@@ -68,7 +68,12 @@
                   "person",
                   "agent"
                 ]
-              }
+              },
+              {"field": "trusted", "eq": false},
+              {"field": "pkce_required", "eq": true},
+              {"field": "token_endpoint_auth_method", "eq": "none"},
+              {"field": "resource", "eq": null},
+              {"field": "actor", "eq": null}
             ]
           }
         },
@@ -79,10 +84,7 @@
             "fields": [
               "name",
               "allowed_scopes",
-              "kind_ceiling",
-              "token_endpoint_auth_method",
-              "pkce_required",
-              "trusted"
+              "kind_ceiling"
             ]
           },
           "when": {
@@ -169,6 +171,14 @@
               }
             ]
           }
+        },
+        {
+          "key": "module-creates-clients",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.handler", "eq": "z0_identity"},
+            {"field": "$request.action", "eq": "create"}
+          ]}
         },
         {
           "key": "admin-writes-clients",

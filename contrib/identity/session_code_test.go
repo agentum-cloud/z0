@@ -26,7 +26,7 @@ func TestCodeRedeemAsked(t *testing.T) {
 		`{"key":"login-required","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.auth_age","gt":600}]},"then":{"effect":"deny"}},` +
 		`{"key":"issue","when":{"field":"$request.action","eq":"create"},"then":{"effect":"allow"}}]}}]`
 	verify := func(context.Context, string) (z0.Principal, error) { return z0.Principal{}, z0.ErrInvalidToken }
-	app, err := z0.New(m.Resources(), append(m.options(), z0.WithSeed([]byte(table)), z0.WithSeed([]byte(grantSeed)), z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"))...)
+	app, err := z0.New(m.Resources(), append(m.optionsWithStart(), z0.WithSeed([]byte(table)), z0.WithSeed([]byte(grantSeed)), z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"))...)
 	if err != nil {
 		t.Fatal(err)
 	}

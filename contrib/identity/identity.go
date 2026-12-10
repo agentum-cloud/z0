@@ -239,10 +239,20 @@ func (m *Module) needs() []z0.Need {
 // no token, and z0.WithMiddleware for POST {Prefix}/keys, /password and /email, GET {Prefix}/sessions and DELETE {Prefix}/sessions/{id} and the routes of {Prefix}/mfa, which need one (so they are not in the OpenAPI document, which
 // describes public routes only).
 func (m *Module) Options() []z0.Option {
-	return append(m.options(), z0.WithSeed([]byte(sessionSeed))) // the first table of session (session_ask.go); an app's own seed may not name that resource
+	return append(m.optionsWithStart(), z0.WithSeed([]byte(sessionSeed))) // the first table of session (session_ask.go); an app's own seed may not name that resource
 }
 
-// options is Options without the seed of session (a test that runs an app with no table of it).
+// optionsWithStart is options and, for a provider, the start: the first key of each algorithm, the rewrap and the declared clients, after the app
+// checked the rows of the module, before it serves.
+func (m *Module) optionsWithStart() []z0.Option {
+	opts := m.options()
+	if m.provider() {
+		opts = append(opts, z0.WithStart(m.start))
+	}
+	return opts
+}
+
+// options is Options without the seed of session and without the start (a test that runs an app with no table of session, or with no first key).
 func (m *Module) options() []z0.Option {
 	var cross []string // what a script of another origin may call; each of these judges the origin itself (cors.go)
 	if m.provider() {
@@ -253,11 +263,7 @@ func (m *Module) options() []z0.Option {
 	if m.provider() {
 		clientAuth = append(clientAuth, tokenPath, revokePath, introspectPath)
 	}
-	opts := []z0.Option{m.selfOpt}
-	if m.provider() {
-		opts = append(opts, z0.WithStart(m.start)) // the first key of each algorithm, the rewrap and the declared clients, after the app checked the rows of the module, before it serves
-	}
-	return append(opts, z0.WithOwnerLookup(m.self, ownerKey, m.resolveOwner), z0.WithCrossOrigin(cross...), z0.WithPublic(m.Public(), m.PublicPaths()...), z0.WithPublicAuthorization(clientAuth...), z0.WithLoginMethods(loginMethods...), z0.WithDocs(m.docs()), z0.WithMiddleware(m.bearerRoutes), z0.WithSettings(slices.Concat(m.life.all(), []z0.AnySetting{m.keys.maxAge, m.keys.retired, m.keys.rotate}, m.thrSet.all(), m.acct.all(), m.prov.all(), m.reg.all())...))
+	return append([]z0.Option{m.selfOpt},z0.WithOwnerLookup(m.self, ownerKey, m.resolveOwner), z0.WithCrossOrigin(cross...), z0.WithPublic(m.Public(), m.PublicPaths()...), z0.WithPublicAuthorization(clientAuth...), z0.WithLoginMethods(loginMethods...), z0.WithDocs(m.docs()), z0.WithMiddleware(m.bearerRoutes), z0.WithSettings(slices.Concat(m.life.all(), []z0.AnySetting{m.keys.maxAge, m.keys.retired, m.keys.rotate}, m.thrSet.all(), m.acct.all(), m.prov.all(), m.reg.all())...))
 }
 
 // PublicPaths are the exact paths of the routes of the module that need no token.

@@ -65,11 +65,12 @@ func keyHeard() z0.Option {
 // state of a database whose first start was another app's, before replicas start together.
 func rowsInForce(t *testing.T, pool *pgxpool.Pool, k []byte) {
 	t.Helper()
-	m, err := New(context.Background(), pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"}, WithKeyEncryptionKey(k), WithoutFirstKey())
+	m, err := New(context.Background(), pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"}, WithKeyEncryptionKey(k))
 	if err != nil {
 		t.Fatal(err)
 	}
-	app, err := startApp(m, z0.WithSeed([]byte(grantSeed)))
+	verify := func(context.Context, string) (z0.Principal, error) { return z0.Principal{}, z0.ErrInvalidToken }
+	app, err := z0.New(m.Resources(), append(m.options(), z0.WithSeed([]byte(sessionSeed)), z0.WithSeed([]byte(grantSeed)), z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"))...) // no start: no first key
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -334,7 +335,7 @@ func TestTheStartRotatesTheNextKeyAReplicaLeft(t *testing.T) {
 	pool := newDB(t, nil)
 	k := kek(t)
 	rowsInForce(t, pool, k)
-	left, err := New(context.Background(), pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"}, WithKeyEncryptionKey(k), WithJWKSMaxAge(0), WithoutFirstKey())
+	left, err := New(context.Background(), pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"}, WithKeyEncryptionKey(k), WithJWKSMaxAge(0))
 	if err != nil {
 		t.Fatal(err)
 	}
