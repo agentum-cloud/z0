@@ -109,9 +109,6 @@ func engine() ([]z0.Interface, []z0.Option, error) {
 // options is the engine (the first start puts policy/seed.json in force) and, only when ORDERS_DEV_LOGIN is set, the trial login of dev.go.
 // It reads the environment through getenv (os.Getenv in main), so a test gives it its own.
 func options(getenv func(string) string) ([]z0.Option, error) {
-	if getenv("Z0_STORE") == "memory" {
-		return nil, fmt.Errorf("the policy is read from policy/seed.json at the first start, and the memory store does not run the seed: every resource would be closed. Use PostgreSQL (DATABASE_URL, see README.md)")
-	}
 	_, opts, err := engine()
 	if err != nil {
 		return nil, err

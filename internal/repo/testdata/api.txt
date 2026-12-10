@@ -315,8 +315,6 @@ type Hook func(ctx context.Context, req Request, rec map[string]any) error
 
 func IP(name string) *FieldBuilder
 
-func InMemory() Option
-
 type Index struct {
 	// contains filtered or unexported fields
 }
