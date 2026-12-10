@@ -110,12 +110,14 @@ func TestABatchReplayWithAnotherSecretValueIsAReplayToo(t *testing.T) {
 	}
 }
 
-// A row stored by the first format (a bare SHA-256 of the whole body) still replays its answer until the key is forgotten, and a
-// body that differs is still refused.
-func TestARowOfTheFirstFormatStillReplays(t *testing.T) {
+// The first format (a bare SHA-256 of the whole body) is read no more (18.30, D192): a row of it is another request than any, so its key
+// is refused for the same body too, and nothing is written twice.
+func TestARowOfTheFirstFormatIsNoReplay(t *testing.T) {
 	store := testdb.NewStore(t, vault)
 	h := vaultServer(t, store)
-	first := keyed(h, "POST", "/vaults", `{"label":"a","pin":"1234"}`, "k")
+	if first := keyed(h, "POST", "/vaults", `{"label":"a","pin":"1234"}`, "k"); first.Code != 201 {
+		t.Fatalf("%d %s", first.Code, first.Body)
+	}
 	kr := storedKey(t, store, "k")
 	ctx := context.Background()
 	if _, err := PurgeKeys(ctx, store, time.Now().Add(time.Hour)); err != nil {
@@ -125,12 +127,10 @@ func TestARowOfTheFirstFormatStillReplays(t *testing.T) {
 	if err := store.Do(ctx, func(tx model.Tx) error { return tx.SaveKey(kr, time.Now().Add(-KeyTTL)) }); err != nil {
 		t.Fatal(err)
 	}
-	if w := keyed(h, "POST", "/vaults", `{"pin":"1234","label":"a"}`, "k"); w.Code != 201 || w.Header().Get("Idempotent-Replayed") != "true" || w.Body.String() != first.Body.String() {
-		t.Errorf("the same body: %d replayed=%q %s", w.Code, w.Header().Get("Idempotent-Replayed"), w.Body)
-	}
 	for name, body := range map[string]string{
+		"the same body": `{"pin":"1234","label":"a"}`,
 		"another label": `{"label":"b","pin":"1234"}`,
-		"another pin":   `{"label":"a","pin":"9999"}`, // the old format covers the value: until it expires it refuses
+		"another pin":   `{"label":"a","pin":"9999"}`,
 	} {
 		if w := keyed(h, "POST", "/vaults", body, "k"); w.Code != 422 {
 			t.Errorf("%s: %d %s", name, w.Code, w.Body)

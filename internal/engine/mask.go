@@ -26,7 +26,11 @@ func mask(tx model.Tx, r model.Resource, recs []model.Record, shown map[string]m
 	conds := map[string]cond{}
 	for name, c := range shown {
 		w := shownWhere(r, c)
-		conds[name] = cond{w, model.FilterDigest(w)}
+		key, err := model.FilterDigest(w)
+		if err != nil {
+			return err
+		}
+		conds[name] = cond{w, key}
 	}
 	for i, rec := range recs {
 		held := map[string]bool{}

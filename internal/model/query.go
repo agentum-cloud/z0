@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 )
 
 // Where is one condition of a list: the field, a comparison and a value in its
@@ -166,13 +167,17 @@ type CursorToken struct {
 // of its type as the API says it ("int", not the number of the constant), the Op's text and the value. A new Type
 // between two others does not change a digest, so a cursor in flight stays valid. It reads the scoped filters: an Expr's Conds, which
 // Scope clears, are not part of it.
-func FilterDigest(fs []Where) string {
+// A value JSON cannot hold (a NaN, a channel) is an error, never a digest that every such list shares.
+func FilterDigest(fs []Where) (string, error) {
 	if len(fs) == 0 {
-		return ""
+		return "", nil
 	}
-	b, _ := json.Marshal(digestWire(fs))
+	b, err := json.Marshal(digestWire(fs))
+	if err != nil {
+		return "", fmt.Errorf("the filters of the list cannot be digested: %w", err)
+	}
 	sum := sha256.Sum256(b)
-	return base64.RawURLEncoding.EncodeToString(sum[:12])
+	return base64.RawURLEncoding.EncodeToString(sum[:12]), nil
 }
 
 type wire struct { // the keys are written here, so renaming a Go field cannot change a digest
@@ -193,8 +198,12 @@ func digestWire(fs []Where) []wire {
 	return ws
 }
 
-func EncodeCursor(key string, desc bool, fs []Where, last Record) string {
-	return EncodeToken(CursorToken{key, desc, last[key], last["id"].(string), FilterDigest(fs)})
+func EncodeCursor(key string, desc bool, fs []Where, last Record) (string, error) {
+	digest, err := FilterDigest(fs)
+	if err != nil {
+		return "", err
+	}
+	return EncodeToken(CursorToken{key, desc, last[key], last["id"].(string), digest}), nil
 }
 
 func EncodeToken(c CursorToken) string {
@@ -228,7 +237,11 @@ func DecodeCursor(s, key string, t Type, desc bool, fs []Where) (*Position, erro
 	if c.K != key || c.D != desc {
 		return nil, errors.New("cursor was made for another sort")
 	}
-	if c.F != FilterDigest(fs) {
+	digest, err := FilterDigest(fs)
+	if err != nil {
+		return nil, err
+	}
+	if c.F != digest {
 		return nil, errors.New("cursor was made for other filters")
 	}
 	return &Position{c.V, c.I}, nil

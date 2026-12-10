@@ -40,7 +40,10 @@ func TestThePageDoesNotDependOnTheSizeOfASecret(t *testing.T) {
 			}
 		}
 		n = model.PageLen(recs)
-		return n, model.EncodeCursor("created_at", false, nil, recs[n-1])
+		if bound, err = model.EncodeCursor("created_at", false, nil, recs[n-1]); err != nil {
+			t.Fatal(err)
+		}
+		return n, bound
 	}
 	small, smallNext := page("x")
 	big, bigNext := page(strings.Repeat("s", 25<<10))

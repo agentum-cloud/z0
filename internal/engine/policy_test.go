@@ -598,7 +598,10 @@ func TestCursorIsBoundToThePolicy(t *testing.T) {
 	if err != nil || len(recs) != 1 {
 		t.Fatal(recs, err)
 	}
-	cursor := model.EncodeCursor("created_at", false, bound, recs[0])
+	cursor, err := model.EncodeCursor("created_at", false, bound, recs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, _, err := engine.List(as(t, "alice"), a.store, a.doc, q, cursor); err != nil {
 		t.Errorf("the same scope: %v", err)
 	}

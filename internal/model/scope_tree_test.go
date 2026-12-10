@@ -205,7 +205,7 @@ func TestATreeIsEvaluatedInGo(t *testing.T) {
 func TestADigestSeesTheTree(t *testing.T) {
 	leaf := Where{Field: "team", Type: String, Cmp: Eq, Value: "a"}
 	sum := sha256.Sum256([]byte(`[{"field":"team","type":"string","op":"eq","value":"a"}]`)) // what a leaf made before nodes existed
-	if got, want := FilterDigest([]Where{leaf}), base64.RawURLEncoding.EncodeToString(sum[:12]); got != want {
+	if got, want := mustDigest([]Where{leaf}), base64.RawURLEncoding.EncodeToString(sum[:12]); got != want {
 		t.Errorf("the digest of a leaf moved: %s, was %s (a cursor in flight would break)", got, want)
 	}
 	seen := map[string]string{}
@@ -219,7 +219,7 @@ func TestADigestSeesTheTree(t *testing.T) {
 		"count of x":  {aggWhere("other", leaf)},
 		"count none":  {aggWhere("share")},
 	} {
-		d := FilterDigest(fs)
+		d := mustDigest(fs)
 		if other, dup := seen[d]; dup {
 			t.Errorf("%s and %s have the digest %s", name, other, d)
 		}
