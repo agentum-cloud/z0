@@ -24,10 +24,6 @@ const (
 	maxJSONFaults = 100     // faults one value reports: a hostile value does not make a long list
 )
 
-// JSONFault is one position of a JSON value that fails its check. Pointer is an RFC 6901 JSON Pointer inside the value ("" is the
-// value itself).
-type JSONFault struct{ Pointer, Code, Detail string }
-
 // The most bytes of a pointer in a fault, and of one member name in it: a fault never echoes a client's whole path.
 const (
 	maxPointerBytes = 1024
@@ -96,18 +92,19 @@ func cutText(s string, n int) string {
 	return s[:n]
 }
 
-// JSONFaults lists every position of v that fails the check of the JSON type, each at its own pointer, in the order of a walk that
-// visits object members sorted by name; v is nil for none, and at most maxJSONFaults are listed. A value that is too large is one
-// fault at the value, found by a pass that builds no strings and stops once the cap is passed, so a hostile value costs no more than
+// JSONFaults lists every position of v that fails the check of the JSON type, each a FieldError whose Field is a pointer inside v
+// ("" is v itself), in the order of a walk that visits
+// object members sorted by name; v is nil for none, and at most maxJSONFaults are listed. A value that is too large is one fault at
+// the value, found by a pass that builds no strings and stops once the cap is passed, so a hostile value costs no more than
 // MaxJSONBytes of work before it is refused.
-func JSONFaults(v any) []JSONFault {
+func JSONFaults(v any) []FieldError {
 	if !jsonFits(v, 1, new(int)) {
-		return []JSONFault{{"", CodeTooLarge, fmt.Sprintf("the value is larger than %d bytes", MaxJSONBytes)}}
+		return []FieldError{{"", CodeTooLarge, fmt.Sprintf("the value is larger than %d bytes", MaxJSONBytes)}}
 	}
-	var out []JSONFault
+	var out []FieldError
 	var path []segment
 	add := func(code, format string, args ...any) {
-		out = append(out, JSONFault{pointerOf(path), code, fmt.Sprintf(format, args...)})
+		out = append(out, FieldError{pointerOf(path), code, fmt.Sprintf(format, args...)})
 	}
 	var walk func(v any, depth int)
 	walk = func(v any, depth int) {
