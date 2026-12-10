@@ -23,7 +23,7 @@ import (
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
-// pgURL makes a database of its own and returns the address of it (the test is skipped when no PostgreSQL answers).
+// pgURL makes a database of its own and returns the address of it (the test fails when no PostgreSQL answers).
 func pgURL(t *testing.T, prefix string) string {
 	t.Helper()
 	ctx := context.Background()
@@ -33,10 +33,7 @@ func pgURL(t *testing.T, prefix string) string {
 	}
 	admin, err := pgx.Connect(ctx, dsn)
 	if err != nil {
-		if os.Getenv("Z0_REQUIRE_PG") != "" {
-			t.Fatalf("no PostgreSQL at %s: %v", dsn, err)
-		}
-		t.Skipf("no PostgreSQL at %s: %v", dsn, err)
+		t.Fatalf("no PostgreSQL at %s: %v", dsn, err)
 	}
 	var b [6]byte
 	_, _ = rand.Read(b[:])

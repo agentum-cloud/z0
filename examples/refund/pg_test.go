@@ -110,15 +110,12 @@ func create() (drop func(), err error) {
 	return drop, nil
 }
 
-// database is create for a test: dropped with it, skipped when no PostgreSQL answers.
+// database is create for a test: dropped with it, fails when no PostgreSQL answers.
 func database(t *testing.T) {
 	t.Helper()
 	drop, err := create()
 	if errors.Is(err, errNoPostgres) {
-		if os.Getenv("Z0_REQUIRE_PG") != "" {
-			t.Fatalf("no PostgreSQL: %v", err)
-		}
-		t.Skipf("no PostgreSQL: %v", err)
+		t.Fatalf("no PostgreSQL: %v", err)
 	}
 	if err != nil {
 		t.Fatal(err)

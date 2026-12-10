@@ -44,10 +44,7 @@ func newPG(t *testing.T) *pgxpool.Pool {
 	ctx := context.Background()
 	c, err := pgx.Connect(ctx, admin)
 	if err != nil {
-		if os.Getenv("Z0_REQUIRE_PG") != "" {
-			t.Fatalf("no PostgreSQL: %v", err)
-		}
-		t.Skipf("no PostgreSQL: %v", err)
+		t.Fatalf("no PostgreSQL: %v", err)
 	}
 	name := fmt.Sprintf("storage_s3_%d", time.Now().UnixNano())
 	if _, err := c.Exec(ctx, "CREATE DATABASE "+name); err != nil {

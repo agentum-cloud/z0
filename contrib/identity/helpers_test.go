@@ -122,10 +122,7 @@ func newDBAt(t *testing.T, tr pgx.QueryTracer, schemaFile, last string) *pgxpool
 	ctx := context.Background()
 	admin, err := pgx.Connect(ctx, adminURL())
 	if err != nil {
-		if os.Getenv("Z0_REQUIRE_PG") != "" {
-			t.Fatalf("no PostgreSQL: %v", err)
-		}
-		t.Skipf("no PostgreSQL: %v", err)
+		t.Fatalf("no PostgreSQL: %v", err)
 	}
 	var b [6]byte
 	_, _ = rand.Read(b[:])

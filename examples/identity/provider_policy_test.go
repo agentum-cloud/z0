@@ -1,6 +1,6 @@
 // The provider asked THROUGH the real policy engine: a z0 app with identity and core's decision tables, whose consent and client registration are rows of data
 // (testdata/seed.json, decision tables), never Go. Needs PostgreSQL (Z0_TEST_PG, default
-// 127.0.0.1:5464); the test is skipped when none answers, and fails when Z0_REQUIRE_PG is set.
+// 127.0.0.1:5464); the test fails when none answers.
 package main
 
 import (
@@ -74,10 +74,7 @@ func newDatabase(t *testing.T) *pgxpool.Pool {
 	}
 	admin, err := pgx.Connect(ctx, dsn)
 	if err != nil {
-		if os.Getenv("Z0_REQUIRE_PG") != "" {
-			t.Fatalf("no PostgreSQL at %s: %v", dsn, err)
-		}
-		t.Skipf("no PostgreSQL at %s: %v", dsn, err)
+		t.Fatalf("no PostgreSQL at %s: %v", dsn, err)
 	}
 	var b [6]byte
 	_, _ = rand.Read(b[:])

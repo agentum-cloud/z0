@@ -23,7 +23,7 @@ func TestMain(m *testing.M) {
 }
 
 // database makes a database of its own on the PostgreSQL of Z0_TEST_PG with the tables of the app, returns the pool of the app
-// of the test (z0.WithPool), and drops it with the test; the test is skipped when none answers.
+// of the test (z0.WithPool), and drops it with the test; the test fails when none answers.
 func database(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	dsn := os.Getenv("Z0_TEST_PG")
@@ -34,10 +34,7 @@ func database(t *testing.T) *pgxpool.Pool {
 	defer cancel()
 	admin, err := pgx.Connect(ctx, dsn)
 	if err != nil {
-		if os.Getenv("Z0_REQUIRE_PG") != "" {
-			t.Fatalf("no PostgreSQL: %v", err)
-		}
-		t.Skipf("no PostgreSQL: %v", err)
+		t.Fatalf("no PostgreSQL: %v", err)
 	}
 	var b [6]byte
 	_, _ = rand.Read(b[:])

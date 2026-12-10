@@ -26,10 +26,7 @@ func TestIdentitySigningKeysHaveNoDrift(t *testing.T) {
 	}
 	admin, err := pgx.Connect(ctx, dsn)
 	if err != nil {
-		if os.Getenv("Z0_REQUIRE_PG") != "" {
-			t.Fatalf("no PostgreSQL at %s: %v", dsn, err)
-		}
-		t.Skipf("no PostgreSQL at %s: %v", dsn, err)
+		t.Fatalf("no PostgreSQL at %s: %v", dsn, err)
 	}
 	var b [6]byte
 	_, _ = rand.Read(b[:])

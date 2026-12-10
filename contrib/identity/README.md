@@ -274,4 +274,4 @@ can rotate its /64s past the address key (the pair and account keys still hold).
 ## Tests
 
 `go test ./...` needs PostgreSQL 18 (`Z0_TEST_PG`, default `postgres://z0:z0@127.0.0.1:5464/postgres`); each test makes a database of its own and the
-tests are skipped when none answers (`Z0_REQUIRE_PG=1` turns the skip into a failure).
+tests fail when none answers.

@@ -22,7 +22,7 @@ const stubGo = `#!/bin/sh
 case "$1" in
 env) echo "$STUBS" ;;
 vet) pwd >>"$LOG.vet" ;;
-test) pwd >>"$LOG"; echo "$@" >>"$LOG.args"; echo "$Z0_REQUIRE_PG $Z0_TEST_PGBOUNCER" >>"$LOG.env"; case "$*" in *" -v "*) printf -- '--- PASS: T%s (0s)\n' ${PASSES:-1 2 3 4 5 6 7} ;; esac; case "$(pwd)" in */"$BREAK") echo FAIL; exit 1 ;; esac ;;
+test) pwd >>"$LOG"; echo "$@" >>"$LOG.args"; case "$*" in *" -v "*) printf -- '--- PASS: T%s (0s)\n' ${PASSES:-1 2 3 4 5 6 7} ;; esac; case "$(pwd)" in */"$BREAK") echo FAIL; exit 1 ;; esac ;;
 esac
 exit 0
 `

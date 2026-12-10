@@ -56,7 +56,7 @@ func poolOf(t *testing.T, direct *pgxpool.Pool, addr string, change func(*pgxpoo
 	return pool
 }
 
-// pooled is poolOf at the pooler, which ends the test (or skips it) when none answers.
+// pooled is poolOf at the pooler, which ends the test when none answers.
 func pooled(t *testing.T, direct *pgxpool.Pool) *pgxpool.Pool {
 	t.Helper()
 	addr := os.Getenv("Z0_TEST_PGBOUNCER")

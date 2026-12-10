@@ -4,7 +4,7 @@
 
 # bin/check: everything that must be true before a commit is pushed. Stops at the first failure.
 # Z0_TEST_PG overrides the PostgreSQL the tests use (default: a PostgreSQL 18 at 127.0.0.1:5464, user and password z0).
-# The tests that need it fail when none answers (Z0_REQUIRE_PG); a plain go test skips them.
+# The tests that need it fail when none answers; none skips.
 #
 #   bin/check                  the full gate: every static step, every test with -race, every module. The gate of every merge.
 #                              The tests run as jobs: the root and each module, two at a time by default (Z0_FAST_JOBS=n sets n;
@@ -32,7 +32,6 @@
 # Every test runs fresh (-count=1): Go's test cache does not see a PostgreSQL that changed, the clock, or code that a test
 # compiles through the go command (go build, go vet, go run), so a cached pass could hide a failure.
 set -eu
-export Z0_REQUIRE_PG=1
 # MinIO (compose.yaml, 127.0.0.1:9464; Z0_TEST_S3 overrides) for contrib/storage-s3: a missing server fails the gate, never skips.
 export Z0_REQUIRE_S3=1
 # Mailpit (the gate compose, 127.0.0.1:1025 and :8025; Z0_TEST_SMTP and Z0_TEST_MAILPIT override) for examples/identity: a missing one fails the gate, never skips.
