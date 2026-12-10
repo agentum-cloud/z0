@@ -68,7 +68,7 @@ func TestOnlyHandlerAPISetsTheInternalMark(t *testing.T) {
 		}
 	}
 	slices.Sort(sites)
-	if want := []string{"../../app.go:handlerAPI", "../../app.go:handlerAPI","../../module.go:AsHandler"}; !slices.Equal(sites, want) {
+	if want := []string{"../../app.go:handlerAPI", "../../app.go:handlerAPI", "../../module.go:AsHandler"}; !slices.Equal(sites, want) {
 		t.Errorf("a mark is set in %v, want %v", sites, want)
 	}
 }
