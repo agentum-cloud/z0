@@ -33,11 +33,12 @@ var Layer = map[string]int{
 var Leaves = []string{"internal/postgres", "internal/migrate", "internal/testdb"}
 
 // testMay lists, for a package, what its test files may import although it is of the same or a higher layer. The tests of the
-// stores run the shared test support (storagetest, internal/testdb), from any package. The tests of internal/postgres make their tables
-// with the DDL of internal/migrate, a package of the same layer, and one test serves a handler over a store that fails.
+// stores use the shared test support (storagetest, internal/testdb), from any package. The tests of internal/postgres make their tables
+// with the DDL of internal/migrate, a package of the same layer, serve handlers (internal/rest) and read the outbox (internal/outbox)
+// in the store suite.
 var testMay = map[string][]string{
 	"":                  {"storagetest", "internal/testdb"},
-	"internal/postgres": {"internal/migrate", "internal/rest"},
+	"internal/postgres": {"internal/migrate", "internal/rest", "internal/outbox"},
 }
 
 func testMayImport(from, to string) bool {
