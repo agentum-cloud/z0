@@ -23,7 +23,7 @@ var Layer = map[string]int{
 	"internal/version": -1, "internal/wirejson": -1, "internal/layerrule": -1, "internal/generate": 0, "internal/model": 0, "internal/engine": 1, "internal/condition": 1,
 	"internal/versionlife": 1, "internal/postgres": 2, "internal/migrate": 2, "internal/decision": 2, "internal/flow": 2,
 	"internal/rest": 3, "internal/outbox": 3, "internal/explorer": 3, "internal/testdb": 3, "internal/mcp": 0,
-	"internal/storetest": 4, ".": 5, "storagetest": 6, "lifecycle": 6,
+	".": 5, "storagetest": 6, "lifecycle": 6,
 	"cmd/z0": 6, "examples/policy": 6, "internal/decision/fixture": 6, "internal/decision/apptest": 7, "internal/decision/apptest/company": 7, "internal/decision/apptest/prop": 8, "internal/repo": 8,
 }
 
@@ -33,11 +33,12 @@ var Layer = map[string]int{
 var Leaves = []string{"internal/postgres", "internal/migrate", "internal/testdb"}
 
 // testMay lists, for a package, what its test files may import although it is of the same or a higher layer. The tests of the
-// stores run the shared suite (internal/storetest, above every store), from any package. The tests of internal/postgres make their tables
-// with the DDL of internal/migrate, a package of the same layer, and one test serves a handler over a store that fails.
+// stores use the shared test support (storagetest, internal/testdb), from any package. The tests of internal/postgres make their tables
+// with the DDL of internal/migrate, a package of the same layer, serve handlers (internal/rest) and read the outbox (internal/outbox)
+// in the store suite.
 var testMay = map[string][]string{
-	"":                  {"internal/storetest", "storagetest", "internal/testdb"},
-	"internal/postgres": {"internal/migrate", "internal/rest"},
+	"":                  {"storagetest", "internal/testdb"},
+	"internal/postgres": {"internal/migrate", "internal/rest", "internal/outbox"},
 }
 
 func testMayImport(from, to string) bool {

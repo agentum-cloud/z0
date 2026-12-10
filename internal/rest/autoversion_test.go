@@ -17,7 +17,7 @@ import (
 // the tests that are not about If-Match need not carry it. A request that sets
 // the If-Match header itself, even to "", is passed on as it is, and so is a
 // batch with that header; a batch operation with an if_match of its own too.
-// internal/storetest/api.go has a smaller one (no batch; that package's tests cannot import this one): change the two together.
+// internal/postgres/suite_api_test.go has a smaller one (no batch; `versioned` is unexported in a test file): change the two together.
 func versioned(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if _, own := req.Header["If-Match"]; !own {

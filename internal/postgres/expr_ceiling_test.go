@@ -10,13 +10,12 @@ import (
 	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
-	"github.com/agentum-cloud/z0/internal/storetest"
 )
 
 // The documented ceiling (docs/policy.md, "expressions"): a number past MaxDecimalText characters cannot be computed by the Go check, which
 // get and a write use, while PostgreSQL computes on, so a list judges by the value. At the ceiling the two agree.
 func TestTheCeilingOfANumberInGoAndInPostgreSQL(t *testing.T) {
-	s := newStore(t, storetest.Resources())
+	s := newStore(t, Resources())
 	ctx := context.Background()
 	rec := model.NewRecord(model.Record{}, model.Stamp{At: time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)})
 	if err := s.Do(ctx, func(tx model.Tx) error { return tx.Insert("specimen", rec) }); err != nil {
