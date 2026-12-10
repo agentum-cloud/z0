@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/agentum-cloud/z0/internal/condition"
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // The fault codes of a table besides those of core's reader (condition.FaultInvalidJSON, FaultDuplicateKey, FaultUnknownKey,
@@ -42,9 +43,6 @@ func (f faults) err() error {
 	}
 	return &condition.Error{Faults: f}
 }
-
-// esc is a member name as a JSON Pointer token.
-func esc(s string) string { return strings.ReplaceAll(strings.ReplaceAll(s, "~", "~0"), "/", "~1") }
 
 // bytes is the JSON of a value.
 func bytesOf(v condition.JSON) []byte {
@@ -106,7 +104,7 @@ func (o *obj) get(name string) (condition.JSON, string, bool) {
 func (o *obj) done() {
 	for _, m := range o.v.Members {
 		if !o.seen[m.Name] {
-			o.f.add(o.ptr+"/"+esc(m.Name), condition.FaultUnknownKey, "the document has no member %q here", m.Name)
+			o.f.add(o.ptr+"/"+model.PointerToken(m.Name), condition.FaultUnknownKey, "the document has no member %q here", m.Name)
 		}
 	}
 }

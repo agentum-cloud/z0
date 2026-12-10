@@ -24,7 +24,7 @@ func TestJSONFaultsDepth(t *testing.T) {
 		t.Fatalf("depth %d must pass: %v", MaxJSONDepth, f)
 	}
 	f := JSONFaults(map[string]any{"a": nestArrays(MaxJSONDepth)}) // the object is level 1, so the array that makes level 65 is refused
-	if len(f) != 1 || f[0].Code != CodeTooDeep || f[0].Pointer != "/a"+strings.Repeat("/0", MaxJSONDepth-1) {
+	if len(f) != 1 || f[0].Code != CodeTooDeep || f[0].Field != "/a"+strings.Repeat("/0", MaxJSONDepth-1) {
 		t.Fatalf("got %v", f)
 	}
 }
@@ -32,7 +32,7 @@ func TestJSONFaultsDepth(t *testing.T) {
 func TestJSONFaultsEveryPosition(t *testing.T) {
 	v := map[string]any{"items": []any{map[string]any{"qty": json.Number("1e99999999")}, "ok", map[string]any{"q/~": "a\x00"}}}
 	f := JSONFaults(v)
-	if len(f) != 2 || f[0].Pointer != "/items/0/qty" || f[1].Pointer != "/items/2/q~1~0" {
+	if len(f) != 2 || f[0].Field != "/items/0/qty" || f[1].Field != "/items/2/q~1~0" {
 		t.Fatalf("got %v", f)
 	}
 }
@@ -41,7 +41,7 @@ func TestJSONFaultsSize(t *testing.T) {
 	if f := JSONFaults(strings.Repeat("a", MaxJSONBytes-2)); f != nil { // 1 MiB encoded, quotes included
 		t.Fatalf("exactly the cap must pass: %v", f)
 	}
-	if f := JSONFaults(strings.Repeat("a", MaxJSONBytes-1)); len(f) != 1 || f[0].Code != CodeTooLarge || f[0].Pointer != "" {
+	if f := JSONFaults(strings.Repeat("a", MaxJSONBytes-1)); len(f) != 1 || f[0].Code != CodeTooLarge || f[0].Field != "" {
 		t.Fatalf("one byte over must be refused at the value: %v", f)
 	}
 	if f := JSONFaults(strings.Repeat("<", MaxJSONBytes/6+1)); len(f) != 1 || f[0].Code != CodeTooLarge { // written as <
@@ -58,7 +58,7 @@ func TestJSONFaultsHostileValues(t *testing.T) {
 	}
 	for name, v := range map[string]any{"deep": deep, "wide": wide} {
 		start := time.Now()
-		var f []JSONFault
+		var f []FieldError
 		allocs := testing.AllocsPerRun(1, func() { f = JSONFaults(v) })
 		if len(f) == 0 || len(f) > maxJSONFaults {
 			t.Errorf("%s: %d faults", name, len(f))
@@ -79,8 +79,8 @@ func TestJSONFaultsHostileValues(t *testing.T) {
 func TestJSONFaultPointerIsCut(t *testing.T) {
 	long := strings.Repeat("é", 400)
 	f := JSONFaults(map[string]any{long: map[string]any{long: map[string]any{long: map[string]any{long: map[string]any{long: "\x00"}}}}})
-	if len(f) != 1 || len(f[0].Pointer) > maxPointerBytes || !strings.HasPrefix(f[0].Pointer, "/"+strings.Repeat("é", maxTokenBytes/2)+"/") {
-		t.Fatalf("got %d bytes: %.40s", len(f[0].Pointer), f[0].Pointer)
+	if len(f) != 1 || len(f[0].Field) > maxPointerBytes || !strings.HasPrefix(f[0].Field, "/"+strings.Repeat("é", maxTokenBytes/2)+"/") {
+		t.Fatalf("got %d bytes: %.40s", len(f[0].Field), f[0].Field)
 	}
 }
 

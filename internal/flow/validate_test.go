@@ -6,10 +6,13 @@ package flow
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/agentum-cloud/z0/internal/condition"
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
@@ -125,6 +128,47 @@ func TestStepWritesWhatTheRunRefuses(t *testing.T) {
 		if len(errs) != 1 || errs[0].Code != c2.code || !strings.HasSuffix(errs[0].Field, "/requestBody/"+c2.field) {
 			t.Errorf("%s: faults %+v, want %s at /requestBody/%s", name, errs, c2.code, c2.field)
 		}
+	}
+}
+
+// TestDuplicateNameAtTheTableReadersPointer (18.50): a member name twice, in an object inside an array inside an object, is a duplicate_key
+// at the pointer of its second appearance, the same pointer the reader of conditions and tables gives (flow's is under /definition).
+func TestDuplicateNameAtTheTableReadersPointer(t *testing.T) {
+	def := `{"steps":[{"stepId":"a","delay":"1h","stepId":"b"},{"x":[{"k":1,"k":2}]}],"~/":{"m":1,"m":2}}`
+	_, fs, ok := condition.Read([]byte(def))
+	if !ok || len(fs) != 3 {
+		t.Fatalf("the reader of conditions: %+v %v", fs, ok)
+	}
+	_, _, errs := validate([]byte(def), testCatalogue(), time.Now(), none)
+	var got []string
+	for _, e := range errs {
+		if e.Code == faultDuplicateKey {
+			got = append(got, strings.TrimPrefix(e.Field, base))
+		}
+	}
+	var want []string
+	for _, f := range fs {
+		want = append(want, f.Field)
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("duplicate_key at %q, the reader of conditions says %q", got, want)
+	}
+}
+
+// TestOpenBodyKeepsItsOwnBounds (18.50): the bounds of the reader of conditions (16 members to an object, 1,024 bytes to a string) are not the
+// flow checker's: a requestBody is any JSON, and one that saves today still saves.
+func TestOpenBodyKeepsItsOwnBounds(t *testing.T) {
+	inputs := map[string]any{"long": strings.Repeat("x", 2000)}
+	for i := range 16 {
+		inputs["m"+strconv.Itoa(i)] = i
+	}
+	body, _ := json.Marshal(inputs)
+	def := `{"trigger":{"type":"refund_request.create"},"steps":[{"stepId":"e","operationId":"evaluate_decision","parameters":{"id":"x"},"requestBody":{"inputs":` + string(body) + `}}]}`
+	found := func(string) (string, bool) { return "table-id", true }
+	if _, _, errs := validate([]byte(def), testCatalogue(), time.Now(), found); len(errs) > 0 {
+		t.Errorf("an object of 17 members and a string of 2,000 bytes is refused: %v", errs)
 	}
 }
 

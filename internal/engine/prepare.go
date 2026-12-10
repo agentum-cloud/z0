@@ -235,7 +235,7 @@ func check(r model.Resource, rec model.Record, skip func(model.Field) bool) erro
 			}
 		case f.Type == model.JSON:
 			for _, jf := range model.JSONFaults(v) {
-				errs = append(errs, FieldError{Field: "/" + f.Name + jf.Pointer, Code: jf.Code, Detail: fmt.Sprintf("field %q: %s", f.Name, jf.Detail)})
+				errs = append(errs, FieldError{Field: "/" + f.Name + jf.Field, Code: jf.Code, Detail: fmt.Sprintf("field %q: %s", f.Name, jf.Detail)})
 			}
 		case model.Forbidden(f.Type, v) != "":
 			add(f.Name, model.CodeForbidden, "field %q contains %s", f.Name, model.Forbidden(f.Type, v))
