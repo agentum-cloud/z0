@@ -148,7 +148,9 @@ func CataloguePage[T any](rs []model.Resource, ops []T, resourceOf func(T) strin
 			Operations []T           `json:"operations"`
 			Problems   []Problem     `json:"problems"`
 			Resources  []resourceDoc `json:"resources"`
-		}{Operations: []T{}, Problems: problemTable, Resources: []resourceDoc{}}
+			// the grammars the input_schema of an operation refers to (#/components/schemas/<name>), once each
+			Components map[string]map[string]any `json:"components"`
+		}{Operations: []T{}, Problems: problemTable, Resources: []resourceDoc{}, Components: map[string]map[string]any{"schemas": {}}}
 		if _, ok := q["resource"]; ok && !slices.ContainsFunc(rs, func(r model.Resource) bool { return r.Name == name }) {
 			problem(w, http.StatusBadRequest, codeInvalidQuery, "resource "+name+" is not a resource of the service")
 			return
@@ -178,6 +180,7 @@ func CataloguePage[T any](rs []model.Resource, ops []T, resourceOf func(T) strin
 			for _, r := range rs {
 				if !byName || r.Name == name {
 					doc.Resources = append(doc.Resources, resourceDoc{r.Name, r.Actions(), r.Vocabulary()})
+					maps.Copy(doc.Components["schemas"], model.Grammars(r))
 				}
 			}
 		}

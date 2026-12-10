@@ -83,6 +83,7 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 		if _, digest := r.DigestField(); digest {
 			schemas[r.Name+"_issued"] = model.IssuedSchema(r)
 		}
+		maps.Copy(schemas, model.Grammars(r))
 		for _, q := range r.Reads {
 			maps.Copy(schemas, q.Schemas)
 		}

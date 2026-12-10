@@ -1,0 +1,104 @@
+{
+  "z0_flow_definition": {
+    "description": "The definition of a flow: a trigger and 1 to 100 steps. The shape only: the save also judges meaning (an operationId of the app, a reference to an earlier step, a duration within bounds). docs/flow.md has the words.",
+    "type": "object",
+    "required": ["steps"],
+    "additionalProperties": false,
+    "properties": {
+      "trigger": {
+        "description": "What starts a run: exactly one of an event (type), a schedule or a date (at). No trigger: a run is started by hand.",
+        "oneOf": [
+          {
+            "type": "object",
+            "required": ["type"],
+            "additionalProperties": false,
+            "properties": {
+              "type": {"type": "string", "description": "<resource>.<create|update|patch|delete|restore|action> of the app"},
+              "criteria": {"$ref": "#/components/schemas/z0_condition"},
+              "fields": {"type": "array", "minItems": 1, "maxItems": 64, "items": {"type": "string"}, "description": "with an update or a patch: the fields that must change"}
+            }
+          },
+          {
+            "type": "object",
+            "required": ["schedule"],
+            "additionalProperties": false,
+            "properties": {
+              "schedule": {
+                "oneOf": [
+                  {"type": "object", "required": ["every"], "additionalProperties": false, "properties": {"every": {"type": "string", "description": "a Go duration of at least a minute (24h, 90m)"}}},
+                  {"type": "object", "required": ["cron"], "additionalProperties": false, "properties": {"cron": {"type": "string", "description": "five fields"}, "tz": {"type": "string", "description": "an IANA time zone"}}}
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["at"],
+            "additionalProperties": false,
+            "properties": {
+              "at": {
+                "type": "object",
+                "required": ["resource", "field"],
+                "additionalProperties": false,
+                "properties": {
+                  "resource": {"type": "string"},
+                  "field": {"type": "string", "description": "a Filter field of kind time or date"},
+                  "offset": {"type": "string", "description": "a Go duration, negative for before the date (-720h)"}
+                }
+              },
+              "criteria": {"$ref": "#/components/schemas/z0_condition"}
+            }
+          }
+        ]
+      },
+      "steps": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 100,
+        "items": {
+          "type": "object",
+          "required": ["stepId"],
+          "additionalProperties": false,
+          "properties": {
+            "stepId": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,39}$"},
+            "when": {"$ref": "#/components/schemas/z0_condition"},
+            "end": {"$ref": "#/components/schemas/z0_condition"},
+            "operationId": {"type": "string", "description": "a call: an operationId of the app (the entry of /catalogue.json)"},
+            "parameters": {"type": "object", "additionalProperties": false, "properties": {"id": {"type": ["string", "number", "boolean"]}}},
+            "requestBody": {"type": "object", "additionalProperties": {"type": ["string", "number", "boolean", "object"]}, "description": "field: value, a value being a literal or a reference ($input.f, $steps.id.output)"},
+            "outputs": {"type": "object", "propertyNames": {"pattern": "^[a-z][a-z0-9_]{0,39}$"}, "additionalProperties": {"type": "string", "pattern": "^\\$response\\.body#/[a-z][a-z0-9_]*(/[a-z][a-z0-9_]*)?$"}, "description": "name: $response.body#/field"},
+            "expect": {"type": "array", "minItems": 1, "maxItems": 4, "items": {"enum": ["action_refused", "unique_conflict", "stale_record", "precondition_failed"]}, "description": "the refusals of a state that are a result, not an incident"},
+            "compensate": {
+              "type": "object",
+              "required": ["operationId"],
+              "additionalProperties": false,
+              "properties": {
+                "operationId": {"type": "string"},
+                "parameters": {"type": "object", "additionalProperties": false, "properties": {"id": {"type": ["string", "number", "boolean"]}}},
+                "requestBody": {"type": "object", "additionalProperties": {"type": ["string", "number", "boolean", "object"]}}
+              }
+            },
+            "delay": {"type": "string", "description": "a Go duration of more than zero (72h, 90m)"},
+            "wait": {
+              "type": "object",
+              "required": ["record", "until"],
+              "additionalProperties": false,
+              "properties": {
+                "record": {"type": "object", "required": ["resource", "id"], "additionalProperties": false, "properties": {"resource": {"type": "string"}, "id": {"type": "string", "description": "a reference: $input.f or $steps.id.output"}}},
+                "until": {"$ref": "#/components/schemas/z0_condition"},
+                "timeout": {"type": "string", "description": "a Go duration of more than zero, at most 90 days"},
+                "deadline": {"type": "string", "description": "an RFC 3339 instant after the save, or a reference to a field of kind time"}
+              },
+              "not": {"required": ["timeout", "deadline"]}
+            }
+          },
+          "oneOf": [
+            {"required": ["operationId"], "not": {"anyOf": [{"required": ["delay"]}, {"required": ["wait"]}]}},
+            {"required": ["delay"], "not": {"anyOf": [{"required": ["operationId"]}, {"required": ["wait"]}, {"required": ["parameters"]}, {"required": ["requestBody"]}, {"required": ["outputs"]}, {"required": ["compensate"]}, {"required": ["expect"]}]}},
+            {"required": ["wait"], "not": {"anyOf": [{"required": ["operationId"]}, {"required": ["delay"]}, {"required": ["parameters"]}, {"required": ["requestBody"]}, {"required": ["outputs"]}, {"required": ["compensate"]}, {"required": ["expect"]}]}}
+          ]
+        }
+      }
+    }
+  }
+}

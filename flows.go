@@ -34,7 +34,7 @@ type flowVersion struct{ Schema }
 // Fields lists the version.
 func (flowVersion) Fields() []Field {
 	return []Field{
-		JSON("definition").Comment("The flow as data: trigger, steps."),
+		JSON("definition").grammar(fl.DefinitionGrammar).Comment("The flow as data: trigger, steps. Its JSON Schema is the entry z0_flow_definition of components/schemas (OpenAPI, and /catalogue.json?resource=flow_version); the words are in docs/flow.md."),
 		String("trigger_type").MaxLen(100).Optional().HookSet().Filter().Comment("The operation event the definition is triggered by, <resource>.<op|action>; written by the save, never by a client."),
 		Enum("status").Values(versionlife.StatusDraft, versionlife.StatusActive, versionlife.StatusRetired, versionlife.StatusDiscarded).Default(versionlife.StatusDraft).Strict().Filter(),
 		Time(fl.ActivatedKey).Optional().HookSet().Comment("The instant of the latest activation; stamped by the activation, never written by a client. No due instant before it makes a run of the version."),
