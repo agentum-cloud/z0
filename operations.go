@@ -76,7 +76,7 @@ type Operation struct {
 	Group        string          `json:"group,omitempty"`         // the resource, "" for batch
 	Fields       []FormField     `json:"fields,omitempty"`        // the input form: the _fields entries of the hypermedia documents for this operation; none when it has no body
 	Query        []FormField     `json:"query,omitempty"`         // of an operation that answers a page: the fields of the search control (the filters, sort, limit), as the hypermedia list offers them to a person who may list everything
-	InputSchema  json.RawMessage `json:"input_schema,omitempty"`  // the JSON Schema of the body, nil when the operation takes none; every $ref inlined
+	InputSchema  json.RawMessage `json:"input_schema,omitempty"`  // the JSON Schema of the body, nil when the operation takes none; every $ref inlined, but the recursive entries of a grammar, which are its own $defs
 	OutputSchema json.RawMessage `json:"output_schema,omitempty"` // the JSON Schema of a success answer (the record, a page, the batch answer), nil for none; every $ref inlined
 	Outputs      []string        `json:"outputs"`                 // the ports of the node: always "ok" and "error"; error carries the problem document, its code one of Errors
 }

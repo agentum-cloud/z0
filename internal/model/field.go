@@ -92,6 +92,33 @@ type Field struct {
 	// Title says the field names a record of the resource to a person (a list row, a link, a choice): at most one field of a resource has it,
 	// and no Secret, JSON or File field.
 	Title bool
+	// Grammar is the JSON Schema of the document of a JSON field; set by core's own resources, never by an app. The OpenAPI document and the
+	// catalogue carry it once, as an entry of components/schemas, and the schema of the field refers to it.
+	Grammar *Grammar
+}
+
+// Grammar is a JSON Schema kept as data: Name is its entry in components/schemas and Schemas every entry it needs (its own, and those it
+// refers to by #/components/schemas/<name>), so no entry refers to a $defs or to an $id.
+type Grammar struct {
+	Name    string
+	Schemas map[string]any
+}
+
+// NewGrammar reads the files, each a JSON object of entries by name, into a Grammar of the entry name. A bad embed is a fault of the
+// build, so it panics at start.
+func NewGrammar(name string, files ...[]byte) *Grammar {
+	g := &Grammar{Name: name, Schemas: map[string]any{}}
+	for _, b := range files {
+		var m map[string]any
+		if err := json.Unmarshal(b, &m); err != nil {
+			panic("model: the grammar " + name + " is not a JSON object: " + err.Error())
+		}
+		maps.Copy(g.Schemas, m)
+	}
+	if g.Schemas[name] == nil {
+		panic("model: the grammar " + name + " has no entry of its name")
+	}
+	return g
 }
 
 // ServerSet says z0 itself gives the field its value: a Digest field, and the hint of one.
@@ -392,7 +419,11 @@ var errTitleType = errors.New("a Title field cannot be Secret, JSON or File: no 
 // declares added. A patch schema leaves Default out, since a patch does not use it.
 func JSONSchema(f Field, patch bool) map[string]any {
 	c := map[string]any{}
-	maps.Copy(c, Types[f.Type].Schema)
+	if f.Grammar != nil && !patch { // a patch (RFC 7396) may hold part of the document or null: it keeps the generic schema
+		c["$ref"], c["x-z0-kind"] = "#/components/schemas/"+f.Grammar.Name, "json"
+	} else {
+		maps.Copy(c, Types[f.Type].Schema)
+	}
 	if shape := Types[f.Type].Shape; shape != nil {
 		maps.Copy(c, shape(f))
 	}

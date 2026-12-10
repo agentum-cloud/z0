@@ -26,9 +26,10 @@ type Node struct {
 
 // Nodes makes the Node of every operation of rs, the batch included, by operation id. rs is linked (model.Link).
 func Nodes(rs []model.Resource) (map[string]Node, error) {
-	plurals, comps := map[string]string{}, map[string]any{}
+	plurals, comps, grammars := map[string]string{}, map[string]any{}, map[string]any{}
 	for _, r := range rs {
 		plurals[r.Name] = r.Plural
+		maps.Copy(grammars, model.Grammars(r))
 		comps[r.Name], comps[r.Name+"_replace"] = model.Schema(r), model.ReplaceSchema(r)
 		comps[r.Name+"_patch"], comps[r.Name+"_create"] = model.PatchSchema(r), model.CreateSchema(r)
 		for _, q := range r.Reads {
@@ -67,10 +68,10 @@ func Nodes(rs []model.Resource) (map[string]Node, error) {
 				res = fileSchema() // the body is the raw bytes: no JSON input
 			}
 			var err error
-			if n.Input, err = marshal(in, comps); err != nil {
+			if n.Input, err = marshal(in, comps, grammars); err != nil {
 				return nil, err
 			}
-			if n.Output, err = marshal(res, comps); err != nil {
+			if n.Output, err = marshal(res, comps, grammars); err != nil {
 				return nil, err
 			}
 			out[op.ID] = n
@@ -80,22 +81,60 @@ func Nodes(rs []model.Resource) (map[string]Node, error) {
 	in := batchRequestBody(rs)["content"].(obj)["application/json"].(obj)["schema"]
 	var n Node
 	var err error
-	if n.Input, err = marshal(in, comps); err != nil {
+	if n.Input, err = marshal(in, comps, grammars); err != nil {
 		return nil, err
 	}
-	if n.Output, err = marshal(batchResult(rs), comps); err != nil {
+	if n.Output, err = marshal(batchResult(rs), comps, grammars); err != nil {
 		return nil, err
 	}
 	out[b.ID] = n
 	return out, nil
 }
 
-// marshal is the JSON of v with its references inlined; nil for no schema.
-func marshal(v any, comps map[string]any) (json.RawMessage, error) {
+// marshal is the JSON of v with its references inlined and its grammars under its own $defs; nil for no schema.
+func marshal(v any, comps, grammars map[string]any) (json.RawMessage, error) {
 	if v == nil {
 		return nil, nil
 	}
-	return json.Marshal(model.Inline(v, comps))
+	return json.Marshal(standAlone(model.Inline(v, comps), grammars))
+}
+
+// standAlone is v with the grammar entries it refers to (#/components/schemas/<name>, which Inline leaves: a grammar is recursive) copied
+// under its own $defs and the references turned to #/$defs/<name>, so a row resolves alone. /openapi.json keeps them as components.
+func standAlone(v any, grammars map[string]any) any {
+	defs := map[string]any{}
+	var walk func(any) any
+	walk = func(v any) any {
+		switch t := v.(type) {
+		case map[string]any:
+			out := make(map[string]any, len(t))
+			for k, x := range t {
+				if ref, ok := x.(string); ok && k == "$ref" {
+					if name, ok := strings.CutPrefix(ref, "#/components/schemas/"); ok && grammars[name] != nil {
+						if _, done := defs[name]; !done {
+							defs[name] = nil // a recursive entry stops here
+							defs[name] = walk(grammars[name])
+						}
+						x = "#/$defs/" + name
+					}
+				}
+				out[k] = walk(x)
+			}
+			return out
+		case []any:
+			out := make([]any, len(t))
+			for i, x := range t {
+				out[i] = walk(x)
+			}
+			return out
+		}
+		return v
+	}
+	out := walk(v)
+	if m, ok := out.(map[string]any); ok && len(defs) > 0 {
+		m["$defs"] = defs
+	}
+	return out
 }
 
 // pageSchema is the JSON Schema of a page of records, each of schema item.

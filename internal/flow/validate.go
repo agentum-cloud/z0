@@ -476,23 +476,55 @@ func (v *checker) call(at string, o map[string]any, own bool) []condition.Field 
 func (v *checker) operation(at string, x any) (operation, bool) {
 	id, _ := x.(string)
 	op, ok := v.c.ops[id]
-	switch {
-	case !ok:
-		v.fail(at, "unknown_operation", "allowed: an operationId of the app")
-	case OwnResource(op.resource.Name):
-		v.fail(at, "module_resource", "the engine's own resources cannot be called by a flow")
-	case op.Move != nil && ownedByCore(op):
-		v.fail(at, faultNotSupported, "a run is no person: the write "+op.Move.Name+" of "+op.resource.Name+" is made by core's own route alone")
-	case op.Op == "" || op.Result == model.ResultPage || op.Result == model.ResultFile || op.Result == model.ResultBatch:
-		v.fail(at, faultNotSupported, "a step calls no list, upload or download")
-	case op.Effect != model.EffectRead && !op.Idempotent:
-		v.fail(at, faultNotSupported, "a step that writes calls an operation that takes an Idempotency-Key: a lost answer is sent again under it")
-	case v.event != "" && v.event == op.Key(op.resource):
-		v.fail(at, "self_trigger", "the call would make the event that starts this flow")
-	default:
-		return op, true
+	if !ok {
+		v.fail(at, "unknown_operation", "allowed: an operationId of the app; close ones: "+strings.Join(v.close(id), ", ")+"; the entry's catalogue link lists all")
+		return operation{}, false
 	}
-	return operation{}, false
+	if code, detail := v.refusal(op); code != "" {
+		v.fail(at, code, detail)
+		return operation{}, false
+	}
+	return op, true
+}
+
+// refusal is why a step may not call op, as a code and a detail; the code is "" when it may.
+func (v *checker) refusal(op operation) (code, detail string) {
+	switch {
+	case OwnResource(op.resource.Name):
+		return "module_resource", "the engine's own resources cannot be called by a flow"
+	case op.Move != nil && ownedByCore(op):
+		return faultNotSupported, "a run is no person: the write " + op.Move.Name + " of " + op.resource.Name + " is made by core's own route alone"
+	case op.Op == "" || op.Result == model.ResultPage || op.Result == model.ResultFile || op.Result == model.ResultBatch:
+		return faultNotSupported, "a step calls no list, upload or download"
+	case op.Effect != model.EffectRead && !op.Idempotent:
+		return faultNotSupported, "a step that writes calls an operation that takes an Idempotency-Key: a lost answer is sent again under it"
+	case v.event != "" && v.event == op.Key(op.resource):
+		return "self_trigger", "the call would make the event that starts this flow"
+	}
+	return "", ""
+}
+
+// close lists at most 12 of the operationIds a step may call, the ones that share the most words (the parts between underscores) with id
+// first, then by name; with no word in common, the first 12 by name.
+func (v *checker) close(id string) []string {
+	words := strings.Split(id, "_")
+	var ids []string
+	for k, op := range v.c.ops {
+		if code, _ := v.refusal(op); code == "" {
+			ids = append(ids, k)
+		}
+	}
+	shared := func(k string) (n int) {
+		for _, w := range strings.Split(k, "_") {
+			if slices.Contains(words, w) {
+				n++
+			}
+		}
+		return n
+	}
+	slices.Sort(ids)
+	slices.SortStableFunc(ids, func(a, b string) int { return shared(b) - shared(a) })
+	return ids[:min(len(ids), 12)]
 }
 
 // ownedByCore says the move of op is an Only entry of core (the activate of a Digest resource): no step makes it, as no run does.

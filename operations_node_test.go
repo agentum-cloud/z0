@@ -121,8 +121,8 @@ func TestAnInputSchemaIsWhatTheRouteAccepts(t *testing.T) {
 	if ops["get_purchase"].InputSchema != nil || ops["pay_purchase"].InputSchema != nil || ops["list_purchases"].OutputSchema == nil {
 		t.Error("a read and a move with no input take no body; a list answers a page")
 	}
-	if strings.Contains(string(ops["list_purchases"].OutputSchema), "$ref") || strings.Contains(string(ops["batch"].InputSchema), "$ref") {
-		t.Error("a $ref is left in a schema")
+	if strings.Contains(string(ops["list_purchases"].OutputSchema), "$ref") || strings.Contains(string(ops["batch"].InputSchema), "#/components/") {
+		t.Error("a $ref is left in a schema") // a grammar's entries are the row's own $defs (TestACoreJSONFieldCarriesItsGrammar)
 	}
 }
 
