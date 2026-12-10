@@ -45,7 +45,6 @@ var tables = map[string]string{
 
 // exceptions are the writes that go round the engine today.
 var exceptions = map[string]exception{
-	"contrib/identity/users.go: (package): users":     {"stays", "insertUser, the bootstrap of `init --owner`: the first owner, made only while the users table is empty, before any row is in force (no row can judge it, no app runs): one statement in one transaction, no event"},
 	"contrib/identity/tokens.go: (package): api_keys": {"stays", "touchKey: the usage tracking of a key (last_used_at), one statement on the path of every request, not a write of a person's"},
 }
 

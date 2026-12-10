@@ -173,23 +173,6 @@ func EmailKey(email string) (string, error) {
 	return strings.ToLower(email), nil
 }
 
-// insertUser is the bootstrap's one statement (`init --owner`: the first owner, made before any table of rows is in force, so no row can judge
-// the create, and no app runs, so no engine): it makes the user only while the users table has no row at all (WHERE NOT EXISTS, in the one
-// transaction of [Module.insertUser], which is SERIALIZABLE), and for a taken key nothing (ON CONFLICT DO NOTHING). $3 says the address is
-// already verified. The user has no creator and leaves no outbox row. It reports whether a user was made. Every other write of a user the
-// command line makes goes through the engine as the operator ([AddUser]).
-const insertUser = `
-INSERT INTO users (id, version, created_at, updated_at, email, email_key, email_verified_at)
-SELECT gen_random_uuid(), 1, now(), now(), $1, $2, CASE WHEN $3 THEN now() END
-WHERE NOT EXISTS (SELECT 1 FROM users)
-ON CONFLICT DO NOTHING
-RETURNING id`
-
-// errOwnerNotFirst is what `init --owner` returns for an address no user has when users exist already: the first owner is the one user the
-// command makes with no row to judge it, so it makes none after the first; name a user that exists (their address or id). The loser of two
-// `init --owner` runs at once gets it too (the winner's user exists when it asks again), so it says another owner was created first.
-var errOwnerNotFirst = errors.New("identity: init --owner makes a user only while there are no users at all (another owner was created first, or users exist already); name an existing user by address or id (users are made with z0identity user add, which the rows of the application judge)")
-
 // CreateUser makes a user with no password and returns it. verified true makes the user with a verified address: for an application
 // that already knows it belongs to them (it sent the invitation, an administrator typed it). With false the user is unverified and
 // cannot log in with a password (see [Config.AllowUnverifiedLogin]) until the address is verified. A user the application
@@ -199,29 +182,14 @@ var errOwnerNotFirst = errors.New("identity: init --owner makes a user only whil
 // judges the create (a create is the module's alone, z0.Handler.Only), and the outbox rows of the create carry that actor. ctx must be the context of a request of the app (a handler's, a route's, a
 // public path's, [z0.App.Context]), else the user is not made; never a Hook's (a [z0.Do] inside a Hook is refused: use a handler, a route or the
 // context of the app). A script with no app makes users with [AddUser], which writes as the operator
-// through the engine, and `init --owner`, which makes the first user only and leaves no event.
+// through the engine; the owner the deploy declares is made by the declaration of the start ([z0.WithOwnerLookup]), through the engine too.
 // ErrInvalidEmail is returned for an address [EmailKey] refuses, ErrEmailTaken for one a live user has.
 func (m *Module) CreateUser(ctx context.Context, email string, verified bool) (Account, error) {
-	return m.createUser(ctx, email, verified, true)
-}
-
-// createUser is CreateUser; event false is the script's statement (`init --owner`: the first owner is made before any handler can match, and
-// there is no app in its context).
-func (m *Module) createUser(ctx context.Context, email string, verified, event bool) (Account, error) {
 	key, err := EmailKey(email)
 	if err != nil {
 		return Account{}, err
 	}
-	var id string
-	var made bool
-	if !event {
-		id, made, err = m.insertUser(ctx, email, key, verified)
-		if err == nil && !made {
-			return Account{}, errOwnerNotFirst
-		}
-	} else {
-		id, made, err = m.engineUser(ctx, email, key, verified)
-	}
+	id, made, err := m.engineUser(ctx, email, key, verified)
 	if err != nil {
 		return Account{}, err
 	}
@@ -250,21 +218,6 @@ func (m *Module) engineUser(ctx context.Context, email, key string, verified boo
 		}
 		var e error
 		id, made, e = tx.CreateIfAbsentOn("user", "email_key", rec)
-		return e
-	})
-	return id, made, err
-}
-
-// insertUser makes the first user by the bootstrap's statement, with no engine: `init --owner`, the one named exception of the analyzer
-// that finds a write of a resource that goes round the engine (internal/z0vet/wrote), for the reason on [insertUser].
-func (m *Module) insertUser(ctx context.Context, email, key string, verified bool) (id string, made bool, err error) {
-	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
-		id, made = "", false
-		e := tx.QueryRow(ctx, insertUser, email, key, verified).Scan(&id)
-		if errors.Is(e, pgx.ErrNoRows) {
-			return nil
-		}
-		made = e == nil
 		return e
 	})
 	return id, made, err

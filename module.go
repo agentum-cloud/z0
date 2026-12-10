@@ -13,7 +13,6 @@ import (
 	"strings"
 
 	"github.com/agentum-cloud/z0/internal/model"
-	"github.com/agentum-cloud/z0/internal/postgres"
 )
 
 // handlerMark is what a registered [Handler] is: its Name, which is $request.handler of its writes, and the writes it needs rows for. It
@@ -75,7 +74,7 @@ func (a *App) start(ctx context.Context, c config, owners []string, rs []model.R
 		return wrongSetup(errors.New("Z0_OWNER names owners, but the app wires no decision tables (z0.WithDecisionTables or z0.WithSeed): nobody would own anything"))
 	}
 	if c.decisions.Tables { // every resource no table in force rules is closed, whatever its Go Policy
-		_, names, err := declare(ctx, a.store.(*postgres.Store), c, a.peers, owners, stderr)
+		_, names, err := declare(ctx, a, c, owners, stderr)
 		if err != nil {
 			return err
 		}

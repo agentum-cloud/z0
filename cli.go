@@ -419,8 +419,8 @@ func migrateCommand(ctx context.Context, args []string, getenv func(string) stri
 const maxOwner = 255
 
 // initCommand runs `init --owner OWNER`: the declaration of the start (declare) with the one owner OWNER, then it exits. OWNER is an id as
-// given, or what [WithOwnerLookup] makes of it (an email address: the verified user, made when there is none). A set declared before
-// changes nothing and says so (exit 0). Nothing is written for a wrong setup (exit 2).
+// given, or the key [WithOwnerLookup] makes of it (an email address), resolved as the start resolves it. A set declared before changes
+// nothing and says so (exit 0). Nothing is written for a wrong setup (exit 2).
 func initCommand(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer, schemas []Interface, c config) int {
 	if len(args) > 0 && isHelp(args[0]) {
 		_, _ = io.WriteString(stdout, usage())
@@ -465,30 +465,23 @@ func initCommand(ctx context.Context, args []string, getenv func(string) string,
 		return fail(exitCode(err), err)
 	}
 	defer closeStore()
-	id, created := who, false
-	if c.ownerLookup != nil {
-		lctx, cancel := context.WithTimeout(ctx, requestTimeout)
-		id, created, err = c.ownerLookup(lctx, who)
-		cancel()
-		if err == nil && id == "" {
-			err = errors.New("the lookup of the owner answered no id")
-		}
-		if err != nil {
-			return fail(1, err)
-		}
+	owners, err := ownerKeys(c, []string{who})
+	if err != nil {
+		return fail(2, err)
 	}
-	inserted, _, err := declare(ctx, store, c, peersOf(ers), []string{id}, stderr)
+	a := &App{store: store, peers: peersOf(ers), marks: map[string]*handlerMark{}} // the app of the declaration alone: no API, no runner
+	for _, m := range c.marks {
+		a.marks[m.Name] = m
+	}
+	inserted, _, err := declare(ctx, a, c, owners, stderr)
 	if err != nil {
 		return fail(1, err)
 	}
-	made, said := "", "already declared: nothing is changed"
-	if created {
-		made = " (created)"
-	}
+	said := "already declared: nothing is changed"
 	if inserted {
 		said = "declared: the decision tables are in force for it"
 	}
-	_, _ = fmt.Fprintf(stdout, "z0: init: owner: %s%s %s, in %s\n", id, made, said, databaseOf(getenv("DATABASE_URL")))
+	_, _ = fmt.Fprintf(stdout, "z0: init: owner: %s %s, in %s\n", owners[0], said, databaseOf(getenv("DATABASE_URL")))
 	return 0
 }
 

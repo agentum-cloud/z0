@@ -316,25 +316,6 @@ func TestAClientOrAMachineNamedCliIsNoActor(t *testing.T) {
 	}
 }
 
-// `init --owner` makes a user only while the users table has no row at all; with one present it refuses with a clear error and writes nothing.
-func TestInitOwnerMakesAUserOnlyInAnEmptyTable(t *testing.T) {
-	t.Parallel()
-	pool := newDB(t, nil)
-	m := newModule(t, pool, nil)
-	ctx := context.Background()
-	signed(t, m, "ann@example.com", "correct horse battery", true)
-	_, created, err := m.ownerLookup(ctx, "bob@example.com")
-	if err == nil || created || !errors.Is(err, errOwnerNotFirst) || !strings.Contains(err.Error(), "no users at all") || !strings.Contains(err.Error(), "another owner was created first") {
-		t.Errorf("init --owner with a new address and a user present: %v %v, want errOwnerNotFirst", created, err)
-	}
-	if n := count(t, pool, `SELECT count(*) FROM users`); n != 1 {
-		t.Errorf("users after the refusal: %d, want 1", n)
-	}
-	if id, created, err := m.ownerLookup(ctx, "ann@example.com"); err != nil || created || id == "" {
-		t.Errorf("the owner is a user that is there: %q %v %v", id, created, err)
-	}
-}
-
 // AddUser of an address a live user has is ErrEmailTaken (the same user whatever the case): no password row is replaced, no second user made,
 // and nothing but that error is returned (a command prints it; no engine error, no 5xx).
 func TestAddUserOfATakenAddressIsEmailTaken(t *testing.T) {

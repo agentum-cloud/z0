@@ -4,59 +4,60 @@
 package identity
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/agentum-cloud/z0"
 )
 
-// ownerLookup is what `<app> init --owner ARG` asks ([z0.WithOwnerLookup]): the id of the user ARG names. An address (it holds an "@") is
-// matched by its key ([EmailKey]): the live user is the owner when the address is verified and the account is not disabled, and an address
-// no user has makes the user, with a verified address, no password and no way in but the email code. Anything else is the id of a user.
-// An unverified or disabled user is refused: the owner of the decision tables must be someone who can prove the address.
-func (m *Module) ownerLookup(ctx context.Context, arg string) (id string, created bool, err error) {
-	var verified, disabled *time.Time
-	if strings.Contains(arg, "@") {
-		key, err := EmailKey(arg)
-		if err != nil {
-			return "", false, err
-		}
-		a, _, ok, err := m.account(ctx, key)
-		if err != nil {
-			return "", false, err
-		}
-		if !ok {
-			u, err := m.createUser(ctx, arg, true, false) // no event: the first owner is made before any handler can match, and ctx is no app's
-			return u.ID, err == nil, err
-		}
-		id, verified, disabled = a.ID, a.EmailVerifiedAt, a.DisabledAt
-	} else {
-		found := false
-		err = m.serializable(ctx, true, func(tx pgx.Tx) error {
-			id, verified, disabled, found = "", nil, nil, false
-			e := tx.QueryRow(ctx, `SELECT id::text, email_verified_at, disabled_at FROM users WHERE id::text = $1 AND deleted_at IS NULL`, arg).
-				Scan(&id, &verified, &disabled)
-			if errors.Is(e, pgx.ErrNoRows) {
-				return nil
-			}
-			found = e == nil
-			return e
-		})
-		if err != nil {
-			return "", false, err
-		}
-		if !found {
-			return "", false, fmt.Errorf("no user has the id %q", arg)
-		}
+// ownerKey is the key an owner of the declaration ([z0.WithOwnerLookup]: Z0_OWNER, `<app> init --owner`) is stored and compared by: an address
+// (it holds an "@") by its match key ([EmailKey]), anything else as the id of a user as given. So the set is keyed by the addresses, never by
+// the ids they resolve to: a recreated account does not make an old set new.
+func ownerKey(owner string) (string, error) {
+	if strings.Contains(owner, "@") {
+		return EmailKey(owner)
 	}
+	return owner, nil
+}
+
+// ownerQuery is the user a key names, read in the declaration's transaction: its id, and whether it is disabled, unverified, and holds any
+// credential (a password, a live token or session, a live key, an external identity, a confirmed second factor).
+const ownerQuery = `
+SELECT u.id::text, u.disabled_at IS NOT NULL, u.email_verified_at IS NULL,
+	u.external_id IS NOT NULL OR u.mfa_confirmed_at IS NOT NULL
+	OR EXISTS (SELECT 1 FROM identity.password p WHERE p.user_id = u.id)
+	OR EXISTS (SELECT 1 FROM identity.mfa f WHERE f.user_id = u.id AND f.confirmed_at IS NOT NULL)
+	OR EXISTS (SELECT 1 FROM identity.token t WHERE t.actor = u.id AND t.revoked_at IS NULL AND t.expires_at > now())
+	OR EXISTS (SELECT 1 FROM api_keys k WHERE k.actor::text = u.id::text AND k.deleted_at IS NULL)
+FROM users u WHERE (u.email_key = $1 OR u.id::text = $1) AND u.deleted_at IS NULL`
+
+// resolveOwner is the resolve of [z0.WithOwnerLookup]: the id of the user key names, in the declaration's transaction, run only for a set
+// never declared. An address no user has makes the user, unverified and with no password, through the engine as the module's handler (its
+// create is the module's alone, judged by the rows in force and leaving its event): the person proves the address with an email code. A
+// disabled user is refused, and so is one whose address is unverified while it holds a credential (a stranger who signed up with the
+// address first keeps it once the person verifies: a pre-hijack). An id no user has is refused.
+func (m *Module) resolveOwner(tx z0.Tx, key string) (string, error) {
+	var id string
+	var disabled, unverified, held bool
+	err := tx.SQL().QueryRow(tx.Context(), ownerQuery, key).Scan(&id, &disabled, &unverified, &held)
 	switch {
-	case verified == nil:
-		return "", false, fmt.Errorf("the address of user %s is not verified: verify it, or name a user whose address is", id)
-	case disabled != nil:
-		return "", false, fmt.Errorf("user %s is disabled", id)
+	case errors.Is(err, pgx.ErrNoRows) && strings.Contains(key, "@"):
+		id, made, err := tx.CreateIfAbsentOn("user", "email_key", map[string]any{"id": newUUID(), "email": key, "email_key": key})
+		if err == nil && !made {
+			err = ErrEmailTaken
+		}
+		return id, err
+	case errors.Is(err, pgx.ErrNoRows):
+		return "", fmt.Errorf("no user has the id %q", key)
+	case err != nil:
+		return "", err
+	case disabled:
+		return "", fmt.Errorf("user %s is disabled", id)
+	case unverified && held:
+		return "", fmt.Errorf("user %s holds a credential while its address is not verified (a pre-hijacked address?): verify the address, or name another owner", id)
 	}
-	return id, false, nil
+	return id, nil
 }

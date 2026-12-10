@@ -109,18 +109,22 @@ func Do(ctx context.Context, auth Authority, fn func(tx Tx) error, opts ...TxOpt
 		return errors.New("z0.Do: the Authority cannot act here (a Principal that is not valid: an actor or via that is not text, or no actor with a kind or scopes; or a Module handle this app did not issue)")
 	}
 	actx = model.WithRequestID(model.WithAt(actx), model.NewID()) // one instant and one request id for every run
-	return st.DoRaw(actx, o, func(raw pgx.Tx, mtx model.Tx) error {
-		state := &doState{}
-		c := context.WithValue(actx, doKey{}, state)
-		who := model.ActorFrom(c)
-		d := engine.NewDirect(c, mtx, a.peers, model.Stamp{At: model.AtFrom(c), By: who.ID, Kind: who.Kind, Via: who.Via})
-		c = model.WithAsker(c, d.Allowed) // z0.Allowed(tx.Context(), ...) reads this transaction
-		err := fn(Tx{state: state, ctx: c, d: d, raw: raw})
-		if f := state.failed(); f != nil {
-			return f
-		}
-		return err
-	})
+	return st.DoRaw(actx, o, func(raw pgx.Tx, mtx model.Tx) error { return inTx(actx, a.peers, raw, mtx, fn) })
+}
+
+// inTx runs fn as a Do's function on a transaction that is open already (a Do's, or the declaration's of the start): actx is the context
+// of the authority, with the instant and the request id.
+func inTx(actx context.Context, peers map[string]model.Resource, raw pgx.Tx, mtx model.Tx, fn func(tx Tx) error) error {
+	state := &doState{}
+	c := context.WithValue(actx, doKey{}, state)
+	who := model.ActorFrom(c)
+	d := engine.NewDirect(c, mtx, peers, model.Stamp{At: model.AtFrom(c), By: who.ID, Kind: who.Kind, Via: who.Via})
+	c = model.WithAsker(c, d.Allowed) // z0.Allowed(tx.Context(), ...) reads this transaction
+	err := fn(Tx{state: state, ctx: c, d: d, raw: raw})
+	if f := state.failed(); f != nil {
+		return f
+	}
+	return err
 }
 
 // A Tx is the transaction of one run of a [Do]'s function (Experimental): valid inside it only. Its writes run at once, through the

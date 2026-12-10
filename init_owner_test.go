@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -26,14 +27,21 @@ func initDB(t *testing.T) string {
 	return u
 }
 
-// initRun runs `init args` over the database u, with the app's own table (Alpha) as its seed.
-func initRun(t *testing.T, u string, lookup func(context.Context, string) (string, bool, error), args ...string) (code int, out, errs string) {
+// initRun runs `init args` over the database u, with the app's own table (Alpha) as its seed, and resolve as the resolve of a lookup whose
+// key is the owner in lower case (none when nil).
+func initRun(t *testing.T, u string, resolve func(Tx, string) (string, error), args ...string) (code int, out, errs string) {
 	t.Helper()
 	var opts []Option // do2 gives the app's own table (Alpha) as the seed; WithSeed concatenates, so it is not given twice
-	if lookup != nil {
-		opts = append(opts, WithOwnerLookup(lookup))
+	if resolve != nil {
+		opts = append(opts, lookupOf(resolve)...)
 	}
 	return do2(t, envOf("DATABASE_URL", u), initSchemas, opts, append([]string{"init"}, args...)...)
+}
+
+// lookupOf is a WithOwnerLookup of a handler of its own: the key is the owner in lower case, the resolve is resolve.
+func lookupOf(resolve func(Tx, string) (string, error)) []Option {
+	h, reg := WithHandler(Handler{Name: "owners"})
+	return []Option{reg, WithOwnerLookup(h, func(s string) (string, error) { return strings.ToLower(s), nil }, resolve)}
 }
 
 // countOf is the number the query answers.
@@ -71,31 +79,35 @@ func TestInitOwnerSub(t *testing.T) {
 	}
 }
 
-// A lookup that makes the user says so: the answer carries the id it made, which is the owner.
+// 18.2b phase 2: with a lookup the set is the key of the owner (what init prints and z0_owner stores), and the tables name the id its
+// resolve answers in the declaration's transaction.
 func TestInitOwnerCreates(t *testing.T) {
 	t.Parallel()
 	u := initDB(t)
 	var got string
-	code, out, errs := initRun(t, u, func(_ context.Context, arg string) (string, bool, error) {
-		got = arg
-		return "3f2c0000-0000-4000-8000-000000000001", true, nil
-	}, "--owner", "alice@example.com")
-	if code != 0 || got != "alice@example.com" || !strings.Contains(out, "owner: 3f2c0000-0000-4000-8000-000000000001 (created)") {
-		t.Fatalf("init: %d, lookup of %q, %q %q", code, got, out, errs)
+	code, out, errs := initRun(t, u, func(_ Tx, key string) (string, error) {
+		got = key
+		return "3f2c0000-0000-4000-8000-000000000001", nil
+	}, "--owner", "Alice@Example.com")
+	if code != 0 || got != "alice@example.com" || !strings.Contains(out, "owner: alice@example.com declared") {
+		t.Fatalf("init: %d, resolve of %q, %q %q", code, got, out, errs)
 	}
 	if n := countOf(t, u, `SELECT count(*) FROM decision_versions WHERE status = 'active' AND "table"::text LIKE '%3f2c0000-0000-4000-8000-000000000001%'`); n != 8 {
 		t.Errorf("tables that name the owner: %d, want 8", n)
 	}
+	if n := countOf(t, u, `SELECT count(*) FROM z0_owner WHERE owners = '["alice@example.com"]'`); n != 1 {
+		t.Errorf("the set stored by its key: %d rows", n)
+	}
 }
 
-// A lookup that refuses (identity: an unverified user) stops the command with nothing written.
-func TestInitOwnerVerifiedOnly(t *testing.T) {
+// A resolve that refuses (identity: a pre-hijacked address) stops the command with nothing written, the owner row included.
+func TestInitOwnerRefusedByTheResolve(t *testing.T) {
 	t.Parallel()
 	u := initDB(t)
-	code, out, errs := initRun(t, u, func(context.Context, string) (string, bool, error) {
-		return "", false, errors.New("the address of the user is not verified")
+	code, out, errs := initRun(t, u, func(Tx, string) (string, error) {
+		return "", errors.New("the address of the user is not verified")
 	}, "--owner", "bob@example.com")
-	if code != 1 || out != "" || !strings.Contains(errs, "not verified") {
+	if code != 1 || out != "" || !strings.Contains(errs, "not verified") || countOf(t, u, `SELECT count(*) FROM z0_owner`) != 0 {
 		t.Fatalf("init: %d %q %q", code, out, errs)
 	}
 	if n := countOf(t, u, `SELECT count(*) FROM decisions`); n != 0 {
@@ -173,9 +185,8 @@ func TestInitRefusesAWrongSetup(t *testing.T) {
 		"a blank owner":     {[]string{"init", "--owner", "  "}, allowAllSeed(initSchemas)},
 		"an owner twice":    {[]string{"init", "--owner", "a", "b"}, allowAllSeed(initSchemas)},
 		"no decision table": {[]string{"init", "--owner", "ann"}, nil},
-		"two lookups": {[]string{"init", "--owner", "ann"}, append(allowAllSeed(initSchemas),
-			WithOwnerLookup(func(context.Context, string) (string, bool, error) { return "a", false, nil }),
-			WithOwnerLookup(func(context.Context, string) (string, bool, error) { return "b", false, nil }))},
+		"two lookups": {[]string{"init", "--owner", "ann"}, slices.Concat(allowAllSeed(initSchemas),
+			lookupOf(func(Tx, string) (string, error) { return "a", nil }), lookupOf(func(Tx, string) (string, error) { return "b", nil }))},
 	} {
 		var o, e syncBuffer
 		if code := run(context.Background(), c.args, envOf("DATABASE_URL", u), nil, &o, &e, initSchemas, c.opts...); code != 2 {

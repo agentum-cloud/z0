@@ -30,16 +30,12 @@ func resetOf(t *testing.T, m *Module, uid string) {
 	m.endLeftKeys(ctx, uid)
 }
 
-// `init --owner` makes the first owner with a context that is no app's: it works and leaves no event (the first owner is made before any handler can
-// match); CreateUser with the same context cannot leave the event of its create, so it makes no user and says why.
-func TestInitOwnerMakesNoEvent(t *testing.T) {
+// CreateUser with a context that is no app's cannot leave the event of its create, so it makes no user and says why. (The owner the deploy
+// declares is made in the declaration's transaction, through the engine, and has its event: TestADeployNamesTheOwnerAndStarts.)
+func TestCreateUserOutsideAnAppMakesNoUser(t *testing.T) {
 	t.Parallel()
 	m := newModule(t, newDB(t, nil), nil)
 	ctx := context.Background() // a context that is no app's
-	id, created, err := m.ownerLookup(ctx, "owner@example.com")
-	if err != nil || !created || id == "" {
-		t.Fatalf("init --owner with a new address: %q %v %v", id, created, err)
-	}
 	if _, err := m.CreateUser(ctx, "bob@example.com", true); err == nil || !strings.Contains(err.Error(), "z0.Do") {
 		t.Errorf("CreateUser with a context that is no app's: %v, want the error of z0.Do", err)
 	}

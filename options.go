@@ -57,8 +57,9 @@ type config struct {
 	marks          []*handlerMark                // WithHandler, in the order given: the name and the needs of each; checked by config.check
 	starts         []func(context.Context) error // WithStart, in the order given
 
-	// ownerLookup is what WithOwnerLookup gives `init --owner`, and ownerLookups how many were given (a second is refused)
-	ownerLookup  func(ctx context.Context, arg string) (id string, created bool, err error)
+	// ownerLookup is what WithOwnerLookup gives the declaration (nil: an owner is an actor id as given), and ownerLookups how many were
+	// given (a second is refused)
+	ownerLookup  *ownerLookup
 	ownerLookups int
 
 	searchFold func(string) string // WithSearchFold; nil is Unicode's

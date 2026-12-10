@@ -10,6 +10,7 @@ import (
 	_ "embed" // the seed tables
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -50,8 +51,10 @@ func OwnerSet(ids []string) []string {
 // app's own tables (all when no decision ever was, else those of core's eight resources only: each of the eight is put back in force from
 // code), core's tables for the owners (those of a resource the app's tables do not rule: the developer's table wins), and the retire of
 // every live approval (D4), whose confirmers
-// were judged by the table it replaces. Any error rolls the row back with the rest, so a refused set is not burnt.
-func (j *Judge) Declare(ctx context.Context, tx model.Tx, owners []string, peers map[string]model.Resource) (inserted, last bool, err error) {
+// were judged by the table it replaces. Any error rolls the row back with the rest, so a refused set is not burnt. resolve, when not nil,
+// turns each key of owners into the actor id core's tables name, after the app's own tables are in force (they judge its writes); every
+// key must resolve to an id (D5).
+func (j *Judge) Declare(ctx context.Context, tx model.Tx, owners []string, peers map[string]model.Resource, resolve func(key string) (string, error)) (inserted, last bool, err error) {
 	ever, err := tx.List(ResDecision, model.Query{IncludeDeleted: true, SortField: "created_at", SortType: model.Time, Limit: 1})
 	if err != nil {
 		return false, false, err
@@ -80,7 +83,24 @@ func (j *Judge) Declare(ctx context.Context, tx model.Tx, owners []string, peers
 	if err := j.putSeed(ctx, tx, peers, func(r string) bool { return len(ever) == 0 || core[r] }, by, reason); err != nil {
 		return false, false, err
 	}
-	if err := j.putTables(ctx, tx, peers, bytes.ReplaceAll(seedTables, []byte(`["@owners"]`), list), func(r string) bool { return !seeded[r] }, by, reason); err != nil {
+	named := list // the actor ids the tables name: the keys as given, else their resolve
+	if resolve != nil {
+		ids := make([]string, 0, len(owners))
+		for _, k := range owners {
+			id, err := resolve(k)
+			if err == nil && id == "" {
+				err = errors.New("the lookup answered no id")
+			}
+			if err != nil {
+				return false, false, fmt.Errorf("policy: the owner %s: %w", k, err)
+			}
+			ids = append(ids, id)
+		}
+		if named, err = json.Marshal(OwnerSet(ids)); err != nil {
+			return false, false, err
+		}
+	}
+	if err := j.putTables(ctx, tx, peers, bytes.ReplaceAll(seedTables, []byte(`["@owners"]`), named), func(r string) bool { return !seeded[r] }, by, reason); err != nil {
 		return false, false, err
 	}
 	if err := retireApprovals(ctx, tx, peerOf(peers, ResApproval), by); err != nil {

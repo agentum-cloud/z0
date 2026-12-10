@@ -15,6 +15,7 @@ import (
 	fl "github.com/agentum-cloud/z0/internal/flow"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
+	"github.com/jackc/pgx/v5"
 )
 
 // The decision tables are core resources of every app: a decision, the versions of its table and the approvals of a version. The
@@ -142,32 +143,69 @@ func WithSeed(data []byte) Option {
 	}
 }
 
-// WithOwnerLookup gives `<app> init --owner ARG` (Experimental) the function that turns ARG into the id of the owner, the actor id the
-// first decision tables name: a module that keeps the users gives it from its Options (contrib/identity: an email address makes a user
-// whose address is verified, or finds the verified one; an unverified user is refused). created says the lookup made the user. It runs
-// once, before the declaration of the id it answers, in a transaction of its own. Without it ARG is the id as given (the sub of an IdP's
-// token). Given twice is refused (exit 2).
-func WithOwnerLookup(f func(ctx context.Context, arg string) (id string, created bool, err error)) Option {
-	return func(c *config) { c.ownerLookup, c.ownerLookups = f, c.ownerLookups+1 }
+// ownerLookup is what WithOwnerLookup gives: the module's handler, the key of an owner and its resolve.
+type ownerLookup struct {
+	h       Handler
+	key     func(owner string) (string, error)
+	resolve func(tx Tx, key string) (id string, err error)
+}
+
+// WithOwnerLookup gives the declaration of owners (Z0_OWNER, [WithDecisionTables], `<app> init --owner`) the users of a module
+// (Experimental). key turns each owner as written into the key the set is stored and compared by (contrib/identity: an address in its
+// normal form), before the set is written; an error refuses the start (exit 2). resolve turns a key into the actor id the decision tables
+// name, after the set is written and only when it is new, in the declaration's transaction, writing as the handler h (contrib/identity:
+// finds the user of the address, or makes it unverified with no password); an error, or no id, rolls the declaration back. Without it an
+// owner is the actor id as given (the sub of an IdP's token). Given twice is refused (exit 2).
+func WithOwnerLookup(h Handler, key func(owner string) (string, error), resolve func(tx Tx, key string) (id string, err error)) Option {
+	return func(c *config) { c.ownerLookup, c.ownerLookups = &ownerLookup{h, key, resolve}, c.ownerLookups+1 }
 }
 
 // ownerSet is the owner set the deploy declares: Z0_OWNER (a comma list) when it is set, else the owners of WithDecisionTables, in its one
-// stored form (dec.OwnerSet).
-func ownerSet(getenv func(string) string, c config) []string {
+// stored form (ownerKeys).
+func ownerSet(getenv func(string) string, c config) ([]string, error) {
 	if env := getenv("Z0_OWNER"); strings.TrimSpace(env) != "" {
-		return dec.OwnerSet(strings.Split(env, ","))
+		return ownerKeys(c, strings.Split(env, ","))
 	}
-	return dec.OwnerSet(c.decisions.Owners)
+	return ownerKeys(c, c.decisions.Owners)
 }
 
-// declare is the owner declaration of the start and of `init --owner`, in one SERIALIZABLE transaction of store, run again on 40001 (the
-// loser of two starts of one set then finds the winner's row and writes nothing): the set owners, written once (dec.Judge.Declare), then the
-// compile of every table in force, which names the resources none rules. A set declared before that is not the last one is a warning.
-func declare(ctx context.Context, store *postgres.Store, c config, peers map[string]model.Resource, owners []string, stderr io.Writer) (inserted bool, closed []string, err error) {
-	ctx = model.WithRequestID(model.WithAt(ctx), model.NewID())
+// ownerKeys is the stored form of a set (dec.OwnerSet) of the keys WithOwnerLookup makes of ids (the ids as given without one).
+func ownerKeys(c config, ids []string) ([]string, error) {
+	ids = dec.OwnerSet(ids)
+	if c.ownerLookup == nil {
+		return ids, nil
+	}
+	keys := make([]string, 0, len(ids))
+	for _, id := range ids {
+		k, err := c.ownerLookup.key(id)
+		if err != nil {
+			return nil, wrongSetup(fmt.Errorf("the owner %q: %w", id, err))
+		}
+		keys = append(keys, k)
+	}
+	return dec.OwnerSet(keys), nil
+}
+
+// declare is the owner declaration of the start and of `init --owner`, in one SERIALIZABLE transaction of a's store, run again on 40001 (the
+// loser of two starts of one set then finds the winner's row and writes nothing): the set owners, written once (dec.Judge.Declare, which
+// resolves a new set through WithOwnerLookup's resolve, as its handler, in the same transaction), then the compile of every table in force,
+// which names the resources none rules. A set declared before that is not the last one is a warning.
+func declare(ctx context.Context, a *App, c config, owners []string, stderr io.Writer) (inserted bool, closed []string, err error) {
+	ctx = model.WithRequestID(model.WithAt(a.carry(ctx)), model.NewID())
 	var last bool
-	err = store.Do(ctx, func(tx model.Tx) (err error) {
-		if inserted, last, err = c.judge.Declare(ctx, tx, owners, peers); err != nil {
+	err = a.store.(*postgres.Store).DoRaw(ctx, postgres.RunOptions{}, func(raw pgx.Tx, tx model.Tx) (err error) {
+		var resolve func(string) (string, error)
+		if l := c.ownerLookup; l != nil {
+			actx, ok := AsHandler(l.h).ctx(ctx)
+			if !ok {
+				return wrongSetup(errors.New("WithOwnerLookup: the Handler is not one this app registered (z0.WithHandler)"))
+			}
+			resolve = func(key string) (id string, err error) {
+				err = inTx(actx, a.peers, raw, tx, func(t Tx) (e error) { id, e = l.resolve(t, key); return e })
+				return id, err
+			}
+		}
+		if inserted, last, err = c.judge.Declare(ctx, tx, owners, a.peers, resolve); err != nil {
 			return err
 		}
 		closed, err = c.judge.Start(tx)

@@ -224,7 +224,11 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 	for _, m := range c.marks {
 		a.marks[m.Name] = m
 	}
-	if err := a.start(ctx, c, ownerSet(getenv, c), rs, stderr); err != nil { // the owners, the rows of the modules and the WithStart functions, before anything serves or delivers
+	owners, err := ownerSet(getenv, c)
+	if err == nil {
+		err = a.start(ctx, c, owners, rs, stderr) // the owners, the rows of the modules and the WithStart functions, before anything serves or delivers
+	}
+	if err != nil {
 		stop()
 		closeStore()
 		return nil, err
