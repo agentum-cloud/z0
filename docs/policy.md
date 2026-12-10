@@ -70,11 +70,18 @@ the MCP `initialize` and `tools/list`.
 
 ## The first policy
 
-z0 ships no policy templates. The first tables of an app are put in force once, while it has had no decision, from two
-places: `z0.WithDecisionTables(owners, scopes...)` and `z0.WithSeed(data)`; the first start does it for the owners the code names, and
-`<app> init --owner OWNER` (after `<app> ddl`, needs `DATABASE_URL`) does it for OWNER; it is refused
-(exit 1) when a table of the three decision resources is already in force, and OWNER is the actor id as given unless a module turns it into
-one (`z0.WithOwnerLookup`: `contrib/identity` finds or makes the verified user of an email address). `owners` are actor ids: they may manage
+z0 ships no policy templates. The owners are declared by the deploy: `Z0_OWNER` (a comma list, which wins), else the `owners` of
+`z0.WithDecisionTables(owners, scopes...)`, or `<app> init --owner OWNER` (after `<app> ddl`, needs `DATABASE_URL`) for one OWNER. The
+start declares the set once; the first step of a start is that declaration, committed before anything else of the start runs, so a start
+refused after it (a handler's Needs, a `WithStart` error) keeps it, and a redeploy of the same set writes nothing. A set is the ids trimmed,
+sorted and without duplicates; a set that was declared before writes nothing and, when it is not the last one declared (an old release
+running beside a new one), the start says so on stderr. A set never declared before is a hand-over: the eight core tables (the three
+decision resources and the five of the flows) are put in force again from code for the new owners (the table of the app's `z0.WithSeed`
+where it gives one, core's otherwise), so what the old owners wrote of them through the API ends with their set, every pending approval is
+retired (an approval given under the old owners counts for nothing), and every other table, from the app's `WithSeed` or written through the
+API, stays as it is. `Z0_OWNER` on an app that wires no decision tables is refused at start (exit 2). Nothing else writes the owners: the
+force commands (`policy force-activate`, `settings force`) are gone. OWNER is the actor id as given unless a module turns it into one
+(`z0.WithOwnerLookup`: `contrib/identity` finds or makes the verified user of an email address). `owners` are actor ids: they may manage
 the three decision resources and the five of the flows ([flow.md](flow.md): the owners author and activate flows, start a run by hand and read what the engine writes) and nothing else, and no approval is asked of them (`z0 init` writes `z0.WithDecisionTables(nil)`, so until
 `init --owner` has run nobody manages them and every resource is closed).
 `scopes` are the words no operation names that a `$request.scopes` atom may test. Plain example tables are the `policy/seed.json` files of `examples/` and the files of `internal/decision/apptest/testdata/examples`; copy one and change the resources and the ids.
@@ -541,7 +548,7 @@ deny on every table: a deny on every table locks out keys and agents (they never
 to enrol one, where a row on `session` makes the login ask for the enrolment ([identity.md](identity.md), "A forced enrolment"; the pages
 show `mfa_enroll`). A row on `amr` without `auth_age` lets an agent through for the whole life of its token. A row on `otp` rather than on
 `mfa` also accepts a mail login with a recovery code (`["email","otp"]`: mailbox plus a recovery code, no authenticator). A person who lost
-the factor is let back by `z0identity mfa reset`; a table that shuts everyone out is replaced through the API by an owner.
+the factor is let back by `z0identity mfa reset`; a table that shuts out everyone but the owners is replaced through the API by an owner, and one that shuts the owners out too is replaced by declaring a set of owners that was never declared before ("The first policy"), which puts core's eight tables back in force.
 - `$actor.id`: the id of the actor, NULL with no actor (then folded). It takes `eq`, `ne`, `in` and `not_in` (a list of 1 to 200 ids); against constants it is judged once.
 - `$actor.via`: the ids an actor acts through, a set (`has` and `lacks`). A person acting for themselves has the empty set, a person acting through an agent has the agent's id; with no actor it is NULL.
   It is also the list of an `in` or a `not_in`: `{"field":"created_by","in":{"ref":"$actor.via"}}` ("the record was created by an agent this
