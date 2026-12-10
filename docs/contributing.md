@@ -26,7 +26,7 @@ and run `go vet -vettool=<binary> -txonly ./...` to run one analyzer alone.
 `bin/check --compile` answers one question, whether everything still compiles: gofmt, then `go build`, `go vet` and a test compile
 (`go test -run '^$'`, which builds every test and runs none) in the root module and in every nested module. It runs no test, no linter and no
 PostgreSQL, so it is quick, and it catches a changed signature that breaks a caller in another module. Run it after every commit; it never replaces
-the tests or `bin/check`.
+the tests or `bin/check`. Every tracked example is built by it, and a build tag (`//go:build x`) must be in the gate's `-tags`, or no step compiles that file.
 `bin/check --web` is the gate of the browser package `contrib/ui/web` and nothing else: no Go, no PostgreSQL, no queue, about half a minute.
 It runs `pnpm run web` (the TypeScript check, oxlint, ESLint with the local `z0` rules, dependency-cruiser, knip, jscpd and the Vitest
 tests), then builds the app twice into two temporary folders and compares them byte for byte (the build must be reproducible), compares the
