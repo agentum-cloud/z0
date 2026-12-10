@@ -130,6 +130,11 @@ func (w *walker) closedCall(fn string, args []*model.Expr, kind string) *model.E
 		v, ok = dateIn(vals[0], vals[1])
 	default:
 		v, ok = model.Call(model.Fn(fn), vals)
+		if s, isText := v.(string); fn == string(model.FnConcat) && isText && utf8.RuneCountInString(s) > model.MaxString {
+			// a text no String can hold is refused, or a chain of inputs doubling it would never end (review H1)
+			w.f.add(FaultTooLarge, "a concat is longer than %d characters", model.MaxString)
+			return &failed
+		}
 	}
 	if !ok {
 		return &failed
