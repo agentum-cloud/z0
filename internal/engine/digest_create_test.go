@@ -36,8 +36,9 @@ func newCreateFixture(t *testing.T, status bool, denyActivate bool, hook model.H
 	}
 	var moves []model.Move
 	if status {
-		fs = append(fs, model.Field{Name: "status", Type: model.String, Enum: []string{"pending", "active"}, Default: "pending", Strict: true})
-		moves = []model.Move{{Name: "activate", Field: "status", To: "active", From: []string{"pending"}}}
+		fs = append(fs, model.Field{Name: "status", Type: model.String, Enum: []string{"pending", "active"}, Default: "pending", Strict: true},
+			model.Field{Name: "label", Type: model.String, Optional: true}) // the Input of the activate
+		moves = []model.Move{{Name: "activate", Field: "status", To: "active", From: []string{"pending"}, Input: []string{"label"}}}
 	}
 	f := &createFixture{t: t}
 	r := model.Resource{Name: "key", Plural: "keys", Fields: fs, Moves: moves, Hook: hook, Only: map[string]string{model.ActivateMove: model.CoreOwner}, // as the assembly gives every Digest resource
@@ -337,6 +338,43 @@ func (f *createFixture) pending(at time.Time) string {
 		f.t.Fatal(err)
 	}
 	return id
+}
+
+// Go-must (Lean L5 OnlyEffect; lead's ruling on item 2): the Input of the activate of a Digest resource is core's to write. A create that
+// sets it and a PATCH that changes it are refused (immutable) as to any handler that is not core; the activate's route writes it, and the
+// key is made.
+func TestTheInputOfTheActivateIsCoresToWrite(t *testing.T) {
+	at := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
+	ann := model.WithActor(t.Context(), model.Actor{ID: "ann", Kind: model.KindPerson})
+	by := model.Stamp{At: at, By: "ann", Kind: model.KindPerson}
+	immutable := func(what string, err error) {
+		t.Helper()
+		if inv, ok := errors.AsType[*engine.Invalid](err); !ok || len(inv.Errs) != 1 || inv.Errs[0].Code != model.CodeImmutable || inv.Errs[0].Field != "/label" {
+			t.Errorf("%s: %v, want the refusal immutable at /label", what, err)
+		}
+	}
+	f := newCreateFixture(t, true, false, nil)
+	immutable("a create naming the Input", f.store.Do(ann, func(tx model.Tx) error {
+		_, err := engine.OpCreate(model.WithHolder(ann, new(model.Holder)), tx, f.r, model.Record{"name": "c", "status": "pending", "label": "x"}, by)
+		return err
+	}))
+	k := f.pending(at)
+	immutable("a PATCH of the Input", f.store.Do(ann, func(tx model.Tx) error {
+		_, _, err := engine.OpPatch(ann, tx, f.r, k, model.Record{"label": "x"}, by, 0)
+		return err
+	}))
+	h := new(model.Holder)
+	if err := f.store.Do(ann, func(tx model.Tx) error {
+		_, _, err := engine.OpActivate(model.WithHolder(ann, h), tx, f.r, k, model.Record{"label": "L"}, by, 0)
+		return err
+	}); err != nil || !strings.HasPrefix(h.Values()["token"], "p_") {
+		t.Fatalf("the activate with its Input: %v, want it made", err)
+	}
+	for _, row := range f.stored() {
+		if row["id"] == k && (row["label"] != "L" || row["status"] != "active") {
+			t.Errorf("stored %v, want the key active with the label L", row)
+		}
+	}
 }
 
 // Go-must (Lean L5 activate_is_only, hook_write_not_routed, other_record_not_routed; RT81 H3): the activate of a Digest resource is core's

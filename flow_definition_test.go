@@ -103,7 +103,6 @@ func TestSaveRefusals(t *testing.T) {
 		"an unknown decision":      {`{"steps":[{"stepId":"a","operationId":"evaluate_decision","parameters":{"id":"no-such-table"}}]}`, "unknown_decision", "/definition/steps/0/parameters/id"},
 		"a Secret read":            {`{` + onCreate + `"steps":[{"stepId":"a","operationId":"create_payout","requestBody":{"amount":"$input.pin"}}]}`, "secret_field", "/definition/steps/0/requestBody/amount"},
 		"a Secret written":         {`{"steps":[{"stepId":"a","operationId":"create_refund_request","requestBody":{"pin":"1234"}}]}`, "secret_field", "/definition/steps/0/requestBody/pin"},
-		"a Strict field":           {`{"steps":[{"stepId":"a","operationId":"create_refund_request","requestBody":{"status":"approved"}}]}`, "strict_field", "/definition/steps/0/requestBody/status"},
 		"a schedule of 30 seconds": {`{"trigger":{"schedule":{"every":"30s"}},"steps":[{"stepId":"a","delay":"1h"}]}`, "bad_duration", "/definition/trigger/schedule/every"},   // the rest is TestScheduleSaveRefusals
 		"an at trigger":            {`{"trigger":{"at":{"resource":"invoice"}},"steps":[{"stepId":"a","delay":"1h"}]}`, "unknown_resource", "/definition/trigger/at/resource"}, // the rest is TestAtSaveRefusals
 		"a duplicate stepId":       {`{"steps":[{"stepId":"a","delay":"1h"},{"stepId":"a","delay":"1h"}]}`, "duplicate_name", "/definition/steps/1/stepId"},
@@ -116,6 +115,16 @@ func TestSaveRefusals(t *testing.T) {
 			code, body := save(c.def)
 			refusedAt(t, code, body, c.code, c.at)
 		})
+	}
+}
+
+// TestSaveKeepsAStrictFieldWrite: a save refuses only what a run refuses for every value. A create may name the Default and a patch the
+// stored value or an edge, so a step that writes a Strict field is saved and the run answers for the value it gets.
+func TestSaveKeepsAStrictFieldWrite(t *testing.T) {
+	t.Parallel()
+	_, save := definitionApp(t)
+	if code, body := save(`{"steps":[{"stepId":"a","operationId":"create_refund_request","requestBody":{"status":"approved"}}]}`); code != 201 {
+		t.Fatalf("a step writing a Strict field: %d %s, want 201", code, body)
 	}
 }
 
