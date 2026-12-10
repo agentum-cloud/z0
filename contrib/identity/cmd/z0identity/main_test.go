@@ -378,7 +378,7 @@ func rowsInForce(t *testing.T, url, kekHex string, rows map[string]string) {
 func TestADeniedOperatorPatchSaysTheRowsMayBeTheCause(t *testing.T) {
 	ctx := context.Background()
 	db, url := cmdDBRows(t, map[string]string{
-		"user":         `,{"key":"module-creates-user","when":{"all":[{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`, // the module creates a user: no factor action
+		"user":         operatorRows["user"], // the start's check asks for these rows: the denied writes are the ones it does not ask for
 		"oauth_client": `,{"key":"operator-creates-clients","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","eq":"person"},{"field":"$actor.id","eq":"cli"}]},"then":{"effect":"allow"}}`,
 	})
 	env := map[string]string{"DATABASE_URL": url}
@@ -391,22 +391,18 @@ func TestADeniedOperatorPatchSaysTheRowsMayBeTheCause(t *testing.T) {
 		return out
 	}
 	step([]string{"user", "add", "--email", "first@example.com", "--password-stdin"}, "hunter2hunter2\n")
-	if _, err := db.Exec(ctx, `INSERT INTO identity.mfa (user_id, sealed, confirmed_at) SELECT id, 'x', now() FROM users; UPDATE users SET mfa_confirmed_at = now()`); err != nil {
-		t.Fatal(err)
-	}
-	id := strings.Fields(step([]string{"client", "add", "--name", "c", "--redirect", "https://app.example.com/cb", "--scope", "a", "--confidential"}, ""))[2]
+	id :=strings.Fields(step([]string{"client", "add", "--name", "c", "--redirect", "https://app.example.com/cb", "--scope", "a", "--confidential"}, ""))[2]
 	const want = "not found, or the rows do not allow the operator"
 	for name, args := range map[string][]string{
 		"client set":    {"client", "set", "--id", id, "--trusted"},
 		"client secret": {"client", "secret", "--id", id},
-		"mfa reset":     {"mfa", "reset", "--email", "first@example.com"},
 	} {
 		if code, out, errs := runCmd(args, "", env); code != 1 || !strings.Contains(errs, want) || strings.Contains(errs, "z0: no such record") {
 			t.Errorf("%s: exit %d, %q %q, want the line %q", name, code, out, errs, want)
 		}
 	}
 	var n int
-	if err := db.QueryRow(ctx, `SELECT (SELECT count(*) FROM oauth_clients WHERE trusted OR version > 1) + (SELECT count(*) FROM users WHERE version > 1) + (SELECT count(*) FROM identity.mfa) - 1`).Scan(&n); err != nil || n != 0 {
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM oauth_clients WHERE trusted OR version > 1`).Scan(&n); err != nil || n != 0 {
 		t.Errorf("a refused command wrote: %d %v", n, err)
 	}
 }

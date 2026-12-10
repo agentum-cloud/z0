@@ -10,9 +10,8 @@ import (
 	"testing"
 )
 
-// The module's writes of a user as the person go through the Hook only under the context key the module sets around its Do: a person's own POST of
-// a user is refused by the Hook though every row allows it, and no field of a user that is the module's (the verified flag, the factors, the
-// address, the stamp of a credential change) is set by the API.
+// The module's writes of a user are its own actions, claimed with Only: a person's own POST of a user is refused though every row allows it, and
+// no field of a user that is the module's (the verified flag, the factors, the address, the stamp of a credential change) is set by the API.
 func TestAPersonsDirectCreateOfAUserIsRefusedByTheHook(t *testing.T) {
 	t.Parallel()
 	r := newAppRig(t, nil, nil, seedOf(tableOf("user", "", allowAllRow), keyTable, noteTable))
