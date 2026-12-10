@@ -53,7 +53,7 @@ func TestPlanRefusedWithNoVersion(t *testing.T) {
 }
 
 func row(node, status string, code ...string) map[string]any {
-	r := map[string]any{"node": node, "status": status}
+	r := map[string]any{"id": node + status, "node": node, "status": status} // allSteps tells rows apart by id
 	if len(code) > 0 {
 		r["outcome"] = map[string]any{"no": map[string]any{"code": code[0]}}
 	}
