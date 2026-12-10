@@ -54,7 +54,7 @@
           ]}
         },
         {
-          "key": "module-writes-user",
+          "key": "identity-writes-user",
           "then": {"effect": "allow"},
           "when": {"all": [
             {"field": "$request.handler", "eq": "z0_identity"},
