@@ -1,0 +1,36 @@
+# POS configured over MCP
+
+[The Go app](main.go) declares seven resources, their relations and two sale actions, then calls `z0.Run`. The app has no Go hooks, seed policy or flow installer. PostgreSQL stores the policy and flow versions created by an MCP client.
+
+## Run it
+
+From the z0 root, build the app and create a fresh PostgreSQL database. Use the same database URL for both processes.
+
+```sh
+go build -o /tmp/z0-pos-mcp ./examples/pos-mcp
+createdb pos_mcp
+export DATABASE_URL=postgres://localhost/pos_mcp
+/tmp/z0-pos-mcp ddl | psql "$DATABASE_URL" -v ON_ERROR_STOP=1
+/tmp/z0-pos-mcp init --owner pos-owner
+Z0_LISTEN=127.0.0.1:8091 /tmp/z0-pos-mcp
+```
+
+In a second terminal with `DATABASE_URL` set to the same fresh database, run the example client once:
+
+```sh
+python3 examples/pos-mcp/replay.py /tmp/z0-pos-mcp
+```
+
+The client opens the app's built-in MCP server over stdio with `Z0_ACTOR=pos-owner`. It uses `open` and `run` to create and activate the app's [policy tables](inputs/policies.json), then uses the same tools to create and activate the [checkout flow](inputs/checkout.json). Each install chooses a fresh flow UUID so the policies can grant that identity before creating the flow. The input files describe MCP payloads. The running app reads its active versions from PostgreSQL.
+
+The REST test uses the loopback demo policies for an unauthenticated cashier. The owner identity is available to the stdio client from the local operating system account. This setup is for a local trial.
+
+## How checkout works
+
+1. The cashier sends one REST `POST /batch` to create the sale, create its line items and move it to `submitted`. The policy checks line prices against the catalogue, checks available inventory, and verifies that subtotal, cost, tax, total and points agree with the records. A refused item or move rolls back the batch.
+2. The `sale.submit` event starts the flow. It marks the sale paid, creates a points credit when a customer is attached, and issues a receipt. These operations commit individually.
+3. Available stock is stock received less the quantities in live sale items. Creating a line reserves stock by adding a record. Deleting a draft line releases its reservation. Points are the sum of a customer's loyalty credits. The example client reads the receipt, inventory and daily profit through REST.
+
+The sale policy checks a demonstration tax of 8% with half-up cent rounding and one loyalty point per whole dollar paid. The tender field records the payment method confirmed by the cashier. A real gateway would be an additional integration step.
+
+The test ([pg_test.go](pg_test.go), `cd examples/pos-mcp && go test ./...`, PostgreSQL as in the z0 gate) does what `replay.py` does, in process: it installs the policies and the flow through `open` and `run`, then covers a two-line checkout with tax and loyalty, insufficient stock rolling back the whole batch, and refusal of a forged tax amount.
