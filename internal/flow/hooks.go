@@ -116,7 +116,7 @@ func engineOnly(mayCreate hook) hook {
 
 // runServer are the fields of a run that no client writes, not even with a move: the move changes the status and nothing else (and the try, for
 // the moves that say so: moveRun). The fields only a create sets are Immutable in the schema.
-var runServer = []string{"node", "planned", DueKey}
+var runServer = []string{"node", "why", "planned", DueKey}
 
 // intOf reads a stored whole number.
 func intOf(v any) int64 {
@@ -174,11 +174,13 @@ func moveRun(ctx context.Context, req model.Request, rec map[string]any) error {
 			return err
 		}
 		rec["try"] = next
+		rec["node"], rec["why"] = nil, nil // the incident is over; terminate keeps them, the record of why the run ended
 	case MoveCompensate:
 		if req.Old["undoing"] != true || req.Old["planned"] == true { // an incident met while compensating, before the plan, goes on on the same try
 			rec["try"] = next
 		}
 		rec["undoing"] = true
+		rec["node"], rec["why"] = nil, nil
 		return cancelWaits(ctx, versionlife.Str(req.Old, "id"))
 	case "terminate":
 		return cancelWaits(ctx, versionlife.Str(req.Old, "id"))

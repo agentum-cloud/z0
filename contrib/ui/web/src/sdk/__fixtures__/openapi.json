@@ -1616,6 +1616,11 @@
             "minimum": 1,
             "readOnly": true,
             "type": "integer"
+          },
+          "why": {
+            "description": "The code of the incident, empty unless the run is one; written by the engine.",
+            "maxLength": 40,
+            "type": "string"
           }
         },
         "required": [
@@ -1768,6 +1773,11 @@
             "minimum": 1,
             "readOnly": true,
             "type": "integer"
+          },
+          "why": {
+            "description": "The code of the incident, empty unless the run is one; written by the engine.",
+            "maxLength": 40,
+            "type": "string"
           }
         },
         "type": "object"
@@ -1899,6 +1909,14 @@
             "readOnly": true,
             "type": [
               "boolean",
+              "null"
+            ]
+          },
+          "why": {
+            "description": "The code of the incident, empty unless the run is one; written by the engine.",
+            "maxLength": 40,
+            "type": [
+              "string",
               "null"
             ]
           }
@@ -2046,6 +2064,11 @@
             "minimum": 1,
             "readOnly": true,
             "type": "integer"
+          },
+          "why": {
+            "description": "The code of the incident, empty unless the run is one; written by the engine.",
+            "maxLength": 40,
+            "type": "string"
           }
         },
         "type": "object"

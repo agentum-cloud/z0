@@ -27,7 +27,19 @@ const (
 	WhyChain = "chain"
 	// WhyUndo: the undo of a step was refused: the compensation stops, and `compensate` again goes on with the plan.
 	WhyUndo = "undo"
+	// WhyDriver: the driver itself failed for the run (a panic, a refusal of its own api, a definition it cannot read); no step is named.
+	WhyDriver = "driver"
 )
+
+// The codes of a call refused before anything was sent: the failed row of the step keeps one as outcome.no.code, and the run's `why` is it.
+const (
+	CallNotAllowed    = "not_allowed"    // the rules do not let the run's account make the call
+	CallReadRefused   = "read_refused"   // the account may not read the record the call acts on, or it is gone
+	CallOperationGone = "operation_gone" // the app no longer has the operation
+)
+
+// CallRefusals are the codes above.
+var CallRefusals = []string{CallNotAllowed, CallReadRefused, CallOperationGone}
 
 // MaxChain is the most ids a run's Via holds: the people and agents behind its starter and the flows between them. A run that would hold more is
 // an incident when it is driven, so a cycle of flows ends at the bound instead of running for ever.

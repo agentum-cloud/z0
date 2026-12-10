@@ -16,7 +16,7 @@ person; a run can be paused, resumed, retried, terminated and compensated.
 |---|---|
 | `flows` | a name (unique), a title, `active_version_id` (written by an activation only) and `one_run_per_record` (default true) |
 | `flow_versions` | the definition as JSON, `status` `draft` `active` `retired` `discarded`; a draft is edited; actions `activate` and `discard` |
-| `flow_runs` | one run of a version: `input`, `started_by`, `trigger_key` (unique), `record_id`, `status`, `node`; `paused_at` while paused |
+| `flow_runs` | one run of a version: `input`, `started_by`, `trigger_key` (unique), `record_id`, `status`, `node`, `why`; `paused_at` while paused; `node` and `why` are the step an incident stopped at and its code, written by the engine |
 | `flow_steps` | one try of one step of a run, with its `outcome`; written by the engine, read by people |
 | `flow_waits` | the wait of a run for a record, with its absolute `deadline` and its `status`; written by the engine, read by people |
 
@@ -192,6 +192,11 @@ effect is made once. A refused call is an incident, with the steps already done 
   are made only for a run that is running; the row of an undo, only for a run that compensates with its plan, for a step in it.
 - **A run that the driver cannot go on with** (it panics, or the api refuses a row of the run for a reason no waiting mends) is an incident, written in
   a transaction of its own; the other runs go on.
+- **An incident says why.** The run keeps the step it stopped at (`node`) and the code (`why`, at most 40 characters, the engine alone writes both): the
+  code of the step's refused call, or `when`, `value`, `end`, `chain`, `wait_timeout`, or `driver` (a fault of the driver, with no `node`). A call refused
+  before it was sent (`not_allowed`: the rules say no; `read_refused`: the account may not read the record; `operation_gone`) leaves ONE `failed` row of its
+  step, `no` `{status, code}`, no effect, and no `expect` can walk past it. `retry` and `compensate` clear `node` and `why`; `terminate` keeps them, the
+  record of why the run ended. The rows of the failed tries stay: they are the history of the incidents.
 
 ## Pause and resume
 
