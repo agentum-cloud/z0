@@ -199,9 +199,6 @@ func (d *Direct) Move(resource, id, move string, body map[string]any) (model.Rec
 		if m, ok = r.MoveByName(move); !ok {
 			return "", fmt.Errorf("z0.Do: the resource %q has no action %q", resource, move)
 		}
-		if _, digest := r.DigestField(); digest && m.Name == model.ActivateMove {
-			return "", errors.New("z0.Do: the activate of a Digest resource makes a value that only a request may show")
-		}
 		var err error
 		if body, err = asBody(body); err != nil {
 			return "", err

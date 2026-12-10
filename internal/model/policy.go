@@ -67,8 +67,19 @@ type Request struct {
 	// Handler is "" exactly when Internal is false.
 	Internal bool
 	Handler  string
-	step     bool // set by MarkStep, read by IsStep
+	step     bool   // set by MarkStep, read by IsStep
+	plainOf  string // set by PlainAsk, read by PlainOf
 }
+
+// PlainAsk is req as the plain ask of its action: the edits the write makes besides the action, asked as a patch with no action. PlainOf
+// gives the action back, so the changed set a row that lists fields reads is Resource.Edits past that action's own field and Input.
+func PlainAsk(req Request) Request {
+	req.plainOf, req.Action = req.Action, ""
+	return req
+}
+
+// PlainOf is the action req is the plain ask of (PlainAsk), "" for any other request.
+func PlainOf(req Request) string { return req.plainOf }
 
 // Cond is one condition of a scope, as a rule states it: a field and the value (or values) it must have, or a node of the
 // tree (Any, All, Exists) with its own conditions. Its members are not exported, so it can be made only by the Cond functions;

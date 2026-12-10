@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
-	"reflect"
 	"slices"
 	"time"
 
@@ -83,7 +82,7 @@ type Facts struct {
 	old, new            map[string]any // $old and $new: the record before and after the write
 }
 
-func FactsOf(req model.Request, cr Credential) Facts {
+func FactsOf(res model.Resource, req model.Request, cr Credential) Facts {
 	f := Facts{action: cmp.Or(req.Action, string(req.Op)), kind: cmp.Or(string(req.Kind), "unknown"), actor: req.Actor, anonymous: req.Anonymous, internal: req.Internal, handler: req.Handler, at: req.At,
 		present: req.Actor != "", held: cr.Held, scopes: cr.Scopes, amr: cr.AMR, authTime: cr.AuthTime, old: req.Old, new: req.New}
 	if f.present && req.Via != "" {
@@ -105,17 +104,10 @@ func FactsOf(req model.Request, cr Credential) Facts {
 		}
 	}
 	if req.Action == "" && req.Old != nil && req.New != nil { // a move row never reads fields: the move is asked as itself, then as a patch
-		// every key of either record, not only the catalogue's: a key the catalogue lacks (added since it was read, a hook's, a
-		// differently cased one) that changes is a field no row names, so a row that lists fields does not match (closed)
-		for name := range req.Old {
-			f.addChanged(name, req)
-		}
-		for name := range req.New {
-			if _, both := req.Old[name]; !both {
-				f.addChanged(name, req)
-			}
-		}
-		slices.Sort(f.changed)
+		// the edits of the write past the action it is the plain ask of (Lean L5 p10_reads): the engine's own changed set, so a HookSet
+		// field and the action's field and Input are no edit; a changed key res does not declare is kept (closed)
+		m, _ := res.MoveByName(model.PlainOf(req))
+		f.changed = res.Edits(m, req.Old, req.New)
 	}
 	return f
 }
@@ -128,15 +120,6 @@ func isSystem(name string) bool {
 		}
 	}
 	return false
-}
-
-func (f *Facts) addChanged(name string, req model.Request) {
-	if isSystem(name) {
-		return
-	}
-	if !reflect.DeepEqual(req.Old[name], req.New[name]) {
-		f.changed = append(f.changed, name)
-	}
 }
 
 // env is what the binder reads of the request: the fields of the record asked, and the slots actor and request. A key that is absent is
@@ -228,7 +211,7 @@ func (t Table) Eval(cat App, rd model.Reader, req model.Request, cr Credential, 
 	if req.At.IsZero() { // as the compiled rule does
 		return Verdict{}, ErrNoInstant
 	}
-	f := FactsOf(req, cr)
+	f := FactsOf(res, req, cr)
 	var in []condition.Input
 	if t.Inputs != nil {
 		var err error

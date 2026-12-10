@@ -148,7 +148,7 @@ func TestWritablePlanAgreesEval(t *testing.T) {
 // sortedOn is sortRows of the rows t keeps for req, each judged on rec, as Eval judges them.
 func sortedOn(t *testing.T, cat App, res model.Resource, tb Table, req model.Request, rec map[string]any) sorted {
 	t.Helper()
-	env := withRelated(FactsOf(req, Credential{}).env(res), cat, nil)
+	env := withRelated(FactsOf(res, req, Credential{}).env(res), cat, nil)
 	env.Inputs = []condition.Input(nil)
 	inHand(env, res, rec)
 	s, err := sortRows(forRequest(tb.Rows, req), func(r Row) (model.Tri, error) { return rowTri(env, r.When, res.Name, rec, nil) })

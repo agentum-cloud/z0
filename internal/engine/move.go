@@ -16,10 +16,30 @@ import (
 // its activate): that write of that record only. A write a Hook asks for, and a question, are their own: runQueue and withoutChain clear it.
 type actionKey struct{}
 
-type actionMark struct{ resource, id, action string }
+// core is set only by withActivate: the write is core's activate of a Digest resource, which owns its Only entry (model.CoreOwner, Lean
+// L5 routed). It is the mark's, so it names that record alone and is cleared with it.
+type actionMark struct {
+	resource, id, action string
+	core                 bool
+}
 
 func withAction(ctx context.Context, r model.Resource, id, action string) context.Context {
-	return context.WithValue(ctx, actionKey{}, actionMark{r.Name, id, action})
+	return context.WithValue(ctx, actionKey{}, actionMark{r.Name, id, action, false})
+}
+
+// withActivate marks the write of the record id as core's activate: OpActivate, a create judged as it (activatedAtCreate) and the probe's
+// ask of it. Nothing else sets the core bit; OpMove's withAction never does.
+func withActivate(ctx context.Context, r model.Resource, id string) context.Context {
+	return context.WithValue(ctx, actionKey{}, actionMark{r.Name, id, model.ActivateMove, true})
+}
+
+// owner is who makes the write of old for the Only entries: core when the core bit names this record, else handler (Request.Handler, which
+// stays as it is: rows see nothing new).
+func owner(ctx context.Context, r model.Resource, old model.Record, handler string) string {
+	if activating(ctx, r, old) {
+		return model.CoreOwner
+	}
+	return handler
 }
 
 // named is the action the route names for the write of old, "" for any other write.
@@ -57,10 +77,10 @@ func derived(ctx context.Context, r model.Resource, old, rec model.Record) strin
 	return name
 }
 
-// activating says the write of old is the one OpActivate makes (or a create judged as it): the activate of a Digest resource.
+// activating says the write of old is core's activate (the core bit of its mark): OpActivate's, or a create judged as it.
 func activating(ctx context.Context, r model.Resource, old model.Record) bool {
-	_, digest := r.DigestField()
-	return digest && named(ctx, r, old) == model.ActivateMove
+	m, _ := ctx.Value(actionKey{}).(actionMark)
+	return m.core && named(ctx, r, old) != ""
 }
 
 // checkMoves is the fault of a write that is not a legal step of the declared moves: it makes the moves of two fields, it is not
@@ -68,12 +88,6 @@ func activating(ctx context.Context, r model.Resource, old model.Record) bool {
 // old is nil for a create.
 func checkMoves(ctx context.Context, r model.Resource, old, rec model.Record) error {
 	if old != nil {
-		if name, _ := r.Derive(old, rec, ""); name == model.ActivateMove && !activating(ctx, r, old) { // a Digest resource's status moves by its activate and nothing else: no write makes the value, so a key would be active with none
-			if _, digest := r.DigestField(); digest {
-				m, _ := r.MoveByName(name)
-				return newInvalid([]FieldError{{Field: "/" + m.Field, Code: model.CodeMoveRefused, Detail: fmt.Sprintf("the action %q is made by POST /%s/{id}/%s alone: it makes the value of the key", name, r.Plural, name)}})
-			}
-		}
 		if _, err := r.Derive(old, rec, named(ctx, r, old)); err != nil {
 			field := ""
 			if m, ok := r.MoveByName(named(ctx, r, old)); ok {
@@ -96,7 +110,7 @@ func onlyFault(ctx context.Context, r model.Resource, old, rec model.Record) err
 	if len(r.Only) == 0 {
 		return nil
 	}
-	h := request(ctx, r, model.OpPatch).Handler
+	h := owner(ctx, r, old, request(ctx, r, model.OpPatch).Handler)
 	view := r // r as this request sees it: the fields of the actions it does not own are Strict or Immutable
 	view.Fields = slices.Clone(r.Fields)
 	var closed, inputs []string // the fields whose stale step would make a non-owned action's To; its Inputs
@@ -138,18 +152,6 @@ func onlyFault(ctx context.Context, r model.Resource, old, rec model.Record) err
 		return newInvalid(errs)
 	}
 	return nil
-}
-
-// edits lists the declared fields old and rec differ in, other than the field of move m, its Input and a HookSet field (Lean L4c,
-// HookSetEdit): no body writes a HookSet field (checkGenerated), so its change is the Hook's, never an edit of the request.
-func edits(r model.Resource, m model.Move, old, rec model.Record) []string {
-	var out []string
-	for _, f := range r.Fields {
-		if !f.HookSet && f.Name != m.Field && !slices.Contains(m.Input, f.Name) && !sameValue(f, old[f.Name], rec[f.Name]) {
-			out = append(out, f.Name)
-		}
-	}
-	return out
 }
 
 // OpRead answers the read-only operation q of r on the live record id, in tx: the rule is asked for the move q.Name on the record

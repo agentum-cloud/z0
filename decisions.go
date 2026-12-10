@@ -234,16 +234,14 @@ func (c *config) judged(rs []model.Resource) []model.Resource {
 	if c.flow != nil {
 		c.flow.ops = fl.NewOps(rs)
 	}
-	only := map[string]map[string]string{} // the Only entries of the handlers, by resource (handlerFault has checked them)
-	for _, m := range c.marks {
-		for _, n := range m.Only {
-			if only[n.Resource] == nil {
-				only[n.Resource] = map[string]string{}
-			}
-			only[n.Resource][string(n.Op)] = m.Name
-			if n.Op == OpPatch || n.Op == OpUpdate { // a PUT and a PATCH both modify the record: one claim covers both
-				only[n.Resource][string(OpPatch)], only[n.Resource][string(OpUpdate)] = m.Name, m.Name
-			}
+	only := map[string]map[string]string{} // the Only entries, by resource (handlerFault has checked them)
+	for _, n := range c.onlyClaims(rs) {
+		if only[n.Resource] == nil {
+			only[n.Resource] = map[string]string{}
+		}
+		only[n.Resource][string(n.Op)] = n.owner
+		if n.Op == OpPatch || n.Op == OpUpdate { // a PUT and a PATCH both modify the record: one claim covers both
+			only[n.Resource][string(OpPatch)], only[n.Resource][string(OpUpdate)] = n.owner, n.owner
 		}
 	}
 	out := fl.Hooks(j.Hooks(rs), allowed, readAsRun, flowWaitTimeout.Get)

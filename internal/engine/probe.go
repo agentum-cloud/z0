@@ -159,6 +159,8 @@ func (p *prober) denies(ctx context.Context, r model.Resource, op model.Op, old 
 		if !model.ActorFrom(ctx).Persons() || old[d.Name] != nil || !model.InWindow(old, req.At) {
 			return true, nil, nil
 		}
+		id, _ := old["id"].(string)
+		ctx = withActivate(ctx, r, id) // asked as core's activate, as OpActivate asks it
 		if _, declared := r.MoveByName(model.ActivateMove); !declared { // no field to derive it from: asked as the write asks it, a patch that is the move activate
 			req.Op, req.Action, rec = model.OpPatch, model.ActivateMove, maps.Clone(old)
 		}

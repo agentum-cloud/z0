@@ -5,6 +5,7 @@ package model
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 )
@@ -127,6 +128,53 @@ func (r Resource) StrictFault(old, rec map[string]any, closed []string) (field, 
 	return "", ""
 }
 
+// Edits are the fields a write of old to rec changes besides the move m it is (Move{} for none): the one changed set the engine (an
+// action's plain ask) and a row that lists fields both read (Lean L4c HookSetEdit, L5 p10_reads). It leaves out m's field and Input (the
+// action's own, asked as the action), a HookSet field (no body writes one: its change is the Hook's), the system fields and the writers.
+// A changed key r does not declare is kept: no row lists it, so a row that lists fields refuses it (closed). Sorted.
+func (r Resource) Edits(m Move, old, rec map[string]any) []string {
+	var out []string
+	own := func(name string) bool { return name == m.Field || slices.Contains(m.Input, name) }
+	for _, f := range r.Fields {
+		if !f.HookSet && !own(f.Name) && !sameAsked(f, old[f.Name], rec[f.Name]) {
+			out = append(out, f.Name)
+		}
+	}
+	system := func(k string) bool { return k == WritersField || slices.ContainsFunc(SystemFields, func(s systemField) bool { return s.Name == k }) }
+	for _, side := range []map[string]any{old, rec} {
+		for k := range side {
+			if _, declared := r.Field(k); !declared && !own(k) && !system(k) && !slices.Contains(out, k) && !reflect.DeepEqual(old[k], rec[k]) {
+				out = append(out, k)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// sameAsked is SameValue for the records a rule may be asked of unchecked (z0.Allowed, a table's tests): a value not in the checked form
+// of f's type differs from any other.
+func sameAsked(f Field, a, b any) (same bool) {
+	if reflect.DeepEqual(a, b) {
+		return true
+	}
+	defer func() {
+		if recover() != nil {
+			same = false
+		}
+	}()
+	return SameValue(f, a, b)
+}
+
+// SameValue says a and b, both of the type of f and checked, are one value: by the order of the type when it has one (so Int -0 is 0),
+// else as they are. None is the same as none and nothing else.
+func SameValue(f Field, a, b any) bool {
+	if c := Types[f.Type].Compare; c != nil && a != nil && b != nil {
+		return c(a, b) == 0
+	}
+	return reflect.DeepEqual(a, b)
+}
+
 // MoveByName is the move of that name, if r declares one.
 func (r Resource) MoveByName(name string) (Move, bool) {
 	i := slices.IndexFunc(r.Moves, func(m Move) bool { return m.Name == name })
@@ -204,8 +252,6 @@ func (r Resource) checkMoves() (ps []*Problem) {
 				fault("the activate action of a key must name its To (Sets(field, to)): an action with no To has no value to end at, and no body could name one")
 			case !slices.Contains(m.From, def):
 				fault("From must hold the Default %q of %s (a record starts there, so the Default cannot be its To)", def, m.Field)
-			case slices.ContainsFunc(r.Moves, func(o Move) bool { return o.Name != m.Name && o.Field == m.Field && (o.Any || o.To == m.To) }):
-				fault("another action of %s leads to %q: only the activate may, for it makes the value of the key", m.Field, m.To)
 			}
 		}
 		in := func(v string) bool { return slices.Contains(f.Enum, v) }

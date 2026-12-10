@@ -50,9 +50,8 @@ func TestTheActivateMoveOfADigestResourceIsTheOneWayToItsTo(t *testing.T) {
 		t.Fatalf("an activate with another move to another value is refused: %v", err)
 	}
 	for name, r := range map[string]Resource{
-		"another edge into the To": resource("pending", activate, Move{Name: "hold", Field: "status", To: "held", From: []string{"pending"}},
-			Move{Name: "release", Field: "status", To: "active", From: []string{"held"}}),
-		"a MoveAny of the field":        resource("pending", activate, Move{Name: "set", Field: "status", Any: true}),
+		// another edge into the To, and a MoveAny of the field, are refused by the assembly: the activate is core's Only entry (Lean L5
+		// wf_activate_same_to; TestTheActivateIsCoresOnlyEntry)
 		"a Default that is the To":      resource("active", Move{Name: ActivateMove, Field: "status", To: "active", From: []string{"pending"}}),
 		"an activate that is a MoveAny": resource("pending", Move{Name: ActivateMove, Field: "status", Any: true}),
 		"a From without the Default":    resource("pending", Move{Name: ActivateMove, Field: "status", To: "active", From: []string{"held"}}),

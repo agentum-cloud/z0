@@ -35,7 +35,8 @@ type Resource struct {
 	// another and for the check of a reference (filled by Link; a peer's own Peers is nil).
 	Policy Rule
 	// Only maps a write operation or an action name of the resource to the one handler whose marked requests alone may make it (z0.Handler.Only,
-	// filled by the assembly): the engine refuses any other request for it before the rule is asked. nil when no handler claims one.
+	// filled by the assembly): the engine refuses any other request for it before the rule is asked. nil when no handler claims one. The
+	// activate of a Digest resource is CoreOwner's: only the write its route makes (OpActivate, or a create judged as it) owns it.
 	Only map[string]string
 	// HighImpact is the operations of the resource declared high impact besides its moves: only OpDelete in v0.4.0. It sets the
 	// Effect of that row (Catalogue); nothing else reads it.
@@ -290,7 +291,7 @@ func (r Resource) check() (ps []*Problem) {
 	}
 	ps = append(ps, r.checkUniques()...)
 	ps = append(ps, r.checkMoves()...)
-	if _, digest := r.DigestField(); r.Immutable && (len(r.Moves) > 0 || digest) { // the one write of either is a patch, which Changes refuses
+	if _, digest := r.DigestField(); !r.Changes(OpPatch) && (len(r.Moves) > 0 || digest) { // the one write of either is a patch, which Changes refuses
 		ps = append(ps, bad(r.Name, "", "resource %q is Immutable: a record of it is created and deleted, never changed, so it can declare no action and no Digest field (their one write is a patch)", r.Name))
 	}
 	// the filter parameters are made from sound fields only

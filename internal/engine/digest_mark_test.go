@@ -17,7 +17,7 @@ import (
 var markedKey = model.Resource{Name: "key", Fields: []model.Field{{Name: "token", Type: model.String, Digest: true}}}
 
 func marked(ctx context.Context) context.Context {
-	return withAction(ctx, markedKey, "a", model.ActivateMove)
+	return withActivate(ctx, markedKey, "a")
 }
 
 // The one mark is the activate only on a Digest resource: a declared action named activate of another resource is a plain named action.

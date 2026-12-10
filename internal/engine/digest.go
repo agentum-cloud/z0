@@ -78,7 +78,7 @@ func activatedAtCreate(ctx context.Context, tx model.Tx, r model.Resource, d mod
 	}
 	rec = maps.Clone(pending)
 	id, _ := pending["id"].(string)
-	ctx = withAction(ctx, r, id, model.ActivateMove) // for checkMoves, as OpActivate's
+	ctx = withActivate(ctx, r, id) // core's activate, as OpActivate's
 	if m, declared := r.MoveByName(model.ActivateMove); declared {
 		if !m.Offered(pending) {
 			return nil, false, nil
@@ -226,7 +226,7 @@ func OpActivate(ctx context.Context, tx model.Tx, r model.Resource, id string, b
 		return nil, false, notMade(r, d, "it is made only by the activate of that route")
 	}
 	h.Reset()
-	ctx = withAction(ctx, r, id, model.ActivateMove)
+	ctx = withActivate(ctx, r, id)
 	patch := model.Record{}
 	m, declared := r.MoveByName(model.ActivateMove)
 	if declared {

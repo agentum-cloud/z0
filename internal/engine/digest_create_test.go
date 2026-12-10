@@ -40,7 +40,7 @@ func newCreateFixture(t *testing.T, status bool, denyActivate bool, hook model.H
 		moves = []model.Move{{Name: "activate", Field: "status", To: "active", From: []string{"pending"}}}
 	}
 	f := &createFixture{t: t}
-	r := model.Resource{Name: "key", Plural: "keys", Fields: fs, Moves: moves, Hook: hook,
+	r := model.Resource{Name: "key", Plural: "keys", Fields: fs, Moves: moves, Hook: hook, Only: map[string]string{model.ActivateMove: model.CoreOwner}, // as the assembly gives every Digest resource
 		Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
 			f.asked = append(f.asked, string(req.Op)+"/"+req.Action)
 			if denyActivate && req.Action == model.ActivateMove {
@@ -322,5 +322,72 @@ func TestAScopeThatLeavesOutThePendingRecordLeavesTheKeyPending(t *testing.T) {
 	}
 	if got, want := f.events(at), []string{"create/"}; !slices.Equal(got, want) {
 		t.Errorf("outbox rows %v, want the create's alone", got)
+	}
+}
+
+// pending is an agent's create of a key: stored pending, with no digest. It says the id.
+func (f *createFixture) pending(at time.Time) string {
+	bot := model.WithActor(f.t.Context(), model.Actor{ID: "bot", Kind: model.KindAgent})
+	var id string
+	if err := f.store.Do(bot, func(tx model.Tx) error {
+		rec, err := engine.OpCreate(bot, tx, f.r, model.Record{"name": "p", "status": "pending"}, model.Stamp{At: at, By: "bot", Kind: model.KindAgent})
+		id, _ = rec["id"].(string)
+		return err
+	}); err != nil {
+		f.t.Fatal(err)
+	}
+	return id
+}
+
+// Go-must (Lean L5 activate_is_only, hook_write_not_routed, other_record_not_routed; RT81 H3): the activate of a Digest resource is core's
+// Only entry. A person's PATCH, OpMove (Tx.Action) of it, and a Hook's Writer patch of another pending key to active, within OpActivate or
+// within a create judged as the activate, are refused; nothing of them is stored. OpActivate itself commits.
+func TestOnlyCoresRouteMakesTheActivate(t *testing.T) {
+	at := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
+	ann := model.WithActor(t.Context(), model.Actor{ID: "ann", Kind: model.KindPerson})
+	by := model.Stamp{At: at, By: "ann", Kind: model.KindPerson}
+	var other string
+	forge := func(ctx context.Context, req model.Request, _ map[string]any) error {
+		if req.Action == model.ActivateMove && other != "" {
+			return model.WriterFrom(ctx).Patch("key", other, map[string]any{"status": "active"})
+		}
+		return nil
+	}
+	refused := func(err error) bool { _, ok := errors.AsType[*model.Refusal](err); return ok }
+	f := newCreateFixture(t, true, false, forge)
+	k1 := f.pending(at)
+	m, _ := f.r.MoveByName(model.ActivateMove)
+	for name, write := range map[string]func(tx model.Tx) error{
+		"a PATCH":   func(tx model.Tx) error { _, _, err := engine.OpPatch(ann, tx, f.r, k1, model.Record{"status": "active"}, by, 0); return err },
+		"an OpMove": func(tx model.Tx) error { _, _, err := engine.OpMove(ann, tx, f.r, m, k1, nil, by, 0); return err },
+	} {
+		if err := f.store.Do(ann, write); !refused(err) {
+			t.Errorf("%s of activate: %v, want a refusal of Only", name, err)
+		}
+	}
+	other = f.pending(at)
+	k2 := f.pending(at)
+	h := new(model.Holder)
+	err := f.store.Do(ann, func(tx model.Tx) error {
+		_, _, err := engine.OpActivate(model.WithHolder(ann, h), tx, f.r, k2, nil, by, 0)
+		return err
+	})
+	if err == nil || h.Values()["token"] != "" {
+		t.Errorf("an activate whose Hook activates another key: %v, value %q, want refused whole", err, h.Values()["token"])
+	}
+	if _, _, err := f.create(at); err == nil {
+		t.Error("a create judged as the activate whose Hook activates another key: committed, want refused")
+	}
+	for _, row := range f.stored() {
+		if row["status"] != "pending" || row["token"] != nil {
+			t.Errorf("stored %v, want every key pending with no digest", row)
+		}
+	}
+	other = ""
+	if err := f.store.Do(ann, func(tx model.Tx) error {
+		_, _, err := engine.OpActivate(model.WithHolder(ann, h), tx, f.r, k1, nil, by, 0)
+		return err
+	}); err != nil || !strings.HasPrefix(h.Values()["token"], "p_") {
+		t.Errorf("a person's activate: %v, want it made", err)
 	}
 }

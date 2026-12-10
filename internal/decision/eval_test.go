@@ -32,7 +32,7 @@ func TestAuthAgeOutsideClaim(t *testing.T) {
 		"a bad Number":  {json.Number("soon"), nil},
 	} {
 		cr := CredentialOf(nil, map[string]any{"auth_time": c.claim})
-		rec := FactsOf(model.Request{At: at}, cr).env(model.Resource{}).Slots["request"].Rec
+		rec := FactsOf(model.Resource{}, model.Request{At: at}, cr).env(model.Resource{}).Slots["request"].Rec
 		if got, ok := rec["auth_age"]; got != c.age || ok != (c.age != nil) {
 			t.Errorf("%s: auth_age %v (%v), want %v", name, got, ok, c.age)
 		}

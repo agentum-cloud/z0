@@ -287,7 +287,7 @@ func (p *Plan) Gather(req model.Request, cr Credential) (as, ds []match, changed
 	if req.At.IsZero() { // the handler sets it on every request, and a caller outside one passes its own: no fallback to the wall clock
 		return nil, nil, nil, tr, ErrNoInstant
 	}
-	fa, visitor := FactsOf(req, cr), fromVisitor(req)
+	fa, visitor := FactsOf(p.res, req, cr), fromVisitor(req)
 	for i := range p.rows {
 		r := &p.rows[i]
 		if visitor && r.then.Effect == allow && !readsVisitor(r.when) {

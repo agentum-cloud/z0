@@ -13,7 +13,7 @@ import (
 // The draft contract types a $actor and $request slot as the judge does: from the one list of the facts.
 func TestSlotKindsAreTheFactsOwn(t *testing.T) {
 	e := &Evaluator{res: model.Resource{Name: "value table"}}
-	env := FactsOf(e.req, e.cr).env(e.res)
+	env := FactsOf(e.res, e.req, e.cr).env(e.res)
 	for _, slot := range []string{"actor", "request"} {
 		for _, f := range env.Slots[slot].Fields {
 			if got := e.kindOf(condition.Value{Kind: condition.Ref, Slot: slot, Field: f.Name}, nil); got != f.Kind {

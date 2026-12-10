@@ -31,6 +31,9 @@ const (
 	DigestBodyBytes = 32
 	// ActivateMove is the name of the core move that makes the value of a pending record.
 	ActivateMove = "activate"
+	// CoreOwner is the owner of the Only entry {res, activate} of a Digest resource (Resource.Only): the write the activate's route makes,
+	// marked by the engine on that record alone. No handler Name can be it (a Name is [a-z][a-z0-9_]*), and no Request.Handler ever is.
+	CoreOwner = "z0:core"
 )
 
 // DigestPrefix is what a prefix of a Digest field must match.

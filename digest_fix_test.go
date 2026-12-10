@@ -265,8 +265,11 @@ func TestTheStatusOfAKeyMovesByActivateAlone(t *testing.T) {
 		}
 		for name, who := range map[string][]string{"agent": asHeader("agent", "bot", ""), "person": person} {
 			c, got := send(t, "PATCH", u+"/status_keys/"+id, `{"status":"active"}`, "", append(append(who, "If-Match", `"1"`), mergePatch...)...)
-			if c != 400 || !strings.Contains(got, "action_refused") {
-				t.Errorf("%s: PATCH status=active: %d %s, want 400 action_refused", name, c, got)
+			if c != 403 { // the activate is core's Only entry: a write its route did not make is refused as Only refuses (Lean L5 activate_is_only)
+				t.Errorf("%s: PATCH status=active: %d %s, want 403", name, c, got)
+			}
+			if c, got = send(t, "PUT", u+"/status_keys/"+id, `{"name":"p","status":"active"}`, "", append(who, "If-Match", `"1"`)...); c != 403 {
+				t.Errorf("%s: PUT status=active: %d %s, want 403", name, c, got)
 			}
 		}
 		if r := storedRows(t, store, "status_key")[0]; r["status"] != "pending" || r["token"] != nil || fmt.Sprint(r["version"]) != "1" {

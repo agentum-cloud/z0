@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"reflect"
 	"slices"
 	"strconv"
 
@@ -171,14 +170,8 @@ func checkGenerated(r model.Resource, old, body model.Record) error {
 	return newInvalid(errs)
 }
 
-// sameValue says a and b, both of the type of f and checked, are one value: by the order of the type when it has one (so Int
-// -0 is 0), else as they are. None is the same as none and nothing else.
-func sameValue(f model.Field, a, b any) bool {
-	if c := model.Types[f.Type].Compare; c != nil && a != nil && b != nil {
-		return c(a, b) == 0
-	}
-	return reflect.DeepEqual(a, b)
-}
+// sameValue is model.SameValue: one value of the type of f.
+var sameValue = model.SameValue
 
 // PrepareReplace is Prepare for a replace (PUT): a Secret field the body leaves out is not required, as the client cannot read it
 // back, nor is a HookSet field, which the client cannot write; OpUpdate keeps the stored value. A Secret sent as null is removed

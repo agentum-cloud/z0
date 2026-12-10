@@ -228,3 +228,38 @@ func TestWithHandlerRefusesABadOnly(t *testing.T) {
 		})
 	}
 }
+
+// ReleasedKey is a key with a second way to active (hold, then release).
+type ReleasedKey struct{ Schema }
+
+func (ReleasedKey) Fields() []Field {
+	return []Field{String("name"), Enum("status").Values("pending", "active", "held").Default("pending").Strict(), String("token").Digest("p_")}
+}
+func (ReleasedKey) Actions() []Action {
+	return []Action{Act("activate").Sets("status", "active").From("pending"), Act("hold").Sets("status", "held").From("pending"), Act("release").Sets("status", "active").From("held")}
+}
+
+// Go-must (Lean L5 wf_activate_same_to, op_claim_kills_activate): the activate of a Digest resource is core's Only entry, so New refuses a
+// handler's claim of the activate or of the patch of that resource, and another action that leads the activate's field to its To.
+func TestTheActivateIsCoresOnlyEntry(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		schema Interface
+		only   []Need
+		want   string
+	}{
+		"a handler's activate":  {StatusKey{}, []Need{{"status_key", "activate"}}, "one entry has one owner"},
+		"a handler's patch":     {StatusKey{}, []Need{{"status_key", OpPatch}}, "covers every action"},
+		"another way to active": {ReleasedKey{}, nil, "changes status as the action release"},
+		"good":                  {StatusKey{}, nil, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, h := WithHandler(Handler{Name: "one", Only: c.only})
+			_, err := pgNew(t, []Interface{c.schema}, h)
+			if (err == nil) != (c.want == "") || err != nil && !strings.Contains(err.Error(), c.want) {
+				t.Errorf("New: %v, want %q", err, c.want)
+			}
+		})
+	}
+}

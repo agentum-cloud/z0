@@ -511,7 +511,7 @@ func (e *Evaluator) kindOf(v condition.Value, kinds map[string]string) string {
 		case condition.InputSlot:
 			return kinds[v.Field]
 		case "actor", "request": // typed by the list the judge reads them with
-			for _, fi := range FactsOf(e.req, e.cr).env(e.res).Slots[v.Slot].Fields {
+			for _, fi := range FactsOf(e.res, e.req, e.cr).env(e.res).Slots[v.Slot].Fields {
 				if fi.Name == v.Field {
 					return fi.Kind
 				}
@@ -563,7 +563,7 @@ func (e *Evaluator) given(when json.RawMessage) json.RawMessage {
 
 // row judges one row on rec.
 func (e *Evaluator) row(r Row, rec map[string]any) (model.Tri, error) {
-	env := FactsOf(e.req, e.cr).env(e.res)
+	env := FactsOf(e.res, e.req, e.cr).env(e.res)
 	inHand(env, e.res, rec)
 	anchor := rec
 	if e.vid != "" && e.res.Fields == nil {
@@ -591,7 +591,7 @@ func Permission(cat App, t Table, req model.Request, cr Credential, records ...m
 // deny row; else a deny row that cannot be judged (undetermined); else a true allow row, whose fields cover what changed; else an allow row
 // that cannot be judged (undetermined); else the default, deny.
 func (e *Evaluator) permission(records []map[string]any) (map[string]any, string, bool, error) {
-	changed := FactsOf(e.req, e.cr).changed
+	changed := FactsOf(e.res, e.req, e.cr).changed
 	winner := ""
 	denied := func(row string) (map[string]any, string, bool, error) {
 		return map[string]any{"effect": deny}, row, true, nil
