@@ -68,8 +68,12 @@ func WithStart(f func(ctx context.Context) error) Option {
 func (a *App) Context(ctx context.Context) context.Context { return a.carry(ctx) }
 
 // start runs what the options ask of the start: the declaration of owners (where decision tables are wired), then the check of the rows of
-// each handler's Needs, then the WithStart functions. ctx is the app's.
+// each handler's Needs, then the WithStart functions. ctx is the app's. The declaration is the first committed step: a start refused after it
+// keeps the row and the hand-over, and the redeploy of the same set writes nothing. Z0_OWNER on an app with no decision tables is refused.
 func (a *App) start(ctx context.Context, c config, owners []string, rs []model.Resource, stderr io.Writer) error {
+	if len(owners) > 0 && !c.decisions.Tables {
+		return wrongSetup(errors.New("Z0_OWNER names owners, but the app wires no decision tables (z0.WithDecisionTables or z0.WithSeed): nobody would own anything"))
+	}
 	if c.decisions.Tables { // every resource no table in force rules is closed, whatever its Go Policy
 		_, names, err := declare(ctx, a.store.(*postgres.Store), c, a.peers, owners, stderr)
 		if err != nil {

@@ -5,6 +5,7 @@ package settings_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -65,4 +66,36 @@ func TestThePinRefusesEveryWriteOfItsRowAndLetsGo(t *testing.T) {
 		t.Fatalf("a reset once the pin is gone: %d %s", code, body)
 	}
 	waitFor(t, 50, get)
+}
+
+// The pin refuses the confirm of a proposal that was pending before it, and the restore of a row deleted before it; once the pin is gone both
+// work (the control: the refusal is the pin's).
+func TestAPinRefusesConfirmAndRestoreOfRowsFromBefore(t *testing.T) {
+	pin := func(v string) { t.Setenv("Z0_SETTINGS", v) } //testhygiene:ok the app reads the process environment, as in production
+	pin("")
+	h := newHI(t)
+	pending := str(h.must(201, "ann", "POST", "/settings", `{"key":"shop.api.rate","value":"20"}`), "id")
+	h.must(200, "ann", "PATCH", "/settings/"+pending, `{"proposal":"set","proposed_value":"30"}`)
+	gone := str(h.must(201, "ann", "POST", "/settings", `{"key":"shop.api.fixed","value":"7"}`), "id")
+	h.must(204, "ann", "DELETE", "/settings/"+gone, ``)
+
+	pin(`{"shop.api.rate": 3, "shop.api.fixed": 4}`)
+	h = newHI(t)
+	confirm := func() (int, map[string]any) {
+		return h.call("ann", "PATCH", "/settings/"+pending, `{"proposal":"none","proposed_value":"30"}`)
+	}
+	restore := func() (int, map[string]any) { return h.call("ann", "POST", "/settings/"+gone+"/restore", ``, `"2"`) }
+	for name, call := range map[string]func() (int, map[string]any){"confirm": confirm, "restore": restore} {
+		if code, m := call(); code != 422 || !strings.Contains(fmt.Sprint(m), "pinned") {
+			t.Errorf("%s under the pin: %d %v", name, code, m)
+		}
+	}
+
+	pin("")
+	h = newHI(t)
+	for name, call := range map[string]func() (int, map[string]any){"confirm": confirm, "restore": restore} {
+		if code, m := call(); code != 200 {
+			t.Errorf("%s once the pin is gone: %d %v", name, code, m)
+		}
+	}
 }

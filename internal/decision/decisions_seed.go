@@ -62,24 +62,25 @@ func (j *Judge) Declare(ctx context.Context, tx model.Tx, owners []string, peers
 			return false, false, nil
 		}
 		slog.Warn("policy: no owner (Z0_OWNER, z0.WithDecisionTables, <app> init --owner): nobody may change the decision tables, and a resource with none is closed")
-		return false, false, j.putSeed(ctx, tx, peers, nil, by)
+		return false, false, j.putSeed(ctx, tx, peers, nil, by, seedReason)
 	}
 	list, err := json.Marshal(owners)
 	if err != nil {
 		return false, false, err
 	}
 	sum := sha256.Sum256(list)
-	row := model.OwnerRow{ID: model.NewID(), Owners: string(list), OwnersKey: hex.EncodeToString(sum[:]), At: by.At, RequestID: model.RequestIDFrom(ctx)}
+	row := model.OwnerRow{ID: model.NewID(), Owners: string(list), OwnersKey: hex.EncodeToString(sum[:]), RequestID: model.RequestIDFrom(ctx)}
 	if inserted, last, err = tx.DeclareOwners(row); err != nil || !inserted {
 		return false, last, err
 	}
+	reason := fmt.Sprintf("%s by the declaration of the owners %s (request %s)", seedReason, row.OwnersKey, row.RequestID)
 	// The app's own tables: all of them when no decision ever was; on a hand-over only those of core's resources, put back in force from the
 	// code (an edit of them through the API ends with the set that made it), the others left as they are (D9).
 	seeded, core := resourcesOf(j.seed...), resourcesOf(seedTables)
-	if err := j.putSeed(ctx, tx, peers, func(r string) bool { return len(ever) == 0 || core[r] }, by); err != nil {
+	if err := j.putSeed(ctx, tx, peers, func(r string) bool { return len(ever) == 0 || core[r] }, by, reason); err != nil {
 		return false, false, err
 	}
-	if err := j.putTables(ctx, tx, peers, bytes.ReplaceAll(seedTables, []byte(`["@owners"]`), list), func(r string) bool { return !seeded[r] }, by); err != nil {
+	if err := j.putTables(ctx, tx, peers, bytes.ReplaceAll(seedTables, []byte(`["@owners"]`), list), func(r string) bool { return !seeded[r] }, by, reason); err != nil {
 		return false, false, err
 	}
 	if err := retireApprovals(ctx, tx, peerOf(peers, ResApproval), by); err != nil {
@@ -97,9 +98,9 @@ func peerOf(peers map[string]model.Resource, name string) model.Resource {
 }
 
 // putSeed puts the app's own tables ([z0.WithSeed]) in force, those of the resources keep says (all, when nil).
-func (j *Judge) putSeed(ctx context.Context, tx model.Tx, peers map[string]model.Resource, keep func(string) bool, by model.Stamp) error {
+func (j *Judge) putSeed(ctx context.Context, tx model.Tx, peers map[string]model.Resource, keep func(string) bool, by model.Stamp, reason string) error {
 	for _, doc := range j.seed {
-		if err := j.putTables(ctx, tx, peers, doc, keep, by); err != nil {
+		if err := j.putTables(ctx, tx, peers, doc, keep, by, reason); err != nil {
 			return err
 		}
 	}
@@ -186,12 +187,12 @@ func CheckSeeds(docs [][]byte) error {
 	return nil
 }
 
-// seedReason is the reason of every version the start puts in force.
+// seedReason is the reason of a version the start puts in force with no declaration; with one it is the start of the reason that names it.
 const seedReason = "put in force by the start"
 
-// putTables puts the tables of doc (the form of seeds/decisions.json) in force as new versions, those of the resources keep says (all, when
-// nil).
-func (j *Judge) putTables(ctx context.Context, tx model.Tx, peers map[string]model.Resource, doc []byte, keep func(string) bool, by model.Stamp) error {
+// putTables puts the tables of doc (the form of seeds/decisions.json) in force as new versions with the reason given, those of the resources
+// keep says (all, when nil).
+func (j *Judge) putTables(ctx context.Context, tx model.Tx, peers map[string]model.Resource, doc []byte, keep func(string) bool, by model.Stamp, reason string) error {
 	tables, err := parseSeed(doc)
 	if err != nil {
 		return err
@@ -208,7 +209,7 @@ func (j *Judge) putTables(ctx context.Context, tx model.Tx, peers map[string]mod
 		if _, err := CheckDecisionTable(j.cat, t.Resource, t.Table); err != nil {
 			return fmt.Errorf("policy: the seed table of %s: %w", t.Resource, err)
 		}
-		if err := putInForce(ctx, tx, peers, t, by); err != nil {
+		if err := putInForce(ctx, tx, peers, t, by, reason); err != nil {
 			return fmt.Errorf("policy: the seed table of %s: %w", t.Resource, err)
 		}
 	}
@@ -218,7 +219,7 @@ func (j *Judge) putTables(ctx context.Context, tx model.Tx, peers map[string]mod
 // putInForce adds the table of t as the version in force of the permission table of its resource, retiring the one before; the decision is
 // made, with t's name (with a random tail when a live decision holds it), when the resource has none. Each write emits its event, as the
 // same write through the API would.
-func putInForce(ctx context.Context, tx model.Tx, peers map[string]model.Resource, t seedTable, by model.Stamp) error {
+func putInForce(ctx context.Context, tx model.Tx, peers map[string]model.Resource, t seedTable, by model.Stamp, reason string) error {
 	name, resource := t.Name, t.Resource
 	eq := func(field, v string) model.Query {
 		return model.Query{Filters: []model.Where{{Field: field, Type: model.String, Cmp: model.Eq, Value: v}}, SortField: "created_at", SortType: model.Time, Limit: 1}
@@ -272,7 +273,7 @@ func putInForce(ctx context.Context, tx model.Tx, peers map[string]model.Resourc
 	if err := wirejson.Unmarshal(t.Table, &doc); err != nil {
 		return err
 	}
-	v := model.StampCreate(model.Record{"table": doc, "reason": seedReason, "status": StatusActive, "decision_id": Str(d, "id")}, by)
+	v := model.StampCreate(model.Record{"table": doc, "reason": reason, "status": StatusActive, "decision_id": Str(d, "id")}, by)
 	if err := write(ResVersion, model.OpCreate, "", nil, v); err != nil {
 		return err
 	}

@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/postgres"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -372,5 +374,155 @@ func TestAHandOverLeavesTheSeedAndAPITables(t *testing.T) {
 	}
 	if n := countOf(t, u, `SELECT count(*) FROM decision_versions v JOIN decisions d ON d.id = v.decision_id WHERE d.resource = 'alpha'`); n != 2 {
 		t.Errorf("versions of alpha: %d, want the seed's and ann's", n)
+	}
+}
+
+// ownerAs runs fn as the person who in a.
+func ownerAs(t *testing.T, a *App, who string, fn func(Tx) error) error {
+	t.Helper()
+	return Do(a.Context(t.Context()), As(Principal{Actor: who, Kind: KindPerson}), fn)
+}
+
+// D8 (core): at the hand-over the old owner's management writes end: ann made a draft before; after bob is declared she can no longer create
+// a version, activate her draft, or create a decision or a flow, and bob can.
+func TestAnOldOwnerLosesManagementAtTheHandOver(t *testing.T) {
+	t.Parallel()
+	u := initDB(t)
+	a := mustStart(t, u, "ann")
+	alpha := oneText(t, u, `SELECT id::text FROM decisions WHERE resource = 'alpha'`)
+	var draft string
+	if err := ownerAs(t, a, "ann", func(tx Tx) error {
+		v, err := tx.Create("decision_version", map[string]any{"decision_id": alpha, "table": tableOf("[" + allowRow + "]")})
+		draft, _ = v["id"].(string)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a.Close()
+	a = mustStart(t, u, "bob")
+	for name, fn := range map[string]func(Tx) error{
+		"create a version": func(tx Tx) error {
+			_, err := tx.Create("decision_version", map[string]any{"decision_id": alpha, "table": tableOf("[" + allowRow + "]")})
+			return err
+		},
+		"activate her draft": func(tx Tx) error { _, err := tx.Action("decision_version", draft, "activate", nil); return err },
+		"create a decision":  func(tx Tx) error { _, err := tx.Create("decision", map[string]any{"name": "ann-made"}); return err },
+		"create a flow":      func(tx Tx) error { _, err := tx.Create("flow", map[string]any{"name": "ann-flow"}); return err },
+	} {
+		// her own draft is one she may no longer read, so it is a record that is not there for her: the same answer as a person is given
+		if err := ownerAs(t, a, "ann", fn); !errors.Is(err, ErrForbidden) && !(name == "activate her draft" && errors.Is(err, ErrNotFound)) {
+			t.Errorf("ann after the hand-over, %s: %v, want ErrForbidden", name, err)
+		}
+	}
+	if err := ownerAs(t, a, "bob", func(tx Tx) error {
+		_, err := tx.Create("decision_version", map[string]any{"decision_id": alpha, "table": tableOf("[" + allowRow + "]")})
+		return err
+	}); err != nil {
+		t.Errorf("bob's create of a version: %v", err)
+	}
+}
+
+// Roles test 5: a start of the old set (an old replica) writes nothing and warns; bob, still the owner, hands back through the API: a new
+// table of decision that names ann, activated by bob, after which ann creates a decision and bob does not.
+func TestAnOldReplicaChangesNothingAndTheOwnerHandsBack(t *testing.T) {
+	t.Parallel()
+	u := initDB(t)
+	mustStart(t, u, "ann").Close()
+	a := mustStart(t, u, "bob")
+	if _, errs, err := ownerStart(t, u, "ann", allowAllSeed(initSchemas)...); err != nil || !strings.Contains(errs, "not the last") {
+		t.Fatalf("old replica: %v %q", err, errs)
+	}
+	if b, n := namesOf(t, u, "bob"), namesOf(t, u, "ann"); b != 8 || n != 0 {
+		t.Fatalf("after the old replica: %d tables name bob, %d name ann", b, n)
+	}
+	rule := oneText(t, u, `SELECT id::text FROM decisions WHERE resource = 'decision'`)
+	back := tableOf(`[{"key":"owners","when":{"field":"$actor.id","in":["ann"]},"then":{"effect":"allow"}}]`)
+	var handed string
+	if err := ownerAs(t, a, "bob", func(tx Tx) error {
+		v, err := tx.Create("decision_version", map[string]any{"decision_id": rule, "table": back})
+		handed, _ = v["id"].(string)
+		return err
+	}); err != nil {
+		t.Fatalf("bob writes the table that hands back: %v", err)
+	}
+	if err := ownerAs(t, a, "bob", func(tx Tx) error { _, err := tx.Action("decision_version", handed, "activate", nil); return err }); err != nil {
+		t.Fatalf("bob activates it: %v", err)
+	}
+	create := func(name string) func(Tx) error {
+		return func(tx Tx) error { _, err := tx.Create("decision", map[string]any{"name": name}); return err }
+	}
+	if err := ownerAs(t, a, "ann", create("by-ann")); err != nil {
+		t.Errorf("ann after the hand-back: %v", err)
+	}
+	if err := ownerAs(t, a, "bob", create("by-bob")); !errors.Is(err, ErrForbidden) {
+		t.Errorf("bob after the hand-back: %v, want ErrForbidden", err)
+	}
+}
+
+// F3: the declaration is the first committed step of a start. A start refused after it (here a WithStart error) keeps the row and the
+// hand-over; the redeploy of the same set then writes nothing.
+func TestARefusedStartAfterTheDeclarationKeepsIt(t *testing.T) {
+	t.Parallel()
+	u := initDB(t)
+	mustStart(t, u, "ann").Close()
+	refuse := WithStart(func(context.Context) error { return errors.New("the start is refused") })
+	if _, _, err := ownerStart(t, u, "bob", append(allowAllSeed(initSchemas), refuse)...); err == nil {
+		t.Fatal("the start went on")
+	}
+	if n := countOf(t, u, `SELECT count(*) FROM z0_owner`); n != 2 {
+		t.Errorf("owner rows after the refused start: %d, want ann's and bob's", n)
+	}
+	if n := namesOf(t, u, "bob"); n != 8 {
+		t.Errorf("tables naming bob: %d, want 8", n)
+	}
+	before := countOf(t, u, `SELECT count(*) FROM decision_versions`)
+	mustStart(t, u, "bob").Close()
+	if n := countOf(t, u, `SELECT count(*) FROM decision_versions`); n != before {
+		t.Errorf("the redeploy wrote %d versions", n-before)
+	}
+}
+
+// F4: Z0_OWNER on an app that wires no decision tables is a refusal (exit 2), never ignored in silence.
+func TestOwnerWithoutDecisionTablesRefusesTheStart(t *testing.T) {
+	t.Parallel()
+	_, _, err := ownerStart(t, initDB(t), "ann")
+	if err == nil || exitCode(err) != 2 || !strings.Contains(err.Error(), "Z0_OWNER") {
+		t.Errorf("the start: %v (exit %d), want exit 2 naming Z0_OWNER", err, exitCode(err))
+	}
+}
+
+// F5: the order of the declarations is the database's clock, not the process's: two rows written in turn, the second newer, whatever their ids
+// (the first has the larger id, which broke a tie of at), so the first is not the last when it is declared again.
+func TestTheNewestDeclarationIsOrderedByTheDatabaseClock(t *testing.T) {
+	t.Parallel()
+	u := initDB(t)
+	a := mustStart(t, u, "") // no owner: the table exists and holds no row
+	st := a.store.(*postgres.Store)
+	declare := func(id, key string) (last bool) {
+		t.Helper()
+		if err := st.Do(t.Context(), func(tx model.Tx) (err error) {
+			_, last, err = tx.DeclareOwners(model.OwnerRow{ID: id, Owners: `["x"]`, OwnersKey: key})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return last
+	}
+	first, second := "ffffffff-ffff-4fff-8fff-ffffffffffff", "00000000-0000-4000-8000-000000000000"
+	if !declare(first, "k1") || !declare(second, "k2") {
+		t.Fatal("a row that was written is the last one when it is written")
+	}
+	if declare(first, "k1") {
+		t.Error("the first set, declared again after the second, is the last one: the order is not the clock of the database")
+	}
+}
+
+// F6: the reason of each version a declaration puts in force names the declaration, its owners_key and its request id.
+func TestTheSeedVersionNamesItsDeclaration(t *testing.T) {
+	t.Parallel()
+	u := initDB(t)
+	mustStart(t, u, "ann").Close()
+	if n := countOf(t, u, `SELECT count(*) FROM decision_versions v, z0_owner o WHERE position(o.owners_key in v.reason) > 0 AND position(o.request_id in v.reason) > 0`); n != 9 {
+		t.Errorf("versions whose reason names the declaration: %d, want 9", n)
 	}
 }
