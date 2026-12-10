@@ -484,8 +484,18 @@ func TestCloseWaitsForEveryHandlerInFlight(t *testing.T) {
 	}
 }
 
-// th is a Handler of a test: name, function, and the resources it is for.
+// th is a Handler of a test: name, function, and the resources it is for. A handler for every resource does not see the events of the
+// start's seeds (the decision tables put in force, 18.2b): the test counts its own events.
 func th(name string, f func(context.Context, http.Handler, Event) error, resources ...string) Handler {
+	if f != nil && len(resources) == 0 {
+		inner := f
+		f = func(ctx context.Context, api http.Handler, e Event) error {
+			if strings.HasPrefix(e.Resource, "decision") {
+				return nil
+			}
+			return inner(ctx, api, e)
+		}
+	}
 	return Handler{Name: name, Func: f, Resources: resources}
 }
 

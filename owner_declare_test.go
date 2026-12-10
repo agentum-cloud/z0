@@ -109,6 +109,23 @@ func TestAnActorIdOwnerWithoutIdentity(t *testing.T) {
 	}
 }
 
+// The developer's seed wins over core's default (RULINGS 18.2b phase 1b): a WithSeed that opens the flow table keeps it after the
+// declaration; core puts in force the seven it was not given a table for.
+func TestAnAppSeedOfACoreResourceWinsOverCore(t *testing.T) {
+	t.Parallel()
+	u := initDB(t)
+	for range 2 { // the first boot, and a hand-over to the same owner and another: the app's table stays
+		mustStart(t, u, "ann", withOpenFlowRules("flow")).Close()
+		mustStart(t, u, "ann,bob", withOpenFlowRules("flow")).Close()
+	}
+	if n := countOf(t, u, `SELECT count(*) FROM decision_versions v JOIN decisions d ON d.id = v.decision_id WHERE d.resource = 'flow' AND v.status = 'active' AND v."table"::text LIKE '%"ann"%'`); n != 0 {
+		t.Errorf("active flow tables naming the owners: %d, want 0 (the app's allow-all stays)", n)
+	}
+	if n := countOf(t, u, `SELECT count(*) FROM decision_versions v JOIN decisions d ON d.id = v.decision_id WHERE d.resource = 'flow' AND v.status = 'active'`); n != 1 {
+		t.Errorf("active flow tables: %d, want the app's one", n)
+	}
+}
+
 // The seeds emit their outbox events (18.22): a handler on decision_version gets the versions the first boot put in force.
 func TestASeedEmitsItsOutboxEvent(t *testing.T) {
 	t.Parallel()

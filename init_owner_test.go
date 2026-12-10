@@ -120,7 +120,7 @@ func TestInitTheSameOwnerTwiceWritesNothing(t *testing.T) {
 }
 
 // 18.2b (D8): an init after a table of the three is in force is a hand-over, as a start with a new set is: core's tables name the owner,
-// that of decision_approval included.
+// except the one the app's own table rules (here decision_approval: the developer's table wins).
 func TestInitAfterATableIsInForceHandsOver(t *testing.T) {
 	t.Parallel()
 	u := initDB(t)
@@ -135,8 +135,8 @@ func TestInitAfterATableIsInForceHandsOver(t *testing.T) {
 	if code := run(context.Background(), []string{"init", "--owner", "ann"}, envOf("DATABASE_URL", u), nil, &o, &e, initSchemas, seed); code != 0 || !strings.Contains(o.String(), "ann declared") {
 		t.Fatalf("init: %d %q %q", code, o.String(), e.String())
 	}
-	if n := namesOf(t, u, "ann"); n != 8 {
-		t.Errorf("tables naming ann: %d, want core's eight", n)
+	if n := namesOf(t, u, "ann"); n != 7 { // turned (18.2b phase 1c): the developer's table of decision_approval wins over core's, so seven name ann
+		t.Errorf("tables naming ann: %d, want core's seven (the app's table of decision_approval stays)", n)
 	}
 }
 

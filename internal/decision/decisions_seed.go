@@ -47,7 +47,8 @@ func OwnerSet(ids []string) []string {
 // resources as the engine serves them (their outbox handlers get an event for each write of the seed). An empty set declares nothing: on a
 // store that never had a decision the app's own tables ([z0.WithSeed]) go in force, with a warning. A set is written once: a set already
 // declared writes nothing (no version, no event) and last says whether it is still the newest. A new set acts, in this order: its row, the
-// app's own tables when no decision ever was, core's tables for the owners, and the retire of every live approval (D4), whose confirmers
+// app's own tables when no decision ever was, core's tables for the owners (those of a resource the app's tables do not rule: the
+// developer's table wins), and the retire of every live approval (D4), whose confirmers
 // were judged by the table it replaces. Any error rolls the row back with the rest, so a refused set is not burnt.
 func (j *Judge) Declare(ctx context.Context, tx model.Tx, owners []string, peers map[string]model.Resource) (inserted, last bool, err error) {
 	ever, err := tx.List(ResDecision, model.Query{IncludeDeleted: true, SortField: "created_at", SortType: model.Time, Limit: 1})
@@ -76,7 +77,7 @@ func (j *Judge) Declare(ctx context.Context, tx model.Tx, owners []string, peers
 			return false, false, err
 		}
 	}
-	if err := j.putTables(ctx, tx, peers, bytes.ReplaceAll(seedTables, []byte(`["@owners"]`), list), by); err != nil {
+	if err := j.putTables(ctx, tx, peers, bytes.ReplaceAll(seedTables, []byte(`["@owners"]`), list), j.seeded(), by); err != nil {
 		return false, false, err
 	}
 	if err := retireApprovals(ctx, tx, peerOf(peers, ResApproval), by); err != nil {
@@ -96,11 +97,24 @@ func peerOf(peers map[string]model.Resource, name string) model.Resource {
 // putSeed puts the app's own tables ([z0.WithSeed]) in force.
 func (j *Judge) putSeed(ctx context.Context, tx model.Tx, peers map[string]model.Resource, by model.Stamp) error {
 	for _, doc := range j.seed {
-		if err := j.putTables(ctx, tx, peers, doc, by); err != nil {
+		if err := j.putTables(ctx, tx, peers, doc, nil, by); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// seeded is the resources the app's own tables ([z0.WithSeed]) rule: the developer's table wins over core's default for the same resource.
+// A document that does not parse names none; the start says so.
+func (j *Judge) seeded() map[string]bool {
+	out := map[string]bool{}
+	for _, doc := range j.seed {
+		tables, _ := parseSeed(doc)
+		for _, t := range tables {
+			out[t.Resource] = true
+		}
+	}
+	return out
 }
 
 // retireApprovals deletes every live approval, each with its event: an approval given under the owners before a declaration never counts
@@ -173,8 +187,8 @@ func CheckSeeds(docs [][]byte) error {
 // seedReason is the reason of every version the start puts in force.
 const seedReason = "put in force by the start"
 
-// putTables puts the tables of doc (the form of seeds/decisions.json) in force as new versions.
-func (j *Judge) putTables(ctx context.Context, tx model.Tx, peers map[string]model.Resource, doc []byte, by model.Stamp) error {
+// putTables puts the tables of doc (the form of seeds/decisions.json) in force as new versions, except those of the resources in skip.
+func (j *Judge) putTables(ctx context.Context, tx model.Tx, peers map[string]model.Resource, doc []byte, skip map[string]bool, by model.Stamp) error {
 	tables, err := parseSeed(doc)
 	if err != nil {
 		return err
@@ -185,6 +199,9 @@ func (j *Judge) putTables(ctx context.Context, tx model.Tx, peers map[string]mod
 			return fmt.Errorf("policy: the seed tables: each has a name and a resource of its own, not name %q resource %q", t.Name, t.Resource)
 		}
 		seen[t.Resource] = true
+		if skip[t.Resource] {
+			continue
+		}
 		if _, err := CheckDecisionTable(j.cat, t.Resource, t.Table); err != nil {
 			return fmt.Errorf("policy: the seed table of %s: %w", t.Resource, err)
 		}

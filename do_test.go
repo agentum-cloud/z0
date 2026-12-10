@@ -116,8 +116,12 @@ func doApp(t *testing.T, opts ...Option) (*App, *pgxpool.Pool) {
 
 func rowsIn(t *testing.T, pool *pgxpool.Pool, table string) int {
 	t.Helper()
+	q := `SELECT count(*) FROM ` + table
+	if table == "z0_outbox" { // the test's own events: not the seeds' (the decision tables the start puts in force)
+		q += ` WHERE resource NOT LIKE 'decision%'`
+	}
 	var n int
-	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM `+table).Scan(&n); err != nil {
+	if err := pool.QueryRow(t.Context(), q).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	return n
