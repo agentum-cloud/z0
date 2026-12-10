@@ -64,6 +64,9 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
   `precondition_failed`. The step is `failed` with that code, a later `when` reads it, and the run goes on. Any other refusal is an incident.
 - A save is checked at once; a fault comes back with the JSON Pointer of the member (`/definition/steps/1/wait/until`). A definition never holds
   a secret.
+- An `operationId` that is none lists the ones a step may call that are close to it.
+- The schema of a definition is the entry `z0_flow_definition` of `components/schemas` in `/openapi.json` and the full `/catalogue.json`;
+  its conditions refer to `z0_condition`. The `definition` field links it.
 
 ## A run
 
