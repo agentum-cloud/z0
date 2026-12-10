@@ -175,5 +175,14 @@ var idShape = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 // is an id only, so the name of a parent never has it: the two spaces do not overlap.
 func IDShaped(s string) bool { return idShape.MatchString(s) }
 
+// NameNotID refuses a new name of rec that has the shape of an id: a parent (a decision, a flow) is named by its name or by its id, so no
+// name is shaped like one.
+func NameNotID(req model.Request, rec map[string]any) error {
+	if n, _ := rec["name"].(string); IDShaped(n) && (req.Old == nil || req.Old["name"] != rec["name"]) {
+		return model.FieldError{Field: "/name", Code: "bad_name", Detail: "a name is never shaped like an id (a UUID)"}
+	}
+	return nil
+}
+
 // Str is the string at k of m, "" when it is none.
 func Str(m map[string]any, k string) string { s, _ := m[k].(string); return s }

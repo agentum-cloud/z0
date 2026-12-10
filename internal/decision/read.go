@@ -23,6 +23,9 @@ const (
 	FaultUnknownName   = "unknown_name"
 	FaultKind          = "kind_mismatch"
 	FaultTooManyFaults = "too_many_faults"
+
+	FaultFlowRefMisplaced = "flow_ref_misplaced" // {"flow": name} off the places a table may name a flow
+	FaultUnknownFlow      = "unknown_flow"       // a flow no live flow the caller may read is named so
 )
 
 // faults are the faults of one table, each at its JSON Pointer: at most condition.MaxFaults, then one that says so, and nothing further.
