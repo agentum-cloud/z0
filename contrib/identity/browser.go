@@ -72,13 +72,13 @@ func (m *Module) browser(r *http.Request) (bs bsession, ok bool, err error) {
 // newBrowser makes the id of the session of a login. write inserts its row in tx and ends the old session of the request, if any, in the
 // same transaction (a new id at every login: a session id planted before the login is no use after it); set gives the browser the cookie,
 // after the commit.
-func (m *Module) newBrowser(r *http.Request) (write func(tx pgx.Tx, actor string, amr []string) error, set func(http.ResponseWriter)) {
+func (m *Module) newBrowser(r *http.Request) (write func(ctx context.Context, tx pgx.Tx, actor string, amr []string) error, set func(http.ResponseWriter)) {
 	ctx := r.Context()
 	tok, d := newToken(prefixBrowser)
 	fam := newUUID()
 	abs := m.prov.browserAbsolute.Get(ctx)
 	old, _ := r.Cookie(cookieSession)
-	write = func(tx pgx.Tx, actor string, amr []string) error {
+	write = func(ctx context.Context, tx pgx.Tx, actor string, amr []string) error { // ctx is the caller's: a Do's context asks the rows in the Do's transaction
 		if e := m.askSession(ctx, tx, personAsk(actor, amr)); e != nil { // the rows of session, in the transaction that issues the session
 			return e
 		}
@@ -109,7 +109,7 @@ func (m *Module) startBrowser(w http.ResponseWriter, r *http.Request, actor, amr
 		if challenge, e = m.pendingStep(r.Context(), tx, actor, []string{amr}); e != nil || challenge != "" {
 			return e
 		}
-		if e = write(tx, actor, []string{amr}); errors.Is(e, errSessionRefused) {
+		if e = write(r.Context(), tx, actor, []string{amr}); errors.Is(e, errSessionRefused) {
 			enrol, e = m.enrolStep(r.Context(), tx, actor, []string{amr}, e)
 		}
 		return e

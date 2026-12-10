@@ -47,8 +47,9 @@ func MayCreate(ctx context.Context, allowed func(context.Context, model.Request)
 	if req.Op != model.OpCreate {
 		return nil
 	}
-	// the whole of who asks (the agent too: a row on $actor.via reads it) and the instant: what an app without WithAuth gives the question
-	err := allowed(ctx, model.Request{Resource: req.Resource, Op: model.OpCreate, New: rec, Actor: req.Actor, Kind: req.Kind, Via: req.Via, At: req.At})
+	// the whole of who asks (the agent too: a row on $actor.via reads it; a handler's mark: a row on $request.handler reads it) and the instant
+	err := allowed(ctx, model.Request{Resource: req.Resource, Op: model.OpCreate, New: rec, Actor: req.Actor, Kind: req.Kind, Via: req.Via, At: req.At,
+		Handler: req.Handler})
 	if errors.Is(err, model.ErrForbidden) {
 		return model.ErrAsRule
 	}

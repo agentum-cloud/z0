@@ -155,6 +155,8 @@ CREATE TABLE "oauth_grants" (
   "scopes" text NOT NULL,
   "audience" text NOT NULL,
   "consent_kind" text NOT NULL,
+  "consent_amr" text NULL,
+  "consent_auth_time" timestamptz NULL,
   "revoked_at" timestamptz NULL,
   PRIMARY KEY ("id")
 );

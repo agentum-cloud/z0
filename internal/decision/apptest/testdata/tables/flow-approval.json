@@ -106,8 +106,7 @@
           "then": {"effect": "allow"},
           "when": {"all": [
             {"field": "$request.action", "in": ["get", "list", "create", "update", "patch"]},
-            {"field": "$request.handler", "eq": "z0_flow"},
-            {"field": "$request.internal", "eq": true}
+            {"field": "$request.handler", "eq": "z0_flow"}
           ]}
         }
       ]
@@ -134,8 +133,7 @@
           "then": {"effect": "allow"},
           "when": {"all": [
             {"field": "$request.action", "in": ["get", "list", "create", "update", "patch"]},
-            {"field": "$request.handler", "eq": "z0_flow"},
-            {"field": "$request.internal", "eq": true}
+            {"field": "$request.handler", "eq": "z0_flow"}
           ]}
         }
       ]
@@ -162,8 +160,7 @@
           "then": {"effect": "allow"},
           "when": {"all": [
             {"field": "$request.action", "in": ["get", "list", "create", "update", "patch"]},
-            {"field": "$request.handler", "eq": "z0_flow"},
-            {"field": "$request.internal", "eq": true}
+            {"field": "$request.handler", "eq": "z0_flow"}
           ]}
         }
       ]

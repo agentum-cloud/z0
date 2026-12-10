@@ -336,7 +336,7 @@ func rowsInForce(t *testing.T, url, kekHex string, rows map[string]string) {
 	ctx := context.Background()
 	moduleRow := func(resource, actions string) string { // the module's one row of a table
 		return `{"name":"` + resource + `","resource":"` + resource + `","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[` +
-			`{"key":"module","when":{"all":[{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","in":[` + actions + `]}]},"then":{"effect":"allow"}}` + rows[resource] + `]}}`
+			`{"key":"module","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","in":[` + actions + `]}]},"then":{"effect":"allow"}}` + rows[resource] + `]}}`
 	}
 	tables := []byte(`[` + moduleRow("oauth_grant", `"delete"`) + `,` + moduleRow("oauth_client", `"delete"`) + `,` + moduleRow("signing_key", `"create","rotate","retire","rewrap"`) + `,` + moduleRow("api_key", `"delete"`) + `,` + moduleRow("user", `"get"`) + `]`)
 	pool, err := pgxpool.New(ctx, url)
@@ -396,6 +396,6 @@ func TestADeniedOperatorPatchSaysTheRowsMayBeTheCause(t *testing.T) {
 // factor of the reset of a second factor: the command writes a user as the module's handler), the operator's (the principal of the command line:
 // a person named cli) create and patch of a client.
 var operatorRows = map[string]string{
-	"user":         `,{"key":"identity-writes-user","when":{"all":[{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","in":["create","proof","change","factor"]}]},"then":{"effect":"allow"}}`,
+	"user":         `,{"key":"identity-writes-user","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","in":["create","proof","change","factor"]}]},"then":{"effect":"allow"}}`,
 	"oauth_client": `,{"key":"operator-writes-clients","when":{"all":[{"field":"$request.action","in":["create","patch"]},{"field":"$request.kind","eq":"person"},{"field":"$actor.id","eq":"cli"}]},"then":{"effect":"allow"}}`,
 }

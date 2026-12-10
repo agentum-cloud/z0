@@ -24,9 +24,9 @@ Like every resource they are **closed** until a permission table opens them. The
 ([policy.md](policy.md), "The first policy") open them: an owner reads, authors and activates flows and versions, starts a run by hand and reads
 runs, steps and waits; nobody writes a step or a wait, and **no row opens an action of a run**: who may `pause`, `resume`, `retry`, `terminate` or
 `compensate` a run is a row an app adds to the table of `flow_runs` ("Who may move a run" below). The same tables let
-the engine's own requests through (`$request.internal` with `$request.handler` `z0_flow`), which are its bookkeeping. An app that was started
-before these tables existed has the five closed until it writes them. A table of `flows` an app writes itself needs the row of the seed that lets the engine `patch` a flow (`engine-cursor`: `$request.internal`
-and `$request.handler` `z0_flow`): without it the engine cannot write the cursor of a date trigger (`flows.scanned_until`), and no date makes a run. A
+the engine's own requests through (`$request.handler` `z0_flow`), which are its bookkeeping. An app that was started
+before these tables existed has the five closed until it writes them. A table of `flows` an app writes itself needs the row of the seed that lets the engine `patch` a flow (`engine-cursor`: `$request.handler`
+`z0_flow`): without it the engine cannot write the cursor of a date trigger (`flows.scanned_until`), and no date makes a run. A
 schedule needs no such row: it keeps no cursor.
 
 **A flow holds nothing until a row names it.** What a flow may do is rows of the tables of the resources it touches, naming its id
@@ -77,7 +77,7 @@ value tells nothing); a record the starter cannot read answers as one that is no
 `flow_not_allowed` (an answer of its own: the starter may read it, the flow may not).
 When a write triggers a run, the engine first reads the record as the flow's account with the chain the run will have. That run does not exist yet, so
 the read has no token kind (`$request.token` is empty, and `$actor.direct` is false) and carries the claim `trigger_key`: a table that admits the flow's
-reads only on `$request.token eq run` refuses it, and the trigger then makes no run (one line in the log). A run copies the flow's `one_run_per_record` in the transaction that makes it, whatever the engine's request says. While it is set, a flow has one live run (`running`, `paused`, `incident`, `compensating`) for a record, and a second
+reads only on `$request.token eq run` refuses it, and the trigger then makes no run (one line in the log). A step's `call` is sent as the run, whose token is `run` (`$request.token eq run`), and is never `$actor.direct`. A run copies the flow's `one_run_per_record` in the transaction that makes it, whatever the engine's request says. While it is set, a flow has one live run (`running`, `paused`, `incident`, `compensating`) for a record, and a second
 trigger makes none. A run keeps the version it started with, though another is activated or its own is retired.
 
 Each call is one request with the key `Idempotency-Key` = run, step, try: an answer that is lost is sent again under the same key, so the

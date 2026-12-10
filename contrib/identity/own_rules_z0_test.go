@@ -64,7 +64,7 @@ func seedOf(tables ...string) []z0.Option {
 // moduleWritesUser is the row the app writes for the module's writes of a user (docs/identity.md "The rows the module needs"): the create (a
 // sign-up, CreateUser, AddUser) and the actions proof, change and factor. They are the module's alone (z0.Handler.Only): the row says yes to
 // the module's handler, and no other request reaches them whatever the rows say. The start refuses to run without it.
-const moduleWritesUser = `{"key":"identity-writes-user","when":{"all":[{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","in":["create","proof","change","factor"]}]},"then":{"effect":"allow"}}`
+const moduleWritesUser = `{"key":"identity-writes-user","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","in":["create","proof","change","factor"]}]},"then":{"effect":"allow"}}`
 
 // operatorWritesClients is the row the app writes for the operator (the principal of the command line: a person named cli): the create and patch
 // of a client. It is data on the kind and the actor; the Hook admits the operator-only values under the operator's key alone, whatever it says.
@@ -83,15 +83,15 @@ var (
 
 // moduleEndsGrants is the row the app writes for the module (docs/identity.md "The rows the module needs"): the operator's or the host's
 // revocation of a grant, no end user acting, is the module's own delete; a provider's start refuses to run without it.
-const moduleEndsGrants = `{"key":"module-ends-grants","when":{"all":[{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
+const moduleEndsGrants = `{"key":"module-ends-grants","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"},{"field":"$request.kind","eq":"unknown"}]},"then":{"effect":"allow"}}`
 
 // moduleEndsKeys is the row the app writes for the module's own delete of a key (a revoke of a key, a password reset, Prune of the keys that expired):
 // every app of the module needs one.
-const moduleEndsKeys = `{"key":"module-ends-keys","when":{"all":[{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
+const moduleEndsKeys = `{"key":"module-ends-keys","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
 
 // moduleDeletesClients is the row the app writes for the module's own delete of a registered client (a registration that makes room, Prune): the
 // start of a provider's app refuses to run without one.
-const moduleDeletesClients = `{"key":"module-deletes-clients","when":{"all":[{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
+const moduleDeletesClients = `{"key":"module-deletes-clients","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
 
 // ownSeed seeds the tables of the module's user and api_key, and extra: the seed of an app whose module is no provider (it has no oauth_grant).
 // An extra table of oauth_grant makes the app a provider's: the module's rows of the signing keys and of the clients are added when extra has no
@@ -115,7 +115,7 @@ func tabled(entries []string, res string) bool {
 // moduleSigns is the row the app writes for the module's own writes of the signing keys (docs/identity.md "The rows the module needs"): the add
 // of the next key, the rotate and the retire the rotate queues; actions are the quoted names the row admits it to.
 func moduleSigns(actions string) string {
-	return `{"key":"module-signs","when":{"all":[{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","in":[` + actions + `]}]},"then":{"effect":"allow"}}`
+	return `{"key":"module-signs","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","in":[` + actions + `]}]},"then":{"effect":"allow"}}`
 }
 
 // moduleKeys is moduleSigns for all three.

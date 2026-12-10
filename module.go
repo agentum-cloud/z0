@@ -17,8 +17,11 @@ import (
 )
 
 // handlerMark is what a registered [Handler] is: its Name, which is $request.handler of its writes, and the writes it needs rows for. It
-// holds the Handler as given, with no mark of its own.
-type handlerMark struct{ Handler }
+// holds the Handler as given, with no mark of its own, and whether z0's own code registered it (core or a contrib module: internal/model.Reserved).
+type handlerMark struct {
+	Handler
+	ours bool
+}
 
 // A Need is one kind of write a handler makes as itself: the start of the app refuses to run unless the table in force of Resource has a row
 // that admits Op for $request.handler = the handler's Name (Experimental). Op is a write operation or the name of an action of the resource.
@@ -36,14 +39,14 @@ func AsHandler(h Handler) Authority {
 		if a == nil || h.mark == nil || a.marks[h.mark.Name] != h.mark {
 			return nil, false
 		}
-		ctx = model.WithActor(ctx, model.Actor{})
-		return model.WithHandlerDo(model.WithInternal(ctx, h.mark.Name), h.mark.Name), true
+		return model.WithActor(ctx, model.Actor{Handler: h.mark.Name}), true
 	}}
 }
 
 // AsHandlerFor is the authority of the handler h acting for the person p (Experimental): its writes carry the handler's mark, as
-// [AsHandler]'s do ($request.handler is h's Name, its Hook's writes keep it), and p's Actor, Via, Kind, Scopes and token, as [As]'s do, so
-// a row on the kind sees p's kind and never a higher one. Where a request principal exists the handler passes it (PrincipalFrom of the
+// [AsHandler]'s do ($request.handler is h's Name, its Hook's writes keep it), and p's Actor, Via, Kind, Scopes and other claims, as [As]'s do, so
+// a row on the kind sees p's kind and never a higher one. As [As] does, it drops the claims token_kind, auth_time and amr of p: the mark
+// of the handler is the guarantee a row tests, never a login. Where a request principal exists the handler passes it (PrincipalFrom of the
 // request's context), never one it builds. The start check of the Needs asks as the zero actor, so a row a Need relies on tests
 // $request.handler, never the kind. A Handler the app did not register, or a Principal [As] refuses, cannot act.
 func AsHandlerFor(h Handler, p Principal) Authority {
@@ -52,7 +55,7 @@ func AsHandlerFor(h Handler, p Principal) Authority {
 		if !ok {
 			return nil, false
 		}
-		return asPrincipal(ctx, p)
+		return asPrincipal(ctx, withoutLogin(p))
 	}}
 }
 

@@ -59,16 +59,13 @@ type Request struct {
 	Via string
 	// Kind is the kind of the principal that makes the request (Actor.Kind): unknown when there is none.
 	Kind Kind
-	// Internal is true only for a request the core builds for a call made through the api handed to a handler (WithHandler), the engine's
-	// own bookkeeping, and Handler is then the Name of that handler (a /batch or an MCP call made through that api is marked too); it is also true
-	// for a write a module makes as itself (z0.Do with z0.AsHandler of the handle z0.WithHandler returned), and Handler is then the module's name.
-	// It is never set for a request that reaches the app from the network, for a hook's Writer (its Outer carries it) or for Allowed, and
-	// nothing a caller supplies sets either.
-	// Handler is "" exactly when Internal is false.
-	Internal bool
-	Handler  string
-	step     bool   // set by MarkStep, read by IsStep
-	plainOf  string // set by PlainAsk, read by PlainOf
+	// Handler is the Name of the handler that makes the request: for a call made through the api handed to a handler (WithHandler; a /batch or
+	// an MCP call made through that api too), the engine's own bookkeeping, and for a write a module makes as itself (z0.Do with z0.AsHandler
+	// of the handle z0.WithHandler returned). It is "" for a request that reaches the app from the network, for a hook's Writer (its Outer
+	// carries it) and for Allowed, and nothing a caller supplies sets it.
+	Handler string
+	step    bool   // set by MarkStep, read by IsStep
+	plainOf string // set by PlainAsk, read by PlainOf
 }
 
 // PlainAsk is req as the plain ask of its action: the edits the write makes besides the action, asked as a patch with no action. PlainOf

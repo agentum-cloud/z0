@@ -136,7 +136,22 @@ func checkVersionTable(cat App, parent, rec map[string]any) (DecisionTable, erro
 	if err != nil {
 		return DecisionTable{}, err
 	}
-	return CheckDecisionTable(cat, Str(parent, "resource"), raw)
+	return saved(CheckDecisionTable(cat, Str(parent, "resource"), raw))
+}
+
+// saved is what a save of a version adds to [CheckDecisionTable] (t and err): a $request.handler value no handler registers is refused, as
+// an unknown scope is. A version already in force that names one is only warned at start: a handler that left the code closes nothing.
+func saved(t DecisionTable, err error) (DecisionTable, error) {
+	if err != nil {
+		return t, err
+	}
+	var f faults
+	for _, w := range t.Warnings {
+		if w.Code == WarnHandlerUnknown {
+			f.add(w.Pointer, FaultUnknownName, "%s", w.Detail)
+		}
+	}
+	return t, f.err()
 }
 
 // approvalHook compares record_version with the version of the record approved, in the transaction of the approval: an approval of

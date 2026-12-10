@@ -26,12 +26,6 @@ import (
 	"github.com/agentum-cloud/z0/internal/engine"
 )
 
-// stampOf is the time and the principal that a write of req is stamped with.
-func stampOf(req *http.Request) model.Stamp {
-	a := model.ActorFrom(req.Context())
-	return model.Stamp{At: model.AtFrom(req.Context()), By: a.ID, Kind: a.Kind, Via: a.Via}
-}
-
 // maxBody is the largest request body: a Text of its MaxText characters takes 4 bytes each in UTF-8 (4 MiB), and the rest of the
 // record 64 KiB.
 // ponytail: one limit for every resource; a limit per resource when a service with no Text must stop a body of 1 MiB.
@@ -323,7 +317,7 @@ func (h resourceHandler) run(op operation) http.HandlerFunc {
 		if op.Version { // another version under a used key is another request
 			payload, shown = []any{cond, payload}, []any{cond, shown}
 		}
-		by := stampOf(req)
+		by := model.StampOf(req.Context())
 		if _, digest := h.r.DigestField(); digest && (op.Op == model.OpCreate || op.Name == model.ActivateMove) { // the one row that may show the value of a Digest field, once
 			req = req.WithContext(model.WithHolder(req.Context(), new(model.Holder)))
 		}
@@ -389,7 +383,7 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, op oper
 	if !ok {
 		return
 	}
-	st := stampOf(req) // the instant of the request: a rerun after 40001 has the same window and the same At
+	st := model.StampOf(req.Context()) // the instant of the request: a rerun after 40001 has the same window and the same At
 	since := st.At.Add(-KeyTTL)
 	owner := keyOwner(model.InternalFrom(req.Context()), st.By, st.Via)
 	fp := fingerprint(req, shown)

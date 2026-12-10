@@ -15,9 +15,9 @@ import (
 	"time"
 )
 
-// writeBack patches the record of e through api as actor, with the event's id as the Idempotency-Key, and returns the status.
-func writeBack(ctx context.Context, api http.Handler, actor string, e Event, body string) int {
-	req := httptest.NewRequestWithContext(WithActor(ctx, actor), "PATCH", "/orders/"+e.RecordID, strings.NewReader(body))
+// writeBack patches the record of e through api, with the event's id as the Idempotency-Key, and returns the status.
+func writeBack(ctx context.Context, api http.Handler, e Event, body string) int {
+	req := httptest.NewRequestWithContext(ctx, "PATCH", "/orders/"+e.RecordID, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("If-Match", `"1"`)
 	req.Header.Set("Idempotency-Key", e.ID)
@@ -68,10 +68,10 @@ func TestAHandlerNamingNoResourceIsRefused(t *testing.T) {
 	}
 }
 
-// The handler writes back through api as an actor it picks, with the event's id as the key: a redelivery makes no second write, the
-// record ends at version 2, the event of the write-back names that actor, and the middleware of the app, which is for requests from
+// The handler writes back through api, with the event's id as the key: a redelivery makes no second write, the record ends at version 2,
+// the event of the write-back names no actor (the handler's own write, D234), and the middleware of the app, which is for requests from
 // outside, does not run for it.
-func TestAHandlerWritesBackOnceThroughTheAPI(t *testing.T) {
+func TestAHandlerWritesBackOnceThroughTheAPIAsItsOwnWrite(t *testing.T) {
 	var (
 		mu     sync.Mutex
 		events []Event
@@ -81,11 +81,11 @@ func TestAHandlerWritesBackOnceThroughTheAPI(t *testing.T) {
 		mu.Lock()
 		events = append(events, e)
 		mu.Unlock()
-		if e.Actor == "bot" || e.Op != OpCreate { // skip its own writes: it would answer them for ever
+		if e.Op != OpCreate { // skip its own writes: it would answer them for ever
 			return nil
 		}
 		for range 2 { // a redelivery
-			if c := writeBack(ctx, api, "bot", e, `{"number":"done"}`); c != 200 {
+			if c := writeBack(ctx, api, e, `{"number":"done"}`); c != 200 {
 				t.Errorf("write back: %d", c)
 			}
 		}
@@ -116,7 +116,7 @@ func TestAHandlerWritesBackOnceThroughTheAPI(t *testing.T) {
 		got = append(got, string(e.Op)+" "+e.Actor)
 	}
 	mu.Unlock()
-	if strings.Join(got, ",") != "create ,patch bot" {
+	if strings.Join(got, ",") != "create ,patch " {
 		t.Fatalf("events %v", got)
 	}
 	c, b = send(t, "GET", ts.URL+"/orders/"+rec.ID, "", "")
@@ -134,14 +134,15 @@ type Ward struct{ Schema }
 
 func (Ward) Fields() []Field { return []Field{String("title").MaxLen(20)} }
 
-func TestAPolicyThatRefusesTheHandlersActorRefusesItsWriteBack(t *testing.T) {
+// The authority the handler gives its api (WithAuthority) is the actor the rows judge; WithActor on the context is not read (18.4a).
+func TestAPolicyThatRefusesTheAuthorityOfTheAPIRefusesItsWriteBack(t *testing.T) {
 	codes := make(chan [2]int, 4)
 	h := func(ctx context.Context, api http.Handler, e Event) error {
 		if e.Op != OpCreate {
 			return nil
 		}
 		req := func(actor string) int {
-			r := httptest.NewRequestWithContext(WithActor(ctx, actor), "PATCH", "/wards/"+e.RecordID, strings.NewReader(`{"title":"b"}`))
+			r := httptest.NewRequestWithContext(WithAuthority(ctx, As(Principal{Actor: actor})), "PATCH", "/wards/"+e.RecordID, strings.NewReader(`{"title":"b"}`))
 			r.Header.Set("Content-Type", "application/json")
 			r.Header.Set("If-Match", `"1"`)
 			w := httptest.NewRecorder()

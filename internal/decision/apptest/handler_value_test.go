@@ -23,7 +23,7 @@ func TestADenyRowOnTheHandlerLeavesAPersonAlone(t *testing.T) {
 	if refuses(decision.PlanOf(itemCatalogue(t), "item", []byte(doc)), person) {
 		t.Error("refuses: a deny row on the flow handler refuses a person outright")
 	}
-	flow := z0.Request{Resource: "item", Op: z0.OpCreate, Kind: z0.KindService, Internal: true, Handler: "flow"}
+	flow := z0.Request{Resource: "item", Op: z0.OpCreate, Kind: z0.KindService, Handler: "flow"}
 	if srcAllow(t, doc, flow, decision.Credential{}) {
 		t.Error("evaluator: the deny row on the flow handler lets the flow handler through")
 	}
@@ -39,10 +39,10 @@ func TestTheEvaluatorAndTheCompiledDecisionAgreeOnTheHandler(t *testing.T) {
 		return decision.Compile(cat, cat.Resources["item"], d), d
 	}
 	via := func(h string) z0.Request {
-		return z0.Request{Resource: "item", Op: z0.OpGet, Actor: "mona", Kind: z0.KindPerson, Internal: h != "", Handler: h}
+		return z0.Request{Resource: "item", Op: z0.OpGet, Actor: "mona", Kind: z0.KindPerson, Handler: h}
 	}
-	if q := via("flow"); !q.Internal {
-		t.Fatal("a request through a handler is Internal")
+	if q := via("flow"); q.Handler == "" {
+		t.Fatal("a request through a handler has no Handler")
 	}
 	base := TableJSON("", RowJSON("any", "allow", `{"field":"$request.action","in":["get"]}`))
 	baseC, _ := compiled(base)

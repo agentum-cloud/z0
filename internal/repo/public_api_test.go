@@ -30,7 +30,8 @@ func TestContribAndExamplesUseThePublicAPIOnly(t *testing.T) {
 			}
 			seen++
 			for _, im := range f.Imports {
-				if p, _ := strconv.Unquote(im.Path.Value); strings.HasPrefix(p, internal) {
+				p, _ := strconv.Unquote(im.Path.Value)
+				if strings.HasPrefix(p, internal) {
 					t.Errorf("%s imports %s: use the public API of z0, or move what it needs out of internal/", path, p)
 				}
 			}

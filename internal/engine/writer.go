@@ -253,9 +253,6 @@ func runQueue(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, o
 	}
 	outer = asked(outer)
 	ctx = context.WithValue(ctx, outerKey{}, &outer)
-	// a write a hook asks for is not a call through a handler's api (its rule sees that mark on Outer), but it is the module's own inside a
-	// Do of a module: the rows the app wrote for the module, per resource and op, judge it
-	ctx = model.ForHookWrite(ctx)
 	ctx = context.WithValue(ctx, depthKey{}, q.depth+1)
 	ctx = context.WithValue(ctx, actionKey{}, nil) // the action the outer write's route names is not the inner write's
 	ctx = model.WithStep(ctx, false)               // a step is marked by QueueStep alone: the writes below a step are none (a create below one would inherit it)

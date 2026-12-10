@@ -103,7 +103,7 @@ func TestTheStartMakesTheFirstKeyThroughTheEngine(t *testing.T) {
 	}
 	rows := func(where string) (n int) {
 		t.Helper()
-		if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM z0_outbox WHERE resource = 'signing_key' AND handler = 'keys' AND internal_by = 'z0_identity' AND coalesce(actor, '') = '' AND `+where).Scan(&n); err != nil {
+		if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM z0_outbox WHERE resource = 'signing_key' AND handler = 'keys' AND internal_by = 'identity' AND coalesce(actor, '') = '' AND `+where).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		return n

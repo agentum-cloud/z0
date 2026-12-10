@@ -135,7 +135,7 @@ func newPages(t *testing.T, opts ...Option) *pageFix {
 		a := model.ActorFrom(ctx)
 		p, _ := PrincipalFrom(ctx)
 		s.mu.Lock()
-		s.internals, s.handlers, s.actors, s.kinds = append(s.internals, req.Internal), append(s.handlers, req.Handler), append(s.actors, a.ID), append(s.kinds, a.Kind)
+		s.internals, s.handlers, s.actors, s.kinds = append(s.internals, req.Handler != ""), append(s.handlers, req.Handler), append(s.actors, a.ID), append(s.kinds, a.Kind)
 		s.principals = append(s.principals, p)
 		s.mu.Unlock()
 	})

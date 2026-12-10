@@ -94,7 +94,7 @@ func TestRefund150Expires(t *testing.T) {
 // lets a person compensate is added to these.
 const (
 	ownersRow = `{"key":"owners","then":{"effect":"allow"},"when":{"all":[{"field":"$request.action","in":["get","list","create"]},{"field":"$actor.id","in":["admin"]}]}}`
-	engineRow = `{"key":"engine","then":{"effect":"allow"},"when":{"all":[{"field":"$request.action","in":["get","list","create","update","patch"]},{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"z0_flow"}]}}`
+	engineRow = `{"key":"engine","then":{"effect":"allow"},"when":{"all":[{"field":"$request.action","in":["get","list","create","update","patch"]},{"field":"$request.handler","eq":"z0_flow"}]}}`
 )
 
 // TestRefundCompensateAfterWait: a request of 150 is held and waits, a manager approves it, and the table has no row that lets the flow pay, so the

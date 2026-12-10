@@ -218,7 +218,7 @@ func TestDoAHookWriteRunsAsTheAuthorityWithOuter(t *testing.T) {
 		t.Fatalf("the Hook of the line was called %d times", len(doSeen.lines))
 	}
 	l := doSeen.lines[0]
-	if l.Actor != "ann" || l.Via != "bot" || l.Kind != KindAgent || l.Internal || l.Handler != "" {
+	if l.Actor != "ann" || l.Via != "bot" || l.Kind != KindAgent || l.Handler != "" {
 		t.Errorf("the line was written as %+v", l)
 	}
 	if l.Outer == nil || l.Outer.Resource != "do_note" || l.Outer.Op != OpCreate {
@@ -297,7 +297,7 @@ func TestDoAsIsTheRequestAllowedBuilds(t *testing.T) {
 		}
 		q, w := got[0], got[2]
 		if q.req.Actor != w.req.Actor || q.req.Via != w.req.Via || q.req.Kind != w.req.Kind || q.req.Anonymous != w.req.Anonymous ||
-			q.req.Internal != w.req.Internal || q.req.Handler != w.req.Handler || w.req.Internal || w.req.Handler != "" ||
+			q.req.Handler != w.req.Handler || w.req.Handler != "" ||
 			q.ok != w.ok || !reflect.DeepEqual(q.p, w.p) {
 			t.Errorf("%s: Allowed asked %+v as %+v, the Do wrote as %+v as %+v", name, q.req, q.p, w.req, w.p)
 		}

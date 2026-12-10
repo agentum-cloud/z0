@@ -40,7 +40,7 @@ const ownConfirmDenied = `[{"name":"own-confirm","resource":"setting","table":{"
 // Do stamps no created_by), so the separation row refuses ann's own confirm and admits bob's.
 func TestAHandlerProposalForAPersonNamesThemAsProposer(t *testing.T) {
 	db := newPG(t)
-	hd, opt := z0.WithHandler(z0.Handler{Name: "z0_proposer"})
+	hd, opt := z0.WithHandler(z0.Handler{Name: "proposer"})
 	app, err := z0.New([]z0.Interface{settings.Setting{}}, append(settings.Options(), db.opt, opt, z0.WithSeed([]byte(ownConfirmDenied)), z0.WithSettings(rate),
 		z0.WithAuth(aud, verifyHI, "https://idp.test"))...)
 	if err != nil {

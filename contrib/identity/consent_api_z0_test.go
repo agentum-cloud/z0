@@ -42,6 +42,10 @@ func TestPatchOfAGrantMemberIsImmutable(t *testing.T) {
 		"a patch of audience":                   {"PATCH", "/oauth_grants/" + gid, `{"audience":"y"}`, "400"},
 		"a patch of consent_kind":               {"PATCH", "/oauth_grants/" + gid, `{"consent_kind":"agent"}`, "400"},
 		"a patch of revoked_at":                 {"PATCH", "/oauth_grants/" + gid, `{"revoked_at":"2001-01-01T00:00:00Z"}`, "400"},
+		"a patch of consent_amr":                {"PATCH", "/oauth_grants/" + gid, `{"consent_amr":"mfa otp pwd"}`, "400"},
+		"a patch of consent_auth_time":          {"PATCH", "/oauth_grants/" + gid, `{"consent_auth_time":"2001-01-01T00:00:00Z"}`, "400"},
+		"a create that sets the login":          {"POST", "/oauth_grants", `{"actor":"` + id + `","client_id":"c2","scopes":"notes:read","audience":"x","consent_kind":"person","consent_amr":"mfa otp pwd","consent_auth_time":"2026-12-10T00:00:00Z"}`, "403"},
+		"a widen that sets the login":           {"POST", "/oauth_grants/" + gid + "/widen", `{"scopes":"notes:read notes:write","consent_kind":"person","consent_amr":"mfa otp pwd","consent_auth_time":"2026-12-10T00:00:00Z"}`, "403"},
 	} {
 		c, out, _ := r.do(t, call[0], call[1], acc, call[2], "If-Match", h.Get("ETag"))
 		if want := map[string]string{"403": "forbidden", "400": "immutable"}[call[3]]; fmt.Sprint(c) != call[3] || !says(out, want) {

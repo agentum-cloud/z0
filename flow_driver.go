@@ -239,7 +239,7 @@ func (r *flowRunner) trigger(ev Event, vid, via string) error {
 	// id yet, so it has no run_id and no token_kind=run (a run's token is one of a run that exists, and the fence of S13 asks for that run): it names
 	// the trigger_key the run will have instead.
 	key := ev.ID + ":" + vid
-	as := WithoutInternal(WithPrincipal(context.WithoutCancel(r.ctx), Principal{Actor: fid, Via: model.Chain(via, ev.Actor), Kind: KindService,
+	as := WithAuthority(context.WithoutCancel(r.ctx), As(Principal{Actor: fid, Via: model.Chain(via, ev.Actor), Kind: KindService,
 		Claims: map[string]any{"trigger_key": key}}))
 	code, rec, _ := r.do(as, "GET", "/"+res.Plural+"/"+url.PathEscape(ev.RecordID), nil)
 	switch {
@@ -284,6 +284,14 @@ func forCall(p Principal, key, node string) Principal {
 	claims["key"], claims["node"] = key, node
 	p.Claims = claims
 	return p
+}
+
+// asRun is the authority of a run's call: [As] keeps no token_kind, and the run's is the one claim that is real (the engine's own, it makes
+// the write ask its run, fl.TokenGuard), so it is built without the strip.
+func asRun(p Principal) Authority {
+	return Authority{func(ctx context.Context) (context.Context, bool) {
+		return asPrincipal(model.Unmarked(ctx), p)
+	}}
 }
 
 // claimStr is a claim that is text, "" for any other.
@@ -637,7 +645,7 @@ func (r *flowRunner) call(run map[string]any, tag string, s fl.Step, row map[str
 	}
 	kind, node := keyOf(s)
 	pr := forCall(principalOf(run), kind, node)
-	as := WithoutInternal(WithPrincipal(context.WithoutCancel(r.ctx), pr))
+	as := WithAuthority(context.WithoutCancel(r.ctx), asRun(pr))
 	id, _ := s.Parameters["id"].(string)
 	record := "/" + res.Plural + "/" + url.PathEscape(id)
 	ifMatch, try := flowStr(row, "if_match"), tryOf(run)

@@ -464,8 +464,7 @@ type Request struct {
 
 	Kind Kind
 
-	Internal bool
-	Handler  string
+	Handler string
 	// contains filtered or unexported fields
 }
 
@@ -592,6 +591,8 @@ func WithAnonymous() Option
 
 func WithAuth(resource string, verify Verifier, issuers ...string) Option
 
+func WithAuthority(ctx context.Context, auth Authority) context.Context
+
 func WithBasePath(path string) Option
 
 func WithCrossOrigin(paths ...string) Option
@@ -611,8 +612,6 @@ func WithOwnerLookup(h Handler, key func(owner string) (string, error), resolve 
 func WithPages(prefix string, pages func(api http.Handler) http.Handler, s Session) Option
 
 func WithPool(pool *pgxpool.Pool) Option
-
-func WithPrincipal(ctx context.Context, p Principal) context.Context
 
 func WithPublic(h http.Handler, paths ...string) Option
 
@@ -635,8 +634,6 @@ func WithStart(f func(ctx context.Context) error) Option
 func WithStorage(s Storage) Option
 
 func WithoutExplorer() Option
-
-func WithoutInternal(ctx context.Context) context.Context
 
 func WithoutMCP() Option
 

@@ -315,7 +315,7 @@ const oldestDocument = `DELETE FROM identity.client_metadata WHERE url = (SELECT
 const clientGrantsBatch = 500
 
 // storeDocument runs, as the module itself (z0.AsHandler), the change of a client's cache row: changed says whether the consents given to the
-// client end, and then each live grant of it is deleted by the engine (the Hook, the row of the app for $request.handler = z0_identity, the outbox
+// client end, and then each live grant of it is deleted by the engine (the Hook, the row of the app for $request.handler = identity, the outbox
 // row of the delete), every token that carries its client_id is revoked, and store writes the row, all in ONE transaction. A client with more than
 // clientGrantsBatch grants takes several, each ending a batch and the last the rest: the row is stored only after the last, so a change that was
 // not finished is found again by the next fetch. A refusal of the rows or a grant they hide is an ERROR (it matches z0.ErrForbidden or z0.ErrNotFound)
@@ -350,7 +350,7 @@ func (m *Module) storeDocument(ctx context.Context, id string, changed func(pgx.
 }
 
 // EndGrantsOf ends every live consent given to the client with this id, as the module (z0.AsHandler): each grant is deleted by the engine (the
-// Hook, the row of the app for $request.handler = z0_identity, the outbox row of the delete) in batches of 500 a transaction, every token that carries
+// Hook, the row of the app for $request.handler = identity, the outbox row of the delete) in batches of 500 a transaction, every token that carries
 // the client_id is revoked in the last, and the client itself stays. It is the way to a delete of a client that has more live grants than one delete
 // of the API ends (a thousand): end them here, then delete the client. ctx is one of an app ([z0.App.Context]). A refusal of the rows, or a grant they
 // hide from the module, is an error that matches z0.ErrForbidden or z0.ErrNotFound, logged: the grants of the batch that failed are still live, and

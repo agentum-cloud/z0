@@ -341,7 +341,7 @@ func TestTerminateWindows(t *testing.T) {
 
 // runCtx is the context of a call of the run: its flow's account, the claims of its token.
 func runCtx(w *flowWorld, flow, run, key, node string) context.Context {
-	return WithoutInternal(WithPrincipal(w.app.carry(w.t.Context()), Principal{Actor: flow, Via: "bob", Kind: KindService,
+	return WithAuthority(w.app.carry(w.t.Context()), asRun(Principal{Actor: flow, Via: "bob", Kind: KindService,
 		Claims: map[string]any{"token_kind": "run", "run_id": run, "key": key, "node": node}}))
 }
 
@@ -431,6 +431,36 @@ func TestPanicOneRunNotOthers(t *testing.T) {
 		slices.Sort(got)
 		if !slices.Equal(got, []string{fl.RunDone, fl.RunIncident}) || w.effects() != 1 {
 			t.Fatalf("the runs ended %v, %d effects", got, w.effects())
+		}
+	})
+}
+
+// TestAStepsCallCarriesTheRunsTokenKind: the call of a step is made under token_kind run (As would drop it): the api sees it in the Principal
+// of the call, and the run's key and node with it, which is what lets the write that takes effect ask its run (TestTerminateWindows).
+func TestAStepsCallCarriesTheRunsTokenKind(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		var mu sync.Mutex
+		var got map[string]any
+		tap(t, func(next http.Handler, wr http.ResponseWriter, r *http.Request) {
+			if auth, ok := r.Context().Value(authorityKey{}).(Authority); ok && r.Method == "POST" && r.URL.Path == "/refunds" {
+				if actx, ok := auth.ctx(r.Context()); ok { // the authority the api applies, applied here to see the Principal it gives
+					p, _ := PrincipalFrom(actx)
+					mu.Lock()
+					got = p.Claims
+					mu.Unlock()
+				}
+			}
+			next.ServeHTTP(wr, r)
+		})
+		w := newFlowWorld(t, mk)
+		fid, vid := w.flow("refund", defOf(mkStep))
+		w.rows(fid)
+		run := w.start(fid, vid, "bob", "", "k1")
+		w.until(run, fl.RunDone)
+		mu.Lock()
+		defer mu.Unlock()
+		if got["token_kind"] != "run" || got["run_id"] != run || got["node"] != "mk" {
+			t.Errorf("the claims of the call: %v", got)
 		}
 	})
 }

@@ -90,33 +90,39 @@ func TestWithActorReplacesThePrincipal(t *testing.T) {
 	}
 }
 
-// WithPrincipal on a kept context of a token that checks its scopes runs as the new principal: its CheckScopes decide, not the old token's
-// (on the base the old check survived and refused with 403).
-func TestWithPrincipalOnAScopedContextJudgesAsP(t *testing.T) {
+// WithAuthority(As(p)) on a kept context of a token that checks its scopes runs as p: its CheckScopes decide, not the old token's (on the
+// base the old check survived and refused with 403). The write is p's, created_by p.
+func TestWithAuthorityOnAScopedContextJudgesAsP(t *testing.T) {
 	a, _ := modApp(t)
 	ctx := authConfig{}.into(a.Context(t.Context()), Principal{Actor: "dee", Scopes: []string{"nothing:read"}, CheckScopes: true})
-	req := httptest.NewRequestWithContext(WithPrincipal(ctx, Principal{Actor: "pat"}), http.MethodPost, "/mod_internals", strings.NewReader(`{"body":"h"}`))
+	req := httptest.NewRequestWithContext(WithAuthority(ctx, As(Principal{Actor: "pat"})), http.MethodPost, "/mod_notes", strings.NewReader(`{"body":"h"}`))
 	req.Host = "localhost"
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	handlerAPI(a.h, "other").ServeHTTP(w, req)
-	if w.Code != http.StatusCreated {
-		t.Errorf("the handler's write as pat: %d %s, want 201", w.Code, w.Body)
+	if w.Code != http.StatusCreated || !strings.Contains(w.Body.String(), `"created_by":"pat"`) {
+		t.Errorf("the handler's write as pat: %d %s, want 201 by pat", w.Code, w.Body)
 	}
 }
 
-// WithActor on a kept context of a token (Q1) leaves the api of a handler with no token of that request: a token that lacks
-// mod_internals:create does not refuse it (the rows judge it, as the doc of handlerAPI says). The same assignment of handlerAPI for a
-// context that was not given WithActor is held by the test at internal_handlers_test.go:390.
-func TestHandlerAPIActorHasNoToken(t *testing.T) {
-	a, _ := modApp(t)
+// A10, A2: the api of a handler never uses the actor its context carries (a kept request's, WithActor's, a Do's): with no WithAuthority the
+// write is AsHandler of the handler, no actor and no token; the api of a name the app did not register cannot act (403).
+func TestHandlerAPIIgnoresTheActorOfItsContext(t *testing.T) {
+	_, opt := WithHandler(Handler{Name: "app_mod"})
+	a, _ := modApp(t, opt)
 	ctx := authConfig{}.into(a.Context(t.Context()), Principal{Actor: "ann", Scopes: []string{"mod_internals:read"}, CheckScopes: true})
-	req := httptest.NewRequestWithContext(WithActor(ctx, "bob"), http.MethodPost, "/mod_internals", strings.NewReader(`{"body":"h"}`))
-	req.Host = "localhost"
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	handlerAPI(a.h, "other").ServeHTTP(w, req)
-	if w.Code != http.StatusCreated {
-		t.Errorf("the handler's write as bob: %d %s, want 201", w.Code, w.Body)
+	post := func(name string) *httptest.ResponseRecorder {
+		req := httptest.NewRequestWithContext(WithActor(ctx, "bob"), http.MethodPost, "/mod_internals", strings.NewReader(`{"body":"h"}`))
+		req.Host = "localhost"
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		handlerAPI(a.h, name).ServeHTTP(w, req)
+		return w
+	}
+	if w := post("app_mod"); w.Code != http.StatusCreated || strings.Contains(w.Body.String(), `"created_by"`) {
+		t.Errorf("the handler's write-back under bob's context: %d %s, want 201 with no created_by", w.Code, w.Body)
+	}
+	if w := post("other"); w.Code != http.StatusForbidden {
+		t.Errorf("the api of an unregistered name: %d %s, want 403", w.Code, w.Body)
 	}
 }

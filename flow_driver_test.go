@@ -229,8 +229,8 @@ func TestARunActsAsItsFlowForItsStarter(t *testing.T) {
 			}
 			asked++
 			if p.Via != "bob" || p.Kind != KindService || len(p.Scopes) != 0 || p.CheckScopes || len(p.Claims) != 4 || p.Claims["token_kind"] != "run" || p.Claims["run_id"] != run || p.Claims["key"] != fl.KeyForward || p.Claims["node"] == "" ||
-				req.Internal || req.Handler != "" || req.At.IsZero() {
-				t.Fatalf("%+v internal %v handler %q", p, req.Internal, req.Handler)
+				req.Handler != "" || req.At.IsZero() {
+				t.Fatalf("%+v handler %q", p, req.Handler)
 			}
 		}
 		if asked < 2 {
