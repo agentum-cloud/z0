@@ -85,6 +85,29 @@ func TestReplayAsksTheRowsOp(t *testing.T) {
 	})
 }
 
+// TestAReplayedBatchDeleteAsksTheDeleteName (D126): a batch whose item is a delete keeps the delete name with its answer, and its replay is
+// held to it: a token with read and no delete is the 403 that names it, one with the delete alone replays the kept answer (the item shows
+// no record, so the read is never asked).
+func TestAReplayedBatchDeleteAsksTheDeleteName(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		f := newScoped(t, mk, []Interface{Purchase{}})
+		_, _, b := f.call("admin|purchases:create", "POST", "/purchases", `{}`)
+		ops := `{"operations":[{"resource":"purchases","op":"delete","id":"` + idOf(t, b) + `","if_match":1}]}`
+		h := []string{"Idempotency-Key", "bd"}
+		c, _, first := f.call("u|purchases:delete purchases:read", "POST", "/batch", ops, h...)
+		if c != 200 {
+			t.Fatalf("batch delete: %d %s", c, first)
+		}
+		c, rh, rb := f.call("u|purchases:read", "POST", "/batch", ops, h...)
+		wantScope(t, "a read token replays a batch delete", c, rh, rb, "purchases:delete")
+		for _, tok := range []string{"u|purchases:delete", "u|purchases:delete purchases:read"} {
+			if c, rh, rb := f.call(tok, "POST", "/batch", ops, h...); c != 200 || rh.Get("Idempotent-Replayed") != "true" || rb != first {
+				t.Errorf("%s: the replay of a batch delete: %d %s, want 200 replayed with the kept answer %s", tok, c, rb, first)
+			}
+		}
+	})
+}
+
 // TestReplayIsNoWiderThanGet (Lean Replay.lean, law 3; Calvin's ruling 2026-12-09): a create with only its own scope commits, and its
 // replay shows a record only to a token that may get it: with no read it keeps the status and the header and has an empty body, never a
 // 403 that names read.

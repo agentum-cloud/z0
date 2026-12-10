@@ -93,3 +93,49 @@ func TestWithNoRulesNothingChangesAnOverrideOrItsProposal(t *testing.T) {
 		t.Fatalf("the control, a confirm under a rule that admits everyone: %d %v", code, m)
 	}
 }
+
+// The same for a pending RESET proposal (D63): with no rules the confirm, the reject, a direct write, a delete and a restore are refused and the
+// override stays in force; the control is an app whose own rule admits everyone, whose confirm applies the reset (no override left).
+func TestWithNoRulesAPendingResetStaysUnconfirmed(t *testing.T) {
+	db := newPG(t)
+	ctx := context.Background()
+	c, err := pgx.Connect(ctx, db.url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close(ctx) }()
+	var id string
+	var version int
+	if err := c.QueryRow(ctx, `INSERT INTO settings (id, version, created_at, updated_at, key, value, status, proposal, proposed_value, base, redacted)
+		VALUES (gen_random_uuid(), 1, now(), now(), 'shop.api.rate', '50', 'active', 'reset', NULL, 'shop.api.rate', false) RETURNING id, version`).Scan(&id, &version); err != nil {
+		t.Fatal(err)
+	}
+	etag := `"` + strconv.Itoa(version) + `.z0"`
+	closed := newHIWith(t, db, settings.Setting{}, settings.Options(), z0.WithRequestIDHeader())
+	confirm := `{"proposal":"none"}`
+	for name, r := range map[string][3]string{
+		"confirm":    {"PATCH", "/settings/" + id, confirm},
+		"reject":     {"PATCH", "/settings/" + id, `{"proposal":"rejected"}`},
+		"direct set": {"PATCH", "/settings/" + id, `{"value":"70"}`},
+		"delete":     {"DELETE", "/settings/" + id, ""},
+		"restore":    {"POST", "/settings/" + id + "/restore", ""},
+	} {
+		for _, tok := range []string{"ann", "bob", "agent7"} {
+			if code, m := closed.call(tok, r[0], r[1], r[2], etag); code != 403 && code != 404 {
+				t.Errorf("%s as %s with no rules: %d %v", name, tok, code, m)
+			}
+		}
+	}
+	var value, status, proposal string
+	if err := c.QueryRow(ctx, `SELECT value, status, proposal FROM settings WHERE id = $1`, id).Scan(&value, &status, &proposal); err != nil || value != "50" || status != "active" || proposal != "reset" {
+		t.Fatalf("the row changed: %q %q %q %v", value, status, proposal, err)
+	}
+	open := newHIWith(t, db, settings.Setting{}, ungovernedOptions(), z0.WithRequestIDHeader())
+	if code, m := open.call("ann", "PATCH", "/settings/"+id, confirm, etag); code != 200 {
+		t.Fatalf("the control, a confirm of a reset under a rule that admits everyone: %d %v", code, m)
+	}
+	var v *string
+	if err := c.QueryRow(ctx, `SELECT value, status FROM settings WHERE id = $1`, id).Scan(&v, &status); err != nil || v != nil || status != "inactive" {
+		t.Errorf("the control's confirm left value %v status %q: %v, want no override", v, status, err)
+	}
+}
