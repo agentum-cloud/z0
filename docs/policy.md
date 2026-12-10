@@ -79,7 +79,7 @@ running beside a new one), the start says so on stderr. A set never declared bef
 decision resources and the five of the flows) are put in force again from code for the new owners (the table of the app's `z0.WithSeed`
 where it gives one, core's otherwise), so what the old owners wrote of them through the API ends with their set, every pending approval is
 retired (an approval given under the old owners counts for nothing), and every other table, from the app's `WithSeed` or written through the
-API, stays as it is. `Z0_OWNER` on an app that wires no decision tables is refused at start (exit 2). Nothing else writes the owners: the
+API, stays as it is. The check of a handler's Needs proves that a row exists, not that it admits every record, so a hand-over to a NEW address needs the `user` table to admit the identity module's create; otherwise hand over to an existing user, who can repair the table. `Z0_OWNER` on an app that wires no decision tables is refused at start (exit 2). Nothing else writes the owners: the
 force commands (`policy force-activate`, `settings force`) are gone. OWNER is the actor id as given unless a module turns it into one
 (`z0.WithOwnerLookup`: `contrib/identity` finds or makes the verified user of an email address). `owners` are actor ids: they may manage
 the three decision resources and the five of the flows ([flow.md](flow.md): the owners author and activate flows, start a run by hand and read what the engine writes) and nothing else, and no approval is asked of them (`z0 init` writes `z0.WithDecisionTables(nil)`, so until
@@ -567,7 +567,7 @@ A module is code of the app that writes core's resources as itself (`z0.Do(ctx, 
 the handler "ledger" has no row: no row of the table of invoice admits it to create; write one for $request.handler = "ledger"
 ```
 
-The same check is asked when a version of a table is activated, in the activation's transaction, on the version being activated: an activation that would leave a registered handler's Need with no row (or with a row that denies it) is refused with a 422 that names the handler and the Need, and the table in force stays. So no owner can put in force a table that stops the next start, and a hand-over (a set of owners never declared before) is never blocked by an old owner's table.
+The same check is asked when a version of a table is activated, in the activation's transaction, on the version being activated: an activation that would leave a registered handler's Need with no row (or with a row that denies it) is refused with a 422 that names the handler and the Need, and the table in force stays. So no owner can put in force a table that stops the next start (the check asks with no record, so a deny that names a field of the record is not seen: see the hand-over in the owners section).
 
 The row that fixes it, for a module `ledger` that creates and updates `invoice`:
 

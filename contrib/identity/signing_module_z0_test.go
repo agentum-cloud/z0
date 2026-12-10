@@ -6,7 +6,11 @@ package identity_test
 import (
 	"context"
 	"crypto/rand"
+	"errors"
+	"log/slog"
 	"net/http"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -73,9 +77,83 @@ func TestAddNextKeyAndRotateLeaveTheirOutboxRows(t *testing.T) {
 	}
 }
 
+// A write the rows refuse at run time (a deny that names a field of the record, so the activation cannot see it) is an error of AddNextKey or
+// Rotate, never a silent skip, and it is logged with the module; nothing is written, and a rotate that cannot retire the active key leaves both
+// keys as they were.
+func TestARefusedAddNextKeyOrRotateIsAnErrorAndIsLogged(t *testing.T) {
+	for name, c := range map[string]struct {
+		deny   string // the action the deny row refuses
+		rotate bool   // the call: Rotate after a next key was added, else AddNextKey
+	}{
+		"create denied": {"create", false},
+		"rotate denied": {"rotate", true},
+		"retire denied": {"retire", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := moduleKeysRig(t)
+			ctx := r.app.Context(context.Background())
+			if c.rotate {
+				if _, err := r.m.AddNextKey(ctx, "RS256"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			deny := `{"key":"no-` + c.deny + `","when":{"all":[{"field":"$request.action","eq":"` + c.deny + `"},{"field":"status","ne":null}]},"then":{"effect":"deny"}}`
+			setTable(t, r.srv.URL, "signing_key", rowsTable("", deny, moduleSigns(moduleKeys)))
+			out := &keyLog{}
+			old := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(out, nil)))
+			t.Cleanup(func() { slog.SetDefault(old) })
+			var err error
+			if c.rotate {
+				_, err = r.m.Rotate(ctx, "RS256")
+			} else {
+				_, err = r.m.AddNextKey(ctx, "RS256")
+			}
+			// refused (the create) or, a record being in question that its rows do not let it read, not found (as a person is told)
+			if !errors.Is(err, z0.ErrForbidden) && !errors.Is(err, z0.ErrNotFound) {
+				t.Fatalf("the call answered %v, want an error that matches z0.ErrForbidden or z0.ErrNotFound", err)
+			}
+			if got := out.String(); !strings.Contains(got, "z0_identity") || !strings.Contains(got, "signing_key") {
+				t.Errorf("the refusal is not logged with the module and the resource:\n%s", got)
+			}
+			wantNext := 0
+			if c.rotate {
+				wantNext = 1
+			}
+			if n := r.count(t, `SELECT count(*) FROM signing_keys WHERE status = 'next'`); n != wantNext {
+				t.Errorf("%d next keys, want %d", n, wantNext)
+			}
+			if n := r.count(t, `SELECT count(*) FROM signing_keys WHERE status = 'active'`); n != 1 {
+				t.Errorf("%d active keys, want the one there was", n)
+			}
+			if n := r.count(t, `SELECT count(*) FROM signing_keys WHERE status = 'retired'`); n != 0 {
+				t.Errorf("%d retired keys after a refusal", n)
+			}
+		})
+	}
+}
+
+// keyLog is a log sink the tests read while the app's goroutines may write to it.
+type keyLog struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *keyLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *keyLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
 // A version of the signing_key table that has no row for one of the module's writes (create, rotate, retire) is refused when it is activated
 // (phase 2c: one rule at the start and at the activation), so the rows in force still admit the module.
-func TestARefusedAddNextKeyOrRotateIsAnErrorAndIsLogged(t *testing.T) {
+func TestAVersionWithoutARowOfTheModulesWriteIsRefusedAtItsActivation(t *testing.T) {
 	for name, c := range map[string]struct {
 		keep   string // the actions the module's row still has
 		rotate bool   // the call: Rotate after a next key was added, else AddNextKey
