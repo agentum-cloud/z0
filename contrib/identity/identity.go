@@ -31,7 +31,7 @@ import (
 const moduleName = "identity"
 
 // newestMigration is the newest file of Migrations() whose columns New looks for (a later file changes data only).
-const newestMigration = "20261218000004_identity_mfa_challenge.sql"
+const newestMigration = mfaFailedAtMigration
 
 // mfaFailedAtMigration is the file that adds identity.mfa.failed_at, from which the count of wrong TOTP codes decays.
 const mfaFailedAtMigration = "20261230000000_identity_mfa_failed_at.sql"
@@ -158,7 +158,9 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 			  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'oauth_clients' AND column_name = 'id_token_alg')
 			  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'oauth_clients' AND column_name = 'resource')
 			  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'oauth_clients' AND column_name = 'post_logout_redirect_uris')
-			  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'identity' AND table_name = 'client_metadata' AND column_name = 'post_logout_redirect_uris'),
+			  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'identity' AND table_name = 'client_metadata' AND column_name = 'post_logout_redirect_uris')
+			  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'oauth_grants' AND column_name = 'consent_amr')
+			  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'oauth_grants' AND column_name = 'consent_auth_time'),
 			EXISTS (SELECT 1 FROM pg_proc WHERE oid = to_regproc('identity.client_deleted') AND prosrc NOT LIKE '%oauth_grants%')`).Scan(&keys, &prov, &clientTrigger); err != nil {
 			return nil, fmt.Errorf("identity: %w", err)
 		}
@@ -166,7 +168,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 			return nil, errors.New("identity: the table signing_keys is missing or old: add identity.SigningKey to the schemas, run z0 migrate diff, then apply 20261203000003_identity_signing_keys.sql, 20261203000004_identity_signing_keys_index.sql, 20261212000000_identity_signing_key_fixed.sql, 20261213000000_identity_signing_key_deferred.sql and 20261214000000_identity_signing_horizon.sql of identity.Migrations()")
 		}
 		if !prov {
-			return nil, errors.New("identity: the provider's tables are missing or old: add identity.OAuthClient and identity.OAuthGrant to the schemas, run z0 migrate diff, then apply 20261204000000_identity_provider.sql, 20261204000001_identity_token_grant_index.sql, 20261204000002_identity_oauth_grants_index.sql and 20261205000000_identity_client_metadata.sql, 20261206000000_identity_oidc.sql, 20261207000000_identity_logout.sql and 20261219000000 to 20261219000002 (a grant for each resource) of identity.Migrations(), and the members id_token_alg and post_logout_redirect_uris of OAuthClient (z0 migrate diff)")
+			return nil, errors.New("identity: the provider's tables are missing or old: add identity.OAuthClient and identity.OAuthGrant to the schemas, run z0 migrate diff, then apply 20261204000000_identity_provider.sql, 20261204000001_identity_token_grant_index.sql, 20261204000002_identity_oauth_grants_index.sql and 20261205000000_identity_client_metadata.sql, 20261206000000_identity_oidc.sql, 20261207000000_identity_logout.sql, 20261219000000 to 20261219000002 (a grant for each resource) and 20261229000000_identity_grant_consent_login.sql (the columns consent_amr and consent_auth_time of oauth_grants) of identity.Migrations(), and the members id_token_alg and post_logout_redirect_uris of OAuthClient (z0 migrate diff)")
 		}
 		if !clientTrigger {
 			return nil, errors.New("identity: the trigger identity.client_deleted still ends the grants of a deleted client in SQL, which no row of the application judges: apply " + clientDeletedMigration + " of identity.Migrations() (the delete of a client then ends them through the engine)")

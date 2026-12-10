@@ -35,7 +35,7 @@ var ErrUndetermined = model.ErrUndetermined
 // through, is the one connection of the transaction and is not safe for several goroutines (only a Hook's reads and questions share a lock).
 //
 // The request is built as the API builds one for p: its Actor, Via, Kind (lowered as a token's is, so a kind a token cannot have is
-// unknown), Scopes, Audience and Claims are p's ([PrincipalFrom] in a rule), the check of scopes is p's CheckScopes, and At and ID are req's
+// unknown), Scopes, Audience and Claims are p's ([PrincipalFrom] in a rule), the check of scopes is the request's (p's CheckScopes, or a scope of the catalogue of the app in p's Scopes), and At and ID are req's
 // when set, else those of the context (the instant and the id of the request a Hook is running in, else the time of the question and none);
 // the chain of writes of that request is not inherited: the rule meets no Outer, as p's own request would not have one.
 // The audience of p is not checked, as with [As]: the question never left the process, so there is no token of another service
@@ -112,7 +112,11 @@ func asPrincipal(ctx context.Context, p Principal) (context.Context, bool) {
 	if visitor {
 		return model.WithActor(ctx, model.Actor{Anonymous: true, Handler: model.InternalFrom(ctx)}), true
 	}
-	return authConfig{}.into(ctx, p), true
+	cfg := authConfig{}
+	if a, _ := ctx.Value(appKey{}).(*App); a != nil { // the catalogue of the app, so the scope check is the real request's
+		cfg.names = a.scopeNames
+	}
+	return cfg.into(ctx, p), true
 }
 
 // withoutLogin is p without the claims only a verifier may set: token_kind, auth_time and amr (the login of a person, $actor.direct and the

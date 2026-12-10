@@ -23,6 +23,9 @@ var NewDB = newDB
 // create of oauth_client and a consent's create or widen of oauth_grant, with who asks. A test double that counts or watches; the rows alone answer.
 func (m *Module) Spy(f func(z0.Request, z0.Principal)) { m.spy.Store(&f) }
 
+// Self is the handle of the module's handler, for a test that acts as it (z0.AsHandlerFor).
+func (m *Module) Self() z0.Handler { return m.self }
+
 // OptionsWithoutSeed is Options with no first table of session: an app built on it has none in force, so it is closed.
 func (m *Module) OptionsWithoutSeed() []z0.Option { return m.optionsWithStart() }
 

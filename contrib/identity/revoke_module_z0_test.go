@@ -141,6 +141,30 @@ func TestARevokeGrantIsNotJudgedByThePersonsRows(t *testing.T) {
 	}
 }
 
+// The row module-ends-grants is the module itself: no actor, and no visitor. The mark identity carried for a person of no known kind (an Actor
+// with an empty Kind) or for the zero Principal (a visitor) does not end the grant of another person, and the module's own end still works.
+func TestTheModuleRowEndsNoGrantForAMarkedUnknownOrVisitor(t *testing.T) {
+	t.Parallel()
+	l := newLeaving(t)
+	gid, _, _ := l.grant(t, l.bob)
+	ctx := l.r.app.Context(context.Background())
+	for name, p := range map[string]z0.Principal{"zero Principal": {}, "actor of an unknown kind": {Actor: l.ann}} {
+		err := z0.Do(ctx, z0.AsHandlerFor(l.r.m.Self(), p), func(tx z0.Tx) error {
+			_, e := tx.Delete("oauth_grant", gid)
+			return e
+		})
+		if err == nil {
+			t.Errorf("%s: AsHandlerFor(identity) ended the grant of another person", name)
+		}
+		if l.live(t, gid) != 2 {
+			t.Fatalf("%s: the grant or its tokens are ended: %d live", name, l.live(t, gid))
+		}
+	}
+	if found, err := l.r.m.RevokeGrant(ctx, l.bob, l.client); err != nil || !found || l.live(t, gid) != 0 {
+		t.Errorf("the module's own end of a grant: found %v, err %v, %d tokens live", found, err, l.live(t, gid))
+	}
+}
+
 // The start of the app refuses to run when no row of the table of oauth_grant admits the module, and names the module, the resource and the operation.
 func TestAProviderAppWithNoRowForTheModuleDoesNotStart(t *testing.T) {
 	t.Parallel()

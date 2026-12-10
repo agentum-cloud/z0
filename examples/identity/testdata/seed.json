@@ -399,6 +399,14 @@
               {
                 "field": "$request.kind",
                 "eq": "unknown"
+              },
+              {
+                "field": "$actor.present",
+                "eq": false
+              },
+              {
+                "field": "$request.anonymous",
+                "eq": false
               }
             ]
           }
