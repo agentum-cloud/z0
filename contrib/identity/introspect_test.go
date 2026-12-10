@@ -6,7 +6,6 @@ package identity
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/url"
 	"reflect"
 	"slices"
@@ -14,8 +13,6 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-
-	"github.com/agentum-cloud/z0"
 )
 
 const rsA, rsB = "https://a.rs.example/api", "https://b.rs.example"
@@ -254,30 +251,7 @@ func TestOnlyTheOperatorGivesAClientAResource(t *testing.T) {
 	_, pool, _ := pm(t)
 	operatorReady(pool)
 	ctx := context.Background()
-	hook := OAuthClient{}.Hook()
-	row := func(resource any) map[string]any {
-		return map[string]any{"redirect_uris": []any{cb}, "kind_ceiling": "agent", "token_endpoint_auth_method": authNone, "pkce_required": true, "trusted": false, "resource": resource}
-	}
-	for name, w := range map[string]struct {
-		op       z0.Op
-		old, new any
-		refused  bool
-	}{
-		"create":       {op: z0.OpCreate, new: rsA, refused: true},
-		"create empty": {op: z0.OpCreate, new: "", refused: true},
-		"set":          {op: z0.OpUpdate, new: rsA, refused: true},
-		"change":       {op: z0.OpPatch, old: rsA, new: rsB, refused: true},
-		"remove":       {op: z0.OpUpdate, old: rsA, refused: true},
-		"keep":         {op: z0.OpUpdate, old: rsA, new: rsA},
-		"none":         {op: z0.OpCreate},
-	} {
-		err := hook(ctx, z0.Request{Op: w.op, Kind: z0.KindPerson, Actor: "x", Old: row(w.old)}, row(w.new))
-		var fe z0.FieldError
-		if refused := errors.As(err, &fe) && fe.Field == "/resource" && fe.Code == "operator_only"; refused != w.refused || !w.refused && err != nil {
-			t.Errorf("%s: %v", name, err)
-		}
-	}
-
+	// a registrant's refusal of a resource is the rows' (TestARegistrantIsRefusedEachWideningFieldUnderTheShippedRows); the module's write is judged here
 	spec := ClientSpec{Name: "rs", RedirectURIs: []string{cb}, Method: authBasic, Resource: rsA}
 	for _, bad := range []string{"http://a.rs.example", "a.rs.example", "https://", "https://a.rs.example/#f", "https://a.rs.example/#", "https://u@a.rs.example", "https://a.rs.example/a b",
 		"https://a.rs.example/ ", "https://a.rs.example/" + strings.Repeat("a", maxResource)} {

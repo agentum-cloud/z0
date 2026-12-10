@@ -47,10 +47,10 @@ const (
 
 // OAuthClient is the resource of the OAuth clients of the provider, the table oauth_clients: who may write one (register it, change its
 // redirect addresses, its scopes, its ceiling) is for the rows of the policy, with the kind and the actor of the requester and the record
-// as it is. The module's Hook fills client_id (random), owner (the requester), and
-// refuses the three values that only the operator gives (trusted, pkce_required false, a person ceiling: z0identity client add and set).
-// The secret is made by the operator (z0identity client add --confidential), kept as a sha256 digest and in no answer; the operator alone also
-// gives the resource and the actor, and rotates the secret. The Hook of a delete ends every live grant of the client through the engine
+// as it is. The module's Hook fills client_id (random) and owner (the requester). What widens a client (trusted, pkce_required false, a person
+// ceiling, a secret, a resource, an actor, a way of authenticating but none) is for the rows: a registrant's rows state the safe values in their
+// conditions on a create and list the fields a patch may change. The secret is made by the module (WithClients, a rotation), kept as a sha256
+// digest and in no answer; a Secret never steers a row, so only the `fields` of a patch keep it from a registrant. The Hook of a delete ends every live grant of the client through the engine
 // (a delete of oauth_grant for each, as an inner write of the delete): the rows of oauth_grant must let the actor of the delete end them,
 // so a person who deletes a client needs a row for that; a client with 1000 grants or more is refused until [Module.EndGrantsOf].
 type OAuthClient struct {
@@ -67,17 +67,17 @@ func (OAuthClient) Fields() []z0.Field {
 		z0.JSON("redirect_uris").Comment("The exact redirect addresses of the client: a list of at most 10 absolute https addresses (http only for localhost, 127.0.0.1 and [::1]), no fragment."),
 		z0.JSON("post_logout_redirect_uris").Optional().Comment("The exact addresses a logout the client asked for may return to (RP-Initiated Logout): at most 10, judged as redirect_uris are."),
 		z0.String("allowed_scopes").MaxLen(2000).Comment("The scopes a token of the client may carry, separated by spaces."),
-		z0.Enum("kind_ceiling").Values("person", "agent", "service").Default("agent").Filter().Comment("The most a token of this client may be: the kind of a token is the lower of this and the kind of the person's session. person is set by the operator only (z0identity client)."),
+		z0.Enum("kind_ceiling").Values("person", "agent", "service").Default("agent").Filter().Comment("The most a token of this client may be: the kind of a token is the lower of this and the kind of the person's session. A person ceiling is for the rows to admit."),
 		z0.Enum("token_endpoint_auth_method").Values(authNone, authBasic, authPost).Default(authNone).Comment("How the client proves itself at /token; none needs PKCE."),
 		z0.String("id_token_alg").MaxLen(10).Optional().Comment("The algorithm of the ID tokens issued to the client: RS256 (the default when empty) or another one the module signs with; never none or an HMAC."),
-		z0.Bool("pkce_required").Default(true).Comment("Off only for a conformance client, and only the operator turns it off (z0identity client)."),
-		z0.Bool("trusted").Default(false).Comment("Skips the consent PAGE, never the consent question: a first-party client only, and only the operator sets it (z0identity client)."),
+		z0.Bool("pkce_required").Default(true).Comment("Off only for a conformance client; the rows admit it."),
+		z0.Bool("trusted").Default(false).Comment("Skips the consent PAGE, never the consent question: a first-party client only, and the rows admit it."),
 		z0.Enum("source").Values(sourceStatic, sourceAPI, sourceDynamic).Default(sourceAPI).Immutable().Comment("How the client was made: static by the operator, api through the API (written by the module, never by the request), dynamic by the client itself. A dynamic client never carries trusted or pkce_required false."),
-		z0.String("secret").MaxLen(200).Secret().Optional().Comment("The sha256 digest of the secret of a confidential client: made by the operator (z0identity client add --confidential), never chosen through the API, never shown."),
-		z0.String("resource").MaxLen(maxResource).Unique().Optional().Comment("The https address of the resource server this confidential client is (RFC 8707): tokens may be issued for it, and the client may ask at /introspect about those tokens only. Set by the operator (z0identity client), never through the API."),
+		z0.String("secret").MaxLen(200).Secret().Optional().Comment("The sha256 digest of the secret of a confidential client: made by the module (WithClients, a rotation), never chosen by a registrant, never shown."),
+		z0.String("resource").MaxLen(maxResource).Unique().Optional().Comment("The https address of the resource server this confidential client is (RFC 8707): tokens may be issued for it, and the client may ask at /introspect about those tokens only. Set by the module's own write; a registrant's rows leave it out."),
 		z0.String("secret_previous").MaxLen(200).Secret().Optional().Comment("The digest of the secret a rotation replaced (z0identity client secret), accepted until secret_previous_until."),
 		z0.Time("secret_previous_until").Optional().Comment("When the replaced secret stops working."),
-		z0.String("actor").MaxLen(36).Optional().Immutable().Comment("The id of the user a machine acts as: a client with one signs in as itself (client_credentials) and has no redirect address. Set by the operator (z0identity client add --actor), never through the API."),
+		z0.String("actor").MaxLen(36).Optional().Immutable().Comment("The id of the user a machine acts as: a client with one signs in as itself (client_credentials) and has no redirect address. Set by the module's own write (WithClients); a registrant's rows leave it out."),
 		z0.String("owner").MaxLen(255).Optional().Immutable().Filter().Comment("The id of the user who registered the client."),
 	}
 }

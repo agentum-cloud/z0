@@ -5,51 +5,11 @@ package identity
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"testing"
 
 	"github.com/agentum-cloud/z0"
 )
-
-// TestNoCallerOfTheAPISetsAnElevatingValue: trusted, pkce_required false and a person ceiling are refused to a person, an agent and a
-// service alike, on a create and on an update; the same value already stored stays while the client is edited, and a lowering is allowed.
-func TestNoCallerOfTheAPISetsAnElevatingValue(t *testing.T) {
-	t.Parallel()
-	hook := OAuthClient{}.Hook()
-	ctx := context.Background()
-	base := func() map[string]any {
-		return map[string]any{"redirect_uris": []any{cb}, "kind_ceiling": "agent", "token_endpoint_auth_method": authNone, "pkce_required": true, "trusted": false, "source": sourceStatic}
-	}
-	for _, kind := range []z0.Kind{z0.KindPerson, z0.KindAgent, z0.KindService} {
-		for field, v := range map[string]any{"trusted": true, "pkce_required": false, "kind_ceiling": "person"} {
-			r := base()
-			r[field] = v
-			err := hook(ctx, z0.Request{Op: z0.OpCreate, Kind: kind, Actor: "x"}, r)
-			var fe z0.FieldError
-			if !errors.As(err, &fe) || fe.Code != "operator_only" || fe.Field != "/"+field {
-				t.Errorf("create by %s with %s=%v: %v", kind, field, v, err)
-			}
-			old := base()
-			n := base()
-			n[field] = v
-			if err := hook(ctx, z0.Request{Op: z0.OpUpdate, Kind: kind, Actor: "x", Old: old}, n); !errors.As(err, &fe) || fe.Code != "operator_only" {
-				t.Errorf("update by %s with %s=%v: %v", kind, field, v, err)
-			}
-			// stored by the operator: an edit of another field keeps it, lowering it is allowed
-			old[field] = v
-			n = base()
-			n[field] = v
-			n["name"] = "renamed"
-			if err := hook(ctx, z0.Request{Op: z0.OpUpdate, Kind: kind, Actor: "x", Old: old}, n); err != nil {
-				t.Errorf("an edit that leaves %s=%v alone by %s: %v", field, v, kind, err)
-			}
-			if err := hook(ctx, z0.Request{Op: z0.OpUpdate, Kind: kind, Actor: "x", Old: old}, base()); err != nil {
-				t.Errorf("a lowering of %s by %s: %v", field, kind, err)
-			}
-		}
-	}
-}
 
 // A client's way of authenticating (and so whether it is confidential) never changes through the API: a code that /authorize issued to a
 // confidential client without a challenge (PKCE off, which only a confidential client may have) must not be redeemable by whoever holds a

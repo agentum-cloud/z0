@@ -40,7 +40,8 @@ func TestAMachineClientThroughTheAPI_Spec_RFC6749_4_4(t *testing.T) {
 		c, out, _ := r.do(t, method, "/oauth_clients/"+id, "application/json", body, append(auth, "If-Match", h.Get("ETag"))...)
 		return c, fmt.Sprint(out)
 	}
-	for _, body := range []string{`{"actor":"` + actor + `x"}`, `{"secret_previous":"sha256:00"}`, `{"secret_previous_until":"2099-01-01T00:00:00Z"}`, `{"secret_previous_until":null}`} {
+	// (a secret_previous* patch is the rows' to refuse: TestARegistrantIsRefusedEachWideningFieldUnderTheShippedRows; these rows allow all)
+	for _, body := range []string{`{"actor":"` + actor + `x"}`} {
 		if c, out := write("PATCH", body); c < 400 || c >= 500 {
 			t.Errorf("PATCH %s: %d %s", body, c, out)
 		}

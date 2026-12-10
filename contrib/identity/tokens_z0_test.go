@@ -747,8 +747,13 @@ func TestKeysResourceChangesNeedTheKeysScope(t *testing.T) {
 	if c != 403 || out["code"] != "forbidden" { // the scopes of the catalogue hold; the rows then want identity:keys of a key
 		t.Errorf("a weak key renames: %d %v %v", c, out, hdr)
 	}
-	// a key that holds only notes:read is refused a delete by the automatic check (api_keys:delete), before any row
-	if c, out, _ := r.do(t, "DELETE", url, onlyNotes, "", "If-Match", etag(weak)); c != 403 || out["code"] != "insufficient_scope" {
+	// a key that reads keys but holds no api_keys:delete is refused the delete (the rows want identity:keys, and the catalogue's check api_keys:delete)
+	noDelete := s(r.mint(t, acc, `{"name":"nodelete","kind":"agent","scopes":["api_keys:read"],"audience":["`+resource+`"]}`, 201), "key")
+	if c, out, _ := r.do(t, "DELETE", url, noDelete, "", "If-Match", etag(weak)); c != 403 {
+		t.Errorf("a key without api_keys:delete deletes a key: %d %v", c, out)
+	}
+	// a key with only notes:read cannot even read the key it would delete: not found, and nothing is deleted
+	if c, out, _ := r.do(t, "DELETE", url, onlyNotes, "", "If-Match", etag(weak)); c != 404 && c != 403 {
 		t.Errorf("a key with only notes:read deletes a key: %d %v", c, out)
 	}
 	if c, _, _ := r.do(t, "DELETE", url, weak, "", "If-Match", etag(weak)); c != 403 {

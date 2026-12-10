@@ -340,8 +340,13 @@ func TestTheStartRotatesTheNextKeyAReplicaLeft(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(left.Close)
-	t.Cleanup(func() { closeServed(left) })
-	kid, err := left.AddNextKey(appCtx(left), "RS256") // the create of the first key, and nothing after it
+	verify := func(context.Context, string) (z0.Principal, error) { return z0.Principal{}, z0.ErrInvalidToken }
+	noStart, err := z0.New(left.Resources(), append(left.options(), z0.WithPool(pool), z0.WithAuth(left.cfg.Resource, verify, "https://idp.example"))...) // no start: the replica stopped
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(noStart.Close)
+	kid, err := left.AddNextKey(noStart.Context(context.Background()), "RS256") // the create of the first key, and nothing after it
 	if err != nil {
 		t.Fatal(err)
 	}

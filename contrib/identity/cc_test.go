@@ -6,7 +6,6 @@ package identity
 import (
 	"context"
 	"encoding/hex"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -266,6 +265,7 @@ func TestOnlyTheModuleMakesAMachineClient(t *testing.T) {
 			t.Errorf("added: %s", name)
 		}
 	}
+	// a registrant's actor and secret_previous* are refused by the rows (TestARegistrantIsRefusedEachWideningFieldUnderTheShippedRows)
 	hook := OAuthClient{}.Hook()
 	row := func(over map[string]any) map[string]any {
 		r := map[string]any{"redirect_uris": []any{cb}, "kind_ceiling": "agent", "token_endpoint_auth_method": authNone, "pkce_required": true, "trusted": false}
@@ -273,15 +273,6 @@ func TestOnlyTheModuleMakesAMachineClient(t *testing.T) {
 			r[k] = v
 		}
 		return r
-	}
-	for _, f := range []string{"actor", "secret_previous", "secret_previous_until"} {
-		for _, op := range []z0.Op{z0.OpCreate, z0.OpPatch} {
-			err := hook(ctx, z0.Request{Op: op, Kind: z0.KindPerson, Actor: "x", Old: row(nil)}, row(map[string]any{f: "v"}))
-			var fe z0.FieldError
-			if !errors.As(err, &fe) || fe.Field != "/"+f || fe.Code != "operator_only" {
-				t.Errorf("%s %v: %v", f, op, err)
-			}
-		}
 	}
 	// a machine's row stays one: it is renamed, but gets no redirect address and never loses its secret
 	old := row(map[string]any{"actor": actor, "redirect_uris": []any{}, "token_endpoint_auth_method": authBasic})

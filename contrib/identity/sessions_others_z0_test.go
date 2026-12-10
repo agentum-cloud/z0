@@ -31,7 +31,7 @@ func TestEndOtherSessions(t *testing.T) {
 	_, second := r.do2(t, "ann@example.com")
 	_, third := r.do2(t, "ann@example.com")
 	_, bob2 := r.do2(t, "bob@example.com")
-	key := s(r.mint(t, a1, `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201), "key")
+	key := s(r.mint(t, a1, `{"name":"k","kind":"agent","scopes":["notes:read","users:read"],"audience":["`+resource+`"]}`, 201), "key")
 	r.insertToken(t, id, "browser", "", "pwd") // a browser session of the pages: a session too
 	r.insertToken(t, id, "mfa", "", "pwd")     // a half-done login: no session
 	r.insertToken(t, id, "code", "", "pwd")    // an authorization code in flight: no session

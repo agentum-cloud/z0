@@ -117,11 +117,6 @@ func TestRewrapMovesEveryRowToTheNewKey(t *testing.T) {
 	exec(t, pool, `ALTER TABLE signing_keys DISABLE TRIGGER USER; UPDATE signing_keys SET deleted_at = now() WHERE kid = (SELECT kid FROM signing_keys WHERE status = 'retired' LIMIT 1); ALTER TABLE signing_keys ENABLE TRIGGER USER`)
 	id, secret := factor(t, first, "a@example.com")
 
-	both := provider(t, pool, kekIssuer, WithKeyEncryptionKey(newer), WithPreviousKeyEncryptionKeys(kek(t), older))
-	signs(t, both)
-	if !totpWorks(t, both, id, secret) {
-		t.Fatal("a code is refused under the previous key")
-	}
 	touched := func() (v string) { // everything of a signing key row but the sealed value and its version
 		t.Helper()
 		if err := pool.QueryRow(ctx, `SELECT string_agg(concat_ws(' ', id, kid, alg, status, public_jwk::text, not_before, retire_at, deleted_at), ',' ORDER BY id) FROM signing_keys`).Scan(&v); err != nil {
@@ -137,10 +132,15 @@ func TestRewrapMovesEveryRowToTheNewKey(t *testing.T) {
 		return v
 	}
 	before, was := touched(), versions()
-	// the keys go through the engine (a version for each, the deleted one is left alone), the factor is the module's private table
-	n, unopened, err := both.Rewrap(appCtx(both))
-	if err != nil || n != 4 || len(unopened) != 0 {
-		t.Fatalf("rewrap: %d %v %v", n, unopened, err)
+	// the start of the module rewraps first: the keys go through the engine (a version for each, the deleted one is left alone), the factor is
+	// the module's private table
+	both := provider(t, pool, kekIssuer, WithKeyEncryptionKey(newer), WithPreviousKeyEncryptionKeys(kek(t), older))
+	signs(t, both)
+	if !totpWorks(t, both, id, secret) {
+		t.Fatal("a code is refused after the start")
+	}
+	if n, unopened, err := both.Rewrap(appCtx(both)); err != nil || n != 0 || len(unopened) != 0 {
+		t.Fatalf("the start left rows to rewrap: %d %v %v", n, unopened, err)
 	}
 	if after := touched(); after != before {
 		t.Errorf("the rewrap changed more than the sealed value:\n%s\n%s", before, after)
@@ -189,7 +189,7 @@ func TestRewrapReportsWhatNoKeyOpensAndLeavesIt(t *testing.T) {
 	want := []string{"identity.mfa user " + moved, "identity.mfa user " + lost}
 	slices.Sort(want)
 	slices.Sort(unopened)
-	if err != nil || n != 2 || !slices.Equal(unopened, want) { // the signing key and the good factor
+	if err != nil || n != 0 || !slices.Equal(unopened, want) { // the start rewrapped the signing key and the good factor, the two that open
 		t.Fatalf("rewrap: %d %v %v, want %v", n, unopened, err, want)
 	}
 	if sealedOf(t, pool, moved) != wasMoved || sealedOf(t, pool, lost) != wasLost {
@@ -299,9 +299,9 @@ func TestRewrapRacingARotationLosesNeither(t *testing.T) {
 	older, newer := kek(t), kek(t)
 	tr := &before{sql: "UPDATE", has: "signing_keys"}
 	pool := newDB(t, tr)
-	provider(t, pool, kekIssuer, WithKeyEncryptionKey(older), WithJWKSMaxAge(0))
-	both := provider(t, pool, kekIssuer, WithKeyEncryptionKey(newer), WithPreviousKeyEncryptionKeys(older), WithJWKSMaxAge(0))
-	next, err := both.AddNextKey(appCtx(both), "RS256") // sealed with the new key
+	old := provider(t, pool, kekIssuer, WithKeyEncryptionKey(older), WithJWKSMaxAge(0))
+	both := provider(t, pool, kekIssuer, WithKeyEncryptionKey(newer), WithPreviousKeyEncryptionKeys(older), WithJWKSMaxAge(0)) // its start rewrapped the active key
+	next, err := old.AddNextKey(appCtx(old), "RS256") // sealed with the old key, after that start: the one row left to rewrap
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -309,7 +309,7 @@ func TestRewrapRacingARotationLosesNeither(t *testing.T) {
 	tr.f = func() { _, rotated = both.Rotate(appCtx(both), "RS256") }
 	tr.on.Store(true)
 	n, unopened, err := both.Rewrap(appCtx(both))
-	if err != nil || rotated != nil || n != 1 || len(unopened) != 0 || tr.on.Load() {
+	if err != nil || rotated != nil || n > 1 || len(unopened) != 0 || tr.on.Load() { // the rewrap writes the one row, or finds it sealed again by the rotate
 		t.Fatalf("rewrap: %d %v %v; rotate: %v (ran: %v)", n, unopened, err, rotated, !tr.on.Load())
 	}
 	got := text(t, pool, `SELECT string_agg(status || ':' || (kid = $1)::text, ' ' ORDER BY status) FROM signing_keys`, next)

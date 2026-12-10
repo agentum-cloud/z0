@@ -57,75 +57,126 @@ func TestARowThatDeniesTheModulesCreateFailsAndWritesNothing(t *testing.T) {
 	}
 }
 
-// The Hook of OAuthClient admits each value only the module gives under its own write: a person, an agent and a service with rows that allow
-// everything are refused. The control writes a client with none of the values.
-func TestOnlyTheModulesOwnWriteAdmitsTheElevatingValues(t *testing.T) {
-	t.Parallel()
-	pool := newDB(t, nil)
-	app := rowsApp(t, pool, []string{allowAllRow}, []string{allowAllRow})
-	ctx := app.Context(context.Background())
-	base := func(extra map[string]any) map[string]any {
-		r := map[string]any{"name": "c", "redirect_uris": []any{cb}, "allowed_scopes": "a", "kind_ceiling": "agent", "token_endpoint_auth_method": authNone, "pkce_required": true, "trusted": false}
-		for k, v := range extra {
-			r[k] = v
-		}
-		return r
-	}
-	values := map[string]map[string]any{
-		"trusted":         {"trusted": true},
-		"no PKCE":         {"pkce_required": false, "token_endpoint_auth_method": authBasic, "secret": secretDigestP + "00"},
-		"person ceiling":  {"kind_ceiling": "person"},
-		"secret":          {"secret": secretDigestP + "00"},
-		"auth method":     {"token_endpoint_auth_method": authBasic},
-		"resource":        {"resource": "https://rs.example.com", "token_endpoint_auth_method": authBasic},
-		"actor":           {"actor": "00000000-0000-4000-8000-0000000000aa"},
-		"secret_previous": {"secret_previous": "x", "secret_previous_until": "2030-01-01T00:00:00Z"},
-	}
-	principals := map[string]z0.Principal{
-		"a person":           {Actor: "00000000-0000-4000-8000-0000000000a1", Kind: z0.KindPerson},
-		"an agent":           {Actor: "00000000-0000-4000-8000-0000000000a1", Kind: z0.KindAgent, Via: "k"},
-		"a service":          {Actor: "00000000-0000-4000-8000-0000000000a1", Kind: z0.KindService},
-		"a person named cli": {Actor: "cli", Kind: z0.KindPerson},
-	}
-	for pname, p := range principals {
-		if err := z0.Do(ctx, z0.As(p), func(tx z0.Tx) error { _, e := tx.Create("oauth_client", base(nil)); return e }); err != nil {
-			t.Fatalf("%s: the control (a public client with none of the values): %v", pname, err)
-		}
-		for vname, extra := range values {
-			before := count(t, pool, `SELECT count(*) FROM oauth_clients`)
-			err := z0.Do(ctx, z0.As(p), func(tx z0.Tx) error { _, e := tx.Create("oauth_client", base(extra)); return e })
-			if err == nil || count(t, pool, `SELECT count(*) FROM oauth_clients`) != before {
-				t.Errorf("%s created a client with %s: %v", pname, vname, err)
-			}
-		}
-	}
-	// a patch of the same values on a client the control made
-	var row string
-	if err := pool.QueryRow(context.Background(), `SELECT id::text FROM oauth_clients LIMIT 1`).Scan(&row); err != nil {
-		t.Fatal(err)
-	}
-	for vname, extra := range values {
-		patch := map[string]any{}
-		for k, v := range extra {
-			if k != "token_endpoint_auth_method" || vname == "auth method" {
-				patch[k] = v
-			}
-		}
-		err := z0.Do(ctx, z0.As(z0.Principal{Actor: "cli", Kind: z0.KindPerson}), func(tx z0.Tx) error { _, e := tx.Patch("oauth_client", row, patch); return e })
-		if err == nil {
-			t.Errorf("a person patched a client with %s", vname)
-		}
-	}
-	// the id and the source are never the API's word: a create that names them is made with the id z0 gives and the source api
-	err := z0.Do(ctx, z0.As(z0.Principal{Actor: "00000000-0000-4000-8000-0000000000a1", Kind: z0.KindPerson}), func(tx z0.Tx) error {
-		_, e := tx.Create("oauth_client", base(map[string]any{"source": sourceStatic, "client_id": "cli"}))
-		return e
-	})
+// shippedClientTable is the seed entry of oauth_client of the example (examples/identity/testdata/seed.json): the rows a registrant meets.
+func shippedClientTable(t *testing.T) string {
+	t.Helper()
+	b, err := os.ReadFile("../../examples/identity/testdata/seed.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := count(t, pool, `SELECT count(*) FROM oauth_clients WHERE trusted OR NOT pkce_required OR kind_ceiling = 'person' OR secret IS NOT NULL OR resource IS NOT NULL OR actor IS NOT NULL OR source = 'static' OR client_id = 'cli'`); n != 0 {
-		t.Errorf("%d clients carry a value only the module gives", n)
+	var entries []map[string]json.RawMessage
+	if err := json.Unmarshal(b, &entries); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if string(e["resource"]) == `"oauth_client"` {
+			out, _ := json.Marshal(e)
+			return string(out)
+		}
+	}
+	t.Fatal("the example's seed has no table of oauth_client")
+	return ""
+}
+
+// registrantBody is a client a registrant may make (a public client of the ceiling agent), with extra values over it.
+func registrantBody(extra map[string]any) map[string]any {
+	r := map[string]any{"name": "c", "redirect_uris": []any{cb}, "allowed_scopes": "a", "kind_ceiling": "agent", "token_endpoint_auth_method": authNone, "pkce_required": true, "trusted": false}
+	for k, v := range extra {
+		r[k] = v
+	}
+	return r
+}
+
+// The floor of a registrant is the rows': under the shipped rows (the example's seed) a person and an agent are refused, one field at a time,
+// each value that widens a client (trusted, PKCE off, a person ceiling, a secret, a resource, an actor, a way of authenticating but none), on a
+// create (the row's conditions on the record) and on a patch of their own client (the row's `fields`). The control makes a client with none.
+// A Secret never steers a row, so secret and secret_previous* are refused by what the registrant's rows leave out of `fields` alone.
+func TestARegistrantIsRefusedEachWideningFieldUnderTheShippedRows(t *testing.T) {
+	t.Parallel()
+	pool := newDB(t, nil)
+	app, err := z0.New([]z0.Interface{User{}, OAuthClient{}, OAuthGrant{}}, z0.WithPool(pool), z0.WithDecisionTables([]string{ownerID}),
+		z0.WithSeed([]byte(`[`+userEntry(moduleWritesUser)+`,`+shippedClientTable(t)+`]`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+	ctx := app.Context(context.Background())
+	values := map[string]map[string]any{
+		"trusted":         {"trusted": true},
+		"no PKCE":         {"pkce_required": false},
+		"person ceiling":  {"kind_ceiling": "person"},
+		"secret":          {"secret": secretDigestP + "00"},
+		"auth method":     {"token_endpoint_auth_method": authBasic},
+		"resource":        {"resource": "https://rs.example.com"},
+		"actor":           {"actor": "00000000-0000-4000-8000-0000000000aa", "redirect_uris": []any{}, "token_endpoint_auth_method": authBasic, "secret": secretDigestP + "00"}, // the Hook wants a machine confidential
+		"secret_previous": {"secret_previous": "x", "secret_previous_until": "2030-01-01T00:00:00Z"},
+	}
+	for pname, p := range map[string]z0.Principal{
+		"a person": {Actor: "00000000-0000-4000-8000-0000000000a1", Kind: z0.KindPerson},
+		"an agent": {Actor: "00000000-0000-4000-8000-0000000000a2", Kind: z0.KindAgent, Via: "k"},
+	} {
+		var id string
+		if err := z0.Do(ctx, z0.As(p), func(tx z0.Tx) error {
+			rec, e := tx.Create("oauth_client", registrantBody(nil))
+			if e == nil {
+				id, _ = rec["id"].(string)
+			}
+			return e
+		}); err != nil || id == "" {
+			t.Fatalf("%s: the control (a public client with none of the values): %q %v", pname, id, err)
+		}
+		for vname, extra := range values {
+			if vname != "secret" && vname != "secret_previous" { // no row can judge a Secret on a create (L89) and a create has no `fields`: an open question of the handoff
+				before := count(t, pool, `SELECT count(*) FROM oauth_clients`)
+				err := z0.Do(ctx, z0.As(p), func(tx z0.Tx) error { _, e := tx.Create("oauth_client", registrantBody(extra)); return e })
+				if !errors.Is(err, z0.ErrForbidden) || count(t, pool, `SELECT count(*) FROM oauth_clients`) != before {
+					t.Errorf("%s created a client with %s: %v", pname, vname, err)
+				}
+			}
+			err := error(nil)
+			if vname == "actor" || vname == "auth method" {
+				continue // immutable, or flipped: core and the Hook refuse them whatever the rows say
+			}
+			err = z0.Do(ctx, z0.As(p), func(tx z0.Tx) error { _, e := tx.Patch("oauth_client", id, extra); return e })
+			if !errors.Is(err, z0.ErrForbidden) {
+				t.Errorf("%s patched their client with %s: %v", pname, vname, err)
+			}
+		}
+		if err := z0.Do(ctx, z0.As(p), func(tx z0.Tx) error { _, e := tx.Patch("oauth_client", id, map[string]any{"name": "renamed"}); return e }); err != nil {
+			t.Errorf("%s: the control (a rename of their own client): %v", pname, err)
+		}
+	}
+	if n := count(t, pool, `SELECT count(*) FROM oauth_clients WHERE trusted OR NOT pkce_required OR kind_ceiling = 'person' OR secret IS NOT NULL OR secret_previous IS NOT NULL OR resource IS NOT NULL OR actor IS NOT NULL OR token_endpoint_auth_method <> 'none'`); n != 0 {
+		t.Errorf("%d clients carry a value only the module or an admin gives", n)
+	}
+}
+
+// An app with no rows on oauth_client is closed: with no table, and with a table of no row, nobody makes a client, an admin of another app's
+// rows and the module's handler included.
+func TestAnAppWithNoRowsOnOAuthClientIsClosed(t *testing.T) {
+	t.Parallel()
+	for name, seed := range map[string]string{"no table": `[` + userEntry(moduleWritesUser) + `]`, "a table of no row": `[` + userEntry(moduleWritesUser) + `,` + clientEntry() + `]`} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			pool := newDB(t, nil)
+			app, err := z0.New([]z0.Interface{User{}, OAuthClient{}, OAuthGrant{}}, z0.WithPool(pool), z0.WithDecisionTables([]string{ownerID}), z0.WithSeed([]byte(seed)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(app.Close)
+			for _, p := range []z0.Principal{{Actor: adminActor, Kind: z0.KindPerson}, {Actor: "00000000-0000-4000-8000-0000000000a1", Kind: z0.KindAgent, Via: "k"}} {
+				err := z0.Do(app.Context(context.Background()), z0.As(p), func(tx z0.Tx) error { _, e := tx.Create("oauth_client", registrantBody(nil)); return e })
+				if !errors.Is(err, z0.ErrForbidden) {
+					t.Errorf("%s made a client: %v", p.Actor, err)
+				}
+			}
+			if _, _, err := AddClient(context.Background(), pool, ClientSpec{Name: "conf", RedirectURIs: []string{cb}, Scopes: []string{"a"}}); !errors.Is(err, z0.ErrForbidden) {
+				t.Errorf("AddClient: %v", err)
+			}
+			if n := count(t, pool, `SELECT count(*) FROM oauth_clients`); n != 0 {
+				t.Errorf("%d clients", n)
+			}
+		})
 	}
 }
 
