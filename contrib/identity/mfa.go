@@ -27,6 +27,11 @@ const (
 	recoveryChars = 26 // rand.Text: 130 random bits in base32
 )
 
+// decayedFailures is the count of wrong TOTP codes of a factor now: failures halved for each whole hour since failed_at. The clamp
+// greatest(0, ...) keeps the count when failed_at lies in the future (a clock stepped back); least(31, ...) keeps the shift defined; a NULL
+// failed_at is no decay (greatest ignores a NULL).
+const decayedFailures = `(failures >> least(31, greatest(0, floor(extract(epoch FROM now() - failed_at) / 3600))::int))`
+
 // mfaRoute serves the routes of the second factor under {Prefix}/mfa; it reports whether path is one of them.
 func (m *Module) mfaRoute(w http.ResponseWriter, r *http.Request) bool {
 	rest, ok := strings.CutPrefix(r.URL.Path, m.cfg.Prefix+"/mfa")
@@ -130,7 +135,7 @@ func (m *Module) mfaState(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		var on bool
-		switch err := tx.QueryRow(r.Context(), `SELECT confirmed_at IS NOT NULL, failures >= $3 FROM identity.mfa
+		switch err := tx.QueryRow(r.Context(), `SELECT confirmed_at IS NOT NULL, `+decayedFailures+` >= $3 FROM identity.mfa
 			WHERE user_id = $1 AND (confirmed_at IS NOT NULL OR created_at > now() - $2::float8 * interval '1 second')`, p.Actor, m.acct.confirmTTL.Get(r.Context()).Seconds(), m.thrSet.maxFailures.Get(r.Context())).Scan(&on, &locked); {
 		case errors.Is(err, pgx.ErrNoRows):
 		case err != nil:
@@ -263,12 +268,12 @@ func (m *Module) secondFactor(ctx context.Context, tx pgx.Tx, userID, code, reco
 		if err != nil {
 			return judged{}, err
 		}
-		_, err = tx.Exec(ctx, `UPDATE identity.mfa SET failures = 0 WHERE user_id = $1`, userID)
+		_, err = tx.Exec(ctx, `UPDATE identity.mfa SET failures = 0, failed_at = NULL WHERE user_id = $1`, userID)
 		return judged{ok: err == nil, used: email}, err
 	}
 	limit := m.thrSet.maxFailures.Get(ctx)
 	var locked bool
-	err := tx.QueryRow(ctx, `SELECT failures >= $2 FROM identity.mfa WHERE user_id = $1 AND confirmed_at IS NOT NULL`, userID, limit).Scan(&locked)
+	err := tx.QueryRow(ctx, `SELECT `+decayedFailures+` >= $2 FROM identity.mfa WHERE user_id = $1 AND confirmed_at IS NOT NULL`, userID, limit).Scan(&locked)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return judged{}, nil
@@ -281,14 +286,14 @@ func (m *Module) secondFactor(ctx context.Context, tx pgx.Tx, userID, code, reco
 	}
 	if ok {
 		// RFC 6238 5.2: a step, and every step before it, is accepted once
-		tag, err := tx.Exec(ctx, `UPDATE identity.mfa SET last_step = $2, failures = 0 WHERE user_id = $1 AND confirmed_at IS NOT NULL AND last_step < $2 AND failures < $3`, userID, step, limit)
+		tag, err := tx.Exec(ctx, `UPDATE identity.mfa SET last_step = $2 WHERE user_id = $1 AND confirmed_at IS NOT NULL AND last_step < $2 AND `+decayedFailures+` < $3`, userID, step, limit)
 		if err != nil || tag.RowsAffected() == 1 {
 			return judged{ok: err == nil}, err
 		}
 	}
 	var crossed bool
 	var email string
-	err = tx.QueryRow(ctx, `UPDATE identity.mfa f SET failures = failures + 1 WHERE user_id = $1 AND confirmed_at IS NOT NULL AND failures < $2
+	err = tx.QueryRow(ctx, `UPDATE identity.mfa f SET failures = `+decayedFailures+` + 1, failed_at = now() WHERE user_id = $1 AND confirmed_at IS NOT NULL AND `+decayedFailures+` < $2
 		RETURNING failures = $2, (SELECT email FROM users u WHERE u.id = f.user_id)`, userID, limit).Scan(&crossed, &email)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return judged{}, nil

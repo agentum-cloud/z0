@@ -20,7 +20,7 @@ z0.Run(append(schema.All, id.Resources()...), append(id.Options(),
 ## Install the tables
 
 The module keeps its tables in the schema `identity` (z0 compares the schema `public` only). `identity.Migrations()` is an
-`fs.FS` with the SQL files (thirty nine, from 20261129000000 to 20261223000000). Copy them into your migration directory under names that sort **after** the
+`fs.FS` with the SQL files (forty, from 20261129000000 to 20261224000000). Copy them into your migration directory under names that sort **after** the
 migration that creates `users` and `api_keys` and in the order of their dates (rename them when your migration is newer), then run `migrate hash`;
 `examples/identity/z0/migrations` is a directory made that way. The tables:
 

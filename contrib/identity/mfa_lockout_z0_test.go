@@ -28,7 +28,66 @@ func (r *tokRig) failures(t *testing.T) int {
 
 func (r *tokRig) setFailures(t *testing.T, n int) {
 	t.Helper()
-	r.sql(t, `UPDATE identity.mfa SET failures = $1, last_step = 0`, n)
+	r.sql(t, `UPDATE identity.mfa SET failures = $1, failed_at = now(), last_step = 0`, n)
+}
+
+// A count halves each whole hour since the last wrong code (failed_at): at 100 and an hour and a minute old it is 50, below the cap, and the
+// next wrong code writes 51 from that, not 101.
+func TestTheCountHalvesEachHour(t *testing.T) {
+	t.Parallel()
+	r := enrolledUser(t)
+	r.setFailures(t, 100)
+	r.sql(t, `UPDATE identity.mfa SET failed_at = now() - interval '61 minutes'`)
+	if out := r.call(t, "GET", "/auth/mfa", r.login, "", 200, ""); out["locked"] != false {
+		t.Fatalf("an hour later: %v", out)
+	}
+	r.remove(t, r.login, r.code(t, r.secret, 3), 403, "invalid_code")
+	if n := r.failures(t); n != 51 {
+		t.Fatalf("a wrong code on a count of 100 an hour old: %d", n)
+	}
+	r.sql(t, `UPDATE identity.mfa SET failed_at = now() - interval '121 minutes'`)
+	r.remove(t, r.login, r.code(t, r.secret, 3), 403, "invalid_code")
+	if n := r.failures(t); n != 13 { // 51 >> 2 = 12, and one more
+		t.Fatalf("a wrong code on a count of 51 two hours old: %d", n)
+	}
+}
+
+// A right TOTP code does not clear the count: a guesser who knows the account's code of one step would otherwise start again at will.
+func TestARightTOTPCodeKeepsTheCount(t *testing.T) {
+	t.Parallel()
+	r := enrolledUser(t)
+	r.setFailures(t, 3)
+	r.midStep(t)
+	r.second(t, r.password(t), "code", r.code(t, r.secret, 0), 200)
+	if n := r.failures(t); n != 3 {
+		t.Fatalf("after a right code: %d", n)
+	}
+}
+
+// A recovery code clears the count and its instant.
+func TestARecoveryCodeClearsTheCount(t *testing.T) {
+	t.Parallel()
+	r := enrolledUser(t)
+	r.setFailures(t, 3)
+	r.second(t, r.password(t), "recovery_code", r.codes[0], 200)
+	if n := r.failures(t); n != 0 {
+		t.Fatalf("after a recovery code: %d", n)
+	}
+	if n := r.count(t, `SELECT count(*) FROM identity.mfa WHERE failed_at IS NULL`); n != 1 {
+		t.Fatalf("failed_at kept after a recovery code")
+	}
+}
+
+// A failed_at in the future (a clock stepped back) keeps the count: the cap holds and the right code is refused.
+func TestAFutureFailedAtKeepsTheCount(t *testing.T) {
+	t.Parallel()
+	r := enrolledUser(t)
+	r.setFailures(t, 100)
+	r.sql(t, `UPDATE identity.mfa SET failed_at = now() + interval '2 hours'`)
+	r.remove(t, r.login, r.code(t, r.secret, 0), 403, "factor_locked")
+	if out := r.call(t, "GET", "/auth/mfa", r.login, "", 200, ""); out["locked"] != true {
+		t.Fatalf("a failed_at in the future: %v", out)
+	}
 }
 
 // remove asks DELETE {Prefix}/mfa with a TOTP code, past the throttle.
@@ -37,8 +96,8 @@ func (r *tokRig) remove(t *testing.T, token, code string, status int, answer str
 	r.call(t, "DELETE", "/auth/mfa", token, `{"code":"`+code+`"}`, status, answer)
 }
 
-// Both callers of the judge count a compared and refused TOTP code, a right code of a spent step too; a success by either way starts the
-// count again; a wrong recovery code counts nothing.
+// Both callers of the judge count a compared and refused TOTP code, a right code of a spent step too; a recovery code starts the count
+// again, a right TOTP code does not; a wrong recovery code counts nothing.
 func TestMFAWrongCodesAreCounted(t *testing.T) {
 	t.Parallel()
 	r := enrolledUser(t)
@@ -54,11 +113,11 @@ func TestMFAWrongCodesAreCounted(t *testing.T) {
 	r.midStep(t)
 	right := r.code(t, r.secret, 0)
 	r.second(t, r.password(t), "code", right, 200)
-	if n := r.failures(t); n != 0 {
-		t.Fatalf("after a right code: %d", n)
+	if n := r.failures(t); n != 2 {
+		t.Fatalf("a right code clears nothing: %d", n)
 	}
 	r.second(t, r.password(t), "code", right, 401)
-	if n := r.failures(t); n != 1 {
+	if n := r.failures(t); n != 3 {
 		t.Fatalf("a right code of a spent step: %d counted", n)
 	}
 	r.second(t, r.password(t), "recovery_code", r.codes[0], 200)
