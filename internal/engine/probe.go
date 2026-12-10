@@ -144,6 +144,7 @@ func (p *prober) ops(ctx context.Context, r model.Resource, id string, old model
 // the rule says nothing of fields, and when nothing limits a field and the mask hides nothing on the record.
 func (p *prober) denies(ctx context.Context, r model.Resource, op model.Op, old model.Record) (denied bool, writable []string, err error) {
 	var rec model.Record
+	ctx = model.WithProbe(ctx) // the refusal hides the control and is sent to no one: no row nearest is named
 	if op == model.OpPatch {
 		ctx = model.WithWritesAsked(ctx)
 	}

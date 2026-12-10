@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentum-cloud/z0/internal/condition"
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
@@ -46,13 +47,10 @@ func TestNearestRow(t *testing.T) {
 	list := is("$request.action", "list")
 	unknown := func(model.Cond) (bool, error) { return false, nil }
 	req := model.Request{Resource: "item", Op: model.OpList, Actor: "ana", Kind: "person", At: time.Now()}
+	told := func(*condition.Node, []condition.Input) (bool, error) { return true, nil }
 	nearest := func(p *Plan, changed []string) *model.Near {
 		t.Helper()
-		as, _, _, _, err := p.Gather(req, Credential{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		n, err := p.nearest(req, Credential{}, as, changed, unknown)
+		n, err := p.nearest(req, Credential{}, changed, unknown, told)
 		if err != nil {
 			t.Fatal(err)
 		}

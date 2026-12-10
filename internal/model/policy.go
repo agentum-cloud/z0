@@ -304,12 +304,9 @@ type Near struct {
 	Failed       []Failed
 }
 
-// Failed is one conjunct that was not true: its JSON Pointer into the table of the version, the fields of the target record it reads (Own)
-// and the resources it reads (Others). Only Pointer reaches the wire; the rest is what decides whether the caller may be told.
+// Failed is one conjunct the caller may be told of that was not true: its JSON Pointer into the table of the version.
 type Failed struct {
 	Pointer string
-	Own     []string
-	Others  []string
 }
 
 // Explainer is asked when core refuses a record the scope of a decision leaves out: holds says whether that record meets a condition,
@@ -869,6 +866,14 @@ func WithQuestion(ctx context.Context) context.Context {
 
 // IsQuestion says ctx was made by WithQuestion, or is derived from such a context.
 func IsQuestion(ctx context.Context) bool { v, _ := ctx.Value(questionKey{}).(bool); return v }
+
+type probeKey struct{}
+
+// WithProbe marks ctx as the probe of a control: its refusal hides the control and reaches no caller, so a rule names no row nearest (Why.Near).
+func WithProbe(ctx context.Context) context.Context { return context.WithValue(ctx, probeKey{}, true) }
+
+// IsProbe says ctx was made by WithProbe, or is derived from such a context.
+func IsProbe(ctx context.Context) bool { v, _ := ctx.Value(probeKey{}).(bool); return v }
 
 type askerKey struct{}
 

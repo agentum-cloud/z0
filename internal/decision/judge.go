@@ -156,8 +156,8 @@ func (j *Judge) Rules(resource string) model.Rule {
 		case p == nil || p.Closed != "": // no table in force: closed
 			return model.Undecided(model.Deny()), nil
 		}
-		var name nameFn // a question (z0.Allowed, the gate's own asks) names nothing: the depth of the naming is one
-		if j.core != nil && !model.IsQuestion(ctx) {
+		var name nameFn // a question (z0.Allowed, the gate's own asks) and a probe name nothing: the depth of the naming is one
+		if j.core != nil && !model.IsQuestion(ctx) && !model.IsProbe(ctx) {
 			name = func(w *model.Why, holds func(model.Cond) (bool, error)) error {
 				return j.name(ctx, rd, p, in, req, w, holds)
 			}

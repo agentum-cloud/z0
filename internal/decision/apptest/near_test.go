@@ -67,7 +67,10 @@ type nearWorld struct {
 	spy *whySpy
 }
 
-func newNear(t *testing.T) nearWorld {
+func newNear(t *testing.T) nearWorld { t.Helper(); return newNearOf(t, saleInputs, saleRows) }
+
+// newNearOf is newNear with the inputs and the rows of the table of Sale given.
+func newNearOf(t *testing.T, inputs, rows string) nearWorld {
 	t.Helper()
 	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}, Bin{}, Sale{}})
 	if err != nil {
@@ -120,7 +123,7 @@ func newNear(t *testing.T) nearWorld {
 	a := ruledApp{decisionsAPI{t, ts.URL}, j, open, ask}
 	a.govern(permTable("", versionRows))
 	open.Store(true)
-	for _, r := range []struct{ resource, inputs, rows string }{{"bin", "", binRows}, {"sale", saleInputs, saleRows}} {
+	for _, r := range []struct{ resource, inputs, rows string }{{"bin", "", binRows}, {"sale", inputs, rows}} {
 		d := a.decision(r.resource+"-access", r.resource)
 		a.want(200, "POST", a.draft(d, "seed", permTable(r.inputs, r.rows))+"/activate", "")
 	}
@@ -235,6 +238,88 @@ func TestNearIsOnTheWire(t *testing.T) {
 	out := mcpCall(t, w.url, "ann", "run", args)
 	if !strings.Contains(out, `\"near\":{`) || !strings.Contains(out, `\"/rows/1/when/all/1\"`) || !strings.Contains(out, `\"row\":\"default\"`) {
 		t.Errorf("/mcp: the refusal the AI reads has no near: %s", out)
+	}
+}
+
+// readRow shows ann qty and note of a sale, never its price.
+const readRow = `{"key":"read","when":{"field":"$request.action","in":["get","list"]},"then":{"effect":"allow","fields":["qty","note"]}}`
+
+// sale makes a sale while the app is open and returns its id and ETag.
+func (w nearWorld) sale(qty, price int) (string, string) {
+	w.t.Helper()
+	w.open.Store(true)
+	defer w.open.Store(false)
+	code, got, h := send(w.t, "ann", http.MethodPost, w.url+"/sales", `{"qty":`+strconv.Itoa(qty)+`,"price":`+strconv.Itoa(price)+`,"note":"x"}`)
+	var m map[string]any
+	if err := json.Unmarshal([]byte(got), &m); err != nil || code != http.StatusCreated && code != http.StatusOK {
+		w.t.Fatalf("create %d %s", code, got)
+	}
+	return m["id"].(string), h.Get("ETag")
+}
+
+// patchNote patches the note of the sale id as ann and returns the near of the answer, nil for none.
+func (w nearWorld) patchNote(id, etag string) any {
+	w.t.Helper()
+	code, got, _ := send(w.t, "ann", http.MethodPatch, w.url+"/sales/"+id, `{"note":"y"}`, "If-Match", etag, "Content-Type", "application/merge-patch+json")
+	var p map[string]any
+	if err := json.Unmarshal([]byte(got), &p); err != nil || code != http.StatusForbidden {
+		w.t.Fatalf("patch %d %s, want 403", code, got)
+	}
+	return p["near"]
+}
+
+// 18.41 H1: whether there is a near does not depend on a field the caller's get hides. The price is hidden from ann; the row edit tests it
+// through $old, which Gather would fold to a constant and drop the row on.
+func TestRevNearPresenceLeaksAHiddenOldField(t *testing.T) {
+	w := newNearOf(t, "", readRow+`,{"key":"edit","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"$old.price","lte":100},{"field":"qty","gte":100}]},"then":{"effect":"allow"}}`)
+	var got []string
+	for _, price := range []int{500, 50} {
+		b, _ := json.Marshal(w.patchNote(w.sale(1, price)))
+		got = append(got, string(b))
+	}
+	if got[0] != got[1] || !strings.Contains(got[0], `"row":"edit"`) || !strings.Contains(got[0], `["/rows/1/when/all/2"]`) {
+		t.Errorf("near by hidden price 500 and 50: %v, want the same row edit naming only /rows/1/when/all/2", got)
+	}
+}
+
+// 18.41 H2: the row chosen does not count a conjunct the caller is not told of (the hidden price of row-a).
+func TestRevNearRowLeaksAHiddenField(t *testing.T) {
+	w := newNearOf(t, "", readRow+
+		`,{"key":"row-a","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"price","lte":100},{"field":"qty","gte":100},{"field":"note","eq":"zz"}]},"then":{"effect":"allow"}}`+
+		`,{"key":"row-b","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"qty","gte":100},{"field":"note","eq":"zz"}]},"then":{"effect":"allow"}}`)
+	var got []string
+	for _, price := range []int{500, 50} {
+		b, _ := json.Marshal(w.patchNote(w.sale(1, price)))
+		got = append(got, string(b))
+	}
+	if got[0] != got[1] || !strings.Contains(got[0], `"row":"row-a"`) {
+		t.Errorf("near by hidden price 500 and 50: %v, want the same, row-a (a tie of told conjuncts, table order)", got)
+	}
+}
+
+// 18.41 M1: the probe of a control names nothing; its refusal is sent to no one.
+func TestRevProbeNames(t *testing.T) {
+	w := newNearOf(t, "", readRow+`,{"key":"edit","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"qty","gte":100}]},"then":{"effect":"allow"}}`)
+	id, _ := w.sale(1, 50)
+	w.spy.mu.Lock()
+	w.spy.whys = nil
+	w.spy.mu.Unlock()
+	if code, doc, _ := send(t, "ann", http.MethodGet, w.url+"/sales/"+id, "", "Accept", "application/vnd.z0+json"); code != http.StatusOK {
+		t.Fatalf("get %d %s", code, doc)
+	}
+	w.spy.mu.Lock()
+	defer w.spy.mu.Unlock()
+	refused := 0
+	for _, y := range w.spy.whys {
+		if y.Near != nil {
+			t.Errorf("the probe of a control computed a near: %+v", y.Near)
+		}
+		if y.Nearable {
+			refused++
+		}
+	}
+	if refused == 0 {
+		t.Errorf("no control was refused by the allow rows: the test proves nothing (%d reasons)", len(w.spy.whys))
 	}
 }
 
