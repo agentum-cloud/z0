@@ -101,6 +101,12 @@ func TestAClaimDoesNotWaitForARunnerThatHasNotCommitted(t *testing.T) {
 func TestStoreRunner(t *testing.T)    { storetest.RunRunner(t, newStore) }
 func TestStoreAPI(t *testing.T)       { storetest.RunAPI(t, newStore) }
 func TestStorePolicyAPI(t *testing.T) { storetest.RunPolicyAPI(t, newStore) }
+
+// The whole API holds when every write runs twice, as after a 40001: a write closure that keeps state across runs breaks only here.
+func TestStoreRunsAgain(t *testing.T) {
+	storetest.RunAPI(t, func(t *testing.T, rs []model.Resource) model.Store { return storetest.Rerun(newStore(t, rs)) })
+}
+
 func TestCreatedKindVia(t *testing.T) { storetest.RunCreatedKindVia(t, newStore) }
 func TestMatchReadsInTx(t *testing.T) { storetest.MatchReadsInTx(t, newStore) }
 func TestMatchReaderIsReadOnly(t *testing.T) {
