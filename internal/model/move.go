@@ -101,8 +101,9 @@ func (r Resource) Derive(old, new map[string]any, want string) (string, error) {
 
 // StrictFault says where, and why, a write of old to rec (old nil for a create) breaks a Strict field: it must start at the Default,
 // and then change only by a legal step: the value kept, an edge of a declared move, or, from a value that is no longer in Values, the
-// Default. field is "" when the write is fine.
-func (r Resource) StrictFault(old, rec map[string]any) (field, why string) {
+// Default. closed names the fields (nil: none) whose stale step to the Default is refused too: those whose Default is the To of an
+// action the writer does not own (Lean OnlyEffect strictOk, the st parameter). field is "" when the write is fine.
+func (r Resource) StrictFault(old, rec map[string]any, closed func(field string) bool) (field, why string) {
 	for _, f := range r.Fields {
 		if !f.Strict {
 			continue
@@ -117,7 +118,7 @@ func (r Resource) StrictFault(old, rec map[string]any) (field, why string) {
 		}
 		o, _ := old[f.Name].(string)
 		switch {
-		case n == o, n == d && !slices.Contains(f.Enum, o):
+		case n == o, n == d && !slices.Contains(f.Enum, o) && (closed == nil || !closed(f.Name)):
 		case slices.ContainsFunc(r.Moves, func(m Move) bool { return m.Field == f.Name && m.Makes(o, n) }):
 		default:
 			return f.Name, fmt.Sprintf("%q cannot become %q: no action of %s leads there", o, n, f.Name)

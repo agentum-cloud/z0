@@ -82,7 +82,7 @@ func checkMoves(ctx context.Context, r model.Resource, old, rec model.Record) er
 			return newInvalid([]FieldError{{Field: "/" + field, Code: model.CodeMoveRefused, Detail: err.Error()}})
 		}
 	}
-	if field, why := r.StrictFault(old, rec); field != "" {
+	if field, why := r.StrictFault(old, rec, nil); field != "" {
 		return newInvalid([]FieldError{{Field: "/" + field, Code: model.CodeMoveRefused, Detail: why}})
 	}
 	return onlyFault(ctx, r, old, rec)
@@ -121,16 +121,8 @@ func onlyFault(ctx context.Context, r model.Resource, old, rec model.Record) err
 			}
 		}
 	}
-	if field, why := view.StrictFault(old, rec); field != "" {
+	if field, why := view.StrictFault(old, rec, func(f string) bool { return slices.Contains(closed, f) }); field != "" {
 		return newInvalid([]FieldError{{Field: "/" + field, Code: model.CodeMoveRefused, Detail: why}})
-	}
-	for _, name := range closed {
-		f, _ := r.Field(name)
-		o, _ := old[name].(string)
-		n, _ := rec[name].(string) // an absent value is "" on both sides: kept is no step (Lean strictOk, val 0 = 0)
-		if old != nil && n != o && !slices.Contains(f.Enum, o) {
-			return newInvalid([]FieldError{{Field: "/" + name, Code: model.CodeMoveRefused, Detail: fmt.Sprintf("%q cannot become %q: the action that leads there is another handler's", o, n)}})
-		}
 	}
 	if old != nil {
 		return checkImmutable(view, old, rec, namedInput(ctx, r, old, rec))

@@ -40,6 +40,16 @@ func (Hunch) Actions() []Action {
 	return []Action{Act("reset").Sets("phase", "new").From("done")}
 }
 
+// A Fad has reset to the Default and set, a move with no To, both the handler's: an Any move makes a step from a stale value too.
+type Fad struct{ Schema }
+
+func (Fad) Fields() []Field {
+	return []Field{Enum("phase").Values("new", "done").Default("new")}
+}
+func (Fad) Actions() []Action {
+	return []Action{Act("reset").Sets("phase", "new").From("done"), Act("set").Sets("phase")}
+}
+
 // A Twin has several ways to one stage and two actions with one Input, for the checks of New (G22, G26).
 type Twin struct{ Schema }
 
@@ -58,6 +68,7 @@ func init() {
 	rowsOf[reflect.TypeOf(Whim{})] = "[" + allowRow + "]"
 	rowsOf[reflect.TypeOf(Twin{})] = "[" + allowRow + "]"
 	rowsOf[reflect.TypeOf(Hunch{})] = "[" + allowRow + "]"
+	rowsOf[reflect.TypeOf(Fad{})] = "[" + allowRow + "]"
 }
 
 const mergeCT = "application/merge-patch+json"
@@ -238,6 +249,26 @@ func TestOnlyG26TheStaleStepToAnOnlyDefaultIsClosed(t *testing.T) {
 	wantBad(t, "ann's stale step to new", code, b, model.CodeMoveRefused)
 	if code, _, b := hdo(t, "POST", w.base+"/whims", `{}`); code != 403 {
 		t.Errorf("ann's create: %d %s, want 403", code, b)
+	}
+}
+
+// S1 (RT81): an Any move of the field does not open the stale step: with {fad, create}, reset and set the handler's, ann's PATCH from a
+// value no longer in the Enum to the Default is refused (the Any move makes it, and set is the handler's: the key check, 403).
+func TestOnlyS1AnAnyMoveDoesNotOpenTheStaleStep(t *testing.T) {
+	t.Parallel()
+	h, o := WithHandler(Handler{Name: "fads", Only: []Need{{"fad", OpCreate}, {"fad", "reset"}, {"fad", "set"}}})
+	w := worldOf(t, postgresApp, []Interface{Fad{}}, o, asAnnUnlessOwner)
+	var rec map[string]any
+	if err := Do(w.app.Context(t.Context()), AsHandler(h), func(tx Tx) (err error) { rec, err = tx.Create("fad", map[string]any{}); return err }); err != nil {
+		t.Fatal(err)
+	}
+	id := rec["id"].(string)
+	if _, err := w.pool.Exec(t.Context(), `UPDATE fads SET phase = 'gone' WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	code, _, b := hdo(t, "PATCH", w.base+"/fads/"+id, `{"phase":"new"}`, "If-Match", `"1"`, "Content-Type", mergeCT)
+	if code != 403 {
+		t.Errorf("ann's stale step to new: %d %s, want 403", code, b)
 	}
 }
 
