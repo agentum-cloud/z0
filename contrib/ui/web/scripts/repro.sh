@@ -18,6 +18,9 @@ pnpm exec vite build --outDir "$a" --emptyOutDir >/dev/null
 node scripts/notices.mjs "$a"
 cp -R index.html package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.json vite.config.ts src "$c/"
 ln -s "$PWD/node_modules" "$c/node_modules"
+# pnpm picks its store by the volume of the folder it runs in: the copy's must be the store node_modules was installed from
+store=$(sed -n 's/^storeDir: *//p' node_modules/.modules.yaml | tr -d "'\"")
+[ "$(cd "$c" && pnpm store path)" = "$store" ] || { echo "scripts/repro.sh: TMPDIR ($tmp) is not on the volume of node_modules: pnpm would look for the packages in another store; set TMPDIR to a folder on that volume"; exit 1; }
 # (the copy is not the folder pnpm installed, so its check of the installed dependencies is off here: the first build has run it)
 (cd "$c" && TZ=Pacific/Auckland pnpm_config_verify_deps_before_run=false pnpm exec vite build --outDir "$b" --emptyOutDir >/dev/null && node "$here/scripts/notices.mjs" "$b")
 [ -n "$(ls -A "$a")" ] || { echo "scripts/repro.sh: the build wrote nothing"; exit 1; }
