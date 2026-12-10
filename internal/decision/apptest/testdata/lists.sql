@@ -38,21 +38,16 @@ CREATE TABLE IF NOT EXISTS "z0_idempotency" (
 
 CREATE INDEX IF NOT EXISTS "z0_idempotency_created_at_idx" ON "z0_idempotency" ("created_at");
 
-CREATE TABLE IF NOT EXISTS "z0_operator_log" (
+CREATE TABLE IF NOT EXISTS "z0_owner" (
   "id" uuid NOT NULL,
+  "owners" text NOT NULL,
+  "owners_key" text NOT NULL,
   "at" timestamptz NOT NULL,
-  "actor" text NOT NULL,
-  "kind" text NOT NULL,
-  "action" text NOT NULL,
-  "key" text NOT NULL,
-  "old_digest" text NULL,
-  "new_digest" text NULL,
-  "reason" text NOT NULL,
   "request_id" text NULL,
   PRIMARY KEY ("id")
 );
 
-CREATE INDEX IF NOT EXISTS "z0_operator_log_at_idx" ON "z0_operator_log" ("at", "id");
+CREATE UNIQUE INDEX IF NOT EXISTS "z0_owner_owners_key" ON "z0_owner" ("owners_key");
 
 CREATE TABLE "teams" (
   "id" uuid NOT NULL,

@@ -13,8 +13,6 @@ the decision tables put in force at the first start (`z0.WithSeed`). A module of
 - A reset of a listed key goes by a proposal (`proposal: reset`, approved, confirmed): the setting is then inactive and its approvals stay readable. A DELETE of an override that approvals name is 409 `referenced`.
 - `shop.net.hosts` is Redacted: a deny row hides it from a token without `settings:reveal`.
 - `shop.api.max` is an ordinary setting: it applies at once.
-- `settings force` (the operator's command) is outside the rows by design; it bumps the version and clears the proposal, so approvals made
-  before it apply nothing.
 
 The login of `login.go` is a trial: the bearer token names the caller (alice and bob are persons, carol may also reveal, viewer only reads, bot is
 an agent, viabot is alice acting through bot). Put your own login in its place.

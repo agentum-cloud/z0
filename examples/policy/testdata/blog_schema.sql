@@ -83,21 +83,16 @@ CREATE TABLE "z0_outbox" (
 
 CREATE INDEX "z0_outbox_due_idx" ON "z0_outbox" ("handler", "due_at", "id") WHERE (status = ANY (ARRAY['pending'::text, 'claimed'::text]));
 
-CREATE TABLE "z0_operator_log" (
+CREATE TABLE "z0_owner" (
   "id" uuid NOT NULL,
+  "owners" text NOT NULL,
+  "owners_key" text NOT NULL,
   "at" timestamptz NOT NULL,
-  "actor" text NOT NULL,
-  "kind" text NOT NULL,
-  "action" text NOT NULL,
-  "key" text NOT NULL,
-  "old_digest" text NULL,
-  "new_digest" text NULL,
-  "reason" text NOT NULL,
   "request_id" text NULL,
   PRIMARY KEY ("id")
 );
 
-CREATE INDEX "z0_operator_log_at_idx" ON "z0_operator_log" ("at", "id");
+CREATE UNIQUE INDEX "z0_owner_owners_key" ON "z0_owner" ("owners_key");
 
 CREATE TABLE "decision_versions" (
   "id" uuid NOT NULL,

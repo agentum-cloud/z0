@@ -25,7 +25,7 @@ until you wire one (`z0.WithAuth`, `docs/auth.md`) every request is refused, by 
 `z0 init [dir]` refuses a directory without a `go.mod` (exit 2) and one that already holds `main.go` or `z0/` (exit 2, nothing
 written). It writes `main.go` (the `go:generate` directive and `z0.Run(schema.All, z0.WithDecisionTables(nil))`), `z0/schema/invoice.go` (one resource of
 four fields, no table), `z0/schema/schemas_gen.go` and `z0/migrations/` (a `.gitkeep`). It writes no policy document, runs and downloads nothing, and prints that a trial with no sign-in is not available until a later release.
-`<app> init --owner OWNER` needs PostgreSQL (`DATABASE_URL`, the tables of `<app> ddl`, the step above). It puts the first decision tables in force (`docs/policy.md`) for OWNER, who alone manages them, and writes one row of `z0_operator_log`; it is refused (exit 1) when a table of the decision resources is already in force. OWNER is the actor id as given, unless a module turns it into one (`z0.WithOwnerLookup`: `contrib/identity` finds or makes the user of an email address, whose address must be verified). Until it has run nobody manages the tables, and every other resource, the invoice too, is closed until a table names it. The generated code never executes anything from a table; add a sign-in (`docs/auth.md`).
+`<app> init --owner OWNER` needs PostgreSQL (`DATABASE_URL`, the tables of `<app> ddl`, the step above). It puts the first decision tables in force (`docs/policy.md`) for OWNER, who alone manages them; it is refused (exit 1) when a table of the decision resources is already in force. OWNER is the actor id as given, unless a module turns it into one (`z0.WithOwnerLookup`: `contrib/identity` finds or makes the user of an email address, whose address must be verified). Until it has run nobody manages the tables, and every other resource, the invoice too, is closed until a table names it. The generated code never executes anything from a table; add a sign-in (`docs/auth.md`).
 
 ## 1. A resource
 
@@ -576,9 +576,7 @@ To embed z0 in a program of your own, `z0.New(schema.All, options...)` returns a
 | `migrate lint [-dir D]` | analyzes the migrations; prints each finding as `file:line code text` |
 | `migrate check [-dir D]` | fails when the directory does not reach the declarations |
 | `migrate hash [-dir D]` | rewrites `atlas.sum` for the files in the directory, after you added one by hand; prints `atlas.sum: written` |
-| `settings force -reason TEXT KEY VALUE` | the operator's break-glass for an app that stores its settings in a resource (`WithSettingsResource`): writes VALUE (JSON text; `-` reads it from stdin) as the active override of KEY in one transaction, clears a pending proposal and appends one row to `z0_operator_log`; needs `DATABASE_URL`; see docs/settings.md |
-| `policy force-activate -reason TEXT VERSION` | the break-glass of the decision tables (needs `z0.WithDecisionTables`; the VERSION `seed` puts the first tables back): puts a checked or retired version in force outside the API, in one transaction, with a trail row of kind `break_glass` and one row of `z0_operator_log`; needs `DATABASE_URL`; see docs/policy.md |
-| `init --owner OWNER` | puts the first decision tables in force for OWNER, once (needs `z0.WithDecisionTables` and `DATABASE_URL`; exit 1 when a table of the decision resources is already in force); writes one row of `z0_operator_log`; see the first steps above and docs/policy.md |
+| `init --owner OWNER` | puts the first decision tables in force for OWNER, once (needs `z0.WithDecisionTables` and `DATABASE_URL`; exit 1 when a table of the decision resources is already in force); see the first steps above and docs/policy.md |
 
 Exit codes: 0 done (`help`, `-h` and `--help` print the usage on stdout and exit 0); 1 it failed on contact (a database that does
 not answer, a start check failed, a file it cannot read), a declaration error (the types do not make a schema), or it found something

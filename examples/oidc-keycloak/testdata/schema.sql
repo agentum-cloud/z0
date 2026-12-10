@@ -84,21 +84,16 @@ CREATE INDEX "orders_updated_at_id_idx" ON "orders" ("updated_at", "id") WHERE (
 
 CREATE INDEX "orders_org_created_at_id_idx" ON "orders" ("org", "created_at", "id") WHERE (deleted_at IS NULL);
 
-CREATE TABLE "z0_operator_log" (
+CREATE TABLE "z0_owner" (
   "id" uuid NOT NULL,
+  "owners" text NOT NULL,
+  "owners_key" text NOT NULL,
   "at" timestamptz NOT NULL,
-  "actor" text NOT NULL,
-  "kind" text NOT NULL,
-  "action" text NOT NULL,
-  "key" text NOT NULL,
-  "old_digest" text NULL,
-  "new_digest" text NULL,
-  "reason" text NOT NULL,
   "request_id" text NULL,
   PRIMARY KEY ("id")
 );
 
-CREATE INDEX "z0_operator_log_at_idx" ON "z0_operator_log" ("at", "id");
+CREATE UNIQUE INDEX "z0_owner_owners_key" ON "z0_owner" ("owners_key");
 
 CREATE TABLE "z0_outbox" (
   "id" uuid NOT NULL,

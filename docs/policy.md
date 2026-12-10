@@ -72,7 +72,7 @@ the MCP `initialize` and `tools/list`.
 
 z0 ships no policy templates. The first tables of an app are put in force once, while it has had no decision, from two
 places: `z0.WithDecisionTables(owners, scopes...)` and `z0.WithSeed(data)`; the first start does it for the owners the code names, and
-`<app> init --owner OWNER` (after `<app> ddl`, needs `DATABASE_URL`) does it for OWNER, with one row of `z0_operator_log`; it is refused
+`<app> init --owner OWNER` (after `<app> ddl`, needs `DATABASE_URL`) does it for OWNER; it is refused
 (exit 1) when a table of the three decision resources is already in force, and OWNER is the actor id as given unless a module turns it into
 one (`z0.WithOwnerLookup`: `contrib/identity` finds or makes the verified user of an email address). `owners` are actor ids: they may manage
 the three decision resources and the five of the flows ([flow.md](flow.md): the owners author and activate flows, start a run by hand and read what the engine writes) and nothing else, and no approval is asked of them (`z0 init` writes `z0.WithDecisionTables(nil)`, so until
@@ -91,9 +91,6 @@ table is never deleted (`keep-the-permission-tables`); only the creator of a ver
 agent approves (`people-and-agents-approve`); only the creator of an approval withdraws it (`only-its-creator-withdraws`). One owner is enough. To make an activation need another actor, add the input
 and the deny row of `internal/decision/apptest/testdata/examples/decisions-four-eyes.json` to the table of `decision_version`: an approval then counts only for the
 content read, and only from another actor than the creator. Add it only when there is a second owner.
-
-**The way back in.** `<app> policy force-activate -reason TEXT seed` puts the first tables (the three of the decisions and the five of the flows) back in force as new versions, for the owners,
-with a row of `z0_operator_log`; other tables stay. It needs `DATABASE_URL`, and it is outside the API on purpose, so that a table that locks everyone out can be replaced.
 
 **Evaluate.** `POST /decisions/{id}/evaluate` computes a table and writes nothing. It needs a token; who may ask is a row of the table of `decision`
 on the action `evaluate` (a token whose scopes are checked needs `decisions:evaluate`). With no `version_id` it answers on the version in force:
@@ -544,7 +541,7 @@ deny on every table: a deny on every table locks out keys and agents (they never
 to enrol one, where a row on `session` makes the login ask for the enrolment ([identity.md](identity.md), "A forced enrolment"; the pages
 show `mfa_enroll`). A row on `amr` without `auth_age` lets an agent through for the whole life of its token. A row on `otp` rather than on
 `mfa` also accepts a mail login with a recovery code (`["email","otp"]`: mailbox plus a recovery code, no authenticator). A person who lost
-the factor is let back by `z0identity mfa reset`; a table that shuts everyone out is replaced by `policy force-activate`.
+the factor is let back by `z0identity mfa reset`; a table that shuts everyone out is replaced through the API by an owner.
 - `$actor.id`: the id of the actor, NULL with no actor (then folded). It takes `eq`, `ne`, `in` and `not_in` (a list of 1 to 200 ids); against constants it is judged once.
 - `$actor.via`: the ids an actor acts through, a set (`has` and `lacks`). A person acting for themselves has the empty set, a person acting through an agent has the agent's id; with no actor it is NULL.
   It is also the list of an `in` or a `not_in`: `{"field":"created_by","in":{"ref":"$actor.via"}}` ("the record was created by an agent this
@@ -583,12 +580,12 @@ A condition in the `where` of an aggregate may compare with a field of the recor
 
 A policy kept as data leaves no rule of who may do what in Go. What remains is mechanism, each part with the reason it cannot be a row:
 
-- **Fail closed**: a resource with no table in force is closed (403 over every road); a table that cannot be computed refuses; a head that cannot be read refuses. The reason is that a missing or broken table must never read as permission. With no version in force every resource is closed, and the way in is the first tables or `policy force-activate`. The assembly gives every resource the one judge before the app serves, so no public way of building an app (`z0.New`, `z0.Run`, `z0.WithPublic`, the batch, MCP and the named actions) reaches a resource with no table.
+- **Fail closed**: a resource with no table in force is closed (403 over every road); a table that cannot be computed refuses; a head that cannot be read refuses. The reason is that a missing or broken table must never read as permission. With no version in force every resource is closed, and the way in is the first tables. The assembly gives every resource the one judge before the app serves, so no public way of building an app (`z0.New`, `z0.Run`, `z0.WithPublic`, the batch, MCP and the named actions) reaches a resource with no table.
 - **Attenuation of a key**: a key's scopes and audiences stay within its minter's at the mint, its kind is never above its minter's and never `person`, a minter reached through an agent never mints (the chain is not recorded on the key), and a key never makes a key. The rows of `api_key` say who may mint; the code only limits what a row can grant, because a row that could widen a key beyond its maker would make the mint a way round every other row. The fresh login of a mint (a login older than 10 minutes gets the 401 step-up) is the module's too.
 - **The scope check of a settings write**: the Hook of the settings resource refuses a write whose token lacks the write scope of the key (and `settings:reveal` for a Redacted key) with the same 403 for every key. It is a mechanism like the token checks of the transport: the scopes are what the token carries, and the answer must not tell which keys are Redacted, which a row would.
-- **The first tables and the order of an activation**: `activate` is judged by the table in force before it, never by the candidate, and the first tables are put in force by the seed at start or by `policy force-activate`; a table cannot say this about itself. `force-activate` is outside the API on purpose: the credentials of the database gate it, and the log of the operator records it.
+- **The first tables and the order of an activation**: `activate` is judged by the table in force before it, never by the candidate, and the first tables are put in force by the seed at start; a table cannot say this about itself.
 - **The actions of other modules** (`confirm` and `reject` of a setting) are ordinary actions judged by the rows of their resource: `$request.action` is the action's name, whatever the route (the edits the hook makes with it are asked as the action), and a deny row that fires on it refuses it. Who may confirm, how many approvals count, who must be apart from whom and whether the caller is a person acting for themselves are rows (`examples/settings-approval/policy/seed.json`), never the module's code; the module keeps the proposal, a confirm that writes only the stored proposal, and the stale-proposal refusal. A deny row that cannot be decided (a NULL) denies; a resource no table names is closed, so with no table in force nobody confirms.
-- **The start probe is a snapshot**: the check of a no-user request runs once at start, against the version then in force. A `force-activate`, or an activation, while a no-auth app is serving can open it with no restart; run an app that serves the public behind `WithAuth`.
+- **The start probe is a snapshot**: the check of a no-user request runs once at start, against the version then in force. An activation while a no-auth app is serving can open it with no restart; run an app that serves the public behind `WithAuth`.
 
 ## What a policy does not do
 
