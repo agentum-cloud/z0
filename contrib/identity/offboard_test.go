@@ -171,7 +171,9 @@ func TestAReConsentAfterAResetMakesTheGrantWorkAgain(t *testing.T) {
 	ctx := context.Background()
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)
-	cl, aud := client{id: c.id, ceiling: "person"}, []string{apiRes}
+	// the client's scopes hold both: recordScopes keeps only what the client may still have, so a client with none would hide a stale grant's old
+	// scope whether or not the widen resets it
+	cl, aud := client{id: c.id, ceiling: "person", scopes: []string{"notes:read", "notes:write"}}, []string{apiRes}
 	bs := bsession{actor: uid, kind: z0.KindPerson}
 	covered := func(scope string) bool {
 		ok, err := covers(ctx, pool, uid, c.id, []string{scope}, aud, z0.KindPerson)

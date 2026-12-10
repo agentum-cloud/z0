@@ -502,6 +502,7 @@ func (m *Module) issueCode(ctx context.Context, id string, bs bsession) (loc str
 		if e = m.askSession(ctx, tx, browserAsk(c, bs, kind)); e != nil {
 			return e
 		}
+		// canActSQL is a belt: browserLive above already refuses a disabled user in this transaction, so no test reaches the fragment alone
 		e = wrote(tx.Exec(ctx, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind, client_id, grant_id,
 				redirect_uri, code_challenge, nonce)
 			SELECT $1, gen_random_uuid(), 'code', $2, $3, $4, $5, $6, $7, now() + $8::float8 * interval '1 second', $9, $10, $11::uuid, $12, NULLIF($13, ''), NULLIF($14, '')
