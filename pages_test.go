@@ -118,14 +118,7 @@ type pageFix struct {
 
 // newPages is an app with Order, WithAuth, a login and a logout at public paths and WithPages("/app"). The page at /app/call?m=&to=&body= calls
 // the api as the page; /app/cache sets a Cache-Control and a Vary of its own. Z0_TRUSTED_ORIGINS holds https://evil.example.
-func newPages(t *testing.T, opts ...Option) *pageFix { return newPagesOn(t, true, opts...) }
-
-// pagesOnBothStores runs f on PostgreSQL.
-func pagesOnBothStores(t *testing.T, f func(t *testing.T, pg bool)) {
-	t.Run("postgres", func(t *testing.T) { f(t, true) })
-}
-
-func newPagesOn(t *testing.T, pg bool, opts ...Option) *pageFix {
+func newPages(t *testing.T, opts ...Option) *pageFix {
 	t.Helper()
 	f := &pageFix{bearer: &atomic.Int32{}, sess: &atomic.Int32{}, seen: &pageSeen{}}
 	s := f.seen
@@ -202,16 +195,14 @@ func newPagesOn(t *testing.T, pg bool, opts ...Option) *pageFix {
 	all := append([]Option{WithAuth(authRes, verifier(f.bearer), "https://idp.example.com"), mw, spy, WithPublic(login, "/login", "/logout"),
 		WithPages("/app", pages, Session{Cookie: sidCookie, Verify: sessionVerifier(f.sess, &f.tokens), Login: "/login"})}, allowAllSeed([]Interface{Order{}})...)
 	all = append(all, opts...)
-	env := envOf("Z0_TRUSTED_ORIGINS", "https://evil.example")
-	if pg { // the database of the test gets the tables of this very app, as `ddl` prints them
-		url := scratch(t)
-		env = envOf("Z0_TRUSTED_ORIGINS", "https://evil.example", "DATABASE_URL", url)
-		var out, errs syncBuffer
-		if code := run(t.Context(), []string{"ddl"}, env, nil, &out, &errs, []Interface{Order{}}, all...); code != 0 {
-			t.Fatalf("ddl: %d %s", code, errs.String())
-		}
-		exec(t, url, out.String())
+	// the database of the test gets the tables of this very app, as `ddl` prints them
+	url := scratch(t)
+	env := envOf("Z0_TRUSTED_ORIGINS", "https://evil.example", "DATABASE_URL", url)
+	var out, errs syncBuffer
+	if code := run(t.Context(), []string{"ddl"}, env, nil, &out, &errs, []Interface{Order{}}, all...); code != 0 {
+		t.Fatalf("ddl: %d %s", code, errs.String())
 	}
+	exec(t, url, out.String())
 	a, err := newApp(context.Background(), resourcesOf(t, Order{}), env, io.Discard, newConfig(all))
 	if err != nil {
 		t.Fatal(err)
@@ -235,11 +226,7 @@ func (f *pageFix) do(method, target string, hdr ...string) *httptest.ResponseRec
 // R6: the cookie is read only under the prefix; outside it, the API and /mcp are bearer only.
 func TestPagesTheCookieIsReadOnlyUnderThePrefix(t *testing.T) {
 	t.Parallel()
-	pagesOnBothStores(t, cookieOnlyUnderThePrefix)
-}
-
-func cookieOnlyUnderThePrefix(t *testing.T, pg bool) {
-	f := newPagesOn(t, pg, WithCrossOrigin("/hook"))
+	f := newPages(t, WithCrossOrigin("/hook"))
 	for _, c := range []struct{ method, path string }{{"GET", "/orders"}, {"POST", "/batch"}, {"POST", "/mcp"}, {"GET", "/apple"}, {"GET", "/openapi.json"}, {"GET", "/"}} {
 		w := f.do(c.method, c.path, hdrs(cookieOf("sess"), fetchSame)...)
 		if w.Code != 401 || strings.Contains(w.Header().Get("WWW-Authenticate"), "error=") {
@@ -277,7 +264,7 @@ func cookieOnlyUnderThePrefix(t *testing.T, pg bool) {
 		}
 	}
 	// a visitor (WithAnonymous) outside the prefix carries no session cookie either
-	v := newPagesOn(t, pg, WithAnonymous(), WithCrossOrigin("/hook"))
+	v := newPages(t, WithAnonymous(), WithCrossOrigin("/hook"))
 	v.do("GET", "/orders", hdrs(cookies, fetchSame)...)
 	if len(v.seen.outside) != 1 || v.seen.outside[0] != "theme=dark" || v.sess.Load() != 0 {
 		t.Errorf("a visitor: the middleware saw the cookies %q (verifier calls %d), want only theme=dark", v.seen.outside, v.sess.Load())
@@ -369,11 +356,7 @@ func TestPagesThereIsNoVisitorUnderThePrefix(t *testing.T) {
 // R3: the cookie is read only for the same origin, or a navigating GET or HEAD.
 func TestPagesTheCookieIsReadOnlyForTheSameOrigin(t *testing.T) {
 	t.Parallel()
-	pagesOnBothStores(t, cookieOnlyForTheSameOrigin)
-}
-
-func cookieOnlyForTheSameOrigin(t *testing.T, pg bool) {
-	f := newPagesOn(t, pg)
+	f := newPages(t)
 	f.override = true
 	evil := []string{"Origin", "https://evil.example"}
 	for _, c := range []struct {
@@ -417,50 +400,48 @@ func cookieOnlyForTheSameOrigin(t *testing.T, pg bool) {
 // (iframe, frame, embed, object), two Dest lines and none are no credential, and with no credential not even a 303 to the login.
 func TestPagesAFramedPageGetsNoSession(t *testing.T) {
 	t.Parallel()
-	pagesOnBothStores(t, func(t *testing.T, pg bool) {
-		f := newPagesOn(t, pg)
-		for _, site := range []string{"cross-site", "same-site"} {
-			nav := []string{"Sec-Fetch-Site", site, "Sec-Fetch-Mode", "navigate"}
-			for _, c := range []struct {
-				name string
-				dest []string
-				want int
-			}{
-				{"iframe", []string{"Sec-Fetch-Dest", "iframe"}, 401},
-				{"frame", []string{"Sec-Fetch-Dest", "frame"}, 401},
-				{"embed", []string{"Sec-Fetch-Dest", "embed"}, 401},
-				{"object", []string{"Sec-Fetch-Dest", "object"}, 401},
-				{"two Dest lines, document first", []string{"Sec-Fetch-Dest", "document", "Sec-Fetch-Dest", "iframe"}, 401},
-				{"two Dest lines, document twice", []string{"Sec-Fetch-Dest", "document", "Sec-Fetch-Dest", "document"}, 401},
-				{"none", nil, 401},
-				{"another case", []string{"Sec-Fetch-Dest", "Document"}, 401},
-				{"document", []string{"Sec-Fetch-Dest", "document"}, 200},
-			} {
-				for _, m := range []string{"GET", "HEAD"} {
-					before := f.sess.Load()
-					w := f.do(m, "/app/orders", hdrs(cookieOf("sess"), nav, c.dest)...)
-					if called := f.sess.Load() > before; w.Code != c.want || called != (c.want == 200) || (c.want == 401 && w.Header().Get("Location") != "") {
-						t.Errorf("%s %s %s: %d (verifier called %v) Location %q, want %d", site, m, c.name, w.Code, called, w.Header().Get("Location"), c.want)
-					}
-				}
-				// without a cookie a framed navigation is no redirect to the login (no login page inside a foreign frame)
-				if w := f.do("GET", "/app/orders", hdrs(nav, c.dest)...); (w.Code == 303) != (c.want == 200) || w.Code == 200 {
-					t.Errorf("%s %s with no cookie: %d", site, c.name, w.Code)
+	f := newPages(t)
+	for _, site := range []string{"cross-site", "same-site"} {
+		nav := []string{"Sec-Fetch-Site", site, "Sec-Fetch-Mode", "navigate"}
+		for _, c := range []struct {
+			name string
+			dest []string
+			want int
+		}{
+			{"iframe", []string{"Sec-Fetch-Dest", "iframe"}, 401},
+			{"frame", []string{"Sec-Fetch-Dest", "frame"}, 401},
+			{"embed", []string{"Sec-Fetch-Dest", "embed"}, 401},
+			{"object", []string{"Sec-Fetch-Dest", "object"}, 401},
+			{"two Dest lines, document first", []string{"Sec-Fetch-Dest", "document", "Sec-Fetch-Dest", "iframe"}, 401},
+			{"two Dest lines, document twice", []string{"Sec-Fetch-Dest", "document", "Sec-Fetch-Dest", "document"}, 401},
+			{"none", nil, 401},
+			{"another case", []string{"Sec-Fetch-Dest", "Document"}, 401},
+			{"document", []string{"Sec-Fetch-Dest", "document"}, 200},
+		} {
+			for _, m := range []string{"GET", "HEAD"} {
+				before := f.sess.Load()
+				w := f.do(m, "/app/orders", hdrs(cookieOf("sess"), nav, c.dest)...)
+				if called := f.sess.Load() > before; w.Code != c.want || called != (c.want == 200) || (c.want == 401 && w.Header().Get("Location") != "") {
+					t.Errorf("%s %s %s: %d (verifier called %v) Location %q, want %d", site, m, c.name, w.Code, called, w.Header().Get("Location"), c.want)
 				}
 			}
-		}
-		// the same origin is as before: a framed page of its own origin is a fetch that carries the cookie (the answer says frame-ancestors)
-		for _, dest := range [][]string{{"Sec-Fetch-Dest", "iframe"}, {"Sec-Fetch-Dest", "empty"}, nil, {"Sec-Fetch-Dest", "document", "Sec-Fetch-Dest", "iframe"}} {
-			for _, m := range []string{"GET", "POST"} {
-				if w := f.do(m, "/app/orders", hdrs(cookieOf("sess"), navSame[:4], dest)...); w.Code != 200 {
-					t.Errorf("same-origin %s with Dest %v: %d, want 200", m, dest, w.Code)
-				}
+			// without a cookie a framed navigation is no redirect to the login (no login page inside a foreign frame)
+			if w := f.do("GET", "/app/orders", hdrs(nav, c.dest)...); (w.Code == 303) != (c.want == 200) || w.Code == 200 {
+				t.Errorf("%s %s with no cookie: %d", site, c.name, w.Code)
 			}
 		}
-		if w := f.do("GET", "/app/orders", hdrs(cookieOf("sess"), fetchNone, []string{"Sec-Fetch-Dest", "iframe"})...); w.Code != 200 {
-			t.Errorf("none with Dest iframe: %d", w.Code)
+	}
+	// the same origin is as before: a framed page of its own origin is a fetch that carries the cookie (the answer says frame-ancestors)
+	for _, dest := range [][]string{{"Sec-Fetch-Dest", "iframe"}, {"Sec-Fetch-Dest", "empty"}, nil, {"Sec-Fetch-Dest", "document", "Sec-Fetch-Dest", "iframe"}} {
+		for _, m := range []string{"GET", "POST"} {
+			if w := f.do(m, "/app/orders", hdrs(cookieOf("sess"), navSame[:4], dest)...); w.Code != 200 {
+				t.Errorf("same-origin %s with Dest %v: %d, want 200", m, dest, w.Code)
+			}
 		}
-	})
+	}
+	if w := f.do("GET", "/app/orders", hdrs(cookieOf("sess"), fetchNone, []string{"Sec-Fetch-Dest", "iframe"})...); w.Code != 200 {
+		t.Errorf("none with Dest iframe: %d", w.Code)
+	}
 }
 
 // R2: the cookie goes through the admission of a bearer.
@@ -778,11 +759,7 @@ func TestPagesRunInsideTheMiddlewareChain(t *testing.T) {
 // D6: the api of a page carries the page's principal, never Internal or a handler; no /mcp; reads only for a page reached by a read.
 func TestPagesTheAPIOfAPage(t *testing.T) {
 	t.Parallel()
-	pagesOnBothStores(t, theAPIOfAPage)
-}
-
-func theAPIOfAPage(t *testing.T, pg bool) {
-	f := newPagesOn(t, pg)
+	f := newPages(t)
 	// the page is asked by GET (a read) unless the test says otherwise; it makes the call its query names through the api
 	via := func(page, m, to, body string, hdr ...string) *httptest.ResponseRecorder {
 		return f.do(page, "/app/call?"+url.Values{"m": {m}, "to": {to}, "body": {body}}.Encode(), hdr...)
