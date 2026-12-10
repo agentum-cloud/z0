@@ -32,7 +32,7 @@ type Authority struct {
 }
 
 // As is the authority of p: every write of the Do is judged as the API judges a request of p (its Actor, Via, Kind, Scopes and token, and
-// the check of scopes when p has CheckScopes), with no narrowing: it is p's own act, through the code of a module. // Handler. The zero Principal acts as a visitor (Experimental).
+// the check of scopes when p has CheckScopes), with no narrowing: it is p's own act, through the code of a module. The request has no Handler. The zero Principal acts as a visitor (Experimental).
 func As(p Principal) Authority {
 	return Authority{func(ctx context.Context) (context.Context, bool) {
 		return asPrincipal(model.Unmarked(ctx), p)

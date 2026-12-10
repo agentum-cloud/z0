@@ -62,7 +62,7 @@ func checkAsks(t *testing.T, asks []internalAsk) {
 }
 
 // internalRows allow a request only when a handler makes them; the spies of internalSpies note each ask (S32).
-const internalRows = `[{"key":"internal","when":{"all":[{"field":"$actor.present","eq":false},{"field":"$request.anonymous","eq":false}]},"then":{"effect":"allow"}}]`
+const internalRows = `[{"key":"internal","when":{"field":"$request.handler","eq":{"ref":"$request.handler"}},"then":{"effect":"allow"}}]`
 
 type Cashbook struct{ Schema }
 
