@@ -50,7 +50,7 @@ func TestAHandlerProposalForAPersonNamesThemAsProposer(t *testing.T) {
 	ts := httptest.NewServer(app)
 	t.Cleanup(ts.Close)
 	h := hi{t, ts.URL}
-	ann := z0.Principal{Actor: "ann", Kind: z0.KindPerson, Scopes: []string{"settings:read", "settings:update"}}
+	ann := z0.Principal{Actor: "ann", Kind: z0.KindPerson, Scopes: writeScopes}
 	if err := z0.Do(app.Context(t.Context()), z0.AsHandlerFor(hd, ann), func(tx z0.Tx) error {
 		_, err := tx.Create("setting", map[string]any{"key": "shop.api.rate", "proposal": "set", "proposed_value": "50"})
 		return err

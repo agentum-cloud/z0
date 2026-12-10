@@ -4,6 +4,7 @@
 package settings_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -27,7 +28,8 @@ func TestADoCannotRestoreAWithdrawnSettingApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(app.Close)
-	ctx, as := app.Context(t.Context()), z0.As(z0.Principal{Actor: "ann", Kind: z0.KindPerson, Scopes: []string{"settings:read", "settings:update", "settings:reveal"}})
+	ctx, as := app.Context(t.Context()), z0.As(z0.Principal{Actor: "ann", Kind: z0.KindPerson, Scopes: append(slices.Clone(writeScopes), "settings:reveal",
+		"setting_approvals:read", "setting_approvals:create", "setting_approvals:update", "setting_approvals:delete", "setting_approvals:restore")})
 	var id string
 	if err := z0.Do(ctx, as, func(tx z0.Tx) error {
 		s, err := tx.Create("setting", map[string]any{"key": "shop.api.max_page", "value": "7"})

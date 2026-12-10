@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -24,9 +25,9 @@ var scopes = map[string][]string{
 	"none":    nil,
 	"reader":  {"settings:read"},
 	"updater": {"settings:update"},
-	"upread":  {"settings:read", "settings:update"},
+	"upread":  writeScopes,
 	"reveal":  {"settings:read", "settings:reveal"},
-	"admin":   {"settings:read", "settings:update", "settings:reveal"},
+	"admin":   append(slices.Clone(writeScopes), "settings:reveal"),
 }
 
 func verifyAll(_ context.Context, tok string) (z0.Principal, error) {
