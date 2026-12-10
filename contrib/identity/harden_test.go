@@ -195,6 +195,14 @@ func TestTheLockoutCapCannotPass100_Spec_NIST_800_63B_5_2_2(t *testing.T) {
 	}
 }
 
+// The default is 10 (Calvin, 2026-12-11): with the hourly halving it admits 5 tries an hour once locked, and the docs give its time to guess.
+func TestTheLockoutDefaultIs10(t *testing.T) {
+	t.Parallel()
+	if got := newThrottleSettings().maxFailures.Default; got != 10 {
+		t.Errorf("identity.mfa.max_failures defaults to %d", got)
+	}
+}
+
 func TestTheCommonPasswordList(t *testing.T) {
 	t.Parallel()
 	list := strings.Split(strings.TrimSuffix(commonPasswords, "\n"), "\n")
