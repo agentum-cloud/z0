@@ -28,10 +28,20 @@ import (
 
 const aud = "https://api.test"
 
+// held is the scope of the shipped rows and every name of the two resources: a token that holds a name of the catalogue is checked, so a
+// caller that writes the themes holds the scope of each write.
+var held = func() []string {
+	names, err := z0.Scopes([]z0.Interface{ui.UITheme{}, ui.UIAppearance{}})
+	if err != nil {
+		panic(err)
+	}
+	return append(names, ui.Scope)
+}()
+
 // verify knows five callers: a person and an agent that hold the scope of the shipped rows, a person without it, a service with it, and
 // nobody else.
 func verify(_ context.Context, tok string) (z0.Principal, error) {
-	p := z0.Principal{Actor: "ann", Audience: []string{aud, aud + "/mcp"}, Scopes: []string{ui.Scope}}
+	p := z0.Principal{Actor: "ann", Audience: []string{aud, aud + "/mcp"}, Scopes: held}
 	switch tok {
 	case "person":
 		p.Kind = z0.KindPerson

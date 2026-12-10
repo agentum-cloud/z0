@@ -65,7 +65,8 @@ func menuVerify(_ context.Context, tok string) (z0.Principal, error) {
 	switch tok {
 	case "clerk":
 	case "accountant":
-		p.Scopes = []string{"invoice_rows:read"}
+		// a token that holds a name of the catalogue is checked: the accountant holds the read scope of every list of the menu
+		p.Scopes = []string{"invoice_rows:read", "memo_rows:read", "note_rows:read", "order_rows:read", "ui_appearances:read", "ui_themes:read"}
 	default:
 		return z0.Principal{}, z0.ErrInvalidToken
 	}
