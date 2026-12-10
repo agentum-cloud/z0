@@ -205,8 +205,60 @@ func (s *Store) expr(e *model.Expr, root *table, arg func(any) string, n *latera
 		}
 		// truncated toward zero at 12 places, as the Go judge; by zero it cannot be computed, a NULL divisor stays NULL
 		return "(div(" + a + " * 1e12, NULLIF(" + b + ", 0)) * 1e-12)", both(both(aok, bok), "("+b+" IS NULL OR ("+b+" = 0) IS FALSE)"), nil
+	case model.ExprFn:
+		return s.call(e, root, arg, n)
 	}
 	return "", "", fmt.Errorf("postgres: cannot compute %q", e.Op)
+}
+
+// call is the twin of model.Call (Z0laws.Builtins prim1, prim2, prim3), written as that file's header gives it: each domain is in ok and
+// each guarded argument in a CASE, so a twin never raises; a NULL in gives NULL. A text literal PostgreSQL cannot hold (U+0000, invalid
+// UTF-8) is an argument that cannot be computed, as in Go (review M1).
+func (s *Store) call(e *model.Expr, root *table, arg func(any) string, n *laterals) (v, ok string, err error) {
+	x, ok := make([]string, len(e.Args)), "TRUE"
+	for i, a := range e.Args {
+		if e.Fn == model.FnRound && i == 1 { // S is written into the SQL, not sent
+			continue
+		}
+		text := e.Fn == model.FnTrim || e.Fn == model.FnLength || e.Fn == model.FnConcat || e.Fn == model.FnSplitPart && i < 2
+		cast, av, aok := "::numeric", "NULL", "FALSE"
+		if text {
+			cast = "::text"
+		}
+		if lit, _ := a.Value.(string); a.Op != model.ExprLit || model.TextOK(lit) {
+			if av, aok, err = s.expr(a, root, arg, n); err != nil {
+				return "", "", err
+			}
+		}
+		x[i], ok = av+cast, both(ok, aok)
+	}
+	switch e.Fn {
+	case model.FnRound:
+		places, fits := e.RoundScale()
+		if !fits {
+			return "", "", fmt.Errorf("postgres: a round of %v places", e.Args[1].Value)
+		}
+		up, down := "1e"+strconv.Itoa(places), "1e-"+strconv.Itoa(places)
+		t := "floor(" + x[0] + " * " + up + " + 0.5)" // half-even: PostgreSQL's round breaks a tie away from zero
+		return "((CASE WHEN " + t + " - " + x[0] + " * " + up + " = 0.5 AND mod(" + t + ", 2) <> 0 THEN " + t + " - 1 ELSE " + t + " END) * " + down + ")", ok, nil
+	case model.FnTrim:
+		return "btrim(" + x[0] + ", ' ')", ok, nil
+	case model.FnLength:
+		return "char_length(" + x[0] + ")::numeric", ok, nil
+	case model.FnAbs:
+		return "abs(" + x[0] + ")", ok, nil
+	case model.FnConcat: // never concat(), which skips a NULL
+		return "(" + x[0] + " || " + x[1] + ")", ok, nil
+	case model.FnMin, model.FnMax: // never a bare LEAST, which skips a NULL
+		g := map[model.Fn]string{model.FnMin: "LEAST", model.FnMax: "GREATEST"}[e.Fn]
+		return "(CASE WHEN " + x[0] + " IS NULL OR " + x[1] + " IS NULL THEN NULL ELSE " + g + "(" + x[0] + ", " + x[1] + ") END)", ok, nil
+	case model.FnSplitPart:
+		whole := x[2] + " >= 1 AND " + x[2] + " = floor(" + x[2] + ") AND " + x[2] + " <= 2147483647"
+		// a comparison reads v alone, so v is NULL where ok is false: NULLIF for the empty delimiter (the header's twin reads v through ok)
+		return "split_part(" + x[0] + ", NULLIF(" + x[1] + ", ''), (CASE WHEN " + whole + " THEN " + x[2] + " END)::int)",
+			both(both(ok, "("+x[1]+" IS NULL OR "+x[1]+" <> '')"), "("+x[2]+" IS NULL OR ("+whole+"))"), nil
+	}
+	return "", "", fmt.Errorf("postgres: no function %q", e.Fn)
 }
 
 // laterals is what one statement shares: the number of its last alias, the reads (by Canon) to compute once, and their joins: a lateral
