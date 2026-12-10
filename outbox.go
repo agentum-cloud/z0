@@ -229,7 +229,7 @@ func (c config) handlerFault(rs []model.Resource) error {
 		case !handlerName.MatchString(h.Name):
 			errs = append(errs, fmt.Errorf("WithHandler: the Name %q of handler %d must match [a-z][a-z0-9_]* and have at most 40 characters", h.Name, i+1))
 		case reservedName.MatchString(h.Name) && !h.ours: // z0_flow, the engine's, is made by newConfig
-			errs = append(errs, fmt.Errorf("WithHandler: the Name %q begins with z0_, which only core and its modules register: take another", h.Name))
+			errs = append(errs, fmt.Errorf("WithHandler: the Name %q begins with z0_, which only core registers: take another", h.Name))
 		case seen[h.Name]:
 			errs = append(errs, fmt.Errorf("WithHandler: the Name %q is given to two handlers", h.Name))
 		case h.Func == nil && (len(h.Resources) > 0 || h.Match != nil || h.Runners != 0 || h.Lease != 0 || h.Attempts != 0):
