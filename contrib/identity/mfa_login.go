@@ -202,7 +202,7 @@ func (m *Module) mfaSubmit(w http.ResponseWriter, r *http.Request) {
 		code, recovery = "", code
 	}
 	write, set := m.newBrowser(r)
-	user, st, wait, err := m.secondStep(r, challenge, code, recovery, write)
+	user, st, wait, err := m.secondStep(r, challenge, code, recovery, func(tx pgx.Tx, actor string, amr []string) error { return write(r.Context(), tx, actor, amr) })
 	switch st {
 	case loginOK:
 		set(w)
