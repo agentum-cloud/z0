@@ -17,8 +17,8 @@ import (
 // The helpers of the internal tests, for the external ones.
 var NewDB = newDB
 
-// Spy tells f of each question the module puts to the rows itself: a mint's create of api_key (before the write) and a registration's
-// create of oauth_client, with who asks. A test double that counts or watches; the rows alone answer.
+// Spy tells f of each question the module puts to the rows itself: a mint's create of api_key (before the write), a registration's
+// create of oauth_client and a consent's create or widen of oauth_grant, with who asks. A test double that counts or watches; the rows alone answer.
 func (m *Module) Spy(f func(z0.Request, z0.Principal)) { m.spy.Store(&f) }
 
 // OptionsWithoutSeed is Options with no first table of session: an app built on it has none in force, so it is closed.
@@ -33,10 +33,6 @@ func allowIssues(m *Module) {
 func (m *Module) SpyConsent(f func(z0.Principal)) { m.consent = spyConsent{f} }
 
 type spyConsent struct{ f func(z0.Principal) }
-
-func (s spyConsent) MayConsent(ctx context.Context, bs bsession, c client, scopes, audience []string, at time.Time) (bool, error) {
-	return allowedConsent{}.MayConsent(ctx, bs, c, scopes, audience, at)
-}
 
 func (s spyConsent) MayManage(ctx context.Context, who z0.Principal, op z0.Op, grant map[string]any) (bool, error) {
 	s.f(who)

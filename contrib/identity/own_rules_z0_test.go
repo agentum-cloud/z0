@@ -64,7 +64,7 @@ func seedOf(tables ...string) []z0.Option {
 // moduleWritesUser is the row the app writes for the module's writes of a user (docs/identity.md "The rows the module needs"): the create (a
 // sign-up, CreateUser, AddUser) and the actions proof, change and factor. They are the module's alone (z0.Handler.Only): the row says yes to
 // the module's handler, and no other request reaches them whatever the rows say. The start refuses to run without it.
-const moduleWritesUser = `{"key":"module-writes-user","when":{"all":[{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","in":["create","proof","change","factor"]}]},"then":{"effect":"allow"}}`
+const moduleWritesUser = `{"key":"identity-writes-user","when":{"all":[{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","in":["create","proof","change","factor"]}]},"then":{"effect":"allow"}}`
 
 // operatorWritesClients is the row the app writes for the operator (the principal of the command line: a person named cli): the create and patch
 // of a client. It is data on the kind and the actor; the Hook admits the operator-only values under the operator's key alone, whatever it says.
@@ -119,7 +119,7 @@ func moduleSigns(actions string) string {
 }
 
 // moduleKeys is moduleSigns for all three.
-const moduleKeys = `"create","rotate","retire","patch"`
+const moduleKeys = `"create","rotate","retire","rewrap"`
 
 // providerSeed is ownSeed for the app of a provider: a table of oauth_grant and one of signing_key are the module's row alone when extra has none
 // (the start refuses a provider's app without those rows).

@@ -113,9 +113,10 @@ func TestMFALoginPageAsksTheSecondStep(t *testing.T) {
 func consentSees(t *testing.T, m *Module, a *agent, form url.Values) *httptest.ResponseRecorder {
 	t.Helper()
 	var seen map[string]any
-	double := m.consent
+	double, spied := m.consent, m.spy.Load()
 	m.consent = seeingConsent{&seen}
-	defer func() { m.consent = double }()
+	m.Spy(func(_ z0.Request, who z0.Principal) { seen = who.Claims }) // the consent's write, whose row is its question
+	defer func() { m.consent = double; m.spy.Store(spied) }()
 	asked := func(method, path, body string) *httptest.ResponseRecorder {
 		seen = nil
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -140,11 +141,6 @@ func consentSees(t *testing.T, m *Module, a *agent, form url.Values) *httptest.R
 
 // seeingConsent is the module's asker that keeps the claims each question is put with.
 type seeingConsent struct{ seen *map[string]any }
-
-func (s seeingConsent) MayConsent(ctx context.Context, bs bsession, c client, scopes, audience []string, at time.Time) (bool, error) {
-	*s.seen = bs.claims()
-	return allowedConsent{}.MayConsent(ctx, bs, c, scopes, audience, at)
-}
 
 func (s seeingConsent) MayManage(ctx context.Context, who z0.Principal, op z0.Op, grant map[string]any) (bool, error) {
 	*s.seen = who.Claims

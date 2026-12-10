@@ -135,7 +135,7 @@ func TestARestartUnderDenyAllRowsFailsNamingThem(t *testing.T) {
 	if err == nil {
 		t.Fatal("a restart under rows that deny the module started")
 	}
-	for _, op := range []string{"create", "rotate", "retire", "patch"} {
+	for _, op := range []string{"create", "rotate", "retire", "rewrap"} {
 		if !strings.Contains(err.Error(), "table of signing_key admits it to "+op) {
 			t.Errorf("the refusal does not name %s: %v", op, err)
 		}

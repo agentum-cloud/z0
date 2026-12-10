@@ -4,6 +4,7 @@
 package identity
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 	"sync"
@@ -21,7 +22,7 @@ const (
 	// the rows of an app that lets a person consent for themselves at any kind (a client's ceiling lowers the kind of the consent: the shipped
 	// rows of testdata/tables.json name person only)
 	personCreates = `{"key":"person-creates","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"actor","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
-	personPatches = `{"key":"person-patches","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"actor","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
+	personPatches = `{"key":"person-widens","when":{"all":[{"field":"$request.action","eq":"widen"},{"field":"actor","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
 	allowEveryOne = `{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}`
 )
 
@@ -68,7 +69,7 @@ func TestAConsentTheRowsRefuseFailsLoudly(t *testing.T) {
 		scopes string
 	}{
 		"no row for the create": {nil, false, "create", "notes:read"},
-		"no row for the patch":  {[]string{personCreates}, true, "patch", "notes:write"},
+		"no row for the widen":  {[]string{personCreates}, true, "widen", "notes:write"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m, pool, uid, c := consentRig(t, tc.rows...)
@@ -101,9 +102,9 @@ func TestAConsentTheRowsRefuseFailsLoudly(t *testing.T) {
 	}
 }
 
-// Whoever the rows let, a write of a grant is the consent page's: a person's own Do (as their API call would be) is refused by the Hook, for the
-// create and for the widening, and the grant stays as it was.
-func TestAPersonsOwnWriteOfAGrantIsRefusedByTheHook(t *testing.T) {
+// Whoever the rows let, a write of a grant is the consent page's: a person's own Do (as their API call would be) is refused by Only (the
+// handler's alone), for the create and for the widen, and the grant stays as it was.
+func TestAPersonsOwnWriteOfAGrantIsRefusedByOnly(t *testing.T) {
 	t.Parallel()
 	m, pool, uid, c := consentRig(t, allowEveryOne)
 	a := browse(t, m)
@@ -120,14 +121,14 @@ func TestAPersonsOwnWriteOfAGrantIsRefusedByTheHook(t *testing.T) {
 		_, e := tx.Create("oauth_grant", map[string]any{"actor": uid, "client_id": "other", "scopes": "notes:read", "audience": apiRes, "consent_kind": "person"})
 		return e
 	})
-	if err == nil {
-		t.Error("a person's own create of a grant was admitted")
+	if !errors.Is(err, z0.ErrForbidden) {
+		t.Errorf("a person's own create of a grant: %v, want forbidden", err)
 	}
 	err = z0.Do(appCtx(m), z0.As(who), func(tx z0.Tx) error {
-		_, e := tx.Patch("oauth_grant", gid, map[string]any{"scopes": "notes:read notes:write"})
+		_, e := tx.Action("oauth_grant", gid, "widen", map[string]any{"scopes": "notes:read notes:write", "consent_kind": "person"})
 		return e
 	})
-	if err == nil {
+	if !errors.Is(err, z0.ErrForbidden) {
 		t.Error("a person's own widening of a grant was admitted")
 	}
 	if got := grants(t, pool, uid); len(got) != 1 || got[0] != c.id+" "+apiRes+" notes:read" {

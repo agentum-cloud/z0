@@ -297,26 +297,24 @@ func TestAClientWithExactlyTheCapOfGrantsIsRefusedWithTheEndGrantsOfError(t *tes
 	}
 }
 
-// pausing is the consent double that holds the first question until the test lets it go.
+// pausing is the module's spy that holds the first write of a consent, inside its transaction, until the test lets it go.
 type pausing struct {
-	*asker
 	reached, release chan struct{}
 	once             sync.Once
 }
 
-func (p *pausing) MayConsent(ctx context.Context, bs bsession, c client, scopes, aud []string, at time.Time) (bool, error) {
+func (p *pausing) heard(z0.Request, z0.Principal) {
 	p.once.Do(func() {
 		close(p.reached)
 		<-p.release
 	})
-	return p.asker.MayConsent(ctx, bs, c, scopes, aud, at)
 }
 
 // A consent that reads the client and then waits while the client is deleted, in two SERIALIZABLE transactions: one of them aborts, the consent runs
 // again, finds the client gone and writes nothing: no live grant of a deleted client is left.
 func TestAConsentRacingTheDeleteOfItsClientLeavesNoLiveGrant(t *testing.T) {
 	t.Parallel()
-	m, pool, ask := pm(t)
+	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	servedWith(m, z0.WithSeed([]byte(grantRows(personCreates, personPatches))), grantsHeard())
 	c := newClient(t, pool, nil)
@@ -331,8 +329,8 @@ func TestAConsentRacingTheDeleteOfItsClientLeavesNoLiveGrant(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("the client: %v %v", ok, err)
 	}
-	p := &pausing{asker: ask, reached: make(chan struct{}), release: make(chan struct{})}
-	m.consent = p
+	p := &pausing{reached: make(chan struct{}), release: make(chan struct{})}
+	m.Spy(p.heard)
 	done := make(chan error, 1)
 	go func() { done <- m.writeGrant(appCtx(m), bs, cl, []string{"notes:read"}, []string{apiRes}) }()
 	select {

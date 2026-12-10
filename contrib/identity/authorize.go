@@ -515,20 +515,20 @@ func (m *Module) issueCode(ctx context.Context, id string, bs bsession) (loc str
 
 // writeGrant records the user's consent: the live grant of (user, client, resource) gains the scopes, or one is made (a grant is for ONE
 // resource, as the request is: aud). A revoked grant is never reused: its row stays revoked and a new one is made. EVERY grant is written
-// here and the policy is asked here: a trusted client skips the consent page, never the consent question. The question is put inside the
-// transaction that writes, on every run of it, with the record the statement writes (the scopes of the live grant of the resource and the
-// new ones, at the kind of the consent) at the instant of the Do. No answer, or a no, writes nothing (errNotAllowed).
+// here: a trusted client skips the consent page, never the consent question.
 //
-// The write is ONE z0.Do as the person (their kind, narrowed to the client's ceiling, and the claims of the session): the engine creates the
-// grant, or widens the scopes and the consent kind of the live one (the action widen), so the rows of oauth_grant for the person (create and widen),
-// the Hook and the outbox row judge and record it as any write of the person's. A row that refuses, or hides the live grant, is errNotAllowed and is
-// logged: the consent fails and nothing is written. consentingKey tells the Hook this is the consent page's write and not the person's API call.
+// The write is ONE z0.Do by the handler for the person (z0.AsHandlerFor: their kind, narrowed to the client's ceiling, and the claims of the
+// session): the engine creates the grant, or widens the scopes and the consent kind of the live one (the action widen). Both are the handler's
+// alone (z0.Handler.Only, grantOnly), so no request of the API makes them, and the row of oauth_grant that admits this write (for the handler
+// z0_identity, the person, their own grant) IS the consent question: asked by the write itself, on every run of the transaction, with the
+// record it writes, so a question and a write never disagree. A row that refuses, or hides the live grant, is errNotAllowed and is logged:
+// the consent fails and nothing is written.
 func (m *Module) writeGrant(ctx context.Context, bs bsession, c client, scopes, aud []string) error {
 	actor, clientID, audience := bs.actor, c.id, strings.Join(aud, " ")
 	kind := consentKind(c, bs)
 	who := z0.Principal{Actor: actor, Kind: kind, Claims: bs.claims()}
 	op := z0.OpCreate
-	err := z0.Do(context.WithValue(ctx, consentingKey{}, actor), z0.As(who), func(tx z0.Tx) error {
+	err := z0.Do(ctx, z0.AsHandlerFor(m.self, who), func(tx z0.Tx) error {
 		// the client is read live, in this transaction (a client's row is a Hook-ended record: the delete of the client ends every grant it can see, and a
 		// consent racing it conflicts with it at SERIALIZABLE and runs again, finding the client gone); a document client is no row
 		if c.source != sourceCIMD {
@@ -548,21 +548,24 @@ func (m *Module) writeGrant(ctx context.Context, bs bsession, c client, scopes, 
 			return err
 		}
 		written := m.recordScopes(c, strings.Fields(gs), scopes)
-		if !m.mayConsent(tx.Context(), bs, c, written, aud, z0.At(tx.Context())) {
-			return errNotAllowed
-		}
 		rec := map[string]any{"scopes": strings.Join(written, " "), "consent_kind": string(kind)}
+		op = z0.OpCreate
 		if gid != "" {
 			op = "widen"
+		} else {
+			rec["actor"], rec["client_id"], rec["audience"] = actor, clientID, audience
+		}
+		if f := m.spy.Load(); f != nil {
+			(*f)(z0.Request{Resource: "oauth_grant", Op: op, New: rec, Actor: who.Actor, Kind: who.Kind}, who)
+		}
+		if gid != "" {
 			_, err := tx.Action("oauth_grant", gid, "widen", rec)
 			return err
 		}
-		op = z0.OpCreate
-		rec["actor"], rec["client_id"], rec["audience"] = actor, clientID, audience
 		_, err := tx.Create("oauth_grant", rec)
 		return err
 	})
-	if errors.Is(err, z0.ErrForbidden) || errors.Is(err, z0.ErrNotFound) { // z0 logs a refusal of a module's write; a person's is told here
+	if errors.Is(err, z0.ErrForbidden) || errors.Is(err, z0.ErrNotFound) {
 		slog.Warn("identity: the rows of oauth_grant refused a consent, so nothing was written", "resource", "oauth_grant", "op", op, "error", err)
 		return errors.Join(errNotAllowed, err)
 	}

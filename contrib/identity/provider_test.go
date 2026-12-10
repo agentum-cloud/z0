@@ -18,7 +18,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -31,17 +30,19 @@ const (
 	apiRes = "https://api.example.com"
 )
 
-// asker is the test double of the consent question: it says yes to the kinds listed and counts the questions.
+// asker is the test double of the question about a person's grants (it says yes to the kinds listed), and it counts the consents: heard,
+// the module's spy, is told of each write of a grant the consent makes (its row is the consent question) and keeps its scopes.
 type asker struct {
 	kinds map[z0.Kind]bool
 	n     atomic.Int32
-	last  atomic.Value // the scopes of the last question, space separated
+	last  atomic.Value // the scopes of the last consent, space separated
 }
 
-func (a *asker) MayConsent(_ context.Context, bs bsession, _ client, scopes, _ []string, _ time.Time) (bool, error) {
-	a.n.Add(1)
-	a.last.Store(strings.Join(scopes, " "))
-	return a.kinds[bs.kind], nil
+func (a *asker) heard(req z0.Request, _ z0.Principal) {
+	if req.Resource == "oauth_grant" {
+		a.n.Add(1)
+		a.last.Store(req.New["scopes"])
+	}
 }
 
 // MayManage says yes to the kinds listed for the listing and the ending of a person's own grants, like the shipped rows do for a person.
@@ -56,6 +57,7 @@ func pm(t *testing.T) (*Module, *pgxpool.Pool, *asker) {
 	m := provider(t, pool, "https://id.example.com", WithScopes("notes:read", "notes:write"))
 	a := &asker{kinds: map[z0.Kind]bool{z0.KindPerson: true}}
 	m.consent = a
+	m.Spy(a.heard)
 	return m, pool, a
 }
 
@@ -639,29 +641,13 @@ func TestATrustedClientSkipsThePageNeverTheQuestion(t *testing.T) {
 	if w.Code != 403 || strings.Contains(w.Header().Get("Location"), "code=") || countWhere(t, pool, "oauth_grants", "true") != 0 || countWhere(t, pool, "identity.token", "kind = 'code'") != 0 {
 		t.Errorf("a trusted client got through a refused session: %d %v", w.Code, w.Header())
 	}
-	// an error of the question is a no too
-	m.consent = failing{}
+	// allowed: no page, a code, one question (the write's own row)
 	exec(t, pool, `UPDATE identity.token SET principal_kind = 'person' WHERE kind = 'browser'`)
-	if code, _ := a.code(trusted, "ann@example.com", chal); code != "" || countWhere(t, pool, "oauth_grants", "true") != 0 {
-		t.Error("an error of the policy gave a grant")
-	}
-	// allowed: no page, a code, one question
-	m.consent = asked
 	before := asked.n.Load()
 	code, w := a.code(trusted, "ann@example.com", chal)
 	if code == "" || asked.n.Load() != before+1 || countWhere(t, pool, "oauth_grants", "true") != 1 {
 		t.Errorf("a trusted client with an allowed session: %q %d %v", code, asked.n.Load()-before, w.Header())
 	}
-}
-
-type failing struct{}
-
-func (failing) MayConsent(context.Context, bsession, client, []string, []string, time.Time) (bool, error) {
-	return true, context.DeadlineExceeded
-}
-
-func (failing) MayManage(context.Context, z0.Principal, z0.Op, map[string]any) (bool, error) {
-	return true, context.DeadlineExceeded
 }
 
 func TestTheBrowserSession_Cookie_Fixation_AndTheCSRFOfTheLogin(t *testing.T) {

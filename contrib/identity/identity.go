@@ -162,7 +162,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	m.thr = &throttle{m: m}
 	only := userOnly
 	if m.provider() {
-		only = append(slices.Clone(userOnly), signingOnly...)
+		only = slices.Concat(userOnly, signingOnly, grantOnly)
 	}
 	m.self, m.selfOpt = z0.WithHandler(z0.Handler{Name: moduleName, Needs: m.needs(), Only: only})
 	dummy, err := m.hash.make(ctx, "dummy password never matched")
@@ -211,6 +211,8 @@ func (m *Module) needs() []z0.Need {
 	if !m.provider() {
 		return own // the grants and the rest are the provider's
 	}
+	// grantOnly is not here: a consent is the person's (the row names the person, and no start probe stands for one), and an app with no row
+	// for it refuses every consent at run time, as it did before Only.
 	return append(own, []z0.Need{
 		{Resource: "oauth_grant", Op: z0.OpDelete},  // RevokeGrant: the operator or the host ends a grant, no end user acting
 		{Resource: "oauth_client", Op: z0.OpDelete}, // a registration that makes room, and Prune: a registered client nobody holds a consent for goes

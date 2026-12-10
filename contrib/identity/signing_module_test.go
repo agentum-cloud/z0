@@ -19,11 +19,11 @@ func TestTheStartNamesTheSigningKeyRowsTheAppLacks(t *testing.T) {
 		actions string
 		missing []string
 	}{
-		"none":      {"", []string{"create", "rotate", "retire", "patch"}},
-		"no retire": {`"create","rotate","patch"`, []string{"retire"}},
-		"no rotate": {`"create","retire","patch"`, []string{"rotate"}},
-		"no create": {`"rotate","retire","patch"`, []string{"create"}},
-		"no patch":  {`"create","rotate","retire"`, []string{"patch"}},
+		"none":      {"", []string{"create", "rotate", "retire", "rewrap"}},
+		"no retire": {`"create","rotate","rewrap"`, []string{"retire"}},
+		"no rotate": {`"create","retire","rewrap"`, []string{"rotate"}},
+		"no create": {`"rotate","retire","rewrap"`, []string{"create"}},
+		"no patch":  {`"create","rotate","retire"`, []string{"rewrap"}},
 		"all":       {moduleKeysActions, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -45,7 +45,7 @@ func TestTheStartNamesTheSigningKeyRowsTheAppLacks(t *testing.T) {
 			if err == nil {
 				t.Fatal("the start with a row missing was not refused")
 			}
-			for _, op := range []string{"create", "rotate", "retire", "patch"} {
+			for _, op := range []string{"create", "rotate", "retire", "rewrap"} {
 				named := strings.Contains(err.Error(), "table of signing_key admits it to "+op)
 				want := false
 				for _, m := range c.missing {

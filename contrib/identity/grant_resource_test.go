@@ -10,9 +10,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
-	"sync"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -20,32 +18,6 @@ import (
 
 	"github.com/agentum-cloud/z0"
 )
-
-// scripted is the consent double that answers from a list (the last answer repeats) and keeps what it was asked and when.
-type scripted struct {
-	*asker
-	mu    sync.Mutex
-	say   []bool
-	asked []askedOf
-}
-
-type askedOf struct {
-	user, client, scopes, aud string
-	at                        time.Time
-}
-
-func (s *scripted) MayConsent(_ context.Context, bs bsession, c client, scopes, aud []string, at time.Time) (bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.asked = append(s.asked, askedOf{bs.actor, c.id, strings.Join(scopes, " "), strings.Join(aud, " "), at})
-	return s.say[min(len(s.asked), len(s.say))-1], nil
-}
-
-func (s *scripted) questions() []askedOf {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return append([]askedOf(nil), s.asked...)
-}
 
 // browse is an agent that goes through the assembled app.
 func browse(t *testing.T, m *Module) *agent {
@@ -166,30 +138,25 @@ func TestARowOfAnotherActorOrClientNeverCovers(t *testing.T) {
 	}
 }
 
-// The consent question is put inside every run of the transaction that writes the grant: a run that failed with 40001 is run again from the
-// start, and the second run asks again, so a table that refuses by then writes nothing.
+// The consent question is the row of the write, so it is put on every run of the transaction that writes the grant: a run that failed with
+// 40001 is run again from the start, and the second run writes (and is judged) again; the grant is written once.
 func TestConsentAskedOnEveryRun(t *testing.T) {
 	t.Parallel()
-	m, pool, base := pm(t)
+	m, pool, ask := pm(t)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
-	s := &scripted{asker: base, say: []bool{true, false}}
-	m.consent = s
 	c := newClient(t, pool, nil)
 	exec(t, pool, `CREATE SEQUENCE force_40001`)
 	exec(t, pool, `CREATE FUNCTION force_40001() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
 		IF nextval('force_40001') = 1 THEN RAISE EXCEPTION 'forced' USING ERRCODE = '40001'; END IF; RETURN NEW; END $$`)
 	exec(t, pool, `CREATE TRIGGER force_40001 BEFORE INSERT ON oauth_grants FOR EACH ROW EXECUTE FUNCTION force_40001()`)
 	_, chal := pkce()
+	before := ask.n.Load()
 	code, w := browse(t, m).code(c, "ann@example.com", chal)
-	qs := s.questions()
-	if code != "" || w.Code != http.StatusForbidden || len(qs) != 2 {
-		t.Fatalf("code %q, %d, %d questions, want no code, 403 and 2 questions", code, w.Code, len(qs))
+	if runs := ask.n.Load() - before; code == "" || runs != 2 {
+		t.Fatalf("code %q, %d, %d runs of the write, want a code and 2 runs", code, w.Code, runs)
 	}
-	if qs[0].at.IsZero() || qs[1].at.IsZero() || qs[1].at.Before(qs[0].at) {
-		t.Errorf("the instants of the two runs: %v, %v", qs[0].at, qs[1].at)
-	}
-	if got := grants(t, pool, uid); len(got) != 0 {
-		t.Errorf("the refusing run wrote %q", got)
+	if got := grants(t, pool, uid); len(got) != 1 {
+		t.Errorf("the grants after the run again: %q", got)
 	}
 }
 

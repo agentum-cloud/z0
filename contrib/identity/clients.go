@@ -362,9 +362,9 @@ func trunc(s string) string {
 }
 
 // OAuthGrant is the resource of a user's consent to a client, the table oauth_grants: the scopes and the audience the user agreed to. The
-// module writes it (the consent page, a trusted client, a revoke) and the API writes only a delete: its Hook refuses every other write, a
-// restore included. Before it writes one the module asks the rules of the application with [z0.Allowed]: a create by the session's user (the
-// rows of oauth_grant). Reads and the delete are for the rows of the policy: a delete ends the grant and a trigger (identity.grant_ended)
+// handler writes it (the consent page, a trusted client, a revoke) and the API writes only a delete: the create and the widen are the
+// handler's alone (z0.Handler.Only, grantOnly), and the Hook refuses every other write, a restore included. The row of oauth_grant that admits
+// the handler's create or widen for the person is the consent question. Reads and the delete are for the rows of the policy: a delete ends the grant and a trigger (identity.grant_ended)
 // revokes every token of it in the same transaction, so an admin whose row allows it ends another person's consent.
 type OAuthGrant struct{ z0.Schema }
 
@@ -392,29 +392,21 @@ func (OAuthGrant) Actions() []z0.Action {
 	return []z0.Action{z0.Act("widen").Input("scopes", "consent_kind")}
 }
 
-// consentingKey is the context key of the consent page's write: its value is the actor who consents. Only the module sets it, around the Do of
-// writeGrant, so a request of the API never carries it.
-type consentingKey struct{}
+// grantOnly are the writes of a grant the handler alone makes (z0.Handler.Only): the consent page's create and widen.
+var grantOnly = []z0.Need{{Resource: "oauth_grant", Op: z0.OpCreate}, {Resource: "oauth_grant", Op: "widen"}}
 
-// Hook lets a delete through (the rows say who may), lets the consent page's own create and widen through (the context key the page sets, for the
-// actor who consents), and refuses every other write, whoever the rows let: a person never makes or widens a grant of their own through the API.
-// The members change by no other write (Immutable).
+// Hook lets a delete through (the rows say who may), and the create and the widen, which the engine admits from the handler alone (grantOnly),
+// and refuses every other write, whoever the rows let. The members change by no other write (Immutable).
 func (OAuthGrant) Hook() z0.Hook {
-	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
+	return func(ctx context.Context, req z0.Request, _ map[string]any) error {
 		if err := notTheOperator(ctx, req); err != nil {
 			return err
 		}
-		switch req.Op {
-		case z0.OpDelete:
+		switch {
+		case req.Op == z0.OpDelete, req.Op == z0.OpCreate, req.Action == "widen":
 			return nil
-		case z0.OpRestore:
+		case req.Op == z0.OpRestore:
 			return errors.New("a grant that was ended is not restored: the consent page makes a new one")
-		case z0.OpCreate, z0.OpPatch:
-			who, ok := ctx.Value(consentingKey{}).(string)
-			if !ok || who == "" || req.Actor != who || !same(rec["actor"], who) {
-				break
-			}
-			return nil
 		}
 		return errors.New("a grant is made by the consent page of the provider, not here")
 	}

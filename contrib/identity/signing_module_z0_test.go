@@ -102,9 +102,9 @@ func TestARefusedAddNextKeyOrRotateIsAnErrorAndIsLogged(t *testing.T) {
 		keep   string // the actions the module's row still has
 		rotate bool   // the call: Rotate after a next key was added, else AddNextKey
 	}{
-		"no create row": {`"rotate","retire","patch"`, false},
-		"no rotate row": {`"create","retire","patch"`, true},
-		"no retire row": {`"create","rotate","patch"`, true},
+		"no create row": {`"rotate","retire","rewrap"`, false},
+		"no rotate row": {`"create","retire","rewrap"`, true},
+		"no retire row": {`"create","rotate","rewrap"`, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := moduleKeysRig(t)

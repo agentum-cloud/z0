@@ -93,8 +93,8 @@ func servedWith(m *Module, opts ...z0.Option) http.Handler {
 // provider's app refuses to run without one.
 const moduleRow = `{"key":"module-ends-grants","when":{"all":[{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
 
-// moduleKeysActions are the three actions the module makes on signing_key: the add of the next key, the rotate and the retire the rotate queues.
-const moduleKeysActions = `"create","rotate","retire","patch"`
+// moduleKeysActions are the actions the module makes on signing_key: the add of the next key, the rotate, the retire the rotate queues and the rewrap.
+const moduleKeysActions = `"create","rotate","retire","rewrap"`
 
 // moduleClientRow is the row the app writes for the module's own delete of a registered client (a registration that makes room, Prune).
 const moduleClientRow = `{"key":"module-deletes-clients","when":{"all":[{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
@@ -116,7 +116,7 @@ const moduleKeyRow = `{"key":"module-ends-keys","when":{"all":[{"field":"$reques
 // moduleCreatesUser admits the create alone. operatorWritesClients is the row for the operator's (the principal of the command line: a person
 // named cli) create and patch of a client.
 const (
-	moduleWritesUser      = `{"key":"module-writes-user","when":{"all":[{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","in":["create","proof","change","factor"]}]},"then":{"effect":"allow"}}`
+	moduleWritesUser      = `{"key":"identity-writes-user","when":{"all":[{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","in":["create","proof","change","factor"]}]},"then":{"effect":"allow"}}`
 	moduleCreatesUser     = `{"key":"module-creates-user","when":{"all":[{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
 	operatorWritesClients = `{"key":"operator-writes-clients","when":{"all":[{"field":"$request.action","in":["create","patch"]},{"field":"$request.kind","eq":"person"},{"field":"$actor.id","eq":"cli"}]},"then":{"effect":"allow"}}`
 )
@@ -145,11 +145,13 @@ func clientEntry(rows ...string) string {
 	return `{"name":"oauth_client","resource":"oauth_client","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + strings.Join(rows, ",") + `]}}`
 }
 
+// identityWritesGrant is the row of the consent (docs/identity.md): the handler's create and widen of a grant for a person, their own.
+const identityWritesGrant = `{"key":"identity-writes-grant","when":{"all":[{"field":"$request.handler","eq":"z0_identity"},{"field":"$request.action","in":["create","widen"]},{"field":"$request.kind","eq":"person"},{"field":"actor","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
+
 // grantEntry is the seed entry of the table of oauth_grant of the app served(m) makes when the test gives no seed: a person gives a consent of their
-// own (the consent page creates the grant and widens it as the person: a create and a patch) and ends the grants that are their own, and the module
-// ends any.
+// own (identityWritesGrant) and ends the grants that are their own, and the module ends any.
 const grantEntry = `{"name":"oauth_grant","resource":"oauth_grant","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},` +
-	`"rows":[` + personCreates + `,` + personPatches + `,{"key":"own-delete","when":{"all":[{"field":"$request.action","eq":"delete"},{"field":"actor","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}},` + moduleRow + `]}}`
+	`"rows":[` + identityWritesGrant + `,{"key":"own-delete","when":{"all":[{"field":"$request.action","eq":"delete"},{"field":"actor","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}},` + moduleRow + `]}}`
 
 // grantSeed is the seed of the app served(m) makes when the test gives none: grantEntry, and the module's own rows of the signing keys.
 var grantSeed = `[` + grantEntry + `,` + keysEntry(moduleKeysActions) + `]`
