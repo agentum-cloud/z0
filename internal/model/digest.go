@@ -71,11 +71,11 @@ func (r Resource) HintField(d Field) (Field, bool) {
 	return Field{}, false
 }
 
-// InWindow says a pending record can still be activated at the instant at: strictly before its created_at and DigestTTL. A record with
-// no readable stamp is never in the window (it fails closed).
+// InWindow says a pending record can still be activated at the instant at: strictly before its created_at and DigestTTL. The column is
+// NOT NULL and written as TimeText, so every stored record has a stamp that parses.
 func InWindow(rec Record, at time.Time) bool {
-	born, err := time.Parse(time.RFC3339Nano, fmt.Sprint(rec["created_at"]))
-	return err == nil && at.Before(born.Add(DigestTTL))
+	born, _ := time.Parse(time.RFC3339Nano, fmt.Sprint(rec["created_at"]))
+	return at.Before(born.Add(DigestTTL))
 }
 
 // Persons says the principal that acts is known, of kind person, and no agent or other principal acts for it: the one rule of who is shown

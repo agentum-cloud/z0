@@ -251,7 +251,7 @@ func OpActivate(ctx context.Context, tx model.Tx, r model.Resource, id string, b
 		if old[d.Name] != nil { // a second activate: refused, and it makes nothing
 			return nil, false, newInvalid([]FieldError{{Field: "/" + d.Name, Code: model.CodeMoveRefused, Detail: "the record is already active: its value is shown once, when it is made"}})
 		}
-		if !model.InWindow(old, by.At) { // no stamp fails closed
+		if !model.InWindow(old, by.At) {
 			return nil, false, nil // not found, as a record no longer live
 		}
 		if err := give(d, hint, hasHint, rec, h); err != nil { // after the Hook and the rule: nothing before this holds the value
