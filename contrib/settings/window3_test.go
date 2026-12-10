@@ -76,12 +76,12 @@ func TestTheChangeEventNamesTheChange(t *testing.T) {
 	}
 }
 
-// A client cannot make a proposal an override in force: status is kept by the module, on create and on patch.
+// A client cannot make a proposal an override in force: status is HookSet, so a body that names it is the 400 generated, on patch.
 func TestAClientCannotSetStatusByPatch(t *testing.T) {
 	h := newHI(t)
 	id := str(h.must(201, "ann", "POST", "/settings", `{"key":"shop.api.rate","proposal":"set","proposed_value":"50"}`), "id")
-	h.call("ann", "PATCH", "/settings/"+id, `{"status":"active"}`)
-	h.call("ann", "PATCH", "/settings/"+id, `{"status":"active","proposed_value":"60"}`)
+	h.must(400, "ann", "PATCH", "/settings/"+id, `{"status":"active"}`)
+	h.must(400, "ann", "PATCH", "/settings/"+id, `{"status":"active","proposed_value":"60"}`)
 	_, m := h.call("ann", "GET", "/settings/"+id, "")
 	if str(m, "status") != "inactive" || m["value"] != nil {
 		t.Fatalf("a client put a proposal in force: %v", m)

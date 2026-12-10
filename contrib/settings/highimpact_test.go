@@ -170,7 +170,7 @@ func str(m map[string]any, k string) string { s, _ := m[k].(string); return s }
 
 func TestAHighImpactChangeIsAProposalUntilAPersonConfirms(t *testing.T) {
 	h := newHI(t)
-	h.must(201, "ann", "POST", "/settings", `{"key":"shop.api.rate","proposal":"set","proposed_value":"50","status":"active"}`)
+	h.must(201, "ann", "POST", "/settings", `{"key":"shop.api.rate","proposal":"set","proposed_value":"50"}`)
 	c0, rows := h.call("ann", "GET", "/settings", "")
 	if rows["items"] == nil {
 		t.Fatalf("list: %d %v", c0, rows)
@@ -178,7 +178,7 @@ func TestAHighImpactChangeIsAProposalUntilAPersonConfirms(t *testing.T) {
 	id := str(rows["items"].([]any)[0].(map[string]any), "id")
 	c, m := h.call("ann", "GET", "/settings/"+id, "")
 	if str(m, "status") != "inactive" || str(m, "proposal") != "set" || str(m, "proposed_value") != "50" || m["value"] != nil || str(m, "proposed_by") != "ann" {
-		t.Fatalf("a create of a high-impact key proposes and a client cannot set status: %d %v", c, m)
+		t.Fatalf("a create of a high-impact key proposes:%d %v", c, m)
 	}
 	h.reloaded()
 	if got := h.probe(); got != "10 5" {

@@ -37,13 +37,13 @@ func (Setting) Fields() []z0.Field {
 	return []z0.Field{
 		z0.String("key").MaxLen(165).Unique().Immutable().Filter().Comment("The setting's key, module.area.name, with an optional @qualifier."),
 		z0.String("value").MaxLen(4096).Optional().Comment("The JSON text of the override in force. A proposal leaves it; a confirm writes the proposed value."),
-		z0.Enum("status").Values("active", "inactive").Default("inactive").Filter().Comment("active: value is in force. Kept by the module."),
+		z0.Enum("status").Values("active", "inactive").Default("inactive").HookSet().Filter().Comment("active: value is in force. Kept by the module."),
 		z0.Enum("proposal").Values("none", "set", "reset", "rejected").Default("none").Comment("set or reset: a proposal yet to be confirmed or rejected. Move it to none to confirm, to rejected to reject."),
 		z0.String("proposed_value").MaxLen(4096).Optional().Comment("The JSON text a pending proposal would put in force."),
-		z0.String("proposed_by").MaxLen(255).Optional().Comment("Who proposed it. Kept by the module."),
-		z0.String("proposed_via").MaxLen(255).Optional().Comment("The agent that proposed it for them. Kept by the module."),
-		z0.String("base").MaxLen(165).Optional().Filter().Comment("The key without its qualifier. Kept by the module: who sees a row follows the declaration of this key now."),
-		z0.Bool("redacted").Default(true).Comment("Whether the key is Redacted (or not declared) now: stamped by core at each start and by the module at each write, never by a client. A policy's reveal row reads it."),
+		z0.String("proposed_by").MaxLen(255).Optional().HookSet().Comment("Who proposed it. Kept by the module."),
+		z0.String("proposed_via").MaxLen(255).Optional().HookSet().Comment("The agent that proposed it for them. Kept by the module."),
+		z0.String("base").MaxLen(165).Optional().HookSet().Filter().Comment("The key without its qualifier. Kept by the module: who sees a row follows the declaration of this key now."),
+		z0.Bool("redacted").Default(true).HookSet().Comment("Whether the key is Redacted (or not declared) now: stamped by core at each start and by the module at each write, never by a client. A policy's reveal row reads it."),
 	}
 }
 
@@ -111,18 +111,15 @@ func write(ctx context.Context, req z0.Request, rec map[string]any) error {
 	clear := func(proposal string) {
 		rec["proposal"], rec["proposed_value"], rec["proposed_by"], rec["proposed_via"] = proposal, nil, nil, nil
 	}
-	keep := func() { // what a write that changes nothing of the value leaves as it was
+	keep := func() { // what a write that changes nothing of the value leaves as it was (status and who proposed are HookSet: no body moves them)
 		if old == nil {
-			rec["status"] = "inactive"
 			clear("none")
 			return
 		}
-		for _, f := range []string{"status", "proposal", "proposed_value", "proposed_by", "proposed_via"} {
-			rec[f] = old[f]
-		}
+		rec["proposal"], rec["proposed_value"] = old["proposal"], old["proposed_value"]
 	}
 	pend := func(proposal string, value any) {
-		rec["value"], rec["status"] = old["value"], cmp.Or(str(old, "status"), "inactive")
+		rec["value"] = old["value"]
 		rec["proposal"], rec["proposed_value"], rec["proposed_by"], rec["proposed_via"] = proposal, value, orNil(p.Actor), orNil(p.Via)
 	}
 	pending := str(old, "proposal") == "set" || str(old, "proposal") == "reset"

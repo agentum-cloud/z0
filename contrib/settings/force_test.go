@@ -171,7 +171,7 @@ func TestAForceAndAConfirmOfOneKeyCommitInOrder(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			newPG(t)
 			h := newHI(t, z0.WithRequestIDHeader())
-			h.must(201, "ann", "POST", "/settings", `{"key":"shop.api.rate","proposal":"set","proposed_value":"50","status":"active"}`)
+			h.must(201, "ann", "POST", "/settings", `{"key":"shop.api.rate","proposal":"set","proposed_value":"50"}`)
 			_, rows := h.call("ann", "GET", "/settings", "")
 			id := str(rows["items"].([]any)[0].(map[string]any), "id")
 			h.must(200, "ann", "PATCH", "/settings/"+id, `{"proposal":"none","proposed_value":"50"}`)

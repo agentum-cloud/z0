@@ -5,13 +5,12 @@ package settings_test
 
 import "testing"
 
-// A client cannot write who proposed or what is proposed: a PATCH that names them is a write that changes no value, and the row keeps
-// its proposers.
+// A client cannot write who proposed: a PATCH that names them is the 400 generated (they are HookSet), and the row keeps its proposers.
 func TestAClientCannotRewriteTheProposersOrTheProposal(t *testing.T) {
 	h := newHI(t)
 	rid := str(h.must(201, "agent7", "POST", "/settings", `{"key":"shop.api.rate","proposal":"set","proposed_value":"5"}`), "id")
 	h.must(200, "bob", "PATCH", "/settings/"+rid, `{"proposal":"set","proposed_value":"6"}`) // bob replaces the proposal of ann's agent
-	h.must(200, "ann", "PATCH", "/settings/"+rid, `{"proposed_by":"ann","proposed_via":"x"}`)
+	h.must(400, "ann", "PATCH", "/settings/"+rid, `{"proposed_by":"ann","proposed_via":"x"}`)
 	_, m := h.call("ann", "GET", "/settings/"+rid, "")
 	if str(m, "proposed_value") != "6" || str(m, "proposed_by") != "bob" || str(m, "proposal") != "set" {
 		t.Fatalf("a client rewrote the proposal: %v", m)
