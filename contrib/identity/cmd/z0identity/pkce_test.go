@@ -32,9 +32,6 @@ func TestNoPKCENeedsReason(t *testing.T) {
 	if n := countOf(t, db, `SELECT count(*) FROM oauth_clients`); n != 0 {
 		t.Fatalf("a client was written without a reason: %d", n)
 	}
-	if n := countOf(t, db, `SELECT count(*) FROM z0_operator_log`); n != 0 {
-		t.Fatalf("%d log rows", n)
-	}
 	code, out, errs := runCmd(addArgs("--no-pkce", "--reason", "interop suite"), "", env)
 	if code != 0 {
 		t.Fatalf("with a reason: %d %q %q", code, out, errs)
@@ -43,15 +40,9 @@ func TestNoPKCENeedsReason(t *testing.T) {
 	if n := countOf(t, db, `SELECT count(*) FROM oauth_clients WHERE client_id = $1 AND NOT pkce_required`, id); n != 1 {
 		t.Errorf("%d clients with PKCE off", n)
 	}
-	if n := countOf(t, db, `SELECT count(*) FROM z0_operator_log WHERE action = 'identity.client.no_pkce' AND key = $1 AND reason = 'interop suite' AND actor = 'operator'`, id); n != 1 {
-		t.Errorf("%d log rows naming the client and the reason", n)
-	}
-	// PKCE on again needs no reason and leaves no row
+	// PKCE on again needs no reason
 	if code, _, errs := runCmd([]string{"client", "set", "--id", id, "--no-pkce=false"}, "", env); code != 0 {
 		t.Fatalf("--no-pkce=false: %d %q", code, errs)
-	}
-	if n := countOf(t, db, `SELECT count(*) FROM z0_operator_log`); n != 1 {
-		t.Errorf("%d log rows after the change back", n)
 	}
 	// and turning it off again needs one
 	if code, _, _ := runCmd([]string{"client", "set", "--id", id, "--no-pkce=true"}, "", env); code != 1 {
@@ -83,9 +74,6 @@ func TestNoPKCEIsRefusedForAPublicClient(t *testing.T) {
 	if n := countOf(t, db, `SELECT count(*) FROM oauth_clients WHERE client_id = $1 AND pkce_required`, id); n != 1 {
 		t.Error("the PKCE flag of a public client changed")
 	}
-	if n := countOf(t, db, `SELECT count(*) FROM z0_operator_log`); n != 0 {
-		t.Errorf("%d log rows for a refusal", n)
-	}
 	// the other changes and PKCE on stay possible
 	if code, _, errs := runCmd([]string{"client", "set", "--id", id, "--trusted=true", "--no-pkce=false"}, "", env); code != 0 {
 		t.Errorf("trusted and PKCE on: %d %q", code, errs)
@@ -107,9 +95,6 @@ func TestSetNoPKCEStaticOnly(t *testing.T) {
 	if n := countOf(t, db, `SELECT count(*) FROM oauth_clients WHERE client_id = $1 AND pkce_required`, id); n != 1 {
 		t.Error("the PKCE flag of an api client changed")
 	}
-	if n := countOf(t, db, `SELECT count(*) FROM z0_operator_log`); n != 0 {
-		t.Errorf("%d log rows for a change that was refused", n)
-	}
 	// a command that names --no-pkce, either value, is refused WHOLE for an api client: its other values change nothing either
 	if code, _, _ := runCmd([]string{"client", "set", "--id", id, "--trusted=true", "--no-pkce=false"}, "", env); code != 1 {
 		t.Errorf("--trusted with --no-pkce=false on an api client: %d", code)
@@ -130,32 +115,5 @@ func TestSetNoPKCEStaticOnly(t *testing.T) {
 	}
 	if code, _, errs := runCmd([]string{"client", "set", "--id", id, "--no-pkce=false"}, "", env); code != 0 {
 		t.Errorf("--no-pkce=false: %d %q", code, errs)
-	}
-	if n := countOf(t, db, `SELECT count(*) FROM z0_operator_log`); n != 1 {
-		t.Errorf("%d log rows, want the one of the change to off", n)
-	}
-}
-
-func TestNoPKCEWithoutSettingsTable(t *testing.T) {
-	db, url := cmdDB(t)
-	if _, err := db.Exec(context.Background(), `DROP TABLE z0_operator_log`); err != nil {
-		t.Fatal(err)
-	}
-	env := map[string]string{"DATABASE_URL": url}
-	code, _, errs := runCmd(addArgs("--no-pkce", "--reason", "R"), "", env)
-	if code != 1 || !strings.Contains(errs, "z0_operator_log") {
-		t.Errorf("add: %d %q", code, errs)
-	}
-	if n := countOf(t, db, `SELECT count(*) FROM oauth_clients`); n != 0 {
-		t.Errorf("%d clients written without a trace", n)
-	}
-	_, out, _ := runCmd(addArgs(), "", env) // with PKCE on there is nothing to trace
-	id := strings.Fields(out)[2]
-	code, _, errs = runCmd([]string{"client", "set", "--id", id, "--no-pkce=true", "--reason", "R"}, "", env)
-	if code != 1 || !strings.Contains(errs, "z0_operator_log") {
-		t.Errorf("set: %d %q", code, errs)
-	}
-	if n := countOf(t, db, `SELECT count(*) FROM oauth_clients WHERE client_id = $1 AND pkce_required`, id); n != 1 {
-		t.Error("the PKCE flag changed with no trace")
 	}
 }

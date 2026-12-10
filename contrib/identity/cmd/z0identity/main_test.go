@@ -93,10 +93,7 @@ func cmdDBRows(t *testing.T, rows map[string]string) (db *pgx.Conn, url string) 
 		}
 	}
 	url = strings.Replace(base, "/postgres?", "/"+name+"?", 1)
-	rowsInForce(t, url, strings.Repeat("ab", 32), rows)                    // the commands write through the engine: the rows the application writes judge them
-	if _, err := db.Exec(ctx, `DELETE FROM z0_operator_log`); err != nil { // the rows' own start logged itself: the tests count what the commands log
-		t.Fatal(err)
-	}
+	rowsInForce(t, url, strings.Repeat("ab", 32), rows) // the commands write through the engine: the rows the application writes judge them
 	return db, url
 }
 
@@ -246,26 +243,14 @@ func TestTheCommandsRunOnADatabase(t *testing.T) {
 	}
 	step([]string{"key", "rotate"}, "", 1) // ... but the horizon holds
 	drop()
-	// 0s is the operator's override: it needs a reason, and with no z0_operator_log it writes nothing (it refuses before the command builds its app,
-	// whose schema check wants the table).
-	if _, err := db.Exec(ctx, `ALTER TABLE z0_operator_log RENAME TO z0_operator_log_kept`); err != nil {
-		t.Fatal(err)
-	}
+	// 0s is the operator's override: it needs a reason (kept nowhere until 18.2d-2), and with none it writes nothing.
 	step([]string{"key", "add-next", "--jwks-max-age", "0s"}, "", 1)
-	step([]string{"key", "add-next", "--jwks-max-age", "0s", "--reason", "conformance run"}, "", 1)
 	var h0 bool
 	if err := db.QueryRow(ctx, `SELECT horizon > now() + interval '55 minutes' AND max_age_ms = 60000 FROM identity.signing_horizon`).Scan(&h0); err != nil || !h0 {
 		t.Errorf("a refused override touched the horizon: %v %v", h0, err)
 	}
-	if _, err := db.Exec(ctx, `ALTER TABLE z0_operator_log_kept RENAME TO z0_operator_log`); err != nil {
-		t.Fatal(err)
-	}
 	if out := step([]string{"key", "add-next", "--jwks-max-age", "0s", "--reason", "conformance run"}, "", 0); !strings.Contains(out, "horizon reset") || !strings.Contains(out, "refetch") {
 		t.Errorf("the override does not warn: %q", out)
-	}
-	var rows int
-	if err := db.QueryRow(ctx, `SELECT count(*) FROM z0_operator_log WHERE action = 'identity.horizon.reset' AND key = 'identity.keys.jwks_max_age' AND reason = 'conformance run' AND actor = 'operator' AND old_digest IS NULL AND new_digest IS NULL`).Scan(&rows); err != nil || rows != 1 {
-		t.Errorf("%d log rows, %v", rows, err)
 	}
 	if err := db.QueryRow(ctx, `SELECT max_age_ms = 0 AND (horizon IS NULL OR horizon <= now()) FROM identity.signing_horizon`).Scan(&h0); err != nil || !h0 {
 		t.Errorf("the horizon is not reset: %v %v", h0, err)

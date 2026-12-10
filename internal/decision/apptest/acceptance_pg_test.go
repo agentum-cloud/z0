@@ -356,65 +356,6 @@ func TestRefundJourneys(t *testing.T) {
 	}
 }
 
-// force-activate puts the seed's three tables back whatever is in force, for the owners of the app.
-func TestDecisionsForceActivate(t *testing.T) {
-	a := newSeeded(t, "ann")
-	versions := a.decisionOf("decision_version")
-	v := a.version("ann", versions, permTable("", row("see", "allow", actionIn(`"get","list"`))))
-	a.want(200, "POST", "/decision_versions/"+v+"/activate", "")
-	a.want(403, "POST", "/decision_versions", versionOf(versions, permTable("", anyRow))) // locked out
-	force := func(version string, owners ...string) (string, error) {
-		t.Helper()
-		return forceOf(t, a.pool, owners)(version, "locked out")
-	}
-	if _, err := force("3", "ann"); err == nil {
-		t.Error("a version was accepted")
-	}
-	if _, err := force(decision.SeedVersion); err == nil {
-		t.Error("the tables were put back for no owner")
-	}
-	e, err := force(decision.SeedVersion, "ann")
-	if err != nil || e == "" || a.text(`SELECT action || ' ' || key FROM z0_operator_log ORDER BY at DESC LIMIT 1`) != "policy.force_activate seed" {
-		t.Fatalf("force: %+v %v", e, err)
-	}
-	a.want(201, "POST", "/decision_versions", versionOf(versions, permTable("", anyRow)))
-	if got := a.text(`SELECT count(*) FILTER (WHERE status = 'active') || ' ' || count(*) FILTER (WHERE status = 'retired') FROM decision_versions`); got != "8 9" {
-		t.Errorf("active and retired: %s, want 8 9", got)
-	}
-}
-
-// forceOf is the force-activate of the judge of an app of refunds, for the owners and the seed data, over the database of the test
-// (pool) through core's store: what `policy force-activate` runs.
-func forceOf(t *testing.T, pool *pgxpool.Pool, owners []string, seed ...byte) func(version, reason string) (string, error) {
-	t.Helper()
-	j, err := judgeOf([]z0.Interface{Refund{}, RefundApproval{}}, z0.WithDecisionTables(owners), z0.WithSeed(seed))
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.Background()
-	st, err := postgres.New(ctx, pool, slices.Collect(maps.Values(j.App().Resources)), model.OwnerTable)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return func(version, reason string) (d string, err error) {
-		wctx := model.WithAt(ctx)
-		err = st.Do(wctx, func(tx model.Tx) (err error) { d, err = j.Force(wctx, tx, version, reason); return err })
-		return d, err
-	}
-}
-
-// The way back works when a live decision already holds the name the seed would give the new permission table.
-func TestForceActivateWithTheNameTaken(t *testing.T) {
-	a := newSeeded(t, "ann")
-	name := a.text(`SELECT name FROM decisions WHERE resource = 'decision_version'`)
-	a.text(`UPDATE decisions SET deleted_at = now() WHERE resource = 'decision_version' RETURNING id::text`)
-	a.want(201, "POST", "/decisions", `{"name":"`+name+`"}`)
-	if _, err := forceOf(t, a.pool, []string{"ann"})(decision.SeedVersion, "the table was deleted"); err != nil {
-		t.Fatalf("force: %v", err)
-	}
-	a.want(201, "POST", "/decision_versions", versionOf(a.decisionOf("decision_version"), permTable("", anyRow)))
-}
-
 // TestSeedFile: the app's own first tables are put in force beside the module's, only while there is no decision, and a fault stops the start.
 func TestSeedFile(t *testing.T) {
 	db, pool := emptyPG(t, "testdata/schema_decisions.sql")
@@ -444,9 +385,8 @@ func TestSeedFile(t *testing.T) {
 	a.want(200, "GET", "/decisions", "", `"refunds"`)
 }
 
-// TestSeedOnePath: the start and `policy force-activate` run one seed through core's store, on PostgreSQL: the same tables in force
-// (core's three for the owners, and the app's of WithSeed) and one row of the operator log each; a start of an app that has had a
-// decision seeds nothing.
+// TestSeedOnePath: the start runs one seed through core's store, on PostgreSQL: the tables in force (core's three for the owners, and
+// the app's of WithSeed); a start of an app that has had a decision seeds nothing and declares nothing.
 func TestSeedOnePath(t *testing.T) {
 	seed := []byte(`[{"name":"refunds","resource":"refund","table":` + permTable("", anyRow) + `}]`)
 	j, err := judgeOf([]z0.Interface{Refund{}, RefundApproval{}}, z0.WithDecisionTables([]string{"ann"}), z0.WithSeed(seed),
@@ -459,9 +399,6 @@ func TestSeedOnePath(t *testing.T) {
 	a.url = a.startSeeded(seed, "ann")
 	a.want(200, "GET", "/decisions", "", `"refunds"`, `"decisions-access"`) // the app start seeded the store
 	a.by("bob", 403, "GET", "/decisions", "")
-	if got := a.text(`SELECT count(*) || ' ' || string_agg(action || ' ' || key, ',') FROM z0_operator_log`); got != "1 policy.seed seed" {
-		t.Fatalf("the start logged %q", got)
-	}
 	pg, err := postgres.New(context.Background(), pool, slices.Collect(maps.Values(j.App().Resources)), model.OwnerTable)
 	if err != nil {
 		t.Fatal(err)
@@ -483,31 +420,28 @@ func TestSeedOnePath(t *testing.T) {
 		return tables
 	}
 	start := func(ctx context.Context, tx model.Tx) error { _, err := j.Start(ctx, tx); return err }
-	force := func(ctx context.Context, tx model.Tx) error {
-		_, err := j.Force(ctx, tx, decision.SeedVersion, "locked out")
-		return err
-	}
+	before := a.text(`SELECT count(*) FILTER (WHERE status = 'active') || ' ' || count(*) FILTER (WHERE status = 'retired') FROM decision_versions`)
 	was := run(start) // the app start above seeded it already
 	if logged != 0 {
-		t.Errorf("postgres: a start after the seed logged %d", logged)
+		t.Errorf("postgres: a start after the seed declared %d owners", logged)
 	}
-	if now := run(force); now != was || logged != 1 {
-		t.Errorf("postgres: force-activate left %s (was %s), logged %d", now, was, logged)
+	if now := run(start); now != was {
+		t.Errorf("postgres: a second start changed the tables: %s, was %s", now, was)
 	}
-	if got := a.text(`SELECT count(*) FILTER (WHERE status = 'active') || ' ' || count(*) FILTER (WHERE status = 'retired') FROM decision_versions`); got != "9 9" {
-		t.Errorf("postgres: active and retired after the force: %s, want 9 9", got)
+	if got := a.text(`SELECT count(*) FILTER (WHERE status = 'active') || ' ' || count(*) FILTER (WHERE status = 'retired') FROM decision_versions`); got != before {
+		t.Errorf("postgres: active and retired after a second start: %s, want %s", got, before)
 	}
 }
 
-// countingTx counts the rows of the operator log its writes append.
+// countingTx counts the owner declarations its writes make.
 type countingTx struct {
 	model.Tx
 	n *int
 }
 
-func (c countingTx) AppendOperatorLog(r model.OwnerRow) error {
+func (c countingTx) DeclareOwners(r model.OwnerRow) (bool, error) {
 	*c.n++
-	return c.Tx.AppendOperatorLog(r)
+	return c.Tx.DeclareOwners(r)
 }
 
 // inForceTables is each resource with a decision, and the table of its version in force, sorted.
