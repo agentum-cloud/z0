@@ -1500,6 +1500,8 @@ export interface components {
             readonly updated_by?: string;
             /** Format: int64 */
             readonly version: number;
+            /** @description The code of the incident, empty unless the run is one; written by the engine. */
+            why?: string;
         };
         flow_run_create: {
             /** Format: date-time */
@@ -1580,6 +1582,8 @@ export interface components {
             readonly updated_by?: string;
             /** Format: int64 */
             readonly version?: number;
+            /** @description The code of the incident, empty unless the run is one; written by the engine. */
+            why?: string;
         };
         flow_run_patch: {
             /**
@@ -1629,6 +1633,8 @@ export interface components {
             readonly try?: number | null;
             /** @description True once the compensate action was made: a run that began to compensate never goes forward again; written by the action. Set by z0 or the module, never by a client. */
             readonly undoing?: boolean | null;
+            /** @description The code of the incident, empty unless the run is one; written by the engine. */
+            why?: string | null;
         };
         flow_run_replace: {
             /** Format: date-time */
@@ -1706,6 +1712,8 @@ export interface components {
             readonly updated_by?: string;
             /** Format: int64 */
             readonly version?: number;
+            /** @description The code of the incident, empty unless the run is one; written by the engine. */
+            why?: string;
         };
         flow_step: {
             /** Format: date-time */
