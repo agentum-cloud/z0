@@ -54,7 +54,7 @@ The handler's root. `item` lists the resources of the service, each with its `na
 `item` is the relation of RFC 6573: a resource, with its declared `name`. `batch` is the one control of the entry (§6.2).
 
 The entry also links the pages of the service, with the relations of RFC 8631: `service-desc` is the OpenAPI document
-and `service-doc` the explorer (absent when turned off). A browser that asks the entry for
+and `service-doc` the explorer (absent when turned off); `catalogue` is the list of the operations without their schemas (`/catalogue.json?view=compact`, short enough for an MCP answer). A browser that asks the entry for
 `text/html` (and not for this type, and not when `application/json` or `application/*` is weighted above it) is sent to `service-doc` with 303.
 
 ### 3.2 Record
