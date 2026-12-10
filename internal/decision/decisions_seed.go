@@ -47,8 +47,9 @@ func OwnerSet(ids []string) []string {
 // resources as the engine serves them (their outbox handlers get an event for each write of the seed). An empty set declares nothing: on a
 // store that never had a decision the app's own tables ([z0.WithSeed]) go in force, with a warning. A set is written once: a set already
 // declared writes nothing (no version, no event) and last says whether it is still the newest. A new set acts, in this order: its row, the
-// app's own tables when no decision ever was, core's tables for the owners (those of a resource the app's tables do not rule: the
-// developer's table wins), and the retire of every live approval (D4), whose confirmers
+// app's own tables (all when no decision ever was, else those of core's eight resources only: each of the eight is put back in force from
+// code), core's tables for the owners (those of a resource the app's tables do not rule: the developer's table wins), and the retire of
+// every live approval (D4), whose confirmers
 // were judged by the table it replaces. Any error rolls the row back with the rest, so a refused set is not burnt.
 func (j *Judge) Declare(ctx context.Context, tx model.Tx, owners []string, peers map[string]model.Resource) (inserted, last bool, err error) {
 	ever, err := tx.List(ResDecision, model.Query{IncludeDeleted: true, SortField: "created_at", SortType: model.Time, Limit: 1})
@@ -61,7 +62,7 @@ func (j *Judge) Declare(ctx context.Context, tx model.Tx, owners []string, peers
 			return false, false, nil
 		}
 		slog.Warn("policy: no owner (Z0_OWNER, z0.WithDecisionTables, <app> init --owner): nobody may change the decision tables, and a resource with none is closed")
-		return false, false, j.putSeed(ctx, tx, peers, by)
+		return false, false, j.putSeed(ctx, tx, peers, nil, by)
 	}
 	list, err := json.Marshal(owners)
 	if err != nil {
@@ -72,12 +73,13 @@ func (j *Judge) Declare(ctx context.Context, tx model.Tx, owners []string, peers
 	if inserted, last, err = tx.DeclareOwners(row); err != nil || !inserted {
 		return false, last, err
 	}
-	if len(ever) == 0 {
-		if err := j.putSeed(ctx, tx, peers, by); err != nil {
-			return false, false, err
-		}
+	// The app's own tables: all of them when no decision ever was; on a hand-over only those of core's resources, put back in force from the
+	// code (an edit of them through the API ends with the set that made it), the others left as they are (D9).
+	seeded, core := resourcesOf(j.seed...), resourcesOf(seedTables)
+	if err := j.putSeed(ctx, tx, peers, func(r string) bool { return len(ever) == 0 || core[r] }, by); err != nil {
+		return false, false, err
 	}
-	if err := j.putTables(ctx, tx, peers, bytes.ReplaceAll(seedTables, []byte(`["@owners"]`), list), j.seeded(), by); err != nil {
+	if err := j.putTables(ctx, tx, peers, bytes.ReplaceAll(seedTables, []byte(`["@owners"]`), list), func(r string) bool { return !seeded[r] }, by); err != nil {
 		return false, false, err
 	}
 	if err := retireApprovals(ctx, tx, peerOf(peers, ResApproval), by); err != nil {
@@ -94,21 +96,21 @@ func peerOf(peers map[string]model.Resource, name string) model.Resource {
 	return r
 }
 
-// putSeed puts the app's own tables ([z0.WithSeed]) in force.
-func (j *Judge) putSeed(ctx context.Context, tx model.Tx, peers map[string]model.Resource, by model.Stamp) error {
+// putSeed puts the app's own tables ([z0.WithSeed]) in force, those of the resources keep says (all, when nil).
+func (j *Judge) putSeed(ctx context.Context, tx model.Tx, peers map[string]model.Resource, keep func(string) bool, by model.Stamp) error {
 	for _, doc := range j.seed {
-		if err := j.putTables(ctx, tx, peers, doc, nil, by); err != nil {
+		if err := j.putTables(ctx, tx, peers, doc, keep, by); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// seeded is the resources the app's own tables ([z0.WithSeed]) rule: the developer's table wins over core's default for the same resource.
-// A document that does not parse names none; the start says so.
-func (j *Judge) seeded() map[string]bool {
+// resourcesOf is the resources the seed documents rule: those of the app's own tables ([z0.WithSeed]) win over core's default for the same
+// resource. A document that does not parse names none; the start says so.
+func resourcesOf(docs ...[]byte) map[string]bool {
 	out := map[string]bool{}
-	for _, doc := range j.seed {
+	for _, doc := range docs {
 		tables, _ := parseSeed(doc)
 		for _, t := range tables {
 			out[t.Resource] = true
@@ -187,8 +189,9 @@ func CheckSeeds(docs [][]byte) error {
 // seedReason is the reason of every version the start puts in force.
 const seedReason = "put in force by the start"
 
-// putTables puts the tables of doc (the form of seeds/decisions.json) in force as new versions, except those of the resources in skip.
-func (j *Judge) putTables(ctx context.Context, tx model.Tx, peers map[string]model.Resource, doc []byte, skip map[string]bool, by model.Stamp) error {
+// putTables puts the tables of doc (the form of seeds/decisions.json) in force as new versions, those of the resources keep says (all, when
+// nil).
+func (j *Judge) putTables(ctx context.Context, tx model.Tx, peers map[string]model.Resource, doc []byte, keep func(string) bool, by model.Stamp) error {
 	tables, err := parseSeed(doc)
 	if err != nil {
 		return err
@@ -199,7 +202,7 @@ func (j *Judge) putTables(ctx context.Context, tx model.Tx, peers map[string]mod
 			return fmt.Errorf("policy: the seed tables: each has a name and a resource of its own, not name %q resource %q", t.Name, t.Resource)
 		}
 		seen[t.Resource] = true
-		if skip[t.Resource] {
+		if keep != nil && !keep(t.Resource) {
 			continue
 		}
 		if _, err := CheckDecisionTable(j.cat, t.Resource, t.Table); err != nil {

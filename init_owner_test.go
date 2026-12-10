@@ -120,7 +120,7 @@ func TestInitTheSameOwnerTwiceWritesNothing(t *testing.T) {
 }
 
 // 18.2b (D8): an init after a table of the three is in force is a hand-over, as a start with a new set is: core's tables name the owner,
-// except the one the app's own table rules (here decision_approval: the developer's table wins).
+// except the one the app's own table rules (here decision_approval: the developer's table wins, put back in force from the app's seed).
 func TestInitAfterATableIsInForceHandsOver(t *testing.T) {
 	t.Parallel()
 	u := initDB(t)

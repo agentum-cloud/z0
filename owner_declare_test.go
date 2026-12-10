@@ -6,6 +6,7 @@ package z0
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -123,6 +124,63 @@ func TestAnAppSeedOfACoreResourceWinsOverCore(t *testing.T) {
 	}
 	if n := countOf(t, u, `SELECT count(*) FROM decision_versions v JOIN decisions d ON d.id = v.decision_id WHERE d.resource = 'flow' AND v.status = 'active'`); n != 1 {
 		t.Errorf("active flow tables: %d, want the app's one", n)
+	}
+}
+
+// A hand-over puts the app's seed table of a core resource back in force (RULINGS 18.2b, "Hand-over and the app's seed"): the app's table of
+// decision_approval lets only dev approve; ann, the owner, rewrites it through the API to let every request through; bob is declared. Ann's
+// approval is then refused (403 before the read of the draft, which core's table no longer lets her see), so is bob's, and the table in
+// force is the app seed's, not ann's.
+func TestAHandOverPutsTheAppSeedOfACoreResourceBack(t *testing.T) {
+	t.Parallel()
+	u := initDB(t)
+	appApprovals := WithSeed([]byte(`[{"name":"the-apps-approvals","resource":"decision_approval","table":{"hit":"PRIORITY",` +
+		`"outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[{"key":"dev-approves","when":{"all":[` +
+		`{"field":"$request.action","in":["get","list","create"]},{"field":"$actor.id","eq":"dev"}]},"then":{"effect":"allow"}}]}}]`))
+	as := func(a *App, who string, fn func(Tx) error) error {
+		return Do(a.Context(t.Context()), As(Principal{Actor: who, Kind: KindPerson}), fn)
+	}
+	a := mustStart(t, u, "ann", appApprovals)
+	approvals := oneText(t, u, `SELECT id::text FROM decisions WHERE resource = 'decision_approval'`)
+	var edit string
+	if err := as(a, "ann", func(tx Tx) error {
+		v, err := tx.Create("decision_version", map[string]any{"decision_id": approvals, "table": tableOf("[" + allowRow + "]"), "reason": "ann's edit"})
+		edit, _ = v["id"].(string)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := as(a, "ann", func(tx Tx) error { _, err := tx.Action("decision_version", edit, "activate", nil); return err }); err != nil {
+		t.Fatal(err)
+	}
+	a.Close()
+	a = mustStart(t, u, "bob", appApprovals)
+	alpha := oneText(t, u, `SELECT id::text FROM decisions WHERE resource = 'alpha'`)
+	var draft string
+	var draftVersion any
+	if err := as(a, "bob", func(tx Tx) error {
+		v, err := tx.Create("decision_version", map[string]any{"decision_id": alpha, "table": tableOf("[" + allowRow + "]")})
+		draft, draftVersion = v["id"].(string), v["version"]
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := as(a, "ann", func(tx Tx) error {
+		_, err := tx.Create("decision_approval", map[string]any{"decision_version_id": draft, "record_version": draftVersion})
+		return err
+	}); !errors.Is(err, ErrForbidden) {
+		t.Errorf("ann's approval after the hand-over: %v, want ErrForbidden", err)
+	}
+	// bob reads the draft, so his approval shows which table judges it: ann's would let it through, the app's lets only dev approve
+	if err := as(a, "bob", func(tx Tx) error {
+		_, err := tx.Create("decision_approval", map[string]any{"decision_version_id": draft, "record_version": draftVersion})
+		return err
+	}); !errors.Is(err, ErrForbidden) {
+		t.Errorf("bob's approval after the hand-over: %v, want ErrForbidden (the app's table, not ann's edit)", err)
+	}
+	if n := countOf(t, u, `SELECT count(*) FROM decision_versions v JOIN decisions d ON d.id = v.decision_id WHERE d.resource = 'decision_approval' `+
+		`AND v.status = 'active' AND v."table"::text LIKE '%dev-approves%'`); n != 1 {
+		t.Errorf("active tables of decision_approval from the app's seed: %d, want 1", n)
 	}
 }
 
