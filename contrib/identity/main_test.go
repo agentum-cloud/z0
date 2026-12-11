@@ -12,6 +12,6 @@ import (
 // an app wants the fixed test owner (ownerID, which the internal tests call versionOwner). The tests of owner_declare_z0_test.go, which
 // need other sets, are serial and set the variable with t.Setenv.
 func TestMain(m *testing.M) {
-	_ = os.Setenv("Z0_OWNER", ownerID) //testhygiene:ok once, before any test runs
+	_ = os.Setenv("Z0_OWNER", ownerID) // once, before any test runs
 	os.Exit(m.Run())
 }

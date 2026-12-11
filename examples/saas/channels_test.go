@@ -120,7 +120,7 @@ func (f *fx) r16() {
 	for end := time.Now().Add(20 * time.Second); time.Now().Before(end) && !f.mail.mailedTo(fmt.Sprintf("late%d@example.com", n)); time.Sleep(50 * time.Millisecond) {
 	}
 	f.ok("r16", f.mail.mailedTo(fmt.Sprintf("late%d@example.com", n)), "the handler never mailed A's new invite")
-	time.Sleep(3 * time.Second) // a handler that writes into B has had its turn (each handler polls on its own)
+	time.Sleep(3 * time.Second) //testhygiene:ok an absence has no condition to wait for: a handler that writes into B has had its turn (each polls on its own)
 	after := view()
 	f.ok("r16", before == after, "B's view moved when A invited %s", firstDiff(before, after))
 	f.ok("r16", len(before) > 200, "the view of B is empty")

@@ -383,7 +383,7 @@ func TestNoCorePathReadsTheTrail(t *testing.T) {
 	id := g.create("/notes", `{"title":"a"}`)
 	g.ask("PATCH", "/notes/"+id, `{"title":"b"}`)
 	g.ask("GET", "/notes", ``)
-	time.Sleep(1500 * time.Millisecond) // the statistics of an idle connection reach the view within a second
+	time.Sleep(1500 * time.Millisecond) //testhygiene:ok the statistics of an idle connection reach the view within a second, and no condition says they have
 	var seq, idx int64
 	if err := g.pool.QueryRow(t.Context(), `SELECT coalesce(seq_scan, 0), coalesce(idx_scan, 0) FROM pg_stat_user_tables WHERE relname = 'audits'`).Scan(&seq, &idx); err != nil || seq+idx != 0 {
 		t.Errorf("audits was scanned: seq %d idx %d (%v)", seq, idx, err)

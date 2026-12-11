@@ -35,7 +35,7 @@ func TestMain(m *testing.M) {
 
 // The deploy declares the owners of the decision tables by Z0_OWNER, as every app does.
 func init() {
-	_ = os.Setenv("Z0_OWNER", "owner@example.com") //testhygiene:ok the environment of the deploy, set once before any test runs; identity names owners by address
+	_ = os.Setenv("Z0_OWNER", "owner@example.com") // the environment of the deploy, set once before any test runs; identity names owners by address
 }
 
 // sqlTrace keeps the statements of a pool when it is on: the measure reads the SQL a list runs, to EXPLAIN it.

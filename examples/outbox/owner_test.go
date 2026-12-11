@@ -7,5 +7,5 @@ import "os"
 
 // The deploy declares the owners of the decision tables by Z0_OWNER, as every app does; no test of this example runs in parallel.
 func init() {
-	_ = os.Setenv("Z0_OWNER", "ann,bob") //testhygiene:ok the environment of the deploy, set once before any test runs
+	_ = os.Setenv("Z0_OWNER", "ann,bob") // the environment of the deploy, set once before any test runs
 }

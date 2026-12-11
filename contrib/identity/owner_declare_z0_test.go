@@ -62,7 +62,7 @@ func ownersOr(owners string) string {
 // test is serial: it sets Z0_OWNER for the start, and the variable is put back when it ends.
 func newDeploy(t *testing.T, owners string, opts ...z0.Option) *deployRig {
 	t.Helper()
-	t.Setenv("Z0_OWNER", ownersOr(owners))
+	t.Setenv("Z0_OWNER", ownersOr(owners)) //testhygiene:ok the owners come from Z0_OWNER alone, by design (the deploy declares them, no option)
 	d := &deployRig{mails: make(inbox, 20), extra: opts}
 	d.tokRig = newAppRig(t, nil, d.mails.send, d.options())
 	return d
@@ -70,7 +70,7 @@ func newDeploy(t *testing.T, owners string, opts ...z0.Option) *deployRig {
 
 // start starts another app (a new deploy, or a replica) on the database of d with the owner set owners.
 func (d *deployRig) start(t *testing.T, owners string) (*tokRig, error) {
-	t.Setenv("Z0_OWNER", ownersOr(owners))
+	t.Setenv("Z0_OWNER", ownersOr(owners)) //testhygiene:ok the owners come from Z0_OWNER alone, by design (the deploy declares them, no option)
 	return d.launch(t)
 }
 
@@ -293,7 +293,7 @@ func TestReplicasStartingTogetherWriteOnce(t *testing.T) {
 	before := ownerText(t, d.pool, `SELECT (count(*) + 7)::text FROM decision_versions`)
 	var wg sync.WaitGroup
 	errs := make([]error, 2)
-	t.Setenv("Z0_OWNER", annMail)
+	t.Setenv("Z0_OWNER", annMail) //testhygiene:ok the owners come from Z0_OWNER alone, by design (the deploy declares them, no option)
 	for i := range errs {
 		wg.Go(func() { _, errs[i] = d.launch(t) })
 	}
