@@ -13,7 +13,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"slices"
 	"strings"
 
@@ -108,7 +107,7 @@ func (j *Judge) Declare(ctx context.Context, tx model.Tx, owners []string, peers
 	if err := j.putTables(ctx, tx, peers, bytes.ReplaceAll(seedTables, []byte(`["@owners"]`), named), func(r string) bool { _, ok := seeded[r]; return !ok }, by, reason); err != nil {
 		return false, false, err
 	}
-	if err := discardDrafts(ctx, tx, peers[ResVersion], by); err != nil {
+	if err := discardDrafts(ctx, tx, peers, by); err != nil {
 		return false, false, err
 	}
 	slog.Info("policy: the owners are declared; the decision tables are managed by: " + strings.Join(owners, ", "))
@@ -141,7 +140,7 @@ func resourcesOf(docs ...[]byte) map[string]seedTable {
 // discardDrafts discards every draft version, as the API's discard does (status discarded, the event of the move): a draft written under
 // the owners before a declaration, and the approvals of it, never activate after it (D4). A version kept row stays, so its id is never reused.
 // Flow versions have no approval. The loop ends because a discarded version leaves the list of drafts.
-func discardDrafts(ctx context.Context, tx model.Tx, r model.Resource, by model.Stamp) error {
+func discardDrafts(ctx context.Context, tx model.Tx, peers map[string]model.Resource, by model.Stamp) error {
 	drafts := model.Query{Filters: []model.Where{{Field: "status", Type: model.String, Cmp: model.Eq, Value: versionlife.StatusDraft}}, SortField: "created_at", SortType: model.Time, Limit: 500}
 	for {
 		live, err := tx.List(ResVersion, drafts)
@@ -149,17 +148,17 @@ func discardDrafts(ctx context.Context, tx model.Tx, r model.Resource, by model.
 			return err
 		}
 		for _, v := range live {
-			next := maps.Clone(v)
-			next["status"] = versionlife.StatusDiscarded
-			next = model.StampUpdate(v, next, by)
-			if err := tx.Update(ResVersion, next); err != nil {
-				return err
-			}
-			if err := engine.Emit(ctx, tx, r, model.OpPatch, "discard", v, next, by); err != nil {
+			if _, err := seedHandle(ctx, tx, peers, by).Move(ResVersion, versionlife.Str(v, "id"), "discard", nil); err != nil {
 				return err
 			}
 		}
 	}
+}
+
+// seedHandle is a fresh [engine.SeedDirect] Handle for one write of the declaration (a Handle writes a record once). Its outer request is the
+// declaration's own: a create of a decision, so no version's step ([versionlife.Spec]) is made by it.
+func seedHandle(ctx context.Context, tx model.Tx, peers map[string]model.Resource, by model.Stamp) *engine.Handle {
+	return engine.SeedDirect(ctx, tx, peers, by, model.Request{Resource: ResDecision, Op: model.OpCreate})
 }
 
 // seedTable is one entry of a seed document.
@@ -228,9 +227,6 @@ func (j *Judge) putTables(ctx context.Context, tx model.Tx, peers map[string]mod
 		if keep != nil && !keep(t.Resource) {
 			continue
 		}
-		if _, err := saved(CheckDecisionTable(j.cat, t.Resource, t.Table)); err != nil {
-			return fmt.Errorf("policy: the seed table of %s: %w", t.Resource, err)
-		}
 		if err := putInForce(ctx, tx, peers, t, by, reason); err != nil {
 			return fmt.Errorf("policy: the seed table of %s: %w", t.Resource, err)
 		}
@@ -238,25 +234,14 @@ func (j *Judge) putTables(ctx context.Context, tx model.Tx, peers map[string]mod
 	return nil
 }
 
-// putInForce adds the table of t as the version in force of the permission table of its resource, retiring the one before; the decision is
-// made, with t's name (with a random tail when a live decision holds it), when the resource has none. Each write emits its event, as the
-// same write through the API would.
+// putInForce adds the table of t as the version in force of the permission table of its resource: a draft version, then its activation, which
+// retires the one before and points the decision at it, as the API's activation does (the version's hook checks the table, the handlers'
+// Needs run, the queued steps run, the outbox events are the API's). The decision is made, with t's name (with a random tail when a live
+// decision holds it), when the resource has none. The writes are core's own declaration's ([engine.SeedDirect]): no rule judges them.
 func putInForce(ctx context.Context, tx model.Tx, peers map[string]model.Resource, t seedTable, by model.Stamp, reason string) error {
 	name, resource := t.Name, t.Resource
 	eq := func(field, v string) model.Query {
 		return model.Query{Filters: []model.Where{{Field: field, Type: model.String, Cmp: model.Eq, Value: v}}, SortField: "created_at", SortType: model.Time, Limit: 1}
-	}
-	write := func(res string, op model.Op, move string, old, rec model.Record) error {
-		var err error
-		if old == nil {
-			err = tx.Insert(res, rec)
-		} else {
-			err = tx.Update(res, rec)
-		}
-		if err != nil {
-			return err
-		}
-		return engine.Emit(ctx, tx, peers[res], op, move, old, rec, by)
 	}
 	ds, err := tx.List(ResDecision, eq("resource", resource))
 	if err != nil {
@@ -273,33 +258,18 @@ func putInForce(ctx context.Context, tx model.Tx, peers map[string]model.Resourc
 		if len(taken) > 0 {
 			name = name[:min(len(name), 54)] + "-" + model.NewID()[:8]
 		}
-		d = model.StampCreate(model.Record{"name": name, "resource": resource}, by)
-		if err := write(ResDecision, model.OpCreate, "", nil, d); err != nil {
+		if d, err = seedHandle(ctx, tx, peers, by).Create(ResDecision, map[string]any{"name": name, "resource": resource}); err != nil {
 			return err
-		}
-	}
-	if old := versionlife.Str(d, "active_version_id"); old != "" {
-		v, found, err := tx.Get(ResVersion, old)
-		if err != nil {
-			return err
-		}
-		if found && v["status"] == versionlife.StatusActive {
-			retired := maps.Clone(v)
-			retired["status"] = versionlife.StatusRetired
-			if err := write(ResVersion, model.OpPatch, "retire", v, model.StampUpdate(v, retired, by)); err != nil {
-				return err
-			}
 		}
 	}
 	var doc any
 	if err := wirejson.Unmarshal(t.Table, &doc); err != nil {
 		return err
 	}
-	v := model.StampCreate(model.Record{"table": doc, "reason": reason, "status": versionlife.StatusActive, "decision_id": versionlife.Str(d, "id")}, by)
-	if err := write(ResVersion, model.OpCreate, "", nil, v); err != nil {
+	v, err := seedHandle(ctx, tx, peers, by).Create(ResVersion, map[string]any{"table": doc, "reason": reason, "decision_id": versionlife.Str(d, "id")})
+	if err != nil {
 		return err
 	}
-	nd := maps.Clone(d)
-	nd["active_version_id"] = versionlife.Str(v, "id")
-	return write(ResDecision, model.OpPatch, "", d, model.StampUpdate(d, nd, by))
+	_, err = seedHandle(ctx, tx, peers, by).Move(ResVersion, versionlife.Str(v, "id"), "activate", nil)
+	return err
 }

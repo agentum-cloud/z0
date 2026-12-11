@@ -39,6 +39,14 @@ func NewHandle(ctx context.Context, tx model.Tx, peers map[string]model.Resource
 	return &Handle{ctx: context.WithValue(ctx, chainKey{}, c), tx: tx, peers: peers, by: by, chain: c}
 }
 
+// SeedDirect is the Handle of one write of the owner declaration of the start: its requests carry the mark of a step of outer (the
+// declaration's own request), which no rule judges, and which the versions' and decisions' hooks take as core's own write. Only core's
+// declaration calls it; no Hook, Do or grant can make the mark ([model.WithStep] is core's). A Handle writes a record once, so each write of
+// the declaration takes a fresh one.
+func SeedDirect(ctx context.Context, tx model.Tx, peers map[string]model.Resource, by model.Stamp, outer model.Request) *Handle {
+	return NewHandle(context.WithValue(model.WithStep(ctx, true), outerKey{}, &outer), tx, peers, by)
+}
+
 // newHookHandle is the Handle of one Hook call over the queue q of its write: valid until close.
 func newHookHandle(ctx context.Context, q *queue, peers map[string]model.Resource) *Handle {
 	return &Handle{ctx: ctx, peers: peers, by: q.by, chain: q.chain, depth: q.depth, q: q}
@@ -87,6 +95,9 @@ func HookAdmitted(ctx context.Context, resource string, op model.Op) error {
 	hr.mu.Lock()
 	defer hr.mu.Unlock()
 	rd := &reader{tx: hr.rd.tx, peers: hr.rd.peers} // its own mask: the Hook's reader keeps its own
+	// the question is a handler's own, asked of the rows: never a step (the declaration's activation of a seed is one, and a step is not judged)
+	// and never nested under the write that asks it
+	ctx = context.WithValue(model.WithStep(ctx, false), outerKey{}, (*model.Request)(nil))
 	err := admitted(ctx, rd, resource, op)
 	if rd.dbErr != nil {
 		hr.rd.fail(rd.dbErr) // the write fails with the database's error, whatever the Hook does with this one

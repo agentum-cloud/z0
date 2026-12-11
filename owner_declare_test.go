@@ -7,8 +7,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -187,6 +190,136 @@ func TestASeedEmitsItsOutboxEvent(t *testing.T) {
 		case <-deadline:
 			t.Fatalf("the handler got %d creates of decision_version, want 8", creates)
 		}
+	}
+}
+
+// seenBy is a handler on the two decision resources and a wait for n of the events it gets, as "resource/op/action" (the outbox does not keep
+// the order across rows, so a test compares sets and counts).
+func seenBy() (Option, func(t *testing.T, n int) []string) {
+	got := make(chan Event, 256)
+	_, opt := WithHandler(Handler{Name: "seen", Resources: []string{"decision", "decision_version"}, Func: func(_ context.Context, _ http.Handler, e Event) error {
+		got <- e
+		return nil
+	}})
+	return opt, func(t *testing.T, n int) []string {
+		t.Helper()
+		var out []string
+		for deadline := time.After(20 * time.Second); len(out) < n; {
+			select {
+			case e := <-got:
+				out = append(out, e.Resource+"/"+string(e.Op)+"/"+e.Action)
+			case <-deadline:
+				t.Fatalf("the handler got %d events, want %d: %v", len(out), n, out)
+			}
+		}
+		return out
+	}
+}
+
+// 18.46 (Lean seed line 5): the seed puts a table in force through the versions' own life, so its outbox events are the API's: a first boot
+// makes, for each table, the create of the decision and of its version, the activation of the version and the pointer of the decision; a
+// hand-over adds the retirement of the version before. The same activation through the API makes the same events (its create of the draft
+// included), so the sets are equal.
+func TestASeedActivationEmitsTheAPIEvents(t *testing.T) {
+	t.Parallel()
+	u := initDB(t)
+	opt, next := seenBy()
+	a := mustStart(t, u, "ann", opt)
+	count := map[string]int{}
+	for _, e := range next(t, 32) { // 8 tables
+		count[e]++
+	}
+	for _, k := range []string{"decision/create/", "decision_version/create/", "decision_version/patch/activate", "decision/patch/"} {
+		if count[k] != 8 {
+			t.Errorf("first boot: %d events %s, want 8 (all: %v)", count[k], k, count)
+		}
+	}
+	alpha := oneText(t, u, `SELECT id::text FROM decisions WHERE resource = 'alpha'`)
+	as := func(fn func(Tx) error) {
+		t.Helper()
+		if err := Do(a.Context(t.Context()), As(Principal{Actor: "ann", Kind: KindPerson}), fn); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var draft string
+	as(func(tx Tx) error {
+		v, err := tx.Create("decision_version", map[string]any{"decision_id": alpha, "table": tableOf("[" + allowRow + "]"), "reason": "api"})
+		draft, _ = v["id"].(string)
+		return err
+	})
+	as(func(tx Tx) error { _, err := tx.Action("decision_version", draft, "activate", nil); return err })
+	api := map[string]bool{}
+	for _, e := range next(t, 4) {
+		api[e] = true
+	}
+	a.Close()
+	opt2, next2 := seenBy()
+	mustStart(t, u, "bob", opt2) // the hand-over: core's seven tables put back, each retiring the version before
+	handover := map[string]bool{}
+	for _, e := range next2(t, 28) {
+		handover[e] = true
+	}
+	if len(api) != 4 || len(handover) != 4 {
+		t.Fatalf("the API's events %v, the hand-over's %v: want four kinds each", api, handover)
+	}
+	for k := range api {
+		if !handover[k] {
+			t.Errorf("the API makes %s and the seed's hand-over does not: %v", k, handover)
+		}
+	}
+}
+
+// 18.46 (D5, Lean seed line 4): the Needs of a handler run inside the activation of a seed table, in the transaction of the declaration: a
+// seed that leaves a Need unmet is refused with the whole start, and no owner row is left.
+func TestASeedThatLeavesANeedUnmetIsRefusedAtItsActivation(t *testing.T) {
+	t.Parallel()
+	u := initDB(t)
+	_, opt := WithHandler(Handler{Name: "needy", Needs: []Need{{"alpha", OpCreate}}, Func: func(context.Context, http.Handler, Event) error { return nil }})
+	getOnly := WithSeed([]byte(`[{"name":"alphas","resource":"alpha","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],` +
+		`"default":{"effect":"deny"},"rows":[{"key":"reads","when":{"field":"$request.action","eq":"get"},"then":{"effect":"allow"}}]}}]`))
+	if _, errs, err := ownerStart(t, u, "ann", getOnly, opt); err == nil {
+		t.Fatalf("the start went on with a Need unmet: %s", errs)
+	}
+	if n := countOf(t, u, `SELECT (SELECT count(*) FROM z0_owner) + (SELECT count(*) FROM decisions)`); n != 0 {
+		t.Errorf("a refused start wrote %d rows", n)
+	}
+}
+
+// 18.46 (Lean seed line 3): the version's check runs on a seed, so a table that warns carries its warnings as the API's save of it would.
+func TestASeededVersionIsStampedByItsCheck(t *testing.T) {
+	t.Parallel()
+	u := initDB(t)
+	_, opt := WithHandler(Handler{Name: "seen", Func: func(context.Context, http.Handler, Event) error { return nil }})
+	warns := WithSeed([]byte(`[{"name":"alphas","resource":"alpha","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],` +
+		`"default":{"effect":"deny"},"rows":[{"key":"h","when":{"field":"$request.handler","eq":"seen"},"then":{"effect":"allow"}}]}}]`))
+	if _, errs, err := ownerStart(t, u, "ann", warns, opt); err != nil {
+		t.Fatalf("%v %s", err, errs)
+	}
+	if n := countOf(t, u, `SELECT count(*) FROM decision_versions v JOIN decisions d ON d.id = v.decision_id WHERE d.resource = 'alpha' AND v.warnings::text LIKE '%handler_alone%'`); n != 1 {
+		t.Errorf("seed versions of alpha carrying handler_alone: %d, want 1", n)
+	}
+}
+
+// 18.46 (Lean seed line 2): the step mark of the declaration is made by engine.SeedDirect alone, and nothing outside core's declaration calls it
+// (an app, a module or a Hook has no path to it).
+func TestNoAppPathReachesSeedDirect(t *testing.T) {
+	t.Parallel()
+	allowed := map[string]bool{"internal/engine/handle.go": true, "internal/decision/decisions_seed.go": true}
+	err := filepath.WalkDir(".", func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() && (d.Name() == "node_modules" || d.Name() == ".git") {
+			return filepath.SkipDir
+		}
+		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") || allowed[filepath.ToSlash(p)] {
+			return err
+		}
+		src, err := os.ReadFile(p)
+		if err == nil && strings.Contains(string(src), "SeedDirect") {
+			t.Errorf("%s names SeedDirect: only core's declaration makes the step mark", p)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 

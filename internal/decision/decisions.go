@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/versionlife"
@@ -42,8 +41,10 @@ func (j *Judge) decisionHook(ctx context.Context, req model.Request, rec map[str
 	if req.Op == model.OpDelete || req.Op == model.OpRestore {
 		return nil
 	}
-	if err := versionlife.MayCreate(ctx, j.core, req, rec); err != nil {
-		return err
+	if !model.IsStep(req) { // core's own declaration of the seed is no caller to ask the rules of
+		if err := versionlife.MayCreate(ctx, j.core, req, rec); err != nil {
+			return err
+		}
 	}
 	if err := j.spec().GuardPointer(req, rec); err != nil {
 		return err
@@ -68,11 +69,15 @@ func (j *Judge) spec() versionlife.Spec {
 		MayCreate: func(ctx context.Context, req model.Request, rec map[string]any) error {
 			return versionlife.MayCreate(ctx, j.core, req, rec)
 		},
-		Check: func(ctx context.Context, _ time.Time, parent, rec map[string]any) (map[string]any, error) {
-			// a table names a flow by its name when it is saved, and holds its id from then on: the judge never sees a name
-			table, fs, changed := resolveFlowRefs(rec["table"], func(n string) (string, bool) { return j.flowID(ctx, n) })
-			if err := fs.err(); err != nil {
-				return nil, err
+		Check: func(ctx context.Context, req model.Request, parent, rec map[string]any) (map[string]any, error) {
+			// a table names a flow by its name when it is saved, and holds its id from then on: the judge never sees a name. A seed's table
+			// keeps ids (RT85, decision 1): core's declaration resolves nothing, so a name there is refused as a value that is no scalar
+			table, changed := rec["table"], false
+			if !model.IsStep(req) {
+				var fs faults
+				if table, fs, changed = resolveFlowRefs(rec["table"], func(n string) (string, bool) { return j.flowID(ctx, n) }); fs.err() != nil {
+					return nil, fs.err()
+				}
 			}
 			t, err := checkVersionTable(j.cat, parent, map[string]any{"table": table})
 			if err != nil {
