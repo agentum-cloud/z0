@@ -342,7 +342,8 @@ func (s OAuthClientSecret) Fields() []z0.Field {
 }
 
 // Hook refuses a restore (a deleted secret stays ended) and a create for a client that is not a live confidential one (422): a public client
-// has no secret to prove itself with.
+// has no secret to prove itself with. The client is read as the writer would read it (judged by the rows of oauth_client, never the raw
+// reader): one the writer may not get is as unknown, with the same refusal, so a create cannot probe or claim a client it cannot see.
 func (OAuthClientSecret) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
 		switch req.Op {
@@ -353,6 +354,17 @@ func (OAuthClientSecret) Hook() z0.Hook {
 			c, found, err := z0.ReaderFrom(ctx).Get("oauth_client", id)
 			if err != nil {
 				return err
+			}
+			if found {
+				p, ok := z0.PrincipalFrom(ctx)
+				if !ok { // an app without WithAuth
+					p = z0.Principal{Actor: req.Actor, Kind: req.Kind, Via: req.Via}
+				}
+				if e := z0.Allowed(ctx, z0.Request{Resource: "oauth_client", Op: z0.OpGet, Old: c, At: req.At}, p); errors.Is(e, z0.ErrForbidden) {
+					found = false
+				} else if e != nil {
+					return e
+				}
 			}
 			if !found || c["token_endpoint_auth_method"] == authNone {
 				return errors.New("a secret belongs to a live client that authenticates with one: not a public client, and not one that is unknown or deleted")

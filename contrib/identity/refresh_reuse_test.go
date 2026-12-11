@@ -51,7 +51,7 @@ func wantRefused(t *testing.T, what string, st int, out map[string]any) {
 
 func confidential(t *testing.T, pool *pgxpool.Pool) cfx {
 	t.Helper()
-	return newClient(t, pool, func(o *cOpts) { o.method, o.secret = authPost, "s3cret-s3cret-s3cret-s3cret-s3cret" })
+	return newClient(t, pool, func(o *cOpts) { o.method, o.secret = authPost, "s3cret-s3cret-s3cret-"+randomID(8) })
 }
 
 func TestPublicReuseRevokesAtOnce(t *testing.T) {

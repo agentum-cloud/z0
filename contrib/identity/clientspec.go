@@ -127,13 +127,10 @@ func createClient(tx z0.Tx, rec map[string]any, secret string) error {
 	if e != nil || secret == "" {
 		return e
 	}
-	row, e := tx.Create("oauth_client_secret", map[string]any{"client": made["id"]}) // as the module it is pending: z0 shows no value to a handler
-	if e != nil {
-		return e
-	}
-	// The digest of the secret the DEPLOY gives (WithClients) is set here by SQL: core draws the value of a Digest field, and shows it to a person
-	// only, so no write of the API can hand it one. The row is the module's own, in the same transaction.
-	_, e = tx.SQL().Exec(tx.Context(), `UPDATE oauth_client_secrets SET secret = $1 WHERE id = $2::uuid`, z0.DigestOf(secret), row["id"])
+	// The secret the DEPLOY gives (WithClients) is written by SQL, the row and its digest together, in the same transaction: core draws the
+	// value of a Digest field and shows it to a signed-in person only, and the start has none, so no write of the engine can hand it one. The
+	// deploy owns this secret; the rows of the app say who makes or regenerates one through the API.
+	_, e = tx.SQL().Exec(tx.Context(), `INSERT INTO oauth_client_secrets (id, version, created_at, updated_at, client, secret) VALUES (gen_random_uuid(), 1, now(), now(), $1, $2)`, made["id"], z0.DigestOf(secret))
 	return e
 }
 

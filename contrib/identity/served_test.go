@@ -141,18 +141,9 @@ func signingEntry(actions string) string {
 	return `{"name":"signing_key","resource":"signing_key","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + rows + `]}}`
 }
 
-// moduleSecretRow is the row the app writes for the module's own create of the secret of a confidential client (the Need of WithClients, the
-// fixture AddClient): the secret row is made pending by the module, and its value is set by the module's own SQL.
-const moduleSecretRow = `{"key":"module-creates-secrets","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
-
-// secretEntry is the seed entry of the table of oauth_client_secret with the rows given.
-func secretEntry(rows ...string) string {
-	return `{"name":"oauth_client_secret","resource":"oauth_client_secret","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + strings.Join(rows, ",") + `]}}`
-}
-
-// clientEntry is the seed entries of the table of oauth_client with the rows given and of oauth_client_secret with the module's create.
+// clientEntry is the seed entry of the table of oauth_client with the rows given (the secret of a static client is the deploy's, written by SQL: no row).
 func clientEntry(rows ...string) string {
-	return `{"name":"oauth_client","resource":"oauth_client","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + strings.Join(rows, ",") + `]}},` + secretEntry(moduleSecretRow)
+	return `{"name":"oauth_client","resource":"oauth_client","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + strings.Join(rows, ",") + `]}}`
 }
 
 // identityWritesGrant is the row of the consent: the handler's create and widen of a grant of the person's own, at any kind (the session's

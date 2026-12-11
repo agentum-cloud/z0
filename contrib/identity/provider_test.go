@@ -493,7 +493,7 @@ func TestClientAuthentication_Spec_RFC6749_2_3_and_3_2_1(t *testing.T) {
 	signed(t, m, "ann@example.com", goodPassword, true)
 	secret := strings.Repeat("k", 40)
 	basic := newClient(t, pool, func(o *cOpts) { o.method = authBasic; o.secret = secret })
-	post := newClient(t, pool, func(o *cOpts) { o.method = authPost; o.secret = secret })
+	post := newClient(t, pool, func(o *cOpts) { o.method = authPost; o.secret = "p" + secret })
 	pub := newClient(t, pool, nil)
 	a := newAgent(t, m)
 	v, chal := pkce()
@@ -519,7 +519,7 @@ func TestClientAuthentication_Spec_RFC6749_2_3_and_3_2_1(t *testing.T) {
 		},
 		"id only": func() (int, map[string]any, *httptest.ResponseRecorder) { return a.token(exchange(code, v, basic)) },
 		"post by header": func() (int, map[string]any, *httptest.ResponseRecorder) {
-			return a.token(f, "Authorization", bh(post.id, secret))
+			return a.token(f, "Authorization", bh(post.id, post.secret))
 		},
 	} {
 		st, out, w := try()

@@ -23,15 +23,22 @@ import (
 // Law: SecretDigest.regenerate_overlap (18.6): the secret of a confidential client is the row of its own Digest resource oauth_client_secret,
 // as a key is an api_key; a public, dynamic or CIMD client has none (so core's 24 hour purge of pending rows never reaches a client).
 const (
-	moduleCreatesSecrets = `{"key":"module-creates-secrets","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
-	personWritesSecrets  = `{"key":"person-writes-secrets","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"allow"}}`
-	confClient           = `{"name":"Conf","redirect_uris":["https://app.example.com/cb"],"allowed_scopes":"notes:read","token_endpoint_auth_method":"client_secret_basic"}`
-	pubClient            = `{"name":"Pub","redirect_uris":["https://app.example.com/cb"],"allowed_scopes":"notes:read"}`
+	personWritesSecrets = `{"key":"person-writes-secrets","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"allow"}}`
+	confClient          = `{"name":"Conf","redirect_uris":["https://app.example.com/cb"],"allowed_scopes":"notes:read","token_endpoint_auth_method":"client_secret_basic"}`
+	pubClient           = `{"name":"Pub","redirect_uris":["https://app.example.com/cb"],"allowed_scopes":"notes:read"}`
+	// ownClientGet is the one row that lets a person get a client: their own (the Hook of a client makes its owner the requester).
+	ownClientGet = `{"key":"own-client-get","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"owner","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
+	// anyoneCreatesClients lets any signed-in person create a client and nothing else (a get is for ownClientGet).
+	anyoneCreatesClients = `{"key":"anyone-creates","when":{"field":"$request.action","eq":"create"},"then":{"effect":"allow"}}`
 )
 
-// newSecretRig is an app whose rows let anyone create a client, a person write the secrets, and the module create them (a static client's).
-func newSecretRig(t *testing.T) *regRig {
+// newSecretRig is an app whose rows let anyone create a client (clientRows, when given, are the rows of oauth_client instead) and a person
+// write the secrets; the secret of a static client is the deploy's (SQL), so no row is for the module.
+func newSecretRig(t *testing.T, clientRows ...string) *regRig {
 	t.Helper()
+	if clientRows == nil {
+		clientRows = []string{moduleDeletesClients, allowAllRow, visitorRow}
+	}
 	pool := identity.NewDB(t, nil)
 	kek := make([]byte, 32)
 	_, _ = rand.Read(kek)
@@ -43,7 +50,7 @@ func newSecretRig(t *testing.T) *regRig {
 	t.Cleanup(m.Close)
 	m.SetRegistration(true, 100, 100)
 	app, err := z0.New(m.Resources(), append(append([]z0.Option{m.Plugin()}, z0.WithPool(pool), z0.WithAuth(resource, withOwner(m.Verify), m.Issuer())),
-		ownSeed(tableOf("oauth_grant", "", moduleEndsGrants), tableOf("oauth_client", "", moduleDeletesClients, allowAllRow, visitorRow), tableOf("oauth_client_secret", "", moduleCreatesSecrets, personWritesSecrets))...)...)
+		ownSeed(tableOf("oauth_grant", "", moduleEndsGrants), tableOf("oauth_client", "", clientRows...), tableOf("oauth_client_secret", "", personWritesSecrets))...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,6 +140,30 @@ func TestOnlyALiveConfidentialClientHasASecretRow(t *testing.T) {
 	}
 	if n := r.rowsN(t, `SELECT count(*) FROM oauth_client_secrets WHERE secret_previous IS NOT NULL OR secret_previous_until IS NOT NULL`); n != 0 {
 		t.Errorf("a create wrote a previous digest: %d", n)
+	}
+}
+
+// Go-must of the security scan: the Hook of a secret reads the client as the writer, judged by the rows. A person with a create row on
+// oauth_client_secret and no get on client X is refused for X (422, the same refusal as for an unknown client) and nothing is written; the
+// client's owner, who may get it, makes the secret.
+func TestAPersonWhoCannotGetAClientCannotMakeItsSecret(t *testing.T) {
+	t.Parallel()
+	r := newSecretRig(t, moduleDeletesClients, anyoneCreatesClients, ownClientGet)
+	_, ann := r.person(t, "ann@example.com")
+	_, bob := r.person(t, "bob@example.com")
+	_, id := r.create(t, confClient, []string{"Authorization", "Bearer " + ann})
+	post := func(tok string) int {
+		c, _, _ := r.do(t, "POST", "/oauth_client_secrets", "application/json", `{"client":"`+id+`"}`, "Authorization", "Bearer "+tok)
+		return c
+	}
+	if c := post(bob); c != 422 {
+		t.Errorf("a person who may not get the client makes its secret: %d, want 422", c)
+	}
+	if n := r.rowsN(t, `SELECT count(*) FROM oauth_client_secrets`); n != 0 {
+		t.Errorf("a refused create wrote a row: %d", n)
+	}
+	if c := post(ann); c != 201 {
+		t.Errorf("the owner makes the secret: %d, want 201", c)
 	}
 }
 
