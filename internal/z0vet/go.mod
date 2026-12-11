@@ -1,6 +1,6 @@
 module github.com/agentum-cloud/z0/internal/z0vet
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/agentum-cloud/z0 v0.4.0
