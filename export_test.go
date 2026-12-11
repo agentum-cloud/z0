@@ -32,6 +32,9 @@ func PoolFor(schemas []Interface, opts ...Option) (Option, func()) {
 	return pgStoreWith(e, nil, schemas, opts...), e.drop
 }
 
+// plugHandler registers h as a plugin's Handler does (see Plugin.Handler): the handle of [AsHandler] and its option.
+func plugHandler(h Handler) (Handler, Option) { return registerHandler(h, false) }
+
 // withSpy tells f of each request the rule of resource is asked, before the rule answers: a test double that records, as identity's Spy;
 // the rows alone answer. Spies of several resources add up.
 func withSpy(resource string, f func(context.Context, Request)) Option {

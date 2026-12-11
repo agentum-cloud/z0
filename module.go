@@ -59,9 +59,7 @@ func AsHandlerFor(h Handler, p Principal) Authority {
 	}}
 }
 
-// plugStart runs f once after the store is open and the seeds are in force, and before the app serves or delivers a message (Experimental). Its
-// context is [App.Context]'s, so it may call [Do]. An error stops the start: New and Run return it. Given several times, in the order given.
-// The start checks of the Needs of [WithPlugin] run first.
+// plugStart: see Plugin.Start.
 func plugStart(f func(ctx context.Context) error) Option {
 	return func(c *config) { c.starts = append(c.starts, f) }
 }

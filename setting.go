@@ -409,8 +409,7 @@ func CheckSetting(ctx context.Context, key string, raw json.RawMessage) error {
 	return nil
 }
 
-// plugSettings registers the settings of the app (Experimental). A bad declaration or a key given twice, by one module or two, is
-// refused by [New] and by [Run] (exit 2). Without a settings module every [Setting.Get] answers its default.
+// plugSettings: see Plugin.Settings.
 func plugSettings(ss ...AnySetting) Option {
 	return func(c *config) { c.settings = append(c.settings, ss...) }
 }

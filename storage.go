@@ -20,5 +20,5 @@ type Storage interface {
 	Delete(ctx context.Context, id string) error
 }
 
-// plugStorage keeps the bytes of the files in s instead of the default. Experimental.
+// plugStorage: see Plugin.Storage.
 func plugStorage(s Storage) Option { return func(c *config) { c.storage = s } }
