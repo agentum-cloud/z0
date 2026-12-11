@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
-	"time"
 
 	"github.com/agentum-cloud/z0/internal/condition"
 	"github.com/agentum-cloud/z0/internal/model"
@@ -88,7 +87,8 @@ func OwnResource(name string) bool {
 }
 
 // check is the Check of the version life of a flow: it reads the definition of rec, refuses every fault of it, and writes the server fields.
-func (c *catalogue) check(ctx context.Context, at time.Time, _, rec map[string]any) (map[string]any, error) {
+func (c *catalogue) check(ctx context.Context, req model.Request, _, rec map[string]any) (map[string]any, error) {
+	at := req.At
 	raw, err := json.Marshal(rec["definition"])
 	if err != nil {
 		return nil, err

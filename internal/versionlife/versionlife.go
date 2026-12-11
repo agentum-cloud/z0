@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -36,8 +35,9 @@ type Spec struct {
 	// about other records. Nil asks nothing.
 	MayCreate func(ctx context.Context, req model.Request, rec map[string]any) error
 	// Check judges the content of rec against its parent, as a draft is saved and as a version is activated, and returns the HookSet fields
-	// the save writes, each one even when empty (not an activation). at is the instant of the request that saves or activates, the clock of the database. Nil checks nothing.
-	Check func(ctx context.Context, at time.Time, parent, rec map[string]any) (set map[string]any, err error)
+	// the save writes, each one even when empty (not an activation). req is the request that saves or activates: its At is the clock of the database,
+	// and [model.IsStep] says it is core's own declaration of the seed. Nil checks nothing.
+	Check func(ctx context.Context, req model.Request, parent, rec map[string]any) (set map[string]any, err error)
 	// Activating judges rec as it is activated, after Check, in the transaction of the activation: an error refuses it. Nil asks nothing.
 	Activating func(ctx context.Context, parent, rec map[string]any) error
 }
@@ -98,7 +98,7 @@ func (s Spec) VersionHook(ctx context.Context, req model.Request, rec map[string
 			return nil
 		}
 	}
-	if s.MayCreate != nil {
+	if s.MayCreate != nil && !model.IsStep(req) { // core's own declaration of the seed is no caller to ask the rules of
 		if err := s.MayCreate(ctx, req, rec); err != nil {
 			return err
 		}
@@ -110,7 +110,7 @@ func (s Spec) VersionHook(ctx context.Context, req model.Request, rec map[string
 	if err != nil {
 		return err
 	}
-	set, err := s.Check(ctx, req.At, parent, rec)
+	set, err := s.Check(ctx, req, parent, rec)
 	if err != nil {
 		return err
 	}
@@ -141,7 +141,7 @@ func (s Spec) activate(ctx context.Context, req model.Request, rec map[string]an
 		return err
 	}
 	if s.Check != nil {
-		if _, err := s.Check(ctx, req.At, parent, rec); err != nil {
+		if _, err := s.Check(ctx, req, parent, rec); err != nil {
 			return err
 		}
 	}
