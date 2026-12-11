@@ -27,6 +27,13 @@ const (
 	ExprAgg   = ExprOp("agg")  // Agg of Field over the live records of Resource that satisfy every filter
 	ExprFail  = ExprOp("fail") // cannot be computed
 	ExprFn    = ExprOp("fn")   // Fn of Args, one of call.go
+	// The sets of set.go, read on the two sides of Intersects, Subset, Superset, SetEq and SetNe; ExprSize is a number.
+	ExprSet   = ExprOp("set")          // the texts of Args, a set among them flattened: one NULL makes it NULL
+	ExprChain = ExprOp("chain")        // Args[0], a text, read as the ids of a chain (ViaSep between them)
+	ExprUnion = ExprOp("union")        // Args[0] ∪ Args[1]
+	ExprMeet  = ExprOp("intersection") // Args[0] ∩ Args[1]
+	ExprDiff  = ExprOp("difference")   // Args[0] \ Args[1]
+	ExprSize  = ExprOp("size")         // the distinct members of Args[0]
 	// The two lists, read only on the right of in and not_in and as the Args[0] of a path.
 	ExprValues = ExprOp("values") // the non-empty Field of the live records of Resource that satisfy every filter
 	ExprPath   = ExprOp("path")   // Args[0] and every ancestor along the edge Field of Resource (every descendant when Down); Key is a join resource's child edge, "" a self edge
@@ -301,6 +308,19 @@ func (e *Expr) eval(tx Tx, rec Record) (v any, ok bool, err error) {
 		}
 		v, ok = Call(e.Fn, vals)
 		return v, ok, nil
+	case ExprSet, ExprChain, ExprUnion, ExprMeet, ExprDiff, ExprSize:
+		vals, computed := make([]any, len(e.Args)), true
+		for i, a := range e.Args {
+			x, aok, err := a.eval(tx, rec)
+			if err != nil {
+				return nil, false, err
+			}
+			vals[i], computed = x, computed && aok
+		}
+		if !computed {
+			return nil, false, nil
+		}
+		return setValue(e.Op, vals), true, nil
 	}
 	return nil, false, fmt.Errorf("cannot compute %q", e.Op)
 }
@@ -377,6 +397,12 @@ func evalExpr(tx Tx, f Where, rec Record) (Tri, error) {
 	} else if want, err = value(f.Value); err != nil {
 		return TriFalse, err
 	}
+	if f.Cmp.IsSetCmp() {
+		if !ok {
+			return TriUnknown, nil
+		}
+		return SetCmp(f.Cmp, SetOf(left), SetOf(want)), nil
+	}
 	return Eval(nil, Where{Field: "left", Type: f.Type, Cmp: f.Cmp, Value: want}, Record{"left": asNumberText(left)})
 }
 
@@ -436,7 +462,7 @@ func (r Resource) exprAtom(c Cond, size *scopeSize) (Where, error) {
 	w := Where{Cmp: c.op}
 	base, _ := c.op.Base()
 	info, isRow := Cmps[base]
-	if !isRow && c.op != IsNull && c.op != NotNull {
+	if !isRow && c.op != IsNull && c.op != NotNull && !c.op.IsSetCmp() {
 		return w, fmt.Errorf("the scope of %s compares an expression by %q", r.Name, c.op)
 	}
 	var types []Type // of the sides that have one
@@ -480,6 +506,11 @@ func (r Resource) exprAtom(c Cond, size *scopeSize) (Where, error) {
 			types = append(types, x.Type)
 		}
 		vals[i] = x
+	}
+	// a set is compared with a set by a set comparison, and by nothing else: a set where a scalar stands is a mistake of the rule
+	if sets := w.Left.IsSet() || slices.ContainsFunc(vals, func(v any) bool { return v.(*Expr).IsSet() }); sets != c.op.IsSetCmp() ||
+		c.op.IsSetCmp() && (!w.Left.IsSet() || len(vals) != 1 || !vals[0].(*Expr).IsSet()) {
+		return w, fmt.Errorf("the scope of %s compares %q with a set on one side and not on the other", r.Name, c.op)
 	}
 	w.Type = String
 	for i, t := range types {
@@ -576,6 +607,33 @@ func (r Resource) expr(e *Expr, size *scopeSize) (*Expr, error) {
 		}
 		if _, ok := out.RoundScale(); e.Fn == FnRound && !ok { // S is written in the rule, so the twin is written once
 			return nil, fmt.Errorf("the scope of %s rounds to a place count that is not a whole number from 0 to %d", r.Name, MaxRoundScale)
+		}
+	case ExprSet, ExprChain, ExprUnion, ExprMeet, ExprDiff, ExprSize:
+		want, setIn := 1, false // the arguments: texts (a set among them) for a set and a chain, sets for the three operations and the size
+		switch e.Op {
+		case ExprUnion, ExprMeet, ExprDiff:
+			want, setIn = 2, true
+		case ExprSize:
+			setIn = true
+		case ExprSet:
+			want = len(e.Args)
+		}
+		if len(e.Args) != want {
+			return nil, fmt.Errorf("the scope of %s has a %q that does not take %d values", r.Name, e.Op, want)
+		}
+		if out.Type = String; e.Op == ExprSize {
+			out.Type = Decimal
+		}
+		out.Args = make([]*Expr, len(e.Args))
+		for i, a := range e.Args {
+			x, err := r.expr(a, size)
+			if err != nil {
+				return nil, err
+			}
+			if setIn && !x.IsSet() || !setIn && x.typed() && !x.IsSet() && x.Type != String && x.Type != Ref {
+				return nil, fmt.Errorf("the scope of %s gives %q a value that is not text or a set", r.Name, e.Op)
+			}
+			out.Args[i] = x
 		}
 	default:
 		return nil, fmt.Errorf("the scope of %s has an expression %q", r.Name, e.Op)
