@@ -32,6 +32,9 @@ const (
 // is a DELETE of the row, or a proposal to reset, never a write of the default.
 type Setting struct{ z0.Schema }
 
+// Scopes declares settings:reveal, the scope a read of a redacted row needs, which no operation of the resource names: a row of the policy may test it.
+func (Setting) Scopes() []string { return []string{revealScope} }
+
 // Fields lists the fields of an override; status and who proposed are kept by the Hook, never by a client.
 func (Setting) Fields() []z0.Field {
 	return []z0.Field{

@@ -60,7 +60,7 @@ var errSpent = errors.New("identity: the pending login was spent meanwhile")
 // secondStep judges the second factor of a pending login and, when it is right, spends the row and calls issue in the same transaction.
 // loginRefused is every refusal of a challenge or a code but a TOTP code of a locked factor (loginLocked). The throttle is counted by the account before the code is judged, so a new
 // challenge does not reset it (RFC 4226 7.3). A wrong code is counted on the row; a success forgives its throttle rows.
-func (m *Module) secondStep(r *http.Request, challenge, code, recovery string, issue func(tx pgx.Tx, userID string, amr []string) error) (userID string, st loginStatus, wait time.Duration, err error) {
+func (m *Module) secondStep(r *http.Request, challenge, code, recovery string, issue func(ctx context.Context, tx pgx.Tx, userID string, amr []string) error) (userID string, st loginStatus, wait time.Duration, err error) {
 	ctx := r.Context()
 	if !shaped(challenge, prefixPending) {
 		return "", loginRefused, 0, nil
@@ -116,7 +116,7 @@ func (m *Module) secondStep(r *http.Request, challenge, code, recovery string, i
 			return errSpent // rolls the use of the code back
 		}
 		done = true
-		return issue(tx, userID, joinedAMR(amr))
+		return issue(ctx, tx, userID, joinedAMR(amr))
 	})
 	if err == nil {
 		m.tellLocked(r, userID, j.tell)
@@ -166,14 +166,7 @@ func (m *Module) loginMFA(w http.ResponseWriter, r *http.Request) {
 	}
 	fam := newUUID()
 	var p pair
-	_, st, wait, err := m.secondStep(r, b.Challenge, b.Code, b.Recovery, func(tx pgx.Tx, userID string, amr []string) (e error) {
-		g := grant{family: fam, actor: userID, scopes: m.opt.scopes, aud: m.audiences(), amr: amr, kind: string(z0.KindPerson)}
-		if e = m.askSession(r.Context(), tx, personAsk(userID, amr)); e != nil {
-			return e
-		}
-		p, e = m.insertPair(r.Context(), tx, g, g.aud)
-		return e
-	})
+	_, st, wait, err := m.secondStep(r, b.Challenge, b.Code, b.Recovery, m.pairWriter(fam, &p))
 	switch st {
 	case loginOK:
 		writeJSON(w, http.StatusOK, p.json())
@@ -202,7 +195,7 @@ func (m *Module) mfaSubmit(w http.ResponseWriter, r *http.Request) {
 		code, recovery = "", code
 	}
 	write, set := m.newBrowser(r)
-	user, st, wait, err := m.secondStep(r, challenge, code, recovery, func(tx pgx.Tx, actor string, amr []string) error { return write(r.Context(), tx, actor, amr) })
+	user, st, wait, err := m.secondStep(r, challenge, code, recovery, write)
 	switch st {
 	case loginOK:
 		set(w)

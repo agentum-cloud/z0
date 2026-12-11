@@ -99,7 +99,7 @@ func TestTheTablesOfTheREADME(t *testing.T) {
 	kek := make([]byte, 32)
 	_, _ = rand.Read(kek)
 	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil,
-		[]z0.Option{z0.WithDecisionTables(nil, "notes:read", "notes:write", "identity:keys"), z0.WithSeed(tables)}, identity.WithKeyEncryptionKey(kek))
+		[]z0.Option{z0.WithSeed(tables)}, identity.WithKeyEncryptionKey(kek))
 	_, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
 	for range 100 {

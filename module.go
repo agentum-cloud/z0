@@ -70,26 +70,21 @@ func WithStart(f func(ctx context.Context) error) Option {
 // and [Allowed] (Experimental). It carries no actor and no Principal.
 func (a *App) Context(ctx context.Context) context.Context { return a.carry(ctx) }
 
-// start runs what the options ask of the start: the declaration of owners (where decision tables are wired), then the check of the rows of
-// each handler's Needs, then the WithStart functions. ctx is the app's. The declaration is the first committed step: a start refused after it
-// keeps the row and the hand-over, and the redeploy of the same set writes nothing. Z0_OWNER on an app with no decision tables is refused.
+// start runs what the options ask of the start: the declaration of owners, then the check of the rows of each handler's Needs, then the
+// WithStart functions. ctx is the app's. The declaration is the first committed step: a start refused after it keeps the row and the
+// hand-over, and the redeploy of the same set writes nothing.
 func (a *App) start(ctx context.Context, c config, owners []string, rs []model.Resource, stderr io.Writer) error {
-	if len(owners) > 0 && !c.decisions.Tables {
-		return wrongSetup(errors.New("Z0_OWNER names owners, but the app wires no decision tables (z0.WithDecisionTables or z0.WithSeed): nobody would own anything"))
+	_, names, err := declare(ctx, a, c, owners, stderr) // every resource no table in force rules is closed
+	if err != nil {
+		return err
 	}
-	if c.decisions.Tables { // every resource no table in force rules is closed, whatever its Go Policy
-		_, names, err := declare(ctx, a, c, owners, stderr)
-		if err != nil {
-			return err
+	var closed []string
+	for _, r := range rs {
+		if slices.Contains(names, r.Name) {
+			closed = append(closed, r.Plural)
 		}
-		var closed []string
-		for _, r := range rs {
-			if slices.Contains(names, r.Name) {
-				closed = append(closed, r.Plural)
-			}
-		}
-		closedNote(strings.Join(closed, ", "), stderr)
 	}
+	closedNote(strings.Join(closed, ", "), stderr)
 	ctx = a.carry(ctx)
 	for _, m := range c.marks {
 		if len(m.Needs) == 0 {

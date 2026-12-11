@@ -25,7 +25,7 @@ const patchesClients = `{"key":"patches-clients","when":{"all":[{"field":"$reque
 // the app, open until the test ends: what the rows say is all that judges a write of it.
 func rowsApp(t *testing.T, pool *pgxpool.Pool, userRows, clientRows []string) *z0.App {
 	t.Helper()
-	app, err := z0.New([]z0.Interface{User{}, OAuthClient{}, OAuthGrant{}}, z0.WithPool(pool), withHandler(z0.Handler{Name: moduleName}), z0.WithDecisionTables([]string{ownerID}),
+	app, err := z0.New([]z0.Interface{User{}, OAuthClient{}, OAuthGrant{}}, z0.WithPool(pool), withHandler(z0.Handler{Name: moduleName}),
 		z0.WithSeed([]byte(`[`+userEntry(userRows...)+`,`+clientEntry(clientRows...)+`]`)))
 	if err != nil {
 		t.Fatal(err)
@@ -95,7 +95,7 @@ func registrantBody(extra map[string]any) map[string]any {
 func TestARegistrantIsRefusedEachWideningFieldUnderTheShippedRows(t *testing.T) {
 	t.Parallel()
 	pool := newDB(t, nil)
-	app, err := z0.New([]z0.Interface{User{}, OAuthClient{}, OAuthGrant{}}, z0.WithPool(pool), withHandler(z0.Handler{Name: moduleName}), z0.WithDecisionTables([]string{ownerID}),
+	app, err := z0.New([]z0.Interface{User{}, OAuthClient{}, OAuthGrant{}}, z0.WithPool(pool), withHandler(z0.Handler{Name: moduleName}),
 		z0.WithSeed([]byte(`[`+userEntry(moduleWritesUser)+`,`+shippedClientTable(t)+`]`)))
 	if err != nil {
 		t.Fatal(err)
@@ -205,7 +205,7 @@ func TestAnAppWithNoRowsOnOAuthClientIsClosed(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			pool := newDB(t, nil)
-			app, err := z0.New([]z0.Interface{User{}, OAuthClient{}, OAuthGrant{}}, z0.WithPool(pool), withHandler(z0.Handler{Name: moduleName}), z0.WithDecisionTables([]string{ownerID}), z0.WithSeed([]byte(seed)))
+			app, err := z0.New([]z0.Interface{User{}, OAuthClient{}, OAuthGrant{}}, z0.WithPool(pool), withHandler(z0.Handler{Name: moduleName}), z0.WithSeed([]byte(seed)))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -245,7 +245,7 @@ func TestAPersonNamedCliCreatesNoClientUnderTheShippedRows(t *testing.T) {
 		}
 	}
 	pool := newDB(t, nil)
-	app, err := z0.New([]z0.Interface{User{}, OAuthClient{}, OAuthGrant{}}, z0.WithPool(pool), withHandler(z0.Handler{Name: moduleName}), z0.WithDecisionTables([]string{ownerID}),
+	app, err := z0.New([]z0.Interface{User{}, OAuthClient{}, OAuthGrant{}}, z0.WithPool(pool), withHandler(z0.Handler{Name: moduleName}),
 		z0.WithSeed([]byte(`[`+userEntry(moduleWritesUser)+`,`+string(clientTable)+`]`)))
 	if err != nil {
 		t.Fatal(err)

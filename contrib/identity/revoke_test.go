@@ -749,7 +749,7 @@ func TestAWithdrawRunsItsGateInTheTransactionThatEndsTheGrant(t *testing.T) {
 	_ = pool.QueryRow(ctx, `SELECT id::text FROM identity.token WHERE digest = $1`, digestOf(lp.access)).Scan(&tokenID)
 	calls := 0
 	gate := func(ctx context.Context, tx pgx.Tx) (bool, error) {
-		_, _, alive, e := callerToken(ctx, tx, tokenID, ann)
+		_, alive, e := tokenOf(ctx, tx, tokenID, ann)
 		if calls++; calls == 1 && e == nil && alive {
 			if _, e = m.revokeToken(ctx, lp.access, ""); e == nil { // the logout
 				_, e = pool.Exec(ctx, `UPDATE oauth_grants SET updated_at = now() WHERE id = $1::uuid`, gid) // the write the transaction conflicts with

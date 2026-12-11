@@ -20,7 +20,7 @@ func newFlowTables(t *testing.T) *fwApp {
 		t.Fatal(err)
 	}
 	t.Setenv("Z0_SCHEMA_CHECK", "warn") //testhygiene:ok Z0_SCHEMA_CHECK is a start-up setting read from the environment by design, with no option; the one place of this package
-	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}}, withOwners("ann"), withSeed(seed))
+	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}}, withSeed(seed))
 	if err != nil {
 		t.Fatal(err)
 	}

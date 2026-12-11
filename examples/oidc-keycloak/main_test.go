@@ -22,11 +22,11 @@ const (
 func TestTheRowsOfTheSeed(t *testing.T) {
 	// z0 checks a token that holds a name of the catalogue (18.2d-2), so each token holds every scope of the app; orders:write is the
 	// scope no operation names that the rows test: bob lacks it.
-	app, err := z0.Scopes(schemas)
+	writer, err := z0.Scopes(schemas) // Order declares orders:write (Scopes()), so the catalogue holds it
 	if err != nil {
 		t.Fatal(err)
 	}
-	writer := append(slices.Clone(app), "orders:write")
+	app := slices.DeleteFunc(slices.Clone(writer), func(s string) bool { return s == "orders:write" })
 	verify := func(_ context.Context, tok string) (z0.Principal, error) {
 		p := map[string]z0.Principal{"alice": {Actor: alice, Scopes: writer}, "bob": {Actor: bob, Scopes: app}, "carol": {Actor: carol, Scopes: writer}}[tok]
 		if p.Actor == "" {

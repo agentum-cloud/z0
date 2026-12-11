@@ -32,6 +32,8 @@ import (
 // Note is a resource whose rows (noteRows) decide on Principal.Scopes as they are: z0 carries the scopes, the rows check them.
 type Note struct{ z0.Schema }
 
+func (Note) Scopes() []string { return []string{"notes:write"} } // no operation of the resource names it, and the tables of these tests do
+
 func (Note) Fields() []z0.Field { return []z0.Field{z0.String("name").MaxLen(20)} }
 
 // Hook is the test's double: it records who writes each note (seen).

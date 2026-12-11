@@ -101,7 +101,7 @@ func catalogue(t *testing.T) decision.App {
 	var j *decision.Judge
 	decision.Assembled = func(built *decision.Judge) { j = built }
 	app, err := z0.New([]z0.Interface{Department{}, Membership{}, ApprovalLimit{}, Refund{}, RefundApproval{}, Document{}, Share{}},
-		z0.WithPool(nobody), z0.WithDecisionTables(nil))
+		z0.WithPool(nobody))
 	decision.Assembled = nil
 	if app != nil {
 		app.Close()

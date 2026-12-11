@@ -605,7 +605,7 @@ func pgBoot(t *testing.T, schemas []Interface, opts ...Option) func() (*App, *ht
 			t.Fatal(err)
 		}
 		t.Cleanup(pool.Close)
-		a, err := New(schemas, append(allowAllSeed(schemas), append([]Option{WithPool(pool)}, opts...)...)...)
+		a, err := newEnv(processEnv(opts), schemas, append(allowAllSeed(schemas), append([]Option{WithPool(pool)}, opts...)...)...)
 		if err != nil {
 			t.Fatal(err)
 		}

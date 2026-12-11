@@ -95,7 +95,7 @@ func TestTheShippedRowsLetAPersonEndTheirConsentInTheirBrowser(t *testing.T) {
 	m.consent = allowedConsent{}
 	ann := signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)
-	servedWith(m, z0.WithDecisionTables(nil, "notes:read", "notes:write", "identity:keys"), z0.WithSeed(tables)) // the app of the agent, the first over this database
+	servedWith(m, z0.WithSeed(tables)) // the app of the agent, the first over this database
 	a := newAgent(t, m)
 	_, chal := pkce()
 	if code, w := a.code(c, "ann@example.com", chal); code == "" {

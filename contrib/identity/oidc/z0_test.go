@@ -32,8 +32,7 @@ func appOf(t *testing.T, p *provider) *z0.App {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app, err := z0.New([]z0.Interface{Note{}}, poolOption(t), z0.WithAuth(resource, v, p.srv.URL),
-		z0.WithDecisionTables(nil), z0.WithSeed([]byte(noteSeed))) // a token that names catalogue scopes is held to them too: the rows test the names of the schema
+	app, err := z0.New([]z0.Interface{Note{}}, poolOption(t), z0.WithAuth(resource, v, p.srv.URL), z0.WithSeed([]byte(noteSeed))) // a token that names catalogue scopes is held to them too: the rows test the names of the schema
 	if err != nil {
 		t.Fatal(err)
 	}

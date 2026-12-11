@@ -8,10 +8,22 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentum-cloud/z0/internal/migrate"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
 )
+
+// scratchWithDDL is a scratch database that holds the app's own DDL: its resources and core's tables (the outbox and the owner
+// declarations are always there, so migrate.DDL of the resources alone is not enough).
+func scratchWithDDL(t *testing.T, schemas []Interface) string {
+	t.Helper()
+	url := scratch(t)
+	code, ddl, errs := do(t, envOf(), schemas, "ddl")
+	if code != 0 {
+		t.Fatalf("ddl: %d %s", code, errs)
+	}
+	exec(t, url, ddl)
+	return url
+}
 
 // The timeout of a list is a setting of core, listed with the app's own, Live, bounded, and what the PostgreSQL store reads in every read.
 func TestTheListTimeoutIsALiveSettingOfCore(t *testing.T) {
@@ -36,16 +48,7 @@ func TestTheListTimeoutIsALiveSettingOfCore(t *testing.T) {
 
 func TestThePostgreSQLStoreReadsTheListTimeoutOfTheRequest(t *testing.T) {
 	t.Parallel()
-	url := scratch(t)
-	rs, err := resources([]Interface{Tuned{}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ddl, err := migrate.DDL(rs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	exec(t, url, ddl)
+	url := scratchWithDDL(t, []Interface{Tuned{}})
 	a, err := newEnv(envOf("DATABASE_URL", url), []Interface{Tuned{}}, WithSettings(sMax), withSource(map[string]string{"z0.store.list_timeout": "250"}))
 	if err != nil {
 		t.Fatal(err)
@@ -69,16 +72,7 @@ func TestThePostgreSQLStoreReadsTheListTimeoutOfTheRequest(t *testing.T) {
 // An app that registers no setting has no snapshot to read, and every read of its PostgreSQL store still has the timeout of 5 s.
 func TestAnAppWithNoSettingsReadsWithTheDefaultTimeout(t *testing.T) {
 	t.Parallel()
-	url := scratch(t)
-	rs, err := resources([]Interface{Tuned{}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ddl, err := migrate.DDL(rs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	exec(t, url, ddl)
+	url := scratchWithDDL(t, []Interface{Tuned{}})
 	a, err := newEnv(envOf("DATABASE_URL", url), []Interface{Tuned{}})
 	if err != nil {
 		t.Fatal(err)

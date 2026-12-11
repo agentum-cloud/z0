@@ -191,7 +191,7 @@ func modNew(t *testing.T, opts ...Option) (*App, *pgxpool.Pool, error) {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	a, err := New(schemas, append(modSeed(), append([]Option{WithPool(pool), quick}, opts...)...)...)
+	a, err := newEnv(processEnv(opts), schemas, append(modSeed(), append([]Option{WithPool(pool), quick}, opts...)...)...)
 	if a != nil {
 		t.Cleanup(a.Close)
 	}
@@ -222,7 +222,7 @@ func TestOnlyCoreMayTakeTheZ0Prefix(t *testing.T) {
 	if err := (config{marks: []*handlerMark{h.mark}}).handlerFault(nil); err == nil || !strings.Contains(err.Error(), "begins with z0_") {
 		t.Errorf("WithHandler of a z0_ name: handlerFault answered %v", err)
 	}
-	c := newConfig([]Option{func(c *config) { c.decisions.Tables = true }}) // the tables wired: newConfig registers z0_flow
+	c := newConfig(nil) // newConfig registers z0_flow
 	if i := slices.IndexFunc(c.marks, func(m *handlerMark) bool { return m.Name == "z0_flow" }); i < 0 {
 		t.Fatal("newConfig registered no z0_flow")
 	}
@@ -262,8 +262,10 @@ func TestAModuleNameIsRefusedWhenItWouldBeAmbiguous(t *testing.T) {
 // row and no runner.
 func TestAHandlerWithNoFuncHasNoOutbox(t *testing.T) {
 	m, opt := WithHandler(Handler{Name: "app_mod", Needs: []Need{{"mod_rowed", OpCreate}}})
-	if c := newConfig([]Option{opt}); len(c.handlers) != 0 || len(c.marks) != 1 {
-		t.Errorf("config has %d handlers and %d marks, want 0 and 1", len(c.handlers), len(c.marks))
+	// core's own handler (z0_flow) is always registered: the Func-less one adds a mark and no handler to it
+	base, c := newConfig(nil), newConfig([]Option{opt})
+	if len(c.handlers) != len(base.handlers) || len(c.marks) != len(base.marks)+1 {
+		t.Errorf("config has %d handlers and %d marks, want %d and %d", len(c.handlers), len(c.marks), len(base.handlers), len(base.marks)+1)
 	}
 	a, pool := modApp(t, opt)
 	if err := Do(a.Context(t.Context()), AsHandler(m), create("mod_rowed", map[string]any{})); err != nil {

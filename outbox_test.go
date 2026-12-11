@@ -112,22 +112,20 @@ func TestAHandlerGetsOneEventPerWriteAndNoActor(t *testing.T) {
 	}
 }
 
-func TestWithoutAHandlerThereIsNoOutboxTable(t *testing.T) {
+// The outbox and the owner declarations are core's tables, in every app's DDL (core's flow handler is always registered, and a table is
+// always in force); a handler of the app adds no table.
+func TestTheOutboxAndOwnerTablesAreInEveryDDL(t *testing.T) {
 	t.Parallel()
 	code, out, _ := do(t, envOf(), []Interface{Order{}}, "ddl")
-	if code != 0 || strings.Contains(out, "z0_outbox") {
-		t.Fatalf("ddl without a handler: %d, has the outbox: %t", code, strings.Contains(out, "z0_outbox"))
+	for _, want := range []string{`CREATE TABLE "z0_outbox"`, "z0_outbox_due_idx", `CREATE TABLE "z0_owner"`} {
+		if code != 0 || !strings.Contains(out, want) {
+			t.Errorf("ddl without a handler of the app: %d, no %q", code, want)
+		}
 	}
 	var o, e syncBuffer
 	h := withHandler(th("h2", func(context.Context, http.Handler, Event) error { return nil }))
-	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &o, &e, []Interface{Order{}}, h); code != 0 || !strings.Contains(o.String(), `CREATE TABLE "z0_outbox"`) || !strings.Contains(o.String(), "z0_outbox_due_idx") {
-		t.Fatalf("ddl with a handler: %d %s", code, e.String())
-	}
-	// the outbox sits among core's tables, before the tables with an edge (core's decision_versions): cut it out, the rest is the DDL without
-	s := o.String()
-	i, j := strings.Index(s, `CREATE TABLE "z0_outbox"`), strings.Index(s, "z0_outbox_due_idx")
-	if k := j + strings.Index(s[j:], ";\n\n") + 3; i < 0 || s[:i]+s[k:] != out {
-		t.Error("the DDL with a handler is not the DDL without plus the outbox")
+	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &o, &e, []Interface{Order{}}, h); code != 0 || o.String() != out {
+		t.Errorf("ddl with a handler of the app: %d %s, equal to the DDL without: %t", code, e.String(), o.String() == out)
 	}
 }
 
@@ -269,7 +267,7 @@ func TestAMessageHeldByAStuckRunnerIsDeliveredAgainAfterTheLease(t *testing.T) {
 	}
 }
 
-func TestMigrateDiffAndCheckKnowTheOutboxOnlyWithAHandler(t *testing.T) {
+func TestMigrateDiffAndCheckKnowTheOutboxWithOrWithoutAHandler(t *testing.T) {
 	t.Parallel()
 	g := envOf("Z0_DEV_DATABASE_URL", scratch(t))
 	dir := t.TempDir() + "/migrations"
@@ -285,9 +283,9 @@ func TestMigrateDiffAndCheckKnowTheOutboxOnlyWithAHandler(t *testing.T) {
 	if code, out := mig([]Option{h}, "check", "-dir", dir); code != 0 {
 		t.Errorf("check with the handler: %d %s", code, out)
 	}
-	var o, e syncBuffer // an app with no table wired has no handler of core's: the outbox is not its
-	if code := run(context.Background(), []string{"migrate", "check", "-dir", dir}, g, nil, &o, &e, []Interface{Order{}}); code != 1 || !strings.Contains(o.String()+e.String(), "z0_outbox") {
-		t.Errorf("check without the handler: %d %s %s", code, o.String(), e.String())
+	var o, e syncBuffer // core's flow handler is in every app: the outbox is every app's, so a check with none of the app's own handlers agrees
+	if code := run(context.Background(), []string{"migrate", "check", "-dir", dir}, g, nil, &o, &e, []Interface{Order{}}, allowAllSeed([]Interface{Order{}})...); code != 0 {
+		t.Errorf("check without a handler of the app: %d %s %s", code, o.String(), e.String())
 	}
 	if code, out := mig([]Option{h}, "lint", "-dir", dir); code != 0 {
 		t.Errorf("lint: %d %s", code, out)

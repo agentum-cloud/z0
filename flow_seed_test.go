@@ -71,10 +71,10 @@ func TestFlowSeedOpens(t *testing.T) {
 			t.Errorf("another person makes a flow: %d", code)
 		}
 
-		_, ts2 := mk(t, []Interface{Chargeback{}}, asTestActor) // no decision tables: nothing is seeded
+		_, ts2 := mk(t, []Interface{Chargeback{}}, asTestActor) // no owner declared: nothing is seeded
 		for _, p := range []string{"/flows", "/flow_versions", "/flow_runs", "/flow_steps", "/flow_waits"} {
 			if code, _, b := hdo(t, "GET", ts2.URL+p, "", "X-Test-Actor", owner); code != 403 || strings.Contains(b, `"id"`) {
-				t.Errorf("an app with no tables opens %s to the owner: %d %s", p, code, b)
+				t.Errorf("an app with no owner opens %s to the owner: %d %s", p, code, b)
 			}
 		}
 	})

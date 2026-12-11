@@ -105,13 +105,7 @@ func (m *Module) startBrowser(w http.ResponseWriter, r *http.Request, actor, amr
 	write, set := m.newBrowser(r)
 	var challenge, enrol string
 	err := m.serializable(r.Context(), false, func(tx pgx.Tx) (e error) {
-		enrol = ""
-		if challenge, e = m.pendingStep(r.Context(), tx, actor, []string{amr}); e != nil || challenge != "" {
-			return e
-		}
-		if e = write(r.Context(), tx, actor, []string{amr}); errors.Is(e, errSessionRefused) {
-			enrol, e = m.enrolStep(r.Context(), tx, actor, []string{amr}, e)
-		}
+		challenge, enrol, e = m.issueLogin(r.Context(), tx, actor, []string{amr}, write)
 		return e
 	})
 	switch {

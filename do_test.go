@@ -106,7 +106,7 @@ func doApp(t *testing.T, opts ...Option) (*App, *pgxpool.Pool) {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	a, err := New(schemas, append(allowAllSeed(schemas), append([]Option{WithPool(pool), quick}, opts...)...)...)
+	a, err := newEnv(processEnv(opts), schemas, append(allowAllSeed(schemas), append([]Option{WithPool(pool), quick}, opts...)...)...)
 	if err != nil {
 		t.Fatal(err)
 	}

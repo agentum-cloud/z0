@@ -111,13 +111,12 @@ func New(schemas []z0.Interface, opts ...Option) (*UI, error) {
 }
 
 // Options is what the application gives z0.Run next to its schemas: the pages at the prefix, served as the people of the session
-// ([z0.WithPages]), the files of the bundle at exact public paths ([z0.WithPublic]) and the options of the theme resources (the package
-// function [Options]). Call this one, not both.
+// ([z0.WithPages]) and the files of the bundle at exact public paths ([z0.WithPublic]).
 func (u *UI) Options() []z0.Option {
-	return slices.Concat(Options(), []z0.Option{
+	return []z0.Option{
 		z0.WithPages(u.prefix, u.pages, u.session),
 		z0.WithPublic(u.bundle, u.bundle.served()...),
-	})
+	}
 }
 
 // setLanguages sets the languages the page may be in, the first being the default; the language of a request is the best match of its

@@ -225,7 +225,7 @@ func pgStore(t *testing.T, schemas []Interface, opts ...Option) Option {
 // running would log its failed steps into whatever slog default a later test has set.
 func pgNew(t *testing.T, schemas []Interface, opts ...Option) (*App, error) {
 	t.Helper()
-	a, err := New(schemas, slices.Concat([]Option{pgStore(t, schemas, opts...)}, opts)...) // the store first: a test option reads the pool after it; a fresh slice
+	a, err := newEnv(processEnv(opts), schemas, slices.Concat([]Option{pgStore(t, schemas, opts...)}, opts)...) // the store first: a test option reads the pool after it; a fresh slice
 	if err == nil {
 		t.Cleanup(a.Close)
 	}

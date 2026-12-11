@@ -173,7 +173,7 @@ func TestInitAfterTheStartKeepsTheAppsTables(t *testing.T) {
 	}
 }
 
-// A wrong command line or setup is exit 2 and nothing is written: no owner, a blank one, an app with no decision tables.
+// A wrong command line or setup is exit 2 and nothing is written: no owner, a blank one, an owner twice, two lookups.
 func TestInitRefusesAWrongSetup(t *testing.T) {
 	t.Parallel()
 	u := initDB(t)
@@ -181,10 +181,9 @@ func TestInitRefusesAWrongSetup(t *testing.T) {
 		args []string
 		opts []Option
 	}{
-		"no owner":          {[]string{"init"}, allowAllSeed(initSchemas)},
-		"a blank owner":     {[]string{"init", "--owner", "  "}, allowAllSeed(initSchemas)},
-		"an owner twice":    {[]string{"init", "--owner", "a", "b"}, allowAllSeed(initSchemas)},
-		"no decision table": {[]string{"init", "--owner", "ann"}, nil},
+		"no owner":       {[]string{"init"}, allowAllSeed(initSchemas)},
+		"a blank owner":  {[]string{"init", "--owner", "  "}, allowAllSeed(initSchemas)},
+		"an owner twice": {[]string{"init", "--owner", "a", "b"}, allowAllSeed(initSchemas)},
 		"two lookups": {[]string{"init", "--owner", "ann"}, slices.Concat(allowAllSeed(initSchemas),
 			lookupOf(func(Tx, string) (string, error) { return "a", nil }), lookupOf(func(Tx, string) (string, error) { return "b", nil }))},
 	} {

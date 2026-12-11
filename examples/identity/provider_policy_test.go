@@ -64,7 +64,7 @@ func engine(seed string) ([]z0.Interface, []z0.Option, error) {
 		return nil, nil, err
 	}
 	return []z0.Interface{User{}, identity.OAuthClient{}, identity.OAuthGrant{}, identity.APIKey{}, identity.SigningKey{}, identity.Session{}}, // the module's two tables with no resource route are not in the catalogue
-		[]z0.Option{z0.WithDecisionTables([]string{"ann"}), z0.WithSeed(tables)}, nil
+		[]z0.Option{z0.WithSeed(tables)}, nil
 }
 
 // newDatabase makes a database of its own with the tables of the app (the example's, the decision tables) and the identity module's SQL, and returns a pool on it.

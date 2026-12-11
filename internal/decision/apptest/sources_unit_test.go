@@ -292,26 +292,20 @@ func TestSourcesAScopeTheCatalogueLacksIsRefused(t *testing.T) {
 	if err := CheckOnly(plain, "item", doc); err == nil || !strings.Contains(err.Error(), "settings:reveal") {
 		t.Fatalf("an undeclared scope is accepted: %v", err)
 	}
-	declared, err := appOf([]z0.Interface{fixture.Item{}}, "settings:reveal")
+	declared, err := appOf([]z0.Interface{vault{}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := CheckOnly(declared, "item", doc); err != nil {
+	if err := CheckOnly(declared, "vault", doc); err != nil {
 		t.Fatalf("a declared scope is refused: %v", err)
 	}
 }
 
-// A scope name that is not one word (empty, blank, with a space, over 255 bytes) is refused when the catalogue is built, not kept in it.
-func TestWithScopesRefusesABadName(t *testing.T) {
-	for name, sc := range map[string]string{"empty": "", "blank": "  ", "a space": "a b", "a tab": "a\tb", "too long": strings.Repeat("s", 256)} {
-		if _, err := appOf([]z0.Interface{fixture.Item{}}, "ok:read", sc); err == nil {
-			t.Errorf("%s: accepted", name)
-		}
-	}
-	if _, err := appOf([]z0.Interface{fixture.Item{}}, "settings:reveal", strings.Repeat("s", 255)); err != nil {
-		t.Errorf("a good name refused: %v", err)
-	}
-}
+// vault is an item that declares settings:reveal. A bad scope name is refused by the command (root TestABadScopeNameIsRefused).
+type vault struct{ fixture.Item }
+
+// Scopes declares settings:reveal.
+func (vault) Scopes() []string { return []string{"settings:reveal"} }
 
 // Every other cell on a set source, and a has on a plain column, is refused at save.
 func TestSourcesRefuseWhatASetCannotSay(t *testing.T) {

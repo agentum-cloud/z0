@@ -90,29 +90,6 @@ func (decisionApproval) Indexes() []Index {
 // coreSchemas are the schema types core declares for every app, after the app's own.
 var coreSchemas = []Interface{decision{}, decisionVersion{}, decisionApproval{}, flow{}, flowVersion{}, flowRun{}, flowStep{}, flowWait{}}
 
-// WithDecisionTables wires what core does not yet do itself of the decision tables (Experimental): the owners the deploy declares when
-// Z0_OWNER (a comma list, which wins) is not set, the actor ids that manage the decision tables (empty ids are dropped), and scopes no
-// operation names, which a $request.scopes cell may then test (one word of at most 255 bytes). The start declares the set once: a set never
-// declared puts core's tables in force for its owners (and those of [WithSeed] when the app never had a decision) and withdraws every
-// pending approval; a set declared before changes nothing; no set declares nothing (the tables of [WithSeed] go in force on a store that
-// never had a decision, and nobody manages the decision tables).
-func WithDecisionTables(owners []string, scopes ...string) Option {
-	return func(c *config) {
-		for _, id := range owners {
-			if strings.TrimSpace(id) != "" { // the actor id of nobody is empty: it owns nothing
-				c.decisions.Owners = append(c.decisions.Owners, id)
-			}
-		}
-		c.decisions.Tables = true
-		for _, sc := range scopes {
-			if sc == "" || len(sc) > 255 || strings.ContainsFunc(sc, unicode.IsSpace) {
-				c.decisionsErr = fmt.Errorf("WithDecisionTables: %q is not a scope name (one word of at most 255 bytes)", sc)
-			}
-			c.decisions.Scopes = append(c.decisions.Scopes, sc)
-		}
-	}
-}
-
 // WithLoginMethods declares the methods of a login that a module writes into the amr of its tokens (Experimental): the values a
 // `$request.amr` cell of a permission table may name. A table whose cell names another (`$request.amr has "mfa "`, a typo) is refused at
 // save, as one that names a scope no operation names is, and a version in force that names one closes its resource at the next start.
@@ -130,8 +107,8 @@ func WithLoginMethods(names ...string) Option {
 	}
 }
 
-// WithSeed gives first permission tables (Experimental), put in force beside core's by the seed of [WithDecisionTables], which it
-// implies: data is a JSON array of {"name", "resource", "table"}, each table checked against the app's resources. A table that does
+// WithSeed gives first permission tables (Experimental), put in force beside core's by the declaration of the owners (Z0_OWNER):
+// data is a JSON array of {"name", "resource", "table"}, each table checked against the app's resources. A table that does
 // not check stops the start. It may be given more than once, by the app and by each module that keeps a resource of its own (identity
 // seeds its `session`): the entries are taken in the order given. A resource or a name given twice is refused (exit 2) with both
 // entries named. A seed is a first table only: a table in force is changed later as a new version.
@@ -140,7 +117,6 @@ func WithSeed(data []byte) Option {
 		if len(data) > 0 {
 			c.decisions.Seed = append(c.decisions.Seed, data)
 		}
-		c.decisions.Tables = true
 	}
 }
 
@@ -151,7 +127,7 @@ type ownerLookup struct {
 	resolve func(tx Tx, key string) (id string, err error)
 }
 
-// WithOwnerLookup gives the declaration of owners (Z0_OWNER, [WithDecisionTables], `<app> init --owner`) the users of a module
+// WithOwnerLookup gives the declaration of owners (Z0_OWNER, `<app> init --owner`) the users of a module
 // (Experimental). key turns each owner as written into the key the set is stored and compared by (contrib/identity: an address in its
 // normal form), before the set is written; an error refuses the start (exit 2). resolve turns a key into the actor id the decision tables
 // name, after the set is written and only when it is new, in the declaration's transaction, writing as the handler h (contrib/identity:
@@ -161,13 +137,9 @@ func WithOwnerLookup(h Handler, key func(owner string) (string, error), resolve 
 	return func(c *config) { c.ownerLookup, c.ownerLookups = &ownerLookup{h, key, resolve}, c.ownerLookups+1 }
 }
 
-// ownerSet is the owner set the deploy declares: Z0_OWNER (a comma list) when it is set, else the owners of WithDecisionTables, in its one
-// stored form (ownerKeys).
+// ownerSet is the owner set the deploy declares: Z0_OWNER (a comma list), in its one stored form (ownerKeys).
 func ownerSet(getenv func(string) string, c config) ([]string, error) {
-	if env := getenv("Z0_OWNER"); strings.TrimSpace(env) != "" {
-		return ownerKeys(c, strings.Split(env, ","))
-	}
-	return ownerKeys(c, c.decisions.Owners)
+	return ownerKeys(c, strings.Split(getenv("Z0_OWNER"), ",")) // OwnerSet drops the empty ids: an unset variable declares nobody
 }
 
 // ownerKeys is the stored form of a set (dec.OwnerSet) of the keys WithOwnerLookup makes of ids (the ids as given without one).

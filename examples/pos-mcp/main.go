@@ -11,7 +11,7 @@ func schemas() []z0.Interface {
 }
 
 // options leave the policy tables and the flow to the MCP client: the app seeds none.
-func options() []z0.Option { return []z0.Option{z0.WithDecisionTables(nil)} }
+func options() []z0.Option { return nil }
 
 type Product struct{ z0.Schema }
 
