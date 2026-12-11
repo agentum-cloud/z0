@@ -426,6 +426,42 @@ func ParseKind(s string) Kind
 
 func Phone(name string) *FieldBuilder
 
+type Plugin struct {
+	Name string
+
+	Schemas []Interface
+
+	Seed []byte
+
+	Handler Handler
+
+	Settings []AnySetting
+
+	SettingsResource string
+
+	LoginMethods []string
+
+	Public              http.Handler
+	PublicPaths         []string
+	PublicAuthorization []string
+	CrossOrigin         []string
+
+	Bearer func(http.Handler) http.Handler
+
+	Docs []byte
+
+	Pages       func(api http.Handler) http.Handler
+	PagesPrefix string
+	Session     Session
+
+	OwnerKey     func(owner string) (string, error)
+	OwnerResolve func(tx Tx, key string) (id string, err error)
+
+	Storage Storage
+
+	Start func(ctx context.Context) error
+}
+
 type Principal struct {
 	Actor       string
 	Via         string
@@ -599,25 +635,11 @@ func WithAuthority(ctx context.Context, auth Authority) context.Context
 
 func WithBasePath(path string) Option
 
-func WithCrossOrigin(paths ...string) Option
-
-func WithDocs(fragment []byte) Option
-
-func WithHandler(h Handler) (Handler, Option)
-
-func WithLoginMethods(names ...string) Option
-
 func WithMiddleware(mw func(http.Handler) http.Handler) Option
 
-func WithOwnerLookup(h Handler, key func(owner string) (string, error), resolve func(tx Tx, key string) (id string, err error)) Option
-
-func WithPages(prefix string, pages func(api http.Handler) http.Handler, s Session) Option
+func WithPlugin(p Plugin) (Handler, Option)
 
 func WithPool(pool *pgxpool.Pool) Option
-
-func WithPublic(h http.Handler, paths ...string) Option
-
-func WithPublicAuthorization(paths ...string) Option
 
 func WithRequestIDHeader() Option
 
@@ -626,14 +648,6 @@ func WithResourceScopes(scopes ...string) Option
 func WithSearchFold(fold func(string) string) Option
 
 func WithSeed(data []byte) Option
-
-func WithSettings(ss ...AnySetting) Option
-
-func WithSettingsResource(name string) Option
-
-func WithStart(f func(ctx context.Context) error) Option
-
-func WithStorage(s Storage) Option
 
 func WithoutExplorer() Option
 
