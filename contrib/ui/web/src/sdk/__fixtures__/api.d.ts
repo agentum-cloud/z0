@@ -100,44 +100,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/decision_approvals": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List decision approvals */
-        get: operations["list_decision_approvals"];
-        put?: never;
-        /** Create decision approval */
-        post: operations["create_decision_approval"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/decision_approvals/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        /** Get decision approval */
-        get: operations["get_decision_approval"];
-        put?: never;
-        post?: never;
-        /** hide the record for good */
-        delete: operations["delete_decision_approval"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/decision_versions": {
         parameters: {
             query?: never;
@@ -1004,110 +966,6 @@ export interface components {
             readonly updated_by?: string;
             /** Format: int64 */
             readonly version: number;
-        };
-        decision_approval: {
-            /** Format: date-time */
-            readonly created_at: string;
-            readonly created_by?: string;
-            readonly created_kind?: string;
-            readonly created_via?: string;
-            /**
-             * Format: uuid
-             * @description Immutable: set on create, never changed.
-             */
-            decision_version_id?: string;
-            /** Format: date-time */
-            readonly deleted_at?: string;
-            readonly deleted_by?: string;
-            /** Format: uuid */
-            readonly id: string;
-            /** @description Immutable: set on create, never changed. */
-            reason?: string;
-            /**
-             * Format: int64
-             * @description Immutable: set on create, never changed.
-             */
-            record_version?: number;
-            /** Format: date-time */
-            readonly updated_at: string;
-            readonly updated_by?: string;
-            /** Format: int64 */
-            readonly version: number;
-        };
-        decision_approval_create: {
-            /** Format: date-time */
-            readonly created_at?: string;
-            readonly created_by?: string;
-            readonly created_kind?: string;
-            readonly created_via?: string;
-            /**
-             * Format: uuid
-             * @description Immutable: set on create, never changed.
-             */
-            decision_version_id: string;
-            /** Format: date-time */
-            readonly deleted_at?: string;
-            readonly deleted_by?: string;
-            /**
-             * Format: uuid
-             * @description optional: the id of the new record, a UUID version 4; a taken id (a deleted record keeps its id) answers 409
-             */
-            id?: string;
-            /** @description Immutable: set on create, never changed. */
-            reason?: string;
-            /**
-             * Format: int64
-             * @description Immutable: set on create, never changed.
-             */
-            record_version: number;
-            /** Format: date-time */
-            readonly updated_at?: string;
-            readonly updated_by?: string;
-            /** Format: int64 */
-            readonly version?: number;
-        };
-        decision_approval_patch: {
-            /**
-             * Format: uuid
-             * @description Immutable: set on create, never changed.
-             */
-            decision_version_id?: string | null;
-            /** @description Immutable: set on create, never changed. */
-            reason?: string | null;
-            /**
-             * Format: int64
-             * @description Immutable: set on create, never changed.
-             */
-            record_version?: number | null;
-        };
-        decision_approval_replace: {
-            /** Format: date-time */
-            readonly created_at?: string;
-            readonly created_by?: string;
-            readonly created_kind?: string;
-            readonly created_via?: string;
-            /**
-             * Format: uuid
-             * @description Immutable: set on create, never changed.
-             */
-            decision_version_id: string;
-            /** Format: date-time */
-            readonly deleted_at?: string;
-            readonly deleted_by?: string;
-            /** Format: uuid */
-            readonly id?: string;
-            /** @description Immutable: set on create, never changed. */
-            reason?: string;
-            /**
-             * Format: int64
-             * @description Immutable: set on create, never changed.
-             */
-            record_version: number;
-            /** Format: date-time */
-            readonly updated_at?: string;
-            readonly updated_by?: string;
-            /** Format: int64 */
-            readonly version?: number;
         };
         decision_create: {
             /** @description The version in force; only an activation writes it. */
@@ -2288,7 +2146,7 @@ export interface components {
              * @description which failure; stable, for a client to branch on
              * @enum {string}
              */
-            code: "no_such_path" | "method_not_allowed" | "invalid_query" | "invalid_header" | "unsupported_media" | "body_too_large" | "not_acceptable" | "invalid_body" | "invalid_record" | "invalid_batch" | "invalid_operation" | "not_found" | "forbidden" | "undetermined" | "insufficient_scope" | "precondition_failed" | "precondition_required" | "unique_conflict" | "stale_record" | "referenced" | "contention" | "outcome_unknown" | "timeout" | "too_many_parameters" | "key_reused" | "unauthorized" | "insufficient_user_authentication" | "invalid_host" | "invalid_origin" | "hook_refused" | "database_refused" | "internal_error" | "unknown_reference";
+            code: "no_such_path" | "method_not_allowed" | "invalid_query" | "invalid_header" | "unsupported_media" | "body_too_large" | "not_acceptable" | "invalid_body" | "invalid_record" | "invalid_batch" | "invalid_operation" | "not_found" | "forbidden" | "undetermined" | "insufficient_scope" | "precondition_failed" | "precondition_required" | "unique_conflict" | "referenced" | "contention" | "outcome_unknown" | "timeout" | "too_many_parameters" | "key_reused" | "unauthorized" | "insufficient_user_authentication" | "invalid_host" | "invalid_origin" | "hook_refused" | "database_refused" | "internal_error" | "unknown_reference";
             /** @description with the code forbidden or undetermined, when a decision table refused: the name of the decision table that refused */
             decision?: string;
             detail?: string;
@@ -2298,7 +2156,7 @@ export interface components {
                  * @description the fault of a field, or the problem code of the operation
                  * @enum {string}
                  */
-                code: "required" | "wrong_type" | "unknown_field" | "too_short" | "too_long" | "not_in_enum" | "too_small" | "too_large" | "forbidden_character" | "invalid_id" | "immutable" | "generated" | "too_deep" | "action_refused" | "no_such_path" | "method_not_allowed" | "invalid_query" | "invalid_header" | "unsupported_media" | "body_too_large" | "not_acceptable" | "invalid_body" | "invalid_record" | "invalid_batch" | "invalid_operation" | "not_found" | "forbidden" | "undetermined" | "insufficient_scope" | "precondition_failed" | "precondition_required" | "unique_conflict" | "stale_record" | "referenced" | "contention" | "outcome_unknown" | "timeout" | "too_many_parameters" | "key_reused" | "unauthorized" | "insufficient_user_authentication" | "invalid_host" | "invalid_origin" | "hook_refused" | "database_refused" | "internal_error" | "unknown_reference";
+                code: "required" | "wrong_type" | "unknown_field" | "too_short" | "too_long" | "not_in_enum" | "too_small" | "too_large" | "forbidden_character" | "invalid_id" | "immutable" | "generated" | "too_deep" | "action_refused" | "no_such_path" | "method_not_allowed" | "invalid_query" | "invalid_header" | "unsupported_media" | "body_too_large" | "not_acceptable" | "invalid_body" | "invalid_record" | "invalid_batch" | "invalid_operation" | "not_found" | "forbidden" | "undetermined" | "insufficient_scope" | "precondition_failed" | "precondition_required" | "unique_conflict" | "referenced" | "contention" | "outcome_unknown" | "timeout" | "too_many_parameters" | "key_reused" | "unauthorized" | "insufficient_user_authentication" | "invalid_host" | "invalid_origin" | "hook_refused" | "database_refused" | "internal_error" | "unknown_reference";
                 detail: string;
                 /** @description a JSON Pointer (RFC 6901) to the member at fault */
                 field?: string;
@@ -2488,7 +2346,7 @@ export interface components {
                 };
                 end?: components["schemas"]["z0_condition"];
                 /** @description the refusals of a state that are a result, not an incident; a wait lists wait_timeout only */
-                expect?: ("action_refused" | "unique_conflict" | "stale_record" | "precondition_failed" | "wait_timeout")[];
+                expect?: ("action_refused" | "unique_conflict" | "precondition_failed" | "wait_timeout")[];
                 /** @description a call: an operationId of the app (the entry of /catalogue.json) */
                 operationId?: string;
                 /** @description name: $response.body#/field */
@@ -2562,7 +2420,7 @@ export interface components {
                     [key: string]: string | number | boolean | Record<string, never>;
                 };
             };
-            expect?: ("action_refused" | "unique_conflict" | "stale_record" | "precondition_failed")[];
+            expect?: ("action_refused" | "unique_conflict" | "precondition_failed")[];
             /** @description a call: an operationId of the app */
             operationId: string;
             /** @description name: $response.body#/field */
@@ -2951,21 +2809,6 @@ export interface operations {
                         /** @constant */
                         resource: "decision_versions";
                     } | {
-                        body: components["schemas"]["decision_approval_create"];
-                        /** @constant */
-                        op: "create";
-                        /** @constant */
-                        resource: "decision_approvals";
-                    } | {
-                        /** Format: uuid */
-                        id: string;
-                        /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
-                        if_match: number;
-                        /** @constant */
-                        op: "delete";
-                        /** @constant */
-                        resource: "decision_approvals";
-                    } | {
                         body: components["schemas"]["flow_create"];
                         /** @constant */
                         op: "create";
@@ -3276,7 +3119,7 @@ export interface operations {
                         results: {
                             /** @enum {string} */
                             op: "activate" | "compensate" | "create" | "delete" | "discard" | "evaluate" | "patch" | "pause" | "restore" | "resume" | "retire" | "retry" | "terminate" | "update";
-                            record?: components["schemas"]["customer"] | components["schemas"]["order"] | components["schemas"]["product"] | components["schemas"]["decision"] | components["schemas"]["decision_evaluation"] | components["schemas"]["decision_version"] | components["schemas"]["decision_approval"] | components["schemas"]["flow"] | components["schemas"]["flow_version"] | components["schemas"]["flow_run"] | components["schemas"]["flow_step"] | components["schemas"]["flow_wait"];
+                            record?: components["schemas"]["customer"] | components["schemas"]["order"] | components["schemas"]["product"] | components["schemas"]["decision"] | components["schemas"]["decision_evaluation"] | components["schemas"]["decision_version"] | components["schemas"]["flow"] | components["schemas"]["flow_version"] | components["schemas"]["flow_run"] | components["schemas"]["flow_step"] | components["schemas"]["flow_wait"];
                             /** @description the status the same operation alone would answer with */
                             status: number;
                         }[];
@@ -4066,362 +3909,6 @@ export interface operations {
             };
         };
     };
-    list_decision_approvals: {
-        parameters: {
-            query?: {
-                limit?: number;
-                /** @description the next value of the previous page; it belongs to the sort that made it */
-                cursor?: string;
-                /** @description a - in front sorts downwards; the record id breaks ties */
-                sort?: "created_at" | "-created_at" | "updated_at" | "-updated_at";
-                /** @description also list the deleted records */
-                include_deleted?: boolean;
-                /** @description z0 Hypermedia only: the names of to-one edges, separated by commas (at most 4); each record then embeds its target in _embedded, if the actor can get it */
-                expand?: "decision_version"[];
-                /** @description id equal to one of the values */
-                id_in?: string[];
-                /** @description created_at greater than the value */
-                created_at_gt?: string;
-                /** @description created_at greater than or equal to the value */
-                created_at_gte?: string;
-                /** @description created_at less than the value */
-                created_at_lt?: string;
-                /** @description created_at less than or equal to the value */
-                created_at_lte?: string;
-                /** @description updated_at greater than the value */
-                updated_at_gt?: string;
-                /** @description updated_at greater than or equal to the value */
-                updated_at_gte?: string;
-                /** @description updated_at less than the value */
-                updated_at_lt?: string;
-                /** @description updated_at less than or equal to the value */
-                updated_at_lte?: string;
-                /** @description decision_version_id equal to the value */
-                decision_version_id?: string;
-                /** @description decision_version_id equal to one of the values */
-                decision_version_id_in?: string[];
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description a page of decision_approvals */
-            200: {
-                headers: {
-                    /** @description the first and the next page (RFC 8288): <href>; rel="first", <href>; rel="next" */
-                    Link?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        items: components["schemas"]["decision_approval"][];
-                        /** @description cursor of the next page; absent on the last page */
-                        next?: string;
-                    };
-                    "application/vnd.z0+json": components["schemas"]["z0_document"];
-                };
-            };
-            /** @description invalid parameter */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            /** @description a policy refused the request */
-            403: {
-                headers: {
-                    /** @description with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>" */
-                    "WWW-Authenticate"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description any other error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-        };
-    };
-    create_decision_approval: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
-                "Idempotency-Key"?: string;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["decision_approval_create"];
-            };
-        };
-        responses: {
-            /** @description created */
-            201: {
-                headers: {
-                    /** @description the version of the record, for If-Match */
-                    ETag?: string;
-                    /** @description true when this is the answer kept under the Idempotency-Key */
-                    "Idempotent-Replayed"?: string;
-                    /** @description the URL of the new record */
-                    Location?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["decision_approval"];
-                    "application/vnd.z0+json": components["schemas"]["z0_document"];
-                };
-            };
-            /** @description invalid */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            /** @description a policy refused the request */
-            403: {
-                headers: {
-                    /** @description with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>" */
-                    "WWW-Authenticate"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id) */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description the body is larger than 4,259,840 bytes */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description the Content-Type is not JSON */
-            415: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description the hook of the resource refused the record, or the Idempotency-Key was used with a different request */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description any other error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-        };
-    };
-    get_decision_approval: {
-        parameters: {
-            query?: {
-                /** @description z0 Hypermedia only: the names of to-one edges, separated by commas (at most 4); each record then embeds its target in _embedded, if the actor can get it */
-                expand?: "decision_version"[];
-            };
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description decision_approval */
-            200: {
-                headers: {
-                    /** @description the version of the record, for If-Match */
-                    ETag?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["decision_approval"];
-                    "application/vnd.z0+json": components["schemas"]["z0_document"];
-                };
-            };
-            /** @description invalid parameter */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            /** @description a policy refused the request */
-            403: {
-                headers: {
-                    /** @description with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>" */
-                    "WWW-Authenticate"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description any other error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-        };
-    };
-    delete_decision_approval: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
-                "If-Match": string;
-                /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
-                "Idempotency-Key"?: string;
-            };
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description z0 Hypermedia only (Accept: application/vnd.z0+json): deleted, and the record as it is now */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/vnd.z0+json": components["schemas"]["z0_document"];
-                };
-            };
-            /** @description deleted */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description the If-Match header cannot be used */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            /** @description a policy refused the request */
-            403: {
-                headers: {
-                    /** @description with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>" */
-                    "WWW-Authenticate"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description the record changed since the If-Match version */
-            412: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description the hook of the resource refused the record, or the Idempotency-Key was used with a different request */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description there is no If-Match, or it is * */
-            428: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description any other error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-        };
-    };
     list_decision_versions: {
         parameters: {
             query?: {
@@ -4857,15 +4344,6 @@ export interface operations {
             };
             /** @description not found */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description a live record still names it */
-            409: {
                 headers: {
                     [name: string]: unknown;
                 };

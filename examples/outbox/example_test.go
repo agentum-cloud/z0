@@ -111,7 +111,7 @@ func TestATaskIsItsCreators(t *testing.T) {
 	}
 }
 
-// A person drafts a new version of a table (everyone reads tasks), another approves and activates it, and the answers change: the owners of the app
+// A person drafts a new version of a table (everyone reads tasks), another activates it, and the answers change: the owners of the app
 // can change it once the app has a login that makes them persons (the package wires none; this test gives it one).
 func TestTheTestPeopleCanChangeThePolicy(t *testing.T) {
 	base := newApp(t)
@@ -164,9 +164,6 @@ func TestTheTestPeopleCanChangeThePolicy(t *testing.T) {
 		}
 		_ = resp2.Body.Close()
 		return resp2.StatusCode
-	}
-	if c, out := call(t, base, "bob", "POST", "/decision_approvals", `{"decision_version_id":"`+v.ID+`","record_version":1,"reason":"read it"}`); c != 201 {
-		t.Fatalf("approve: %d %s", c, out)
 	}
 	if c := move("bob", "activate"); c != 200 {
 		t.Fatalf("activate: %d", c)
