@@ -34,6 +34,11 @@ func allowIssues(m *Module) {
 	m.allowed = func(context.Context, z0.Request, z0.Principal) error { return nil }
 }
 
+// FailIssues makes the question of an issue to the table of session fail with err (the rows cannot be read), before the app serves a request.
+func (m *Module) FailIssues(err error) {
+	m.allowed = func(context.Context, z0.Request, z0.Principal) error { return err }
+}
+
 // SpyConsent tells f of who asks each question about the grants (the connected applications), then asks the rows as the module does.
 func (m *Module) SpyConsent(f func(z0.Principal)) { m.consent = spyConsent{f} }
 

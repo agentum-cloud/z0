@@ -59,6 +59,7 @@ func TestPublicReuseRevokesAtOnce(t *testing.T) {
 	m, pool, _ := pm(t)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)
+	api := rs(t, pool, apiRes) // the resource server that asks /introspect about the access token of the successor
 	// "not yet past": used_at is ahead of the database clock, so that any time test (used_at + 0 < now(), whatever the grace) misses the token;
 	// only a rule with no time test revokes it (Lean strict_zero_misses_same_instant)
 	for name, ago := range map[string]string{"1 s later": "1 second", "not yet past": "-1 second", "an hour later": "1 hour"} {
@@ -68,11 +69,17 @@ func TestPublicReuseRevokesAtOnce(t *testing.T) {
 			t.Fatalf("%s: the first refresh: %d %v", name, st, out)
 		}
 		r2, a2 := s2(out["refresh_token"]), s2(out["access_token"])
+		if got := about(t, m, api, a2); got["active"] != true {
+			t.Fatalf("%s: the access token of the successor is not active before the reuse: %v", name, got)
+		}
 		spentAgo(t, pool, r1, ago)
 		st, out = refreshAs(t, m, &c, r1)
 		wantRefused(t, name+": the spent token again", st, out)
 		if _, err := m.Verify(context.Background(), a2); err == nil {
 			t.Errorf("%s: the access token of the successor still verifies", name)
+		}
+		if got := about(t, m, api, a2); !inactive(got) {
+			t.Errorf("%s: /introspect of the access token of the successor: %v, want only active false", name, got)
 		}
 		st, out = refreshAs(t, m, &c, r2)
 		wantRefused(t, name+": the successor", st, out)

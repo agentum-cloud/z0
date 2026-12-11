@@ -61,13 +61,15 @@ func newTracedCreds(t *testing.T, copies int, tr pgx.QueryTracer, appOpts []z0.O
 }
 
 // copyKey inserts n copies of the first key of the user; a digest is the lowercase hex of a token's SHA-256 (n copies need "" and get digests nobody
-// holds), and a copy made now has created_at now().
+// holds), and a copy made with a digest is made after the stamp of the user: created_at is now() of the database, or one second after the stamp when
+// that is later (the stamp is the instant of the Do of the app's clock, which the database's clock, a few milliseconds behind it in a container,
+// has not yet reached: a key of now() would be one made before the stamp, and the verifier is right to refuse it).
 func (c *credRig) copyKey(t *testing.T, n int, digest string) {
 	t.Helper()
 	extra := `jsonb_build_object('id', gen_random_uuid(), 'digest', encode(sha256(g::text::bytea), 'hex'))`
 	args := []any{n}
 	if digest != "" {
-		extra = `jsonb_build_object('id', gen_random_uuid(), 'digest', $2::text, 'created_at', to_jsonb(now()))`
+		extra = `jsonb_build_object('id', gen_random_uuid(), 'digest', $2::text, 'created_at', to_jsonb(greatest(now(), (SELECT credentials_changed_at FROM users WHERE id = k.actor::uuid) + interval '1 second')))`
 		args = append(args, digest)
 	}
 	if _, err := c.r.pool.Exec(context.Background(), `INSERT INTO api_keys SELECT (jsonb_populate_record(NULL::api_keys, to_jsonb(k) || `+extra+`)).*
