@@ -1,0 +1,178 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package z0
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+// Stash is a record its owner alone may use (18.13: the rows read the stored field).
+type Stash struct{ Schema }
+
+func (Stash) Fields() []Field { return []Field{String("owner").MaxLen(20)} }
+
+func init() { rowsOf[reflect.TypeOf(Stash{})] = ownRows("owner") }
+
+// storedWorld is an app over PostgreSQL whose token is the actor's id, and what a test needs to make records and to ask about them.
+type storedWorld struct {
+	t   *testing.T
+	app *App
+}
+
+func newStoredWorld(t *testing.T, schemas ...Interface) storedWorld {
+	t.Helper()
+	asToken := func(_ context.Context, tok string) (Principal, error) {
+		return Principal{Actor: tok, Kind: KindPerson, Audience: bothAud, Claims: map[string]any{"token_kind": "person"}}, nil
+	}
+	return storedWorld{t, newAuth(t, asToken, schemas).app}
+}
+
+// call is a request of the actor tok; it answers the status, the id of the record in the body and its ETag.
+func (w storedWorld) call(tok, method, path, body, match string) (int, string, string) {
+	w.t.Helper()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Host, req.Header = "localhost", http.Header{"Authorization": {"Bearer " + tok}, "Content-Type": {"application/json"}}
+	if method == "PATCH" {
+		req.Header.Set("Content-Type", "application/merge-patch+json")
+	}
+	if match != "" {
+		req.Header.Set("If-Match", match)
+	}
+	rec := httptest.NewRecorder()
+	w.app.ServeHTTP(rec, req)
+	var out struct{ ID string }
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	return rec.Code, out.ID, rec.Header().Get("ETag")
+}
+
+// do is a request that must answer want, with the If-Match of the record as it is now when path names one.
+func (w storedWorld) do(tok, method, path, body string, want int) string {
+	w.t.Helper()
+	match := ""
+	if method == "PATCH" || method == "DELETE" || strings.HasSuffix(path, "/restore") {
+		_, _, match = w.call(tok, "GET", strings.TrimSuffix(path, "/restore"), "", "")
+	}
+	code, id, _ := w.call(tok, method, path, body, match)
+	if code != want {
+		w.t.Fatalf("%s %s by %s: %d, want %d", method, path, tok, code, want)
+	}
+	return id
+}
+
+// ask is z0.Allowed of req for the person actor.
+func (w storedWorld) ask(actor string, req Request) error {
+	w.t.Helper()
+	err := Allowed(w.app.carry(w.t.Context()), req, Principal{Actor: actor, Kind: KindPerson})
+	if err != nil && !errors.Is(err, ErrForbidden) {
+		w.t.Fatalf("%s asks %+v: %v", actor, req, err)
+	}
+	return err
+}
+
+func (w storedWorld) expect(name, actor string, req Request, yes bool) {
+	w.t.Helper()
+	if err := w.ask(actor, req); (err == nil) != yes {
+		w.t.Errorf("%s: %v, want yes=%v", name, err, yes)
+	}
+}
+
+// Allowed judges the record the store holds, once: Old (and a masked or stale copy of it, which a flow's step passes) says only which record.
+func TestAllowedJudgesTheStoredRecordNotTheGivenOld(t *testing.T) {
+	t.Parallel()
+	w := newStoredWorld(t, Stash{})
+	mine, bobs := w.do("ann", "POST", "/stashes", `{"owner":"ann"}`, 201), w.do("bob", "POST", "/stashes", `{"owner":"bob"}`, 201)
+	old := func(id, owner string) map[string]any { return map[string]any{"id": id, "owner": owner} }
+	for _, c := range []struct {
+		name, actor string
+		req         Request
+		yes         bool
+	}{
+		{"get, stored ann's, claimed bob's, by ann", "ann", Request{Op: OpGet, Old: old(mine, "bob")}, true},
+		{"get, stored ann's, claimed bob's, by bob", "bob", Request{Op: OpGet, Old: old(mine, "bob")}, false},
+		{"get, stored ann's, the field masked out of Old", "ann", Request{Op: OpGet, Old: map[string]any{"id": mine}}, true},
+		{"get, stored bob's, claimed ann's, by ann", "ann", Request{Op: OpGet, Old: old(bobs, "ann")}, false},
+		{"delete, stored ann's, claimed bob's, by ann", "ann", Request{Op: OpDelete, Old: old(mine, "bob")}, true},
+		{"update, stored ann's, claimed bob's, by ann", "ann", Request{Op: OpUpdate, Old: old(mine, "bob"), New: map[string]any{"owner": "ann"}}, true},
+		{"update, stored ann's, leaving ann", "ann", Request{Op: OpUpdate, Old: old(mine, "ann"), New: map[string]any{"owner": "bob"}}, false},
+		{"update, stored bob's, claimed ann's, by ann", "ann", Request{Op: OpUpdate, Old: old(bobs, "ann"), New: map[string]any{"owner": "ann"}}, false},
+	} {
+		c.req.Resource = "stash"
+		w.expect(c.name, c.actor, c.req, c.yes)
+	}
+}
+
+// A deleted record is refused unless a restore or a get that sets IncludeDeleted asks; then it is judged as stored, as the list of the
+// deleted ones answers.
+func TestAllowedOfADeletedRecordWithIncludeDeletedJudgesIt(t *testing.T) {
+	t.Parallel()
+	w := newStoredWorld(t, Stash{})
+	id := w.do("ann", "POST", "/stashes", `{"owner":"ann"}`, 201)
+	w.do("ann", "DELETE", "/stashes/"+id, "", 204)
+	claimed := map[string]any{"id": id, "owner": "bob"}
+	for _, c := range []struct {
+		name, actor string
+		req         Request
+		yes         bool
+	}{
+		{"get", "ann", Request{Op: OpGet, Old: claimed}, false},
+		{"get with the deleted ones, by ann", "ann", Request{Op: OpGet, IncludeDeleted: true, Old: claimed}, true},
+		{"get with the deleted ones, by bob", "bob", Request{Op: OpGet, IncludeDeleted: true, Old: claimed}, false},
+		{"update", "ann", Request{Op: OpUpdate, Old: claimed, New: map[string]any{"owner": "ann"}}, false},
+		{"restore, by ann", "ann", Request{Op: OpRestore, Old: claimed}, true},
+		{"restore, by bob", "bob", Request{Op: OpRestore, Old: claimed}, false},
+	} {
+		c.req.Resource = "stash"
+		w.expect(c.name, c.actor, c.req, c.yes)
+	}
+}
+
+// A stored record's writers are the stored ones, whatever the question says: Alice wrote a part of the folio, so she may not approve it,
+// though the question names no writer or other ones.
+func TestAllowedWithStaleWritersJudgesTheStoredWriters(t *testing.T) {
+	t.Parallel()
+	w := newStoredWorld(t, Folio{}, FolioLine{})
+	f := w.do("carol", "POST", "/folios", `{"title":"t"}`, 201)
+	w.do("carol", "PATCH", "/folios/"+f, `{"status":"submitted"}`, 200)
+	w.do("alice", "PATCH", "/folios/"+f, `{"title":"u"}`, 200)
+	submitted := map[string]any{"id": f, "status": "submitted"}
+	approved := map[string]any{"id": f, "status": "approved"}
+	for _, c := range []struct {
+		name, actor string
+		writers     []Author
+		yes         bool
+	}{
+		{"alice, no writers named", "alice", nil, false},
+		{"alice, the writers omit her", "alice", []Author{{Actor: "carol"}}, false},
+		{"carol, the writers name dan only", "carol", []Author{{Actor: "dan"}}, false},
+		{"dan wrote nothing, the question says he did", "dan", []Author{{Actor: "dan"}}, true},
+		{"dan, no writers named", "dan", nil, true},
+	} {
+		w.expect(c.name, c.actor, Request{Resource: "folio", Op: OpPatch, Old: submitted, New: approved, Writers: c.writers}, c.yes)
+	}
+}
+
+// An Unstored resource has no record to read: a get with IncludeDeleted and a restore are judged on the record given (no read of a table
+// that is not there).
+func TestAllowedOfAnUnstoredResourceReadsNoTable(t *testing.T) {
+	t.Parallel()
+	a, err := pgNew(t, []Interface{Lobby{}, Mailing{}}, WithSeed(lobbySeed(allowRow)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	old := map[string]any{"id": "6f1c2c1e-9c0b-4a8e-9a43-0d6b3f7a1b2c", "title": "x"}
+	for _, req := range []Request{{Op: OpGet, IncludeDeleted: true, Old: old}, {Op: OpRestore, Old: old}, {Op: OpDelete, Old: old}} {
+		req.Resource = "lobby"
+		if err := Allowed(a.carry(t.Context()), req, Principal{Actor: "ann", Kind: KindPerson}); err != nil {
+			t.Errorf("%s: %v", req.Op, err)
+		}
+	}
+}

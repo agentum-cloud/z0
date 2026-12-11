@@ -428,6 +428,28 @@ func TestWritableReadsThroughTheMemo(t *testing.T) {
 	})
 }
 
+// A patch of a stored record under a row that reads the record sends the same SELECTs as under a row that does not: the judge no longer
+// reads the record again to test it against the scope (core's admits tests the record the write read, once).
+func TestAWriteOfAStoredRecordReadsItOnce(t *testing.T) {
+	onPostgres(t, func(t *testing.T, _ appMaker) {
+		run := func(conds ...string) int64 {
+			var n atomic.Int64
+			_, ts := postgresAppWith(t, func(c *pgxpool.Config) { c.ConnConfig.Tracer = selects{&n} }, []Interface{Wslip{}},
+				wSeed(wRow("read", "allow", readA, ""), wRow("edit", "allow", patchA, "", conds...)))
+			id := newWslip(t, ts, wBody)
+			_, h, _ := hdo(t, "GET", ts.URL+"/wslips/"+id, "")
+			n.Store(0)
+			if code, _, out := hdo(t, "PATCH", ts.URL+"/wslips/"+id, `{"note":"m"}`, "Content-Type", "application/merge-patch+json", "If-Match", h.Get("ETag")); code != 200 {
+				t.Fatalf("patch: %d %s", code, out)
+			}
+			return n.Load()
+		}
+		if dependent, plain := run(`{"field":"title","eq":"t"}`), run(); dependent != plain {
+			t.Errorf("a patch reads %d times under a row of the record, %d under a row of the request alone", dependent, plain)
+		}
+	})
+}
+
 // Wnode has a self edge, for a `path` input.
 type Wnode struct{ Schema }
 

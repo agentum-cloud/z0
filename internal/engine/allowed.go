@@ -18,8 +18,9 @@ func AllowedIn(ctx context.Context, tx model.Tx, peers map[string]model.Resource
 }
 
 // allowed asks the rule of req.Resource the one question a real request of that actor would meet: the request is made by request (the
-// actor, the agent, the kind, the instant and the id of ctx; the instant and the id of req when it sets them), the move, the records
-// and the writers are req's, and admits, the test of every write, decides. nil is yes. A refusal carries the scopes a step-up asks for and
+// actor, the agent, the kind, the instant and the id of ctx; the instant and the id of req when it sets them), the move and the new record
+// are req's, the old record is the stored one (its writers included) and req's Old and Writers only when none is stored, and admits, the
+// test of every write, decides. nil is yes. A refusal carries the scopes a step-up asks for and
 // nothing else (no rule text, no row); an error of the database is returned as it is, for the transaction to run again. It never executes anything.
 // A resource with no rule, one that is not there and a rule that cannot answer all refuse.
 func allowed(ctx context.Context, rd *reader, peers map[string]model.Resource, req model.Request) error {
@@ -39,20 +40,27 @@ func allowed(ctx context.Context, rd *reader, peers map[string]model.Resource, r
 		asked.ID = req.ID
 	}
 	old := req.Old
-	if len(req.Writers) > 0 { // the writers travel in Old, as stored
-		old = maps.Clone(old)
-		old[model.WritersField] = req.Writers
-	}
-	// a real request about a deleted record is not found, whatever the caller says of it: only a restore and a get of the deleted ones see it
-	if id, _ := old["id"].(string); id != "" && req.Op != model.OpRestore && !req.IncludeDeleted {
+	// the record is judged as stored, its writers included, whatever the caller says of it; a real request about a deleted record is not
+	// found: only a restore and a get of the deleted ones see it. Nothing stored (a create, an id not there, an unstored resource): the
+	// record given is judged, with the writers given.
+	id, _ := old["id"].(string)
+	found := false
+	if id != "" && !r.Unstored {
 		rec, ok, err := rd.tx.Get(r.Name, model.CanonicalID(id))
 		if err != nil {
 			rd.fail(err)
 			return err
 		}
-		if ok && !model.IsLive(rec) {
+		if ok && !model.IsLive(rec) && req.Op != model.OpRestore && !req.IncludeDeleted {
 			return &model.Refusal{Resource: r.Name}
 		}
+		if ok {
+			old, found = rec, true
+		}
+	}
+	if !found && len(req.Writers) > 0 { // the writers travel in Old, as stored
+		old = maps.Clone(old)
+		old[model.WritersField] = req.Writers
 	}
 	in, err := admits(ctx, rd, r, asked, old, req.New)
 	if ref, isRef := errors.AsType[*model.Refusal](err); isRef {
