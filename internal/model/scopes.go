@@ -13,7 +13,7 @@ import (
 // #7): no scope implies another, and none reads a Secret (a Secret is cut at every exit, whatever the scope).
 
 // ScopeNames are the scope names of r: "<plural>:read", ":create", ":update", ":delete", ":restore", one for each declared move
-// (":" and its name) and one for each of its Reads.
+// (":" and its name) and one for each of its Reads, then the names its schema declares (Scopes) that no operation names.
 func (r Resource) ScopeNames() []string {
 	out := []string{r.Plural + ":read", r.Plural + ":create", r.Plural + ":update", r.Plural + ":delete", r.Plural + ":restore"}
 	for _, m := range r.Moves {
@@ -22,7 +22,7 @@ func (r Resource) ScopeNames() []string {
 	for _, q := range r.Reads {
 		out = append(out, r.Plural+":"+q.Name)
 	}
-	return out
+	return append(out, r.Scopes...)
 }
 
 // scopeOf is the scope a request of r needs (see scopeFor).

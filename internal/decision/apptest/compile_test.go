@@ -90,7 +90,7 @@ func TestCompileTheActorIdWithNoActorIsFolded(t *testing.T) {
 }
 
 func catalogueWith(w *World, edit func(*model.Resource)) decision.App {
-	cat := decision.App{Resources: maps.Clone(w.Cat.Resources), Scopes: w.Cat.Scopes}
+	cat := decision.App{Resources: maps.Clone(w.Cat.Resources)}
 	r := cat.Resources["item"]
 	r.Fields = slices.Clone(r.Fields)
 	edit(&r)

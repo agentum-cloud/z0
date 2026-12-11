@@ -105,7 +105,7 @@ func newEnv(t *testing.T, store string) *env { return newEnvWith(t, store, ui.UI
 func newEnvWith(t *testing.T, store string, th ui.UITheme) *env {
 	t.Helper()
 	heard := &events{}
-	opts := append(ui.Options(),
+	opts := []z0.Option{
 		z0.WithSeed(ui.Seed()),
 		z0.WithAuth(aud, verify, "https://idp.test"),
 		withHandler(z0.Handler{
@@ -116,7 +116,7 @@ func newEnvWith(t *testing.T, store string, th ui.UITheme) *env {
 			},
 			Func: func(_ context.Context, _ http.Handler, ev z0.Event) error { heard.add(ev); return nil },
 		}),
-	)
+	}
 	newPG(t)
 	app, err := z0.New([]z0.Interface{th, ui.UIAppearance{}}, opts...)
 	if err != nil {

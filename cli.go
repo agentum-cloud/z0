@@ -75,7 +75,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 	rs, err := resources(schemas)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
-		return 1
+		return exitCode(err) // 1, and 2 when a declaration is a wrong setup (a scope name)
 	}
 	if cmd == "ddl" {
 		c := newConfig(opts)
@@ -448,11 +448,8 @@ func initCommand(ctx context.Context, args []string, getenv func(string) string,
 		return exitCode(err)
 	}
 	rs = c.judged(rs)
-	switch {
-	case who == "" || len(who) > maxOwner || !utf8.ValidString(who) || strings.ContainsRune(who, 0):
+	if who == "" || len(who) > maxOwner || !utf8.ValidString(who) || strings.ContainsRune(who, 0) {
 		return fail(2, fmt.Sprintf("--owner is required: an email address or an id of 1 to %d bytes of text", maxOwner))
-	case !c.decisions.Tables:
-		return fail(2, "the app wires no decision tables (z0.WithDecisionTables)")
 	}
 	ers := rs // the resources with the handlers' outbox, as the start serves them: the seed's events reach them
 	if len(c.handlers) > 0 {

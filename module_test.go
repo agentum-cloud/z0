@@ -222,7 +222,7 @@ func TestOnlyCoreMayTakeTheZ0Prefix(t *testing.T) {
 	if err := (config{marks: []*handlerMark{h.mark}}).handlerFault(nil); err == nil || !strings.Contains(err.Error(), "begins with z0_") {
 		t.Errorf("WithHandler of a z0_ name: handlerFault answered %v", err)
 	}
-	c := newConfig([]Option{func(c *config) { c.decisions.Tables = true }}) // the tables wired: newConfig registers z0_flow
+	c := newConfig(nil) // newConfig registers z0_flow
 	if i := slices.IndexFunc(c.marks, func(m *handlerMark) bool { return m.Name == "z0_flow" }); i < 0 {
 		t.Fatal("newConfig registered no z0_flow")
 	}

@@ -50,10 +50,10 @@ type config struct {
 	settingsRes    string                        // WithSettingsResource: the resource that holds the overrides
 	pins           pinSet                        // Z0_SETTINGS, read and checked by assemble
 	storage        Storage                       // WithStorage; nil for the default of the store
-	decisions      dec.Options                   // WithDecisionTables, WithSeed
+	decisions      dec.Options                   // WithSeed, WithLoginMethods
 	judge          *dec.Judge                    // core's judge, set at assembly
-	flow           *flowEngine                   // the driver of the runs, set where decision tables are wired; its catalogue is set at assembly
-	decisionsErr   error                         // a scope name WithDecisionTables refuses
+	flow           *flowEngine                   // the driver of the runs, set by newConfig; its catalogue is set at assembly
+	decisionsErr   error                         // a login method WithLoginMethods refuses
 	marks          []*handlerMark                // WithHandler, in the order given: the name and the needs of each; checked by config.check
 	starts         []func(context.Context) error // WithStart, in the order given
 
@@ -68,17 +68,6 @@ type config struct {
 	spy func(context.Context, model.Request)
 }
 
-// plurals lists the URL names of the resources that have no Policy (and so no rule from a source), in the order given.
-func plurals(rs []model.Resource) string {
-	var names []string
-	for _, r := range rs {
-		if r.Policy == nil {
-			names = append(names, r.Plural)
-		}
-	}
-	return strings.Join(names, ", ")
-}
-
 // closedNote is the line of assemble, which ddl, migrate and generate do not run because they serve nothing: a resource with no table
 // in force answers every request with a refusal, and the line names these resources (their URL names) and how to give them a table.
 func closedNote(names string, stderr io.Writer) {
@@ -88,16 +77,14 @@ func closedNote(names string, stderr io.Writer) {
 	}
 }
 
-// extra is the tables beyond the resources': the outbox, when a handler is registered, the owner declarations, when the app wires decision
-// tables, and the two tables of the files, when a resource has a File field.
+// extra is the tables beyond the resources': the outbox, when a handler is registered, the owner declarations, and the two tables of the
+// files, when a resource has a File field.
 func (c config) extra(rs []model.Resource) []model.Table {
 	var ts []model.Table
 	if len(c.handlers) > 0 {
 		ts = append(ts, model.OutboxTable)
 	}
-	if c.decisions.Tables {
-		ts = append(ts, model.OwnerTable)
-	}
+	ts = append(ts, model.OwnerTable)
 	if model.HasFile(rs) {
 		ts = append(ts, model.FilesTable, model.FileChunksTable)
 	}
@@ -366,11 +353,9 @@ func newConfig(opts []Option) config {
 		o(&c)
 	}
 	c.settings = append(slices.Clone(c.settings), coreSettings...) // core's, whether or not the app registers its own
-	if c.decisions.Tables {                                        // a flow exists only where a permission table is in force: the driver of the runs is a handler of the app, the last one
-		c.flow = &flowEngine{}
-		_, register := registerHandler(c.flow.handler(), true)
-		register(&c)
-	}
+	c.flow = &flowEngine{}                                         // the driver of the runs is a handler of the app, the last one
+	_, register := registerHandler(c.flow.handler(), true)
+	register(&c)
 	return c
 }
 
