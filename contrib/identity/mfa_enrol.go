@@ -50,7 +50,7 @@ func (m *Module) enrolStep(ctx context.Context, tx pgx.Tx, userID string, amr []
 	if errors.Is(refused, z0.ErrUndetermined) { // never a challenge for a question no row decided (StepUp.lean undetermined_never_challenges)
 		return "", refused
 	}
-	switch e := m.askSession(ctx, tx, personAsk(userID, []string{"pwd", "otp", "mfa"})); {
+	switch e := m.askSession(ctx, tx, personAsk(userID, joinedAMR([]string{amrPassword}))); {
 	case errors.Is(e, errSessionRefused):
 		return "", refused
 	case e != nil:
@@ -273,14 +273,7 @@ func (m *Module) loginEnrolConfirm(w http.ResponseWriter, r *http.Request) {
 	}
 	fam := newUUID()
 	var p pair
-	out, st, wait, err := m.confirmEnrol(r, b.Challenge, b.Code, func(ctx context.Context, tx pgx.Tx, userID string, amr []string) (e error) {
-		if e = m.askSession(ctx, tx, personAsk(userID, amr)); e != nil {
-			return e
-		}
-		g := grant{family: fam, actor: userID, scopes: m.opt.scopes, aud: m.audiences(), amr: amr, kind: string(z0.KindPerson)}
-		p, e = m.insertPair(ctx, tx, g, g.aud)
-		return e
-	})
+	out, st, wait, err := m.confirmEnrol(r, b.Challenge, b.Code, m.pairWriter(fam, &p))
 	switch st {
 	case loginOK:
 		body := p.json()

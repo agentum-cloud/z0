@@ -152,7 +152,7 @@ A login needs a verified email (set by `/otp/verify`), unless `Config.AllowUnver
 
 ## Events of the user: a flow or a handler after a sign-up
 
-Each write of `users` the module makes is a write of the engine (one `z0.Do` as the person it is for, see below), so a handler (`z0.WithHandler`) that selects the resource `user` hears it like a write of core, and a rolled-back write leaves no row. The writes, by `Op` of the event (its `Type` is `user.<op>`):
+Each write of `users` the module makes is a write of the engine (one `z0.Do` as the person it is for; for a proof, a change and a factor, as the module's own confirmed fact, see below), so a handler (`z0.WithHandler`) that selects the resource `user` hears it like a write of core, and a rolled-back write leaves no row. The writes, by `Op` of the event (its `Type` is `user.<op>`):
 
 | When | `Op` | What `Match` sees (`Old` / `New`) |
 |---|---|---|
@@ -485,6 +485,7 @@ Each is one `slog` record with the attribute `event`, to the application's defau
 | `token` | `/token` issued (`ok`) or refused (any 4xx: client authentication, grant, PKCE, throttle) | `path`, `status`, `client_id` as sent, cut at 100 |
 | `revoke`, `introspect` | `/revoke` or `/introspect` refused (client authentication, the request, the throttle) | the same |
 | `reauth` | the current password given for a change was judged (`ok`, `refused`) | `user`, `kind` (what was asked) |
+| `enrol` | the first code of a new authenticator was judged, at `/login/mfa/enrol/confirm`, the page's `POST /mfa/enrol` and `POST /mfa/totp/confirm` (`ok`, `refused`, `denied`) | `user` |
 | `throttle` | another throttled route refused | `kind` |
 | `refresh_reuse`, `code_reuse` | a spent refresh token or code was presented again and its family ended | `family`, `client_id` |
 | `mfa_locked` | a factor reached its cap | `user` |
