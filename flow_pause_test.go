@@ -586,7 +586,11 @@ func TestPatchRowCannotWriteServerFields(t *testing.T) {
 			}
 		}
 		unchanged(fl.RunRunning)
-		if code, _, b := w.as("eve:person", "POST", path+"/pause", `{"paused_at":"2000-01-01T00:00:00Z","try":5,"undoing":true}`, "If-Match", w.etag(path)); code != 200 {
+		if code, _, b := w.as("eve:person", "POST", path+"/pause", `{"paused_at":"2000-01-01T00:00:00Z","try":5,"undoing":true}`, "If-Match", w.etag(path)); code != 400 {
+			t.Fatalf("pause with a body: %d %s", code, b)
+		}
+		unchanged(fl.RunRunning)
+		if code, _, b := w.as("eve:person", "POST", path+"/pause", "", "If-Match", w.etag(path)); code != 200 {
 			t.Fatalf("pause: %d %s", code, b)
 		}
 		if r := w.run(run); r["paused_at"] == nil || strings.HasPrefix(r["paused_at"].(string), "2000") {

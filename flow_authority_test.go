@@ -326,7 +326,10 @@ func TestAgentSelfApprove403(t *testing.T) {
 		rec := w.chargeback("bot:agent", 150)
 		run := w.theRun(fid)
 		w.parked(run)
-		if code, _, b := w.approve("bot:agent", rec, `{"approved_kind":"person"}`); code != 403 {
+		if code, _, b := w.approve("bot:agent", rec, `{"approved_kind":"person"}`); code != 400 {
+			t.Errorf("the agent approves its own and names the mark: %d %s", code, b)
+		}
+		if code, _, b := w.approve("bot:agent", rec, ""); code != 403 {
 			t.Errorf("the agent approves its own: %d %s", code, b)
 		}
 		if code, _, b := w.as("bot:agent", "PATCH", "/chargebacks/"+rec, `{"approved_kind":"person"}`, "If-Match", w.etag("/chargebacks/"+rec), "Content-Type", "application/merge-patch+json"); code == 200 {
@@ -363,7 +366,10 @@ func TestApprovedKindGenerated(t *testing.T) {
 		rec := w.chargeback("bot:agent", 150)
 		run := w.theRun(fid)
 		w.parked(run)
-		if code, _, b := w.approve("bot2:agent", rec, `{"approved_kind":"person"}`); code != 200 {
+		if code, _, b := w.approve("bot2:agent", rec, `{"approved_kind":"person"}`); code != 400 {
+			t.Fatalf("the second agent approves and names the mark: %d %s", code, b)
+		}
+		if code, _, b := w.approve("bot2:agent", rec, ""); code != 200 {
 			t.Fatalf("the second agent approves: %d %s", code, b)
 		}
 		if r := w.record("/chargebacks/" + rec); r["approved_kind"] != string(KindAgent) || r["status"] != "approved" {
