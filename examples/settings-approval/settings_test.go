@@ -177,6 +177,24 @@ func TestAHighImpactProposalIsConfirmedByASecondPerson(t *testing.T) {
 	}
 }
 
+// eq_misses_middle, agg_row_fires: a proposal made through a chain that holds bob is bob's own: bob, in the middle of the chain, does not
+// approve it (the old `proposed_via eq $actor.id` missed him), and a stranger does.
+func TestAMiddleOfChainProposerCannotApprove(t *testing.T) {
+	g := newRig(t)
+	code, m := g.propose("viabot", "shop.api.page", "40")
+	if code != 201 {
+		t.Fatalf("propose: %d %v", code, m)
+	}
+	id := m["id"].(string)
+	// a verifier cannot name a chain of two (the separator is refused), a flow's run makes one: stored as it would be, bob in the middle
+	g.sql(`UPDATE settings SET proposed_via = 'x' || chr(30) || 'bob' || chr(30) || 'y' WHERE id = $1`, id)
+	c, b := g.approve("bob", id, g.version(id))
+	refused(t, "an approval by the middle of the chain", c, b, "own-proposal")
+	if c, b := g.approve("carol", id, g.version(id)); c != 201 {
+		t.Errorf("a stranger approves: %d %s", c, b)
+	}
+}
+
 // An AI proposes and a person confirms; the agent never confirms or rejects, alone or through a person's name, and the person who stands behind it
 // does not count as a second one.
 func TestAnAgentProposesAndAPersonConfirms(t *testing.T) {
