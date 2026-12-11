@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/versionlife"
 )
 
 // rowDefault is the row a refusal names when no row of the table refused.
@@ -192,12 +193,12 @@ func inForce(rd model.Reader, resource string) (in source, table any, ok bool, e
 	if err != nil || len(ds) == 0 {
 		return source{}, nil, false, err
 	}
-	in = source{decision: Str(ds[0], "name"), version: Str(ds[0], "active_version_id")}
+	in = source{decision: versionlife.Str(ds[0], "name"), version: versionlife.Str(ds[0], "active_version_id")}
 	if in.version == "" {
 		return in, nil, false, nil
 	}
 	v, found, err := rd.Get(ResVersion, in.version)
-	if err != nil || !found || v["status"] != StatusActive || v["decision_id"] != ds[0]["id"] {
+	if err != nil || !found || v["status"] != versionlife.StatusActive || v["decision_id"] != ds[0]["id"] {
 		return in, nil, false, err
 	}
 	return in, v["table"], true, nil
@@ -283,7 +284,7 @@ func (p *Plan) answerNaming(rd model.Reader, in source, req model.Request, cr Cr
 	}
 	id := ""
 	if req.Op != model.OpRestore { // the Reader lists live records only
-		id = Str(req.Old, "id")
+		id = versionlife.Str(req.Old, "id")
 	}
 	if ok {
 		stored := true
