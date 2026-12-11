@@ -88,13 +88,13 @@ func newNearOf(t *testing.T, inputs, rows string) nearWorld {
 				return d, err
 			}
 			who := model.ActorFrom(ctx).ID
-			if w := model.WhyOf(d); w != nil {
+			if w := d.Why; w != nil {
 				spy.mu.Lock()
 				spy.whys = append(spy.whys, w)
 				spy.mu.Unlock()
 			}
-			if told := model.ExplainerOf(d); told != nil {
-				d = model.Explain(d, func(holds func(model.Cond) (bool, error)) (model.Decision, error) {
+			if told := d.Told; told != nil {
+				d.Told = func(holds func(model.Cond) (bool, error)) (model.Decision, error) {
 					counted := func(c model.Cond) (bool, error) {
 						spy.mu.Lock()
 						spy.reads[who]++
@@ -102,13 +102,13 @@ func newNearOf(t *testing.T, inputs, rows string) nearWorld {
 						return holds(c)
 					}
 					w, err := told(counted)
-					if wy := model.WhyOf(w); err == nil && wy != nil {
+					if wy := w.Why; err == nil && wy != nil {
 						spy.mu.Lock()
 						spy.whys = append(spy.whys, wy)
 						spy.mu.Unlock()
 					}
 					return w, err
-				})
+				}
 			}
 			return d, err
 		}

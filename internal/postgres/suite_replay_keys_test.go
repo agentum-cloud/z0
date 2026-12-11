@@ -263,7 +263,8 @@ func replayShown(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.
 	getErr = nil
 	get = model.Allow(model.CondEq("title", "other"))
 	empty("a record out of scope", create(person))
-	get = model.Mask(model.Allow(), map[string]model.Cond{"title": model.CondEq("title", "x")})
+	get = model.Allow()
+	get.Mask = map[string]model.Cond{"title": model.CondEq("title", "x")}
 	if r := create(person); r.code != 201 || !replayed(r) || strings.Contains(r.body, `"title"`) || !strings.Contains(r.body, `"id"`) {
 		t.Errorf("a record the get masks: %d %s, want it without its title", r.code, r.body)
 	}

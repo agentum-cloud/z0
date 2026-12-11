@@ -32,8 +32,7 @@ func TestShippedModeJudgesBySeedAndClosesTheRest(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", res, err)
 		}
-		allowed, _ = model.ScopeOf(d)
-		return allowed && !model.IsUndecided(d)
+		return d.Allowed && !d.Undecided
 	}
 	if !ask("item") {
 		t.Error("a seeded resource whose seed table allows: refused")
