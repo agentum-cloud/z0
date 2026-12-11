@@ -21,7 +21,7 @@
           "then": {"effect": "allow"},
           "when": {"all": [
             {"field": "$request.action", "in": ["get", "list", "create", "update", "patch", "delete", "restore"]},
-            {"field": "$actor.direct", "eq": true},
+            {"not": {"field": "$actor.via", "intersects": {"ref": "$actor.via"}}}, {"field": "$request.token", "in": ["session", "access", "key", "oauth"]},
             {"field": "$request.kind", "eq": "person"},
             {"any": [{"field": "$request.action", "eq": "create"}, {"field": "created_by", "eq": {"ref": "$actor.id"}}]}
           ]}
@@ -121,7 +121,7 @@
           "then": {"effect": "allow"},
           "when": {"all": [
             {"field": "$request.action", "in": ["update", "patch", "delete"]},
-            {"field": "$actor.direct", "eq": true},
+            {"not": {"field": "$actor.via", "intersects": {"ref": "$actor.via"}}}, {"field": "$request.token", "in": ["session", "access", "key", "oauth"]},
             {"field": "$request.kind", "eq": "person"},
             {"field": "actor", "eq": {"ref": "$actor.id"}}
           ]}
@@ -132,7 +132,7 @@
           "when": {"all": [
             {"field": "$request.action", "eq": "create"},
             {"field": "$request.kind", "eq": "person"},
-            {"field": "$actor.direct", "eq": true},
+            {"not": {"field": "$actor.via", "intersects": {"ref": "$actor.via"}}}, {"field": "$request.token", "in": ["session", "access", "key", "oauth"]},
             {"field": "$request.token", "eq": "access"}
           ]}
         },
@@ -142,7 +142,7 @@
           "when": {"all": [
             {"field": "$request.action", "eq": "activate"},
             {"field": "$request.kind", "eq": "person"},
-            {"field": "$actor.direct", "eq": true},
+            {"not": {"field": "$actor.via", "intersects": {"ref": "$actor.via"}}}, {"field": "$request.token", "in": ["session", "access", "key", "oauth"]},
             {"field": "$request.token", "eq": "access"},
             {"field": "actor", "eq": {"ref": "$actor.id"}}
           ]}

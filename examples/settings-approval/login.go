@@ -14,7 +14,7 @@ const audience = "http://localhost:8080"
 func trialVerify(_ context.Context, token string) (z0.Principal, error) {
 	p := z0.Principal{Actor: token, Kind: z0.KindPerson, Audience: []string{audience, audience + "/mcp"},
 		Scopes: []string{"settings:read", "settings:create", "settings:update", "settings:delete", "settings:restore", "settings:confirm", "settings:reject",
-			"setting_approvals:read", "setting_approvals:create", "setting_approvals:delete"}, Claims: map[string]any{"token_kind": "access"}} // the kind of a person's login: the rows of the policy count only such a token as acting for themselves ($actor.direct)
+			"setting_approvals:read", "setting_approvals:create", "setting_approvals:delete"}, Claims: map[string]any{"token_kind": "access"}} // the kind of a person's login: the rows of the policy count only such a token as acting for themselves ($request.token)
 	switch token {
 	case "alice", "bob":
 	case "carol":

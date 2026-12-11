@@ -54,7 +54,7 @@ const rows = `[
  {"key":"own","when":{"all":[{"field":"created_by","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}},
  {"key":"small","when":{"all":[{"field":"$request.action","in":["get","list","update"]},{"field":"amount","gte":0},{"field":"amount","lte":500}]},"then":{"effect":"allow","fields":["note"]}},
  {"key":"not-person","when":{"all":[{"field":"$request.action","eq":"pay"},{"field":"$request.kind","ne":"person"}]},"then":{"effect":"deny"}},
- {"key":"four-eyes","when":{"all":[{"field":"$request.action","in":["pay"]},{"any":[{"field":"$request.writers","has":{"ref":"$actor.writer"}},{"field":"$request.writers","has":{"ref":"$actor.writer_via"}}]}]},"then":{"effect":"deny"}}]`
+ {"key":"four-eyes","when":{"all":[{"field":"$request.action","in":["pay"]},{"field":"$request.writers","intersects":{"set":[{"ref":"$actor.id"},{"ref":"$actor.via"}]}}]},"then":{"effect":"deny"}}]`
 
 // golden is the permission table of order with the rows given.
 func golden(rows string) string {
@@ -160,7 +160,7 @@ func TestDocumentAtomsSuitTheirFields(t *testing.T) {
 }
 
 func TestDocumentTheWritersAreOnAResourceThatKeepsWriters(t *testing.T) {
-	row := `[{"key":"r","when":{"field":"$request.writers","has":{"ref":"$actor.writer"}},"then":{"effect":"deny"}}]`
+	row := `[{"key":"r","when":{"field":"$request.writers","has":{"ref":"$actor.id"}},"then":{"effect":"deny"}}]`
 	refusedOn(t, "tag", golden(row), catalogue(t), decision.FaultUnknownName, "/rows/0/when")
 }
 

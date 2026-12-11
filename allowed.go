@@ -119,7 +119,7 @@ func asPrincipal(ctx context.Context, p Principal) (context.Context, bool) {
 	return cfg.into(ctx, p), true
 }
 
-// withoutLogin is p without the claims only a verifier may set: token_kind, auth_time and amr (the login of a person, $actor.direct and the
+// withoutLogin is p without the claims only a verifier may set: token_kind, auth_time and amr (the login of a person, the documented direct row and the
 // age of the login). A module's code names a Principal, so it cannot say "this is a login". The map stays non-nil when p had one, or a
 // Principal with only a token_kind and no actor would turn into a visitor.
 func withoutLogin(p Principal) Principal {

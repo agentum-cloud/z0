@@ -153,7 +153,11 @@ func TestTheGrammarsAcceptWhatTheCodeAccepts(t *testing.T) {
 	}
 	for _, c := range []string{
 		`{"field":"a","eq":null}`, `{"field":"a","ne":null}`, `{"field":"$request.action","in":["get","list"]}`, `{"field":"id","not_in":{"ref":"$input.up"}}`,
-		`{"field":"$request.writers","has":{"ref":"$actor.writer"}}`, `{"all":[{"any":[{"field":"a","gt":1},{"field":"b","lte":{"now":"1h30m"}}]},{"field":"c","eq":"x"}]}`,
+		`{"field":"$request.writers","has":{"ref":"$actor.id"}}`, `{"not":{"field":"a","eq":1}}`, `{"all":[{"not":{"any":[{"field":"a","gt":1},{"not":{"field":"b","eq":null}}]}}]}`,
+		`{"all":[{"any":[{"field":"a","gt":1},{"field":"b","lte":{"now":"1h30m"}}]},{"field":"c","eq":"x"}]}`,
+		`{"field":"$request.writers","intersects":{"set":[{"ref":"$actor.id"},{"ref":"$actor.via"},"x"]}}`, `{"field":"created_via","subset":{"union":[{"set":[]},{"ref":"$actor.via"}]}}`,
+		`{"field":"a","superset":{"intersection":[{"set":["a"]},{"difference":[{"ref":"$request.writers"},{"set":["b"]}]}]}}`, `{"field":"$request.n","gte":{"size":{"ref":"$actor.via"}}}`,
+		`{"not":{"field":"$actor.via","eq":{"set":[]}}}`, `{"field":"$actor.via","ne":{"ref":"$request.writers"}}`,
 	} {
 		g.check(t, c, c)
 	}
@@ -236,7 +240,7 @@ func TestTheGrammarsRefuseWhatTheCodeRefuses(t *testing.T) {
 		"a wait, a call code": `{"steps":[{"stepId":"w","expect":["action_refused"],"wait":{` + rec + `,"until":{"field":"s","eq":"x"}}}]}`,
 		"a call, wait code":   `{"steps":[{"stepId":"a","operationId":"get_x","expect":["wait_timeout"]}]}`,
 		"two triggers":        `{"trigger":{"type":"a.create","schedule":{"every":"1h"}},"steps":[{"stepId":"a","delay":"1h"}]}`,
-		"a not":               `{"steps":[{"stepId":"a","delay":"1h","when":{"not":{"field":"a","eq":1}}}]}`,
+		"a not of a number":   `{"steps":[{"stepId":"a","delay":"1h","when":{"not":1}}]}`,
 	} {
 		if shape(g.flow, def) == nil {
 			t.Errorf("%s: the grammar accepts what the save refuses: %s", name, def)
@@ -255,8 +259,16 @@ func TestTheGrammarsRefuseWhatTheCodeRefuses(t *testing.T) {
 	for name, doc := range map[string]string{
 		"two operators":     `{"field":"a","eq":1,"ne":2}`,
 		"no operator":       `{"field":"a"}`,
-		"a not":             `{"not":{"field":"a","eq":1}}`,
+		"a not of a number": `{"not":1}`,
+		"a not of a list":   `{"not":[{"field":"a","eq":1}]}`,
+		"a not and a field": `{"not":{"field":"a","eq":1},"field":"b"}`,
 		"a not beside":      `{"field":"a","eq":1,"not":true}`,
+		"a neq":             `{"field":"a","neq":1}`,
+		"a null set":        `{"field":"a","intersects":null}`,
+		"a union of one":    `{"field":"a","intersects":{"union":[{"set":[]}]}}`,
+		"a set of a string": `{"field":"a","intersects":{"set":"x"}}`,
+		"a size and a set":  `{"field":"a","gte":{"size":{"set":[]},"set":[]}}`,
+		"two set operators": `{"field":"a","subset":{"set":[]},"superset":{"set":[]}}`,
 		"an empty group":    `{"all":[]}`,
 		"a group and field": `{"all":[{"field":"a","eq":1}],"field":"b"}`,
 		"an empty in":       `{"field":"a","in":[]}`,

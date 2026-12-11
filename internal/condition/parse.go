@@ -91,7 +91,6 @@ const (
 	FaultTwoOperators   = "two_operators"       // a node with more than one operator or group
 	FaultMissingOp      = "missing_operator"    // a node with none
 	FaultMissingField   = "missing_field"       // an atom without its field, or an aggregate without its resource or field
-	FaultNotRefused     = "not_refused"         // `not` in any spelling: a condition says what is allowed, never what is not
 	FaultEmptyGroup     = "empty_group"         // an all or an any with no member
 	FaultEmptyList      = "empty_list"          // an in with no value
 	FaultListTooLong    = "list_too_long"       // an in of more than MaxIn values

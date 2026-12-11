@@ -215,7 +215,7 @@ const (
 )
 
 // checkRows is what an atom scan of each row says, with no analysis of its conjunctions: person_not_direct, an allow row on a high-impact
-// action whose when names kind person and no $actor.direct (a delegation or a run of that person passes it too); handler_alone, an allow
+// action whose when names kind person and no $request.token (a delegation or a run of that person passes it too); handler_alone, an allow
 // row that names $request.handler and no $request.action (every Hook of the resources the handler writes runs with it); handler_unknown, a
 // $request.handler value of any row that no handler of the app registers (with cat.Handlers nil, a catalogue built for a test, none).
 func checkRows(cat App, res model.Resource, t Table) (warns []Warning) {
@@ -225,7 +225,7 @@ func checkRows(cat App, res model.Resource, t Table) (warns []Warning) {
 			continue
 		}
 		ptr := fmt.Sprintf("/rows/%d/when", j)
-		var person, direct, handler, action bool
+		var person, token, handler, action bool
 		var acts []string
 		c.Atoms(func(a *condition.Node) {
 			var lits []string
@@ -237,8 +237,8 @@ func checkRows(cat App, res model.Resource, t Table) (warns []Warning) {
 			switch a.Field {
 			case "$request.kind":
 				person = person || slices.Contains(lits, "person")
-			case "$actor.direct":
-				direct = true
+			case "$request.token":
+				token = true
 			case "$request.action":
 				action, acts = true, append(acts, lits...)
 			case "$request.handler":
@@ -257,9 +257,10 @@ func checkRows(cat App, res model.Resource, t Table) (warns []Warning) {
 		if !action {
 			acts = actions(res)
 		}
-		if person && !direct && slices.ContainsFunc(acts, func(a string) bool { return highImpact(res, a) }) {
-			warns = append(warns, Warning{WarnPersonNotDirect, ptr, "the row allows a high-impact action to kind person with no $actor.direct: " +
-				"a delegation or a run of that person passes it too; add {\"field\":\"$actor.direct\",\"eq\":true} if only the person's own login may"})
+		if person && !token && slices.ContainsFunc(acts, func(a string) bool { return highImpact(res, a) }) {
+			warns = append(warns, Warning{WarnPersonNotDirect, ptr, "the row allows a high-impact action to kind person with no $request.token: " +
+				"a delegation or a run of that person passes it too; add {\"field\":\"$request.token\",\"in\":[\"session\",\"access\",\"key\",\"oauth\"]} " +
+				"and {\"not\":{\"field\":\"$actor.via\",\"intersects\":{\"ref\":\"$actor.via\"}}} if only the person's own login may"})
 		}
 		if handler && !action {
 			warns = append(warns, Warning{WarnHandlerAlone, ptr, "the row names $request.handler and no $request.action: every Hook of the " +
@@ -282,6 +283,10 @@ func highImpact(r model.Resource, a string) bool {
 func unguarded(n condition.Node, ptr string, null func(string) bool) (first string, names []string) {
 	var walk func(n condition.Node, ptr string, decided map[string]bool)
 	walk = func(n condition.Node, ptr string, decided map[string]bool) {
+		if n.Op == model.Not { // opaque: what a sibling decides does not reach inside a negation, and what is decided inside does not come out
+			walk(n.Subs[0], ptr+"/not", nil)
+			return
+		}
 		if n.Op == model.All || n.Op == model.Any {
 			decides := model.Ne // FALSE decides an all
 			if n.Op == model.Any {
@@ -371,7 +376,7 @@ func whereOf(n *condition.Node, before []condition.Input) (ws []model.Where, fie
 	}
 	field = "a field"
 	for _, a := range conj {
-		if a.Op == model.All || a.Op == model.Any || strings.HasPrefix(a.Field, "$") || len(a.Vals) != 1 {
+		if a.Op == model.All || a.Op == model.Any || a.Op == model.Not || strings.HasPrefix(a.Field, "$") || len(a.Vals) != 1 {
 			continue
 		}
 		if field == "a field" {
@@ -401,12 +406,13 @@ func whereOf(n *condition.Node, before []condition.Input) (ws []model.Where, fie
 // that never fires.
 func checkAtom(f *faults, cat App, res model.Resource, a condition.Node, ptr string) {
 	field := a.Field
-	refs := []string{field}
-	for _, v := range a.Vals {
+	refs, setValue := []string{field}, false
+	a.EachValue(func(v *condition.Value) { // a ref inside a set value too
 		if v.Kind == condition.Ref {
 			refs = append(refs, v.RefText())
 		}
-	}
+		setValue = setValue || v.Kind == condition.SetVal && v.Fn != "size"
+	})
 	if !res.Writers && slices.Contains(refs, "$request.writers") {
 		f.add(ptr, FaultUnknownName, "%s keeps no writers", res.Name)
 	}
@@ -429,14 +435,23 @@ func checkAtom(f *faults, cat App, res model.Resource, a condition.Node, ptr str
 	if domain == nil && field != "$request.scopes" {
 		return
 	}
-	for _, v := range a.Vals {
+	code := FaultBadValue
+	if a.Op == "has" || a.Op == "lacks" || a.Op.IsSetCmp() || setValue && (a.Op == model.Eq || a.Op == model.Ne) { // a scope is a name of the app
+		code = FaultUnknownName
+	}
+	var member func(v condition.Value) // the members of a set value are of the field's domain too
+	member = func(v condition.Value) {
 		if v.Kind == condition.Literal && v.Str && !slices.Contains(domain, v.Text) {
-			code := FaultBadValue
-			if a.Op == "has" || a.Op == "lacks" { // a scope is a name of the app
-				code = FaultUnknownName
-			}
 			f.add(ptr, code, "%q is no value of %s (%s)", v.Text, field, strings.Join(domain, ", "))
 		}
+		if v.Kind == condition.SetVal && v.Fn != "size" {
+			for _, m := range v.Args {
+				member(m)
+			}
+		}
+	}
+	for _, v := range a.Vals {
+		member(v)
 	}
 }
 

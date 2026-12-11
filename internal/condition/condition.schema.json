@@ -1,7 +1,13 @@
 {
   "z0_condition": {
-    "description": "A condition: {\"all\": [...]}, {\"any\": [...]}, or an atom {\"field\": name, <one operator>: value}. The operators are eq, ne (a value or null), lt, lte, gt, gte, has, lacks (a value) and in, not_in (a list of 1 to 200 values, or {\"ref\": \"$input.x\"}). There is no not: say what is allowed. docs/policy.md has the whole grammar.",
+    "description": "A condition: {\"all\": [...]}, {\"any\": [...]}, {\"not\": condition} (three-valued: not NULL is NULL), or an atom {\"field\": name, <one operator>: value}. The operators are eq, ne (a value or null; of two sets, equality as sets), lt, lte, gt, gte, has, lacks (a value), intersects, subset, superset (a set) and in, not_in (a list of 1 to 200 values, {\"ref\": \"$input.x\"}, or a set value). docs/policy.md has the whole grammar.",
     "oneOf": [
+      {
+        "type": "object",
+        "required": ["not"],
+        "additionalProperties": false,
+        "properties": {"not": {"$ref": "#/components/schemas/z0_condition"}}
+      },
       {
         "type": "object",
         "required": ["all"],
@@ -28,8 +34,11 @@
           "gte": {"$ref": "#/components/schemas/z0_value"},
           "has": {"$ref": "#/components/schemas/z0_value"},
           "lacks": {"$ref": "#/components/schemas/z0_value"},
-          "in": {"oneOf": [{"type": "array", "minItems": 1, "maxItems": 200, "items": {"$ref": "#/components/schemas/z0_value"}}, {"type": "object", "required": ["ref"], "additionalProperties": false, "properties": {"ref": {"type": "string"}}}]},
-          "not_in": {"oneOf": [{"type": "array", "minItems": 1, "maxItems": 200, "items": {"$ref": "#/components/schemas/z0_value"}}, {"type": "object", "required": ["ref"], "additionalProperties": false, "properties": {"ref": {"type": "string"}}}]}
+          "intersects": {"$ref": "#/components/schemas/z0_value"},
+          "subset": {"$ref": "#/components/schemas/z0_value"},
+          "superset": {"$ref": "#/components/schemas/z0_value"},
+          "in": {"oneOf": [{"type": "array", "minItems": 1, "maxItems": 200, "items": {"$ref": "#/components/schemas/z0_value"}}, {"type": "object", "required": ["ref"], "additionalProperties": false, "properties": {"ref": {"type": "string"}}}, {"type": "object", "minProperties": 1, "maxProperties": 1, "propertyNames": {"enum": ["set", "union", "intersection", "difference"]}}]},
+          "not_in": {"oneOf": [{"type": "array", "minItems": 1, "maxItems": 200, "items": {"$ref": "#/components/schemas/z0_value"}}, {"type": "object", "required": ["ref"], "additionalProperties": false, "properties": {"ref": {"type": "string"}}}, {"type": "object", "minProperties": 1, "maxProperties": 1, "propertyNames": {"enum": ["set", "union", "intersection", "difference"]}}]}
         },
         "oneOf": [
           {"required": ["eq"]},
@@ -40,6 +49,9 @@
           {"required": ["gte"]},
           {"required": ["has"]},
           {"required": ["lacks"]},
+          {"required": ["intersects"]},
+          {"required": ["subset"]},
+          {"required": ["superset"]},
           {"required": ["in"]},
           {"required": ["not_in"]}
         ]
@@ -47,14 +59,17 @@
     ]
   },
   "z0_value": {
-    "description": "A value of a condition: a string, a number, a boolean, {\"ref\": \"$slot.field\"} (or $steps.id.field), {\"now\": \"-72h\"} (a fixed duration of h, m and s, at most ten years) or an arithmetic {\"+\": [a, b]} (also -, *, /).",
+    "description": "A value of a condition: a string, a number, a boolean, {\"ref\": \"$slot.field\"} (or $steps.id.field), {\"now\": \"-72h\"} (a fixed duration of h, m and s, at most ten years) an arithmetic {\"+\": [a, b]} (also -, *, /), or a set: {\"set\": [..]}, {\"union\": [a, b]}, {\"intersection\": [a, b]}, {\"difference\": [a, b]}, or {\"size\": a} (a number).",
     "oneOf": [
       {"type": "string"},
       {"type": "number"},
       {"type": "boolean"},
       {"type": "object", "required": ["ref"], "additionalProperties": false, "properties": {"ref": {"type": "string", "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]{0,63}(\\.[A-Za-z_][A-Za-z0-9_]{0,63}){1,2}$"}}},
       {"type": "object", "required": ["now"], "additionalProperties": false, "properties": {"now": {"type": "string", "pattern": "^[+-]?([0-9]{1,9}[hms])+$"}}},
-      {"type": "object", "minProperties": 1, "maxProperties": 1, "propertyNames": {"enum": ["+", "-", "*", "/"]}, "additionalProperties": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"oneOf": [{"type": "null"}, {"$ref": "#/components/schemas/z0_value"}]}}}
+      {"type": "object", "minProperties": 1, "maxProperties": 1, "propertyNames": {"enum": ["+", "-", "*", "/"]}, "additionalProperties": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"oneOf": [{"type": "null"}, {"$ref": "#/components/schemas/z0_value"}]}}},
+      {"type": "object", "required": ["set"], "additionalProperties": false, "properties": {"set": {"type": "array", "maxItems": 200, "items": {"$ref": "#/components/schemas/z0_value"}}}},
+      {"type": "object", "minProperties": 1, "maxProperties": 1, "propertyNames": {"enum": ["union", "intersection", "difference"]}, "additionalProperties": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"$ref": "#/components/schemas/z0_value"}}},
+      {"type": "object", "required": ["size"], "additionalProperties": false, "properties": {"size": {"$ref": "#/components/schemas/z0_value"}}}
     ]
   }
 }

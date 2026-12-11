@@ -31,10 +31,7 @@
                   "reject"
                 ]
               },
-              {
-                "field": "$actor.direct",
-                "eq": true
-              },
+              {"not": {"field": "$actor.via", "intersects": {"ref": "$actor.via"}}}, {"field": "$request.token", "in": ["session", "access", "key", "oauth"]},
               {
                 "field": "$request.kind",
                 "eq": "person"
@@ -77,10 +74,7 @@
                   "reject"
                 ]
               },
-              {
-                "field": "$actor.direct",
-                "ne": true
-              }
+              {"any": [{"field": "$actor.via", "intersects": {"ref": "$actor.via"}}, {"field": "$request.token", "not_in": ["session", "access", "key", "oauth"]}]}
             ]
           }
         },

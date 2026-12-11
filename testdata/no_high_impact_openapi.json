@@ -3364,8 +3364,20 @@
         "type": "object"
       },
       "z0_condition": {
-        "description": "A condition: {\"all\": [...]}, {\"any\": [...]}, or an atom {\"field\": name, \u003cone operator\u003e: value}. The operators are eq, ne (a value or null), lt, lte, gt, gte, has, lacks (a value) and in, not_in (a list of 1 to 200 values, or {\"ref\": \"$input.x\"}). There is no not: say what is allowed. docs/policy.md has the whole grammar.",
+        "description": "A condition: {\"all\": [...]}, {\"any\": [...]}, {\"not\": condition} (three-valued: not NULL is NULL), or an atom {\"field\": name, \u003cone operator\u003e: value}. The operators are eq, ne (a value or null; of two sets, equality as sets), lt, lte, gt, gte, has, lacks (a value), intersects, subset, superset (a set) and in, not_in (a list of 1 to 200 values, {\"ref\": \"$input.x\"}, or a set value). docs/policy.md has the whole grammar.",
         "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "not": {
+                "$ref": "#/components/schemas/z0_condition"
+              }
+            },
+            "required": [
+              "not"
+            ],
+            "type": "object"
+          },
           {
             "additionalProperties": false,
             "properties": {
@@ -3443,6 +3455,21 @@
               },
               {
                 "required": [
+                  "intersects"
+                ]
+              },
+              {
+                "required": [
+                  "subset"
+                ]
+              },
+              {
+                "required": [
+                  "superset"
+                ]
+              },
+              {
+                "required": [
                   "in"
                 ]
               },
@@ -3498,8 +3525,24 @@
                       "ref"
                     ],
                     "type": "object"
+                  },
+                  {
+                    "maxProperties": 1,
+                    "minProperties": 1,
+                    "propertyNames": {
+                      "enum": [
+                        "set",
+                        "union",
+                        "intersection",
+                        "difference"
+                      ]
+                    },
+                    "type": "object"
                   }
                 ]
+              },
+              "intersects": {
+                "$ref": "#/components/schemas/z0_value"
               },
               "lacks": {
                 "$ref": "#/components/schemas/z0_value"
@@ -3541,8 +3584,27 @@
                       "ref"
                     ],
                     "type": "object"
+                  },
+                  {
+                    "maxProperties": 1,
+                    "minProperties": 1,
+                    "propertyNames": {
+                      "enum": [
+                        "set",
+                        "union",
+                        "intersection",
+                        "difference"
+                      ]
+                    },
+                    "type": "object"
                   }
                 ]
+              },
+              "subset": {
+                "$ref": "#/components/schemas/z0_value"
+              },
+              "superset": {
+                "$ref": "#/components/schemas/z0_value"
               }
             },
             "required": [
@@ -4463,7 +4525,7 @@
         "description": "The value of an input: null, a value of a condition, an aggregate {\"count\": {resource, where}} (or sum, min, max, mean, median of a field), a list {\"values\": {resource, field, where}} or {\"path\": {resource, edge, key, down, from}}."
       },
       "z0_value": {
-        "description": "A value of a condition: a string, a number, a boolean, {\"ref\": \"$slot.field\"} (or $steps.id.field), {\"now\": \"-72h\"} (a fixed duration of h, m and s, at most ten years) or an arithmetic {\"+\": [a, b]} (also -, *, /).",
+        "description": "A value of a condition: a string, a number, a boolean, {\"ref\": \"$slot.field\"} (or $steps.id.field), {\"now\": \"-72h\"} (a fixed duration of h, m and s, at most ten years) an arithmetic {\"+\": [a, b]} (also -, *, /), or a set: {\"set\": [..]}, {\"union\": [a, b]}, {\"intersection\": [a, b]}, {\"difference\": [a, b]}, or {\"size\": a} (a number).",
         "oneOf": [
           {
             "type": "string"
@@ -4526,6 +4588,54 @@
                 "/"
               ]
             },
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "set": {
+                "items": {
+                  "$ref": "#/components/schemas/z0_value"
+                },
+                "maxItems": 200,
+                "type": "array"
+              }
+            },
+            "required": [
+              "set"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/z0_value"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "maxProperties": 1,
+            "minProperties": 1,
+            "propertyNames": {
+              "enum": [
+                "union",
+                "intersection",
+                "difference"
+              ]
+            },
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "size": {
+                "$ref": "#/components/schemas/z0_value"
+              }
+            },
+            "required": [
+              "size"
+            ],
             "type": "object"
           }
         ]

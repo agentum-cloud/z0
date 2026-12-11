@@ -51,7 +51,7 @@ func (k *keyRules) tables() (user, key string) {
 	case k.allowMint.Load():
 		keys = append(keys, row("any-mint", "allow", create), row("any-activate", "allow", activate))
 	default:
-		keys = append(keys, row("no-person-key", "deny", create, `{"field":"kind","eq":"person"}`), row("no-via", "deny", create, `{"field":"$actor.direct","eq":false}`),
+		keys = append(keys, row("no-person-key", "deny", create, `{"field":"kind","eq":"person"}`), row("no-via", "deny", create, `{"any":[{"field":"$actor.via","intersects":{"ref":"$actor.via"}},{"field":"$request.token","not_in":["session","access","key","oauth"]}]}`),
 			row("login-mints", "allow", create, `{"field":"$request.kind","eq":"person"}`, `{"field":"$request.token","eq":"access"}`),
 			row("login-activates", "allow", activate, `{"field":"$request.kind","eq":"person"}`, `{"field":"$request.token","eq":"access"}`))
 		if k.denyAll.Load() {

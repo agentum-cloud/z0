@@ -199,18 +199,27 @@ func (w *walker) recordOuter(slot string) bool {
 
 // open says the atom reads a computed value, so it is judged as an expression.
 func (w *walker) open(n Node) bool {
+	if n.Op.IsSetCmp() {
+		return true
+	}
 	if rest, ok := strings.CutPrefix(n.Field, "$"); ok {
 		if slot, _, _ := strings.Cut(rest, "."); w.isInput(slot) || w.recordOuter(slot) {
 			return true
 		}
 	}
 	return slices.ContainsFunc(n.Vals, func(v Value) bool {
-		return v.List || v.Kind == Arith || v.Kind == Call || v.Kind == Aggregate || v.Kind == Values || v.Kind == Path || v.Kind == Ref && (w.isInput(v.Slot) || w.recordOuter(v.Slot))
+		return v.List || v.Kind == Arith || v.Kind == Call || v.Kind == SetVal || v.Kind == Aggregate || v.Kind == Values || v.Kind == Path || v.Kind == Ref && (w.isInput(v.Slot) || w.recordOuter(v.Slot))
 	})
 }
 
 // exprAtom is atom where a side is computed. A comparison of closed sides folds to TRUE, FALSE or NULL.
 func (w *walker) exprAtom(n Node, ctx string) model.Cond {
+	if n.Op.IsSetCmp() {
+		return w.setAtom(n, ctx)
+	}
+	if isList(n.Op) && len(n.Vals) == 1 && n.Vals[0].Kind == SetVal && n.Vals[0].List {
+		return w.setIn(n, ctx)
+	}
 	var fld Field
 	var left *model.Expr // nil tests the column n.Field
 	var members []any    // of a set on the left ($request.writers)
@@ -319,14 +328,14 @@ func (w *walker) exprAtom(n Node, ctx string) model.Cond {
 // compare is the condition left op vals (left nil: the column), folded when nothing of a record is needed.
 func compare(column string, left *model.Expr, op model.Cmp, vals []*model.Expr) model.Cond {
 	args := make([]any, len(vals))
-	closed, t := left != nil && left.Closed(), model.String
+	closed, t := left != nil && settled(left), model.String
 	for _, e := range append([]*model.Expr{left}, vals...) {
 		if e != nil && e.Op == model.ExprLit && e.Value != nil {
 			t = e.Type
 		}
 	}
 	for i, v := range vals {
-		args[i], closed = v, closed && v.Closed()
+		args[i], closed = v, closed && settled(v)
 	}
 	one := !isList(op) && len(vals) == 1
 	if closed {
@@ -421,6 +430,8 @@ func (w *walker) computed(v Value, want Field) (operand, bool) {
 		return w.call(v)
 	case Aggregate:
 		return w.aggregate(v)
+	case SetVal:
+		return w.sizeOf(v)
 	case Ref:
 		return w.exprRef(v, want)
 	case Now:

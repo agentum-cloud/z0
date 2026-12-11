@@ -76,3 +76,28 @@ func TestUnlessRefusesAnUnlessOnTheDenySideAndCountsBothSides(t *testing.T) {
 		}
 	}
 }
+
+// An Unless is two-valued, so no Not may wrap one (Compile.lean: the scope Rule has no NOT; the lead's ruling on 18.20 phase 2): the scope
+// refuses it at any depth, and a Not beside, inside or under the two sides of an Unless is read as before.
+func TestNotNeverWrapsAnUnless(t *testing.T) {
+	d := treeApp()
+	a, me := CondEq("team", "a"), CondEq("created_by", "me")
+	for name, c := range map[string]struct {
+		cond  Cond
+		fails string
+	}{
+		"a Not over an Unless":              {CondNot(CondUnless(a, me)), "Not over an Unless"},
+		"a Not over an All of an Unless":    {CondNot(CondAll(a, CondUnless(a, me))), "Not over an Unless"},
+		"a Not deep in a tree":              {CondAny(a, CondAll(CondNot(CondAny(CondUnless(a, me))))), "Not over an Unless"},
+		"a Not over a Not over an Unless":   {CondNot(CondNot(CondUnless(a, me))), "Not over an Unless"},
+		"a Not beside an Unless":            {CondAll(CondNot(a), CondUnless(a, me)), ""},
+		"a Not on each side of an Unless":   {CondUnless(CondNot(a), CondNot(me)), ""},
+		"an Unless over a Not of a Not":     {CondUnless(CondNot(CondNot(a)), CondAny(CondNot(me))), ""},
+		"an Unless inside an Any, a Not in": {CondAny(CondUnless(CondNot(a), me)), ""},
+	} {
+		_, err := d.Scope([]Cond{c.cond})
+		if c.fails == "" && err != nil || c.fails != "" && (err == nil || !strings.Contains(err.Error(), c.fails)) {
+			t.Errorf("%s: %v, want %q", name, err, c.fails)
+		}
+	}
+}

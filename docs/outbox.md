@@ -120,7 +120,7 @@ handler that creates keeps its own record of the key.
   that reads it stays closed to the handler too. An `Idempotency-Key` of such a write is kept apart from every client's (whatever text a client's actor is: one that starts with the separator `\x1f` is escaped,
   not refused), and its outbox row carries `InternalBy`. Whatever holds the `api` can write such a resource, so a handler never passes its `api` to code a client influences.
 - **Acting for someone.** `z0.WithAuthority(ctx, a)` sets the authority of a write through `api`: `z0.AsHandlerFor(h, p)` is the handler's name with `p`'s actor, kind, scopes and token (the request's own principal,
-  `z0.PrincipalFrom`, never one the handler builds), `z0.As(p)` is `p` alone with no name. Both drop `p`'s `token_kind`, `auth_time` and `amr` (only a verifier sets them), so a write made with either is never `$actor.direct`
+  `z0.PrincipalFrom`, never one the handler builds), `z0.As(p)` is `p` alone with no name. Both drop `p`'s `token_kind`, `auth_time` and `amr` (only a verifier sets them), so a write made with either never passes the direct row of [policy.md](policy.md#the-direct-row)
   and has no `$request.amr` or `$request.auth_age`; a replayed principal confirms nothing. The effect of a step that acts for someone (a flow's `call`) is sent as the run (token `run`): it has no name and the table judges
   it as that principal alone. `WithPrincipal` and `WithoutInternal` are gone.
 - **The plain write-back.** No request is z0 itself. A write-back through `api` with no `WithAuthority` is the handler's own, as `z0.AsHandler` is: no actor, the kind `z0.KindUnknown` (never a service), no

@@ -50,8 +50,8 @@ func folioSpy(_ context.Context, req Request) {
 // folioRows is the strict rule of docs/policy.md: an approval by one of the writers is refused, an agent's write counting as its person's
 // (the actor and the agent behind them are each asked of the set of writers); the rest is allowed.
 const folioRows = `[{"key":"four-eyes","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"$new.status","eq":"approved"},` +
-	`{"field":"$old.status","ne":"approved"},{"any":[{"field":"$request.writers","has":{"ref":"$actor.writer"}},` +
-	`{"field":"$request.writers","has":{"ref":"$actor.writer_via"}}]}]},"then":{"effect":"deny"}},` + allowRow + `]`
+	`{"field":"$old.status","ne":"approved"},{"field":"$request.writers","intersects":{"set":[{"ref":"$actor.id"},{"ref":"$actor.via"}]}}` +
+	`]},"then":{"effect":"deny"}},` + allowRow + `]`
 
 // Draft is a whole that keeps no writers; DraftLine is a part of it.
 type Draft struct{ Schema }

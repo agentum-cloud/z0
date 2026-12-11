@@ -79,9 +79,10 @@ What is specific to a provider is one function, `WithClaims(func(claims map[stri
 `Principal` made above and returns the one to use; an error refuses the token. `Example` in `example_test.go` builds the scopes from
 Keycloak's `realm_access.roles`.
 
-**`$actor.direct`.** A row on `$actor.direct` (a high-impact setting confirmed by the person who is logged in, a consent a person gives for themselves) is true only
-when the principal's `token_kind` is a login kind (`session`, `access`, `key`, `oauth`) and no agent or flow acts for them. The verifier strips every issuer's
-`token_kind` (above) and sets none, so with no more than this a person who logs in through an outside provider is never direct and such a row never matches
+**The direct row.** The documented direct row of core's `docs/policy.md` (`not ($actor.via intersects $actor.via)` and `$request.token in [session, access, key, oauth]`;
+a high-impact setting confirmed by the person who is logged in, a consent a person gives for themselves) is true only
+when the principal's `token_kind` is a login kind and no agent or flow acts for them. The verifier strips every issuer's
+`token_kind` (above) and sets none, so with no more than this a person who logs in through an outside provider never passes it and such a row never matches
 (it fails closed). To use one, have `WithClaims` set `p.Claims["token_kind"] = "access"` for the token of a person's own login (and not for the token of a
 client acting for them, which the provider tells by its own claims, for example `azp` or `client_id`).
 

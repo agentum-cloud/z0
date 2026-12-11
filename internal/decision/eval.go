@@ -63,14 +63,14 @@ func unixOf(v any) time.Time {
 }
 
 // Facts are what a row may test of a request, read once: the action (the move, else the operation), the kind (never NULL: "" is unknown) and
-// the actor id ("" is NULL), whether there is an actor, the ids of the requester and of every writer of the record (the actor and the agent
+// the actor id ("" is NULL), whether there is an actor, the ids of every writer of the record (the actor and the agent
 // behind each), the chain of agents behind the actor, the kind and the scopes of the token, how and when its login was proven, and the fields a patch changes.
 type Facts struct {
 	action, kind, actor string
 	anonymous, present  bool
 	handler             string // the handler whose api made it: Request.Handler, "" for none
 	at                  time.Time
-	ids, writers        []string
+	writers             []string
 	via                 []string // the chain of a present actor: known, empty when direct; NULL (unknown) when there is no actor
 	token               string   // "" is NULL: no token, or a kind outside TokenKinds
 	scopes              []string // known when held
@@ -89,11 +89,6 @@ func FactsOf(res model.Resource, req model.Request, cr Credential) Facts {
 	}
 	if cr.Held && slices.Contains(TokenKinds, cr.Kind) {
 		f.token = cr.Kind
-	}
-	for _, id := range append([]string{req.Actor}, model.ViaIDs(req.Via)...) {
-		if id != "" {
-			f.ids = append(f.ids, id)
-		}
 	}
 	for _, a := range req.Writers {
 		for _, id := range append([]string{a.Actor}, model.ViaIDs(a.Via)...) { // a run's Via is a chain: every id of it wrote
@@ -116,8 +111,7 @@ func FactsOf(res model.Resource, req model.Request, cr Credential) Facts {
 func isSystem(name string) bool { return model.IsSystem(name) && name != model.WritersField }
 
 // env is what the binder reads of the request: the fields of the record asked, and the slots actor and request. A key that is absent is
-// NULL. $old and $new are the record before and after the write; $actor.writer and
-// $actor.writer_via are the actor and the agent behind them, as $request.writers is asked for each.
+// NULL. $old and $new are the record before and after the write.
 func (f Facts) env(res model.Resource) condition.Env {
 	actor := map[string]any{"present": f.present}
 	request := map[string]any{"action": f.action, "kind": f.kind, "anonymous": f.anonymous, "handler": f.handler} // the handler is "" for a request through none, as the kind is "unknown": a value, so a deny row on one handler leaves a person alone
@@ -130,11 +124,8 @@ func (f Facts) env(res model.Resource) condition.Env {
 		}
 	}
 	set(actor, "id", f.actor)
-	if f.present { // the chain of a present actor is known; direct is an allow list: an empty chain AND the token of a person's login (a run, the trigger's pre-read and a request with no kind have an empty chain too and are not direct)
-		actor["direct"], actor["via"] = len(f.via) == 0 && slices.Contains(loginKinds, f.token), f.via
-	}
-	if len(f.ids) > 0 { // the requester and the agent behind them
-		actor["writer"], actor["writer_via"] = f.ids[0], f.ids[len(f.ids)-1]
+	if f.present { // the chain of a present actor is known (empty when direct)
+		actor["via"] = f.via
 	}
 	set(request, "token", f.token)
 	if f.held {
@@ -160,8 +151,7 @@ func (f Facts) env(res model.Resource) condition.Env {
 		condition.Subject: {Fields: FieldsOf(res)},
 		"old":             {Fields: FieldsOf(res), Rec: f.old},
 		"new":             {Fields: FieldsOf(res), Rec: f.new},
-		"actor": {Rec: actor, Fields: []condition.Field{field("id", "string"), field("present", "bool"), field("direct", "bool"), field("via", "[]string"),
-			field("writer", "string"), field("writer_via", "string")}},
+		"actor":           {Rec: actor, Fields: []condition.Field{field("id", "string"), field("present", "bool"), field("via", "[]string")}},
 		"request": {Rec: request, Fields: []condition.Field{field("action", "string"), field("kind", "string"), field("anonymous", "bool"),
 			field("handler", "string"), field(handlerRef, "string"), field("token", "string"), field("at", "time"), field("scopes", "[]string"),
 			field("writers", "[]string"), field("amr", "[]string"), field("auth_age", "int")}},

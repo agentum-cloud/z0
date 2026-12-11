@@ -314,8 +314,8 @@ func TestRecordsADirectActorIsOneWhoseChainIsEmpty(t *testing.T) {
 		}
 		return d.Allowed && d.All // no record cell: the answer is all or nothing
 	}
-	direct := build("allow", `{"field":"$actor.direct","eq":true}`)
-	indirect := build("allow", `{"field":"$actor.direct","eq":false}`)
+	direct := build("allow", `{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]}`)
+	indirect := build("allow", `{"any":[{"field":"$actor.via","intersects":{"ref":"$actor.via"}},{"field":"$request.token","not_in":["session","access","key","oauth"]}]}`)
 	for _, tc := range []struct {
 		name         string
 		req          z0.Request
@@ -333,7 +333,7 @@ func TestRecordsADirectActorIsOneWhoseChainIsEmpty(t *testing.T) {
 		}
 	}
 	// a deny row on "not direct" fires on no actor too (NULL fires a deny)
-	deny := build("deny", `{"field":"$actor.direct","eq":false}`)
+	deny := build("deny", `{"any":[{"field":"$actor.via","intersects":{"ref":"$actor.via"}},{"field":"$request.token","not_in":["session","access","key","oauth"]}]}`)
 	d, _, _ := onPlan(deny).Decide(z0.Request{Resource: "note", Op: z0.OpGet}, decision.Credential{})
 	if d.Allowed && d.All {
 		t.Error("a deny row on direct eq false lets the request with no actor through")
@@ -362,24 +362,24 @@ func TestRecordsARunIsNeverDirect(t *testing.T) {
 	}
 	run := decision.CredentialOf(nil, map[string]any{"token_kind": "run"})
 	login := decision.CredentialOf(nil, map[string]any{"token_kind": "access"})
-	if decide("allow", `{"field":"$actor.direct","eq":true}`, run) {
+	if decide("allow", `{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]}`, run) {
 		t.Error("a row that demands a direct login admits a run with an empty chain")
 	}
-	if !decide("allow", `{"field":"$actor.direct","eq":true}`, login) {
+	if !decide("allow", `{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]}`, login) {
 		t.Error("a direct login is no longer direct")
 	}
-	if decide("deny", `{"field":"$actor.direct","eq":false}`, run) {
+	if decide("deny", `{"any":[{"field":"$actor.via","intersects":{"ref":"$actor.via"}},{"field":"$request.token","not_in":["session","access","key","oauth"]}]}`, run) {
 		t.Error("a deny row on not-direct lets a run through")
 	}
-	if !decide("deny", `{"field":"$actor.direct","eq":false}`, login) {
+	if !decide("deny", `{"any":[{"field":"$actor.via","intersects":{"ref":"$actor.via"}},{"field":"$request.token","not_in":["session","access","key","oauth"]}]}`, login) {
 		t.Error("a deny row on not-direct fires on a direct login")
 	}
 }
 
-// Direct is an allow list: only a token kind that a person's login makes (session, access, key, oauth), with an empty chain, is direct. A run's call,
+// The documented direct row (docs/policy.md): only a token kind that a person's login makes (session, access, key, oauth), with an empty chain, is direct. A run's call,
 // the trigger's pre-read of the record (a principal with claims but no token_kind), a request with no token at all, a kind outside TokenKinds and
 // the engine-side kind delegation are never direct, whatever the chain; a deny row on not-direct fires on each, an allow row on direct never matches.
-func TestRecordsOnlyALoginKindIsDirect(t *testing.T) {
+func TestTheDocumentedDirectRow(t *testing.T) {
 	cat, err := appOf([]z0.Interface{Note{}, Seat{}})
 	if err != nil {
 		t.Fatal(err)
@@ -413,11 +413,31 @@ func TestRecordsOnlyALoginKindIsDirect(t *testing.T) {
 		"a session":               {kind("session"), true},
 		"an OAuth login":          {kind("oauth"), true},
 	} {
-		if got := decide("allow", `{"field":"$actor.direct","eq":true}`, c.cr); got != c.direct {
+		if got := decide("allow", `{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]}`, c.cr); got != c.direct {
 			t.Errorf("%s: a row that demands a direct login admits it: %v, want %v", name, got, c.direct)
 		}
-		if got := decide("deny", `{"field":"$actor.direct","eq":false}`, c.cr); got != c.direct {
+		if got := decide("deny", `{"any":[{"field":"$actor.via","intersects":{"ref":"$actor.via"}},{"field":"$request.token","not_in":["session","access","key","oauth"]}]}`, c.cr); got != c.direct {
 			t.Errorf("%s: a deny row on not-direct lets it through: %v, want %v", name, got, c.direct)
+		}
+	}
+	// any chain, whatever the login kind, is refused by the allow row and fires the deny row
+	for _, via := range []string{"bot", "bot\x1ebot2"} {
+		for effect, when := range map[string]string{
+			"allow": `{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]}`,
+			"deny":  `{"any":[{"field":"$actor.via","intersects":{"ref":"$actor.via"}},{"field":"$request.token","not_in":["session","access","key","oauth"]}]}`,
+		} {
+			rows := []string{RowJSON("r", effect, when)}
+			if effect == "deny" {
+				rows = append(rows, RowJSON("all", "allow", `{"field":"$request.action","eq":"get"}`))
+			}
+			c := decision.PlanOf(cat, "note", []byte(TableJSON("", rows...)))
+			d, _, err := onPlan(c).Decide(z0.Request{Resource: "note", Op: z0.OpGet, Actor: "mona", Via: via, Kind: z0.KindPerson}, kind("access"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if d.Allowed && d.All {
+				t.Errorf("a login through the chain %q passes the %s row of the documented direct row", via, effect)
+			}
 		}
 	}
 }
@@ -430,8 +450,8 @@ func TestRecordsOnlyALoginKindIsDirectOverHTTP(t *testing.T) {
 			w := newRecWorld(t)
 			get := `{"field":"$request.action","in":["get","list"]}`
 			for name, rows := range map[string][]string{
-				"allow": {RowJSON("see", "allow", get+`,{"field":"$actor.direct","eq":true}`)},
-				"deny":  {RowJSON("see", "allow", get), RowJSON("indirect", "deny", `{"field":"$actor.direct","eq":false}`)},
+				"allow": {RowJSON("see", "allow", get+`,{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]}`)},
+				"deny":  {RowJSON("see", "allow", get), RowJSON("indirect", "deny", `{"any":[{"field":"$actor.via","intersects":{"ref":"$actor.via"}},{"field":"$request.token","not_in":["session","access","key","oauth"]}]}`)},
 			} {
 				w.rows("note", rows...)
 				for tok, want := range map[string]int{"mona": 200, "keymona": 200, "viabot": 403, "nokind": 403, "triggermona": 403, "runmona": 403} {

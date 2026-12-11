@@ -499,7 +499,7 @@ The contract:
   - *What it sees.* The queue runs after the write is stored, so an inner write sees the record of the hook (a `Ref` to it resolves) and a row reads it.
     The answer of the client's write is the record read again after the queue ran: a `Part` line that bumped the invoice is in its
     `version` and `ETag`, equal to a `GET` right after.
-  - *In code.* A module's own code (a cookie page, a CLI, a job) writes the same way with `z0.Do(ctx, z0.As(p), func(tx z0.Tx) error { ... })` (`As` drops `p`'s `token_kind`, `auth_time` and `amr`, so the write is never `$actor.direct`: only a verifier sets them)
+  - *In code.* A module's own code (a cookie page, a CLI, a job) writes the same way with `z0.Do(ctx, z0.As(p), func(tx z0.Tx) error { ... })` (`As` drops `p`'s `token_kind`, `auth_time` and `amr`, so the write never passes the direct row of [policy.md](policy.md#the-direct-row): only a verifier sets them)
     (Experimental, PostgreSQL only): `tx.Create`, `Update`, `Patch`, `Delete`, `Restore` and `Action` run at once through the same code, as
     `p`, in one SERIALIZABLE transaction that also holds the module's own SQL (`tx.SQL()`), with these caps; see
     [outbox.md](outbox.md#a-modules-own-writes-zdo).

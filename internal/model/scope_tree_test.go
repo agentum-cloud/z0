@@ -116,6 +116,10 @@ func TestScopeOfATreeIsBoundedInDepthSizeAndAggregates(t *testing.T) {
 	}{
 		"depth at the bound":          {[]Cond{nest(MaxScopeDepth)}, ""},
 		"depth over the bound":        {[]Cond{nest(MaxScopeDepth + 1)}, "deeper"},
+		"a Not is a level":            {[]Cond{CondNot(CondNot(CondNot(CondNot(CondEq("team", "a")))))}, ""},
+		"a Not over the bound":        {[]Cond{CondNot(CondNot(CondNot(CondNot(CondNot(CondEq("team", "a"))))))}, "deeper"},
+		"a Not inside a tree is read": {[]Cond{CondAny(CondNot(CondEq("nope", 1)))}, "not a field"},
+		"a Not is a node":             {[]Cond{CondAny(append(many(MaxScopeNodes-2), CondNot(CondEq("team", "a")))...)}, "more than"},
 		"a flat AND is not counted":   {many(100), ""}, // as before nodes existed (a Promised behaviour)
 		"nodes at the bound":          {[]Cond{CondAny(many(MaxScopeNodes - 1)...)}, ""},
 		"nodes over the bound":        {[]Cond{CondAny(many(MaxScopeNodes)...)}, "more than"}, // the Any is one more
@@ -202,6 +206,52 @@ func TestATreeIsEvaluatedInGo(t *testing.T) {
 	}
 }
 
+// A Not is Kleene's NOT in Go (Lean Cond3 neg_sound): TRUE and FALSE swap and a NULL stays NULL, so a Not of a comparison with a NULL
+// field keeps no record, and a Not of a constant folds.
+func TestANotIsKleeneInGo(t *testing.T) {
+	yes, no := Where{Field: "team", Type: String, Cmp: Eq, Value: "a"}, Where{Field: "team", Type: String, Cmp: Eq, Value: "b"}
+	not := func(w Where) Where { return Where{Cmp: Not, Sub: []Where{w}} }
+	for name, c := range map[string]struct {
+		w    Where
+		rec  Record
+		want Tri
+	}{
+		"not true":                            {not(yes), Record{"team": "a"}, TriFalse},
+		"not false":                           {not(no), Record{"team": "a"}, TriTrue},
+		"not null":                            {not(yes), Record{}, TriUnknown},
+		"not not null":                        {not(not(yes)), Record{}, TriUnknown},
+		"not of a null any":                   {not(Where{Cmp: Any, Sub: []Where{yes, no}}), Record{}, TriUnknown},
+		"not of an empty any":                 {not(Where{Cmp: Any}), Record{}, TriTrue},
+		"not of an empty all":                 {not(Where{Cmp: All}), Record{}, TriFalse},
+		"an Unless keeps a false Not":         {Where{Cmp: Unless, Sub: []Where{{Cmp: All}, not(yes)}}, Record{"team": "a"}, TriTrue},
+		"an Unless denies a true Not":         {Where{Cmp: Unless, Sub: []Where{{Cmp: All}, not(yes)}}, Record{"team": "b"}, TriFalse},
+		"an Unless denies a NULL under a Not": {Where{Cmp: Unless, Sub: []Where{{Cmp: All}, not(yes)}}, Record{}, TriFalse},
+	} {
+		if got, err := Eval(nil, c.w, c.rec); err != nil || got != c.want {
+			t.Errorf("%s: %v %v, want %v", name, got, err, c.want)
+		}
+	}
+	if _, err := Eval(nil, Where{Cmp: Not}, Record{}); err == nil {
+		t.Error("a Not of nothing was judged")
+	}
+	for name, c := range map[string]struct {
+		c    Cond
+		want Tri
+	}{
+		"true":  {CondNot(CondAny()), TriTrue},
+		"false": {CondNot(CondAll()), TriFalse},
+		"null":  {CondNot(CondTri(TriUnknown)), TriUnknown},
+	} {
+		if got, ok := ConstOf(c.c); !ok || got != c.want {
+			t.Errorf("CondNot of a constant, %s: %v %v, want the constant %v", name, got, ok, c.want)
+		}
+	}
+	fs, err := treeApp().Scope([]Cond{CondNot(CondEq("team", "a"))})
+	if err != nil || len(fs) != 1 || fs[0].Cmp != Not || len(fs[0].Sub) != 1 || fs[0].Sub[0].Cmp != Eq {
+		t.Errorf("the scope of a Not: %+v (%v)", fs, err)
+	}
+}
+
 func TestADigestSeesTheTree(t *testing.T) {
 	leaf := Where{Field: "team", Type: String, Cmp: Eq, Value: "a"}
 	sum := sha256.Sum256([]byte(`[{"field":"team","type":"string","op":"eq","value":"a"}]`)) // what a leaf made before nodes existed
@@ -213,6 +263,7 @@ func TestADigestSeesTheTree(t *testing.T) {
 		"leaf":        {leaf},
 		"any":         {{Cmp: Any, Sub: []Where{leaf}}},
 		"all":         {{Cmp: All, Sub: []Where{leaf}}},
+		"not":         {{Cmp: Not, Sub: []Where{leaf}}},
 		"any of none": {{Cmp: Any}},
 		"all of none": {{Cmp: All}},
 		"count":       {aggWhere("share", leaf)},

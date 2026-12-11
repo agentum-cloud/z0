@@ -15,7 +15,7 @@ import (
 // Record form (a string, a json.Number or a bool). It is TRUE, FALSE or NULL, as in SQL, and a list keeps what is TRUE: a comparison
 // with a NULL on either side is NULL. A value of an in list may be nil, SQL's NULL.
 //
-// A Where of Cmp Any, All or Unless is a node of a scope's tree, not a comparison: Sub holds its conditions (Any: at least one
+// A Where of Cmp Any, All, Not or Unless is a node of a scope's tree, not a comparison: Sub holds its conditions (Any: at least one
 // holds, none is false; All: every one holds, none is true; Unless: two, the allow side and the deny side, and a record is kept when
 // the first holds and the second is definitely false, a NULL on the deny side denying). A Store reads them from the table of Cmps for a comparison
 // and from this doc for a node; a client's filter is never a node. The tree is bounded (see MaxScopeDepth, MaxScopeNodes).
@@ -52,6 +52,7 @@ const (
 	Any    = Cmp("any")
 	All    = Cmp("all")
 	Unless = Cmp("unless") // its two Sub are the allow side and the deny side: a record is kept when the first holds and the second is definitely false
+	Not    = Cmp("not")    // its one Sub, negated as Kleene's logic does: TRUE and FALSE swap, NULL stays NULL
 )
 
 // The comparisons only a tree has, written by a Condition. Like the nodes they are not rows of Cmps: a Store judges Ne and NotIn as the
@@ -89,7 +90,7 @@ func (c Cmp) Base() (row Cmp, neg bool) {
 // compiled once. The size is a cost bound, not derived from the 65,535 parameters of a statement: 327 nodes of a 200-value `in` plan in
 // 17 to 96 ms and cost 11 us a record (sql M5); the parameters of a whole statement are counted before it is sent (too_many_parameters).
 const (
-	MaxScopeDepth      = 4   // nested Any, All and Unless
+	MaxScopeDepth      = 4   // nested Any, All, Not and Unless
 	MaxScopeNodes      = 327 // every condition of the tree, leaves and nodes
 	MaxScopeAggregates = 16  // reads of the tree that name the record judged, or read one that does
 )

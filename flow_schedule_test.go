@@ -284,13 +284,13 @@ func TestScheduleKeepsAttempts(t *testing.T) {
 	})
 }
 
-// TestScheduleRunHasNoStarter: a run of a schedule has no starter and an empty chain: it is never direct, so a row that asks for $actor.direct
+// TestScheduleRunHasNoStarter: a run of a schedule has no starter and an empty chain: it is never direct, so a row that asks for the direct row
 // refuses its call, and a row that names the flow's id allows it.
 func TestScheduleRunHasNoStarter(t *testing.T) {
 	const create = `{"trigger":{"schedule":{"every":"1h"}},"steps":[` + mkStep + `]}`
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		for _, c := range []struct{ name, rows, want string }{
-			{"direct", `[{"key":"direct","when":{"field":"$actor.direct","eq":true},"then":{"effect":"allow"}}]`, fl.RunIncident},
+			{"direct", `[{"key":"direct","when":{"all":[{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]}]},"then":{"effect":"allow"}}]`, fl.RunIncident},
 			{"flow", "", fl.RunDone},
 		} {
 			t.Run(c.name, func(t *testing.T) {

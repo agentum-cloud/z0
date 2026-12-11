@@ -81,6 +81,9 @@ func (t *pgTx) Depth(e *model.Expr) (int, error) {
 
 // exprCond is the SQL of a comparison with an expression on either side; a nil Left tests the column Field of t, named by alias.
 func (s *Store) exprCond(t *table, alias string, root *table, f model.Where, arg func(any) string, n *laterals, inTree bool) (string, error) {
+	if f.Cmp.IsSetCmp() {
+		return s.setCmp(f, root, arg, n)
+	}
 	cannot := fmt.Errorf("postgres: cannot filter %q by %q", f.Field, f.Cmp)
 	null := f.Cmp == model.IsNull || f.Cmp == model.NotNull
 	base, neg := f.Cmp.Base()
@@ -207,6 +210,8 @@ func (s *Store) expr(e *model.Expr, root *table, arg func(any) string, n *latera
 		return "(div(" + a + " * 1e12, NULLIF(" + b + ", 0)) * 1e-12)", both(both(aok, bok), "("+b+" IS NULL OR ("+b+" = 0) IS FALSE)"), nil
 	case model.ExprFn:
 		return s.call(e, root, arg, n)
+	case model.ExprSet, model.ExprChain, model.ExprUnion, model.ExprMeet, model.ExprDiff, model.ExprSize:
+		return s.setExpr(e, root, arg, n)
 	}
 	return "", "", fmt.Errorf("postgres: cannot compute %q", e.Op)
 }

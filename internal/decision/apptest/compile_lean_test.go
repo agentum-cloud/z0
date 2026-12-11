@@ -271,7 +271,7 @@ func lDraw(rng *rand.Rand, col string) lCell {
 	}
 	switch col {
 	case "writers":
-		c.op, c.json = "incl", `{"any":[{"field":"$request.writers","has":{"ref":"$actor.writer"}},{"field":"$request.writers","has":{"ref":"$actor.writer_via"}}]}`
+		c.op, c.json = "incl", `{"field":"$request.writers","intersects":{"set":[{"ref":"$actor.id"},{"ref":"$actor.via"}]}}`
 	case "action":
 		acts := slices.Clone(lActs)
 		switch rng.IntN(5) {

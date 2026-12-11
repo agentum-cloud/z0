@@ -106,7 +106,7 @@ var errTokenGone = errors.New("identity: the caller's token has ended")
 // withdrawIf ends the grants of a person, found by their client (clientID) or by the id (grantID: the connected applications), with every token
 // hanging on them, in ONE transaction (a redemption or a refresh racing it conflicts and runs again), by the handler for the person who
 // (z0.AsHandlerFor): their kind and scopes are what the rows of oauth_grant are asked with, together with the mark of the handler identity. The login
-// claims are not: a code-set principal is never $actor.direct, so the row that admits the person's own delete is the one on that mark (own-grants-end's
+// claims are not: a code-set principal is never a login (no $request.token), so the row that admits the person's own delete is the one on that mark (own-grants-end's
 // sibling, `handler eq identity`, the actor's own grant); the callers took the person from a verified login (appCaller, the browser session). found is false for a grant that is another person's, unknown or
 // already ended, and for a call that names neither key (it would end them all: no caller means that). A gate runs first in the same transaction
 // (the connected applications check there that the caller's token is still live, so a logout that commits before this one stops it): a gate that

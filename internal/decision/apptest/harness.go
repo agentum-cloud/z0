@@ -168,8 +168,39 @@ func VisitorRowJSON(key, effect, when string, extra ...string) string {
 // marked says it carries `"anonymous": true`.
 type RandomRow struct {
 	effect, when string
+	cells        []string // the conjuncts of when
 	extra        []string
 	marked       bool
+}
+
+// RenderDeMorgan is Render with the all[c1, c2, ...] of every row written as not any[not all[c1], not all[c2], ...]: Kleene's De Morgan
+// (Lean Cond3 not_all_is_any_not), so the two tables answer alike on every request, NULLs included, and one tree is not the other's text.
+func RenderDeMorgan(rows []RandomRow) string {
+	var rs []string
+	for j, r := range rows {
+		when := ""
+		if len(r.cells) > 0 {
+			var nots []string
+			for _, c := range r.cells {
+				if json.Valid([]byte(c)) { // one atom; the amount cell may be two (a range), which an all holds
+					nots = append(nots, `{"not":`+c+`}`)
+				} else {
+					nots = append(nots, `{"not":{"all":[`+c+`]}}`)
+				}
+			}
+			when = `"when":{"not":{"any":[` + strings.Join(nots, ",") + `]}},`
+		}
+		e := ""
+		for _, x := range r.extra {
+			e += "," + x
+		}
+		anon := ""
+		if r.marked {
+			anon = `"anonymous":true,` // an allow row that admits a visitor, as Render writes it
+		}
+		rs = append(rs, fmt.Sprintf(`{"key":"r%d",%s%s"then":{"effect":%q%s}}`, j, anon, when, r.effect, e))
+	}
+	return TableJSON("", rs...)
 }
 
 func Render(rows []RandomRow) string {
@@ -225,7 +256,7 @@ func cell(rng *rand.Rand, col string) string {
 	case "actor":
 		return fmt.Sprintf(`{"field":"$actor.id","eq":%s}`, quote(rng, "ann", "bob", "cat", "bot"))
 	case "writers":
-		return `{"any":[{"field":"$request.writers","has":{"ref":"$actor.writer"}},{"field":"$request.writers","has":{"ref":"$actor.writer_via"}}]}`
+		return `{"field":"$request.writers","intersects":{"set":[{"ref":"$actor.id"},{"ref":"$actor.via"}]}}`
 	case "status":
 		vals := []string{"new", "open", "closed"}
 		switch rng.IntN(4) {
@@ -293,7 +324,7 @@ func RandomTable(rng *rand.Rand) []RandomRow {
 			when = slices.DeleteFunc(when, func(w string) bool { return strings.HasPrefix(w, `{"field":"$request.action"`) })
 			when = append(when, fmt.Sprintf(`{"field":"$request.action","in":%s}`, subset(rng, 3, "patch", "delete", "submit", "update")))
 		}
-		r.when = strings.Join(when, ",")
+		r.when, r.cells = strings.Join(when, ","), when
 		switch n := rng.IntN(100); {
 		case n < 32 && r.effect == "allow":
 			r.extra = []string{fmt.Sprintf(`"fields":[%q]`, []string{"label", "stage", "amount"}[rng.IntN(3)])}

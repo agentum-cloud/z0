@@ -14,7 +14,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// scopeTreeMatchesStore is the law of a scope compiled to SQL: the records a Store lists under a tree of Any, All and Unless are
+// scopeTreeMatchesStore is the law of a scope compiled to SQL: the records a Store lists under a tree of Any, All, Not and Unless are
 // the records of a reference evaluator over the same rows, and the records model.Matches accepts in the transaction (the Go
 // evaluator of a write). A few thousand random trees run over rows with NULLs, soft-deleted rows, a Ref to another row, an empty Any (false)
 // and an empty All (true), nested to the depth a rule may use.
@@ -34,8 +34,8 @@ func scopeTreeMatchesStore(t *testing.T, s model.Store) {
 	var gen func(depth int) model.Where
 	inDeny := false // the deny side of an Unless holds no Unless
 	gen = func(depth int) model.Where {
-		k := rng.IntN(10)
-		if inDeny && k >= 9 {
+		k := rng.IntN(12)
+		if inDeny && k >= 11 {
 			k = 7
 		}
 		switch {
@@ -56,6 +56,8 @@ func scopeTreeMatchesStore(t *testing.T, s model.Store) {
 			return model.Where{Cmp: model.Any, Sub: genList(rng, depth+1, gen, 4)}
 		case k < 9:
 			return model.Where{Cmp: model.All, Sub: genList(rng, depth+1, gen, 4)}
+		case k < 11: // a Not of one tree: Kleene's NOT in SQL, with NULLs in the rows
+			return model.Where{Cmp: model.Not, Sub: []model.Where{gen(depth + 1)}}
 		default:
 			allow := model.Where{Cmp: model.All, Sub: genList(rng, depth+1, gen, 3)}
 			inDeny = true
@@ -72,37 +74,34 @@ func scopeTreeMatchesStore(t *testing.T, s model.Store) {
 			return model.Where{Cmp: model.Unless, Sub: []model.Where{allow, deny}}
 		}
 	}
-	// refDeny is the reference of a deny side in SQL's three-valued logic: 0 false, 1 unknown, 2 true
-	var refDeny func(w model.Where, rec model.Record) int
-	refDeny = func(w model.Where, rec model.Record) int {
+	// ref3 is the reference of a tree in SQL's three-valued logic: 0 false, 1 unknown, 2 true. An Unless is kept (2) when its allow side
+	// is true and its deny side definitely false, else 0.
+	var ref3 func(w model.Where, rec model.Record) int
+	ref3 = func(w model.Where, rec model.Record) int {
 		switch w.Cmp {
 		case model.Any:
 			out := 0
 			for _, x := range w.Sub {
-				out = max(out, refDeny(x, rec))
+				out = max(out, ref3(x, rec))
 			}
 			return out
 		case model.All:
 			out := 2
 			for _, x := range w.Sub {
-				out = min(out, refDeny(x, rec))
+				out = min(out, ref3(x, rec))
 			}
 			return out
+		case model.Not:
+			return 2 - ref3(w.Sub[0], rec)
+		case model.Unless:
+			if ref3(w.Sub[0], rec) == 2 && ref3(w.Sub[1], rec) == 0 {
+				return 2
+			}
+			return 0
 		}
 		return leaf3(w, rec)
 	}
-	var ref func(w model.Where, rec model.Record) bool // the reference evaluator, over the rows of all and nothing else
-	ref = func(w model.Where, rec model.Record) bool {
-		switch w.Cmp {
-		case model.Any:
-			return slices.ContainsFunc(w.Sub, func(x model.Where) bool { return ref(x, rec) })
-		case model.All:
-			return !slices.ContainsFunc(w.Sub, func(x model.Where) bool { return !ref(x, rec) })
-		case model.Unless:
-			return ref(w.Sub[0], rec) && refDeny(w.Sub[1], rec) == 0
-		}
-		return leaf3(w, rec) == 2
-	}
+	ref := func(w model.Where, rec model.Record) bool { return ref3(w, rec) == 2 } // the reference evaluator, over the rows of all and nothing else
 	for n := range 3000 {
 		fs := genList(rng, 0, gen, 3)
 		withDeleted := n%2 == 0
@@ -248,6 +247,71 @@ func scopeUnlessKeepsWhatTheDenyDoesNotDeny(t *testing.T, s model.Store) {
 			})},
 	} {
 		if got := ask(c.fs); !slices.Equal(got, c.want) {
+			t.Errorf("%s:\nthe Store lists %v\nwant            %v", name, got, c.want)
+		}
+	}
+}
+
+// scopeNotIsKleene is the directed law of Not(c) on the 30 seeded rows (Lean Cond3 neg_sound, compile_not_faithful): NOT of a NULL is NULL,
+// so a row whose field is NULL is in neither c nor Not(c), and an Unless denies it. The lists are of the rows, not of an evaluator.
+func scopeNotIsKleene(t *testing.T, s model.Store) {
+	all := seedSpecimen(t, s, rand.New(rand.NewPCG(5, 9))) // #nosec G404 -- a fixed seed: the specimen must repeat, nothing here is secret
+	apple, five := flt("v_string", model.String, model.Eq, samples[model.String][0]), flt("v_int", model.Int, model.Eq, samples[model.Int][0])
+	not := func(w model.Where) model.Where { return model.Where{Cmp: model.Not, Sub: []model.Where{w}} }
+	ask := func(fs ...model.Where) (ids []string) {
+		t.Helper()
+		err := s.View(ctx, func(tx model.Tx) error {
+			recs, err := tx.List("specimen", model.Query{Filters: fs, SortField: "created_at", SortType: model.Time, Limit: 100})
+			for _, rec := range recs {
+				ids = append(ids, rec["id"].(string))
+			}
+			return err
+		})
+		if err != nil {
+			t.Fatalf("%+v: %v", fs, err)
+		}
+		slices.Sort(ids)
+		return ids
+	}
+	count := func(keep func(r model.Record) bool) (ids []string) {
+		for _, r := range all {
+			if model.IsLive(r) && keep(r) {
+				ids = append(ids, r["id"].(string))
+			}
+		}
+		slices.Sort(ids)
+		return ids
+	}
+	is := func(r model.Record, f string, w model.Where) bool {
+		return r[f] != nil && model.Compare(w.Type, r[f], w.Value) == 0
+	}
+	isNot := func(r model.Record, f string, w model.Where) bool { return r[f] != nil && !is(r, f, w) }
+	nulls := 0
+	for _, r := range all {
+		if model.IsLive(r) && (r["v_string"] == nil || r["v_int"] == nil) {
+			nulls++
+		}
+	}
+	if nulls == 0 {
+		t.Fatal("the seed has no NULL on the fields a Not asks")
+	}
+	anyOf, allOf := model.Where{Cmp: model.Any, Sub: []model.Where{apple, five}}, model.Where{Cmp: model.All, Sub: []model.Where{apple, five}}
+	for name, c := range map[string]struct {
+		fs   []model.Where
+		want []string
+	}{
+		"not of a comparison drops a NULL row":             {[]model.Where{not(apple)}, count(func(r model.Record) bool { return isNot(r, "v_string", apple) })},
+		"not not is the comparison, a NULL stays out":      {[]model.Where{not(not(apple))}, count(func(r model.Record) bool { return is(r, "v_string", apple) })},
+		"not of an any is the all of the nots (De Morgan)": {[]model.Where{not(anyOf)}, count(func(r model.Record) bool { return isNot(r, "v_string", apple) && isNot(r, "v_int", five) })},
+		"not of an all keeps a row false on one side and NULL on the other": {[]model.Where{not(allOf)}, count(func(r model.Record) bool {
+			return isNot(r, "v_string", apple) || isNot(r, "v_int", five) // an all with one FALSE is FALSE, whatever the other
+		})},
+		"not of an empty any holds":          {[]model.Where{not(model.Where{Cmp: model.Any})}, count(func(model.Record) bool { return true })},
+		"not of an empty all holds for none": {[]model.Where{not(model.Where{Cmp: model.All})}, nil},
+		"an Unless keeps the rows where the denied Not is false": {
+			[]model.Where{{Cmp: model.Unless, Sub: []model.Where{{Cmp: model.All}, not(apple)}}}, count(func(r model.Record) bool { return is(r, "v_string", apple) })},
+	} {
+		if got := ask(c.fs...); !slices.Equal(got, c.want) {
 			t.Errorf("%s:\nthe Store lists %v\nwant            %v", name, got, c.want)
 		}
 	}

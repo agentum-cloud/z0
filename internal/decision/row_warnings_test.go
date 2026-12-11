@@ -37,7 +37,7 @@ func codes(t DecisionTable) (out []string) {
 func TestTheRowWarnings(t *testing.T) {
 	cat := AppOf([]model.Resource{warnItem})
 	person := `{"field":"$request.kind","eq":"person"}`
-	direct := `{"field":"$actor.direct","eq":true}`
+	direct := `{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]}`
 	del := `{"field":"$request.action","eq":"delete"}`
 	for name, c := range map[string]struct {
 		then, when, want string

@@ -28,6 +28,7 @@ const (
 	Path                       // {"path": {"resource": "r", "key": "k", "edge": "e", "down": true, "from": v}}: a list, the value of an input only
 	Call                       // {"round": [x, 2]}, and trim, length, abs, concat, min, max, split_part, fold, date: a built-in function (call.go)
 	Items                      // a list of the literals in Args, of the kind Typ: the value of an input that an evaluate gives, never read from a document
+	SetVal                     // {"set": [a, b]}, {"union": [a, b]}, {"intersection": [a, b]}, {"difference": [a, b]} and {"size": a}: a set of texts, or the number of its members
 )
 
 // Value is one value of an atom: a literal (Text is the string, or the number as written; Bool is a boolean literal, IsBool says
@@ -59,7 +60,7 @@ type Atom struct {
 	Vals []Value // one value, the list of an In, or the one Ref with List set
 }
 
-// Node is one condition: an atom with its Field, or an Any or an All of Subs.
+// Node is one condition: an atom with its Field, or an Any or an All of Subs, or a Not of the one condition in Subs.
 type Node struct {
 	Atom  // for an atom node only
 	Field string
@@ -68,7 +69,7 @@ type Node struct {
 
 // Atoms calls fn for every atom of the condition, in order; the where of a read is not walked (its atoms test another record).
 func (n *Node) Atoms(fn func(atom *Node)) {
-	if n.Op != model.All && n.Op != model.Any {
+	if n.Op != model.All && n.Op != model.Any && n.Op != model.Not {
 		fn(n)
 		return
 	}
@@ -105,9 +106,24 @@ const (
 	lacks = model.Cmp("lacks")
 )
 
-var ops = []model.Cmp{model.Eq, model.Ne, model.In, model.NotIn, model.Gt, model.Gte, model.Lt, model.Lte, has, lacks}
+var ops = []model.Cmp{model.Eq, model.Ne, model.In, model.NotIn, model.Gt, model.Gte, model.Lt, model.Lte, has, lacks,
+	model.Intersects, model.Subset, model.Superset}
 
-const opNames = "eq, ne, lt, lte, gt, gte, in, not_in, has, lacks"
+const opNames = "eq, ne, lt, lte, gt, gte, in, not_in, has, lacks, intersects, subset, superset"
+
+// gram is the name of op in the grammar: an eq or a ne of two sets is written eq or ne, and the binder calls it SetEq or SetNe.
+func gram(op model.Cmp) string {
+	switch op {
+	case model.SetEq:
+		return string(model.Eq)
+	case model.SetNe:
+		return string(model.Ne)
+	}
+	return string(op)
+}
+
+// setForms are the names of the object forms of a SetVal.
+var setForms = []string{"set", "union", "intersection", "difference", "size"}
 
 func isList(op model.Cmp) bool { return op == model.In || op == model.NotIn }
 
@@ -169,27 +185,25 @@ func (b *builder) node(v JSON, depth int) Node {
 		switch {
 		case m.Name == "field":
 			field = &v.Members[i]
-		case m.Name == "all" || m.Name == "any":
+		case m.Name == "all" || m.Name == "any" || m.Name == "not":
 			heads = append(heads, m)
 		case isOpName(m.Name):
 			heads = append(heads, m)
 			rest = append(rest, m)
-		case isNot(m.Name):
-			b.f.addAt(m.Name, FaultNotRefused, "there is no not: a condition says what is allowed, never what is not")
 		default:
 			b.f.addAt(m.Name, FaultUnknownKey, "the member %q is not part of a condition", cut(m.Name, maxTokenLen))
 		}
 	}
 	switch {
 	case len(heads) == 0:
-		b.f.add(FaultMissingOp, "a condition has one of %s, all or any", opNames)
+		b.f.add(FaultMissingOp, "a condition has one of %s, all, any or not", opNames)
 		return Node{}
 	case len(heads) > 1:
 		b.f.add(FaultTwoOperators, "a condition has one operator, not %d", len(heads))
 		return Node{}
 	}
 	h := heads[0]
-	if h.Name == "all" || h.Name == "any" {
+	if h.Name == "all" || h.Name == "any" || h.Name == "not" {
 		if field != nil {
 			b.f.addAt("field", FaultUnknownKey, "a %s has no field", h.Name)
 		}
@@ -218,11 +232,6 @@ func (b *builder) count() bool {
 }
 
 func isOpName(s string) bool { _, ok := isOp(s); return ok }
-
-func isNot(s string) bool {
-	t := strings.ToLower(strings.Trim(s, "_- !$"))
-	return t == "not" || t == "neq" || t == "nin" || t == "nor"
-}
 
 // name reads a member that must be an identifier; at is the pointer step the string is found under.
 func (b *builder) name(m Member, at string) string {
@@ -270,7 +279,7 @@ func ident(s string) bool {
 	return true
 }
 
-// group builds an all or an any; h is its member and depth the groups above it.
+// group builds an all, an any or a not; h is its member and depth the groups above it.
 func (b *builder) group(h Member, depth int) Node {
 	b.f.push(h.Name)
 	defer b.f.pop()
@@ -280,6 +289,10 @@ func (b *builder) group(h Member, depth int) Node {
 		return Node{}
 	}
 	n := Node{Atom: Atom{Op: model.Cmp(h.Name)}}
+	if n.Op == model.Not { // one condition, an object: a level, as a group is
+		n.Subs = []Node{b.node(h.Value, depth)}
+		return n
+	}
 	list := h.Value
 	if list.Kind != ArrayValue {
 		b.f.add(FaultWrongType, "%s is a list, not %s", h.Name, list.Kind)
@@ -309,8 +322,6 @@ func (b *builder) atom(mem []Member) (a Atom) {
 				return Atom{}
 			}
 			op = &mem[i]
-		case isNot(m.Name):
-			b.f.addAt(m.Name, FaultNotRefused, "there is no not: a condition says what is allowed, never what is not")
 		default:
 			b.f.addAt(m.Name, FaultUnknownKey, "the member %q is not an operator", cut(m.Name, maxTokenLen))
 		}
@@ -339,6 +350,12 @@ func (b *builder) atom(mem []Member) (a Atom) {
 			v.List = true
 			a.Vals = []Value{v}
 		}
+		return a
+	}
+	if m := op.Value.Members; op.Value.Kind == ObjectValue && len(m) == 1 && m[0].Name != "size" && slices.Contains(setForms, m[0].Name) {
+		v := b.setForm(m[0]) // x in a set value: the whole right side, written with no brackets
+		v.List = true
+		a.Vals = []Value{v}
 		return a
 	}
 	if op.Value.Kind != ArrayValue {
@@ -390,6 +407,8 @@ func (b *builder) value(v JSON) Value {
 		}
 		if len(v.Members) == 1 {
 			switch name := model.ExprOp(v.Members[0].Name); {
+			case slices.Contains(setForms, v.Members[0].Name):
+				return b.setForm(v.Members[0])
 			case isCall(v.Members[0].Name) && v.Members[0].Value.Kind == ArrayValue: // min and max of a list are functions, of an object the aggregates
 				return b.call(v.Members[0])
 			case name == model.ExprAdd || name == model.ExprSub || name == model.ExprMul || name == model.ExprDiv:
@@ -405,6 +424,39 @@ func (b *builder) value(v JSON) Value {
 		b.f.add(FaultNotScalar, "a value is a string, a number, a boolean, a ref or a now, not %s", v.Kind)
 	}
 	return Value{}
+}
+
+// setForm reads {"set": [..]}, {"union": [a, b]}, {"intersection": [a, b]}, {"difference": [a, b]} and {"size": a}. The members and the
+// operands are values; what they must be (text, a set) is the binder's to check. An empty set is the empty set, not a NULL.
+func (b *builder) setForm(m Member) Value {
+	b.f.push(m.Name)
+	defer b.f.pop()
+	if !b.count() {
+		return Value{}
+	}
+	out := Value{Kind: SetVal, Fn: m.Name}
+	if m.Name == "size" {
+		out.Args = []Value{b.value(m.Value)}
+		return out
+	}
+	if m.Value.Kind != ArrayValue {
+		b.f.add(FaultWrongType, "%s is a list, not %s", m.Name, m.Value.Kind)
+		return Value{}
+	}
+	switch n := len(m.Value.Elems); {
+	case m.Name != "set" && n != 2:
+		b.f.add(FaultWrongType, "%s takes a list of two values", m.Name)
+		return Value{}
+	case n > model.MaxIn:
+		b.f.add(FaultListTooLong, "a set has 0 to %d members, not %d", model.MaxIn, n)
+		return Value{}
+	}
+	for i, e := range m.Value.Elems {
+		b.f.pushIdx(i)
+		out.Args = append(out.Args, b.value(e))
+		b.f.pop()
+	}
+	return out
 }
 
 // operand is a value where null stands for itself: of an arithmetic, and of an input.
@@ -682,6 +734,14 @@ func (v Value) appendJSON(b *bytes.Buffer) {
 			a.appendJSON(b)
 		}
 		b.WriteByte(']')
+	case SetVal:
+		if v.Fn == "size" {
+			b.WriteString(`{"size":`)
+			v.Args[0].appendJSON(b)
+			b.WriteByte('}')
+			return
+		}
+		fallthrough
 	case Arith, Call:
 		b.WriteString(`{` + quote(v.Fn) + `:[`)
 		for i, a := range v.Args {
@@ -767,6 +827,10 @@ func (n Node) appendJSON(b *bytes.Buffer) {
 	case model.All, model.Any:
 		b.WriteString(`{` + quote(string(n.Op)) + `:`)
 		n.appendList(b)
+		b.WriteByte('}')
+	case model.Not:
+		b.WriteString(`{"not":`)
+		n.Subs[0].appendJSON(b)
 		b.WriteByte('}')
 	default:
 		b.WriteString(`{"field":` + quote(n.Field) + `,`)
