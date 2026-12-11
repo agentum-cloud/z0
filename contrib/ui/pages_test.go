@@ -38,7 +38,7 @@ func newSite(t *testing.T, opts ...ui.Option) *site {
 	}
 	login := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "login") })
 	newPG(t)
-	app, err := z0.New(schemas, append([]z0.Option{u.Plugin()}, z0.WithSeed(ui.Seed()), z0.WithAuth(aud, verify, "https://idp.test"), z0.WithPublic(login, "/login"))...)
+	app, err := z0.New(schemas, append([]z0.Option{u.Plugin()}, z0.WithSeed(ui.Seed()), z0.WithAuth(aud, verify, "https://idp.test"), withPublic(login, "/login"))...)
 	if err != nil {
 		t.Fatal(err)
 	}

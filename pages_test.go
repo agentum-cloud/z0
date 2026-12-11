@@ -192,8 +192,8 @@ func newPages(t *testing.T, opts ...Option) *pageFix {
 			next.ServeHTTP(w, r)
 		})
 	})
-	all := append([]Option{WithAuth(authRes, verifier(f.bearer), "https://idp.example.com"), mw, spy, WithPublic(login, "/login", "/logout"),
-		WithPages("/app", pages, Session{Cookie: sidCookie, Verify: sessionVerifier(f.sess, &f.tokens), Login: "/login"})}, allowAllSeed([]Interface{Order{}})...)
+	all := append([]Option{WithAuth(authRes, verifier(f.bearer), "https://idp.example.com"), mw, spy, plugPublic(login, "/login", "/logout"),
+		plugPages("/app", pages, Session{Cookie: sidCookie, Verify: sessionVerifier(f.sess, &f.tokens), Login: "/login"})}, allowAllSeed([]Interface{Order{}})...)
 	all = append(all, opts...)
 	// the database of the test gets the tables of this very app, as `ddl` prints them
 	url := scratch(t)
@@ -226,7 +226,7 @@ func (f *pageFix) do(method, target string, hdr ...string) *httptest.ResponseRec
 // R6: the cookie is read only under the prefix; outside it, the API and /mcp are bearer only.
 func TestPagesTheCookieIsReadOnlyUnderThePrefix(t *testing.T) {
 	t.Parallel()
-	f := newPages(t, WithCrossOrigin("/hook"))
+	f := newPages(t, plugCrossOrigin("/hook"))
 	for _, c := range []struct{ method, path string }{{"GET", "/orders"}, {"POST", "/batch"}, {"POST", "/mcp"}, {"GET", "/apple"}, {"GET", "/openapi.json"}, {"GET", "/"}} {
 		w := f.do(c.method, c.path, hdrs(cookieOf("sess"), fetchSame)...)
 		if w.Code != 401 || strings.Contains(w.Header().Get("WWW-Authenticate"), "error=") {
@@ -264,7 +264,7 @@ func TestPagesTheCookieIsReadOnlyUnderThePrefix(t *testing.T) {
 		}
 	}
 	// a visitor (WithAnonymous) outside the prefix carries no session cookie either
-	v := newPages(t, WithAnonymous(), WithCrossOrigin("/hook"))
+	v := newPages(t, WithAnonymous(), plugCrossOrigin("/hook"))
 	v.do("GET", "/orders", hdrs(cookies, fetchSame)...)
 	if len(v.seen.outside) != 1 || v.seen.outside[0] != "theme=dark" || v.sess.Load() != 0 {
 		t.Errorf("a visitor: the middleware saw the cookies %q (verifier calls %d), want only theme=dark", v.seen.outside, v.sess.Load())
@@ -506,8 +506,8 @@ func newPagesWith(t *testing.T, v Verifier) *pageFix {
 			f.seen.mu.Unlock()
 		})
 	}
-	opts := append([]Option{WithAuth(authRes, v, "https://idp.example.com"), WithPublic(http.NotFoundHandler(), "/login"),
-		WithPages("/app", pages, Session{Cookie: sidCookie, Verify: v, Login: "/login"})},
+	opts := append([]Option{WithAuth(authRes, v, "https://idp.example.com"), plugPublic(http.NotFoundHandler(), "/login"),
+		plugPages("/app", pages, Session{Cookie: sidCookie, Verify: v, Login: "/login"})},
 		allowAllSeed([]Interface{Order{}})...)
 	a, err := newApp(context.Background(), resourcesOf(t, Order{}), envOf(), io.Discard, newConfig(append(opts, pgStore(t, []Interface{Order{}}, opts...))))
 	if err != nil {
@@ -671,42 +671,42 @@ func TestPagesTheDeclarationIsChecked(t *testing.T) {
 	v := verifier(&atomic.Int32{})
 	ok := func(http.Handler) http.Handler { return http.NotFoundHandler() }
 	sess := func(cookie, login string) Session { return Session{Cookie: cookie, Verify: v, Login: login} }
-	pub := WithPublic(http.NotFoundHandler(), "/login", "/other/page")
+	pub := plugPublic(http.NotFoundHandler(), "/login", "/other/page")
 	auth := WithAuth(authRes, v, "https://idp.example.com")
 	for _, c := range []struct {
 		name string
 		opts []Option
 		ok   bool
 	}{
-		{"right", []Option{auth, pub, WithPages("/app", ok, sess(sidCookie, "/login"))}, true},
-		{"deeper prefix", []Option{auth, pub, WithPages("/ui/app", ok, sess(sidCookie, "/login"))}, true},
-		{"no WithAuth", []Option{pub, WithPages("/app", ok, sess(sidCookie, "/login"))}, false},
-		{"twice", []Option{auth, pub, WithPages("/app", ok, sess(sidCookie, "/login")), WithPages("/app", ok, sess(sidCookie, "/login"))}, false},
-		{"prefix /", []Option{auth, pub, WithPages("/", ok, sess(sidCookie, "/login"))}, false},
-		{"prefix /app/", []Option{auth, pub, WithPages("/app/", ok, sess(sidCookie, "/login"))}, false},
-		{"prefix app", []Option{auth, pub, WithPages("app", ok, sess(sidCookie, "/login"))}, false},
-		{"prefix empty", []Option{auth, pub, WithPages("", ok, sess(sidCookie, "/login"))}, false},
-		{"prefix not clean", []Option{auth, pub, WithPages("/a/../app", ok, sess(sidCookie, "/login"))}, false},
-		{"a resource", []Option{auth, pub, WithPages("/orders", ok, sess(sidCookie, "/login"))}, false},
-		{"under a resource", []Option{auth, pub, WithPages("/orders/x", ok, sess(sidCookie, "/login"))}, false},
-		{"/mcp", []Option{auth, pub, WithPages("/mcp", ok, sess(sidCookie, "/login"))}, false},
-		{"/batch", []Option{auth, pub, WithPages("/batch", ok, sess(sidCookie, "/login"))}, false},
-		{"/openapi.json", []Option{auth, pub, WithPages("/openapi.json", ok, sess(sidCookie, "/login"))}, false},
-		{"/catalogue.json", []Option{auth, pub, WithPages("/catalogue.json", ok, sess(sidCookie, "/login"))}, false},
-		{"/_explorer", []Option{auth, pub, WithPages("/_explorer", ok, sess(sidCookie, "/login"))}, false},
-		{"/healthz", []Option{auth, pub, WithPages("/healthz", ok, sess(sidCookie, "/login"))}, false},
-		{"/.well-known", []Option{auth, pub, WithPages("/.well-known", ok, sess(sidCookie, "/login"))}, false},
-		{"under /.well-known", []Option{auth, pub, WithPages("/.well-known/x", ok, sess(sidCookie, "/login"))}, false},
-		{"a public path", []Option{auth, pub, WithPages("/login", ok, sess(sidCookie, "/login"))}, false},
-		{"over a public path", []Option{auth, pub, WithPages("/other", ok, sess(sidCookie, "/login"))}, false},
-		{"WithCrossOrigin under it", []Option{auth, pub, WithCrossOrigin("/app/x"), WithPages("/app", ok, sess(sidCookie, "/login"))}, false},
-		{"a cookie without __Host-", []Option{auth, pub, WithPages("/app", ok, sess("sid", "/login"))}, false},
-		{"only __Host-", []Option{auth, pub, WithPages("/app", ok, sess("__Host-", "/login"))}, false},
-		{"a cookie name with a space", []Option{auth, pub, WithPages("/app", ok, sess("__Host-a b", "/login"))}, false},
-		{"a Login that is not public", []Option{auth, pub, WithPages("/app", ok, sess(sidCookie, "/signin"))}, false},
-		{"no Login", []Option{auth, pub, WithPages("/app", ok, sess(sidCookie, ""))}, false},
-		{"nil pages", []Option{auth, pub, WithPages("/app", nil, sess(sidCookie, "/login"))}, false},
-		{"nil Verify", []Option{auth, pub, WithPages("/app", ok, Session{Cookie: sidCookie, Login: "/login"})}, false},
+		{"right", []Option{auth, pub, plugPages("/app", ok, sess(sidCookie, "/login"))}, true},
+		{"deeper prefix", []Option{auth, pub, plugPages("/ui/app", ok, sess(sidCookie, "/login"))}, true},
+		{"no WithAuth", []Option{pub, plugPages("/app", ok, sess(sidCookie, "/login"))}, false},
+		{"twice", []Option{auth, pub, plugPages("/app", ok, sess(sidCookie, "/login")), plugPages("/app", ok, sess(sidCookie, "/login"))}, false},
+		{"prefix /", []Option{auth, pub, plugPages("/", ok, sess(sidCookie, "/login"))}, false},
+		{"prefix /app/", []Option{auth, pub, plugPages("/app/", ok, sess(sidCookie, "/login"))}, false},
+		{"prefix app", []Option{auth, pub, plugPages("app", ok, sess(sidCookie, "/login"))}, false},
+		{"prefix empty", []Option{auth, pub, plugPages("", ok, sess(sidCookie, "/login"))}, false},
+		{"prefix not clean", []Option{auth, pub, plugPages("/a/../app", ok, sess(sidCookie, "/login"))}, false},
+		{"a resource", []Option{auth, pub, plugPages("/orders", ok, sess(sidCookie, "/login"))}, false},
+		{"under a resource", []Option{auth, pub, plugPages("/orders/x", ok, sess(sidCookie, "/login"))}, false},
+		{"/mcp", []Option{auth, pub, plugPages("/mcp", ok, sess(sidCookie, "/login"))}, false},
+		{"/batch", []Option{auth, pub, plugPages("/batch", ok, sess(sidCookie, "/login"))}, false},
+		{"/openapi.json", []Option{auth, pub, plugPages("/openapi.json", ok, sess(sidCookie, "/login"))}, false},
+		{"/catalogue.json", []Option{auth, pub, plugPages("/catalogue.json", ok, sess(sidCookie, "/login"))}, false},
+		{"/_explorer", []Option{auth, pub, plugPages("/_explorer", ok, sess(sidCookie, "/login"))}, false},
+		{"/healthz", []Option{auth, pub, plugPages("/healthz", ok, sess(sidCookie, "/login"))}, false},
+		{"/.well-known", []Option{auth, pub, plugPages("/.well-known", ok, sess(sidCookie, "/login"))}, false},
+		{"under /.well-known", []Option{auth, pub, plugPages("/.well-known/x", ok, sess(sidCookie, "/login"))}, false},
+		{"a public path", []Option{auth, pub, plugPages("/login", ok, sess(sidCookie, "/login"))}, false},
+		{"over a public path", []Option{auth, pub, plugPages("/other", ok, sess(sidCookie, "/login"))}, false},
+		{"WithCrossOrigin under it", []Option{auth, pub, plugCrossOrigin("/app/x"), plugPages("/app", ok, sess(sidCookie, "/login"))}, false},
+		{"a cookie without __Host-", []Option{auth, pub, plugPages("/app", ok, sess("sid", "/login"))}, false},
+		{"only __Host-", []Option{auth, pub, plugPages("/app", ok, sess("__Host-", "/login"))}, false},
+		{"a cookie name with a space", []Option{auth, pub, plugPages("/app", ok, sess("__Host-a b", "/login"))}, false},
+		{"a Login that is not public", []Option{auth, pub, plugPages("/app", ok, sess(sidCookie, "/signin"))}, false},
+		{"no Login", []Option{auth, pub, plugPages("/app", ok, sess(sidCookie, ""))}, false},
+		{"nil pages", []Option{auth, pub, plugPages("/app", nil, sess(sidCookie, "/login"))}, false},
+		{"nil Verify", []Option{auth, pub, plugPages("/app", ok, Session{Cookie: sidCookie, Login: "/login"})}, false},
 	} {
 		a, err := newApp(context.Background(), resourcesOf(t, Order{}), envOf(), io.Discard, newConfig(append(append([]Option(nil), c.opts...), pgStore(t, []Interface{Order{}}, c.opts...))))
 		if a != nil {
@@ -717,8 +717,8 @@ func TestPagesTheDeclarationIsChecked(t *testing.T) {
 		}
 	}
 	// a function that makes no handler
-	if _, err := newApp(context.Background(), resourcesOf(t, Order{}), envOf(), io.Discard, newConfig([]Option{auth, pub, WithPages("/app", func(http.Handler) http.Handler { return nil }, sess(sidCookie, "/login")), pgStore(t, []Interface{Order{}}, auth, pub,
-		WithPages("/app", func(http.Handler) http.Handler { return nil }, sess(sidCookie, "/login")))})); err == nil || exitCode(err) != 2 {
+	if _, err := newApp(context.Background(), resourcesOf(t, Order{}), envOf(), io.Discard, newConfig([]Option{auth, pub, plugPages("/app", func(http.Handler) http.Handler { return nil }, sess(sidCookie, "/login")), pgStore(t, []Interface{Order{}}, auth, pub,
+		plugPages("/app", func(http.Handler) http.Handler { return nil }, sess(sidCookie, "/login")))})); err == nil || exitCode(err) != 2 {
 		t.Errorf("a function that made no handler: %v", err)
 	}
 }

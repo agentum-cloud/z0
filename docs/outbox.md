@@ -268,7 +268,7 @@ type Effects struct {
 	seen map[string]string
 }
 
-// Handle is the handler to give z0.WithHandler(z0.Handler{Name: "task_handler", Func: fx.Handle, Resources: []string{"task"}}). Delivery is at least once, so a second delivery of the same
+// Handle is the handler to give z0.WithPlugin(z0.Plugin{Name: "task_handler", Handler: z0.Handler{Func: fx.Handle, Resources: []string{"task"}}}). Delivery is at least once, so a second delivery of the same
 // Event.ID changes nothing: its effect here is a write back to the task through api, as Bot, with the key of the step
 // (Event.ID:task_handler:step) as the Idempotency-Key, so the write-back is made once however often the event comes. The event holds
 // ids only: a handler that needs the record reads it through api.

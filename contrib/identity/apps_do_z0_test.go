@@ -27,6 +27,12 @@ func withHandler(h z0.Handler) z0.Option {
 	return o
 }
 
+// withSettingsResource is the Option of a plugin that names the resource that holds the settings' overrides.
+func withSettingsResource(name string) z0.Option {
+	_, o := z0.WithPlugin(z0.Plugin{Name: "rows", SettingsResource: name})
+	return o
+}
+
 func (g *grantEvents) option() z0.Option {
 	return withHandler(z0.Handler{Name: "grants", Resources: []string{"oauth_grant"},
 		Func: func(context.Context, http.Handler, z0.Event) error { return nil },

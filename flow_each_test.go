@@ -52,7 +52,7 @@ const itemMkU = `{"stepId":"mk","operationId":"create_refund","requestBody":{"am
 // eachWorld is a flowWorld with the each rows, where an each runs over at most most records.
 func eachWorld(t *testing.T, mk appMaker, most string) *flowWorld {
 	t.Helper()
-	return worldOf(t, mk, []Interface{Refund{}, EachRow{}, BigRow{}}, owned, withOpenFlowRules(), asAnnUnlessOwner, WithSettings(sMax), withSource(map[string]string{"z0.flow.each_max": most}))
+	return worldOf(t, mk, []Interface{Refund{}, EachRow{}, BigRow{}}, owned, withOpenFlowRules(), asAnnUnlessOwner, plugSettings(sMax), withSource(map[string]string{"z0.flow.each_max": most}))
 }
 
 func (w *flowWorld) eachRows(batch string, amounts ...int) {

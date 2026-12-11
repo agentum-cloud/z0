@@ -40,8 +40,8 @@ func initRun(t *testing.T, u string, resolve func(Tx, string) (string, error), a
 
 // lookupOf is a WithOwnerLookup of a handler of its own: the key is the owner in lower case, the resolve is resolve.
 func lookupOf(resolve func(Tx, string) (string, error)) []Option {
-	h, reg := WithHandler(Handler{Name: "owners"})
-	return []Option{reg, WithOwnerLookup(h, func(s string) (string, error) { return strings.ToLower(s), nil }, resolve)}
+	h, reg := plugHandler(Handler{Name: "owners"})
+	return []Option{reg, plugOwnerLookup(h, func(s string) (string, error) { return strings.ToLower(s), nil }, resolve)}
 }
 
 // countOf is the number the query answers.

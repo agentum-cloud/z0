@@ -152,7 +152,7 @@ var notes = rowsTable("", noteRows...)
 // Roles test 1: an empty database and Z0_OWNER=ann's address: ann is made unverified with no password, through the engine (her create has its
 // event), the eight tables name her, one owner row holds her address, the seed's versions have their events; she cannot sign in yet.
 func TestADeployNamesTheOwnerAndStarts(t *testing.T) {
-	_, seen := z0.WithHandler(z0.Handler{Name: "seen", Resources: []string{"user", "decision_version"}, Func: func(context.Context, http.Handler, z0.Event) error { return nil }})
+	seen := withHandler(z0.Handler{Name: "seen", Resources: []string{"user", "decision_version"}, Func: func(context.Context, http.Handler, z0.Event) error { return nil }})
 	d := newDeploy(t, annMail, seen)
 	ann := liveID(t, d.pool, annMail)
 	if n := ownerText(t, d.pool, `SELECT count(*)::text FROM users u WHERE u.id::text = $1 AND u.email_verified_at IS NULL

@@ -262,7 +262,7 @@ func TestMFAMaxFailuresIsALiveSetting(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(m.Close)
-	app, err := z0.New(append(m.Resources(), Override{}), append(append([]z0.Option{m.Plugin()}, z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer()), z0.WithSettingsResource("overrides")), seedFor(m)...)...)
+	app, err := z0.New(append(m.Resources(), Override{}), append(append([]z0.Option{m.Plugin()}, z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer()), withSettingsResource("overrides")), seedFor(m)...)...)
 	if err != nil {
 		t.Fatal(err)
 	}

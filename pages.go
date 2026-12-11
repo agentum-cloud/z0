@@ -18,10 +18,10 @@ import (
 	"github.com/agentum-cloud/z0/internal/rest"
 )
 
-// Session is how a browser proves who it is under the prefix of [WithPages] (Experimental). Cookie is the name of the session cookie, which must
+// Session is how a browser proves who it is under the prefix of [WithPlugin] (Experimental). Cookie is the name of the session cookie, which must
 // start with "__Host-". Verify is a [Verifier]: the cookie's value is its token, and it answers as it does for a bearer ([ErrInvalidToken] is
 // "not signed in", any other error is 503); it must accept only a token that was made for a browser session, never an access token or a key of
-// a client. Login is a [WithPublic] path: a browser that opens a page with no session is sent to Login?return=<the page>.
+// a client. Login is a [WithPlugin] path: a browser that opens a page with no session is sent to Login?return=<the page>.
 type Session struct {
 	Cookie string
 	Verify Verifier
@@ -35,11 +35,11 @@ type pagesConfig struct {
 	session Session
 }
 
-// WithPages serves the pages of a user interface under prefix, such as "/app", as the people of [WithAuth] (Experimental). It adds one way to carry
+// plugPages serves the pages of a user interface under prefix, such as "/app", as the people of [WithAuth] (Experimental). It adds one way to carry
 // an identity: under prefix, and only there, a request with no Authorization header is read by its session cookie ([Session]), which goes through
 // the same admission as a bearer token (the audience of the service, the kind of the principal lowered to a person at most), so the page sees the
 // [Principal] the API would. The API, /mcp and every path outside prefix take a bearer token only and never read the cookie, and what
-// runs there sees none; a [WithPublic] path alone gets the request as the browser sent it, for a login and a logout.
+// runs there sees none; a [WithPlugin] path alone gets the request as the browser sent it, for a login and a logout.
 //
 // pages is called once, with api, the handler of the API: it serves a request made in this process, without the Host check, the deadline and the
 // [WithMiddleware] functions, with the context of the page's own request as it is: the principal and its actor, the kind lowered as for a bearer, never
@@ -56,10 +56,10 @@ type pagesConfig struct {
 // and refuses to be framed: z0 adds a Content-Security-Policy header with frame-ancestors 'none' (beside the policy of the page, never over it) and
 // sets X-Frame-Options: DENY.
 //
-// New and Run refuse (exit 2) a second WithPages, no [WithAuth], a nil pages or Verify, a cookie whose name does not start with "__Host-", a prefix
-// that is not a clean path starting with "/" and not ending with one, or that is equal to, under or over a resource, a name of z0, a [WithPublic]
-// or [WithCrossOrigin] path, and a Login that is not a WithPublic path.
-func WithPages(prefix string, pages func(api http.Handler) http.Handler, s Session) Option {
+// New and Run refuse (exit 2) a second plugPages, no [WithAuth], a nil pages or Verify, a cookie whose name does not start with "__Host-", a prefix
+// that is not a clean path starting with "/" and not ending with one, or that is equal to, under or over a resource, a name of z0, a [WithPlugin]
+// or [WithPlugin] path, and a Login that is not a WithPublic path.
+func plugPages(prefix string, pages func(api http.Handler) http.Handler, s Session) Option {
 	return func(c *config) {
 		c.pages, c.pagesGiven = &pagesConfig{prefix: prefix, build: pages, session: s}, c.pagesGiven+1
 	}

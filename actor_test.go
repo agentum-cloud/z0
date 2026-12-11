@@ -108,7 +108,7 @@ func TestWithAuthorityOnAScopedContextJudgesAsP(t *testing.T) {
 // A10, A2: the api of a handler never uses the actor its context carries (a kept request's, WithActor's, a Do's): with no WithAuthority the
 // write is AsHandler of the handler, no actor and no token; the api of a name the app did not register cannot act (403).
 func TestHandlerAPIIgnoresTheActorOfItsContext(t *testing.T) {
-	_, opt := WithHandler(Handler{Name: "app_mod"})
+	_, opt := plugHandler(Handler{Name: "app_mod"})
 	a, _ := modApp(t, opt)
 	ctx := authConfig{}.into(a.Context(t.Context()), Principal{Actor: "ann", Scopes: []string{"mod_internals:read"}, CheckScopes: true})
 	post := func(name string) *httptest.ResponseRecorder {

@@ -499,7 +499,7 @@ func th(name string, f func(context.Context, http.Handler, Event) error, resourc
 
 // withHandler is the Option of WithHandler, for a test that has no use for the Handler it returns.
 func withHandler(h Handler) Option {
-	_, o := WithHandler(h)
+	_, o := plugHandler(h)
 	return o
 }
 

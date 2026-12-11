@@ -46,7 +46,7 @@ func TestWithStorageKeepsTheBytesInTheStorageGiven(t *testing.T) {
 	v := func(context.Context, string) (Principal, error) {
 		return Principal{Actor: "ann", Audience: restAud}, nil
 	}
-	f := newAuth(t, v, []Interface{Claim{}}, WithStorage(spy))
+	f := newAuth(t, v, []Interface{Claim{}}, plugStorage(spy))
 	req := httptest.NewRequest("POST", "/claims/receipt/upload", strings.NewReader("\x89PNG\r\n\x1a\n"))
 	req.Host = "localhost"
 	req.Header.Set("Authorization", "Bearer t")

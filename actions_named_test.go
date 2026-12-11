@@ -345,7 +345,7 @@ func TestTheScopeOfAnActIsItsName(t *testing.T) {
 // L2 module_mark_person: AsHandlerFor(h, p) is the handler's Do with p's actor, via and kind, never a higher kind; its Hook's writes keep
 // the mark; a handle the app did not issue cannot act.
 func TestAHandlerDoAsAPersonKeepsKindAndHandler(t *testing.T) {
-	h, opt := WithHandler(Handler{Name: "app_mod"})
+	h, opt := plugHandler(Handler{Name: "app_mod"})
 	a, _ := modApp(t, opt)
 	ctx := a.Context(t.Context())
 	alice := Principal{Actor: "alice", Via: "app", Kind: KindPerson}
@@ -388,7 +388,7 @@ func TestAHandlerDoAsAPersonKeepsKindAndHandler(t *testing.T) {
 	if len(gated) != 1 || gated[0].Handler != "app_mod" || gated[0].Actor != "bot" || gated[0].Kind != KindAgent {
 		t.Errorf("the line was judged as %+v", gated)
 	}
-	other, _ := WithHandler(Handler{Name: "app_mod"})
+	other, _ := plugHandler(Handler{Name: "app_mod"})
 	for name, auth := range map[string]Authority{"literal": AsHandlerFor(Handler{Name: "app_mod"}, alice), "not issued": AsHandlerFor(other, alice)} {
 		if err := Do(ctx, auth, create("mod_rowed", map[string]any{})); err == nil || !strings.Contains(err.Error(), "cannot act here") {
 			t.Errorf("%s handle: %v, want a refusal", name, err)

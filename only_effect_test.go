@@ -146,8 +146,8 @@ func TestOnlyG22NewRefusesASecondWayToAnOnlyEffect(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			_, a := WithHandler(Handler{Name: "one", Only: c.a})
-			_, b := WithHandler(Handler{Name: "two", Only: c.b})
+			_, a := plugHandler(Handler{Name: "one", Only: c.a})
+			_, b := plugHandler(Handler{Name: "two", Only: c.b})
 			_, err := pgNew(t, []Interface{Twin{}}, a, b)
 			if (err == nil) != (c.want == "") || err != nil && !strings.Contains(err.Error(), c.want) {
 				t.Errorf("New: %v, want %q", err, c.want)
@@ -183,8 +183,8 @@ func TestOnlyG23AHookWriterOrAFlowStepCannotMakeAnOnlyEffect(t *testing.T) {
 // G24: ann's reopen, an action no handler claims, passes; a partial owner is a non-owner for the other handler's effects.
 func TestOnlyG24ThePartialOwnerIsANonOwnerOfTheOthersEffects(t *testing.T) {
 	t.Parallel()
-	one, o1 := WithHandler(Handler{Name: "one", Only: []Need{{"chore", "close"}}})
-	two, o2 := WithHandler(Handler{Name: "two", Only: []Need{{"chore", "rebase"}}})
+	one, o1 := plugHandler(Handler{Name: "one", Only: []Need{{"chore", "close"}}})
+	two, o2 := plugHandler(Handler{Name: "two", Only: []Need{{"chore", "rebase"}}})
 	w := worldOf(t, postgresApp, []Interface{Chore{}, ChoreNote{}}, o1, o2, asAnnUnlessOwner)
 	ctx := w.app.Context(t.Context())
 	id := choreAs(t, w, AsHandler(one), map[string]any{"stage": "closed"})["id"].(string)
@@ -235,7 +235,7 @@ func TestOnlyG26TheDefaultAndTheEmptyInput(t *testing.T) {
 // is refused.
 func TestOnlyG26TheStaleStepToAnOnlyDefaultIsClosed(t *testing.T) {
 	t.Parallel()
-	h, o := WithHandler(Handler{Name: "whims", Only: []Need{{"whim", OpCreate}, {"whim", "reset"}}})
+	h, o := plugHandler(Handler{Name: "whims", Only: []Need{{"whim", OpCreate}, {"whim", "reset"}}})
 	w := worldOf(t, postgresApp, []Interface{Whim{}}, o, asAnnUnlessOwner)
 	var rec map[string]any
 	if err := Do(w.app.Context(t.Context()), AsHandler(h), func(tx Tx) (err error) { rec, err = tx.Create("whim", map[string]any{}); return err }); err != nil {
@@ -256,7 +256,7 @@ func TestOnlyG26TheStaleStepToAnOnlyDefaultIsClosed(t *testing.T) {
 // value no longer in the Enum to the Default is refused (the Any move makes it, and set is the handler's: the key check, 403).
 func TestOnlyS1AnAnyMoveDoesNotOpenTheStaleStep(t *testing.T) {
 	t.Parallel()
-	h, o := WithHandler(Handler{Name: "fads", Only: []Need{{"fad", OpCreate}, {"fad", "reset"}, {"fad", "set"}}})
+	h, o := plugHandler(Handler{Name: "fads", Only: []Need{{"fad", OpCreate}, {"fad", "reset"}, {"fad", "set"}}})
 	w := worldOf(t, postgresApp, []Interface{Fad{}}, o, asAnnUnlessOwner)
 	var rec map[string]any
 	if err := Do(w.app.Context(t.Context()), AsHandler(h), func(tx Tx) (err error) { rec, err = tx.Create("fad", map[string]any{}); return err }); err != nil {
@@ -276,7 +276,7 @@ func TestOnlyS1AnAnyMoveDoesNotOpenTheStaleStep(t *testing.T) {
 // not a refusal that prints %!q(<nil>).
 func TestOnlyS3AnAbsentValueKeptIsNoChange(t *testing.T) {
 	t.Parallel()
-	h, o := WithHandler(Handler{Name: "hunches", Only: []Need{{"hunch", OpCreate}, {"hunch", "reset"}}})
+	h, o := plugHandler(Handler{Name: "hunches", Only: []Need{{"hunch", OpCreate}, {"hunch", "reset"}}})
 	w := worldOf(t, postgresApp, []Interface{Hunch{}}, o, asAnnUnlessOwner)
 	var rec map[string]any
 	if err := Do(w.app.Context(t.Context()), AsHandler(h), func(tx Tx) (err error) { rec, err = tx.Create("hunch", map[string]any{}); return err }); err != nil {

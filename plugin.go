@@ -59,7 +59,7 @@ type Plugin struct {
 	Start func(ctx context.Context) error
 }
 
-// WithPlugin adds a plugin to the app (Experimental). It registers the plugin's Handler under its Name as [WithHandler] does and returns it
+// WithPlugin adds a plugin to the app (Experimental). It registers the plugin's Handler under its Name as [Plugin].Handler says and returns it
 // too: the handle of [AsHandler], to keep in the package that writes as the plugin. A plugin is the one way for a module to give an app
 // its resources, routes, settings and handler; the app writes z0.Run(schema.All, x.Plugin()).
 func WithPlugin(p Plugin) (Handler, Option) {
@@ -76,30 +76,30 @@ func WithPlugin(p Plugin) (Handler, Option) {
 				c.pluginErrs = errors.Join(c.pluginErrs, fmt.Errorf("WithPlugin %q: the setting %q must begin with %q", p.Name, key, p.Name+"."))
 			}
 		}
-		opts := []Option{WithSeed(p.Seed), WithSettings(p.Settings...), WithLoginMethods(p.LoginMethods...), WithPublicAuthorization(p.PublicAuthorization...), WithCrossOrigin(p.CrossOrigin...)}
+		opts := []Option{WithSeed(p.Seed), plugSettings(p.Settings...), plugLoginMethods(p.LoginMethods...), plugPublicAuthorization(p.PublicAuthorization...), plugCrossOrigin(p.CrossOrigin...)}
 		if p.Public != nil || len(p.PublicPaths) > 0 {
-			opts = append(opts, WithPublic(p.Public, p.PublicPaths...))
+			opts = append(opts, plugPublic(p.Public, p.PublicPaths...))
 		}
 		if p.Bearer != nil {
 			opts = append(opts, WithMiddleware(p.Bearer))
 		}
 		if p.Docs != nil {
-			opts = append(opts, WithDocs(p.Docs))
+			opts = append(opts, plugDocs(p.Docs))
 		}
 		if p.Pages != nil || p.PagesPrefix != "" {
-			opts = append(opts, WithPages(p.PagesPrefix, p.Pages, p.Session))
+			opts = append(opts, plugPages(p.PagesPrefix, p.Pages, p.Session))
 		}
 		if p.SettingsResource != "" {
-			opts = append(opts, WithSettingsResource(p.SettingsResource))
+			opts = append(opts, plugSettingsResource(p.SettingsResource))
 		}
 		if p.OwnerKey != nil || p.OwnerResolve != nil {
-			opts = append(opts, WithOwnerLookup(h, p.OwnerKey, p.OwnerResolve))
+			opts = append(opts, plugOwnerLookup(h, p.OwnerKey, p.OwnerResolve))
 		}
 		if p.Storage != nil {
-			opts = append(opts, WithStorage(p.Storage))
+			opts = append(opts, plugStorage(p.Storage))
 		}
 		if p.Start != nil {
-			opts = append(opts, WithStart(p.Start))
+			opts = append(opts, plugStart(p.Start))
 		}
 		for _, o := range opts {
 			o(c)

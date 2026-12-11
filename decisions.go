@@ -90,12 +90,12 @@ func (decisionApproval) Indexes() []Index {
 // coreSchemas are the schema types core declares for every app, after the app's own.
 var coreSchemas = []Interface{decision{}, decisionVersion{}, decisionApproval{}, flow{}, flowVersion{}, flowRun{}, flowStep{}, flowWait{}}
 
-// WithLoginMethods declares the methods of a login that a module writes into the amr of its tokens (Experimental): the values a
+// plugLoginMethods declares the methods of a login that a module writes into the amr of its tokens (Experimental): the values a
 // `$request.amr` cell of a permission table may name. A table whose cell names another (`$request.amr has "mfa "`, a typo) is refused at
 // save, as one that names a scope no operation names is, and a version in force that names one closes its resource at the next start.
 // Given more than once (by several modules) the names are the union. While no module declares any, the cell is an open string: an app
 // whose tokens come from an outside issuer alone (contrib/oidc) has methods of that issuer's own. A name is one word of at most 255 bytes.
-func WithLoginMethods(names ...string) Option {
+func plugLoginMethods(names ...string) Option {
 	return func(c *config) {
 		for _, n := range names {
 			if n == "" || len(n) > 255 || strings.ContainsFunc(n, unicode.IsSpace) {
@@ -127,13 +127,13 @@ type ownerLookup struct {
 	resolve func(tx Tx, key string) (id string, err error)
 }
 
-// WithOwnerLookup gives the declaration of owners (Z0_OWNER, `<app> init --owner`) the users of a module
+// plugOwnerLookup gives the declaration of owners (Z0_OWNER, `<app> init --owner`) the users of a module
 // (Experimental). key turns each owner as written into the key the set is stored and compared by (contrib/identity: an address in its
 // normal form), before the set is written; an error refuses the start (exit 2). resolve turns a key into the actor id the decision tables
 // name, after the set is written and only when it is new, in the declaration's transaction, writing as the handler h (contrib/identity:
 // finds the user of the address, or makes it unverified with no password); an error, or no id, rolls the declaration back. Without it an
 // owner is the actor id as given (the sub of an IdP's token). Given twice is refused (exit 2).
-func WithOwnerLookup(h Handler, key func(owner string) (string, error), resolve func(tx Tx, key string) (id string, err error)) Option {
+func plugOwnerLookup(h Handler, key func(owner string) (string, error), resolve func(tx Tx, key string) (id string, err error)) Option {
 	return func(c *config) { c.ownerLookup, c.ownerLookups = &ownerLookup{h, key, resolve}, c.ownerLookups+1 }
 }
 

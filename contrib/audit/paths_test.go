@@ -80,7 +80,7 @@ func TestADoAHookAndADeliveryLeaveTheRowsTheDesignSays(t *testing.T) {
 	var hd z0.Handler
 	var opt z0.Option
 	done := make(chan struct{}, 4)
-	hd, opt = z0.WithHandler(z0.Handler{Name: "deliver", Resources: []string{"note"}, Func: func(ctx context.Context, _ http.Handler, e z0.Event) error {
+	hd, opt = z0.WithPlugin(z0.Plugin{Name: "deliver", Handler: z0.Handler{Resources: []string{"note"}, Func: func(ctx context.Context, _ http.Handler, e z0.Event) error {
 		wrote := false
 		err := z0.Do(ctx, z0.AsHandler(hd), func(tx z0.Tx) error {
 			rec, ok, err := tx.Get("note", e.RecordID)
@@ -95,7 +95,7 @@ func TestADoAHookAndADeliveryLeaveTheRowsTheDesignSays(t *testing.T) {
 			done <- struct{}{}
 		}
 		return err
-	}})
+	}}})
 	g := newRigWith(t, seedOf(table("note", allowAll), table("order", allowAll), table("audit", allowAll)), nil, opt)
 	ctx := g.app.Context(t.Context())
 

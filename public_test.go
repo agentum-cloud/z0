@@ -40,7 +40,7 @@ func TestWithPublicServesExactPathsWithNoToken(t *testing.T) {
 		}
 		return Principal{}, ErrInvalidToken
 	}
-	_, ts := postgresApp(t, []Interface{Order{}}, WithAuth("http://127.0.0.1", verify, "https://idp.example.com"), WithPublic(h, "/auth/token", "/auth/otp"))
+	_, ts := postgresApp(t, []Interface{Order{}}, WithAuth("http://127.0.0.1", verify, "https://idp.example.com"), plugPublic(h, "/auth/token", "/auth/otp"))
 	for path, want := range map[string]int{
 		"/auth/token": 204, "/auth/otp": 204,
 		"/auth/token/": 401, "//auth/token": 401, "/auth": 401, "/auth/token/x": 401, "/auth/tok": 401, "/Auth/token": 401, "/auth/other": 401,
@@ -71,7 +71,7 @@ func TestWithPublicServesExactPathsWithNoToken(t *testing.T) {
 // Without WithAuth a public path is a mounted route, and the API is untouched.
 func TestWithPublicWithoutAuthMountsARoute(t *testing.T) {
 	t.Parallel()
-	_, ts := postgresApp(t, []Interface{Order{}}, WithPublic(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "hi") }), "/hello"))
+	_, ts := postgresApp(t, []Interface{Order{}}, plugPublic(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "hi") }), "/hello"))
 	if code, body := send(t, "GET", ts.URL+"/hello", "", ""); code != 200 || body != "hi" {
 		t.Errorf("/hello: %d %q", code, body)
 	}
@@ -87,7 +87,7 @@ func TestWithPublicWithoutAuthMountsARoute(t *testing.T) {
 func TestWithPublicTakesOtherPathsUnderWellKnown(t *testing.T) {
 	t.Parallel()
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, "mine "+r.URL.Path) })
-	_, ts := postgresApp(t, []Interface{Order{}}, WithPublic(h, "/.well-known/jwks.json", "/.well-known/oauth-authorization-server/tenant"))
+	_, ts := postgresApp(t, []Interface{Order{}}, plugPublic(h, "/.well-known/jwks.json", "/.well-known/oauth-authorization-server/tenant"))
 	for path, code := range map[string]int{
 		"/.well-known/jwks.json": 200, "/.well-known/oauth-authorization-server/tenant": 200,
 		"/.well-known/jwks.json/x": 404, "/.well-known/jwks.json/": 404, "/.well-known/oauth-authorization-server": 404, "/.well-known/JWKS.json": 404,
@@ -104,33 +104,33 @@ func TestWithPublicRefusesWhatIsNotRight(t *testing.T) {
 	t.Parallel()
 	ok := http.NotFoundHandler()
 	for name, opts := range map[string][]Option{
-		"no slash":          {WithPublic(ok, "auth")},
-		"root":              {WithPublic(ok, "/")},
-		"resource":          {WithPublic(ok, "/orders")},
-		"resource below":    {WithPublic(ok, "/orders/x")},
-		"openapi":           {WithPublic(ok, "/openapi.json")},
-		"catalogue":         {WithPublic(ok, "/catalogue.json")},
-		"mcp":               {WithPublic(ok, "/mcp")},
-		"batch":             {WithPublic(ok, "/batch")},
-		"healthz":           {WithPublic(ok, "/healthz")},
-		"explorer":          {WithPublic(ok, "/_explorer")},
-		"well-known dir":    {WithPublic(ok, "/.well-known")},
-		"9728":              {WithPublic(ok, "/.well-known/oauth-protected-resource")},
-		"9728 mcp":          {WithPublic(ok, "/.well-known/oauth-protected-resource/mcp")},
-		"9728 below":        {WithPublic(ok, "/.well-known/oauth-protected-resource/x")},
-		"well-known slash":  {WithPublic(ok, "/.well-known/")},
-		"well-known query":  {WithPublic(ok, "/.well-known/jwks.json?x")},
-		"well-known dots":   {WithPublic(ok, "/.well-known/../x")},
-		"well-known escape": {WithPublic(ok, "/.well-known/%4awks.json")},
-		"twice":             {WithPublic(ok, "/a"), WithPublic(ok, "/a")},
-		"twice at once":     {WithPublic(ok, "/a", "/a")},
-		"nil":               {WithPublic(nil, "/a")},
-		"no path":           {WithPublic(ok)},
-		"query":             {WithPublic(ok, "/auth?x")},
-		"fragment":          {WithPublic(ok, "/auth#x")},
-		"escape":            {WithPublic(ok, "/auth/%74oken")},
-		"double slash":      {WithPublic(ok, "//healthz")},
-		"dot dot":           {WithPublic(ok, "/auth/../healthz")},
+		"no slash":          {plugPublic(ok, "auth")},
+		"root":              {plugPublic(ok, "/")},
+		"resource":          {plugPublic(ok, "/orders")},
+		"resource below":    {plugPublic(ok, "/orders/x")},
+		"openapi":           {plugPublic(ok, "/openapi.json")},
+		"catalogue":         {plugPublic(ok, "/catalogue.json")},
+		"mcp":               {plugPublic(ok, "/mcp")},
+		"batch":             {plugPublic(ok, "/batch")},
+		"healthz":           {plugPublic(ok, "/healthz")},
+		"explorer":          {plugPublic(ok, "/_explorer")},
+		"well-known dir":    {plugPublic(ok, "/.well-known")},
+		"9728":              {plugPublic(ok, "/.well-known/oauth-protected-resource")},
+		"9728 mcp":          {plugPublic(ok, "/.well-known/oauth-protected-resource/mcp")},
+		"9728 below":        {plugPublic(ok, "/.well-known/oauth-protected-resource/x")},
+		"well-known slash":  {plugPublic(ok, "/.well-known/")},
+		"well-known query":  {plugPublic(ok, "/.well-known/jwks.json?x")},
+		"well-known dots":   {plugPublic(ok, "/.well-known/../x")},
+		"well-known escape": {plugPublic(ok, "/.well-known/%4awks.json")},
+		"twice":             {plugPublic(ok, "/a"), plugPublic(ok, "/a")},
+		"twice at once":     {plugPublic(ok, "/a", "/a")},
+		"nil":               {plugPublic(nil, "/a")},
+		"no path":           {plugPublic(ok)},
+		"query":             {plugPublic(ok, "/auth?x")},
+		"fragment":          {plugPublic(ok, "/auth#x")},
+		"escape":            {plugPublic(ok, "/auth/%74oken")},
+		"double slash":      {plugPublic(ok, "//healthz")},
+		"dot dot":           {plugPublic(ok, "/auth/../healthz")},
 	} {
 		_, err := pgNew(t, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), opts...)...)
 		if err == nil || !strings.Contains(err.Error(), "WithPublic") || exitCode(err) != 2 {
@@ -151,7 +151,7 @@ func TestWithPublicRefusalTextIsStable(t *testing.T) {
 	ok := http.NotFoundHandler()
 	var first string
 	for i := 0; i < 20; i++ {
-		_, err := pgNew(t, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), WithPublic(ok, "/orders", "/mcp", "x", "/"))...)
+		_, err := pgNew(t, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), plugPublic(ok, "/orders", "/mcp", "x", "/"))...)
 		if err == nil {
 			t.Fatal("accepted")
 		}
@@ -191,7 +191,7 @@ func TestWithPublicHasTheDeadlineAndTheMiddleware(t *testing.T) {
 		})
 	})
 	verify := func(context.Context, string) (Principal, error) { return Principal{}, ErrInvalidToken }
-	_, ts := postgresApp(t, []Interface{Order{}}, WithAuth("http://127.0.0.1", verify, "https://idp.example.com"), mw, WithPublic(h, "/pub"))
+	_, ts := postgresApp(t, []Interface{Order{}}, WithAuth("http://127.0.0.1", verify, "https://idp.example.com"), mw, plugPublic(h, "/pub"))
 	if code, _ := send(t, "GET", ts.URL+"/pub", "", "", "Authorization", "Bearer sent"); code != 200 || !hasDeadline || left < 25*time.Second || left > 30*time.Second {
 		t.Errorf("status %d, deadline %v, %v left, want one of about 30 s", code, hasDeadline, left)
 	}
@@ -225,7 +225,7 @@ func TestWithPublicMiddlewareOrderAndPaths(t *testing.T) {
 		})
 	}
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
-	_, ts := postgresApp(t, []Interface{Order{}}, mark("a"), mark("b"), WithPublic(h, "/pub"))
+	_, ts := postgresApp(t, []Interface{Order{}}, mark("a"), mark("b"), plugPublic(h, "/pub"))
 	for _, c := range []struct {
 		path string
 		want int
@@ -255,7 +255,7 @@ func TestWithPublicMiddlewareThatAnswersEarlyIsHonoured(t *testing.T) {
 			next.ServeHTTP(w, r)
 		})
 	})
-	_, ts := postgresApp(t, []Interface{Order{}}, limit, WithPublic(h, "/pub"))
+	_, ts := postgresApp(t, []Interface{Order{}}, limit, plugPublic(h, "/pub"))
 	if code, _ := send(t, "GET", ts.URL+"/pub", "", ""); code != 503 || reached.Load() {
 		t.Errorf("status %d, handler reached %v, want 503 and no", code, reached.Load())
 	}
@@ -274,7 +274,7 @@ func TestWithPublicMiddlewareCannotRewriteToTheAPI(t *testing.T) {
 		})
 	})
 	verify := func(context.Context, string) (Principal, error) { return Principal{}, ErrInvalidToken }
-	_, ts := postgresApp(t, []Interface{Order{}}, WithAuth("http://127.0.0.1", verify, "https://idp.example.com"), rewrite, WithPublic(h, "/pub"))
+	_, ts := postgresApp(t, []Interface{Order{}}, WithAuth("http://127.0.0.1", verify, "https://idp.example.com"), rewrite, plugPublic(h, "/pub"))
 	if code, _ := send(t, "GET", ts.URL+"/pub", "", ""); code != 404 {
 		t.Errorf("status %d, want 404", code)
 	}
@@ -293,7 +293,7 @@ func TestWithPublicMiddlewareConstructorRunsOnceAndSetsNoActor(t *testing.T) {
 			next.ServeHTTP(w, r.WithContext(WithActor(r.Context(), "mw-actor")))
 		})
 	})
-	_, ts := postgresApp(t, []Interface{Order{}}, setActor, WithPublic(h, "/pub", "/pub2"))
+	_, ts := postgresApp(t, []Interface{Order{}}, setActor, plugPublic(h, "/pub", "/pub2"))
 	if built.Load() != 1 {
 		t.Errorf("the constructor ran %d times, want 1", built.Load())
 	}
@@ -322,7 +322,7 @@ func TestWithPublicPrincipalMiddlewareExampleOfTheDocs(t *testing.T) {
 		}
 		return Principal{}, ErrInvalidToken
 	}
-	_, ts := postgresApp(t, []Interface{Order{}}, WithAuth("http://127.0.0.1", verify, "https://idp.example.com"), requirePrincipal, WithPublic(h, "/auth/login", "/auth/token", "/auth/other"))
+	_, ts := postgresApp(t, []Interface{Order{}}, WithAuth("http://127.0.0.1", verify, "https://idp.example.com"), requirePrincipal, plugPublic(h, "/auth/login", "/auth/token", "/auth/other"))
 	for path, want := range map[string]int{"/auth/login": 204, "/auth/token": 204, "/healthz": 200, "/_explorer": 200, "/auth/other": 403} {
 		if code, body := send(t, "GET", ts.URL+path, "", ""); code != want {
 			t.Errorf("%s: %d, want %d: %s", path, code, want, body)
@@ -337,7 +337,7 @@ func TestWithPublicPrincipalMiddlewareExampleOfTheDocs(t *testing.T) {
 // (the connection is dropped, nothing is logged by net/http): no log line holds the value, which may be a credential; the type is logged.
 func TestAPublicPanicIsLoggedByTypeNotByValue(t *testing.T) {
 	const secret = "tok-SECRET-4711"
-	pub := WithPublic(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic(secret) }), "/pub")
+	pub := plugPublic(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic(secret) }), "/pub")
 	mw := WithMiddleware(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/mw" {
@@ -378,7 +378,7 @@ func TestWithPublicMiddlewareThatPanicsNeverReachesTheHandler(t *testing.T) {
 	boom := WithMiddleware(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { panic("boom") })
 	})
-	a, err := pgNew(t, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), boom, WithPublic(h, "/pub"))...)
+	a, err := pgNew(t, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), boom, plugPublic(h, "/pub"))...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -426,7 +426,7 @@ func TestWithPublicAuthorizationGivesTheHeaderToThatHandlerOnly(t *testing.T) {
 		return Principal{Actor: "u1", Audience: []string{"http://127.0.0.1"}}, nil
 	}
 	_, ts := postgresApp(t, []Interface{Order{}}, WithAuth("http://127.0.0.1", verify, "https://idp.example.com"), mw,
-		WithPublic(h, "/token", "/other"), WithPublicAuthorization("/token"))
+		plugPublic(h, "/token", "/other"), plugPublicAuthorization("/token"))
 	for path, want := range map[string]string{"/token": "Basic Y2xpZW50OnNlY3JldA==", "/other": ""} {
 		if code, body := send(t, "POST", ts.URL+path, "", "", "Authorization", "Basic Y2xpZW50OnNlY3JldA=="); code != 204 {
 			t.Fatalf("%s: %d %s", path, code, body)
@@ -465,7 +465,7 @@ func TestWithPublicAuthorizationGivesTheHeaderToThatHandlerOnly(t *testing.T) {
 			t.Errorf("%s rewritten to %s: %d %s, reached %v, saw %q", from, to, code, body, reached, got)
 		}
 	}
-	if _, err := pgNew(t, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), WithPublic(h, "/token"), WithPublicAuthorization("/orders"))...); err == nil || !strings.Contains(err.Error(), "WithPublicAuthorization") {
+	if _, err := pgNew(t, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), plugPublic(h, "/token"), plugPublicAuthorization("/orders"))...); err == nil || !strings.Contains(err.Error(), "WithPublicAuthorization") {
 		t.Errorf("a path that is not public: %v", err)
 	}
 }

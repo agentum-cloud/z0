@@ -29,7 +29,7 @@ func engineFrom(seed string) ([]z0.Interface, []z0.Option, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	return []z0.Interface{settings.Setting{}, settings.SettingApproval{}},
+	return []z0.Interface{settings.SettingApproval{}},
 		[]z0.Option{z0.WithSeed(tables)}, nil
 }
 
@@ -41,7 +41,8 @@ func main() {
 	z0.Run(all, options(opts)...)
 }
 
-// options is the engine, the settings module with the settings, and the trial login.
+// options is the engine, the settings module, the app's own plugin "shop" with the settings, and the trial login.
 func options(engine []z0.Option) []z0.Option {
-	return append(engine, settings.Plugin(), z0.WithSettings(page, burst, limit, hosts), z0.WithAuth(audience, trialVerify, "https://idp.invalid"))
+	_, shop := z0.WithPlugin(z0.Plugin{Name: "shop", Settings: []z0.AnySetting{page, burst, limit, hosts}})
+	return append(engine, settings.Plugin(), shop, z0.WithAuth(audience, trialVerify, "https://idp.invalid"))
 }

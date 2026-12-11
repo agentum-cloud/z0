@@ -28,7 +28,7 @@ func databasePackage(p string) bool {
 var queryMethods = []string{"Exec", "ExecContext", "Query", "QueryContext", "QueryRow", "QueryRowContext", "Prepare", "PrepareContext", "SendBatch", "CopyFrom"}
 
 // coreWrites are the names of z0 that write records outside a request.
-var coreWrites = []string{"Writer", "WriterFrom", "Do", "AsHandler", "WithHandler", "Serializable"}
+var coreWrites = []string{"Writer", "WriterFrom", "Do", "AsHandler", "Serializable"}
 
 // fold returns the string an expression of string literals and "+" stands for, and false when any part is not a literal.
 func fold(e ast.Expr) (string, bool) {

@@ -30,8 +30,8 @@ type Need struct {
 	Op       Op
 }
 
-// AsHandler is the authority of the handler h, the one [WithHandler] returned (Experimental): its writes are the handler's own, judged as
-// the request described at [WithHandler], and stamped with no created_by or updated_by (as the write-back of a handler is). A Handler the
+// AsHandler is the authority of the handler h, the one [WithPlugin] returned (Experimental): its writes are the handler's own, judged as
+// the request described at [WithPlugin], and stamped with no created_by or updated_by (as the write-back of a handler is). A Handler the
 // app did not register (a literal, the zero value, one of another app, one whose Option was not given) cannot act: the Do is refused.
 func AsHandler(h Handler) Authority {
 	return Authority{func(ctx context.Context) (context.Context, bool) {
@@ -59,10 +59,10 @@ func AsHandlerFor(h Handler, p Principal) Authority {
 	}}
 }
 
-// WithStart runs f once after the store is open and the seeds are in force, and before the app serves or delivers a message (Experimental). Its
+// plugStart runs f once after the store is open and the seeds are in force, and before the app serves or delivers a message (Experimental). Its
 // context is [App.Context]'s, so it may call [Do]. An error stops the start: New and Run return it. Given several times, in the order given.
-// The start checks of the Needs of [WithHandler] run first.
-func WithStart(f func(ctx context.Context) error) Option {
+// The start checks of the Needs of [WithPlugin] run first.
+func plugStart(f func(ctx context.Context) error) Option {
 	return func(c *config) { c.starts = append(c.starts, f) }
 }
 

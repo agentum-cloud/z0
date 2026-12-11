@@ -653,7 +653,7 @@ func TestStoredReuseGraceAboveTheCap(t *testing.T) {
 				t.Fatal(err)
 			}
 			app, err := z0.New(append(r.m.Resources(), Note{}, SettingRow{}),
-				append(append([]z0.Option{r.m.Plugin()}, z0.WithPool(r.pool), z0.WithSettingsResource("setting_rows"), z0.WithAuth(resource, r.m.Verify, r.m.Issuer())), seedFor(r.m, noteTable)...)...)
+				append(append([]z0.Option{r.m.Plugin()}, z0.WithPool(r.pool), withSettingsResource("setting_rows"), z0.WithAuth(resource, r.m.Verify, r.m.Issuer())), seedFor(r.m, noteTable)...)...)
 			if err != nil {
 				t.Fatal(err)
 			}

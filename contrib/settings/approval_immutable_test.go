@@ -23,7 +23,7 @@ const allowBoth = `[{"name":"allow-setting","resource":"setting","table":{"hit":
 func TestADoCannotRestoreAWithdrawnSettingApproval(t *testing.T) {
 	db := newPG(t)
 	app, err := z0.New([]z0.Interface{settings.SettingApproval{}},
-		append([]z0.Option{settings.Plugin()}, db.opt, z0.WithSeed([]byte(allowBoth)), z0.WithSettings(maxPage), z0.WithAuth(aud, verifyHI, "https://idp.test"))...)
+		append([]z0.Option{settings.Plugin()}, db.opt, z0.WithSeed([]byte(allowBoth)), withSettings(maxPage), z0.WithAuth(aud, verifyHI, "https://idp.test"))...)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -141,7 +141,7 @@ func TestNoPublicRoadReachesAResourceWithNoRule(t *testing.T) {
 	roads := map[string][]Option{
 		"no option":           nil,
 		"auth":                {WithAuth("http://localhost", verify, "https://idp.test")},
-		"a public path":       {WithPublic(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}), "/ping")},
+		"a public path":       {plugPublic(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}), "/ping")},
 		"no explorer, no MCP": {WithoutExplorer(), WithoutMCP()},
 	}
 	id := "5b7c0f0e-3a0e-4f35-9d1a-0d6a3a4f9a11"

@@ -17,7 +17,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/outbox"
 )
 
-// Event is what a write did, handed to the handler of [WithHandler]. It holds ids and metadata, never the record's data: the
+// Event is what a write did, handed to the handler of [WithPlugin]. It holds ids and metadata, never the record's data: the
 // handler reads the record if it needs it. Delivery is at least once, so the handler does each step of its effect once per ID.
 //
 // Build an Event with keyed literals only, and do not compare Events with ==: the struct is not comparable on purpose, so a member
@@ -59,7 +59,7 @@ var handlerGrace = tunable{def: 30 * time.Second}
 // tuneOutbox, when a test sets it, adjusts the runner (its lease and poll) before it starts. Atomic, like handlerGrace.
 var tuneOutbox atomic.Pointer[func(*outbox.Runner)]
 
-// Handler is one reaction to the writes of an app, or a handler's own authority, given to [WithHandler] (Experimental). Fields may be added:
+// Handler is one reaction to the writes of an app, or a handler's own authority, given to [WithPlugin] (Experimental). Fields may be added:
 // build it with field names. A Handler with no Func reacts to nothing: it is only a name the app gives rows to, for [AsHandler].
 type Handler struct {
 	// Name identifies the handler: required, unique among the handlers of the app, and of the form [a-z][a-z0-9_]* with at most 40

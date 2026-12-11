@@ -84,7 +84,7 @@ func newHIWith(t *testing.T, db pg, schema z0.Interface, base []z0.Option, extra
 		list = nil
 	}
 	app, err := z0.New(list, append(append(base, db.opt,
-		z0.WithSettings(rate, fixed, limit, marker), z0.WithAuth(aud, verifyHI, "https://idp.test"), z0.WithPublic(probeHI, "/probe")), extra...)...)
+		withSettings(rate, fixed, limit, marker), z0.WithAuth(aud, verifyHI, "https://idp.test"), withPublic(probeHI, "/probe")), extra...)...)
 	if err != nil {
 		t.Fatal(err)
 	}

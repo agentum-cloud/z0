@@ -65,26 +65,26 @@ func TestAWrongSettingRefusesTheStart(t *testing.T) {
 		name, want string
 		opt        Option
 	}{
-		{"key of two words", "three words", WithSettings(&Setting[bool]{Key: "t.on"})},
-		{"key in upper case", "three words", WithSettings(&Setting[bool]{Key: "t.api.On"})},
-		{"key too long", "at most 100", WithSettings(&Setting[bool]{Key: "t.api." + strings.Repeat("a", 100)})},
-		{"key of four words", "three words", WithSettings(&Setting[bool]{Key: "t.api.on.x"})},
-		{"qualified key", "three words", WithSettings(&Setting[bool]{Key: "t.api.on@q"})},
-		{"core's word", "z0 is core's", WithSettings(&Setting[bool]{Key: "z0.api.on"})},
-		{"default under Min", "the default 0 is outside 1 to 100", WithSettings(&Setting[int]{Key: "t.api.n", Min: 1, Max: 100})},
-		{"default over Max", "the default 101 is outside", WithSettings(&Setting[int]{Key: "t.api.n", Default: 101, Min: 1, Max: 100})},
-		{"no bounds", "Min below Max", WithSettings(&Setting[int]{Key: "t.api.n"})},
-		{"Min equals Max", "Min below Max", WithSettings(&Setting[int]{Key: "t.api.n", Min: 3, Max: 3, Default: 3})},
-		{"number with OneOf", "not OneOf", WithSettings(&Setting[int]{Key: "t.api.n", Default: 1, Min: 1, Max: 2, OneOf: []int{1}})},
-		{"string without OneOf", "needs OneOf", WithSettings(&Setting[string]{Key: "t.api.s"})},
-		{"string default outside OneOf", `the default "c" is not in OneOf`, WithSettings(&Setting[string]{Key: "t.api.s", Default: "c", OneOf: []string{"a"}})},
-		{"string with Min", "not Min and Max", WithSettings(&Setting[string]{Key: "t.api.s", Default: "a", OneOf: []string{"a"}, Min: "a"})},
-		{"bool with Max", "no Min, Max or OneOf", WithSettings(&Setting[bool]{Key: "t.api.b", Max: true})},
-		{"duration under a millisecond", "whole milliseconds", WithSettings(&Setting[time.Duration]{Key: "t.api.d", Default: time.Second, Min: time.Millisecond / 2, Max: time.Minute})},
-		{"nil setting", "nil setting", WithSettings(nil)},
-		{"nil pointer", "nil setting", WithSettings((*Setting[int])(nil))},
-		{"key twice", `"t.api.max_page" is declared twice`, WithSettings(sMax, dup)},
-		{"same setting twice", "declared twice", WithSettings(sMax, sMax)},
+		{"key of two words", "three words", plugSettings(&Setting[bool]{Key: "t.on"})},
+		{"key in upper case", "three words", plugSettings(&Setting[bool]{Key: "t.api.On"})},
+		{"key too long", "at most 100", plugSettings(&Setting[bool]{Key: "t.api." + strings.Repeat("a", 100)})},
+		{"key of four words", "three words", plugSettings(&Setting[bool]{Key: "t.api.on.x"})},
+		{"qualified key", "three words", plugSettings(&Setting[bool]{Key: "t.api.on@q"})},
+		{"core's word", "z0 is core's", plugSettings(&Setting[bool]{Key: "z0.api.on"})},
+		{"default under Min", "the default 0 is outside 1 to 100", plugSettings(&Setting[int]{Key: "t.api.n", Min: 1, Max: 100})},
+		{"default over Max", "the default 101 is outside", plugSettings(&Setting[int]{Key: "t.api.n", Default: 101, Min: 1, Max: 100})},
+		{"no bounds", "Min below Max", plugSettings(&Setting[int]{Key: "t.api.n"})},
+		{"Min equals Max", "Min below Max", plugSettings(&Setting[int]{Key: "t.api.n", Min: 3, Max: 3, Default: 3})},
+		{"number with OneOf", "not OneOf", plugSettings(&Setting[int]{Key: "t.api.n", Default: 1, Min: 1, Max: 2, OneOf: []int{1}})},
+		{"string without OneOf", "needs OneOf", plugSettings(&Setting[string]{Key: "t.api.s"})},
+		{"string default outside OneOf", `the default "c" is not in OneOf`, plugSettings(&Setting[string]{Key: "t.api.s", Default: "c", OneOf: []string{"a"}})},
+		{"string with Min", "not Min and Max", plugSettings(&Setting[string]{Key: "t.api.s", Default: "a", OneOf: []string{"a"}, Min: "a"})},
+		{"bool with Max", "no Min, Max or OneOf", plugSettings(&Setting[bool]{Key: "t.api.b", Max: true})},
+		{"duration under a millisecond", "whole milliseconds", plugSettings(&Setting[time.Duration]{Key: "t.api.d", Default: time.Second, Min: time.Millisecond / 2, Max: time.Minute})},
+		{"nil setting", "nil setting", plugSettings(nil)},
+		{"nil pointer", "nil setting", plugSettings((*Setting[int])(nil))},
+		{"key twice", `"t.api.max_page" is declared twice`, plugSettings(sMax, dup)},
+		{"same setting twice", "declared twice", plugSettings(sMax, sMax)},
 	} {
 		if _, err := pgNew(t, []Interface{Memo{}}, append(allowAllSeed([]Interface{Memo{}}), c.opt)...); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: New: %v", c.name, err)
@@ -105,11 +105,11 @@ func TestAWrongSettingRefusesTheStart(t *testing.T) {
 func TestAKeyOfTwoModulesIsRefused(t *testing.T) {
 	t.Parallel()
 	dup := &Setting[int]{Key: "t.api.max_page", Default: 1, Min: 1, Max: 2}
-	_, err := pgNew(t, []Interface{Memo{}}, append(allowAllSeed([]Interface{Memo{}}), WithSettings(sMax), WithSettings(dup))...)
+	_, err := pgNew(t, []Interface{Memo{}}, append(allowAllSeed([]Interface{Memo{}}), plugSettings(sMax), plugSettings(dup))...)
 	if err == nil || !strings.Contains(err.Error(), "declared twice") || exitCode(err) != 2 {
 		t.Fatalf("%v", err)
 	}
-	if _, err := pgNew(t, []Interface{Memo{}}, append(allowAllSeed([]Interface{Memo{}}), WithSettings(sMax, sDur, sOn, sTag, sFix))...); err != nil {
+	if _, err := pgNew(t, []Interface{Memo{}}, append(allowAllSeed([]Interface{Memo{}}), plugSettings(sMax, sDur, sOn, sTag, sFix))...); err != nil {
 		t.Fatalf("right declarations are refused: %v", err)
 	}
 }

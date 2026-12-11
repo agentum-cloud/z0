@@ -739,7 +739,7 @@ func TestTheTokenVerifierReadsTheSnapshotOfTheApp(t *testing.T) {
 		got.Store(int32(sMax.Get(ctx)))
 		return base(ctx, tok)
 	}
-	opts := []Option{WithSettings(sMax), withSource(map[string]string{"t.api.max_page": "7"})}
+	opts := []Option{plugSettings(sMax), withSource(map[string]string{"t.api.max_page": "7"})}
 	f := newAuth(t, v, []Interface{Order{}}, opts...)
 	f.do("GET", "/orders", bearerOf("rest")...)
 	if got.Load() != 7 {

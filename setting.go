@@ -28,7 +28,7 @@ import (
 // Setting is a choice of the product that an administrator may change, declared once, in Go, by whoever owns it: its type, its
 // bounds, its default, whether a change applies at once or at the next start, the scope that may change it and whether a change is
 // of high impact (Experimental). Fields may be added: build it with field names, keep it in a package variable and give its address
-// to [WithSettings].
+// to [WithPlugin].
 //
 // T is an integer, a time.Duration (an integer too), a bool or a string; there is no float (money is never a float). A number needs
 // Min and Max, with Min < Max and Min <= Default <= Max; a time.Duration holds whole milliseconds. A string needs OneOf, the values
@@ -99,7 +99,7 @@ func withPathDepth(rs []model.Resource) []model.Resource {
 // coreSettings are the settings of core itself, which an app that registers any has listed and settable with its own.
 var coreSettings = []AnySetting{listTimeout, pathDepth, flowWaitTimeout, flowWaitPoll, flowEachMax}
 
-// AnySetting is a [Setting] of any type; only *Setting[T] implements it. [WithSettings] takes it.
+// AnySetting is a [Setting] of any type; only *Setting[T] implements it. [WithPlugin] takes it.
 type AnySetting interface{ decl() settingDecl }
 
 // settingDecl is what the registry keeps of a *Setting[T], without its type.
@@ -308,7 +308,7 @@ func (s *Setting[T]) what() string {
 // Get is the value in force: the stored one when the app has a settings store and it holds a value within the bounds declared now,
 // else Default. A setting that is not Live answers the value read at the start for the life of the process. A stored value that is
 // outside the bounds or does not decode is ignored, with one log line for each key and value. A context the app did not make, or
-// an app with no settings store, answers Default; so does a valid Setting not given to [WithSettings], with one log line. A Setting not given to [WithSettings] whose declaration the start would refuse panics at its first Get.
+// an app with no settings store, answers Default; so does a valid Setting not given to [WithPlugin], with one log line. A Setting not given to [WithPlugin] whose declaration the start would refuse panics at its first Get.
 func (s *Setting[T]) Get(ctx context.Context) T {
 	snap := settingsFrom(ctx)
 	if snap == nil {
@@ -332,7 +332,7 @@ func (s *Setting[T]) Get(ctx context.Context) T {
 // no store answer as Get does. A stored value that does not decode or is outside the bounds answers Default and no error; a read that
 // fails answers Default and the error.
 //
-// Inside a Hook, with the settings resource ([WithSettingsResource]), it reads the one row of the key through the Hook's reader, in the
+// Inside a Hook, with the settings resource ([WithPlugin]), it reads the one row of the key through the Hook's reader, in the
 // SERIALIZABLE transaction of the write: the value of the transaction's snapshot. A transaction that changes the row after that snapshot
 // may still commit alongside the write, which is then serialized before the change and commits with the value it read; PostgreSQL aborts
 // one of them (40001, and z0 retries the request) only when the two form a cycle of read-write dependencies, as when the other one also
@@ -409,9 +409,9 @@ func CheckSetting(ctx context.Context, key string, raw json.RawMessage) error {
 	return nil
 }
 
-// WithSettings registers the settings of the app (Experimental). A bad declaration or a key given twice, by one module or two, is
+// plugSettings registers the settings of the app (Experimental). A bad declaration or a key given twice, by one module or two, is
 // refused by [New] and by [Run] (exit 2). Without a settings module every [Setting.Get] answers its default.
-func WithSettings(ss ...AnySetting) Option {
+func plugSettings(ss ...AnySetting) Option {
 	return func(c *config) { c.settings = append(c.settings, ss...) }
 }
 

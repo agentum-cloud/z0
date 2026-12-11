@@ -263,7 +263,7 @@ func TestWritableOfARedactedSetting(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		hidden := &Setting[string]{Key: "t.net.hosts", Default: "a", OneOf: []string{"a", "b"}, Live: true, Redacted: true}
 		open := &Setting[string]{Key: "t.net.port", Default: "a", OneOf: []string{"a", "b"}, Live: true}
-		_, ts := mk(t, []Interface{HidOvr{}}, WithSettingsResource("hid_ovrs"), WithSettings(hidden, open))
+		_, ts := mk(t, []Interface{HidOvr{}}, plugSettingsResource("hid_ovrs"), plugSettings(hidden, open))
 		for key, want := range map[string][]string{"t.net.hosts": {"key", "status", "redacted"}, "t.net.port": nil} {
 			code, _, out := hdo(t, "POST", ts.URL+"/hid_ovrs", `{"key":"`+key+`","value":"\"b\"","redacted":false}`)
 			var rec struct{ ID string }

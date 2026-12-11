@@ -68,7 +68,7 @@ var choreOnly = []Need{{"chore", OpCreate}, {"chore", "rebase"}, {"chore", "clos
 // onlyWorld is an App of the chores and their notes with the handler h, which claims choreOnly, and every request of a client ann's.
 func onlyWorld(t *testing.T, only []Need, opts ...Option) (*flowWorld, Handler) {
 	t.Helper()
-	h, o := WithHandler(Handler{Name: "chores", Only: only})
+	h, o := plugHandler(Handler{Name: "chores", Only: only})
 	return worldOf(t, postgresApp, []Interface{Chore{}, ChoreNote{}}, append([]Option{o, asAnnUnlessOwner}, opts...)...), h
 }
 
@@ -219,8 +219,8 @@ func TestWithHandlerRefusesABadOnly(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			_, a := WithHandler(Handler{Name: "one", Only: c.a})
-			_, b := WithHandler(Handler{Name: "two", Only: c.b})
+			_, a := plugHandler(Handler{Name: "one", Only: c.a})
+			_, b := plugHandler(Handler{Name: "two", Only: c.b})
 			_, err := pgNew(t, []Interface{Chore{}}, a, b)
 			if (err == nil) != (c.want == "") || err != nil && !strings.Contains(err.Error(), c.want) {
 				t.Errorf("New: %v, want %q", err, c.want)
@@ -268,7 +268,7 @@ func TestTheActivateIsCoresOnlyEntry(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			_, h := WithHandler(Handler{Name: "one", Only: c.only})
+			_, h := plugHandler(Handler{Name: "one", Only: c.only})
 			_, err := pgNew(t, []Interface{c.schema}, h)
 			if (err == nil) != (c.want == "") || err != nil && !strings.Contains(err.Error(), c.want) {
 				t.Errorf("New: %v, want %q", err, c.want)

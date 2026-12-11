@@ -84,7 +84,7 @@ const adminActor = "00000000-0000-4000-8000-0000000000ad"
 var ErrInvalidPassword = errors.New("identity: " + passwordRule)
 
 func asModule(ctx context.Context, pool *pgxpool.Pool, fn func(tx z0.Tx) error) error {
-	h, opt := z0.WithHandler(z0.Handler{Name: moduleName})
+	h, opt := z0.WithPlugin(z0.Plugin{Name: moduleName})
 	app, err := z0.New([]z0.Interface{User{}, OAuthClient{}, OAuthGrant{}}, z0.WithPool(pool), opt)
 	if err != nil {
 		return err
