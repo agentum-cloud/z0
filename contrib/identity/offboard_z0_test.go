@@ -592,11 +592,23 @@ func TestWhatTheMarkCutPresentsIssuesNothing(t *testing.T) {
 		t.Fatalf("the control code before the mark: %d %v", c, out)
 	}
 	secret, _ := o.r.confirmed(t, o.annTok)
-	status, out, _ := o.r.do(t, "POST", "/auth/login", "", `{"email":"ann@example.com","password":"`+annPassword+`"}`)
-	challenge := s(out, "challenge")
-	if status != 401 || challenge == "" {
-		t.Fatalf("the login of a user with a factor: %d %v", status, out)
+	begin := func() string { // the first step of a login of a user with a factor: a pending row and its challenge
+		status, out, _ := o.r.do(t, "POST", "/auth/login", "", `{"email":"ann@example.com","password":"`+annPassword+`"}`)
+		if status != 401 || s(out, "challenge") == "" {
+			t.Fatalf("the login of a user with a factor: %d %v", status, out)
+		}
+		return s(out, "challenge")
 	}
+	second := func(challenge string) (int, map[string]any) {
+		o.r.sql(t, `DELETE FROM identity.attempt`)
+		o.r.sql(t, `UPDATE identity.mfa SET last_step = 0`) // a code is used once: the same step serves the control and the test
+		c, out, _ := o.r.do(t, "POST", "/auth/login/mfa", "", `{"challenge":"`+challenge+`","code":"`+o.r.code(t, secret, 0)+`"}`)
+		return c, out
+	}
+	if c, out := second(begin()); c != 200 || s(out, "access_token") == "" {
+		t.Fatalf("the control second step before the mark: %d %v", c, out)
+	}
+	challenge := begin()
 	keys := o.r.count(t, `SELECT count(*) FROM api_keys WHERE actor = '`+o.ann+`'`)
 	o.freeze(t)
 	if c := o.act(t, o.bobTok, o.ann, "end_sessions"); c != 200 {
@@ -614,8 +626,7 @@ func TestWhatTheMarkCutPresentsIssuesNothing(t *testing.T) {
 	if c, out := redeem(after); c == 200 || out["access_token"] != nil {
 		t.Errorf("a code of before the mark is redeemed: %d %v", c, out)
 	}
-	o.r.sql(t, `DELETE FROM identity.attempt`)
-	if c, out, _ := o.r.do(t, "POST", "/auth/login/mfa", "", `{"challenge":"`+challenge+`","code":"`+o.r.code(t, secret, 1)+`"}`); c == 200 || out["access_token"] != nil {
+	if c, out := second(challenge); c == 200 || out["access_token"] != nil {
 		t.Errorf("the second step of a login begun before the mark issues: %d %v", c, out)
 	}
 }
