@@ -76,7 +76,9 @@ const moduleWritesUser = `{"key":"identity-writes-user","when":{"all":[{"field":
 const (
 	operatorWritesClients = `{"key":"admin-writes-clients","when":{"all":[{"field":"$request.action","in":["create","patch"]},{"field":"$request.kind","eq":"person"},{"field":"$actor.id","eq":"00000000-0000-4000-8000-0000000000ad"}]},"then":{"effect":"allow"}}`
 	// seededClientRows are the rows of the table of oauth_client of an app of a provider that gives nothing else: the module's delete and the operator.
-	seededClientRows = moduleDeletesClients + `,` + moduleCreatesClients + `,` + operatorWritesClients
+	seededClientRows = moduleDeletesClients + `,` + moduleCreatesClients + `,` + operatorWritesClients + `,` + identityReadsClients
+	// identityReadsClients is the row that lets the consent's create of a grant check the edge to its client (`oauth_client_id`) with no person get row.
+	identityReadsClients = `{"key":"identity-reads-clients","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}}`
 	// moduleCreatesClients is the row of WithClients: the module's own create of a declared client (the start refuses without it when clients are declared).
 	moduleCreatesClients = `{"key":"module-creates-clients","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
 )

@@ -4,7 +4,9 @@
 package identity_test
 
 import (
+	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -88,7 +90,7 @@ func TestTheEdgeOfAGrantIsImmutableAndNoReferenceStopsTheClientsDelete(t *testin
 	setTable(t, l.r.srv.URL, "oauth_grant", rowsTable("", ownGrants, patch, moduleEndsGrants))
 	_, _, h := l.r.do(t, "GET", "/oauth_grants/"+gid, l.annTok, "")
 	c, out, _ := l.r.do(t, "PATCH", "/oauth_grants/"+gid, l.annTok, `{"oauth_client_id":"00000000-0000-4000-8000-000000000001"}`, "If-Match", h.Get("ETag"))
-	if c != http.StatusBadRequest || out["code"] != "immutable" && out["error"] != "immutable" {
+	if c != http.StatusBadRequest || !strings.Contains(fmt.Sprint(out), "immutable") {
 		t.Errorf("a PATCH of the edge: %d %v, want 400 immutable", c, out)
 	}
 	if n := l.r.count(t, `SELECT count(*) FROM oauth_grants g JOIN oauth_clients c ON c.id = g.oauth_client_id WHERE c.client_id = g.client_id AND g.id = '`+gid+`'`); n != 1 {

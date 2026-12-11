@@ -156,11 +156,12 @@ func TestEndingAnotherSessionNeedsAFreshLogin_Spec_ASVS_7_5_2(t *testing.T) {
 		}
 	}
 	r.stale(t, id)
-	for _, fam := range []string{other, "00000000-0000-4000-8000-000000000000"} {
-		c, out, h := r.do(t, "DELETE", "/auth/sessions/"+fam, a1, "")
-		if c != 401 || s(out, "code") != "insufficient_user_authentication" || !strings.Contains(h.Get("WWW-Authenticate"), "insufficient_user_authentication") {
-			t.Errorf("a stale login ends %s: %d %v", fam, c, out)
-		}
+	c, out, h := r.do(t, "DELETE", "/auth/sessions/"+other, a1, "")
+	if c != 401 || s(out, "code") != "insufficient_user_authentication" || !strings.Contains(h.Get("WWW-Authenticate"), "insufficient_user_authentication") {
+		t.Errorf("a stale login ends %s: %d %v", other, c, out)
+	}
+	if c, out, _ := r.do(t, "DELETE", "/auth/sessions/00000000-0000-4000-8000-000000000000", a1, ""); c != 404 { // ownership first (law OwnLists): an id that is nobody's is 404, stale or not
+		t.Errorf("a stale login ends an unknown id: %d %v, want 404", c, out)
 	}
 	if c, _, _ := r.do(t, "GET", "/users/"+id, second, ""); c != 200 {
 		t.Errorf("the other session after the refusal: %d", c)

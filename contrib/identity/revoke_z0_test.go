@@ -168,7 +168,11 @@ func (l *leaving) active(t *testing.T, token string) bool {
 func (l *leaving) del(t *testing.T, token, path string) int {
 	t.Helper()
 	_, _, h := l.r.do(t, "GET", path, token, "")
-	c, _, _ := l.r.do(t, "DELETE", path, token, "", "If-Match", h.Get("ETag"))
+	etag := h.Get("ETag")
+	if etag == "" { // an id the person cannot read has none: the delete is 404 all the same
+		etag = `"x"`
+	}
+	c, _, _ := l.r.do(t, "DELETE", path, token, "", "If-Match", etag)
 	return c
 }
 

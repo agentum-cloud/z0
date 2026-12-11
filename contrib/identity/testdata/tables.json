@@ -30,6 +30,7 @@
   {"name": "oauth_client", "resource": "oauth_client", "table": {"hit": "PRIORITY", "outputs": [{"name": "effect", "values": ["deny", "allow"]}], "default": {"effect": "deny"}, "rows": [
     {"key": "module-deletes-clients", "when": {"all": [{"field": "$request.handler", "eq": "identity"}, {"field": "$request.action", "eq": "delete"}]}, "then": {"effect": "allow"}},
     {"key": "module-creates-clients", "when": {"all": [{"field": "$request.handler", "eq": "identity"}, {"field": "$request.action", "eq": "create"}]}, "then": {"effect": "allow"}},
+    {"key": "identity-reads-clients", "when": {"all": [{"field": "$request.handler", "eq": "identity"}, {"field": "$request.action", "eq": "get"}]}, "then": {"effect": "allow"}},
     {"key": "admin-writes-clients","when": {"all": [{"field": "$request.action", "in": ["create", "patch"]}, {"field": "$request.kind", "eq": "person"}, {"field": "$actor.id", "eq": "00000000-0000-4000-8000-0000000000ad"}]}, "then": {"effect": "allow"}}
   ]}}
 ]
