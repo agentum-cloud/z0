@@ -37,6 +37,10 @@ type Resource struct {
 	// Policy is the rule of the resource, nil when it has none: a resource with no rule is closed. Peers is every resource of the app by name, for a rule that reads
 	// another and for the check of a reference (filled by Link; a peer carries its own Inbound and this same map: a cycle, never print a linked resource).
 	Policy Rule
+	// Hides, when not nil, says the fields that some allow get row of the table in force leaves out of its `fields`, sorted, whatever the row's other
+	// conditions and whatever the writer sees: the names an audit trigger keeps no value of (Tx.Announce). It reads through rd, in the transaction of
+	// the write, and judges nothing; filled by the assembly with the rule (the judge's), nil for a resource with no table.
+	Hides func(ctx context.Context, rd Reader) ([]string, error)
 	// Only maps a write operation or an action name of the resource to the one handler whose marked requests alone may make it (z0.Handler.Only,
 	// filled by the assembly): the engine refuses any other request for it before the rule is asked. nil when no handler claims one. The
 	// activate of a Digest resource is CoreOwner's: only the write its route makes (OpActivate, or a create judged as it) owns it.

@@ -217,6 +217,15 @@ func (r *linkReads) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.Trac
 
 func (*linkReads) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
+// the write rides a batch (an announcement and the insert): each statement of it is counted too
+func (*linkReads) TraceBatchStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceBatchStartData) context.Context {
+	return ctx
+}
+func (r *linkReads) TraceBatchQuery(ctx context.Context, c *pgx.Conn, d pgx.TraceBatchQueryData) {
+	r.TraceQueryStart(ctx, c, pgx.TraceQueryStartData{SQL: d.SQL})
+}
+func (*linkReads) TraceBatchEnd(context.Context, *pgx.Conn, pgx.TraceBatchEndData) {}
+
 // On 5,000 depts and 50,000 random links (K = 64) a link is checked by two level walks, one statement each, that read each link once (the
 // Go walk of one List per level ran a statement per level and took 3 to 5 s), and a link under a chain of 64 is still refused. The
 // statements that name dept_links are counted, not timed: a count does not move with the load of the machine.

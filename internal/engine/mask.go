@@ -4,6 +4,7 @@
 package engine
 
 import (
+	"context"
 	"maps"
 	"slices"
 
@@ -56,6 +57,57 @@ func mask(tx model.Tx, r model.Resource, recs []model.Record, shown map[string]m
 		}
 	}
 	return nil
+}
+
+// hiddenNames is the fields of shown whose condition fails on any of recs (the new image and, for an update or a delete, the old one; a nil
+// record is skipped), sorted: the ones mask drops from it, whether the record holds them or not. An audit trigger leaves their values out
+// of the row it writes (Tx.Announce). A mask of no field costs nothing.
+func hiddenNames(tx model.Tx, r model.Resource, shown map[string]model.Cond, recs ...model.Record) ([]string, error) {
+	set := map[string]bool{}
+	for _, rec := range recs {
+		if rec == nil {
+			continue
+		}
+		held := map[string]bool{} // conditions that are the same filters are judged once a record
+		for name, c := range shown {
+			w := shownWhere(r, c)
+			key, err := model.FilterDigest(w)
+			if err != nil {
+				return nil, err
+			}
+			in, done := held[key]
+			if !done {
+				if in, err = model.Matches(tx, w, rec); err != nil {
+					return nil, err
+				}
+				held[key] = in
+			}
+			if !in {
+				set[name] = true
+			}
+		}
+	}
+	return slices.Sorted(maps.Keys(set)), nil
+}
+
+// hiddenOf is the names an audit trigger keeps no value of (Tx.Announce), sorted: the fields the writer's own mask hides on recs
+// (hiddenNames) and the fields the table in force leaves out of some allow get or list row (r.Hides, whatever the row's conditions and
+// whatever the writer sees: a reader of the trail may see less than the writer did). Either side alone would leak, so both count. The table's
+// side asks no rule.
+func hiddenOf(ctx context.Context, tx model.Tx, r model.Resource, shown map[string]model.Cond, recs ...model.Record) ([]string, error) {
+	names, err := hiddenNames(tx, r, shown, recs...)
+	if err != nil || r.Hides == nil {
+		return names, err
+	}
+	rd := &reader{tx: tx, peers: r.Peers}
+	table, err := r.Hides(ctx, rd)
+	if rd.dbErr != nil {
+		return nil, rd.dbErr
+	}
+	if err != nil {
+		return nil, err
+	}
+	return slices.Compact(slices.Sorted(slices.Values(slices.Concat(names, table)))), nil
 }
 
 // maskOf is shown as the filters of each field (Query.Mask), nil for none: what a store weighs a page with.

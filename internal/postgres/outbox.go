@@ -25,19 +25,20 @@ var (
 // text (NULL for none).
 var outboxInsAll = insertSelect(model.OutboxTable, map[string]string{"id": "m.id::uuid", "handler": "m.handler", "resource": "m.resource", "record_id": "m.record_id::uuid",
 	"op": "m.op", "version": "m.version", "actor": "m.actor", "created_at": "m.at", "status": "'pending'", "attempts": "0", "due_at": "m.at", "action": "m.action",
-	"request_id": "m.request_id", "tags": "CASE WHEN m.tags IS NULL THEN NULL ELSE ARRAY(SELECT jsonb_array_elements_text(m.tags::jsonb)) END", "internal_by": "m.internal_by"},
-	`unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::bigint[], $7::text[], $8::timestamptz[], $9::text[], $10::text[], $11::text[], $12::text[])
-	AS m(id, handler, resource, record_id, op, version, actor, at, action, request_id, tags, internal_by)`)
+	"request_id": "m.request_id", "tags": "CASE WHEN m.tags IS NULL THEN NULL ELSE ARRAY(SELECT jsonb_array_elements_text(m.tags::jsonb)) END", "internal_by": "m.internal_by", "kind": "m.kind", "via": "m.via"},
+	`unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::bigint[], $7::text[], $8::timestamptz[], $9::text[], $10::text[], $11::text[], $12::text[], $13::text[], $14::text[])
+	AS m(id, handler, resource, record_id, op, version, actor, at, action, request_id, tags, internal_by, kind, via)`)
 
 func scanMessage(row pgx.Row) (model.Message, error) {
 	var (
 		m                                model.Message
 		actor, by, lerr, action, rid, ib *string
+		kind, via                        *string
 		until                            *time.Time
 	)
 	err := row.Scan(receivers(model.OutboxTable, map[string]any{"id": &m.ID, "handler": &m.Handler, "resource": &m.Resource, "record_id": &m.RecordID, "op": &m.Op,
 		"version": &m.Version, "actor": &actor, "created_at": &m.At, "status": &m.Status, "attempts": &m.Attempts, "due_at": &m.Due,
-		"claimed_by": &by, "claimed_until": &until, "last_error": &lerr, "action": &action, "request_id": &rid, "tags": &m.Tags, "internal_by": &ib})...)
+		"claimed_by": &by, "claimed_until": &until, "last_error": &lerr, "action": &action, "request_id": &rid, "tags": &m.Tags, "internal_by": &ib, "kind": &kind, "via": &via})...)
 	m.At, m.Due = m.At.UTC(), m.Due.UTC()
 	if len(m.Tags) == 0 {
 		m.Tags = nil // NULL and an empty array read back alike
@@ -56,6 +57,12 @@ func scanMessage(row pgx.Row) (model.Message, error) {
 	}
 	if ib != nil {
 		m.InternalBy = *ib
+	}
+	if kind != nil {
+		m.Kind = model.Kind(*kind)
+	}
+	if via != nil {
+		m.Via = *via
 	}
 	if until != nil {
 		m.ClaimedUntil = until.UTC()
@@ -85,6 +92,7 @@ func (tx *pgTx) EnqueueAll(ms []model.Message) error {
 		versions                            = make([]int64, n)
 		ats                                 = make([]time.Time, n)
 		actors, actions, rids, tags, ibs    = make([]*string, n), make([]*string, n), make([]*string, n), make([]*string, n), make([]*string, n)
+		kinds, vias                         = make([]*string, n), make([]*string, n)
 	)
 	for i, m := range ms {
 		if err := model.CheckTags(m.Tags); err != nil {
@@ -92,6 +100,7 @@ func (tx *pgTx) EnqueueAll(ms []model.Message) error {
 		}
 		ids[i], handlers[i], resources[i], recs[i], ops[i], versions[i], ats[i] = m.ID, m.Handler, m.Resource, m.RecordID, string(m.Op), m.Version, m.At
 		actors[i], actions[i], rids[i], ibs[i] = nullable(m.Actor), nullable(m.Action), nullable(m.RequestID), nullable(m.InternalBy)
+		kinds[i], vias[i] = nullable(string(m.Kind)), nullable(m.Via)
 		if len(m.Tags) > 0 {
 			b, err := json.Marshal(m.Tags)
 			if err != nil {
@@ -100,7 +109,7 @@ func (tx *pgTx) EnqueueAll(ms []model.Message) error {
 			tags[i] = nullable(string(b))
 		}
 	}
-	_, err := tx.q.Exec(tx.ctx, outboxInsAll, ids, handlers, resources, recs, ops, versions, actors, ats, actions, rids, tags, ibs)
+	_, err := tx.q.Exec(tx.ctx, outboxInsAll, ids, handlers, resources, recs, ops, versions, actors, ats, actions, rids, tags, ibs, kinds, vias)
 	return err
 }
 

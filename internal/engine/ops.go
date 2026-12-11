@@ -65,7 +65,7 @@ func Emit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, move 
 // request of the write (Move, Old and New are set here); a Match that panics is a *MatchFailed. emit and commitAbsent enqueue them at once.
 func messages(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, move string, old, rec model.Record, by model.Stamp, req model.Request) ([]model.Message, error) {
 	id, _ := rec["id"].(string)
-	e := model.Event{ID: model.NewID(), Resource: r.Name, RecordID: id, Op: op, Action: move, RequestID: model.RequestIDFrom(ctx), InternalBy: model.InternalFrom(ctx), Version: model.Version(rec), Actor: by.By, At: by.At}
+	e := model.Event{ID: model.NewID(), Resource: r.Name, RecordID: id, Op: op, Action: move, RequestID: model.RequestIDFrom(ctx), InternalBy: model.InternalFrom(ctx), Kind: by.Kind, Via: by.Via, Version: model.Version(rec), Actor: by.By, At: by.At}
 	req.Action, req.Old, req.New = move, old, rec
 	if op == model.OpDelete {
 		req.New = nil
@@ -196,17 +196,22 @@ func commit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old
 			return nil, err
 		}
 	}
+	move := derived(ctx, r, old, rec)
+	hidden, err := hiddenOf(ctx, tx, r, shown, rec, old) // the old image too: its hidden values are no more stored than the new one's
+	if err != nil {
+		return nil, err
+	}
+	id, _ := rec["id"].(string)
+	tx.Announce(r.Name, id, op, move, hidden) // goes with the write below, commitAbsent's too: one statement for the audit trigger
 	if a, _ := ctx.Value(absentKey{}).(*absentRun); a != nil && !a.used && op == model.OpCreate {
 		return nil, commitAbsent(ctx, tx, r, rec, by, a)
 	}
-	var err error
 	if op == model.OpCreate {
 		err = tx.Insert(r.Name, rec)
 	} else {
 		err = update(tx, r.Name, rec)
 	}
 	if err == nil {
-		id, _ := rec["id"].(string)
 		err = bumpParents(tx, r.Peers, r, old, rec, w, by, map[[2]string]bool{{r.Name, id}: true})
 	}
 	if err != nil {
@@ -216,13 +221,12 @@ func commit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old
 	if err != nil {
 		return nil, err
 	}
-	if err := Emit(ctx, tx, r, op, derived(ctx, r, old, rec), old, rec, by); err != nil {
+	if err := Emit(ctx, tx, r, op, move, old, rec, by); err != nil {
 		return out, err
 	}
 	if ran, err := runQueue(ctx, tx, r, op, old, rec); err != nil {
 		return nil, err
 	} else if ran { // an inner write of a Part child bumps this record: the answer is what a GET right after returns
-		id, _ := rec["id"].(string)
 		if cur, ok, err := tx.Get(r.Name, id); err != nil || !ok {
 			return nil, errors.Join(err, model.ErrNotFound)
 		} else {

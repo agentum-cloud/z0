@@ -1,0 +1,66 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package engine
+
+import (
+	"context"
+	"slices"
+	"testing"
+
+	"github.com/agentum-cloud/z0/internal/model"
+)
+
+// The names an audit row keeps no value of are the table's (Resource.Hides, whatever the writer sees) and the writer's own mask's: both,
+// sorted, once each; a resource with no Hides has the mask's alone; the rule is not asked.
+func TestHiddenOfIsTheTablesNamesAndTheWritersMask(t *testing.T) {
+	r := model.Resource{Name: "note", Plural: "notes", Fields: []model.Field{{Name: "owner", Type: model.String, MaxLength: 50, Optional: true}}}
+	shown := map[string]model.Cond{"memo": model.CondEq("owner", "bob")}
+	rec := model.Record{"owner": "alice"}
+	if got, err := hiddenOf(t.Context(), nil, r, shown, rec); err != nil || !slices.Equal(got, []string{"memo"}) {
+		t.Errorf("no Hides: %v, %v; want the mask's memo", got, err)
+	}
+	if got, err := hiddenOf(t.Context(), nil, r, nil, rec); err != nil || got != nil {
+		t.Errorf("nothing hides: %v, %v", got, err)
+	}
+	r.Hides = func(context.Context, model.Reader) ([]string, error) { return []string{"memo", "salary"}, nil }
+	if got, err := hiddenOf(t.Context(), nil, r, nil, rec); err != nil || !slices.Equal(got, []string{"memo", "salary"}) {
+		t.Errorf("the table alone (the writer sees all): %v, %v; want memo and salary", got, err)
+	}
+	shown["body"] = model.CondEq("owner", "bob")
+	if got, err := hiddenOf(t.Context(), nil, r, shown, rec); err != nil || !slices.Equal(got, []string{"body", "memo", "salary"}) {
+		t.Errorf("table and mask: %v, %v; want body, memo and salary", got, err)
+	}
+}
+
+// The hidden names of an audit row are the fields whose mask condition fails on THIS record, sorted, whether the record holds them or not;
+// no mask is no name.
+func TestHiddenNamesAreTheFieldsTheMaskHidesOnTheRecord(t *testing.T) {
+	str := func(n string) model.Field {
+		return model.Field{Name: n, Type: model.String, MaxLength: 50, Optional: true}
+	}
+	rs := model.Link([]model.Resource{{Name: "note", Plural: "notes", Fields: []model.Field{str("owner"), str("body"), str("memo"), str("tail")}}})
+	r := rs[0]
+	shown := map[string]model.Cond{
+		"memo": model.CondEq("owner", "alice"), // alice's record: shown
+		"body": model.CondEq("owner", "bob"),   // hidden
+		"tail": model.CondEq("owner", "bob"),   // the same filters as body: judged once, hidden as well
+	}
+	got, err := hiddenNames(nil, r, shown, model.Record{"owner": "alice", "body": "x"})
+	if err != nil || !slices.Equal(got, []string{"body", "tail"}) {
+		t.Errorf("hidden %v, %v; want body and tail", got, err)
+	}
+	if got, err := hiddenNames(nil, r, shown, model.Record{"owner": "bob"}); err != nil || !slices.Equal(got, []string{"memo"}) {
+		t.Errorf("on bob's record hidden %v, %v; want memo (a field the record does not hold too)", got, err)
+	}
+	if got, err := hiddenNames(nil, r, nil, model.Record{"owner": "bob"}); err != nil || got != nil {
+		t.Errorf("with no mask hidden %v, %v; want none", got, err)
+	}
+	// an update: the union of the new image (alice's: body and tail hidden) and the old one (bob's: memo hidden); a create has no old image
+	if got, err := hiddenNames(nil, r, shown, model.Record{"owner": "alice"}, model.Record{"owner": "bob"}); err != nil || !slices.Equal(got, []string{"body", "memo", "tail"}) {
+		t.Errorf("new and old images hide %v, %v; want body, memo and tail", got, err)
+	}
+	if got, err := hiddenNames(nil, r, shown, model.Record{"owner": "alice"}, nil); err != nil || !slices.Equal(got, []string{"body", "tail"}) {
+		t.Errorf("a create (no old image) hides %v, %v; want body and tail", got, err)
+	}
+}

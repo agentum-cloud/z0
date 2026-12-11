@@ -154,6 +154,7 @@ type db interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	SendBatch(ctx context.Context, b *pgx.Batch) pgx.BatchResults
 }
 
 // pgTx is the model.Tx of one transaction.
@@ -162,6 +163,8 @@ type pgTx struct {
 	s     *Store
 	q     db
 	write bool
+
+	pending string // the announcement (JSON) of the next write, "" for none (Announce, announced)
 }
 
 // Do runs fn in a SERIALIZABLE transaction, again from the start when PostgreSQL
@@ -203,8 +206,12 @@ func (s *Store) View(ctx context.Context, fn func(tx model.Tx) error) error {
 // NULLIF(current_setting('z0.actor', true), ”), because the setting reads ” and not NULL on a connection that held it before.
 // sets are more set_config(..., true) calls for the same round trip (a read's own settings).
 func withActor(ctx context.Context, begin string, sets ...string) string {
-	if id := model.ActorFrom(ctx).ID; id != "" {
-		sets = append(sets, "set_config('z0.actor', "+quoteLiteral(id)+", true)")
+	// the actor, then what an audit trigger reads: the actor's kind and via, the handler whose api writes, the request id; each only when not empty
+	a := model.ActorFrom(ctx)
+	for _, kv := range [...][2]string{{"z0.actor", a.ID}, {"z0.kind", string(a.Kind)}, {"z0.via", a.Via}, {"z0.handler", a.Handler}, {"z0.request_id", model.RequestIDFrom(ctx)}} {
+		if kv[1] != "" {
+			sets = append(sets, "set_config('"+kv[0]+"', "+quoteLiteral(kv[1])+", true)")
+		}
 	}
 	if len(sets) == 0 {
 		return ""
@@ -324,7 +331,7 @@ func Run(ctx context.Context, pool *pgxpool.Pool, o RunOptions, fn func(tx pgx.T
 
 // keepLatest is the transaction fn sees. It keeps the latest PgError that is not 25P02 (atomic: a Hook's goroutines reach the transaction):
 // with no savepoint that is the first error, with one it is the error that aborted the attempt. Run judges the attempt by it.
-// ponytail: Exec, Query, QueryRow and their rows watch; Begin, SendBatch, CopyFrom and Prepare do not (no caller); add them when one appears.
+// ponytail: Exec, Query, QueryRow, SendBatch and their rows watch; Begin, CopyFrom and Prepare do not (no caller); add them when one appears.
 type keepLatest struct {
 	pgx.Tx
 	last atomic.Pointer[pgconn.PgError]
@@ -353,6 +360,33 @@ func (k *keepLatest) Query(ctx context.Context, sql string, args ...any) (pgx.Ro
 func (k *keepLatest) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
 	return keptRow{k.Tx.QueryRow(ctx, sql, args...), k}
 }
+
+func (k *keepLatest) SendBatch(ctx context.Context, b *pgx.Batch) pgx.BatchResults {
+	return keptBatch{k.Tx.SendBatch(ctx, b), k}
+}
+
+// keptBatch watches the results of a batch as keepLatest watches a statement: each result, and the close, is noted.
+type keptBatch struct {
+	pgx.BatchResults
+	k *keepLatest
+}
+
+func (b keptBatch) Exec() (pgconn.CommandTag, error) {
+	tag, err := b.BatchResults.Exec()
+	return tag, b.k.note(err)
+}
+
+func (b keptBatch) Query() (pgx.Rows, error) {
+	rows, err := b.BatchResults.Query()
+	if err != nil {
+		return rows, b.k.note(err)
+	}
+	return keptRows{rows, b.k}, nil
+}
+
+func (b keptBatch) QueryRow() pgx.Row { return keptRow{b.BatchResults.QueryRow(), b.k} }
+
+func (b keptBatch) Close() error { return b.k.note(b.BatchResults.Close()) }
 
 type keptRows struct {
 	pgx.Rows

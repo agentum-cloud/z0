@@ -4,12 +4,15 @@
 package postgres
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"strings"
 
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/jackc/pgx/v5"
 )
 
 type table struct {
@@ -57,6 +60,72 @@ func (tx *pgTx) getBy(resource, id, lock string) (model.Record, bool, error) {
 		return nil, false, err
 	}
 	return recs[0], true, nil
+}
+
+// Announce keeps what the next write is (model.Tx.Announce); announced sends it with that write.
+func (tx *pgTx) Announce(resource, id string, op model.Op, action string, hidden []string) {
+	if !tx.write {
+		return
+	}
+	if hidden == nil {
+		hidden = []string{}
+	}
+	b, _ := json.Marshal(struct {
+		Resource string   `json:"resource"`
+		ID       string   `json:"id"`
+		Op       string   `json:"op"`
+		Action   string   `json:"action"`
+		Hidden   []string `json:"hidden"`
+	}{resource, id, string(op), action, hidden}) // strings and a string slice always marshal
+	tx.pending = string(b)
+}
+
+// writer is the db of a write: tx.q, or, when an announcement waits, a db whose Query sends it ahead of the statement and clears it after. An
+// announcement is for ONE write: the database holds it for that statement alone, so a write with none of its own (a Part parent's bump, a
+// raw statement of Tx.SQL) finds none, and the trigger takes it as unannounced.
+func (tx *pgTx) writer() db {
+	if tx.pending == "" {
+		return tx.q
+	}
+	return announced{tx.q, tx}
+}
+
+// announced is the db of a write that has an announcement: Query sends set_config('z0.write', ..., true), the statement and a set_config
+// that empties the setting as ONE batch (one round trip), and reads the statement's rows. The row triggers run at the end of the
+// statement, before the emptying. The setting is local to the transaction, so it ends with it, behind a pooler too.
+type announced struct {
+	db
+	tx *pgTx
+}
+
+func (a announced) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	b := &pgx.Batch{}
+	b.Queue("SELECT set_config('z0.write', $1, true)", a.tx.pending)
+	b.Queue(sql, args...)
+	b.Queue("SELECT set_config('z0.write', '', true)")
+	a.tx.pending = ""
+	br := a.SendBatch(ctx, b)
+	if _, err := br.Exec(); err != nil {
+		_ = br.Close()
+		return nil, err
+	}
+	rows, err := br.Query()
+	if err != nil {
+		_ = br.Close()
+		return nil, err
+	}
+	return batchRows{rows, br}, nil
+}
+
+// batchRows closes its batch with its rows.
+type batchRows struct {
+	pgx.Rows
+	br pgx.BatchResults
+}
+
+func (r batchRows) Close() {
+	r.Rows.Close()
+	_ = r.br.Close() // an error of the batch is the rows': Err has it
 }
 
 func (tx *pgTx) Insert(resource string, rec model.Record) error {
@@ -111,7 +180,7 @@ func (tx *pgTx) InsertIfAbsent(resource string, rec model.Record, key model.Uniq
 	if err := tooMany(args); err != nil {
 		return nil, false, err
 	}
-	rows, err := tx.q.Query(tx.ctx, sql, args...)
+	rows, err := tx.writer().Query(tx.ctx, sql, args...)
 	if err != nil {
 		return nil, false, t.fail(err)
 	}
@@ -155,7 +224,7 @@ func (t *table) store(tx *pgTx, sql string, rec model.Record) error {
 	for i, c := range t.written {
 		args[i] = all[c]
 	}
-	stored, err := t.rows(tx.ctx, tx.q, false, nil, sql, args...)
+	stored, err := t.rows(tx.ctx, tx.writer(), false, nil, sql, args...)
 	if err != nil {
 		return t.fail(err)
 	}

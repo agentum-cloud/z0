@@ -308,6 +308,16 @@ func (l *stmtLog) TraceQueryStart(ctx context.Context, c *pgx.Conn, d pgx.TraceQ
 
 func (*stmtLog) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
+// the engine's writes go in a batch (an announcement and the write): each statement queued is kept, in order
+func (l *stmtLog) TraceBatchStart(ctx context.Context, c *pgx.Conn, d pgx.TraceBatchStartData) context.Context {
+	for _, q := range d.Batch.QueuedQueries {
+		l.TraceQueryStart(ctx, c, pgx.TraceQueryStartData{SQL: q.SQL})
+	}
+	return ctx
+}
+func (*stmtLog) TraceBatchQuery(context.Context, *pgx.Conn, pgx.TraceBatchQueryData) {}
+func (*stmtLog) TraceBatchEnd(context.Context, *pgx.Conn, pgx.TraceBatchEndData)     {}
+
 func (l *stmtLog) reset() {
 	l.mu.Lock()
 	defer l.mu.Unlock()

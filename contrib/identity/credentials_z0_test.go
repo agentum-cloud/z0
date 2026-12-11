@@ -163,6 +163,16 @@ func (o *onOtpLock) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.Trac
 
 func (*onOtpLock) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
+// the engine's writes go in a batch: the statements queued are tested before the batch is sent
+func (o *onOtpLock) TraceBatchStart(ctx context.Context, c *pgx.Conn, d pgx.TraceBatchStartData) context.Context {
+	for _, q := range d.Batch.QueuedQueries {
+		o.TraceQueryStart(ctx, c, pgx.TraceQueryStartData{SQL: q.SQL})
+	}
+	return ctx
+}
+func (*onOtpLock) TraceBatchQuery(context.Context, *pgx.Conn, pgx.TraceBatchQueryData) {}
+func (*onOtpLock) TraceBatchEnd(context.Context, *pgx.Conn, pgx.TraceBatchEndData)     {}
+
 // insertKeyCopy inserts, on q, a copy of the first live key of the user with the digest of crafted and the creation instant createdAt (an SQL
 // expression): a key made by a replica whose clock is ahead, or by a mint that started after the reset started.
 func insertKeyCopy(ctx context.Context, q interface {

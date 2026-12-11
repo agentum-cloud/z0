@@ -238,7 +238,7 @@ func (c *config) judged(rs []model.Resource) []model.Resource {
 	}
 	out := fl.Hooks(hooked, allowed, readAsRun, flowWaitTimeout.Get)
 	for i := range out {
-		out[i].Policy = j.Rules(out[i].Name)
+		out[i].Policy, out[i].Hides = j.Rules(out[i].Name), j.Hides(out[i].Name)
 	}
 	return out
 }

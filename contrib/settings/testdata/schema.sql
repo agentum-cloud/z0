@@ -90,6 +90,8 @@ CREATE TABLE "z0_outbox" (
   "request_id" text NULL,
   "tags" text[] NULL,
   "internal_by" text NULL,
+  "kind" text NULL,
+  "via" text NULL,
   PRIMARY KEY ("id", "handler")
 );
 

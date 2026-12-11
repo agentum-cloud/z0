@@ -173,6 +173,8 @@ type Event struct {
 	Action     string
 	RequestID  string
 	InternalBy string
+	Kind       Kind
+	Via        string
 	Tags       []string
 	Attempt    int
 	// contains filtered or unexported fields
