@@ -595,8 +595,15 @@
              },
              {
               "field": "proposed_via",
-              "eq": {
-               "ref": "$actor.id"
+              "intersects": {
+               "set": [
+                {
+                 "ref": "$actor.id"
+                },
+                {
+                 "ref": "$actor.via"
+                }
+               ]
               }
              }
             ]

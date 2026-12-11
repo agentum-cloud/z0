@@ -327,263 +327,6 @@
         ],
         "type": "object"
       },
-      "decision_approval": {
-        "additionalProperties": false,
-        "properties": {
-          "created_at": {
-            "format": "date-time",
-            "readOnly": true,
-            "type": "string"
-          },
-          "created_by": {
-            "readOnly": true,
-            "type": "string"
-          },
-          "created_kind": {
-            "readOnly": true,
-            "type": "string"
-          },
-          "created_via": {
-            "readOnly": true,
-            "type": "string"
-          },
-          "decision_version_id": {
-            "description": "Immutable: set on create, never changed.",
-            "format": "uuid",
-            "type": "string"
-          },
-          "deleted_at": {
-            "format": "date-time",
-            "readOnly": true,
-            "type": "string"
-          },
-          "deleted_by": {
-            "readOnly": true,
-            "type": "string"
-          },
-          "id": {
-            "format": "uuid",
-            "readOnly": true,
-            "type": "string"
-          },
-          "reason": {
-            "description": "Immutable: set on create, never changed.",
-            "maxLength": 500,
-            "type": "string"
-          },
-          "record_version": {
-            "description": "Immutable: set on create, never changed.",
-            "format": "int64",
-            "maximum": 9007199254740991,
-            "minimum": -9007199254740991,
-            "type": "integer"
-          },
-          "updated_at": {
-            "format": "date-time",
-            "readOnly": true,
-            "type": "string"
-          },
-          "updated_by": {
-            "readOnly": true,
-            "type": "string"
-          },
-          "version": {
-            "format": "int64",
-            "maximum": 9007199254740991,
-            "minimum": 1,
-            "readOnly": true,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "id",
-          "version",
-          "created_at",
-          "updated_at"
-        ],
-        "type": "object"
-      },
-      "decision_approval_create": {
-        "additionalProperties": false,
-        "properties": {
-          "created_at": {
-            "format": "date-time",
-            "readOnly": true,
-            "type": "string"
-          },
-          "created_by": {
-            "readOnly": true,
-            "type": "string"
-          },
-          "created_kind": {
-            "readOnly": true,
-            "type": "string"
-          },
-          "created_via": {
-            "readOnly": true,
-            "type": "string"
-          },
-          "decision_version_id": {
-            "description": "Immutable: set on create, never changed.",
-            "format": "uuid",
-            "type": "string"
-          },
-          "deleted_at": {
-            "format": "date-time",
-            "readOnly": true,
-            "type": "string"
-          },
-          "deleted_by": {
-            "readOnly": true,
-            "type": "string"
-          },
-          "id": {
-            "description": "optional: the id of the new record, a UUID version 4; a taken id (a deleted record keeps its id) answers 409",
-            "format": "uuid",
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
-            "type": "string"
-          },
-          "reason": {
-            "description": "Immutable: set on create, never changed.",
-            "maxLength": 500,
-            "type": "string"
-          },
-          "record_version": {
-            "description": "Immutable: set on create, never changed.",
-            "format": "int64",
-            "maximum": 9007199254740991,
-            "minimum": -9007199254740991,
-            "type": "integer"
-          },
-          "updated_at": {
-            "format": "date-time",
-            "readOnly": true,
-            "type": "string"
-          },
-          "updated_by": {
-            "readOnly": true,
-            "type": "string"
-          },
-          "version": {
-            "format": "int64",
-            "maximum": 9007199254740991,
-            "minimum": 1,
-            "readOnly": true,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "record_version",
-          "decision_version_id"
-        ],
-        "type": "object"
-      },
-      "decision_approval_patch": {
-        "additionalProperties": false,
-        "properties": {
-          "decision_version_id": {
-            "description": "Immutable: set on create, never changed.",
-            "format": "uuid",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "reason": {
-            "description": "Immutable: set on create, never changed.",
-            "maxLength": 500,
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "record_version": {
-            "description": "Immutable: set on create, never changed.",
-            "format": "int64",
-            "maximum": 9007199254740991,
-            "minimum": -9007199254740991,
-            "type": [
-              "integer",
-              "null"
-            ]
-          }
-        },
-        "type": "object"
-      },
-      "decision_approval_replace": {
-        "additionalProperties": false,
-        "properties": {
-          "created_at": {
-            "format": "date-time",
-            "readOnly": true,
-            "type": "string"
-          },
-          "created_by": {
-            "readOnly": true,
-            "type": "string"
-          },
-          "created_kind": {
-            "readOnly": true,
-            "type": "string"
-          },
-          "created_via": {
-            "readOnly": true,
-            "type": "string"
-          },
-          "decision_version_id": {
-            "description": "Immutable: set on create, never changed.",
-            "format": "uuid",
-            "type": "string"
-          },
-          "deleted_at": {
-            "format": "date-time",
-            "readOnly": true,
-            "type": "string"
-          },
-          "deleted_by": {
-            "readOnly": true,
-            "type": "string"
-          },
-          "id": {
-            "format": "uuid",
-            "readOnly": true,
-            "type": "string"
-          },
-          "reason": {
-            "description": "Immutable: set on create, never changed.",
-            "maxLength": 500,
-            "type": "string"
-          },
-          "record_version": {
-            "description": "Immutable: set on create, never changed.",
-            "format": "int64",
-            "maximum": 9007199254740991,
-            "minimum": -9007199254740991,
-            "type": "integer"
-          },
-          "updated_at": {
-            "format": "date-time",
-            "readOnly": true,
-            "type": "string"
-          },
-          "updated_by": {
-            "readOnly": true,
-            "type": "string"
-          },
-          "version": {
-            "format": "int64",
-            "maximum": 9007199254740991,
-            "minimum": 1,
-            "readOnly": true,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "record_version",
-          "decision_version_id"
-        ],
-        "type": "object"
-      },
       "decision_create": {
         "additionalProperties": false,
         "properties": {
@@ -3640,7 +3383,6 @@
               "precondition_failed",
               "precondition_required",
               "unique_conflict",
-              "stale_record",
               "referenced",
               "contention",
               "outcome_unknown",
@@ -3704,7 +3446,6 @@
                     "precondition_failed",
                     "precondition_required",
                     "unique_conflict",
-                    "stale_record",
                     "referenced",
                     "contention",
                     "outcome_unknown",
@@ -4500,7 +4241,6 @@
                         "enum": [
                           "action_refused",
                           "unique_conflict",
-                          "stale_record",
                           "precondition_failed"
                         ]
                       }
@@ -4748,12 +4488,11 @@
                     "enum": [
                       "action_refused",
                       "unique_conflict",
-                      "stale_record",
                       "precondition_failed",
                       "wait_timeout"
                     ]
                   },
-                  "maxItems": 4,
+                  "maxItems": 3,
                   "minItems": 1,
                   "type": "array"
                 },
@@ -5024,11 +4763,10 @@
               "enum": [
                 "action_refused",
                 "unique_conflict",
-                "stale_record",
                 "precondition_failed"
               ]
             },
-            "maxItems": 4,
+            "maxItems": 3,
             "minItems": 1,
             "type": "array"
           },
@@ -5333,7 +5071,7 @@
     },
     "securitySchemes": {
       "bearer": {
-        "description": "an access token (RFC 6750) from the authorization server named by /.well-known/oauth-protected-resource (RFC 9728), made for the address of this service. The scope names the schema derives, which the service checks for a token that asks for it (any scope of a resource gives its read, a create only the records its holder created): customers:read customers:create customers:update customers:delete customers:restore orders:read orders:create orders:update orders:delete orders:restore products:read products:create products:update products:delete products:restore decisions:read decisions:create decisions:update decisions:delete decisions:restore decisions:evaluate decision_versions:read decision_versions:create decision_versions:update decision_versions:delete decision_versions:restore decision_versions:activate decision_versions:discard decision_versions:retire decision_approvals:read decision_approvals:create decision_approvals:update decision_approvals:delete decision_approvals:restore flows:read flows:create flows:update flows:delete flows:restore flow_versions:read flow_versions:create flow_versions:update flow_versions:delete flow_versions:restore flow_versions:activate flow_versions:discard flow_versions:retire flow_runs:read flow_runs:create flow_runs:update flow_runs:delete flow_runs:restore flow_runs:retry flow_runs:pause flow_runs:resume flow_runs:compensate flow_runs:terminate flow_steps:read flow_steps:create flow_steps:update flow_steps:delete flow_steps:restore flow_waits:read flow_waits:create flow_waits:update flow_waits:delete flow_waits:restore",
+        "description": "an access token (RFC 6750) from the authorization server named by /.well-known/oauth-protected-resource (RFC 9728), made for the address of this service. The scope names the schema derives, which the service checks for a token that asks for it (any scope of a resource gives its read, a create only the records its holder created): customers:read customers:create customers:update customers:delete customers:restore orders:read orders:create orders:update orders:delete orders:restore products:read products:create products:update products:delete products:restore decisions:read decisions:create decisions:update decisions:delete decisions:restore decisions:evaluate decision_versions:read decision_versions:create decision_versions:update decision_versions:delete decision_versions:restore decision_versions:activate decision_versions:discard decision_versions:retire flows:read flows:create flows:update flows:delete flows:restore flow_versions:read flow_versions:create flow_versions:update flow_versions:delete flow_versions:restore flow_versions:activate flow_versions:discard flow_versions:retire flow_runs:read flow_runs:create flow_runs:update flow_runs:delete flow_runs:restore flow_runs:retry flow_runs:pause flow_runs:resume flow_runs:compensate flow_runs:terminate flow_steps:read flow_steps:create flow_steps:update flow_steps:delete flow_steps:restore flow_waits:read flow_waits:create flow_waits:update flow_waits:delete flow_waits:restore",
         "scheme": "bearer",
         "type": "http"
       }
@@ -6199,53 +5937,6 @@
                             },
                             "resource": {
                               "const": "decision_versions"
-                            }
-                          },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
-                          "type": "object"
-                        },
-                        {
-                          "additionalProperties": false,
-                          "properties": {
-                            "body": {
-                              "$ref": "#/components/schemas/decision_approval_create"
-                            },
-                            "op": {
-                              "const": "create"
-                            },
-                            "resource": {
-                              "const": "decision_approvals"
-                            }
-                          },
-                          "required": [
-                            "resource",
-                            "op",
-                            "body"
-                          ],
-                          "type": "object"
-                        },
-                        {
-                          "additionalProperties": false,
-                          "properties": {
-                            "id": {
-                              "format": "uuid",
-                              "type": "string"
-                            },
-                            "if_match": {
-                              "description": "the version of the record the operation expects; if it has changed the batch fails with 412",
-                              "minimum": 1,
-                              "type": "integer"
-                            },
-                            "op": {
-                              "const": "delete"
-                            },
-                            "resource": {
-                              "const": "decision_approvals"
                             }
                           },
                           "required": [
@@ -7219,9 +6910,6 @@
                               },
                               {
                                 "$ref": "#/components/schemas/decision_version"
-                              },
-                              {
-                                "$ref": "#/components/schemas/decision_approval"
                               },
                               {
                                 "$ref": "#/components/schemas/flow"
@@ -8498,671 +8186,6 @@
         "summary": "bring a deleted record back"
       }
     },
-    "/decision_approvals": {
-      "get": {
-        "operationId": "list_decision_approvals",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "limit",
-            "schema": {
-              "default": 50,
-              "maximum": 200,
-              "minimum": 1,
-              "type": "integer"
-            }
-          },
-          {
-            "description": "the next value of the previous page; it belongs to the sort that made it",
-            "in": "query",
-            "name": "cursor",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "a - in front sorts downwards; the record id breaks ties",
-            "in": "query",
-            "name": "sort",
-            "schema": {
-              "default": "created_at",
-              "enum": [
-                "created_at",
-                "-created_at",
-                "updated_at",
-                "-updated_at"
-              ],
-              "type": "string"
-            }
-          },
-          {
-            "description": "also list the deleted records",
-            "in": "query",
-            "name": "include_deleted",
-            "schema": {
-              "default": false,
-              "type": "boolean"
-            }
-          },
-          {
-            "description": "z0 Hypermedia only: the names of to-one edges, separated by commas (at most 4); each record then embeds its target in _embedded, if the actor can get it",
-            "explode": false,
-            "in": "query",
-            "name": "expand",
-            "schema": {
-              "items": {
-                "enum": [
-                  "decision_version"
-                ],
-                "type": "string"
-              },
-              "maxItems": 4,
-              "minItems": 1,
-              "type": "array",
-              "uniqueItems": true
-            },
-            "style": "form"
-          },
-          {
-            "description": "id equal to one of the values",
-            "explode": false,
-            "in": "query",
-            "name": "id_in",
-            "schema": {
-              "items": {
-                "format": "uuid",
-                "type": "string"
-              },
-              "maxItems": 200,
-              "minItems": 1,
-              "type": "array"
-            },
-            "style": "form"
-          },
-          {
-            "description": "created_at greater than the value",
-            "in": "query",
-            "name": "created_at_gt",
-            "schema": {
-              "format": "date-time",
-              "type": "string"
-            }
-          },
-          {
-            "description": "created_at greater than or equal to the value",
-            "in": "query",
-            "name": "created_at_gte",
-            "schema": {
-              "format": "date-time",
-              "type": "string"
-            }
-          },
-          {
-            "description": "created_at less than the value",
-            "in": "query",
-            "name": "created_at_lt",
-            "schema": {
-              "format": "date-time",
-              "type": "string"
-            }
-          },
-          {
-            "description": "created_at less than or equal to the value",
-            "in": "query",
-            "name": "created_at_lte",
-            "schema": {
-              "format": "date-time",
-              "type": "string"
-            }
-          },
-          {
-            "description": "updated_at greater than the value",
-            "in": "query",
-            "name": "updated_at_gt",
-            "schema": {
-              "format": "date-time",
-              "type": "string"
-            }
-          },
-          {
-            "description": "updated_at greater than or equal to the value",
-            "in": "query",
-            "name": "updated_at_gte",
-            "schema": {
-              "format": "date-time",
-              "type": "string"
-            }
-          },
-          {
-            "description": "updated_at less than the value",
-            "in": "query",
-            "name": "updated_at_lt",
-            "schema": {
-              "format": "date-time",
-              "type": "string"
-            }
-          },
-          {
-            "description": "updated_at less than or equal to the value",
-            "in": "query",
-            "name": "updated_at_lte",
-            "schema": {
-              "format": "date-time",
-              "type": "string"
-            }
-          },
-          {
-            "description": "decision_version_id equal to the value",
-            "in": "query",
-            "name": "decision_version_id",
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            },
-            "x-z0-options": {
-              "href": "/decision_versions",
-              "value": "id"
-            }
-          },
-          {
-            "description": "decision_version_id equal to one of the values",
-            "explode": false,
-            "in": "query",
-            "name": "decision_version_id_in",
-            "schema": {
-              "items": {
-                "format": "uuid",
-                "type": "string"
-              },
-              "maxItems": 200,
-              "minItems": 1,
-              "type": "array"
-            },
-            "style": "form",
-            "x-z0-options": {
-              "href": "/decision_versions",
-              "value": "id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/decision_approval"
-                      },
-                      "type": "array"
-                    },
-                    "next": {
-                      "description": "cursor of the next page; absent on the last page",
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ],
-                  "type": "object"
-                }
-              },
-              "application/vnd.z0+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/z0_document"
-                }
-              }
-            },
-            "description": "a page of decision_approvals",
-            "headers": {
-              "Link": {
-                "description": "the first and the next page (RFC 8288): \u003chref\u003e; rel=\"first\", \u003chref\u003e; rel=\"next\"",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "400": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/problem"
-                }
-              }
-            },
-            "description": "invalid parameter"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/problem"
-                }
-              }
-            },
-            "description": "a policy refused the request",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "with the code insufficient_scope: Bearer error=\"insufficient_scope\", scope=\"\u003cscopes\u003e\", resource_metadata=\"\u003cthe address of the metadata document\u003e\"",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/problem"
-                }
-              }
-            },
-            "description": "any other error"
-          }
-        },
-        "summary": "List decision approvals"
-      },
-      "post": {
-        "operationId": "create_decision_approval",
-        "parameters": [
-          {
-            "description": "a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice",
-            "in": "header",
-            "name": "Idempotency-Key",
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/decision_approval_create"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/decision_approval"
-                }
-              },
-              "application/vnd.z0+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/z0_document"
-                }
-              }
-            },
-            "description": "created",
-            "headers": {
-              "ETag": {
-                "description": "the version of the record, for If-Match",
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "Idempotent-Replayed": {
-                "description": "true when this is the answer kept under the Idempotency-Key",
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "Location": {
-                "description": "the URL of the new record",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "links": {
-              "decision_version": {
-                "operationId": "get_decision_version",
-                "parameters": {
-                  "id": "$response.body#/decision_version_id"
-                }
-              }
-            }
-          },
-          "400": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/problem"
-                }
-              }
-            },
-            "description": "invalid"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/problem"
-                }
-              }
-            },
-            "description": "a policy refused the request",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "with the code insufficient_scope: Bearer error=\"insufficient_scope\", scope=\"\u003cscopes\u003e\", resource_metadata=\"\u003cthe address of the metadata document\u003e\"",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "409": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/problem"
-                }
-              }
-            },
-            "description": "the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id)"
-          },
-          "413": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/problem"
-                }
-              }
-            },
-            "description": "the body is larger than 4,259,840 bytes"
-          },
-          "415": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/problem"
-                }
-              }
-            },
-            "description": "the Content-Type is not JSON"
-          },
-          "422": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/problem"
-                }
-              }
-            },
-            "description": "the hook of the resource refused the record, or the Idempotency-Key was used with a different request"
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/problem"
-                }
-              }
-            },
-            "description": "any other error"
-          }
-        },
-        "summary": "Create decision approval"
-      }
-    },
-    "/decision_approvals/{id}": {
-      "delete": {
-        "operationId": "delete_decision_approval",
-        "parameters": [
-          {
-            "description": "the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed",
-            "in": "header",
-            "name": "If-Match",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice",
-            "in": "header",
-            "name": "Idempotency-Key",
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/vnd.z0+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/z0_document"
-                }
-              }
-            },
-            "description": "z0 Hypermedia only (Accept: application/vnd.z0+json): deleted, and the record as it is now"
-          },
-          "204": {
-            "description": "deleted"
-          },
-          "400": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/problem"
-                }
-              }
-            },
-            "description": "the If-Match header cannot be used"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/problem"
-                }
-              }
-            },
-            "description": "a policy refused the request",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "with the code insufficient_scope: Bearer error=\"insufficient_scope\", scope=\"\u003cscopes\u003e\", resource_metadata=\"\u003cthe address of the metadata document\u003e\"",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "404": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/problem"
-                }
-              }
-            },
-            "description": "not found"
-          },
-          "412": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/problem"
-                }
-              }
-            },
-            "description": "the record changed since the If-Match version"
-          },
-          "422": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/problem"
-                }
-              }
-            },
-            "description": "the hook of the resource refused the record, or the Idempotency-Key was used with a different request"
-          },
-          "428": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/problem"
-                }
-              }
-            },
-            "description": "there is no If-Match, or it is *"
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/problem"
-                }
-              }
-            },
-            "description": "any other error"
-          }
-        },
-        "summary": "hide the record for good"
-      },
-      "get": {
-        "operationId": "get_decision_approval",
-        "parameters": [
-          {
-            "description": "z0 Hypermedia only: the names of to-one edges, separated by commas (at most 4); each record then embeds its target in _embedded, if the actor can get it",
-            "explode": false,
-            "in": "query",
-            "name": "expand",
-            "schema": {
-              "items": {
-                "enum": [
-                  "decision_version"
-                ],
-                "type": "string"
-              },
-              "maxItems": 4,
-              "minItems": 1,
-              "type": "array",
-              "uniqueItems": true
-            },
-            "style": "form"
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/decision_approval"
-                }
-              },
-              "application/vnd.z0+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/z0_document"
-                }
-              }
-            },
-            "description": "decision_approval",
-            "headers": {
-              "ETag": {
-                "description": "the version of the record, for If-Match",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "links": {
-              "decision_version": {
-                "operationId": "get_decision_version",
-                "parameters": {
-                  "id": "$response.body#/decision_version_id"
-                }
-              }
-            }
-          },
-          "400": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/problem"
-                }
-              }
-            },
-            "description": "invalid parameter"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/problem"
-                }
-              }
-            },
-            "description": "a policy refused the request",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "with the code insufficient_scope: Bearer error=\"insufficient_scope\", scope=\"\u003cscopes\u003e\", resource_metadata=\"\u003cthe address of the metadata document\u003e\"",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "404": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/problem"
-                }
-              }
-            },
-            "description": "not found"
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/problem"
-                }
-              }
-            },
-            "description": "any other error"
-          }
-        },
-        "summary": "Get decision approval"
-      },
-      "parameters": [
-        {
-          "in": "path",
-          "name": "id",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        }
-      ]
-    },
     "/decision_versions": {
       "get": {
         "operationId": "list_decision_versions",
@@ -9533,12 +8556,6 @@
                 "parameters": {
                   "id": "$response.body#/decision_id"
                 }
-              },
-              "decision_approvals": {
-                "operationId": "list_decision_approvals",
-                "parameters": {
-                  "decision_version_id": "$response.body#/id"
-                }
               }
             }
           },
@@ -9706,16 +8723,6 @@
             },
             "description": "not found"
           },
-          "409": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/problem"
-                }
-              }
-            },
-            "description": "a live record still names it"
-          },
           "412": {
             "content": {
               "application/problem+json": {
@@ -9810,12 +8817,6 @@
                 "operationId": "get_decision",
                 "parameters": {
                   "id": "$response.body#/decision_id"
-                }
-              },
-              "decision_approvals": {
-                "operationId": "list_decision_approvals",
-                "parameters": {
-                  "decision_version_id": "$response.body#/id"
                 }
               }
             }
@@ -9956,12 +8957,6 @@
                 "operationId": "get_decision",
                 "parameters": {
                   "id": "$response.body#/decision_id"
-                }
-              },
-              "decision_approvals": {
-                "operationId": "list_decision_approvals",
-                "parameters": {
-                  "decision_version_id": "$response.body#/id"
                 }
               }
             }
@@ -10148,12 +9143,6 @@
                 "parameters": {
                   "id": "$response.body#/decision_id"
                 }
-              },
-              "decision_approvals": {
-                "operationId": "list_decision_approvals",
-                "parameters": {
-                  "decision_version_id": "$response.body#/id"
-                }
               }
             }
           },
@@ -10331,12 +9320,6 @@
                 "parameters": {
                   "id": "$response.body#/decision_id"
                 }
-              },
-              "decision_approvals": {
-                "operationId": "list_decision_approvals",
-                "parameters": {
-                  "decision_version_id": "$response.body#/id"
-                }
               }
             }
           },
@@ -10503,12 +9486,6 @@
                 "operationId": "get_decision",
                 "parameters": {
                   "id": "$response.body#/decision_id"
-                }
-              },
-              "decision_approvals": {
-                "operationId": "list_decision_approvals",
-                "parameters": {
-                  "decision_version_id": "$response.body#/id"
                 }
               }
             }
@@ -10677,12 +9654,6 @@
                 "parameters": {
                   "id": "$response.body#/decision_id"
                 }
-              },
-              "decision_approvals": {
-                "operationId": "list_decision_approvals",
-                "parameters": {
-                  "decision_version_id": "$response.body#/id"
-                }
               }
             }
           },
@@ -10839,12 +9810,6 @@
                 "operationId": "get_decision",
                 "parameters": {
                   "id": "$response.body#/decision_id"
-                }
-              },
-              "decision_approvals": {
-                "operationId": "list_decision_approvals",
-                "parameters": {
-                  "decision_version_id": "$response.body#/id"
                 }
               }
             }

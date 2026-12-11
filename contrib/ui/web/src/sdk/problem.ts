@@ -9,7 +9,7 @@ import { isRecord } from './json'
 export const KNOWN_CODES = [
   'no_such_path', 'method_not_allowed', 'invalid_query', 'invalid_header', 'unsupported_media', 'body_too_large', 'not_acceptable', 'invalid_body',
   'invalid_record', 'invalid_batch', 'invalid_operation', 'not_found', 'forbidden', 'undetermined', 'insufficient_scope', 'precondition_failed',
-  'precondition_required', 'unique_conflict', 'stale_record', 'referenced', 'contention', 'outcome_unknown', 'timeout', 'too_many_parameters',
+  'precondition_required', 'unique_conflict', 'referenced', 'contention', 'outcome_unknown', 'timeout', 'too_many_parameters',
   'key_reused', 'unauthorized', 'insufficient_user_authentication', 'invalid_host', 'invalid_origin', 'hook_refused', 'database_refused',
   'internal_error', 'unknown_reference',
 ] as const

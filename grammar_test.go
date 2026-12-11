@@ -167,7 +167,7 @@ func TestTheGrammarsAcceptWhatTheCodeAccepts(t *testing.T) {
 		`{"trigger":{"schedule":{"every":"24h"}},"steps":[{"stepId":"a","delay":"1h"}]}`,
 		`{"trigger":{"schedule":{"cron":"0 9 * * 4","tz":"Europe/Paris"}},"steps":[{"stepId":"a","delay":"1h"}]}`,
 		`{"trigger":{"at":{"resource":"invoice","field":"due_at","offset":"-72h"},"criteria":{"field":"$input.status","eq":"open"}},"steps":[{"stepId":"a","delay":"1h"}]}`,
-		`{"steps":[{"stepId":"a","operationId":"get_refund_request","parameters":{"id":"$input.id"},"outputs":{"held":"$response.body#/hold_id","x":"$response.body#/outputs/y"},"expect":["unique_conflict","stale_record"],"compensate":{"operationId":"approve_refund_request","parameters":{"id":"x"},"requestBody":{"amount":1,"ok":true}}}]}`,
+		`{"steps":[{"stepId":"a","operationId":"get_refund_request","parameters":{"id":"$input.id"},"outputs":{"held":"$response.body#/hold_id","x":"$response.body#/outputs/y"},"expect":["unique_conflict","precondition_failed"],"compensate":{"operationId":"approve_refund_request","parameters":{"id":"x"},"requestBody":{"amount":1,"ok":true}}}]}`,
 		`{"steps":[{"stepId":"w","wait":{"record":{"resource":"refund_request","id":"$input.id"},"until":{"field":"status","eq":"approved"},"deadline":"2999-01-01T00:00:00Z"}}]}`,
 		`{"steps":[{"stepId":"w","wait":{"record":{"resource":"refund_request","id":"$input.id"},"until":{"field":"status","eq":"approved"},"timeout":"72h"}}]}`,
 		`{"steps":[{"stepId":"w","expect":["wait_timeout"],"wait":{"record":{"resource":"refund_request","id":"$input.id"},"until":{"field":"status","eq":"approved"},"timeout":"72h"}}]}`,

@@ -48,7 +48,6 @@ func TestCreateHooksTellAnOutsiderNothing(t *testing.T) {
 	same("/decision_versions", versionOf(absent, levelTable), versionOf(d, levelTable), versionOf(tables, `{"rows":1}`), versionOf(decisions, levelTable))
 	newDecision := func(resource string) string { return `{"name":"x-` + resource + `","resource":"` + resource + `"}` }
 	same("/decisions", newDecision("nope"), newDecision("level"), newDecision("decision_approval")) // 15.7 sec L1: a resource name is not told to who may not create
-	a.want(409, "POST", "/decision_approvals", approval(version, "9"), "stale_record")
 	a.want(422, "POST", "/decision_versions", versionOf(absent, levelTable), "no such decision")
 }
 

@@ -87,6 +87,16 @@ func Date(name string) *FieldBuilder
 
 func Decimal(name string, precision, scale int) *FieldBuilder
 
+type DecisionVersion struct{ Schema }
+
+func (DecisionVersion) Actions() []Action
+
+func (DecisionVersion) Edges() []Edge
+
+func (DecisionVersion) Fields() []Field
+
+func (DecisionVersion) Writers() bool
+
 type Decl map[string][]FieldInfo
 
 func DeclaredSettings(ctx context.Context) []SettingInfo
@@ -155,8 +165,6 @@ var (
 
 	ErrOutcomeUnknown = model.ErrOutcomeUnknown
 )
-
-var ErrStale = model.ErrStale
 
 var ErrUndetermined = model.ErrUndetermined
 

@@ -85,6 +85,9 @@ func (r Resource) buildVocabulary() []FieldVocab {
 		v.Query = slices.ContainsFunc(params, func(p Param) bool { return p.Field == name })
 		out = append(out, v)
 	}
+	if _, declared := r.Field(WritersName); r.Writers && !declared { // a set, read by a row in the where of an aggregate: no filter or sort takes it
+		out = append(out, FieldVocab{Name: WritersName, Kind: "[]" + Types[String].Name, Cmps: []string{}})
+	}
 	return out
 }
 

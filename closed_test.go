@@ -20,12 +20,12 @@ func (Unruled) Fields() []Field {
 }
 func (Unruled) Actions() []Action { return []Action{Act("finish").Sets("status", "done").From("new")} }
 
-// withOpenRules opens core's three decision resources to every request: an allow-all table each, put beside the seeds the options before it
+// withOpenRules opens core's two decision resources to every request: an allow-all table each, put beside the seeds the options before it
 // gave (WithSeed concatenates) (S32: it was a Go rule that allowed every request of every resource; the app's own resources are opened by allowAllSeed).
 func withOpenRules() Option {
 	return func(c *config) {
 		var ts []map[string]any
-		for _, r := range []string{"decision", "decision_version", "decision_approval"} {
+		for _, r := range []string{"decision", "decision_version"} {
 			ts = append(ts, map[string]any{"name": "allow-" + r, "resource": r, "table": tableOf("[" + allowRow + "]")})
 		}
 		b, _ := json.Marshal(ts)
@@ -33,9 +33,9 @@ func withOpenRules() Option {
 	}
 }
 
-// coreClosed names core's own resources, which every app has and which are closed until a table of theirs is in force: the three decision
+// coreClosed names core's own resources, which every app has and which are closed until a table of theirs is in force: the two decision
 // resources and the five flow resources.
-const coreClosed = "decisions, decision_versions, decision_approvals, flows, flow_versions, flow_runs, flow_steps, flow_waits"
+const coreClosed = "decisions, decision_versions, flows, flow_versions, flow_runs, flow_steps, flow_waits"
 
 // coreNote is the start line of an app without WithRules whose own resources all have a rule: core's resources are closed
 // until a table of theirs is in force.

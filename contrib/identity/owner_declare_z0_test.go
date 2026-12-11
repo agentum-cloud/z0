@@ -150,7 +150,7 @@ func manage(t *testing.T, r *tokRig, token, res, table string) (int, string) {
 var notes = rowsTable("", noteRows...)
 
 // Roles test 1: an empty database and Z0_OWNER=ann's address: ann is made unverified with no password, through the engine (her create has its
-// event), the eight tables name her, one owner row holds her address, the seed's versions have their events; she cannot sign in yet.
+// event), the seven tables name her, one owner row holds her address, the seed's versions have their events; she cannot sign in yet.
 func TestADeployNamesTheOwnerAndStarts(t *testing.T) {
 	seen := withHandler(z0.Handler{Name: "seen", Resources: []string{"user", "decision_version"}, Func: func(context.Context, http.Handler, z0.Event) error { return nil }})
 	d := newDeploy(t, annMail, seen)
@@ -159,8 +159,8 @@ func TestADeployNamesTheOwnerAndStarts(t *testing.T) {
 		AND NOT EXISTS (SELECT 1 FROM identity.password p WHERE p.user_id = u.id)`, ann); n != "1" {
 		t.Errorf("ann is not an unverified user with no password")
 	}
-	if n := tablesNaming(t, d.pool, ann); n != "8" {
-		t.Errorf("tables naming ann: %s, want 8", n)
+	if n := tablesNaming(t, d.pool, ann); n != "7" {
+		t.Errorf("tables naming ann: %s, want 7", n)
 	}
 	if got := ownerText(t, d.pool, `SELECT string_agg(owners, ' ') FROM z0_owner`); got != `["ann@example.com"]` {
 		t.Errorf("the owner rows: %s", got)
@@ -228,13 +228,13 @@ func handOver(t *testing.T) (d *deployRig, b *tokRig, ann, annTok, edit string) 
 	return d, d.restart(t, bobMail), liveID(t, d.pool, annMail), annTok, edit
 }
 
-// Roles test 4 (D8, D9): bob's deploy hands over: the eight tables name bob and not ann, the API table stays, ann's management write is 403
+// Roles test 4 (D8, D9): bob's deploy hands over: the seven tables name bob and not ann, the API table stays, ann's management write is 403
 // while her account works, and bob proves his address and manages.
 func TestARedeployHandsOverToTheNewOwner(t *testing.T) {
 	d, b, ann, annTok, edit := handOver(t)
 	bob := liveID(t, d.pool, bobMail)
-	if nb, na := tablesNaming(t, d.pool, bob), tablesNaming(t, d.pool, ann); nb != "8" || na != "0" {
-		t.Errorf("after the hand-over %s tables name bob and %s ann, want 8 and 0", nb, na)
+	if nb, na := tablesNaming(t, d.pool, bob), tablesNaming(t, d.pool, ann); nb != "7" || na != "0" {
+		t.Errorf("after the hand-over %s tables name bob and %s ann, want 7 and 0", nb, na)
 	}
 	if got := ownerText(t, d.pool, `SELECT active_version_id FROM decisions WHERE resource = 'note'`); got != edit {
 		t.Errorf("the table of note in force: %s, want ann's edit %s", got, edit)
@@ -290,7 +290,7 @@ func TestAnOldReplicaChangesNothing(t *testing.T) {
 // Roles test 6 (D2): two replicas start together with a set never declared: one owner row, one user, one version per table.
 func TestReplicasStartingTogetherWriteOnce(t *testing.T) {
 	d := newDeploy(t, "")
-	before := ownerText(t, d.pool, `SELECT (count(*) + 8)::text FROM decision_versions`)
+	before := ownerText(t, d.pool, `SELECT (count(*) + 7)::text FROM decision_versions`)
 	var wg sync.WaitGroup
 	errs := make([]error, 2)
 	t.Setenv("Z0_OWNER", annMail)
@@ -306,7 +306,7 @@ func TestReplicasStartingTogetherWriteOnce(t *testing.T) {
 	if got := ownerText(t, d.pool, `SELECT (SELECT count(*) FROM z0_owner) || ' ' || (SELECT count(*) FROM users) || ' ' || (SELECT count(*) FROM decision_versions)`); got != "2 1 "+before {
 		t.Errorf("owner rows, users, versions: %s, want 2 1 %s", got, before)
 	}
-	if n := tablesNaming(t, d.pool, liveID(t, d.pool, annMail)); n != "8" {
+	if n := tablesNaming(t, d.pool, liveID(t, d.pool, annMail)); n != "7" {
 		t.Errorf("tables naming ann: %s", n)
 	}
 }
@@ -384,7 +384,7 @@ func TestARecreatedAddressWithAPasswordIsRefused(t *testing.T) {
 }
 
 // D5: every owner resolves to the id of a live user, made at the start or there before: the tables in force for the new one and the verified
-// one pass the check, the start runs, and each id is named by the eight.
+// one pass the check, the start runs, and each id is named by the seven.
 func TestAStartCreatedOwnerPassesTheCheck(t *testing.T) {
 	d := newDeploy(t, "")
 	ch, code := d.signup(t, d.mails, bobMail, "bob's own password 1")
@@ -393,8 +393,8 @@ func TestAStartCreatedOwnerPassesTheCheck(t *testing.T) {
 	}
 	d.restart(t, annMail+","+bobMail)
 	for _, mail := range []string{annMail, bobMail} {
-		if id := liveID(t, d.pool, mail); id == "" || tablesNaming(t, d.pool, id) != "8" {
-			t.Errorf("%s: id %q named by %s tables, want 8", mail, id, tablesNaming(t, d.pool, id))
+		if id := liveID(t, d.pool, mail); id == "" || tablesNaming(t, d.pool, id) != "7" {
+			t.Errorf("%s: id %q named by %s tables, want 7", mail, id, tablesNaming(t, d.pool, id))
 		}
 	}
 }
@@ -427,7 +427,7 @@ func TestInitOwnerIsTheDeclaration(t *testing.T) {
 		t.Fatalf("init --owner: %v %s", err, out)
 	}
 	ann := liveID(t, d.pool, annMail)
-	if n := tablesNaming(t, d.pool, ann); n != "8" {
+	if n := tablesNaming(t, d.pool, ann); n != "7" {
 		t.Errorf("tables naming ann after init: %s", n)
 	}
 	before := written(t, d.pool)
@@ -484,13 +484,13 @@ func poisoned(t *testing.T) (d *deployRig, b *tokRig, ann, annTok string) {
 }
 
 // 18.2e, D-1: ann edits the live table of user so that the module's create of an address is denied; the deploy that names bob is judged by the
-// shipped table (the app's WithSeed, which admits the create), so it is not blocked: bob is made, the eight tables name him and not ann, and
+// shipped table (the app's WithSeed, which admits the create), so it is not blocked: bob is made, the seven tables name him and not ann, and
 // ann's management write is 403.
 func TestAHandOverIsJudgedByTheShippedTableNotTheLiveOne(t *testing.T) {
 	d, b, ann, annTok := poisoned(t)
 	bob := liveID(t, d.pool, bobMail)
-	if nb, na := tablesNaming(t, d.pool, bob), tablesNaming(t, d.pool, ann); nb != "8" || na != "0" {
-		t.Errorf("after the hand-over %s tables name bob and %s ann, want 8 and 0", nb, na)
+	if nb, na := tablesNaming(t, d.pool, bob), tablesNaming(t, d.pool, ann); nb != "7" || na != "0" {
+		t.Errorf("after the hand-over %s tables name bob and %s ann, want 7 and 0", nb, na)
 	}
 	if c, _ := manage(t, b, annTok, "note", notes); c != 403 {
 		t.Errorf("ann's management write after the hand-over: %d, want 403", c)
@@ -533,8 +533,8 @@ func TestAHandOverIsRefusedWhenTheShippedTableDeniesTheCreate(t *testing.T) {
 				t.Fatalf("carol's proof: %d %v", c, out)
 			}
 			d.restart(t, "carol@example.com")
-			if n := tablesNaming(t, d.pool, liveID(t, d.pool, "carol@example.com")); n != "8" {
-				t.Errorf("tables naming carol: %s, want 8", n)
+			if n := tablesNaming(t, d.pool, liveID(t, d.pool, "carol@example.com")); n != "7" {
+				t.Errorf("tables naming carol: %s, want 7", n)
 			}
 		})
 	}
@@ -579,7 +579,7 @@ func TestEveryCredentialOfAnUnverifiedOwnerRefusesTheStart(t *testing.T) {
 			before := written(t, d.pool)
 			_, err := d.start(t, c.owner(id))
 			if c.refused == "" {
-				if err != nil || tablesNaming(t, d.pool, id) != "8" {
+				if err != nil || tablesNaming(t, d.pool, id) != "7" {
 					t.Errorf("the start: %v, want ann declared", err)
 				}
 				return

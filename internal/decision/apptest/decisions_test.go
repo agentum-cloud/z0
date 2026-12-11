@@ -230,24 +230,21 @@ func TestDraftOnlyEditable(t *testing.T) {
 	a.want(204, "DELETE", gone, "")
 }
 
-// approval_binds_content: an approval is of the content its record_version names, or it is refused.
-func TestApprovalFutureVersion409(t *testing.T) {
+// An approval is one for each actor and content, never changed, and a withdrawn one never comes back (the version check is a row: TestAnApprovalOfAnotherVersionIsRefusedByTheRow).
+func TestApprovalIsImmutableAndOnce(t *testing.T) {
 	a := newDecisions(t)
 	rec := a.want(201, "POST", "/decision_versions", versionOf(a.decision("level", ""), levelTable))
 	id := rec["id"].(string)
 	approval := func(version string) string {
 		return `{"decision_version_id":"` + id + `","record_version":` + version + `}`
 	}
-	a.want(409, "POST", "/decision_approvals", approval("2"), "stale_record", "read it again")
 	first := "/decision_approvals/" + a.want(201, "POST", "/decision_approvals", approval("1"))["id"].(string)
 	a.want(409, "POST", "/decision_approvals", approval("1"), "unique_conflict")
 	if code, body, _ := send(t, "bot", "POST", a.url+"/decision_approvals", approval("1")); code != 201 {
 		t.Fatalf("another actor approves the same content: %d %s", code, body)
 	}
 	a.want(200, "PATCH", "/decision_versions/"+id, `{"reason":"edited"}`)
-	a.want(409, "POST", "/decision_approvals", approval("1"), "stale_record")
-	a.want(201, "POST", "/decision_approvals", approval("2"))
-	a.want(409, "POST", "/batch", `{"operations":[{"resource":"decision_approvals","op":"create","body":`+approval("7")+`}]}`, "stale_record")
+	a.want(201, "POST", "/decision_approvals", approval("2"))                 // this world allows all: the row stale-version is in the seeded one
 	a.want(405, "PATCH", first, `{"reason":"changed"}`, "method_not_allowed") // Immutable: no update, patch or restore
 	a.want(204, "DELETE", first, "")
 	if code, body, _ := send(t, "ann", "POST", a.url+first+"/restore", "", "If-Match", `"2"`); code != 404 || !strings.Contains(body, "no_such_path") {

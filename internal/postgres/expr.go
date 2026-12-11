@@ -188,6 +188,8 @@ func (s *Store) expr(e *model.Expr, root *table, arg func(any) string, n *latera
 			v += "::numeric"
 		}
 		return v, "TRUE", nil
+	case model.ExprRow:
+		return s.row(e, n)
 	case model.ExprAgg:
 		return s.aggregate(e, root, arg, n)
 	case model.ExprAdd, model.ExprSub, model.ExprMul, model.ExprDiv:
@@ -214,6 +216,26 @@ func (s *Store) expr(e *model.Expr, root *table, arg func(any) string, n *latera
 		return s.setExpr(e, root, arg, n)
 	}
 	return "", "", fmt.Errorf("postgres: cannot compute %q", e.Op)
+}
+
+// row is the column of the record a where tests (ExprRow), named by the alias records gave it. The writers are the actor and each id of the chain
+// of every element of the jsonb, an empty id dropped, a NULL column the NULL set (model.WriterIDs); a chain column that is NULL (a direct write)
+// is the empty chain (model.ChainColumn).
+func (s *Store) row(e *model.Expr, n *laterals) (v, ok string, err error) {
+	if n.row == nil || !n.row.t.cols[e.Field] {
+		return "", "", fmt.Errorf("postgres: no record tested has the field %q", e.Field)
+	}
+	col := n.row.alias + `."` + e.Field + `"`
+	switch {
+	case e.Field == model.WritersField:
+		return "CASE WHEN " + col + " IS NULL THEN NULL ELSE ARRAY(SELECT i FROM jsonb_array_elements(" + col + ") AS w(a), unnest(ARRAY[w.a->>'actor'] || string_to_array(coalesce(w.a->>'via', ''), " +
+			chainSep + ")) AS u(i) WHERE i <> '') END", "TRUE", nil
+	case model.ChainColumn(e.Field):
+		return "COALESCE(" + col + ", '')", "TRUE", nil
+	case e.Type == model.Decimal:
+		col += "::numeric"
+	}
+	return col, "TRUE", nil
 }
 
 // call is the twin of model.Call (Z0laws.Builtins prim1, prim2, prim3), written as that file's header gives it: each domain is in ok and
@@ -271,11 +293,18 @@ func (s *Store) call(e *model.Expr, root *table, arg func(any) string, n *latera
 type laterals struct {
 	k     int // K, the most steps a path walks
 	n     int
+	row   *rowOf // the record the where being written tests (ExprRow), nil outside one
 	hoist map[string]bool
 	names map[string]string
 	once  map[string]bool
 	joins strings.Builder
 	ctes  strings.Builder
+}
+
+// rowOf is the table t a where tests, named a in the statement.
+type rowOf struct {
+	alias string
+	t     *table
 }
 
 // from is the FROM of a statement that has no table of its own: one row for the laterals to join.
@@ -404,7 +433,10 @@ func (s *Store) records(t *table, ws []model.Where, root *table, arg func(any) s
 	n.n++
 	a = fmt.Sprintf("e%d", n.n)
 	where := model.Conjuncts(ws)
+	was := n.row
+	n.row = &rowOf{a, t}
 	parts, err := s.conds(t, a, root, where, arg, n, true)
+	n.row = was
 	if err != nil {
 		return "", "", "", err
 	}

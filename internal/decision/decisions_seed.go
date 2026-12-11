@@ -23,7 +23,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/wirejson"
 )
 
-// seedTables are the first permission tables of the three resources of core's decision tables; "@owners" stands for the owners' ids.
+// seedTables are the first permission tables of core's seven resources (the decision tables and the flows); "@owners" stands for the owners' ids.
 //
 //go:embed seeds/decisions.json
 var seedTables []byte
@@ -51,10 +51,10 @@ func OwnerSet(ids []string) []string {
 // resources as the engine serves them (their outbox handlers get an event for each write of the seed). An empty set declares nothing: on a
 // store that never had a decision the app's own tables ([z0.WithSeed]) go in force, with a warning. A set is written once: a set already
 // declared writes nothing (no version, no event) and last says whether it is still the newest. A new set acts, in this order: its row, the
-// app's own tables (all when no decision ever was, else those of core's eight resources only: each of the eight is put back in force from
-// code), core's tables for the owners (those of a resource the app's tables do not rule: the developer's table wins), and the retire of
-// every live approval (D4), whose confirmers
-// were judged by the table it replaces. Any error rolls the row back with the rest, so a refused set is not burnt. resolve, when not nil,
+// app's own tables (all when no decision ever was, else those of core's seven resources only: each of the seven is put back in force from
+// code), core's tables for the owners (those of a resource the app's tables do not rule: the developer's table wins), and the discard of
+// every draft version (D4), so no approval of a draft counts after the table that judged its confirmers is replaced. An approval of a
+// retired version, made at its current version, still counts if that version is activated again (docs/deferred.md). Any error rolls the row back with the rest, so a refused set is not burnt. resolve, when not nil,
 // turns each key of owners into the actor id core's tables name, after the app's own tables are in force; every key must resolve to an id
 // (D5). The context it is given makes the rules judge its writes by the app's own tables ([z0.WithSeed]) and never by the live ones, which
 // the departing owners can edit: a resource the app seeds no table for is closed to it (18.2e).
@@ -108,7 +108,7 @@ func (j *Judge) Declare(ctx context.Context, tx model.Tx, owners []string, peers
 	if err := j.putTables(ctx, tx, peers, bytes.ReplaceAll(seedTables, []byte(`["@owners"]`), named), func(r string) bool { _, ok := seeded[r]; return !ok }, by, reason); err != nil {
 		return false, false, err
 	}
-	if err := retireApprovals(ctx, tx, peers[ResApproval], by); err != nil {
+	if err := discardDrafts(ctx, tx, peers[ResVersion], by); err != nil {
 		return false, false, err
 	}
 	slog.Info("policy: the owners are declared; the decision tables are managed by: " + strings.Join(owners, ", "))
@@ -138,20 +138,24 @@ func resourcesOf(docs ...[]byte) map[string]seedTable {
 	return out
 }
 
-// retireApprovals deletes every live approval, each with its event: an approval given under the owners before a declaration never counts
-// after it. Flow versions have no approval.
-func retireApprovals(ctx context.Context, tx model.Tx, r model.Resource, by model.Stamp) error {
+// discardDrafts discards every draft version, as the API's discard does (status discarded, the event of the move): a draft written under
+// the owners before a declaration, and the approvals of it, never activate after it (D4). A version kept row stays, so its id is never reused.
+// Flow versions have no approval. The loop ends because a discarded version leaves the list of drafts.
+func discardDrafts(ctx context.Context, tx model.Tx, r model.Resource, by model.Stamp) error {
+	drafts := model.Query{Filters: []model.Where{{Field: "status", Type: model.String, Cmp: model.Eq, Value: versionlife.StatusDraft}}, SortField: "created_at", SortType: model.Time, Limit: 500}
 	for {
-		live, err := tx.List(ResApproval, model.Query{SortField: "created_at", SortType: model.Time, Limit: 500})
+		live, err := tx.List(ResVersion, drafts)
 		if err != nil || len(live) == 0 {
 			return err
 		}
-		for _, a := range live {
-			gone := model.StampDelete(a, by)
-			if err := tx.Update(ResApproval, gone); err != nil {
+		for _, v := range live {
+			next := maps.Clone(v)
+			next["status"] = versionlife.StatusDiscarded
+			next = model.StampUpdate(v, next, by)
+			if err := tx.Update(ResVersion, next); err != nil {
 				return err
 			}
-			if err := engine.Emit(ctx, tx, r, model.OpDelete, "", a, gone, by); err != nil {
+			if err := engine.Emit(ctx, tx, r, model.OpPatch, "discard", v, next, by); err != nil {
 				return err
 			}
 		}

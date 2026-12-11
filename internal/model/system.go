@@ -139,6 +139,30 @@ func WritersOf(rec Record) []Author {
 	return nil
 }
 
+// WritersName is how a rule names the set of writers of a resource that keeps them, in the where of an aggregate only.
+const WritersName = "writers"
+
+// WriterIDs is the writers of rec as a set of ids (Z0laws.Intersects, writers): each actor and each id of each chain, an empty id dropped;
+// nil, the NULL set, when rec keeps none. The SQL twin is postgres rowWriters.
+func WriterIDs(rec Record) []any {
+	ws := WritersOf(rec)
+	if ws == nil {
+		return nil
+	}
+	out := []any{}
+	for _, w := range ws {
+		for _, id := range append([]string{w.Actor}, ViaIDs(w.Via)...) {
+			if id != "" {
+				out = append(out, id)
+			}
+		}
+	}
+	return out
+}
+
+// ChainColumn says name is a system column that holds a chain and is NULL for a direct write: a rule reads it as the empty chain, never NULL.
+func ChainColumn(name string) bool { return name == "created_via" }
+
 // WithWriter sets in rec the writers of old and w, kept once and in the order of the first write; an anonymous write (an Actor of "")
 // adds none. It never changes the slice old holds.
 func WithWriter(rec, old Record, w Author) {

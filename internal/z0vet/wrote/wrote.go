@@ -40,7 +40,7 @@ type exception struct{ Phase, Why string }
 var tables = map[string]string{
 	"users": "identity", "api_keys": "identity", "oauth_clients": "identity", "oauth_grants": "identity", "signing_keys": "identity",
 	"settings": "core", "flows": "core", "flow_versions": "core", "flow_runs": "core", "flow_steps": "core", "flow_waits": "core",
-	"decisions": "core", "decision_versions": "core", "decision_approvals": "core",
+	"decisions": "core", "decision_versions": "core",
 }
 
 // exceptions are the writes that go round the engine today.

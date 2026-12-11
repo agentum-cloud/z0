@@ -41,9 +41,8 @@ func answersItsOutputSchema(t *testing.T, schema Interface, batch string) {
 		"create_docket": `{"state":"open","title":"t"}`, "update_docket": `{"state":"open","title":"u"}`, "patch_docket": `{"title":"p"}`,
 		"patch_decision": `{"title":"p"}`, "patch_decision_version": `{"reason":"p"}`, "patch_flow": `{"title":"p"}`, "patch_flow_version": `{"definition":{"steps":[{"stepId":"d","delay":"1h"}]}}`,
 	}
-	// the hooks of core's decision rows refuse these whatever the rule says: an approval never changes and a withdrawn one is not
-	// restored, a version is retired only by the activation of another
-	refused := []string{"update_decision_approval", "patch_decision_approval", "restore_decision_approval", "retire_decision_version", "retire_flow_version"}
+	// the hooks of core's decision rows refuse these whatever the rule says: a version is retired only by the activation of another
+	refused := []string{"retire_decision_version", "retire_flow_version"}
 	// the runs, steps and waits are written by the flow engine alone: no client makes the record an operation starts from
 	engineWritten := []string{"flow_run", "flow_step", "flow_wait"}
 	table := `{"hit":"FIRST","outputs":[{"name":"n","type":"int"}],"default":{"n":7},"rows":[]}`
@@ -80,8 +79,6 @@ func answersItsOutputSchema(t *testing.T, schema Interface, batch string) {
 					return fmt.Sprintf(`{"name":"d%d"}`, made)
 				case "decision_version":
 					return `{"decision_id":"` + post("/decisions", creating("decision")) + `","status":"draft","table":` + table + `}`
-				case "decision_approval":
-					return `{"decision_version_id":"` + post("/decision_versions", creating("decision_version")) + `","record_version":1}`
 				case "flow":
 					return fmt.Sprintf(`{"name":"f%d"}`, made)
 				case "flow_version":
@@ -129,7 +126,7 @@ func answersItsOutputSchema(t *testing.T, schema Interface, batch string) {
 				switch op.ID {
 				case "batch":
 					body = batch
-				case "create_decision", "create_decision_version", "create_decision_approval", "create_flow", "create_flow_version":
+				case "create_decision", "create_decision_version", "create_flow", "create_flow_version":
 					body = creating(op.Resource)
 				case "update_decision", "update_decision_version", "update_flow", "update_flow_version": // a PUT of what it was made with
 					body = setup

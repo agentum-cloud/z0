@@ -38,7 +38,6 @@ const (
 	codePreconditionFailed = "precondition_failed"              // an If-Match that is not the version of the record
 	codePreconditionNeeded = "precondition_required"            // a write with no If-Match, or with *
 	codeUniqueConflict     = "unique_conflict"                  // a value that a Unique field already has
-	codeStaleRecord        = "stale_record"                     // a version of another record, named by the request, that is no longer its version (z0.ErrStale)
 	codeReferenced         = "referenced"                       // a delete of a record that a live record names
 	codeContention         = "contention"                       // writes that kept clashing; try again
 	codeOutcomeUnknown     = "outcome_unknown"                  // a write whose COMMIT was lost: it may or may not have happened
@@ -87,7 +86,6 @@ var problemTable = []Problem{
 	{codePreconditionFailed, 412, "after_read", "Read the record for its current version, check the change still makes sense, then send with the new If-Match."},
 	{codePreconditionNeeded, 428, "no", "Send an If-Match with the version of the record, read first; * is not accepted."},
 	{codeUniqueConflict, 409, "no", "Choose a value that no other record has for the field the errors member names."},
-	{codeStaleRecord, 409, "after_read", "Read the record the request names, check the change still makes sense, then send with its version."},
 	{codeReferenced, 409, "no", "Delete or change the records that name this one first."},
 	{codeContention, 409, "same", "Writes clashed: send the same request again, with the same Idempotency-Key."},
 	{codeOutcomeUnknown, 503, "same", "The write may have happened: read the record, or send the same request again with the same Idempotency-Key; if it answers the same again (during a rolling deploy an older version meets an answer a newer one kept), read the record."},
@@ -202,8 +200,6 @@ func problemFor(err error) (status int, code, detail string, known bool) {
 	case err == nil:
 	case errors.Is(err, model.ErrPreconditionFailed):
 		return http.StatusPreconditionFailed, codePreconditionFailed, "the record changed since the If-Match version; fetch it again", true
-	case errors.Is(err, model.ErrStale):
-		return http.StatusConflict, codeStaleRecord, err.Error(), true
 	case errors.Is(err, errKeyReused):
 		return http.StatusUnprocessableEntity, codeKeyReused, "this Idempotency-Key was used with a different request", true
 	case errors.Is(err, errKeptLater):

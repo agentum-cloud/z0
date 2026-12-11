@@ -23,15 +23,10 @@ import (
 type HookRefusal struct {
 	Msg  string
 	Errs []model.FieldError
-	// Stale: the hook returned model.ErrStale, so the answer is a 409; in every other way it is a refusal of the hook.
-	Stale bool
 	// fault: the hook did not answer: it panicked, or its Writer refused a write (the hook's error is then the engine's). A create that asks
 	// the hook the activate (activatedAtCreate) takes only an answer of the hook as "no".
 	fault bool
 }
-
-// Is makes a stale refusal match model.ErrStale.
-func (e *HookRefusal) Is(target error) bool { return e.Stale && target == model.ErrStale }
 
 func (e *HookRefusal) Error() string { return e.Msg }
 
@@ -190,9 +185,6 @@ func callHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Requ
 		}
 		if (req.Op == model.OpCreate || req.Op == model.OpUpdate || req.Op == model.OpPatch) && errors.Is(err, model.ErrAsRule) {
 			return errAsTheRule
-		}
-		if errors.Is(err, model.ErrStale) { // z0.ErrStale: a 409 with the text of the hook, hidden like any refusal of it
-			return &HookRefusal{Msg: model.CapText(err.Error(), model.MaxFieldDetail), Stale: true}
 		}
 		if fes := model.FieldErrors(err); len(fes) > 0 {
 			return fieldRefusal(ctx, r, req, rec, fes)

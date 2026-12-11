@@ -30,15 +30,15 @@ func (Frozen) Hook() Hook {
 
 func init() { rowsOf[reflect.TypeOf(Frozen{})] = "[" + allowRow + "]" }
 
-// An Approver is a resource whose Hook, on a create, asks the Writer to patch a record of core's decision_approval (Immutable: a withdrawn
-// or live approval is never changed).
+// An Approver is a resource whose Hook, on a create, asks the Writer to patch a record of Frozen (Immutable: an approval an app declares
+// as Immutable is never changed).
 type Approver struct{ Schema }
 
 func (Approver) Fields() []Field { return []Field{String("memo").MaxLen(20).Default("")} }
 func (Approver) Hook() Hook {
 	return func(ctx context.Context, req Request, rec map[string]any) error {
 		if req.Op == OpCreate {
-			return WriterFrom(ctx).Patch("decision_approval", "9b2f1c3e-0d4a-4f5e-8a6b-7c8d9e0f1a2b", map[string]any{"reason": "x"})
+			return WriterFrom(ctx).Patch("frozen", "9b2f1c3e-0d4a-4f5e-8a6b-7c8d9e0f1a2b", map[string]any{"reason": "x"})
 		}
 		return nil
 	}
@@ -46,10 +46,10 @@ func (Approver) Hook() Hook {
 
 func init() { rowsOf[reflect.TypeOf(Approver{})] = "[" + allowRow + "]" }
 
-// 18.27a F5: a Hook's Writer.Patch of a decision_approval fails, whatever the record: the guard of an Immutable resource comes first.
+// 18.27a F5: a Hook's Writer.Patch of an approval (an Immutable resource) fails, whatever the record: the guard of an Immutable resource comes first.
 func TestAHooksWriterCannotPatchADecisionApproval(t *testing.T) {
 	url := scratch(t)
-	schemas := []Interface{Approver{}}
+	schemas := []Interface{Approver{}, Frozen{}}
 	exec(t, url, seededDDL(t, schemas))
 	a, err := newEnv(envOf("DATABASE_URL", url), schemas, allowAllSeed(schemas)...)
 	if err != nil {
@@ -61,7 +61,7 @@ func TestAHooksWriterCannotPatchADecisionApproval(t *testing.T) {
 		return err
 	})
 	if err == nil || !strings.Contains(err.Error(), "Immutable") {
-		t.Errorf("a Hook that patches a decision_approval: the Do answered %v, want an error that says Immutable", err)
+		t.Errorf("a Hook that patches an Immutable approval: the Do answered %v, want an error that says Immutable", err)
 	}
 }
 
