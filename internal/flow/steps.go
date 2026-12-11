@@ -32,6 +32,10 @@ type Step struct {
 	Wait       *WaitFor          // set for a wait step
 	Undo       *Undo             // the call that undoes a completed call step, when the step has one
 	Each       *EachOf           // set for an each step
+	// Of, Sub and Item are set by Flatten for the step of the body of an each, run for one item: the id of the each, the id of the body step, and the
+	// item of the snapshot that it reads as $item. ID is the node of its row.
+	Of, Sub string
+	Item    map[string]any
 }
 
 // EachOf is the each of a step: the list that makes the items, the equality filters it is asked with (literals and references, read when the
@@ -179,6 +183,34 @@ func stepOf(i int, o map[string]any) (Step, error) {
 		}
 	}
 	return s, nil
+}
+
+// Flatten is steps with the body of each each step run out for the items of its snapshot: after the each step itself, one step for each body step of
+// each item, in the order they ran (ID is the node of its row, Of, Sub and Item say what it is). The compensation reads these as plain steps, last
+// first. snapshot gives the row of a node (the snapshot's), nil when there is none; an each with no completed snapshot has no items.
+func Flatten(steps []Step, snapshot func(node string) map[string]any) []Step {
+	out := make([]Step, 0, len(steps))
+	for _, s := range steps {
+		out = append(out, s)
+		if s.Each == nil {
+			continue
+		}
+		row := snapshot(SnapshotNode(s.ID))
+		if row["status"] != StepCompleted {
+			continue
+		}
+		o, _ := row["outcome"].(map[string]any)
+		ok, _ := o["ok"].(map[string]any)
+		for i, x := range anyList(ok["items"]) {
+			item, _ := x.(map[string]any)
+			for _, b := range s.Each.Body {
+				sub := b
+				sub.ID, sub.Of, sub.Sub, sub.Item = ItemNode(s.ID, i, b.ID), s.ID, b.ID, item
+				out = append(out, sub)
+			}
+		}
+	}
+	return out
 }
 
 // Ops are the operations of the app a step may call, by operationId.

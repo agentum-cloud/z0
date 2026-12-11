@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	fl "github.com/agentum-cloud/z0/internal/flow"
 )
@@ -35,10 +36,23 @@ const (
 	itemPay = `{"stepId":"pay","operationId":"pay_refund","parameters":{"id":"$steps.mk.rid"}}`
 )
 
+// BigRow is a record of a list that is more bytes than a snapshot may hold.
+type BigRow struct{ Schema }
+
+func (BigRow) Fields() []Field {
+	return []Field{String("batch").MaxLen(10).Filter(), String("blob").MaxLen(600000)}
+}
+
+func init() { rowsOf[reflect.TypeOf(BigRow{})] = "[" + allowRow + "]" }
+
+// itemMkU is itemMk with the undo that deletes the refund the item made.
+const itemMkU = `{"stepId":"mk","operationId":"create_refund","requestBody":{"amount":"$item.amount","note":"$item.note"},"outputs":{"rid":"$response.body#/id"},` +
+	`"compensate":{"operationId":"delete_refund","parameters":{"id":"$steps.mk.rid"}}}`
+
 // eachWorld is a flowWorld with the each rows, where an each runs over at most most records.
 func eachWorld(t *testing.T, mk appMaker, most string) *flowWorld {
 	t.Helper()
-	return worldOf(t, mk, []Interface{Refund{}, EachRow{}}, owned, withOpenFlowRules(), asAnnUnlessOwner, WithSettings(sMax), withSource(map[string]string{"z0.flow.each_max": most}))
+	return worldOf(t, mk, []Interface{Refund{}, EachRow{}, BigRow{}}, owned, withOpenFlowRules(), asAnnUnlessOwner, WithSettings(sMax), withSource(map[string]string{"z0.flow.each_max": most}))
 }
 
 func (w *flowWorld) eachRows(batch string, amounts ...int) {
@@ -50,8 +64,12 @@ func (w *flowWorld) eachRows(batch string, amounts ...int) {
 
 // eachDef is a definition of the each "e" over the each rows of a batch, with the steps after it.
 func eachDef(batch, body string, after ...string) string {
-	each := `{"stepId":"e","each":{"operationId":"list_each_rows","parameters":{"batch":"` + batch + `"}},"steps":[` + body + `]}`
-	return defOf(append([]string{each}, after...)...)
+	return defOf(append([]string{eachStep(batch, body)}, after...)...)
+}
+
+// eachStep is the each step "e" over the each rows of a batch.
+func eachStep(batch, body string) string {
+	return `{"stepId":"e","each":{"operationId":"list_each_rows","parameters":{"batch":"` + batch + `"}},"steps":[` + body + `]}`
 }
 
 // eachRun makes a flow of the definition, grants it the refunds and starts a run.
@@ -285,6 +303,195 @@ func TestEachTwoDeliveriesOneEffectPerItemSub(t *testing.T) {
 			if r["status"] != "paid" {
 				t.Errorf("refund %v is not paid", r)
 			}
+		}
+	})
+}
+
+// TestEachOverTheBytesOfAValueIsAnIncident: a list that is more bytes than a JSON value may hold is the incident each_too_large, at the each, never a
+// prefix and never a write the store refuses: no item runs.
+func TestEachOverTheBytesOfAValueIsAnIncident(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := eachWorld(t, mk, "10")
+		for range 2 {
+			w.make("/big_rows", `{"batch":"x","blob":"`+strings.Repeat("a", 600000)+`"}`)
+		}
+		step := `{"stepId":"e","each":{"operationId":"list_big_rows","parameters":{"batch":"x"}},"steps":[` +
+			`{"stepId":"mk","operationId":"create_refund","requestBody":{"amount":1,"note":"$item.blob"}}]}`
+		run := w.eachRun(defOf(step), "k1")
+		if got := w.ends(run); got != fl.RunIncident {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		if r := w.run(run); r["why"] != fl.IncidentEachTooLarge || r["node"] != "e" {
+			t.Errorf("the incident is %v at %v", r["why"], r["node"])
+		}
+		if st := w.steps(run); len(st) != 1 || codeOf(st["e:items"]) != fl.IncidentEachTooLarge || len(w.refunds()) != 0 {
+			t.Errorf("rows %v, %d refunds", st, len(w.refunds()))
+		}
+	})
+}
+
+// TestEachCompensationUndoesItemsLastFirst: compensate undoes the items last first, each item's steps last first, then the steps before the each; the
+// undo of an item reads that item's own outputs ($steps.mk.rid), and goes under the key run:each:i:sub:undo:try.
+func TestEachCompensationUndoesItemsLastFirst(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		calls, _ := tapDeletes(t, false)
+		w := eachWorld(t, mk, "10")
+		w.eachRows("b", 10, 20, 30)
+		fid, vid := w.flow("each", defOf(reserve("a", 1), eachStep("b", itemMkU), refused(w.paidRefund())))
+		w.rows(fid)
+		run := w.start(fid, vid, "bob", "", "k1")
+		if got := w.ends(run); got != fl.RunIncident {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		var want []undoCall
+		for i := 2; i >= 0; i-- {
+			want = append(want, undoCall{w.outputOf(run, fmt.Sprintf("e:%d:mk", i)), fmt.Sprintf("%s:e:%d:mk:undo:2", run, i)})
+		}
+		want = append(want, undoCall{w.outputOf(run, "a"), run + ":a:undo:2"})
+		if code := w.move(run, "compensate"); code != 200 {
+			t.Fatalf("compensate: %d", code)
+		}
+		w.until(run, fl.RunCompensated)
+		if got := calls(); !slices.Equal(got, want) {
+			t.Errorf("the undos went %v, want %v", got, want)
+		}
+		if plan := w.run(run)["plan"]; !reflect.DeepEqual(plan, []any{"e:2:mk", "e:1:mk", "e:0:mk", "a"}) {
+			t.Errorf("the plan %v", plan)
+		}
+		for _, n := range []string{"a", "e:0:mk", "e:1:mk", "e:2:mk"} {
+			if rows := w.stepRows(run, n); len(rows) != 1 || rows[0]["status"] != fl.StepCompensated {
+				t.Errorf("step %s: %v", n, rows)
+			}
+		}
+		if n := len(w.refunds()); n != 1 { // only the paid one that the refused step failed on
+			t.Errorf("%d refunds are left: %v", n, w.refunds())
+		}
+	})
+}
+
+// TestAnItemUndoReadsItsOwnItem: the undo of an item's step reads that item as $item (a body made of its fields), so the three undos make the three
+// amounts, last item first.
+func TestAnItemUndoReadsItsOwnItem(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		var mu sync.Mutex
+		var made []int
+		tap(t, func(next http.Handler, rw http.ResponseWriter, r *http.Request) {
+			if r.Method == "POST" && r.URL.Path == "/refunds" && strings.Contains(bodyOf(r), `"note":"undo"`) {
+				var b struct{ Amount int }
+				_ = json.Unmarshal([]byte(bodyOf(r)), &b)
+				mu.Lock()
+				made = append(made, b.Amount)
+				mu.Unlock()
+			}
+			next.ServeHTTP(rw, r)
+		})
+		w := eachWorld(t, mk, "10")
+		w.eachRows("b", 10, 20, 30)
+		body := `{"stepId":"mk","operationId":"create_refund","requestBody":{"amount":"$item.amount","note":"$item.note"},` +
+			`"compensate":{"operationId":"create_refund","requestBody":{"amount":"$item.amount","note":"undo"}}}`
+		run := w.eachRun(eachDef("b", body, refused(w.paidRefund())), "k1")
+		if got := w.ends(run); got != fl.RunIncident {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		if code := w.move(run, "compensate"); code != 200 {
+			t.Fatalf("compensate: %d", code)
+		}
+		w.until(run, fl.RunCompensated)
+		want := snapAmounts(w, run)
+		slices.Reverse(want)
+		mu.Lock()
+		defer mu.Unlock()
+		if !slices.Equal(made, want) {
+			t.Errorf("the undos made %v, want %v", made, want)
+		}
+	})
+}
+
+// TestNothingToUndoSeesItemRows: a run whose only undo is in the body of an each can compensate (it is not nothing_to_undo), and a run whose each has no
+// undo cannot.
+func TestNothingToUndoSeesItemRows(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		_, _ = tapDeletes(t, false)
+		w := eachWorld(t, mk, "10")
+		w.eachRows("b", 10, 20)
+		paid := w.paidRefund()
+		run := w.eachRun(eachDef("b", itemMkU, refused(paid)), "k1")
+		if got := w.ends(run); got != fl.RunIncident {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		if code := w.move(run, "compensate"); code != 200 {
+			t.Fatalf("compensate of items that have an undo: %d", code)
+		}
+		w.until(run, fl.RunCompensated)
+		run = w.eachRun(eachDef("b", itemMk, refused(paid)), "k2")
+		if got := w.ends(run); got != fl.RunIncident {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		if code := w.move(run, "compensate"); code != 422 {
+			t.Errorf("compensate of items with no undo: %d", code)
+		}
+	})
+}
+
+// TestPlanRefusedWhileAnItemIsUnknown: an item's step that was sent and has no answer is never left out of the plan (step_unknown), as a step of the
+// run is not.
+func TestPlanRefusedWhileAnItemIsUnknown(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		flowPoll.Set(time.Hour) // the driver sends once on each move and then waits
+		t.Cleanup(func() { flowPoll.Set(0) })
+		tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
+			if r.Method == "POST" && r.URL.Path == "/refunds" {
+				w.WriteHeader(http.StatusServiceUnavailable) // never lands, never answers
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+		w := eachWorld(t, mk, "10")
+		w.eachRows("b", 10)
+		run := w.eachRun(eachDef("b", itemMkU), "k1")
+		eventually(t, "the item is sent and unknown", func() bool { rows := w.stepRows(run, "e:0:mk"); return len(rows) == 1 && rows[0]["outcome"] == nil })
+		if code := w.move(run, "compensate"); code != 200 {
+			t.Fatalf("compensate: %d", code)
+		}
+		engine := w.app.carry(t.Context())
+		_, h, _ := apiReq(engine, w.app.engineAPI, "GET", "/flow_runs/"+run, "")
+		code, _, b := apiReq(engine, w.app.engineAPI, "PATCH", "/flow_runs/"+run, `{"planned":true}`, "If-Match", h.Get("ETag"), "Content-Type", "application/merge-patch+json")
+		if code != 422 || !strings.Contains(b, "step_unknown") || w.run(run)["planned"] != false {
+			t.Errorf("the plan of a run with an unknown item: %d %s", code, b)
+		}
+	})
+}
+
+// TestEachRetryRefusedWhileAnItemIsUnknown: an item whose send went past the window of its key is failed outcome_unknown, and retry is refused (a new
+// try would send it again under a new key, with the first perhaps landed); terminate ends the run.
+func TestEachRetryRefusedWhileAnItemIsUnknown(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		flowPoll.Set(40 * time.Millisecond)
+		flowKeyWindow.Set(1500 * time.Millisecond)
+		t.Cleanup(func() { flowPoll.Set(0); flowKeyWindow.Set(0) })
+		tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
+			if r.Method == "POST" && r.URL.Path == "/refunds" && strings.Contains(bodyOf(r), `"amount":20`) {
+				w.WriteHeader(http.StatusServiceUnavailable) // never lands, never answers
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+		w := eachWorld(t, mk, "10")
+		w.eachRows("b", 10, 20)
+		run := w.eachRun(eachDef("b", itemMk), "k1")
+		if got := w.ends(run); got != fl.RunIncident {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		p := slices.Index(snapAmounts(w, run), 20)
+		if rows := w.stepRows(run, fmt.Sprintf("e:%d:mk", p)); len(rows) != 1 || rows[0]["status"] != fl.StepFailed || !strings.Contains(mustJSON(rows[0]["outcome"]), fl.OutcomeUnknown) {
+			t.Fatalf("the item is not unknown: %v", rows)
+		}
+		code, m := w.call("POST", "/flow_runs/"+run+"/retry", "", "If-Match", w.etag("/flow_runs/"+run))
+		if code != 422 || !strings.Contains(mustJSON(m), fl.OutcomeUnknown) {
+			t.Errorf("retry of a run with an unknown item: %d %v", code, m)
+		}
+		if code := w.move(run, "terminate"); code != 200 {
+			t.Errorf("terminate: %d", code)
 		}
 	})
 }

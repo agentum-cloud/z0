@@ -58,6 +58,23 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
 - **a table**: `evaluate_decision` with the name of a table (its id is fixed when the version is saved). A permission table is asked for
   `record_id` and `action`; a value table for `inputs`, an object whose references are read like parameters. Its outputs are kept as
   `$response.body#/outputs/<name>` and read as text; the step keeps the id of the row that answered and of the version, never the table.
+- **`each`** runs its `steps` once for each record of a list, one item at a time in the order of the list, the steps of an item before the next item:
+
+  ```json
+  {"steps": [{"stepId": "slips", "each": {"operationId": "list_refund_request", "parameters": {"status": "approved"}},
+              "steps": [{"stepId": "pay", "operationId": "create_payout", "requestBody": {"refund_request_id": "$item.id", "amount": "$item.amount"}}]}]}
+  ```
+
+  `operationId` is a list operation of the app, and its `parameters` are equality filters on fields declared `Filter()` (literals, or references to
+  the steps before). The `steps` are 1 to 16 calls or tables with `when`, `expect`, `outputs` and `compensate`, and no `wait`, `delay`, `end` or
+  `each`. The body reads the record as `$item.<field>` (a Secret field never) and its own outputs as `$steps.<step>.<output>`, in the body alone; a
+  step id is unique in the whole definition. The list is read once, as the flow's account, and kept as the row `<each>:items` with the `id` and
+  the fields the body names: a redelivery, a pause, a restart and a `retry` never read it again, and a record made after is not in the run (the
+  pages are separate reads, so one made during the reading may or may not be). A list of more than `z0.flow.each_max` records (default 1,000,
+  at most 10,000, live) or of more than 1 MiB is the incident `each_too_many` or `each_too_large` at the each: never a prefix, and no item runs.
+  Every step of an item is judged and sent as a call of its own, under the key `run:each:i:step:try` (`i` is the position in the list), so
+  `retry` goes on at the item that failed and the items done are never sent again. After the last item the steps after the each read
+  `$steps.<each>.count` and `$steps.<each>.failed` (the items in which a step ended in a refusal it expects).
 - **`wait`** has no output, unless it lists `expect: ["wait_timeout"]`: then `$steps.<wait step>.code` is read, and it is the only thing
   readable. A wait that timed out has the code `wait_timeout`; one that matched has no code (NULL). The step after is a branch written with
   `when`: `{"field": "$steps.approval.code", "ne": null}` runs after a timeout, `"eq": null` after a match. `eq "wait_timeout"` on a matched
@@ -214,7 +231,7 @@ refused on `$old` and `$new` as on `$input`.
 - **A run that the driver cannot go on with** (it panics, or the api refuses a row of the run for a reason no waiting mends) is an incident, written in
   a transaction of its own; the other runs go on.
 - **An incident says why.** The run keeps the step it stopped at (`node`) and the code (`why`, at most 40 characters, the engine alone writes both): the
-  code of the step's refused call, or `when`, `value`, `end`, `chain`, `wait_timeout`, or `driver` (a fault of the driver, with no `node`). A call refused
+  code of the step's refused call, or `when`, `value`, `end`, `chain`, `wait_timeout`, `each_too_many`, `each_too_large`, or `driver` (a fault of the driver, with no `node`). A call refused
   before it was sent (`not_allowed`: the rules say no; `read_refused`: the account may not read the record; `operation_gone`) leaves ONE `failed` row of its
   step, `no` `{status, code}`, no effect, and no `expect` can walk past it. `retry` and `compensate` clear `node` and `why`; `terminate` keeps them, the
   record of why the run ended. The rows of the failed tries stay: they are the history of the incidents.
@@ -282,10 +299,13 @@ operation the undo calls that names the flow's id, since the undo is a call of t
 - **A run that began to compensate never goes forward again.** The action sets `flow_runs.undoing`, and it is never cleared. An incident met while
   compensating and before the plan is made (the driver failed, an operation was removed) is mended by `compensate`, which sets `compensating`
   again on the same try, and the compensation goes on from the rows; `retry` of a run that began to compensate is refused (`compensating`).
+- **An `each`** is undone item by item: the `compensate` of each body step of each item that was done, the last item first and the steps of an
+  item last first, before the steps that come before the each. The undo of an item reads that item as `$item` and its own outputs, goes under
+  `run:each:i:step:undo:try`, and the plan names the node `<each>:<i>:<step>`.
 - **From a run that waits** the wait becomes `cancelled` in the action's transaction, and the plan holds the steps before it.
 
 ## Not in this release
 
 Waiting for a message that is no record,
-several records in one step, parallel branches and loops are not planned. z0 follows the execution of a
+several records in one step, parallel branches and a loop with no bound are not planned. z0 follows the execution of a
 subset of BPMN 2.0.2 and does not claim conformance.
