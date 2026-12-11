@@ -135,7 +135,7 @@ type compiledTable struct {
 // Rules is the rule of resource: the table in force judges; with none the resource is closed, always.
 func (j *Judge) Rules(resource string) model.Rule {
 	rule := func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
-		if model.IsStep(req) && !model.HidesAsked(ctx) { // judged as the move it is a step of, which the table in force before it allowed
+		if model.IsStep(req) { // judged as the move it is a step of, which the table in force before it allowed
 			return model.Allow(), nil
 		}
 		var (
@@ -155,9 +155,6 @@ func (j *Judge) Rules(resource string) model.Rule {
 			return model.Deny(), err
 		case p == nil || p.Closed != "": // no table in force: closed
 			return model.Undecided(model.Deny()), nil
-		case model.HidesAsked(ctx): // the names an audit row keeps no value of: the table's, not this request's
-			names, err := p.hides()
-			return model.WithHides(model.Deny(), names), err
 		}
 		var name nameFn // a question (z0.Allowed, the gate's own asks) and a probe name nothing: the depth of the naming is one
 		if j.core != nil && !model.IsQuestion(ctx) && !model.IsProbe(ctx) {
@@ -171,6 +168,18 @@ func (j *Judge) Rules(resource string) model.Rule {
 		return j.Around(resource, rule)
 	}
 	return rule
+}
+
+// Hides is the fields some allow get row of the table in force of resource leaves out, sorted ([model.Resource.Hides]); none when no table is
+// in force.
+func (j *Judge) Hides(resource string) func(ctx context.Context, rd model.Reader) ([]string, error) {
+	return func(_ context.Context, rd model.Reader) ([]string, error) {
+		_, p, err := j.inForce(rd, resource)
+		if err != nil || p == nil || p.Closed != "" {
+			return nil, err
+		}
+		return p.hides()
+	}
 }
 
 // source is the decision table that judges a resource: its name and the id of its version in force.
