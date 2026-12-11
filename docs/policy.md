@@ -88,14 +88,14 @@ z0 ships no policy templates. The owners are declared by the deploy: `Z0_OWNER` 
 start declares the set once; the first step of a start is that declaration, committed before anything else of the start runs, so a start
 refused after it (a handler's Needs, a `WithStart` error) keeps it, and a redeploy of the same set writes nothing. A set is the ids trimmed,
 sorted and without duplicates; a set that was declared before writes nothing and, when it is not the last one declared (an old release
-running beside a new one), the start says so on stderr. A set never declared before is a hand-over: the eight core tables (the three
+running beside a new one), the start says so on stderr. A set never declared before is a hand-over: the seven core tables (the two
 decision resources and the five of the flows) are put in force again from code for the new owners (the table of the app's `z0.WithSeed`
-where it gives one, core's otherwise), so what the old owners wrote of them through the API ends with their set, every pending approval is
-retired (an approval given under the old owners counts for nothing), and every other table, from the app's `WithSeed` or written through the
+where it gives one, core's otherwise), so what the old owners wrote of them through the API ends with their set, every draft version is
+discarded (an approval of a draft the old owners left counts for nothing: the draft is gone, and so is what it asked), and every other table, from the app's `WithSeed` or written through the
 API, stays as it is. The check of a handler's Needs proves that a row exists, not that it admits every record, so the owner lookup's create of a NEW address is judged by the app's own `WithSeed` table of `user`, never by the live one that the old owners can edit; an app that ships none, or one that denies the create, hands over only to an existing user (who is not asked of the table), and that user repairs the live table. A hand-over names a new owner when the old one cannot get in; a departing owner who still has access and acts against the new one is handled by the organisation, since co-owners in the app are peers. `Z0_OWNER` on an app that wires no decision tables is refused at start (exit 2). Nothing else writes the owners: the
 force commands (`policy force-activate`, `settings force`) are gone. OWNER is the actor id as given unless a module turns it into one
 (`z0.WithOwnerLookup`: `contrib/identity` finds or makes the verified user of an email address). `owners` are actor ids: they may manage
-the three decision resources and the five of the flows ([flow.md](flow.md): the owners author and activate flows, start a run by hand and read what the engine writes) and nothing else, and no approval is asked of them (`z0 init` writes `z0.Run(schema.All)`, so until
+the two decision resources and the five of the flows ([flow.md](flow.md): the owners author and activate flows, start a run by hand and read what the engine writes) and nothing else, and no approval is asked of them (`z0 init` writes `z0.Run(schema.All)`, so until
 `init --owner` has run nobody manages them and every resource is closed).
 `scopes` are the words no operation names that a `$request.scopes` atom may test. Plain example tables are the `policy/seed.json` files of `examples/` and the files of `internal/decision/apptest/testdata/examples`; copy one and change the resources and the ids.
 
@@ -103,13 +103,12 @@ the three decision resources and the five of the flows ([flow.md](flow.md): the 
 |---|---|
 | `decision` | one decision table; with `resource` (unique, fixed) it is the permission table of that resource |
 | `decision_version` | the table: `draft`, `active`, `retired` or `discarded`; actions `activate` and `discard`. Only a draft is edited |
-| `decision_approval` | one actor's approval of a version with the `record_version` they read; never changed, deleting it withdraws it; 409 `stale_record` for other content |
+Core keeps no approval resource: an approval is the app's own declaration (see "Approvals" below).
 
-After the first start a table changes through the API like any record: a draft is edited, approved and activated, and `activate` is
-judged by the table in force before it, never by the candidate. The first tables of the three resources have these deny rows: a permission
-table is never deleted (`keep-the-permission-tables`); only the creator of a version edits it (`only-its-creator-edits`); only a person or an
-agent approves (`people-and-agents-approve`); only the creator of an approval withdraws it (`only-its-creator-withdraws`). One owner is enough. To make an activation need another actor, add the input
-and the deny row of `internal/decision/apptest/testdata/examples/decisions-four-eyes.json` to the table of `decision_version`: an approval then counts only for the
+After the first start a table changes through the API like any record: a draft is edited and activated (and approved, where the app declares approvals), and `activate` is
+judged by the table in force before it, never by the candidate. The first tables of the two resources have these deny rows: a permission
+table is never deleted (`keep-the-permission-tables`); only the creator of a version edits it (`only-its-creator-edits`). One owner is enough. To make an activation need another actor, declare
+an approval resource as in "Approvals" and add the input and the deny row of `internal/decision/apptest/testdata/examples/decisions-four-eyes.json` to the table of `decision_version`: an approval then counts only for the
 content read, and only from another actor than the creator. Add it only when there is a second owner.
 
 **Evaluate.** `POST /decisions/{id}/evaluate` computes a table and writes nothing. It needs a token; who may ask is a row of the table of `decision`
@@ -274,7 +273,7 @@ Such a request has `$request.anonymous` true, no actor and no `Principal`; any o
 stdio `mcp` command and an app with no middleware have it too).
 
 A visitor reads only through an allow row marked `"anonymous": true` (a boolean member of the row, on an allow row of a permission table only: a deny row and a value-table row refuse it). A row that is not marked, even one with
-no condition or one that reads `$request.anonymous`, admits a signed-in caller and never a visitor, so the opt-in is visible in the data; the three decision resources have no marked row. A deny row
+no condition or one that reads `$request.anonymous`, admits a signed-in caller and never a visitor, so the opt-in is visible in the data; the two decision resources have no marked row. A deny row
 still fires for a visitor. A table that does not admit the visitor answers 401 with the challenge, never 403. A visitor's write has no route (401); a module may ask one through `z0.Allowed` with the zero
 `Principal` (identity's dynamic registration does), and only a marked row admits it. z0 ships no such row for a write. A row for the published posts of the
 table above:
@@ -382,7 +381,7 @@ What the caller must fill, which is the contract of `Env` and not this page's co
 
 ### Sets
 
-A set is a list of texts (ids, scopes, login methods, token kinds) with no order and no repeat. Its sources are the slots that are sets (`$actor.via`, `$request.writers`, `$request.scopes`, `$request.amr`), a text field that holds a chain of ids (`created_via`, `proposed_via` of `contrib/settings`: a text field on the left of a set operator is read split at the separator core writes, which a client cannot send), and the values below. A NULL set, or a set with a NULL member, is NULL: every operator is three-valued, so an allow row on it does not match and a deny row fires.
+A set is a list of texts (ids, scopes, login methods, token kinds) with no order and no repeat. Its sources are the slots that are sets (`$actor.via`, `$request.writers`, `$request.scopes`, `$request.amr`), a text field that holds a chain of ids (`created_via`, `proposed_via` of `contrib/settings`: a text field on the left of a set operator is read split at the separator core writes, which a client cannot send; in an aggregate's `where` a system chain column, `created_via` or `updated_via`, is NULL for a direct write and reads as the empty set), the field `writers` of a resource whose schema has `Writers()` (a set of each writer and each agent they acted through; a NULL column is a NULL set; a row may name it, a client's filter or sort may not), and the values below. In the `where` of an aggregate, `{"ref": "$row.f"}` is a member of a set that names a field `f` of the aggregated row (a text or a set field; outside an aggregate's `where` it is refused), as `$actor.id` names the actor's: `{"field": "created_via", "intersects": {"set": [{"ref": "$row.created_by"}, {"ref": "$row.writers"}]}}`. The left of an atom in the `where` stays a field of the row, so "the actor is one of the accounts of the row" is written as two atoms, `created_by in {"set": [$actor.id, $actor.via]}` and `created_via intersects` the same set, under an `any`. A NULL set, or a set with a NULL member, is NULL: every operator is three-valued, so an allow row on it does not match and a deny row fires.
 
 | operator | TRUE when |
 |---|---|
@@ -481,7 +480,7 @@ ann deletes the grant: 403
 
 Carol's `GET /docs/<ann's doc>` after the revoke answers 404, the answer for an id that does not exist.
 
-**Four eyes.** A write that needs the approval of another actor is a deny row over a count of approvals: here a refund is paid
+**Approvals.** A write that needs the approval of another actor is a deny row over a count of approvals: here a refund is paid
 only once someone other than the payer approved the version being paid (`refund_approval` has the edge `refund` and the field
 `refund_version`, which the approver sets to the version they read):
 
@@ -496,6 +495,29 @@ only once someone other than the payer approved the version being paid (`refund_
 
 The `ne` with a reference in the `where` is what makes it another actor; `$old.version` binds the approval to the content approved,
 so a change after the approval needs a new one. The deny row's key is what the caller reads in the 403.
+
+**The approvals of a table.** Core has no approval resource and no stale Hook. An approval of a table is the app's own declaration, an Immutable resource with an edge to
+`z0.DecisionVersion` and the `record_version` the approver read (`internal/decision/apptest/approvals.go` is the whole of it; an approval of another
+resource, as `refund_approval` above, has the same shape with the edge to that resource). Its table has four rows, and every refusal is the 403 of a row, with the row's key:
+
+| row | denies when |
+|---|---|
+| `stale-version` | a `create` of an approval when the count of versions with the approval's `decision_version_id` and `version` equal to its `record_version`, and a `status` other than `discarded`, is not 1: an approval of another content, of a version that does not exist or of a discarded one |
+| `a-writer-does-not-approve` | a `create` of an approval when the version's `writers` intersect `{"set": [$actor.id, $actor.via]}`: the actor or an agent behind them wrote it (`DecisionVersion` has `Writers()`) |
+| `one-eye-per-account` | a `create` of an approval when an approval of that version and content already has an account in `{"set": [$actor.id, $actor.via]}`, as its maker or in its chain |
+| `needs-approval` | an `activate`, in the table of `decision_version`, when the approvals of its current content from an account other than the version's creator number fewer than the app asks (`decisions-four-eyes.json`) |
+
+The one-eye row is `any` of two atoms inside the `where` of the count over the approvals: `created_by in {"set": [$actor.id, $actor.via]}` and
+`created_via intersects` the same set. `created_via` is NULL for a direct write (nobody behind the request); in an aggregate's `where` it reads as the empty
+set (`COALESCE(created_via, '')`, so a direct approval has an empty chain and not an unknown one, and it does not shut the next approver), while `created_by` stays NULL-closing:
+a stored approval with no actor is nobody's and the row cannot compare it, so it closes the count (a create with no token is 401, so an approval made through the API always has an actor).
+A reject vote or a level is a `verdict` Enum or a `level` Int of the app's declaration, counted by the same rows.
+
+The approvers are the app's own rule, written on its data: a role, a seat, a limit, a team. `@owners` is core's placeholder for its own seed only; in an app's
+seed it stays a literal and matches no one (the table fails closed). An edit after an approval voids it: a patch bumps the `version` and `stale-version` compares the
+`record_version`, so an approval made before a retire does not count when the version is activated again. A hand-over (a set of owners never declared before) discards every draft version, so no
+approval of a draft counts after it. **Residual:** an approval of a *retired* version made at the version it holds, before a hand-over, still counts when that version is activated again after it (a
+hand-over retires nothing); the row compares the content, not the history. A test pins it.
 
 ## Own, shared or covered by a grant
 
