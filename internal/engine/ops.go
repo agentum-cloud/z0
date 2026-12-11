@@ -65,7 +65,7 @@ func Emit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, move 
 // request of the write (Move, Old and New are set here); a Match that panics is a *MatchFailed. emit and commitAbsent enqueue them at once.
 func messages(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, move string, old, rec model.Record, by model.Stamp, req model.Request) ([]model.Message, error) {
 	id, _ := rec["id"].(string)
-	e := model.Event{ID: model.NewID(), Resource: r.Name, RecordID: id, Op: op, Action: move, RequestID: model.RequestIDFrom(ctx), InternalBy: model.InternalFrom(ctx), Version: model.Version(rec), Actor: by.By, At: by.At}
+	e := model.Event{ID: model.NewID(), Resource: r.Name, RecordID: id, Op: op, Action: move, RequestID: model.RequestIDFrom(ctx), InternalBy: model.InternalFrom(ctx), Kind: by.Kind, Via: by.Via, Version: model.Version(rec), Actor: by.By, At: by.At}
 	req.Action, req.Old, req.New = move, old, rec
 	if op == model.OpDelete {
 		req.New = nil

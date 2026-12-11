@@ -203,8 +203,12 @@ func (s *Store) View(ctx context.Context, fn func(tx model.Tx) error) error {
 // NULLIF(current_setting('z0.actor', true), ”), because the setting reads ” and not NULL on a connection that held it before.
 // sets are more set_config(..., true) calls for the same round trip (a read's own settings).
 func withActor(ctx context.Context, begin string, sets ...string) string {
-	if id := model.ActorFrom(ctx).ID; id != "" {
-		sets = append(sets, "set_config('z0.actor', "+quoteLiteral(id)+", true)")
+	// the actor, then what an audit trigger reads: the actor's kind and via, the handler whose api writes, the request id; each only when not empty
+	a := model.ActorFrom(ctx)
+	for _, kv := range [...][2]string{{"z0.actor", a.ID}, {"z0.kind", string(a.Kind)}, {"z0.via", a.Via}, {"z0.handler", a.Handler}, {"z0.request_id", model.RequestIDFrom(ctx)}} {
+		if kv[1] != "" {
+			sets = append(sets, "set_config('"+kv[0]+"', "+quoteLiteral(kv[1])+", true)")
+		}
 	}
 	if len(sets) == 0 {
 		return ""

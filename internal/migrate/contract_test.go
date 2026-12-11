@@ -43,7 +43,7 @@ func TestTheInternalTablesAreWhatTheDocsListAndTheForeignKeyDeletesNothing(t *te
 		t.Fatal(err)
 	}
 	cols, idx, pk := shape(realm.Schemas[0], "z0_outbox")
-	const wantOutbox = "id uuid NOT NULL|handler text NOT NULL|resource text NOT NULL|record_id uuid NOT NULL|op text NOT NULL|version bigint NOT NULL|actor text NULL|created_at timestamptz NOT NULL|status text NOT NULL|attempts integer NOT NULL|due_at timestamptz NOT NULL|claimed_by text NULL|claimed_until timestamptz NULL|last_error text NULL|action text NULL|request_id text NULL|tags text[] NULL|internal_by text NULL"
+	const wantOutbox = "id uuid NOT NULL|handler text NOT NULL|resource text NOT NULL|record_id uuid NOT NULL|op text NOT NULL|version bigint NOT NULL|actor text NULL|created_at timestamptz NOT NULL|status text NOT NULL|attempts integer NOT NULL|due_at timestamptz NOT NULL|claimed_by text NULL|claimed_until timestamptz NULL|last_error text NULL|action text NULL|request_id text NULL|tags text[] NULL|internal_by text NULL|kind text NULL|via text NULL"
 	if got := strings.Join(cols, "|"); got != wantOutbox || pk != "id handler " {
 		t.Errorf("z0_outbox:\n%s\nwant\n%s\nprimary key %q", got, wantOutbox, pk)
 	}

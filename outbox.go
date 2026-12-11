@@ -26,7 +26,8 @@ import (
 // write touched; Op is OpCreate, OpUpdate, OpPatch, OpDelete or OpRestore; Version the record's version after the write; Actor who
 // wrote, "" when no actor; At when the write was made; Action the name of the declared [Action] the write was, "" when it was
 // none (Experimental); RequestID the id of the request that made the write, the one the answer carried in X-Request-Id, "" for a
-// write that came from no request (Experimental); Attempt which delivery of this event to this handler it is, 1 for the first: a
+// write that came from no request (Experimental); Kind the kind of the principal that wrote and Via the agent (or the chain of accounts)
+// it acted through, "" for unknown and none (Experimental); Attempt which delivery of this event to this handler it is, 1 for the first: a
 // failure counts, a [RetryAt] does not (Experimental).
 //
 // json.Marshal writes an Event in the JSON format of CloudEvents 1.0, and its method Type is the type attribute,

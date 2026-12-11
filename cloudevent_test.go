@@ -5,9 +5,13 @@ package z0
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"testing"
 	"time"
+
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // cloudEvent is e as json.Marshal writes it, decoded.
@@ -29,10 +33,10 @@ func TestAnEventIsACloudEvent(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 12, 4, 9, 30, 0, 5000, time.FixedZone("", 7*3600))
 	full := Event{ID: "i", Resource: "refund_request", RecordID: "r", Op: OpPatch, Version: 2, Actor: "ann", At: at,
-		Action: "approve", RequestID: "q", InternalBy: "h", Tags: []string{"b", "a", "b"}, Attempt: 3}
+		Action: "approve", RequestID: "q", InternalBy: "h", Kind: "agent", Via: "bot", Tags: []string{"b", "a", "b"}, Attempt: 3}
 	want := map[string]any{"specversion": "1.0", "id": "i", "source": "/refund_request", "type": "refund_request.approve",
 		"subject": "r", "time": "2026-12-04T02:30:00.000005Z", "data": map[string]any{"version": 2.0, "actor": "ann",
-			"action": "approve", "request_id": "q", "internal_by": "h", "tags": []any{"b", "a", "b"}}}
+			"action": "approve", "request_id": "q", "internal_by": "h", "kind": "agent", "via": "bot", "tags": []any{"b", "a", "b"}}}
 	if got := cloudEvent(t, full); !reflect.DeepEqual(got, want) {
 		t.Errorf("a move: %v", got)
 	}
@@ -74,6 +78,27 @@ func TestADeliveredCreateAndMoveAreCloudEvents(t *testing.T) {
 		create, pay := got["purchase.create"], got["purchase.pay"]
 		if create["version"] != 1.0 || create["action"] != nil || create["request_id"] == nil || pay["version"] != 2.0 || pay["action"] != "pay" {
 			t.Errorf("the data: %v", got)
+		}
+	})
+}
+
+// TestAnEventCarriesTheKindAndViaOfItsWriter: the kind and the Via of the actor of a write are in its event and its CloudEvent data, as they are
+// kept in the outbox row and read back.
+func TestAnEventCarriesTheKindAndViaOfItsWriter(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		s := &sink{}
+		a, _ := mk(t, []Interface{Purchase{}}, withHandler(th("h1", s.handle)), quick)
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			a.ServeHTTP(w, r.WithContext(model.WithActor(r.Context(), model.Actor{ID: "ann", Kind: KindAgent, Via: "bot"})))
+		}))
+		t.Cleanup(ts.Close)
+		if c, _, b := hdo(t, "POST", ts.URL+"/purchases", `{}`); c != 201 {
+			t.Fatalf("create: %d %s", c, b)
+		}
+		e := waitEvents(t, s, 1)[0]
+		data, _ := cloudEvent(t, e)["data"].(map[string]any)
+		if e.Kind != KindAgent || e.Via != "bot" || data["kind"] != "agent" || data["via"] != "bot" {
+			t.Errorf("the event: %+v, its data %v", e, data)
 		}
 	})
 }

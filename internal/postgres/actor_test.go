@@ -55,7 +55,39 @@ func testTheActorIsLocalToItsTransaction(t *testing.T, pool *pgxpool.Pool, rs []
 		if inside == nil || *inside != "alice" || after != nil || anon != nil {
 			t.Errorf("%s: inside %v, after %v, with no actor %v", name, inside, after, anon)
 		}
+		// the four keys of the audit trigger: set with the actor, each only when it has a value, and gone with the transaction
+		var in, out, onlyID []*string
+		keys := func(ctx context.Context, into *[]*string) {
+			t.Helper()
+			if err := run(ctx, func(tx pgx.Tx) error { return tx.QueryRow(ctx, readKeys).Scan(into) }); err != nil {
+				t.Fatal(err)
+			}
+		}
+		keys(model.WithRequestID(model.WithActor(t.Context(), model.Actor{ID: "alice", Kind: model.KindAgent, Via: "bot", Handler: "h1"}), "req-9"), &in)
+		for range 3 {
+			if keys(t.Context(), &out); out[0] == nil {
+				break
+			}
+		}
+		keys(alice, &onlyID)
+		if got := strings.Join(deref(in), ",") + " " + strings.Join(deref(out), ",") + " " + strings.Join(deref(onlyID), ","); got != "alice,agent,bot,h1,req-9 ,,,, alice,,,," {
+			t.Errorf("%s: the keys inside, after and with an actor only: %s", name, got)
+		}
 	}
+}
+
+// readKeys is the five settings of a transaction in one row, NULL for each one that is not set.
+const readKeys = `SELECT ARRAY[NULLIF(current_setting('z0.actor', true), ''), NULLIF(current_setting('z0.kind', true), ''), NULLIF(current_setting('z0.via', true), ''),
+	NULLIF(current_setting('z0.handler', true), ''), NULLIF(current_setting('z0.request_id', true), '')]`
+
+func deref(ss []*string) []string {
+	out := make([]string, len(ss))
+	for i, s := range ss {
+		if s != nil {
+			out[i] = *s
+		}
+	}
+	return out
 }
 
 func TestTheActorIsLocalToItsTransaction(t *testing.T) {
@@ -117,6 +149,10 @@ func TestTheActorCostsOneStatementAndNoneWithoutAnActor(t *testing.T) {
 		return nil
 	}); err != nil || seen.n.Load() != 6 {
 		t.Errorf("a write run twice: %v, %d statements", err, seen.n.Load())
+	}
+	// a request id with no actor is one statement too, in the BEGIN (the key of the audit trigger)
+	if err := s.RunForTest(model.WithRequestID(t.Context(), "req-1"), none); err != nil || seen.n.Load() != 7 {
+		t.Errorf("a write with a request id and no actor: %v, %d statements", err, seen.n.Load())
 	}
 	if seen.apart.Load() != 0 {
 		t.Errorf("%d statements set the actor apart from the BEGIN", seen.apart.Load())

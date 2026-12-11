@@ -31,6 +31,7 @@ var OutboxTable = Table{
 		{"status", "text", false}, {"attempts", "integer", false}, {"due_at", "timestamptz", false},
 		{"claimed_by", "text", true}, {"claimed_until", "timestamptz", true}, {"last_error", "text", true},
 		{"action", "text", true}, {"request_id", "text", true}, {"tags", "text[]", true}, {"internal_by", "text", true},
+		{"kind", "text", true}, {"via", "text", true},
 	},
 	PrimaryKey: []string{"id", "handler"},
 	Indexes: []Index{{Name: "z0_outbox_due_idx", Columns: []string{"handler", "due_at", "id"},
@@ -52,6 +53,8 @@ type Event struct {
 	Action     string    // the name of the declared move the write was, "" for none; stored in the column action
 	RequestID  string    // the id of the request that made the write ("" when none was set)
 	InternalBy string    // the Name of the handler whose api made the write (Request.Handler), "" for any other write; stored in the column internal_by
+	Kind       Kind      // the kind of the principal that wrote ("" when unknown); stored in the column kind
+	Via        string    // the agent that acted for the actor, the chain of accounts when there are several, "" for none; stored in the column via
 	Tags       []string  // what the handler's Match said of the write when it was made, in order, duplicates kept; nil when none or no Match
 	Attempt    int       // which delivery of this row this is, 1 for the first; a wait does not count; set by the runner, not stored
 }
@@ -76,6 +79,8 @@ func (e Event) MarshalJSON() ([]byte, error) {
 		Action     string   `json:"action,omitempty"`
 		RequestID  string   `json:"request_id,omitempty"`
 		InternalBy string   `json:"internal_by,omitempty"`
+		Kind       Kind     `json:"kind,omitempty"`
+		Via        string   `json:"via,omitempty"`
 		Tags       []string `json:"tags,omitempty"`
 	}
 	return json.Marshal(struct {
@@ -87,7 +92,7 @@ func (e Event) MarshalJSON() ([]byte, error) {
 		Time        time.Time `json:"time,omitzero"`
 		Data        data      `json:"data"`
 	}{"1.0", e.ID, "/" + e.Resource, e.Type(), e.RecordID, e.At.UTC(),
-		data{e.Version, e.Actor, e.Action, e.RequestID, e.InternalBy, e.Tags}})
+		data{e.Version, e.Actor, e.Action, e.RequestID, e.InternalBy, e.Kind, e.Via, e.Tags}})
 }
 
 // Message is one row of the outbox: what a write did (the Event, written by the engine), never the record's data, and the
