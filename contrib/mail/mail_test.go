@@ -353,6 +353,40 @@ func TestAFailureRetriesThenWipes(t *testing.T) {
 	}
 }
 
+// lastAttempt delivers the row once more as the last attempt through send, on a ctx whose deadline is 300 ms (the lease), and returns what
+// Deliver returned; the app's own transport fails first, so the runner's tries leave the row queued with its code.
+func lastAttempt(t *testing.T, send mail.Transport) (g *rig, id string, err error) {
+	t.Helper()
+	g = newRig(t, rowMail, rowWriter)
+	g.sink.err = errors.New("smtp down")
+	id = g.write(msg("g@example.com"))
+	time.Sleep(200 * time.Millisecond)
+	ctx, cancel := context.WithTimeout(g.app.Context(context.Background()), 300*time.Millisecond)
+	defer cancel()
+	defer func() { _ = recover() }() // the panic of the Transport goes on through Deliver
+	err = mail.Deliver(ctx, g.h, send, z0.Event{ID: "e", RecordID: id, Attempt: 20})
+	return g, id, err
+}
+
+// M1 of the review of 18.63: a Transport that waits out the lease on the last attempt still leaves the row failed, the code wiped.
+func TestTheLastAttemptOverrunningTheLeaseWipes(t *testing.T) {
+	g, id, err := lastAttempt(t, func(ctx context.Context, _ mail.Message) error { <-ctx.Done(); return ctx.Err() })
+	if err == nil {
+		t.Fatal("the last attempt did not fail")
+	}
+	if s, code, n := g.row(id); s != "failed" || code != "" || n != 20 {
+		t.Fatalf("after the overrun: %s %q %d", s, code, n)
+	}
+}
+
+// M1: a Transport that panics on the last attempt does the same.
+func TestTheLastAttemptPanickingWipes(t *testing.T) {
+	g, id, _ := lastAttempt(t, func(context.Context, mail.Message) error { panic("boom") })
+	if s, code, n := g.row(id); s != "failed" || code != "" || n != 20 {
+		t.Fatalf("after the panic: %s %q %d", s, code, n)
+	}
+}
+
 // Test 5: mail.send.enabled false (the deploy pins it): the row is dropped, nothing is sent, the code is NULL.
 func TestOffDropsAndWipes(t *testing.T) {
 	t.Setenv("Z0_SETTINGS", `{"mail.send.enabled":false}`)
