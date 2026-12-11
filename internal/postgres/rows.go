@@ -100,7 +100,7 @@ func (a announced) Query(ctx context.Context, sql string, args ...any) (pgx.Rows
 	b := &pgx.Batch{}
 	b.Queue("SELECT set_config('z0.write', $1, true)", a.tx.pending)
 	b.Queue(sql, args...)
-	br := a.db.SendBatch(ctx, b)
+	br := a.SendBatch(ctx, b)
 	if _, err := br.Exec(); err != nil {
 		_ = br.Close()
 		return nil, err

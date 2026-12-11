@@ -32,7 +32,8 @@ type goneTx struct{ model.Tx }
 func (goneTx) Get(string, string) (model.Record, bool, error) {
 	return model.Record{"id": "x", "version": int64(1)}, true, nil
 }
-func (goneTx) Update(string, model.Record) error { return model.ErrNotFound }
+func (goneTx) Update(string, model.Record) error                   { return model.ErrNotFound }
+func (goneTx) Announce(string, string, model.Op, string, []string) {}
 
 // A record that was read in the transaction and is gone on update is a broken invariant, not a 404.
 func TestUpdateOfAReadRecordThatIsGoneIsNotNotFound(t *testing.T) {
