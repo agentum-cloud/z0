@@ -101,6 +101,7 @@ func TestEvaluateDraftReadsNothing(t *testing.T) {
 		{"no input at all", `{}`, "", "twice", 422},
 		{"not an input", `{"nope":1}`, "", "", 400},
 		{"a wrong kind", given(`"two"`, now, "", ""), "", "", 400},
+		{"a count that is not whole", given("4.5", now, `"`+id+`"`, ""), "", "", 400},
 	} {
 		status, got := run(c.inputs)
 		effect, _ := got["effect"].(string)

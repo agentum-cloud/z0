@@ -463,6 +463,9 @@ func (e *Evaluator) supplied(ev *Evaluation, vid string) bool {
 		typ, param := e.t.Params[name]
 		if !param {
 			typ = kinds[name]
+			if in.Value.Kind == condition.Aggregate && model.Agg(in.Value.Fn) == model.AggCount {
+				typ = "int" // a count is whole
+			}
 		}
 		v, given := ev.body.Inputs[name]
 		switch {
@@ -478,7 +481,7 @@ func (e *Evaluator) supplied(ev *Evaluation, vid string) bool {
 		case !ok:
 			ev.bad("inputs/%s: a list is required", name)
 			return false
-		case (param || typ == "int") && !fitsParam(typ, v):
+		case (param || typ == "int" && v != nil) && !fitsParam(typ, v): // a count may be NULL (undetermined), never fractional
 			ev.bad("inputs/%s: a %s is required", name, typ)
 			return false
 		}
