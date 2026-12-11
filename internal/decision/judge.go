@@ -145,6 +145,9 @@ func (j *Judge) Rules(resource string) model.Rule {
 		case shipped: // the owner resolve of a declaration: the app's own table judges, never the live one; a resource it does not seed is closed (p nil)
 			if t, ok := a[resource]; ok {
 				in, p = source{decision: t.Name}, PlanOf(j.cat, resource, t.Table)
+				if p.Closed != "" { // said, as compiled does: the start says why the hand-over refused
+					slog.Warn("closed, no rule: "+resource, "error", p.Closed)
+				}
 			}
 		case activating:
 			if a.resource != resource {

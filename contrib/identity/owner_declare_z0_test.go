@@ -238,6 +238,19 @@ func TestARedeployHandsOverToTheNewOwner(t *testing.T) {
 	}
 }
 
+// Lean D10 (c): an old set after a hand-over, its account deleted: the history is read before the resolve, so no user is made for the address.
+func TestAnOldSetMakesNoUser(t *testing.T) {
+	d, _, ann, _, _ := handOver(t)
+	if _, err := d.pool.Exec(t.Context(), `UPDATE users SET deleted_at = now() WHERE id::text = $1`, ann); err != nil {
+		t.Fatal(err)
+	}
+	before := written(t, d.pool)
+	d.restart(t, annMail)
+	if now := written(t, d.pool); now != before {
+		t.Errorf("an old set wrote: %s, was %s", now, before)
+	}
+}
+
 // Roles test 5 (D3): a start of ann's set after bob's (an old replica) writes nothing; bob hands back through the API: a table of decision that
 // names ann, after which ann creates a decision and bob does not.
 func TestAnOldReplicaChangesNothing(t *testing.T) {
