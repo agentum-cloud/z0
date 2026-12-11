@@ -52,6 +52,38 @@ func TestRun(t *testing.T) {
 	}
 }
 
+// dir/... reaches the tool: it writes the file of the module packages under dir, with Seed, and -check sees a seed file change.
+func TestRunWalksModules(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		"go.mod":                "module example.com/shop\n",
+		"app/sales/a.go":        "package sales\n\nimport \"github.com/agentum-cloud/z0\"\n\ntype Order struct{ z0.Schema }\n",
+		"app/sales/seed/a.json": "[]",
+	}
+	for name, src := range files {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	arg := filepath.Join(dir, "app") + "/..."
+	var out, errb bytes.Buffer
+	if code := run([]string{"generate", arg}, &out, &errb); code != 0 || out.String() != "schemas_gen.go: 1 schemas\n" {
+		t.Fatalf("generate: %d %q %q", code, out.String(), errb.String())
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "app", "schemas_gen.go")); !strings.Contains(string(b), "sales.Order{}") || !strings.Contains(string(b), "// sales/seed/a.json") {
+		t.Fatalf("file:\n%s", b)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "app", "sales", "seed", "a.json"), []byte(`[{"name":"x"}]`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code := run([]string{"generate", "-check", arg}, io.Discard, io.Discard); code != 1 {
+		t.Fatalf("-check after a seed change: %d", code)
+	}
+}
+
 // TestInitWritesNoPolicyDocument: init writes no policy directory and no document of rows; the generated main.go wires the decision tables
 // (core wires them), names no owner and no policy module, and holds no rule and no devNoLogin.
 func TestInitWritesNoPolicyDocument(t *testing.T) {

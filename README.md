@@ -144,7 +144,7 @@ is fine. Check five things:
   and answers 503 `outcome_unknown`. Read the record, or send the request again with the same `Idempotency-Key`.
 
 Two things to know. A resource added without running `go generate` is not served, and nothing says so at start: only
-`go tool z0 generate -check ./z0/schema` notices, so run it in CI (it writes nothing and exits 1 when `schemas_gen.go` is stale).
+`go tool z0 generate -check ./z0/schema` notices, so run it in CI (it writes nothing and exits 1 when `schemas_gen.go` is stale). For modules, `z0 generate z0/app/...` also writes `app.Seed`, one `WithSeed` per `<module>/seed/*.json` (`z0.Run(app.All, app.Seed...)`; docs/schema.md §4).
 Renaming a type or a field is, to the migration, a drop and an add, which loses the data: add the new field as `Optional()`
 first, copy the data, then remove the old one.
 
