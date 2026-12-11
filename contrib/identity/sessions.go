@@ -105,12 +105,6 @@ func (m *Module) sessionRoute(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-// appCaller reads the caller of the connected-applications routes: the access token of a login, never one issued to a client (bearer refuses it).
-// What the person may do with their own grants is the rows of the policy, asked by the route, so no kind is refused here.
-func appCaller(w http.ResponseWriter, r *http.Request) (p z0.Principal, tokenID string, ok bool) {
-	return bearer(w, r)
-}
-
 // personCaller reads the caller of the sessions and second-factor routes: the access token of a person's login. A key, a token issued to
 // an application and an agent are 403 (as in mint), the message naming what only a person has. The token itself is checked in the
 // transaction of the route with callerToken, so one revoked or expired in the database is a 401 there.
@@ -138,9 +132,11 @@ func (m *Module) listSessions(w http.ResponseWriter, r *http.Request) {
 	idle := m.prov.browserIdle.Get(ctx)
 	err := m.serializable(ctx, true, func(tx pgx.Tx) (e error) {
 		out, found = nil, false
-		if current, _, found, e = callerToken(ctx, tx, tokenID, p.Actor); e != nil || !found {
+		var t tokenRow
+		if t, found, e = tokenOf(ctx, tx, tokenID, p.Actor); e != nil || !found {
 			return e
 		}
+		current = t.family
 		out, e = sessionsOf(ctx, tx, p.Actor, current, idle)
 		return e
 	})

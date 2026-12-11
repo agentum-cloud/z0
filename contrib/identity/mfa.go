@@ -84,21 +84,21 @@ var (
 
 const factorLockedDetail = "too many codes of the authenticator were wrong: use a recovery code"
 
-// factorTx runs fn in one [z0.Do] (SERIALIZABLE) of the module itself for the person c, with the caller's token judged in the same transaction
+// callerTx runs fn in one [z0.Do] (SERIALIZABLE) of the module itself for the person c, with the caller's token judged in the same transaction
 // (needFresh: a login within reauthWindow, unless the current password already proved the caller). The patch of the user that goes with a factor is
 // the module's confirmed fact (Handler.Confirms: no row), for the user c names. It answers every refusal itself and returns true when fn did its work.
-func (m *Module) factorTx(w http.ResponseWriter, r *http.Request, c caller, needFresh bool, fn func(z0.Tx) (*factorNo, error)) bool {
+func (m *Module) callerTx(w http.ResponseWriter, r *http.Request, c caller, needFresh bool, fn func(z0.Tx) (*factorNo, error)) bool {
 	var gone, stale bool
 	var no *factorNo
 	err := z0.Do(r.Context(), z0.AsHandler(m.self), func(dtx z0.Tx) error {
 		gone, stale, no = false, false, nil
-		_, fresh, found, err := callerToken(r.Context(), dtx.SQL(), c.tokenID, c.id)
+		t, found, err := tokenOf(r.Context(), dtx.SQL(), c.tokenID, c.id)
 		switch {
 		case err != nil:
 			return err
 		case !found:
 			gone = true
-		case needFresh && !c.viaCurrent && !fresh:
+		case needFresh && !c.viaCurrent && !t.fresh:
 			stale = true
 		default:
 			no, err = fn(dtx)
@@ -131,7 +131,7 @@ func (m *Module) mfaState(w http.ResponseWriter, r *http.Request) {
 	err := m.serializable(r.Context(), true, func(tx pgx.Tx) error {
 		state, left, locked = "none", 0, false
 		var err error
-		if _, _, found, err = callerToken(r.Context(), tx, tokenID, p.Actor); err != nil || !found {
+		if _, found, err = tokenOf(r.Context(), tx, tokenID, p.Actor); err != nil || !found {
 			return err
 		}
 		var on bool
@@ -204,7 +204,7 @@ func (m *Module) mfaEnroll(w http.ResponseWriter, r *http.Request) {
 		busy(w, "sealing the secret failed", err)
 		return
 	}
-	if !m.factorTx(w, r, c, true, func(dtx z0.Tx) (*factorNo, error) {
+	if !m.callerTx(w, r, c, true, func(dtx z0.Tx) (*factorNo, error) {
 		tag, err := dtx.SQL().Exec(r.Context(), `INSERT INTO identity.mfa AS f (user_id, sealed, created_at) VALUES ($1, $2, $3)
 			ON CONFLICT (user_id) DO UPDATE SET sealed = excluded.sealed, last_step = 0, created_at = excluded.created_at, challenge = NULL, confirmed_at = NULL, failures = 0, failed_at = NULL WHERE f.confirmed_at IS NULL OR f.confirmed_at <= `+cutF("f.user_id"), c.id, sealed, z0.At(dtx.Context()))
 		if err == nil && tag.RowsAffected() == 0 {
@@ -364,7 +364,7 @@ func (m *Module) mfaConfirm(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	var email string
-	if !m.factorTx(w, r, caller{id: p.Actor, tokenID: tokenID}, false, func(dtx z0.Tx) (*factorNo, error) {
+	if !m.callerTx(w, r, caller{id: p.Actor, tokenID: tokenID}, false, func(dtx z0.Tx) (*factorNo, error) {
 		tx := dtx.SQL()
 		step, ok, _, err := m.matchFactor(ctx, tx, p.Actor, b.Code, `confirmed_at IS NULL AND created_at > `+cutF("user_id")+` AND created_at > now() - interval '1 second' * `+strconv.Itoa(int(m.acct.confirmTTL.Get(ctx).Seconds())))
 		if err != nil || !ok {
@@ -412,7 +412,7 @@ func (m *Module) mfaRegenerate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	shown, digests := newRecovery()
-	if !m.factorTx(w, r, c, true, func(dtx z0.Tx) (*factorNo, error) {
+	if !m.callerTx(w, r, c, true, func(dtx z0.Tx) (*factorNo, error) {
 		tx := dtx.SQL()
 		var on bool
 		if err := tx.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM identity.mfa WHERE user_id = $1 AND `+confirmedLive+`)`, c.id).Scan(&on); err != nil || !on {
@@ -453,7 +453,7 @@ func (m *Module) mfaRemove(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	var judgment *judged // nil until a code was judged
-	removed := m.factorTx(w, r, c, true, func(dtx z0.Tx) (*factorNo, error) {
+	removed := m.callerTx(w, r, c, true, func(dtx z0.Tx) (*factorNo, error) {
 		tx := dtx.SQL()
 		j, err := m.secondFactor(ctx, tx, c.id, b.Code, b.Recovery)
 		judgment = &j

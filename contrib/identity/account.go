@@ -96,8 +96,11 @@ func (m *Module) reauth(w http.ResponseWriter, r *http.Request, kind string, p z
 	var stored string
 	err := m.serializable(ctx, true, func(tx pgx.Tx) error {
 		fresh, found, stored = false, false, ""
+		var t tokenRow
 		var e error
-		if _, fresh, found, e = callerToken(ctx, tx, tokenID, p.Actor); e != nil || !found {
+		t, found, e = tokenOf(ctx, tx, tokenID, p.Actor)
+		fresh = t.fresh
+		if e != nil || !found {
 			return e
 		}
 		return tx.QueryRow(ctx, `SELECT u.email, coalesce(w.hash, '') FROM users u LEFT JOIN identity.password w ON w.user_id = u.id WHERE u.id = $1`,

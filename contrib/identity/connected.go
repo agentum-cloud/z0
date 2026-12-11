@@ -218,7 +218,7 @@ func (m *Module) appRoute(w http.ResponseWriter, r *http.Request) bool {
 // listApps is GET {Prefix}/apps: the applications the caller consented to, newest first. The caller is a person's login (sessionCaller), and the
 // rows of the policy let them read their own grants.
 func (m *Module) listApps(w http.ResponseWriter, r *http.Request) {
-	p, tokenID, ok := appCaller(w, r)
+	p, tokenID, ok := bearer(w, r)
 	if !ok {
 		return
 	}
@@ -231,7 +231,7 @@ func (m *Module) listApps(w http.ResponseWriter, r *http.Request) {
 	found := false
 	err := m.serializable(ctx, true, func(tx pgx.Tx) (e error) {
 		out, found = nil, false
-		if _, _, found, e = callerToken(ctx, tx, tokenID, p.Actor); e != nil || !found {
+		if _, found, e = tokenOf(ctx, tx, tokenID, p.Actor); e != nil || !found {
 			return e
 		}
 		out, e = appsOf(ctx, tx, p.Actor)
@@ -250,7 +250,7 @@ func (m *Module) listApps(w http.ResponseWriter, r *http.Request) {
 // revokeApp is DELETE {Prefix}/apps/{id}: it withdraws the caller's own grant and revokes every token of it. Another person's id, an unknown one, one
 // already ended and one that is no uuid are the same 404, so an id tells nothing; the rows of the policy say whether the caller may.
 func (m *Module) revokeApp(w http.ResponseWriter, r *http.Request, id string) {
-	p, tokenID, ok := appCaller(w, r)
+	p, tokenID, ok := bearer(w, r)
 	if !ok {
 		return
 	}
@@ -260,7 +260,7 @@ func (m *Module) revokeApp(w http.ResponseWriter, r *http.Request, id string) {
 	}
 	ctx := r.Context()
 	gate := func(ctx context.Context, tx pgx.Tx) (alive bool, e error) {
-		_, _, alive, e = callerToken(ctx, tx, tokenID, p.Actor)
+		_, alive, e = tokenOf(ctx, tx, tokenID, p.Actor)
 		return alive, e
 	}
 	switch found, err := m.withdrawIf(ctx, p, "", id, gate); {
