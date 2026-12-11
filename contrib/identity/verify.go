@@ -114,8 +114,9 @@ func (m *Module) otpVerify(w http.ResponseWriter, r *http.Request) {
 		right  bool
 	)
 	attempts := m.acct.otpAttempts.Get(r.Context())
-	// The writes of a proof are the module's for the person (its actions proof and change, made only by its handler, for the user the code is
-	// for): the user is read before the Do, from the challenge, and the Do judges the challenge again and refuses another user. A challenge that cannot be judged has no user: the Do acts as a stranger and writes nothing.
+	// The writes of a proof are the module's own confirmed fact (its actions proof and change, made only by its handler, Handler.Confirms: no row),
+	// for the user the code is for: the user is read before the Do, from the challenge, and the Do judges the challenge again and refuses another
+	// user. A challenge that cannot be judged has no user: actor is a stranger's id, no challenge is judged for it and nothing is written.
 	// The read is a plain SELECT of the same statement as lockSQL ($1 to $4), NULL for a challenge that cannot be judged: it says nothing of who is known.
 	var person *string
 	if e := m.pool.QueryRow(r.Context(), `SELECT (`+ownerExpr+`)::text`+ownerFrom, idDigest(b.Challenge), key, b.Purpose, attempts).Scan(&person); e != nil && !errors.Is(e, pgx.ErrNoRows) {
@@ -126,7 +127,7 @@ func (m *Module) otpVerify(w http.ResponseWriter, r *http.Request) {
 	if person != nil {
 		actor = *person
 	}
-	err = m.asPerson(r.Context(), actor, func(dtx z0.Tx) error {
+	err = z0.Do(r.Context(), z0.AsHandler(m.self), func(dtx z0.Tx) error {
 		tx := dtx.SQL()
 		out, userID, old, right = refusedCode, "", "", false
 		var signup bool

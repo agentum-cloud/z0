@@ -112,12 +112,12 @@ func keysEntry(actions string) string {
 // moduleKeyRow is the row the app writes for the module's own delete of a key (a revoke of a key, a password reset, Prune of the keys that expired).
 const moduleKeyRow = `{"key":"module-ends-keys","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
 
-// moduleWritesUser is the row the app writes for the module's writes of a user (a sign-up, CreateUser, AddUser, and the actions proof, change and
-// factor, the operator's reset of a second factor among them): they are the module's alone (z0.Handler.Only), so the row names its handler.
-// moduleCreatesUser admits the create alone. operatorWritesClients is the row for the admin's (a person, adminActor)
+// moduleWritesUser is the row the app writes for the module's create of a user (a sign-up, CreateUser, AddUser): the actions proof, change and
+// factor are the module's own confirmed facts (z0.Handler.Confirms) and need no row. It is the shipped row (key identity-writes-user);
+// moduleCreatesUser is the same create under another key. operatorWritesClients is the row for the admin's (a person, adminActor)
 // create and patch of a client.
 const (
-	moduleWritesUser      = `{"key":"identity-writes-user","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","in":["create","proof","change","factor"]}]},"then":{"effect":"allow"}}`
+	moduleWritesUser      = `{"key":"identity-writes-user","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
 	moduleCreatesUser     = `{"key":"module-creates-user","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
 	operatorWritesClients = `{"key":"admin-writes-clients","when":{"all":[{"field":"$request.action","in":["create","patch"]},{"field":"$request.kind","eq":"person"},{"field":"$actor.id","eq":"00000000-0000-4000-8000-0000000000ad"}]},"then":{"effect":"allow"}}`
 )

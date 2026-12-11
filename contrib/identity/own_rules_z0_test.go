@@ -66,10 +66,10 @@ func seedOf(tables ...string) []z0.Option {
 	return []z0.Option{z0.WithDecisionTables([]string{ownerID}, "notes:read", "notes:write", "identity:keys"), z0.WithSeed([]byte("[" + strings.Join(tables, ",") + "]"))}
 }
 
-// moduleWritesUser is the row the app writes for the module's writes of a user (docs/identity.md "The rows the module needs"): the create (a
-// sign-up, CreateUser, AddUser) and the actions proof, change and factor. They are the module's alone (z0.Handler.Only): the row says yes to
-// the module's handler, and no other request reaches them whatever the rows say. The start refuses to run without it.
-const moduleWritesUser = `{"key":"identity-writes-user","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","in":["create","proof","change","factor"]}]},"then":{"effect":"allow"}}`
+// moduleWritesUser is the row the app writes for the module's create of a user (docs/identity.md "The rows the module needs"): a sign-up,
+// CreateUser, AddUser. The actions proof, change and factor are the module's own confirmed facts (z0.Handler.Confirms): they need no row. All
+// four are the module's alone (z0.Handler.Only). The start refuses to run without this row.
+const moduleWritesUser = `{"key":"identity-writes-user","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
 
 // operatorWritesClients is the row the app writes for an administrator (the person adminActor in the fixtures): the create and patch
 // of a client. It is data on the kind and the actor; the Hook admits the operator-only values under the module's key alone, whatever it says.

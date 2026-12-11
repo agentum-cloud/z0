@@ -58,8 +58,12 @@ func (User) Actions() []z0.Action {
 	}
 }
 
-// userOnly are the writes of a user the module alone makes (z0.Handler.Only): the create and the three actions.
-var userOnly = []z0.Need{{Resource: "user", Op: z0.OpCreate}, {Resource: "user", Op: "proof"}, {Resource: "user", Op: "change"}, {Resource: "user", Op: "factor"}}
+// userConfirms are the actions of a user that record a fact the module checked itself, a code or a factor (z0.Handler.Confirms): its own write of
+// them needs no row of the application.
+var userConfirms = []z0.Need{{Resource: "user", Op: "proof"}, {Resource: "user", Op: "change"}, {Resource: "user", Op: "factor"}}
+
+// userOnly are the writes of a user the module alone makes (z0.Handler.Only): the create and the three actions of [userConfirms].
+var userOnly = append([]z0.Need{{Resource: "user", Op: z0.OpCreate}}, userConfirms...)
 
 // cutS is the SQL scalar of the instant at or before which a login row (a token, a browser session, a pending step, an open code) of the user whose
 // uuid is the expression id is dead: the later of the two marks. A row is live only when its instant is strictly above it. No mark is -infinity.
@@ -89,7 +93,8 @@ var recoveryLive = `EXISTS (SELECT 1 FROM identity.mfa WHERE user_id = $1 AND ` 
 var marksOf = map[string][]string{"disable": {"sessions_valid_after"}, "end_sessions": {"sessions_valid_after"}, "factor_reset": {"factors_reset_at"}}
 
 // asPerson runs fn in one [z0.Do] of the module's handler for the person id (the user the write is for): the module's Only writes pass, and the
-// rows of the application judge the rest as that person's own.
+// rows of the application judge the rest as that person's own. The module's confirmed facts (proof, change, factor) are not made so: they are
+// the module's own write, [z0.AsHandler], which needs no row.
 func (m *Module) asPerson(ctx context.Context, id string, fn func(tx z0.Tx) error) error {
 	return z0.Do(ctx, z0.AsHandlerFor(m.self, z0.Principal{Actor: id, Kind: z0.KindPerson}), fn)
 }

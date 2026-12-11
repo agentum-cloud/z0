@@ -84,13 +84,13 @@ var (
 
 const factorLockedDetail = "too many codes of the authenticator were wrong: use a recovery code"
 
-// factorTx runs fn in one [z0.Do] (SERIALIZABLE) as the person c, with the caller's token judged in the same transaction (needFresh: a login within
-// reauthWindow, unless the current password already proved the caller). The patch of the user that goes with a factor is the person's own, under the
-// module's key. It answers every refusal itself and returns true when fn did its work.
+// factorTx runs fn in one [z0.Do] (SERIALIZABLE) of the module itself for the person c, with the caller's token judged in the same transaction
+// (needFresh: a login within reauthWindow, unless the current password already proved the caller). The patch of the user that goes with a factor is
+// the module's confirmed fact (Handler.Confirms: no row), for the user c names. It answers every refusal itself and returns true when fn did its work.
 func (m *Module) factorTx(w http.ResponseWriter, r *http.Request, c caller, needFresh bool, fn func(z0.Tx) (*factorNo, error)) bool {
 	var gone, stale bool
 	var no *factorNo
-	err := m.asPerson(r.Context(), c.id, func(dtx z0.Tx) error {
+	err := z0.Do(r.Context(), z0.AsHandler(m.self), func(dtx z0.Tx) error {
 		gone, stale, no = false, false, nil
 		_, fresh, found, err := callerToken(r.Context(), dtx.SQL(), c.tokenID, c.id)
 		switch {
