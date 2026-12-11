@@ -505,10 +505,10 @@ func (m *Module) issueCode(ctx context.Context, id string, bs bsession) (loc str
 		}
 		// canActSQL is a belt: browserLive above already refuses a disabled user in this transaction, so no test reaches the fragment alone
 		e = wrote(tx.Exec(ctx, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind, client_id, grant_id,
-				redirect_uri, code_challenge, nonce)
-			SELECT $1, gen_random_uuid(), 'code', $2, $3, $4, $5, $6, $7, now() + $8::float8 * interval '1 second', $9, $10, $11::uuid, $12, NULLIF($13, ''), NULLIF($14, '')
+				redirect_uri, code_challenge, nonce, created_at)
+			SELECT $1, gen_random_uuid(), 'code', $2, $3, $4, $5, $6, $7, now() + $8::float8 * interval '1 second', $9, $10, $11::uuid, $12, NULLIF($13, ''), NULLIF($14, ''), $15
 			WHERE `+canActSQL("$3"),
-			digest, fam, bs.actor, scopes, aud, bs.authTime, bs.amr, m.prov.code.Get(ctx).Seconds(), string(kind), c.id, gid, a.redirect, a.challenge, a.nonce))
+			digest, fam, bs.actor, scopes, aud, bs.authTime, bs.amr, m.prov.code.Get(ctx).Seconds(), string(kind), c.id, gid, a.redirect, a.challenge, a.nonce, z0.At(ctx)))
 		if errors.Is(e, errCannotAct) {
 			return errRequestGone // the user is disabled or gone: the consumption rolls back, nothing is issued
 		}

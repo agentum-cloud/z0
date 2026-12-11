@@ -5,8 +5,13 @@ package identity_test
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
 	"net/http"
+	"net/url"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -519,21 +524,116 @@ func TestALoginRightAfterEndSessionsWorks(t *testing.T) {
 	}
 }
 
-// Go test 12: the event of the action carries the administrator; the module's own writes after it (the factor action of the collection) carry no actor.
+// Go test 12: the event of the action carries the administrator, and the write that clears mfa_confirmed_at is the action's own (the administrator's).
 func TestTheEventsCarryTheAdministrator(t *testing.T) {
 	t.Parallel()
 	o := newOffboard(t)
 	o.r.confirmed(t, o.annTok)
+	o.freeze(t)
 	if c := o.act(t, o.bobTok, o.ann, "factor_reset"); c != 200 {
 		t.Fatalf("factor_reset: %d", c)
 	}
 	if n := o.r.count(t, `SELECT count(*) FROM z0_outbox WHERE resource = 'user' AND record_id = '`+o.ann+`' AND action = 'factor_reset' AND actor = '`+o.bob+`'`); n == 0 {
 		t.Error("the event of factor_reset does not carry the administrator")
 	}
-	eventually(t, "the module clears mfa_confirmed_at of the user", func() bool {
-		return o.r.count(t, `SELECT count(*) FROM users WHERE id = '`+o.ann+`' AND mfa_confirmed_at IS NULL`) == 1
-	})
-	if n := o.r.count(t, `SELECT count(*) FROM users WHERE id = '`+o.ann+`' AND updated_by = '`+o.bob+`'`); n != 0 {
-		t.Error("the write of the collection carries the administrator")
+	if n := o.r.count(t, `SELECT count(*) FROM users WHERE id = '`+o.ann+`' AND mfa_confirmed_at IS NULL AND updated_by = '`+o.bob+`'`); n != 1 {
+		t.Error("the write that clears mfa_confirmed_at is not the administrator's")
+	}
+}
+
+// Go test 1b (Lean L2, red-first): an enrolment begun before a factor reset and confirmed after it is no factor: the row of before is under factors_reset_at,
+// whatever the code. The collection cannot run (freeze), so the cut alone refuses it. Mutation: `created_at > cutF` dropped from the confirm (mfa.go).
+func TestAnEnrolmentBegunBeforeTheResetIsNotAFactor(t *testing.T) {
+	t.Parallel()
+	o := newOffboard(t)
+	o.freeze(t)
+	secret := o.r.enroll(t, o.annTok)
+	if c := o.act(t, o.bobTok, o.ann, "factor_reset"); c != 200 {
+		t.Fatalf("factor_reset: %d", c)
+	}
+	c, tk := o.r.login(t, "ann@example.com", annPassword)
+	if c != 200 {
+		t.Fatalf("a login after the reset: %d %v", c, tk)
+	}
+	if c, out, _ := o.r.do(t, "POST", "/auth/mfa/totp/confirm", s(tk, "access_token"), `{"code":"`+o.r.code(t, secret, 0)+`"}`); c == 200 || out["recovery_codes"] != nil {
+		t.Errorf("the enrolment of before the reset was confirmed: %d %v", c, out)
+	}
+	if o.r.judge(t, o.ann, o.r.code(t, secret, 1), "") {
+		t.Error("the code of an enrolment begun before the reset verifies")
+	}
+	if n := o.r.count(t, `SELECT count(*) FROM users WHERE id = '`+o.ann+`' AND mfa_confirmed_at IS NOT NULL`); n != 0 {
+		t.Error("mfa_confirmed_at is set by an enrolment of before the reset")
+	}
+}
+
+// Go test 2 (Lean M1, dead_presented_issues_nothing): what a mark cut presents issues nothing: a refresh token of before, a key minted from an access
+// token of before, a code redeemed after (the control code, redeemed before, works) and the second step of a login begun before. The collection cannot
+// run (freeze). Mutations: cutS dropped from rotateSQL, from selAccess, from redeemSQL, and from the read of the pending row (mfa_login.go).
+func TestWhatTheMarkCutPresentsIssuesNothing(t *testing.T) {
+	t.Parallel()
+	o := newOffboard(t)
+	h := o.hold(t)
+	verifier := strings.Repeat("v", 43)
+	sum := sha256.Sum256([]byte(verifier))
+	code := func() string { // an open code of the consent hold made, for the client, with a challenge for the verifier
+		b := make([]byte, 32)
+		_, _ = rand.Read(b)
+		code := "z0cd_" + base64.RawURLEncoding.EncodeToString(b)
+		o.r.exec(t, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind, client_id, grant_id, redirect_uri, code_challenge)
+			VALUES (sha256(convert_to($1, 'UTF8')), gen_random_uuid(), 'code', gen_random_uuid(), $2::uuid, '{notes:read}', ARRAY[$3, $4], now(), '{pwd}', now() + interval '1 hour', 'person', $5,
+			(SELECT id FROM oauth_grants WHERE actor = $7::text LIMIT 1), 'http://127.0.0.1:8765/cb', $6)`, code, o.ann, resource, rsAddr, o.client, base64.RawURLEncoding.EncodeToString(sum[:]), o.ann)
+		return code
+	}
+	redeem := func(code string) (int, map[string]any) {
+		return o.form(t, "/auth/token", url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {"http://127.0.0.1:8765/cb"}, "code_verifier": {verifier}, "client_id": {o.client}}, "", "")
+	}
+	before, after := code(), code()
+	if c, out := redeem(before); c != 200 {
+		t.Fatalf("the control code before the mark: %d %v", c, out)
+	}
+	secret, _ := o.r.confirmed(t, o.annTok)
+	status, out, _ := o.r.do(t, "POST", "/auth/login", "", `{"email":"ann@example.com","password":"`+annPassword+`"}`)
+	challenge := s(out, "challenge")
+	if status != 401 || challenge == "" {
+		t.Fatalf("the login of a user with a factor: %d %v", status, out)
+	}
+	keys := o.r.count(t, `SELECT count(*) FROM api_keys WHERE actor = '`+o.ann+`'`)
+	o.freeze(t)
+	if c := o.act(t, o.bobTok, o.ann, "end_sessions"); c != 200 {
+		t.Fatalf("end_sessions: %d", c)
+	}
+	if c, out := o.r.refresh(t, h.refresh); c == 200 || out["access_token"] != nil {
+		t.Errorf("a refresh token of before the mark refreshes: %d %v", c, out)
+	}
+	if c, out, _ := o.r.do(t, "POST", "/auth/keys", h.bearers["login"], `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`); c == 201 || c == 200 {
+		t.Errorf("an access token of before the mark mints a key: %d %v", c, out)
+	}
+	if n := o.r.count(t, `SELECT count(*) FROM api_keys WHERE actor = '`+o.ann+`'`); n != keys {
+		t.Errorf("%d keys of ann, was %d: a key was written", n, keys)
+	}
+	if c, out := redeem(after); c == 200 || out["access_token"] != nil {
+		t.Errorf("a code of before the mark is redeemed: %d %v", c, out)
+	}
+	o.r.sql(t, `DELETE FROM identity.attempt`)
+	if c, out, _ := o.r.do(t, "POST", "/auth/login/mfa", "", `{"challenge":"`+challenge+`","code":"`+o.r.code(t, secret, 1)+`"}`); c == 200 || out["access_token"] != nil {
+		t.Errorf("the second step of a login begun before the mark issues: %d %v", c, out)
+	}
+}
+
+// REVIEW-NOTES point 2: factor_reset clears mfa_confirmed_at in its own write, so no reader of the field (a row of session, the owner check) sees a factor the
+// reset ended between the commit and the collection; the collection cannot run here (freeze). Mutation: the clear dropped from the Hook of User.
+func TestAFactorResetClearsTheFactorMarkAtTheCommit(t *testing.T) {
+	t.Parallel()
+	o := newOffboard(t)
+	o.r.confirmed(t, o.annTok)
+	o.freeze(t)
+	if n := o.r.count(t, `SELECT count(*) FROM users WHERE id = '`+o.ann+`' AND mfa_confirmed_at IS NOT NULL`); n != 1 {
+		t.Fatal("the factor mark is not set before: the test would prove nothing")
+	}
+	if c := o.act(t, o.bobTok, o.ann, "factor_reset"); c != 200 {
+		t.Fatalf("factor_reset: %d", c)
+	}
+	if n := o.r.count(t, `SELECT count(*) FROM users WHERE id = '`+o.ann+`' AND mfa_confirmed_at IS NULL AND factors_reset_at IS NOT NULL`); n != 1 {
+		t.Error("at the commit of factor_reset mfa_confirmed_at is still set")
 	}
 }

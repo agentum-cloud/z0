@@ -62,9 +62,6 @@ func (m *Module) collect(ctx context.Context, _ http.Handler, e z0.Event) error 
 	if err != nil {
 		return err
 	}
-	if err = m.clearFactorMark(ctx, id); err != nil {
-		return err
-	}
 	m.endLeftKeys(ctx, id) // the keys and grants a credential change or a factor reset ended: they stopped authenticating at the commit
 	if address != "" && e.Action == "factor_reset" {
 		m.mail(Message{To: address, Purpose: PurposeFactorReset})
@@ -73,22 +70,4 @@ func (m *Module) collect(ctx context.Context, _ http.Handler, e z0.Event) error 
 		slog.Info("identity: the garbage of an administrator's action is collected", "event", "user_"+e.Action, "user", id)
 	}
 	return nil
-}
-
-// clearFactorMark clears mfa_confirmed_at of the user (the action factor, as the module with nobody behind it) when it is at or before factors_reset_at: a
-// factor confirmed after the reset keeps it.
-func (m *Module) clearFactorMark(ctx context.Context, id string) error {
-	return z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) error {
-		var stale bool
-		switch e := tx.SQL().QueryRow(tx.Context(), `SELECT mfa_confirmed_at IS NOT NULL AND mfa_confirmed_at <= coalesce(factors_reset_at, '-infinity') FROM users WHERE id = $1 AND deleted_at IS NULL`, id).Scan(&stale); {
-		case errors.Is(e, pgx.ErrNoRows):
-			return nil
-		case e != nil:
-			return e
-		}
-		if !stale {
-			return nil
-		}
-		return actUser(tx, id, "factor", map[string]any{"mfa_confirmed_at": nil})
-	})
 }

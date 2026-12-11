@@ -254,10 +254,10 @@ func (m *Module) changeEmail(w http.ResponseWriter, r *http.Request) {
 			refused = "stale"
 			return nil
 		}
-		return tx.QueryRow(ctx, `INSERT INTO identity.otp (id_digest, code_digest, user_id, email, purpose, family, address, expires_at)
+		return tx.QueryRow(ctx, `INSERT INTO identity.otp (id_digest, code_digest, user_id, email, purpose, family, address, expires_at, created_at)
 			SELECT $1, $2, CASE WHEN NOT EXISTS (SELECT 1 FROM users WHERE email_key = $3 AND deleted_at IS NULL) THEN $4::uuid END, $3, 'change', $6::uuid, $7::text,
-			  now() + $5::float8 * interval '1 second'
-			RETURNING user_id IS NOT NULL`, ch.id, ch.digest, key, c.id, ch.ttl.Seconds(), fam, b.Email).Scan(&sent)
+			  now() + $5::float8 * interval '1 second', $8
+			RETURNING user_id IS NOT NULL`, ch.id, ch.digest, key, c.id, ch.ttl.Seconds(), fam, b.Email, z0.At(ctx)).Scan(&sent)
 	})
 	switch {
 	case err != nil:

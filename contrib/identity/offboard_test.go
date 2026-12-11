@@ -249,3 +249,54 @@ func TestAReConsentAfterAResetMakesTheGrantWorkAgain(t *testing.T) {
 		t.Errorf("the grants: %q", got)
 	}
 }
+
+// Go test 5 (Lean M2, grant_widen_witness): a factor reset (factors_reset_at, not the credential stamp) makes a grant stale as well; a disable
+// refuses it while it lasts and the enable gives it back; the consent after the reset is a widen of the SAME row that gives back only its own
+// scopes. Mutation: cutK dropped from grantStale (the reset no longer reads) or the disabled_at branch dropped (the disable no longer reads).
+func TestAConsentAfterAFactorResetGivesBackOnlyTheConsent(t *testing.T) {
+	t.Parallel()
+	m, pool, _ := pm(t)
+	ctx := context.Background()
+	uid := signed(t, m, "ann@example.com", goodPassword, true)
+	c := newClient(t, pool, nil)
+	cl, aud := client{id: c.id, ceiling: "person", scopes: []string{"notes:read", "notes:write"}}, []string{apiRes}
+	bs := bsession{actor: uid, kind: z0.KindPerson}
+	covered := func(scope string) bool {
+		ok, err := covers(ctx, pool, uid, c.id, []string{scope}, aud, z0.KindPerson)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	if err := m.writeGrant(appCtx(m), bs, cl, []string{"notes:read"}, aud); err != nil {
+		t.Fatal(err)
+	}
+	exec(t, pool, `UPDATE users SET disabled_at = now() WHERE id = $1`, uid)
+	if covered("notes:read") {
+		t.Fatal("a grant of a disabled user covers a scope")
+	}
+	exec(t, pool, `UPDATE users SET disabled_at = NULL WHERE id = $1`, uid)
+	if !covered("notes:read") {
+		t.Fatal("the enable did not give the grant back")
+	}
+	stamp, err := m.credentialsStamp(ctx, pool, uid) // what the floor of the mark writes: above the last write of every grant
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(t, pool, `UPDATE users SET factors_reset_at = $2::timestamptz WHERE id = $1`, uid, stamp)
+	if covered("notes:read") {
+		t.Fatal("a grant older than the factor reset covers a scope")
+	}
+	if err = m.writeGrant(appCtx(m), bs, cl, []string{"notes:write"}, aud); err != nil {
+		t.Fatalf("the consent after the reset: %v", err)
+	}
+	if !covered("notes:write") {
+		t.Error("the consent after the reset did not make the grant live")
+	}
+	if covered("notes:read") {
+		t.Error("a scope the grant held before the reset came back")
+	}
+	if got := grants(t, pool, uid); len(got) != 1 {
+		t.Errorf("the grants: %q", got)
+	}
+}

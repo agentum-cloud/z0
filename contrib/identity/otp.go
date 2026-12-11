@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/agentum-cloud/z0"
 )
 
 const (
@@ -76,8 +78,8 @@ func (c challenge) answer(w http.ResponseWriter) {
 // taken key, nothing but a challenge with no user. It returns the address of the user $1 (the one a taken key's message is told to).
 const signupSQL = `
 WITH p AS (INSERT INTO identity.password (user_id, hash, changed_at) SELECT $1::uuid, $2, now() WHERE $3::bool RETURNING 1)
-, o AS (INSERT INTO identity.otp (id_digest, code_digest, user_id, email, purpose, signup, expires_at)
-        SELECT $4, $5, CASE WHEN $3::bool THEN $1::uuid END, $6, 'verify', $3::bool, now() + $7::float8 * interval '1 second' RETURNING 1)
+, o AS (INSERT INTO identity.otp (id_digest, code_digest, user_id, email, purpose, signup, expires_at, created_at)
+        SELECT $4, $5, CASE WHEN $3::bool THEN $1::uuid END, $6, 'verify', $3::bool, now() + $7::float8 * interval '1 second', $8 RETURNING 1)
 SELECT email FROM users WHERE id = $1::uuid`
 
 // otpSQL makes a challenge for an address, bound to the purpose: a user it is for (a live one: for a verify, an unverified one; for a
@@ -85,8 +87,8 @@ SELECT email FROM users WHERE id = $1::uuid`
 const otpSQL = `
 WITH u AS (SELECT id, email FROM users WHERE email_key = $3 AND deleted_at IS NULL AND disabled_at IS NULL
            AND ($4::text = 'reset' OR email_verified_at IS NULL))
-INSERT INTO identity.otp (id_digest, code_digest, user_id, email, purpose, expires_at)
-SELECT $1, $2, (SELECT id FROM u), $3, $4::text, now() + $5::float8 * interval '1 second'
+INSERT INTO identity.otp (id_digest, code_digest, user_id, email, purpose, expires_at, created_at)
+SELECT $1, $2, (SELECT id FROM u), $3, $4::text, now() + $5::float8 * interval '1 second', $6
 RETURNING user_id::text, (SELECT email FROM u)`
 
 // sendGate throttles a send of a code to the address with this key, counted before anything is made: it answers 429 or 503 itself and
@@ -167,7 +169,7 @@ func (m *Module) otp(w http.ResponseWriter, r *http.Request) {
 	var uid, to *string
 	err = m.serializable(r.Context(), false, func(tx pgx.Tx) error {
 		uid, to = nil, nil
-		return tx.QueryRow(r.Context(), otpSQL, ch.id, ch.digest, key, b.Purpose, ch.ttl.Seconds()).Scan(&uid, &to)
+		return tx.QueryRow(r.Context(), otpSQL, ch.id, ch.digest, key, b.Purpose, ch.ttl.Seconds(), z0.At(r.Context())).Scan(&uid, &to)
 	})
 	if err != nil {
 		busy(w, "a challenge could not be made", err)

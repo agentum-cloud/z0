@@ -36,9 +36,9 @@ func (pendingLogin) Error() string { return "identity: the login needs its secon
 // confirmed factor it writes the pending row (amr is the first factor) and returns its challenge; for any other user it returns "".
 func (m *Module) pendingStep(ctx context.Context, tx pgx.Tx, userID string, amr []string) (challenge string, err error) {
 	tok, d := newToken(prefixPending)
-	tag, err := tx.Exec(ctx, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind)
-		SELECT $1, gen_random_uuid(), 'mfa', $2, $3::uuid, '{}', '{}', now(), $4, now() + $5::float8 * interval '1 second', 'person'
-		WHERE EXISTS (SELECT 1 FROM identity.mfa WHERE user_id = $3::uuid AND `+confirmedLive+`) AND `+canActSQL("$3"), d, newUUID(), userID, amr, m.acct.pendingTTL.Get(ctx).Seconds())
+	tag, err := tx.Exec(ctx, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind, created_at)
+		SELECT $1, gen_random_uuid(), 'mfa', $2, $3::uuid, '{}', '{}', now(), $4, now() + $5::float8 * interval '1 second', 'person', $6
+		WHERE EXISTS (SELECT 1 FROM identity.mfa WHERE user_id = $3::uuid AND `+confirmedLive+`) AND `+canActSQL("$3"), d, newUUID(), userID, amr, m.acct.pendingTTL.Get(ctx).Seconds(), z0.At(ctx))
 	if err != nil || tag.RowsAffected() == 0 {
 		return "", err
 	}

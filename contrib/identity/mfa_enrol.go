@@ -61,9 +61,9 @@ func (m *Module) enrolStep(ctx context.Context, tx pgx.Tx, userID string, amr []
 		return "", errNoMFA
 	}
 	tok, d := newToken(prefixEnrol)
-	err = wrote(tx.Exec(ctx, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind)
-		SELECT $1, gen_random_uuid(), 'enrol', $2, $3::uuid, '{}', '{}', now(), $4, now() + $5::float8 * interval '1 second', 'person' WHERE `+canActSQL("$3"),
-		d, newUUID(), userID, amr, m.acct.pendingTTL.Get(ctx).Seconds()))
+	err = wrote(tx.Exec(ctx, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind, created_at)
+		SELECT $1, gen_random_uuid(), 'enrol', $2, $3::uuid, '{}', '{}', now(), $4, now() + $5::float8 * interval '1 second', 'person', $6 WHERE `+canActSQL("$3"),
+		d, newUUID(), userID, amr, m.acct.pendingTTL.Get(ctx).Seconds(), z0.At(ctx)))
 	return tok, err
 }
 

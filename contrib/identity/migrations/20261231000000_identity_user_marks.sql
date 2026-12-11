@@ -33,6 +33,9 @@ BEGIN
   END IF;
   IF NEW.factors_reset_at IS DISTINCT FROM OLD.factors_reset_at THEN
     NEW.factors_reset_at := greatest(OLD.factors_reset_at, NEW.factors_reset_at, f);
+    -- the factor a reset ended is no factor at the commit: mfa_confirmed_at (read by a row of session and by the owner check) is cleared in the same write,
+    -- so no reader sees it between the commit and the module's collection. A factor confirmed after the reset sets it again (that write moves no mark).
+    NEW.mfa_confirmed_at := NULL;
   END IF;
   RETURN NEW;
 END $$;
