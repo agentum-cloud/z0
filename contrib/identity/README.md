@@ -9,9 +9,9 @@ id, err := identity.New(ctx, pool, identity.Config{
     Prefix:     "/auth",       // routes /auth/signup and /auth/login
     Resource:   "https://api.example.com", // as given to z0.WithAuth: the audience of the tokens
     SignupOpen: true,          // off (the default): POST /signup answers 404
-    Sender:     send,          // yours: nobody can prove an address, so nobody can log in, without it (see Codes by mail)
 })
-z0.Run(append(schema.All, id.Resources()...), append(id.Plugin(),
+_, mailPlugin := mail.New(send) // contrib/mail, with your Transport: nobody can prove an address, so nobody can log in, without it (see Codes by mail)
+z0.Run(append(schema.All, id.Resources()...), append(id.Plugin(), mailPlugin,
     z0.WithAuth("https://api.example.com", id.Verify, id.Issuer()))...) // or declare your own User, below
 ```
 
@@ -182,14 +182,15 @@ application already knows belongs to the user. `AllowUnverifiedLogin` removes th
 
 `POST /signup` (only with `SignupOpen`; otherwise 404 `no_such_path`): 202 `{"challenge","expires_in"}` for a new address **and** for a taken one, the
 same statements and the same time, no second user, no change to the first. The new user is unverified, and gets a verify code through the
-`Sender` (see below); the owner of a taken address gets a message with no code (`account_exists`).
+mail plugin (see below); the owner of a taken address gets a message with no code (`account_exists`).
 
 ## Codes by mail
 
-The module renders no mail. It hands a `Message{To, Purpose, Code, ExpiresIn, Locale}` to the `Sender` you put in `Config`:
+The module renders no mail. It writes a record of the resource `mail` (the plugin [contrib/mail](../mail/README.md), listed in your app, with the two rows of
+docs/identity.md "The rows the module needs"), and the plugin's handler hands a `mail.Message{ID, To, Purpose, Ref, Code, Locale, ExpiresIn}` to the `Transport` you gave `mail.New`:
 
 ```go
-Sender: func(ctx context.Context, m identity.Message) error {
+send := func(ctx context.Context, m mail.Message) error {
 	switch m.Purpose {
 	case identity.PurposeVerify, identity.PurposeReset: // m.Code is 8 digits (identity.otp.digits), valid for m.ExpiresIn (10 minutes)
 		// the text MUST say what the code is for and carry "if you did not ask for this, ignore this message"
@@ -199,14 +200,13 @@ Sender: func(ctx context.Context, m identity.Message) error {
 		return mailer.Send(ctx, m.To, subject(m.Locale, m.Purpose), body(m.Locale, m.Purpose, ""))
 	}
 	return nil
-},
+}
 ```
 
-**The text of a verify and of a reset mail must say what the code is for and end with "if you did not ask for this, ignore this message":** anyone can make the module send a code to any address, and that line is what stops the owner of the address from reading it out to a stranger who asks for it (the one social path left). The `Sender` runs in a goroutine of the module **after** the commit that made the challenge, with a context that `Close` cancels and a
-time limit of a minute. The answer to the client never waits for it and never depends on it. A returned error and a panic are logged
-(the purpose and the error text, never the code or the address); there is no outbox and no queue (an outbox row would hold the plaintext
-code): a crash loses one mail and the user asks again. An application that wants more queues inside its `Sender`. At most 64 calls run
-at once; a message past that is dropped, and logged. With no `Sender` no code is sent. Never log or store `m.Code`.
+**The text of a verify and of a reset mail must say what the code is for and end with "if you did not ask for this, ignore this message":** anyone can make the module send a code to any address, and that line is what stops the owner of the address from reading it out to a stranger who asks for it (the one social path left). The module writes the record in a goroutine **after** the commit that made the challenge, with a time limit of a minute. The answer to the
+client never waits for it and never depends on it. A failed write and a panic are logged (the purpose and the error text, never the code or
+the address): a crash between the commit and the write loses one mail and the user asks again. From the write on, the plugin delivers with
+retries and wipes the code (`code` is a Secret: it is in no answer, event, audit row or outbox row). With no mail plugin no code is sent. Never log or store `m.Code`.
 
 A code is 8 digits (`identity.otp.digits`) from `crypto/rand`, valid 10 minutes (`identity.otp.ttl`), bound to a 256-bit **challenge** that the client holds. The table keeps two
 digests (SHA-256 of the challenge, SHA-256 of the challenge and the code): a dump of it is of no use. Sends are throttled before
