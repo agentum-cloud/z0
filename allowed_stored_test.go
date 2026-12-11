@@ -12,10 +12,15 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // Stash is a record its owner alone may use (18.13: the rows read the stored field).
 type Stash struct{ Schema }
+
+// stashID is the typed id an app may keep for a stash.
+type stashID string
 
 func (Stash) Fields() []Field { return []Field{String("owner").MaxLen(20)} }
 
@@ -89,6 +94,11 @@ func TestAllowedJudgesTheStoredRecordNotTheGivenOld(t *testing.T) {
 	t.Parallel()
 	w := newStoredWorld(t, Stash{})
 	mine, bobs := w.do("ann", "POST", "/stashes", `{"owner":"ann"}`, 201), w.do("bob", "POST", "/stashes", `{"owner":"bob"}`, 201)
+	raw, ok := model.UUIDBytes(bobs)
+	if !ok {
+		t.Fatalf("%s is no id", bobs)
+	}
+	bobBytes := [16]byte(raw)
 	old := func(id, owner string) map[string]any { return map[string]any{"id": id, "owner": owner} }
 	for _, c := range []struct {
 		name, actor string
@@ -103,6 +113,14 @@ func TestAllowedJudgesTheStoredRecordNotTheGivenOld(t *testing.T) {
 		{"update, stored ann's, claimed bob's, by ann", "ann", Request{Op: OpUpdate, Old: old(mine, "bob"), New: map[string]any{"owner": "ann"}}, true},
 		{"update, stored ann's, leaving ann", "ann", Request{Op: OpUpdate, Old: old(mine, "ann"), New: map[string]any{"owner": "bob"}}, false},
 		{"update, stored bob's, claimed ann's, by ann", "ann", Request{Op: OpUpdate, Old: old(bobs, "ann"), New: map[string]any{"owner": "ann"}}, false},
+		// a patch is the stored record with New laid over it: what Old and New hide of the record is unchanged (a flow's step asks with the masked read)
+		{"patch, stored ann's, Old and New hold the id only", "ann", Request{Op: OpPatch, Old: map[string]any{"id": mine}, New: map[string]any{"id": mine}}, true},
+		{"patch, stored ann's, the patch leaves ann", "ann", Request{Op: OpPatch, Old: map[string]any{"id": mine}, New: map[string]any{"id": mine, "owner": "bob"}}, false},
+		{"patch, stored bob's, Old and New hold the id only, by ann", "ann", Request{Op: OpPatch, Old: map[string]any{"id": bobs}, New: map[string]any{"id": bobs}}, false},
+		// an id that is not text names no stored record: the question is refused, never judged on the Old it carries
+		{"get, bob's id as a named string type, Old says ann's", "ann", Request{Op: OpGet, Old: map[string]any{"id": stashID(bobs), "owner": "ann"}}, false},
+		{"get, bob's id as 16 bytes, Old says ann's", "ann", Request{Op: OpGet, Old: map[string]any{"id": bobBytes, "owner": "ann"}}, false},
+		{"get, ann's id as a named string type, by ann", "ann", Request{Op: OpGet, Old: map[string]any{"id": stashID(mine), "owner": "ann"}}, false},
 	} {
 		c.req.Resource = "stash"
 		w.expect(c.name, c.actor, c.req, c.yes)

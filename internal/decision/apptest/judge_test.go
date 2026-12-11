@@ -209,6 +209,21 @@ func TestRefusedRowOfAStoredRecord(t *testing.T) {
 	a.want(403, "PATCH", none, `{"reason":"x"}`, `"row":"frozen"`, `"code":"undetermined"`) // the reason is NULL: the deny row cannot be judged
 }
 
+// A patch whose stored record and new record both fall outside the scope is refused with the row of the NEW record, which the caller sent
+// (18.13: the new record is tested first), never the row the stored one fell to.
+func TestRefusedRowOfAPatchWithBothRecordsOutside(t *testing.T) {
+	a := newJudged(t)
+	deny := func(key string) string {
+		return row(key, "deny", `{"all":[`+actionIn(`"activate","create","patch","restore"`)+`,{"field":"reason","eq":"`+key+`"}]}`)
+	}
+	a.govern(permTable("", row("all", "allow", actionIn(versionActions))+","+deny("frozen")+","+deny("locked")))
+	d := a.decision("level", "")
+	a.open.Store(true)
+	frozen := a.draft(d, "frozen", levelTable)
+	a.open.Store(false)
+	a.want(403, "PATCH", frozen, `{"reason":"locked"}`, `"row":"locked"`)
+}
+
 // A record that is not stored is core's to judge by the rows, a stored one is judged as stored: what the caller says of it (Old, Writers) is not tested, neither to widen nor to narrow.
 func TestAllowedOfARecordNotStored(t *testing.T) {
 	a := newJudged(t)
