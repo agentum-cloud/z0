@@ -197,7 +197,7 @@ func commit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old
 		}
 	}
 	move := derived(ctx, r, old, rec)
-	hidden, err := hiddenOf(ctx, tx, r) // the table's, for the old image and the new one alike
+	hidden, err := hiddenOf(ctx, tx, r, shown, rec, old) // the old image too: its hidden values are no more stored than the new one's
 	if err != nil {
 		return nil, err
 	}

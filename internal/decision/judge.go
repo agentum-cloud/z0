@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/agentum-cloud/z0/internal/condition"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/versionlife"
 )
@@ -178,7 +179,7 @@ func (j *Judge) Hides(resource string) func(ctx context.Context, rd model.Reader
 		if err != nil || p == nil || p.Closed != "" {
 			return nil, err
 		}
-		return p.hides()
+		return p.hides(), nil
 	}
 }
 
@@ -499,25 +500,74 @@ func (p *Plan) maskOf(get bool, as, ds []match) map[string]model.Cond {
 	return out
 }
 
-// hides are the fields some allow row of a get with a list of fields leaves out, sorted, whatever the row's other conditions (the rows of
-// [Plan.Worst] for a get: the action alone known): the union over the table, no actor's own mask.
-func (p *Plan) hides() ([]string, error) {
-	as, _, err := p.worstRows(string(model.OpGet))
-	if err != nil {
-		return nil, err
-	}
+// hides are the fields some allow row of a get or a list with a list of fields leaves out, sorted: the union over the table, no actor's own
+// mask. Only a row's test of the action counts; every other part of its condition may hold for some reader, so the row counts whatever it
+// names ($actor.id, a field of the record, a fact): nothing is folded to NULL.
+func (p *Plan) hides() []string {
 	out := map[string]bool{}
-	for _, m := range as {
-		if !m.row.then.HasFields {
+	for i := range p.rows {
+		r := &p.rows[i]
+		if r.then.Effect == deny || !r.then.HasFields || !mayRead(r.when) {
 			continue
 		}
 		for _, name := range p.maskNames() {
-			if !slices.Contains(m.row.then.Fields, name) {
+			if !slices.Contains(r.then.Fields, name) {
 				out[name] = true
 			}
 		}
 	}
-	return slices.Sorted(maps.Keys(out)), nil
+	return slices.Sorted(maps.Keys(out))
+}
+
+// mayRead says a row of condition when may match a get or a list: its tests of $request.action leave one of them open (nil: every request).
+func mayRead(when *condition.Node) bool {
+	for _, a := range []string{string(model.OpGet), string(model.OpList)} {
+		if t, _ := actionIs(when, a); t {
+			return true
+		}
+	}
+	return false
+}
+
+// actionIs says whether n may be true and may be false when the action is a and every other test is unknown (a nil n is true).
+func actionIs(n *condition.Node, a string) (mayTrue, mayFalse bool) {
+	switch {
+	case n == nil:
+		return true, false
+	case n.Op == model.All:
+		mayTrue = true
+		for i := range n.Subs {
+			t, f := actionIs(&n.Subs[i], a)
+			mayTrue, mayFalse = mayTrue && t, mayFalse || f
+		}
+		return mayTrue, mayFalse
+	case n.Op == model.Any:
+		mayFalse = true
+		for i := range n.Subs {
+			t, f := actionIs(&n.Subs[i], a)
+			mayTrue, mayFalse = mayTrue || t, mayFalse && f
+		}
+		return mayTrue, mayFalse
+	case n.Op == model.Not:
+		t, f := actionIs(&n.Subs[0], a)
+		return f, t
+	case n.Field != "$request.action":
+		return true, true
+	}
+	var in bool
+	for _, v := range n.Vals {
+		if v.Kind != condition.Literal || !v.Str {
+			return true, true // not a name of an action
+		}
+		in = in || v.Text == a
+	}
+	switch n.Op {
+	case model.Eq, model.In:
+		return in, !in
+	case model.Ne, model.NotIn:
+		return !in, in
+	}
+	return true, true
 }
 
 // maskNames are the fields a mask may hide: the stamps created_by and updated_by, and the declared fields.

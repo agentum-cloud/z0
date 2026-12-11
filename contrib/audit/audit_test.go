@@ -305,6 +305,24 @@ func TestAFieldSomeGetRowLeavesOutHoldsNoValueWhateverTheWriterSees(t *testing.T
 	}
 }
 
+// (b) of the fix round: a get row with a list of fields counts whatever its condition names. This one is for the actor "nobody"; a write
+// by alice, whom it does not match, still leaves memo without a value, and the shown fields keep theirs.
+func TestAGetRowForAnotherActorStillHidesItsFields(t *testing.T) {
+	const getNobody = `{"key":"get-nobody","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$actor.id","eq":"nobody"}]},"then":{"effect":"allow","fields":["title","body","status"]}}`
+	g := newRig(t, seedOf(table("note", getAll, getNobody, writeNote), table("audit", allowAll)))
+	id := g.create("/notes", `{"title":"a","body":"b-one","memo":"m-secret"}`)
+	if c, b := g.ask("PATCH", "/notes/"+id, `{"memo":"m-two","body":"b-two"}`); c != 200 {
+		t.Fatalf("patch: %d %s", c, b)
+	}
+	rs := g.trail("note")
+	if len(rs) != 2 || !changed(rs[0].Changes["memo"]) || !changed(rs[1].Changes["memo"]) || strings.Contains(fmt.Sprint(rs), "m-") {
+		t.Fatalf("memo has a value in the trail: %+v", rs)
+	}
+	if body, _ := rs[1].Changes["body"].([]any); len(body) != 2 || body[0] != "b-one" || body[1] != "b-two" {
+		t.Errorf("a shown field keeps its values: %v", rs[1].Changes)
+	}
+}
+
 // Test 4: these leave no row: a refused write, a Part parent's bump (the child's row names the child; the order has its create only),
 // and a resource switched off.
 func TestNoExtraRows(t *testing.T) {
