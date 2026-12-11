@@ -780,7 +780,7 @@ func (t *askOnce) Members(e *Expr) ([]any, bool, error) {
 		return a.v, a.ok, nil
 	}
 	v, ok, err := t.Tx.Members(e)
-	if err == nil && key != "" {
+	if err == nil && key != "" && len(v) <= MaxIn { // a longer one is not held for the statement: a List cannot bind it
 		t.lists[key] = listAnswer{v, ok}
 	}
 	return v, ok, err

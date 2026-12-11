@@ -12,6 +12,7 @@ import (
 type countingTx struct {
 	Tx
 	aggs, lists int
+	size        int // the members of a list when above 0
 }
 
 func (t *countingTx) Aggregate(string, Agg, string, []Where) (string, bool, error) {
@@ -21,7 +22,27 @@ func (t *countingTx) Aggregate(string, Agg, string, []Where) (string, bool, erro
 
 func (t *countingTx) Members(*Expr) ([]any, bool, error) {
 	t.lists++
+	if t.size > 0 {
+		return make([]any, t.size), true, nil
+	}
 	return []any{"a"}, true, nil
+}
+
+// A list of MaxIn members is asked once; one past MaxIn is held for no statement (G18 M1): a List cannot bind it, so it is not kept.
+func TestAListPastMaxInIsNotRemembered(t *testing.T) {
+	e := &Expr{Op: ExprValues, Resource: "m", Field: "f"}
+	for size, want := range map[int]int{MaxIn: 1, MaxIn + 1: 2} {
+		tx := &countingTx{size: size}
+		ask := AskOnce(tx)
+		for range 2 {
+			if _, _, err := ask.Members(e); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if tx.lists != want {
+			t.Errorf("a list of %d members asked twice reads %d times, want %d", size, tx.lists, want)
+		}
+	}
 }
 
 // One input read by ten rows is one aggregate of the bound and one of the judgement; the next record is asked again.

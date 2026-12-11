@@ -155,3 +155,91 @@ func TestAScopedListReadsNoMoreBuffersBesideTenThousandRowsOfAnother(t *testing.
 		t.Errorf("B's page reads %d buffers beside 10,000 rows of A, %d alone: it reads the table", beside, alone)
 	}
 }
+
+func memberRes() (model.Resource, model.Resource) {
+	member := model.Resource{Name: "member", Plural: "members", Fields: []model.Field{{Name: "user", Type: model.String, MaxLength: 50, Filter: true}, {Name: "org", Type: model.String, MaxLength: 50, Filter: true}}}
+	doc := model.Resource{Name: "doc", Plural: "docs", Fields: []model.Field{{Name: "owner", Type: model.String, MaxLength: 50, Filter: true}}}
+	doc.Peers = map[string]model.Resource{"member": member}
+	return member, doc
+}
+
+func addAll(t *testing.T, s *postgres.Store, resource string, recs ...model.Record) {
+	t.Helper()
+	if err := s.Do(t.Context(), func(tx model.Tx) error {
+		for _, r := range recs {
+			if err := tx.Insert(resource, model.NewRecord(r, model.Stamp{})); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func owners(t *testing.T, s *postgres.Store, ws []model.Where) []string {
+	t.Helper()
+	var out []string
+	for _, r := range list(t, s, "doc", model.Query{Filters: ws, SortField: "owner", SortType: model.String, Limit: 100}) {
+		out = append(out, r["owner"].(string))
+	}
+	return out
+}
+
+// A list past MaxIn keeps the subquery (G18 M1): the probe reads at most MaxIn+1 members whatever the size of the set, so a very large set
+// is never moved to Go, and the List answers as before.
+func TestAListPastMaxInIsProbedByAtMostMaxInPlusOneAndKeepsTheSubquery(t *testing.T) {
+	member, doc := memberRes()
+	s := newStore(t, []model.Resource{member, doc}).(*postgres.Store)
+	var members []model.Record
+	for i := range model.MaxIn + 5 {
+		members = append(members, model.Record{"user": "u" + strconv.Itoa(i), "org": "o"})
+	}
+	addAll(t, s, "member", members...)
+	addAll(t, s, "doc", model.Record{"owner": "u0"}, model.Record{"owner": "u204"}, model.Record{"owner": "zz"})
+	listed := &model.Expr{Op: model.ExprValues, Resource: "member", Field: "user"}
+	err := s.ViewForTest(t.Context(), func(tx pgx.Tx) error {
+		ms, ok, err := s.BoundedMembersForTest(t.Context(), tx, listed)
+		if err == nil && (!ok || len(ms) != model.MaxIn+1) {
+			err = fmt.Errorf("the probe holds %d members (computed %v), want %d", len(ms), ok, model.MaxIn+1)
+		}
+		return err
+	})
+	if err != nil {
+		t.Error(err)
+	}
+	for _, c := range []struct {
+		cmp  model.Cmp
+		want string
+	}{{model.In, "[u0 u204]"}, {model.NotIn, "[zz]"}} {
+		ws, err := doc.Scope([]model.Cond{model.CondExpr("owner", nil, c.cmp, listed)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := fmt.Sprint(owners(t, s, ws)); got != c.want {
+			t.Errorf("%s a list of %d: the owners are %s, want %s", c.cmp, model.MaxIn+5, got, c.want)
+		}
+		if _, sql, _ := listPlan(t, s, ws); !strings.Contains(sql, "(SELECT") {
+			t.Errorf("a list past MaxIn is not a subquery:\n%s", sql)
+		}
+	}
+}
+
+// Two lists of one resource and field that differ only by their where are two answers (G18 M2): the memo of a statement is keyed by the
+// whole list, so the second list does not get the members of the first.
+func TestTwoListsDifferingByTheirWhereAreNotOneMemo(t *testing.T) {
+	member, doc := memberRes()
+	s := newStore(t, []model.Resource{member, doc}).(*postgres.Store)
+	addAll(t, s, "member", model.Record{"user": "ua", "org": "oa"}, model.Record{"user": "ub", "org": "ob"})
+	addAll(t, s, "doc", model.Record{"owner": "ua"}, model.Record{"owner": "ub"}, model.Record{"owner": "uc"})
+	of := func(org string) model.Cond {
+		return model.CondExpr("owner", nil, model.In, &model.Expr{Op: model.ExprValues, Resource: "member", Field: "user", Conds: []model.Cond{model.CondEq("org", org)}})
+	}
+	ws, err := doc.Scope([]model.Cond{model.CondAny(of("ob"), of("oa"))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(owners(t, s, ws)); got != "[ua ub]" {
+		t.Errorf("the owners are %s, want [ua ub]", got)
+	}
+}

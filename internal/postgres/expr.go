@@ -36,7 +36,16 @@ func (t *pgTx) Aggregate(resource string, g model.Agg, field string, filters []m
 }
 
 // Members asks the database for the list a filter inlines. e names no record judged: the caller has bound it.
-func (t *pgTx) Members(e *model.Expr) ([]any, bool, error) {
+func (t *pgTx) Members(e *model.Expr) ([]any, bool, error) { return t.membersUpTo(e, 0) }
+
+// bounded is the Tx a List asks the lists it binds: at most MaxIn+1 members come back, enough to tell a list past MaxIn, so a very large
+// set is never moved to Go.
+type bounded struct{ *pgTx }
+
+func (t bounded) Members(e *model.Expr) ([]any, bool, error) { return t.membersUpTo(e, model.MaxIn+1) }
+
+// membersUpTo is Members with a LIMIT inside the ARRAY when limit is above 0.
+func (t *pgTx) membersUpTo(e *model.Expr, limit int) ([]any, bool, error) {
 	var args []any
 	l := hoisting(t.s.depth(t.ctx), []model.Where{{Value: e}})
 	q, ok, err := t.s.members(e, nil, params(&args), l)
@@ -45,6 +54,9 @@ func (t *pgTx) Members(e *model.Expr) ([]any, bool, error) {
 	}
 	if err := tooMany(args); err != nil {
 		return nil, false, err
+	}
+	if limit > 0 {
+		q += " LIMIT " + strconv.Itoa(limit)
 	}
 	var out any // NULL: the list cannot be computed, which the empty array is not
 	if err := t.q.QueryRow(t.ctx, l.with()+"SELECT CASE WHEN "+ok+" THEN ARRAY("+q+") END"+l.from(), args...).Scan(&out); err != nil || out == nil {
@@ -185,10 +197,13 @@ func (n *laterals) bind(e *model.Expr) (lits []any, computed, bound bool, err er
 		return nil, false, false, nil
 	}
 	ms, computed, err := n.tx.Members(e)
+	if err != nil || len(ms) > model.MaxIn {
+		return nil, false, false, err
+	}
 	for _, m := range ms {
 		lits = append(lits, &model.Expr{Op: model.ExprLit, Type: e.Type, Value: m})
 	}
-	return lits, computed, err == nil && len(ms) <= model.MaxIn, err
+	return lits, computed, true, nil
 }
 
 // expr is e as SQL: v its value, one operand that a cast or an operator may follow, and ok the condition that it can be computed. root is
