@@ -80,6 +80,13 @@ var flowWaitPoll = &Setting[time.Duration]{
 	Doc: "How often a flow run that waits for a record looks at it again when no write of the record woke the run: the longest a missed wake delays it.",
 }
 
+// flowEachMax is the most items an each step of a flow runs over (docs/flow.md, "The definition"). Live: an each reads it when its step starts and
+// makes its snapshot; a snapshot that is stored keeps its list. The ceiling is fixed: a list over it is never one snapshot.
+var flowEachMax = &Setting[int]{
+	Key: "z0.flow.each_max", Default: 1000, Min: 1, Max: 10000, Live: true,
+	Doc: "The most records an each step of a flow runs over. A list with more records makes the run an incident (each_too_many) and no item runs; the ceiling of the setting is 10000.",
+}
+
 // withPathDepth is rs with K of the setting asked by every resource, for the check of a write that sets a self edge.
 func withPathDepth(rs []model.Resource) []model.Resource {
 	out := slices.Clone(rs)
@@ -90,7 +97,7 @@ func withPathDepth(rs []model.Resource) []model.Resource {
 }
 
 // coreSettings are the settings of core itself, which an app that registers any has listed and settable with its own.
-var coreSettings = []AnySetting{listTimeout, pathDepth, flowWaitTimeout, flowWaitPoll}
+var coreSettings = []AnySetting{listTimeout, pathDepth, flowWaitTimeout, flowWaitPoll, flowEachMax}
 
 // AnySetting is a [Setting] of any type; only *Setting[T] implements it. [WithSettings] takes it.
 type AnySetting interface{ decl() settingDecl }

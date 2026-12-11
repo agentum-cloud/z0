@@ -37,16 +37,17 @@ n := MaxPage.Get(ctx) // 50 until an administrator stores another value
 
 ## The list of settings
 
-`/openapi.json` has one top-level member `x-z0-settings` (core's two keys at least, below): for each key the JSON Schema of the value (`integer` with `minimum` and `maximum`, which a redacted one leaves out, a duration as an integer of milliseconds with `x-z0-unit: "ms"`, `string` with `enum`, `boolean`), its `default`, `live`, `high_impact`, `redacted`, `scope`, `description` and, for a key the deploy pins (below), `pinned: true`. It holds declarations only: never a stored value, never a value of the environment of the process (the pin shows as a flag, never as its value). Like the rest of the document it is not open to a visitor.
+`/openapi.json` has one top-level member `x-z0-settings` (core's five keys at least, below): for each key the JSON Schema of the value (`integer` with `minimum` and `maximum`, which a redacted one leaves out, a duration as an integer of milliseconds with `x-z0-unit: "ms"`, `string` with `enum`, `boolean`), its `default`, `live`, `high_impact`, `redacted`, `scope`, `description` and, for a key the deploy pins (below), `pinned: true`. It holds declarations only: never a stored value, never a value of the environment of the process (the pin shows as a flag, never as its value). Like the rest of the document it is not open to a visitor.
 
 ## The settings of core
 
-Core registers four, whether or not the app registers its own:
+Core registers five, whether or not the app registers its own:
 
 - `z0.store.list_timeout`: how long one read may run in PostgreSQL before the database cancels it (`statement_timeout`; Live; default 5 s, 100 ms to 60 s). The read answers 503 `timeout` (`Retry-After: 30`, `retry: later`: the same read would time out again at once); a read the client cancelled is not one.
 - `z0.policy.path_depth`: K, the most steps a `path` of a condition walks and a self edge may be deep (not Live, read at the start; default 64, 1 to 1024). A write that would push a chain past K is 422 `chain_too_deep`.
 - `z0.flow.wait_timeout`: how long a `wait` step of a flow waits for its record when the step names no `timeout` (Live; default 7 days, 1 minute to 90 days). It is read once, when the wait is registered, and stored as an instant; at the end the run is an `incident` (`wait_timeout`). A wait never lasts more than 90 days.
 - `z0.flow.wait_poll`: P, how often a run that waits looks at its record again when no write of the record woke it (Live; default 5 minutes, 10 seconds to 1 hour): the longest a missed wake delays a run.
+- `z0.flow.each_max`: the most records an `each` step of a flow runs over (Live; default 1000, 1 to 10000). It is read when the step starts and its snapshot is made; a list with more records is an `incident` (`each_too_many`) and no item runs, never a prefix. A snapshot that is stored keeps its list when the setting changes.
 
 The defaults are tuning, not promised ([stability](stability.md)).
 

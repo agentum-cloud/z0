@@ -168,6 +168,7 @@ func TestTheGrammarsAcceptWhatTheCodeAccepts(t *testing.T) {
 		`{"steps":[{"stepId":"w","wait":{"record":{"resource":"refund_request","id":"$input.id"},"until":{"field":"status","eq":"approved"},"timeout":"72h"}}]}`,
 		`{"steps":[{"stepId":"w","expect":["wait_timeout"],"wait":{"record":{"resource":"refund_request","id":"$input.id"},"until":{"field":"status","eq":"approved"},"timeout":"72h"}}]}`,
 		`{"steps":[{"stepId":"e","operationId":"evaluate_decision","parameters":{"id":"limits"},"requestBody":{"record_id":"$input.id","inputs":{"n":3,"who":"$input.who"}}}]}`,
+		`{"steps":[{"stepId":"e","when":{"field":"$input.n","gt":0},"each":{"operationId":"list_refund_request","parameters":{"status":"approved","n":3,"live":true}},"steps":[{"stepId":"p","when":{"field":"$item.amount","gt":0},"operationId":"create_payout","requestBody":{"amount":"$item.amount"},"outputs":{"x":"$response.body#/amount"},"expect":["unique_conflict"],"compensate":{"operationId":"get_refund_request","parameters":{"id":"$item.id"}}}]},{"stepId":"a","delay":"1h","when":{"field":"$steps.e.failed","eq":0}}]}`,
 	} {
 		g.check(t, d, d)
 	}
@@ -215,7 +216,8 @@ func TestTheGrammarsAcceptWhatTheCodeAccepts(t *testing.T) {
 func TestTheGrammarsRefuseWhatTheCodeRefuses(t *testing.T) {
 	t.Parallel()
 	g := newGrammars(t)
-	for _, name := range []string{"an unknown member", "the option of a flow", "no step", "two actions", "expect, a 404", "expect, the old name"} {
+	for _, name := range []string{"an unknown member", "the option of a flow", "no step", "two actions", "expect, a 404", "expect, the old name",
+		"an each of 17 steps", "a wait in an each", "a delay in an each", "an end in an each", "an each in an each", "steps without an each", "an each without steps", "an each and a call"} {
 		c, ok := saveRefusals[name]
 		if !ok {
 			t.Fatalf("no refusal %q in saveRefusals", name)

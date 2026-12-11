@@ -6,6 +6,7 @@
 package flow
 
 import (
+	"strconv"
 	"strings"
 	"time"
 
@@ -134,6 +135,22 @@ const (
 	// IncidentWaitDeadlineInvalid is a wait whose deadline reads a NULL, or a value that is no instant.
 	IncidentWaitDeadlineInvalid = "wait_deadline_invalid"
 )
+
+// The codes of an each that ends a run in an incident, as outcome.no.code of the failed row of its snapshot: the list has more records than
+// z0.flow.each_max, or more bytes than a JSON value may hold. Never a prefix: no item runs.
+const (
+	IncidentEachTooMany  = "each_too_many"
+	IncidentEachTooLarge = "each_too_large"
+)
+
+// EachIncidents are the codes of an each's snapshot above.
+var EachIncidents = []string{IncidentEachTooMany, IncidentEachTooLarge}
+
+// SnapshotNode is the node of the row that keeps the list an each runs over.
+func SnapshotNode(each string) string { return each + ":items" }
+
+// ItemNode is the node of the row of body step sub of item i (the position in the snapshot) of an each.
+func ItemNode(each string, i int, sub string) string { return each + ":" + strconv.Itoa(i) + ":" + sub }
 
 // WaitIncidents are the codes above.
 var WaitIncidents = []string{IncidentWaitTimeout, IncidentWaitReadRefused, IncidentWaitRecordGone, IncidentWaitDeadlineInvalid}

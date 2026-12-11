@@ -113,6 +113,63 @@ var saveRefusals = map[string]struct{ def, code, at string }{
 	"an unknown member":        {`{"steps":[{"stepId":"a","delay":"1h","sleep":1}]}`, "unknown_member", "/definition/steps/0/sleep"},
 	"the option of a flow":     {`{"one_run_per_record":true,"steps":[{"stepId":"a","delay":"1h"}]}`, "unknown_member", "/definition/one_run_per_record"},
 	"no step":                  {`{"steps":[]}`, "schema", "/definition/steps"},
+	// 18.57: the each
+	"an each over a get":             {eachSteps(`{"operationId":"get_refund_request"}`, eachPay), "not_supported", "/definition/steps/0/each/operationId"},
+	"an each over no operation":      {eachSteps(`{"operationId":"nope"}`, eachPay), "unknown_operation", "/definition/steps/0/each/operationId"},
+	"an each of 17 steps":            {eachSteps(listRefunds, strings.Repeat(eachPay+",", 16)+eachPay), "too_large", "/definition/steps/0/steps"},
+	"a wait in an each":              {eachSteps(listRefunds, `{"stepId":"w","wait":{}}`), "unknown_member", "/definition/steps/0/steps/0/wait"},
+	"a delay in an each":             {eachSteps(listRefunds, `{"stepId":"w","delay":"1h"}`), "unknown_member", "/definition/steps/0/steps/0/delay"},
+	"an end in an each":              {eachSteps(listRefunds, `{"stepId":"w","operationId":"create_payout","end":{"field":"$item.amount","gt":1}}`), "unknown_member", "/definition/steps/0/steps/0/end"},
+	"an each in an each":             {eachSteps(listRefunds, `{"stepId":"w","each":`+listRefunds+`,"steps":[`+eachPay+`]}`), "unknown_member", "/definition/steps/0/steps/0/each"},
+	"steps without an each":          {`{"steps":[{"stepId":"a","delay":"1h","steps":[` + eachPay + `]}]}`, "schema", "/definition/steps/0/steps"},
+	"an each without steps":          {`{"steps":[{"stepId":"e","each":` + listRefunds + `}]}`, "schema", "/definition/steps/0"},
+	"an each and a call":             {`{"steps":[{"stepId":"e","each":` + listRefunds + `,"operationId":"create_payout","steps":[` + eachPay + `]}]}`, "one_action", "/definition/steps/0"},
+	"an each parameter, not indexed": {eachSteps(`{"operationId":"list_refund_requests","parameters":{"amount":1}}`, eachPay), "unindexed_read", "/definition/steps/0/each/parameters/amount"},
+	"an each parameter, a Secret":    {eachSteps(`{"operationId":"list_refund_requests","parameters":{"pin":"1"}}`, eachPay), "unknown_path", "/definition/steps/0/each/parameters/pin"},
+	"an each parameter reads $item":  {eachSteps(`{"operationId":"list_refund_requests","parameters":{"status":"$item.status"}}`, eachPay), "unknown_path", "/definition/steps/0/each/parameters/status"},
+	"$item outside the body":         {`{"steps":[{"stepId":"p","operationId":"create_payout","requestBody":{"amount":"$item.amount"}}]}`, "unknown_path", "/definition/steps/0/requestBody/amount"},
+	"$item of a Secret":              {eachSteps(listRefunds, `{"stepId":"p","operationId":"create_payout","requestBody":{"amount":"$item.pin"}}`), "unknown_path", "/definition/steps/0/steps/0/requestBody/amount"},
+	"a sub step read after the join": {`{"steps":[{"stepId":"e","each":` + listRefunds + `,"steps":[{"stepId":"p","operationId":"create_payout","requestBody":{"amount":"$item.amount"},"outputs":{"x":"$response.body#/amount"}}]},` + pay + `,{"stepId":"q","operationId":"create_payout","requestBody":{"amount":"$steps.p.x"}}]}`, "unknown_path", "/definition/steps/2/requestBody/amount"},
+	"a sub id of an earlier step":    {`{"steps":[{"stepId":"p","delay":"1h"},{"stepId":"e","each":` + listRefunds + `,"steps":[` + eachPay + `]}]}`, "duplicate_name", "/definition/steps/1/steps/0/stepId"},
+	"a sub id of its each":           {`{"steps":[{"stepId":"p","each":` + listRefunds + `,"steps":[` + eachPay + `]}]}`, "duplicate_name", "/definition/steps/0/steps/0/stepId"},
+}
+
+// eachPay is a step of the body of an each that makes a payout of the amount of its item.
+const (
+	eachPay     = `{"stepId":"p","operationId":"create_payout","requestBody":{"amount":"$item.amount"}}`
+	listRefunds = `{"operationId":"list_refund_requests"}`
+)
+
+// eachSteps is a definition of one each step "e" over each, with the body steps.
+func eachSteps(each, steps string) string {
+	return `{"steps":[{"stepId":"e","each":` + each + `,"steps":[` + steps + `]}]}`
+}
+
+// TestEachSaveChecks (18.57): an each over a list, with filter parameters of the Filter fields, a body that reads $item and the outputs of the
+// steps before it in the body, and a later step that reads the join, is saved; the refusals are the rows of saveRefusals. The text of a plain step
+// that calls a list is the one it was.
+func TestEachSaveChecks(t *testing.T) {
+	t.Parallel()
+	_, save := definitionApp(t)
+	const ok = `{` + onCreate + `"steps":[{"stepId":"e","each":{"operationId":"list_refund_requests","parameters":{"status":"approved"}},"steps":[` +
+		`{"stepId":"p","operationId":"create_payout","requestBody":{"refund_request_id":"$item.id","amount":"$item.amount"},"outputs":{"x":"$response.body#/amount"}},` +
+		`{"stepId":"q","when":{"field":"$steps.p.x","gt":0},"operationId":"create_payout","requestBody":{"amount":"$steps.p.x"},"compensate":{"operationId":"get_refund_request","parameters":{"id":"$item.id"}}}]},` +
+		`{"stepId":"after","when":{"field":"$steps.e.failed","eq":0},"delay":"1h","end":{"field":"$steps.e.count","gt":2}}]}`
+	if code, body := save(ok); code != 201 {
+		t.Fatalf("an each: %d %s", code, body)
+	}
+	if code, body := save(eachSteps(`{"operationId":"list_refund_requests","parameters":{"status":"$input.channel"}}`, eachPay)); code != 422 { // no trigger: $input has no field
+		t.Errorf("a parameter that reads an input no trigger gives: %d %s", code, body)
+	}
+	code, body := save(`{"steps":[{"stepId":"a","operationId":"list_refund_requests"}]}`)
+	refusedAt(t, code, body, "not_supported", "/definition/steps/0/operationId")
+	if !strings.Contains(body, "a step calls no list, upload or download") {
+		t.Errorf("the refusal of a plain step that lists changed: %s", body)
+	}
+	code, body = save(eachSteps(`{"operationId":"nope"}`, eachPay))
+	if strings.Contains(body, "create_payout") || strings.Contains(body, "get_refund_request") { // the close ones of an each are lists
+		t.Errorf("an unknown operation of an each names an operation that is no list: %.300s", body)
+	}
 }
 
 // TestSaveRefusals: a save of a version refuses what draft §4 forbids, every fault with the JSON Pointer of its place.

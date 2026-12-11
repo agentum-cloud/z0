@@ -80,7 +80,13 @@ func stepsAndRows(ctx context.Context, run map[string]any) ([]Step, []map[string
 		return nil, nil, err
 	}
 	rows, err := allSteps(rd, versionlife.Str(run, "id"))
-	return steps, rows, err
+	snaps := map[string]map[string]any{} // the rows of the lists of the eaches: the steps of their items are steps of the run (Flatten)
+	for _, r := range rows {
+		if n := versionlife.Str(r, "node"); strings.HasSuffix(n, ":items") && versionlife.Str(r, "status") == StepCompleted {
+			snaps[n] = r
+		}
+	}
+	return Flatten(steps, func(node string) map[string]any { return snaps[node] }), rows, err
 }
 
 // allSteps are every row of the steps of a run, a page at a time: oldest first, the next page from the time of the last row (an id has no order).

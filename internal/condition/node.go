@@ -246,10 +246,10 @@ func (b *builder) tested(m Member) string {
 		if step, out, two := strings.Cut(f, "."); slot == "steps" && two && ident(step) && ident(out) { // a flow's $steps.<id>.<output>, as $input.x is
 			return m.Value.Str
 		}
-		if (slot == "request" || slot == actorSlot || slot == RecordSlot || slot == InputSlot || slot == "old" || slot == "new") && ident(f) {
+		if (slot == "request" || slot == actorSlot || slot == RecordSlot || slot == InputSlot || slot == "old" || slot == "new" || slot == "item") && ident(f) {
 			return m.Value.Str
 		}
-		b.f.addAt("field", FaultBadName, "a field is a name of the record, $request.f, $actor.f, $record.f, $old.f, $new.f, $input.x or $steps.id.x")
+		b.f.addAt("field", FaultBadName, "a field is a name of the record, $request.f, $actor.f, $record.f, $old.f, $new.f, $item.f, $input.x or $steps.id.x")
 		return ""
 	}
 	return b.name(m, "field")

@@ -130,6 +130,44 @@ func TestTheStoresReadThePathDepthOfTheRequest(t *testing.T) {
 	}
 }
 
+// The most items of an each step is a setting of core (18.57): Live, 1 to a fixed ceiling of 10000, read from the source of the request; a value
+// over the ceiling is ignored (the default is answered), so no source admits a snapshot that is larger.
+func TestEachMaxIsASettingOfCore(t *testing.T) {
+	t.Parallel()
+	_, ts := postgresApp(t, []Interface{Tuned{}}, WithSettings(sMax))
+	_, b := send(t, "GET", ts.URL+"/openapi.json", "", "")
+	var doc struct {
+		S map[string]struct {
+			Default int                            `json:"default"`
+			Schema  struct{ Minimum, Maximum int } `json:"schema"`
+			Live    bool                           `json:"live"`
+		} `json:"x-z0-settings"`
+	}
+	if err := json.Unmarshal([]byte(b), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if d, ok := doc.S["z0.flow.each_max"]; !ok || d.Default != 1000 || d.Schema.Minimum != 1 || d.Schema.Maximum != 10000 || !d.Live {
+		t.Errorf("z0.flow.each_max: %v %+v", ok, d)
+	}
+	seed := func(v string) []Option {
+		return append(allowAllSeed([]Interface{Tuned{}}), WithSettings(sMax), withSource(map[string]string{"z0.flow.each_max": v}))
+	}
+	a, err := newEnv(pgEnv(t, []Interface{Tuned{}}), []Interface{Tuned{}}, seed("3")...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
+	if got := flowEachMax.Get(a.carry(t.Context())); got != 3 {
+		t.Errorf("the most items of a request is %d, want the stored 3", got)
+	}
+	if got := flowEachMax.Get(t.Context()); got != 1000 {
+		t.Errorf("with no settings in the context it is %d, want the default 1000", got)
+	}
+	if got := flowEachMax.Get(snapOf(t, map[string]string{"z0.flow.each_max": "10001"}, flowEachMax)); got != 1000 {
+		t.Errorf("a stored value of 10001, over the ceiling, is answered %d, want the default 1000", got)
+	}
+}
+
 // Core registers its settings whether or not the app registers its own: an app with none still reads K from its source.
 func TestTheSettingsOfCoreNeedNoSettingOfTheApp(t *testing.T) {
 	t.Parallel()
