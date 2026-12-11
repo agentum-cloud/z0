@@ -78,7 +78,7 @@ func (m *Module) resolveOwner(tx z0.Tx, key string) (string, error) {
 	err := tx.SQL().QueryRow(tx.Context(), ownerQuery+cond, key).Scan(&id, &disabled, &unverified, &held)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows) && address:
-		id, made, err := tx.CreateIfAbsentOn("user", "email_key", map[string]any{"id": newUUID(), "email": key, "email_key": key})
+		id, made, err := createUser(tx, newUUID(), key, key, false)
 		if err == nil && !made {
 			err = ErrEmailTaken
 		}

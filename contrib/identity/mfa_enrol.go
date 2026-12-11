@@ -50,7 +50,7 @@ func (m *Module) enrolStep(ctx context.Context, tx pgx.Tx, userID string, amr []
 	if errors.Is(refused, z0.ErrUndetermined) { // never a challenge for a question no row decided (StepUp.lean undetermined_never_challenges)
 		return "", refused
 	}
-	switch e := m.askSession(ctx, tx, personAsk(userID, []string{"pwd", "otp", "mfa"})); {
+	switch e := m.askSession(ctx, tx, personAsk(userID, joinedAMR([]string{amrPassword}))); {
 	case errors.Is(e, errSessionRefused):
 		return "", refused
 	case e != nil:
@@ -140,9 +140,8 @@ func (m *Module) enrolSecret(ctx context.Context, challenge string, reuse bool) 
 				}
 			}
 		}
-		tag, e := tx.Exec(ctx, `INSERT INTO identity.mfa AS f (user_id, sealed, challenge, created_at) VALUES ($1, $2, $3, $4)
-			ON CONFLICT (user_id) DO UPDATE SET sealed = excluded.sealed, last_step = 0, created_at = excluded.created_at, challenge = excluded.challenge, confirmed_at = NULL, failures = 0, failed_at = NULL WHERE f.confirmed_at IS NULL OR f.confirmed_at <= `+cutF("f.user_id"), userID, sealed, d, z0.At(ctx))
-		enabled = e == nil && tag.RowsAffected() == 0
+		applied, e := pendingFactor(ctx, tx, userID, sealed, d, z0.At(ctx))
+		enabled = e == nil && !applied
 		return e
 	})
 	switch {
@@ -236,20 +235,9 @@ func (m *Module) confirmEnrol(r *http.Request, challenge, code string, issue fun
 		if tag, e := tx.Exec(ctx, `UPDATE identity.token SET used_at = now() WHERE digest = $1 AND`+liveEnrol, d, tries); e != nil || tag.RowsAffected() != 1 { // #nosec G202 -- constants only
 			return cmp.Or(e, errSpent)
 		}
-		// last_step too: the code that confirms is not accepted again as a second step
-		e = tx.QueryRow(ctx, `UPDATE identity.mfa f SET confirmed_at = $3, last_step = $2 WHERE user_id = $1 AND confirmed_at IS NULL AND last_step < $2 AND created_at > `+cutF("user_id")+`
-			RETURNING (SELECT email FROM users u WHERE u.id = f.user_id)`, userID, step, z0.At(ctx)).Scan(&email)
-		if errors.Is(e, pgx.ErrNoRows) {
-			return errSpent
-		}
-		if e != nil {
-			return e
-		}
-		if e = replaceRecovery(ctx, tx, userID, digests); e != nil {
-			return e
-		}
-		if e = m.markFactor(ctx, dtx, userID, true); e != nil {
-			return e
+		var found bool
+		if email, found, e = m.confirmFactor(ctx, dtx, userID, step, digests); e != nil || !found {
+			return cmp.Or(e, errSpent)
 		}
 		if e = issue(dtx.Context(), tx, userID, joinedAMR(amr)); e != nil { // the rows may have changed since the challenge: nothing above is kept; they are asked on the Do's context, so a row reading the factor just written sees it
 			return e
@@ -285,14 +273,7 @@ func (m *Module) loginEnrolConfirm(w http.ResponseWriter, r *http.Request) {
 	}
 	fam := newUUID()
 	var p pair
-	out, st, wait, err := m.confirmEnrol(r, b.Challenge, b.Code, func(ctx context.Context, tx pgx.Tx, userID string, amr []string) (e error) {
-		if e = m.askSession(ctx, tx, personAsk(userID, amr)); e != nil {
-			return e
-		}
-		g := grant{family: fam, actor: userID, scopes: m.opt.scopes, aud: m.audiences(), amr: amr, kind: string(z0.KindPerson)}
-		p, e = m.insertPair(ctx, tx, g, g.aud)
-		return e
-	})
+	out, st, wait, err := m.confirmEnrol(r, b.Challenge, b.Code, m.pairWriter(fam, &p))
 	switch st {
 	case loginOK:
 		body := p.json()

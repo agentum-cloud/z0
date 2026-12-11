@@ -36,23 +36,16 @@ func bearer(w http.ResponseWriter, r *http.Request) (p z0.Principal, tokenID str
 // reauthWindow is how recent a login (auth_time) must be for a password or email change without the current password (ASVS 6.2.3).
 const reauthWindow = 10 * time.Minute
 
-// callerToken reads, in tx, the access token tokenID of the user actor: its family, and whether its login (auth_time, which a refresh
-// copies and never renews) is within reauthWindow. found is false for a token that is revoked, expired, not the actor's or of a user who
-// is disabled or deleted.
-func callerToken(ctx context.Context, tx pgx.Tx, tokenID, actor string) (family string, fresh, found bool, err error) {
-	t, found, err := tokenOf(ctx, tx, tokenID, actor)
-	return t.family, t.fresh, found, err
-}
-
-// tokenRow is the caller's access token as tokenOf reads it: what callerToken answers, and its scopes and audiences (the mint keeps a
-// key within them).
+// tokenRow is the caller's access token as tokenOf reads it: its family, whether its login (auth_time, which a refresh copies and never
+// renews) is within reauthWindow, and its scopes and audiences (the mint keeps a key within them).
 type tokenRow struct {
 	family           string
 	fresh            bool
 	scopes, audience []string
 }
 
-// tokenOf is the one read of the caller's access token behind callerToken and the mint.
+// tokenOf is the one read, in tx, of the access token tokenID of the user actor, for the routes of a caller and for the mint. found is false
+// for a token that is revoked, expired, not the actor's or of a user who is disabled or deleted.
 func tokenOf(ctx context.Context, tx pgx.Tx, tokenID, actor string) (t tokenRow, found bool, err error) {
 	err = tx.QueryRow(ctx, `SELECT t.family::text, coalesce(t.auth_time > now() - $2::float8 * interval '1 second', false), t.scopes, t.audience
 		FROM identity.token t JOIN users u ON u.id = t.actor
@@ -96,8 +89,11 @@ func (m *Module) reauth(w http.ResponseWriter, r *http.Request, kind string, p z
 	var stored string
 	err := m.serializable(ctx, true, func(tx pgx.Tx) error {
 		fresh, found, stored = false, false, ""
+		var t tokenRow
 		var e error
-		if _, fresh, found, e = callerToken(ctx, tx, tokenID, p.Actor); e != nil || !found {
+		t, found, e = tokenOf(ctx, tx, tokenID, p.Actor)
+		fresh = t.fresh
+		if e != nil || !found {
 			return e
 		}
 		return tx.QueryRow(ctx, `SELECT u.email, coalesce(w.hash, '') FROM users u LEFT JOIN identity.password w ON w.user_id = u.id WHERE u.id = $1`,
@@ -171,44 +167,26 @@ func (m *Module) changePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	clients := m.prov.revokeClients.Get(ctx) // read once: the transaction can run again
-	var refused string
-	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
-		refused = ""
-		if _, e := tx.Exec(ctx, `SELECT FROM users WHERE id = $1 FOR NO KEY UPDATE`, c.id); e != nil { // first: see deleteOpenCodes
-			return e
+	if !m.callerTx(w, r, c, true, "the database could not answer", z0.AsHandlerFor(m.self, p), func(dtx z0.Tx, t tokenRow) (*factorNo, error) {
+		tx := dtx.SQL()
+		// the token is read before this lock by a plain SELECT, which takes none: the order of deleteOpenCodes holds
+		if _, e := tx.Exec(ctx, `SELECT FROM users WHERE id = $1 FOR NO KEY UPDATE`, c.id); e != nil {
+			return nil, e
 		}
-		fam, fresh, found, e := callerToken(ctx, tx, tokenID, c.id)
-		switch {
-		case e != nil:
-			return e
-		case !found:
-			refused = "gone"
-			return nil
-		case !fresh && !c.viaCurrent:
-			refused = "stale"
-			return nil
-		}
-		if _, e = tx.Exec(ctx, `INSERT INTO identity.password (user_id, hash, changed_at) VALUES ($1, $2, now())
+		if _, e := tx.Exec(ctx, `INSERT INTO identity.password (user_id, hash, changed_at) VALUES ($1, $2, now())
 			ON CONFLICT (user_id) DO UPDATE SET hash = EXCLUDED.hash, changed_at = now()`, c.id, hash); e != nil {
-			return e
+			return nil, e
 		}
-		if e = revokeOthers(ctx, tx, c.id, fam, clients); e != nil {
-			return e
+		if e := revokeOthers(ctx, tx, c.id, t.family, clients); e != nil {
+			return nil, e
 		}
-		return deleteOpenCodes(ctx, tx, c.id)
-	})
-	switch {
-	case err != nil:
-		busy(w, "the database could not answer", err)
-	case refused == "gone":
-		tokenGone(w)
-	case refused == "stale":
-		staleLogin(w, r)
-	default:
-		m.mail(Message{To: c.email, Purpose: PurposePasswordChanged, Locale: locale(r)})
-		w.Header().Set("Cache-Control", "no-store")
-		w.WriteHeader(http.StatusNoContent)
+		return nil, deleteOpenCodes(ctx, tx, c.id)
+	}) {
+		return
 	}
+	m.mail(Message{To: c.email, Purpose: PurposePasswordChanged, Locale: locale(r)})
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusNoContent)
 }
 
 type emailBody struct {
@@ -239,37 +217,18 @@ func (m *Module) changeEmail(w http.ResponseWriter, r *http.Request) {
 	}
 	ch := m.challenge(r.Context())
 	ctx := r.Context()
-	var refused string
 	var sent bool
-	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
-		refused, sent = "", false
-		fam, fresh, found, e := callerToken(ctx, tx, tokenID, c.id)
-		switch {
-		case e != nil:
-			return e
-		case !found:
-			refused = "gone"
-			return nil
-		case !fresh && !c.viaCurrent:
-			refused = "stale"
-			return nil
-		}
-		return tx.QueryRow(ctx, `INSERT INTO identity.otp (id_digest, code_digest, user_id, email, purpose, family, address, expires_at, created_at)
+	if !m.callerTx(w, r, c, true, "the database could not answer", z0.AsHandlerFor(m.self, p), func(dtx z0.Tx, t tokenRow) (*factorNo, error) {
+		sent = false
+		return nil, dtx.SQL().QueryRow(ctx, `INSERT INTO identity.otp (id_digest, code_digest, user_id, email, purpose, family, address, expires_at, created_at)
 			SELECT $1, $2, CASE WHEN NOT EXISTS (SELECT 1 FROM users WHERE email_key = $3 AND deleted_at IS NULL) THEN $4::uuid END, $3, 'change', $6::uuid, $7::text,
 			  now() + $5::float8 * interval '1 second', $8
-			RETURNING user_id IS NOT NULL`, ch.id, ch.digest, key, c.id, ch.ttl.Seconds(), fam, b.Email, z0.At(ctx)).Scan(&sent)
-	})
-	switch {
-	case err != nil:
-		busy(w, "the database could not answer", err)
-	case refused == "gone":
-		tokenGone(w)
-	case refused == "stale":
-		staleLogin(w, r)
-	default:
-		if sent {
-			m.mail(Message{To: b.Email, Purpose: PurposeVerify, Code: ch.code, ExpiresIn: ch.ttl, Locale: locale(r)})
-		}
-		ch.answer(w)
+			RETURNING user_id IS NOT NULL`, ch.id, ch.digest, key, c.id, ch.ttl.Seconds(), t.family, b.Email, z0.At(ctx)).Scan(&sent)
+	}) {
+		return
 	}
+	if sent {
+		m.mail(Message{To: b.Email, Purpose: PurposeVerify, Code: ch.code, ExpiresIn: ch.ttl, Locale: locale(r)})
+	}
+	ch.answer(w)
 }

@@ -116,7 +116,7 @@ func (m *Module) askCode(ctx context.Context, c client, bs bsession) (v issueVer
 			return nil
 		}
 		up := a
-		up.amr, up.authTime = []string{"pwd", "otp", "mfa"}, nil
+		up.amr, up.authTime = joinedAMR([]string{amrPassword}), nil
 		switch e = m.askSession(ctx, tx, up); {
 		case e == nil:
 			v = issueStepUp

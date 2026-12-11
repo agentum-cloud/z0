@@ -151,7 +151,7 @@ func (m *Module) signup(w http.ResponseWriter, r *http.Request) {
 	var to string
 	err = m.asPerson(r.Context(), newID, func(tx z0.Tx) error {
 		made, to = false, ""
-		id, ok, e := tx.CreateIfAbsentOn("user", "email_key", map[string]any{"id": newID, "email": c.Email, "email_key": key})
+		id, ok, e := createUser(tx, newID, c.Email, key, false)
 		if e != nil {
 			return e
 		}

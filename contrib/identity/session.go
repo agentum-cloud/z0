@@ -115,20 +115,11 @@ func (m *Module) audiences() []string { return []string{m.cfg.Resource, m.cfg.Re
 // refuse and would let in with one, it issues nothing and returns [enrolRequired] (the password), [errPasswordLogin] (any other first
 // factor) or [errNoMFA] (no key encryption key).
 func (m *Module) loginPair(ctx context.Context, actor, amr string) (p pair, err error) {
-	g := grant{family: newUUID(), actor: actor, scopes: m.opt.scopes, aud: m.audiences(), amr: []string{amr}, kind: string(z0.KindPerson)}
+	write := m.pairWriter(newUUID(), &p)
 	var challenge, enrol string
 	err = m.serializable(ctx, false, func(tx pgx.Tx) (e error) {
-		p, enrol = pair{}, ""
-		if challenge, e = m.pendingStep(ctx, tx, actor, g.amr); e != nil || challenge != "" {
-			return e
-		}
-		if e = m.askSession(ctx, tx, personAsk(actor, g.amr)); e != nil { // after the second step is asked of a user that has one, never before
-			if errors.Is(e, errSessionRefused) {
-				enrol, e = m.enrolStep(ctx, tx, actor, g.amr, e)
-			}
-			return e
-		}
-		p, e = m.insertPair(ctx, tx, g, g.aud)
+		p = pair{}
+		challenge, enrol, e = m.issueLogin(ctx, tx, actor, []string{amr}, write)
 		return e
 	})
 	switch {
@@ -138,6 +129,32 @@ func (m *Module) loginPair(ctx context.Context, actor, amr string) (p pair, err 
 		err = enrolRequired{enrol}
 	}
 	return p, err
+}
+
+// issueLogin is the one body of every login that issues from a first factor, in the transaction that issues: the second step is asked first
+// (a challenge, and nothing is written), then write makes the session or the tokens (it asks the rows of session first), and a refusal of
+// the rows that a factor would lift is answered with the enrolment's challenge (enrolStep, whose other errors it returns).
+func (m *Module) issueLogin(ctx context.Context, tx pgx.Tx, user string, amr []string, write func(context.Context, pgx.Tx, string, []string) error) (challenge, enrol string, err error) {
+	if challenge, err = m.pendingStep(ctx, tx, user, amr); err != nil || challenge != "" {
+		return challenge, "", err
+	}
+	if err = write(ctx, tx, user, amr); errors.Is(err, errSessionRefused) {
+		enrol, err = m.enrolStep(ctx, tx, user, amr, err)
+	}
+	return "", enrol, err
+}
+
+// pairWriter is the write of a login that issues a pair of tokens of the family fam: the rows of session are asked first, then insertPair
+// stores the pair in *p, with every scope the module has and both audiences.
+func (m *Module) pairWriter(fam string, p *pair) func(ctx context.Context, tx pgx.Tx, actor string, amr []string) error {
+	return func(ctx context.Context, tx pgx.Tx, actor string, amr []string) (e error) {
+		if e = m.askSession(ctx, tx, personAsk(actor, amr)); e != nil {
+			return e
+		}
+		g := grant{family: fam, actor: actor, scopes: m.opt.scopes, aud: m.audiences(), amr: amr, kind: string(z0.KindPerson)}
+		*p, e = m.insertPair(ctx, tx, g, g.aud)
+		return e
+	}
 }
 
 // newUUID is a UUID v4.

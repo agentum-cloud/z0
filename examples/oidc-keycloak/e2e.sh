@@ -101,8 +101,8 @@ CAROL=$(token carol z0-cli "orders:read orders:write")
 OTHER=$(token alice z0-other "orders:read") # a token of another API: aud is account
 ASUB=$(claim "$ALICE" sub)
 is "the access token of Keycloak is a JWT (header typ)" "$(py 'import sys,json,base64; p=sys.argv[1].split(".")[0]; print(json.loads(base64.urlsafe_b64decode(p+"="*(-len(p)%4)))["typ"])' "$ALICE")" "JWT"
-is "alice's scope claim (order does not matter)" "$(claim "$ALICE" scope | tr ' ' '\n' | grep '^orders:' | sort | tr '\n' ' ')" "orders:read orders:write "
-is "bob asked for both scopes and was granted read only" "$(claim "$BOB" scope | tr ' ' '\n' | grep '^orders:' | tr '\n' ' ')" "orders:read "
+is "alice's scope claim (order does not matter)" "$(claim "$ALICE" scope | tr ' ' '\n' | grep -E '^orders:(read|write)$' | sort | tr '\n' ' ')" "orders:read orders:write "
+is "bob asked for both scopes and was granted read only" "$(claim "$BOB" scope | tr ' ' '\n' | grep -E '^orders:(read|write)$' | tr '\n' ' ')" "orders:read "
 
 echo "== a. no token"
 call GET /orders

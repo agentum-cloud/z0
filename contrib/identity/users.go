@@ -318,16 +318,21 @@ func (m *Module) engineUser(ctx context.Context, email, key string, verified boo
 	if !ok || p.Actor == "" {
 		p = z0.Principal{Actor: newID, Kind: z0.KindPerson}
 	}
-	err = z0.Do(ctx, z0.AsHandlerFor(m.self, p), func(tx z0.Tx) error {
-		rec := map[string]any{"id": newID, "email": email, "email_key": key}
-		if verified {
-			rec["email_verified_at"] = z0.At(tx.Context()).UTC().Format(time.RFC3339Nano)
-		}
-		var e error
-		id, made, e = tx.CreateIfAbsentOn("user", "email_key", rec)
+	err = z0.Do(ctx, z0.AsHandlerFor(m.self, p), func(tx z0.Tx) (e error) {
+		id, made, e = createUser(tx, newID, email, key, verified)
 		return e
 	})
 	return id, made, err
+}
+
+// createUser makes the user of an address key in tx through the engine when no user has the key, and says whether it did (id is then the new
+// one, else the existing user's): the one create of the account's, sign-up's and the owner's resolve.
+func createUser(tx z0.Tx, id, email, key string, verified bool) (gotID string, made bool, err error) {
+	rec := map[string]any{"id": id, "email": email, "email_key": key}
+	if verified {
+		rec["email_verified_at"] = z0.At(tx.Context()).UTC().Format(time.RFC3339Nano)
+	}
+	return tx.CreateIfAbsentOn("user", "email_key", rec)
 }
 
 // account reads the user of a key and the stored hash ("" when there is none). ok is false for no user.
