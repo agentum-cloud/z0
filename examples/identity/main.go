@@ -131,7 +131,7 @@ func send(ctx context.Context, addr, from, to string, msg []byte) error {
 		_ = conn.Close()
 		return err
 	}
-	defer c.Close()
+	defer func() { _ = c.Close() }()
 	if err := c.Hello("localhost"); err != nil {
 		return err
 	}

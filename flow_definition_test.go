@@ -166,7 +166,7 @@ func TestEachSaveChecks(t *testing.T) {
 	if !strings.Contains(body, "a step calls no list, upload or download") {
 		t.Errorf("the refusal of a plain step that lists changed: %s", body)
 	}
-	code, body = save(eachSteps(`{"operationId":"nope"}`, eachPay))
+	_, body = save(eachSteps(`{"operationId":"nope"}`, eachPay))
 	if strings.Contains(body, "create_payout") || strings.Contains(body, "get_refund_request") { // the close ones of an each are lists
 		t.Errorf("an unknown operation of an each names an operation that is no list: %.300s", body)
 	}
