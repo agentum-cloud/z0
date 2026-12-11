@@ -2445,6 +2445,8 @@ export interface components {
                 values?: string[];
             }[];
             rows: {
+                /** @description an allow row of a permission table only (a deny row and a value table row refuse it): true admits a visitor, who has no sign-in, as well; no row names visitors without it */
+                anonymous?: boolean;
                 key: string;
                 /** @description a value for each output by name. In a permission table it holds effect (allow or deny) and, on an allow row, optionally fields (the fields a patch may change); a value table's outputs may be named so too, so the save judges them. */
                 then: Record<string, never>;

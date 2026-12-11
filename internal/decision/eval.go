@@ -208,21 +208,9 @@ func RowJudge(cat App, t Table, rd model.Reader, req model.Request, cr Credentia
 	return func(r Row) (model.Tri, error) { return rowTri(env, r.When, res.Name, rec, rd) }, f.changed, nil
 }
 
-// fromVisitor says req is a visitor's, a read or a write: only an allow row whose condition reads $request.anonymous may admit it, so the
-// opt-in is in the data and a row written for any signed-in caller never opens anything to everyone (S15, S25 lead ruling 2).
+// fromVisitor says req is a visitor's, a read or a write: only an allow row marked "anonymous": true may admit it, so the opt-in is a
+// member of the row and a row written for any signed-in caller never opens anything to everyone (18.49; S15, S25 lead ruling 2).
 func fromVisitor(req model.Request) bool { return req.Anonymous }
-
-// readsVisitor says the condition n (nil: none) reads $request.anonymous, as the field of an atom or a reference of a value.
-func readsVisitor(n *condition.Node) bool {
-	const ref = "$request.anonymous"
-	if n == nil {
-		return false
-	}
-	found := false
-	n.Atoms(func(a *condition.Node) { found = found || a.Field == ref })
-	n.EachValue(func(v *condition.Value) { found = found || v.Kind == condition.Ref && v.RefText() == ref })
-	return found
-}
 
 // rowTri judges the condition of a row on the record in hand, which env declares as the slot record: the bind reads a field of the record
 // from it, so the condition folds to a constant, but for an aggregate, which asks rd whether the stored record meets the condition, and

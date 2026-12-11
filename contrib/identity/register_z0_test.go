@@ -66,7 +66,7 @@ func newRegRig(t *testing.T, on bool, rate, maxClients int) *regRig {
 }
 
 // visitorRow admits a visitor's create: the open registration an operator writes (docs/identity.md).
-const visitorRow = `{"key":"visitor","when":{"all":[{"field":"$request.anonymous","eq":true},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
+const visitorRow = `{"key":"visitor","anonymous":true,"when":{"all":[{"field":"$request.anonymous","eq":true},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
 
 // grantsTable lets a signed-in actor give and end a grant (a consent), as the rig's grants switch does.
 const grantsTable = `{"name":"grants","resource":"oauth_grant","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},` +
@@ -111,7 +111,7 @@ func newSeededRegRig(t *testing.T, rate, maxClients int, row string, more ...str
 }
 
 // A registration asks as a visitor (audit I7): a row on $actor.id "anonymous", which a real outside user could be, admits none; a row on
-// $request.anonymous admits it.
+// row marked "anonymous": true admits it.
 func TestDCRAnonymous(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
@@ -325,7 +325,7 @@ func TestTheRowForARegistrationSeesAnAnonymousCaller_Spec_RFC7591_1_2(t *testing
 		}
 	}
 	// the row admits only what it was asked: a visitor (no actor, the kind unknown) creating a client with no trust, the agent ceiling, no owner
-	seen := `{"key":"seen","when":{"all":[{"field":"$request.kind","eq":"unknown"},{"field":"$actor.present","eq":false},{"field":"$request.anonymous","eq":true},` +
+	seen := `{"key":"seen","anonymous":true,"when":{"all":[{"field":"$request.kind","eq":"unknown"},{"field":"$actor.present","eq":false},{"field":"$request.anonymous","eq":true},` +
 		`{"field":"$request.action","eq":"create"},{"field":"trusted","eq":false},{"field":"kind_ceiling","eq":"agent"},{"field":"source","eq":"dynamic"},` +
 		`{"field":"owner","eq":null},{"field":"token_endpoint_auth_method","eq":"none"}]},"then":{"effect":"allow"}}`
 	r = newSeededRegRig(t, 100, 100, seen)

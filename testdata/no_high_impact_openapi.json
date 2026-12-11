@@ -3656,6 +3656,10 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "anonymous": {
+                  "description": "an allow row of a permission table only (a deny row and a value table row refuse it): true admits a visitor, who has no sign-in, as well; no row names visitors without it",
+                  "type": "boolean"
+                },
                 "key": {
                   "pattern": "^[a-z][a-z0-9_-]{0,63}$",
                   "type": "string"

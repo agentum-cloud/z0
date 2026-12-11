@@ -165,21 +165,21 @@ A public blog or catalog has readers with no token. `z0.WithAnonymous()` lets a 
 resource's table has made public, and nothing else. A request gets there only when both keys say yes:
 
 1. The app's key: `z0.WithAnonymous()`. It needs `WithAuth`.
-2. The resource's key: an allow row of its table whose condition reads `$request.anonymous`, which says which records a visitor reads
-   (a resource with no table is closed to a visitor, as to everyone, and so is one whose rows do not name visitors).
+2. The resource's key: an allow row of its table with `"anonymous": true`, whose condition says which records a visitor reads
+   (a resource with no table is closed to a visitor, as to everyone, and so is one with no marked allow row).
 
 `New` and `Run` (exit 2) refuse `WithAnonymous` without `WithAuth`, and a schema that declares `Public()` ([policy.md](policy.md)).
 
 The visitor is a marker a row can see: `$request.anonymous` is true, `$actor.present` is false and there is no `Principal`. The empty actor alone
 cannot tell a visitor from an app that has no middleware, so a row reads `$request.anonymous`. The table decides which records a visitor sees, as for any
-actor ([policy.md](policy.md) "The visitor"). The gate comes **before** the table: an allow row written for everyone, with no condition on
-`$request.anonymous`, does not open a resource to a visitor.
+actor ([policy.md](policy.md) "The visitor"). The gate comes **before** the table: an allow row written for everyone, not marked `"anonymous": true`
+(a row that only reads `$request.anonymous` is not marked), does not open a resource to a visitor.
 
 What a visitor gets, by status:
 
 | The request | The answer |
 |---|---|
-| a get or a list of a resource whose table has a row on `$request.anonymous` that allows it, in what the row allows | 200 |
+| a get or a list of a resource whose table has an allow row marked `"anonymous": true` that allows it, in what the row allows | 200 |
 | a get of a record outside what the row allows | 404, the answer of an absent id: no oracle |
 | a write, `/batch`, `/mcp`, `/openapi.json`, a resource no such row allows, a method but GET and HEAD, a path that no resource has | 401 with `WWW-Authenticate: Bearer resource_metadata="..."` |
 | a table that denies, or fails | 401 with the challenge, never 403: the visitor is asked for a token and is told nothing of the table |

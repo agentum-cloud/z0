@@ -31,8 +31,9 @@ type lCell struct {
 }
 
 type lRow struct {
-	allow bool
-	cells []lCell
+	allow  bool
+	marked bool // an allow row with "anonymous": true, drawn apart from the anon cell (18.49)
+	cells  []lCell
 }
 
 type lTable struct{ rows []lRow }
@@ -204,8 +205,8 @@ func lAdmits(ts []lTable, q lReq, chg []string, rec map[string]any) bool {
 				for _, c := range r.cells {
 					all = all && lColHolds(q, rec, c)
 				}
-				// a visitor is admitted only by an allow row that reads $request.anonymous (S25, lead ruling 2)
-				allow = allow || all && (!q.anon || slices.ContainsFunc(r.cells, func(c lCell) bool { return c.col == "anon" }))
+				// a visitor is admitted only by an allow row marked "anonymous": true, whatever its cells name (18.49)
+				allow = allow || all && (!q.anon || r.marked)
 				continue
 			}
 			all := true
@@ -359,6 +360,7 @@ func lDrawTables(rng *rand.Rand) []lTable {
 		t := lTable{}
 		for range 1 + rng.IntN(3) {
 			r := lRow{allow: rng.IntN(100) < 55}
+			r.marked = r.allow && rng.IntN(2) == 0
 			seen := map[string]bool{}
 			want := rng.IntN(4)
 			for _, i := range rng.Perm(len(cols)) {
@@ -408,7 +410,11 @@ func lRender(ts []lTable, rowOrder func(n int) []int) string {
 			if r.allow {
 				eff = "allow"
 			}
-			rows = append(rows, RowJSON(fmt.Sprintf("r%d_%d", i, j), eff, strings.Join(when, ",")))
+			row := RowJSON
+			if r.marked {
+				row = VisitorRowJSON
+			}
+			rows = append(rows, row(fmt.Sprintf("r%d_%d", i, j), eff, strings.Join(when, ",")))
 		}
 	}
 	return TableJSON("", rows...)

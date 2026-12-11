@@ -148,10 +148,10 @@ func TestMCPKindAtMostAgent(t *testing.T) {
 	}
 }
 
-// Allowed with the zero Principal asks as a visitor: a row on $request.anonymous admits it, a row on an actor named "anonymous" does not.
+// Allowed with the zero Principal asks as a visitor: a row marked "anonymous": true admits it, a row on an actor named "anonymous" does not.
 func TestAllowedAsksAsAVisitor(t *testing.T) {
 	t.Parallel()
-	visitor := `{"key":"visitor","when":{"all":[{"field":"$request.anonymous","eq":true},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
+	visitor := `{"key":"visitor","anonymous":true,"when":{"all":[{"field":"$request.anonymous","eq":true},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
 	named := `{"key":"named","when":{"all":[{"field":"$actor.id","eq":"anonymous"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
 	ask := Request{Resource: "mailing", Op: OpCreate, New: map[string]any{"title": "x"}}
 	for row, want := range map[string]bool{visitor: true, named: false} {
@@ -167,12 +167,12 @@ func TestAllowedAsksAsAVisitor(t *testing.T) {
 	}
 }
 
-// A visitor's write is admitted only by an allow row whose condition reads $request.anonymous (S15 lead ruling 2): a row that does not
-// mention visitors (none, or on the action) admits a signed-in person and refuses a visitor; a row on $request.anonymous admits the visitor.
+// A visitor's write is admitted only by an allow row marked "anonymous": true (S15 lead ruling 2, 18.49): a row that does not
+// mark it (none, or on the action) admits a signed-in person and refuses a visitor; a marked row admits the visitor.
 func TestAVisitorWriteNeedsARowOnVisitors(t *testing.T) {
 	t.Parallel()
 	everyone := `{"key":"everyone","then":{"effect":"allow"}}`
-	visitor := `{"key":"visitor","when":{"all":[{"field":"$request.anonymous","eq":true}]},"then":{"effect":"allow"}}`
+	visitor := `{"key":"visitor","anonymous":true,"when":{"all":[{"field":"$request.anonymous","eq":true}]},"then":{"effect":"allow"}}`
 	ask := Request{Resource: "mailing", Op: OpCreate, New: map[string]any{"title": "x"}}
 	for _, c := range []struct {
 		row            string

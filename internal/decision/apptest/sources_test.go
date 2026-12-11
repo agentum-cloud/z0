@@ -134,8 +134,9 @@ func sDrawDom(rng *rand.Rand, col string, dom []string) sCell {
 }
 
 type sRow struct {
-	allow bool
-	cells []sCell
+	allow  bool
+	marked bool // an allow row with "anonymous": true, drawn apart from the anon cell (18.49)
+	cells  []sCell
 }
 
 // sPasses is the verdict of the reference: an allow row whose cells are all true, and no deny row with a cell false.
@@ -148,8 +149,8 @@ func sPasses(rows []sRow, p sPrin, action string) bool {
 			allTrue = allTrue && v != nil && *v
 			anyFalse = anyFalse || (v != nil && !*v)
 		}
-		// a visitor is admitted only by an allow row that reads $request.anonymous (S25, lead ruling 2)
-		if r.allow && allTrue && (!p.anonymous || slices.ContainsFunc(r.cells, func(c sCell) bool { return c.col == "anon" })) {
+		// a visitor is admitted only by an allow row marked "anonymous": true, whatever its cells name (18.49)
+		if r.allow && allTrue && (!p.anonymous || r.marked) {
 			allowed = true
 		}
 		if !r.allow && !anyFalse {
@@ -164,6 +165,7 @@ func sDrawDoc(rng *rand.Rand, scopes []string) (string, []sRow) {
 	var js []string
 	for i := range 1 + rng.IntN(5) {
 		r := sRow{allow: rng.IntN(100) < 60}
+		r.marked = r.allow && rng.IntN(2) == 0
 		var when []string
 		for range 1 + rng.IntN(3) {
 			c := sDrawCell(rng, scopes)
@@ -178,7 +180,11 @@ func sDrawDoc(rng *rand.Rand, scopes []string) (string, []sRow) {
 			eff = "allow"
 		}
 		rows = append(rows, r)
-		js = append(js, RowJSON("r"+strconv.Itoa(i), eff, strings.Join(when, ",")))
+		row := RowJSON
+		if r.marked {
+			row = VisitorRowJSON
+		}
+		js = append(js, row("r"+strconv.Itoa(i), eff, strings.Join(when, ",")))
 	}
 	return TableJSON("", js...), rows
 }

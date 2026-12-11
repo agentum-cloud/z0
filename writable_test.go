@@ -344,7 +344,10 @@ func TestWritableWithNoVerdict(t *testing.T) {
 	})
 }
 
-// A visitor's list comes from the rows that admit a visitor, for the patch and the get alike: a row that does not read $request.anonymous
+// marked adds "anonymous": true to a row built by wRow.
+func marked(row string) string { return strings.Replace(row, `,"when"`, `,"anonymous":true,"when"`, 1) }
+
+// A visitor's list comes from the rows that admit a visitor, for the patch and the get alike: a row not marked "anonymous": true
 // gives it nothing, and without such a row of the patch the control is left out.
 func TestWritableOfAVisitor(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
@@ -357,9 +360,9 @@ func TestWritableOfAVisitor(t *testing.T) {
 			rows []string
 			want []string // nil: no control
 		}{
-			{"visitor row and a signed-in row", []string{wRow("read", "allow", readA, "", anon), wRow("edit", "allow", patchA, `["title"]`, anon),
+			{"visitor row and a signed-in row", []string{marked(wRow("read", "allow", readA, "", anon)), marked(wRow("edit", "allow", patchA, `["title"]`, anon)),
 				wRow("edit-in", "allow", patchA, `["title","note"]`, `{"field":"$actor.present","eq":true}`)}, []string{"title"}},
-			{"no row of the patch for a visitor", []string{wRow("read", "allow", readA, "", anon),
+			{"no row of the patch for a visitor", []string{marked(wRow("read", "allow", readA, "", anon)),
 				wRow("edit-in", "allow", patchA, `["title","note"]`, `{"field":"$actor.present","eq":true}`)}, nil},
 		} {
 			_, ts := mk(t, []Interface{Wslip{}}, WithAuth(authRes, verify, "https://idp.example.com"), WithAnonymous(), wSeed(c.rows...))

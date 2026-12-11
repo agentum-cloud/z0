@@ -45,7 +45,7 @@ control only when the table would not deny it now) and [hypermedia.md](hypermedi
 ## 3. Reading without a token
 
 A public status page needs readers with no account. Two keys open it: the app says `z0.WithAnonymous()` (it needs `WithAuth`),
-and the table of the resource has a row that reads `$request.anonymous` and allows a get. A request with no `Authorization` header is
+and the table of the resource has an allow row marked `"anonymous": true` that allows a get. A request with no `Authorization` header is
 then a visitor, and that row decides which records. A visitor never writes and never sees a write
 control, and a refusal is 401 with the challenge, never 403. A resource with no such row stays closed to a visitor whatever its other rows say.
 See [auth.md](auth.md) "Anonymous reads: the visitor" and [policy.md](policy.md) "The visitor".
@@ -88,7 +88,7 @@ scope and the actions of the record they touch, as the same actor, and one refus
 | only a manager to approve, not the person who made the order | a row on `$request.action` and `created_by` | [policy.md](policy.md) |
 | a client to see only the steps it may take | nothing: `_controls` follow the table | [policy.md](policy.md) |
 | any state to be reachable by an admin | an action with `Sets(field)` and no target, and a row on its name | [schema.md](schema.md) |
-| a public page with no login | `WithAnonymous()` and a row on `$request.anonymous` | [auth.md](auth.md) |
+| a public page with no login | `WithAnonymous()` and an allow row with `"anonymous": true` | [auth.md](auth.md) |
 | a token limited to one step | `Principal.CheckScopes`, scope `orders:pay` | [policy.md](policy.md) |
 | a retry of a lost request that never repeats | `Idempotency-Key` | [hypermedia.md](hypermedia.md) |
 | to charge a card, send mail, call a provider | `WithHandler` and a key per step | [outbox.md](outbox.md) |

@@ -24,11 +24,13 @@ type Table struct {
 }
 
 // A Row matches when its condition When is true (nil: every request) and gives Then. A deny row also matches when its condition cannot
-// be judged (a NULL): closed by default.
+// be judged (a NULL): closed by default. Anonymous marks an allow row that also admits a visitor: the opt-in is the member, not what the
+// condition reads (18.49).
 type Row struct {
-	Key  string
-	When json.RawMessage // a [z0.Condition], canonical
-	Then Then
+	Key       string
+	When      json.RawMessage // a [z0.Condition], canonical
+	Then      Then
+	Anonymous bool
 }
 
 // Then is what a row gives: Effect is "allow" or "deny". Fields, on an allow row, are the fields a patch may change: those of every
@@ -110,6 +112,16 @@ func readRow(f *faults, v condition.JSON, ptr string, keys map[string]bool, fiel
 			}
 		}
 		to.done()
+	}
+	if av, p, ok := o.get("anonymous"); ok {
+		switch {
+		case av.Kind != condition.BoolValue:
+			f.add(p, condition.FaultWrongType, "a boolean is expected, not %s", av.Kind)
+		case r.Then.Effect == deny:
+			f.add(p, FaultBadValue, "only an allow row names anonymous")
+		default:
+			r.Anonymous = av.Bool
+		}
 	}
 	o.done()
 	return r

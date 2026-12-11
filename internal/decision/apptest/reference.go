@@ -6,7 +6,6 @@ package apptest
 import (
 	"slices"
 
-	"github.com/agentum-cloud/z0/internal/condition"
 	"github.com/agentum-cloud/z0/internal/decision"
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -43,27 +42,12 @@ func Eval(t decision.Table, cat decision.App, rd model.Reader, req model.Request
 	return a, nil
 }
 
-// readsVisitor says the condition n reads $request.anonymous, as the field of an atom or a reference of a value.
-func readsVisitor(n condition.Node) bool {
-	const ref = "$request.anonymous"
-	found := false
-	n.Atoms(func(a *condition.Node) { found = found || a.Field == ref })
-	n.EachValue(func(v *condition.Value) { found = found || v.Kind == condition.Ref && v.RefText() == ref })
-	return found
-}
-
-// forRequest are the rows of a table that may judge req: on a visitor's request, no allow row that does not read $request.anonymous.
+// forRequest are the rows of a table that may judge req: on a visitor's request, no allow row that is not marked "anonymous".
 func forRequest(rows []decision.Row, req model.Request) []decision.Row {
 	if !req.Anonymous {
 		return rows
 	}
-	return slices.DeleteFunc(slices.Clone(rows), func(r decision.Row) bool {
-		if r.Then.Effect != "allow" || r.When == nil {
-			return r.Then.Effect == "allow"
-		}
-		n, err := condition.ParseNode(r.When)
-		return err != nil || !readsVisitor(n)
-	})
+	return slices.DeleteFunc(slices.Clone(rows), func(r decision.Row) bool { return r.Then.Effect == "allow" && !r.Anonymous })
 }
 
 // sorted are the keys of the rows of a permission table by what each answers on one record, in the order of the table: the deny rows that

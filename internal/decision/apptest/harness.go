@@ -158,16 +158,28 @@ func RowJSON(key, effect, when string, extra ...string) string {
 	return fmt.Sprintf(`{"key":%q,%s"then":{"effect":%q%s}}`, key, when, effect, e)
 }
 
+// VisitorRowJSON is [RowJSON] marked `"anonymous": true`: an allow row that admits a visitor (18.49).
+func VisitorRowJSON(key, effect, when string, extra ...string) string {
+	p := fmt.Sprintf(`{"key":%q,`, key)
+	return p + `"anonymous":true,` + strings.TrimPrefix(RowJSON(key, effect, when, extra...), p)
+}
+
 // RandomRow is a random row of the one table of a trial, kept apart from its JSON so a trial can write the same rows in another order.
+// marked says it carries `"anonymous": true`.
 type RandomRow struct {
 	effect, when string
 	extra        []string
+	marked       bool
 }
 
 func Render(rows []RandomRow) string {
 	var rs []string
 	for j, r := range rows {
-		rs = append(rs, RowJSON(fmt.Sprintf("r%d", j), r.effect, r.when, r.extra...))
+		row := RowJSON
+		if r.marked {
+			row = VisitorRowJSON
+		}
+		rs = append(rs, row(fmt.Sprintf("r%d", j), r.effect, r.when, r.extra...))
 	}
 	return TableJSON("", rs...)
 }
@@ -286,6 +298,7 @@ func RandomTable(rng *rand.Rand) []RandomRow {
 		case n < 32 && r.effect == "allow":
 			r.extra = []string{fmt.Sprintf(`"fields":[%q]`, []string{"label", "stage", "amount"}[rng.IntN(3)])}
 		}
+		r.marked = r.effect == "allow" && rng.IntN(2) == 0 // drawn apart from the anon cell
 		rows = append(rows, r)
 	}
 	return rows

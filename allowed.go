@@ -44,7 +44,7 @@ var ErrUndetermined = model.ErrUndetermined
 // and New, a create New only, a list neither; any other shape, and an Outer, are refused. A deleted record is asked about by a restore and
 // by a get that sets IncludeDeleted only; an id that is not stored at all is judged on the record given. The zero Principal asks as a
 // visitor: no actor, no token, the kind unknown and $request.anonymous true (a module's public page, such as dynamic client registration,
-// asks so). An empty Actor with anything else set, an invalid Actor, a resource that does not exist or has no rule, a context that is not one of an app, and a rule that fails all refuse:
+// asks so; only an allow row marked "anonymous": true admits it). An empty Actor with anything else set, an invalid Actor, a resource that does not exist or has no rule, a context that is not one of an app, and a rule that fails all refuse:
 // the answer is never yes by default: the errors are an error that matches [ErrForbidden] (the rules say no, or the question cannot be asked
 // as a real request), the database's error (the transaction may be run again by the Store) and the error of a Hook's context that has
 // returned; only nil is a yes, and the caller treats every other error as "not allowed", ErrForbidden being the only one that says the rules refused ([ErrUndetermined] says, besides, that no row decided: a deny row's refusal does not match it). The rule meets p in a context made for the question: marked, so that no request, handler api or
