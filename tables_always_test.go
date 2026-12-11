@@ -78,8 +78,8 @@ func TestASchemaDeclaresAScope(t *testing.T) {
 	}
 	table, _ := json.Marshal(tableOf(cell("scraps:write")))
 	c, _, b := f.call(tableOwner+"|", "POST", "/decision_versions", `{"decision_id":"`+ds.Items[0].ID+`","table":`+string(table)+`}`)
-	if code, _ := problemOf(b); c != 400 || code != "unknown_name" {
-		t.Errorf("a cell naming a scope no schema declares: %d %s, want 400 unknown_name", c, b)
+	if c != 422 || !strings.Contains(b, "unknown_name") || !strings.Contains(b, "scraps:write") || !strings.Contains(b, "is no value of $request.scopes") {
+		t.Errorf("a cell naming a scope no schema declares: %d %s, want 422 hook_refused with unknown_name", c, b)
 	}
 	c, h, b := f.call("n-u|tidbits:write", "GET", "/tidbits", "")
 	wantScope(t, "a token with the declared name only is checked", c, h, b, "tidbits:read")
