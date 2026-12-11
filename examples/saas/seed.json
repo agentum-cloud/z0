@@ -7,10 +7,13 @@
       "default": {"effect": "deny"},
       "inputs": [
         {"name": "my_orgs", "value": {"values": {"resource": "member", "field": "org_id", "where": {"all": [{"field": "user_id", "ne": null}, {"field": "user_id", "eq": {"ref": "$actor.id"}}, {"field": "state", "eq": "active"}]}}}},
-        {"name": "my_admin_orgs", "value": {"values": {"resource": "member", "field": "org_id", "where": {"all": [{"field": "user_id", "ne": null}, {"field": "user_id", "eq": {"ref": "$actor.id"}}, {"field": "state", "eq": "active"}, {"field": "seat", "eq": "admin"}]}}}}
+        {"name": "my_admin_orgs", "value": {"values": {"resource": "member", "field": "org_id", "where": {"all": [{"field": "user_id", "ne": null}, {"field": "user_id", "eq": {"ref": "$actor.id"}}, {"field": "state", "eq": "active"}, {"field": "seat", "eq": "admin"}]}}}},
+        {"name": "invited", "value": {"count": {"resource": "member", "where": {"all": [{"field": "org_id", "eq": {"ref": "$record.id"}}, {"field": "state", "eq": "invited"}]}}}}
       ],
       "rows": [
         {"key": "create", "then": {"effect": "allow"}, "when": {"all": [{"field": "$actor.present", "eq": true}, {"field": "$request.action", "in": ["create"]}]}},
+        {"key": "pending-invite-reads", "then": {"effect": "allow"}, "when": {"all": [{"field": "$actor.present", "eq": true}, {"field": "$request.action", "in": ["get"]}, {"field": "$input.invited", "gte": 1}]}},
+        {"key": "creator-reads", "then": {"effect": "allow"}, "when": {"all": [{"field": "$actor.present", "eq": true}, {"field": "$request.action", "in": ["get", "list"]}, {"field": "created_by", "eq": {"ref": "$actor.id"}}]}},
         {"key": "members-read", "then": {"effect": "allow"}, "when": {"all": [{"field": "$actor.present", "eq": true}, {"field": "$request.action", "in": ["get", "list"]}, {"field": "id", "in": {"ref": "$input.my_orgs"}}]}},
         {"key": "admin-edit", "then": {"effect": "allow"}, "when": {"all": [{"field": "$actor.present", "eq": true}, {"field": "$request.action", "in": ["patch", "update", "delete"]}, {"field": "id", "in": {"ref": "$input.my_admin_orgs"}}]}}
       ]
@@ -40,6 +43,7 @@
         {"key": "keep-one-admin", "then": {"effect": "deny"}, "when": {"all": [
           {"field": "$request.action", "in": ["remove", "patch"]},
           {"field": "$old.seat", "eq": "admin"},
+          {"field": "$old.state", "eq": "active"},
           {"field": "$input.admins", "lt": 2}
         ]}},
         {"key": "first-seat", "then": {"effect": "allow"}, "when": {"all": [
@@ -69,8 +73,22 @@
         ]}},
         {"key": "invitee", "then": {"effect": "allow"}, "when": {"all": [
           {"field": "$actor.present", "eq": true},
-          {"field": "$request.action", "in": ["get", "list", "claim"]},
+          {"field": "$request.action", "in": ["get", "list"]},
           {"field": "state", "eq": "invited"},
+          {"field": "$input.invitee", "gte": 1}
+        ]}},
+        {"key": "invitee-claims", "then": {"effect": "allow"}, "when": {"all": [
+          {"field": "$actor.present", "eq": true},
+          {"field": "$request.action", "in": ["claim", "patch"]},
+          {"field": "$old.state", "eq": "invited"},
+          {"field": "$new.state", "eq": "active"},
+          {"field": "$new.user_id", "eq": {"ref": "$actor.id"}},
+          {"field": "$new.seat", "eq": {"ref": "$old.seat"}},
+          {"field": "$new.leads", "eq": false},
+          {"field": "$new.department_id", "eq": null},
+          {"field": "$new.position_id", "eq": null},
+          {"field": "$new.manager_id", "eq": null},
+          {"field": "$new.salary", "eq": null},
           {"field": "$input.invitee", "gte": 1}
         ]}}
       ]
