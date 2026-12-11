@@ -115,3 +115,17 @@ func TestEvalOfASetWhere(t *testing.T) {
 		t.Errorf("a set with a NULL member shares nothing for sure: %v, want unknown", got)
 	}
 }
+
+// A chain field is read as a set split by ViaSep, so no client may write one into a String or a Text: the separator is a control character,
+// refused by the type, and only core or a HookSet stores it (Q1 of 18.20). A read of a text with a separator cannot be widened by a client.
+func TestAClientCannotPlantTheChainSeparator(t *testing.T) {
+	for _, typ := range []model.Type{model.String, model.Text} {
+		check := model.Types[typ].Check
+		if !check("a") || check("a"+model.ViaSep+"b") || check(model.ViaSep) {
+			t.Errorf("%s: a plain text passes %v, a text with the chain separator passes %v", model.Types[typ].Name, check("a"), check("a"+model.ViaSep+"b"))
+		}
+	}
+	if got := model.ChainSet("a" + model.ViaSep + model.ViaSep + "b"); !reflect.DeepEqual(got, set("a", "b")) {
+		t.Errorf("a chain is its ids, an empty one never: %v", got)
+	}
+}

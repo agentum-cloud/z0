@@ -194,7 +194,11 @@ func RenderDeMorgan(rows []RandomRow) string {
 		for _, x := range r.extra {
 			e += "," + x
 		}
-		rs = append(rs, fmt.Sprintf(`{"key":"r%d",%s"then":{"effect":%q%s}}`, j, when, r.effect, e))
+		anon := ""
+		if r.marked {
+			anon = `"anonymous":true,` // an allow row that admits a visitor, as Render writes it
+		}
+		rs = append(rs, fmt.Sprintf(`{"key":"r%d",%s%s"then":{"effect":%q%s}}`, j, anon, when, r.effect, e))
 	}
 	return TableJSON("", rs...)
 }
@@ -252,7 +256,7 @@ func cell(rng *rand.Rand, col string) string {
 	case "actor":
 		return fmt.Sprintf(`{"field":"$actor.id","eq":%s}`, quote(rng, "ann", "bob", "cat", "bot"))
 	case "writers":
-		return `{"any":[{"field":"$request.writers","has":{"ref":"$actor.writer"}},{"field":"$request.writers","has":{"ref":"$actor.writer_via"}}]}`
+		return `{"field":"$request.writers","intersects":{"set":[{"ref":"$actor.id"},{"ref":"$actor.via"}]}}`
 	case "status":
 		vals := []string{"new", "open", "closed"}
 		switch rng.IntN(4) {

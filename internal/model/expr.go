@@ -509,7 +509,7 @@ func (r Resource) exprAtom(c Cond, size *scopeSize) (Where, error) {
 	}
 	// a set is compared with a set by a set comparison, and by nothing else: a set where a scalar stands is a mistake of the rule
 	if sets := w.Left.IsSet() || slices.ContainsFunc(vals, func(v any) bool { return v.(*Expr).IsSet() }); sets != c.op.IsSetCmp() ||
-		c.op.IsSetCmp() && (!w.Left.IsSet() || len(vals) != 1 || !vals[0].(*Expr).IsSet()) {
+		c.op.IsSetCmp() && (!w.Left.IsSet() || len(vals) != 1 || !vals[0].(*Expr).IsSet() && vals[0].(*Expr).Op != ExprFail) { // a NULL set is no value: ExprFail
 		return w, fmt.Errorf("the scope of %s compares %q with a set on one side and not on the other", r.Name, c.op)
 	}
 	w.Type = String
@@ -630,7 +630,7 @@ func (r Resource) expr(e *Expr, size *scopeSize) (*Expr, error) {
 			if err != nil {
 				return nil, err
 			}
-			if setIn && !x.IsSet() || !setIn && x.typed() && !x.IsSet() && x.Type != String && x.Type != Ref {
+			if setIn && !x.IsSet() && x.Op != ExprFail || !setIn && x.typed() && !x.IsSet() && x.Type != String && x.Type != Ref {
 				return nil, fmt.Errorf("the scope of %s gives %q a value that is not text or a set", r.Name, e.Op)
 			}
 			out.Args[i] = x

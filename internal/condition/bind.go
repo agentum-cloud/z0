@@ -335,6 +335,9 @@ func (w *walker) left(name string) (Field, any, bool) {
 		return fld, nil, true
 	}
 	value := func(x any) (any, bool) {
+		if s, ok := x.(string); ok && t == model.String { // a stored text, read as it is: a chain holds ViaSep, which no client write can plant (model.ChainSet)
+			return s, true
+		}
 		text, ok := scalar(t, x)
 		if !ok {
 			w.f.add(FaultKindMismatch, "the value of %q is not a %s", cut(field, maxTokenLen), fld.Kind)

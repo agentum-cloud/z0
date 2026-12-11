@@ -405,12 +405,13 @@ func whereOf(n *condition.Node, before []condition.Input) (ws []model.Where, fie
 // that never fires.
 func checkAtom(f *faults, cat App, res model.Resource, a condition.Node, ptr string) {
 	field := a.Field
-	refs := []string{field}
-	for _, v := range a.Vals {
+	refs, setValue := []string{field}, false
+	a.EachValue(func(v *condition.Value) { // a ref inside a set value too
 		if v.Kind == condition.Ref {
 			refs = append(refs, v.RefText())
 		}
-	}
+		setValue = setValue || v.Kind == condition.SetVal && v.Fn != "size"
+	})
 	if !res.Writers && slices.Contains(refs, "$request.writers") {
 		f.add(ptr, FaultUnknownName, "%s keeps no writers", res.Name)
 	}
@@ -433,14 +434,23 @@ func checkAtom(f *faults, cat App, res model.Resource, a condition.Node, ptr str
 	if domain == nil && field != "$request.scopes" {
 		return
 	}
-	for _, v := range a.Vals {
+	code := FaultBadValue
+	if a.Op == "has" || a.Op == "lacks" || a.Op.IsSetCmp() || setValue && (a.Op == model.Eq || a.Op == model.Ne) { // a scope is a name of the app
+		code = FaultUnknownName
+	}
+	var member func(v condition.Value) // the members of a set value are of the field's domain too
+	member = func(v condition.Value) {
 		if v.Kind == condition.Literal && v.Str && !slices.Contains(domain, v.Text) {
-			code := FaultBadValue
-			if a.Op == "has" || a.Op == "lacks" { // a scope is a name of the app
-				code = FaultUnknownName
-			}
 			f.add(ptr, code, "%q is no value of %s (%s)", v.Text, field, strings.Join(domain, ", "))
 		}
+		if v.Kind == condition.SetVal && v.Fn != "size" {
+			for _, m := range v.Args {
+				member(m)
+			}
+		}
+	}
+	for _, v := range a.Vals {
+		member(v)
 	}
 }
 
