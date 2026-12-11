@@ -53,24 +53,24 @@ func racingDisable(t *testing.T, m *Module, pool *pgxpool.Pool, uid string, issu
 
 // issuePaths are the statements that issue a credential of a user, each as the body of an issue in a transaction a test holds.
 var issuePaths = map[string]func(t *testing.T, m *Module, pool *pgxpool.Pool, uid string) func(ctx context.Context, tx pgx.Tx) error{
-		"login pair, refresh, exchange (insertPair)": func(t *testing.T, m *Module, _ *pgxpool.Pool, uid string) func(context.Context, pgx.Tx) error {
-			return func(ctx context.Context, tx pgx.Tx) error {
-				g := grant{family: newUUID(), actor: uid, scopes: m.opt.scopes, aud: m.audiences(), amr: []string{"pwd"}, kind: string(z0.KindPerson)}
-				_, e := m.insertPair(ctx, tx, g, g.aud)
-				return e
-			}
-		},
-		"browser session": func(t *testing.T, m *Module, _ *pgxpool.Pool, uid string) func(context.Context, pgx.Tx) error {
-			write, _ := m.newBrowser(httptest.NewRequest("GET", "/", nil))
-			return func(ctx context.Context, tx pgx.Tx) error { return write(ctx, tx, uid, []string{"pwd"}) }
-		},
-		"pending second step": func(t *testing.T, m *Module, pool *pgxpool.Pool, uid string) func(context.Context, pgx.Tx) error {
-			factorOf(t, m, pool, uid, true)
-			return func(ctx context.Context, tx pgx.Tx) error {
-				_, e := m.pendingStep(ctx, tx, uid, []string{"pwd"})
-				return e
-			}
-		},
+	"login pair, refresh, exchange (insertPair)": func(t *testing.T, m *Module, _ *pgxpool.Pool, uid string) func(context.Context, pgx.Tx) error {
+		return func(ctx context.Context, tx pgx.Tx) error {
+			g := grant{family: newUUID(), actor: uid, scopes: m.opt.scopes, aud: m.audiences(), amr: []string{"pwd"}, kind: string(z0.KindPerson)}
+			_, e := m.insertPair(ctx, tx, g, g.aud)
+			return e
+		}
+	},
+	"browser session": func(t *testing.T, m *Module, _ *pgxpool.Pool, uid string) func(context.Context, pgx.Tx) error {
+		write, _ := m.newBrowser(httptest.NewRequest("GET", "/", nil))
+		return func(ctx context.Context, tx pgx.Tx) error { return write(ctx, tx, uid, []string{"pwd"}) }
+	},
+	"pending second step": func(t *testing.T, m *Module, pool *pgxpool.Pool, uid string) func(context.Context, pgx.Tx) error {
+		factorOf(t, m, pool, uid, true)
+		return func(ctx context.Context, tx pgx.Tx) error {
+			_, e := m.pendingStep(ctx, tx, uid, []string{"pwd"})
+			return e
+		}
+	},
 }
 
 func TestAnIssueRacingADisableIsRefusedOrRevoked(t *testing.T) {

@@ -26,7 +26,7 @@ const (
 	accountPath   = "/account"
 	accountRevoke = "/account/revoke"
 	accountEnd    = "/account/end"
-	maxApps       = 100                                                                                                                                                                  // ponytail: no paging; a person with 100 connected applications is the case to page
+	maxApps       = 100 // ponytail: no paging; a person with 100 connected applications is the case to page
 	liveGrantsSQL = `SELECT id::text FROM oauth_grants WHERE actor = $1 AND revoked_at IS NULL AND deleted_at IS NULL AND client_id = COALESCE(NULLIF($2::text, ''), client_id) AND id = COALESCE(NULLIF($3::text, '')::uuid, id) ORDER BY created_at, id`
 )
 

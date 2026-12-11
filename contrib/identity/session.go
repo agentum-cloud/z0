@@ -48,11 +48,11 @@ var (
 	// created_at is the instant of the request (z0.At, $13 and $14): the one clock of the marks, so a login right after a mark is above it whatever
 	// the database's clock says; expiry stays on now().
 	insAccess = `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind, via, client_id, grant_id, created_at)
-		SELECT $1, gen_random_uuid(), 'access', $2, $3, $4, $5, COALESCE($6::timestamptz, $13), $7, now() + $8::float8 * interval '1 second',
+		SELECT $1, gen_random_uuid(), 'access', $2, $3, $4, $5, COALESCE($6::timestamptz, now()), $7, now() + $8::float8 * interval '1 second',
 		  $9, NULLIF($10::text, ''), NULLIF($11::text, ''), NULLIF($12::text, '')::uuid, $13 WHERE ` + canActSQL("$3")
 	// The refresh token ends at the idle limit, or, at the latest, absolute after the login (auth_time is copied by every refresh).
 	insRefresh = `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind, via, client_id, grant_id, created_at)
-		SELECT $1, gen_random_uuid(), 'refresh', $2, $3, $4, $5, COALESCE($6::timestamptz, $14), $7,
+		SELECT $1, gen_random_uuid(), 'refresh', $2, $3, $4, $5, COALESCE($6::timestamptz, now()), $7,
 		  LEAST(now() + $8::float8 * interval '1 second', COALESCE($6::timestamptz, now()) + $9::float8 * interval '1 second'),
 		  $10, NULLIF($11::text, ''), NULLIF($12::text, ''), NULLIF($13::text, '')::uuid, $14 WHERE ` + canActSQL("$3")
 )

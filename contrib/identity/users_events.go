@@ -22,9 +22,9 @@ import (
 // factor): the write of the user that goes with the row of identity.mfa confirmed or deleted in the same transaction. It writes nothing when the field is
 // already so.
 func (m *Module) markFactor(ctx context.Context, dtx z0.Tx, userID string, on bool) error {
-	var off bool
-	err := dtx.SQL().QueryRow(ctx, `SELECT mfa_confirmed_at IS NULL FROM users WHERE id = $1 AND deleted_at IS NULL`, userID).Scan(&off)
-	if errors.Is(err, pgx.ErrNoRows) || err == nil && off != on {
+	var have *time.Time
+	err := dtx.SQL().QueryRow(ctx, `SELECT mfa_confirmed_at FROM users WHERE id = $1 AND deleted_at IS NULL`, userID).Scan(&have)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
@@ -36,7 +36,12 @@ func (m *Module) markFactor(ctx context.Context, dtx z0.Tx, userID string, on bo
 		if err := dtx.SQL().QueryRow(ctx, `SELECT confirmed_at FROM identity.mfa WHERE user_id = $1`, userID).Scan(&c); err != nil {
 			return err
 		}
+		if have != nil && have.Equal(c) { // a mark an earlier factor left (a reset not yet collected) is replaced
+			return nil
+		}
 		at = c.UTC().Format(time.RFC3339Nano)
+	} else if have == nil {
+		return nil
 	}
 	return actUser(dtx, userID, "factor", map[string]any{"mfa_confirmed_at": at})
 }

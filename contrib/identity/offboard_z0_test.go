@@ -125,7 +125,9 @@ func (o *offboard) hold(t *testing.T) held {
 	}
 	key := s(o.r.mint(t, o.annTok, `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201), "key")
 	for _, kind := range []string{"browser", "mfa", "code"} {
-		o.r.insertToken(t, o.ann, kind, "", "pwd")
+		// not insertToken: its rows are made a second ahead, and a mark floors above every row, so a login right after would be under it
+		o.r.exec(t, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at)
+			VALUES (sha256(gen_random_uuid()::text::bytea), gen_random_uuid(), $2, gen_random_uuid(), $1::uuid, '{}', '{}', now(), '{pwd}', now() + interval '1 day')`, o.ann, kind)
 	}
 	o.r.exec(t, `INSERT INTO identity.otp (id_digest, code_digest, user_id, email, purpose, expires_at)
 		VALUES (sha256(gen_random_uuid()::text::bytea), sha256(gen_random_uuid()::text::bytea), '`+o.ann+`', 'ann@example.com', 'reset', now() + interval '1 hour')`)
@@ -387,8 +389,11 @@ func TestTheCollectionIsIdempotentAndKeepsALaterLogin(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if !o.works(t, fresh) || o.r.count(t, `SELECT count(*) FROM identity.token WHERE actor = '`+o.ann+`' AND revoked_at IS NULL`) == 0 {
-		t.Error("an old event ended the new session")
+	if !o.works(t, fresh) {
+		t.Error("an old event ended the new session: it does not read the notes")
+	}
+	if o.r.count(t, `SELECT count(*) FROM identity.token WHERE actor = '`+o.ann+`' AND revoked_at IS NULL`) == 0 {
+		t.Error("an old event revoked the new session's rows")
 	}
 	if after := rows(); after != before {
 		t.Errorf("a second collection changed the tokens: %d rows, was %d", after, before)
@@ -528,14 +533,16 @@ func TestTheEventsCarryTheAdministrator(t *testing.T) {
 	}
 }
 
-// An administrator's unknown id is a 404, a malformed one too; the actions of core are judged by the rows alone.
+// An administrator's unknown id changes nothing: core wants the ETag of a record first (428 with none to send), and 404 once it has one.
 func TestAnUnknownUserIsA404(t *testing.T) {
 	t.Parallel()
 	o := newOffboard(t)
-	if c := o.act(t, o.bobTok, "00000000-0000-4000-8000-0000000000ff", "disable"); c != 404 {
-		t.Errorf("an unknown user: %d, want 404", c)
+	for _, id := range []string{"00000000-0000-4000-8000-0000000000ff", "not-an-id"} {
+		if c := o.act(t, o.bobTok, id, "disable"); c != 404 && c != 428 {
+			t.Errorf("%s: %d, want 404 or 428", id, c)
+		}
 	}
-	if c := o.act(t, o.bobTok, "not-an-id", "disable"); c != 404 {
-		t.Errorf("a malformed id: %d, want 404", c)
+	if n := o.r.count(t, `SELECT count(*) FROM users WHERE disabled_at IS NOT NULL`); n != 0 {
+		t.Errorf("%d users disabled by an action on an unknown id", n)
 	}
 }
