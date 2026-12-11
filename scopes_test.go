@@ -80,11 +80,12 @@ func wantScope(t *testing.T, what string, code int, h http.Header, body, scope s
 	}
 }
 
-// TestTheScopeNamesComeFromTheSchema: one scope per action endpoint, listable from Go, and "read" cannot be a move.
+// TestTheScopeNamesComeFromTheSchema: one scope per action endpoint and the ones a schema declares, listable from Go, and "read" cannot be a move.
 func TestTheScopeNamesComeFromTheSchema(t *testing.T) {
 	got, err := Scopes([]Interface{Purchase{}, Ledger{}})
 	want := []string{
 		"purchases:read", "purchases:create", "purchases:update", "purchases:delete", "purchases:restore", "purchases:pay", "purchases:ship", "purchases:cancel", "purchases:reopen",
+		"billing:audit", // the one Purchase declares by Scopes(): it follows the names of its resource
 		"ledgers:read", "ledgers:create", "ledgers:update", "ledgers:delete", "ledgers:restore",
 		// core's three decision resources, in every app
 		"decisions:read", "decisions:create", "decisions:update", "decisions:delete", "decisions:restore", "decisions:evaluate",

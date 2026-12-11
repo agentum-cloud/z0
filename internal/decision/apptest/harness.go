@@ -45,8 +45,25 @@ func assemble(schemas []z0.Interface, opts ...z0.Option) (*z0.App, *decision.Jud
 
 // assembleAround is assemble with around (nil for none) wrapped around the rule the judge gives each resource ([decision.Judge.Around]).
 func assembleAround(around func(string, model.Rule) model.Rule, schemas []z0.Interface, opts ...z0.Option) (*z0.App, *decision.Judge, error) {
+	return assembleOwned("", around, schemas, opts...)
+}
+
+// assembleOwned is assembleAround with Z0_OWNER set to owners (when not empty) while z0.New reads it. Owners come from the process env alone,
+// and a parallel test cannot t.Setenv: the lock that builds one app at a time also gives each its own value, and the value is put back.
+func assembleOwned(owners string, around func(string, model.Rule) model.Rule, schemas []z0.Interface, opts ...z0.Option) (*z0.App, *decision.Judge, error) {
 	assembling.Lock() // decision.Assembled is one hook of the package: worlds of parallel tests are built one at a time
 	defer assembling.Unlock()
+	if owners != "" {
+		old, had := os.LookupEnv("Z0_OWNER")
+		_ = os.Setenv("Z0_OWNER", owners) //testhygiene:ok owners come from the env alone; the lock above serialises every reader of it in this package
+		defer func() {
+			if had {
+				_ = os.Setenv("Z0_OWNER", old) //testhygiene:ok restores the value read above
+			} else {
+				_ = os.Unsetenv("Z0_OWNER") //testhygiene:ok restores the value read above
+			}
+		}()
+	}
 	var j *decision.Judge
 	decision.Assembled = func(built *decision.Judge) { j, built.Around = built, around }
 	defer func() { decision.Assembled = nil }()
@@ -414,7 +431,7 @@ func (w *World) Spy(res string, wrap func(next model.Rule) model.Rule) {
 func serve(t *testing.T, schemas []z0.Interface, opts ...z0.Option) *World {
 	t.Helper()
 	w := &World{T: t, spies: &Spies{}}
-	app, _, err := assembleAround(w.spies.Around, schemas, opts...)
+	app, _, err := assembleOwned(worldOwner, w.spies.Around, schemas, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -262,8 +262,10 @@ func TestAModuleNameIsRefusedWhenItWouldBeAmbiguous(t *testing.T) {
 // row and no runner.
 func TestAHandlerWithNoFuncHasNoOutbox(t *testing.T) {
 	m, opt := WithHandler(Handler{Name: "app_mod", Needs: []Need{{"mod_rowed", OpCreate}}})
-	if c := newConfig([]Option{opt}); len(c.handlers) != 0 || len(c.marks) != 1 {
-		t.Errorf("config has %d handlers and %d marks, want 0 and 1", len(c.handlers), len(c.marks))
+	// core's own handler (z0_flow) is always registered: the Func-less one adds a mark and no handler to it
+	base, c := newConfig(nil), newConfig([]Option{opt})
+	if len(c.handlers) != len(base.handlers) || len(c.marks) != len(base.marks)+1 {
+		t.Errorf("config has %d handlers and %d marks, want %d and %d", len(c.handlers), len(c.marks), len(base.handlers), len(base.marks)+1)
 	}
 	a, pool := modApp(t, opt)
 	if err := Do(a.Context(t.Context()), AsHandler(m), create("mod_rowed", map[string]any{})); err != nil {
