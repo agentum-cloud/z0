@@ -305,9 +305,12 @@ func (p *Plan) Gather(req model.Request, cr Credential) (as, ds []match, changed
 			}
 			v, constantly := model.ConstOf(m.f)
 			m.always = constantly && (v == model.TriTrue || v == model.TriUnknown && r.then.Effect == deny)
-			// never TRUE for this request: a constant that is not always, or an allow row that holds a NULL the request leaves (the binder
-			// does not fold an all[] that holds a NULL)
-			if constantly && !m.always || !constantly && r.then.Effect == allow && !model.CanHold(m.f) {
+			// never TRUE for this request: a constant that is not always, or an allow row with a NULL or FALSE atom of the request alone
+			// (the binder does not fold an all[] that holds a NULL). A NULL of another fact the request leaves stays: the row cannot be judged
+			// (undetermined). So does a NULL of the record in hand, as evaluate has always judged it: a plan on a record keeps every row that
+			// is not FALSE and says "cannot be judged" of it, where the judge's plan of a scope drops a constant NULL (18.12, no answer changes).
+			unjudged := p.rec != nil && (!constantly || v == model.TriUnknown)
+			if !m.always && !unjudged && (constantly || r.then.Effect == allow && !p.certain(fa, r.when)) {
 				continue
 			}
 		}

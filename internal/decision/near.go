@@ -73,8 +73,8 @@ func (p *Plan) nearest(req model.Request, cr Credential, changed []string, holds
 }
 
 // certain says an allow row may match the request, knowing only the atoms the request alone decides ([Plan.known]); any other atom counts as
-// holding, so it names no value the caller may not see.
-// ponytail (18.12 question to the lead): the name list in known stays for nearest only; compile.go uses model.CanHold on the bound condition.
+// holding, so it names no value the caller may not see. [Plan.Gather] drops a row by it too: a row on a NULL of another fact the request
+// leaves (amr, scopes, auth_age, $old, $new) is kept and cannot be judged, as every evaluator has always answered (18.12 ruling 2).
 func (p *Plan) certain(f Facts, n *condition.Node) bool {
 	switch {
 	case n == nil:

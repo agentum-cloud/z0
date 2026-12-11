@@ -132,22 +132,6 @@ func ConstOf(c Cond) (Tri, bool) {
 	return TriUnknown, false
 }
 
-// CanHold says c may be TRUE on some record: a NULL never is, an All needs every part to be able to, an Any one, an Unless its allow side, and
-// any other atom may. It reads the shape alone, so a row whose bound condition cannot hold is left out of a plan before any record is read.
-func CanHold(c Cond) bool {
-	switch c.op {
-	case Null:
-		return false
-	case All:
-		return !slices.ContainsFunc(c.subs, func(s Cond) bool { return !CanHold(s) })
-	case Any:
-		return slices.ContainsFunc(c.subs, CanHold)
-	case Unless:
-		return len(c.subs) == 0 || CanHold(c.subs[0])
-	}
-	return true
-}
-
 // Fold is the All or the Any (op) of cs with its constants simplified as Kleene's logic does: the same value on every record.
 func Fold(op Cmp, cs ...Cond) Cond {
 	unit, zero := TriTrue, TriFalse
