@@ -67,15 +67,19 @@ var userOnly = append([]z0.Need{{Resource: "user", Op: z0.OpCreate}}, userConfir
 
 // cutS is the SQL scalar of the instant at or before which a login row (a token, a browser session, a pending step, an open code) of the user whose
 // uuid is the expression id is dead: the later of the two marks. A row is live only when its instant is strictly above it. No mark is -infinity.
-func cutS(id string) string {
-	return `coalesce((SELECT greatest(cu.sessions_valid_after, cu.factors_reset_at) FROM users cu WHERE cu.id = ` + id + `), '-infinity')`
-}
+func cutS(id string) string { return cutSHead + id + cutTail }
+
+// cutSHead, cutKHead and cutTail are the text of cutS and cutK, constants so a statement built of them stays a constant (z0vet's txonly
+// reads a pool's SELECT only when its text is known).
+const (
+	cutSHead = `coalesce((SELECT greatest(cu.sessions_valid_after, cu.factors_reset_at) FROM users cu WHERE cu.id = `
+	cutKHead = `coalesce((SELECT greatest(cu.credentials_changed_at, cu.factors_reset_at) FROM users cu WHERE cu.id = `
+	cutTail  = `), '-infinity')`
+)
 
 // cutK is cutS for a key and a grant: the later of the last credential change and the last factor reset. A disable or end_sessions is not in it:
 // a key and a grant are refused while the user is disabled (every use reads disabled_at) and work again after an enable.
-func cutK(id string) string {
-	return `coalesce((SELECT greatest(cu.credentials_changed_at, cu.factors_reset_at) FROM users cu WHERE cu.id = ` + id + `), '-infinity')`
-}
+func cutK(id string) string { return cutKHead + id + cutTail }
 
 // cutF is cutS for a second factor: its last reset only.
 func cutF(id string) string {
