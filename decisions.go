@@ -87,10 +87,12 @@ func plugLoginMethods(names ...string) Option {
 }
 
 // WithSeed gives first permission tables (Experimental), put in force beside core's by the declaration of the owners (Z0_OWNER):
-// data is a JSON array of {"name", "resource", "table"}, each table checked against the app's resources. A table that does
-// not check stops the start. It may be given more than once, by the app and by each module that keeps a resource of its own (identity
+// data is a JSON array of {"name", "resource", "table"}, each table checked against the app's resources, and of {"name", "definition"}, a flow:
+// made once at the first install, its definition saved as a version after the tables, and put in force when every resource it calls has a
+// table of that start, else left a draft. A table may name a seed flow by {"flow": name}. A table that does not check stops the start. It may be given more than once, by the app and by each module that keeps a resource of its own (identity
 // seeds its `session`): the entries are taken in the order given. A resource or a name given twice is refused (exit 2) with both
-// entries named. A seed is a first table only: a table in force is changed later as a new version.
+// entries named. A seed is a first table only: a table in force is never replaced by a later seed. A later start whose seed has changed saves
+// the new table or flow definition as a draft of the same decision or flow, once, for the owners to activate or discard (docs/policy.md).
 func WithSeed(data []byte) Option {
 	return func(c *config) {
 		if len(data) > 0 {
@@ -169,6 +171,42 @@ func declare(ctx context.Context, a *App, c config, owners []string, stderr io.W
 	return inserted, closed, err
 }
 
+// seedFlow is the check of a seed flow's definition by the version Hook of the flows (check, asked with nothing saved): the form its version
+// would hold, and the resources the stored definition calls: the operation of each step, of its compensate, of an each and of the steps of its
+// body. The start puts a seed flow in force only when each has a table of the same start (18.60), and offers a later seed as a draft when no
+// version holds its stored form.
+func seedFlow(check func(context.Context, model.Request, map[string]any, map[string]any) (map[string]any, error), ops fl.Ops) func(context.Context, model.Request, any) (any, []string, error) {
+	return func(ctx context.Context, req model.Request, def any) (any, []string, error) {
+		set, err := check(ctx, req, nil, map[string]any{"definition": def})
+		if err != nil {
+			return nil, nil, err
+		}
+		stored := set["definition"]
+		steps, err := fl.StepsOf(stored)
+		var out []string
+		var walk func([]fl.Step)
+		walk = func(ss []fl.Step) {
+			for _, s := range ss {
+				ids := []string{s.Operation}
+				if s.Undo != nil {
+					ids = append(ids, s.Undo.Operation)
+				}
+				if s.Each != nil {
+					ids = append(ids, s.Each.Operation)
+					walk(s.Each.Body)
+				}
+				for _, id := range ids {
+					if _, r, ok := ops.Find(id); ok {
+						out = append(out, r.Name)
+					}
+				}
+			}
+		}
+		walk(steps)
+		return stored, out, err
+	}
+}
+
 // judged is rs with core's judge: the hooks of the two decision resources and the evaluate row of decision, and the judge as the one rule of every resource: with no table in
 // force a resource is closed.
 func (c *config) judged(rs []model.Resource) []model.Resource {
@@ -179,7 +217,8 @@ func (c *config) judged(rs []model.Resource) []model.Resource {
 		return allowedAs(ctx, req, principal(model.ActorFrom(ctx))) // the actor of the context: its Via is part of who asks, a row on $actor.via reads it
 	}
 	o := c.decisions
-	o.Needs = c.needsAt     // an activation that would fail a handler's Need is refused, as the start is
+	o.Needs = c.needsAt // an activation that would fail a handler's Need is refused, as the start is
+	o.SeedFlow = seedFlow(fl.Spec(rs, allowed).Check, fl.NewOps(rs))
 	o.Handlers = []string{} // the catalogue's names of $request.handler: every registered mark, z0_flow among them; never nil (nil checks none)
 	for _, m := range c.marks {
 		o.Handlers = append(o.Handlers, m.Name)
