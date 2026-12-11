@@ -58,6 +58,32 @@ func mask(tx model.Tx, r model.Resource, recs []model.Record, shown map[string]m
 	return nil
 }
 
+// hiddenNames is the fields of shown whose condition fails on rec, sorted: the ones mask drops from it, whether rec holds them or not. An
+// audit trigger leaves their values out of the row it writes (Tx.Announce). A mask of no field costs nothing.
+func hiddenNames(tx model.Tx, r model.Resource, rec model.Record, shown map[string]model.Cond) ([]string, error) {
+	var out []string
+	held := map[string]bool{} // conditions that are the same filters are judged once
+	for name, c := range shown {
+		w := shownWhere(r, c)
+		key, err := model.FilterDigest(w)
+		if err != nil {
+			return nil, err
+		}
+		in, done := held[key]
+		if !done {
+			if in, err = model.Matches(tx, w, rec); err != nil {
+				return nil, err
+			}
+			held[key] = in
+		}
+		if !in {
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
 // maskOf is shown as the filters of each field (Query.Mask), nil for none: what a store weighs a page with.
 func maskOf(r model.Resource, shown map[string]model.Cond) map[string][]model.Where {
 	if len(shown) == 0 {

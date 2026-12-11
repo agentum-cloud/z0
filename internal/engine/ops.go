@@ -196,17 +196,22 @@ func commit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old
 			return nil, err
 		}
 	}
+	move := derived(ctx, r, old, rec)
+	hidden, err := hiddenNames(tx, r, rec, shown)
+	if err != nil {
+		return nil, err
+	}
+	id, _ := rec["id"].(string)
+	tx.Announce(r.Name, id, op, move, hidden) // goes with the write below, commitAbsent's too: one statement for the audit trigger
 	if a, _ := ctx.Value(absentKey{}).(*absentRun); a != nil && !a.used && op == model.OpCreate {
 		return nil, commitAbsent(ctx, tx, r, rec, by, a)
 	}
-	var err error
 	if op == model.OpCreate {
 		err = tx.Insert(r.Name, rec)
 	} else {
 		err = update(tx, r.Name, rec)
 	}
 	if err == nil {
-		id, _ := rec["id"].(string)
 		err = bumpParents(tx, r.Peers, r, old, rec, w, by, map[[2]string]bool{{r.Name, id}: true})
 	}
 	if err != nil {
@@ -216,13 +221,12 @@ func commit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old
 	if err != nil {
 		return nil, err
 	}
-	if err := Emit(ctx, tx, r, op, derived(ctx, r, old, rec), old, rec, by); err != nil {
+	if err := Emit(ctx, tx, r, op, move, old, rec, by); err != nil {
 		return out, err
 	}
 	if ran, err := runQueue(ctx, tx, r, op, old, rec); err != nil {
 		return nil, err
 	} else if ran { // an inner write of a Part child bumps this record: the answer is what a GET right after returns
-		id, _ := rec["id"].(string)
 		if cur, ok, err := tx.Get(r.Name, id); err != nil || !ok {
 			return nil, errors.Join(err, model.ErrNotFound)
 		} else {

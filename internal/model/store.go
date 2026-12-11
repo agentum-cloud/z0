@@ -152,6 +152,11 @@ type Tx interface {
 	// GetForShare reads the record as Get does and keeps it from being changed until the transaction ends (SELECT ... FOR SHARE): a
 	// write that reads a row it must find as it read it, inside SERIALIZABLE, takes the row lock instead of a lock of its own.
 	GetForShare(resource, id string) (rec Record, ok bool, err error)
+	// Announce says what the next write of the transaction is, for an audit trigger of the user: the resource, the record id, the op, the
+	// name of the move ("" for none) and the fields the mask hides on that record. The PostgreSQL Store sends it as the setting z0.write
+	// (local to the transaction) in the same round trip as the next Insert, InsertIfAbsent or Update, and only when it changed since the last
+	// one sent. It does nothing in a read-only transaction.
+	Announce(resource, id string, op Op, action string, hidden []string)
 
 	// LoadKey returns the answer kept for an Idempotency-Key, if it was kept at
 	// or after since.
