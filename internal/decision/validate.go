@@ -131,6 +131,17 @@ func checkReads(f *faults, cat App, raw []byte, tp string) (warns []Warning) {
 	return warns
 }
 
+// listInputs names the inputs a List binds (RT89 Q1): a values or a path that names no record judged.
+func listInputs(raw []byte) map[string]bool {
+	inputs, _ := ParseInputs(raw) // a fault is reported by checkTable
+	correlated, lists := map[string]bool{}, map[string]bool{}
+	for _, in := range inputs {
+		correlated[in.Name] = reads(in.Value, correlated)
+		lists[in.Name] = !correlated[in.Name] && (in.Value.Kind == condition.Values || in.Value.Kind == condition.Path)
+	}
+	return lists
+}
+
 // FaultNullUnguarded is a comparison of a field that can be empty that nothing beside it decides for NULL. It is never refused (a NULL
 // never lifts a deny row: a row that cannot be computed refuses), but the access it loses goes without notice, so the save warns.
 const FaultNullUnguarded = "null_unguarded"
@@ -217,8 +228,11 @@ const (
 // checkRows is what an atom scan of each row says, with no analysis of its conjunctions: person_not_direct, an allow row on a high-impact
 // action whose when names kind person and no $request.token (a delegation or a run of that person passes it too); handler_alone, an allow
 // row that names $request.handler and no $request.action (every Hook of the resources the handler writes runs with it); handler_unknown, a
-// $request.handler value of any row that no handler of the app registers (with cat.Handlers nil, a catalogue built for a test, none).
+// $request.handler value of any row that no handler of the app registers (with cat.Handlers nil, a catalogue built for a test, none); and
+// unindexed_read, an allow row of a get or a list that tests `F in` a list input (listInputs) where F leads no index: a List binds the
+// members, PostgreSQL answers each branch of an OR of such rows by its own index, so that branch reads the table (RT89 Q1).
 func checkRows(cat App, res model.Resource, t Table) (warns []Warning) {
+	lists := listInputs(t.Inputs)
 	for j, r := range t.Rows {
 		c, err := condition.ParseNode(r.When)
 		if r.When == nil || err != nil {
@@ -226,8 +240,12 @@ func checkRows(cat App, res model.Resource, t Table) (warns []Warning) {
 		}
 		ptr := fmt.Sprintf("/rows/%d/when", j)
 		var person, token, handler, action bool
-		var acts []string
+		var acts, cols []string
 		c.Atoms(func(a *condition.Node) {
+			if a.Op == model.In && len(a.Vals) == 1 && a.Vals[0].Kind == condition.Ref && a.Vals[0].Slot == condition.InputSlot &&
+				lists[a.Vals[0].Field] && !strings.HasPrefix(a.Field, "$") && !res.Indexed(a.Field) {
+				cols = append(cols, a.Field)
+			}
 			var lits []string
 			for _, v := range a.Vals {
 				if v.Kind == condition.Literal && v.Str {
@@ -256,6 +274,12 @@ func checkRows(cat App, res model.Resource, t Table) (warns []Warning) {
 		}
 		if !action {
 			acts = actions(res)
+		}
+		if slices.Contains(acts, "get") || slices.Contains(acts, "list") {
+			for _, col := range cols {
+				warns = append(warns, Warning{FaultUnindexedRead, ptr, fmt.Sprintf("the row tests %s in a list that names no record judged, and %s leads no "+
+					"index, so that branch of a list reads the table: declare one, z0.Fields(%q) in Indexes() of %s", col, col, col, t.Resource)})
+			}
 		}
 		if person && !token && slices.ContainsFunc(acts, func(a string) bool { return highImpact(res, a) }) {
 			warns = append(warns, Warning{WarnPersonNotDirect, ptr, "the row allows a high-impact action to kind person with no $request.token: " +

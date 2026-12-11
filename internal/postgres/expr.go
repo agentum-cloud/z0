@@ -36,7 +36,16 @@ func (t *pgTx) Aggregate(resource string, g model.Agg, field string, filters []m
 }
 
 // Members asks the database for the list a filter inlines. e names no record judged: the caller has bound it.
-func (t *pgTx) Members(e *model.Expr) ([]any, bool, error) {
+func (t *pgTx) Members(e *model.Expr) ([]any, bool, error) { return t.membersUpTo(e, 0) }
+
+// bounded is the Tx a List asks the lists it binds: at most MaxIn+1 members come back, enough to tell a list past MaxIn, so a very large
+// set is never moved to Go.
+type bounded struct{ *pgTx }
+
+func (t bounded) Members(e *model.Expr) ([]any, bool, error) { return t.membersUpTo(e, model.MaxIn+1) }
+
+// membersUpTo is Members with a LIMIT inside the ARRAY when limit is above 0.
+func (t *pgTx) membersUpTo(e *model.Expr, limit int) ([]any, bool, error) {
 	var args []any
 	l := hoisting(t.s.depth(t.ctx), []model.Where{{Value: e}})
 	q, ok, err := t.s.members(e, nil, params(&args), l)
@@ -45,6 +54,9 @@ func (t *pgTx) Members(e *model.Expr) ([]any, bool, error) {
 	}
 	if err := tooMany(args); err != nil {
 		return nil, false, err
+	}
+	if limit > 0 {
+		q += " LIMIT " + strconv.Itoa(limit)
 	}
 	var out any // NULL: the list cannot be computed, which the empty array is not
 	if err := t.q.QueryRow(t.ctx, l.with()+"SELECT CASE WHEN "+ok+" THEN ARRAY("+q+") END"+l.from(), args...).Scan(&out); err != nil || out == nil {
@@ -105,6 +117,19 @@ func (s *Store) exprCond(t *table, alias string, root *table, f model.Where, arg
 			return map[bool]string{false: "FALSE", true: "TRUE"}[neg], nil
 		}
 	}
+	lits, computed, bound, err := n.bind(list)
+	if err != nil {
+		return "", err
+	}
+	if c := map[bool]string{false: "FALSE", true: "TRUE"}[neg]; bound && (f.Left != nil || t.cols[f.Field]) && (!computed || len(lits) == 0) {
+		if !computed { // no parameter of the left is taken, so none is left unused
+			c = "NULL"
+		}
+		return c, nil
+	}
+	if bound { // the members are the values of an IN, written below as the literals of any In
+		vals, list = lits, nil
+	}
 	var left string
 	ok := "TRUE"
 	switch {
@@ -160,6 +185,25 @@ func (s *Store) exprCond(t *table, alias string, root *table, f model.Where, arg
 		return left + " " + sql + " (" + strings.Join(rhs, ", ") + ")", nil
 	}
 	return left + " " + sql + " " + rhs[0], nil
+}
+
+// bind asks the uncorrelated list e once for the statement (n.tx): its members, whether it can be computed, and bound, that exprCond writes
+// the comparison over the values, the three values of the subquery's CASE (Cond3 SQ): NULL when it cannot be computed, FALSE (TRUE for a
+// not in) over none, else left IN ($1, ...). The planner sees the values of an IN, so it answers each branch of an OR by its own index
+// (BitmapOr); it has no estimate for a subquery. Not bound (the subquery stays): not a List, e not a list, a list inside a record tested
+// or correlated with the record judged, or past MaxIn members.
+func (n *laterals) bind(e *model.Expr) (lits []any, computed, bound bool, err error) {
+	if !e.IsList() || n.tx == nil || n.row != nil || e.Correlated() {
+		return nil, false, false, nil
+	}
+	ms, computed, err := n.tx.Members(e)
+	if err != nil || len(ms) > model.MaxIn {
+		return nil, false, false, err
+	}
+	for _, m := range ms {
+		lits = append(lits, &model.Expr{Op: model.ExprLit, Type: e.Type, Value: m})
+	}
+	return lits, computed, true, nil
 }
 
 // expr is e as SQL: v its value, one operand that a cast or an operator may follow, and ok the condition that it can be computed. root is
@@ -293,7 +337,8 @@ func (s *Store) call(e *model.Expr, root *table, arg func(any) string, n *latera
 type laterals struct {
 	k     int // K, the most steps a path walks
 	n     int
-	row   *rowOf // the record the where being written tests (ExprRow), nil outside one
+	row   *rowOf   // the record the where being written tests (ExprRow), nil outside one
+	tx    model.Tx // what a List asks its uncorrelated lists of, once each (model.AskOnce); nil: they stay subqueries
 	hoist map[string]bool
 	names map[string]string
 	once  map[string]bool

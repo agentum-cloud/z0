@@ -66,9 +66,10 @@ func TestAListOfValuesNamingNoRecordIsAnINSubquery(t *testing.T) {
 	}
 }
 
-// A read that names no record judged is computed once for the statement and an `in` of it is hashed, whatever it holds or however often it
-// is read: a list read twice, a path from a literal (down or up), a list whose where reads such a path. No read of it is a lateral, which
-// PostgreSQL would run again for each record (15.B S2, F1). The answers are the walks'.
+// A list that names no record judged is asked once by a List and its members are bound as the values of the `in` (RT89 Q1), whatever it holds or
+// however often it is read: a list read twice, a path from a literal (down or up), a list whose where reads such a path. No read of it is a
+// lateral, which PostgreSQL would run again for each record (15.B S2, F1). The answers are the walks'. (Past MaxIn members the subquery stays
+// and is hashed once: TestAListOfValuesNamingNoRecordIsAnINSubquery.)
 func TestAReadNamingNoRecordIsComputedOncePerStatement(t *testing.T) {
 	folder := model.Resource{Name: "folder", Plural: "folders", Fields: []model.Field{{Name: "parent", Type: model.Ref, Target: "folder", Optional: true}}}
 	folder.Peers = map[string]model.Resource{"folder": folder}
@@ -136,9 +137,9 @@ func TestAReadNamingNoRecordIsComputedOncePerStatement(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v\n%s", c.name, err, sql)
 		}
-		// a read's lateral is `OFFSET 0) AS "in N"`; the walk's own LATERAL is one per round, inside the read
-		if strings.Contains(sql, `OFFSET 0) AS "in `) || !strings.Contains(plan, "hashed SubPlan") {
-			t.Errorf("%s: not one hashed read for the statement:\n%s\n%s", c.name, sql, plan)
+		// a List asks each such read once and binds its members (RT89 Q1): the statement holds no subquery, no CTE, no lateral
+		if strings.Contains(sql, "(SELECT") || strings.Contains(sql, "WITH ") || strings.Contains(sql, "LATERAL") || !strings.Contains(sql, " IN ($") {
+			t.Errorf("%s: the read is not bound as values:\n%s\n%s", c.name, sql, plan)
 		}
 		slices.Sort(got)
 		if want := slices.Sorted(slices.Values(c.want)); !slices.Equal(got, want) {
@@ -176,15 +177,20 @@ func TestAPathIsOneWalkInTheStatement(t *testing.T) {
 		if n := strings.Count(sql, "WITH RECURSIVE"); n != 1 {
 			t.Errorf("the members of a path: %d walks, want 1:\n%s", n, sql)
 		}
-		for name, seed := range map[string]*model.Expr{"literal seed": lit, "seed of the record judged": outer} {
+		// a literal seed names no record: the List asked its walk once on its own and bound the members, so its statement has none (RT89 Q1)
+		for name, c := range map[string]struct {
+			seed  *model.Expr
+			walks int
+		}{"literal seed": {lit, 0}, "seed of the record judged": {outer, 1}} {
+			seed := c.seed
 			for _, cmp := range []model.Cmp{model.In, model.NotIn} {
 				sql, _, err := s.ListSQLForTest(t.Context(), tx, "folder", model.Query{SortField: "created_at", SortType: model.Time, Limit: 100,
 					Filters: []model.Where{{Field: "id", Cmp: cmp, Value: up(seed)}}})
 				if err != nil {
 					return err
 				}
-				if n := strings.Count(sql, "WITH RECURSIVE"); n != 1 {
-					t.Errorf("%s, %v: a list filtered by a path has %d walks, want 1:\n%s", name, cmp, n, sql)
+				if n := strings.Count(sql, "WITH RECURSIVE"); n != c.walks {
+					t.Errorf("%s, %v: a list filtered by a path has %d walks, want %d:\n%s", name, cmp, n, c.walks, sql)
 				}
 			}
 		}

@@ -140,6 +140,9 @@ func (Doc) Edges() []z0.Edge {
 	return []z0.Edge{z0.To("org", Org{}).Immutable(), z0.To("department", Department{})}
 }
 
+// Indexes: the row of a manager reads created_by in the docs of the reports, and each branch of a scoped list needs the index that answers it.
+func (Doc) Indexes() []z0.Index { return []z0.Index{z0.Fields("created_by")} }
+
 // Note is what a flow writes about a doc (row 17 of the isolation matrix): an org edge and a title, nothing else.
 type Note struct{ z0.Schema }
 

@@ -5,6 +5,7 @@ package postgres
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
@@ -53,6 +54,26 @@ func (s *Store) ReadSQLForTest(ctx context.Context, tx pgx.Tx, e *model.Expr) (s
 		_, _, err = t.Members(e)
 	}
 	return r.sql, err
+}
+
+// BoundedMembersForTest is Members as a List asks it of the lists it binds: at most MaxIn+1 members.
+func (s *Store) BoundedMembersForTest(ctx context.Context, tx pgx.Tx, e *model.Expr) ([]any, bool, error) {
+	return bounded{&pgTx{ctx: ctx, s: s, q: tx}}.Members(e)
+}
+
+// ExplainReadForTest is PostgreSQL's plan of the statement Members runs for the list e (a list that names no record is asked on its own
+// and bound by a List, so its walk is not in the list's plan).
+func (s *Store) ExplainReadForTest(ctx context.Context, tx pgx.Tx, e *model.Expr) (string, error) {
+	r := &recorder{db: tx}
+	if _, _, err := (&pgTx{ctx: ctx, s: s, q: r}).Members(e); err != nil {
+		return "", err
+	}
+	rows, err := tx.Query(ctx, "EXPLAIN "+r.sql, r.args...)
+	if err != nil {
+		return "", err
+	}
+	lines, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	return strings.Join(lines, "\n"), err
 }
 
 type recorder struct {

@@ -12,7 +12,7 @@ PostgreSQL of `Z0_TEST_PG`.
 | `scenario_test.go` | the scenario over HTTP: sign-up, first seat, invite, tree, head and manager reads, keep-one-admin, an agent key; a mutation per row group |
 | `isolation_test.go` | rows 1 to 15 and 18 to 21 of the matrix (two orgs, A and B, and a person P in both): each row is a control (B reads its own) and an assertion (B cannot tell A's record from a ghost id, and B's view is byte-identical after A churns); 30 mutations (rows removed, org conditions widened, rows opened) each want their rows to fail |
 | `channels_test.go` | row 14 (MCP `open` and `run` with a key whose audience is `<resource>/mcp`), row 16 (an outbox handler on the invite; its mutation is a handler that writes into B), row 17 (a flow `doc.create` -> note; its mutations are a flow naming A's org, and the same flow with its rows no longer bound to the starter), F6 by flow |
-| `measure_test.go` | B lists its docs beside 10,000 docs of A, with `EXPLAIN ANALYZE` |
+| `measure_test.go` | B lists its docs beside 10,000 docs of A: the buffers of docs one list reads are the same, within an index descent (the work bound of RT89 Q1) |
 
 ## Measure (2026-12-11, z0 `feat/scenario-saas`)
 
@@ -23,12 +23,11 @@ PostgreSQL of `Z0_TEST_PG`.
 | tests | 1,812 lines: `scenario` 414, `isolation` 665, `channels` 401, `measure` 116, `saas_test` 216 |
 | save warnings | none on the tables; at every start three role warnings: `statement_timeout`, `idle_in_transaction_session_timeout`, `lock_timeout` are 0 on the role (`ALTER ROLE ... SET ... = '30s'`) |
 | B lists `/docs`, median of 31, three times | 7.3, 7.7, 8.1 ms before and 14.7, 14.9, 15.1 ms after 10,000 docs of A were added (an HTTP round trip in process) |
-| The app's own statement of B's list (`SAAS_AUTOEXPLAIN=1`: auto_explain in the server log) | before: `Seq Scan on docs`, 8 rows, 22 buffers, 0.1 ms. After: `Index Scan using docs_created_at_id_idx` with the whole scope as a `Filter`, `Rows Removed by Filter: 10004`, 10,060 buffers, 3.6 ms. |
+| Buffers of docs that one list of B reads (the table's statistics) | 9 alone, 13 beside 10,000 docs of A; before RT89 Q1 (the lists were subqueries, so the newest-first index was walked with the scope as a `Filter`) 22 and 10,060 |
 
-The growth is one statement, the list itself: its scope is an OR of four `CASE WHEN ok THEN col IN (SELECT unnest(...)) END`, which no index can
-answer, so PostgreSQL walks the table in sort order and filters until it has a page; B has fewer rows than a page, so it walks all of it, A's
-rows included. B's list time grows with A's data: a timing channel (core, `internal/postgres/expr.go` exprCond; `HANDOFF-saas-5.md` in the
-hub). The by-hand `EXPLAIN` that used `org_id` alone was not the app's statement and is not the plan.
+A List binds the members of the scope's lists, so PostgreSQL answers each branch of the OR by its own index (`org_id`, `department_id`, and
+`created_by` for the manager row: `Doc.Indexes()`). z0 claims a work bound, not a closed timing channel: the time still depends on the
+planner's statistics and the shared buffers.
 
 ## Verdict per row
 
