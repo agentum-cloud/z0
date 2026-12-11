@@ -81,7 +81,7 @@ type Judge struct {
 	core      func(ctx context.Context, req model.Request) error               // whether core's rules allow req as the actor of ctx: only the root knows
 	needs     func(ctx context.Context, resource string) error                 // Options.Needs
 	flowCalls func(context.Context, model.Request, any) (any, []string, error) // Options.SeedFlow
-	seed      [][]byte
+	seed      []seedTable                                                      // the entries of Options.Seed, in the order given
 	mu        sync.Mutex
 	seen      map[string]compiledTable // by resource
 }
@@ -90,7 +90,7 @@ type Judge struct {
 func New(rs []model.Resource, allowed func(ctx context.Context, req model.Request) error, o Options) *Judge {
 	cat := AppOf(rs)
 	cat.LoginMethods, cat.Handlers = o.LoginMethods, o.Handlers
-	return &Judge{cat: cat, core: allowed, needs: o.Needs, flowCalls: o.SeedFlow, seed: o.Seed}
+	return &Judge{cat: cat, core: allowed, needs: o.Needs, flowCalls: o.SeedFlow, seed: seedOf(o.Seed)}
 }
 
 // Assembled, when not nil, is given the judge of every app the root assembles: how a test package above the root reaches the resources
