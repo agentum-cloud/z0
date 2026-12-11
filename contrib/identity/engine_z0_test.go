@@ -17,7 +17,7 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0"
-	"github.com/agentum-cloud/z0/contrib/identity"
+	"github.com/agentum-cloud/z0/contrib/mail"
 )
 
 // keyRules is the rule source of these tests: a WithRules source that rules the keys by the rows an app could write (a person's
@@ -87,7 +87,7 @@ func (k *keyRules) seed(t *testing.T, r **tokRig, extra ...string) []z0.Option {
 var noRules = seedOf(tableOf("api_key", "", moduleEndsKeys), tableOf("user", "", moduleWritesUser))
 
 // keyRig is newAppRig on the tables of k; the rig counts the creates of a key asked of the rows (k.asked) and runs k.onJudge at the next one.
-func keyRig(t *testing.T, k *keyRules, send identity.Sender, appOpts ...z0.Option) *tokRig {
+func keyRig(t *testing.T, k *keyRules, send mail.Transport, appOpts ...z0.Option) *tokRig {
 	t.Helper()
 	var r *tokRig
 	r = newAppRig(t, nil, send, append(k.seed(t, &r, noteTable), appOpts...))

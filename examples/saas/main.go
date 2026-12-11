@@ -21,6 +21,7 @@ import (
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/audit"
 	"github.com/agentum-cloud/z0/contrib/identity"
+	"github.com/agentum-cloud/z0/contrib/mail"
 	"github.com/agentum-cloud/z0/examples/saas/z0/schema"
 )
 
@@ -38,7 +39,8 @@ func schemas() []z0.Interface {
 
 func main() {
 	_, auditPlugin := audit.New()
-	opts := []z0.Option{auditPlugin, z0.WithSeed(seed), inviteMail(mailInvite)}
+	_, mailPlugin := mail.New(sender)
+	opts := []z0.Option{auditPlugin, mailPlugin, z0.WithSeed(seed), inviteMail(mailInvite)}
 	if len(os.Args) > 1 && (os.Args[1] == "migrate" || os.Args[1] == "ddl") {
 		z0.Run(schemas(), opts...) // they read the declarations only, and identity.New needs the tables they are about to make
 		return
@@ -52,7 +54,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	id, err := identity.New(ctx, pool, identity.Config{Prefix: "/auth", Resource: resource, SignupOpen: true, Sender: sender})
+	id, err := identity.New(ctx, pool, identity.Config{Prefix: "/auth", Resource: resource, SignupOpen: true})
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -96,9 +98,9 @@ func mailInvite(_ context.Context, to, member string) error {
 	return err
 }
 
-// sender prints the code to the terminal of the app: a trial. A real app sends mail (examples/identity has an SMTP sender); a code is a
-// password for ten minutes, so never print with a real deployment.
-func sender(_ context.Context, m identity.Message) error {
+// sender is the Transport of the mail plugin: it prints the code to the terminal of the app, a trial. A real app sends mail (examples/identity
+// has an SMTP Transport); a code is a password for ten minutes, so never print with a real deployment.
+func sender(_ context.Context, m mail.Message) error {
 	_, err := fmt.Printf("mail to=%s purpose=%s code=%s\n", m.To, m.Purpose, m.Code)
 	return err
 }

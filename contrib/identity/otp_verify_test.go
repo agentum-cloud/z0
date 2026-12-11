@@ -44,13 +44,15 @@ func wrongCode(code string) string {
 const invalidCodeBody = `"code":"invalid_code"`
 
 func mailedModule(t *testing.T, edit func(*Config)) (*Module, *box) {
+	return mailedOn(t, newDB(t, nil), edit)
+}
+
+// mailedOn is newModule on pool whose mail goes to a box: the ONE place an internal test wires one, as the double of the mail plugin (the
+// real path, the plugin's resource and Transport, is tested by the app rigs of the *_z0_test.go files).
+func mailedOn(t *testing.T, pool *pgxpool.Pool, edit func(*Config)) (*Module, *box) {
 	b := newBox()
-	m := newModule(t, newDB(t, nil), func(c *Config) {
-		c.Sender = b.send
-		if edit != nil {
-			edit(c)
-		}
-	})
+	m := newModule(t, pool, edit)
+	m.enqueue = func(ctx context.Context, msg Message) { _ = b.send(ctx, msg) }
 	return m, b
 }
 
@@ -270,8 +272,7 @@ func TestVerifyEffects(t *testing.T) {
 func TestVerifyRefusalDoesNotTellWhoIsKnown(t *testing.T) {
 	// Not parallel (as every test that records the statements): under load the outbox runner's claim falls into the recording.
 	rec := &recorder{}
-	b := newBox()
-	m := newModule(t, newDB(t, rec), func(c *Config) { c.Sender = b.send })
+	m, b := mailedOn(t, newDB(t, rec), nil)
 	signed(t, m, "known@example.com", goodPassword, true)
 	ch, code := askOTP(t, m, b, "192.0.2.1:1", "known@example.com", "reset")
 	post(m, "/auth/otp/verify", "192.0.2.99:1", creds{"challenge": ch, "email": "warm@example.com", "purpose": "verify", "code": "00000000"})

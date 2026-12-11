@@ -1,0 +1,137 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+// Package mail delivers the messages an app writes as records of the resource Mail (docs/plugins.md): a module or a flow creates a row, the
+// handler named mail hands it to the app's Transport (z0 renders no mail and keeps no template: the Transport renders and sends), and the
+// row ends sent, dropped or failed with its code wiped.
+package mail
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/agentum-cloud/z0"
+)
+
+// Message is what the Transport is given. ID is the record's id, stable across redeliveries: a provider's idempotency key. Code is the
+// Secret member (a code, a token): never log or store it. ExpiresIn is how long it is good for, 0 when it has no end.
+type Message struct {
+	ID, To, Purpose, Ref, Code, Locale string
+	ExpiresIn                          time.Duration
+}
+
+// A Transport sends m (SMTP, an API of a provider). It runs outside any transaction, at least once: a crash between the send and the wipe
+// of the code sends the message twice, so a provider that dedups does it by m.ID. An error is retried (20 attempts), then the row is failed.
+// Its text is stored in the outbox row: it must not hold the code.
+type Transport func(ctx context.Context, m Message) error
+
+// Mail is one message to send. Only the handler named mail changes it after the create; its rows of the policy admit who creates one (a module
+// writes it as itself, a flow as its principal) and who reads it, and with none the resource is closed. Code is a Secret: no answer, event,
+// audit row or expression of a row holds it, and it is NULL once the row is sent, dropped or failed.
+type Mail struct{ z0.Schema }
+
+// States of a Mail.
+const (
+	queued  = "queued"
+	sent    = "sent"
+	dropped = "dropped" // mail.send.enabled was off at the delivery
+	failed  = "failed"  // the attempts are spent
+)
+
+const attempts = 20
+
+// Fields lists the members of a row.
+func (Mail) Fields() []z0.Field {
+	return []z0.Field{
+		z0.String("purpose").MaxLen(63).Filter().Comment("What the message is for: verify, reset, invite ... The Transport renders by it."),
+		z0.String("ref").MaxLen(36).Optional().Comment("The record the message is about (an invitation's id)."),
+		z0.String("to").MaxLen(320).Comment("The address."),
+		z0.String("locale").MaxLen(100).Optional().Comment("The Accept-Language the request carried."),
+		z0.Int("expires_in").Optional().Comment("Seconds the code is good for."),
+		z0.String("code").MaxLen(512).Optional().Secret().Comment("A code or token for the Transport alone, wiped when the row ends."),
+		z0.Enum("state").Values(queued, sent, dropped, failed).Default(queued).Filter().Comment("Forced to queued at the create; the handler ends it."),
+		z0.Int("attempts").Optional().Comment("Which delivery ended the row."),
+	}
+}
+
+// Hook makes every create start at queued, so a creator cannot forge a delivered row.
+func (Mail) Hook() z0.Hook {
+	return func(_ context.Context, r z0.Request, rec map[string]any) error {
+		if r.Op == z0.OpCreate {
+			rec["state"], rec["attempts"] = queued, json.Number("0")
+		}
+		return nil
+	}
+}
+
+var enabled = &z0.Setting[bool]{Key: "mail.send.enabled", Default: true, Live: true,
+	Doc: "Whether the mail plugin sends. Off: a queued message is dropped and its code wiped, never held."}
+
+// New makes the mail plugin of one app: the resource [Mail], the setting mail.send.enabled (the plugin listed is on; an administrator turns
+// it off) and the handler named mail, which delivers each create to send. Its Only claims the patch and the delete of a Mail, so no request
+// but the handler's own changes or erases a row. The app's rows admit the create of its writers (a row on $request.handler) and the patch of
+// $request.handler = mail (the start refuses without it). The handle is the handler's: z0.Do(..., z0.AsHandler(h), fn) acts as it.
+func New(send Transport) (z0.Handler, z0.Option) {
+	var h z0.Handler
+	h, opt := z0.WithPlugin(z0.Plugin{Name: "mail", Schemas: []z0.Interface{Mail{}}, Settings: []z0.AnySetting{enabled}, Handler: z0.Handler{
+		Resources: []string{"mail"}, Attempts: attempts, Lease: 90 * time.Second,
+		Match: func(_ context.Context, r z0.Request) []string { // a create only: the handler's own patch is no new message
+			if r.Op == z0.OpCreate {
+				return []string{queued}
+			}
+			return nil
+		},
+		Only:  []z0.Need{{Resource: "mail", Op: z0.OpPatch}, {Resource: "mail", Op: z0.OpDelete}},
+		Needs: []z0.Need{{Resource: "mail", Op: z0.OpPatch}},
+		Func:  func(ctx context.Context, _ http.Handler, e z0.Event) error { return deliver(ctx, h, send, e) },
+	}})
+	return h, opt
+}
+
+// deliver reads the row, sends between two Dos (a Do runs again: it must not send) and ends the row, the code wiped in the patch that sets the state.
+func deliver(ctx context.Context, h z0.Handler, send Transport, e z0.Event) error {
+	as := z0.AsHandler(h)
+	end := func(state string) error {
+		return z0.Do(ctx, as, func(tx z0.Tx) error {
+			_, err := tx.Patch("mail", e.RecordID, map[string]any{"state": state, "code": nil, "attempts": json.Number(strconv.Itoa(e.Attempt))})
+			return err
+		})
+	}
+	var m Message
+	var due bool
+	err := z0.Do(ctx, as, func(tx z0.Tx) error {
+		m, due = Message{}, false
+		rec, ok, err := tx.Get("mail", e.RecordID)
+		if err != nil || !ok || rec["state"] != queued { // gone, or a redelivery after the end: nothing to send
+			return err
+		}
+		if !enabled.Get(tx.Context()) {
+			_, err = tx.Patch("mail", e.RecordID, map[string]any{"state": dropped, "code": nil, "attempts": json.Number(strconv.Itoa(e.Attempt))})
+			return err
+		}
+		m, due = Message{ID: e.RecordID, To: text(rec["to"]), Purpose: text(rec["purpose"]), Ref: text(rec["ref"]), Code: text(rec["code"]), Locale: text(rec["locale"])}, true
+		if n, ok := rec["expires_in"].(json.Number); ok { // the number of a record is a json.Number
+			s, _ := n.Int64()
+			m.ExpiresIn = time.Duration(s) * time.Second
+		}
+		return nil
+	})
+	if err != nil || !due {
+		return err
+	}
+	if err := send(ctx, m); err != nil {
+		if e.Attempt >= attempts { // the last try: a dead row keeps no code
+			if err2 := end(failed); err2 != nil {
+				return err2
+			}
+		}
+		return fmt.Errorf("send %s: %w", m.ID, err)
+	}
+	return end(sent)
+}
+
+func text(v any) string { s, _ := v.(string); return s }

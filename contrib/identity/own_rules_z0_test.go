@@ -17,6 +17,7 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
+	"github.com/agentum-cloud/z0/contrib/mail"
 )
 
 // The rows of these tests. ownRows are what an app seeds so that a user reads their own record, reads and lists their own keys, renames or
@@ -242,4 +243,20 @@ func mendTable(t *testing.T, pool *pgxpool.Pool, res string) {
 		WHERE d.resource = $1 AND v.decision_id = d.id AND v.status = 'active'`, res); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// mailTable is the table of mail the app of a rig that lists the mail plugin writes: the module creates a mail, the plugin's handler ends it
+// (docs/identity.md "The rows the module needs").
+const mailTable = `{"name":"mail","resource":"mail","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` +
+	`{"key":"identity-creates-mail","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}},` +
+	`{"key":"mail-ends-mail","when":{"all":[{"field":"$request.handler","eq":"mail"},{"field":"$request.action","in":["patch","update"]}]},"then":{"effect":"allow"}}]}}`
+
+// mailOptions are the options of an app that lists the mail plugin, its Transport send: identity writes a mail, the plugin's handler delivers it
+// (none with a nil send: the app has no mail plugin and nothing is sent).
+func mailOptions(send mail.Transport) []z0.Option {
+	if send == nil {
+		return nil
+	}
+	_, plug := mail.New(send)
+	return []z0.Option{plug, z0.WithSeed([]byte("[" + mailTable + "]"))}
 }

@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"github.com/agentum-cloud/z0/contrib/mail"
 	"net/http"
 	"net/url"
 	"slices"
@@ -148,7 +149,7 @@ func (o *offboard) hold(t *testing.T) held {
 }
 
 // mailed reads the Sender's messages until one has the purpose.
-func (o *offboard) mailed(t *testing.T, purpose string) identity.Message {
+func (o *offboard) mailed(t *testing.T, purpose string) mail.Message {
 	t.Helper()
 	for range 8 {
 		if m := o.mails.next(t); m.Purpose == purpose {
@@ -156,7 +157,7 @@ func (o *offboard) mailed(t *testing.T, purpose string) identity.Message {
 		}
 	}
 	t.Fatalf("no message of purpose %s", purpose)
-	return identity.Message{}
+	return mail.Message{}
 }
 
 // Go tests 5 (Lean L-a, L-d, end_sessions_ends_sessions): the action answers 200 and AT THE COMMIT every family of its cut is refused, with the

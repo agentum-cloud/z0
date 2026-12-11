@@ -17,6 +17,7 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
+	"github.com/agentum-cloud/z0/contrib/mail"
 )
 
 // User is the module's user with one more column. Hold z0.Schema as well as identity.User, or "z0 generate" does not see the type.
@@ -50,7 +51,9 @@ var seed []byte
 
 func main() {
 	schemas := []z0.Interface{User{}, Note{}, identity.APIKey{}, identity.SigningKey{}, identity.OAuthClient{}, identity.OAuthGrant{}, identity.Session{}}
+	_, mailPlugin := mail.New(sender)
 	tables := []z0.Option{
+		mailPlugin,
 		z0.WithSeed(seed),
 	}
 	if len(os.Args) > 1 && (os.Args[1] == "migrate" || os.Args[1] == "ddl") {
@@ -67,7 +70,6 @@ func main() {
 		Prefix:     "/auth", // /auth/signup, /auth/login, /auth/otp, /auth/otp/verify, /auth/token, /auth/revoke, /auth/keys, /auth/password, /auth/email
 		Resource:   resource,
 		SignupOpen: true,
-		Sender:     sender,
 	}, identity.WithScopes("notes:read", "notes:write"))
 	if err != nil {
 		log.Fatal(err)
@@ -79,12 +81,12 @@ func main() {
 	)...)
 }
 
-// sender is where a code goes: the SMTP server at Z0_SMTP_ADDR (default 127.0.0.1:1025, the Mailpit of compose.yaml, whose inbox is
+// sender is the Transport of the mail plugin, where a code goes: the SMTP server at Z0_SMTP_ADDR (default 127.0.0.1:1025, the Mailpit of compose.yaml, whose inbox is
 // http://127.0.0.1:8025), or, when Z0_SMTP_ADDR is "print", the terminal of the app. Never print with a real server: a code is a password
 // for ten minutes. Mailpit accepts any sender and any login, so there is no credential here. A real server needs smtp.PlainAuth and TLS
 // (send uses STARTTLS when the server offers it), both from your own configuration, never from a file of the repository.
 // A verify or a reset mail must say what the code is for and end with that last line (docs/identity.md).
-func sender(ctx context.Context, m identity.Message) error {
+func sender(ctx context.Context, m mail.Message) error {
 	addr := env("Z0_SMTP_ADDR", "127.0.0.1:1025")
 	if addr == "print" {
 		_, err := fmt.Printf("mail to=%s purpose=%s code=%s\n", m.To, m.Purpose, m.Code)

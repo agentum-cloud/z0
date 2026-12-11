@@ -13,6 +13,7 @@ require (
 
 require (
 	ariga.io/atlas v1.4.0 // indirect
+	github.com/agentum-cloud/z0/contrib/mail v0.4.0
 	github.com/agext/levenshtein v1.2.1 // indirect
 	github.com/apparentlymart/go-textseg/v13 v13.0.0 // indirect
 	github.com/apparentlymart/go-textseg/v15 v15.0.0 // indirect
@@ -39,3 +40,5 @@ require (
 
 // z0 is not published yet: the verifier builds against this checkout. Drop the line when z0 has a tagged version.
 replace github.com/agentum-cloud/z0 => ../..
+
+replace github.com/agentum-cloud/z0/contrib/mail => ../mail

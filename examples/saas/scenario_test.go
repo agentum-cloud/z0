@@ -25,6 +25,7 @@ import (
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/audit"
 	"github.com/agentum-cloud/z0/contrib/identity"
+	"github.com/agentum-cloud/z0/contrib/mail"
 )
 
 const resource = "http://localhost:8080"
@@ -32,7 +33,7 @@ const resource = "http://localhost:8080"
 // mailbox keeps the mail the identity module sends, so a test reads the code as a person reads their inbox.
 type mailbox struct {
 	mu      sync.Mutex
-	msgs    []identity.Message
+	msgs    []mail.Message
 	invites map[string]string // member id -> the address the invite handler mailed
 }
 
@@ -53,7 +54,7 @@ func (m *mailbox) invited(member string) string {
 	return m.invites[member]
 }
 
-func (m *mailbox) send(_ context.Context, msg identity.Message) error {
+func (m *mailbox) send(_ context.Context, msg mail.Message) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.msgs = append(m.msgs, msg)
@@ -97,11 +98,12 @@ func newWorld(t *testing.T, seed []byte, variants ...func(*world) z0.Option) *wo
 	t.Helper()
 	pool := postgres(t)
 	w := &world{t: t, pool: pool, mail: &mailbox{}, tok: map[string]string{}, uid: map[string]string{}, failed: map[string]string{}}
-	opts := []z0.Option{inviteMail(w.mail.invite)}
+	_, mailPlugin := mail.New(w.mail.send)
+	opts := []z0.Option{inviteMail(w.mail.invite), mailPlugin}
 	for _, v := range variants {
 		opts = append(opts, v(w))
 	}
-	id, err := identity.New(context.Background(), pool, identity.Config{Prefix: "/auth", Resource: resource, SignupOpen: true, Sender: w.mail.send},
+	id, err := identity.New(context.Background(), pool, identity.Config{Prefix: "/auth", Resource: resource, SignupOpen: true},
 		identity.WithScopes("docs:read", "docs:write", "docs:create", "docs:patch", "orgs:read", "departments:read", "members:write"))
 	if err != nil {
 		t.Fatal(err)

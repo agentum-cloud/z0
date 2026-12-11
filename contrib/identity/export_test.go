@@ -223,7 +223,7 @@ func (m *Module) Judge(ctx context.Context, userID, code, recovery string) (ok b
 		return e
 	})
 	if err == nil && used != "" {
-		m.mail(Message{To: used, Purpose: PurposeRecoveryCodeUsed})
+		m.mail(ctx, Message{To: used, Purpose: PurposeRecoveryCodeUsed})
 	}
 	return ok, err
 }

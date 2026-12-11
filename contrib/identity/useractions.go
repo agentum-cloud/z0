@@ -64,7 +64,7 @@ func (m *Module) collect(ctx context.Context, _ http.Handler, e z0.Event) error 
 	}
 	m.endLeftKeys(ctx, id) // the keys and grants a credential change or a factor reset ended: they stopped authenticating at the commit
 	if address != "" && e.Action == "factor_reset" {
-		m.mail(Message{To: address, Purpose: PurposeFactorReset})
+		m.mail(ctx, Message{To: address, Purpose: PurposeFactorReset})
 	}
 	if e.Action != "" {
 		slog.Info("identity: the garbage of an administrator's action is collected", "event", "user_"+e.Action, "user", id)

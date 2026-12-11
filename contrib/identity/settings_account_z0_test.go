@@ -14,12 +14,13 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
+	"github.com/agentum-cloud/z0/contrib/mail"
 )
 
 // storedRig is a tokRig whose app reads its settings from a stored table: set changes one at run time, as an administrator does.
 type storedRig struct{ *tokRig }
 
-func newStoredRig(t *testing.T, edit func(*identity.Config), send identity.Sender, opts ...identity.Option) *storedRig {
+func newStoredRig(t *testing.T, edit func(*identity.Config), send mail.Transport, opts ...identity.Option) *storedRig {
 	t.Helper()
 	pool := identity.NewDB(t, nil)
 	ctx := context.Background()
@@ -30,7 +31,7 @@ func newStoredRig(t *testing.T, edit func(*identity.Config), send identity.Sende
 		created_by text, created_kind text, created_via text, updated_by text, deleted_at timestamptz, deleted_by text, name text NOT NULL)`); err != nil {
 		t.Fatal(err)
 	}
-	cfg := identity.Config{Prefix: "/auth", Resource: resource, SignupOpen: true, Sender: send}
+	cfg := identity.Config{Prefix: "/auth", Resource: resource, SignupOpen: true}
 	if edit != nil {
 		edit(&cfg)
 	}
@@ -40,7 +41,7 @@ func newStoredRig(t *testing.T, edit func(*identity.Config), send identity.Sende
 	}
 	t.Cleanup(m.Close)
 	app, err := z0.New(append(m.Resources(), Note{}, SettingRow{}),
-		append(append([]z0.Option{m.Plugin()}, z0.WithPool(pool), withSettingsResource("setting_rows"), z0.WithAuth(resource, m.Verify, m.Issuer())), ownSeed(noteTable)...)...)
+		append(append(append([]z0.Option{m.Plugin()}, z0.WithPool(pool), withSettingsResource("setting_rows"), z0.WithAuth(resource, m.Verify, m.Issuer())), ownSeed(noteTable)...), mailOptions(send)...)...)
 	if err != nil {
 		t.Fatal(err)
 	}

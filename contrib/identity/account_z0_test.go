@@ -6,6 +6,7 @@ package identity_test
 import (
 	"bytes"
 	"context"
+	"github.com/agentum-cloud/z0/contrib/mail"
 	"log/slog"
 	"regexp"
 	"strings"
@@ -15,18 +16,18 @@ import (
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
-type inbox chan identity.Message
+type inbox chan mail.Message
 
-func (i inbox) send(_ context.Context, m identity.Message) error { i <- m; return nil }
+func (i inbox) send(_ context.Context, m mail.Message) error { i <- m; return nil }
 
-func (i inbox) next(t *testing.T) identity.Message {
+func (i inbox) next(t *testing.T) mail.Message {
 	t.Helper()
 	select {
 	case m := <-i:
 		return m
 	case <-time.After(3 * time.Second):
 		t.Fatal("no message was sent")
-		return identity.Message{}
+		return mail.Message{}
 	}
 }
 

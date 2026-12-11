@@ -184,7 +184,7 @@ func (m *Module) changePassword(w http.ResponseWriter, r *http.Request) {
 	}) {
 		return
 	}
-	m.mail(Message{To: c.email, Purpose: PurposePasswordChanged, Locale: locale(r)})
+	m.mail(r.Context(), Message{To: c.email, Purpose: PurposePasswordChanged, Locale: locale(r)})
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -228,7 +228,7 @@ func (m *Module) changeEmail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if sent {
-		m.mail(Message{To: b.Email, Purpose: PurposeVerify, Code: ch.code, ExpiresIn: ch.ttl, Locale: locale(r)})
+		m.mail(r.Context(), Message{To: b.Email, Purpose: PurposeVerify, Code: ch.code, ExpiresIn: ch.ttl, Locale: locale(r)})
 	}
 	ch.answer(w)
 }

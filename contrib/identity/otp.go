@@ -7,10 +7,12 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"math/big"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -28,8 +30,6 @@ var (
 	otpPattern = fmt.Sprintf("^[0-9]{%d,%d}$", minDigits, maxDigits)
 	otpShape   = fmt.Sprintf("a %d to %d digit code", minDigits, maxDigits)
 )
-
-const mailSlots = 64 // Sender calls in flight: a Sender that blocks drops the mails past this, it does not pile goroutines up
 
 // The sends of a code: a pair (email, address) identity.otp.send_rate per hour (5), an email 4 times that, an address 50 per 15 minutes.
 // A later send never invalidates an earlier code.
@@ -113,32 +113,40 @@ func locale(r *http.Request) string {
 	return l
 }
 
-// mail hands m to the Sender in a goroutine of the module, after the commit that made the challenge: the answer to the client never waits
-// for it, never changes with its result, and nothing is queued (a crash loses one mail and the user asks again). An error is logged
-// without the code and the address.
-func (m *Module) mail(msg Message) {
-	if m.cfg.Sender == nil {
+// mail writes msg as a record of the resource mail, as the module itself, in a goroutine after the commit that made the challenge: the answer
+// to the client never waits for it and never changes with its result (a crash loses one mail and the user asks again), and the plugin's
+// handler delivers it with retries. No mail plugin (no setting mail.send.enabled in the app) sends nothing. An error is logged without the code.
+func (m *Module) mail(ctx context.Context, msg Message) {
+	if m.enqueue != nil {
+		m.enqueue(ctx, msg)
 		return
 	}
-	select {
-	case m.slots <- struct{}{}:
-	default:
-		slog.Warn("identity: the Sender is too slow: a message was dropped", "purpose", msg.Purpose)
+	if _, listed := z0.LookupSetting(ctx, "mail.send.enabled"); !listed {
 		return
 	}
-	go func() {
-		defer func() { <-m.slots }()
+	rec := map[string]any{"to": msg.To, "purpose": msg.Purpose}
+	if msg.Code != "" {
+		rec["code"] = msg.Code
+	}
+	if msg.Locale != "" {
+		rec["locale"] = msg.Locale
+	}
+	if msg.ExpiresIn > 0 {
+		rec["expires_in"] = json.Number(strconv.FormatInt(int64(msg.ExpiresIn/time.Second), 10))
+	}
+	go func(ctx context.Context) {
 		defer func() {
 			if v := recover(); v != nil {
-				slog.Error("identity: the Sender panicked", "purpose", msg.Purpose)
+				slog.Error("identity: the mail was not queued: panic", "purpose", msg.Purpose)
 			}
 		}()
-		ctx, cancel := context.WithTimeout(m.bg, time.Minute)
+		ctx, cancel := context.WithTimeout(ctx, time.Minute)
 		defer cancel()
-		if err := m.cfg.Sender(ctx, msg); err != nil {
-			slog.Warn("identity: the Sender failed", "purpose", msg.Purpose, "error", err)
+		err := z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) error { _, err := tx.Create("mail", rec); return err })
+		if err != nil {
+			slog.Warn("identity: the mail was not queued", "purpose", msg.Purpose, "error", err)
 		}
-	}()
+	}(context.WithoutCancel(ctx))
 }
 
 type otpBody struct {
@@ -176,7 +184,7 @@ func (m *Module) otp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if uid != nil && to != nil {
-		m.mail(Message{To: *to, Purpose: b.Purpose, Code: ch.code, ExpiresIn: ch.ttl, Locale: locale(r)})
+		m.mail(r.Context(), Message{To: *to, Purpose: b.Purpose, Code: ch.code, ExpiresIn: ch.ttl, Locale: locale(r)})
 	}
 	ch.answer(w)
 }

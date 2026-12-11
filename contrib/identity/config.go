@@ -4,7 +4,6 @@
 package identity
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -22,8 +21,6 @@ type Config struct {
 	// Resource is the public address of the service, as given to z0.WithAuth (such as https://api.example.com, no trailing slash). The
 	// tokens the module issues name it, and Resource + "/mcp", in their audience; [Module.Issuer] is Resource + Prefix. Required.
 	Resource string
-	// Sender delivers a code by mail or any other channel; the module renders no mail. Nil: no code is sent.
-	Sender Sender
 	// SignupOpen lets anyone sign up. Off (the default), POST /signup answers 404. It is the default of the setting identity.signup.open.
 	SignupOpen bool
 	// AllowUnverifiedLogin (the default of the setting identity.login.allow_unverified) lets a user whose email is not verified log in. Off (the default): such a login answers the same 401 as a
@@ -60,8 +57,11 @@ const (
 	PurposeRecoveryCodeUsed = "recovery_code_used"
 )
 
-// Message is what the module hands to the [Sender]: for To, a Purpose and, for a verify or a reset, a Code of identity.otp.digits digits (8) valid for ExpiresIn,
-// in the Locale the request asked for (the Accept-Language it carried, cut to 100 bytes, "" when none). Never log or store the Code.
+// Message is what the module writes as a record of the resource mail (contrib/mail) after the commit of what it is about, when the app lists
+// that plugin and it is on: for To, a Purpose and, for a verify or a reset, a Code of identity.otp.digits digits (8) valid for ExpiresIn,
+// in the Locale the request asked for (the Accept-Language it carried, cut to 100 bytes, "" when none). The write is asynchronous and
+// its result changes no answer (it must not tell whether the address exists). With no mail plugin nothing is sent. The rows of the app
+// admit the create: $request.handler = identity on mail (docs/identity.md). Never log or store the Code.
 type Message struct {
 	To        string
 	Purpose   string
@@ -69,10 +69,6 @@ type Message struct {
 	ExpiresIn time.Duration
 	Locale    string
 }
-
-// A Sender delivers m. It runs after the database commit, in a goroutine of the module; an error is logged and the answer to the
-// client is not changed (it must not tell whether the address exists). Queue inside it if you need the message to survive a crash.
-type Sender func(ctx context.Context, m Message) error
 
 func (c Config) check() error {
 	var errs []error
