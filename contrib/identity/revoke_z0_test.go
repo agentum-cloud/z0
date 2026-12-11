@@ -347,7 +347,7 @@ func TestShippedRowsGateTheGrantDelete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l := newLeavingOn(t, []z0.Option{z0.WithDecisionTables(nil, "notes:read", "notes:write", "identity:keys"), z0.WithSeed(tables)})
+	l := newLeavingOn(t, []z0.Option{z0.WithSeed(tables)})
 	gid, access, _ := l.grant(t, l.ann) // a token of the grant: issued to the client, so Via is the client
 	path := "/oauth_grants/" + gid
 	// an app that declares these scopes lets a client be consented to them: the scope check of core passes, so the rows alone must refuse
@@ -383,7 +383,7 @@ func TestShippedAdminRowsNeedADirectLogin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l := newLeavingOn(t, []z0.Option{z0.WithDecisionTables([]string{ownerID}, "notes:read", "notes:write", "identity:keys"), z0.WithSeed(tables)})
+	l := newLeavingOn(t, []z0.Option{z0.WithSeed(tables)})
 	var shipped []struct {
 		Name  string
 		Table json.RawMessage

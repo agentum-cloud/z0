@@ -61,9 +61,9 @@ func tableOf(res, inputs string, rows ...string) string {
 	return `{"name":"` + res + `","resource":"` + res + `","table":` + rowsTable(inputs, rows...) + `}`
 }
 
-// seedOf seeds tables, owned by ownerID; the scopes the rows test are declared.
+// seedOf seeds tables; an app made by newOwnedRig is owned by ownerID, and the schemas declare the scopes the rows test.
 func seedOf(tables ...string) []z0.Option {
-	return []z0.Option{z0.WithDecisionTables([]string{ownerID}, "notes:read", "notes:write", "identity:keys"), z0.WithSeed([]byte("[" + strings.Join(tables, ",") + "]"))}
+	return []z0.Option{z0.WithSeed([]byte("[" + strings.Join(tables, ",") + "]"))}
 }
 
 // moduleWritesUser is the row the app writes for the module's create of a user (docs/identity.md "The rows the module needs"): a sign-up,

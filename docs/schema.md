@@ -23,7 +23,7 @@ The first policy is data: `init --owner` puts it in force. A new app also has no
 until you wire one (`z0.WithAuth`, `docs/auth.md`) every request is refused, by design; `examples/orders` shows a trial login for a local try.
 
 `z0 init [dir]` refuses a directory without a `go.mod` (exit 2) and one that already holds `main.go` or `z0/` (exit 2, nothing
-written). It writes `main.go` (the `go:generate` directive and `z0.Run(schema.All, z0.WithDecisionTables(nil))`), `z0/schema/invoice.go` (one resource of
+written). It writes `main.go` (the `go:generate` directive and `z0.Run(schema.All)`), `z0/schema/invoice.go` (one resource of
 four fields, no table), `z0/schema/schemas_gen.go` and `z0/migrations/` (a `.gitkeep`). It writes no policy document, runs and downloads nothing, and prints that a trial with no sign-in is not available until a later release.
 `<app> init --owner OWNER` needs PostgreSQL (`DATABASE_URL`, the tables of `<app> ddl`, the step above). It puts the first decision tables in force (`docs/policy.md`) for OWNER, who alone manages them; it is refused (exit 1) when a table of the decision resources is already in force. OWNER is the actor id as given, unless a module turns it into one (`z0.WithOwnerLookup`: `contrib/identity` finds or makes the user of an email address, whose address must be verified). Until it has run nobody manages the tables, and every other resource, the invoice too, is closed until a table names it. The generated code never executes anything from a table; add a sign-in (`docs/auth.md`).
 
@@ -115,7 +115,7 @@ func engine() ([]z0.Interface, []z0.Option, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	return schema.All, []z0.Option{z0.WithDecisionTables([]string{"alice", "bob"}), z0.WithSeed(seed)}, nil
+	return schema.All, []z0.Option{z0.WithSeed(seed)}, nil
 }
 
 // options is the engine (the first start puts policy/seed.json in force) and, only when ORDERS_DEV_LOGIN is set, the trial login of dev.go.
@@ -576,7 +576,7 @@ To embed z0 in a program of your own, `z0.New(schema.All, options...)` returns a
 | `migrate lint [-dir D]` | analyzes the migrations; prints each finding as `file:line code text` |
 | `migrate check [-dir D]` | fails when the directory does not reach the declarations |
 | `migrate hash [-dir D]` | rewrites `atlas.sum` for the files in the directory, after you added one by hand; prints `atlas.sum: written` |
-| `init --owner OWNER` | puts the first decision tables in force for OWNER, once (needs `z0.WithDecisionTables` and `DATABASE_URL`; exit 1 when a table of the decision resources is already in force); see the first steps above and docs/policy.md |
+| `init --owner OWNER` | puts the first decision tables in force for OWNER, once (needs `DATABASE_URL`; exit 1 when a table of the decision resources is already in force); see the first steps above and docs/policy.md |
 
 Exit codes: 0 done (`help`, `-h` and `--help` print the usage on stdout and exit 0); 1 it failed on contact (a database that does
 not answer, a start check failed, a file it cannot read), a declaration error (the types do not make a schema), or it found something

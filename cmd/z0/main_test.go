@@ -53,7 +53,7 @@ func TestRun(t *testing.T) {
 }
 
 // TestInitWritesNoPolicyDocument: init writes no policy directory and no document of rows; the generated main.go wires the decision tables
-// (WithDecisionTables), names no owner and no policy module, and holds no rule and no devNoLogin.
+// (core wires them), names no owner and no policy module, and holds no rule and no devNoLogin.
 func TestInitWritesNoPolicyDocument(t *testing.T) {
 	for _, args := range [][]string{nil} {
 		dir := t.TempDir()
@@ -68,7 +68,7 @@ func TestInitWritesNoPolicyDocument(t *testing.T) {
 			t.Errorf("%v: init writes a policy directory", args)
 		}
 		main, _ := os.ReadFile(filepath.Join(dir, "main.go"))
-		if !strings.Contains(string(main), "z0.Run(schema.All, z0.WithDecisionTables(nil))") || strings.Contains(string(main), "WithPopulation") ||
+		if !strings.Contains(string(main), "z0.Run(schema.All)") || strings.Contains(string(main), "WithPopulation") ||
 			strings.Contains(string(main), "contrib/policy") || strings.Contains(string(main), "Z0_OWNER") {
 			t.Errorf("%v: main.go does not wire the decision tables:\n%s", args, main)
 		}

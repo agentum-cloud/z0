@@ -177,7 +177,7 @@ func TestAProviderAppWithNoRowForTheModuleDoesNotStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(m.Close)
-	app, err := z0.New(m.Resources(), append(append(m.Options(), z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer())),
+	app, err := bareNew(m.Resources(), append(append(m.Options(), z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer())),
 		seedOf(userTable, keyTable, tableOf("oauth_grant", "", ownGrants))...)...)
 	if err == nil {
 		app.Close()

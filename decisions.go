@@ -90,10 +90,6 @@ func (decisionApproval) Indexes() []Index {
 // coreSchemas are the schema types core declares for every app, after the app's own.
 var coreSchemas = []Interface{decision{}, decisionVersion{}, decisionApproval{}, flow{}, flowVersion{}, flowRun{}, flowStep{}, flowWait{}}
 
-// WithDecisionTables is a no-op shim of story 18.45 phase 1: the decision tables are on in every app, the owners come from Z0_OWNER and
-// the scope names from the schemas' Scopes(). It goes in phase 3, with its last callers.
-func WithDecisionTables(_ []string, _ ...string) Option { return func(*config) {} }
-
 // WithLoginMethods declares the methods of a login that a module writes into the amr of its tokens (Experimental): the values a
 // `$request.amr` cell of a permission table may name. A table whose cell names another (`$request.amr has "mfa "`, a typo) is refused at
 // save, as one that names a scope no operation names is, and a version in force that names one closes its resource at the next start.

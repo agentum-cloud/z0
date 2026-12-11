@@ -33,6 +33,9 @@ func (User) Fields() []z0.Field {
 // Note belongs to whoever made it.
 type Note struct{ z0.Schema }
 
+// Scopes declares notes:write, which no operation of the resource names, so a row of seed.json may test it (identity.APIKey declares identity:keys).
+func (Note) Scopes() []string { return []string{"notes:write"} }
+
 // Fields lists the fields of a note.
 func (Note) Fields() []z0.Field { return []z0.Field{z0.String("text").MaxLen(1000)} }
 
@@ -48,7 +51,6 @@ var seed []byte
 func main() {
 	schemas := []z0.Interface{User{}, Note{}, identity.APIKey{}, identity.SigningKey{}, identity.OAuthClient{}, identity.OAuthGrant{}, identity.Session{}}
 	tables := []z0.Option{
-		z0.WithDecisionTables(nil, "notes:write", "identity:keys"), // scopes no operation names, so a row may test them
 		z0.WithSeed(seed),
 	}
 	if len(os.Args) > 1 && (os.Args[1] == "migrate" || os.Args[1] == "ddl") {

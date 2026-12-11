@@ -6,6 +6,8 @@ package identity
 import (
 	"context"
 	"errors"
+	"os"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -18,6 +20,33 @@ import (
 
 // The helpers of the internal tests, for the external ones.
 var NewDB = newDB
+
+// newEnv serialises every z0.New of these tests: the owners of an app come from Z0_OWNER alone, a parallel test cannot t.Setenv, and an app
+// that was given none must not read the value another test put there for its own start.
+var newEnv sync.Mutex
+
+// NewOwned is z0.New with Z0_OWNER set to owners (a comma list; "" leaves it unset) while it reads it; the value is put back.
+func NewOwned(owners string, rs []z0.Interface, opts ...z0.Option) (*z0.App, error) {
+	newEnv.Lock()
+	defer newEnv.Unlock()
+	old, had := os.LookupEnv("Z0_OWNER")
+	if owners == "" {
+		_ = os.Unsetenv("Z0_OWNER") //testhygiene:ok under newEnv, which every start of an app in these tests takes
+	} else {
+		_ = os.Setenv("Z0_OWNER", owners) //testhygiene:ok under newEnv, which every start of an app in these tests takes
+	}
+	defer func() {
+		if had {
+			_ = os.Setenv("Z0_OWNER", old) //testhygiene:ok puts back the value read above
+		} else {
+			_ = os.Unsetenv("Z0_OWNER") //testhygiene:ok puts back the value read above
+		}
+	}()
+	return z0.New(rs, opts...)
+}
+
+// bareNew is the start of an app that has no owner.
+func bareNew(rs []z0.Interface, opts ...z0.Option) (*z0.App, error) { return NewOwned("", rs, opts...) }
 
 // Spy tells f of each question the module puts to the rows itself: a mint's create of api_key (before the write), a registration's
 // create of oauth_client and a consent's create or widen of oauth_grant, with who asks. A test double that counts or watches; the rows alone answer.
@@ -74,7 +103,7 @@ var ErrInvalidPassword = errors.New("identity: " + passwordRule)
 
 func asModule(ctx context.Context, pool *pgxpool.Pool, fn func(tx z0.Tx) error) error {
 	h, opt := z0.WithHandler(z0.Handler{Name: moduleName})
-	app, err := z0.New([]z0.Interface{User{}, OAuthClient{}, OAuthGrant{}}, z0.WithPool(pool), opt)
+	app, err := bareNew([]z0.Interface{User{}, OAuthClient{}, OAuthGrant{}}, z0.WithPool(pool), opt)
 	if err != nil {
 		return err
 	}

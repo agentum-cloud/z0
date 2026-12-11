@@ -572,7 +572,7 @@ func userinfoApp(t *testing.T, m *Module, pool *pgxpool.Pool) http.Handler {
 	} else { // the module's delete of a key: every module has it
 		opts = append(opts, z0.WithSeed([]byte(`[`+keyEntry(moduleKeyRow)+`]`)))
 	}
-	app, err := z0.New(m.Resources(), opts...)
+	app, err := bareNew(m.Resources(), opts...)
 	if err != nil {
 		t.Fatal(err)
 	}

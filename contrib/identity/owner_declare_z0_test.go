@@ -21,8 +21,8 @@ import (
 )
 
 // 18.2b, roles.md §2 tests 1 to 8 with identity's lookup: the deploy declares the owners by address (Z0_OWNER), once per set, in the start's
-// transaction; the person proves the address by an email code. The set is passed as the owners of WithDecisionTables, which the start takes
-// when Z0_OWNER is not set (the same ownerSet and the same comma list as the variable), so no test sets the environment and each can be parallel.
+// transaction; the person proves the address by an email code. The set is the Z0_OWNER of the start, which identity.NewOwned gives under the lock
+// every start of an app in this package takes, so no test sets the environment itself and each can be parallel.
 
 const annMail, bobMail = "ann@example.com", "bob@example.com"
 
@@ -33,27 +33,28 @@ type deployRig struct {
 	extra []z0.Option
 }
 
-// options is the seed of note's table and extra, with the owners as a comma list ("" leaves the set of ownSeed, ownerID). ownSeed's first
-// option is its WithDecisionTables (seedOf), which the set replaces: the scopes are seedOf's.
-func (d *deployRig) options(owners string) []z0.Option {
-	seed := ownSeed(noteTable)
-	if owners != "" {
-		seed[0] = z0.WithDecisionTables(strings.Split(owners, ","), "notes:read", "notes:write", "identity:keys")
+// options is the seed of note's table and extra.
+func (d *deployRig) options() []z0.Option { return append(ownSeed(noteTable), d.extra...) }
+
+// ownersOr is owners, or ownerID when it is empty.
+func ownersOr(owners string) string {
+	if owners == "" {
+		return ownerID
 	}
-	return append(seed, d.extra...)
+	return owners
 }
 
 // newDeploy starts the first app on an empty database with the owner set owners (a comma list; "" leaves the set of ownSeed, ownerID).
 func newDeploy(t *testing.T, owners string, opts ...z0.Option) *deployRig {
 	t.Helper()
 	d := &deployRig{mails: make(inbox, 20), extra: opts}
-	d.tokRig = newAppRig(t, nil, d.mails.send, d.options(owners))
+	d.tokRig = newOwnedRig(t, ownersOr(owners), nil, nil, d.mails.send, d.options())
 	return d
 }
 
 // start starts another app (a new deploy, or a replica) on the database of d with the owner set owners; safe to call from several goroutines.
 func (d *deployRig) start(t *testing.T, owners string) (*tokRig, error) {
-	app, err := z0.New(append(d.m.Resources(), Note{}), append(append(d.m.Options(), z0.WithPool(d.pool), z0.WithAuth(resource, withOwner(d.m.Verify), d.m.Issuer())), d.options(owners)...)...)
+	app, err := identity.NewOwned(ownersOr(owners), append(d.m.Resources(), Note{}), append(append(d.m.Options(), z0.WithPool(d.pool), z0.WithAuth(resource, withOwner(d.m.Verify), d.m.Issuer())), d.options()...)...)
 	if err != nil {
 		return nil, err
 	}

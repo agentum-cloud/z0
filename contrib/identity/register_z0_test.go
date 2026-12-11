@@ -47,7 +47,7 @@ func newRegRig(t *testing.T, on bool, rate, maxClients int) *regRig {
 	t.Cleanup(m.Close)
 	m.SetRegistration(on, rate, maxClients)
 	r := &regRig{pool: pool, m: m}
-	app, err := z0.New(m.Resources(), append(append(m.Options(), z0.WithPool(pool), z0.WithAuth(resource, withOwner(m.Verify), m.Issuer())),
+	app, err := bareNew(m.Resources(), append(append(m.Options(), z0.WithPool(pool), z0.WithAuth(resource, withOwner(m.Verify), m.Issuer())),
 		ownSeed(tableOf("oauth_grant", "", moduleEndsGrants), tableOf("oauth_client", "", seededClientRows))...)...)
 	if err != nil {
 		t.Fatal(err)
@@ -100,7 +100,7 @@ func newSeededRegRig(t *testing.T, rate, maxClients int, row string, more ...str
 	}
 	seed := `[{"name":"registration","resource":"oauth_client","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},` +
 		`{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[` + row + `,` + moduleDeletesClients + `]}}` + strings.Join(append([]string{""}, more...), ",") + `]`
-	app, err := z0.New(m.Resources(), append(m.Options(), z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer()), z0.WithSeed([]byte(seed)))...)
+	app, err := bareNew(m.Resources(), append(m.Options(), z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer()), z0.WithSeed([]byte(seed)))...)
 	if err != nil {
 		t.Fatal(err)
 	}

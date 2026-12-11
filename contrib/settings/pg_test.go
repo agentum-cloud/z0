@@ -134,7 +134,7 @@ var revealRows = []byte(`[{"name":"settings","resource":"setting","table":{"hit"
 // revealRows.
 func releaseHosts(t *testing.T, db pg, mode string) string {
 	t.Helper()
-	opts := append(settings.Options(), db.opt, z0.WithDecisionTables(nil, "settings:reveal"), z0.WithSeed(revealRows), z0.WithAuth(aud, verifyAll, "https://idp.test"))
+	opts := append(settings.Options(), db.opt, z0.WithSeed(revealRows), z0.WithAuth(aud, verifyAll, "https://idp.test"))
 	if mode != "" {
 		opts = append(opts, z0.WithSettings(&z0.Setting[string]{Key: "shop.net.hosts", Default: "a", OneOf: []string{"a", secret}, Live: true, Redacted: mode == "redacted"}))
 	}

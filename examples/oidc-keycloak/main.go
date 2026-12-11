@@ -16,6 +16,9 @@ import (
 // whose token holds orders:read for a get and a list, orders:write for the rest.
 type Order struct{ z0.Schema }
 
+// Scopes declares orders:write, which no operation of the resource names, so a row of seed.json may test it.
+func (Order) Scopes() []string { return []string{"orders:write"} }
+
 // Fields lists the fields of an order.
 func (Order) Fields() []z0.Field {
 	return []z0.Field{
@@ -45,7 +48,6 @@ var schemas = []z0.Interface{Order{}, Membership{}}
 func options(verify z0.Verifier, resource, issuer string) []z0.Option {
 	return []z0.Option{
 		z0.WithAuth(resource, verify, issuer),
-		z0.WithDecisionTables(nil, "orders:write"), // a scope no operation names, so a row may test it
 		z0.WithSeed(seed),
 	}
 }

@@ -80,5 +80,5 @@ func Options() ([]z0.Option, error) {
 	if err != nil {
 		return nil, err
 	}
-	return []z0.Option{z0.WithDecisionTables([]string{"admin"}), z0.WithSeed(seed)}, nil
+	return []z0.Option{z0.WithSeed(seed)}, nil
 }

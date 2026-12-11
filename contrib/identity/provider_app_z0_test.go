@@ -28,7 +28,7 @@ func providerApp(t *testing.T, issuer string) (m *identity.Module, get func(path
 		t.Fatal(err)
 	}
 	t.Cleanup(m.Close)
-	app, err := z0.New(m.Resources(), append(append(m.Options(), z0.WithPool(pool), z0.WithAuth(resource, verify, m.Issuer())), providerSeed()...)...)
+	app, err := bareNew(m.Resources(), append(append(m.Options(), z0.WithPool(pool), z0.WithAuth(resource, verify, m.Issuer())), providerSeed()...)...)
 	if err != nil {
 		t.Fatalf("the provider does not mount in z0: %v", err)
 	}

@@ -207,8 +207,7 @@ func servedWithRows(t *testing.T, m *Module, res string, rows ...string) http.Ha
 	}
 	seed += "]"
 	verify := func(context.Context, string) (z0.Principal, error) { return z0.Principal{}, z0.ErrInvalidToken }
-	app, err := z0.New(m.Resources(), append(m.Options(), z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"),
-		z0.WithDecisionTables(nil, "notes:read", "notes:write"), z0.WithSeed([]byte(seed)))...)
+	app, err := bareNew(m.Resources(), append(m.Options(), z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"), z0.WithSeed([]byte(seed)))...)
 	if err != nil {
 		t.Fatal(err)
 	}
