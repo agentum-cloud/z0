@@ -4,14 +4,15 @@ A module of its own (`github.com/agentum-cloud/z0/contrib/audit`), Experimental 
 of `audits` in its own transaction, written by a trigger this module prints; the guide is `docs/audit.md`.
 
 ```go
-z0.Run(schema.All, append([]z0.Option{audit.New().Plugin()}, myOptions...)...)
+_, plugin := audit.New()
+z0.Run(schema.All, append([]z0.Option{plugin}, myOptions...)...)
 ```
 
 ```go
 sql, err := audit.SQL(schema.All, "note") // the one function and a trigger per stored resource, but note: a migration file
 ```
 
-- `audit.Audit` is the resource `audit` (table `audits`): Immutable, closed until a row of the policy opens it. `(*Module).Plugin()` makes the
+- `audit.Audit` is the resource `audit` (table `audits`): Immutable, closed until a row of the policy opens it. `audit.New()` makes the
   handler `audit`, whose `Only` claims the create and the delete of an audit row, so no request writes or erases the trail.
 - `audit.SQL(rs, off...)` prints `z0_audit()` and, for each stored resource of `rs` but `audit` and the names in `off`, an `AFTER INSERT OR UPDATE`
   row trigger. The fields stored are the resource's declared ones; a Secret or Digest field, a field the policy hides on the record and every field
