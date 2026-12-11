@@ -185,7 +185,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	}
 	m := &Module{pool: pool, cfg: cfg, opt: opt, life: newLifetimes(opt), keys: newKeySettings(opt), thrSet: newThrottleSettings(), acct: newAccountSettings(cfg, opt), prov: newProviderSettings(), reg: newRegistrationSettings(), fetch: newFetcher(), cimdSlots: make(chan struct{}, 8), consent: allowedConsent{}, allowed: z0.Allowed, hash: newHasher(), slots: make(chan struct{}, mailSlots), leftKeys: 30 * time.Second}
 	m.thr = &throttle{m: m}
-	m.self, m.plug = z0.WithPlugin(m.plugin(true, true))
+	m.self, m.plug = z0.WithPlugin(m.plugin())
 	dummy, err := m.hash.make(ctx, "dummy password never matched")
 	if err != nil {
 		return nil, err
@@ -255,10 +255,10 @@ func (m *Module) needs() []z0.Need {
 // OpenAPI document, which describes public routes only), the first table of session and, for a provider, the start.
 func (m *Module) Plugin() z0.Option { return m.plug }
 
-// plugin is the [z0.Plugin] of the module: with the seed of session (session_ask.go; an app's own seed may not name that resource) when seed, and, for a
+// plugin is the [z0.Plugin] of the module: with the seed of session (session_ask.go; an app's own seed may not name that resource) and, for a
 // provider, with the start (the first key of each algorithm, the rewrap and the declared clients, after the app checked the rows of the module, before
-// it serves) when start. A test that runs an app with no table of session, or with no first key, asks for less (export_test.go).
-func (m *Module) plugin(seed, start bool) z0.Plugin {
+// it serves). A test that runs an app with no table of session, or with no first key, clears them (export_test.go).
+func (m *Module) plugin() z0.Plugin {
 	only := slices.Clone(userOnly)
 	if m.provider() {
 		only = slices.Concat(only, signingOnly, grantOnly)
@@ -287,10 +287,8 @@ func (m *Module) plugin(seed, start bool) z0.Plugin {
 		Bearer:              m.bearerRoutes,
 		Settings:            slices.Concat(m.life.all(), []z0.AnySetting{m.keys.maxAge, m.keys.retired, m.keys.rotate}, m.thrSet.all(), m.acct.all(), m.prov.all(), m.reg.all()),
 	}
-	if seed {
-		p.Seed = []byte(sessionSeed)
-	}
-	if start && m.provider() {
+	p.Seed = []byte(sessionSeed)
+	if m.provider() {
 		p.Start = m.start
 	}
 	return p

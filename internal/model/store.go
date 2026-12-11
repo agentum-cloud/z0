@@ -151,8 +151,8 @@ type Tx interface {
 	GetForShare(resource, id string) (rec Record, ok bool, err error)
 	// Announce says what the next write of the transaction is, for an audit trigger of the user: the resource, the record id, the op, the
 	// name of the move ("" for none) and the fields the mask hides on that record. The PostgreSQL Store sends it as the setting z0.write
-	// (local to the transaction) in the same round trip as the next Insert, InsertIfAbsent or Update, and only when it changed since the last
-	// one sent. It does nothing in a read-only transaction.
+	// (local to the transaction) in the same round trip as the next Insert, InsertIfAbsent or Update, which sends every announcement
+	// pending and then clears it. It does nothing in a read-only transaction.
 	Announce(resource, id string, op Op, action string, hidden []string)
 
 	// LoadKey returns the answer kept for an Idempotency-Key, if it was kept at

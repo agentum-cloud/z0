@@ -19,9 +19,10 @@ import (
 func TestACancelledRequestLeavesNoOpenTransactionAndNoToken(t *testing.T) {
 	t.Parallel()
 	r := newTokRig(t)
-	r.user(t, "ann@example.com")
+	uid, _ := r.user(t, "ann@example.com")
 	r.sql(t, `DELETE FROM identity.attempt`)
-	before := r.tokens(t)
+	tokens := func() int { return r.count(t, `SELECT count(*) FROM identity.token WHERE actor = '`+uid+`'`) } // this test's user only: the rows of other tests do not count
+	before := tokens()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	inside, hold := make(chan struct{}), make(chan struct{})
@@ -69,7 +70,7 @@ func TestACancelledRequestLeavesNoOpenTransactionAndNoToken(t *testing.T) {
 	if n := open(); n != 0 {
 		t.Errorf("%d connections left inside a transaction after the cancelled request", n)
 	}
-	if n := r.tokens(t); n != before {
+	if n := tokens(); n != before {
 		t.Errorf("%d token rows after a cancelled login, were %d", n, before)
 	}
 	r.sql(t, `DELETE FROM identity.attempt`)

@@ -151,7 +151,7 @@ func newRigWith(t *testing.T, seed []byte, off []string, more ...z0.Option) *rig
 		t.Fatal(err)
 	}
 	h, plug := audit.New()
-	app, err := z0.New(own, append(append([]z0.Option{plug},z0.WithPool(pool), z0.WithSeed(seed),
+	app, err := z0.New(own, append(append([]z0.Option{plug}, z0.WithPool(pool), z0.WithSeed(seed),
 		z0.WithAuth(aud, verify(all), "https://idp.test")), more...)...)
 	if err != nil {
 		t.Fatal(err)
