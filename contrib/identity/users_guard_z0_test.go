@@ -200,6 +200,16 @@ func (s *swapOwner) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.Trac
 }
 func (*swapOwner) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
+// the engine's writes go in a batch: the statements queued are tested before the batch is sent
+func (s *swapOwner) TraceBatchStart(ctx context.Context, c *pgx.Conn, d pgx.TraceBatchStartData) context.Context {
+	for _, q := range d.Batch.QueuedQueries {
+		s.TraceQueryStart(ctx, c, pgx.TraceQueryStartData{SQL: q.SQL})
+	}
+	return ctx
+}
+func (*swapOwner) TraceBatchQuery(context.Context, *pgx.Conn, pgx.TraceBatchQueryData) {}
+func (*swapOwner) TraceBatchEnd(context.Context, *pgx.Conn, pgx.TraceBatchEndData)     {}
+
 // A challenge that was of one user when the proof read it and is of another when the Do judges it is refused (the same 401 as a wrong code), and
 // nothing is changed: not the other user, not the one it was, and the code is not spent.
 func TestAChallengeOfAnotherUserWhenTheDoJudgesItIsRefused(t *testing.T) {

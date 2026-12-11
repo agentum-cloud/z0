@@ -79,6 +79,15 @@ func (l *sqlLog) TraceQueryStart(ctx context.Context, conn *pgx.Conn, d pgx.Trac
 
 func (*sqlLog) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
+// a write rides a batch (an announcement and the write): each statement of it is kept too
+func (*sqlLog) TraceBatchStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceBatchStartData) context.Context {
+	return ctx
+}
+func (l *sqlLog) TraceBatchQuery(ctx context.Context, c *pgx.Conn, d pgx.TraceBatchQueryData) {
+	l.TraceQueryStart(ctx, c, pgx.TraceQueryStartData{SQL: d.SQL})
+}
+func (*sqlLog) TraceBatchEnd(context.Context, *pgx.Conn, pgx.TraceBatchEndData) {}
+
 // absentApp is an App of the Absent resources on a scratch PostgreSQL database, with a trigger that counts every UPDATE of a user, and the
 // log of the statements.
 func absentApp(t *testing.T, opts ...Option) (*App, *pgxpool.Pool, *sqlLog) {

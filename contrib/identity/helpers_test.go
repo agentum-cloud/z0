@@ -48,6 +48,16 @@ func (r *recorder) TraceQueryStart(ctx context.Context, c *pgx.Conn, d pgx.Trace
 }
 func (r *recorder) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
+// the engine's writes go in a batch (an announcement and the write): each statement queued is kept, in order
+func (r *recorder) TraceBatchStart(ctx context.Context, c *pgx.Conn, d pgx.TraceBatchStartData) context.Context {
+	for _, q := range d.Batch.QueuedQueries {
+		r.TraceQueryStart(ctx, c, pgx.TraceQueryStartData{SQL: q.SQL})
+	}
+	return ctx
+}
+func (*recorder) TraceBatchQuery(context.Context, *pgx.Conn, pgx.TraceBatchQueryData) {}
+func (*recorder) TraceBatchEnd(context.Context, *pgx.Conn, pgx.TraceBatchEndData)     {}
+
 // take returns the recorded statements in order and forgets them, without the transactions of the outbox runner (a background claim or
 // settle that runs on its own connection and falls between the statements of a request under load): a transaction, from its begin to the next
 // begin, commit or rollback on the same connection, whose statements are all on "z0_outbox" or a bare begin, commit or rollback.

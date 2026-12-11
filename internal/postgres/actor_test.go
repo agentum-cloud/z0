@@ -115,6 +115,15 @@ func (c *setConfigs) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.Tra
 }
 func (*setConfigs) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
+// a write may ride a batch: each statement of it is counted too
+func (*setConfigs) TraceBatchStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceBatchStartData) context.Context {
+	return ctx
+}
+func (c *setConfigs) TraceBatchQuery(ctx context.Context, cn *pgx.Conn, d pgx.TraceBatchQueryData) {
+	c.TraceQueryStart(ctx, cn, pgx.TraceQueryStartData{SQL: d.SQL})
+}
+func (*setConfigs) TraceBatchEnd(context.Context, *pgx.Conn, pgx.TraceBatchEndData) {}
+
 // An app that sets no actor pays no statement in a write; one that does pays one per transaction inside its BEGIN (no round trip of its own), again on each run of a retried write.
 // A read carries its own settings in its BEGIN (the actor rides the same statement), one statement and no round trip of its own.
 func TestTheActorCostsOneStatementAndNoneWithoutAnActor(t *testing.T) {
