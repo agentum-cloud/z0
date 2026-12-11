@@ -210,7 +210,22 @@ func TestRefusedRowOfAStoredRecord(t *testing.T) {
 	a.want(403, "PATCH", none, `{"reason":"x"}`, `"row":"frozen"`, `"code":"undetermined"`) // the reason is NULL: the deny row cannot be judged
 }
 
-// A record that is not stored is core's to judge by the rows, a stored one is judged as stored: what the caller says of it widens nothing.
+// A patch whose stored record and new record both fall outside the scope is refused with the row of the NEW record, which the caller sent
+// (18.13: the new record is tested first), never the row the stored one fell to.
+func TestRefusedRowOfAPatchWithBothRecordsOutside(t *testing.T) {
+	a := newJudged(t)
+	deny := func(key string) string {
+		return row(key, "deny", `{"all":[`+actionIn(`"activate","create","patch","restore"`)+`,{"field":"reason","eq":"`+key+`"}]}`)
+	}
+	a.govern(permTable("", row("all", "allow", actionIn(versionActions))+","+deny("frozen")+","+deny("locked")))
+	d := a.decision("level", "")
+	a.open.Store(true)
+	frozen := a.draft(d, "frozen", levelTable)
+	a.open.Store(false)
+	a.want(403, "PATCH", frozen, `{"reason":"locked"}`, `"row":"locked"`)
+}
+
+// A record that is not stored is core's to judge by the rows, a stored one is judged as stored: what the caller says of it (Old, Writers) is not tested, neither to widen nor to narrow.
 func TestAllowedOfARecordNotStored(t *testing.T) {
 	a := newJudged(t)
 	a.govern(permTable("", row("all", "allow", actionIn(versionActions))))
@@ -241,9 +256,12 @@ func TestAllowedOfARecordNotStored(t *testing.T) {
 		{"update, not stored, leaving the row", z0.Request{Op: z0.OpUpdate, Old: rec(absent, 5), New: rec(absent, 500)}, false},
 		{"delete, stored inside", z0.Request{Op: z0.OpDelete, Old: rec(small, 5)}, true},
 		{"delete, stored outside, claimed inside", z0.Request{Op: z0.OpDelete, Old: rec(big, 5)}, false},
+		{"delete, stored inside, claimed outside", z0.Request{Op: z0.OpDelete, Old: rec(small, 500)}, true},
 		{"delete, deleted, claimed inside", z0.Request{Op: z0.OpDelete, Old: rec(gone, 5)}, false},
 		{"update, deleted", z0.Request{Op: z0.OpUpdate, Old: rec(gone, 5), New: rec(gone, 6)}, false},
-		{"get with the deleted ones, deleted", z0.Request{Op: z0.OpGet, IncludeDeleted: true, Old: rec(gone, 5)}, false},
+		{"get with the deleted ones, deleted, in scope", z0.Request{Op: z0.OpGet, IncludeDeleted: true, Old: rec(gone, 5)}, true},
+		{"get with the deleted ones, deleted, claimed outside", z0.Request{Op: z0.OpGet, IncludeDeleted: true, Old: rec(gone, 5000)}, true},
+		{"get, deleted, no IncludeDeleted", z0.Request{Op: z0.OpGet, Old: rec(gone, 5)}, false},
 	}
 	ask := func(ctx context.Context) {
 		for _, c := range cases {

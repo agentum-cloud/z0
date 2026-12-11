@@ -248,9 +248,9 @@ func planOf(cat App, resource string, t DecisionTable, err error) *Plan {
 	return Compile(cat, cat.Resources[resource], t.Table)
 }
 
-// answer is the compiled scope of the request, and when it refuses, the row that did. What the request alone decides and a write of a
-// stored record outside the scope are refused here; a record that is not stored (a create, the record a write leaves, a restore) is
-// core's to refuse, and it asks for the row then (z0.Explain). writes asks for the fields a patch may change beside the verdict: the
+// answer is the compiled scope of the request, and when it refuses, the row that did. What the request alone decides is refused here; the
+// record, stored or given, and the record a write leaves are core's to test against the scope once (admits), and it asks for the row then
+// (z0.Explain). writes asks for the fields a patch may change beside the verdict: the
 // same Gather of the get that gives the mask gives them, so the rule is judged once.
 func (p *Plan) answer(rd model.Reader, in source, req model.Request, cr Credential, writes bool) (model.Decision, error) {
 	return p.answerNaming(rd, in, req, cr, writes, nil)
@@ -282,37 +282,16 @@ func (p *Plan) answerNaming(rd model.Reader, in source, req model.Request, cr Cr
 	if ok && all {
 		return shown(model.Allow()), nil
 	}
-	id := ""
-	if req.Op != model.OpRestore { // the Reader lists live records only
-		id = versionlife.Str(req.Old, "id")
-	}
-	if ok {
-		stored := true
-		if id != "" {
-			found, err := rd.List(req.Resource, 1, f, model.CondEq("id", id))
-			if err != nil {
-				return model.Deny(), err
-			}
-			stored = len(found) > 0
-			// no record of that id at all (z0.Allowed of one not stored): core judges the record given, by f. The Reader lists live records
-			// only: core refuses a question about a deleted one, but for the deleted ones a get asks about, which stay refused here.
-			if !stored && !req.IncludeDeleted {
-				there, err := rd.List(req.Resource, 1, model.CondEq("id", id))
-				if err != nil {
-					return model.Deny(), err
-				}
-				stored = len(there) == 0
-			}
-		}
-		if stored {
-			return model.Explain(shown(model.Allow(f)), func(holds func(model.Cond) (bool, error)) (model.Decision, error) {
-				return p.refuse(in, req, cr, holds, name)
-			}), nil
-		}
+	if ok { // core tests the record, stored or given, against f once (admits); the judge does not read it again
+		return model.Explain(shown(model.Allow(f)), func(holds func(model.Cond) (bool, error)) (model.Decision, error) {
+			return p.refuse(in, req, cr, holds, name)
+		}), nil
 	}
 	var holds func(model.Cond) (bool, error)
-	if id != "" {
-		holds = onStored(rd, req.Resource, id)
+	if req.Op != model.OpRestore { // the Reader lists live records only
+		if id := versionlife.Str(req.Old, "id"); id != "" {
+			holds = onStored(rd, req.Resource, id)
+		}
 	}
 	return p.refuse(in, req, cr, holds, name)
 }

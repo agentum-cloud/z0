@@ -77,7 +77,7 @@ func TestWritablePlanAgreesEval(t *testing.T) {
 			}
 			compared++
 			// the plan's member: the decision of one answer, its conditions matched on the record
-			// (no id on Old: with one the plan asks the reader, which this test has none of)
+			// (no id on Old: a refusal with one asks the reader, to name the row on the stored record, and this test has none)
 			plain := maps.Clone(rec)
 			delete(plain, "id")
 			planned := req
