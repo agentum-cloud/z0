@@ -7,12 +7,10 @@
       "default": {"effect": "deny"},
       "inputs": [
         {"name": "my_orgs", "value": {"values": {"resource": "member", "field": "org_id", "where": {"all": [{"field": "user_id", "ne": null}, {"field": "user_id", "eq": {"ref": "$actor.id"}}, {"field": "state", "eq": "active"}]}}}},
-        {"name": "my_admin_orgs", "value": {"values": {"resource": "member", "field": "org_id", "where": {"all": [{"field": "user_id", "ne": null}, {"field": "user_id", "eq": {"ref": "$actor.id"}}, {"field": "state", "eq": "active"}, {"field": "seat", "eq": "admin"}]}}}},
-        {"name": "invited", "value": {"count": {"resource": "member", "where": {"all": [{"field": "org_id", "eq": {"ref": "$record.id"}}, {"field": "state", "eq": "invited"}]}}}}
+        {"name": "my_admin_orgs", "value": {"values": {"resource": "member", "field": "org_id", "where": {"all": [{"field": "user_id", "ne": null}, {"field": "user_id", "eq": {"ref": "$actor.id"}}, {"field": "state", "eq": "active"}, {"field": "seat", "eq": "admin"}]}}}}
       ],
       "rows": [
         {"key": "create", "then": {"effect": "allow"}, "when": {"all": [{"field": "$actor.present", "eq": true}, {"field": "$request.action", "in": ["create"]}]}},
-        {"key": "pending-invite-reads", "then": {"effect": "allow"}, "when": {"all": [{"field": "$actor.present", "eq": true}, {"field": "$request.action", "in": ["get"]}, {"field": "$input.invited", "gte": 1}]}},
         {"key": "creator-reads", "then": {"effect": "allow"}, "when": {"all": [{"field": "$actor.present", "eq": true}, {"field": "$request.action", "in": ["get", "list"]}, {"field": "created_by", "eq": {"ref": "$actor.id"}}]}},
         {"key": "members-read", "then": {"effect": "allow"}, "when": {"all": [{"field": "$actor.present", "eq": true}, {"field": "$request.action", "in": ["get", "list"]}, {"field": "id", "in": {"ref": "$input.my_orgs"}}]}},
         {"key": "admin-edit", "then": {"effect": "allow"}, "when": {"all": [{"field": "$actor.present", "eq": true}, {"field": "$request.action", "in": ["patch", "update", "delete"]}, {"field": "id", "in": {"ref": "$input.my_admin_orgs"}}]}}
