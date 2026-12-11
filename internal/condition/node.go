@@ -27,6 +27,7 @@ const (
 	Values                     // {"values": {"resource": "r", "field": "f", "where": {...}}}: a list, the value of an input only
 	Path                       // {"path": {"resource": "r", "key": "k", "edge": "e", "down": true, "from": v}}: a list, the value of an input only
 	Call                       // {"round": [x, 2]}, and trim, length, abs, concat, min, max, split_part, fold, date: a built-in function (call.go)
+	Items                      // a list of the literals in Args, of the kind Typ: the value of an input that an evaluate gives, never read from a document
 )
 
 // Value is one value of an atom: a literal (Text is the string, or the number as written; Bool is a boolean literal, IsBool says
@@ -41,7 +42,8 @@ type Value struct {
 	Step   string // Slot "steps": the name of the step
 	Field  string // of a Ref; of an Aggregate other than count; of Values; the edge of a Path
 	Dur    time.Duration
-	List   bool // a Ref to a list input that is the whole right side of an in or a not_in, written with no brackets
+	List   bool   // a Ref to a list input that is the whole right side of an in or a not_in, written with no brackets
+	Typ    string // of a Literal or Items an evaluate gives as an input: the kind it is read as (of Items, the kind of its members); "" by its form
 
 	Fn       string  // the operator of an Arith, the function of an Aggregate or a Call, "values" or "path"
 	Args     []Value // the two of an Arith; the arguments of a Call; the from of a Path
@@ -671,6 +673,15 @@ func (v Value) appendJSON(b *bytes.Buffer) {
 	switch v.Kind {
 	case Nil:
 		b.WriteString("null")
+	case Items:
+		b.WriteByte('[')
+		for i, a := range v.Args {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			a.appendJSON(b)
+		}
+		b.WriteByte(']')
 	case Arith, Call:
 		b.WriteString(`{` + quote(v.Fn) + `:[`)
 		for i, a := range v.Args {

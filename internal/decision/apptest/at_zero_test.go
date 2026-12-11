@@ -18,7 +18,7 @@ func TestAZeroInstantIsRefused(t *testing.T) {
 	doc := TableJSON("", RowJSON("all", "allow", `{"field":"$request.action","ne":null}`))
 	d := Checked(t, cat, "item", doc)
 	req := z0.Request{Resource: "item", Op: z0.OpGet, Actor: "mona", Kind: z0.KindPerson}
-	if _, err := d.Eval(cat, nil, req, decision.Credential{}, nil); !errors.Is(err, decision.ErrNoInstant) {
+	if _, err := Eval(d, cat, nil, req, decision.Credential{}, nil); !errors.Is(err, decision.ErrNoInstant) {
 		t.Errorf("Eval with no At: %v, want ErrNoInstant", err)
 	}
 	p := decision.Compile(cat, cat.Resources["item"], d)
@@ -29,7 +29,7 @@ func TestAZeroInstantIsRefused(t *testing.T) {
 		t.Errorf("Decide with no At: %v, want ErrNoInstant", err)
 	}
 	req.At = stamp(req).At
-	if a, err := d.Eval(cat, nil, req, decision.Credential{}, nil); err != nil || !a.Allow {
+	if a, err := Eval(d, cat, nil, req, decision.Credential{}, nil); err != nil || !a.Allow {
 		t.Errorf("Eval with an At: %v %v", a, err)
 	}
 }

@@ -7,6 +7,7 @@ package condition
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -84,9 +85,10 @@ func (b *builder) inputOf(v JSON) (in Input) {
 // operand is a value as bound: its expression and the kind of what it computes ("" for NULL and for one that cannot be computed);
 // of a list, the kind of its members.
 type operand struct {
-	e    *model.Expr
-	kind string
-	list bool
+	e     *model.Expr
+	kind  string
+	list  bool
+	items []*model.Expr // of a list of literals (never nil for one, even empty): its members, which an in compares as constants
 }
 
 var (
@@ -134,6 +136,8 @@ func (w *walker) define(inputs []Input) {
 		var o operand
 		var ok bool
 		switch in.Value.Kind { // a list is the value of an input itself, never a part of another value
+		case Items:
+			o, ok = w.items(in.Value)
 		case Values:
 			o, ok = w.valuesList(in.Value)
 		case Path:
@@ -149,6 +153,38 @@ func (w *walker) define(inputs []Input) {
 		w.f.pop()
 		w.f.pop()
 	}
+}
+
+// items is the list of an Items value: its members read as literals of the kind Typ names (else by their form), which are one kind.
+func (w *walker) items(v Value) (operand, bool) {
+	o, ok := operand{kind: v.Typ, list: true, items: []*model.Expr{}}, true
+	for i, m := range v.Args {
+		w.f.pushIdx(i)
+		x, read := w.expr(m, Field{})
+		if read && !fits(o.kind, x.kind) {
+			w.f.add(FaultKindMismatch, "a list holds one kind, not a %s and a %s", o.kind, x.kind)
+			read = false
+		}
+		w.f.pop()
+		ok = ok && read
+		o.kind, o.items = cmp.Or(o.kind, x.kind), append(o.items, x.e)
+	}
+	return o, ok
+}
+
+// InputKinds is the kind each of inputs computes, read against the slots decl declares as Check reads them: the name of the kind, "[]"
+// before the kind of the members of a list, "" for a NULL. err is the faults of the inputs (a literal that is not a value of its kind).
+func InputKinds(decl map[string][]Field, inputs []Input) (map[string]string, error) {
+	w := checking(decl)
+	w.define(inputs)
+	kinds := make(map[string]string, len(w.bound))
+	for name, o := range w.bound {
+		kinds[name] = o.kind
+		if o.list {
+			kinds[name] = "[]" + o.kind
+		}
+	}
+	return kinds, w.f.err()
 }
 
 func (w *walker) isInput(slot string) bool {
@@ -212,7 +248,7 @@ func (w *walker) exprAtom(n Node, ctx string) model.Cond {
 	if !ok {
 		fld = Field{} // the values are still checked, so one document reports every fault
 	}
-	var vals []*model.Expr
+	var vals, items []*model.Expr
 	w.f.push(string(n.Op))
 	for i, v := range n.Vals {
 		if isList(n.Op) && !listed {
@@ -222,6 +258,7 @@ func (w *walker) exprAtom(n Node, ctx string) model.Cond {
 		var read bool
 		if listed {
 			o, read = w.listRef(v)
+			items = o.items
 		} else {
 			o, read = w.expr(v, fld)
 		}
@@ -239,16 +276,15 @@ func (w *walker) exprAtom(n Node, ctx string) model.Cond {
 	switch {
 	case !ok || w.check:
 		return model.Cond{}
-	case listed && isVia(n.Vals[0]):
-		members := w.viaList()
+	case listed && items != nil: // $actor.via, or a list of literals an evaluate gives
 		switch {
-		case len(members) == 0: // in [] is FALSE and not_in [] TRUE, a NULL left too (Cond3 inVia): never the NULL of a list not computed
+		case len(items) == 0: // in [] is FALSE and not_in [] TRUE, a NULL left too (Cond3 inVia): never the NULL of a list not computed
 			return model.CondTri(tri(n.Op == model.NotIn))
 		case left != nil:
-			return compare(column, left, n.Op, members)
+			return compare(column, left, n.Op, items)
 		}
-		ids := make([]any, len(members)) // a column: the atom of a list of literals (Cond3 via_slot_agrees)
-		for i, m := range members {
+		ids := make([]any, len(items)) // a column: the atom of a list of literals (Cond3 via_slot_agrees)
+		for i, m := range items {
 			ids[i] = m.Value
 		}
 		if n.Op == model.NotIn {
@@ -341,7 +377,7 @@ func (w *walker) viaList() []*model.Expr {
 func (w *walker) listRef(v Value) (operand, bool) {
 	var o operand
 	if _, declared := w.slots[actorSlot]; declared && isVia(v) {
-		return operand{kind: model.Types[model.String].Name, list: true}, true
+		return operand{kind: model.Types[model.String].Name, list: true, items: w.viaList()}, true
 	}
 	if w.isInput(v.Slot) {
 		var ok bool
@@ -374,7 +410,7 @@ func (w *walker) expr(v Value, want Field) (operand, bool) {
 // computed is expr where a ref to a list input is read too: the from of a path.
 func (w *walker) computed(v Value, want Field) (operand, bool) {
 	switch v.Kind {
-	case Values, Path:
+	case Values, Path, Items:
 		w.f.add(FaultNotScalar, "a list is the value of an input, never a part of another value")
 		return operand{}, false
 	case Nil:
@@ -397,6 +433,8 @@ func (w *walker) computed(v Value, want Field) (operand, bool) {
 		return operand{e: constant(timeKind, model.TimeText(w.at.Add(v.Dur).UTC())), kind: timeKind}, true
 	}
 	switch {
+	case want.Kind == "" && v.Typ != "" && !numeric(v.Typ): // a value an evaluate gives, of the kind the table declares
+		want = Field{Name: want.Name, Kind: v.Typ, Scale: model.MaxDecimalDigits}
 	case want.Kind == intKind:
 		want = numberField(want.Name)
 	case want.Kind != "":

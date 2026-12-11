@@ -186,47 +186,26 @@ func withRelated(env condition.Env, cat App, inputs []condition.Input) condition
 // so a zero At is a fault of the caller, and the engine does not read the wall clock in its place.
 var ErrNoInstant = errors.New("decision: the request has no instant (At)")
 
-// A Verdict is the answer of [Table.eval]: Allow, and the keys of the rows that decided (the allow rows that matched, or the deny rows
-// that fired).
-type Verdict struct {
-	Allow bool
-	Rows  []string
-}
-
-// Eval is the reference of the engine, the meaning the compiled plan must have: some allow row of the checked table t matches the
-// request and the record, no deny row fires, and a patch changes only fields the matching allow rows give (all of them when one gives
-// no list). A condition on NULL is unknown: it fails an allow row and fires a deny row. rec is in the Record form, as a store gives it.
-// A row that reads an aggregate is judged on the stored record, which rd lists (rd may be nil when no row does). cr is the token of the
-// request (the zero Credential: none).
-func (t Table) Eval(cat App, rd model.Reader, req model.Request, cr Credential, rec map[string]any) (Verdict, error) {
-	var a Verdict
+// RowJudge is what the reference evaluator of the tests ([apptest.Eval]) judges a row of the checked table t with: each row's condition on the
+// record rec in the Record form, as the request req by the token cr asks, with the fields a patch changes. A row that reads an aggregate is
+// judged on the stored record, which rd lists (nil when no row does). It is the plan's meaning written once more, by value, for the
+// differential tests: nothing in production calls it.
+func RowJudge(cat App, t Table, rd model.Reader, req model.Request, cr Credential, rec map[string]any) (judge func(Row) (model.Tri, error), changed []string, err error) {
 	res := cat.Resources[t.Resource]
 	if req.At.IsZero() { // as the compiled rule does
-		return Verdict{}, ErrNoInstant
+		return nil, nil, ErrNoInstant
 	}
 	f := FactsOf(res, req, cr)
 	var in []condition.Input
 	if t.Inputs != nil {
-		var err error
 		if in, err = ParseInputs(t.Inputs); err != nil {
-			return Verdict{}, err
+			return nil, nil, err
 		}
 	}
 	env := withRelated(f.env(res), cat, in)
 	env.Inputs = in
 	inHand(env, res, rec)
-	s, err := sortRows(forRequest(t.Rows, req), func(r Row) (model.Tri, error) { return rowTri(env, r.When, res.Name, rec, rd) })
-	if err != nil {
-		return Verdict{}, err
-	}
-	denies := slices.Sorted(slices.Values(append(s.denyTrue, s.denyUnknown...))) // a deny row that cannot be judged denies
-	switch {
-	case len(denies) > 0:
-		a.Rows = denies
-	case len(s.allowTrue) > 0 && s.covers(f.changed):
-		a.Allow, a.Rows = true, slices.Sorted(slices.Values(s.allowTrue))
-	}
-	return a, nil
+	return func(r Row) (model.Tri, error) { return rowTri(env, r.When, res.Name, rec, rd) }, f.changed, nil
 }
 
 // fromVisitor says req is a visitor's, a read or a write: only an allow row whose condition reads $request.anonymous may admit it, so the
@@ -243,61 +222,6 @@ func readsVisitor(n *condition.Node) bool {
 	n.Atoms(func(a *condition.Node) { found = found || a.Field == ref })
 	n.EachValue(func(v *condition.Value) { found = found || v.Kind == condition.Ref && v.RefText() == ref })
 	return found
-}
-
-// forRequest are the rows of a table that may judge req: on a visitor's write, no allow row that does not read $request.anonymous (a
-// condition core cannot parse reads nothing).
-func forRequest(rows []Row, req model.Request) []Row {
-	if !fromVisitor(req) {
-		return rows
-	}
-	return slices.DeleteFunc(slices.Clone(rows), func(r Row) bool {
-		if r.Then.Effect != allow || r.When == nil {
-			return r.Then.Effect == allow
-		}
-		n, err := parseWhen(r.When)
-		return err != nil || !readsVisitor(&n)
-	})
-}
-
-// sorted are the keys of the rows of a permission table by what each answers on one record, in the order of the table: the deny rows that
-// are true and those that cannot be judged, the allow rows that are true and those that cannot be judged; and the fields the true allow
-// rows give (free: one of them gives no list).
-type sorted struct {
-	denyTrue, denyUnknown, allowTrue, allowUnknown []string
-	given                                          map[string]bool
-	free                                           bool
-}
-
-// sortRows is the one loop over the rows of a permission table, each judged by judge; Eval and evaluate read its answer.
-func sortRows(rows []Row, judge func(Row) (model.Tri, error)) (sorted, error) {
-	s := sorted{given: map[string]bool{}}
-	for _, r := range rows {
-		v, err := judge(r)
-		if err != nil {
-			return sorted{}, err
-		}
-		switch {
-		case r.Then.Effect == deny && v == model.TriTrue:
-			s.denyTrue = append(s.denyTrue, r.Key)
-		case r.Then.Effect == deny && v == model.TriUnknown:
-			s.denyUnknown = append(s.denyUnknown, r.Key)
-		case r.Then.Effect == allow && v == model.TriTrue:
-			s.allowTrue = append(s.allowTrue, r.Key)
-			s.free = s.free || !r.Then.HasFields
-			for _, name := range r.Then.Fields {
-				s.given[name] = true
-			}
-		case r.Then.Effect == allow && v == model.TriUnknown:
-			s.allowUnknown = append(s.allowUnknown, r.Key)
-		}
-	}
-	return s, nil
-}
-
-// covers says the true allow rows give every field of changed.
-func (s sorted) covers(changed []string) bool {
-	return s.free || !slices.ContainsFunc(changed, func(c string) bool { return !s.given[c] })
 }
 
 // rowTri judges the condition of a row on the record in hand, which env declares as the slot record: the bind reads a field of the record

@@ -350,9 +350,7 @@ type Evaluator struct {
 	vid    string       // that record for a value table, which has none of its own
 	rd     model.Reader // nil: no data is read
 
-	computed []condition.Input // the inputs of the version in force, the caller's in place
-	slot     *condition.Slot   // else the inputs as given
-	lists    map[string][]any  // the list inputs as given, which a row reads by in and not_in
+	computed []condition.Input // the inputs the caller gives, in place of the table's: a literal for each, a list of literals for a list
 }
 
 // declared are the inputs of the table, in order, as written (no reference bound).
@@ -364,17 +362,50 @@ func (e *Evaluator) declared() []condition.Input {
 	return in
 }
 
-// literal is the condition value of a scalar of a body: a NULL for anything else, which no in and no input takes.
-func literal(v any) condition.Value {
+// literal is the condition value of a scalar of a body, read as a typ: a NULL for anything else, which no in and no input takes.
+func literal(typ string, v any) condition.Value {
 	switch x := v.(type) {
 	case json.Number:
-		return condition.Value{Kind: condition.Literal, Text: x.String()}
+		return condition.Value{Kind: condition.Literal, Text: x.String(), Typ: typ}
 	case string:
-		return condition.Value{Kind: condition.Literal, Text: x, Str: true}
+		return condition.Value{Kind: condition.Literal, Text: x, Str: typ != "decimal", Typ: typ} // a decimal's Record form is its string
 	case bool:
-		return condition.Value{Kind: condition.Literal, IsBool: true, Bool: x}
+		return condition.Value{Kind: condition.Literal, IsBool: true, Bool: x, Typ: typ}
 	}
 	return condition.Value{Kind: condition.Nil}
+}
+
+// inputValue is what the body gives for an input of the kind typ: a list of literals for a list kind. The error says the body gave no list,
+// or a member that is no scalar (a NULL, an object, a list): a list holds values.
+func inputValue(typ string, v any) (condition.Value, error) {
+	member, isList := strings.CutPrefix(typ, "[]")
+	if !isList {
+		return literal(typ, v), nil
+	}
+	l, ok := v.([]any)
+	if !ok {
+		return condition.Value{}, errors.New("a list is required")
+	}
+	out := condition.Value{Kind: condition.Items, Typ: member}
+	for _, x := range l {
+		m := literal(member, x)
+		if m.Kind == condition.Nil {
+			return condition.Value{}, errors.New("a list holds scalars, no NULL")
+		}
+		out.Args = append(out.Args, m)
+	}
+	return out, nil
+}
+
+// kinds are the kinds the inputs list computes, read as the table's rows read them (the slots of the request of the resource, and the
+// resources the inputs aggregate); an error says an input is not a value of its kind.
+func (e *Evaluator) kinds(list []condition.Input) (map[string]string, error) {
+	env := withRelated(FactsOf(e.res, e.req, e.cr).env(e.res), e.cat, list)
+	decl := make(map[string][]condition.Field, len(env.Slots))
+	for name, s := range env.Slots {
+		decl[name] = s.Fields
+	}
+	return condition.InputKinds(decl, list)
 }
 
 // fitsParam says v is a value of the type of a caller input.
@@ -407,20 +438,17 @@ func (e *Evaluator) inputs(ev *Evaluation) bool {
 				ev.bad("inputs/%s: a %s is required", in.Name, typ)
 				return false
 			}
-			list[i].Value = literal(v)
+			list[i].Value = literal(typ, v)
 		}
 	}
 	if len(list) == 0 {
 		return true
 	}
-	b, err := json.Marshal(list)
-	if err == nil {
-		e.computed, err = ParseInputs(b)
-	}
-	if err != nil { // the table was checked: only a literal of the caller's can fail
+	if _, err := e.kinds(list); err != nil { // the table was checked: only a literal of the caller's can fail
 		ev.bad("%v", err)
 		return false
 	}
+	e.computed = list
 	return true
 }
 
@@ -433,16 +461,20 @@ func (e *Evaluator) supplied(ev *Evaluation, vid string) bool {
 			return false
 		}
 	}
-	kinds := map[string]string{}
-	e.slot, e.lists = &condition.Slot{Rec: map[string]any{"z0_yes": true}}, map[string][]any{}
-	e.slot.Fields = []condition.Field{{Name: "z0_yes", Kind: "bool"}}
-	for _, in := range list {
+	kinds, err := e.kinds(list) // of what each input computes: the declared inputs read nothing of the body
+	if err != nil {
+		ev.bad("%v", err)
+		return false
+	}
+	for i, in := range list {
 		name := in.Name
 		typ, param := e.t.Params[name]
 		if !param {
-			typ = e.kindOf(in.Value, kinds)
+			typ = kinds[name]
+			if in.Value.Kind == condition.Aggregate && model.Agg(in.Value.Fn) == model.AggCount {
+				typ = "int" // a count is whole
+			}
 		}
-		kinds[name] = typ
 		v, given := ev.body.Inputs[name]
 		switch {
 		case !given && param:
@@ -452,25 +484,22 @@ func (e *Evaluator) supplied(ev *Evaluation, vid string) bool {
 			ev.undetermined(e.readerOf(name), vid)
 			return false
 		}
-		if strings.HasPrefix(typ, "[]") {
-			l, ok := v.([]any)
-			if !ok {
-				ev.bad("inputs/%s: a list is required", name)
-				return false
-			}
-			e.lists[name] = l
-			continue
-		}
-		if param && !fitsParam(typ, v) {
+		val, err := inputValue(typ, v)
+		switch {
+		case err != nil:
+			ev.bad("inputs/%s: %v", name, err)
+			return false
+		case (param || typ == "int" && v != nil) && !fitsParam(typ, v): // a count may be NULL (undetermined), never fractional
 			ev.bad("inputs/%s: a %s is required", name, typ)
 			return false
 		}
-		if n, ok := v.(json.Number); ok && typ == "decimal" {
-			v = n.String()
-		}
-		e.slot.Fields = append(e.slot.Fields, condition.Field{Name: name, Kind: typ, Scale: 12})
-		e.slot.Rec[name] = v
+		list[i].Value = val
 	}
+	if _, err := e.kinds(list); err != nil { // a value that is not of the kind the table computes
+		ev.bad("%v", err)
+		return false
+	}
+	e.computed = list
 	return true
 }
 
@@ -490,77 +519,6 @@ func (e *Evaluator) readerOf(name string) string {
 	return rowDefault
 }
 
-// kindOf is the kind of what the declared value of a computed input computes.
-func (e *Evaluator) kindOf(v condition.Value, kinds map[string]string) string {
-	field := func(resource, name string) string {
-		if resource == "" {
-			return kindOf(e.res, name)
-		}
-		return kindOf(e.cat.Resources[resource], name)
-	}
-	switch v.Kind {
-	case condition.Literal:
-		switch {
-		case v.IsBool:
-			return "bool"
-		case v.Str:
-			return "string"
-		}
-	case condition.Ref:
-		switch v.Slot {
-		case condition.InputSlot:
-			return kinds[v.Field]
-		case "actor", "request": // typed by the list the judge reads them with
-			for _, fi := range FactsOf(e.res, e.req, e.cr).env(e.res).Slots[v.Slot].Fields {
-				if fi.Name == v.Field {
-					return fi.Kind
-				}
-			}
-			return "string"
-		}
-		return field("", v.Field)
-	case condition.Now:
-		return "time"
-	case condition.Aggregate:
-		switch model.Agg(v.Fn) {
-		case model.AggCount:
-			return "int"
-		case model.AggMin, model.AggMax:
-			return field(v.Resource, v.Field)
-		}
-	case condition.Values:
-		return "[]" + field(v.Resource, v.Field)
-	case condition.Path:
-		return "[]ref"
-	}
-	return "decimal" // a number: a literal, arithmetic, sum, mean, median
-}
-
-// given replaces every in and not_in of a list input by the list the body gave: an empty one is FALSE for in, TRUE for not_in.
-func (e *Evaluator) given(when json.RawMessage) json.RawMessage {
-	if len(e.lists) == 0 || when == nil {
-		return when
-	}
-	n, _ := condition.ParseNode(when) // checked
-	n.Atoms(func(a *condition.Node) {
-		if a.Op != model.In && a.Op != model.NotIn || len(a.Vals) != 1 || !a.Vals[0].List {
-			return
-		}
-		switch l, ok := e.lists[a.Vals[0].Field]; {
-		case !ok:
-		case len(l) > 0:
-			a.Vals = nil
-			for _, x := range l {
-				a.Vals = append(a.Vals, literal(x))
-			}
-		default:
-			*a = condition.Node{Field: "$input.z0_yes", Atom: condition.Atom{Op: model.Eq, Vals: []condition.Value{{Kind: condition.Literal, IsBool: true, Bool: a.Op == model.NotIn}}}}
-		}
-	})
-	b, _ := n.MarshalJSON()
-	return b
-}
-
 // row judges one row on rec.
 func (e *Evaluator) row(r Row, rec map[string]any) (model.Tri, error) {
 	env := FactsOf(e.res, e.req, e.cr).env(e.res)
@@ -569,50 +527,64 @@ func (e *Evaluator) row(r Row, rec map[string]any) (model.Tri, error) {
 	if e.vid != "" && e.res.Fields == nil {
 		anchor = map[string]any{"id": e.vid}
 	}
-	if e.slot != nil {
-		env.Slots["input"] = *e.slot
-	} else {
-		env = withRelated(env, e.cat, e.computed)
-		env.Inputs = e.computed
-	}
-	return rowTri(env, e.given(r.When), e.anchor, anchor, e.rd)
+	env = withRelated(env, e.cat, e.computed)
+	env.Inputs = e.computed
+	return rowTri(env, r.When, e.anchor, anchor, e.rd)
 }
 
-// Permission is the answer evaluate gives of the permission table t on the records, asked as req with the token cr and no data read: the
-// effect ("" when undetermined), the row that decided, and whether it was determined. The property tests compare it with Eval and the plan.
-func Permission(cat App, t Table, req model.Request, cr Credential, records ...map[string]any) (effect, row string, determined bool, err error) {
-	e := &Evaluator{cat: cat, t: DecisionTable{Table: t}, res: cat.Resources[t.Resource], anchor: t.Resource, req: req, cr: cr}
+// Permission is the answer evaluate gives of the permission table t on the records, asked as req with the token cr: the
+// effect ("" when undetermined), the row that decided, and whether it was determined. A row that reads data is judged on the stored record
+// rd lists (nil: no data is read). The property tests compare it with the reference evaluator and the plan.
+func Permission(cat App, t Table, rd model.Reader, req model.Request, cr Credential, records ...map[string]any) (effect, row string, determined bool, err error) {
+	e := &Evaluator{cat: cat, t: DecisionTable{Table: t}, res: cat.Resources[t.Resource], anchor: t.Resource, req: req, cr: cr, rd: rd}
 	v, row, determined, err := e.permission(records)
 	effect, _ = v["effect"].(string)
 	return effect, row, determined, err
 }
 
-// permission is PRIORITY over deny, allow on each record in turn, as core judges a write on the record it leaves and the stored one: a true
-// deny row; else a deny row that cannot be judged (undetermined); else a true allow row, whose fields cover what changed; else an allow row
-// that cannot be judged (undetermined); else the default, deny.
+// permission is the plan of the table asked of each record in turn, as core judges a write on the record it leaves and the stored one: the
+// verdict loop of the judge ([Plan.refusal], then [Plan.allows]) with the record bound in the plan: a true deny row; else a deny row that
+// cannot be judged (undetermined); else a true allow row, whose fields cover what changed; else an allow row that cannot be judged
+// (undetermined); else the default, deny.
 func (e *Evaluator) permission(records []map[string]any) (map[string]any, string, bool, error) {
-	changed := FactsOf(e.res, e.req, e.cr).changed
+	p := Compile(e.cat, e.res, e.t.Table)
+	if p.Closed != "" {
+		return nil, "", false, errors.New(p.Closed)
+	}
 	winner := ""
 	denied := func(row string) (map[string]any, string, bool, error) {
 		return map[string]any{"effect": deny}, row, true, nil
 	}
 	for _, rec := range records {
-		s, err := sortRows(forRequest(e.t.Rows, e.req), func(r Row) (model.Tri, error) { return e.row(r, rec) })
-		if err != nil {
-			return nil, "", false, err
+		pr, id := p.on(rec, e.computed), Str(rec, "id")
+		holds := func(c model.Cond) (bool, error) { // what is left of a row once the record is bound reads data: the stored record is asked
+			if v, ok := model.ConstOf(c); ok { // a row that reads no data (a constant NULL kept, see [Plan.Gather]) is answered as it stands
+				return v == model.TriTrue, nil
+			}
+			if e.rd == nil || id == "" {
+				return false, errors.New("policy: an aggregate is judged on a stored record, with a reader")
+			}
+			return onStored(e.rd, e.anchor, id)(c)
 		}
+		row, code, _, nearable, err := pr.refusal(e.req, e.cr, holds)
 		switch {
-		case len(s.denyTrue) > 0:
-			return denied(s.denyTrue[0])
-		case len(s.denyUnknown) > 0:
-			return nil, s.denyUnknown[0], false, nil
-		case len(s.allowTrue) == 0 && len(s.allowUnknown) > 0:
-			return nil, s.allowUnknown[0], false, nil
-		case len(s.allowTrue) == 0 || !s.covers(changed):
-			return denied(rowDefault)
+		case err != nil:
+			return nil, "", false, err
+		case !nearable && code == model.CodeRefused:
+			return denied(row)
+		case !nearable || code == model.CodeUndetermined:
+			return nil, row, false, nil
 		}
-		if winner == "" {
-			winner = s.allowTrue[0]
+		ok, err := pr.allows(e.req, e.cr, holds)
+		switch {
+		case err != nil:
+			return nil, "", false, err
+		case !ok:
+			return denied(rowDefault)
+		case winner == "":
+			if winner, err = pr.firstAllow(e.req, e.cr, holds); err != nil {
+				return nil, "", false, err
+			}
 		}
 	}
 	return map[string]any{"effect": allow}, winner, true, nil

@@ -29,7 +29,9 @@ var seedTables []byte
 
 // Start compiles every permission table in force, so that one the deploy made invalid is said at start and not at its first request. It
 // returns the resources no table in force rules, sorted. It runs after [Judge.Declare].
-func (j *Judge) Start(tx model.Tx) ([]string, error) { return j.untabled(tx) }
+func (j *Judge) Start(tx model.Tx) ([]string, error) {
+	return j.untabled(engine.NewDirect(context.Background(), tx, j.cat.Resources, model.Stamp{}).Reader())
+}
 
 // OwnerSet is the declared set in its one stored form: each id trimmed, the empty ones dropped, sorted, with no duplicate. Core alone keeps
 // an id as given; a module that keys its users by a normalized form gives the normalized keys.

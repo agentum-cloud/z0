@@ -23,7 +23,7 @@ func allowedBy(t *testing.T, d decision.Table, cat decision.App, req z0.Request,
 		cr = decision.CredentialOf(p.Scopes, p.Claims)
 		req.Actor, req.Via, req.Kind = p.Actor, p.Via, p.Kind
 	}
-	a, err := d.Eval(cat, nil, req, cr, nil)
+	a, err := Eval(d, cat, nil, req, cr, nil)
 	if err != nil {
 		t.Fatalf("eval: %v", err)
 	}

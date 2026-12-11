@@ -703,6 +703,18 @@ func Matches(tx Tx, fs []Where, rec Record) (bool, error) {
 	return true, nil
 }
 
+// HoldsOn is the test of a condition on the record rec in hand: whether rec meets c, scoped as r scopes a rule's condition. An aggregate or a
+// list in c reads tx (nil when c has none). The one closure the engine's naming, the probe and the explainers share.
+func HoldsOn(r Resource, tx Tx, rec Record) func(Cond) (bool, error) {
+	return func(c Cond) (bool, error) {
+		fs, err := r.Scope([]Cond{c})
+		if err != nil {
+			return false, err
+		}
+		return Matches(tx, fs, rec)
+	}
+}
+
 // AskOnce is tx that answers an aggregate or a list asked again, by the same Canon, from the first time: for one judgement of one record,
 // or of the records of a read whose filters bind no field of them. nil stays nil.
 func AskOnce(tx Tx) Tx {

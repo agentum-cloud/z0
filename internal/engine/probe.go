@@ -209,12 +209,12 @@ func writableOf(r model.Resource, rd *reader, rec model.Record) ([]string, error
 		return nil, nil
 	}
 	tx := model.AskOnce(rd.readTx()) // one record: every condition asks the same Tx, so a read (a list, an aggregate) is made once
-	holds := func(c model.Cond) (bool, error) {
-		fs, err := r.Scope([]model.Cond{c})
-		if err != nil {
+	on := model.HoldsOn(r, tx, rec)
+	holds := func(c model.Cond) (bool, error) { // a condition core cannot test lists nothing (it is a hint)
+		if _, err := r.Scope([]model.Cond{c}); err != nil {
 			return false, nil
 		}
-		return model.Matches(tx, fs, rec)
+		return on(c)
 	}
 	var names []string // the fields a patch body may name (model.Field.Patchable)
 	for _, f := range r.Fields {

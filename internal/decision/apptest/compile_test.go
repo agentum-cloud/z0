@@ -174,6 +174,57 @@ func TestCompileTheAnswerCarriesTheDecidingRowKeys(t *testing.T) {
 	}
 }
 
+// An allow row that holds a NULL the request leaves (here the amr of a token that says nothing of its login) beside a test of the record is
+// kept: only an atom the request alone decides ([Plan.certain]) drops a row, so every evaluator says the same of it as before 18.12: the
+// plan names it in the trace, evaluate cannot judge it on a record that passes its other test (undetermined, not the default deny), the
+// reference evaluator refuses, and the list is refused (18.12 ruling 2: no answer changes).
+func TestAnAllowRowOnANullOfTheRequestIsKeptAndUndetermined(t *testing.T) {
+	w := seeded(t)
+	text := TableJSON("", RowJSON("mfa", "allow", listAll+`,{"field":"$request.amr","has":"mfa"},{"field":"label","eq":"a"}`))
+	doc := Checked(t, w.Cat, "item", text)
+	c := decision.Compile(w.Cat, w.Cat.Resources["item"], doc)
+	req := z0.Request{Resource: "item", Op: z0.OpList, Actor: "ann", Kind: z0.KindPerson}
+	for name, c2 := range map[string]struct {
+		cr    decision.Credential
+		allow []string
+	}{
+		"no amr (NULL)":  {decision.Credential{Held: true}, []string{"mfa"}},
+		"an amr with it": {decision.Credential{Held: true, AMR: []string{"mfa"}}, []string{"mfa"}},
+	} {
+		if _, tr, err := onPlan(c).Decide(req, c2.cr); err != nil || !slices.Equal(tr.Allow, c2.allow) {
+			t.Errorf("%s: %+v %v", name, tr, err)
+		}
+	}
+	// the same holds of a NULL field of the record in hand: a row on it cannot be judged, where a FALSE one is the default deny
+	onStatus := Checked(t, w.Cat, "item", TableJSON("", RowJSON("new", "allow", listAll+`,{"field":"status","eq":"new"}`)))
+	req, cr := stamp(req), decision.Credential{Held: true}
+	for _, tc := range []struct {
+		name         string
+		doc          decision.Table
+		label        string
+		effect, row  string
+		determined   bool
+		listsAllowed bool
+	}{
+		{"amr NULL and the record's label true", doc, "a", "", "mfa", false, false},
+		{"amr NULL and the record's label false", doc, "b", "deny", "default", true, false},
+		{"status NULL", onStatus, "d", "", "new", false, false},
+		{"status false", onStatus, "b", "deny", "default", true, false},
+		{"status true", onStatus, "a", "allow", "new", true, true},
+	} {
+		i := slices.IndexFunc(w.Recs, func(r map[string]any) bool { return r["label"] == tc.label })
+		effect, row, determined, err := decision.Permission(w.Cat, tc.doc, nil, req, cr, w.Recs[i])
+		if err != nil || effect != tc.effect || row != tc.row || determined != tc.determined {
+			t.Errorf("evaluate, %s: %q %q %v %v", tc.name, effect, row, determined, err)
+		}
+		if a, err := Eval(tc.doc, w.Cat, nil, req, cr, w.Recs[i]); err != nil || a.Allow != tc.listsAllowed {
+			t.Errorf("Eval, %s: %+v %v", tc.name, a, err)
+		}
+	}
+	w.Install(text)
+	same(t, "the list, as the plan answers it: a scope no record meets", w.visible("ann"))
+}
+
 // The writers are judged in Go, on a write of a resource that keeps writers: an empty writers set fires the deny row.
 func TestCompileTheWritersCellIsJudgedInGoOnWritesOnly(t *testing.T) {
 	cat := catalogue(t)

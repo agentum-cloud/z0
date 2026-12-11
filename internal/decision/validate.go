@@ -463,16 +463,6 @@ func boundsFault(cat App, res model.Resource, t Table) string {
 // secret_field and not as an unknown field.
 func FieldsOf(r model.Resource) []condition.Field { return condition.FieldsOf(r) }
 
-// kindOf is the kind of the field name of r as a condition reads it, "" for none.
-func kindOf(r model.Resource, name string) string {
-	for _, f := range FieldsOf(r) {
-		if f.Name == name {
-			return f.Kind
-		}
-	}
-	return ""
-}
-
 // actions are the names a row may test for an action of r: every operation (its reads, evaluate, among them) and "read".
 func actions(r model.Resource) []string {
 	out := r.Actions()

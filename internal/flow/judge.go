@@ -240,12 +240,19 @@ func (o Ops) Resource(name string) (model.Resource, bool) {
 // Fires says whether a write that left the record new (and had old) starts the version of def: its criteria are TRUE on the record, and when it
 // lists fields, one of them differs between old and new.
 // A version that cannot be judged (a definition that does not parse, criteria that read what the app no longer has) is an error, never "no".
-func (o Ops) Fires(def any, at time.Time, old, new map[string]any) (bool, error) {
+func (o Ops) Fires(resource string, def any, at time.Time, old, new map[string]any) (bool, error) {
 	t, err := TriggerOf(def)
 	if err != nil || t.Type == "" {
 		return false, err
 	}
-	if len(t.Fields) > 0 && !slices.ContainsFunc(t.Fields, func(f string) bool { return !versionlife.SameJSON(old[f], new[f]) }) {
+	res, _ := o.Resource(resource)
+	changed := func(name string) bool { // by the order of the field's type (Int -0 is 0), as the engine reads an edit; a field the app no longer declares: as stored
+		if f, ok := res.Field(name); ok {
+			return !model.SameValue(f, old[name], new[name])
+		}
+		return !versionlife.SameJSON(old[name], new[name])
+	}
+	if len(t.Fields) > 0 && !slices.ContainsFunc(t.Fields, changed) {
 		return false, nil
 	}
 	return o.Holds(t, def, at, old, new)

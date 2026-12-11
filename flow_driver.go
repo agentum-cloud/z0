@@ -200,7 +200,7 @@ func (e *flowEngine) matchTriggers(ctx context.Context, r Request) []string {
 		for _, v := range vs {
 			if id := flowStr(v, "id"); !seen[id] {
 				seen[id], fresh = true, fresh+1
-				switch fires, err := e.ops.Fires(v["definition"], r.At, r.Old, r.New); {
+				switch fires, err := e.ops.Fires(r.Resource, v["definition"], r.At, r.Old, r.New); {
 				case err != nil: // a version in force that cannot be judged: this write is a logged 500 until it is replaced
 					slog.Error("flow: a trigger in force cannot be judged", "version", id, "error", err.Error())
 					panic(err)

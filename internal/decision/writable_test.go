@@ -71,7 +71,7 @@ func TestWritablePlanAgreesEval(t *testing.T) {
 		p := Compile(cat, res, checked.Table)
 		for _, rec := range recs {
 			req := model.Request{Resource: "w", Op: model.OpPatch, Old: rec, New: rec, At: at, Actor: "a", Kind: "person"}
-			effect, _, determined, err := Permission(cat, checked.Table, req, Credential{}, rec)
+			effect, _, determined, err := Permission(cat, checked.Table, nil, req, Credential{}, rec)
 			if err != nil || effect != allow || !determined {
 				continue
 			}
@@ -145,15 +145,31 @@ func TestWritablePlanAgreesEval(t *testing.T) {
 	}
 }
 
-// sortedOn is sortRows of the rows t keeps for req, each judged on rec, as Eval judges them.
-func sortedOn(t *testing.T, cat App, res model.Resource, tb Table, req model.Request, rec map[string]any) sorted {
+// trueAllows is what the allow rows of tb that are true on rec for req give (apptest.Eval's rows, written by value): free when one lists no
+// field, and the fields they list.
+type trueAllows struct {
+	free  bool
+	given map[string]bool
+}
+
+// sortedOn is the true allow rows of tb for req, each judged on rec.
+func sortedOn(t *testing.T, cat App, res model.Resource, tb Table, req model.Request, rec map[string]any) trueAllows {
 	t.Helper()
 	env := withRelated(FactsOf(res, req, Credential{}).env(res), cat, nil)
 	env.Inputs = []condition.Input(nil)
 	inHand(env, res, rec)
-	s, err := sortRows(forRequest(tb.Rows, req), func(r Row) (model.Tri, error) { return rowTri(env, r.When, res.Name, rec, nil) })
-	if err != nil {
-		t.Fatal(err)
+	s := trueAllows{given: map[string]bool{}}
+	for _, r := range tb.Rows {
+		v, err := rowTri(env, r.When, res.Name, rec, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.Then.Effect == allow && v == model.TriTrue {
+			s.free = s.free || !r.Then.HasFields
+			for _, name := range r.Then.Fields {
+				s.given[name] = true
+			}
+		}
 	}
 	return s
 }

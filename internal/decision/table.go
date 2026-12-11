@@ -73,12 +73,9 @@ func readOutputs(f *faults, o *obj) (fields bool) {
 	return fields
 }
 
-func readRow(f *faults, v condition.JSON, ptr string, keys map[string]bool, fieldsOutput bool) (r Row) {
-	o := object(f, v, ptr)
-	if o == nil {
-		return
-	}
-	r.Key = key(o, f, keys)
+// readWhen reads the key and the condition of a row, which a permission row and a value row share; the caller reads its "then".
+func readWhen(f *faults, o *obj, keys map[string]bool) Row {
+	r := Row{Key: key(o, f, keys)}
 	if wv, p, ok := o.get("when"); ok {
 		c, err := condition.ParseNode(bytesOf(wv))
 		if err != nil {
@@ -87,6 +84,15 @@ func readRow(f *faults, v condition.JSON, ptr string, keys map[string]bool, fiel
 			r.When, _ = c.MarshalJSON()
 		}
 	}
+	return r
+}
+
+func readRow(f *faults, v condition.JSON, ptr string, keys map[string]bool, fieldsOutput bool) (r Row) {
+	o := object(f, v, ptr)
+	if o == nil {
+		return
+	}
+	r = readWhen(f, o, keys)
 	if tv, p, ok := o.get("then"); !ok {
 		f.add(p, FaultRequired, `"then" is required`)
 	} else if to := object(f, tv, p); to != nil {

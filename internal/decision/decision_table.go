@@ -262,15 +262,7 @@ func readValueRow(f *faults, v condition.JSON, ptr string, keys map[string]bool,
 	if o == nil {
 		return
 	}
-	r := Row{Key: key(o, f, keys)}
-	if wv, p, ok := o.get("when"); ok {
-		c, err := condition.ParseNode(bytesOf(wv))
-		if err != nil {
-			conditionFaults(f, p, err)
-		} else {
-			r.When, _ = c.MarshalJSON()
-		}
-	}
+	r := readWhen(f, o, keys)
 	var values map[string]any
 	if tv, p, ok := o.get("then"); !ok {
 		f.add(p, FaultRequired, `"then" is required`)
