@@ -302,6 +302,9 @@ type flowRunner struct {
 	ctx context.Context
 	api http.Handler
 	id  string
+	// wrote is the row the last makeRow made or answer wrote, as the api answered it; nil when that write was not ours (another runner was first)
+	// or none was made. The item loop of an each reads it instead of every row of the run again.
+	wrote map[string]any
 }
 
 func flowStr(m map[string]any, k string) string { s, _ := m[k].(string); return s }
@@ -526,6 +529,9 @@ func (r *flowRunner) advance(run map[string]any, tag string, def any, steps []fl
 			}
 			continue
 		}
+		if s.Each != nil { // its snapshot row is the row that is there: the step has its own `when`, its failure and its retry
+			return r.each(run, tag, def, steps, s, rows, rd)
+		}
 		retried := false
 		if flowStr(row, "status") == fl.StepFailed { // a refusal the step kept and did not list, or the end of a wait: the run stops, the steps stay
 			if tryOf(row) >= try { // the failure of this try; a lower try is one an operator retried: the step is made again, as the run's try
@@ -563,7 +569,11 @@ func (r *flowRunner) skip(s fl.Step, try int) (bool, error) {
 // makeRow writes the row of a step. A run that no longer runs makes none (the Hook says not_running): the delivery is done, and a move that runs the
 // run again goes on from the rows there are.
 func (r *flowRunner) makeRow(b map[string]any) (bool, error) {
-	return r.makeRowWrite(r.do(r.ctx, "POST", "/flow_steps", b))
+	code, m, tag := r.do(r.ctx, "POST", "/flow_steps", b)
+	if code == http.StatusCreated {
+		r.wrote = m
+	}
+	return r.makeRowWrite(code, m, tag)
 }
 
 // bookkeeping says what an answer of the api to a write of a row means for the delivery: the rows changed (201, or 409 and 412 where another
@@ -608,7 +618,10 @@ func (r *flowRunner) answer(row map[string]any, status string, outcome map[strin
 	if cur["outcome"] != nil {
 		return true, nil // another runner wrote it
 	}
-	code, _, _ := r.do(r.ctx, "PATCH", "/flow_steps/"+flowStr(row, "id"), map[string]any{"status": status, "outcome": outcome}, "If-Match", tag)
+	code, m, _ := r.do(r.ctx, "PATCH", "/flow_steps/"+flowStr(row, "id"), map[string]any{"status": status, "outcome": outcome}, "If-Match", tag)
+	if code == http.StatusOK {
+		r.wrote = m
+	}
 	if code == 422 { // another runner answered after the read above: the rule of the step (answered) speaks before the version does
 		if now, _, ok := r.get("/flow_steps/" + flowStr(row, "id")); ok && now["outcome"] != nil {
 			return true, nil

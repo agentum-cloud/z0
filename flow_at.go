@@ -64,7 +64,7 @@ func (r *flowRunner) scan(ev Event, ver map[string]any, a fl.At) error {
 		}
 		done := map[string]bool{}
 		for _, w := range windows {
-			recs, code := r.listAll(as, "/"+res.Plural, w.query)
+			recs, code := r.listAll(as, "/"+res.Plural, w.query, 0)
 			switch {
 			case code == http.StatusOK:
 			case code >= 400 && code < 500 && code != 408 && code != 429: // the flow may not read the resource: no run, as a trigger that may not read the record
@@ -156,8 +156,9 @@ func (r *flowRunner) cursor(fid string, to time.Time, init bool) (cur time.Time,
 	return time.Time{}, false
 }
 
-// listAll reads every page of a list as `as` (a short page is not the end: the cursor says when it is).
-func (r *flowRunner) listAll(as context.Context, path string, query url.Values) (recs []map[string]any, code int) {
+// listAll reads every page of a list as `as` (a short page is not the end: the cursor says when it is); with max above zero it stops at the page
+// that brings the records to max or more, so the caller sees whether the list is longer than it takes.
+func (r *flowRunner) listAll(as context.Context, path string, query url.Values, max int) (recs []map[string]any, code int) {
 	q := url.Values{"limit": {"200"}}
 	for k, v := range query {
 		q[k] = v
@@ -174,7 +175,7 @@ func (r *flowRunner) listAll(as context.Context, path string, query url.Values) 
 			}
 		}
 		next := flowStr(page, "next")
-		if next == "" {
+		if next == "" || max > 0 && len(recs) >= max {
 			return recs, http.StatusOK
 		}
 		q.Set("cursor", next)

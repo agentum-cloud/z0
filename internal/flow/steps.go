@@ -243,11 +243,18 @@ func stepHook(mayCreate hook) hook {
 
 // endedAtCreate says rec is the row of a step made already over, in one write: a wait completed as matched, a wait failed with a code of a wait
 // (the wait step has no row while it waits: its flow_waits row is its state, and the row it ends in is made once the wait has ended), or a call
-// refused before anything was sent, failed with a status and a code of CallRefusals.
+// refused before anything was sent, failed with a status and a code of CallRefusals; of an each, its snapshot (completed with the items, or failed
+// with a code of EachIncidents) and its join (completed with the count and the failed).
 func endedAtCreate(rec map[string]any) bool {
 	switch rec["status"] {
 	case StepCompleted:
-		return versionlife.SameJSON(rec["outcome"], map[string]any{"ok": map[string]any{"outcome": WaitMatched}})
+		o, _ := rec["outcome"].(map[string]any)
+		ok, _ := o["ok"].(map[string]any)
+		_, items := ok["items"].([]any)
+		_, count := ok["count"].(json.Number)
+		_, failed := ok["failed"].(json.Number)
+		return versionlife.SameJSON(rec["outcome"], map[string]any{"ok": map[string]any{"outcome": WaitMatched}}) ||
+			len(o) == 1 && (len(ok) == 1 && items || len(ok) == 2 && count && failed)
 	case StepFailed:
 		o, _ := rec["outcome"].(map[string]any)
 		no, _ := o["no"].(map[string]any)
@@ -255,7 +262,7 @@ func endedAtCreate(rec map[string]any) bool {
 		if len(o) != 1 {
 			return false
 		}
-		return len(no) == 1 && slices.Contains(WaitIncidents, code) || len(no) == 2 && no["status"] != nil && slices.Contains(CallRefusals, code)
+		return len(no) == 1 && (slices.Contains(WaitIncidents, code) || slices.Contains(EachIncidents, code)) || len(no) == 2 && no["status"] != nil && slices.Contains(CallRefusals, code)
 	}
 	return false
 }

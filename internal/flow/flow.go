@@ -6,6 +6,7 @@
 package flow
 
 import (
+	"strconv"
 	"strings"
 	"time"
 
@@ -141,6 +142,15 @@ const (
 	IncidentEachTooMany  = "each_too_many"
 	IncidentEachTooLarge = "each_too_large"
 )
+
+// EachIncidents are the codes of an each's snapshot above.
+var EachIncidents = []string{IncidentEachTooMany, IncidentEachTooLarge}
+
+// SnapshotNode is the node of the row that keeps the list an each runs over.
+func SnapshotNode(each string) string { return each + ":items" }
+
+// ItemNode is the node of the row of body step sub of item i (the position in the snapshot) of an each.
+func ItemNode(each string, i int, sub string) string { return each + ":" + strconv.Itoa(i) + ":" + sub }
 
 // WaitIncidents are the codes above.
 var WaitIncidents = []string{IncidentWaitTimeout, IncidentWaitReadRefused, IncidentWaitRecordGone, IncidentWaitDeadlineInvalid}
