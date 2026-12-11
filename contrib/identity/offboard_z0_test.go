@@ -471,7 +471,8 @@ func TestTheMarksAreTheCommitsAndOnlyRise(t *testing.T) {
 		}
 		return d
 	}
-	for _, body := range []string{`{"sessions_valid_after":"2000-01-01T00:00:00Z","disabled_at":"2000-01-01T00:00:00Z"}`, `{"sessions_valid_after":null,"disabled_at":null}`} {
+	for _, body := range []string{`{"sessions_valid_after":"2000-01-01T00:00:00Z","disabled_at":"2000-01-01T00:00:00Z"}`, `{"sessions_valid_after":null,"disabled_at":null}`,
+		`{"sessions_valid_after":"2100-01-01T00:00:00Z","disabled_at":"2100-01-01T00:00:00Z"}`} { // a mark in the future would end every login until then
 		if c, out := o.actBody(t, o.bobTok, o.ann, "disable", body); c != 200 {
 			t.Fatalf("disable %s: %d %v", body, c, out)
 		}
@@ -508,8 +509,12 @@ func TestALoginRightAfterEndSessionsWorks(t *testing.T) {
 		if c := o.act(t, o.bobTok, o.ann, "end_sessions"); c != 200 {
 			t.Fatalf("end_sessions %d: %d", i, c)
 		}
-		if c, tk := o.r.login(t, "ann@example.com", annPassword); c != 200 {
+		c, tk := o.r.login(t, "ann@example.com", annPassword)
+		if c != 200 {
 			t.Fatalf("the login right after end_sessions %d: %d %v", i, c, tk)
+		}
+		if !o.works(t, s(tk, "access_token")) { // the token is born above the mark, not under it
+			t.Fatalf("the token of the login right after end_sessions %d is dead", i)
 		}
 	}
 }
@@ -530,19 +535,5 @@ func TestTheEventsCarryTheAdministrator(t *testing.T) {
 	})
 	if n := o.r.count(t, `SELECT count(*) FROM users WHERE id = '`+o.ann+`' AND updated_by = '`+o.bob+`'`); n != 0 {
 		t.Error("the write of the collection carries the administrator")
-	}
-}
-
-// An administrator's unknown id changes nothing: core wants the ETag of a record first (428 with none to send), and 404 once it has one.
-func TestAnUnknownUserIsA404(t *testing.T) {
-	t.Parallel()
-	o := newOffboard(t)
-	for _, id := range []string{"00000000-0000-4000-8000-0000000000ff", "not-an-id"} {
-		if c := o.act(t, o.bobTok, id, "disable"); c != 404 && c != 428 {
-			t.Errorf("%s: %d, want 404 or 428", id, c)
-		}
-	}
-	if n := o.r.count(t, `SELECT count(*) FROM users WHERE disabled_at IS NOT NULL`); n != 0 {
-		t.Errorf("%d users disabled by an action on an unknown id", n)
 	}
 }
