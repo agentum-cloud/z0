@@ -351,7 +351,7 @@ func (m *Module) tellLocked(r *http.Request, userID, email string) {
 // tell hands the person at email a notice of purpose, with no code, after the commit that made it so; "" tells nothing.
 func (m *Module) tell(r *http.Request, email, purpose string) {
 	if email != "" {
-		m.mail(r.Context(), Message{To: email,Purpose: purpose, Locale: locale(r)})
+		m.mail(r.Context(), Message{To: email, Purpose: purpose, Locale: locale(r)})
 	}
 }
 

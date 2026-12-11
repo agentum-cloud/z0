@@ -43,7 +43,9 @@ func wrongCode(code string) string {
 
 const invalidCodeBody = `"code":"invalid_code"`
 
-func mailedModule(t *testing.T, edit func(*Config)) (*Module, *box) { return mailedOn(t, newDB(t, nil), edit) }
+func mailedModule(t *testing.T, edit func(*Config)) (*Module, *box) {
+	return mailedOn(t, newDB(t, nil), edit)
+}
 
 // mailedOn is newModule on pool whose mail goes to a box: the ONE place a test wires one (18.63 turns it to the mail plugin's Transport).
 func mailedOn(t *testing.T, pool *pgxpool.Pool, edit func(*Config)) (*Module, *box) {

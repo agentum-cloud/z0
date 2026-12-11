@@ -170,7 +170,7 @@ func (m *Module) otpVerify(w http.ResponseWriter, r *http.Request) {
 	case out == taken:
 		problem(w, http.StatusConflict, "email_taken", "another user has this address", 0)
 	case b.Purpose == purposeChange:
-		m.mail(r.Context(), Message{To: old,Purpose: PurposeEmailChanged, Locale: locale(r)})
+		m.mail(r.Context(), Message{To: old, Purpose: PurposeEmailChanged, Locale: locale(r)})
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusNoContent)
 	default:

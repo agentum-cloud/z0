@@ -176,7 +176,7 @@ func (m *Module) otp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if uid != nil && to != nil {
-		m.mail(r.Context(), Message{To: *to,Purpose: b.Purpose, Code: ch.code, ExpiresIn: ch.ttl, Locale: locale(r)})
+		m.mail(r.Context(), Message{To: *to, Purpose: b.Purpose, Code: ch.code, ExpiresIn: ch.ttl, Locale: locale(r)})
 	}
 	ch.answer(w)
 }
