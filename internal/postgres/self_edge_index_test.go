@@ -46,18 +46,9 @@ func TestAWalkOverEitherEdgeOfAJoinPairReadsAnIndex(t *testing.T) {
 		to := map[string]string{"child": "parent", "parent": "child"}[key]
 		path := &model.Expr{Op: model.ExprPath, Type: model.Ref, Resource: "link", Key: key, Field: to,
 			Args: []*model.Expr{{Op: model.ExprLit, Type: model.Ref, Value: ids[0]}}}
-		q := model.Query{SortField: "created_at", SortType: model.Time, Limit: 100, Filters: []model.Where{{Field: "id", Cmp: model.In, Value: path}}}
 		err := s.ViewForTest(t.Context(), func(tx pgx.Tx) error {
-			sql, args, err := s.ListSQLForTest(t.Context(), tx, "node", q)
-			if err != nil {
-				return err
-			}
-			rows, err := tx.Query(t.Context(), "EXPLAIN "+sql, args...)
-			if err != nil {
-				return err
-			}
-			lines, err := pgx.CollectRows(rows, pgx.RowTo[string])
-			if plan := strings.Join(lines, "\n"); err == nil && (!strings.Contains(plan, want) || strings.Contains(plan, "Seq Scan on links")) {
+			plan, err := s.ExplainReadForTest(t.Context(), tx, path)
+			if err == nil && (!strings.Contains(plan, want) || strings.Contains(plan, "Seq Scan on links")) {
 				t.Errorf("the walk by %s does not read %s:\n%s", key, want, plan)
 			}
 			return err
@@ -99,23 +90,26 @@ func TestAWalkDownAndTheChildrenOfASubtreeReadTheFullIndexOfTheEdge(t *testing.T
 	}
 	down := &model.Expr{Op: model.ExprPath, Type: model.Ref, Resource: "folder", Field: "parent", Down: true,
 		Args: []*model.Expr{{Op: model.ExprLit, Type: model.Ref, Value: roots[0]}}}
-	for name, q := range map[string]model.Query{
-		"a walk down": {SortField: "created_at", SortType: model.Time, Limit: 100,
-			Filters: []model.Where{{Field: "id", Cmp: model.In, Value: down}}},
-		"the children": {SortField: "created_at", SortType: model.Time, Limit: model.MaxLimit, IncludeDeleted: true,
-			Filters: []model.Where{{Field: "parent", Type: model.Ref, Cmp: model.In, Value: roots[:3]}}},
-	} {
-		err := s.ViewForTest(t.Context(), func(tx pgx.Tx) error {
-			sql, args, err := s.ListSQLForTest(t.Context(), tx, "folder", q)
+	children := model.Query{SortField: "created_at", SortType: model.Time, Limit: model.MaxLimit, IncludeDeleted: true,
+		Filters: []model.Where{{Field: "parent", Type: model.Ref, Cmp: model.In, Value: roots[:3]}}}
+	for name, plan := range map[string]func(tx pgx.Tx) (string, error){
+		"a walk down": func(tx pgx.Tx) (string, error) { return s.ExplainReadForTest(t.Context(), tx, down) }, // a list that names no record is asked on its own
+		"the children": func(tx pgx.Tx) (string, error) {
+			sql, args, err := s.ListSQLForTest(t.Context(), tx, "folder", children)
 			if err != nil {
-				return err
+				return "", err
 			}
 			rows, err := tx.Query(t.Context(), "EXPLAIN "+sql, args...)
 			if err != nil {
-				return err
+				return "", err
 			}
 			lines, err := pgx.CollectRows(rows, pgx.RowTo[string])
-			if plan := strings.Join(lines, "\n"); err == nil && !strings.Contains(plan, "folders_parent_idx") {
+			return strings.Join(lines, "\n"), err
+		},
+	} {
+		err := s.ViewForTest(t.Context(), func(tx pgx.Tx) error {
+			plan, err := plan(tx)
+			if err == nil && !strings.Contains(plan, "folders_parent_idx") {
 				t.Errorf("%s does not read the index of the edge:\n%s", name, plan)
 			}
 			return err

@@ -192,6 +192,51 @@ func TestAnUnindexedReadIsRefusedOrWarnedAtSave(t *testing.T) {
 	one(a.want(200, "PATCH", "/decision_versions/"+id, `{"reason":"edited"}`))
 }
 
+// Capped has a name no index leads and a seat that one does; Roster is what a list of names is read from.
+type Capped struct{ z0.Schema }
+
+func (Capped) Fields() []z0.Field {
+	return []z0.Field{z0.String("name").MaxLen(20), z0.String("seat").MaxLen(20).Filter()}
+}
+
+type Roster struct{ z0.Schema }
+
+func (Roster) Fields() []z0.Field { return []z0.Field{z0.String("who").MaxLen(20).Filter()} }
+
+// RT89 Q1: a List binds the members of an uncorrelated list and PostgreSQL answers each branch of an OR by its own index, so an allow row of a
+// get or a list that tests `F in` such a list warns unindexed_read when F leads no index; an indexed F, and a row of a write, do not.
+func TestAnInOfAListOnAnUnindexedColumnIsWarnedAtSave(t *testing.T) {
+	a := newDecisions(t, Roster{}, Capped{})
+	capped := a.decision("capped-access", "capped")
+	inputs := `[{"name":"x","value":{"values":{"resource":"roster","field":"who","where":{"field":"who","eq":"ann"}}}}]`
+	row := func(field, action string) string {
+		when := `{"field":"` + field + `","in":{"ref":"$input.x"}}`
+		if action != "" {
+			when = `{"all":[` + when + `,{"field":"$request.action","eq":"` + action + `"}]}`
+		}
+		return permTable(inputs, `{"key":"k","when":`+when+`,"then":{"effect":"allow"}}`)
+	}
+	for _, c := range []struct {
+		name, field, action string
+		warns               bool
+	}{{"an unindexed column", "name", "", true}, {"of a list", "name", "list", true}, {"an indexed column", "seat", "", false}, {"of a write", "name", "update", false}} {
+		v := a.want(201, "POST", "/decision_versions", versionOf(capped, row(c.field, c.action)))
+		ws, _ := v["warnings"].([]any)
+		if !c.warns {
+			if len(ws) != 0 {
+				t.Errorf("%s: warns: %v", c.name, ws)
+			}
+			continue
+		}
+		if len(ws) != 1 {
+			t.Fatalf("%s: want one unindexed_read warning at /rows/0/when: %v", c.name, ws)
+		}
+		if w, _ := ws[0].(map[string]any); w["code"] != "unindexed_read" || w["pointer"] != "/rows/0/when" || !strings.Contains(w["detail"].(string), `z0.Fields("name")`) {
+			t.Errorf("%s: want one unindexed_read warning at /rows/0/when: %v", c.name, ws)
+		}
+	}
+}
+
 func TestOnePermissionTablePerResource(t *testing.T) {
 	a := newDecisions(t)
 	id := a.decision("refunds-access", "refund")

@@ -131,6 +131,47 @@ func checkReads(f *faults, cat App, raw []byte, tp string) (warns []Warning) {
 	return warns
 }
 
+// checkListColumns warns unindexed_read for each allow row of a get or a list that tests `F in` an input that names no record judged (values
+// or a path): a List binds its members, and PostgreSQL answers each branch of an OR of such rows by its own index, so an F that leads none is
+// a branch that reads the table (RT89 Q1). The same scan of atoms as [checkRows].
+func checkListColumns(res model.Resource, t Table) (warns []Warning) {
+	inputs, err := ParseInputs(t.Inputs)
+	if t.Inputs == nil || err != nil {
+		return nil
+	}
+	correlated, lists := map[string]bool{}, map[string]bool{}
+	for _, in := range inputs {
+		correlated[in.Name] = reads(in.Value, correlated)
+		lists[in.Name] = !correlated[in.Name] && (in.Value.Kind == condition.Values || in.Value.Kind == condition.Path)
+	}
+	for j, r := range t.Rows {
+		c, err := condition.ParseNode(r.When)
+		if r.Then.Effect != allow || r.When == nil || err != nil {
+			continue
+		}
+		var acts, cols []string
+		c.Atoms(func(a *condition.Node) {
+			if a.Field == "$request.action" {
+				for _, v := range a.Vals {
+					acts = append(acts, v.Text)
+				}
+			}
+			if a.Op == model.In && len(a.Vals) == 1 && a.Vals[0].Kind == condition.Ref && a.Vals[0].Slot == condition.InputSlot &&
+				lists[a.Vals[0].Field] && !strings.HasPrefix(a.Field, "$") && !res.Indexed(a.Field) {
+				cols = append(cols, a.Field)
+			}
+		})
+		if acts != nil && !slices.Contains(acts, "get") && !slices.Contains(acts, "list") {
+			continue
+		}
+		for _, col := range cols {
+			warns = append(warns, Warning{FaultUnindexedRead, fmt.Sprintf("/rows/%d/when", j), fmt.Sprintf("the row tests %s in a list that names no record "+
+				"judged, and %s leads no index, so that branch of a list reads the table: declare one, z0.Fields(%q) in Indexes() of %s", col, col, col, t.Resource)})
+		}
+	}
+	return warns
+}
+
 // FaultNullUnguarded is a comparison of a field that can be empty that nothing beside it decides for NULL. It is never refused (a NULL
 // never lifts a deny row: a row that cannot be computed refuses), but the access it loses goes without notice, so the save warns.
 const FaultNullUnguarded = "null_unguarded"

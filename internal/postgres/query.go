@@ -222,6 +222,7 @@ func (tx *pgTx) List(resource string, q model.Query) ([]model.Record, error) {
 		all = append(all, q.Mask[name]...)
 	}
 	n := hoisting(tx.s.depth(tx.ctx), all)
+	n.tx = model.AskOnce(tx)
 	parts, err := tx.s.conds(t, "", t, q.Filters, arg, n, false)
 	if err != nil {
 		return nil, err

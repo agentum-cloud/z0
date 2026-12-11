@@ -105,6 +105,16 @@ func (s *Store) exprCond(t *table, alias string, root *table, f model.Where, arg
 			return map[bool]string{false: "FALSE", true: "TRUE"}[neg], nil
 		}
 	}
+	ms, computed, bound, err := n.bind(list)
+	if err != nil {
+		return "", err
+	}
+	if c := map[bool]string{false: "FALSE", true: "TRUE"}[neg]; bound && (f.Left != nil || t.cols[f.Field]) && (!computed || len(ms) == 0) {
+		if !computed { // no parameter of the left is taken, so none is left unused
+			c = "NULL"
+		}
+		return c, nil
+	}
 	var left string
 	ok := "TRUE"
 	switch {
@@ -128,6 +138,15 @@ func (s *Store) exprCond(t *table, alias string, root *table, f model.Where, arg
 		return "CASE WHEN " + ok + " THEN (" + left + " IS NULL) IS FALSE END", nil
 	}
 	if list.IsList() { // ONE subquery, no values of its own: over an empty one the left is not read, a NULL included
+		if bound {
+			rhs := make([]string, len(ms))
+			for i, m := range ms {
+				if rhs[i], _, err = s.expr(&model.Expr{Op: model.ExprLit, Type: list.Type, Value: m}, root, arg, n); err != nil {
+					return "", err
+				}
+			}
+			return left + map[bool]string{false: " IN (", true: " NOT IN ("}[neg] + strings.Join(rhs, ", ") + ")", nil
+		}
 		q, computes, err := s.members(list, root, arg, n)
 		if err != nil {
 			return "", err
@@ -160,6 +179,19 @@ func (s *Store) exprCond(t *table, alias string, root *table, f model.Where, arg
 		return left + " " + sql + " (" + strings.Join(rhs, ", ") + ")", nil
 	}
 	return left + " " + sql + " " + rhs[0], nil
+}
+
+// bind asks the uncorrelated list e once for the statement (n.tx): its members, whether it can be computed, and bound, that exprCond writes
+// the comparison over the values, the three values of the subquery's CASE (Cond3 SQ): NULL when it cannot be computed, FALSE (TRUE for a
+// not in) over none, else left IN ($1, ...). The planner sees the values of an IN, so it answers each branch of an OR by its own index
+// (BitmapOr); it has no estimate for a subquery. Not bound (the subquery stays): not a List, e not a list, a list inside a record tested
+// or correlated with the record judged, or past MaxIn members.
+func (n *laterals) bind(e *model.Expr) (ms []any, computed, bound bool, err error) {
+	if !e.IsList() || n.tx == nil || n.row != nil || e.Correlated() {
+		return nil, false, false, nil
+	}
+	ms, computed, err = n.tx.Members(e)
+	return ms, computed, err == nil && len(ms) <= model.MaxIn, err
 }
 
 // expr is e as SQL: v its value, one operand that a cast or an operator may follow, and ok the condition that it can be computed. root is
@@ -293,7 +325,8 @@ func (s *Store) call(e *model.Expr, root *table, arg func(any) string, n *latera
 type laterals struct {
 	k     int // K, the most steps a path walks
 	n     int
-	row   *rowOf // the record the where being written tests (ExprRow), nil outside one
+	row   *rowOf   // the record the where being written tests (ExprRow), nil outside one
+	tx    model.Tx // what a List asks its uncorrelated lists of, once each (model.AskOnce); nil: they stay subqueries
 	hoist map[string]bool
 	names map[string]string
 	once  map[string]bool
