@@ -35,7 +35,7 @@ func registerError(w http.ResponseWriter, status int, code, desc string) {
 // asks for nothing it may not have: PKCE is required, the ceiling is agent, it is not trusted, it has no secret, and nothing in the body can
 // say otherwise (those members are not read). RFC 7592 (reading, changing and deleting a client by its registration access token) is not
 // supported: the answer has no registration_access_token and no registration_client_uri. Who may register is a row of the policy (the create
-// of oauth_client): the caller is a visitor (the zero z0.Principal: no actor, $request.anonymous true), which the shipped rows do not allow, and the rows see the record that
+// of oauth_client): the caller is a visitor (the zero z0.Principal: no actor, $request.anonymous true), which the shipped rows do not allow (a row marked "anonymous": true does), and the rows see the record that
 // would be written, so an operator's row can judge its redirect addresses and name. An initial access token (RFC 7591 1.2) is not supported: z0
 // removes the Authorization header from a public route, so no registration carries a person; to restrict who registers, keep it off or write the row.
 func (m *Module) register(w http.ResponseWriter, r *http.Request) {

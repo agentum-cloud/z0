@@ -145,7 +145,7 @@ func TestMaskVisitorStamps(t *testing.T) {
 		fields string
 		want   bool
 	}{{`["title"]`, false}, {`["title","created_by","updated_by"]`, true}} {
-		visitors := `{"key":"visitors","when":{"all":[{"field":"$request.anonymous","eq":true},{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow","fields":` + c.fields + `}}`
+		visitors := `{"key":"visitors","anonymous":true,"when":{"all":[{"field":"$request.anonymous","eq":true},{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow","fields":` + c.fields + `}}`
 		f := maskApp(t, personCreates, visitors)
 		id := f.newNotice(t, "closed")
 		w := f.do("GET", "/notices/"+id)

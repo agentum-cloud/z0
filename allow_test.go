@@ -59,7 +59,7 @@ func init() {
 			`{"field":"$request.action","in":["create","update","patch","delete","restore"]}]},"then":{"effect":"deny"}},` + allowRow + `]`},
 		{Verdict{}, verdictRows}, // allowed_test
 		{Portal{}, portalRows},   // allowed_test
-		{Article{}, articleRows}, // anonymous_test, the visitor's read a row on $request.anonymous (S25)
+		{Article{}, articleRows}, // anonymous_test, the visitor's read a row marked anonymous (S25, 18.49)
 		{Sealed{}, sealedRows},
 		{Poster{}, posterRows}, // anonymous_test (S25 ruling 2)
 		{Leaflet{}, leafletRows},

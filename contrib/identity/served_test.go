@@ -101,7 +101,7 @@ const moduleKeysActions = `"create","rotate","retire","rewrap"`
 const moduleClientRow = `{"key":"module-deletes-clients","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
 
 // openRegistrationRow is the row an operator writes to open dynamic registration: a visitor (nobody signed in) creates a client.
-const openRegistrationRow = `{"key":"visitors-register","when":{"all":[{"field":"$request.anonymous","eq":true},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
+const openRegistrationRow = `{"key":"visitors-register","anonymous":true,"when":{"all":[{"field":"$request.anonymous","eq":true},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
 
 // keysEntry is the seed entries of the module's own tables beside the grants: the table of signing_key whose one row admits the module to actions (a
 // list of quoted names, none: no row), and the table of oauth_client whose rows admit the module's delete and a visitor's registration.

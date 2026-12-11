@@ -21,7 +21,7 @@ func (Article) Fields() []Field {
 }
 
 // articleRows: a visitor reads the published articles; an actor reads those and their own, and writes.
-const articleRows = `[{"key":"visitor-published","when":{"all":[{"field":"$request.anonymous","eq":true},{"field":"$request.action","in":["get","list"]},` +
+const articleRows = `[{"key":"visitor-published","anonymous":true,"when":{"all":[{"field":"$request.anonymous","eq":true},{"field":"$request.action","in":["get","list"]},` +
 	`{"field":"status","eq":"published"}]},"then":{"effect":"allow"}},` +
 	`{"key":"reader","when":{"all":[{"field":"$actor.present","eq":true},{"field":"$request.action","in":["get","list"]},` +
 	`{"any":[{"field":"status","eq":"published"},{"field":"author","eq":{"ref":"$actor.id"}}]}]},"then":{"effect":"allow"}},` +
@@ -98,10 +98,10 @@ func (Flyer) Fields() []Field { return []Field{String("a").MaxLen(5)} }
 // Poster is Flyer with one row that names the visitor.
 type Poster struct{ Flyer }
 
-const posterRows = `[{"key":"visitors","when":{"field":"$request.anonymous","eq":true},"then":{"effect":"allow"}},` + allowRow + `]`
+const posterRows = `[{"key":"visitors","anonymous":true,"when":{"field":"$request.anonymous","eq":true},"then":{"effect":"allow"}},` + allowRow + `]`
 
-// TestAVisitorReadsOnlyThroughARowThatNamesVisitors: the opt-in of S15 holds for reads as for writes (S25, lead ruling 2): an allow row
-// that does not read $request.anonymous admits a signed-in user, never a visitor.
+// TestAVisitorReadsOnlyThroughARowThatNamesVisitors: the opt-in of S15 holds for reads as for writes (S25, lead ruling 2, 18.49): an allow
+// row that is not marked "anonymous": true admits a signed-in user, never a visitor.
 func TestAVisitorReadsOnlyThroughARowThatNamesVisitors(t *testing.T) {
 	t.Parallel()
 	f := newAuth(t, nil, []Interface{Flyer{}, Poster{}}, WithAnonymous())
@@ -118,8 +118,12 @@ func TestAVisitorReadsOnlyThroughARowThatNamesVisitors(t *testing.T) {
 		path string
 		want int
 	}{{"/flyers", 401}, {"/flyers/" + id["/flyers"], 401}, {"/posters", 200}, {"/posters/" + id["/posters"], 200}} {
-		if w := f.do("GET", c.path); w.Code != c.want {
+		w := f.do("GET", c.path)
+		if w.Code != c.want {
 			t.Errorf("visitor %s: %d, want %d: %s", c.path, w.Code, c.want, w.Body)
+		}
+		if c.want == 401 && w.Header().Get("WWW-Authenticate") == "" { // TestABareAllowRowGives401OnGetAndList: a bare allow row, get and list
+			t.Errorf("visitor %s: 401 without WWW-Authenticate", c.path)
 		}
 	}
 	for _, p := range []string{"/flyers", "/flyers/" + id["/flyers"]} {
@@ -232,7 +236,7 @@ type Chest struct{ Schema }
 
 func (Chest) Fields() []Field { return []Field{String("name").MaxLen(20), String("pin").Secret()} }
 
-const chestRows = `[{"key":"visitor-or-actor","when":{"any":[{"field":"$request.anonymous","eq":true},{"field":"$actor.present","eq":true}]},"then":{"effect":"allow"}}]`
+const chestRows = `[{"key":"visitor-or-actor","anonymous":true,"when":{"any":[{"field":"$request.anonymous","eq":true},{"field":"$actor.present","eq":true}]},"then":{"effect":"allow"}}]`
 
 func TestAVisitorCannotReadOrProbeASecret(t *testing.T) {
 	t.Parallel()
@@ -452,8 +456,8 @@ func TestAWriteWithNoWriteHeaderIsFixedToo(t *testing.T) {
 const strictVisitorRows = `[{"key":"visitor-has-no-actor","when":{"all":[{"field":"$request.anonymous","eq":true},{"field":"$actor.id","ne":null}]},` +
 	`"then":{"effect":"deny"}},` + visitorReadRow + `,` + allowRow + `]`
 
-// visitorReadRow is the opt-in of a visitor's reads: an allow row that reads $request.anonymous (S25, lead ruling 2).
-const visitorReadRow = `{"key":"visitor-reads","when":{"all":[{"field":"$request.anonymous","eq":true},{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow"}}`
+// visitorReadRow is the opt-in of a visitor's reads: an allow row marked "anonymous": true (S25, lead ruling 2, 18.49).
+const visitorReadRow = `{"key":"visitor-reads","anonymous":true,"when":{"all":[{"field":"$request.anonymous","eq":true},{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow"}}`
 
 const leafletRows = `[` + visitorReadRow + `,` + allowRow + `]`
 

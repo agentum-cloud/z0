@@ -86,7 +86,7 @@ func (Brochure) Fields() []Field {
 }
 
 // brochureRows: a visitor gets the published records; a person (an actor) does anything.
-const brochureRows = `[{"key":"visitor-published","when":{"all":[{"field":"$request.anonymous","eq":true},{"field":"$request.action","eq":"get"},` +
+const brochureRows = `[{"key":"visitor-published","anonymous":true,"when":{"all":[{"field":"$request.anonymous","eq":true},{"field":"$request.action","eq":"get"},` +
 	`{"field":"status","eq":"published"}]},"then":{"effect":"allow"}},` +
 	`{"key":"an-actor","when":{"field":"$actor.id","ne":null},"then":{"effect":"allow"}}]`
 

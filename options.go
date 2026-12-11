@@ -410,7 +410,7 @@ func WithAuth(resource string, verify Verifier, issuers ...string) Option {
 }
 
 // WithAnonymous lets a request with no Authorization header reach what the permission table of a resource allows a visitor: a row
-// that reads $request.anonymous (a row that does not admits a signed-in user, never a visitor). The table decides which records,
+// marked "anonymous": true (a row that is not admits a signed-in user, never a visitor). The table decides which records,
 // and sees anonymous true, no actor and no [Principal]. It needs [WithAuth]. Everything else answers 401 with the
 // challenge of WithAuth: /mcp, a request of a resource whose table has no row for a visitor, include_deleted (400) and Idempotency-Key
 // (400). A request WITH an Authorization header is never a visitor: a refused token is 401, a verifier that cannot judge is 503.

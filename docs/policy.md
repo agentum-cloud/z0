@@ -274,14 +274,14 @@ A request with no `Authorization` header is a **visitor** when the app gives `z0
 Such a request has `$request.anonymous` true, no actor and no `Principal`; any other request has it false, and an empty actor alone is not a visitor (the
 stdio `mcp` command and an app with no middleware have it too).
 
-A visitor reads only through an allow row whose condition reads `$request.anonymous`. A row that does not mention visitors, even one with no condition,
-admits a signed-in caller and never a visitor, so the opt-in is visible in the data; the three decision resources have no row that names one. A
-table that does not admit the visitor answers 401 with the challenge, never 403. A visitor's write has no route (401); a module may ask one through `z0.Allowed` with the zero
-`Principal` (identity's dynamic registration does), and only a row that reads `$request.anonymous` admits it. z0 ships no such row for a write. A row for the published posts of the
+A visitor reads only through an allow row marked `"anonymous": true` (a boolean member of the row, on an allow row of a permission table only: a deny row and a value-table row refuse it). A row that is not marked, even one with
+no condition or one that reads `$request.anonymous`, admits a signed-in caller and never a visitor, so the opt-in is visible in the data; the three decision resources have no marked row. A deny row
+still fires for a visitor. A table that does not admit the visitor answers 401 with the challenge, never 403. A visitor's write has no route (401); a module may ask one through `z0.Allowed` with the zero
+`Principal` (identity's dynamic registration does), and only a marked row admits it. z0 ships no such row for a write. A row for the published posts of the
 table above:
 
 ```json
-{"key": "visitor-published", "when": {"all": [{"field": "$request.anonymous", "eq": true}, {"field": "$request.action", "in": ["get", "list"]}, {"field": "status", "eq": "published"}]}, "then": {"effect": "allow"}}
+{"key": "visitor-published", "anonymous": true, "when": {"all": [{"field": "$request.anonymous", "eq": true}, {"field": "$request.action", "in": ["get", "list"]}, {"field": "status", "eq": "published"}]}, "then": {"effect": "allow"}}
 ```
 
 A record outside it is a 404 for a get, as for any actor, and the list leaves it out. `examples/policy/blog_test.go` runs it (a visitor lists the published post only
@@ -595,7 +595,7 @@ the factor is let back by an admin's reset (the action `factor_reset` of `user`;
 - `$actor.present`: true when the request has an actor, false when it has none, never NULL; test it for "not signed in" (`$request.anonymous` says "a visitor").
 - `$actor.direct`: true only when the actor acts for themselves: the chain of agents is empty AND the token kind is one a person's own login makes (`session`, `access`, `key`, `oauth`). It is false when an agent acts for them, and false whatever the chain for every other request: a flow run (token kind `run`, whose chain is empty when it has no starter), the engine's own reads (a principal with claims but no `token_kind`), a principal that code passes to `z0.As` or `z0.AsHandlerFor` (both drop `token_kind`, `auth_time` and `amr`: only a verifier sets them), a `delegation`, a kind outside the list and a request with no token kind (so the verifier of an app whose rows test `$actor.direct` sets `token_kind` on a login); NULL only when there is no actor, so a row on it with no actor is folded like the other sources (an allow row is not kept, a deny row fires). Test it where a person must act in person: `{"field": "$actor.direct", "eq": true}` beside `$request.kind eq person`, because the kind is the token's and a person who acts through an agent keeps it.
 
-The kind of the caller is never NULL: a request with no kind reads as `unknown`. A row that allows `unknown` therefore also admits a caller with no sign-in, the anonymous visitor included; add an atom on `$request.anonymous` or `$actor.present` when a row is for the signed-in. Every one of these atoms is judged once in Go, never in SQL.
+The kind of the caller is never NULL: a request with no kind reads as `unknown`. A row that allows `unknown` therefore also admits a caller with no sign-in, the anonymous visitor included; add an atom on `$request.anonymous` or `$actor.present` when a row is for the signed-in (a visitor is admitted only by a row marked `"anonymous": true`, whatever the row reads). Every one of these atoms is judged once in Go, never in SQL.
 
 ### A module's rows
 

@@ -23,11 +23,11 @@ func (Post) Fields() []z0.Field {
 }
 
 // postSeed is the table of the posts: a visitor (the app's key is z0.WithAnonymous(), z0.WithSeed([]byte(postSeed))) may get and list the published ones, nothing else
-// (a visitor's read is admitted only by a row that reads $request.anonymous); a signed-in user reads the published posts and their
+// (a visitor's read is admitted only by a row marked "anonymous": true); a signed-in user reads the published posts and their
 // own drafts, and writes only their own.
 const postSeed = `[{"name":"posts","resource":"post","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],
 "default":{"effect":"deny"},"rows":[
-{"key":"visitor-published","when":{"all":[{"field":"$request.anonymous","eq":true},{"field":"$request.action","in":["get","list"]},{"field":"status","eq":"published"}]},"then":{"effect":"allow"}},
+{"key":"visitor-published","anonymous":true,"when":{"all":[{"field":"$request.anonymous","eq":true},{"field":"$request.action","in":["get","list"]},{"field":"status","eq":"published"}]},"then":{"effect":"allow"}},
 {"key":"published","when":{"all":[{"field":"$actor.present","eq":true},{"field":"$request.action","in":["get","list"]},{"field":"status","eq":"published"}]},"then":{"effect":"allow"}},
 {"key":"own","when":{"all":[{"field":"$actor.present","eq":true},{"field":"author","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}]}}]`
 
