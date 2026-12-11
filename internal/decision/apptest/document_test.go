@@ -257,6 +257,24 @@ func TestDocumentARequestAnonymousFieldTakesABoolean(t *testing.T) {
 	refused(t, golden(row(`{"field":"$request.anonymous","eq":"maybe"}`)), cat, decision.FaultBadValue, "/rows/0/when")
 }
 
+// 18.49: the member "anonymous" is a boolean on an allow row; a deny row refuses it whatever its value, and a value table has no such member.
+func TestDocumentTheAnonymousMemberIsABooleanOnAnAllowRow(t *testing.T) {
+	cat := catalogue(t)
+	row := func(effect, member string) string {
+		return `[{"key":"r",` + member + `"then":{"effect":"` + effect + `"}}]`
+	}
+	for _, member := range []string{`"anonymous":true,`, `"anonymous":false,`} {
+		if err := CheckOnly(cat, "order", golden(row("allow", member))); err != nil {
+			t.Fatalf("%s on an allow row: %v", member, err)
+		}
+		refused(t, golden(row("deny", member)), cat, decision.FaultBadValue, "/rows/0/anonymous")
+	}
+	refused(t, golden(row("allow", `"anonymous":"yes",`)), cat, condition.FaultWrongType, "/rows/0/anonymous")
+	refused(t, golden(row("allow", `"anonymous":1,`)), cat, condition.FaultWrongType, "/rows/0/anonymous")
+	value := `{"hit":"FIRST","outputs":[{"name":"x","type":"int"}],"rows":[{"key":"r","anonymous":true,"then":{"x":1}}]}`
+	refusedOn(t, "", value, cat, condition.FaultUnknownKey, "/rows/0/anonymous")
+}
+
 func TestDocumentTheListOfFaultsIsBounded(t *testing.T) {
 	var rs []string
 	for i := range 60 {

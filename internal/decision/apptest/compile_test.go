@@ -324,7 +324,7 @@ func TestCompileAnAllowRowNamesTheFieldsAPatchMayTouch(t *testing.T) {
 // A reference to a field of the request is read as the actor id is: the record's flag is compared with whether the caller is a visitor.
 func TestCompileAReferenceToTheRequestIsBound(t *testing.T) {
 	w := seeded(t)
-	w.Install(TableJSON("", RowJSON("r", "allow", anyList+`,{"field":"flag","eq":{"ref":"$request.anonymous"}}`)))
+	w.Install(TableJSON("", VisitorRowJSON("r", "allow", anyList+`,{"field":"flag","eq":{"ref":"$request.anonymous"}}`)))
 	same(t, "a person: flag false", w.visible("ann"), "c")
 	same(t, "a visitor: flag true", w.visible(""), "a", "b")
 }

@@ -176,6 +176,7 @@ func TestTheGrammarsAcceptWhatTheCodeAccepts(t *testing.T) {
 		`{"hit":"FIRST","outputs":[{"name":"effect","type":"string"},{"name":"fields","type":"string"}],"default":{"effect":"low","fields":"x"},"rows":[{"key":"k","then":{"effect":"high","fields":"y"}}]}`,
 		permission + `"inputs":[{"name":"p","value":{"path":{"resource":"folder","key":"k","edge":"e","down":true,"from":{"ref":"$record.id"}}}},{"name":"s","value":{"sum":{"resource":"r","field":"f"}}},{"name":"t","value":{"+":[{"count":{"resource":"r"}},1]}}],"rows":[]}`,
 		`{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"rows":[{"key":"k","then":{"effect":"allow","fields":["a","b"]}}]}`,
+		`{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"rows":[{"key":"k","anonymous":true,"then":{"effect":"allow"}}]}`,
 	} {
 		g.check(t, c, c)
 	}
@@ -243,6 +244,7 @@ func TestTheGrammarsRefuseWhatTheCodeRefuses(t *testing.T) {
 		"a table with an unknown key": permission + `"rows":[],"extra":1}`,
 		"a table without rows":        permission[:len(permission)-1] + `}`,
 		"a row without a key":         permission + `"rows":[{"then":{"effect":"allow"}}]}`,
+		"anonymous, not a boolean":    permission + `"rows":[{"key":"k","anonymous":"yes","then":{"effect":"allow"}}]}`, // a deny row and a value table row with it are the save's alone: the row's grammar is shared
 	} {
 		if shape(g.table, doc) == nil {
 			t.Errorf("%s: the grammar accepts what the save refuses: %s", name, doc)

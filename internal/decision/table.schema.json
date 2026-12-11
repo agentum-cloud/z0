@@ -41,6 +41,7 @@
           "properties": {
             "key": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$"},
             "when": {"$ref": "#/components/schemas/z0_condition"},
+            "anonymous": {"type": "boolean", "description": "an allow row of a permission table only (a deny row and a value table row refuse it): true admits a visitor, who has no sign-in, as well; no row names visitors without it"},
             "then": {
               "type": "object",
               "description": "a value for each output by name. In a permission table it holds effect (allow or deny) and, on an allow row, optionally fields (the fields a patch may change); a value table's outputs may be named so too, so the save judges them."

@@ -42,10 +42,11 @@ func (p *Plan) on(rec map[string]any, inputs []condition.Input) *Plan {
 
 // planRow is a row as parsed once: its condition (none: every request) and the inputs of its table.
 type planRow struct {
-	key    string
-	then   Then
-	when   *condition.Node
-	inputs []condition.Input
+	key       string
+	then      Then
+	anonymous bool // an allow row marked to admit a visitor
+	when      *condition.Node
+	inputs    []condition.Input
 }
 
 // Compile turns the checked table t of res into its plan, once. A table core cannot parse gives a CLOSED plan, which the judge denies.
@@ -124,7 +125,7 @@ func scopeOf(as, ds []match, changed []string) (f model.Cond, all, ok, given boo
 // at least the nodes a TRUE or a FALSE leaves, as they fold away, and Env.Worst keeps a group of NULLs a group), every row not FALSE kept.
 // An update or a patch is counted for the three shapes permitted gives a write: one that changes nothing (every allow row), one that changes
 // every field the kept allow rows list (one copy of a row per distinct group), and one that changes a field no row lists too (the rows
-// without a list); the most of each. A request is counted for a visitor too, whom only the allow rows that read $request.anonymous admit
+// without a list); the most of each. A request is counted for a visitor too, whom only the allow rows marked "anonymous" admit
 // ([fromVisitor]). get counts the field mask as well ([Plan.mask]: what a get shows, whatever the action asks): for each field, the
 // scope of the get's allow rows that give it. err is why core refuses a tree.
 func (p *Plan) Worst(action string) (nodes, aggs int, err error) {
@@ -144,7 +145,7 @@ func (p *Plan) Worst(action string) (nodes, aggs int, err error) {
 		nodes, aggs = max(nodes, n), max(aggs, a)
 		return err
 	}
-	sets := [][]match{as, slices.DeleteFunc(slices.Clone(as), func(m match) bool { return !readsVisitor(m.row.when) })}
+	sets := [][]match{as, slices.DeleteFunc(slices.Clone(as), func(m match) bool { return !m.row.anonymous })}
 	for _, as := range sets {
 		writes := [][]string{nil}
 		if action == string(model.OpUpdate) || action == string(model.OpPatch) {
@@ -292,7 +293,7 @@ func (p *Plan) Gather(req model.Request, cr Credential) (as, ds []match, changed
 	fa, visitor := FactsOf(p.res, req, cr), fromVisitor(req)
 	for i := range p.rows {
 		r := &p.rows[i]
-		if visitor && r.then.Effect == allow && !readsVisitor(r.when) {
+		if visitor && r.then.Effect == allow && !r.anonymous {
 			continue
 		}
 		m := match{row: r, always: true}
@@ -359,7 +360,7 @@ func (p *Plan) parse(t Table) error {
 		}
 	}
 	for _, r := range t.Rows {
-		row := planRow{key: r.Key, then: r.Then, inputs: inputs}
+		row := planRow{key: r.Key, then: r.Then, anonymous: r.Anonymous, inputs: inputs}
 		if r.When != nil {
 			c, err := parseWhen(r.When)
 			if err != nil {

@@ -19,6 +19,7 @@
       "rows": [
         {
           "key": "anyone-reads",
+          "anonymous": true,
           "then": {
             "effect": "allow"
           },

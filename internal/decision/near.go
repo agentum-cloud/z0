@@ -29,7 +29,7 @@ func (p *Plan) nearest(req model.Request, cr Credential, changed []string, holds
 	var best *model.Near
 	for i := range p.rows {
 		r := &p.rows[i]
-		if r.then.Effect != allow || r.when == nil || visitor && !readsVisitor(r.when) || !p.certain(fa, r.when) ||
+		if r.then.Effect != allow || r.when == nil || visitor && !r.anonymous || !p.certain(fa, r.when) ||
 			r.then.HasFields && slices.ContainsFunc(changed, func(c string) bool { return !slices.Contains(r.then.Fields, c) }) {
 			continue
 		}
