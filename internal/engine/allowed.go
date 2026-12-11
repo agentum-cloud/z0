@@ -64,9 +64,15 @@ func allowed(ctx context.Context, rd *reader, peers map[string]model.Resource, r
 		old[model.WritersField] = req.Writers
 	}
 	next := req.New
-	if found && req.Op == model.OpPatch { // a merge patch: the stored record with the patch laid over it, whatever of the record the caller's Old and New hid (a flow's step asks with the masked read)
-		next = maps.Clone(old)
-		maps.Copy(next, req.New)
+	if found && req.Op == model.OpPatch { // a merge patch as the write makes it (mergeChecked, less the field check): the stored record with the patch laid over it, whatever of the record the caller's Old and New hid (a flow's step asks with the masked read), the caller's system keys stripped, the stamp of the asked writer set
+		merged := model.Record(MergePatch(old, req.New, true))
+		model.StripSystem(merged)
+		for k, v := range merged {
+			if v == nil {
+				delete(merged, k)
+			}
+		}
+		next = model.StampUpdate(old, merged, model.Stamp{At: asked.At, By: asked.Actor, Kind: asked.Kind, Via: asked.Via})
 	}
 	in, err := admits(ctx, rd, r, asked, old, next)
 	if ref, isRef := errors.AsType[*model.Refusal](err); isRef {

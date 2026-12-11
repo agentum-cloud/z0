@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -192,5 +193,37 @@ func TestAllowedOfAnUnstoredResourceReadsNoTable(t *testing.T) {
 		if err := Allowed(a.carry(t.Context()), req, Principal{Actor: "ann", Kind: KindPerson}); err != nil {
 			t.Errorf("%s: %v", req.Op, err)
 		}
+	}
+}
+
+// The question's new record of a patch is the one the real write makes: the caller's system keys stripped, version one more, updated_* of the
+// asked writer. A row on a stamp of the new record answers the question as it answers the real PATCH (18.13 delta M2).
+func TestAllowedOfAPatchJudgesTheNewRecordTheWriteMakes(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, cond string
+		sent       map[string]any // the caller's New; the real PATCH sends the note alone, as the real write strips the rest
+		yes        bool
+	}{
+		{"version below 2", `{"field":"$new.version","lt":2}`, nil, false},
+		{"version as the old one", `{"field":"$new.version","eq":{"ref":"$old.version"}}`, nil, false},
+		{"updated_at as the old one", `{"field":"$new.updated_at","eq":{"ref":"$old.updated_at"}}`, nil, false},
+		{"version is 2", `{"field":"$new.version","eq":2}`, nil, true},
+		{"version is 2, the caller sends version 1", `{"field":"$new.version","eq":2}`, map[string]any{"version": 1}, true},
+		{"version is 1, the caller sends version 1", `{"field":"$new.version","eq":1}`, map[string]any{"version": 1}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			a, ts := postgresAppWith(t, nil, []Interface{Wslip{}}, wSeed(wRow("read", "allow", readA, ""), wRow("edit", "allow", patchA, "", c.cond)))
+			id := newWslip(t, ts, wBody)
+			_, h, _ := hdo(t, "GET", ts.URL+"/wslips/"+id, "")
+			note := map[string]any{"note": "m"}
+			maps.Copy(note, c.sent)
+			err := Allowed(a.carry(t.Context()), Request{Resource: "wslip", Op: OpPatch, Old: map[string]any{"id": id}, New: note}, Principal{Actor: "ann", Kind: KindPerson})
+			real, _, out := hdo(t, "PATCH", ts.URL+"/wslips/"+id, `{"note":"m"}`, "Content-Type", "application/merge-patch+json", "If-Match", h.Get("ETag"))
+			if (err == nil) != c.yes || (real == 200) != c.yes || !c.yes && real != 403 {
+				t.Errorf("Allowed: %v, real PATCH: %d %.80s; want yes=%v from both", err, real, out, c.yes)
+			}
+		})
 	}
 }
