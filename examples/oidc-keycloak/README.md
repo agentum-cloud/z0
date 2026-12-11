@@ -5,7 +5,8 @@ A z0 app with two resources, `Order` and `Membership`, behind a real Keycloak (2
 - `oidc.New(ctx, issuer)` as the `Verifier` of `z0.WithAuth`: the app trusts the signature, the issuer and the expiry of Keycloak's tokens, and z0 checks the audience.
 - The org is data, not a claim: a `Membership` (user_id, org) says who belongs to which org, and the table of `order` in `seed.json`
   counts it. A member reads with `orders:read` and writes with `orders:write`, and only the orders of their org; anything else is a
-  403 `forbidden` (no step-up challenge: a row does not name a scope). The owner (the user id the `membership` table names, alice)
+  403 `forbidden`. A token holds the catalogue names (`orders:create`, `memberships:read`, ...) as default scopes; `orders:write` is the one
+  scope the realm maps to a role, and the rows test it. The owner (the user id the `membership` table names, alice)
   writes the memberships through the API. Copying a claim of the IdP (here the `org_id` claim, from the user attribute `org`) into
   memberships is the app's job: no row reads a token's claims.
 - The same rows through `/mcp`: the tool call of an agent carries the caller's actor and principal.
@@ -41,13 +42,14 @@ curl -s localhost:8181/orders -H "Authorization: Bearer $TOKEN"
 curl -si localhost:8181/orders | head -4     # no token: 401 and the address of the metadata document
 ```
 
-The scopes `orders:read` and `orders:write` are optional client scopes: a token has one only when it asks (`scope=`) and the user has the matching realm role
-(`realm.json`: a role scope mapping per scope). Asking for both as `bob` gives `orders:read` only.
+Only `orders:read` and `orders:write` are optional client scopes: a token has one only when it asks (`scope=`) and the user has the matching realm role
+(`realm.json`: a role scope mapping per scope). Asking for both as `bob` gives `orders:read` only. The other names of the catalogue (`orders:create`,
+`orders:update`, `orders:delete`, `orders:restore`, and the five `memberships:*`) are default client scopes with no role mapping: every token holds them.
 
 ## What was checked in a real token
 
 Read from the tokens of the run in `e2e.sh`: the JWT header has `"typ": "JWT"`; `iss` is `http://localhost:8180/realms/z0`; `aud` is the two addresses
-(`http://localhost:8181` and `http://localhost:8181/mcp`, from the audience mappers of the client scope `z0-api`); `scope` is `orders:read orders:write`
+(`http://localhost:8181` and `http://localhost:8181/mcp`, from the audience mappers of the client scope `z0-api`); `scope` is `orders:read orders:write` and the default catalogue names
 (the order is Keycloak's); `org_id` is the user attribute `org`; `sub` is the user's UUID, which becomes `created_by`.
 `sub` comes from the built-in client scope `basic`, and a `realm.json` that lists its own `clientScopes` gets none of the built-in ones: this realm defines
 `basic`, `profile` and `email` itself, or its tokens have no `sub` and z0 refuses them.
@@ -57,7 +59,7 @@ Read from the tokens of the run in `e2e.sh`: the JWT header has `"typ": "JWT"`; 
 Keycloak serves the authorization server metadata (RFC 8414) at `/.well-known/oauth-authorization-server/realms/z0`, and the realm's discovery document lists
 `S256` and a `registration_endpoint`. Anonymous dynamic client registration is refused by Keycloak's default policy for a request that does not come from a trusted host
 (403, seen from the Docker bridge); `realm.json` lets any host register (see Dev only), and a registration of a client with a `localhost` redirect then answers 201 and the client gets the
-scope `z0-api` (the audiences and `org_id`) as a default and `orders:read` and `orders:write` as optional.
+scope `z0-api` (the audiences and `org_id`) and the catalogue names as defaults, and `orders:read` and `orders:write` as optional.
 
 Not run: an MCP client (for Claude Code, `claude mcp add --transport http z0 http://localhost:8181/mcp`) doing the whole browser login. What `e2e.sh` runs is the
 resource side: `/mcp` answers 401 with `resource_metadata` and, with a token, `initialize` and a `run` tool call whose record has `created_by` = the token's `sub`.
