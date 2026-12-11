@@ -141,11 +141,20 @@ func (j *Judge) Rules(resource string) model.Rule {
 			p   *Plan
 			err error
 		)
-		if a, ok := ctx.Value(activatingKey{}).(activating); ok && a.resource == resource { // the Needs asked as a version is activated
-			var raw []byte
+		switch a := ctx.Value(activatingKey{}).(type) {
+		case shipped: // the owner resolve of a declaration: the app's own table judges, never the live one; a resource it does not seed is closed (p nil)
+			if t, ok := a[resource]; ok {
+				in, p = source{decision: t.Name}, PlanOf(j.cat, resource, t.Table)
+			}
+		case activating:
+			if a.resource != resource {
+				in, p, err = j.inForce(rd, resource)
+				break
+			}
+			var raw []byte // the Needs asked as a version is activated
 			raw, err = json.Marshal(a.table)
 			in, p = a.in, PlanOf(j.cat, resource, raw)
-		} else {
+		default:
 			in, p, err = j.inForce(rd, resource)
 		}
 		switch {

@@ -122,6 +122,9 @@ type (
 		in       source
 		table    any
 	}
+	// shipped is the app's own tables ([z0.WithSeed]) by resource, under the same key: the rules judge by them, never by a table in force,
+	// in the owner resolve of a declaration (18.2e).
+	shipped map[string]seedTable
 )
 
 // mayCreate asks the rules whether the caller may create rec, for a Hook to call before it reads: a no is model.ErrAsRule, which core

@@ -420,7 +420,7 @@ func TestSeedOnePath(t *testing.T) {
 		return tables
 	}
 	start := func(ctx context.Context, tx model.Tx) error { // the declaration of the start with the same set, then its compile
-		if _, _, err := j.Declare(ctx, tx, []string{"ann"}, nil, func(key string) (string, error) { return key, nil }); err != nil {
+		if _, _, err := j.Declare(ctx, tx, []string{"ann"}, nil, func(_ context.Context, key string) (string, error) { return key, nil }); err != nil {
 			return err
 		}
 		_, err := j.Start(tx)

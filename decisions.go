@@ -194,13 +194,13 @@ func declare(ctx context.Context, a *App, c config, owners []string, stderr io.W
 	ctx = model.WithRequestID(model.WithAt(a.carry(ctx)), model.NewID())
 	var last bool
 	err = a.store.(*postgres.Store).DoRaw(ctx, postgres.RunOptions{}, func(raw pgx.Tx, tx model.Tx) (err error) {
-		var resolve func(string) (string, error)
+		var resolve func(context.Context, string) (string, error)
 		if l := c.ownerLookup; l != nil {
-			actx, ok := AsHandler(l.h).ctx(ctx)
-			if !ok {
+			if _, ok := AsHandler(l.h).ctx(ctx); !ok {
 				return wrongSetup(errors.New("WithOwnerLookup: the Handler is not one this app registered (z0.WithHandler)"))
 			}
-			resolve = func(key string) (id string, err error) {
+			resolve = func(rctx context.Context, key string) (id string, err error) { // rctx carries the shipped-table mode of the rules
+				actx, _ := AsHandler(l.h).ctx(rctx)
 				err = inTx(actx, a.peers, raw, tx, func(t Tx) (e error) { id, e = l.resolve(t, key); return e })
 				return id, err
 			}
