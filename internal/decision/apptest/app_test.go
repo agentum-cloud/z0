@@ -5,6 +5,9 @@ package apptest
 
 import (
 	"bytes"
+	"encoding/json"
+	"os"
+	"strings"
 
 	"github.com/agentum-cloud/z0"
 )
@@ -22,8 +25,9 @@ func decisions(app []z0.Interface, opts ...tablesOption) ([]z0.Interface, []z0.O
 		f(&seeds)
 	}
 	var out []z0.Option
+	owners, _ := json.Marshal(strings.Split(os.Getenv("Z0_OWNER"), ",")) // "@owners" is core's placeholder; an app's seed names its owners (here the ids are the account names)
 	for _, d := range seeds {
-		out = append(out, z0.WithSeed(d))
+		out = append(out, z0.WithSeed(bytes.ReplaceAll(d, []byte(`["@owners"]`), owners)))
 	}
 	return append(app, DecisionApproval{}), out, nil
 }
