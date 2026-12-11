@@ -691,8 +691,8 @@ type stampedTable struct{ d decision.Table }
 
 type stampedPlan struct{ p *decision.Plan }
 
-func (s stampedTable) Eval(cat decision.App, rd model.Reader, req model.Request, cr decision.Credential, rec map[string]any) (decision.Verdict, error) {
-	return s.d.Eval(cat, rd, stamp(req), cr, rec)
+func (s stampedTable) Eval(cat decision.App, rd model.Reader, req model.Request, cr decision.Credential, rec map[string]any) (Verdict, error) {
+	return Eval(s.d, cat, rd, stamp(req), cr, rec)
 }
 
 func (s stampedPlan) Scope(req model.Request, cr decision.Credential) (model.Cond, bool, bool, decision.Trace, error) {

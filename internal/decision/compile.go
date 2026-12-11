@@ -20,6 +20,23 @@ type Plan struct {
 	cat    App
 	rows   []planRow
 	Closed string // why the resource answers Deny to every request
+
+	rec  map[string]any  // the record in hand, which every row is bound on (evaluate, see [Plan.on]); nil: none
+	slot *condition.Slot // else the inputs as the body of an evaluate gave them, in place of the computed ones
+}
+
+// on is p judging the one record rec in hand, as evaluate asks it: each row is bound with rec as its subject, so a condition folds to a
+// constant but for what reads data. inputs (nil: those of the table) replace the table's, and slot, when not nil, stands for every input.
+func (p *Plan) on(rec map[string]any, inputs []condition.Input, slot *condition.Slot) *Plan {
+	q := *p
+	q.rec, q.slot = rec, slot
+	q.rows = slices.Clone(p.rows)
+	if inputs != nil {
+		for i := range q.rows {
+			q.rows[i].inputs = inputs
+		}
+	}
+	return &q
 }
 
 // planRow is a row as parsed once: its condition (none: every request) and the inputs of its table.
@@ -188,6 +205,13 @@ func (p *Plan) worstRows(action string) (as, ds []match, err error) {
 
 // bindNode is the condition n (a row's, or one conjunct of it) bound in env, with the inputs of its table.
 func (p *Plan) bindNode(env condition.Env, inputs []condition.Input, n *condition.Node) (model.Cond, error) {
+	if p.rec != nil {
+		inHand(env, p.res, p.rec)
+	}
+	if p.slot != nil {
+		env.Slots["input"] = *p.slot
+		return n.Bind(env)
+	}
 	env = withRelated(env, p.cat, inputs)
 	env.Inputs = inputs
 	return n.Bind(env)

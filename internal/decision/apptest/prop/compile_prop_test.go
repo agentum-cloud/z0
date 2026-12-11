@@ -83,7 +83,7 @@ func propAgrees(t *testing.T, store string, trials int) {
 				var want []string
 				for _, rec := range w.Recs {
 					req := z0.Request{Resource: "item", Op: z0.OpList, Actor: tok, Kind: kinds[tok], Anonymous: tok == "", At: time.Now()}
-					a, err := ed.Eval(w.Cat, nil, req, decision.Credential{}, rec)
+					a, err := apptest.Eval(ed, w.Cat, nil, req, decision.Credential{}, rec)
 					if err != nil {
 						t.Fatalf("%s: %v", at(trial), err)
 					}
@@ -91,7 +91,7 @@ func propAgrees(t *testing.T, store string, trials int) {
 						want = append(want, rec["id"].(string))
 					}
 					// evaluate's answer is Eval's: allow when it allows, by one of the rows that decided
-					effect, row, determined, err := decision.Permission(w.Cat, ed, req, decision.Credential{}, rec)
+					effect, row, determined, err := decision.Permission(w.Cat, ed, nil, req, decision.Credential{}, rec)
 					if err != nil || (effect == "allow") != a.Allow || determined != (effect != "") || len(a.Rows) > 0 && !slices.Contains(a.Rows, row) {
 						t.Fatalf("%s: %q, record %v: evaluate answers %q by row %q (determined %v, %v), Eval %+v\n%s", at(trial), tok, rec["label"], effect, row, determined, err, a, text)
 					}
@@ -107,7 +107,7 @@ func propAgrees(t *testing.T, store string, trials int) {
 				if trial%5 == 0 && order == 0 {
 					for _, rec := range w.Recs {
 						req := z0.Request{Resource: "item", Op: z0.OpGet, Actor: tok, Kind: kinds[tok], Anonymous: tok == "", At: time.Now()}
-						a, _ := ed.Eval(w.Cat, nil, req, decision.Credential{}, rec)
+						a, _ := apptest.Eval(ed, w.Cat, nil, req, decision.Credential{}, rec)
 						if code, _ := w.Call(tok, "GET", "/items/"+rec["id"].(string), ""); (code == 200) != a.Allow {
 							t.Fatalf("%s: a get of %v as %q answers %d, Eval allows %v\n%s", at(trial), rec["label"], tok, code, a.Allow, text)
 						}
@@ -197,7 +197,7 @@ func writesAgree(w *apptest.World, rng *rand.Rand, ed decision.Table, tally *wri
 				if rec == nil {
 					continue
 				}
-				a, err := ed.Eval(w.Cat, nil, req, decision.Credential{}, rec)
+				a, err := apptest.Eval(ed, w.Cat, nil, req, decision.Credential{}, rec)
 				if err != nil {
 					w.T.Fatalf("%s: %v", at, err)
 				}

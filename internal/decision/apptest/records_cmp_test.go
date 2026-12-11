@@ -74,7 +74,7 @@ func TestRecordsAnOrderedReferenceIsAnApprovalLimit(t *testing.T) {
 					if req.Op == z0.OpPatch {
 						r := req
 						r.Op = z0.OpGet
-						a, err := d.Eval(w.Cat, rd, r, decision.Credential{Held: true, Kind: "access"}, req.Old) // a login: only a login's kind is direct
+						a, err := Eval(d, w.Cat, rd, r, decision.Credential{Held: true, Kind: "access"}, req.Old) // a login: only a login's kind is direct
 						if err != nil {
 							return model.Deny(), fmt.Errorf("eval: %v", err)
 						}

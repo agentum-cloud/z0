@@ -578,41 +578,61 @@ func (e *Evaluator) row(r Row, rec map[string]any) (model.Tri, error) {
 	return rowTri(env, e.given(r.When), e.anchor, anchor, e.rd)
 }
 
-// Permission is the answer evaluate gives of the permission table t on the records, asked as req with the token cr and no data read: the
-// effect ("" when undetermined), the row that decided, and whether it was determined. The property tests compare it with Eval and the plan.
-func Permission(cat App, t Table, req model.Request, cr Credential, records ...map[string]any) (effect, row string, determined bool, err error) {
-	e := &Evaluator{cat: cat, t: DecisionTable{Table: t}, res: cat.Resources[t.Resource], anchor: t.Resource, req: req, cr: cr}
+// Permission is the answer evaluate gives of the permission table t on the records, asked as req with the token cr: the
+// effect ("" when undetermined), the row that decided, and whether it was determined. A row that reads data is judged on the stored record
+// rd lists (nil: no data is read). The property tests compare it with the reference evaluator and the plan.
+func Permission(cat App, t Table, rd model.Reader, req model.Request, cr Credential, records ...map[string]any) (effect, row string, determined bool, err error) {
+	e := &Evaluator{cat: cat, t: DecisionTable{Table: t}, res: cat.Resources[t.Resource], anchor: t.Resource, req: req, cr: cr, rd: rd}
 	v, row, determined, err := e.permission(records)
 	effect, _ = v["effect"].(string)
 	return effect, row, determined, err
 }
 
-// permission is PRIORITY over deny, allow on each record in turn, as core judges a write on the record it leaves and the stored one: a true
-// deny row; else a deny row that cannot be judged (undetermined); else a true allow row, whose fields cover what changed; else an allow row
-// that cannot be judged (undetermined); else the default, deny.
+// permission is the plan of the table asked of each record in turn, as core judges a write on the record it leaves and the stored one: the
+// verdict loop of the judge ([Plan.refusal], then [Plan.allows]) with the record bound in the plan: a true deny row; else a deny row that
+// cannot be judged (undetermined); else a true allow row, whose fields cover what changed; else an allow row that cannot be judged
+// (undetermined); else the default, deny.
 func (e *Evaluator) permission(records []map[string]any) (map[string]any, string, bool, error) {
-	changed := FactsOf(e.res, e.req, e.cr).changed
+	t := e.t.Table
+	t.Rows = slices.Clone(t.Rows)
+	for i := range t.Rows {
+		t.Rows[i].When = e.given(t.Rows[i].When)
+	}
+	p := Compile(e.cat, e.res, t)
+	if p.Closed != "" {
+		return nil, "", false, errors.New(p.Closed)
+	}
 	winner := ""
 	denied := func(row string) (map[string]any, string, bool, error) {
 		return map[string]any{"effect": deny}, row, true, nil
 	}
 	for _, rec := range records {
-		s, err := sortRows(forRequest(e.t.Rows, e.req), func(r Row) (model.Tri, error) { return e.row(r, rec) })
-		if err != nil {
-			return nil, "", false, err
+		pr, id := p.on(rec, e.computed, e.slot), Str(rec, "id")
+		holds := func(c model.Cond) (bool, error) { // what is left of a row once the record is bound reads data: the stored record is asked
+			if e.rd == nil || id == "" {
+				return false, errors.New("policy: an aggregate is judged on a stored record, with a reader")
+			}
+			return onStored(e.rd, e.anchor, id)(c)
 		}
+		row, code, _, nearable, err := pr.refusal(e.req, e.cr, holds)
 		switch {
-		case len(s.denyTrue) > 0:
-			return denied(s.denyTrue[0])
-		case len(s.denyUnknown) > 0:
-			return nil, s.denyUnknown[0], false, nil
-		case len(s.allowTrue) == 0 && len(s.allowUnknown) > 0:
-			return nil, s.allowUnknown[0], false, nil
-		case len(s.allowTrue) == 0 || !s.covers(changed):
-			return denied(rowDefault)
+		case err != nil:
+			return nil, "", false, err
+		case !nearable && code == model.CodeRefused:
+			return denied(row)
+		case !nearable || code == model.CodeUndetermined:
+			return nil, row, false, nil
 		}
-		if winner == "" {
-			winner = s.allowTrue[0]
+		ok, err := pr.allows(e.req, e.cr, holds)
+		switch {
+		case err != nil:
+			return nil, "", false, err
+		case !ok:
+			return denied(rowDefault)
+		case winner == "":
+			if winner, err = pr.firstAllow(e.req, e.cr, holds); err != nil {
+				return nil, "", false, err
+			}
 		}
 	}
 	return map[string]any{"effect": allow}, winner, true, nil

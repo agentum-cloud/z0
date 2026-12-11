@@ -515,18 +515,7 @@ func (p *Plan) refusal(req model.Request, cr Credential, holds func(model.Cond) 
 	if err != nil {
 		return "", "", false, false, err
 	}
-	judged := func(m match) (model.Tri, error) {
-		if m.row.when == nil {
-			return model.TriTrue, nil
-		}
-		if v, ok := model.ConstOf(m.f); ok {
-			return v, nil
-		}
-		if holds == nil { // nothing to judge it on: it says nothing
-			return model.TriFalse, nil
-		}
-		return triOn(holds, m.f)
-	}
+	judged := judging(holds)
 	unknown := ""
 	for _, m := range ds {
 		v, err := judged(m)
@@ -553,6 +542,38 @@ func (p *Plan) refusal(req model.Request, cr Credential, holds func(model.Cond) 
 		return unknown, model.CodeUndetermined, true, true, nil
 	}
 	return rowDefault, model.CodeRefused, true, true, nil
+}
+
+// judging is what a row that may hold is on the record holds judges: a row with no condition is true, a constant is itself, else the
+// record is asked (holds nil: nothing to judge it on, it says nothing).
+func judging(holds func(model.Cond) (bool, error)) func(match) (model.Tri, error) {
+	return func(m match) (model.Tri, error) {
+		if m.row.when == nil {
+			return model.TriTrue, nil
+		}
+		if v, ok := model.ConstOf(m.f); ok {
+			return v, nil
+		}
+		if holds == nil {
+			return model.TriFalse, nil
+		}
+		return triOn(holds, m.f)
+	}
+}
+
+// firstAllow is the key of the first allow row, in the order of the table, that is true on the record holds judges.
+func (p *Plan) firstAllow(req model.Request, cr Credential, holds func(model.Cond) (bool, error)) (string, error) {
+	as, _, _, _, err := p.Gather(req, cr)
+	if err != nil {
+		return "", err
+	}
+	judged := judging(holds)
+	for _, m := range as {
+		if v, err := judged(m); err != nil || v == model.TriTrue {
+			return m.row.key, err
+		}
+	}
+	return "", nil
 }
 
 // untabled are the resources of the app that no table in force rules, sorted: what a start that wires the tables names as closed. It
