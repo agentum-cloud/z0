@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/base32"
 	"errors"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -102,6 +103,28 @@ func (r *tokRig) factor(t *testing.T, token, state string, left int) {
 	out := r.call(t, "GET", "/auth/mfa", token, "", 200, "")
 	if s(out, "totp") != state || out["recovery_left"] != float64(left) {
 		t.Fatalf("GET /mfa: %v, want %s %d", out, state, left)
+	}
+}
+
+// The first code of a new authenticator is recorded, wrong then right, at POST /mfa/totp/confirm as at the forced enrolment (ASVS V16.3.1),
+// Not parallel: it reads the default logger.
+func TestTheFirstCodeOfAFactorIsLogged_Spec_ASVS_16_3_1(t *testing.T) {
+	r, id, tok := mfaUser(t, "ann@example.com")
+	secret := r.enroll(t, tok)
+	old := slog.Default()
+	var buf bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	r.call(t, "POST", "/auth/mfa/totp/confirm", tok, `{"code":"`+r.code(t, secret, 2)+`"}`, 403, "invalid_code")
+	r.call(t, "POST", "/auth/mfa/totp/confirm", tok, `{"code":"`+r.code(t, secret, 0)+`"}`, 200, "")
+	log := buf.String()
+	for _, outcome := range []string{"refused", "ok"} {
+		if !strings.Contains(log, "event=enrol outcome="+outcome+" address=127.0.0.1 user="+id) {
+			t.Errorf("no %s record in:\n%s", outcome, log)
+		}
+	}
+	if n := strings.Count(log, "event=enrol"); n != 2 {
+		t.Errorf("%d enrol records, want 2:\n%s", n, log)
 	}
 }
 

@@ -46,6 +46,14 @@ var (
 	ownsLiveSession = `SELECT EXISTS (SELECT 1 FROM identity.token WHERE family = $1 AND actor = $2 AND client_id IS NULL AND kind IN ('access', 'refresh', 'browser') AND ` + liveToken + `)`
 )
 
+// The refusals of the routes that end sessions, as callerTx answers them.
+const browserKeptDetail = "the rules of this application do not let you end a browser session"
+
+var (
+	noSuchSession = &factorNo{http.StatusNotFound, "not_found", "no such session", ""}
+	browserKept   = &factorNo{http.StatusForbidden, "forbidden", browserKeptDetail, ""}
+)
+
 type session struct {
 	ID         string    `json:"id"`
 	CreatedAt  time.Time `json:"created_at"`
@@ -107,7 +115,7 @@ func (m *Module) sessionRoute(w http.ResponseWriter, r *http.Request) bool {
 
 // personCaller reads the caller of the sessions and second-factor routes: the access token of a person's login. A key, a token issued to
 // an application and an agent are 403 (as in mint), the message naming what only a person has. The token itself is checked in the
-// transaction of the route with callerToken, so one revoked or expired in the database is a 401 there.
+// transaction of the route with tokenOf, so one revoked or expired in the database is a 401 there.
 func personCaller(w http.ResponseWriter, r *http.Request, what string) (p z0.Principal, tokenID string, ok bool) {
 	if p, tokenID, ok = bearer(w, r); !ok {
 		return p, "", false
@@ -163,7 +171,6 @@ func (m *Module) endSession(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	}
 	ctx := r.Context()
-	owned, found, stale := false, false, false
 	idle := m.prov.browserIdle.Get(ctx)
 	if m.provider() { // the cookie of the pages is the provider's: ending one is asked of the rows, as ending a grant is
 		var browser bool
@@ -172,38 +179,27 @@ func (m *Module) endSession(w http.ResponseWriter, r *http.Request, id string) {
 			return
 		}
 		if browser && !m.mayEnd(ctx, p) {
-			problem(w, http.StatusForbidden, "forbidden", "the rules of this application do not let you end a browser session", 0)
+			problem(w, http.StatusForbidden, "forbidden", browserKeptDetail, 0)
 			return
 		}
 	}
-	err := m.serializable(ctx, false, func(tx pgx.Tx) error {
-		owned, found, stale = false, false, false
-		current, fresh, ok, e := callerToken(ctx, tx, tokenID, p.Actor)
-		if found = ok; e != nil || !found {
-			return e
+	// needFresh false: the step-up depends on the id, so fn asks for it
+	if !m.callerTx(w, r, caller{id: p.Actor, tokenID: tokenID}, false, "the session could not be ended", z0.AsHandlerFor(m.self, p), func(dtx z0.Tx, t tokenRow) (*factorNo, error) {
+		if !t.fresh && id != t.family {
+			return callerStale, nil
 		}
-		if stale = !fresh && id != current; stale {
-			return nil
+		tx := dtx.SQL()
+		var owned bool
+		if e := tx.QueryRow(ctx, ownsLiveSession, id, p.Actor, idle.Seconds()).Scan(&owned); e != nil || !owned {
+			return noSuchSession, e
 		}
-		if e = tx.QueryRow(ctx, ownsLiveSession, id, p.Actor, idle.Seconds()).Scan(&owned); e != nil || !owned {
-			return e
-		}
-		_, e = tx.Exec(ctx, revokeFamily, id)
-		return e
-	})
-	switch {
-	case err != nil:
-		busy(w, "the session could not be ended", err)
-	case !found:
-		tokenGone(w)
-	case stale:
-		staleLogin(w, r)
-	case !owned:
-		problem(w, http.StatusNotFound, "not_found", "no such session", 0)
-	default:
-		w.Header().Set("Cache-Control", "no-store")
-		w.WriteHeader(http.StatusNoContent)
+		_, e := tx.Exec(ctx, revokeFamily, id)
+		return nil, e
+	}) {
+		return
 	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // endOtherSessions is DELETE {Prefix}/sessions: it ends every live session of the caller but their own (the family of the access token, the one
@@ -220,34 +216,20 @@ func (m *Module) endOtherSessions(w http.ResponseWriter, r *http.Request) {
 	// the rows answer for the person alone, so they are asked before the transaction; a refusal counts only when a browser session is live in
 	// the snapshot of the UPDATE (a browser session is never the family of an access token, so every one is an other)
 	mayEndBrowser := !m.provider() || m.mayEnd(ctx, p)
-	ended, found, stale, refused := 0, false, false, false
-	err := m.serializable(ctx, false, func(tx pgx.Tx) error {
-		ended, found, stale, refused = 0, false, false, false
-		current, fresh, ok, e := callerToken(ctx, tx, tokenID, p.Actor)
-		if found = ok; e != nil || !found {
-			return e
-		}
-		if stale = !fresh; stale {
-			return nil
-		}
+	ended := 0
+	if !m.callerTx(w, r, caller{id: p.Actor, tokenID: tokenID}, true, "the sessions could not be ended", z0.AsHandlerFor(m.self, p), func(dtx z0.Tx, t tokenRow) (*factorNo, error) {
+		ended = 0
+		tx := dtx.SQL()
 		if !mayEndBrowser {
-			if e = tx.QueryRow(ctx, liveBrowser, p.Actor, current, idle.Seconds()).Scan(&refused); e != nil || refused {
-				return e
+			var live bool
+			if e := tx.QueryRow(ctx, liveBrowser, p.Actor, t.family, idle.Seconds()).Scan(&live); e != nil || live {
+				return browserKept, e
 			}
 		}
-		return tx.QueryRow(ctx, endOthersSQL, p.Actor, current, idle.Seconds()).Scan(&ended)
-	})
-	switch {
-	case err != nil:
-		busy(w, "the sessions could not be ended", err)
-	case !found:
-		tokenGone(w)
-	case stale:
-		staleLogin(w, r)
-	case refused:
-		problem(w, http.StatusForbidden, "forbidden", "the rules of this application do not let you end a browser session", 0)
-	default:
-		w.Header().Set("Cache-Control", "no-store")
-		writeJSON(w, http.StatusOK, map[string]any{"ended": ended})
+		return nil, tx.QueryRow(ctx, endOthersSQL, p.Actor, t.family, idle.Seconds()).Scan(&ended)
+	}) {
+		return
 	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{"ended": ended})
 }

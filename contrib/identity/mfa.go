@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -82,15 +83,22 @@ var (
 	factorLocked     = &factorNo{http.StatusForbidden, "factor_locked", factorLockedDetail, ""}
 )
 
-const factorLockedDetail = "too many codes of the authenticator were wrong: use a recovery code"
+const (
+	factorLockedDetail = "too many codes of the authenticator were wrong: use a recovery code"
+	factorWhat         = "the second factor could not be changed" // the 503 text of the factor routes
+)
 
-// callerTx runs fn in one [z0.Do] (SERIALIZABLE) of the module itself for the person c, with the caller's token judged in the same transaction
-// (needFresh: a login within reauthWindow, unless the current password already proved the caller). The patch of the user that goes with a factor is
-// the module's confirmed fact (Handler.Confirms: no row), for the user c names. It answers every refusal itself and returns true when fn did its work.
-func (m *Module) callerTx(w http.ResponseWriter, r *http.Request, c caller, needFresh bool, fn func(z0.Tx) (*factorNo, error)) bool {
+// callerStale is what fn returns to ask for the step-up (a login within reauthWindow) when only fn can tell it is needed.
+var callerStale = &factorNo{}
+
+// callerTx runs fn in one [z0.Do] (SERIALIZABLE) as auth, with the caller's token judged in the same transaction and handed to fn
+// (needFresh: a login within reauthWindow, unless the current password already proved the caller). A factor is the module's own confirmed
+// fact, so its routes pass [z0.AsHandler] (no row, no actor); a write the person asked for passes [z0.AsHandlerFor] with the request's
+// principal, so the write carries them. what is the 503 text. It answers every refusal itself and returns true when fn did its work.
+func (m *Module) callerTx(w http.ResponseWriter, r *http.Request, c caller, needFresh bool, what string, auth z0.Authority, fn func(z0.Tx, tokenRow) (*factorNo, error)) bool {
 	var gone, stale bool
 	var no *factorNo
-	err := z0.Do(r.Context(), z0.AsHandler(m.self), func(dtx z0.Tx) error {
+	err := z0.Do(r.Context(), auth, func(dtx z0.Tx) error {
 		gone, stale, no = false, false, nil
 		t, found, err := tokenOf(r.Context(), dtx.SQL(), c.tokenID, c.id)
 		switch {
@@ -101,13 +109,15 @@ func (m *Module) callerTx(w http.ResponseWriter, r *http.Request, c caller, need
 		case needFresh && !c.viaCurrent && !t.fresh:
 			stale = true
 		default:
-			no, err = fn(dtx)
+			if no, err = fn(dtx, t); no == callerStale {
+				no, stale = nil, true
+			}
 		}
 		return err
 	})
 	switch {
 	case err != nil:
-		busy(w, "the second factor could not be changed", err)
+		busy(w, what, err)
 	case gone:
 		tokenGone(w)
 	case stale:
@@ -204,10 +214,9 @@ func (m *Module) mfaEnroll(w http.ResponseWriter, r *http.Request) {
 		busy(w, "sealing the secret failed", err)
 		return
 	}
-	if !m.callerTx(w, r, c, true, func(dtx z0.Tx) (*factorNo, error) {
-		tag, err := dtx.SQL().Exec(r.Context(), `INSERT INTO identity.mfa AS f (user_id, sealed, created_at) VALUES ($1, $2, $3)
-			ON CONFLICT (user_id) DO UPDATE SET sealed = excluded.sealed, last_step = 0, created_at = excluded.created_at, challenge = NULL, confirmed_at = NULL, failures = 0, failed_at = NULL WHERE f.confirmed_at IS NULL OR f.confirmed_at <= `+cutF("f.user_id"), c.id, sealed, z0.At(dtx.Context()))
-		if err == nil && tag.RowsAffected() == 0 {
+	if !m.callerTx(w, r, c, true, factorWhat, z0.AsHandler(m.self), func(dtx z0.Tx, _ tokenRow) (*factorNo, error) {
+		applied, err := pendingFactor(r.Context(), dtx.SQL(), c.id, sealed, nil, z0.At(dtx.Context()))
+		if err == nil && !applied {
 			return factorEnabled, nil
 		}
 		return nil, err
@@ -236,6 +245,32 @@ func replaceRecovery(ctx context.Context, tx pgx.Tx, userID string, digests [][]
 	}
 	_, err := tx.Exec(ctx, `INSERT INTO identity.recovery (user_id, digest) SELECT $1, unnest($2::bytea[])`, userID, digests)
 	return err
+}
+
+// pendingFactor writes the unconfirmed factor of the user, replacing an older unconfirmed one (or one the user's last mark cut). challenge is
+// the enrolment's digest (nil: NULL, the factor of POST /mfa/totp). applied is false when a confirmed factor is on.
+func pendingFactor(ctx context.Context, tx pgx.Tx, user, sealed string, challenge []byte, at time.Time) (applied bool, err error) {
+	tag, err := tx.Exec(ctx, `INSERT INTO identity.mfa AS f (user_id, sealed, challenge, created_at) VALUES ($1, $2, $3, $4)
+		ON CONFLICT (user_id) DO UPDATE SET sealed = excluded.sealed, last_step = 0, created_at = excluded.created_at, challenge = excluded.challenge, confirmed_at = NULL, failures = 0, failed_at = NULL WHERE f.confirmed_at IS NULL OR f.confirmed_at <= `+cutF("f.user_id"), user, sealed, challenge, at)
+	return tag.RowsAffected() == 1, err
+}
+
+// confirmFactor turns the unconfirmed factor of the user on with the step of the code that proved it (last_step too: that code is not accepted
+// again as a second step), writes the first recovery codes and marks the user. found is false when no unconfirmed factor of the user is left.
+func (m *Module) confirmFactor(ctx context.Context, dtx z0.Tx, user string, step int64, digests [][]byte) (email string, found bool, err error) {
+	tx := dtx.SQL()
+	err = tx.QueryRow(ctx, `UPDATE identity.mfa f SET confirmed_at = $3, last_step = $2 WHERE user_id = $1 AND confirmed_at IS NULL AND last_step < $2 AND created_at > `+cutF("user_id")+`
+		RETURNING (SELECT email FROM users u WHERE u.id = f.user_id)`, user, step, z0.At(dtx.Context())).Scan(&email)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return "", false, nil
+	case err != nil:
+		return "", false, err
+	}
+	if err = replaceRecovery(ctx, tx, user, digests); err != nil {
+		return "", false, err
+	}
+	return email, true, m.markFactor(ctx, dtx, user, true)
 }
 
 // judged is what [Module.secondFactor] decided: ok when the code was accepted and spent; locked when a TOTP code was not judged because
@@ -364,26 +399,27 @@ func (m *Module) mfaConfirm(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	var email string
-	if !m.callerTx(w, r, caller{id: p.Actor, tokenID: tokenID}, false, func(dtx z0.Tx) (*factorNo, error) {
-		tx := dtx.SQL()
-		step, ok, _, err := m.matchFactor(ctx, tx, p.Actor, b.Code, `confirmed_at IS NULL AND created_at > `+cutF("user_id")+` AND created_at > now() - interval '1 second' * `+strconv.Itoa(int(m.acct.confirmTTL.Get(ctx).Seconds())))
+	tried := false // a code was judged: not for a gone or stale token
+	confirmed := m.callerTx(w, r, caller{id: p.Actor, tokenID: tokenID}, false, factorWhat, z0.AsHandler(m.self), func(dtx z0.Tx, _ tokenRow) (*factorNo, error) {
+		tried = true
+		step, ok, _, err := m.matchFactor(ctx, dtx.SQL(), p.Actor, b.Code, `confirmed_at IS NULL AND created_at > `+cutF("user_id")+` AND created_at > now() - interval '1 second' * `+strconv.Itoa(int(m.acct.confirmTTL.Get(ctx).Seconds())))
 		if err != nil || !ok {
 			return factorBadCode, err
 		}
-		// last_step too: the code that confirms is not accepted again as a second step
-		err = tx.QueryRow(ctx, `UPDATE identity.mfa f SET confirmed_at = $3, last_step = $2 WHERE user_id = $1 AND confirmed_at IS NULL AND last_step < $2 AND created_at > `+cutF("user_id")+`
-			RETURNING (SELECT email FROM users u WHERE u.id = f.user_id)`, p.Actor, step, z0.At(dtx.Context())).Scan(&email)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return factorBadCode, nil
+		var found bool
+		if email, found, err = m.confirmFactor(ctx, dtx, p.Actor, step, digests); !found {
+			return factorBadCode, err
 		}
-		if err != nil {
-			return nil, err
+		return nil, err
+	})
+	if tried { // as the forced enrolment logs the same fact (ASVS V16.3.1)
+		o := "refused"
+		if confirmed {
+			o = "ok"
 		}
-		if err = replaceRecovery(ctx, tx, p.Actor, digests); err != nil {
-			return nil, err
-		}
-		return nil, m.markFactor(ctx, dtx, p.Actor, true)
-	}) {
+		m.event(r, "enrol", o, "user", p.Actor)
+	}
+	if !confirmed {
 		return
 	}
 	m.thr.forgive(ctx, ids)
@@ -412,7 +448,7 @@ func (m *Module) mfaRegenerate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	shown, digests := newRecovery()
-	if !m.callerTx(w, r, c, true, func(dtx z0.Tx) (*factorNo, error) {
+	if !m.callerTx(w, r, c, true, factorWhat, z0.AsHandler(m.self), func(dtx z0.Tx, _ tokenRow) (*factorNo, error) {
 		tx := dtx.SQL()
 		var on bool
 		if err := tx.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM identity.mfa WHERE user_id = $1 AND `+confirmedLive+`)`, c.id).Scan(&on); err != nil || !on {
@@ -453,7 +489,7 @@ func (m *Module) mfaRemove(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	var judgment *judged // nil until a code was judged
-	removed := m.callerTx(w, r, c, true, func(dtx z0.Tx) (*factorNo, error) {
+	removed := m.callerTx(w, r, c, true, factorWhat, z0.AsHandler(m.self), func(dtx z0.Tx, _ tokenRow) (*factorNo, error) {
 		tx := dtx.SQL()
 		j, err := m.secondFactor(ctx, tx, c.id, b.Code, b.Recovery)
 		judgment = &j
