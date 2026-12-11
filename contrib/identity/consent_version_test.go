@@ -28,7 +28,7 @@ func ownedGrantApp(t *testing.T, m *Module) http.Handler {
 		}
 		return z0.Principal{}, z0.ErrInvalidToken
 	}
-	app, err := NewOwned(versionOwner, m.Resources(), append(m.Options(), z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"),
+	app, err := z0.New(m.Resources(), append(m.Options(), z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"),
 		z0.WithSeed([]byte(grantSeed)))...)
 	if err != nil {
 		t.Fatal(err)

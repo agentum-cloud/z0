@@ -106,12 +106,6 @@ func newAppRig(t *testing.T, edit func(*identity.Config), send identity.Sender, 
 // newTracedRig is newAppRig on a pool whose statements tr sees (nil: none).
 func newTracedRig(t *testing.T, tr pgx.QueryTracer, edit func(*identity.Config), send identity.Sender, appOpts []z0.Option, opts ...identity.Option) *tokRig {
 	t.Helper()
-	return newOwnedRig(t, ownerID, tr, edit, send, appOpts, opts...)
-}
-
-// newOwnedRig is newTracedRig whose app has the owners (a comma list: the Z0_OWNER of its start).
-func newOwnedRig(t *testing.T, owners string, tr pgx.QueryTracer, edit func(*identity.Config), send identity.Sender, appOpts []z0.Option, opts ...identity.Option) *tokRig {
-	t.Helper()
 	pool := identity.NewDB(t, tr)
 	if _, err := pool.Exec(context.Background(), `CREATE TABLE notes (id uuid PRIMARY KEY, version bigint NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL,
 		created_by text, created_kind text, created_via text, updated_by text, deleted_at timestamptz, deleted_by text, name text NOT NULL)`); err != nil {
@@ -143,7 +137,7 @@ func newOwnedRig(t *testing.T, owners string, tr pgx.QueryTracer, edit func(*ide
 	if appOpts == nil {
 		appOpts = seedFor(m, noteTable)
 	}
-	app, err := identity.NewOwned(owners, append(m.Resources(), Note{}), append(append(m.Options(), z0.WithPool(pool), z0.WithAuth(resource, withOwner(verify), m.Issuer())), appOpts...)...)
+	app, err := z0.New(append(m.Resources(), Note{}), append(append(m.Options(), z0.WithPool(pool), z0.WithAuth(resource, withOwner(verify), m.Issuer())), appOpts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -658,7 +652,7 @@ func TestStoredReuseGraceAboveTheCap(t *testing.T) {
 				VALUES (gen_random_uuid(), 1, now(), now(), 'identity.token.reuse_grace', $1, 'active')`, stored); err != nil {
 				t.Fatal(err)
 			}
-			app, err := bareNew(append(r.m.Resources(), Note{}, SettingRow{}),
+			app, err := z0.New(append(r.m.Resources(), Note{}, SettingRow{}),
 				append(append(r.m.Options(), z0.WithPool(r.pool), z0.WithSettingsResource("setting_rows"), z0.WithAuth(resource, r.m.Verify, r.m.Issuer())), seedFor(r.m, noteTable)...)...)
 			if err != nil {
 				t.Fatal(err)
@@ -717,7 +711,7 @@ func TestMintRefusesForeignClaims(t *testing.T) {
 		return z0.Principal{Actor: "idp:mallory", Scopes: []string{"identity:keys"}, Audience: []string{resource}, Kind: z0.KindPerson, // a person, so the claim check is what refuses it
 			Claims: map[string]any{"token_kind": "access", "token_id": tokID}}, nil
 	}
-	app, err := bareNew(append(r.m.Resources(), Note{}), append(append(r.m.Options(), z0.WithPool(r.pool), z0.WithAuth(resource, verify, r.m.Issuer(), "https://idp.example")), seedFor(r.m, noteTable)...)...)
+	app, err := z0.New(append(r.m.Resources(), Note{}), append(append(r.m.Options(), z0.WithPool(r.pool), z0.WithAuth(resource, verify, r.m.Issuer(), "https://idp.example")), seedFor(r.m, noteTable)...)...)
 	if err != nil {
 		t.Fatal(err)
 	}

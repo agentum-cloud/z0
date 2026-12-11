@@ -21,8 +21,8 @@ import (
 )
 
 // 18.2b, roles.md §2 tests 1 to 8 with identity's lookup: the deploy declares the owners by address (Z0_OWNER), once per set, in the start's
-// transaction; the person proves the address by an email code. The set is the Z0_OWNER of the start, which identity.NewOwned gives under the lock
-// every start of an app in this package takes, so no test sets the environment itself and each can be parallel.
+// transaction; the person proves the address by an email code. The set is the Z0_OWNER of the start: the tests are serial and set it with
+// t.Setenv (the TestMain of the package sets the one owner the other tests have).
 
 const annMail, bobMail = "ann@example.com", "bob@example.com"
 
@@ -44,17 +44,25 @@ func ownersOr(owners string) string {
 	return owners
 }
 
-// newDeploy starts the first app on an empty database with the owner set owners (a comma list; "" leaves the set of ownSeed, ownerID).
+// newDeploy starts the first app on an empty database with the owner set owners (a comma list; "" leaves the set of ownSeed, ownerID). The
+// test is serial: it sets Z0_OWNER for the start, and the variable is put back when it ends.
 func newDeploy(t *testing.T, owners string, opts ...z0.Option) *deployRig {
 	t.Helper()
+	t.Setenv("Z0_OWNER", ownersOr(owners))
 	d := &deployRig{mails: make(inbox, 20), extra: opts}
-	d.tokRig = newOwnedRig(t, ownersOr(owners), nil, nil, d.mails.send, d.options())
+	d.tokRig = newAppRig(t, nil, d.mails.send, d.options())
 	return d
 }
 
-// start starts another app (a new deploy, or a replica) on the database of d with the owner set owners; safe to call from several goroutines.
+// start starts another app (a new deploy, or a replica) on the database of d with the owner set owners.
 func (d *deployRig) start(t *testing.T, owners string) (*tokRig, error) {
-	app, err := identity.NewOwned(ownersOr(owners), append(d.m.Resources(), Note{}), append(append(d.m.Options(), z0.WithPool(d.pool), z0.WithAuth(resource, withOwner(d.m.Verify), d.m.Issuer())), d.options()...)...)
+	t.Setenv("Z0_OWNER", ownersOr(owners))
+	return d.launch(t)
+}
+
+// launch starts an app on the database of d with the Z0_OWNER now set; safe to call from several goroutines.
+func (d *deployRig) launch(t *testing.T) (*tokRig, error) {
+	app, err := z0.New(append(d.m.Resources(), Note{}), append(append(d.m.Options(), z0.WithPool(d.pool), z0.WithAuth(resource, withOwner(d.m.Verify), d.m.Issuer())), d.options()...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -258,8 +266,9 @@ func TestReplicasStartingTogetherWriteOnce(t *testing.T) {
 	before := ownerText(t, d.pool, `SELECT (count(*) + 8)::text FROM decision_versions`)
 	var wg sync.WaitGroup
 	errs := make([]error, 2)
+	t.Setenv("Z0_OWNER", annMail)
 	for i := range errs {
-		wg.Go(func() { _, errs[i] = d.start(t, annMail) })
+		wg.Go(func() { _, errs[i] = d.launch(t) })
 	}
 	wg.Wait()
 	for _, err := range errs {
