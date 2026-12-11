@@ -89,7 +89,7 @@ func activatedAtCreate(ctx context.Context, tx model.Tx, r model.Resource, d mod
 	req.Action, req.Old = model.ActivateMove, pending
 	rec, err = runHook(ctx, tx, r, req, rec)
 	if err == nil {
-		if err = checkActivated(r, pending, rec); err == nil {
+		if err = checkActivated(r, pending, rec, model.ActivateMove); err == nil {
 			if err = checkImmutable(r, pending, rec, namedInput(ctx, r, pending, rec)); err == nil {
 				err = checkMoves(ctx, r, pending, rec)
 			}
@@ -108,8 +108,7 @@ func activatedAtCreate(ctx context.Context, tx model.Tx, r model.Resource, d mod
 	if err != nil || !in {
 		return nil, false, err
 	}
-	hint, hasHint := r.HintField(d)
-	if err := give(d, hint, hasHint, rec, h); err != nil {
+	if err := give(tx, r, d, rec, h); err != nil {
 		return nil, false, err
 	}
 	return rec, true, nil
@@ -118,8 +117,8 @@ func activatedAtCreate(ctx context.Context, tx model.Tx, r model.Resource, d mod
 // checkActivated is the fault of a Hook that leaves, for an activate (the route's, or a create's), another record than the move makes: the
 // field of the declared activate move at another value than its To (a status set back to pending would store a key with its digest and no
 // way to tell it is active), or the digest or the hint changed. It is a refusal of the Hook, a 422, and nothing is stored.
-func checkActivated(r model.Resource, old, rec model.Record) error {
-	if m, declared := r.MoveByName(model.ActivateMove); declared && rec[m.Field] != m.To {
+func checkActivated(r model.Resource, old, rec model.Record, move string) error {
+	if m, declared := r.MoveByName(model.ActivateMove); declared && move == model.ActivateMove && rec[m.Field] != m.To {
 		return &HookRefusal{Msg: fmt.Sprintf("the hook of an activate must leave %q at %q", m.Field, m.To)}
 	}
 	kept := maps.Clone(rec)
@@ -130,16 +129,19 @@ func checkActivated(r model.Resource, old, rec model.Record) error {
 	return nil
 }
 
-// keepDigest puts the digest and the hint of rec back as old holds them (or removes them): the one write that changes them is mint or give,
-// after the Hook, so what a Hook of an update, a patch or an activate left in them is discarded.
+// keepDigest puts the digest, the hint, the previous digest and the window end of rec back as old holds them (or removes them): the one
+// write that changes them is mint or give (and OpRegenerate's own), after the Hook, so what a Hook of an update, a patch, an activate or a
+// regenerate left in them is discarded.
 func keepDigest(r model.Resource, old, rec model.Record) {
 	d, ok := r.DigestField()
 	if !ok {
 		return
 	}
 	names := []string{d.Name}
-	if hint, has := r.HintField(d); has {
-		names = append(names, hint.Name)
+	for _, f := range r.Fields {
+		if f.Hint == d.Name || f.PreviousOf == d.Name || f.UntilOf == d.Name {
+			names = append(names, f.Name)
+		}
 	}
 	for _, n := range names {
 		if v, stored := old[n]; stored {
@@ -150,18 +152,62 @@ func keepDigest(r model.Resource, old, rec model.Record) {
 	}
 }
 
-// give draws a value, stores its digest and hint in rec and hands the value to the holder.
-func give(d, hint model.Field, hasHint bool, rec model.Record, h *model.Holder) error {
-	value, err := model.NewDigestValue(d)
-	if err != nil {
-		return err
+// maxDraws bounds the redraws of give: a held digest of 256 random bits is never met twice, so more is a broken random source.
+const maxDraws = 16
+
+// give draws a value, stores its digest and hint in rec and hands the value to the holder. It redraws, inside the write and never as a 409,
+// while a live row of r holds the digest as its current or its previous one: two unique indexes are not enough, the previous digest has none.
+// Law: SecretDigest.rowsOkR_regen
+func give(tx model.Tx, r model.Resource, d model.Field, rec model.Record, h *model.Holder) error {
+	for range maxDraws {
+		value, err := model.NewDigestValue(d)
+		if err != nil {
+			return err
+		}
+		sum := model.DigestHex(value)
+		held, err := digestHeld(tx, r, d, sum)
+		if err != nil {
+			return err
+		}
+		if held {
+			continue
+		}
+		rec[d.Name] = sum
+		if hint, has := r.HintField(d); has {
+			rec[hint.Name] = value[:min(hint.MaxLength, len(value))]
+		}
+		h.Set(d.Name, value)
+		return nil
 	}
-	rec[d.Name] = model.DigestHex(value)
-	if hasHint {
-		rec[hint.Name] = value[:min(hint.MaxLength, len(value))]
+	return fmt.Errorf("engine: %s: %d draws in a row met a held digest", r.Name, maxDraws)
+}
+
+// digestHeld says a live record of r holds the digest sum as its current digest or its previous one.
+func digestHeld(tx model.Tx, r model.Resource, d model.Field, sum string) (bool, error) {
+	f := model.Where{Field: d.Name, Type: model.String, Cmp: model.Eq, Value: sum}
+	if prev, has := r.PreviousField(d); has {
+		f = model.Where{Cmp: model.Any, Sub: []model.Where{f, {Field: prev.Name, Type: model.String, Cmp: model.Eq, Value: sum}}}
 	}
-	h.Set(d.Name, value)
-	return nil
+	rows, err := tx.List(r.Name, model.Query{Filters: []model.Where{f}, SortField: "created_at", SortType: model.Time, Limit: 1})
+	return len(rows) > 0, err
+}
+
+// IsCoreMove says name is a move core makes itself on r: the activate of a Digest resource, and the regenerate of one that keeps a previous
+// digest. Both show a value once, to a person with no Via; REST and a Do dispatch them through OpCoreMove.
+func IsCoreMove(r model.Resource, name string) bool {
+	d, ok := r.DigestField()
+	if _, rotates := r.PreviousField(d); !ok || !rotates {
+		return ok && name == model.ActivateMove
+	}
+	return name == model.ActivateMove || name == model.RegenerateMove
+}
+
+// OpCoreMove is the core move name of r (IsCoreMove): OpRegenerate, or OpActivate.
+func OpCoreMove(ctx context.Context, tx model.Tx, r model.Resource, name, id string, body model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
+	if name == model.RegenerateMove {
+		return OpRegenerate(ctx, tx, r, id, body, by, ifMatch)
+	}
+	return OpActivate(ctx, tx, r, id, body, by, ifMatch)
 }
 
 // purgeBatch is how many expired pending records one transaction of PurgePending retires.
@@ -232,7 +278,6 @@ func OpActivate(ctx context.Context, tx model.Tx, r model.Resource, id string, b
 	if declared {
 		patch[m.Field] = m.To
 	}
-	hint, hasHint := r.HintField(d)
 	rec, found, err := finish(ctx, tx, r, model.OpPatch, id, ifMatch, func(old model.Record) (model.Record, error) {
 		if err := checkGenerated(r, old, body); err != nil { // the body is the client's: it may not name the digest, the hint or a field z0 or a module sets
 			return nil, err
@@ -252,9 +297,58 @@ func OpActivate(ctx context.Context, tx model.Tx, r model.Resource, id string, b
 		if !model.InWindow(old, by.At) {
 			return nil, false, nil // not found, as a record no longer live
 		}
-		if err := give(d, hint, hasHint, rec, h); err != nil { // after the Hook and the rule: nothing before this holds the value
+		if err := give(tx, r, d, rec, h); err != nil { // after the Hook and the rule: nothing before this holds the value
 			return nil, false, err
 		}
+		return done(commit(ctx, tx, r, model.OpPatch, old, rec, by, shown))
+	})
+	if err != nil || !found {
+		h.Reset()
+	}
+	return rec, found, err
+}
+
+// OpRegenerate makes a new value of an active record of r (one whose Digest field holds a digest), the move "regenerate": the digest it held
+// becomes the previous one, which still opens for the window of the setting of the PreviousOf field, counted from the request's own instant
+// (by.At); a second regenerate replaces the previous digest at once. As the activate it is for a person with no Via only (403), needs the
+// holder of its REST row, shows the value once, and takes no member. A pending record is refused (its move is the activate), a record no longer
+// live is not found. The Hook and the rule see the move regenerate, on the record as it is.
+// Law: SecretDigest.regenerate_overlap
+func OpRegenerate(ctx context.Context, tx model.Tx, r model.Resource, id string, body model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
+	d, ok := r.DigestField()
+	prev, hasPrev := r.PreviousField(d)
+	until, hasUntil := r.UntilField(d)
+	if !ok || !hasPrev || !hasUntil {
+		return nil, false, fmt.Errorf("engine: %s has no Digest field with a previous digest to regenerate", r.Name)
+	}
+	h := model.HolderFrom(ctx)
+	ctx = model.WithoutHolder(begin(ctx, by))
+	if !model.ActorFrom(ctx).Persons() {
+		return nil, false, &model.Refusal{Resource: r.Name} // before the record is read: nothing of it is told to a chain that is not persons
+	}
+	if h == nil {
+		return nil, false, notMade(r, d, "it is made only by the regenerate of that route")
+	}
+	h.Reset()
+	ctx = withCore(ctx, r, id, model.RegenerateMove)
+	rec, found, err := finish(ctx, tx, r, model.OpPatch, id, ifMatch, func(old model.Record) (model.Record, error) {
+		if err := checkGenerated(r, old, body); err != nil {
+			return nil, err
+		}
+		if len(body) > 0 { // the regenerate takes no member
+			k := slices.Sorted(maps.Keys(body))[0]
+			return nil, newInvalid([]FieldError{{Field: "/" + k, Code: model.CodeUnknownField, Detail: fmt.Sprintf("field %q is not an input of the action %q", k, model.RegenerateMove)}})
+		}
+		return mergeChecked(r, old, model.Record{}, by)
+	}, func(old, rec model.Record, shown map[string]model.Cond) (model.Record, bool, error) {
+		if old[d.Name] == nil { // after the rule and the scope, as the activate's state checks are
+			return nil, false, newInvalid([]FieldError{{Field: "/" + d.Name, Code: model.CodeMoveRefused, Detail: "the record is pending: its value is made by the activate"}})
+		}
+		if err := give(tx, r, d, rec, h); err != nil { // after the Hook and the rule: nothing before this holds the value
+			return nil, false, err
+		}
+		rec[prev.Name] = old[d.Name]
+		rec[until.Name] = model.TimeText(by.At.Add(prev.Window(ctx)))
 		return done(commit(ctx, tx, r, model.OpPatch, old, rec, by, shown))
 	})
 	if err != nil || !found {

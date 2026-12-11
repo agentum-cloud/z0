@@ -31,6 +31,8 @@ const (
 	DigestBodyBytes = 32
 	// ActivateMove is the name of the core move that makes the value of a pending record.
 	ActivateMove = "activate"
+	// RegenerateMove is the name of the core move that makes a new value of an active record, keeping the old digest for a window.
+	RegenerateMove = "regenerate"
 	// CoreOwner is the owner of the Only entry {res, activate} of a Digest resource (Resource.Only): the write the activate's route makes,
 	// marked by the engine on that record alone. No handler Name can be it (a Name is [a-z][a-z0-9_]*), and no Request.Handler ever is.
 	CoreOwner = "z0:core"
@@ -68,6 +70,27 @@ func (r Resource) DigestField() (Field, bool) {
 func (r Resource) HintField(d Field) (Field, bool) {
 	for _, f := range r.Fields {
 		if f.Hint == d.Name {
+			return f, true
+		}
+	}
+	return Field{}, false
+}
+
+// PreviousField is the field that holds the digest the Digest field d had before its last regenerate, if the resource declares one; it has
+// the Window setting.
+func (r Resource) PreviousField(d Field) (Field, bool) {
+	for _, f := range r.Fields {
+		if f.PreviousOf == d.Name {
+			return f, true
+		}
+	}
+	return Field{}, false
+}
+
+// UntilField is the field that holds the instant after which the previous digest of d opens nothing, if the resource declares one.
+func (r Resource) UntilField(d Field) (Field, bool) {
+	for _, f := range r.Fields {
+		if f.UntilOf == d.Name {
 			return f, true
 		}
 	}

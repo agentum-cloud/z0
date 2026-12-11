@@ -41,7 +41,7 @@ func ReplaceSchema(r Resource) map[string]any {
 	}
 	var required []string
 	for _, f := range r.Fields {
-		if f.Digest { // z0 makes it and no answer holds it: it is in no schema (the 201 of a create adds it, see rest.send)
+		if f.Digest || f.PreviousOf != "" { // z0 makes it and no answer holds it: it is in no schema (the 201 of a create adds it, see rest.send); nor the previous digest of one
 			continue
 		}
 		props[f.Name] = JSONSchema(f, false)
@@ -101,7 +101,7 @@ func CreateSchema(r Resource) map[string]any {
 func PatchSchema(r Resource) map[string]any {
 	props := map[string]any{}
 	for _, f := range r.Fields {
-		if f.Digest {
+		if f.Digest || f.PreviousOf != "" {
 			continue
 		}
 		c := map[string]any(JSONSchema(f, true))
