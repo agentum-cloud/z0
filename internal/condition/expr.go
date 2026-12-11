@@ -584,11 +584,11 @@ func (w *walker) where(n *Node, slot string) model.Cond {
 	if n == nil {
 		return model.CondAll()
 	}
-	w.inAgg = true
+	w.inAgg, w.rowSlot = true, slot
 	w.f.push("where")
 	c := w.node(*n, slot)
 	w.f.pop()
-	w.inAgg = false
+	w.inAgg, w.rowSlot = false, ""
 	return c
 }
 

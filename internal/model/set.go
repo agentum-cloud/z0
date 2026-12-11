@@ -31,7 +31,7 @@ func (c Cmp) IsSetCmp() bool {
 
 // IsSet says e is a set: the value of its Op is a []any of texts.
 func (e *Expr) IsSet() bool {
-	return e != nil && (e.Op == ExprSet || e.Op == ExprChain || e.Op == ExprUnion || e.Op == ExprMeet || e.Op == ExprDiff)
+	return e != nil && (e.Op == ExprSet || e.Op == ExprChain || e.Op == ExprUnion || e.Op == ExprMeet || e.Op == ExprDiff || e.Op == ExprRow && e.Field == WritersField)
 }
 
 // members is the distinct texts of s; ok is false for the NULL set (nil, or one with a NULL or a value that is no text).

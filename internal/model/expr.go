@@ -20,6 +20,7 @@ type ExprOp string
 const (
 	ExprLit   = ExprOp("lit")   // Value, in the Record form; nil is NULL
 	ExprOuter = ExprOp("outer") // Field of the record judged, at any depth of aggregates
+	ExprRow   = ExprOp("row")   // Field of the record a where tests (the aggregated one): a column, or WritersField read as the set of ids (WriterIDs)
 	ExprAdd   = ExprOp("+")
 	ExprSub   = ExprOp("-")
 	ExprMul   = ExprOp("*")
@@ -271,6 +272,15 @@ func (e *Expr) eval(tx Tx, rec Record) (v any, ok bool, err error) {
 		return nil, false, nil
 	case ExprOuter:
 		return asNumberText(rec[e.Field]), true, nil
+	case ExprRow: // rec is the record the where tests
+		switch v := rec[e.Field]; {
+		case e.Field == WritersField:
+			return WriterIDs(rec), true, nil
+		case v == nil && ChainColumn(e.Field): // NULL there is a direct write: the empty chain
+			return "", true, nil
+		default:
+			return asNumberText(v), true, nil
+		}
 	case ExprAgg:
 		if tx == nil {
 			return nil, false, errors.New("an aggregate needs the transaction")
@@ -568,6 +578,21 @@ func (r Resource) expr(e *Expr, size *scopeSize) (*Expr, error) {
 		}
 	case ExprOuter:
 		t, err := size.root.fieldCmp(e.Field, Eq)
+		if err != nil {
+			return nil, err
+		}
+		if out.Type = t; Numeric(t) {
+			out.Type = Decimal
+		}
+	case ExprRow: // r is the resource whose where this is
+		if e.Field == WritersField {
+			if !r.Writers {
+				return nil, fmt.Errorf("the scope reads the writers of %s, which keeps none", r.Name)
+			}
+			out.Type = String
+			break
+		}
+		t, err := r.fieldCmp(e.Field, Eq)
 		if err != nil {
 			return nil, err
 		}
