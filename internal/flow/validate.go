@@ -240,6 +240,12 @@ func (v *checker) trigger(at string, x any) {
 		decl := map[string][]condition.Field{}
 		if v.hasOn {
 			decl["input"] = v.slots["input"]
+			if ev.Op != model.OpCreate { // a row was there before the write
+				decl["old"] = v.slots["input"]
+			}
+			if ev.Op != model.OpDelete { // and one is left by it
+				decl["new"] = v.slots["input"]
+			}
 		}
 		v.cond(at+"/criteria", c, decl)
 	}

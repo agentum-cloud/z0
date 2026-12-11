@@ -48,8 +48,10 @@ first tables only owners can; a table that opens `flow_versions` to more people 
 A request of 50 is paid at once; one of 150 waits for its approval and is paid once; after 72 hours it is an incident.
 `examples/refund` runs this on PostgreSQL, with its rows and the trial scenarios of its tests.
 
-- **trigger**: `type` is `<resource>.<operation or action>`; `criteria` reads the record as `$input`; `fields` (for `update` and `patch`)
-  starts only when one of them changed. With no trigger only a person starts it. A trigger has exactly one of `type`, `schedule` and `at`: the
+- **trigger**: `type` is `<resource>.<operation or action>`; `criteria` reads the record as `$input`, which is also `$new`
+  (the row the write left; not on a `delete`), and the row the write replaced as `$old` (not on a `create`); `fields` (for `update` and `patch`)
+  starts only when one of them changed. A start by hand and a date follow no write, so `$old` is undetermined there: a flow whose criteria need it
+  is refused 422 `criteria_not_met`. A flow that starts when an amount crosses a level reads both rows ("A threshold" below). With no trigger only a person starts it. A trigger has exactly one of `type`, `schedule` and `at`: the
   last two are "Schedules" and "Dates" below.
 - **a call**: `operationId`, `parameters`, `requestBody` (literals, `$input.<field>`, `$steps.<step>.<output>`), `outputs` (the only thing a step
   keeps and a later step reads: `$response.body#/<field>`), `expect`, and `compensate`, the call that undoes the step ("Compensate" below).
@@ -156,6 +158,16 @@ effect is made once. A refused call is an incident, with the steps already done 
 - A run that is still live does not stop the next instant from making its run. **A schedule run has no starter**: `started_by` is empty and its chain
   empty, so it is the flow's own account alone and never `$actor.direct`; a row that stops an agent through `$actor.via` has nothing to stop in it.
 
+## A threshold
+
+```json
+{"trigger": {"type": "refund_request.patch", "criteria": {"all": [{"field": "$old.amount", "gt": 10}, {"field": "$new.amount", "lte": 10}]}}, "steps": [{"stepId": "wait", "delay": "1h"}]}
+```
+
+An amount that goes from 12 to 8 starts one run; one that goes from 8 to 5 (already under) or from 12 to 11 (still over) starts none. Both rows are
+the ones the write read and left in its own SERIALIZABLE transaction, so two writers racing on one record cross the level once. A Secret field is
+refused on `$old` and `$new` as on `$input`.
+
 ## Dates
 
 ```json
@@ -164,7 +176,7 @@ effect is made once. A refused call is an incident, with the steps already done 
 
 - **`at`** starts a run for each record of `resource` whose `field` plus `offset` (a Go duration, negative for before the date) comes due. The
   field is of kind time or date (a date is midnight UTC), no Secret, and declared `Filter()`: the scan asks the list for the records due in a range,
-  which only an indexed field answers (`unindexed_read`). `criteria` reads the record as `$input` as for a write; `fields` is refused (no write starts the run).
+  which only an indexed field answers (`unindexed_read`). `criteria` reads the record as `$input` as for a write; `$old` and `$new` are refused (no write starts the run), and so is `fields`.
 - **The scan** is the delivery of the row the activation leaves, made again after P (`z0.flow.wait_poll`, default 5 minutes), so a due date is
   seen at most P late. It reads as the account of the flow, page after page, so a record the flow may not read makes no run and a field it may not
   read is not in the input. It lists the records that came due since the cursor, and the records written since the cursor whose date now lies in the

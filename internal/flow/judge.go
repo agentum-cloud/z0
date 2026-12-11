@@ -248,16 +248,22 @@ func (o Ops) Fires(def any, at time.Time, old, new map[string]any) (bool, error)
 	if len(t.Fields) > 0 && !slices.ContainsFunc(t.Fields, func(f string) bool { return !versionlife.SameJSON(old[f], new[f]) }) {
 		return false, nil
 	}
-	return o.Holds(t, def, at, new)
+	return o.Holds(t, def, at, old, new)
 }
 
-// Holds says the criteria of the trigger t of def are TRUE on the record in at the instant at; a trigger with none holds. A fault of the judge
-// (unknown_path for a field the app no longer has) is the error: FALSE and undetermined are no error, and are not TRUE.
-func (o Ops) Holds(t Trigger, def any, at time.Time, in map[string]any) (bool, error) {
+// Holds says the criteria of the trigger t of def are TRUE on the record in at the instant at; a trigger with none holds. They read the record as
+// $input and $new, and the row the write replaced as $old: old is nil for a create and for a start with no write (a hand start, a date), and then
+// every atom on $old is undetermined, as one on $new is for a delete. A fault of the judge (unknown_path for a field the app no longer has) is the
+// error: FALSE and undetermined are no error, and are not TRUE.
+func (o Ops) Holds(t Trigger, def any, at time.Time, old, in map[string]any) (bool, error) {
 	if t.Criteria == nil {
 		return true, nil
 	}
-	v, err := Judge(t.Criteria, at, o.Slots(def, nil, Reading{Input: in}))
+	slots := o.Slots(def, nil, Reading{Input: in})
+	fields := slots["input"].Fields
+	slots["old"] = condition.Slot{Fields: fields, Rec: old, Skipped: old == nil}
+	slots["new"] = condition.Slot{Fields: fields, Rec: in, Skipped: in == nil}
+	v, err := Judge(t.Criteria, at, slots)
 	return v == model.TriTrue, err
 }
 
