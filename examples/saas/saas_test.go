@@ -166,7 +166,7 @@ func start(t *testing.T, seed []byte) error {
 		t.Fatal(err)
 	}
 	defer id.Close()
-	app, err := z0.New(schemas(), slices.Concat(id.Options(), audit.Options(), []z0.Option{z0.WithPool(pool), z0.WithSeed(seed)})...)
+	app, err := z0.New(schemas(), id.Plugin(), audit.New().Plugin(), z0.WithPool(pool), z0.WithSeed(seed))
 	if err == nil {
 		app.Close()
 	}

@@ -31,13 +31,13 @@ import (
 //go:embed seed.json
 var seed []byte
 
-// schemas are the resources of the app, the module's beside them.
+// schemas are the resources of the app, identity's beside them (audit's come with its plugin).
 func schemas() []z0.Interface {
-	return append(schema.All, identity.APIKey{}, identity.SigningKey{}, identity.OAuthClient{}, identity.OAuthGrant{}, identity.Session{}, audit.Audit{})
+	return append(schema.All, identity.APIKey{}, identity.SigningKey{}, identity.OAuthClient{}, identity.OAuthGrant{}, identity.Session{})
 }
 
 func main() {
-	opts := append(audit.Options(), z0.WithSeed(seed), inviteMail(mailInvite))
+	opts := []z0.Option{audit.New().Plugin(), z0.WithSeed(seed), inviteMail(mailInvite)}
 	if len(os.Args) > 1 && (os.Args[1] == "migrate" || os.Args[1] == "ddl") {
 		z0.Run(schemas(), opts...) // they read the declarations only, and identity.New needs the tables they are about to make
 		return
@@ -56,7 +56,7 @@ func main() {
 		log.Fatal(err)
 	}
 	defer id.Close()
-	z0.Run(schemas(), append(append(id.Options(), opts...), z0.WithPool(pool), z0.WithAuth(resource, id.Verify, id.Issuer()))...)
+	z0.Run(schemas(), append(append([]z0.Option{id.Plugin()}, opts...), z0.WithPool(pool), z0.WithAuth(resource, id.Verify, id.Issuer()))...)
 }
 
 // inviteMail is the handler that mails an invite (gap 1: z0 has no mail of its own). It reads the invite as the person who made it, through the
@@ -64,8 +64,8 @@ func main() {
 // writes nothing.
 func inviteMail(mail func(ctx context.Context, to, member string) error) z0.Option {
 	var h z0.Handler
-	h, opt := z0.WithHandler(z0.Handler{
-		Name: "invite_mail", Resources: []string{"member"},
+	h, opt := z0.WithPlugin(z0.Plugin{Name: "invite_mail", Handler: z0.Handler{
+		Resources: []string{"member"},
 		Match: func(_ context.Context, r z0.Request) []string {
 			if r.Op == z0.OpCreate && r.New != nil && r.New["state"] == "invited" {
 				return []string{"invited"}
@@ -85,7 +85,7 @@ func inviteMail(mail func(ctx context.Context, to, member string) error) z0.Opti
 			}
 			return mail(ctx, m.Email, e.RecordID)
 		},
-	})
+	}})
 	return opt
 }
 

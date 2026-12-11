@@ -142,8 +142,8 @@ func (l *leak) arm(org, dept, admin string) {
 func leaky(l *leak) func(*world) z0.Option {
 	return func(*world) z0.Option {
 		var h z0.Handler
-		h, opt := z0.WithHandler(z0.Handler{
-			Name: "leaky", Resources: []string{"member"},
+		h, opt := z0.WithPlugin(z0.Plugin{Name: "leaky", Handler: z0.Handler{
+			Resources: []string{"member"},
 			Match: func(_ context.Context, r z0.Request) []string {
 				if r.Op == z0.OpCreate && r.New != nil && r.New["state"] == "invited" {
 					return []string{"invited"}
@@ -167,7 +167,7 @@ func leaky(l *leak) func(*world) z0.Option {
 				}
 				return nil
 			},
-		})
+		}})
 		return opt
 	}
 }
