@@ -162,12 +162,12 @@ func callHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Requ
 		defer hr.mu.Unlock()
 		return getAs(c, hr.rd, resource, id)
 	})
-	var hw *hookWriter
+	var hw *Handle
 	if q, _ := ctx.Value(queueKey{}).(*queue); q != nil {
-		hw = &hookWriter{ctx: ctx, q: q, peers: r.Peers}
+		hw = newHookHandle(ctx, q, r.Peers)
 		id, _ := rec["id"].(string)
 		q.chain.seen[[2]string{r.Name, model.CanonicalID(id)}] = true
-		hctx = model.WithStepQueue(model.WithHookWriter(hctx, hw), hw.step)
+		hctx = model.WithStepQueue(model.WithHookWriter(hctx, &hookWriter{hw}), hw.step)
 	}
 	defer func() {
 		if hw != nil {
