@@ -300,8 +300,10 @@ func TestAResourceThatKeepsNoWritersHasNoColumnAndStillBumps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(ddl, "z0_writers") {
-		t.Fatalf("a resource that keeps no writers has the column:\n%s", ddl)
+	for _, table := range strings.Split(ddl, "CREATE TABLE ")[1:] { // core's decision_version keeps its writers (18.21): the others do not
+		if !strings.HasPrefix(table, `"decision_versions"`) && strings.Contains(table, "z0_writers") {
+			t.Fatalf("a resource that keeps no writers has the column:\n%s", table)
+		}
 	}
 	rs, _ = resources(folioSchemas)
 	if ddl, _ = migrate.DDL(rs); !strings.Contains(ddl, `"z0_writers" jsonb`) || strings.Contains(ddl, `"z0_writers" jsonb NOT NULL`) {

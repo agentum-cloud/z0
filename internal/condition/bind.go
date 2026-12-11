@@ -154,7 +154,14 @@ type walker struct {
 	bound    map[string]operand // the inputs read so far
 	inInput  bool               // the value of an input is read: $record is the record judged
 	inAgg    bool               // inside the where of an aggregate
+	rowSlot  string             // inAgg: the slot of the resource the where tests, which {"ref": "$row.f"} and a bare field read
 }
+
+// RowSlot is the name a reference gives to the record a where tests ("$row.created_by"), in a set of an aggregate's where.
+const RowSlot = "row"
+
+// writersKind is the kind of the set of writers a resource that keeps them lists (model.WritersName).
+var writersKind = "[]" + model.Types[model.String].Name
 
 // node judges one node of the condition whose atoms test the fields of slot ctx.
 func (w *walker) node(n Node, ctx string) model.Cond {
@@ -322,6 +329,9 @@ func (w *walker) left(name string) (Field, any, bool) {
 	switch {
 	case !ok:
 		w.f.add(FaultUnknownPath, "%q is not a field of %q", cut(field, maxTokenLen), slot)
+		return Field{}, nil, false
+	case fld.Kind == writersKind && field == model.WritersName && slot != "request": // the writers of a record are read by a where of an aggregate only
+		w.f.add(FaultKindMismatch, "%q of %q is read in the where of an aggregate only", cut(field, maxTokenLen), slot)
 		return Field{}, nil, false
 	case fld.Secret:
 		w.f.add(FaultSecretField, "%q of %q is Secret: no condition reads it", cut(field, maxTokenLen), slot)

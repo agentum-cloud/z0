@@ -110,7 +110,7 @@ func TestTheTrialLoginRefusesToStartBeyondLoopback(t *testing.T) {
 	}
 }
 
-// A signed-in person drafts a new version of a table (everyone reads the products), the other approves and activates it, and the answers change: the
+// A signed-in person drafts a new version of a table (everyone reads the products), the other activates it, and the answers change: the
 // demo can change its policy.
 func TestTheTrialPeopleCanChangeThePolicy(t *testing.T) {
 	a := newTrial(t, "1")
@@ -153,9 +153,6 @@ func TestTheTrialPeopleCanChangeThePolicy(t *testing.T) {
 			t.Logf("%s: %s", name, out)
 		}
 		return c
-	}
-	if c, out, _ := a.do(here, "bob", "POST", "/decision_approvals", `{"decision_version_id":"`+v.ID+`","record_version":1,"reason":"read it"}`); c != 201 {
-		t.Fatalf("approve: %d %s", c, out)
 	}
 	if c := move("bob", "activate"); c != 200 {
 		t.Fatalf("activate: %d", c)

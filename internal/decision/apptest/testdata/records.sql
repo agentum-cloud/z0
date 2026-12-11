@@ -115,6 +115,7 @@ CREATE TABLE "decision_versions" (
   "updated_by" text NULL,
   "deleted_at" timestamptz NULL,
   "deleted_by" text NULL,
+  "z0_writers" jsonb NULL,
   "table" jsonb NOT NULL,
   "reason" text NULL,
   "warnings" jsonb NULL,

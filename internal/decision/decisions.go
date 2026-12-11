@@ -6,7 +6,6 @@ package decision
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"time"
 
@@ -14,14 +13,13 @@ import (
 	"github.com/agentum-cloud/z0/internal/versionlife"
 )
 
-// The three resources core declares for the decision tables: a decision, its versions, and the approvals of a version.
+// The two resources core declares for the decision tables: a decision and its versions. An approval of a version is an app's resource.
 const (
 	ResDecision = "decision"
 	ResVersion  = "decision_version"
-	ResApproval = "decision_approval"
 )
 
-// Hooks is rs with the hooks of the three decision resources and evaluate on decision ([Judge.Read]); every other resource is left as
+// Hooks is rs with the hooks of the two decision resources and evaluate on decision ([Judge.Read]); every other resource is left as
 // it is.
 func (j *Judge) Hooks(rs []model.Resource) []model.Resource {
 	out := make([]model.Resource, len(rs))
@@ -32,8 +30,6 @@ func (j *Judge) Hooks(rs []model.Resource) []model.Resource {
 			j.Deploy(r) // the judge's own app must see the Reads, or a row could not name evaluate
 		case ResVersion:
 			r.Hook = j.spec().VersionHook
-		case ResApproval:
-			r.Hook = j.approvalHook
 		}
 		out[i] = r
 	}
@@ -143,29 +139,4 @@ func saved(t DecisionTable, err error) (DecisionTable, error) {
 		}
 	}
 	return t, f.err()
-}
-
-// approvalHook compares record_version with the version of the record approved, in the transaction of the approval: an approval of
-// anything else is refused as stale (409). The resource is Immutable, so a create and a delete (the withdrawal,
-// which it lets pass) are the writes it sees; one actor approves one content once by the unique index of the resource (a count of
-// approvals counts actors).
-func (j *Judge) approvalHook(ctx context.Context, req model.Request, rec map[string]any) error {
-	if req.Op != model.OpCreate {
-		return nil
-	}
-	if err := versionlife.MayCreate(ctx, j.core, req, rec); err != nil {
-		return err
-	}
-	id, _ := rec["decision_version_id"].(string)
-	v, found, err := model.ReaderFrom(ctx).Get(ResVersion, id)
-	if err != nil {
-		return err
-	}
-	if !found {
-		return errors.New("decision_version_id: no such version")
-	}
-	if fmt.Sprint(rec["record_version"]) != fmt.Sprint(v["version"]) {
-		return fmt.Errorf("record_version %v is not the version of the record: read it again before approving: %w", rec["record_version"], model.ErrStale)
-	}
-	return nil
 }

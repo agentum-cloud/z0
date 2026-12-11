@@ -60,8 +60,14 @@ func (w *walker) setLeft(n Node, ctx string, member bool) (fld Field, left *mode
 		return &model.Expr{Op: model.ExprChain, Type: model.String, Args: []*model.Expr{e}}
 	}
 	switch {
-	case !bound && w.inAgg: // the column of an aggregated record has no expression: a chain is read at the record judged only
-		w.f.addAt("field", FaultKindMismatch, "%s reads a chain of the record judged, not of an aggregated one", gram(n.Op))
+	case !bound && w.inAgg: // a column of the record the where tests, read as the row (ExprRow)
+		var e *model.Expr
+		if fld, e, set, ok = w.rowRead(n.Field); ok {
+			left = e
+			if !set {
+				left = read(e)
+			}
+		}
 	case !bound:
 		if fld, ok = w.tested(n.Field, ctx); ok {
 			left = read(&model.Expr{Op: model.ExprOuter, Type: typeOfKind[fld.Kind], Field: n.Field})
@@ -83,6 +89,17 @@ func (w *walker) setLeft(n Node, ctx string, member bool) (fld Field, left *mode
 		}
 	}
 	return fld, left, set, bound, ok
+}
+
+// rowRead is the read of the field name of the record an aggregate's where tests, and its declaration; set says it is the set of writers.
+func (w *walker) rowRead(name string) (fld Field, e *model.Expr, set, ok bool) {
+	if f, found := find(w.slots[w.rowSlot].Fields, name); found && f.Kind == writersKind {
+		return f, &model.Expr{Op: model.ExprRow, Type: model.String, Field: model.WritersField}, true, true
+	}
+	if fld, ok = w.tested(name, w.rowSlot); ok {
+		e = &model.Expr{Op: model.ExprRow, Type: typeOfKind[fld.Kind], Field: name}
+	}
+	return fld, e, false, ok
 }
 
 // setCompare reads the right side of a set atom and builds op over left and it: a constant when both sides are closed. valid is false
@@ -113,7 +130,7 @@ func (w *walker) setCompare(n Node, op model.Cmp, left *model.Expr, ok bool) (c 
 func computable(e *model.Expr) bool {
 	open := false
 	model.WalkExprs([]model.Where{{Left: e}}, func(x *model.Expr) bool {
-		open = open || x.Op == model.ExprOuter || x.Read()
+		open = open || x.Op == model.ExprOuter || x.Op == model.ExprRow || x.Read()
 		return !open
 	})
 	return !open
@@ -163,6 +180,20 @@ func (w *walker) setMember(v Value) (*model.Expr, bool) {
 	switch {
 	case v.Kind == Literal && v.Str:
 		return &model.Expr{Op: model.ExprLit, Type: model.String, Value: v.Text}, true
+	case v.Kind == Ref && v.Slot == RowSlot && w.inAgg: // a field of the record the where tests: text, a chain column read as its ids, or the writers
+		w.f.push("ref")
+		defer w.f.pop()
+		fld, e, set, ok := w.rowRead(v.Field)
+		switch {
+		case !ok:
+			return nil, false
+		case !set && fld.Kind != textKind && fld.Kind != refKind:
+			w.f.add(FaultKindMismatch, "a member of a set is text or an id, not the %s %q", fld.Kind, cut(v.Field, maxTokenLen))
+			return nil, false
+		case !set && model.ChainColumn(v.Field):
+			e = &model.Expr{Op: model.ExprChain, Type: model.String, Args: []*model.Expr{e}}
+		}
+		return e, true
 	case v.Kind == Ref && !w.isInput(v.Slot) && !w.recordOuter(v.Slot):
 		w.f.push("ref")
 		defer w.f.pop()

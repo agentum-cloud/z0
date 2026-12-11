@@ -87,11 +87,10 @@ func TestTheScopeNamesComeFromTheSchema(t *testing.T) {
 		"purchases:read", "purchases:create", "purchases:update", "purchases:delete", "purchases:restore", "purchases:pay", "purchases:ship", "purchases:cancel", "purchases:reopen",
 		"billing:audit", // the one Purchase declares by Scopes(): it follows the names of its resource
 		"ledgers:read", "ledgers:create", "ledgers:update", "ledgers:delete", "ledgers:restore",
-		// core's three decision resources, in every app
+		// core's two decision resources, in every app
 		"decisions:read", "decisions:create", "decisions:update", "decisions:delete", "decisions:restore", "decisions:evaluate",
 		"decision_versions:read", "decision_versions:create", "decision_versions:update", "decision_versions:delete", "decision_versions:restore",
 		"decision_versions:activate", "decision_versions:discard", "decision_versions:retire",
-		"decision_approvals:read", "decision_approvals:create", "decision_approvals:update", "decision_approvals:delete", "decision_approvals:restore",
 		// core's five flow resources
 		"flows:read", "flows:create", "flows:update", "flows:delete", "flows:restore",
 		"flow_versions:read", "flow_versions:create", "flow_versions:update", "flow_versions:delete", "flow_versions:restore",

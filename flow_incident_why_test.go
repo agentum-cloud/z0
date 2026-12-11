@@ -169,13 +169,18 @@ func TestARefusedCallIsNeverKept(t *testing.T) {
 		if code, m := w.call("POST", "/flow_versions", body); code != 422 || !strings.Contains(toJSON(m), "bad_code") {
 			t.Errorf("a save that expects not_allowed: %d %v", code, m)
 		}
+		// 18.21: core no longer answers stale_record, so a step may not expect it
+		stale := strings.Replace(body, "not_allowed", "stale_record", 1)
+		if code, m := w.call("POST", "/flow_versions", stale); code != 422 || !strings.Contains(toJSON(m), "bad_code") {
+			t.Errorf("a save that expects stale_record: %d %v", code, m)
+		}
 	})
 	row := map[string]any{"status": fl.StepFailed, "outcome": map[string]any{"no": map[string]any{"status": 403, "code": fl.CallNotAllowed}}}
 	if out, kept := stepKept(fl.Step{Expect: []string{fl.CallNotAllowed}}, row); kept {
 		t.Errorf("a refused call is kept: %v", out)
 	}
-	row["outcome"] = map[string]any{"no": map[string]any{"status": 409, "code": "stale_record"}}
-	if _, kept := stepKept(fl.Step{Expect: []string{"stale_record"}}, row); !kept {
+	row["outcome"] = map[string]any{"no": map[string]any{"status": 409, "code": "unique_conflict"}}
+	if _, kept := stepKept(fl.Step{Expect: []string{"unique_conflict"}}, row); !kept {
 		t.Error("an expected refusal of a sent call is not kept")
 	}
 }

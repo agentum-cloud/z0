@@ -17,8 +17,8 @@ func TestOperationsListsTheCatalogueOfPurchase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ops) != 12+22+43 || ops[0].ID != "batch" || ops[0].Scope != "" || ops[0].Effect != EffectWrite || !ops[0].Idempotent { // with core's 22 of the decisions and 43 of the flows
-		t.Fatalf("want batch first among 12+22+43 operations, got %d: %+v", len(ops), ops[0])
+	if len(ops) != 12+18+43 || ops[0].ID != "batch" || ops[0].Scope != "" || ops[0].Effect != EffectWrite || !ops[0].Idempotent { // with core's 18 of the decisions and 43 of the flows
+		t.Fatalf("want batch first among 12+18+43 operations, got %d: %+v", len(ops), ops[0])
 	}
 	if !slices.IsSortedFunc(ops, func(a, b Operation) int { return strings.Compare(a.Path+" "+a.Method, b.Path+" "+b.Method) }) {
 		t.Errorf("the operations are not in the order of the OpenAPI paths")
@@ -81,9 +81,9 @@ func TestOperationsListsTheCatalogueOfPurchase(t *testing.T) {
 	}
 }
 
-// coreResource says whether name is one of core's eight resources, the decision tables and the flows, which every app has.
+// coreResource says whether name is one of core's seven resources, the decision tables and the flows, which every app has.
 func coreResource(name string) bool {
-	return slices.Contains([]string{"decision", "decision_version", "decision_approval", "flow", "flow_version", "flow_run", "flow_step", "flow_wait"}, name)
+	return slices.Contains([]string{"decision", "decision_version", "flow", "flow_version", "flow_run", "flow_step", "flow_wait"}, name)
 }
 
 func mustOp(t *testing.T, ops []Operation, id string) Operation {
@@ -152,7 +152,7 @@ func TestTheRowSaysItsOpAndResult(t *testing.T) {
 		"restore_purchase": {OpRestore, ResultRecord, "purchases:restore"},
 		"pay_purchase":     {OpPatch, ResultRecord, "purchases:pay"}, "ship_purchase": {OpPatch, ResultRecord, "purchases:ship"},
 		"cancel_purchase": {OpPatch, ResultRecord, "purchases:cancel"}, "reopen_purchase": {OpPatch, ResultRecord, "purchases:reopen"},
-		// core's three decision resources, in every app
+		// core's two decision resources, in every app
 		"list_decisions": {OpList, ResultPage, "decisions:read"}, "get_decision": {OpGet, ResultRecord, "decisions:read"},
 		"create_decision": {OpCreate, ResultRecord, "decisions:create"}, "update_decision": {OpUpdate, ResultRecord, "decisions:update"},
 		"patch_decision": {OpPatch, ResultRecord, "decisions:update"}, "delete_decision": {OpDelete, ResultNone, "decisions:delete"},
@@ -163,8 +163,6 @@ func TestTheRowSaysItsOpAndResult(t *testing.T) {
 		"restore_decision_version":  {OpRestore, ResultRecord, "decision_versions:restore"},
 		"activate_decision_version": {OpPatch, ResultRecord, "decision_versions:activate"}, "discard_decision_version": {OpPatch, ResultRecord, "decision_versions:discard"},
 		"retire_decision_version": {OpPatch, ResultRecord, "decision_versions:retire"},
-		"list_decision_approvals": {OpList, ResultPage, "decision_approvals:read"}, "get_decision_approval": {OpGet, ResultRecord, "decision_approvals:read"},
-		"create_decision_approval": {OpCreate, ResultRecord, "decision_approvals:create"}, "delete_decision_approval": {OpDelete, ResultNone, "decision_approvals:delete"},
 	}
 	// core's five flow resources, in every app: the seven rows of a resource, and the moves of a version and of a run
 	for _, r := range []struct {

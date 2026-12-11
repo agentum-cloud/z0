@@ -98,8 +98,6 @@ func TestTheProblemTableIsWhatTheServerAnswers(t *testing.T) {
 	note("a body over the limit", w.serve("POST", "/clients", `{"name":"`+strings.Repeat("a", maxBody)+`"}`, nil), "body_too_large")
 	w.fail = errors.New("x")
 	note("a fault of the store", w.serve("POST", "/clients", `{"name":"x"}`, nil), "internal_error")
-	w.fail = model.ErrStale
-	note("a version named that is stale", w.serve("POST", "/clients", `{"name":"x"}`, nil), "stale_record")
 	w.fail = &model.TooDeep{Field: "parent_id", K: 64}
 	note("a write that passes K steps", w.serve("POST", "/clients", `{"name":"x"}`, nil), "chain_too_deep")
 	w.fail = nil
@@ -143,7 +141,7 @@ func TestTheRetryOfAProblemIsTrue(t *testing.T) {
 			retry[p.Code] = p.Retry
 		}
 	}
-	want := map[string]string{"contention": "same", "outcome_unknown": "same", "timeout": "later", "precondition_failed": "after_read", "stale_record": "after_read"}
+	want := map[string]string{"contention": "same", "outcome_unknown": "same", "timeout": "later", "precondition_failed": "after_read"}
 	if fmt.Sprint(retry) != fmt.Sprint(want) {
 		t.Errorf("the rows that retry are %v, want %v", retry, want)
 	}
