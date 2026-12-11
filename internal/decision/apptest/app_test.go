@@ -7,30 +7,20 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-// tablesOpts is what [decisions] is given. Owners and Scopes are a temporary shim of 18.45 phase 1: the owners come from Z0_OWNER, the
-// scope names from the schemas; phase 2 deletes this file's helpers with their callers.
-type tablesOpts struct {
-	Owners []string
-	Seed   [][]byte
-}
-
 // A tablesOption is an option of [decisions], as contrib/policy's CatalogueOption was.
-type tablesOption func(*tablesOpts)
+type tablesOption func(*[][]byte)
 
-func withOwners(ids ...string) tablesOption {
-	return func(o *tablesOpts) { o.Owners = append(o.Owners, ids...) }
-}
+func withSeed(data []byte) tablesOption { return func(o *[][]byte) { *o = [][]byte{data} } }
 
-func withSeed(data []byte) tablesOption { return func(o *tablesOpts) { o.Seed = [][]byte{data} } }
-
-// decisions is what contrib/policy.Decisions does: the schemas as they are and [z0.WithDecisionTables] (a shim), with [z0.WithSeed].
+// decisions is what contrib/policy.Decisions does: the schemas as they are, with [z0.WithSeed]. The decision tables are on in every app;
+// the owners come from Z0_OWNER (TestMain gives worldOwner; a test that needs another set calls t.Setenv).
 func decisions(app []z0.Interface, opts ...tablesOption) ([]z0.Interface, []z0.Option, error) {
-	var o tablesOpts
+	var seeds [][]byte
 	for _, f := range opts {
-		f(&o)
+		f(&seeds)
 	}
-	out := []z0.Option{z0.WithDecisionTables(o.Owners)}
-	for _, d := range o.Seed {
+	var out []z0.Option
+	for _, d := range seeds {
 		out = append(out, z0.WithSeed(d))
 	}
 	return app, out, nil

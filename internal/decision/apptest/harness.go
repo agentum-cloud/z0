@@ -58,8 +58,8 @@ func assembleAround(around func(string, model.Rule) model.Rule, schemas []z0.Int
 // core's three decision resources among them. The judge is built before the store is opened, and the catalogue needs no store: z0.New is
 // given a pool that answers nobody (never DATABASE_URL of the test, which may be set), its "the database does not answer" is dropped, and
 // an error of the options (the scopes) stops before the judge, so it comes back.
-func appOf(schemas []z0.Interface, scopes ...string) (decision.App, error) {
-	return catalogueOf(schemas, z0.WithDecisionTables(nil, scopes...))
+func appOf(schemas []z0.Interface) (decision.App, error) {
+	return catalogueOf(schemas)
 }
 
 // catalogueOf is the app of z0.New of schemas and opts as appOf says it (opts must not give a store).
@@ -456,7 +456,7 @@ func newWorldWith(t *testing.T, verify z0.Verifier) *World {
 }
 
 func worldOptions(verify z0.Verifier) []z0.Option {
-	return []z0.Option{z0.WithAuth(itemAud, verify, "https://idp.test"), z0.WithAnonymous(), z0.WithDecisionTables([]string{worldOwner}), seedAllow("item")}
+	return []z0.Option{z0.WithAuth(itemAud, verify, "https://idp.test"), z0.WithAnonymous(), seedAllow("item")}
 }
 
 // NewPooledWorld is NewWorld for a test that runs in parallel: the world has a database and a pool of its own (z0.WithPool), and sets no

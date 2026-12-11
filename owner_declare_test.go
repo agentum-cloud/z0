@@ -482,15 +482,6 @@ func TestARefusedStartAfterTheDeclarationKeepsIt(t *testing.T) {
 	}
 }
 
-// F4: Z0_OWNER on an app that wires no decision tables is a refusal (exit 2), never ignored in silence.
-func TestOwnerWithoutDecisionTablesRefusesTheStart(t *testing.T) {
-	t.Parallel()
-	_, _, err := ownerStart(t, initDB(t), "ann")
-	if err == nil || exitCode(err) != 2 || !strings.Contains(err.Error(), "Z0_OWNER") {
-		t.Errorf("the start: %v (exit %d), want exit 2 naming Z0_OWNER", err, exitCode(err))
-	}
-}
-
 // F5: the order of the declarations is the database's clock, not the process's: two rows written in turn, the second newer, whatever their ids
 // (the first has the larger id, which broke a tie of at), so the first is not the last when it is declared again.
 func TestTheNewestDeclarationIsOrderedByTheDatabaseClock(t *testing.T) {

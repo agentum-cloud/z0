@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -146,10 +147,29 @@ func tableOf(rows string) map[string]any {
 // for the verifier of scopes_test (an "n-" actor, whose scopes are not checked).
 const tableOwner = "n-owner"
 
-var (
-	owned       = WithDecisionTables([]string{tableOwner})
-	ownerBearer = base64.RawURLEncoding.EncodeToString([]byte(tableOwner + "|"))
-)
+var ownerBearer = base64.RawURLEncoding.EncodeToString([]byte(tableOwner + "|"))
+
+// owned is the option that says an app of a test has tableOwner as its owner. It sets nothing: owners come from Z0_OWNER alone, and a
+// parallel test cannot t.Setenv, so ownedEnv reads the option and gives the app an environment that names the owner.
+var owned Option = func(*config) {}
+
+// processEnv is the environment of the process, with Z0_OWNER=tableOwner when opts holds owned.
+func processEnv(opts []Option) func(string) string { return ownedEnv(os.Getenv, opts) }
+
+// ownedEnv is getenv, with Z0_OWNER=tableOwner when opts holds owned.
+func ownedEnv(getenv func(string) string, opts []Option) func(string) string {
+	for _, o := range opts {
+		if reflect.ValueOf(o).Pointer() == reflect.ValueOf(owned).Pointer() {
+			return func(k string) string {
+				if k == "Z0_OWNER" {
+					return tableOwner
+				}
+				return getenv(k)
+			}
+		}
+	}
+	return getenv
+}
 
 // activate puts rows in force as a new version of the table of of, through the API of h, as the tables' owner does: how an app changes
 // its rules while it runs (S24, lead 2026-12-06). bearer is the owner's token on an app with WithAuth; with none, the owner is the actor

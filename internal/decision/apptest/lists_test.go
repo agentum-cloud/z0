@@ -181,7 +181,7 @@ func TestListsValuesAndPathAreJudgedOnBothStores(t *testing.T) {
 	for _, store := range stores() {
 		t.Run(store, func(t *testing.T) {
 			itemDBWith(t, "testdata/lists.sql")
-			w := serve(t, listSchemas(), z0.WithAuth(itemAud, recVerify, "https://idp.test"), z0.WithDecisionTables([]string{worldOwner}),
+			w := serve(t, listSchemas(), z0.WithAuth(itemAud, recVerify, "https://idp.test"),
 				seedAllow("folder", "team", "team_link", "share", "paper"))
 			d := seedLists(w)
 			c := decision.Compile(cat, cat.Resources["paper"], doc)

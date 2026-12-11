@@ -47,10 +47,10 @@ func answersItsOutputSchema(t *testing.T, schema Interface, batch string) {
 	// the runs, steps and waits are written by the flow engine alone: no client makes the record an operation starts from
 	engineWritten := []string{"flow_run", "flow_step", "flow_wait"}
 	table := `{"hit":"FIRST","outputs":[{"name":"n","type":"int"}],"default":{"n":7},"rows":[]}`
-	open := WithDecisionTables([]string{"ann"})                  // core's decision rows are the owner's, who is the actor of every request (ann, below); the schema's rows for the rest
+	open := owned                                                // core's decision rows are the owner's, who is the actor of every request (tableOwner, below); the schema's rows for the rest
 	ann := WithMiddleware(func(next http.Handler) http.Handler { // the hooks of the decision rows ask the rule for an actor; a person (core's table refuses an approval of any other kind)
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			next.ServeHTTP(w, r.WithContext(model.WithActor(r.Context(), model.Actor{ID: "ann", Kind: KindPerson})))
+			next.ServeHTTP(w, r.WithContext(model.WithActor(r.Context(), model.Actor{ID: tableOwner, Kind: KindPerson})))
 		})
 	})
 	onPostgres(t, func(t *testing.T, mk appMaker) {

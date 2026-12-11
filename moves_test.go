@@ -25,6 +25,9 @@ func (Purchase) Fields() []Field {
 	}
 }
 
+// Scopes declares billing:audit, a name no operation of the purchase names (scopes_auto_test).
+func (Purchase) Scopes() []string { return []string{"billing:audit"} }
+
 func (Purchase) Actions() []Action {
 	return []Action{
 		Act("pay").Sets("status", "paid").From("new"),

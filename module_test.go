@@ -191,7 +191,7 @@ func modNew(t *testing.T, opts ...Option) (*App, *pgxpool.Pool, error) {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	a, err := New(schemas, append(modSeed(), append([]Option{WithPool(pool), quick}, opts...)...)...)
+	a, err := newEnv(processEnv(opts), schemas, append(modSeed(), append([]Option{WithPool(pool), quick}, opts...)...)...)
 	if a != nil {
 		t.Cleanup(a.Close)
 	}

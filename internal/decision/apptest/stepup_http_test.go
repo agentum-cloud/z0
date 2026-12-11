@@ -38,7 +38,7 @@ type stepUpApp struct {
 
 func newStepUp(t *testing.T) stepUpApp {
 	t.Helper()
-	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}}, withOwners("ann"))
+	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -177,7 +177,7 @@ func TestMaskIdempotentReplayIsMasked(t *testing.T) {
 		}
 		return p, nil
 	}
-	f := newAuth(t, verify, []Interface{Notice{}, Mailing{}}, WithDecisionTables(nil, "settings:reveal"), WithSeed(maskSeed(personCreates, reveal, memoReaders)), WithAnonymous())
+	f := newAuth(t, verify, []Interface{Notice{}, Mailing{}}, WithSeed(maskSeed(personCreates, reveal, memoReaders)), WithAnonymous())
 	body := `{"title":"closed","note":"secret"}`
 	w := f.send(t, "/notices", body, append(bearerOf("reveal"), "Idempotency-Key", "k1")...)
 	if got := fieldsOf(t, w.Body.Bytes(), "note"); w.Code != 201 || !got["note"] {
