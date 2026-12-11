@@ -279,7 +279,7 @@ func (h *Handle) Patch(resource, id string, patch map[string]any) (model.Record,
 }
 
 // step is a Patch whose request carries the mark of a step ([model.IsStep]); the Writer an app holds has no such method: only the function
-// callHook gives model.WithStepQueue reaches it.
+// callHook puts in model.Hooked (Step) reaches it.
 func (h *Handle) step(resource, id string, patch map[string]any) error {
 	_, err := h.patch(resource, id, patch, true)
 	return err

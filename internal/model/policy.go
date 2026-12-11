@@ -886,11 +886,27 @@ func Eval(tx Tx, f Where, rec Record) (Tri, error) {
 	return out, nil
 }
 
-type readerKey struct{}
+type hookedKey struct{}
 
-// WithReader returns a context that carries rd, the Reader of the hook being called.
-func WithReader(ctx context.Context, rd Reader) context.Context {
-	return context.WithValue(ctx, readerKey{}, rd)
+// Hooked is what the engine gives a hook call under one key: the Reader of the write in flight, the Writer of a hook that may write (nil
+// for one that may not), its masked get and the way to queue a step. The key is of an unexported type and no value an app Hook holds
+// returns a *Hooked, so only [ReaderFrom], [WriterFrom], [GetterFrom] and [QueueStep] reach it: no method of the Writer, and no type
+// assertion on it, makes a step.
+type Hooked struct {
+	Reader Reader
+	Writer Writer
+	Get    Getter
+	Step   func(resource, id string, patch map[string]any) error // queues a patch marked as a step of the write whose Hook is called
+}
+
+// WithHooked returns a context that carries h, the services of the hook being called; nil clears them (a question's context carries none).
+func WithHooked(ctx context.Context, h *Hooked) context.Context {
+	return context.WithValue(ctx, hookedKey{}, h)
+}
+
+func hookedOf(ctx context.Context) *Hooked {
+	h, _ := ctx.Value(hookedKey{}).(*Hooked)
+	return h
 }
 
 type questionKey struct{}
@@ -929,29 +945,24 @@ func AskerFrom(ctx context.Context) Asker {
 	return a
 }
 
-type getterKey struct{}
-
 // A Getter reads a record as a client's get of the principal ctx carries shows it: the rule of the resource decides whether the record is
 // there for that principal (false when it is not, or may not be read) and its `fields` mask it. It reads through the transaction of the hook it
 // was given to and writes nothing.
 type Getter func(ctx context.Context, resource, id string) (rec map[string]any, found bool, err error)
 
-// WithGetter returns a context that carries g, a hook's masked get through its transaction.
-func WithGetter(ctx context.Context, g Getter) context.Context {
-	return context.WithValue(ctx, getterKey{}, g)
-}
-
 // GetterFrom returns the Getter ctx carries, nil for a context that carries none.
 func GetterFrom(ctx context.Context) Getter {
-	g, _ := ctx.Value(getterKey{}).(Getter)
-	return g
+	if h := hookedOf(ctx); h != nil {
+		return h.Get
+	}
+	return nil
 }
 
 // InHook says ctx is the context of a hook call (or of a handler's Match): it carries a Reader of the write in flight. A question's context
 // carries none, so IsQuestion tells that one.
 func InHook(ctx context.Context) bool {
-	rd, _ := ctx.Value(readerKey{}).(Reader)
-	return rd != nil
+	h := hookedOf(ctx)
+	return h != nil && h.Reader != nil
 }
 
 // ErrNoReader is what the Reader of a context that carries none answers: ReaderFrom was called outside a hook.
@@ -966,8 +977,8 @@ func (noReader) List(string, int, ...Cond) ([]map[string]any, error) {
 
 // ReaderFrom returns the Reader the context of a hook carries; the context of anything else gets a Reader that answers ErrNoReader.
 func ReaderFrom(ctx context.Context) Reader {
-	if rd, ok := ctx.Value(readerKey{}).(Reader); ok {
-		return rd
+	if h := hookedOf(ctx); h != nil && h.Reader != nil {
+		return h.Reader
 	}
 	return noReader{}
 }
@@ -980,13 +991,6 @@ type Writer interface {
 	Patch(resource, id string, patch map[string]any) error
 	Delete(resource, id string) error
 	Restore(resource, id string) error
-}
-
-type writerKey struct{}
-
-// WithHookWriter returns a context that carries w, the Writer of the hook being called.
-func WithHookWriter(ctx context.Context, w Writer) context.Context {
-	return context.WithValue(ctx, writerKey{}, w)
 }
 
 // ErrNoWriter is what the Writer of a context that carries none answers: WriterFrom was called outside the hook of a create, an
@@ -1003,30 +1007,20 @@ func (noWriter) Restore(string, string) error                  { return ErrNoWri
 
 // WriterFrom returns the Writer the context of a hook carries; the context of anything else gets a Writer that answers ErrNoWriter.
 func WriterFrom(ctx context.Context) Writer {
-	if w, ok := ctx.Value(writerKey{}).(Writer); ok {
-		return w
+	if h := hookedOf(ctx); h != nil && h.Writer != nil {
+		return h.Writer
 	}
 	return noWriter{}
 }
 
-type (
-	stepKey      struct{}
-	stepQueueKey struct{}
-)
-
-// WithStepQueue returns a context that carries queue, the engine's way to queue a patch marked as a step of the write whose Hook is called
-// (nil: none, as in a question). The function sits under a key of an unexported type and on no value an app Hook holds, so only
-// [QueueStep] reaches it: no method of the Writer, and no type assertion on it, makes a step.
-func WithStepQueue(ctx context.Context, queue func(resource, id string, patch map[string]any) error) context.Context {
-	return context.WithValue(ctx, stepQueueKey{}, queue)
-}
+type stepKey struct{}
 
 // QueueStep queues a patch of a record as a step of the write whose Hook calls it (the pointer of an activation, the cancel of a wait of
 // a stopped run): the engine marks the request of the step (IsStep), so the table and the hook of its resource tell it from any write an app
 // Hook asks for. It is core's alone: z0.Writer has no such method, and no header, token or app code can make the mark.
 func QueueStep(ctx context.Context, resource, id string, patch map[string]any) error {
-	if q, _ := ctx.Value(stepQueueKey{}).(func(string, string, map[string]any) error); q != nil {
-		return q(resource, id, patch)
+	if h := hookedOf(ctx); h != nil && h.Step != nil {
+		return h.Step(resource, id, patch)
 	}
 	return ErrNoWriter
 }

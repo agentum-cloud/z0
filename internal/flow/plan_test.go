@@ -43,7 +43,7 @@ func rowsFrom(from, to int) (out []map[string]any) {
 // TestPlanRefusedWithNoVersion: the plan is made from the definition of the run's version; a version that is not there is no definition, and the write is
 // refused (not_found) instead of leaving `planned` true with no plan, which a run would end `compensated` on with its effects in place.
 func TestPlanRefusedWithNoVersion(t *testing.T) {
-	ctx := model.WithReader(context.Background(), &pageReader{})
+	ctx := model.WithHooked(context.Background(), &model.Hooked{Reader: &pageReader{}})
 	req := model.Request{Old: map[string]any{"id": "r", "status": RunCompensating, "flow_version_id": "v"}}
 	rec := map[string]any{"status": RunCompensating, "planned": true}
 	var fault model.FieldError
@@ -100,7 +100,7 @@ func TestPlanIsASubsetOfTheTargets(t *testing.T) {
 	}
 	def := map[string]any{"steps": []any{call("a", true), call("b", true), call("c", true), call("d", false)}}
 	rows := []map[string]any{row("a", StepCompleted), row("b", StepSkipped), row("c", StepFailed, CallNotAllowed), row("d", StepCompleted), row(UndoPrefix+"a", StepFailed, CallNotAllowed)}
-	ctx := model.WithReader(context.Background(), &pageReader{version: map[string]any{"definition": def}, pages: [][]map[string]any{rows}})
+	ctx := model.WithHooked(context.Background(), &model.Hooked{Reader: &pageReader{version: map[string]any{"definition": def}, pages: [][]map[string]any{rows}}})
 	req := model.Request{Old: map[string]any{"id": "r", "status": RunCompensating, "flow_version_id": "v"}}
 	rec := map[string]any{"status": RunCompensating, "planned": true}
 	if err := planning(ctx, req, rec); err != nil {

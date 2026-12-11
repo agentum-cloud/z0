@@ -504,10 +504,10 @@ func TestReadAsRunAsksAsAllowedDoes(t *testing.T) {
 	} {
 		var got model.Actor
 		called := false
-		ctx := model.WithGetter(c.ctx(), func(ctx context.Context, _, _ string) (map[string]any, bool, error) {
+		ctx := model.WithHooked(c.ctx(), &model.Hooked{Get: func(ctx context.Context, _, _ string) (map[string]any, bool, error) {
 			called, got = true, model.ActorFrom(ctx)
 			return map[string]any{"id": "r"}, true, nil
-		})
+		}})
 		_, found, err := readAsRun(ctx, "refund", "r", nil)
 		if err != nil || called != c.called || found != c.called || got.ID != c.actor.ID || got.Anonymous != c.actor.Anonymous {
 			t.Errorf("%s: read %v found %v actor %+v err %v, want read %v actor %+v", c.name, called, found, got, err, c.called, c.actor)

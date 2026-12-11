@@ -85,9 +85,9 @@ func questionAs(ctx context.Context, p Principal) (context.Context, bool) {
 	return markQuestion(ctx), true
 }
 
-// markQuestion is ctx as a rule meets it in a question: marked, with no Reader and no Writer of a hook.
+// markQuestion is ctx as a rule meets it in a question: marked, with none of the services of a hook (Reader, Writer, Getter, step).
 func markQuestion(ctx context.Context) context.Context {
-	return model.WithStepQueue(model.WithHookWriter(model.WithReader(model.WithQuestion(ctx), nil), nil), nil)
+	return model.WithHooked(model.WithQuestion(ctx), nil)
 }
 
 // allowedOwn is allowedAs for the write's own authority: the question is asked in ctx's Actor as it is, so it carries what the write
