@@ -67,7 +67,7 @@ func (j *Judge) Declare(ctx context.Context, tx model.Tx, owners []string, peers
 	var ids map[string]string // the flows the seed mints at the first install, by name
 	if len(owners) == 0 {
 		if len(ever) > 0 {
-			return false, false, nil
+			return false, false, j.patchSeed(ctx, tx, peers, by)
 		}
 		slog.Warn("policy: no owner (Z0_OWNER, <app> init --owner): nobody may change the decision tables, and a resource with none is closed")
 		if ids, err = j.mintFlows(ctx, tx, peers, by); err != nil {
@@ -85,6 +85,9 @@ func (j *Judge) Declare(ctx context.Context, tx model.Tx, owners []string, peers
 	sum := sha256.Sum256(list)
 	row := model.OwnerRow{ID: model.NewID(), Owners: string(list), OwnersKey: hex.EncodeToString(sum[:]), RequestID: model.RequestIDFrom(ctx)}
 	if inserted, last, err = tx.DeclareOwners(row); err != nil || !inserted {
+		if err == nil && len(ever) > 0 {
+			err = j.patchSeed(ctx, tx, peers, by)
+		}
 		return false, last, err
 	}
 	reason := fmt.Sprintf("%s by the declaration of the owners %s (request %s)", seedReason, row.OwnersKey, row.RequestID)
@@ -128,6 +131,11 @@ func (j *Judge) Declare(ctx context.Context, tx model.Tx, owners []string, peers
 	}
 	if err := discardDrafts(ctx, tx, peers, by); err != nil {
 		return false, false, err
+	}
+	if len(ever) > 0 { // after the discard: the drafts of the seed are the next owners' to see
+		if err := j.patchSeed(ctx, tx, peers, by); err != nil {
+			return false, false, err
+		}
 	}
 	slog.Info("policy: the owners are declared; the decision tables are managed by: " + strings.Join(owners, ", "))
 	return true, true, nil
@@ -231,15 +239,11 @@ func (j *Judge) putFlows(ctx context.Context, tx model.Tx, peers map[string]mode
 			if err != nil {
 				return fmt.Errorf("policy: the seed flow %s: %w", t.Name, err)
 			}
-			ready := j.flowCalls != nil
-			if ready {
-				var called []string
-				called, err = j.flowCalls(v["definition"])
-				ready = err == nil
-				for _, r := range called {
-					_, ok := have[r]
-					ready = ready && ok
-				}
+			_, called, err := j.checkFlow(ctx, tx, peers, by, def)
+			ready := err == nil
+			for _, r := range called {
+				_, ok := have[r]
+				ready = ready && ok
 			}
 			if !ready {
 				continue // a draft: what it calls has no table of this start
@@ -250,6 +254,112 @@ func (j *Judge) putFlows(ctx context.Context, tx model.Tx, peers map[string]mode
 		}
 	}
 	return nil
+}
+
+// seedCtx is ctx as the hook of a save has it, with the reader of tx: the declaration's own checks (the flow Hook's, the names of flows) read
+// the records the start has just written.
+func seedCtx(ctx context.Context, tx model.Tx, peers map[string]model.Resource, by model.Stamp) context.Context {
+	return model.WithHooked(ctx, &model.Hooked{Reader: engine.NewHandle(ctx, tx, peers, by).Reader()})
+}
+
+// checkFlow is the flow Hook's own check of a seed definition, as core's declaration asks it and with nothing saved: the form its version
+// would hold and the resources it calls. An error is what the save would refuse; with no flow engine ([Options.SeedFlow]) there is none to ask.
+func (j *Judge) checkFlow(ctx context.Context, tx model.Tx, peers map[string]model.Resource, by model.Stamp, def any) (stored any, calls []string, err error) {
+	if j.flowCalls == nil {
+		return nil, nil, errors.New("no flow engine")
+	}
+	step := model.WithStep(ctx, true)
+	req := model.MarkStep(step, model.Request{Resource: resFlowVersion, Op: model.OpCreate, At: model.AtFrom(ctx), Outer: &model.Request{Resource: ResDecision, Op: model.OpCreate}})
+	return j.flowCalls(seedCtx(step, tx, peers, by), req, def)
+}
+
+// patchSeed is the seed of a later start (18.60 E): each entry of the app's and the modules' documents (never core's own tables, which a
+// hand-over puts back) whose stored form no version of its flow or decision holds is saved as a draft. The version in force is never touched,
+// and a version the owner discarded is a version still: it is not offered again until the seed changes. A flow is found by its name, and made
+// again, with a draft, when none has it (the owner renamed it). The flows go first: a table may name one.
+func (j *Judge) patchSeed(ctx context.Context, tx model.Tx, peers map[string]model.Resource, by model.Stamp) error {
+	for _, flows := range []bool{true, false} {
+		for _, doc := range j.seed {
+			tables, _ := parseSeed(doc)
+			for _, t := range tables {
+				var err error
+				switch {
+				case t.Definition != nil && flows:
+					err = j.patchFlow(ctx, tx, peers, by, t)
+				case t.Definition == nil && !flows:
+					err = j.patchTable(ctx, tx, peers, by, t)
+				}
+				if err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func (j *Judge) patchFlow(ctx context.Context, tx model.Tx, peers map[string]model.Resource, by model.Stamp, t seedTable) error {
+	var def any
+	if err := wirejson.Unmarshal(t.Definition, &def); err != nil {
+		return err
+	}
+	rows, err := tx.List(resFlow, eqQuery("name", t.Name))
+	if err != nil {
+		return err
+	}
+	var f model.Record
+	if len(rows) == 1 {
+		f = rows[0]
+	} else if f, err = seedHandle(ctx, tx, peers, by).Create(resFlow, map[string]any{"name": t.Name}); err != nil {
+		return fmt.Errorf("policy: the seed flow %s: %w", t.Name, err)
+	}
+	stored, _, err := j.checkFlow(ctx, tx, peers, by, def)
+	if err == nil { // an error is the save's to tell
+		if had, err := hasVersion(tx, resFlowVersion, "flow_id", versionlife.Str(f, "id"), "definition", stored); had || err != nil {
+			return err
+		}
+	}
+	if _, err := seedHandle(ctx, tx, peers, by).Create(resFlowVersion, map[string]any{"flow_id": versionlife.Str(f, "id"), "definition": def}); err != nil {
+		return fmt.Errorf("policy: the seed flow %s: %w", t.Name, err)
+	}
+	return nil
+}
+
+func (j *Judge) patchTable(ctx context.Context, tx model.Tx, peers map[string]model.Resource, by model.Stamp, t seedTable) error {
+	const reason = "offered by the start: the seed changed"
+	ds, err := tx.List(ResDecision, eqQuery("resource", t.Resource))
+	if err != nil {
+		return err
+	}
+	if len(ds) == 1 {
+		var doc any
+		if err := wirejson.Unmarshal(t.Table, &doc); err != nil {
+			return err
+		}
+		stored, fs, _ := resolveFlowRefs(doc, func(n string) (string, bool) { return j.flowID(seedCtx(ctx, tx, peers, by), n, true) })
+		if fs.err() == nil { // a fault is the save's to tell
+			if had, err := hasVersion(tx, ResVersion, "decision_id", versionlife.Str(ds[0], "id"), "table", stored); had || err != nil {
+				return err
+			}
+		}
+	}
+	if _, err := saveVersion(ctx, tx, peers, t, by, reason); err != nil {
+		return fmt.Errorf("policy: the seed table of %s: %w", t.Resource, err)
+	}
+	return nil
+}
+
+// hasVersion says a version of the parent (its id under key), in any status, holds want in field.
+func hasVersion(tx model.Tx, resource, key, parent, field string, want any) (bool, error) {
+	q := eqQuery(key, parent)
+	q.Limit = 500
+	vs, err := tx.List(resource, q)
+	for _, v := range vs {
+		if versionlife.SameJSON(v[field], want) {
+			return true, nil
+		}
+	}
+	return false, err
 }
 
 // parseSeed is the entries of doc, a JSON array in the form of seeds/decisions.json.
@@ -336,37 +446,45 @@ func (j *Judge) putTables(ctx context.Context, tx model.Tx, peers map[string]mod
 // Needs run, the queued steps run, the outbox events are the API's). The decision is made, with t's name (with a random tail when a live
 // decision holds it), when the resource has none. The writes are core's own declaration's ([engine.SeedDirect]): no rule judges them.
 func putInForce(ctx context.Context, tx model.Tx, peers map[string]model.Resource, t seedTable, by model.Stamp, reason string) error {
-	name, resource := t.Name, t.Resource
-	eq := func(field, v string) model.Query {
-		return model.Query{Filters: []model.Where{{Field: field, Type: model.String, Cmp: model.Eq, Value: v}}, SortField: "created_at", SortType: model.Time, Limit: 1}
-	}
-	ds, err := tx.List(ResDecision, eq("resource", resource))
-	if err != nil {
-		return err
-	}
-	var d model.Record
-	if len(ds) == 1 {
-		d = ds[0]
-	} else {
-		taken, err := tx.List(ResDecision, eq("name", name))
-		if err != nil {
-			return err
-		}
-		if len(taken) > 0 {
-			name = name[:min(len(name), 54)] + "-" + model.NewID()[:8]
-		}
-		if d, err = seedHandle(ctx, tx, peers, by).Create(ResDecision, map[string]any{"name": name, "resource": resource}); err != nil {
-			return err
-		}
-	}
-	var doc any
-	if err := wirejson.Unmarshal(t.Table, &doc); err != nil {
-		return err
-	}
-	v, err := seedHandle(ctx, tx, peers, by).Create(ResVersion, map[string]any{"table": doc, "reason": reason, "decision_id": versionlife.Str(d, "id")})
+	v, err := saveVersion(ctx, tx, peers, t, by, reason)
 	if err != nil {
 		return err
 	}
 	_, err = seedHandle(ctx, tx, peers, by).Move(ResVersion, versionlife.Str(v, "id"), "activate", nil)
 	return err
+}
+
+// eqQuery is the first row of a resource whose field is v.
+func eqQuery(field, v string) model.Query {
+	return model.Query{Filters: []model.Where{{Field: field, Type: model.String, Cmp: model.Eq, Value: v}}, SortField: "created_at", SortType: model.Time, Limit: 1}
+}
+
+// saveVersion saves the table of t as a draft version of the decision of its resource, which it makes (under t's name, with a random tail when a
+// live decision holds it) when the resource has none.
+func saveVersion(ctx context.Context, tx model.Tx, peers map[string]model.Resource, t seedTable, by model.Stamp, reason string) (model.Record, error) {
+	name := t.Name
+	ds, err := tx.List(ResDecision, eqQuery("resource", t.Resource))
+	if err != nil {
+		return nil, err
+	}
+	var d model.Record
+	if len(ds) == 1 {
+		d = ds[0]
+	} else {
+		taken, err := tx.List(ResDecision, eqQuery("name", name))
+		if err != nil {
+			return nil, err
+		}
+		if len(taken) > 0 {
+			name = name[:min(len(name), 54)] + "-" + model.NewID()[:8]
+		}
+		if d, err = seedHandle(ctx, tx, peers, by).Create(ResDecision, map[string]any{"name": name, "resource": t.Resource}); err != nil {
+			return nil, err
+		}
+	}
+	var doc any
+	if err := wirejson.Unmarshal(t.Table, &doc); err != nil {
+		return nil, err
+	}
+	return seedHandle(ctx, tx, peers, by).Create(ResVersion, map[string]any{"table": doc, "reason": reason, "decision_id": versionlife.Str(d, "id")})
 }

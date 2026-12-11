@@ -91,7 +91,8 @@ func plugLoginMethods(names ...string) Option {
 // made once at the first install, its definition saved as a version after the tables, and put in force when every resource it calls has a
 // table of that start, else left a draft. A table may name a seed flow by {"flow": name}. A table that does not check stops the start. It may be given more than once, by the app and by each module that keeps a resource of its own (identity
 // seeds its `session`): the entries are taken in the order given. A resource or a name given twice is refused (exit 2) with both
-// entries named. A seed is a first table only: a table in force is changed later as a new version.
+// entries named. A seed is a first table only: a table in force is never replaced by a later seed. A later start whose seed has changed saves
+// the new table or flow definition as a draft of the same decision or flow, once, for the owners to activate or discard (docs/policy.md).
 func WithSeed(data []byte) Option {
 	return func(c *config) {
 		if len(data) > 0 {
@@ -170,11 +171,18 @@ func declare(ctx context.Context, a *App, c config, owners []string, stderr io.W
 	return inserted, closed, err
 }
 
-// seedCalls is the resources a seed flow's stored definition calls: the operation of each step, of its compensate, of an each and of the steps of
-// its body. The start puts a seed flow in force only when each has a table of the same start (18.60).
-func seedCalls(ops fl.Ops) func(any) ([]string, error) {
-	return func(def any) ([]string, error) {
-		steps, err := fl.StepsOf(def)
+// seedFlow is the check of a seed flow's definition by the version Hook of the flows (check, asked with nothing saved): the form its version
+// would hold, and the resources the stored definition calls: the operation of each step, of its compensate, of an each and of the steps of its
+// body. The start puts a seed flow in force only when each has a table of the same start (18.60), and offers a later seed as a draft when no
+// version holds its stored form.
+func seedFlow(check func(context.Context, model.Request, map[string]any, map[string]any) (map[string]any, error), ops fl.Ops) func(context.Context, model.Request, any) (any, []string, error) {
+	return func(ctx context.Context, req model.Request, def any) (any, []string, error) {
+		set, err := check(ctx, req, nil, map[string]any{"definition": def})
+		if err != nil {
+			return nil, nil, err
+		}
+		stored := set["definition"]
+		steps, err := fl.StepsOf(stored)
 		var out []string
 		var walk func([]fl.Step)
 		walk = func(ss []fl.Step) {
@@ -195,7 +203,7 @@ func seedCalls(ops fl.Ops) func(any) ([]string, error) {
 			}
 		}
 		walk(steps)
-		return out, err
+		return stored, out, err
 	}
 }
 
@@ -210,7 +218,7 @@ func (c *config) judged(rs []model.Resource) []model.Resource {
 	}
 	o := c.decisions
 	o.Needs = c.needsAt // an activation that would fail a handler's Need is refused, as the start is
-	o.SeedFlow = seedCalls(fl.NewOps(rs))
+	o.SeedFlow = seedFlow(fl.Spec(rs, allowed).Check, fl.NewOps(rs))
 	o.Handlers = []string{} // the catalogue's names of $request.handler: every registered mark, z0_flow among them; never nil (nil checks none)
 	for _, m := range c.marks {
 		o.Handlers = append(o.Handlers, m.Name)

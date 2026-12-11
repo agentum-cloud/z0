@@ -63,9 +63,10 @@ type Options struct {
 	// Needs is the check of the handlers' Needs on a resource, asked in the transaction of the activation of a table of it (ctx is the Hook's,
 	// with the table being activated in force for its rule): an error refuses the activation. Nil asks nothing.
 	Needs func(ctx context.Context, resource string) error
-	// SeedFlow is the resources a seed flow's stored definition calls (the root reads them with the flow engine; decision imports no flow
-	// package). Nil: a seed flow is never put in force by the start, it stays a draft.
-	SeedFlow func(definition any) ([]string, error)
+	// SeedFlow is the flow Hook's check of a seed flow's definition, asked with nothing saved (the root reads it with the flow engine; decision
+	// imports no flow package): the form a version of it would hold and the resources it calls. Nil: a seed flow is never put in force by the
+	// start, it stays a draft.
+	SeedFlow func(ctx context.Context, req model.Request, definition any) (stored any, calls []string, err error)
 }
 
 // judge is core's judge of every resource: the version in force of the permission table of a resource, read in the transaction of the
@@ -77,9 +78,9 @@ type Judge struct {
 	Around func(resource string, rule model.Rule) model.Rule
 
 	cat       App
-	core      func(ctx context.Context, req model.Request) error // whether core's rules allow req as the actor of ctx: only the root knows
-	needs     func(ctx context.Context, resource string) error   // Options.Needs
-	flowCalls func(definition any) ([]string, error)             // Options.SeedFlow
+	core      func(ctx context.Context, req model.Request) error               // whether core's rules allow req as the actor of ctx: only the root knows
+	needs     func(ctx context.Context, resource string) error                 // Options.Needs
+	flowCalls func(context.Context, model.Request, any) (any, []string, error) // Options.SeedFlow
 	seed      [][]byte
 	mu        sync.Mutex
 	seen      map[string]compiledTable // by resource

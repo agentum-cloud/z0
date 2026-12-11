@@ -147,7 +147,11 @@ effect is made once. A refused call is an incident, with the steps already done 
 - **A policy names a flow.** A table writes `{"flow": "<name>"}` in place of the flow's id on `$actor.id` and `$actor.via`; the save of the
   version stores the id of the live flow of that name, when the saver may read it ([policy.md](policy.md), `$actor.id`). The name is
   resolved once: renaming the flow moves nothing, and a flow deleted and made again under its name is another account the table does not
-  name. A flow's name never has the shape of an id. A seed table (`WithSeed`) writes the id.
+  name. A flow's name never has the shape of an id. A seed table (`WithSeed`) writes the name of a flow the same seed makes, or an id.
+- **A seed makes flows.** `z0.WithSeed` takes `{"name", "definition"}` entries beside tables ([policy.md](policy.md), "Seed flows"): the flow
+  is made once at the first install and goes in force only when every resource it calls has a table of that start, else it is a draft. A
+  later seed that changes the definition is a new draft of the same flow (found by its name, so a flow an owner renamed is made again, as a
+  draft); the version in force never changes, and a draft the owners discarded is not offered again until the seed changes.
 
 ## Schedules
 

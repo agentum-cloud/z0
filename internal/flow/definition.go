@@ -35,8 +35,9 @@ type catalogue struct {
 func (c *catalogue) fieldsOf(name string) []condition.Field { return slices.Clone(c.fields[name]) }
 
 // decision is the id of the decision table a step names, by its name or by its id, when the caller may read it; a table that is there and
-// cannot be read answers as one that is not there. A value of the shape of an id is an id only (a table is never named so).
-func (c *catalogue) decision(ctx context.Context, name string) (string, bool) {
+// cannot be read answers as one that is not there. A value of the shape of an id is an id only (a table is never named so). own is core's
+// declaration of the seed, a step no rule judges (18.60): it reads the tables it made itself.
+func (c *catalogue) decision(ctx context.Context, name string, own bool) (string, bool) {
 	rd := model.ReaderFrom(ctx)
 	var row map[string]any
 	if versionlife.IDShaped(name) {
@@ -53,7 +54,7 @@ func (c *catalogue) decision(ctx context.Context, name string) (string, bool) {
 		row = rows[0]
 	}
 	id := versionlife.Str(row, "id")
-	return id, c.allowed(ctx, model.Request{Resource: ResDecision, Op: model.OpGet, ID: id, Old: row}) == nil
+	return id, own || c.allowed(ctx, model.Request{Resource: ResDecision, Op: model.OpGet, ID: id, Old: row}) == nil
 }
 
 // operation is one row of the catalogue of a resource, with the resource it is of.
@@ -93,7 +94,7 @@ func (c *catalogue) check(ctx context.Context, req model.Request, _, rec map[str
 	if err != nil {
 		return nil, err
 	}
-	root, trigger, errs := validate(raw, c, at, func(name string) (string, bool) { return c.decision(ctx, name) })
+	root, trigger, errs := validate(raw, c, at, func(name string) (string, bool) { return c.decision(ctx, name, model.IsStep(req)) })
 	if len(errs) > 0 {
 		out := make([]error, len(errs))
 		for i, e := range errs {

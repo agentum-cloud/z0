@@ -112,8 +112,28 @@ func TestASeedTableNamesASeedFlowByName(t *testing.T) {
 	}
 }
 
-// A later seed, with the flow changed, never makes a second flow of the name: the hand-over of the owners keeps the id and the version in force.
-// (The new draft of the later definition is part E.)
+// A seed flow whose step computes a decision table by its name: the seed's own read of the table is core's step, which no rule judges, so the
+// flow goes in force with the table the same start made.
+func TestASeedFlowWithADecisionStepGoesInForce(t *testing.T) {
+	t.Parallel()
+	u := seedFlowDB(t)
+	check := `{"name":"checks","definition":{"steps":[{"stepId":"a","operationId":"evaluate_decision","parameters":{"id":"alphas"},"requestBody":{"action":"get"}}]}}`
+	if err := startSeeded(t, u, "ann", seedOf(alphaTableEntry(), check)); err != nil {
+		t.Fatal(err)
+	}
+	if n, pointed := flowVersions(t, u, "checks", "active"); n != 1 || pointed != 1 {
+		t.Errorf("active versions %d, pointed at %d, want 1 and 1", n, pointed)
+	}
+}
+
+// versionsOfAlpha counts the versions of alpha's permission table with the status ("" for every one).
+func versionsOfAlpha(t *testing.T, u, status string) int {
+	t.Helper()
+	return countOf(t, u, `SELECT count(*) FROM decision_versions v JOIN decisions d ON d.id::text = v.decision_id::text WHERE d.resource = 'alpha' AND ($1 = '' OR v.status = $1)`, status)
+}
+
+// A later seed, with the flow changed, never makes a second flow of the name: the owners' next start keeps the id and the version in force and
+// saves the new definition as a draft of the same flow, once.
 func TestALaterSeedIsADraftOfTheSameFlow(t *testing.T) {
 	t.Parallel()
 	u := seedFlowDB(t)
@@ -134,6 +154,88 @@ func TestALaterSeedIsADraftOfTheSameFlow(t *testing.T) {
 	}
 	if n, _ := flowVersions(t, u, "reads_alpha", "active"); n != 1 {
 		t.Errorf("active versions %d, want 1", n)
+	}
+	if n, _ := flowVersions(t, u, "reads_alpha", "draft"); n != 1 {
+		t.Errorf("draft versions %d, want 1: the later definition", n)
+	}
+	for _, owners := range []string{"bob", "carol"} { // a second start of the same seed adds nothing; so does a third set that offers it again
+		if err := startSeeded(t, u, owners, seedOf(alphaTableEntry(), later)); err != nil {
+			t.Fatal(err)
+		}
+		if n := countOf(t, u, `SELECT count(*) FROM flow_versions`); n != 2 {
+			t.Errorf("after the start of %s: %d flow versions, want 2", owners, n)
+		}
+	}
+}
+
+// A later seed table is a draft of the table in force; one the owner discarded is not offered again until the seed changes again.
+func TestALaterSeedTableIsADraft(t *testing.T) {
+	t.Parallel()
+	u := seedFlowDB(t)
+	start := func(owners string, rows ...string) {
+		t.Helper()
+		if err := startSeeded(t, u, owners, seedOf(alphaTableEntry(rows...))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	extra := func(key string) string {
+		return `{"key":"` + key + `","when":{"field":"$request.action","eq":"get"},"then":{"effect":"allow"}}`
+	}
+	start("ann")
+	active := oneText(t, u, `SELECT active_version_id FROM decisions WHERE resource = 'alpha'`)
+	start("ann")
+	if n := versionsOfAlpha(t, u, ""); n != 1 {
+		t.Fatalf("a restart of the same seed: %d versions, want 1", n)
+	}
+	start("ann", extra("one"))
+	start("ann", extra("one"))
+	if n := versionsOfAlpha(t, u, "draft"); n != 1 {
+		t.Fatalf("the changed seed: %d drafts, want 1 (and not two after a second start)", n)
+	}
+	if now := oneText(t, u, `SELECT active_version_id FROM decisions WHERE resource = 'alpha'`); now != active {
+		t.Errorf("the version in force changed: %s, was %s", now, active)
+	}
+	exec(t, u, `UPDATE decision_versions SET status = 'discarded' WHERE status = 'draft'`)
+	start("bob", extra("one"))
+	if n, all := versionsOfAlpha(t, u, "draft"), versionsOfAlpha(t, u, ""); n != 0 || all != 2 {
+		t.Errorf("a discarded patch offered again: %d drafts, %d versions, want 0 and 2", n, all)
+	}
+	start("bob", extra("two"))
+	if n := versionsOfAlpha(t, u, "draft"); n != 1 {
+		t.Errorf("a seed changed again: %d drafts, want 1", n)
+	}
+}
+
+// A flow the owner renamed is not the seed's any more: the name is the key, so the next start makes a flow of the seed's name again, as a draft,
+// and leaves the renamed one as it was.
+func TestASeedFlowRenamedByItsOwnerIsMintedAgain(t *testing.T) {
+	t.Parallel()
+	u := seedFlowDB(t)
+	seed := seedOf(alphaTableEntry(), flowEntry("reads_alpha", "alpha"))
+	if err := startSeeded(t, u, "ann", seed); err != nil {
+		t.Fatal(err)
+	}
+	exec(t, u, `UPDATE flows SET name = 'mine' WHERE name = 'reads_alpha'`)
+	if err := startSeeded(t, u, "ann", seed); err != nil {
+		t.Fatal(err)
+	}
+	if n, pointed := flowVersions(t, u, "mine", "active"); n != 1 || pointed != 1 {
+		t.Errorf("the renamed flow: active %d, pointed %d, want 1 and 1", n, pointed)
+	}
+	if n, _ := flowVersions(t, u, "reads_alpha", "draft"); n != 1 {
+		t.Errorf("the new flow of the seed's name: %d drafts, want 1", n)
+	}
+	if n, _ := flowVersions(t, u, "reads_alpha", "active"); n != 0 {
+		t.Errorf("the new flow is in force: %d", n)
+	}
+	if err := startSeeded(t, u, "ann", seed); err != nil {
+		t.Fatal(err)
+	}
+	if n := countOf(t, u, `SELECT count(*) FROM flows`); n != 2 {
+		t.Errorf("flows after a third start: %d, want 2", n)
+	}
+	if n, _ := flowVersions(t, u, "reads_alpha", "draft"); n != 1 {
+		t.Errorf("drafts of the new flow after a third start: %d, want 1", n)
 	}
 }
 
