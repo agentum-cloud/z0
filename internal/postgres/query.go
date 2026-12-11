@@ -112,7 +112,7 @@ func (s *Store) conds(t *table, alias string, root *table, fs []model.Where, arg
 			if err != nil {
 				return nil, err
 			}
-			out = append(out, "(("+a[0]+") AND (("+d[0]+") IS FALSE))")
+			out = append(out, "((("+a[0]+") IS TRUE) AND (("+d[0]+") IS FALSE))") // two-valued: a Not over an Unless never sees NULL
 			continue
 		case model.Null:
 			out = append(out, "NULL")

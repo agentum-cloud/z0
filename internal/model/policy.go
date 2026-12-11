@@ -822,13 +822,13 @@ func Eval(tx Tx, f Where, rec Record) (Tri, error) {
 			return TriFalse, errors.New("an Unless needs an allow side and a deny side")
 		}
 		a, err := Eval(tx, f.Sub[0], rec)
-		if err != nil || a == TriFalse {
+		if err != nil || a != TriTrue { // two-valued: an Unless is kept or it is not, so a Not over it never sees NULL
 			return TriFalse, err
 		}
 		if d, err := Eval(tx, f.Sub[1], rec); err != nil || d != TriFalse {
 			return TriFalse, err
 		}
-		return a, nil
+		return TriTrue, nil
 	case Not:
 		if len(f.Sub) != 1 {
 			return TriFalse, errors.New("a Not needs one condition")

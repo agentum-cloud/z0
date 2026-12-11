@@ -166,6 +166,16 @@ func TestANullNoSiblingDecidesIsWarnedAtSave(t *testing.T) {
 			t.Errorf("%s warns: %+v", name, ws)
 		}
 	}
+	// a not is opaque (18.20): what a sibling decides does not reach inside it, and what it decides inside does not come out
+	if ws := nulls("document", table("deny", `{"not":`+agent+`}`)); len(ws) != 1 || ws[0].Pointer != "/rows/1/when/not" {
+		t.Fatalf("a deny row on not(created_via ne actor): want one null_unguarded at /rows/1/when/not, got %+v", ws)
+	}
+	if ws := nulls("document", table("deny", `{"all":[{"field":"created_via","ne":null},{"not":{"any":[`+agent+`]}}]}`)); len(ws) != 1 || ws[0].Pointer != "/rows/1/when/all/1/not/any/0" {
+		t.Fatalf("an ne null sibling does not guard a not any[...]: want one null_unguarded at /rows/1/when/all/1/not/any/0, got %+v", ws)
+	}
+	if ws := nulls("document", table("deny", `{"not":{"any":[{"field":"created_via","eq":null},`+agent+`]}}`)); len(ws) != 0 {
+		t.Errorf("not any[eq null, ne actor] decides the NULL inside the not and warns: %+v", ws)
+	}
 	// a read under a deny row: the text never offers `ne null` as a plain fix, it says it may lift the deny
 	under := `{"hit":"PRIORITY","inputs":[{"name":"n","value":{"count":{"resource":"share","where":{"all":[{"field":"document_id","eq":{"ref":"$record.id"}},{"field":"user","ne":{"ref":"$actor.id"}}]}}}}],` +
 		`"outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[{"key":"all","then":{"effect":"allow"}},` +

@@ -25,7 +25,7 @@ func TestConditionDocsExamplesAreWhatTheCodeAnswers(t *testing.T) {
 		t.Fatal(err)
 	}
 	canon, _ := json.Marshal(c)
-	_, err = z0.ParseCondition([]byte(`{"all": [{"field": "amount", "gt": 500, "lt": 900}, {"not": {"field": "region", "eq": "eu"}}, {"field": "placed", "gte": {"now": "-3d"}}]}`))
+	_, err = z0.ParseCondition([]byte(`{"all": [{"field": "amount", "gt": 500, "lt": 900}, {"field": "region"}, {"field": "placed", "gte": {"now": "-3d"}}]}`))
 	bad, _ := json.Marshal(err)
 	for _, want := range []string{string(canon), string(bad)} {
 		if !strings.Contains(string(page), want) {
