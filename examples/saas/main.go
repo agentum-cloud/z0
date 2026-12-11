@@ -37,7 +37,8 @@ func schemas() []z0.Interface {
 }
 
 func main() {
-	opts := []z0.Option{audit.New().Plugin(), z0.WithSeed(seed), inviteMail(mailInvite)}
+	_, auditPlugin := audit.New()
+	opts := []z0.Option{auditPlugin, z0.WithSeed(seed), inviteMail(mailInvite)}
 	if len(os.Args) > 1 && (os.Args[1] == "migrate" || os.Args[1] == "ddl") {
 		z0.Run(schemas(), opts...) // they read the declarations only, and identity.New needs the tables they are about to make
 		return

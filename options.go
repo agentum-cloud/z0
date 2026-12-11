@@ -154,33 +154,7 @@ func WithoutExplorer() Option { return func(c *config) { c.noExplorer = true } }
 // There is no authentication yet, so /mcp has the same exposure as the API.
 func WithoutMCP() Option { return func(c *config) { c.noMCP = true } }
 
-// plugHandler makes every successful write of h.Resources (of every resource when none is named) leave an [Event] in the
-// outbox, in the transaction of the write, and delivers each to h from the running App (see [New], [Run]) at least once: h must do
-// each step of its effect once per [Event.ID], under its own key (Event.ID:<h.Name>:<step>). A name that is no resource of the app is refused, by [New] and by [Run] (exit 2). Without it nothing
-// changes: no table, no message, no runner. With it the database needs the table z0_outbox, which the output of ddl and migrate diff
-// then hold (docs/outbox.md).
-//
-// api is the handler of the App's own API, without the Host check, the deadline and the [WithMiddleware] functions of requests from
-// outside. h writes back through it as a request like any other, as [AsHandler](h) (no actor, the kind unknown, [Request.Internal] set and
-// [Request.Handler] = h.Name, as a [Do] of that authority) unless its context carries another with [WithAuthority]; the actor the context
-// carried is never used, and the policy decides what that may do. Give the write-back the Idempotency-Key of its step, Event.ID:<h.Name>:<step>: then it is made once however often the
-// event is delivered; the key is kept under an owner of the handler's own, apart from every client's.
-//
-// plugHandler may be given several times, so that several modules each react to a write. An event goes to every handler whose resources
-// include its own, one after another in the order given, with the same [Event]. It is delivered when all of them return nil. When
-// one fails (an error, a panic) the others still run, and the event is delivered again to all of them, so every handler must do each step of its
-// effect once per event. A handler keys each step it writes back or sends by [Event.ID], the Name of its [Handler] and the step ("<Event.ID>:<Name>:<step>"), or
-// two handlers that write back for one event would collide on the Idempotency-Key. A Name that is empty, not of the form [a-z][a-z0-9_]* with at most 40 characters, beginning with z0_ (reserved for core's own handlers, such as the flow engine's z0_flow) or given to two handlers is refused, by [New] and by [Run] (exit 2); the Name is in the log line of a failing delivery.
-//
-// It returns the Handler too, with its registration: the handle of [AsHandler], which lets code that holds it act as the handler with [Do]
-// (a handler's own authority; keep it in the package that registers the handler). Such a request has no actor, the kind unknown, [Request].Internal set and
-// [Request].Handler = Name, so a row on $request.handler = Name admits it and no row on a kind does; a request from the network never
-// carries the mark. A write the rows refuse fails the [Do] with [ErrForbidden] and is logged with the handler, the resource and the operation.
-// A Handler with no Func has no outbox, no table and no runner (and no Resources, Match, Runners, Lease or Attempts): it is only this
-// authority. A Need of a Handler names a resource of the app and a write operation or the name of an action the resource declares.
-func plugHandler(h Handler) (Handler, Option) { return registerHandler(h, false) }
-
-// registerHandler is WithHandler; ours says that core itself registers it (newConfig, the flow engine's z0_flow), so it may take a z0_ name.
+// registerHandler registers the Handler of a plugin (Plugin.Handler); ours says that core itself registers it (newConfig, the flow engine's z0_flow), so it may take a z0_ name.
 func registerHandler(h Handler, ours bool) (Handler, Option) {
 	m := &handlerMark{Handler: h, ours: ours}
 	m.Needs, m.Only, m.Confirms = slices.Clone(h.Needs), slices.Clone(h.Only), slices.Clone(h.Confirms) // the mark's own: a later write to the returned handle's lists changes nothing
@@ -203,13 +177,7 @@ func WithMiddleware(mw func(http.Handler) http.Handler) Option {
 	return func(c *config) { c.mw = append(c.mw, mw) }
 }
 
-// plugPublic serves h at each of paths, exactly (no prefix, no cleaning: "/auth/token/" and "//auth/token" are other paths) and with no
-// token, so a module can offer the routes that are called before there is a token, such as a login. The request runs inside the Host
-// and Origin check and the 30 second deadline and inside the [WithMiddleware] functions, but outside [WithAuth]: the middleware and h
-// see no Authorization header (h of a [plugPublicAuthorization] path does) and no [Principal] (z0 removes an Authorization header and an actor a middleware adds, before h), as at /healthz. Without WithAuth it is a mounted route. A path must start with "/", must not be "/", must be clean (path.Clean leaves it as it is, and no ?, # or %,
-// so it can match) and must not begin with a resource's plural or a name of z0 (openapi.json, catalogue.json, mcp, batch, healthz,
-// _explorer) or, under /.well-known, with the paths z0 serves there for RFC 9728 (/.well-known/oauth-protected-resource and what follows it); other exact paths under /.well-known, such as /.well-known/jwks.json, are allowed; a path given twice, a nil h or no path is refused by [New], [Run] and the mcp command (exit 2). z0 puts no limit on the
-// size of the body of a public request (only the 30 second deadline bounds the read): h should use [http.MaxBytesReader].
+// plugPublic: see Plugin.Public.
 func plugPublic(h http.Handler, paths ...string) Option {
 	return func(c *config) {
 		if c.public == nil {
@@ -227,11 +195,7 @@ func plugPublic(h http.Handler, paths ...string) Option {
 	}
 }
 
-// plugPublicAuthorization gives the [plugPublic] handler of these exact paths the Authorization header as the client sent it, for a
-// route that checks credentials of its own, such as an OAuth token endpoint with client_secret_basic. Only that handler sees it: the
-// [WithMiddleware] functions do not, and z0 makes no [Principal] and no actor from it. A browser can send Basic credentials by itself,
-// so h must never take them as the proof of which person asks. A path that is not given to WithPublic is refused by [New], [Run] and
-// the mcp command (exit 2).
+// plugPublicAuthorization: see Plugin.PublicAuthorization.
 func plugPublicAuthorization(paths ...string) Option {
 	return func(c *config) {
 		if c.ownAuth == nil {
@@ -243,12 +207,7 @@ func plugPublicAuthorization(paths ...string) Option {
 	}
 }
 
-// plugCrossOrigin leaves the requests that a browser sends from another origin to these exact paths to what serves them: such a write is
-// not refused with 403 invalid_origin, and with [WithAuth] a preflight (OPTIONS with Access-Control-Request-Method) reaches the
-// [WithMiddleware] chain with no token and no principal (a [plugPublic] path gets it anyway). z0 adds no CORS header: the handler or
-// the middleware of the path sends them and decides what it takes from another origin. NEVER list a path whose handler takes a cookie,
-// or anything else a browser sends by itself, as the proof of who asks: any page could then act as its visitor. The Host check stays.
-// A path follows the rules of WithPublic; it needs not be one of its paths.
+// plugCrossOrigin: see Plugin.CrossOrigin.
 func plugCrossOrigin(paths ...string) Option {
 	return func(c *config) {
 		if c.cross == nil {
@@ -260,16 +219,7 @@ func plugCrossOrigin(paths ...string) Option {
 	}
 }
 
-// plugDocs describes in /openapi.json the routes a module serves itself, so a client generated from the document and an AI
-// agent see them. fragment is OpenAPI 3.1 JSON, {"paths": {...}, "components": {"schemas": {...}}, "tags": [...]}, every member
-// optional and no other allowed; z0 merges it into the document it makes, and the document without any fragment does not change. A path is
-// either exactly a path given to [plugPublic], whose operations state security: [] (z0 adds it when absent, so the route does not inherit
-// the bearer requirement of the document; any other requirement is refused), or a route behind the token that a [WithMiddleware] function
-// serves, every operation of which states security: [{"bearer": []}] (the fragment gives its 401; with no [WithAuth] z0 states []). A module cannot
-// redefine a path of z0. Only the document says this: z0 does not check that the route exists or asks a token. The only $ref allowed are #/components/schemas/<name>, of a schema of the fragment or one
-// z0 generates. A path or a schema name that z0 generates or that is given twice, a fragment that is not valid JSON or has another
-// member, and a path that is neither a WithPublic path nor behind the token are refused by [New], [Run] and the mcp command (exit 2), with a text that does not
-// depend on the order of the options. The entry document and /mcp are not changed: an agent follows the links of the resources.
+// plugDocs: see Plugin.Docs.
 func plugDocs(fragment []byte) Option {
 	return func(c *config) {
 		d, err := rest.ParseDocs(fragment)

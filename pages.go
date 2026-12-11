@@ -35,30 +35,7 @@ type pagesConfig struct {
 	session Session
 }
 
-// plugPages serves the pages of a user interface under prefix, such as "/app", as the people of [WithAuth] (Experimental). It adds one way to carry
-// an identity: under prefix, and only there, a request with no Authorization header is read by its session cookie ([Session]), which goes through
-// the same admission as a bearer token (the audience of the service, the kind of the principal lowered to a person at most), so the page sees the
-// [Principal] the API would. The API, /mcp and every path outside prefix take a bearer token only and never read the cookie, and what
-// runs there sees none; a [WithPlugin] path alone gets the request as the browser sent it, for a login and a logout.
-//
-// pages is called once, with api, the handler of the API: it serves a request made in this process, without the Host check, the deadline and the
-// [WithMiddleware] functions, with the context of the page's own request as it is: the principal and its actor, the kind lowered as for a bearer, never
-// [Request.Internal] and never a handler's name. The page makes the calls of the person who opened it and no others. api refuses /mcp, and, for
-// a page reached by GET or HEAD, every call that is not a read: a page reached from another site by a link therefore never writes. The handler pages
-// returns runs inside the [WithMiddleware] chain and sees no Authorization header and no session cookie.
-//
-// The cookie is read only when the request is from the same origin: Sec-Fetch-Site is same-origin or none, or the method is GET or HEAD and
-// Sec-Fetch-Mode is navigate and Sec-Fetch-Dest is document (one line each: a frame of another site never gets the session). Z0_TRUSTED_ORIGINS
-// does not widen it. Two cookies of its name, or a value that is no token, are no credential.
-// An Authorization header of any scheme under prefix is the API's: a 401 or a 400, never a fall back to the cookie. A request with no credential,
-// even with [WithAnonymous] (a visitor never reaches a page), is answered 303 to Login?return=<path> when it is a navigating GET or HEAD, else 401.
-// A path under prefix that is not clean ("/app/../orders") is 404. Every answer under prefix is Cache-Control: no-store with Vary: Cookie, Authorization,
-// and refuses to be framed: z0 adds a Content-Security-Policy header with frame-ancestors 'none' (beside the policy of the page, never over it) and
-// sets X-Frame-Options: DENY.
-//
-// New and Run refuse (exit 2) a second plugPages, no [WithAuth], a nil pages or Verify, a cookie whose name does not start with "__Host-", a prefix
-// that is not a clean path starting with "/" and not ending with one, or that is equal to, under or over a resource, a name of z0, a [WithPlugin]
-// or [WithPlugin] path, and a Login that is not a WithPublic path.
+// plugPages: see Plugin.Pages.
 func plugPages(prefix string, pages func(api http.Handler) http.Handler, s Session) Option {
 	return func(c *config) {
 		c.pages, c.pagesGiven = &pagesConfig{prefix: prefix, build: pages, session: s}, c.pagesGiven+1

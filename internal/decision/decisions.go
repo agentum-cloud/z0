@@ -41,10 +41,8 @@ func (j *Judge) decisionHook(ctx context.Context, req model.Request, rec map[str
 	if req.Op == model.OpDelete || req.Op == model.OpRestore {
 		return nil
 	}
-	if !model.IsStep(req) { // core's own declaration of the seed is no caller to ask the rules of
-		if err := versionlife.MayCreate(ctx, j.core, req, rec); err != nil {
-			return err
-		}
+	if err := versionlife.MayCreate(ctx, j.core, req, rec); err != nil {
+		return err
 	}
 	if err := j.spec().GuardPointer(req, rec); err != nil {
 		return err

@@ -35,7 +35,7 @@ func TestARetentionJobActsAsTheAuditHandler(t *testing.T) {
 	if err := del(z0.As(ann)); !errors.Is(err, z0.ErrForbidden) {
 		t.Errorf("a person's delete of an audit row: %v, want ErrForbidden", err)
 	}
-	if err := del(z0.AsHandler(g.mod.Handle())); errors.Is(err, z0.ErrForbidden) {
+	if err := del(z0.AsHandler(g.h)); errors.Is(err, z0.ErrForbidden) {
 		t.Errorf("the handler's delete was refused: %v", err)
 	}
 }

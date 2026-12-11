@@ -98,7 +98,7 @@ func (s Spec) VersionHook(ctx context.Context, req model.Request, rec map[string
 			return nil
 		}
 	}
-	if s.MayCreate != nil && !model.IsStep(req) { // core's own declaration of the seed is no caller to ask the rules of
+	if s.MayCreate != nil { // it is MayCreate, which leaves core's own declaration of the seed alone
 		if err := s.MayCreate(ctx, req, rec); err != nil {
 			return err
 		}

@@ -35,7 +35,14 @@ func (m *Module) optionsWithStart() []z0.Option { return m.variant(false, true) 
 func (m *Module) options() []z0.Option          { return m.variant(false, false) }
 
 func (m *Module) variant(seed, start bool) []z0.Option {
-	h, o := z0.WithPlugin(m.plugin(seed, start))
+	p := m.plugin()
+	if !seed {
+		p.Seed = nil
+	}
+	if !start {
+		p.Start = nil
+	}
+	h, o := z0.WithPlugin(p)
 	m.self = h
 	return []z0.Option{o}
 }

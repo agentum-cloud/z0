@@ -20,32 +20,14 @@ func mask(tx model.Tx, r model.Resource, recs []model.Record, shown map[string]m
 	if len(shown) == 0 {
 		return nil
 	}
-	type cond struct {
-		w   []model.Where
-		key string
-	}
-	conds := map[string]cond{}
-	for name, c := range shown {
-		w := shownWhere(r, c)
-		key, err := model.FilterDigest(w)
+	for i, rec := range recs {
+		fail, err := failing(tx, r, shown, rec)
 		if err != nil {
 			return err
 		}
-		conds[name] = cond{w, key}
-	}
-	for i, rec := range recs {
-		held := map[string]bool{}
 		var out model.Record
-		for name, c := range conds {
-			in, done := held[c.key]
-			if !done {
-				var err error
-				if in, err = model.Matches(tx, c.w, rec); err != nil {
-					return err
-				}
-				held[c.key] = in
-			}
-			if _, has := rec[name]; has && !in {
+		for name := range fail {
+			if _, has := rec[name]; has {
 				if out == nil {
 					out = maps.Clone(rec)
 				}
@@ -59,33 +41,45 @@ func mask(tx model.Tx, r model.Resource, recs []model.Record, shown map[string]m
 	return nil
 }
 
+// failing is the fields of shown whose condition fails on rec: the ones mask drops from it, whether rec holds them or not. Conditions that
+// are the same filters are judged once.
+func failing(tx model.Tx, r model.Resource, shown map[string]model.Cond, rec model.Record) (map[string]bool, error) {
+	out := map[string]bool{}
+	held := map[string]bool{}
+	for name, c := range shown {
+		w := shownWhere(r, c)
+		key, err := model.FilterDigest(w)
+		if err != nil {
+			return nil, err
+		}
+		in, done := held[key]
+		if !done {
+			if in, err = model.Matches(tx, w, rec); err != nil {
+				return nil, err
+			}
+			held[key] = in
+		}
+		if !in {
+			out[name] = true
+		}
+	}
+	return out, nil
+}
+
 // hiddenNames is the fields of shown whose condition fails on any of recs (the new image and, for an update or a delete, the old one; a nil
-// record is skipped), sorted: the ones mask drops from it, whether the record holds them or not. An audit trigger leaves their values out
-// of the row it writes (Tx.Announce). A mask of no field costs nothing.
+// record is skipped), sorted: the ones mask drops from it (failing). An audit trigger leaves their values out of the row it writes
+// (Tx.Announce). A mask of no field costs nothing.
 func hiddenNames(tx model.Tx, r model.Resource, shown map[string]model.Cond, recs ...model.Record) ([]string, error) {
 	set := map[string]bool{}
 	for _, rec := range recs {
 		if rec == nil {
 			continue
 		}
-		held := map[string]bool{} // conditions that are the same filters are judged once a record
-		for name, c := range shown {
-			w := shownWhere(r, c)
-			key, err := model.FilterDigest(w)
-			if err != nil {
-				return nil, err
-			}
-			in, done := held[key]
-			if !done {
-				if in, err = model.Matches(tx, w, rec); err != nil {
-					return nil, err
-				}
-				held[key] = in
-			}
-			if !in {
-				set[name] = true
-			}
+		fail, err := failing(tx, r, shown, rec)
+		if err != nil {
+			return nil, err
 		}
+		maps.Copy(set, fail)
 	}
 	return slices.Sorted(maps.Keys(set)), nil
 }

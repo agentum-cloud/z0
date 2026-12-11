@@ -447,17 +447,27 @@ func OpPatch(ctx context.Context, tx model.Tx, r model.Resource, id string, patc
 // mergeChecked is old with patch merged in, tested by Check the way a whole record is, and stamped: the one body of a patch and of the
 // activate of a Digest resource, so the members of either are held to the field rules.
 func mergeChecked(r model.Resource, old, patch model.Record, by model.Stamp) (model.Record, error) {
-	merged := model.Record(MergePatch(old, patch, true))                                                                      // a copy: a stored record is never changed in place
-	model.StripSystem(merged)                                                                                                 // the stamp sets them again
-	if err := check(r, merged, func(f model.Field) bool { _, sent := patch[f.Name]; return f.Secret && !sent }); err != nil { // a stored Secret is not held to limits that changed since
-		return nil, err
-	}
-	for k, v := range merged {
-		if v == nil { // a null that survived the check removes the member
-			delete(merged, k)
+	return merged(old, patch, by, func(m model.Record) error {
+		return check(r, m, func(f model.Field) bool { _, sent := patch[f.Name]; return f.Secret && !sent }) // a stored Secret is not held to limits that changed since
+	})
+}
+
+// merged is the record a merge patch makes of old, stamped by by: the one definition of it, for the write (mergeChecked, which tests the
+// merge with ok before nulls are swept) and for z0.Allowed (allowed, which tests none).
+func merged(old, patch model.Record, by model.Stamp, ok func(model.Record) error) (model.Record, error) {
+	m := model.Record(MergePatch(old, patch, true)) // a copy: a stored record is never changed in place
+	model.StripSystem(m)                            // the stamp sets them again
+	if ok != nil {
+		if err := ok(m); err != nil {
+			return nil, err
 		}
 	}
-	return model.StampUpdate(old, merged, by), nil
+	for k, v := range m {
+		if v == nil { // a null that survived the check removes the member
+			delete(m, k)
+		}
+	}
+	return model.StampUpdate(old, m, by), nil
 }
 
 // OpDelete hides the live record id.
