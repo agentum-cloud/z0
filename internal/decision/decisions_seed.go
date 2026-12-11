@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 
@@ -63,12 +64,19 @@ func (j *Judge) Declare(ctx context.Context, tx model.Tx, owners []string, peers
 		return false, false, err
 	}
 	by := model.Stamp{At: model.AtFrom(ctx)}
+	var ids map[string]string // the flows the seed mints at the first install, by name
 	if len(owners) == 0 {
 		if len(ever) > 0 {
 			return false, false, nil
 		}
 		slog.Warn("policy: no owner (Z0_OWNER, <app> init --owner): nobody may change the decision tables, and a resource with none is closed")
-		return false, false, j.putSeed(ctx, tx, peers, nil, by, seedReason)
+		if ids, err = j.mintFlows(ctx, tx, peers, by); err != nil {
+			return false, false, err
+		}
+		if err = j.putSeed(ctx, tx, peers, nil, by, seedReason); err != nil {
+			return false, false, err
+		}
+		return false, false, j.putFlows(ctx, tx, peers, ids, resourcesOf(j.seed...), by)
 	}
 	list, err := json.Marshal(owners)
 	if err != nil {
@@ -83,6 +91,11 @@ func (j *Judge) Declare(ctx context.Context, tx model.Tx, owners []string, peers
 	// The app's own tables: all of them when no decision ever was; on a hand-over only those of core's resources, put back in force from the
 	// code (an edit of them through the API ends with the set that made it), the others left as they are (D9).
 	seeded, core := resourcesOf(j.seed...), resourcesOf(seedTables)
+	if len(ever) == 0 { // the flows of the seed are made before the tables, which may name them
+		if ids, err = j.mintFlows(ctx, tx, peers, by); err != nil {
+			return false, false, err
+		}
+	}
 	if err := j.putSeed(ctx, tx, peers, func(r string) bool { _, ok := core[r]; return len(ever) == 0 || ok }, by, reason); err != nil {
 		return false, false, err
 	}
@@ -106,6 +119,12 @@ func (j *Judge) Declare(ctx context.Context, tx model.Tx, owners []string, peers
 	}
 	if err := j.putTables(ctx, tx, peers, bytes.ReplaceAll(seedTables, []byte(`["@owners"]`), named), func(r string) bool { _, ok := seeded[r]; return !ok }, by, reason); err != nil {
 		return false, false, err
+	}
+	if len(ever) == 0 {
+		maps.Copy(core, seeded) // every table of this start: core's for the owners, the app's own
+		if err := j.putFlows(ctx, tx, peers, ids, core, by); err != nil {
+			return false, false, err
+		}
 	}
 	if err := discardDrafts(ctx, tx, peers, by); err != nil {
 		return false, false, err
@@ -131,7 +150,9 @@ func resourcesOf(docs ...[]byte) map[string]seedTable {
 	for _, doc := range docs {
 		tables, _ := parseSeed(doc)
 		for _, t := range tables {
-			out[t.Resource] = t
+			if t.Definition == nil { // a flow rules no resource
+				out[t.Resource] = t
+			}
 		}
 	}
 	return out
@@ -161,11 +182,74 @@ func seedHandle(ctx context.Context, tx model.Tx, peers map[string]model.Resourc
 	return engine.SeedDirect(ctx, tx, peers, by, model.Request{Resource: ResDecision, Op: model.OpCreate})
 }
 
-// seedTable is one entry of a seed document.
+// seedTable is one entry of a seed document: a table (resource and table) or a flow (definition), named.
 type seedTable struct {
-	Name     string          `json:"name"`
-	Resource string          `json:"resource"`
-	Table    json.RawMessage `json:"table"`
+	Name       string          `json:"name"`
+	Resource   string          `json:"resource"`
+	Table      json.RawMessage `json:"table"`
+	Definition json.RawMessage `json:"definition"`
+}
+
+// resFlowVersion is the resource of the versions of a flow, as resFlow is of the flows.
+const resFlowVersion = "flow_version"
+
+// mintFlows makes each flow of the app's seed documents, with its name alone, before any table: a table of the same start may name it, and
+// the id made here is the flow's for good (a later seed finds it by name, never makes a second). It runs at the first install only.
+func (j *Judge) mintFlows(ctx context.Context, tx model.Tx, peers map[string]model.Resource, by model.Stamp) (map[string]string, error) {
+	ids := map[string]string{}
+	for _, doc := range j.seed {
+		tables, _ := parseSeed(doc) // a document that does not parse is refused by putTables
+		for _, t := range tables {
+			if t.Definition == nil {
+				continue
+			}
+			f, err := seedHandle(ctx, tx, peers, by).Create(resFlow, map[string]any{"name": t.Name})
+			if err != nil {
+				return nil, fmt.Errorf("policy: the seed flow %s: %w", t.Name, err)
+			}
+			ids[t.Name] = versionlife.Str(f, "id")
+		}
+	}
+	return ids, nil
+}
+
+// putFlows saves the definition of each flow of the seed documents as a draft version of the flow minted for it (ids), then puts it in force
+// when every resource it calls has a table in have, the tables of this start; else it stays a draft, for the owner to activate. Its check is
+// the flow Hook's, after the tables, so the names it holds exist.
+func (j *Judge) putFlows(ctx context.Context, tx model.Tx, peers map[string]model.Resource, ids map[string]string, have map[string]seedTable, by model.Stamp) error {
+	for _, doc := range j.seed {
+		tables, _ := parseSeed(doc)
+		for _, t := range tables {
+			if t.Definition == nil {
+				continue
+			}
+			var def any
+			if err := wirejson.Unmarshal(t.Definition, &def); err != nil {
+				return err
+			}
+			v, err := seedHandle(ctx, tx, peers, by).Create(resFlowVersion, map[string]any{"flow_id": ids[t.Name], "definition": def})
+			if err != nil {
+				return fmt.Errorf("policy: the seed flow %s: %w", t.Name, err)
+			}
+			ready := j.flowCalls != nil
+			if ready {
+				var called []string
+				called, err = j.flowCalls(v["definition"])
+				ready = err == nil
+				for _, r := range called {
+					_, ok := have[r]
+					ready = ready && ok
+				}
+			}
+			if !ready {
+				continue // a draft: what it calls has no table of this start
+			}
+			if _, err := seedHandle(ctx, tx, peers, by).Move(resFlowVersion, versionlife.Str(v, "id"), "activate", nil); err != nil {
+				return fmt.Errorf("policy: the seed flow %s: %w", t.Name, err)
+			}
+		}
+	}
+	return nil
 }
 
 // parseSeed is the entries of doc, a JSON array in the form of seeds/decisions.json.
@@ -183,7 +267,7 @@ func parseSeed(doc []byte) ([]seedTable, error) {
 // both entries. A document that does not parse is left to the start, which says so.
 func CheckSeeds(docs [][]byte) error {
 	type entry struct{ name, at string }
-	byResource, byName := map[string]entry{}, map[string]entry{}
+	byResource, byName, byFlow := map[string]entry{}, map[string]entry{}, map[string]entry{}
 	for i, doc := range docs {
 		tables, err := parseSeed(doc)
 		if err != nil {
@@ -191,6 +275,13 @@ func CheckSeeds(docs [][]byte) error {
 		}
 		for k, t := range tables {
 			e := entry{t.Name, fmt.Sprintf("WithSeed %d, entry %d", i+1, k+1)}
+			if t.Definition != nil { // a flow name is its own key: a table may carry the same name
+				if first, ok := byFlow[t.Name]; ok {
+					return fmt.Errorf("WithSeed: the flow %q is given twice, by %s and by %s", t.Name, first.at, e.at)
+				}
+				byFlow[t.Name] = e
+				continue
+			}
 			if t.Resource != "" {
 				if first, ok := byResource[t.Resource]; ok {
 					return fmt.Errorf("WithSeed: the resource %q is seeded twice, by %q (%s) and by %q (%s): a resource has one first table", t.Resource, first.name, first.at, e.name, e.at)
@@ -220,6 +311,12 @@ func (j *Judge) putTables(ctx context.Context, tx model.Tx, peers map[string]mod
 	}
 	seen := map[string]bool{}
 	for _, t := range tables {
+		if t.Definition != nil { // a flow: put in force by putFlows, with no resource and no table of its own
+			if t.Name == "" || t.Resource != "" || t.Table != nil {
+				return fmt.Errorf("policy: the seed tables: a flow has a name and a definition, not name %q resource %q", t.Name, t.Resource)
+			}
+			continue
+		}
 		if t.Name == "" || t.Resource == "" || seen[t.Resource] {
 			return fmt.Errorf("policy: the seed tables: each has a name and a resource of its own, not name %q resource %q", t.Name, t.Resource)
 		}

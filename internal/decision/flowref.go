@@ -95,14 +95,15 @@ func (r *flowRefs) place(v any, ptr string, list bool) any {
 }
 
 // flowID is the id of the live flow named name when the caller may read it; a flow that is there and cannot be read answers as one that
-// is not there (the same question as a flow's step naming a table: flow.catalogue.decision).
-func (j *Judge) flowID(ctx context.Context, name string) (string, bool) {
+// is not there (the same question as a flow's step naming a table: flow.catalogue.decision). own is core's declaration of the seed, which has no
+// actor for a rule to judge: it reads the flows it made itself.
+func (j *Judge) flowID(ctx context.Context, name string, own bool) (string, bool) {
 	rows, err := model.ReaderFrom(ctx).List(resFlow, 1, model.CondEq("name", name))
 	if err != nil || len(rows) != 1 {
 		return "", false
 	}
 	id := versionlife.Str(rows[0], "id")
-	if j.core(ctx, model.Request{Resource: resFlow, Op: model.OpGet, ID: id, Old: rows[0]}) != nil {
+	if !own && j.core(ctx, model.Request{Resource: resFlow, Op: model.OpGet, ID: id, Old: rows[0]}) != nil {
 		return "", false
 	}
 	return id, true

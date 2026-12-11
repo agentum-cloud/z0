@@ -71,13 +71,10 @@ func (j *Judge) spec() versionlife.Spec {
 		},
 		Check: func(ctx context.Context, req model.Request, parent, rec map[string]any) (map[string]any, error) {
 			// a table names a flow by its name when it is saved, and holds its id from then on: the judge never sees a name. A seed's table
-			// keeps ids (RT85, decision 1): core's declaration resolves nothing, so a name there is refused as a value that is no scalar
-			table, changed := rec["table"], false
-			if !model.IsStep(req) {
-				var fs faults
-				if table, fs, changed = resolveFlowRefs(rec["table"], func(n string) (string, bool) { return j.flowID(ctx, n) }); fs.err() != nil {
-					return nil, fs.err()
-				}
+			// may name a seed flow, which the declaration made before it (18.60): it holds the id the flow was given
+			table, fs, changed := resolveFlowRefs(rec["table"], func(n string) (string, bool) { return j.flowID(ctx, n, model.IsStep(req)) })
+			if fs.err() != nil {
+				return nil, fs.err()
 			}
 			t, err := checkVersionTable(j.cat, parent, map[string]any{"table": table})
 			if err != nil {

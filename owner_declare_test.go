@@ -197,7 +197,7 @@ func TestASeedEmitsItsOutboxEvent(t *testing.T) {
 // the order across rows, so a test compares sets and counts).
 func seenBy() (Option, func(t *testing.T, n int) []string) {
 	got := make(chan Event, 256)
-	_, opt := WithHandler(Handler{Name: "seen", Resources: []string{"decision", "decision_version"}, Func: func(_ context.Context, _ http.Handler, e Event) error {
+	_, opt := plugHandler(Handler{Name: "seen", Resources: []string{"decision", "decision_version"}, Func: func(_ context.Context, _ http.Handler, e Event) error {
 		got <- e
 		return nil
 	}})
@@ -274,7 +274,7 @@ func TestASeedActivationEmitsTheAPIEvents(t *testing.T) {
 func TestASeedThatLeavesANeedUnmetIsRefusedAtItsActivation(t *testing.T) {
 	t.Parallel()
 	u := initDB(t)
-	_, opt := WithHandler(Handler{Name: "needy", Needs: []Need{{"alpha", OpCreate}}, Func: func(context.Context, http.Handler, Event) error { return nil }})
+	_, opt := plugHandler(Handler{Name: "needy", Needs: []Need{{"alpha", OpCreate}}, Func: func(context.Context, http.Handler, Event) error { return nil }})
 	getOnly := WithSeed([]byte(`[{"name":"alphas","resource":"alpha","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],` +
 		`"default":{"effect":"deny"},"rows":[{"key":"reads","when":{"field":"$request.action","eq":"get"},"then":{"effect":"allow"}}]}}]`))
 	if _, errs, err := ownerStart(t, u, "ann", getOnly, opt); err == nil {
@@ -289,7 +289,7 @@ func TestASeedThatLeavesANeedUnmetIsRefusedAtItsActivation(t *testing.T) {
 func TestASeededVersionIsStampedByItsCheck(t *testing.T) {
 	t.Parallel()
 	u := initDB(t)
-	_, opt := WithHandler(Handler{Name: "seen", Func: func(context.Context, http.Handler, Event) error { return nil }})
+	_, opt := plugHandler(Handler{Name: "seen", Func: func(context.Context, http.Handler, Event) error { return nil }})
 	warns := WithSeed([]byte(`[{"name":"alphas","resource":"alpha","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],` +
 		`"default":{"effect":"deny"},"rows":[{"key":"h","when":{"field":"$request.handler","eq":"seen"},"then":{"effect":"allow"}}]}}]`))
 	if _, errs, err := ownerStart(t, u, "ann", warns, opt); err != nil {

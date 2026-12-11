@@ -44,7 +44,7 @@ type Spec struct {
 
 // MayCreate asks allowed whether the caller may create rec; it is the MayCreate of a Spec whose core rules are allowed.
 func MayCreate(ctx context.Context, allowed func(context.Context, model.Request) error, req model.Request, rec map[string]any) error {
-	if req.Op != model.OpCreate {
+	if req.Op != model.OpCreate || model.IsStep(req) { // core's own declaration of the seed is no caller to ask the rules of
 		return nil
 	}
 	// who asks is the actor of ctx; req gives the instant and the handler's mark (a row on $request.handler reads it)
