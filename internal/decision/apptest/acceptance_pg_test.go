@@ -45,7 +45,8 @@ func newSeeded(t *testing.T, owners ...string) seededApp {
 // start runs one more instance of the app on the database.
 func (a seededApp) start(owners ...string) string {
 	a.t.Helper()
-	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}}, withOwners(owners...))
+	a.t.Setenv("Z0_OWNER", strings.Join(owners, ",")) // the owners of this start (these tests are not parallel)
+	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}})
 	if err != nil {
 		a.t.Fatal(err)
 	}
@@ -137,7 +138,7 @@ func TestSeedWithoutAnOwnerStaysClosed(t *testing.T) {
 	a := newSeeded(t, "")
 	a.want(403, "GET", "/decisions", "")
 	a.by("", 401, "GET", "/decisions", "")
-	if a.count("decisions") != "0" || !strings.Contains(logs.String(), "z0.WithDecisionTables") {
+	if a.count("decisions") != "0" || !strings.Contains(logs.String(), "no owner (Z0_OWNER, <app> init --owner)") {
 		t.Errorf("seeded %s: %s", a.count("decisions"), logs)
 	}
 }
@@ -390,7 +391,7 @@ func TestSeedFile(t *testing.T) {
 // the app's of WithSeed); a start of an app that has had a decision seeds nothing and declares nothing.
 func TestSeedOnePath(t *testing.T) {
 	seed := []byte(`[{"name":"refunds","resource":"refund","table":` + permTable("", anyRow) + `}]`)
-	j, err := judgeOf([]z0.Interface{Refund{}, RefundApproval{}}, z0.WithDecisionTables([]string{"ann"}), z0.WithSeed(seed),
+	j, err := judgeOf([]z0.Interface{Refund{}, RefundApproval{}}, z0.WithSeed(seed),
 		z0.WithAuth(aud, verify, "https://idp.test"))
 	if err != nil {
 		t.Fatal(err)
@@ -476,7 +477,8 @@ func inForceTables(tx model.Tx) (string, error) {
 // startSeeded is start with the app's seed data.
 func (a seededApp) startSeeded(file []byte, owners ...string) string {
 	a.t.Helper()
-	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}}, withOwners(owners...), withSeed(file))
+	a.t.Setenv("Z0_OWNER", strings.Join(owners, ","))
+	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}}, withSeed(file))
 	if err != nil {
 		a.t.Fatal(err)
 	}

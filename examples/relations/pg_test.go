@@ -28,7 +28,7 @@ func engine() ([]z0.Interface, []z0.Option, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	return all(), []z0.Option{z0.WithDecisionTables([]string{"ann", "bob"}), z0.WithSeed(seed)}, nil
+	return all(), []z0.Option{z0.WithSeed(seed)}, nil
 }
 
 // TestMain lets the test binary print the DDL of the example: the database of a test is made from it, as a team makes theirs.

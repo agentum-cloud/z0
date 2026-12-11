@@ -150,13 +150,10 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 		return nil, wrongSetup(err)
 	}
 	c.pins = pins
-	if !c.decisions.Tables { // no tables wired: every resource is closed
-		closedNote(plurals(rs), stderr)
-	}
 	rs = c.judged(rs)
-	if c.auth != nil { // the catalogue of the automatic scope check: the names the resources derive and the app names (c.auth is shared with newApp and mcpCommand)
+	if c.auth != nil { // the catalogue of the automatic scope check: the names the resources derive and their schemas declare (c.auth is shared with newApp and mcpCommand)
 		c.auth.names = map[string]bool{}
-		for _, n := range dec.AppOf(rs, c.decisions.Scopes...).ScopeNames() {
+		for _, n := range dec.AppOf(rs).ScopeNames() {
 			c.auth.names[n] = true
 		}
 	}

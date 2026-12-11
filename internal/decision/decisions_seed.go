@@ -68,7 +68,7 @@ func (j *Judge) Declare(ctx context.Context, tx model.Tx, owners []string, peers
 		if len(ever) > 0 {
 			return false, false, nil
 		}
-		slog.Warn("policy: no owner (Z0_OWNER, z0.WithDecisionTables, <app> init --owner): nobody may change the decision tables, and a resource with none is closed")
+		slog.Warn("policy: no owner (Z0_OWNER, <app> init --owner): nobody may change the decision tables, and a resource with none is closed")
 		return false, false, j.putSeed(ctx, tx, peers, nil, by, seedReason)
 	}
 	list, err := json.Marshal(owners)

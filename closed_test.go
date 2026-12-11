@@ -62,12 +62,12 @@ func TestAnAppWithNoRuleStartsClosedAndSaysHowToOpenIt(t *testing.T) {
 	}
 }
 
-// TestTheClosedNoteNamesWhatNoTableRules: an app that wires decision tables is told at start, after the seed, every resource with no
-// table in force; with no seed (no owner, no WithSeed) that is all of them, whatever their Go Policy.
+// TestTheClosedNoteNamesWhatNoTableRules: an app is told at start, after the seed, every resource with no table in force; with no seed (no
+// owner, no WithSeed) that is all of them, whatever their Go Policy.
 func TestTheClosedNoteNamesWhatNoTableRules(t *testing.T) {
 	t.Parallel()
 	var e syncBuffer
-	a, err := newApp(context.Background(), resourcesOf(t, Alpha{}, Bare{}), envOf(), &e, newConfig([]Option{WithDecisionTables(nil), pgStore(t, []Interface{Alpha{}, Bare{}}, WithDecisionTables(nil))}))
+	a, err := newApp(context.Background(), resourcesOf(t, Alpha{}, Bare{}), envOf(), &e, newConfig([]Option{pgStore(t, []Interface{Alpha{}, Bare{}})}))
 	if err != nil {
 		t.Fatal(err)
 	}

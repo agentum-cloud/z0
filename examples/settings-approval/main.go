@@ -19,9 +19,6 @@ var (
 	hosts = &z0.Setting[string]{Key: "shop.net.hosts", Default: "a", OneOf: []string{"a", "hosts-b-secret"}, Live: true, Redacted: true}
 )
 
-// scopes are the scopes the rows of policy/seed.json test.
-var scopes = []string{"settings:read", "settings:update", "settings:reveal"}
-
 // engine is the resources and the options of the policy: the first start puts the tables of policy/seed.json in force, beside those of the
 // decisions themselves, which the owners manage.
 func engine() ([]z0.Interface, []z0.Option, error) { return engineFrom("policy/seed.json") }
@@ -33,7 +30,7 @@ func engineFrom(seed string) ([]z0.Interface, []z0.Option, error) {
 		return nil, nil, err
 	}
 	return []z0.Interface{settings.Setting{}, settings.SettingApproval{}},
-		[]z0.Option{z0.WithDecisionTables([]string{"alice", "bob"}, scopes...), z0.WithSeed(tables)}, nil
+		[]z0.Option{z0.WithSeed(tables)}, nil
 }
 
 func main() {

@@ -72,6 +72,9 @@ func author(req z0.Request) (kind, via string) {
 // Immutable: a theme is never edited; a change is a new theme and the pointer moves to it.
 func (UITheme) Immutable() bool { return true }
 
+// Scopes declares [Scope], which no operation of the theme names and the rows of [Seed] test.
+func (UITheme) Scopes() []string { return []string{Scope} }
+
 // UIAppearance is the pointer to the theme in force: at most one live record for the application. Move it with a PATCH (the rollback is a
 // PATCH to an older theme), delete it to go back to the default of the application. The theme it names cannot be deleted (409 referenced).
 type UIAppearance struct{ z0.Schema }
@@ -89,9 +92,6 @@ func (UIAppearance) Fields() []z0.Field {
 func (UIAppearance) Edges() []z0.Edge {
 	return []z0.Edge{z0.To("theme", UITheme{})}
 }
-
-// Options is what an application gives z0.Run next to the schemas: it names the scope of [Seed] to the policy.
-func Options() []z0.Option { return []z0.Option{z0.WithDecisionTables(nil, Scope)} }
 
 // NewTheme is the UITheme an application lists in its schemas. base is the application's own tokens, written in code, and fonts the families
 // it hosts besides Inter and JetBrains Mono (see [theme.CheckFont]). Both are checked here, by the grammar and the contrast floor a stored

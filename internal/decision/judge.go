@@ -25,27 +25,26 @@ var Kinds = []string{"person", "agent", "service", "unknown"}
 // of these (or none is claimed) has no kind to test.
 var TokenKinds = []string{"session", "access", "key", "oauth", "delegation", "run"}
 
-// App is what a table is checked against: the resources of the app that runs, by name, and the scopes a module declares that no
-// operation names, and the methods of a login a module declares. It is read from core's resources, never kept per process.
+// App is what a table is checked against: the resources of the app that runs, by name (the scope names a schema declares are theirs), and the
+// methods of a login a module declares. It is read from core's resources, never kept per process.
 type App struct {
 	Resources    map[string]model.Resource
-	Scopes       []string
 	LoginMethods []string // the closed domain of $request.amr; none declared: an open string (core names no method of a login)
 	Handlers     []string // the names of the registered handlers, the domain of $request.handler (handler_unknown); nil: a test's, not checked
 }
 
-// AppOf is the App of the resources rs and the module's scopes.
-func AppOf(rs []model.Resource, scopes ...string) App {
-	a := App{Resources: map[string]model.Resource{}, Scopes: scopes}
+// AppOf is the App of the resources rs.
+func AppOf(rs []model.Resource) App {
+	a := App{Resources: map[string]model.Resource{}}
 	for _, r := range rs {
 		a.Resources[r.Name] = r
 	}
 	return a
 }
 
-// ScopeNames are the scopes a $request.scopes cell may name, sorted: those of every resource, and the module's.
+// ScopeNames are the scopes a $request.scopes cell may name, sorted: those of every resource (derived and declared).
 func (a App) ScopeNames() []string {
-	out := slices.Clone(a.Scopes)
+	var out []string
 	for _, r := range a.Resources {
 		out = append(out, r.ScopeNames()...)
 	}
@@ -53,13 +52,10 @@ func (a App) ScopeNames() []string {
 	return slices.Compact(out)
 }
 
-// Options are what the app gives the judge beyond its resources: whether it wires the decision tables, the ids the first tables let
-// manage them, the app's own first tables (the form of seeds/decisions.json), the scopes no operation names and the methods of a login.
+// Options are what the app gives the judge beyond its resources: the app's own first tables (the form of seeds/decisions.json) and the
+// methods of a login.
 type Options struct {
-	Tables       bool
-	Owners       []string
 	Seed         [][]byte // the documents of WithSeed, in the order given
-	Scopes       []string
 	LoginMethods []string
 	Handlers     []string // the names of the app's handlers (WithHandler), set at assembly
 	// Needs is the check of the handlers' Needs on a resource, asked in the transaction of the activation of a table of it (ctx is the Hook's,
@@ -85,7 +81,7 @@ type Judge struct {
 
 // New is the judge of the resources rs of an app.
 func New(rs []model.Resource, allowed func(ctx context.Context, req model.Request) error, o Options) *Judge {
-	cat := AppOf(rs, o.Scopes...)
+	cat := AppOf(rs)
 	cat.LoginMethods, cat.Handlers = o.LoginMethods, o.Handlers
 	return &Judge{cat: cat, core: allowed, needs: o.Needs, seed: o.Seed}
 }
@@ -94,7 +90,7 @@ func New(rs []model.Resource, allowed func(ctx context.Context, req model.Reques
 // and the judge of an app it builds with z0.New, from the one source the root feeds, with no export of the root. Production leaves it nil.
 var Assembled func(*Judge)
 
-// App is what the judge checks a table against: the app's resources, core's three among them, and the module's scopes.
+// App is what the judge checks a table against: the app's resources, core's three among them.
 func (j *Judge) App() App { return j.cat }
 
 // Deploy replaces a resource of the app the judge checks against, as a deploy that changes it would, and forgets what was compiled.

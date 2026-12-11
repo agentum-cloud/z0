@@ -124,11 +124,11 @@ func builtInit(t *testing.T) (dir, exe string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const wire = "z0.Run(schema.All, z0.WithDecisionTables(nil))"
+	const wire = "z0.Run(schema.All)"
 	if !bytes.Contains(main, []byte(wire)) {
 		t.Fatalf("main.go does not wire the engine:\n%s", main)
 	}
-	main = bytes.Replace(main, []byte(wire), []byte("z0.Run(schema.All, z0.WithDecisionTables(nil), authOption())"), 1)
+	main = bytes.Replace(main, []byte(wire), []byte("z0.Run(schema.All, authOption())"), 1)
 	for name, content := range map[string][]byte{"main.go": main, "auth.go": []byte(authGo)} {
 		if err := os.WriteFile(filepath.Join(dir, name), content, 0o644); err != nil {
 			t.Fatal(err)

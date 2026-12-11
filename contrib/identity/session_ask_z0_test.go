@@ -47,7 +47,7 @@ func TestSessionNoTableRefusesLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(m.Close)
-	app, err := z0.New(m.Resources(), append(m.OptionsWithoutSeed(), z0.WithPool(pool), z0.WithDecisionTables(nil), z0.WithSeed([]byte(`[`+tableOf("api_key", "", moduleEndsKeys)+`,`+tableOf("user", "", moduleWritesUser)+`]`)), z0.WithAuth(resource, verify, "https://idp.example"))...)
+	app, err := z0.New(m.Resources(), append(m.OptionsWithoutSeed(), z0.WithPool(pool), z0.WithSeed([]byte(`[`+tableOf("api_key", "", moduleEndsKeys)+`,`+tableOf("user", "", moduleWritesUser)+`]`)), z0.WithAuth(resource, verify, "https://idp.example"))...)
 	if err != nil {
 		t.Fatal(err)
 	}

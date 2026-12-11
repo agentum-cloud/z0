@@ -599,8 +599,6 @@ func WithBasePath(path string) Option
 
 func WithCrossOrigin(paths ...string) Option
 
-func WithDecisionTables(owners []string, scopes ...string) Option
-
 func WithDocs(fragment []byte) Option
 
 func WithHandler(h Handler) (Handler, Option)

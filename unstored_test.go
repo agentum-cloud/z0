@@ -136,7 +136,7 @@ func TestUnstoredIsJudgedByItsTable(t *testing.T) {
 	t.Parallel()
 	ask := Request{Resource: "lobby", Op: OpCreate, New: map[string]any{"title": "x"}}
 	ann := Principal{Actor: "ann", Kind: KindPerson}
-	for name, opts := range map[string][]Option{"a row": {WithSeed(lobbySeed(anyoneCreates))}, "no table": {WithDecisionTables(nil)}} {
+	for name, opts := range map[string][]Option{"a row": {WithSeed(lobbySeed(anyoneCreates))}, "no table": nil} {
 		a, err := pgNew(t, []Interface{Lobby{}, Mailing{}}, opts...)
 		if err != nil {
 			t.Fatal(err)

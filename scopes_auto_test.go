@@ -61,10 +61,10 @@ func TestATokenWithNoNameOfTheCatalogueIsJudgedByTheTableAlone(t *testing.T) {
 	})
 }
 
-// TestAScopeTheAppNamesInDecisionTablesIsOfTheCatalogue: a token whose only name is one the app gave WithDecisionTables is checked.
+// TestAScopeTheAppNamesInDecisionTablesIsOfTheCatalogue: a token whose only name is one a schema declares (Purchase's billing:audit) is checked.
 func TestAScopeTheAppNamesInDecisionTablesIsOfTheCatalogue(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
-		f := newScoped(t, mk, []Interface{Purchase{}}, WithDecisionTables(nil, "billing:audit"))
+		f := newScoped(t, mk, []Interface{Purchase{}})
 		c, h, b := f.call("n-u|billing:audit", "GET", "/purchases", "")
 		wantScope(t, "billing:audit only", c, h, b, "purchases:read")
 		if c, _, b := f.call("n-u|billing:other", "GET", "/purchases", ""); c != 200 {

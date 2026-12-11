@@ -32,6 +32,9 @@ import (
 // audience are lists separated by spaces, as OAuth writes scope.
 type APIKey struct{ z0.Schema }
 
+// Scopes declares identity:keys, the scope that mints keys, which no operation of the resource names.
+func (APIKey) Scopes() []string { return []string{keysScope} }
+
 // Fields: the member `actor` is the id of the user the key acts as.
 func (APIKey) Fields() []z0.Field {
 	return []z0.Field{

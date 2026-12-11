@@ -24,7 +24,8 @@ import (
 // Unstored() bool that returns true declares a resource with no table, no route, no OpenAPI path and no /mcp reach, asked only through
 // [Allowed] and judged by its permission table (none in force: closed), a method Immutable() bool that returns true declares a
 // resource whose records never change once created: they may be deleted, never updated, patched or restored (no such route, OpenAPI
-// path or /mcp reach: a request answers 405), and
+// path or /mcp reach: a request answers 405), a method Scopes() []string declares scope names no operation of it names (one word of
+// at most 255 bytes each), which a `$request.scopes` cell may test and the scope check knows, and
 // a method Actions() []Action names the steps of its Enum fields (see [Action]).
 //
 //	type Order struct{ z0.Schema }
@@ -199,6 +200,14 @@ func resourceOf(s Interface) (model.Resource, where, error) {
 			errs = append(errs, w.at("", fmt.Sprintf("resource %q: Comment(): %s", r.Name, msg)))
 		}
 	}
+	if s, ok := v.(interface{ Scopes() []string }); ok {
+		for _, sc := range s.Scopes() {
+			if sc == "" || len(sc) > 255 || strings.ContainsFunc(sc, unicode.IsSpace) {
+				errs = append(errs, wrongSetup(w.at("", fmt.Sprintf("resource %q: Scopes(): %q is not a scope name (one word of at most 255 bytes)", r.Name, sc)))) // exit 2, as the option it replaces
+			}
+			r.Scopes = append(r.Scopes, sc)
+		}
+	}
 	marks(v, &r)
 	ms, merrs := moves(v, r.Name, w)
 	r.Moves, errs = ms, append(errs, merrs...)
@@ -289,6 +298,7 @@ var optionalMethods = []struct {
 	{"Unstored", "Unstored() bool", hasMethod[interface{ Unstored() bool }]},
 	{"Immutable", "Immutable() bool", hasMethod[interface{ Immutable() bool }]},
 	{"Comment", "Comment() string", hasMethod[interface{ Comment() string }]},
+	{"Scopes", "Scopes() []string", hasMethod[interface{ Scopes() []string }]},
 	{"Actions", "Actions() []z0.Action", hasMethod[interface{ Actions() []Action }]},
 	{"Hook", "Hook() z0.Hook", hasMethod[interface{ Hook() Hook }]},
 	{"Indexes", "Indexes() []z0.Index", hasMethod[interface{ Indexes() []Index }]},

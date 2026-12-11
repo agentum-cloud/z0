@@ -19,6 +19,9 @@ func (Notice) Fields() []Field {
 }
 func (Notice) Edges() []Edge { return []Edge{To("mailing", Mailing{}).Optional()} }
 
+// Scopes declares settings:reveal, the scope a token holds to see a masked field (mask_query_test).
+func (Notice) Scopes() []string { return []string{"settings:reveal"} }
+
 const (
 	personCreates = `{"key":"person-creates","when":{"all":[{"field":"$request.kind","eq":"person"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
 	memoReaders   = `{"key":"readers","when":{"all":[{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow","fields":["title"]}}`
@@ -199,6 +202,9 @@ func (Keyring) Fields() []Field {
 	return []Field{String("value").MaxLen(20), Bool("redacted").Default(true)}
 }
 
+// Scopes declares settings:reveal, the name the q4 row reads.
+func (Keyring) Scopes() []string { return []string{"settings:reveal"} }
+
 const q4 = `{"key":"redacted-needs-reveal","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"redacted","eq":true},{"field":"$request.scopes","lacks":"settings:reveal"}]},"then":{"effect":"deny"}}`
 
 // The answer of an update of a Redacted record to a token without settings:reveal has no value: the record is outside its get scope
@@ -215,7 +221,7 @@ func TestMaskUpdateAnswerOfARedactedRecord(t *testing.T) {
 		}
 		return p, nil
 	}
-	f := newAuth(t, verify, []Interface{Keyring{}}, WithDecisionTables(nil, "settings:reveal"), WithSeed([]byte(seed)))
+	f := newAuth(t, verify, []Interface{Keyring{}}, WithSeed([]byte(seed)))
 	w := f.send(t, "/keyrings", `{"value":"s3cret","redacted":true}`, bearerOf("reveal")...)
 	var rec struct{ ID string }
 	if err := json.Unmarshal(w.Body.Bytes(), &rec); w.Code != 201 || err != nil || !strings.Contains(w.Body.String(), "s3cret") {

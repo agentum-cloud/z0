@@ -2,7 +2,7 @@
 
 Customers, products and orders, served by `z0.Run`. Who may do what is data: `policy/seed.json` holds owner-only decision tables
 (a signed-in caller reads and changes only the records they created). The first start puts them in force, beside the tables of the decisions
-themselves, which `alice` and `bob` manage (`z0.WithDecisionTables`, `z0.WithSeed`); after that a table is changed through the API, never by
+themselves, which `alice` and `bob` manage (`Z0_OWNER=alice,bob`; the tables are `z0.WithSeed`); after that a table is changed through the API, never by
 editing the file again. The resources declare no rule of their own.
 
 This example is a module of its own. The engine reads its seed from PostgreSQL, so `DATABASE_URL` must name a database.

@@ -27,5 +27,5 @@ func engine() ([]z0.Interface, []z0.Option, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	return []z0.Interface{Task{}}, []z0.Option{z0.WithDecisionTables([]string{"ann", "bob"}), z0.WithSeed(seed)}, nil
+	return []z0.Interface{Task{}}, []z0.Option{z0.WithSeed(seed)}, nil
 }

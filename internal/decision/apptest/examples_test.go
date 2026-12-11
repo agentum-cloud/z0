@@ -41,6 +41,14 @@ func exampleCatalogue(extra ...string) decision.App {
 	for _, n := range extra {
 		rs = append(rs, resourceOf(n, nil))
 	}
-	// the modules' scopes no operation names, handed to the catalogue by WithScopes (settings:read and :update are the setting's own)
-	return decision.AppOf(rs, "settings:reveal", "identity:keys")
+	// the modules' scopes no operation names, declared by their schemas (settings:read and :update are the setting's own)
+	for i := range rs {
+		switch rs[i].Name {
+		case "setting":
+			rs[i].Scopes = []string{"settings:reveal"}
+		case "api_key":
+			rs[i].Scopes = []string{"identity:keys"}
+		}
+	}
+	return decision.AppOf(rs)
 }

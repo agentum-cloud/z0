@@ -69,7 +69,7 @@ func recVerify(_ context.Context, tok string) (z0.Principal, error) {
 func newRecWorld(t *testing.T) *World {
 	t.Helper()
 	itemDBWith(t, "testdata/records.sql")
-	return serve(t, []z0.Interface{Note{}, Seat{}}, z0.WithAuth(itemAud, recVerify, "https://idp.test"), z0.WithDecisionTables([]string{worldOwner}), seedAllow("note", "seat"))
+	return serve(t, []z0.Interface{Note{}, Seat{}}, z0.WithAuth(itemAud, recVerify, "https://idp.test"), seedAllow("note", "seat"))
 }
 
 // teamRow lets an active seat of the record's own team do the actions.

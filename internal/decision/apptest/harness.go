@@ -45,8 +45,25 @@ func assemble(schemas []z0.Interface, opts ...z0.Option) (*z0.App, *decision.Jud
 
 // assembleAround is assemble with around (nil for none) wrapped around the rule the judge gives each resource ([decision.Judge.Around]).
 func assembleAround(around func(string, model.Rule) model.Rule, schemas []z0.Interface, opts ...z0.Option) (*z0.App, *decision.Judge, error) {
+	return assembleOwned("", around, schemas, opts...)
+}
+
+// assembleOwned is assembleAround with Z0_OWNER set to owners (when not empty) while z0.New reads it. Owners come from the process env alone,
+// and a parallel test cannot t.Setenv: the lock that builds one app at a time also gives each its own value, and the value is put back.
+func assembleOwned(owners string, around func(string, model.Rule) model.Rule, schemas []z0.Interface, opts ...z0.Option) (*z0.App, *decision.Judge, error) {
 	assembling.Lock() // decision.Assembled is one hook of the package: worlds of parallel tests are built one at a time
 	defer assembling.Unlock()
+	if owners != "" {
+		old, had := os.LookupEnv("Z0_OWNER")
+		_ = os.Setenv("Z0_OWNER", owners) //testhygiene:ok owners come from the env alone; the lock above serialises every reader of it in this package
+		defer func() {
+			if had {
+				_ = os.Setenv("Z0_OWNER", old) //testhygiene:ok restores the value read above
+			} else {
+				_ = os.Unsetenv("Z0_OWNER") //testhygiene:ok restores the value read above
+			}
+		}()
+	}
 	var j *decision.Judge
 	decision.Assembled = func(built *decision.Judge) { j, built.Around = built, around }
 	defer func() { decision.Assembled = nil }()
@@ -58,8 +75,8 @@ func assembleAround(around func(string, model.Rule) model.Rule, schemas []z0.Int
 // core's three decision resources among them. The judge is built before the store is opened, and the catalogue needs no store: z0.New is
 // given a pool that answers nobody (never DATABASE_URL of the test, which may be set), its "the database does not answer" is dropped, and
 // an error of the options (the scopes) stops before the judge, so it comes back.
-func appOf(schemas []z0.Interface, scopes ...string) (decision.App, error) {
-	return catalogueOf(schemas, z0.WithDecisionTables(nil, scopes...))
+func appOf(schemas []z0.Interface) (decision.App, error) {
+	return catalogueOf(schemas)
 }
 
 // catalogueOf is the app of z0.New of schemas and opts as appOf says it (opts must not give a store).
@@ -414,7 +431,7 @@ func (w *World) Spy(res string, wrap func(next model.Rule) model.Rule) {
 func serve(t *testing.T, schemas []z0.Interface, opts ...z0.Option) *World {
 	t.Helper()
 	w := &World{T: t, spies: &Spies{}}
-	app, _, err := assembleAround(w.spies.Around, schemas, opts...)
+	app, _, err := assembleOwned(worldOwner, w.spies.Around, schemas, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -456,7 +473,7 @@ func newWorldWith(t *testing.T, verify z0.Verifier) *World {
 }
 
 func worldOptions(verify z0.Verifier) []z0.Option {
-	return []z0.Option{z0.WithAuth(itemAud, verify, "https://idp.test"), z0.WithAnonymous(), z0.WithDecisionTables([]string{worldOwner}), seedAllow("item")}
+	return []z0.Option{z0.WithAuth(itemAud, verify, "https://idp.test"), z0.WithAnonymous(), seedAllow("item")}
 }
 
 // NewPooledWorld is NewWorld for a test that runs in parallel: the world has a database and a pool of its own (z0.WithPool), and sets no

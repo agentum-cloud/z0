@@ -339,7 +339,14 @@ func TestADatabaseThatIsNotUTF8IsRefusedUnlessTheCheckIsWarn(t *testing.T) {
 func TestDDLPrintsTheDDLAndNothingElse(t *testing.T) {
 	t.Parallel()
 	code, out, errs := do(t, envOf(), []Interface{Order{}}, "ddl")
-	want, err := os.ReadFile("testdata/order.sql")
+	// the app's DDL is its resources' (testdata/order.sql, TestDDLGolden) with core's outbox and owner tables among them
+	const golden = "testdata/order_app.sql"
+	if *update && code == 0 {
+		if err := os.WriteFile(golden, []byte(out), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(golden)
 	if err != nil {
 		t.Fatal(err)
 	}

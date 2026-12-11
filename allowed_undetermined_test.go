@@ -22,7 +22,7 @@ func TestAllowedUndetermined(t *testing.T) {
 		opts                 []Option
 		forbidden, undecided bool
 	}{
-		{"no table in force", []Option{WithDecisionTables(nil)}, true, true},
+		{"no table in force", nil, true, true},
 		{"no row matches the request", []Option{WithSeed(lobbySeed(allowGet))}, true, true},
 		{"a table with no row", []Option{WithSeed(lobbySeed())}, true, true},
 		{"a deny row matches", []Option{WithSeed(lobbySeed(denyCreate, anyoneCreates))}, true, false},
