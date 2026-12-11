@@ -140,8 +140,8 @@ func (m *Module) enrolSecret(ctx context.Context, challenge string, reuse bool) 
 				}
 			}
 		}
-		tag, e := tx.Exec(ctx, `INSERT INTO identity.mfa AS f (user_id, sealed, challenge) VALUES ($1, $2, $3)
-			ON CONFLICT (user_id) DO UPDATE SET sealed = excluded.sealed, last_step = 0, created_at = now(), challenge = excluded.challenge, confirmed_at = NULL, failures = 0, failed_at = NULL WHERE f.confirmed_at IS NULL OR f.confirmed_at <= `+cutF("f.user_id"), userID, sealed, d)
+		tag, e := tx.Exec(ctx, `INSERT INTO identity.mfa AS f (user_id, sealed, challenge, created_at) VALUES ($1, $2, $3, $4)
+			ON CONFLICT (user_id) DO UPDATE SET sealed = excluded.sealed, last_step = 0, created_at = excluded.created_at, challenge = excluded.challenge, confirmed_at = NULL, failures = 0, failed_at = NULL WHERE f.confirmed_at IS NULL OR f.confirmed_at <= `+cutF("f.user_id"), userID, sealed, d, z0.At(ctx))
 		enabled = e == nil && tag.RowsAffected() == 0
 		return e
 	})
@@ -237,8 +237,8 @@ func (m *Module) confirmEnrol(r *http.Request, challenge, code string, issue fun
 			return cmp.Or(e, errSpent)
 		}
 		// last_step too: the code that confirms is not accepted again as a second step
-		e = tx.QueryRow(ctx, `UPDATE identity.mfa f SET confirmed_at = now(), last_step = $2 WHERE user_id = $1 AND confirmed_at IS NULL AND last_step < $2 AND created_at > `+cutF("user_id")+`
-			RETURNING (SELECT email FROM users u WHERE u.id = f.user_id)`, userID, step).Scan(&email)
+		e = tx.QueryRow(ctx, `UPDATE identity.mfa f SET confirmed_at = $3, last_step = $2 WHERE user_id = $1 AND confirmed_at IS NULL AND last_step < $2 AND created_at > `+cutF("user_id")+`
+			RETURNING (SELECT email FROM users u WHERE u.id = f.user_id)`, userID, step, z0.At(ctx)).Scan(&email)
 		if errors.Is(e, pgx.ErrNoRows) {
 			return errSpent
 		}

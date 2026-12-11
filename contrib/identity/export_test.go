@@ -176,6 +176,11 @@ func (m *Module) ActUser(ctx context.Context, id, action string, set map[string]
 	return m.asPerson(ctx, id, func(tx z0.Tx) error { return actUser(tx, id, action, set) })
 }
 
+// Collect runs the module's collection of the garbage of an action of an administrator on the user id, as the outbox delivers it (a test runs it twice, or late).
+func (m *Module) Collect(ctx context.Context, id, action string) error {
+	return m.collect(ctx, nil, z0.Event{RecordID: id, Action: action})
+}
+
 // SetLeftKeysDeadline sets how long the deletes after a reset's commit may run (a test makes them fail with a nanosecond).
 func (m *Module) SetLeftKeysDeadline(d time.Duration) { m.leftKeys = d }
 

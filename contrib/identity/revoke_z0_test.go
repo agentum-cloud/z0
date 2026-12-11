@@ -53,7 +53,8 @@ func newLeavingMail(t *testing.T, send identity.Sender, opts []z0.Option) *leavi
 	t.Helper()
 	kek := make([]byte, 32)
 	_, _ = rand.Read(kek)
-	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, send, opts, identity.WithKeyEncryptionKey(kek))
+	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, send, opts, identity.WithKeyEncryptionKey(kek),
+		identity.WithScopes("notes:read", "notes:write", "notes:create", "users:read", "users:disable", "api_keys:read", "api_keys:update", "api_keys:delete"))
 	l := &leaving{r: r}
 	var tk map[string]any
 	l.ann, tk = r.user(t, "ann@example.com")

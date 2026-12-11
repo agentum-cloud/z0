@@ -51,9 +51,8 @@ func racingDisable(t *testing.T, m *Module, pool *pgxpool.Pool, uid string, issu
 	}
 }
 
-func TestAnIssueRacingADisableIsRefusedOrRevoked(t *testing.T) {
-	t.Parallel()
-	paths := map[string]func(t *testing.T, m *Module, pool *pgxpool.Pool, uid string) func(ctx context.Context, tx pgx.Tx) error{
+// issuePaths are the statements that issue a credential of a user, each as the body of an issue in a transaction a test holds.
+var issuePaths = map[string]func(t *testing.T, m *Module, pool *pgxpool.Pool, uid string) func(ctx context.Context, tx pgx.Tx) error{
 		"login pair, refresh, exchange (insertPair)": func(t *testing.T, m *Module, _ *pgxpool.Pool, uid string) func(context.Context, pgx.Tx) error {
 			return func(ctx context.Context, tx pgx.Tx) error {
 				g := grant{family: newUUID(), actor: uid, scopes: m.opt.scopes, aud: m.audiences(), amr: []string{"pwd"}, kind: string(z0.KindPerson)}
@@ -72,14 +71,55 @@ func TestAnIssueRacingADisableIsRefusedOrRevoked(t *testing.T) {
 				return e
 			}
 		},
-	}
-	for name, path := range paths {
+}
+
+func TestAnIssueRacingADisableIsRefusedOrRevoked(t *testing.T) {
+	t.Parallel()
+	for name, path := range issuePaths {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			m, pool, _ := pm(t)
 			uid := signed(t, m, "ann@example.com", goodPassword, true)
 			racingDisable(t, m, pool, uid, path(t, m, pool, uid))
 		})
+	}
+}
+
+// Go test 9 (Lean L-c, the floor): an issue that read the user before a mark committed (its snapshot is older) is refused, or what it issued is under the
+// mark. The mark is asked for by a replica whose clock lags (an hour behind): only the trigger of the marks, which reads every row issued and raises the
+// mark above it, makes the two a cycle of SERIALIZABLE. Mutation: the trigger without identity.issued_max, and the issue commits a token above the mark.
+func TestAnIssueRacingAMarkIsRefusedOrDead(t *testing.T) {
+	t.Parallel()
+	for _, mark := range []string{"sessions_valid_after", "factors_reset_at"} {
+		for name, path := range issuePaths {
+			t.Run(mark+"/"+name, func(t *testing.T) {
+				t.Parallel()
+				m, pool, _ := pm(t)
+				uid := signed(t, m, "ann@example.com", goodPassword, true)
+				ctx := context.Background()
+				tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = tx.Rollback(ctx) }()
+				if _, err = tx.Exec(ctx, `SELECT 1`); err != nil { // the snapshot
+					t.Fatal(err)
+				}
+				if err = m.serializable(ctx, false, func(d pgx.Tx) error {
+					_, e := d.Exec(ctx, `UPDATE users SET `+mark+` = now() - interval '1 hour' WHERE id = $1`, uid)
+					return e
+				}); err != nil {
+					t.Fatal(err)
+				}
+				err = path(t, m, pool, uid)(ctx, tx)
+				if err == nil {
+					err = tx.Commit(ctx)
+				}
+				if n := countWhere(t, pool, "identity.token", "actor = $1::uuid AND revoked_at IS NULL AND created_at > "+cutS("$1::uuid"), uid); n != 0 {
+					t.Errorf("%d tokens live above the mark (the issue: %v)", n, err)
+				}
+			})
+		}
 	}
 }
 

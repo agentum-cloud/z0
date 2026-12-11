@@ -145,7 +145,7 @@ func (m *Module) mfaState(w http.ResponseWriter, r *http.Request) {
 		default:
 			state = "pending"
 		}
-		return tx.QueryRow(r.Context(), `SELECT count(*) FROM identity.recovery WHERE user_id = $1 AND used_at IS NULL`, p.Actor).Scan(&left)
+		return tx.QueryRow(r.Context(), `SELECT count(*) FROM identity.recovery WHERE user_id = $1 AND used_at IS NULL AND `+recoveryLive, p.Actor).Scan(&left)
 	})
 	switch {
 	case err != nil:
@@ -205,8 +205,8 @@ func (m *Module) mfaEnroll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !m.factorTx(w, r, c, true, func(dtx z0.Tx) (*factorNo, error) {
-		tag, err := dtx.SQL().Exec(r.Context(), `INSERT INTO identity.mfa AS f (user_id, sealed) VALUES ($1, $2)
-			ON CONFLICT (user_id) DO UPDATE SET sealed = excluded.sealed, last_step = 0, created_at = now(), challenge = NULL, confirmed_at = NULL, failures = 0, failed_at = NULL WHERE f.confirmed_at IS NULL OR f.confirmed_at <= `+cutF("f.user_id"), c.id, sealed)
+		tag, err := dtx.SQL().Exec(r.Context(), `INSERT INTO identity.mfa AS f (user_id, sealed, created_at) VALUES ($1, $2, $3)
+			ON CONFLICT (user_id) DO UPDATE SET sealed = excluded.sealed, last_step = 0, created_at = excluded.created_at, challenge = NULL, confirmed_at = NULL, failures = 0, failed_at = NULL WHERE f.confirmed_at IS NULL OR f.confirmed_at <= `+cutF("f.user_id"), c.id, sealed, z0.At(dtx.Context()))
 		if err == nil && tag.RowsAffected() == 0 {
 			return factorEnabled, nil
 		}
@@ -260,7 +260,7 @@ func (m *Module) secondFactor(ctx context.Context, tx pgx.Tx, userID, code, reco
 		}
 		d := sha256.Sum256([]byte(s))
 		var email string
-		err := tx.QueryRow(ctx, `UPDATE identity.recovery r SET used_at = now() WHERE user_id = $1 AND digest = $2 AND used_at IS NULL
+		err := tx.QueryRow(ctx, `UPDATE identity.recovery r SET used_at = now() WHERE user_id = $1 AND digest = $2 AND used_at IS NULL AND `+recoveryLive+`
 			RETURNING (SELECT email FROM users u WHERE u.id = r.user_id)`, userID, d[:]).Scan(&email)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return judged{}, nil
@@ -371,8 +371,8 @@ func (m *Module) mfaConfirm(w http.ResponseWriter, r *http.Request) {
 			return factorBadCode, err
 		}
 		// last_step too: the code that confirms is not accepted again as a second step
-		err = tx.QueryRow(ctx, `UPDATE identity.mfa f SET confirmed_at = now(), last_step = $2 WHERE user_id = $1 AND confirmed_at IS NULL AND last_step < $2 AND created_at > `+cutF("user_id")+`
-			RETURNING (SELECT email FROM users u WHERE u.id = f.user_id)`, p.Actor, step).Scan(&email)
+		err = tx.QueryRow(ctx, `UPDATE identity.mfa f SET confirmed_at = $3, last_step = $2 WHERE user_id = $1 AND confirmed_at IS NULL AND last_step < $2 AND created_at > `+cutF("user_id")+`
+			RETURNING (SELECT email FROM users u WHERE u.id = f.user_id)`, p.Actor, step, z0.At(dtx.Context())).Scan(&email)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return factorBadCode, nil
 		}

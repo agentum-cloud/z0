@@ -81,6 +81,9 @@ func cutF(id string) string {
 // confirmedLive is the condition on identity.mfa that its factor is confirmed after the last reset: a factor at or before factors_reset_at reads as none.
 var confirmedLive = `confirmed_at IS NOT NULL AND confirmed_at > ` + cutF("user_id")
 
+// recoveryLive is the condition on identity.recovery that the confirmed factor of the user $1 is live: the codes of a factor a reset ended are dead with it.
+var recoveryLive = `EXISTS (SELECT 1 FROM identity.mfa WHERE user_id = $1 AND ` + confirmedLive + `)`
+
 // marksOf are the marks each action of an administrator writes at its commit: the Hook sets each to the instant of the request (the trigger
 // identity.mark_floor raises it above every row issued before it), whatever the body says.
 var marksOf = map[string][]string{"disable": {"sessions_valid_after"}, "end_sessions": {"sessions_valid_after"}, "factor_reset": {"factors_reset_at"}}
@@ -168,7 +171,7 @@ func (User) Hook() z0.Hook {
 			}
 		case z0.OpUpdate, z0.OpPatch:
 			if marks, admin := marksOf[req.Action]; admin || req.Action == "enable" {
-				at := z0.At(ctx).UTC() // a body value is overwritten: the instant of the commit is the request's, never the caller's
+				at := z0.At(ctx).UTC().Format(time.RFC3339Nano) // a body value is overwritten: the instant of the commit is the request's, never the caller's
 				for _, f := range marks {
 					rec[f] = at
 				}
@@ -178,7 +181,7 @@ func (User) Hook() z0.Hook {
 				case req.Action == "disable" && req.Old["disabled_at"] == nil:
 					rec["disabled_at"] = at
 				case req.Action == "disable":
-					rec["disabled_at"] = req.Old["disabled_at"] // an earlier disable keeps its instant
+					rec["disabled_at"] = timeString(req.Old["disabled_at"]) // an earlier disable keeps its instant
 				}
 				return nil
 			}
@@ -193,6 +196,14 @@ func (User) Hook() z0.Hook {
 		}
 		return nil
 	}
+}
+
+// timeString is a stored time as the RFC 3339 string a record member takes; any other value is returned as it is.
+func timeString(v any) any {
+	if t, ok := v.(time.Time); ok {
+		return t.UTC().Format(time.RFC3339Nano)
+	}
+	return v
 }
 
 // asString is v when it is a string, else "".

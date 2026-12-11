@@ -4,23 +4,32 @@
 package identity_test
 
 import (
+	"context"
 	"net/http"
+	"slices"
+	"sync"
 	"testing"
+	"time"
 
-	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
-// The four actions of an administrator on a user (z0-laws Offboard.lean, docs/identity.md "When someone leaves"): end_sessions,
-// factor_reset, disable and enable, made by the route POST {Prefix}/users/{id}/{action} as the module for the administrator, judged by the rows
-// of the table of user. The people: ann leaves, bob is the administrator the rows name (no row tests $actor.direct: the module's Do carries no login).
+// The four actions of an administrator on a user (z0-laws Offboard.lean, docs/identity.md "When someone leaves"): end_sessions, factor_reset, disable
+// and enable, made by core's route POST /users/{id}/{action} as the administrator, judged by the rows of the table of user, effective at the commit
+// by the marks sessions_valid_after and factors_reset_at; the module's handler only collects the garbage after it. The people: ann leaves, bob is
+// the administrator the rows name.
 
 const annPassword = "correct horse battery"
 
-// offboardRow lets the person admin do the four actions on every user.
+// offboardRow lets the person admin do the four actions on every user, and read one (the route reads the record for its ETag).
 func offboardRow(admin string) string {
 	return `{"key":"admin-offboards","when":{"all":[{"field":"$request.action","in":["end_sessions","factor_reset","disable","enable"]},` +
 		`{"field":"$request.kind","eq":"person"},{"field":"$actor.id","eq":"` + admin + `"}]},"then":{"effect":"allow"}}`
+}
+
+// adminReads lets the user id read every user, of any kind.
+func adminReads(id string) string {
+	return `{"key":"admin-reads-users","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"$actor.id","eq":"` + id + `"}]},"then":{"effect":"allow"}}`
 }
 
 type offboard struct {
@@ -29,19 +38,37 @@ type offboard struct {
 }
 
 // newOffboard is a provider's app with ann, bob (the administrator, named by a row of the table of user) and a Sender.
-func newOffboard(t *testing.T, extra ...z0.Option) *offboard {
+func newOffboard(t *testing.T, extra ...string) *offboard {
 	t.Helper()
 	mails := make(inbox, 32)
-	l := newLeavingMail(t, mails.send, append(ownSeed(noteTable, tableOf("oauth_grant", "", ownGrants, moduleEndsGrants)), extra...))
-	setTable(t, l.r.srv.URL, "user", rowsTable("", ownUserRow, moduleWritesUser, offboardRow(l.bob)))
-	return &offboard{l, mails}
+	l := newLeavingMail(t, mails.send, ownSeed(noteTable, tableOf("oauth_grant", "", ownGrants, moduleEndsGrants)))
+	o := &offboard{l, mails}
+	o.rows(t, append([]string{offboardRow(l.bob)}, extra...)...)
+	return o
 }
 
-// act is POST {Prefix}/users/{id}/{action} with token.
+// rows puts the table of user in force: the person's own read, the module's writes, the administrator's read and the rows given.
+func (o *offboard) rows(t *testing.T, rows ...string) {
+	t.Helper()
+	setTable(t, o.r.srv.URL, "user", rowsTable("", append([]string{ownUserRow, moduleWritesUser, adminReads(o.bob)}, rows...)...))
+}
+
+// act is POST /users/{id}/{action} of core with token (the ETag read first), and answers the status.
 func (o *offboard) act(t *testing.T, token, id, action string) int {
 	t.Helper()
-	c, _, _ := o.r.do(t, "POST", "/auth/users/"+id+"/"+action, token, "")
+	c, _ := o.actBody(t, token, id, action, `{}`)
 	return c
+}
+
+// actBody is act with a body, and answers the body too.
+func (o *offboard) actBody(t *testing.T, token, id, action, body string) (int, map[string]any) {
+	t.Helper()
+	hdr := []string{"If-Match", "*"} // a user the caller cannot read has no ETag: the rows still judge the write
+	if _, _, h := o.r.do(t, "GET", "/users/"+id, token, ""); h.Get("ETag") != "" {
+		hdr = []string{"If-Match", h.Get("ETag")}
+	}
+	c, out, _ := o.r.do(t, "POST", "/users/"+id+"/"+action, token, body, hdr...)
+	return c, out
 }
 
 // works says the bearer still opens the notes (a login, a key, a token of a grant and a token issued to a client all read them).
@@ -49,6 +76,36 @@ func (o *offboard) works(t *testing.T, token string) bool {
 	t.Helper()
 	c, _, _ := o.r.do(t, "GET", "/notes", token, "")
 	return c == http.StatusOK
+}
+
+// freeze makes every revoke of a token fail (a CHECK on new row versions) until the test calls thaw: the module's collection after the commit
+// cannot run, so what a test sees is the cut alone. It does not stop an insert or a read.
+func (o *offboard) freeze(t *testing.T) (thaw func()) {
+	t.Helper()
+	o.r.sql(t, `ALTER TABLE identity.token ADD CONSTRAINT freeze_gc CHECK (revoked_at IS NULL) NOT VALID`)
+	var once sync.Once
+	thaw = func() { once.Do(func() { o.r.sql(t, `ALTER TABLE identity.token DROP CONSTRAINT freeze_gc`) }) }
+	t.Cleanup(thaw)
+	return thaw
+}
+
+// eventually waits for ok, for at most half a minute.
+func eventually(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for end := time.Now().Add(30 * time.Second); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+		if ok() {
+			return
+		}
+	}
+	t.Fatalf("after half a minute: %s", what)
+}
+
+// collected waits until the module's collection left no live token of ann (a revoked one is garbage no more).
+func (o *offboard) collected(t *testing.T) {
+	t.Helper()
+	eventually(t, "a live token of ann is left", func() bool {
+		return o.r.count(t, `SELECT count(*) FROM identity.token WHERE actor = '`+o.ann+`' AND revoked_at IS NULL AND created_at <= (SELECT greatest(sessions_valid_after, factors_reset_at) FROM users WHERE id = '`+o.ann+`')`) == 0
+	})
 }
 
 // held are the credentials of ann: what a disable or a factor reset ends.
@@ -83,35 +140,6 @@ func (o *offboard) hold(t *testing.T) held {
 	return h
 }
 
-// ended checks that nothing of h authenticates or is left to use: every bearer 401, the refresh token refused, the password login of a disabled
-// user refused when login says so, no live token, open code or consent of ann.
-func (o *offboard) ended(t *testing.T, h held, login bool) {
-	t.Helper()
-	for name, tok := range h.bearers {
-		if o.works(t, tok) {
-			t.Errorf("%s still reads the notes", name)
-		}
-	}
-	if c, _ := o.r.refresh(t, h.refresh); c == 200 {
-		t.Error("the refresh token still refreshes")
-	}
-	if login {
-		if c, _ := o.r.login(t, "ann@example.com", annPassword); c == 200 {
-			t.Error("ann logs in")
-		}
-	}
-	for what, q := range map[string]string{
-		"live tokens (a login, a browser session, a half-done login, a code, a consent's, a client's)": `SELECT count(*) FROM identity.token WHERE actor = '` + o.ann + `' AND revoked_at IS NULL`,
-		"open codes":    `SELECT count(*) FROM identity.otp WHERE user_id = '` + o.ann + `' AND used_at IS NULL`,
-		"live consents": `SELECT count(*) FROM oauth_grants WHERE actor = '` + o.ann + `' AND revoked_at IS NULL AND deleted_at IS NULL`,
-		"live keys":     `SELECT count(*) FROM api_keys WHERE actor = '` + o.ann + `' AND deleted_at IS NULL`,
-	} {
-		if n := o.r.count(t, q); n != 0 {
-			t.Errorf("%d %s left", n, what)
-		}
-	}
-}
-
 // mailed reads the Sender's messages until one has the purpose.
 func (o *offboard) mailed(t *testing.T, purpose string) identity.Message {
 	t.Helper()
@@ -124,59 +152,118 @@ func (o *offboard) mailed(t *testing.T, purpose string) identity.Message {
 	return identity.Message{}
 }
 
-// L-a: after a disable commits, no token, browser session, pending step, code, key or consent of the user authenticates; the rows are revoked, deleted or
-// stamped, and the password and the factors stay.
-func TestDisableEndsEveryCredential(t *testing.T) {
+// Go tests 5 (Lean L-a, L-d, end_sessions_ends_sessions): the action answers 200 and AT THE COMMIT every family of its cut is refused, with the
+// module's collection unable to run (freeze): so only the cut stops them. Mutation: drop the cut from the verifier of a family (selAccess, selKey,
+// grantStale) and its row of the table below reads live.
+func TestAtTheCommitEveryFamilyOfItsCutIsRefused(t *testing.T) {
 	t.Parallel()
-	o := newOffboard(t)
-	h := o.hold(t)
-	if c := o.act(t, o.bobTok, o.ann, "disable"); c != 204 {
-		t.Fatalf("disable: %d", c)
-	}
-	o.ended(t, h, true)
-	if n := o.r.count(t, `SELECT count(*) FROM users WHERE id = '`+o.ann+`' AND disabled_at IS NOT NULL AND credentials_changed_at IS NOT NULL`); n != 1 {
-		t.Errorf("the user is not disabled and stamped: %d", n)
-	}
-	if n := o.r.count(t, `SELECT count(*) FROM identity.password WHERE user_id = '`+o.ann+`'`); n != 1 {
-		t.Errorf("the password did not stay: %d", n)
+	for _, c := range []struct {
+		action string
+		dead   []string // the bearers the action ends
+	}{
+		{"disable", []string{"login", "key", "consent", "client token"}},
+		{"end_sessions", []string{"login", "consent", "client token"}},
+		{"factor_reset", []string{"login", "key", "consent", "client token"}},
+	} {
+		t.Run(c.action, func(t *testing.T) {
+			t.Parallel()
+			o := newOffboard(t)
+			h := o.hold(t)
+			var secret []byte
+			var codes []string
+			if c.action == "factor_reset" {
+				secret, codes = o.r.confirmed(t, o.annTok)
+			}
+			o.freeze(t)
+			if code := o.act(t, o.bobTok, o.ann, c.action); code != 200 {
+				t.Fatalf("%s: %d", c.action, code)
+			}
+			for name, tok := range h.bearers {
+				if want := !slices.Contains(c.dead, name); o.works(t, tok) != want {
+					t.Errorf("after %s the %s reads the notes: %v, want %v", c.action, name, !want, want)
+				}
+			}
+			if n := o.r.count(t, `SELECT count(*) FROM identity.token WHERE actor = '`+o.ann+`' AND revoked_at IS NULL AND kind = 'access'`); n == 0 {
+				t.Error("the collection ran: the test proves only the garbage")
+			}
+			if c.action == "factor_reset" {
+				if o.r.judge(t, o.ann, o.r.code(t, secret, 1), "") || o.r.judge(t, o.ann, "", codes[0]) {
+					t.Error("the factor or a recovery code of before is accepted")
+				}
+			}
+		})
 	}
 }
 
-// L-b: an enable makes live no row that existed before the disable. The rows refuse the module's deletes after the commit (a deny on ann's keys and
-// consents), so only the stamp stops the old key and consent; the old refresh token stays revoked; the password logs in.
-func TestEnableRevivesNothing(t *testing.T) {
+// Go test 6 (L-b): a disable then an enable, both 200, before the collection: the key and the consent (refused while disabled) work again; the
+// logins, the consent's and the client's tokens, the refresh token of before do not, and the password logs in. Mutation: the cut dropped from selAccess.
+func TestEnableRevivesNothingThatEnded(t *testing.T) {
 	t.Parallel()
 	o := newOffboard(t)
 	h := o.hold(t)
-	deny := func(id string) string {
-		return `{"key":"no-module","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"},{"field":"actor","eq":"` + id + `"}]},"then":{"effect":"deny"}}`
-	}
-	setTable(t, o.r.srv.URL, "api_key", rowsTable("", deny(o.ann), ownKeyReads, moduleEndsKeys))
-	setTable(t, o.r.srv.URL, "oauth_grant", rowsTable("", deny(o.ann), ownGrants, moduleEndsGrants))
-	if c := o.act(t, o.bobTok, o.ann, "disable"); c != 204 {
+	thaw := o.freeze(t)
+	if c := o.act(t, o.bobTok, o.ann, "disable"); c != 200 {
 		t.Fatalf("disable: %d", c)
-	}
-	if c := o.act(t, o.bobTok, o.ann, "enable"); c != 204 {
-		t.Fatalf("enable: %d", c)
-	}
-	if n := o.r.count(t, `SELECT count(*) FROM api_keys WHERE actor = '`+o.ann+`' AND deleted_at IS NULL`); n != 1 {
-		t.Fatalf("the key was deleted although the rows refuse it: %d, so the test does not prove the stamp", n)
 	}
 	for name, tok := range h.bearers {
 		if o.works(t, tok) {
-			t.Errorf("%s reads the notes after the enable", name)
+			t.Errorf("the %s reads the notes while ann is disabled", name)
 		}
 	}
-	if c, _ := o.r.refresh(t, h.refresh); c == 200 {
-		t.Error("the old refresh token refreshes after the enable")
+	if c := o.act(t, o.bobTok, o.ann, "enable"); c != 200 {
+		t.Fatalf("enable: %d", c)
 	}
+	check := func(when string) {
+		t.Helper()
+		for name, tok := range h.bearers {
+			if want := name == "key"; o.works(t, tok) != want {
+				t.Errorf("%s: the %s reads the notes: %v, want %v", when, name, !want, want)
+			}
+		}
+		if c, _ := o.r.refresh(t, h.refresh); c == 200 {
+			t.Errorf("%s: the old refresh token refreshes", when)
+		}
+	}
+	check("enable before the collection")
+	thaw()
+	o.collected(t)
+	check("after the collection")
 	if c, _ := o.r.login(t, "ann@example.com", annPassword); c != 200 {
 		t.Errorf("the password does not log in after the enable: %d", c)
 	}
+	if n := o.r.count(t, `SELECT count(*) FROM oauth_grants WHERE actor = '`+o.ann+`' AND revoked_at IS NULL AND deleted_at IS NULL`); n != 1 {
+		t.Errorf("%d consents live after the enable, want 1", n)
+	}
 }
 
-// L-d: a factor reset is a credential change: the factor and the recovery codes are gone, nothing of before authenticates, the person is told. The
-// control is DELETE /mfa, the person's own removal, which keeps the keys (the precedent of a password change).
+// Go test 6 (the ruling of 2026-12-11, L1): the factor, its recovery codes and the password survive a disable and an enable; only factor_reset removes a factor.
+func TestTheFactorAndThePasswordSurviveDisableAndEnable(t *testing.T) {
+	t.Parallel()
+	o := newOffboard(t)
+	secret, _ := o.r.confirmed(t, o.annTok)
+	for _, action := range []string{"disable", "enable"} {
+		if c := o.act(t, o.bobTok, o.ann, action); c != 200 {
+			t.Fatalf("%s: %d", action, c)
+		}
+	}
+	o.collected(t)
+	for _, q := range []string{`SELECT count(*) FROM identity.mfa WHERE user_id = '` + o.ann + `' AND confirmed_at IS NOT NULL`, `SELECT count(*) FROM identity.password WHERE user_id = '` + o.ann + `'`,
+		`SELECT count(*) FROM users WHERE id = '` + o.ann + `' AND mfa_confirmed_at IS NOT NULL AND disabled_at IS NULL`} {
+		if n := o.r.count(t, q); n != 1 {
+			t.Errorf("%d rows, want 1: %s", n, q)
+		}
+	}
+	if n := o.r.count(t, `SELECT count(*) FROM identity.recovery WHERE user_id = '`+o.ann+`'`); n != 10 {
+		t.Errorf("%d recovery codes, want 10", n)
+	}
+	o.r.sql(t, `UPDATE identity.mfa SET last_step = 0`)
+	if !o.r.judge(t, o.ann, o.r.code(t, secret, 0), "") {
+		t.Error("the factor does not verify after the enable")
+	}
+}
+
+// L-d: a factor reset is a credential change: the factor and the recovery codes are gone, nothing of before authenticates, the person is told, a
+// grant of before lives again only after a consent after the reset. The control is DELETE /mfa, the person's own removal, which keeps the keys.
 func TestFactorResetIsACredentialChange(t *testing.T) {
 	t.Parallel()
 	o := newOffboard(t)
@@ -184,19 +271,26 @@ func TestFactorResetIsACredentialChange(t *testing.T) {
 	if _, codes := o.r.confirmed(t, o.annTok); len(codes) != 10 {
 		t.Fatal("no recovery codes")
 	}
-	if c := o.act(t, o.bobTok, o.ann, "factor_reset"); c != 204 {
+	if c := o.act(t, o.bobTok, o.ann, "factor_reset"); c != 200 {
 		t.Fatalf("factor_reset: %d", c)
 	}
-	o.ended(t, h, false)
+	for name, tok := range h.bearers {
+		if o.works(t, tok) {
+			t.Errorf("%s still reads the notes", name)
+		}
+	}
 	if m := o.mailed(t, identity.PurposeFactorReset); m.To != "ann@example.com" {
 		t.Errorf("the notice went to %q", m.To)
 	}
-	for _, q := range []string{`SELECT count(*) FROM identity.mfa WHERE user_id = '` + o.ann + `'`, `SELECT count(*) FROM identity.recovery WHERE user_id = '` + o.ann + `'`,
-		`SELECT count(*) FROM users WHERE id = '` + o.ann + `' AND mfa_confirmed_at IS NOT NULL`} {
-		if n := o.r.count(t, q); n != 0 {
-			t.Errorf("%d rows of the factor left: %s", n, q)
+	eventually(t, "the factor of ann is left", func() bool {
+		for _, q := range []string{`SELECT count(*) FROM identity.mfa WHERE user_id = '` + o.ann + `'`, `SELECT count(*) FROM identity.recovery WHERE user_id = '` + o.ann + `'`,
+			`SELECT count(*) FROM users WHERE id = '` + o.ann + `' AND mfa_confirmed_at IS NOT NULL`, `SELECT count(*) FROM api_keys WHERE actor = '` + o.ann + `' AND deleted_at IS NULL`} {
+			if o.r.count(t, q) != 0 {
+				return false
+			}
 		}
-	}
+		return true
+	})
 	// the control: bob removes his own factor with a recovery code, and his key stays
 	_, bobCodes := o.r.confirmed(t, o.bobTok)
 	bobKey := s(o.r.mint(t, o.bobTok, `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201), "key")
@@ -206,14 +300,55 @@ func TestFactorResetIsACredentialChange(t *testing.T) {
 	}
 }
 
-// end_sessions ends every token of the person (the logins, and the tokens of the consents), and nothing else: the keys and the consents stay.
+// Go test 8 (Lean factor_after_reset_lives): a reset, then an enrolment and its confirm before the collection: the new factor and its codes verify,
+// the old codes and the old secret do not, and the collection keeps it (a dead row replaced, mfa_confirmed_at of the newer factor stays).
+func TestAFactorAfterTheResetWorksAndTheCollectionKeepsIt(t *testing.T) {
+	t.Parallel()
+	o := newOffboard(t)
+	secret, codes := o.r.confirmed(t, o.annTok)
+	thaw := o.freeze(t)
+	if c := o.act(t, o.bobTok, o.ann, "factor_reset"); c != 200 {
+		t.Fatalf("factor_reset: %d", c)
+	}
+	c, tk := o.r.login(t, "ann@example.com", annPassword) // the factor reads as none: the login is by the password alone
+	if c != 200 {
+		t.Fatalf("a login after the reset: %d %v", c, tk)
+	}
+	secret2, codes2 := o.r.confirmed(t, s(tk, "access_token"))
+	if o.r.judge(t, o.ann, o.r.code(t, secret, 1), "") || o.r.judge(t, o.ann, "", codes[0]) {
+		t.Error("the old secret or an old recovery code is accepted")
+	}
+	if !o.r.judge(t, o.ann, "", codes2[0]) {
+		t.Error("a new recovery code is refused")
+	}
+	thaw()
+	for range 2 { // the delivery, and again
+		if err := o.r.m.Collect(o.r.app.Context(context.Background()), o.ann, "factor_reset"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	o.r.sql(t, `UPDATE identity.mfa SET last_step = 0`)
+	if !o.r.judge(t, o.ann, o.r.code(t, secret2, 0), "") {
+		t.Error("the collection removed the factor made after the reset")
+	}
+	if n := o.r.count(t, `SELECT count(*) FROM users WHERE id = '`+o.ann+`' AND mfa_confirmed_at IS NOT NULL`); n != 1 {
+		t.Errorf("mfa_confirmed_at of the newer factor was cleared: %d", n)
+	}
+	if n := o.r.count(t, `SELECT count(*) FROM identity.recovery WHERE user_id = '`+o.ann+`' AND used_at IS NULL`); n != 9 {
+		t.Errorf("%d recovery codes left, want the 9 unspent of the new ones", n)
+	}
+}
+
+// Go tests 5 and 12: end_sessions ends every token of the person (the logins, and the tokens of the consents), and nothing else: the keys and the
+// consents stay, before and after the collection; the user is neither disabled nor stamped.
 func TestEndSessionsKeepsKeysAndGrants(t *testing.T) {
 	t.Parallel()
 	o := newOffboard(t)
 	h := o.hold(t)
-	if c := o.act(t, o.bobTok, o.ann, "end_sessions"); c != 204 {
+	if c := o.act(t, o.bobTok, o.ann, "end_sessions"); c != 200 {
 		t.Fatalf("end_sessions: %d", c)
 	}
+	o.collected(t)
 	for _, name := range []string{"login", "consent", "client token"} {
 		if o.works(t, h.bearers[name]) {
 			t.Errorf("the %s still reads the notes", name)
@@ -225,19 +360,87 @@ func TestEndSessionsKeepsKeysAndGrants(t *testing.T) {
 	if n := o.r.count(t, `SELECT count(*) FROM oauth_grants WHERE actor = '`+o.ann+`' AND revoked_at IS NULL AND deleted_at IS NULL`); n != 1 {
 		t.Errorf("%d consents live, want 1", n)
 	}
-	if n := o.r.count(t, `SELECT count(*) FROM users WHERE id = '`+o.ann+`' AND (disabled_at IS NOT NULL OR credentials_changed_at IS NOT NULL)`); n != 0 {
+	if n := o.r.count(t, `SELECT count(*) FROM users WHERE id = '`+o.ann+`' AND (disabled_at IS NOT NULL OR credentials_changed_at IS NOT NULL OR factors_reset_at IS NOT NULL)`); n != 0 {
 		t.Error("end_sessions disabled or stamped the user")
 	}
 }
 
-// The rows judge: a person they do not name, an agent's key and the closed default (no row at all) get 403 for every action and change nothing.
-func TestAUserActionIsJudgedByRows(t *testing.T) {
+// Go test 7: the module's collection is idempotent and reads the marks now: run again, or an old event delivered after a new login, it writes nothing
+// and the new session lives.
+func TestTheCollectionIsIdempotentAndKeepsALaterLogin(t *testing.T) {
 	t.Parallel()
 	o := newOffboard(t)
-	h := o.hold(t)
-	key := h.bearers["key"]
+	o.hold(t)
+	if c := o.act(t, o.bobTok, o.ann, "end_sessions"); c != 200 {
+		t.Fatalf("end_sessions: %d", c)
+	}
+	o.collected(t)
+	c, tk := o.r.login(t, "ann@example.com", annPassword)
+	if c != 200 {
+		t.Fatalf("a login after end_sessions: %d %v", c, tk)
+	}
+	fresh := s(tk, "access_token")
+	rows := func() int { return o.r.count(t, `SELECT count(*) FROM identity.token`) }
+	before := rows()
+	for range 2 {
+		if err := o.r.m.Collect(o.r.app.Context(context.Background()), o.ann, "end_sessions"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !o.works(t, fresh) || o.r.count(t, `SELECT count(*) FROM identity.token WHERE actor = '`+o.ann+`' AND revoked_at IS NULL`) == 0 {
+		t.Error("an old event ended the new session")
+	}
+	if after := rows(); after != before {
+		t.Errorf("a second collection changed the tokens: %d rows, was %d", after, before)
+	}
+}
+
+// Go tests 1 and 2 (M1): the rows judge the login's age and its methods. Under auth_age lte 300 a disable with an hour-old login is 403 and with a
+// fresh one 200; a row asking amr otp refuses factor_reset to a password-only login.
+func TestAUserActionIsJudgedByTheAgeAndTheMethodsOfTheLogin(t *testing.T) {
+	t.Parallel()
+	o := newOffboard(t)
+	o.rows(t, `{"key":"admin-offboards","when":{"all":[{"field":"$request.action","in":["end_sessions","disable","enable"]},{"field":"$request.kind","eq":"person"},`+
+		`{"field":"$actor.direct","eq":true},{"field":"$request.auth_age","lte":300},{"field":"$actor.id","eq":"`+o.bob+`"}]},"then":{"effect":"allow"}}`,
+		`{"key":"admin-resets-factors","when":{"all":[{"field":"$request.action","eq":"factor_reset"},{"field":"$request.amr","has":"otp"},{"field":"$actor.id","eq":"`+o.bob+`"}]},"then":{"effect":"allow"}}`)
+	o.r.sql(t, `UPDATE identity.token SET auth_time = now() - interval '1 hour' WHERE actor = $1 AND kind = 'access'`, o.bob)
+	if c := o.act(t, o.bobTok, o.ann, "disable"); c != 401 && c != 403 { // 401 is the step-up challenge of RFC 9470
+		t.Errorf("disable with a login an hour old: %d, want 401 or 403", c)
+	}
+	if c := o.act(t, o.bobTok, o.ann, "factor_reset"); c != 401 && c != 403 {
+		t.Errorf("factor_reset with a password-only login: %d, want 401 or 403", c)
+	}
+	if n := o.r.count(t, `SELECT count(*) FROM users WHERE disabled_at IS NOT NULL OR factors_reset_at IS NOT NULL`); n != 0 {
+		t.Errorf("%d users marked by a refused action", n)
+	}
+	_, tk := o.r.login(t, "bob@example.com", annPassword)
+	if c := o.act(t, s(tk, "access_token"), o.ann, "disable"); c != 200 {
+		t.Errorf("disable with a fresh login: %d, want 200", c)
+	}
+}
+
+// Go tests 3 and 4 (M2): an agent's key with users:disable and a row on kind agent does the action; without the row 403; a key without the scope
+// is 403 insufficient_scope; the person the rows do not name, and the closed default (no row at all), get 403 or 404 and change nothing.
+func TestAnAgentDoesTheActionByAKeyAndARowAndAScope(t *testing.T) {
+	t.Parallel()
+	o := newOffboard(t)
+	mint := func(scopes string) string {
+		return s(o.r.mint(t, o.bobTok, `{"name":"k","kind":"agent","scopes":[`+scopes+`],"audience":["`+resource+`"]}`, 201), "key")
+	}
+	agent, readOnly := mint(`"users:read","users:disable"`), mint(`"users:read"`)
+	if c := o.act(t, agent, o.ann, "disable"); c != 403 && c != 404 {
+		t.Errorf("an agent with the scope and no row on its kind: %d, want 403", c)
+	}
+	o.rows(t, `{"key":"agent-disables","when":{"all":[{"field":"$request.action","eq":"disable"},{"field":"$request.kind","eq":"agent"},{"field":"$actor.id","eq":"`+o.bob+`"}]},"then":{"effect":"allow"}}`)
+	if c, out := o.actBody(t, readOnly, o.ann, "disable", `{}`); c != 403 || out["code"] != "insufficient_scope" {
+		t.Errorf("a key without users:disable: %d %v, want 403 insufficient_scope", c, out)
+	}
+	if c := o.act(t, agent, o.ann, "disable"); c != 200 {
+		t.Errorf("an agent with the scope and a row on its kind: %d, want 200", c)
+	}
+	o.rows(t) // the rows take the administrator away: the closed default
 	for _, action := range []string{"end_sessions", "factor_reset", "disable", "enable"} {
-		for who, tok := range map[string]string{"a person the rows do not name": o.annTok, "a key": key} {
+		for who, tok := range map[string]string{"an agent the rows no longer name": agent, "bob under the closed default": o.bobTok} {
 			if c := o.act(t, tok, o.bob, action); c != 403 && c != 404 { // the engine hides a record its rows do not let the caller read
 				t.Errorf("%s makes %s: %d, want 403 or 404", who, action, c)
 			}
@@ -246,20 +449,87 @@ func TestAUserActionIsJudgedByRows(t *testing.T) {
 	if c := o.act(t, "", o.bob, "disable"); c != 401 {
 		t.Errorf("no token: %d, want 401", c)
 	}
-	setTable(t, o.r.srv.URL, "user", rowsTable("", ownUserRow, moduleWritesUser)) // the rows take the administrator away: the closed default
-	if c := o.act(t, o.bobTok, o.ann, "disable"); c != 403 && c != 404 {
-		t.Errorf("an app with no row for the four actions: %d, want 403 or 404", c)
-	}
-	if n := o.r.count(t, `SELECT count(*) FROM users WHERE disabled_at IS NOT NULL OR credentials_changed_at IS NOT NULL`); n != 0 {
-		t.Errorf("%d users changed by refused actions", n)
-	}
-	if !o.works(t, h.bearers["login"]) {
-		t.Error("a refused action ended ann's login")
+	if n := o.r.count(t, `SELECT count(*) FROM users WHERE id = '`+o.bob+`' AND (disabled_at IS NOT NULL OR sessions_valid_after IS NOT NULL OR factors_reset_at IS NOT NULL)`); n != 0 {
+		t.Error("a refused action marked bob")
 	}
 }
 
-// An administrator's unknown id is a 404, a malformed one too; the generic route of core is closed to the four actions whatever the rows say.
-func TestOnlyTheRouteDoesTheActions(t *testing.T) {
+// Go test 10: a mark in the body is overwritten by the instant of the commit (past, null, future), an older instant does not lower a mark, and a PATCH
+// of a mark is 400 immutable.
+func TestTheMarksAreTheCommitsAndOnlyRise(t *testing.T) {
+	t.Parallel()
+	o := newOffboard(t)
+	since := func(col string) float64 { // seconds from the mark to now(): a mark of this request is a few seconds old
+		var d float64
+		if err := o.r.pool.QueryRow(context.Background(), `SELECT extract(epoch FROM now() - `+col+`) FROM users WHERE id = $1`, o.ann).Scan(&d); err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	for _, body := range []string{`{"sessions_valid_after":"2000-01-01T00:00:00Z","disabled_at":"2000-01-01T00:00:00Z"}`, `{"sessions_valid_after":null,"disabled_at":null}`} {
+		if c, out := o.actBody(t, o.bobTok, o.ann, "disable", body); c != 200 {
+			t.Fatalf("disable %s: %d %v", body, c, out)
+		}
+		if d := since("sessions_valid_after"); d < -60 || d > 60 { // the database's clock may differ from the app's by a few milliseconds
+			t.Errorf("a body mark %s was kept: the mark is %v s old", body, d)
+		}
+		if d := since("disabled_at"); d < -60 || d > 60 {
+			t.Errorf("a body mark %s was kept: disabled_at is %v s old", body, d)
+		}
+		if c := o.act(t, o.bobTok, o.ann, "enable"); c != 200 {
+			t.Fatalf("enable: %d", c)
+		}
+	}
+	o.r.sql(t, `UPDATE users SET sessions_valid_after = now() + interval '1 hour' WHERE id = $1`, o.ann)
+	if c, out := o.actBody(t, o.bobTok, o.ann, "end_sessions", `{"sessions_valid_after":"2000-01-01T00:00:00Z"}`); c != 200 {
+		t.Fatalf("end_sessions: %d %v", c, out)
+	}
+	if d := since("sessions_valid_after"); d > -3500 {
+		t.Errorf("an older instant lowered the mark: %v s", d)
+	}
+	o.rows(t, allowAllRow)
+	_, _, h := o.r.do(t, "GET", "/users/"+o.ann, o.bobTok, "")
+	if c, out, _ := o.r.do(t, "PATCH", "/users/"+o.ann, o.bobTok, `{"factors_reset_at":"2000-01-01T00:00:00Z"}`, "If-Match", h.Get("ETag")); c != 400 {
+		t.Errorf("a PATCH of a mark: %d %v, want 400", c, out)
+	}
+}
+
+// Go test 11 (one clock, D238): a login right after end_sessions works, every time. The marks and the rows of a login are on the instant of the request
+// (z0.At): with one on the database's now() and the other on the app's, a clock apart by a few milliseconds puts the new login under the mark.
+func TestALoginRightAfterEndSessionsWorks(t *testing.T) {
+	t.Parallel()
+	o := newOffboard(t)
+	for i := range 10 {
+		if c := o.act(t, o.bobTok, o.ann, "end_sessions"); c != 200 {
+			t.Fatalf("end_sessions %d: %d", i, c)
+		}
+		if c, tk := o.r.login(t, "ann@example.com", annPassword); c != 200 {
+			t.Fatalf("the login right after end_sessions %d: %d %v", i, c, tk)
+		}
+	}
+}
+
+// Go test 12: the event of the action carries the administrator; the module's own writes after it (the factor action of the collection) carry no actor.
+func TestTheEventsCarryTheAdministrator(t *testing.T) {
+	t.Parallel()
+	o := newOffboard(t)
+	o.r.confirmed(t, o.annTok)
+	if c := o.act(t, o.bobTok, o.ann, "factor_reset"); c != 200 {
+		t.Fatalf("factor_reset: %d", c)
+	}
+	if n := o.r.count(t, `SELECT count(*) FROM z0_outbox WHERE resource = 'user' AND record_id = '`+o.ann+`' AND action = 'factor_reset' AND actor = '`+o.bob+`'`); n == 0 {
+		t.Error("the event of factor_reset does not carry the administrator")
+	}
+	eventually(t, "the module clears mfa_confirmed_at of the user", func() bool {
+		return o.r.count(t, `SELECT count(*) FROM users WHERE id = '`+o.ann+`' AND mfa_confirmed_at IS NULL`) == 1
+	})
+	if n := o.r.count(t, `SELECT count(*) FROM users WHERE id = '`+o.ann+`' AND updated_by = '`+o.bob+`'`); n != 0 {
+		t.Error("the write of the collection carries the administrator")
+	}
+}
+
+// An administrator's unknown id is a 404, a malformed one too; the actions of core are judged by the rows alone.
+func TestAnUnknownUserIsA404(t *testing.T) {
 	t.Parallel()
 	o := newOffboard(t)
 	if c := o.act(t, o.bobTok, "00000000-0000-4000-8000-0000000000ff", "disable"); c != 404 {
@@ -267,15 +537,5 @@ func TestOnlyTheRouteDoesTheActions(t *testing.T) {
 	}
 	if c := o.act(t, o.bobTok, "not-an-id", "disable"); c != 404 {
 		t.Errorf("a malformed id: %d, want 404", c)
-	}
-	setTable(t, o.r.srv.URL, "user", rowsTable("", allowAllRow))
-	for _, action := range []string{"disable", "enable", "end_sessions", "factor_reset"} {
-		_, _, h := o.r.do(t, "GET", "/users/"+o.ann, o.bobTok, "")
-		if c, out, _ := o.r.do(t, "POST", "/users/"+o.ann+"/"+action, o.bobTok, `{}`, "If-Match", h.Get("ETag")); c != 403 {
-			t.Errorf("POST /users/{id}/%s of core under rows that allow everything: %d %v, want 403", action, c, out)
-		}
-	}
-	if n := o.r.count(t, `SELECT count(*) FROM users WHERE disabled_at IS NOT NULL`); n != 0 {
-		t.Errorf("%d users disabled through core", n)
 	}
 }
