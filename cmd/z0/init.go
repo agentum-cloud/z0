@@ -61,8 +61,11 @@ func (r refusal) Error() string { return string(r) }
 // the app's first decision tables are put in force by `<app> init --owner ID`. It writes nothing when dir has no go.mod or
 // already holds main.go or z0.
 func initApp(dir string, stdout io.Writer) error {
-	mod, err := modulePath(filepath.Join(dir, "go.mod"))
-	if err != nil {
+	mod, err := generate.ModulePath(filepath.Join(dir, "go.mod"))
+	var none generate.NoModule
+	if errors.As(err, &none) {
+		return refusal(none)
+	} else if err != nil {
 		return err
 	}
 	for _, name := range []string{"main.go", "z0"} {
@@ -95,22 +98,4 @@ func initApp(dir string, stdout io.Writer) error {
 	say(stdout, "z0 init: no policy document is written: `go run . init --owner ID` puts the first decision tables in force; every other resource is closed until a table names it (docs/policy.md)")
 	say(stdout, "z0 init: a trial with no sign-in is not available until a later release")
 	return nil
-}
-
-// modulePath returns the module path of a go.mod file.
-func modulePath(file string) (string, error) {
-	b, err := os.ReadFile(file) // #nosec G304 -- the go.mod of the project the operator runs z0 in
-	if errors.Is(err, os.ErrNotExist) {
-		return "", refusal("no go.mod in the directory: run go mod init first")
-	}
-	if err != nil {
-		return "", err
-	}
-	for _, line := range strings.Split(string(b), "\n") {
-		line, _, _ = strings.Cut(line, "//") // go.mod allows a comment after the module line
-		if f := strings.Fields(line); len(f) == 2 && f[0] == "module" {
-			return strings.Trim(f[1], `"`), nil
-		}
-	}
-	return "", refusal("go.mod has no module line: run go mod init first")
 }

@@ -655,6 +655,11 @@ Install it once with `go get -tool github.com/agentum-cloud/z0/cmd/z0`; `z0 init
 A new resource is a new file, then `go generate ./...`. Forgetting `go generate` is silent: `serve` starts without the new
 resource. In CI, `go tool z0 generate -check [dir]` writes nothing and exits 1 when the file is out of date.
 
+`go tool z0 generate z0/app/...` lists the exported schema types of every module package under `z0/app`, qualified by package, in
+`app.All`, and `app.Seed`: one `z0.WithSeed` per `<module>/seed/*.json` file, in path order, each under a comment that names its file.
+Run it as `z0.Run(app.All, app.Seed...)`. A resource or a name seeded twice stops the start, and the error's "WithSeed i, entry k"
+is the i-th comment of `Seed`. Two module packages of one name are refused; plugins stay outside `app.All` (`z0.Run(app.All, x.Plugin())`).
+
 ## 5. Migrations and the check at start
 
 z0 never runs DDL. `ddl` prints it; `migrate diff NAME` writes `<timestamp>_NAME.sql` and `atlas.sum` into the directory, in

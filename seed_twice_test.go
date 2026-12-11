@@ -52,6 +52,18 @@ func TestSeedTwiceConcatenated(t *testing.T) {
 	}
 }
 
+// What `z0 generate dir/...` writes is a []Option of one WithSeed per module seed file: two module files that seed one resource stop the
+// start, and the error names both entries ("WithSeed i, entry k", the i-th comment of the generated Seed).
+func TestSeedOfTwoModulesSameResource(t *testing.T) {
+	t.Parallel()
+	again := []byte(strings.Replace(string(lobbySeed(anyoneCreates)), `"lobbies"`, `"lobbies-b"`, 1))
+	seed := []Option{WithSeed(lobbySeed(anyoneCreates)), WithSeed(again)}
+	_, err := pgNew(t, seedSchemas, seed...)
+	if err == nil || !strings.Contains(err.Error(), "WithSeed 1, entry 1") || !strings.Contains(err.Error(), "WithSeed 2, entry 1") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 // One resource seeded twice, or one name given twice, is a setup error (exit 2) of every command that reads the seed, and the message names
 // both entries.
 func TestSeedSameResourceTwice(t *testing.T) {
