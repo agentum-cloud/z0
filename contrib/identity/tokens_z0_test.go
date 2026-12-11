@@ -27,6 +27,7 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
+	"github.com/agentum-cloud/z0/contrib/mail"
 )
 
 // Note is a resource whose rows (noteRows) decide on Principal.Scopes as they are: z0 carries the scopes, the rows check them.
@@ -87,31 +88,31 @@ type tokRig struct {
 
 func newTokRig(t *testing.T, opts ...identity.Option) *tokRig { return newMailRig(t, nil, opts...) }
 
-// newMailRig is newTokRig with a Sender.
-func newMailRig(t *testing.T, send identity.Sender, opts ...identity.Option) *tokRig {
+// newMailRig is newTokRig with the mail plugin, its Transport the send given.
+func newMailRig(t *testing.T, send mail.Transport, opts ...identity.Option) *tokRig {
 	return newCfgRig(t, nil, send, opts...)
 }
 
 // newCfgRig is newMailRig with a change of the Config.
-func newCfgRig(t *testing.T, edit func(*identity.Config), send identity.Sender, opts ...identity.Option) *tokRig {
+func newCfgRig(t *testing.T, edit func(*identity.Config), send mail.Transport, opts ...identity.Option) *tokRig {
 	return newAppRig(t, edit, send, nil, opts...)
 }
 
 // newAppRig is newCfgRig with options of the app too (a WithRules source of a test); nil gets the rows of ownRules.
-func newAppRig(t *testing.T, edit func(*identity.Config), send identity.Sender, appOpts []z0.Option, opts ...identity.Option) *tokRig {
+func newAppRig(t *testing.T, edit func(*identity.Config), send mail.Transport, appOpts []z0.Option, opts ...identity.Option) *tokRig {
 	t.Helper()
 	return newTracedRig(t, nil, edit, send, appOpts, opts...)
 }
 
 // newTracedRig is newAppRig on a pool whose statements tr sees (nil: none).
-func newTracedRig(t *testing.T, tr pgx.QueryTracer, edit func(*identity.Config), send identity.Sender, appOpts []z0.Option, opts ...identity.Option) *tokRig {
+func newTracedRig(t *testing.T, tr pgx.QueryTracer, edit func(*identity.Config), send mail.Transport, appOpts []z0.Option, opts ...identity.Option) *tokRig {
 	t.Helper()
 	pool := identity.NewDB(t, tr)
 	if _, err := pool.Exec(context.Background(), `CREATE TABLE notes (id uuid PRIMARY KEY, version bigint NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL,
 		created_by text, created_kind text, created_via text, updated_by text, deleted_at timestamptz, deleted_by text, name text NOT NULL)`); err != nil {
 		t.Fatal(err)
 	}
-	cfg := identity.Config{Prefix: "/auth", Resource: resource, SignupOpen: true, Sender: send}
+	cfg := identity.Config{Prefix: "/auth", Resource: resource, SignupOpen: true}
 	if edit != nil {
 		edit(&cfg)
 	}
@@ -137,6 +138,7 @@ func newTracedRig(t *testing.T, tr pgx.QueryTracer, edit func(*identity.Config),
 	if appOpts == nil {
 		appOpts = seedFor(m, noteTable)
 	}
+	appOpts = append(appOpts, mailOptions(send)...)
 	app, err := z0.New(append(m.Resources(), Note{}), append(append([]z0.Option{m.Plugin()}, z0.WithPool(pool), z0.WithAuth(resource, withOwner(verify), m.Issuer())), appOpts...)...)
 	if err != nil {
 		t.Fatal(err)

@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/base32"
 	"errors"
+	"github.com/agentum-cloud/z0/contrib/mail"
 	"log/slog"
 	"slices"
 	"strings"
@@ -91,7 +92,7 @@ func (r *tokRig) confirmed(t *testing.T, token string) ([]byte, []string) {
 
 func (r *tokRig) judge(t *testing.T, userID, code, recovery string) bool {
 	t.Helper()
-	ok, err := r.m.Judge(context.Background(), userID, code, recovery)
+	ok, err := r.m.Judge(r.app.Context(context.Background()), userID, code, recovery)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -326,7 +327,7 @@ func TestMFAChangesAreTold(t *testing.T) {
 func TestMFANoticeFailureKeepsTheChange(t *testing.T) {
 	t.Parallel()
 	mails := make(inbox, 10)
-	r := newMailRig(t, func(ctx context.Context, m identity.Message) error { _ = mails.send(ctx, m); return errors.New("down") }, newKEK())
+	r := newMailRig(t, func(ctx context.Context, m mail.Message) error { _ = mails.send(ctx, m); return errors.New("down") }, newKEK())
 	_, tk := r.user(t, "ann@example.com")
 	tok := s(tk, "access_token")
 	_, codes := r.confirmed(t, tok)

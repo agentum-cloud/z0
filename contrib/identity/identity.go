@@ -82,8 +82,7 @@ type Module struct {
 	opened    sync.Map                                       // kid -> *jose.Private: the private keys opened with the key encryption key
 	live      atomic.Bool
 	allowed   func(context.Context, z0.Request, z0.Principal) error // z0.Allowed: the question of an issue to the table of session; a unit test with no app sets a double
-	bg        context.Context                                       // ends at Close: the context of a Sender call
-	slots     chan struct{}                                         // the Sender calls in flight
+	enqueue   func(context.Context, Message)                        // a unit test's double of the mail plugin (the app has none); nil in an app
 	self      z0.Handler                                            // the handle of z0.WithPlugin: the module's writes as itself (z0.AsHandler(m.self)); plug registers it
 	plug      z0.Option
 	leftKeys  time.Duration // how long the deletes of the keys a reset left (more than one Do ends) may run after its commit
@@ -183,7 +182,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 			return nil, errors.New("identity: the trigger identity.client_deleted still ends the grants of a deleted client in SQL, which no row of the application judges: apply " + clientDeletedMigration + " of identity.Migrations() (the delete of a client then ends them through the engine)")
 		}
 	}
-	m := &Module{pool: pool, cfg: cfg, opt: opt, life: newLifetimes(opt), keys: newKeySettings(opt), thrSet: newThrottleSettings(), acct: newAccountSettings(cfg, opt), prov: newProviderSettings(), reg: newRegistrationSettings(), fetch: newFetcher(), cimdSlots: make(chan struct{}, 8), consent: allowedConsent{}, allowed: z0.Allowed, hash: newHasher(), slots: make(chan struct{}, mailSlots), leftKeys: 30 * time.Second}
+	m := &Module{pool: pool, cfg: cfg, opt: opt, life: newLifetimes(opt), keys: newKeySettings(opt), thrSet: newThrottleSettings(), acct: newAccountSettings(cfg, opt), prov: newProviderSettings(), reg: newRegistrationSettings(), fetch: newFetcher(), cimdSlots: make(chan struct{}, 8), consent: allowedConsent{}, allowed: z0.Allowed, hash: newHasher(), leftKeys: 30 * time.Second}
 	m.thr = &throttle{m: m}
 	m.self, m.plug = z0.WithPlugin(m.plugin())
 	dummy, err := m.hash.make(ctx, "dummy password never matched")
@@ -199,14 +198,13 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 		}
 	}
 	pctx, stop := context.WithCancel(context.Background())
-	m.bg = pctx
 	m.stop, m.done = stop, make(chan struct{})
 	go func() { defer close(m.done); m.thr.prune(pctx, time.Minute) }()
 	m.live.Store(true)
 	return m, nil
 }
 
-// Close stops the pruning goroutine and cancels the context of the Sender calls still running (it does not wait for them). It leaves the
+// Close stops the pruning goroutine and ends the throttle. It leaves the
 // pool open.
 func (m *Module) Close() {
 	if m.live.Swap(false) {

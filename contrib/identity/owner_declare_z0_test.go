@@ -47,7 +47,7 @@ func (d *deployRig) options() []z0.Option {
 	default:
 		seed = seedOf(d.user, keyTable, noteTable)
 	}
-	return append(seed, d.extra...)
+	return append(append(seed, d.extra...), mailOptions(d.mails.send)...) // every instance of the deploy lists the mail plugin
 }
 
 // ownersOr is owners, or ownerID when it is empty.
@@ -64,7 +64,7 @@ func newDeploy(t *testing.T, owners string, opts ...z0.Option) *deployRig {
 	t.Helper()
 	t.Setenv("Z0_OWNER", ownersOr(owners)) //testhygiene:ok the owners come from Z0_OWNER alone, by design (the deploy declares them, no option)
 	d := &deployRig{mails: make(inbox, 20), extra: opts}
-	d.tokRig = newAppRig(t, nil, d.mails.send, d.options())
+	d.tokRig = newAppRig(t, nil, nil, d.options())
 	return d
 }
 

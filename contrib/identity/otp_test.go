@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"regexp"
@@ -88,17 +87,15 @@ var codeRe = regexp.MustCompile(`^[0-9]{8}$`)
 // the commit (the row is there when it is called), the answer holds the challenge and not the code, the logs hold neither.
 func TestSignupSendsTheMail(t *testing.T) {
 	out := logs(t)
-	b := newBox()
-	var m *Module
+	m, b := mailedModule(t, nil)
 	var seen int
-	m = newModule(t, newDB(t, nil), func(c *Config) {
-		c.Sender = func(ctx context.Context, msg Message) error {
-			if msg.Purpose == PurposeVerify { // after the commit: the row is visible from another connection
-				_ = m.pool.QueryRow(ctx, `SELECT count(*) FROM identity.otp WHERE user_id IS NOT NULL`).Scan(&seen)
-			}
-			return b.send(ctx, msg)
+	send := m.enqueue
+	m.enqueue = func(ctx context.Context, msg Message) {
+		if msg.Purpose == PurposeVerify { // after the commit: the row is visible from another connection
+			_ = m.pool.QueryRow(ctx, `SELECT count(*) FROM identity.otp WHERE user_id IS NOT NULL`).Scan(&seen)
 		}
-	})
+		send(ctx, msg)
+	}
 	signed(t, m, "Taken@Example.com", goodPassword, true)
 	c, body, _ := post(m, "/auth/signup", "192.0.2.1:1", cr("New@Example.com", goodPassword), "Accept-Language", "vi-VN")
 	if c != 202 {
@@ -145,9 +142,6 @@ func TestOTPDoesNotTellWhoIsKnown(t *testing.T) {
 	// Not parallel (as every test that records the statements): under load the outbox runner's claim falls into the recording.
 	rec := &recorder{}
 	m, b := mailedOn(t, newDB(t, rec), nil)
-	if w := b.next(t); w.To != "warm-up@example.net" { // the sign-up newModule runs for a recorder's pool
-		t.Fatalf("the warm-up mail: %+v", w)
-	}
 	signed(t, m, "known@example.com", goodPassword, false)
 	signed(t, m, "verified@example.com", goodPassword, true)
 	post(m, "/auth/otp", "192.0.2.77:1", otpBodyOf("warm@example.com", "reset")) // the first request pays for the caches
@@ -252,57 +246,6 @@ func TestOTPSendThrottle(t *testing.T) {
 	}
 }
 
-// A Sender that blocks, fails or panics changes nothing in the answer; a Sender that is nil sends nothing; past the slots the mail is
-// dropped and the answer stays 202; the logs hold no code and no address.
-func TestSenderCannotChangeTheAnswer(t *testing.T) {
-	out := logs(t)
-	release := make(chan struct{})
-	var mode sync.Map
-	m := newModule(t, newDB(t, nil), func(c *Config) {
-		c.Sender = func(ctx context.Context, msg Message) error {
-			switch v, _ := mode.Load("mode"); v {
-			case "block":
-				<-release
-			case "fail":
-				return errors.New("smtp down")
-			case "panic":
-				panic("boom")
-			}
-			return nil
-		}
-	})
-	t.Cleanup(func() { close(release) })
-	signed(t, m, "known@example.com", goodPassword, false)
-	var bodies []string
-	for i, md := range []string{"ok", "fail", "panic", "block"} {
-		mode.Store("mode", md)
-		start := time.Now()
-		c, body, _ := post(m, "/auth/otp", fmt.Sprintf("192.0.2.%d:1", i+1), otpBodyOf("known@example.com", "reset"))
-		if c != 202 || time.Since(start) > 2*time.Second {
-			t.Errorf("%s: %d in %v", md, c, time.Since(start))
-		}
-		bodies = append(bodies, shape(body))
-	}
-	if bodies[0] != bodies[1] || bodies[1] != bodies[2] || bodies[2] != bodies[3] {
-		t.Errorf("answers differ: %v", bodies)
-	}
-	// 70 mails with the Sender blocked: the slots are 64, the rest is dropped, every answer is 202
-	for i := 0; i < 70; i++ {
-		email := fmt.Sprintf("u%d@example.com", i)
-		signed(t, m, email, goodPassword, false)
-		if c, body, _ := post(m, "/auth/otp", fmt.Sprintf("10.1.%d.1:1", i), otpBodyOf(email, "reset")); c != 202 {
-			t.Fatalf("%d %s", c, body)
-		}
-	}
-	time.Sleep(100 * time.Millisecond)
-	if !strings.Contains(out.String(), "too slow") {
-		t.Error("a dropped message must be logged")
-	}
-	if strings.Contains(out.String(), "known@example.com") || regexp.MustCompile(`\b[0-9]{8}\b`).MatchString(out.String()) {
-		t.Errorf("the logs hold an address or a code (a Sender's own error text is its business, not ours): %s", out.String())
-	}
-}
-
 // A stopped pool answers 503 and sends nothing: a challenge that was not committed is never mailed.
 func TestOTPStoppedPool(t *testing.T) {
 	t.Parallel()
@@ -320,7 +263,7 @@ func TestOTPStoppedPool(t *testing.T) {
 	b.none(t, "a stopped pool")
 }
 
-// A Sender that is nil: the challenge is made, nothing is sent, nothing panics.
+// No mail plugin in the app (no setting mail.send.enabled in the ctx): the challenge is made, nothing is sent, nothing panics.
 func TestNoSender(t *testing.T) {
 	t.Parallel()
 	m := newModule(t, newDB(t, nil), nil)

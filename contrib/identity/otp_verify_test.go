@@ -47,15 +47,12 @@ func mailedModule(t *testing.T, edit func(*Config)) (*Module, *box) {
 	return mailedOn(t, newDB(t, nil), edit)
 }
 
-// mailedOn is newModule on pool whose mail goes to a box: the ONE place a test wires one (18.63 turns it to the mail plugin's Transport).
+// mailedOn is newModule on pool whose mail goes to a box: the ONE place an internal test wires one, as the double of the mail plugin (the
+// real path, the plugin's resource and Transport, is tested by the app rigs of the *_z0_test.go files).
 func mailedOn(t *testing.T, pool *pgxpool.Pool, edit func(*Config)) (*Module, *box) {
 	b := newBox()
-	m := newModule(t, pool, func(c *Config) {
-		c.Sender = b.send
-		if edit != nil {
-			edit(c)
-		}
-	})
+	m := newModule(t, pool, edit)
+	m.enqueue = func(ctx context.Context, msg Message) { _ = b.send(ctx, msg) }
 	return m, b
 }
 

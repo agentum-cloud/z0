@@ -18,6 +18,7 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
+	"github.com/agentum-cloud/z0/contrib/mail"
 )
 
 // When someone leaves (docs/identity.md): an admin ends the person's keys and consents with the DELETE that exists, judged by the rows of
@@ -49,7 +50,7 @@ func newLeaving(t *testing.T) *leaving {
 func newLeavingOn(t *testing.T, opts []z0.Option) *leaving { return newLeavingMail(t, nil, opts) }
 
 // newLeavingMail is newLeavingOn with a Sender.
-func newLeavingMail(t *testing.T, send identity.Sender, opts []z0.Option) *leaving {
+func newLeavingMail(t *testing.T, send mail.Transport, opts []z0.Option) *leaving {
 	t.Helper()
 	kek := make([]byte, 32)
 	_, _ = rand.Read(kek)

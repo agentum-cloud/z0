@@ -451,3 +451,25 @@ CREATE TABLE "z0_outbox" (
 
 CREATE INDEX "z0_outbox_due_idx" ON "z0_outbox" ("handler", "due_at", "id") WHERE (status = ANY (ARRAY['pending'::text, 'claimed'::text]));
 
+
+CREATE TABLE "mails" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "purpose" text NOT NULL,
+  "ref" text NULL,
+  "to" text NOT NULL,
+  "locale" text NULL,
+  "expires_in" bigint NULL,
+  "code" text NULL,
+  "state" text NOT NULL,
+  "attempts" bigint NULL,
+  PRIMARY KEY ("id")
+);
