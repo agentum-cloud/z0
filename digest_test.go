@@ -6,6 +6,7 @@ package z0
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"reflect"
 	"regexp"
@@ -60,7 +61,7 @@ func decode(t *testing.T, body string) map[string]any {
 	return m
 }
 
-// Go-must: the value is answered once to a chain of persons, the column holds its SHA-256, and no read holds the value or the digest.
+// Go-must: the value is answered once to a person with no Via, the column holds its SHA-256, and no read holds the value or the digest.
 func TestADigestCreateAnswersTheValueOnce(t *testing.T) {
 	t.Parallel()
 	digestApp(t, func(t *testing.T, u string, store model.Store) {
@@ -97,18 +98,40 @@ func TestADigestCreateAnswersTheValueOnce(t *testing.T) {
 func TestTheValueIsAnsweredNoStore(t *testing.T) {
 	t.Parallel()
 	digestApp(t, func(t *testing.T, u string, _ model.Store) {
-		req, _ := http.NewRequest("POST", u+"/keys", strings.NewReader(`{"name":"a"}`))
-		req.Header.Set("Content-Type", "application/json")
-		for i := 0; i < len(person); i += 2 {
-			req.Header.Set(person[i], person[i+1])
-		}
-		r, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_ = r.Body.Close()
-		if cc := r.Header.Get("Cache-Control"); cc != "no-store" {
-			t.Errorf("Cache-Control %q, want no-store", cc)
+		id, etag := pendingKey(t, u)
+		for _, c := range []struct{ name, path, body, accept string }{
+			{"create", "/keys", `{"name":"a"}`, ""},
+			{"hypermedia create", "/keys", `{"name":"b"}`, "application/vnd.z0+json"},
+			{"activate", "/keys/" + id + "/activate", "", ""},
+		} {
+			req, _ := http.NewRequest("POST", u+c.path, strings.NewReader(c.body))
+			if c.body != "" {
+				req.Header.Set("Content-Type", "application/json")
+			}
+			if c.accept != "" {
+				req.Header.Set("Accept", c.accept)
+			}
+			if c.name == "activate" {
+				req.Header.Set("If-Match", etag)
+			}
+			for i := 0; i < len(person); i += 2 {
+				req.Header.Set(person[i], person[i+1])
+			}
+			r, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, _ := io.ReadAll(r.Body)
+			_ = r.Body.Close()
+			if !strings.Contains(string(b), `"token"`) {
+				t.Errorf("%s: %d %s holds no value", c.name, r.StatusCode, b)
+			}
+			if cc := r.Header.Get("Cache-Control"); cc != "no-store" {
+				t.Errorf("%s: Cache-Control %q, want no-store", c.name, cc)
+			}
+			if p := r.Header.Get("Pragma"); p != "no-cache" {
+				t.Errorf("%s: Pragma %q, want no-cache (D219)", c.name, p)
+			}
 		}
 	})
 }
@@ -187,9 +210,9 @@ func TestAReplayOfADigestCreateNeverHoldsTheValue(t *testing.T) {
 	})
 }
 
-// Go-must: the value is answered to a chain of persons only; every other chain gets a pending record (no value, no digest, no hint);
-// no principal is refused and makes no record.
-func TestOnlyAChainOfPersonsIsShownTheValue(t *testing.T) {
+// Go-must: the value is answered to a person with no Via only (model.Actor.Persons); every other chain, a person via a person included, gets
+// a pending record (no value, no digest, no hint); no principal is refused and makes no record.
+func TestOnlyAPrincipalWithNoViaIsShownTheValue(t *testing.T) {
 	t.Parallel()
 	digestApp(t, func(t *testing.T, u string, store model.Store) {
 		for name, who := range map[string][]string{
@@ -199,6 +222,7 @@ func TestOnlyAChainOfPersonsIsShownTheValue(t *testing.T) {
 			"person via an agent":   asHeader("person", "ann", "bot"),
 			"person via a service":  asHeader("person", "ann", "job"),
 			"person via an unknown": asHeader("person", "ann", "who"),
+			"person via a person":   asHeader("person", "ann", "bob"),
 			"a stray word":          asHeader("admin", "ann", ""),
 		} {
 			c, body := send(t, "POST", u+"/keys", `{"name":"`+name+`"}`, "", who...)
@@ -221,7 +245,8 @@ func TestOnlyAChainOfPersonsIsShownTheValue(t *testing.T) {
 	})
 }
 
-// Go-must: a create by persons with no holder (/batch, a Writer) is refused 400 generated and makes no row.
+// Go-must: a create by a person with no Via and no holder (/batch, a Writer) is refused 400 generated and makes no row; a person via a person
+// in /batch gets a pending row, never a value (L1).
 func TestADigestCreateWithoutTheRouteIsRefused(t *testing.T) {
 	t.Parallel()
 	digestApp(t, func(t *testing.T, u string, store model.Store) {
@@ -234,6 +259,13 @@ func TestADigestCreateWithoutTheRouteIsRefused(t *testing.T) {
 		}
 		if n := len(storedRows(t, store, "key")); n != 0 {
 			t.Errorf("batch made %d rows", n)
+		}
+		c, body = send(t, "POST", u+"/batch", `{"operations":[{"op":"create","resource":"keys","body":{"name":"a"}}]}`, "", asHeader("person", "ann", "bob")...)
+		if c != 200 && c != 201 || strings.Contains(body, `"token"`) || strings.Contains(body, `"hint"`) {
+			t.Errorf("batch of a person via a person: %d %s, want a pending row with no value", c, body)
+		}
+		if rows := storedRows(t, store, "key"); len(rows) != 1 || rows[0]["token"] != nil {
+			t.Errorf("batch of a person via a person stored %v, want one pending row with no digest", rows)
 		}
 	})
 }
@@ -255,7 +287,8 @@ func TestAPendingKeyIsActivatedOnceByAPerson(t *testing.T) {
 		id, etag := pendingKey(t, u)
 		for name, who := range map[string][]string{
 			"agent": asHeader("agent", "bot", ""), "person via an agent": asHeader("person", "ann", "bot"),
-			"service": asHeader("service", "job", ""), "no principal": nil,
+			"person via a person": asHeader("person", "ann", "bob"),
+			"service":             asHeader("service", "job", ""), "no principal": nil,
 		} {
 			c, body := send(t, "POST", u+"/keys/"+id+"/activate", "", "", append(who, "If-Match", etag)...)
 			if c != 403 && c != 401 || strings.Contains(body, `"token"`) {
@@ -669,7 +702,7 @@ func (DigestNester) Hook() Hook {
 	}
 }
 
-// Go-must: a create nested in another write (a hook's Writer) has no holder: a chain of persons is refused 400 generated, the outer answer
+// Go-must: a create nested in another write (a hook's Writer) has no holder: a person with no Via is refused 400 generated, the outer answer
 // holds no value of the inner, and no key is made.
 func TestANestedDigestCreateIsRefused(t *testing.T) {
 	t.Parallel()

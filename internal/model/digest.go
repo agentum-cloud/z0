@@ -17,8 +17,8 @@ import (
 )
 
 // A Digest field (z0.String(name).Digest(prefix)) holds only the digest of a value that z0 generates: lowercase hex SHA-256 of the whole
-// value, prefix and body (64 characters). The value is shown once, in the answer of the operation that generates it (a create by a chain of
-// persons, or the activate of a pending record), through a Holder that the REST row of that operation puts in the context.
+// value, prefix and body (64 characters). The value is shown once, in the answer of the operation that generates it (a create by a person with
+// no Via, or the activate of a pending record), through a Holder that the REST row of that operation (or a Do's write) puts in the context.
 
 const (
 	// DigestLen is the length of the stored digest: hex of 32 bytes.
@@ -81,11 +81,12 @@ func InWindow(rec Record, at time.Time) bool {
 	return at.Before(born.Add(DigestTTL))
 }
 
-// Persons says the principal that acts is known, of kind person, and no agent or other principal acts for it: the one rule of who is shown
-// a value. Via holds the ids of the principals behind the write, whose kinds core does not know, so a request with a Via is not all persons
-// (a positive check, never "has no agent").
+// Persons says the principal that acts is known, of kind person, and no other principal acts for it (no Via) and no module code (no
+// Handler): the one rule of who is shown a value. Via holds the ids of the principals behind the write, whose kinds core does not know, so a
+// person via anyone, a person included, is not shown (a positive check, never "has no agent"); a handler acting for a person is a service
+// via a person in SecretDigest, not the person.
 func (a Actor) Persons() bool {
-	return !a.Anonymous && a.ID != "" && a.Kind == KindPerson && a.Via == ""
+	return !a.Anonymous && a.ID != "" && a.Kind == KindPerson && a.Via == "" && a.Handler == ""
 }
 
 // NoPrincipal says nobody acts: no id, no kind (a request that is not signed in).
