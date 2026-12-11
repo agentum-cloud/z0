@@ -4,11 +4,12 @@ A module of its own (`github.com/agentum-cloud/z0/contrib/settings`): z0 core de
 stores the overrides. Experimental until a tag. [docs/settings.md](../../docs/settings.md) is the guide; this file holds the details.
 
 ```go
-z0.Run(append(schema.All, settings.Setting{}), append(settings.Options(), z0.WithSettings(mySettings...))...)
+_, mine := z0.WithPlugin(z0.Plugin{Name: "shop", Settings: mySettings}) // every key begins "shop."
+z0.Run(schema.All, settings.Plugin(), mine)
 ```
 
 `settings.Setting` is an ordinary resource named `settings` (so REST, hypermedia, MCP, the permission table, versions and the outbox come with it), and
-`settings.Options()` makes core read it (`z0.WithSettingsResource("settings")`). The module has a
+`settings.Plugin()` makes core read it (`Plugin.SettingsResource: "settings"`). The module has a
 Hook and no table of its own and no SQL: it needs no migration of its own, only the table of the resource that `migrate diff` makes.
 
 ## Behaviour

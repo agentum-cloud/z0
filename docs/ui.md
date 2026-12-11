@@ -6,7 +6,7 @@
 th, err := ui.NewTheme(myTokens, fonts...) // myTokens: the application's own tokens, in code (may be empty); fonts: the families it hosts
 if err != nil { /* a bad token or family name stops the build of the app */ }
 app, err := z0.New([]z0.Interface{th, ui.UIAppearance{}, /* the app's own */},
-	append(ui.Options(), z0.WithSeed(ui.Seed()), /* WithAuth, a store ... */)...)
+	append(u.Plugin(), z0.WithSeed(ui.Seed()), /* WithAuth, a store ... */)...)
 ```
 
 `NewTheme` checks the base by the grammar and the contrast floor, and the family names by `theme.CheckFont`. A `ui.UITheme` made some other way is not checked at that point: its Hook refuses every write while its base is unfit (422 `hook_refused`, the text names the base theme).
@@ -37,10 +37,10 @@ The module embeds a built web app (React, in `contrib/ui/web`) and serves it. An
 ```go
 u, err := ui.New(schema.All, ui.WithSession(sess)) // sess is a z0.Session: the cookie, its Verifier, the path of the login
 if err != nil { /* a missing session, a bad prefix, a nil or repeated schema */ }
-app, err := z0.New(schema.All, slices.Concat(auth, u.Options(), []z0.Option{ /* a store ... */})...)
+app, err := z0.New(schema.All, slices.Concat(auth, u.Plugin(), []z0.Option{ /* a store ... */})...)
 ```
 
-`sess` comes from the identity module (a `Session` whose Verify admits only a token made for a browser session) or, for an application with its own identity provider, is built by hand. Its `Verify` MUST admit browser-session tokens only: core trusts it and `ui` adds no check, so a verifier that also admits a service's or an agent's token lets that token open the page and the API as a cookie. The login is a `z0.WithPublic` path of the application. `New` checks what it is given and reads the embedded bundle; it opens nothing and makes no request. `u.Options()` is the one thing to give z0 (it holds the theme options too, so do not add `ui.Options()` beside it).
+`sess` comes from the identity module (a `Session` whose Verify admits only a token made for a browser session) or, for an application with its own identity provider, is built by hand. Its `Verify` MUST admit browser-session tokens only: core trusts it and `ui` adds no check, so a verifier that also admits a service's or an agent's token lets that token open the page and the API as a cookie. The login is a `Plugin.Public` path of the application. `New` checks what it is given and reads the embedded bundle; it opens nothing and makes no request. `u.Plugin()` is the one thing to give z0 (it holds the theme options too, so do not add `u.Plugin()` beside it).
 
 | Path | What answers |
 |---|---|

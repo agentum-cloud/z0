@@ -33,7 +33,6 @@ var clockExceptions = map[string]clockException{
 	"The authentication in OpenAPI and the explorer":            {"it follows the authentication API", 5},
 	"InsufficientScope": {"it follows the authentication API", 5},
 	"Event members":     {"the delivery adds members, one per handler", 5},
-	"WithHandler":       {"the handler gains a lease and runners", 5},
 }
 
 var (
@@ -159,7 +158,6 @@ func TestTheExceptionsAreTheOnesTheOwnerSet(t *testing.T) {
 		"The authentication in OpenAPI and the explorer":            5,
 		"InsufficientScope": 5,
 		"Event members":     5,
-		"WithHandler":       5,
 	}
 	got := map[string]int{}
 	for r, ex := range clockExceptions {

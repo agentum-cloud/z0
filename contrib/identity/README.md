@@ -11,7 +11,7 @@ id, err := identity.New(ctx, pool, identity.Config{
     SignupOpen: true,          // off (the default): POST /signup answers 404
     Sender:     send,          // yours: nobody can prove an address, so nobody can log in, without it (see Codes by mail)
 })
-z0.Run(append(schema.All, id.Resources()...), append(id.Options(),
+z0.Run(append(schema.All, id.Resources()...), append(id.Plugin(),
     z0.WithAuth("https://api.example.com", id.Verify, id.Issuer()))...) // or declare your own User, below
 ```
 
@@ -85,7 +85,7 @@ become `Principal.Scopes` as they are, so a row reads them as `$request.scopes` 
 `auth_time` (the login) and `amr` (how it was proven: `["pwd"]`, `["email"]`, `["pwd","otp","mfa"]`, `["email","otp"]`), in `Claims["auth_time"]` (Unix seconds) and `Claims["amr"]`.
 
 The lifetimes (`WithAccessTTL`, `WithRefreshTTL`, `WithReuseGrace`) are the defaults of the settings `identity.token.access_ttl`, `identity.token.idle_ttl`,
-`identity.token.absolute_ttl` and `identity.token.reuse_grace` (whole milliseconds), which `Options()` declares: with `contrib/settings` wired, a stored value
+`identity.token.absolute_ttl` and `identity.token.reuse_grace` (whole milliseconds), which `Plugin()` declares: with `contrib/settings` wired, a stored value
 changes them live and wins over the option; without it the options are the values. The account settings are declared the same way:
 `identity.signup.open`, `identity.login.allow_unverified`, `identity.otp.ttl`, `identity.otp.attempts`, `identity.otp.digits`, `identity.otp.send_rate`,
 `identity.password.min_length`, `identity.mfa.pending_ttl`, `identity.mfa.pending_attempts`, `identity.mfa.confirm_ttl` and `identity.api_key.max_ttl`
