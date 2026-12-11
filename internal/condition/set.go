@@ -1,8 +1,9 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// Sets in a condition (Lean Z0laws.Intersects and SetTheory): the atoms intersects, subset, superset, set_eq and set_ne, and the values
-// {"set": [..]}, union, intersection, difference and size. A set is a list of texts (ids, scopes, token kinds); a NULL set, or one with a NULL
+// Sets in a condition (Lean Z0laws.Intersects and SetTheory): the atoms intersects, subset, superset, and eq and ne of two sets
+// (the binder's SetEq and SetNe), in and not_in over a set value (x in S is {x} intersects S), and the values {"set": [..]}, union,
+// intersection, difference and size. A set is a list of texts (ids, scopes, token kinds); a NULL set, or one with a NULL
 // member, is NULL. The left side is a set field or slot ($request.writers, $actor.via), or a text read as a chain of ids split by
 // model.ViaSep (a String field: created_via, proposed_via). A comparison of two closed sides folds at bind by model.Eval, which is
 // model.SetCmp; else it is a CondExpr whose twin is in internal/postgres/sets.go.
@@ -19,24 +20,57 @@ var textKind = model.Types[model.String].Name
 
 // setAtom is the atom of a set comparison, bound or checked.
 func (w *walker) setAtom(n Node, ctx string) model.Cond {
-	var fld Field
-	var left *model.Expr
-	var ok bool
-	bound := strings.HasPrefix(n.Field, "$")
+	fld, left, set, bound, ok := w.setLeft(n, ctx, false)
+	if ok {
+		ok = w.allows(n.Op, fld, typeOfKind[fld.Kind], set, bound, false, false)
+	}
+	c, _ := w.setCompare(n, n.Op, left, ok)
+	return c
+}
+
+// setIn is x in S and x not_in S, S a set value: {x} intersects S, and its Kleene not for not_in. x is one text (an id, a scope, a kind), so a
+// NULL x or a NULL S is NULL, as it is for a list.
+func (w *walker) setIn(n Node, ctx string) model.Cond {
+	fld, left, set, _, ok := w.setLeft(n, ctx, true)
+	if ok && (set || fld.Kind != "" && fld.Kind != textKind && fld.Kind != refKind) {
+		w.f.addAt("field", FaultKindMismatch, "%s reads one text or id, not %q, a %s", n.Op, cut(fld.Name, maxTokenLen), cut(fld.Kind, maxTokenLen))
+		ok = false
+	}
+	if left != nil {
+		left = &model.Expr{Op: model.ExprSet, Type: model.String, Args: []*model.Expr{left}}
+	}
+	c, valid := w.setCompare(n, model.Intersects, left, ok)
+	if valid && n.Op == model.NotIn {
+		return model.CondNot(c)
+	}
+	return c
+}
+
+var refKind = model.Types[model.Ref].Name
+
+// setLeft reads the field of a set atom into the expression of its left side: a set, or a text read as a chain of ids; for member (the field
+// of an in or a not_in) the text itself. set says the field is a set, bound that it is a $slot.f.
+func (w *walker) setLeft(n Node, ctx string, member bool) (fld Field, left *model.Expr, set, bound, ok bool) {
+	bound = strings.HasPrefix(n.Field, "$")
 	slot, name, _ := strings.Cut(strings.TrimPrefix(n.Field, "$"), ".")
-	set := false
+	read := func(e *model.Expr) *model.Expr { // the text e as the left side
+		if member {
+			return e
+		}
+		return &model.Expr{Op: model.ExprChain, Type: model.String, Args: []*model.Expr{e}}
+	}
 	switch {
 	case !bound && w.inAgg: // the column of an aggregated record has no expression: a chain is read at the record judged only
-		w.f.addAt("field", FaultKindMismatch, "%s reads a chain of the record judged, not of an aggregated one", n.Op)
+		w.f.addAt("field", FaultKindMismatch, "%s reads a chain of the record judged, not of an aggregated one", gram(n.Op))
 	case !bound:
 		if fld, ok = w.tested(n.Field, ctx); ok {
-			left = &model.Expr{Op: model.ExprChain, Type: model.String, Args: []*model.Expr{{Op: model.ExprOuter, Type: model.String, Field: n.Field}}}
+			left = read(&model.Expr{Op: model.ExprOuter, Type: typeOfKind[fld.Kind], Field: n.Field})
 		}
 	case w.isInput(slot) || w.recordOuter(slot):
 		w.f.push("field")
 		var o operand
 		if o, ok = w.expr(Value{Kind: Ref, Slot: slot, Field: name}, Field{}); ok {
-			fld, left = Field{Name: n.Field, Kind: o.kind}, &model.Expr{Op: model.ExprChain, Type: model.String, Args: []*model.Expr{o.e}}
+			fld, left = Field{Name: n.Field, Kind: o.kind}, read(o.e)
 		}
 		w.f.pop()
 	default:
@@ -45,31 +79,34 @@ func (w *walker) setAtom(n Node, ctx string) model.Cond {
 		if fld.Kind, set = strings.CutPrefix(fld.Kind, "[]"); ok && set {
 			left = setLit(v)
 		} else if ok {
-			left = &model.Expr{Op: model.ExprChain, Type: model.String, Args: []*model.Expr{constant(fld.Kind, v)}}
+			left = read(constant(fld.Kind, v))
 		}
 	}
-	if ok {
-		ok = w.allows(n.Op, fld, typeOfKind[fld.Kind], set, bound, false, false)
-	}
+	return fld, left, set, bound, ok
+}
+
+// setCompare reads the right side of a set atom and builds op over left and it: a constant when both sides are closed. valid is false
+// when the atom is faulted or only checked, and the Cond is then the zero one.
+func (w *walker) setCompare(n Node, op model.Cmp, left *model.Expr, ok bool) (c model.Cond, valid bool) {
 	var right *model.Expr
-	w.f.push(string(n.Op))
+	w.f.push(gram(n.Op))
 	if len(n.Vals) == 1 {
 		var read bool
 		right, read = w.setOperand(n.Vals[0])
 		ok = ok && read
 	} else {
 		ok = false
-		w.f.add(FaultWrongType, "%s takes one set", n.Op)
+		w.f.add(FaultWrongType, "%s takes one set", gram(n.Op))
 	}
 	w.f.pop()
 	if !ok || w.check {
-		return model.Cond{}
+		return model.Cond{}, false
 	}
 	if computable(left) && computable(right) {
-		v, _ := model.Eval(nil, model.Where{Left: left, Type: model.String, Cmp: n.Op, Value: right}, nil) // closed sides read no record and no transaction
-		return model.CondTri(v)
+		v, _ := model.Eval(nil, model.Where{Left: left, Type: model.String, Cmp: op, Value: right}, nil) // closed sides read no record and no transaction
+		return model.CondTri(v), true
 	}
-	return model.CondExpr("", left, n.Op, right)
+	return model.CondExpr("", left, op, right), true
 }
 
 // computable says e reads no record and no table: it can be computed now.

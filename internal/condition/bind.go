@@ -180,10 +180,37 @@ func (w *walker) node(n Node, ctx string) model.Cond {
 	if ctx == Subject && w.slots[Subject].Rec != nil && w.hasRecord() && !strings.HasPrefix(n.Field, "$") { // the record in hand: its field is $record.f, a constant
 		n.Field = "$" + RecordSlot + "." + n.Field
 	}
+	if op, ok := w.setEquality(n); ok {
+		n.Op = op
+	}
 	if w.open(n) {
 		return w.exprAtom(n, ctx)
 	}
 	return w.atom(n, ctx)
+}
+
+// setEquality says an eq or a ne compares two sets, and gives SetEq or SetNe: its right side is a set value (a set is no scalar), or its
+// left is a set slot ($actor.via, $request.writers) and it is not the null test.
+func (w *walker) setEquality(n Node) (model.Cmp, bool) {
+	if (n.Op != model.Eq && n.Op != model.Ne) || len(n.Vals) != 1 || n.Vals[0].Kind == Nil {
+		return "", false
+	}
+	set := n.Vals[0].Kind == SetVal && n.Vals[0].Fn != "size"
+	if rest, bound := strings.CutPrefix(n.Field, "$"); bound && !set {
+		slot, field, _ := strings.Cut(rest, ".")
+		if step, out, two := strings.Cut(field, "."); slot == "steps" && two {
+			slot, field = slot+"."+step, out
+		}
+		f, _ := find(w.slots[slot].Fields, field)
+		set = strings.HasPrefix(f.Kind, "[]")
+	}
+	if !set {
+		return "", false
+	}
+	if n.Op == model.Eq {
+		return model.SetEq, true
+	}
+	return model.SetNe, true
 }
 
 func (w *walker) subs(ns []Node, ctx string) []model.Cond {
@@ -377,7 +404,7 @@ func (w *walker) tested(name, ctx string) (Field, bool) {
 // literals takes a plain string too, as an any of eq does; a list that holds a reference, a null or any computed value, or a list
 // input, does not (notLiteral): such a member can be NULL, and x IN (..NULL..) is three-valued.
 func (w *walker) allows(op model.Cmp, f Field, t model.Type, set, bound, isNil, notLiteral bool) bool {
-	w.f.push(string(op))
+	w.f.push(gram(op))
 	defer w.f.pop()
 	stamp := model.IsStamp(f.Name)
 	base, _ := op.Base()
@@ -388,7 +415,7 @@ func (w *walker) allows(op model.Cmp, f Field, t model.Type, set, bound, isNil, 
 		if set || f.Kind == model.Types[model.String].Name {
 			return true
 		}
-		w.f.add(FaultKindMismatch, "%s reads a set or a text that holds a chain of ids, not %q", op, cut(f.Name, maxTokenLen))
+		w.f.add(FaultKindMismatch, "%s of two sets reads a set or a text that holds a chain of ids, not %q", gram(op), cut(f.Name, maxTokenLen))
 	case set != (op == has || op == lacks):
 		w.f.add(FaultKindMismatch, "has and lacks read a set, and a set takes no other comparison: %q", cut(f.Name, maxTokenLen))
 	case set:

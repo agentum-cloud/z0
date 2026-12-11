@@ -107,9 +107,20 @@ const (
 )
 
 var ops = []model.Cmp{model.Eq, model.Ne, model.In, model.NotIn, model.Gt, model.Gte, model.Lt, model.Lte, has, lacks,
-	model.Intersects, model.Subset, model.Superset, model.SetEq, model.SetNe}
+	model.Intersects, model.Subset, model.Superset}
 
-const opNames = "eq, ne, lt, lte, gt, gte, in, not_in, has, lacks, intersects, subset, superset, set_eq, set_ne"
+const opNames = "eq, ne, lt, lte, gt, gte, in, not_in, has, lacks, intersects, subset, superset"
+
+// gram is the name of op in the grammar: an eq or a ne of two sets is written eq or ne, and the binder calls it SetEq or SetNe.
+func gram(op model.Cmp) string {
+	switch op {
+	case model.SetEq:
+		return string(model.Eq)
+	case model.SetNe:
+		return string(model.Ne)
+	}
+	return string(op)
+}
 
 // setForms are the names of the object forms of a SetVal.
 var setForms = []string{"set", "union", "intersection", "difference", "size"}
@@ -339,6 +350,12 @@ func (b *builder) atom(mem []Member) (a Atom) {
 			v.List = true
 			a.Vals = []Value{v}
 		}
+		return a
+	}
+	if m := op.Value.Members; op.Value.Kind == ObjectValue && len(m) == 1 && m[0].Name != "size" && slices.Contains(setForms, m[0].Name) {
+		v := b.setForm(m[0]) // x in a set value: the whole right side, written with no brackets
+		v.List = true
+		a.Vals = []Value{v}
 		return a
 	}
 	if op.Value.Kind != ArrayValue {

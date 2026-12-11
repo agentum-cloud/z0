@@ -217,6 +217,9 @@ func (w *walker) exprAtom(n Node, ctx string) model.Cond {
 	if n.Op.IsSetCmp() {
 		return w.setAtom(n, ctx)
 	}
+	if isList(n.Op) && len(n.Vals) == 1 && n.Vals[0].Kind == SetVal && n.Vals[0].List {
+		return w.setIn(n, ctx)
+	}
 	var fld Field
 	var left *model.Expr // nil tests the column n.Field
 	var members []any    // of a set on the left ($request.writers)

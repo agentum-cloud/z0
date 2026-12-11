@@ -229,7 +229,7 @@ func TestErrorJSON(t *testing.T) {
 	_, err := ParseNode([]byte(`{"all":[{"field":"a","eq":1,"eq":2},{"field":"b"}]}`))
 	b, _ := json.Marshal(err)
 	want := `{"errors":[{"field":"/all/0/eq","code":"duplicate_key","detail":"the member \"eq\" is given twice"},` +
-		`{"field":"/all/1","code":"missing_operator","detail":"a condition has one of eq, ne, lt, lte, gt, gte, in, not_in, has, lacks, intersects, subset, superset, set_eq, set_ne, all, any or not"}]}`
+		`{"field":"/all/1","code":"missing_operator","detail":"a condition has one of eq, ne, lt, lte, gt, gte, in, not_in, has, lacks, intersects, subset, superset, all, any or not"}]}`
 	if string(b) != want {
 		t.Errorf("\n got %s\nwant %s", b, want)
 	}

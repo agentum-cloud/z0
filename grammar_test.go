@@ -157,7 +157,7 @@ func TestTheGrammarsAcceptWhatTheCodeAccepts(t *testing.T) {
 		`{"all":[{"any":[{"field":"a","gt":1},{"field":"b","lte":{"now":"1h30m"}}]},{"field":"c","eq":"x"}]}`,
 		`{"field":"$request.writers","intersects":{"set":[{"ref":"$actor.id"},{"ref":"$actor.via"},"x"]}}`, `{"field":"created_via","subset":{"union":[{"set":[]},{"ref":"$actor.via"}]}}`,
 		`{"field":"a","superset":{"intersection":[{"set":["a"]},{"difference":[{"ref":"$request.writers"},{"set":["b"]}]}]}}`, `{"field":"$request.n","gte":{"size":{"ref":"$actor.via"}}}`,
-		`{"not":{"field":"$actor.via","set_eq":{"set":[]}}}`, `{"field":"$actor.via","set_ne":{"ref":"$request.writers"}}`,
+		`{"not":{"field":"$actor.via","eq":{"set":[]}}}`, `{"field":"$actor.via","ne":{"ref":"$request.writers"}}`,
 	} {
 		g.check(t, c, c)
 	}

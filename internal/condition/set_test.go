@@ -122,23 +122,23 @@ func TestSetTheoryWitness(t *testing.T) {
 		{setAtomDoc("$request.writers", "superset", ofSet("a")), ab, T},
 		{setAtomDoc("$request.writers", "superset", ofSet("a", "b")), a, F},
 		{setAtomDoc("$request.writers", "superset", ofSet()), a, T},
-		{setAtomDoc("$request.writers", "set_eq", ofSet("b", "a", "a")), ab, T}, // order and repeats do not count
-		{setAtomDoc("$request.writers", "set_eq", ofSet("a", "b")), []string{"b", "a", "a"}, T},
-		{setAtomDoc("$request.writers", "set_eq", ofSet("a", "b")), a, F},
-		{setAtomDoc("$request.writers", "set_eq", ofSet()), []string{}, T}, // eq [] is TRUE for a known empty set only
-		{setAtomDoc("$request.writers", "set_eq", ofSet()), nil, N},
-		{setAtomDoc("$request.writers", "set_eq", ofSet()), a, F},
-		{setAtomDoc("$request.writers", "set_ne", ofSet("a", "b")), a, T},
-		{setAtomDoc("$request.writers", "set_ne", ofSet("b", "a")), ab, F},
-		{setAtomDoc("$request.writers", "set_ne", ofSet()), nil, N},
-		{setAtomDoc("$request.writers", "set_eq", `{"union":[`+ofSet("a")+`,`+ofSet("b")+`]}`), ab, T},
-		{setAtomDoc("$request.writers", "set_eq", `{"union":[`+ofSet("a")+`,`+ofSet("b")+`]}`), a, F},
-		{setAtomDoc("$request.writers", "set_eq", `{"intersection":[`+ofSet("a", "b")+`,`+ofSet("b", "c")+`]}`), []string{"b"}, T},
-		{setAtomDoc("$request.writers", "set_eq", `{"intersection":[`+ofSet("a")+`,`+ofSet("b")+`]}`), []string{}, T},
-		{setAtomDoc("$request.writers", "set_eq", `{"difference":[`+ofSet("a", "b")+`,`+ofSet("b")+`]}`), a, T},
-		{setAtomDoc("$request.writers", "set_eq", `{"difference":[`+ofSet("a", "b")+`,`+ofSet("a", "b")+`]}`), []string{}, T},
+		{setAtomDoc("$request.writers", "eq", ofSet("b", "a", "a")), ab, T}, // order and repeats do not count
+		{setAtomDoc("$request.writers", "eq", ofSet("a", "b")), []string{"b", "a", "a"}, T},
+		{setAtomDoc("$request.writers", "eq", ofSet("a", "b")), a, F},
+		{setAtomDoc("$request.writers", "eq", ofSet()), []string{}, T}, // eq [] is TRUE for a known empty set only
+		{setAtomDoc("$request.writers", "eq", ofSet()), nil, N},
+		{setAtomDoc("$request.writers", "eq", ofSet()), a, F},
+		{setAtomDoc("$request.writers", "ne", ofSet("a", "b")), a, T},
+		{setAtomDoc("$request.writers", "ne", ofSet("b", "a")), ab, F},
+		{setAtomDoc("$request.writers", "ne", ofSet()), nil, N},
+		{setAtomDoc("$request.writers", "eq", `{"union":[`+ofSet("a")+`,`+ofSet("b")+`]}`), ab, T},
+		{setAtomDoc("$request.writers", "eq", `{"union":[`+ofSet("a")+`,`+ofSet("b")+`]}`), a, F},
+		{setAtomDoc("$request.writers", "eq", `{"intersection":[`+ofSet("a", "b")+`,`+ofSet("b", "c")+`]}`), []string{"b"}, T},
+		{setAtomDoc("$request.writers", "eq", `{"intersection":[`+ofSet("a")+`,`+ofSet("b")+`]}`), []string{}, T},
+		{setAtomDoc("$request.writers", "eq", `{"difference":[`+ofSet("a", "b")+`,`+ofSet("b")+`]}`), a, T},
+		{setAtomDoc("$request.writers", "eq", `{"difference":[`+ofSet("a", "b")+`,`+ofSet("a", "b")+`]}`), []string{}, T},
 		// the members of a set are refs too, and a ref to a set is flattened into it
-		{setAtomDoc("$request.writers", "set_eq", `{"set":[{"ref":"$actor.id"},{"ref":"$actor.via"}]}`), []string{"u1", "agent"}, T},
+		{setAtomDoc("$request.writers", "eq", `{"set":[{"ref":"$actor.id"},{"ref":"$actor.via"}]}`), []string{"u1", "agent"}, T},
 		{setAtomDoc("$request.writers", "intersects", `{"set":[{"ref":"$actor.id"},{"ref":"$actor.via"}]}`), []string{"agent"}, T},
 		{setAtomDoc("$request.writers", "intersects", `{"set":[{"ref":"$actor.id"},{"ref":"$actor.via"}]}`), []string{"other"}, F},
 	} {
@@ -196,8 +196,8 @@ func TestSetGrammarRoundTrips(t *testing.T) {
 		`{"field":"created_via","subset":{"union":[{"set":[]},{"ref":"$actor.via"}]}}`,
 		`{"field":"$old.proposed_via","superset":{"intersection":[{"set":["a"]},{"difference":[{"ref":"$request.writers"},{"set":["b"]}]}]}}`,
 		`{"field":"$request.n","gte":{"size":{"ref":"$actor.via"}}}`,
-		`{"not":{"field":"$actor.via","set_eq":{"set":[]}}}`,
-		`{"field":"$actor.via","set_ne":{"ref":"$request.writers"}}`,
+		`{"not":{"field":"$actor.via","eq":{"set":[]}}}`,
+		`{"field":"$actor.via","ne":{"ref":"$request.writers"}}`,
 	} {
 		n, err := ParseNode([]byte(doc))
 		if err != nil {
@@ -280,8 +280,8 @@ func TestAChainColumnIsASet(t *testing.T) {
 		{"a" + sep + "b", setAtomDoc("region", "intersects", `{"ref":"$actor.via"}`), false},
 		{"", setAtomDoc("region", "intersects", `{"ref":"$actor.via"}`), false},                // the empty text is the empty set
 		{"a" + sep + sep + "agent", setAtomDoc("region", "subset", ofSet("a", "agent")), true}, // an empty id is never a member
-		{"", setAtomDoc("region", "set_eq", ofSet()), true},
-		{"a" + sep + "a", setAtomDoc("region", "set_eq", ofSet("a")), true},
+		{"", setAtomDoc("region", "eq", ofSet()), true},
+		{"a" + sep + "a", setAtomDoc("region", "eq", ofSet("a")), true},
 		{"a", `{"not":` + setAtomDoc("region", "intersects", ofSet("a")) + `}`, false},
 		{"a", `{"not":` + setAtomDoc("region", "intersects", ofSet("z")) + `}`, true},
 	} {
@@ -299,4 +299,60 @@ func TestAChainColumnIsASet(t *testing.T) {
 	// a field that is no text is no chain
 	n, _ := ParseNode([]byte(setAtomDoc("count", "intersects", ofSet("a"))))
 	wantFault(t, n.Check(decl(e)), "/intersects kind_mismatch")
+}
+
+// x in S and x not_in S take a set value: {x} intersects S, three-valued, so a NULL x, a NULL S or a NULL inside S makes the answer NULL, and
+// a not_in of a NULL stays NULL (Lean M1 composition: x in {"union": [a, NULL]} is NULL). eq and ne of two sets are set equality, in the
+// grammar's own names; the doc round-trips as written.
+func TestSetValueUnderIn(t *testing.T) {
+	T, F, N := model.TriTrue, model.TriFalse, model.TriUnknown
+	id := "$actor.id"
+	union := `{"union":[{"ref":"$request.writers"},{"set":["u1"]}]}`
+	diff := `{"difference":[{"set":["u1","b"]},{"ref":"$request.writers"}]}`
+	for _, tc := range []struct {
+		doc     string
+		writers any
+		want    model.Tri
+	}{
+		{setAtomDoc(id, "in", ofSet("u1", "x")), nil, T},
+		{setAtomDoc(id, "in", ofSet("x")), nil, F},
+		{setAtomDoc(id, "not_in", ofSet("x")), nil, T},
+		{setAtomDoc(id, "not_in", ofSet("u1")), nil, F},
+		{setAtomDoc(id, "in", ofSet()), nil, F},
+		{setAtomDoc(id, "not_in", ofSet()), nil, T},
+		{setAtomDoc(id, "in", union), []string{}, T},
+		{setAtomDoc(id, "in", union), nil, N}, // a NULL operand poisons the union
+		{setAtomDoc(id, "not_in", union), nil, N},
+		{setAtomDoc(id, "in", diff), []string{"u1"}, F},
+		{setAtomDoc(id, "in", diff), nil, N},
+		{setAtomDoc(id, "in", `{"intersection":[{"ref":"$request.writers"},{"ref":"$actor.via"}]}`), []string{"a"}, F},
+	} {
+		if got, ok := tri3(t, tc.doc, setEnv(tc.writers, []string{"a"})); !ok || got != tc.want {
+			t.Errorf("writers %v, %s: %v (%v), want %v", tc.writers, tc.doc, got, ok, tc.want)
+		}
+		n, _ := ParseNode([]byte(tc.doc))
+		if out, _ := json.Marshal(n); string(out) != tc.doc {
+			t.Errorf("%s is written back as %s", tc.doc, out)
+		}
+	}
+	// the column of the record: not a constant, so the bind keeps it open
+	n, _ := ParseNode([]byte(setAtomDoc("region", "in", ofSet("a"))))
+	c, err := n.Bind(setEnv(nil, nil))
+	if _, constant := model.ConstOf(c); err != nil || constant {
+		t.Errorf("region in {set}: constant %v, %v", constant, err)
+	}
+	for doc, want := range map[string]string{
+		setAtomDoc("$request.n", "in", ofSet("a")):                  "/field kind_mismatch",   // a number is no member of a set
+		setAtomDoc("$request.writers", "in", ofSet("a")):            "/field kind_mismatch",   // a set is no element
+		setAtomDoc(id, "in", `[`+ofSet("a")+`]`):                    "/in/0 value_not_scalar", // a set is the whole right side, never a member
+		setAtomDoc(id, "not_in", `{"size":`+ofSet("a")+`}`):         "/not_in wrong_type",     // a size is a number
+		setAtomDoc("$request.writers", "eq", `"a"`):                 "/eq kind_mismatch",      // an eq of a set takes a set
+		setAtomDoc("$request.writers", "ne", `{"ref":"$actor.id"}`): "/ne/ref kind_mismatch",
+	} {
+		n, err := ParseNode([]byte(doc))
+		if err == nil {
+			err = n.Check(decl(setEnv(nil, nil)))
+		}
+		wantFault(t, err, want)
+	}
 }

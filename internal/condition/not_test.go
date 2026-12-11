@@ -104,7 +104,7 @@ func TestNotNeverReachesTheScopeRule(t *testing.T) {
 		`{"all":[{"not":{"any":[{"field":"count","gt":1},{"not":{"field":"flag","eq":true}}]}},{"field":"count","lt":9}]}`,
 		`{"any":[{"not":{"all":[{"field":"count","gt":1},{"field":"flag","eq":null}]}},{"field":"count","eq":2}]}`,
 		`{"not":{"field":"region","intersects":{"set":["a"]}}}`,
-		`{"all":[{"not":{"field":"region","set_eq":{"set":[{"ref":"$actor.id"}]}}},{"field":"count","gte":1}]}`,
+		`{"all":[{"not":{"field":"region","eq":{"set":[{"ref":"$actor.id"}]}}},{"field":"count","gte":1}]}`,
 	} {
 		e.Slots["actor"] = Slot{Fields: append(fieldsOf(orders), Field{Name: "id", Kind: "string"}), Rec: map[string]any{"id": "u1"}}
 		n, err := ParseNode([]byte(doc))
