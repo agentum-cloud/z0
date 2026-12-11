@@ -5,12 +5,16 @@ package z0
 
 import (
 	"errors"
+	"log/slog"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// A DoKey holds a Digest field: the value is made by a request and shown once, so a Do cannot make or activate one.
+// A DoKey holds a Digest field: z0 draws its value and a Do's write of it answers the value once, to a person with no Via.
 type DoKey struct{ Schema }
 
 func (DoKey) Fields() []Field {
@@ -20,40 +24,154 @@ func (DoKey) Actions() []Action {
 	return []Action{Act("activate").Sets("status", "active").From("pending")}
 }
 
-// A Tx cannot create a Digest resource, nor activate one: it would mint a value nothing ever shows (a dead credential with an outbox row). Both
-// fail the Do, whatever fn does with the error, and commit nothing. The create is refused by its Digest check; the activate of a pending key
-// the actor can read is a write off core's route, refused as the Only entry refuses it: 403, no special case (Lean L5 activate_is_only).
-func TestDoCannotMakeOrActivateADigestResource(t *testing.T) {
-	a, pool := doApp(t)
-	ctx := a.carry(t.Context())
-	const id = "00000000-0000-4000-8000-000000000001"
-	if _, err := pool.Exec(t.Context(), `INSERT INTO do_keys (id, version, created_at, updated_at, name, status) VALUES ($1, 1, now(), now(), 'k', 'pending')`, id); err != nil {
+// doKeyRow is the stored digest and hint of the key named name (nil for none).
+func doKeyRow(t *testing.T, pool *pgxpool.Pool, name string) (token, hint *string) {
+	t.Helper()
+	if err := pool.QueryRow(t.Context(), `SELECT token, hint FROM do_keys WHERE name = $1`, name).Scan(&token, &hint); err != nil {
 		t.Fatal(err)
 	}
-	for name, c := range map[string]struct {
-		write func(tx Tx) error
-		is    func(error) bool
-	}{
-		"create": {func(tx Tx) error { _, err := tx.Create("do_key", map[string]any{"name": "k"}); return err },
-			func(err error) bool { return err != nil && strings.Contains(err.Error(), "Digest") }},
-		"activate of a key the actor reads": {func(tx Tx) error { _, err := tx.Action("do_key", id, "activate", nil); return err },
-			func(err error) bool { return errors.Is(err, ErrForbidden) }},
+	return token, hint
+}
+
+// Go-must (SecretDigest.persons): a Do's create of a Digest resource answers the value, under the digest field's name, to a person with no Via
+// only, as REST's create does; the value hashes to the stored digest. Every other principal gets a pending record (no value, no digest, no
+// hint), and no principal is refused (400 generated) and makes no row.
+func TestADoIsShownTheValueOnlyAsAPersonWithNoVia(t *testing.T) {
+	m, opt := plugHandler(Handler{Name: "do_mod"})
+	a, pool := doApp(t, opt)
+	ctx := a.carry(t.Context())
+	var made map[string]any
+	if err := Do(ctx, As(ann), func(tx Tx) (err error) {
+		made, err = tx.Create("do_key", map[string]any{"name": "ann"})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	val, _ := made["token"].(string)
+	token, hint := doKeyRow(t, pool, "ann")
+	switch {
+	case !keyShape.MatchString(val):
+		t.Fatalf("the answer holds token %q, want p_ and 43 characters", val)
+	case token == nil || *token != model.DigestHex(val):
+		t.Errorf("stored digest %v, want the hex SHA-256 of the value", token)
+	case hint == nil || *hint != val[:6] || made["hint"] != val[:6]:
+		t.Errorf("hint stored %v, answered %v, want %q", hint, made["hint"], val[:6])
+	case made["status"] != "active":
+		t.Errorf("status %v, want the create judged as the activate too: active", made["status"])
+	}
+	pending := map[string]Authority{
+		"agent":               As(Principal{Actor: "bot", Kind: KindAgent}),
+		"service":             As(Principal{Actor: "job", Kind: KindService}),
+		"unknown kind":        As(Principal{Actor: "x"}),
+		"person via an agent": As(Principal{Actor: "ann", Kind: KindPerson, Via: "bot"}),
+		"person via a person": As(Principal{Actor: "ann", Kind: KindPerson, Via: "bob"}),
+		"handler for agent":   AsHandlerFor(m, Principal{Actor: "bot", Kind: KindAgent}),
+	}
+	for name, auth := range pending {
+		var rec map[string]any
+		if err := Do(ctx, auth, func(tx Tx) (err error) {
+			rec, err = tx.Create("do_key", map[string]any{"name": name})
+			return err
+		}); err != nil {
+			t.Errorf("%s: %v, want a pending record", name, err)
+			continue
+		}
+		if _, has := rec["token"]; has || rec["hint"] != nil {
+			t.Errorf("%s: the answer holds a value or a hint: %v", name, rec)
+		}
+		if token, hint := doKeyRow(t, pool, name); token != nil || hint != nil {
+			t.Errorf("%s: a pending row holds a digest or a hint", name)
+		}
+	}
+	rows := rowsIn(t, pool, "do_keys")
+	for name, auth := range map[string]Authority{"no principal": As(Principal{}), "a handler with no principal": AsHandler(m)} {
+		err := Do(ctx, auth, func(tx Tx) error { _, err := tx.Create("do_key", map[string]any{"name": name}); return err })
+		if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "signed-in caller") || rowsIn(t, pool, "do_keys") != rows {
+			t.Errorf("%s: %v (%d rows, was %d), want the generated refusal and no row", name, err, rowsIn(t, pool, "do_keys"), rows)
+		}
+	}
+}
+
+// Go-must: the value is in no log, outbox row or error text; a Do that fails leaves no value in its error.
+func TestADoNeverLeaksTheValue(t *testing.T) {
+	a, pool := doApp(t)
+	ctx := a.carry(t.Context())
+	var logs syncBuffer
+	was := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(was) })
+	var made map[string]any
+	err := Do(ctx, As(ann), func(tx Tx) (err error) {
+		if made, err = tx.Create("do_key", map[string]any{"name": "ann"}); err != nil {
+			return err
+		}
+		_, err = tx.Action("do_key", made["id"].(string), "activate", nil) // the key is active: refused, and says nothing of the value
+		return err
+	})
+	val, _ := made["token"].(string)
+	if val == "" || err == nil || strings.Contains(err.Error(), val) {
+		t.Fatalf("value %q, error %v, want a value and an error that does not name it", val, err)
+	}
+	if err := Do(ctx, As(ann), func(tx Tx) (e error) { made, e = tx.Create("do_key", map[string]any{"name": "again"}); return e }); err != nil {
+		t.Fatal(err)
+	}
+	val, _ = made["token"].(string)
+	var n int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM z0_outbox WHERE to_jsonb(z0_outbox)::text LIKE '%' || $1 || '%'`, val).Scan(&n); err != nil || n != 0 {
+		t.Errorf("%d outbox rows hold the value (%v)", n, err)
+	}
+	if strings.Contains(logs.String(), val) {
+		t.Errorf("a log line holds the value")
+	}
+}
+
+// Go-must: the activate of a Do is core's activate as REST dispatches it (no declared move is needed to name it): by a person with no Via it
+// answers the value, which hashes to the stored digest; by an agent or a person via a person it is a refusal that stores nothing; a second
+// activate makes no value.
+func TestADoActivateShowsTheValueToAPersonOnly(t *testing.T) {
+	a, pool := doApp(t)
+	ctx := a.carry(t.Context())
+	var id string
+	if err := Do(ctx, As(Principal{Actor: "bot", Kind: KindAgent}), func(tx Tx) error {
+		rec, err := tx.Create("do_key", map[string]any{"name": "p"})
+		id, _ = rec["id"].(string)
+		return err
+	}); err != nil || id == "" {
+		t.Fatalf("pending create: %v", err)
+	}
+	for name, who := range map[string]Principal{
+		"agent":               {Actor: "bot", Kind: KindAgent},
+		"person via a person": {Actor: "ann", Kind: KindPerson, Via: "bob"},
 	} {
-		var swallowed error
-		err := Do(ctx, As(ann), func(tx Tx) error {
-			if err := privateRow(tx); err != nil {
-				return err
-			}
-			swallowed = c.write(tx)
-			return nil
-		})
-		var status string
-		if err := pool.QueryRow(t.Context(), `SELECT status FROM do_keys WHERE id = $1`, id).Scan(&status); err != nil {
-			t.Fatal(err)
+		err := Do(ctx, As(who), func(tx Tx) error { _, err := tx.Action("do_key", id, "activate", nil); return err })
+		if token, _ := doKeyRow(t, pool, "p"); !errors.Is(err, ErrForbidden) || token != nil {
+			t.Errorf("%s: %v (digest %v), want a refusal and nothing stored", name, err, token)
 		}
-		if !c.is(swallowed) || err == nil || rowsIn(t, pool, "do_private")+rowsIn(t, pool, "z0_outbox") != 0 || rowsIn(t, pool, "do_keys") != 1 || status != "pending" {
-			t.Errorf("%s: the write answered %v, the Do %v, want the refusal from both and nothing committed", name, swallowed, err)
-		}
+	}
+	var rec map[string]any
+	if err := Do(ctx, As(ann), func(tx Tx) (err error) { rec, err = tx.Action("do_key", id, "activate", nil); return err }); err != nil {
+		t.Fatal(err)
+	}
+	val, _ := rec["token"].(string)
+	token, hint := doKeyRow(t, pool, "p")
+	if !keyShape.MatchString(val) || token == nil || *token != model.DigestHex(val) || hint == nil || *hint != val[:6] {
+		t.Errorf("activate answered %v, stored %v / %v, want the value, its digest and its hint", rec, token, hint)
+	}
+	err := Do(ctx, As(ann), func(tx Tx) (e error) { rec, e = tx.Action("do_key", id, "activate", nil); return e })
+	if err == nil || rec != nil {
+		t.Errorf("second activate: %v, %v, want a refusal that shows no value", err, rec)
+	}
+}
+
+// Go-must: CreateIfAbsent of a Digest resource stays refused (its value would be lost on a taken key), with a text that names Digest.
+func TestADoCreateIfAbsentOfADigestResourceIsRefused(t *testing.T) {
+	a, pool := doApp(t)
+	err := Do(a.carry(t.Context()), As(ann), func(tx Tx) error {
+		_, _, err := tx.CreateIfAbsent("do_key", map[string]any{"name": "k"})
+		return err
+	})
+	if err == nil || !strings.Contains(err.Error(), "Digest") || rowsIn(t, pool, "do_keys") != 0 {
+		t.Errorf("CreateIfAbsent answered %v, want a refusal naming Digest and no row", err)
 	}
 }
 

@@ -180,7 +180,10 @@ func (t Tx) answer(resource, op string, rec model.Record, err error) (map[string
 }
 
 // Create makes the record rec of resource as a client's create does (its id when rec has one, else a new one). A refusal matches
-// [ErrForbidden], an invalid body [ErrInvalid].
+// [ErrForbidden], an invalid body [ErrInvalid]. On a resource with a Digest field the answer holds the value z0 drew, under the digest field's
+// name (and its hint), when the authority is a person with no Via (a Principal of KindPerson with an empty Via): shown here once, as the API's
+// create shows it, and never kept. Any other principal gets the pending record with no value, and no principal is refused. A Do that runs again
+// draws a new value each run: keep the answer of the last run only, as fn keeps every result.
 func (t Tx) Create(resource string, rec map[string]any) (map[string]any, error) {
 	out, err := t.d.Create(resource, rec)
 	return t.answer(resource, "create", out, err)
@@ -234,7 +237,8 @@ func (t Tx) Restore(resource, id string) (map[string]any, error) {
 }
 
 // Action makes the declared action of resource on the record id, with body for its inputs, as a client's POST of the action does (the Hook, the
-// rule and the Strict check see that action by name).
+// rule and the Strict check see that action by name). On a resource with a Digest field the action named activate is core's activate, declared or
+// not: by a person with no Via it answers the value under the digest field's name, as [Tx.Create] does; by any other principal it is refused.
 func (t Tx) Action(resource, id, action string, body map[string]any) (map[string]any, error) {
 	out, err := t.d.Move(resource, id, action, body)
 	return t.answer(resource, "action "+action, out, err)

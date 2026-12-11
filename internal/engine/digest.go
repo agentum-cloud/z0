@@ -26,8 +26,8 @@ func notMade(r model.Resource, d model.Field, why string) error {
 }
 
 // mint is rec of a create after its Hook: whatever the Hook put in the digest and the hint is removed, so rec is the pending record. A
-// chain of persons with a holder may be given a value (made is true: the create is then also judged as the activate, activatedAtCreate); a
-// chain of persons with no holder, and no principal, is refused; any other chain gets the pending record: no value, no digest, no hint.
+// person with no Via and a holder may be given a value (made is true: the create is then also judged as the activate, activatedAtCreate); one
+// with no holder, and no principal, is refused; any other principal gets the pending record: no value, no digest, no hint.
 func mint(r model.Resource, d model.Field, rec model.Record, a model.Actor, h *model.Holder) (model.Record, bool, error) {
 	delete(rec, d.Name)
 	if hint, ok := r.HintField(d); ok {
@@ -208,8 +208,8 @@ func PurgePending(ctx context.Context, s model.Store, rs []model.Resource, now t
 	return total, nil
 }
 
-// OpActivate makes the value of a pending record of r (one with a Digest field and no digest yet), the move "activate": it is for a chain of
-// persons only (403), needs the holder of its REST row, and is refused when the record already holds a digest or its window has passed (24 h
+// OpActivate makes the value of a pending record of r (one with a Digest field and no digest yet), the move "activate": it is for a person with
+// no Via only (403), needs the holder of its REST row, and is refused when the record already holds a digest or its window has passed (24 h
 // after its create, on the request's own instant). A resource that declares a move named activate (a Strict status pending to active)
 // has that move made with it, in one write, so the Hook, the rule, the version and the outbox see one patch.
 func OpActivate(ctx context.Context, tx model.Tx, r model.Resource, id string, body model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {

@@ -60,7 +60,7 @@ func decode(t *testing.T, body string) map[string]any {
 	return m
 }
 
-// Go-must: the value is answered once to a chain of persons, the column holds its SHA-256, and no read holds the value or the digest.
+// Go-must: the value is answered once to a person with no Via, the column holds its SHA-256, and no read holds the value or the digest.
 func TestADigestCreateAnswersTheValueOnce(t *testing.T) {
 	t.Parallel()
 	digestApp(t, func(t *testing.T, u string, store model.Store) {
@@ -109,6 +109,9 @@ func TestTheValueIsAnsweredNoStore(t *testing.T) {
 		_ = r.Body.Close()
 		if cc := r.Header.Get("Cache-Control"); cc != "no-store" {
 			t.Errorf("Cache-Control %q, want no-store", cc)
+		}
+		if p := r.Header.Get("Pragma"); p != "no-cache" {
+			t.Errorf("Pragma %q, want no-cache (D219)", p)
 		}
 	})
 }
@@ -187,9 +190,9 @@ func TestAReplayOfADigestCreateNeverHoldsTheValue(t *testing.T) {
 	})
 }
 
-// Go-must: the value is answered to a chain of persons only; every other chain gets a pending record (no value, no digest, no hint);
-// no principal is refused and makes no record.
-func TestOnlyAChainOfPersonsIsShownTheValue(t *testing.T) {
+// Go-must: the value is answered to a person with no Via only (model.Actor.Persons); every other chain, a person via a person included, gets
+// a pending record (no value, no digest, no hint); no principal is refused and makes no record.
+func TestOnlyAPrincipalWithNoViaIsShownTheValue(t *testing.T) {
 	t.Parallel()
 	digestApp(t, func(t *testing.T, u string, store model.Store) {
 		for name, who := range map[string][]string{
@@ -199,6 +202,7 @@ func TestOnlyAChainOfPersonsIsShownTheValue(t *testing.T) {
 			"person via an agent":   asHeader("person", "ann", "bot"),
 			"person via a service":  asHeader("person", "ann", "job"),
 			"person via an unknown": asHeader("person", "ann", "who"),
+			"person via a person":   asHeader("person", "ann", "bob"),
 			"a stray word":          asHeader("admin", "ann", ""),
 		} {
 			c, body := send(t, "POST", u+"/keys", `{"name":"`+name+`"}`, "", who...)
@@ -221,7 +225,8 @@ func TestOnlyAChainOfPersonsIsShownTheValue(t *testing.T) {
 	})
 }
 
-// Go-must: a create by persons with no holder (/batch, a Writer) is refused 400 generated and makes no row.
+// Go-must: a create by a person with no Via and no holder (/batch, a Writer) is refused 400 generated and makes no row; a person via a person
+// in /batch gets a pending row, never a value (L1).
 func TestADigestCreateWithoutTheRouteIsRefused(t *testing.T) {
 	t.Parallel()
 	digestApp(t, func(t *testing.T, u string, store model.Store) {
@@ -234,6 +239,13 @@ func TestADigestCreateWithoutTheRouteIsRefused(t *testing.T) {
 		}
 		if n := len(storedRows(t, store, "key")); n != 0 {
 			t.Errorf("batch made %d rows", n)
+		}
+		c, body = send(t, "POST", u+"/batch", `{"operations":[{"op":"create","resource":"keys","body":{"name":"a"}}]}`, "", asHeader("person", "ann", "bob")...)
+		if c != 200 && c != 201 || strings.Contains(body, `"token"`) || strings.Contains(body, `"hint"`) {
+			t.Errorf("batch of a person via a person: %d %s, want a pending row with no value", c, body)
+		}
+		if rows := storedRows(t, store, "key"); len(rows) != 1 || rows[0]["token"] != nil {
+			t.Errorf("batch of a person via a person stored %v, want one pending row with no digest", rows)
 		}
 	})
 }
@@ -255,7 +267,8 @@ func TestAPendingKeyIsActivatedOnceByAPerson(t *testing.T) {
 		id, etag := pendingKey(t, u)
 		for name, who := range map[string][]string{
 			"agent": asHeader("agent", "bot", ""), "person via an agent": asHeader("person", "ann", "bot"),
-			"service": asHeader("service", "job", ""), "no principal": nil,
+			"person via a person": asHeader("person", "ann", "bob"),
+			"service":             asHeader("service", "job", ""), "no principal": nil,
 		} {
 			c, body := send(t, "POST", u+"/keys/"+id+"/activate", "", "", append(who, "If-Match", etag)...)
 			if c != 403 && c != 401 || strings.Contains(body, `"token"`) {
@@ -669,7 +682,7 @@ func (DigestNester) Hook() Hook {
 	}
 }
 
-// Go-must: a create nested in another write (a hook's Writer) has no holder: a chain of persons is refused 400 generated, the outer answer
+// Go-must: a create nested in another write (a hook's Writer) has no holder: a person with no Via is refused 400 generated, the outer answer
 // holds no value of the inner, and no key is made.
 func TestANestedDigestCreateIsRefused(t *testing.T) {
 	t.Parallel()

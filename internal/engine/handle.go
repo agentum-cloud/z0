@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"sync"
 
 	"github.com/agentum-cloud/z0/internal/model"
@@ -201,12 +202,31 @@ func (h *Handle) settle(ctx context.Context, tx model.Tx, r model.Resource, reso
 	return err
 }
 
-// prepCreate checks and completes the body of a create of r and says its id: rec's, else a new one. A Do's create of a Digest resource is
-// refused: its value is made by a request only (a Hook's is not, see digest_hook_create_test.go).
-func (h *Handle) prepCreate(r model.Resource, rec *map[string]any) (string, error) {
-	if _, digest := r.DigestField(); digest && h.q == nil {
-		return "", errors.New("z0.Do: a create of a Digest resource makes a value that only a request may show")
+// holder is the Holder of one write of a Do's top level: the value of a Digest field goes to it and to nothing else (core strips it from every
+// context it hands on). A Hook's write has none: no Hook, Writer, batch item or flow step is ever shown a value.
+// Law: SecretDigest.plaintext_persons
+func (h *Handle) holder() *model.Holder {
+	if h.q != nil {
+		return nil
 	}
+	return new(model.Holder)
+}
+
+// withValue is rec of a Do's write with the value the holder kept put under the digest field's name, as REST's answer does.
+func withValue(rec model.Record, hd *model.Holder) model.Record {
+	vals := hd.Values()
+	if len(vals) == 0 {
+		return rec
+	}
+	rec = maps.Clone(rec)
+	for k, v := range vals {
+		rec[k] = v
+	}
+	return rec
+}
+
+// prepCreate checks and completes the body of a create of r and says its id: rec's, else a new one.
+func (h *Handle) prepCreate(r model.Resource, rec *map[string]any) (string, error) {
 	var err error
 	if *rec, err = asBody(*rec); err != nil {
 		return "", err
@@ -242,13 +262,19 @@ func prepPatch(r model.Resource, patch *map[string]any, id string) (string, erro
 
 // create is Create that says the canonical id too (a Hook's Writer answers no record).
 func (h *Handle) create(resource string, rec map[string]any) (model.Record, string, error) {
-	return h.write(resource, "", func(r model.Resource) (string, error) { return h.prepCreate(r, &rec) }, func(ctx context.Context, tx model.Tx, r model.Resource, by model.Stamp) (model.Record, bool, error) {
-		out, err := OpCreate(ctx, tx, r, rec, by)
+	hd := h.holder()
+	out, id, err := h.write(resource, "", func(r model.Resource) (string, error) { return h.prepCreate(r, &rec) }, func(ctx context.Context, tx model.Tx, r model.Resource, by model.Stamp) (model.Record, bool, error) {
+		out, err := OpCreate(model.WithHolder(ctx, hd), tx, r, rec, by)
 		return out, err == nil, err
 	})
+	if err != nil {
+		return nil, id, err
+	}
+	return withValue(out, hd), id, nil
 }
 
-// Create is a client's create of rec (the id of rec, else a new one).
+// Create is a client's create of rec (the id of rec, else a new one). A Do's create of a Digest resource by a person with no Via answers the
+// value under the digest field's name, as REST's does; a Hook's Writer never does.
 func (h *Handle) Create(resource string, rec map[string]any) (model.Record, error) {
 	out, _, err := h.create(resource, rec)
 	return out, err
@@ -261,6 +287,9 @@ func (h *Handle) CreateIfAbsent(resource, key string, rec map[string]any) (id st
 	a := &absentRun{}
 	_, _, err = h.write(resource, "", func(r model.Resource) (string, error) {
 		var err error
+		if _, digest := r.DigestField(); digest { // the value would be lost on a taken key
+			return "", errors.New("z0.Do: CreateIfAbsent of a Digest resource is refused: use Create, which answers the value once")
+		}
 		if a.key, err = uniqueKeyOf(r, key); err != nil {
 			return "", err
 		}
@@ -320,17 +349,30 @@ func (h *Handle) Restore(resource, id string) (model.Record, error) {
 	return out, err
 }
 
-// Move is a client's POST of the declared move on the record id, with body for its Input. A Do's only.
+// Move is a client's POST of the declared move on the record id, with body for its Input. A Do's only. On a Digest resource the move named
+// activate is core's OpActivate, as REST dispatches it (a declared one is made with it), and answers the value under the digest field's name to a
+// person with no Via.
 func (h *Handle) Move(resource, id, move string, body map[string]any) (model.Record, error) {
 	var m model.Move
+	var activate bool
+	hd := h.holder()
 	out, _, err := h.write(resource, id, func(r model.Resource) (string, error) {
 		var ok bool
-		if m, ok = r.MoveByName(move); !ok {
+		if _, digest := r.DigestField(); digest && move == model.ActivateMove {
+			activate = true
+		} else if m, ok = r.MoveByName(move); !ok {
 			return "", fmt.Errorf("z0.Do: the resource %q has no action %q", resource, move)
 		}
 		return prepPatch(r, &body, id)
 	}, func(ctx context.Context, tx model.Tx, r model.Resource, by model.Stamp) (model.Record, bool, error) {
+		ctx = model.WithHolder(ctx, hd)
+		if activate {
+			return OpActivate(ctx, tx, r, id, body, by, 0)
+		}
 		return OpMove(ctx, tx, r, m, id, body, by, 0)
 	})
-	return out, err
+	if err != nil {
+		return nil, err
+	}
+	return withValue(out, hd), nil
 }

@@ -323,6 +323,7 @@ func (h resourceHandler) send(w http.ResponseWriter, req *http.Request, res resp
 			shown[k] = v
 		}
 		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Pragma", "no-cache")
 	}
 	switch {
 	case hyper:

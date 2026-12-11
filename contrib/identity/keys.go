@@ -274,6 +274,8 @@ func (m *Module) mint(w http.ResponseWriter, r *http.Request, next http.Handler)
 
 // create sends rec as a create of api_keys through the API with the caller's own credentials, so the table sees the caller's kind, token
 // and agent chain as for any request and judges it in the transaction of the write; mk lets the Hook through.
+// ponytail: the mint stays an in-process API create while a Do's authority drops the verifier's login ($request.auth_age is NULL, so the
+// login-required row would refuse every mint) and z0 has no public writer of a *Refusal (row, step-up, scopes); a Do mint needs both (RT90, deferred).
 func create(r *http.Request, next http.Handler, rec map[string]any, mk minting) *httptest.ResponseRecorder {
 	body, _ := json.Marshal(rec)
 	q := r.Clone(context.WithValue(r.Context(), mintingKey{}, mk))
