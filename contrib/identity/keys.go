@@ -152,7 +152,7 @@ const (
 	kindService = "service"
 )
 
-// bearerRoutes serves the routes that need a token (POST {Prefix}/keys, /password and /email, GET /sessions, DELETE /sessions/{id}, the routes of /mfa and the administrator's of /users) behind
+// bearerRoutes serves the routes that need a token (POST {Prefix}/keys, /password and /email, GET /sessions, DELETE /sessions/{id}, the routes of /mfa) behind
 // WithAuth: they cannot be public.
 func (m *Module) bearerRoutes(next http.Handler) http.Handler {
 	routes := map[string]http.HandlerFunc{m.cfg.Prefix + "/keys": func(w http.ResponseWriter, r *http.Request) { m.mint(w, r, next) }, m.cfg.Prefix + "/password": m.changePassword, m.cfg.Prefix + "/email": m.changeEmail}
@@ -170,7 +170,7 @@ func (m *Module) bearerRoutes(next http.Handler) http.Handler {
 		case !ok && activateRoute(r):
 			m.activate(w, r, next)
 		case !ok:
-			if !m.sessionRoute(w, r) && !m.appRoute(w, r) && !m.mfaRoute(w, r) && !m.userRoute(w, r) {
+			if !m.sessionRoute(w, r) && !m.appRoute(w, r) && !m.mfaRoute(w, r) {
 				next.ServeHTTP(w, r)
 			}
 		case r.Method != http.MethodPost:

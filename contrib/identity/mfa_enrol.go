@@ -86,7 +86,7 @@ func (m *Module) enrolUser(ctx context.Context, challenge string) (userID, email
 		return "", "", false, nil
 	}
 	err = m.pool.QueryRow(ctx, `SELECT t.actor::text, u.email FROM identity.token t JOIN users u ON u.id = t.actor
-		WHERE t.digest = $1 AND`+liveEnrol+` AND u.disabled_at IS NULL AND u.deleted_at IS NULL`, digestOf(challenge), m.acct.pendingAttempts.Get(ctx)).Scan(&userID, &email) // #nosec G202 -- constants only
+		WHERE t.digest = $1 AND`+liveEnrol+` AND u.disabled_at IS NULL AND u.deleted_at IS NULL AND t.created_at > `+cutS("t.actor"), digestOf(challenge), m.acct.pendingAttempts.Get(ctx)).Scan(&userID, &email) // #nosec G202 -- constants only
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", "", false, nil
 	}
@@ -123,13 +123,13 @@ func (m *Module) enrolSecret(ctx context.Context, challenge string, reuse bool) 
 	var secret []byte
 	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
 		live, enabled, secret = false, false, fresh
-		if e := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM identity.token t WHERE digest = $1 AND`+liveEnrol+` AND EXISTS (SELECT 1 FROM users u WHERE u.id = t.actor AND u.disabled_at IS NULL AND u.deleted_at IS NULL))`, d, tries).Scan(&live); e != nil || !live { // #nosec G202 -- constants only
+		if e := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM identity.token t WHERE digest = $1 AND`+liveEnrol+` AND EXISTS (SELECT 1 FROM users u WHERE u.id = t.actor AND u.disabled_at IS NULL AND u.deleted_at IS NULL) AND t.created_at > `+cutS("t.actor")+`)`, d, tries).Scan(&live); e != nil || !live { // #nosec G202 -- constants only
 			return e
 		}
 		if reuse {
 			var old string
 			// only the secret made for THIS challenge: another challenge of the user never sees it
-			switch e := tx.QueryRow(ctx, `SELECT sealed FROM identity.mfa WHERE user_id = $1 AND confirmed_at IS NULL AND challenge = $3 AND created_at > now() - $2::float8 * interval '1 second'`, userID, window, d).Scan(&old); {
+			switch e := tx.QueryRow(ctx, `SELECT sealed FROM identity.mfa WHERE user_id = $1 AND confirmed_at IS NULL AND challenge = $3 AND created_at > `+cutF("user_id")+` AND created_at > now() - $2::float8 * interval '1 second'`, userID, window, d).Scan(&old); {
 			case errors.Is(e, pgx.ErrNoRows):
 			case e != nil:
 				return e
@@ -141,7 +141,7 @@ func (m *Module) enrolSecret(ctx context.Context, challenge string, reuse bool) 
 			}
 		}
 		tag, e := tx.Exec(ctx, `INSERT INTO identity.mfa AS f (user_id, sealed, challenge) VALUES ($1, $2, $3)
-			ON CONFLICT (user_id) DO UPDATE SET sealed = excluded.sealed, last_step = 0, created_at = now(), challenge = excluded.challenge WHERE f.confirmed_at IS NULL`, userID, sealed, d)
+			ON CONFLICT (user_id) DO UPDATE SET sealed = excluded.sealed, last_step = 0, created_at = now(), challenge = excluded.challenge, confirmed_at = NULL, failures = 0, failed_at = NULL WHERE f.confirmed_at IS NULL OR f.confirmed_at <= `+cutF("f.user_id"), userID, sealed, d)
 		enabled = e == nil && tag.RowsAffected() == 0
 		return e
 	})
@@ -217,7 +217,7 @@ func (m *Module) confirmEnrol(r *http.Request, challenge, code string, issue fun
 		email, done = "", false
 		var amr []string
 		e := tx.QueryRow(ctx, `SELECT amr FROM identity.token t WHERE digest = $1 AND`+liveEnrol+`
-			AND EXISTS (SELECT 1 FROM users u WHERE u.id = t.actor AND u.disabled_at IS NULL AND u.deleted_at IS NULL)`, d, tries).Scan(&amr) // #nosec G202 -- constants only
+			AND EXISTS (SELECT 1 FROM users u WHERE u.id = t.actor AND u.disabled_at IS NULL AND u.deleted_at IS NULL) AND t.created_at > `+cutS("t.actor"), d, tries).Scan(&amr) // #nosec G202 -- constants only
 		if errors.Is(e, pgx.ErrNoRows) {
 			return nil
 		}
@@ -225,7 +225,7 @@ func (m *Module) confirmEnrol(r *http.Request, challenge, code string, issue fun
 			return e
 		}
 		// only the factor made for THIS challenge: not another challenge's, not one of POST /mfa/totp (its challenge is NULL)
-		step, right, _, e := m.matchFactor(ctx, tx, userID, code, `confirmed_at IS NULL AND challenge = $2 AND created_at > now() - interval '1 second' * `+strconv.Itoa(int(m.acct.confirmTTL.Get(ctx).Seconds())), d)
+		step, right, _, e := m.matchFactor(ctx, tx, userID, code, `confirmed_at IS NULL AND challenge = $2 AND created_at > `+cutF("user_id")+` AND created_at > now() - interval '1 second' * `+strconv.Itoa(int(m.acct.confirmTTL.Get(ctx).Seconds())), d)
 		if e != nil {
 			return e
 		}
@@ -237,7 +237,7 @@ func (m *Module) confirmEnrol(r *http.Request, challenge, code string, issue fun
 			return cmp.Or(e, errSpent)
 		}
 		// last_step too: the code that confirms is not accepted again as a second step
-		e = tx.QueryRow(ctx, `UPDATE identity.mfa f SET confirmed_at = now(), last_step = $2 WHERE user_id = $1 AND confirmed_at IS NULL AND last_step < $2
+		e = tx.QueryRow(ctx, `UPDATE identity.mfa f SET confirmed_at = now(), last_step = $2 WHERE user_id = $1 AND confirmed_at IS NULL AND last_step < $2 AND created_at > `+cutF("user_id")+`
 			RETURNING (SELECT email FROM users u WHERE u.id = f.user_id)`, userID, step).Scan(&email)
 		if errors.Is(e, pgx.ErrNoRows) {
 			return errSpent

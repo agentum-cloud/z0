@@ -31,7 +31,10 @@ import (
 const moduleName = "identity"
 
 // newestMigration is the newest file of Migrations() whose columns New looks for (a later file changes data only).
-const newestMigration = mfaFailedAtMigration
+const newestMigration = marksMigration
+
+// marksMigration is the file that adds users.sessions_valid_after and factors_reset_at, the function identity.issued_max and the trigger that floors the marks.
+const marksMigration = "20261231000000_identity_user_marks.sql"
 
 // mfaFailedAtMigration is the file that adds identity.mfa.failed_at, from which the count of wrong TOTP codes decays.
 const mfaFailedAtMigration = "20261230000000_identity_mfa_failed_at.sql"
@@ -100,7 +103,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	// One probe: the index of the newest migration of the module, valid (the earlier ones come before it, and the table users and api_keys,
 	// which its first file references, with them), the key trigger of 20261216000000 where the key table has one (the publication wait
 	// lives only there) and the column kind of the resource APIKey, which the app generates.
-	var migrated, keyKind, keyDigest, credentials, failedAt bool
+	var migrated, keyKind, keyDigest, credentials, failedAt, marks bool
 	if err := pool.QueryRow(ctx, `SELECT
 		EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('identity.token_expires') AND indisvalid)
 		  AND to_regclass('identity.recovery') IS NOT NULL
@@ -113,7 +116,10 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 		to_regclass('public.api_keys_digest_key') IS NOT NULL AND to_regclass('identity.key_digest') IS NULL
 		  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'api_keys' AND column_name = 'status'),
 		EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'credentials_changed_at'),
-		EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'identity' AND table_name = 'mfa' AND column_name = 'failed_at')`).Scan(&migrated, &keyKind, &keyDigest, &credentials, &failedAt); err != nil {
+		EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'identity' AND table_name = 'mfa' AND column_name = 'failed_at'),
+		(SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'users' AND column_name IN ('sessions_valid_after', 'factors_reset_at')) = 2
+		  AND to_regproc('identity.issued_max') IS NOT NULL
+		  AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = to_regclass('public.users') AND tgname = 'users_marks' AND NOT tgisinternal)`).Scan(&migrated, &keyKind, &keyDigest, &credentials, &failedAt, &marks); err != nil {
 		return nil, fmt.Errorf("identity: %w", err)
 	}
 	if !migrated {
@@ -130,6 +136,9 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	}
 	if !failedAt {
 		return nil, errors.New("identity: the column identity.mfa.failed_at does not exist: apply " + mfaFailedAtMigration + " of identity.Migrations() (the count of wrong second-factor codes decays from it)")
+	}
+	if !marks {
+		return nil, errors.New("identity: the columns public.users.sessions_valid_after and factors_reset_at, the function identity.issued_max or the trigger users_marks do not exist: apply " + marksMigration + " of identity.Migrations() (every verifier reads the marks the administrator's disable, end_sessions and factor_reset write)")
 	}
 	if len(opt.clients) > 0 && cfg.Issuer == "" {
 		return nil, errors.New("identity: WithClients needs Config.Issuer: the clients are the provider's")
@@ -176,11 +185,12 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	}
 	m := &Module{pool: pool, cfg: cfg, opt: opt, life: newLifetimes(opt), keys: newKeySettings(opt), thrSet: newThrottleSettings(), acct: newAccountSettings(cfg, opt), prov: newProviderSettings(), reg: newRegistrationSettings(), fetch: newFetcher(), cimdSlots: make(chan struct{}, 8), consent: allowedConsent{}, allowed: z0.Allowed, hash: newHasher(), slots: make(chan struct{}, mailSlots), leftKeys: 30 * time.Second}
 	m.thr = &throttle{m: m}
-	only := slices.Concat(userOnly, userActionsOnly)
+	only := slices.Clone(userOnly)
 	if m.provider() {
 		only = slices.Concat(only, signingOnly, grantOnly)
 	}
-	m.self, m.selfOpt = z0.WithHandler(z0.Handler{Name: moduleName, Needs: m.needs(), Only: only})
+	// Func collects the garbage of an administrator's disable, end_sessions or factor_reset after its commit (useractions.go); Match gives it those three.
+	m.self, m.selfOpt = z0.WithHandler(z0.Handler{Name: moduleName, Needs: m.needs(), Only: only, Func: m.collect, Resources: []string{"user"}, Match: matchOffboard})
 	dummy, err := m.hash.make(ctx, "dummy password never matched")
 	if err != nil {
 		return nil, err

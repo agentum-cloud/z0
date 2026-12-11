@@ -269,8 +269,9 @@ func (m *Module) peekRequest(ctx context.Context, id string) (a areq, found bool
 
 // grantStale is the condition on oauth_grants that a grant was last written (created or widened: updated_at) at or before the user's last credential
 // change (credentials_changed_at, which credentialsStamp makes later than every live grant): such a grant is dead for every reader, and a consent
-// makes it fresh again (the widen writes updated_at), asking for its scopes alone ([Module.writeGrant]).
-const grantStale = `EXISTS (SELECT 1 FROM users su WHERE su.id::text = oauth_grants.actor AND su.credentials_changed_at >= oauth_grants.updated_at)`
+// makes it fresh again (the widen writes updated_at), asking for its scopes alone ([Module.writeGrant]). The cut is cutK: the later of the last credential
+// change and the last factor reset. A grant of a disabled user is dead too, so a disable refuses every grant while it lasts and an enable gives it back.
+var grantStale = `(oauth_grants.updated_at <= ` + cutK("oauth_grants.actor::uuid") + ` OR EXISTS (SELECT 1 FROM users su WHERE su.id::text = oauth_grants.actor AND su.disabled_at IS NOT NULL))`
 
 // covers says the live grant of the user for the client and the resource of the request (a grant is for one resource: a scope consented
 // for another never counts) holds every scope of the request.

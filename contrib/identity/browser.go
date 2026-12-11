@@ -46,7 +46,8 @@ func (m *Module) browser(r *http.Request) (bs bsession, ok bool, err error) {
 	err = m.pool.QueryRow(ctx, `SELECT t.actor::text, t.auth_time, t.amr, t.principal_kind, t.used_at IS NULL OR t.used_at < now() - interval '1 minute'
 		FROM identity.token t JOIN users u ON u.id = t.actor
 		WHERE t.digest = $1 AND t.kind = 'browser' AND t.revoked_at IS NULL AND t.expires_at > now()
-		  AND coalesce(t.used_at, t.created_at) > now() - $2::float8 * interval '1 second' AND u.disabled_at IS NULL AND u.deleted_at IS NULL`,
+		  AND coalesce(t.used_at, t.created_at) > now() - $2::float8 * interval '1 second' AND u.disabled_at IS NULL AND u.deleted_at IS NULL
+			  AND t.created_at > `+cutS("t.actor"),
 		bs.digest, m.prov.browserIdle.Get(ctx).Seconds()).Scan(&bs.actor, &bs.authTime, &bs.amr, &kind, &stale)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return bs, false, nil
@@ -130,7 +131,8 @@ func (m *Module) startBrowser(w http.ResponseWriter, r *http.Request, actor, amr
 func browserLive(ctx context.Context, tx pgx.Tx, digest []byte) (bs bsession, live bool, err error) {
 	var kind string
 	err = tx.QueryRow(ctx, `SELECT t.actor::text, t.auth_time, t.amr, t.principal_kind FROM identity.token t JOIN users u ON u.id = t.actor
-		WHERE t.digest = $1 AND t.kind = 'browser' AND t.revoked_at IS NULL AND t.expires_at > now() AND u.disabled_at IS NULL AND u.deleted_at IS NULL`,
+		WHERE t.digest = $1 AND t.kind = 'browser' AND t.revoked_at IS NULL AND t.expires_at > now() AND u.disabled_at IS NULL AND u.deleted_at IS NULL
+		AND t.created_at > `+cutS("t.actor"),
 		digest).Scan(&bs.actor, &bs.authTime, &bs.amr, &kind)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return bs, false, nil

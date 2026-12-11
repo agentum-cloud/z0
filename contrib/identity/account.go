@@ -57,7 +57,7 @@ func tokenOf(ctx context.Context, tx pgx.Tx, tokenID, actor string) (t tokenRow,
 	err = tx.QueryRow(ctx, `SELECT t.family::text, coalesce(t.auth_time > now() - $2::float8 * interval '1 second', false), t.scopes, t.audience
 		FROM identity.token t JOIN users u ON u.id = t.actor
 		WHERE t.id = $1 AND t.kind = 'access' AND t.client_id IS NULL AND t.actor::text = $3 AND t.revoked_at IS NULL AND t.expires_at > now()
-		  AND u.disabled_at IS NULL AND u.deleted_at IS NULL`, tokenID, reauthWindow.Seconds(), actor).Scan(&t.family, &t.fresh, &t.scopes, &t.audience)
+		  AND u.disabled_at IS NULL AND u.deleted_at IS NULL AND t.created_at > `+cutS("t.actor"), tokenID, reauthWindow.Seconds(), actor).Scan(&t.family, &t.fresh, &t.scopes, &t.audience)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return tokenRow{}, false, nil
 	}

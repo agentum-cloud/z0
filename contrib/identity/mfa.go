@@ -136,7 +136,7 @@ func (m *Module) mfaState(w http.ResponseWriter, r *http.Request) {
 		}
 		var on bool
 		switch err := tx.QueryRow(r.Context(), `SELECT confirmed_at IS NOT NULL, `+decayedFailures+` >= $3 FROM identity.mfa
-			WHERE user_id = $1 AND (confirmed_at IS NOT NULL OR created_at > now() - $2::float8 * interval '1 second')`, p.Actor, m.acct.confirmTTL.Get(r.Context()).Seconds(), m.thrSet.maxFailures.Get(r.Context())).Scan(&on, &locked); {
+			WHERE user_id = $1 AND coalesce(confirmed_at, created_at) > `+cutF("user_id")+` AND (confirmed_at IS NOT NULL OR created_at > now() - $2::float8 * interval '1 second')`, p.Actor, m.acct.confirmTTL.Get(r.Context()).Seconds(), m.thrSet.maxFailures.Get(r.Context())).Scan(&on, &locked); {
 		case errors.Is(err, pgx.ErrNoRows):
 		case err != nil:
 			return err
@@ -206,7 +206,7 @@ func (m *Module) mfaEnroll(w http.ResponseWriter, r *http.Request) {
 	}
 	if !m.factorTx(w, r, c, true, func(dtx z0.Tx) (*factorNo, error) {
 		tag, err := dtx.SQL().Exec(r.Context(), `INSERT INTO identity.mfa AS f (user_id, sealed) VALUES ($1, $2)
-			ON CONFLICT (user_id) DO UPDATE SET sealed = excluded.sealed, last_step = 0, created_at = now(), challenge = NULL WHERE f.confirmed_at IS NULL`, c.id, sealed)
+			ON CONFLICT (user_id) DO UPDATE SET sealed = excluded.sealed, last_step = 0, created_at = now(), challenge = NULL, confirmed_at = NULL, failures = 0, failed_at = NULL WHERE f.confirmed_at IS NULL OR f.confirmed_at <= `+cutF("f.user_id"), c.id, sealed)
 		if err == nil && tag.RowsAffected() == 0 {
 			return factorEnabled, nil
 		}
@@ -273,27 +273,27 @@ func (m *Module) secondFactor(ctx context.Context, tx pgx.Tx, userID, code, reco
 	}
 	limit := m.thrSet.maxFailures.Get(ctx)
 	var locked bool
-	err := tx.QueryRow(ctx, `SELECT `+decayedFailures+` >= $2 FROM identity.mfa WHERE user_id = $1 AND confirmed_at IS NOT NULL`, userID, limit).Scan(&locked)
+	err := tx.QueryRow(ctx, `SELECT `+decayedFailures+` >= $2 FROM identity.mfa WHERE user_id = $1 AND `+confirmedLive, userID, limit).Scan(&locked)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return judged{}, nil
 	case err != nil || locked:
 		return judged{locked: locked}, err
 	}
-	step, ok, opened, err := m.matchFactor(ctx, tx, userID, code, `confirmed_at IS NOT NULL`)
+	step, ok, opened, err := m.matchFactor(ctx, tx, userID, code, confirmedLive)
 	if err != nil || !opened {
 		return judged{}, err
 	}
 	if ok {
 		// RFC 6238 5.2: a step, and every step before it, is accepted once
-		tag, err := tx.Exec(ctx, `UPDATE identity.mfa SET last_step = $2 WHERE user_id = $1 AND confirmed_at IS NOT NULL AND last_step < $2 AND `+decayedFailures+` < $3`, userID, step, limit)
+		tag, err := tx.Exec(ctx, `UPDATE identity.mfa SET last_step = $2 WHERE user_id = $1 AND `+confirmedLive+` AND last_step < $2 AND `+decayedFailures+` < $3`, userID, step, limit)
 		if err != nil || tag.RowsAffected() == 1 {
 			return judged{ok: err == nil}, err
 		}
 	}
 	var crossed bool
 	var email string
-	err = tx.QueryRow(ctx, `UPDATE identity.mfa f SET failures = `+decayedFailures+` + 1, failed_at = now() WHERE user_id = $1 AND confirmed_at IS NOT NULL AND `+decayedFailures+` < $2
+	err = tx.QueryRow(ctx, `UPDATE identity.mfa f SET failures = `+decayedFailures+` + 1, failed_at = now() WHERE user_id = $1 AND `+confirmedLive+` AND `+decayedFailures+` < $2
 		RETURNING failures = $2, (SELECT email FROM users u WHERE u.id = f.user_id)`, userID, limit).Scan(&crossed, &email)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return judged{}, nil
@@ -366,12 +366,12 @@ func (m *Module) mfaConfirm(w http.ResponseWriter, r *http.Request) {
 	var email string
 	if !m.factorTx(w, r, caller{id: p.Actor, tokenID: tokenID}, false, func(dtx z0.Tx) (*factorNo, error) {
 		tx := dtx.SQL()
-		step, ok, _, err := m.matchFactor(ctx, tx, p.Actor, b.Code, `confirmed_at IS NULL AND created_at > now() - interval '1 second' * `+strconv.Itoa(int(m.acct.confirmTTL.Get(ctx).Seconds())))
+		step, ok, _, err := m.matchFactor(ctx, tx, p.Actor, b.Code, `confirmed_at IS NULL AND created_at > `+cutF("user_id")+` AND created_at > now() - interval '1 second' * `+strconv.Itoa(int(m.acct.confirmTTL.Get(ctx).Seconds())))
 		if err != nil || !ok {
 			return factorBadCode, err
 		}
 		// last_step too: the code that confirms is not accepted again as a second step
-		err = tx.QueryRow(ctx, `UPDATE identity.mfa f SET confirmed_at = now(), last_step = $2 WHERE user_id = $1 AND confirmed_at IS NULL AND last_step < $2
+		err = tx.QueryRow(ctx, `UPDATE identity.mfa f SET confirmed_at = now(), last_step = $2 WHERE user_id = $1 AND confirmed_at IS NULL AND last_step < $2 AND created_at > `+cutF("user_id")+`
 			RETURNING (SELECT email FROM users u WHERE u.id = f.user_id)`, p.Actor, step).Scan(&email)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return factorBadCode, nil
@@ -415,7 +415,7 @@ func (m *Module) mfaRegenerate(w http.ResponseWriter, r *http.Request) {
 	if !m.factorTx(w, r, c, true, func(dtx z0.Tx) (*factorNo, error) {
 		tx := dtx.SQL()
 		var on bool
-		if err := tx.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM identity.mfa WHERE user_id = $1 AND confirmed_at IS NOT NULL)`, c.id).Scan(&on); err != nil || !on {
+		if err := tx.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM identity.mfa WHERE user_id = $1 AND `+confirmedLive+`)`, c.id).Scan(&on); err != nil || !on {
 			return factorNotEnabled, err
 		}
 		return nil, replaceRecovery(r.Context(), tx, c.id, digests)

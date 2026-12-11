@@ -55,12 +55,14 @@ var (
 		  $10, NULLIF($11::text, ''), NULLIF($12::text, ''), NULLIF($13::text, '')::uuid WHERE ` + canActSQL("$3")
 )
 
-const (
-	// The rotation: ONE statement, so that of two that read the same token one writes. It also needs the family alive and the user active.
+var (
+	// The rotation: ONE statement, so that of two that read the same token one writes. It also needs the family alive, the user active and the
+	// parent made after the last mark of the user (cutS): a refresh whose parent is cut is refused, so a family never outlives a mark.
 	rotateSQL = `UPDATE identity.token t SET used_at = now()
 		WHERE t.digest = $1 AND t.kind = 'refresh' AND t.used_at IS NULL AND t.revoked_at IS NULL AND t.expires_at > now()
 		  AND t.client_id IS NOT DISTINCT FROM NULLIF($2::text, '')
 		  AND EXISTS (SELECT 1 FROM users u WHERE u.id = t.actor AND u.disabled_at IS NULL AND u.deleted_at IS NULL)
+		  AND t.created_at > ` + cutS("t.actor") + `
 		RETURNING t.family::text, t.actor::text, t.scopes, t.audience, t.auth_time, t.amr,
 		  t.principal_kind, coalesce(t.via, ''), coalesce(t.client_id, ''), coalesce(t.grant_id::text, '')`
 	// A token that is used and still live was presented again: its family is stolen, or a client raced itself (RFC 9700 4.14.2, ASVS 5.0
@@ -461,6 +463,13 @@ func revokeTokensOf(ctx context.Context, tx pgx.Tx, userID string) error {
 	return err
 }
 
+// revokeCutTokens revokes the tokens of a user made at or before the cut of the sessions (cutS): what an administrator's disable, end_sessions or
+// factor_reset ended at its commit, collected after it. It reads the marks, so it removes only what is dead, whatever the order or the number of its runs.
+func revokeCutTokens(ctx context.Context, tx pgx.Tx, userID string) error {
+	_, err := tx.Exec(ctx, `UPDATE identity.token SET revoked_at = now() WHERE actor = $1 AND revoked_at IS NULL AND created_at <= `+cutS("$1::uuid"), userID)
+	return err
+}
+
 // endLeftKeys deletes, after the commit of a reset (or of the proof of an address that had a password), the live keys of the user, keysPerDo a Do, as
 // the module through the engine (the Hook, the app's row for the module, one outbox row each). The keys stopped authenticating at that commit
 // (credentials_changed_at), so this only deletes them: it runs on a context that outlives the request (its values kept, its cancellation not)
@@ -470,9 +479,9 @@ func (m *Module) endLeftKeys(ctx context.Context, userID string) {
 	ctx = context.WithoutCancel(ctx)
 	// the keys, and, for a provider, the grants (a grant older than the stamp is refused at its use already, and a connected-applications list
 	// would still show it)
-	tables := [][3]string{{"api_keys", "api_key", `actor = $1`}}
+	tables := [][3]string{{"api_keys", "api_key", `actor = $1 AND created_at <= ` + cutK("$1::uuid")}}
 	if m.provider() {
-		tables = append(tables, [3]string{"oauth_grants", "oauth_grant", `actor = $1 AND revoked_at IS NULL`})
+		tables = append(tables, [3]string{"oauth_grants", "oauth_grant", `actor = $1 AND revoked_at IS NULL AND updated_at <= ` + cutK("$1::uuid")})
 	}
 	if live, err := m.liveKeys(ctx, userID); err == nil && live == 0 {
 		return
@@ -578,7 +587,7 @@ func (m *Module) Prune(ctx context.Context) (int64, error) {
 
 // keysToPrune picks the live keys Prune deletes: a key that has expired, and a key made before the last change of its owner's credentials (the
 // verifier refuses it already, at the stamp itself too; a reset that had more keys than one Do ends leaves such keys).
-const keysToPrune = `(expires_at < now() OR EXISTS (SELECT 1 FROM users u WHERE u.id = api_keys.actor::uuid AND u.credentials_changed_at >= api_keys.created_at))`
+var keysToPrune = `(expires_at < now() OR created_at <= ` + cutK("api_keys.actor::uuid") + `)`
 
 // pruneKeys deletes, as the module (z0.Do, keysPerDo a Do with the pause of the other statements after a full one, the Hook, the app's row for
 // $request.handler = identity, one outbox row each), the keys that have expired and the keys a credential change left (made before the
