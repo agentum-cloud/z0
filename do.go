@@ -118,7 +118,7 @@ func Do(ctx context.Context, auth Authority, fn func(tx Tx) error, opts ...TxOpt
 func inTx(actx context.Context, peers map[string]model.Resource, raw pgx.Tx, mtx model.Tx, fn func(tx Tx) error) error {
 	state := &doState{}
 	c := context.WithValue(actx, doKey{}, state)
-	d := engine.NewDirect(c, mtx, peers, model.StampOf(c))
+	d := engine.NewHandle(c, mtx, peers, model.StampOf(c))
 	c = model.WithAsker(c, d.Allowed) // z0.Allowed(tx.Context(), ...) reads this transaction
 	err := fn(Tx{state: state, ctx: c, d: d, raw: raw})
 	if f := state.failed(); f != nil {
@@ -134,7 +134,7 @@ func inTx(actx context.Context, peers map[string]model.Resource, raw pgx.Tx, mtx
 type Tx struct {
 	state *doState
 	ctx   context.Context
-	d     *engine.Direct
+	d     *engine.Handle
 	raw   pgx.Tx
 }
 

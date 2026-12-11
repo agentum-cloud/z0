@@ -119,7 +119,7 @@ func match(ctx context.Context, tx model.Tx, r model.Resource, h model.OutboxHan
 		or := r.Peers[o.Resource]
 		o.Old, o.New = model.Hide(or, o.Old), model.Hide(or, o.New)
 	}
-	tags = h.Match(model.WithReader(ctx, hr), req)
+	tags = h.Match(model.WithHooked(ctx, &model.Hooked{Reader: hr}), req)
 	if model.CheckTags(tags) != nil {
 		slog.ErrorContext(ctx, "z0: the Match of a handler answered a tag that cannot be stored (UTF-8 text without a NUL byte)", "handler", h.Name, "resource", r.Name, "op", req.Op)
 		return nil, &MatchFailed{h.Name}

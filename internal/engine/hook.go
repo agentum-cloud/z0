@@ -145,8 +145,8 @@ func callHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Requ
 	req = asked(req)
 	hr := &hookReader{rd: &reader{tx: tx, peers: r.Peers}}
 	defer hr.done.Store(true)
-	hctx := model.WithReader(ctx, hr)
-	hctx = model.WithAsker(hctx, func(c context.Context, q model.Request) error { // reads through the transaction of the write, as the hook's Reader does
+	hooked := &model.Hooked{Reader: hr}
+	hctx := model.WithAsker(ctx, func(c context.Context, q model.Request) error { // reads through the transaction of the write, as the hook's Reader does
 		if hr.done.Load() {
 			return errReaderClosed
 		}
@@ -154,21 +154,22 @@ func callHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Requ
 		defer hr.mu.Unlock()
 		return allowed(c, hr.rd, r.Peers, q)
 	})
-	hctx = model.WithGetter(hctx, func(c context.Context, resource, id string) (map[string]any, bool, error) { // a client's get, in the same transaction
+	hooked.Get = func(c context.Context, resource, id string) (map[string]any, bool, error) { // a client's get, in the same transaction
 		if hr.done.Load() {
 			return nil, false, errReaderClosed
 		}
 		hr.mu.Lock()
 		defer hr.mu.Unlock()
 		return getAs(c, hr.rd, resource, id)
-	})
-	var hw *hookWriter
+	}
+	var hw *Handle
 	if q, _ := ctx.Value(queueKey{}).(*queue); q != nil {
-		hw = &hookWriter{ctx: ctx, q: q, peers: r.Peers}
+		hw = newHookHandle(ctx, q, r.Peers)
 		id, _ := rec["id"].(string)
 		q.chain.seen[[2]string{r.Name, model.CanonicalID(id)}] = true
-		hctx = model.WithStepQueue(model.WithHookWriter(hctx, hw), hw.step)
+		hooked.Writer, hooked.Step = &hookWriter{hw}, hw.step // only a Hook that may write has them: WriterFrom answers noWriter for the rest
 	}
+	hctx = model.WithHooked(hctx, hooked)
 	defer func() {
 		if hw != nil {
 			hw.close()

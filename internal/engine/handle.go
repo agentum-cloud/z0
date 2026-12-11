@@ -1,0 +1,325 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sync"
+
+	"github.com/agentum-cloud/z0/internal/model"
+)
+
+// Handle is the one way the engine writes for code that is no client's request: a Do's (q is nil: the writes run at once) or a Hook's (q is
+// its queue: the writes run after the stored write, see runQueue). Each call runs the operation a client's write runs, so the scope, the
+// rule, the Hook (and the writes it asks for, as the same actor, with Outer), the Strict check of the moves and the outbox rows are the ones
+// the API's write of the same request has. The caps are the Writer's (a record once, at most maxInner writes in all), counted over the chain
+// of every write of one Handle. A Do's refusal, a record that is not there and an invalid body are errors of the call, and the caller (z0.Tx)
+// fails the whole transaction on the first; a Hook's are the first fault of its Writer, kept so that the write fails whatever the Hook does
+// with the error it gets.
+type Handle struct {
+	ctx   context.Context // a Do's: carries the one chain of every write below; a Hook's: the context of the hook call, for the log
+	tx    model.Tx        // a Do's only: a Hook's writes run later, in the transaction runQueue gives
+	peers map[string]model.Resource
+	by    model.Stamp
+	chain *chain
+	depth int        // the levels below the client's write: 0 for a Do
+	q     *queue     // nil for a Do; a Hook's
+	mu    sync.Mutex // a Hook may use its Writer from goroutines: write and close take it (a Do's Handle is one goroutine's)
+	done  bool       // a Hook's: its call has returned
+	fault error      // a Hook's: the first fault
+}
+
+// NewHandle is a Do's Handle over tx for the actor, the instant and the request id ctx carries; by is the stamp of its writes.
+func NewHandle(ctx context.Context, tx model.Tx, peers map[string]model.Resource, by model.Stamp) *Handle {
+	c := &chain{seen: map[[2]string]bool{}}
+	return &Handle{ctx: context.WithValue(ctx, chainKey{}, c), tx: tx, peers: peers, by: by, chain: c}
+}
+
+// newHookHandle is the Handle of one Hook call over the queue q of its write: valid until close.
+func newHookHandle(ctx context.Context, q *queue, peers map[string]model.Resource) *Handle {
+	return &Handle{ctx: ctx, peers: peers, by: q.by, chain: q.chain, depth: q.depth, q: q}
+}
+
+// close ends a Hook's Handle: the writes in flight finish, every later one answers ErrNoWriter.
+func (h *Handle) close() {
+	h.mu.Lock()
+	h.done = true
+	h.mu.Unlock()
+}
+
+// refuse is the fault of a Hook's Handle: logged, kept, and the error every write after it answers.
+func (h *Handle) refuse(msg string, args ...any) error {
+	slog.ErrorContext(h.ctx, "z0: "+msg, args...)
+	h.fault = &HookRefusal{Msg: msg, fault: true}
+	return h.fault
+}
+
+// Reader reads the live records of any resource, raw, in the transaction (what a Hook's ReaderFrom gives).
+func (h *Handle) Reader() model.Reader { return &reader{tx: h.tx, peers: h.peers} }
+
+// Allowed is the question of z0.Allowed asked in this transaction: the rules in force in it, with its own writes.
+func (h *Handle) Allowed(ctx context.Context, req model.Request) error {
+	return AllowedIn(ctx, h.tx, h.peers, req)
+}
+
+// Admitted asks the rule of resource whether it admits an op of the actor and the mark ctx carries, with no record in hand: nil when some row
+// does (whatever it asks of the record), a *model.Refusal when none does (Undecided: no row says anything of the request) or a row denies. op
+// is a write operation or the name of a move of the resource, which the rows ask as a patch that is that move. It is the start's check that
+// the app wrote the rows of a module (z0.WithHandler); an error of the database is returned as it is.
+func (h *Handle) Admitted(resource string, op model.Op) error {
+	return admitted(h.ctx, &reader{tx: h.tx, peers: h.peers}, resource, op)
+}
+
+// HookAdmitted is [Handle.Admitted] asked inside a Hook, in the transaction of its write, as the actor and the mark ctx carries (the Hook's
+// context, which the caller may mark): the check of a handler's Needs as a table is activated.
+func HookAdmitted(ctx context.Context, resource string, op model.Op) error {
+	hr, ok := model.ReaderFrom(ctx).(*hookReader)
+	if !ok {
+		return errors.New("z0: HookAdmitted is asked inside a Hook only")
+	}
+	if hr.done.Load() {
+		return errReaderClosed
+	}
+	hr.mu.Lock()
+	defer hr.mu.Unlock()
+	rd := &reader{tx: hr.rd.tx, peers: hr.rd.peers} // its own mask: the Hook's reader keeps its own
+	err := admitted(ctx, rd, resource, op)
+	if rd.dbErr != nil {
+		hr.rd.fail(rd.dbErr) // the write fails with the database's error, whatever the Hook does with this one
+	}
+	return err
+}
+
+// admitted is the one Admitted: the rule of resource asked for op with no record, through rd.
+func admitted(ctx context.Context, rd *reader, resource string, op model.Op) error {
+	r, ok := rd.peers[resource]
+	if !ok {
+		return fmt.Errorf("z0: the app has no resource %q", resource)
+	}
+	req := request(ctx, r, op)
+	if m, ok := r.MoveByName(string(op)); ok {
+		req.Op, req.Action = model.OpPatch, m.Name
+	}
+	_, err := ruleScope(ctx, rd, r, req)
+	return err
+}
+
+// runFn is the operation of one write: it runs through the transaction and the context the write is given (a Do's at once, a Hook's after
+// its write is stored), and answers the record, whether it was there, and the error.
+type runFn func(ctx context.Context, tx model.Tx, r model.Resource, by model.Stamp) (model.Record, bool, error)
+
+// write counts a write of the record id of resource against the caps and runs it now (a Do), or queues it (a Hook). prep checks and completes
+// the body, and says the id the write is to. It answers the record (a Do's) and the canonical id.
+func (h *Handle) write(resource, id string, prep func(r model.Resource) (string, error), run runFn) (model.Record, string, error) {
+	hook := h.q != nil
+	if hook {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if h.done {
+			return nil, "", model.ErrNoWriter
+		}
+		if h.fault != nil {
+			return nil, "", h.fault
+		}
+	}
+	r, ok := h.peers[resource]
+	if !ok {
+		if hook {
+			return nil, "", h.refuse("the hook wrote to a resource the app does not have", "resource", resource)
+		}
+		return nil, "", fmt.Errorf("z0.Do: the app has no resource %q", resource)
+	}
+	if prep != nil {
+		var err error
+		if id, err = prep(r); err != nil {
+			if hook {
+				_ = h.refuse("the hook wrote an invalid "+resource, "error", err)
+			}
+			return nil, "", err
+		}
+	}
+	id = model.CanonicalID(id)
+	if c := h.chain.take(resource, id, h.depth); c != capNone {
+		return nil, "", h.capError(c, resource, id)
+	}
+	if hook {
+		h.q.runs = append(h.q.runs, func(ctx context.Context, tx model.Tx) error { return h.settle(ctx, tx, r, resource, run) })
+		return nil, id, nil
+	}
+	rec, found, err := run(h.ctx, h.tx, r, h.by)
+	switch {
+	case err != nil:
+		return nil, "", err // an operation may return the record with the error of its outbox row: the write fails whole
+	case !found:
+		return nil, "", model.ErrNotFound
+	}
+	return rec, id, nil
+}
+
+// capError is the refusal of a write the chain does not count: a Do's is an error of the call, a Hook's a fault of its Writer.
+func (h *Handle) capError(c capKind, resource, id string) error {
+	if h.q == nil {
+		if c == capSeen {
+			return fmt.Errorf("z0.Do: the record %s %s is written twice in one Do", resource, id)
+		}
+		return fmt.Errorf("z0.Do: more than %d writes (its Hooks' included) in one Do", maxInner)
+	}
+	switch c {
+	case capSeen:
+		return h.refuse("the hook wrote a record this write already wrote", "resource", resource, "id", id)
+	case capDeep:
+		return h.refuse("the writes of the hooks are nested too deep", "resource", resource)
+	}
+	return h.refuse("the hooks of one write asked for too many writes", "resource", resource)
+}
+
+// settle runs a queued write of a Hook, after the write that asked for it is stored.
+func (h *Handle) settle(ctx context.Context, tx model.Tx, r model.Resource, resource string, run runFn) error {
+	_, found, err := run(ctx, tx, r, h.by)
+	if _, invalid := errors.AsType[*Invalid](err); invalid { // a body the client never sent: the faults would point at fields it did not write
+		slog.ErrorContext(ctx, "z0: the hook wrote an invalid record", "resource", resource, "error", err)
+		return &HookRefusal{Msg: "the hook wrote an invalid " + resource}
+	}
+	if err == nil && !found {
+		return model.ErrNotFound
+	}
+	return err
+}
+
+// prepCreate checks and completes the body of a create of r and says its id: rec's, else a new one. A Do's create of a Digest resource is
+// refused: its value is made by a request only (a Hook's is not, see digest_hook_create_test.go).
+func (h *Handle) prepCreate(r model.Resource, rec *map[string]any) (string, error) {
+	if _, digest := r.DigestField(); digest && h.q == nil {
+		return "", errors.New("z0.Do: a create of a Digest resource makes a value that only a request may show")
+	}
+	var err error
+	if *rec, err = asBody(*rec); err != nil {
+		return "", err
+	}
+	if err := PrepareCreate(r, *rec); err != nil {
+		return "", err
+	}
+	if id, _ := (*rec)["id"].(string); id != "" {
+		return id, nil
+	}
+	id := model.NewID()
+	(*rec)["id"] = id
+	return id, nil
+}
+
+// prepReplace is the body of a PUT of the record id made a client's: a copy of its own, checked.
+func prepReplace(r model.Resource, rec *map[string]any, id string) (string, error) {
+	var err error
+	if *rec, err = asBody(*rec); err != nil {
+		return "", err
+	}
+	return id, PrepareReplace(r, *rec)
+}
+
+// prepPatch is the body of a merge patch of the record id made a client's: a copy of its own, checked.
+func prepPatch(r model.Resource, patch *map[string]any, id string) (string, error) {
+	var err error
+	if *patch, err = asBody(*patch); err != nil {
+		return "", err
+	}
+	return id, Prepare(r, *patch, true)
+}
+
+// create is Create that says the canonical id too (a Hook's Writer answers no record).
+func (h *Handle) create(resource string, rec map[string]any) (model.Record, string, error) {
+	return h.write(resource, "", func(r model.Resource) (string, error) { return h.prepCreate(r, &rec) }, func(ctx context.Context, tx model.Tx, r model.Resource, by model.Stamp) (model.Record, bool, error) {
+		out, err := OpCreate(ctx, tx, r, rec, by)
+		return out, err == nil, err
+	})
+}
+
+// Create is a client's create of rec (the id of rec, else a new one).
+func (h *Handle) Create(resource string, rec map[string]any) (model.Record, error) {
+	out, _, err := h.create(resource, rec)
+	return out, err
+}
+
+// CreateIfAbsent is Create that makes the record only when no live record holds its unique key (key names it, "" for the one the resource
+// declares: see uniqueKeyOf); else it makes nothing and answers the id of the record that holds it. The judge, the Hook, the checks of the
+// record and the statements to the database are the same for a taken and a free key; made is true when it was made. A Do's only.
+func (h *Handle) CreateIfAbsent(resource, key string, rec map[string]any) (id string, made bool, err error) {
+	a := &absentRun{}
+	_, _, err = h.write(resource, "", func(r model.Resource) (string, error) {
+		var err error
+		if a.key, err = uniqueKeyOf(r, key); err != nil {
+			return "", err
+		}
+		return h.prepCreate(r, &rec)
+	}, func(ctx context.Context, tx model.Tx, r model.Resource, by model.Stamp) (model.Record, bool, error) {
+		_, err := OpCreate(context.WithValue(ctx, absentKey{}, a), tx, r, rec, by)
+		return nil, err == nil, err
+	})
+	if err != nil {
+		return "", false, err
+	}
+	return a.id, a.made, nil
+}
+
+// Update is a client's PUT of rec on the record id.
+func (h *Handle) Update(resource, id string, rec map[string]any) (model.Record, error) {
+	out, _, err := h.write(resource, id, func(r model.Resource) (string, error) { return prepReplace(r, &rec, id) },
+		func(ctx context.Context, tx model.Tx, r model.Resource, by model.Stamp) (model.Record, bool, error) {
+			return OpUpdate(ctx, tx, r, id, rec, by, 0)
+		})
+	return out, err
+}
+
+// Patch is a client's merge patch on the record id.
+func (h *Handle) Patch(resource, id string, patch map[string]any) (model.Record, error) {
+	return h.patch(resource, id, patch, false)
+}
+
+// step is a Patch whose request carries the mark of a step ([model.IsStep]); the Writer an app holds has no such method: only the function
+// callHook puts in model.Hooked (Step) reaches it.
+func (h *Handle) step(resource, id string, patch map[string]any) error {
+	_, err := h.patch(resource, id, patch, true)
+	return err
+}
+
+func (h *Handle) patch(resource, id string, patch map[string]any, step bool) (model.Record, error) {
+	out, _, err := h.write(resource, id, func(r model.Resource) (string, error) { return prepPatch(r, &patch, id) },
+		func(ctx context.Context, tx model.Tx, r model.Resource, by model.Stamp) (model.Record, bool, error) {
+			return OpPatch(model.WithStep(ctx, step), tx, r, id, patch, by, 0)
+		})
+	return out, err
+}
+
+// Delete is a client's delete of the record id.
+func (h *Handle) Delete(resource, id string) (model.Record, error) {
+	out, _, err := h.write(resource, id, nil, func(ctx context.Context, tx model.Tx, r model.Resource, by model.Stamp) (model.Record, bool, error) {
+		return OpDelete(ctx, tx, r, id, by, 0)
+	})
+	return out, err
+}
+
+// Restore is a client's restore of the record id.
+func (h *Handle) Restore(resource, id string) (model.Record, error) {
+	out, _, err := h.write(resource, id, nil, func(ctx context.Context, tx model.Tx, r model.Resource, by model.Stamp) (model.Record, bool, error) {
+		return OpRestore(ctx, tx, r, id, by, 0)
+	})
+	return out, err
+}
+
+// Move is a client's POST of the declared move on the record id, with body for its Input. A Do's only.
+func (h *Handle) Move(resource, id, move string, body map[string]any) (model.Record, error) {
+	var m model.Move
+	out, _, err := h.write(resource, id, func(r model.Resource) (string, error) {
+		var ok bool
+		if m, ok = r.MoveByName(move); !ok {
+			return "", fmt.Errorf("z0.Do: the resource %q has no action %q", resource, move)
+		}
+		return prepPatch(r, &body, id)
+	}, func(ctx context.Context, tx model.Tx, r model.Resource, by model.Stamp) (model.Record, bool, error) {
+		return OpMove(ctx, tx, r, m, id, body, by, 0)
+	})
+	return out, err
+}
