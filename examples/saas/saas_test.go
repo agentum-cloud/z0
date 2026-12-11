@@ -23,6 +23,7 @@ import (
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/audit"
 	"github.com/agentum-cloud/z0/contrib/identity"
+	"github.com/agentum-cloud/z0/contrib/mail"
 )
 
 // TestMain lets the test binary print the DDL of the app: the database of a test is made from it, as a team makes theirs.
@@ -161,13 +162,14 @@ func postgresT(t *testing.T) (*pgxpool.Pool, *sqlTrace) {
 func start(t *testing.T, seed []byte) error {
 	t.Helper()
 	pool := postgres(t)
-	id, err := identity.New(context.Background(), pool, identity.Config{Prefix: "/auth", Resource: "http://localhost:8080", SignupOpen: true, Sender: sender})
+	id, err := identity.New(context.Background(), pool, identity.Config{Prefix: "/auth", Resource: "http://localhost:8080", SignupOpen: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer id.Close()
 	_, auditPlugin := audit.New()
-	app, err := z0.New(schemas(), id.Plugin(), auditPlugin, z0.WithPool(pool), z0.WithSeed(seed))
+	_, mailPlugin := mail.New(sender)
+	app, err := z0.New(schemas(), id.Plugin(), auditPlugin, mailPlugin, z0.WithPool(pool), z0.WithSeed(seed))
 	if err == nil {
 		app.Close()
 	}
@@ -184,13 +186,13 @@ func TestTheStartJudgesTheTables(t *testing.T) {
 
 // probe is a table of one row and one input on a resource, as the app would save it: the answer of the start is what V1 to V3 record.
 func probe(resource, input, when string) []byte {
-	var all []map[string]any // the rows the identity module needs (user, api_key) come from seed.json; the probe is the one table of its resource
+	var all []map[string]any // the rows the identity module needs (user, api_key) and the mail plugin (mail) come from seed.json; the probe is the one table of its resource
 	if err := json.Unmarshal(seed, &all); err != nil {
 		panic(err)
 	}
 	tables := []any{}
 	for _, tb := range all {
-		if r := tb["resource"]; r == "user" || r == "api_key" {
+		if r := tb["resource"]; r == "user" || r == "api_key" || r == "mail" {
 			tables = append(tables, tb)
 		}
 	}
