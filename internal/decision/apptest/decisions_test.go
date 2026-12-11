@@ -196,12 +196,12 @@ func TestAnUnindexedReadIsRefusedOrWarnedAtSave(t *testing.T) {
 type Capped struct{ z0.Schema }
 
 func (Capped) Fields() []z0.Field {
-	return []z0.Field{z0.String("name").MaxLen(20), z0.String("seat").MaxLen(20).Filter()}
+	return []z0.Field{z0.Enum("name").Values("ann", "bob"), z0.Enum("seat").Values("ann", "bob").Filter()}
 }
 
 type Roster struct{ z0.Schema }
 
-func (Roster) Fields() []z0.Field { return []z0.Field{z0.String("who").MaxLen(20).Filter()} }
+func (Roster) Fields() []z0.Field { return []z0.Field{z0.Enum("who").Values("ann", "bob").Filter()} }
 
 // RT89 Q1: a List binds the members of an uncorrelated list and PostgreSQL answers each branch of an OR by its own index, so an allow row of a
 // get or a list that tests `F in` such a list warns unindexed_read when F leads no index; an indexed F, and a row of a write, do not.

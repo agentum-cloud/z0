@@ -13,7 +13,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"sync"
 	"testing"
 	"time"
 
@@ -38,52 +37,9 @@ func init() {
 	_ = os.Setenv("Z0_OWNER", "owner@example.com") // the environment of the deploy, set once before any test runs; identity names owners by address
 }
 
-// sqlTrace keeps the statements of a pool when it is on: the measure reads the SQL a list runs, to EXPLAIN it.
-type sqlTrace struct {
-	mu  sync.Mutex
-	on  bool
-	log []tracedSQL
-}
-
-type tracedSQL struct {
-	sql  string
-	args []any
-}
-
-func (s *sqlTrace) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.on {
-		s.log = append(s.log, tracedSQL{d.SQL, slices.Clone(d.Args)})
-	}
-	return ctx
-}
-
-func (s *sqlTrace) TraceBatchStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceBatchStartData) context.Context {
-	return ctx
-}
-
-func (s *sqlTrace) TraceBatchQuery(_ context.Context, _ *pgx.Conn, d pgx.TraceBatchQueryData) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.on {
-		s.log = append(s.log, tracedSQL{d.SQL, slices.Clone(d.Args)})
-	}
-}
-
-func (s *sqlTrace) TraceBatchEnd(context.Context, *pgx.Conn, pgx.TraceBatchEndData) {}
-
-func (s *sqlTrace) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
-
+// postgres makes a database of its own on the PostgreSQL of Z0_TEST_PG from the DDL the app prints and the files of the identity module, and returns a
+// pool on it. The test fails when no PostgreSQL answers.
 func postgres(t *testing.T) *pgxpool.Pool {
-	t.Helper()
-	p, _ := postgresT(t)
-	return p
-}
-
-// postgresT makes a database of its own on the PostgreSQL of Z0_TEST_PG from the DDL the app prints and the files of the identity module, and returns a
-// pool on it and its trace. The test fails when no PostgreSQL answers.
-func postgresT(t *testing.T) (*pgxpool.Pool, *sqlTrace) {
 	t.Helper()
 	dsn := os.Getenv("Z0_TEST_PG")
 	if dsn == "" {
@@ -146,14 +102,12 @@ func postgresT(t *testing.T) (*pgxpool.Pool, *sqlTrace) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tr := &sqlTrace{}
-	cfg.ConnConfig.Tracer = tr
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close) // runs after the app is closed
-	return pool, tr
+	return pool
 }
 
 // start puts the tables of seed in force at a first start, as the app does (the identity module started on the database, its handler in the

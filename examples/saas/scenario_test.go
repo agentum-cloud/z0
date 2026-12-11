@@ -84,7 +84,6 @@ type world struct {
 	t      *testing.T
 	app    *z0.App
 	pool   *pgxpool.Pool
-	trace  *sqlTrace
 	mail   *mailbox
 	tok    map[string]string // person -> access token, a key by its own name
 	uid    map[string]string // person -> user id
@@ -96,8 +95,8 @@ type world struct {
 // newWorld starts the app on the seed; a variant adds an option made from the world (row 16 adds a handler that leaks).
 func newWorld(t *testing.T, seed []byte, variants ...func(*world) z0.Option) *world {
 	t.Helper()
-	pool, trace := postgresT(t)
-	w := &world{t: t, pool: pool, trace: trace, mail: &mailbox{}, tok: map[string]string{}, uid: map[string]string{}, failed: map[string]string{}}
+	pool := postgres(t)
+	w := &world{t: t, pool: pool, mail: &mailbox{}, tok: map[string]string{}, uid: map[string]string{}, failed: map[string]string{}}
 	opts := []z0.Option{inviteMail(w.mail.invite)}
 	for _, v := range variants {
 		opts = append(opts, v(w))

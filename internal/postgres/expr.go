@@ -105,15 +105,18 @@ func (s *Store) exprCond(t *table, alias string, root *table, f model.Where, arg
 			return map[bool]string{false: "FALSE", true: "TRUE"}[neg], nil
 		}
 	}
-	ms, computed, bound, err := n.bind(list)
+	lits, computed, bound, err := n.bind(list)
 	if err != nil {
 		return "", err
 	}
-	if c := map[bool]string{false: "FALSE", true: "TRUE"}[neg]; bound && (f.Left != nil || t.cols[f.Field]) && (!computed || len(ms) == 0) {
+	if c := map[bool]string{false: "FALSE", true: "TRUE"}[neg]; bound && (f.Left != nil || t.cols[f.Field]) && (!computed || len(lits) == 0) {
 		if !computed { // no parameter of the left is taken, so none is left unused
 			c = "NULL"
 		}
 		return c, nil
+	}
+	if bound { // the members are the values of an IN, written below as the literals of any In
+		vals, list = lits, nil
 	}
 	var left string
 	ok := "TRUE"
@@ -138,15 +141,6 @@ func (s *Store) exprCond(t *table, alias string, root *table, f model.Where, arg
 		return "CASE WHEN " + ok + " THEN (" + left + " IS NULL) IS FALSE END", nil
 	}
 	if list.IsList() { // ONE subquery, no values of its own: over an empty one the left is not read, a NULL included
-		if bound {
-			rhs := make([]string, len(ms))
-			for i, m := range ms {
-				if rhs[i], _, err = s.expr(&model.Expr{Op: model.ExprLit, Type: list.Type, Value: m}, root, arg, n); err != nil {
-					return "", err
-				}
-			}
-			return left + map[bool]string{false: " IN (", true: " NOT IN ("}[neg] + strings.Join(rhs, ", ") + ")", nil
-		}
 		q, computes, err := s.members(list, root, arg, n)
 		if err != nil {
 			return "", err
@@ -186,12 +180,15 @@ func (s *Store) exprCond(t *table, alias string, root *table, f model.Where, arg
 // not in) over none, else left IN ($1, ...). The planner sees the values of an IN, so it answers each branch of an OR by its own index
 // (BitmapOr); it has no estimate for a subquery. Not bound (the subquery stays): not a List, e not a list, a list inside a record tested
 // or correlated with the record judged, or past MaxIn members.
-func (n *laterals) bind(e *model.Expr) (ms []any, computed, bound bool, err error) {
+func (n *laterals) bind(e *model.Expr) (lits []any, computed, bound bool, err error) {
 	if !e.IsList() || n.tx == nil || n.row != nil || e.Correlated() {
 		return nil, false, false, nil
 	}
-	ms, computed, err = n.tx.Members(e)
-	return ms, computed, err == nil && len(ms) <= model.MaxIn, err
+	ms, computed, err := n.tx.Members(e)
+	for _, m := range ms {
+		lits = append(lits, &model.Expr{Op: model.ExprLit, Type: e.Type, Value: m})
+	}
+	return lits, computed, err == nil && len(ms) <= model.MaxIn, err
 }
 
 // expr is e as SQL: v its value, one operand that a cast or an operator may follow, and ok the condition that it can be computed. root is
