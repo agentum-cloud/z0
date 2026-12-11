@@ -49,10 +49,10 @@ func init() {
 	spyOf[reflect.TypeOf(Cellar{})] = cellarSpy     // secret_test
 	spyOf[reflect.TypeOf(Verdict{})] = verdictSpy   // allowed_test
 	for _, t := range []table{                      // the ported rules, each with the file of its test
-		{Job{}, ownRows("owner")},         // hook_test
-		{Parcel{}, ownRows("owner")},      // moves_surface_test
-		{Coffer{}, ownRows("owner")},      // hook_scope_test
-		{Note2{}, noDeleteRows},           // policy_test
+		{Job{}, ownRows("owner")},    // hook_test
+		{Parcel{}, ownRows("owner")}, // moves_surface_test
+		{Coffer{}, ownRows("owner")}, // hook_scope_test
+		{Note2{}, noDeleteRows},      // policy_test
 		{Owned{}, `[{"key":"not-a-patch","when":{"field":"$request.action","ne":"patch"},"then":{"effect":"allow"}},` + // moves_test
 			`{"key":"own-patch","when":{"field":"created_by","eq":{"ref":"$actor.id"}},"then":{"effect":"allow"}}]`},
 		{Ward{}, `[{"key":"bot-reads-only","when":{"all":[{"field":"$actor.id","ne":null},{"field":"$actor.id","eq":"bot"},` + // handler_test

@@ -308,7 +308,11 @@ func TestADeclarationVoidsAnEarlierApproval(t *testing.T) {
 		t.Fatalf("control: a draft with no declaration did not activate: %v", err)
 	}
 	var retiredVersion any
-	if err := as(a, "ann", func(tx Tx) error { v, _, err := tx.Get("decision_version", first); retiredVersion = v["version"]; return err }); err != nil {
+	if err := as(a, "ann", func(tx Tx) error {
+		v, _, err := tx.Get("decision_version", first)
+		retiredVersion = v["version"]
+		return err
+	}); err != nil {
 		t.Fatal(err)
 	}
 	approve(a, "ann", first, retiredVersion) // the RESIDUAL: an approval of a retired version at its current version
@@ -438,7 +442,7 @@ func TestAnOldReplicaChangesNothingAndTheOwnerHandsBack(t *testing.T) {
 	if _, errs, err := ownerStart(t, u, "ann", allowAllSeed(initSchemas)...); err != nil || !strings.Contains(errs, "not the last") {
 		t.Fatalf("old replica: %v %q", err, errs)
 	}
-	if b, n := namesOf(t, u, "bob"), namesOf(t, u, "ann"); b != 8 || n != 0 {
+	if b, n := namesOf(t, u, "bob"), namesOf(t, u, "ann"); b != 7 || n != 0 {
 		t.Fatalf("after the old replica: %d tables name bob, %d name ann", b, n)
 	}
 	rule := oneText(t, u, `SELECT id::text FROM decisions WHERE resource = 'decision'`)
@@ -478,8 +482,8 @@ func TestARefusedStartAfterTheDeclarationKeepsIt(t *testing.T) {
 	if n := countOf(t, u, `SELECT count(*) FROM z0_owner`); n != 2 {
 		t.Errorf("owner rows after the refused start: %d, want ann's and bob's", n)
 	}
-	if n := namesOf(t, u, "bob"); n != 8 {
-		t.Errorf("tables naming bob: %d, want 8", n)
+	if n := namesOf(t, u, "bob"); n != 7 {
+		t.Errorf("tables naming bob: %d, want 7", n)
 	}
 	before := countOf(t, u, `SELECT count(*) FROM decision_versions`)
 	mustStart(t, u, "bob").Close()

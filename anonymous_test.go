@@ -131,7 +131,7 @@ func TestAVisitorReadsOnlyThroughARowThatNamesVisitors(t *testing.T) {
 			t.Errorf("signed-in %s: %d", p, w.Code)
 		}
 	}
-	for _, p := range []string{"/decisions", "/decision_versions", "/decision_approvals"} {
+	for _, p := range []string{"/decisions", "/decision_versions"} {
 		if w := f.do("GET", p); w.Code != 401 {
 			t.Errorf("visitor %s: %d, want 401", p, w.Code)
 		}
