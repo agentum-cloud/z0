@@ -158,19 +158,12 @@ func Match(s Interface, f Filter, rec map[string]any) (bool, error) {
 			return false, fmt.Errorf("z0: the field %q of the record is not in the Record form of its type", fd.Name)
 		}
 	}
+	if name := model.SystemFormFault(rec); name != "" { // the system fields are no declared field: checked here, so Matches never meets a shape it does not read
+		return false, fmt.Errorf("z0: the field %q of the record is not in the Record form of its type", name)
+	}
 	ws, err := r.Scope([]model.Cond{f})
 	if err != nil {
 		return false, err
 	}
-	return judge(ws, rec)
-}
-
-// judge runs the engine's check; a system field of another shape than the check reads is an error as well, never a panic.
-func judge(ws []model.Where, rec map[string]any) (ok bool, err error) {
-	defer func() {
-		if recover() != nil {
-			ok, err = false, errors.New("z0: the record is not in the Record form of its schema")
-		}
-	}()
 	return model.Matches(nil, ws, model.Record(rec))
 }

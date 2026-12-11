@@ -5,6 +5,7 @@ package z0_test
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -47,7 +48,11 @@ func TestWrongTypedValuesAreErrorsAndNeverPanics(t *testing.T) {
 	if ok, err := z0.Match(Typed{}, z0.Eq("s", "x"), map[string]any{"s": "x", "amount": "1.50", "n": json.Number("7"), "at": "2026-12-01T00:00:00Z", "b": true, "d": "2026-12-01"}); err != nil || !ok {
 		t.Errorf("a record in the Record form: %v %v", ok, err)
 	}
-	_, _ = z0.Match(Typed{}, z0.Eq("created_by", "x"), map[string]any{"created_by": time.Now(), "version": "x"}) // a system field of another shape: no panic
+	for name, v := range map[string]any{"created_by": time.Now(), "version": "x", "created_at": time.Now(), "id": 5, "deleted_at": 5} { // a system field of another shape: an error that names it (18.30, D74: no recover)
+		if ok, err := z0.Match(Typed{}, z0.Eq("created_by", "x"), map[string]any{name: v}); err == nil || ok || !strings.Contains(err.Error(), `"`+name+`"`) {
+			t.Errorf("Match of a record whose %s is a %T: %v %v, want an error that names the field", name, v, ok, err)
+		}
+	}
 
 	// A slot record of another shape than its field's: Bind refuses or reads it as the value it is, and never panics.
 	for _, f := range []struct{ field, doc string }{

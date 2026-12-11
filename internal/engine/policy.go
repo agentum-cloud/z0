@@ -262,7 +262,11 @@ type memoTx struct {
 // Aggregate answers an equal aggregate already computed from the memo of the probe: a count of the peers is one read however many
 // controls ask it.
 func (t memoTx) Aggregate(resource string, g model.Agg, field string, filters []model.Where) (string, bool, error) {
-	key := fmt.Sprintf("%s %v %s %s", resource, g, field, model.FilterDigest(filters))
+	digest, err := model.FilterDigest(filters)
+	if err != nil {
+		return "", false, err
+	}
+	key := fmt.Sprintf("%s %v %s %s", resource, g, field, digest)
 	if a, hit := t.m.aggs[key]; hit {
 		return a.v, a.ok, nil
 	}
@@ -318,7 +322,11 @@ func (rd *reader) List(resource string, limit int, conds ...model.Cond) ([]map[s
 	if err != nil {
 		return nil, err
 	}
-	key := fmt.Sprintf("%s %d %s", resource, limit, model.FilterDigest(fs)) // the scoped fs, never conds: a bound value is a pointer
+	digest, err := model.FilterDigest(fs)
+	if err != nil {
+		return nil, err
+	}
+	key := fmt.Sprintf("%s %d %s", resource, limit, digest) // the scoped fs, never conds: a bound value is a pointer
 	if out, hit := rd.memo.list(key); hit {
 		return out, nil
 	}

@@ -110,7 +110,7 @@ func (h batchHandler) batch(w http.ResponseWriter, req *http.Request) {
 	for _, op := range ops {
 		rh.batched = append(rh.batched, op.r)
 	}
-	rh.write(w, req, batchOperation(nil), raw, hideBatchSecrets(raw, ops), func(ctx context.Context, tx model.Tx) (model.Record, bool, error) {
+	rh.write(w, req, batchOperation(nil), hideBatchSecrets(raw, ops), func(ctx context.Context, tx model.Tx) (model.Record, bool, error) {
 		rec, ok, err := runBatch(ctx, tx, ops, by)
 		if err != nil || !dry {
 			return rec, ok, err

@@ -69,8 +69,7 @@ func idemKey(w http.ResponseWriter, req *http.Request, takes bool) (string, bool
 	return k, true
 }
 
-// fpFormat is the first byte of a fingerprint stored now; a fingerprint of the first format is the bare 32 bytes of a SHA-256
-// (see legacyFingerprint).
+// fpFormat is the first byte of a fingerprint.
 const fpFormat = 2
 
 // hash is the SHA-256 of the method, the path, the version of If-Match on a row that takes it, and the body as the handler
@@ -88,19 +87,6 @@ func hash(req *http.Request, payload any) []byte {
 // another Secret value under the same key is answered as a replay.
 func fingerprint(req *http.Request, shown any) []byte {
 	return append([]byte{fpFormat}, hash(req, shown)...)
-}
-
-// legacyFingerprint is the fingerprint of the first format, a SHA-256 of the whole payload. It is only compared with a row stored
-// before fpFormat, until the row's key is older than KeyTTL.
-// ponytail: drop this branch (and the length test in write) one release after the format 2 ships.
-func legacyFingerprint(req *http.Request, payload any) []byte { return hash(req, payload) }
-
-// sameRequest says whether the stored fingerprint of a key is the one of this request.
-func sameRequest(stored, fp []byte, req *http.Request, payload any) bool {
-	if len(stored) == sha256.Size { // a row of the first format
-		return bytes.Equal(stored, legacyFingerprint(req, payload))
-	}
-	return bytes.Equal(stored, fp)
 }
 
 // hideSecrets is body with the value of each Secret member of r cut to its JSON type: its presence is part of the request, its

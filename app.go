@@ -347,13 +347,18 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // Close stops what New started, the purge of old Idempotency-Keys and the delivery of a [WithHandler] handler, and closes the
-// connection pool New opened; a pool given by [WithPool] stays open. It waits for the purge to stop and for the handler in flight (up
-// to 30 seconds, then the message stays claimed until its lease ends), and may be called twice.
+// connection pool New opened; a pool given by [WithPool] stays open. It waits for the purge to stop, for the file sweep and for the
+// handler in flight (the sweep and the handler up to 30 seconds each: after it a handler's message stays claimed until its lease ends,
+// and a sweep whose [Storage] ignores its context is left behind), and may be called twice.
 func (a *App) Close() {
 	a.closed.Do(func() {
 		a.stopPurge()
 		<-a.purged
-		<-a.swept
+		select { // a Storage whose Delete ignores its context must not hold Close for ever
+		case <-a.swept:
+		case <-time.After(handlerGrace.Get()):
+			slog.Warn("z0: the file sweep is still deleting; Close does not wait for it")
+		}
 		a.stopSettings()
 		a.stopOutbox()
 		a.closeStore()

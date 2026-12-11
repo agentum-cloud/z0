@@ -6,6 +6,7 @@
 package rest
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"encoding/json/jsontext"
@@ -13,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"mime"
 	"net/http"
 	"regexp"
@@ -253,7 +255,10 @@ func (h resourceHandler) list(w http.ResponseWriter, req *http.Request) {
 	if len(recs) > n {
 		limit, recs = n, recs[:n]
 		page["items"] = recs
-		next = model.EncodeCursor(q.SortField, q.Desc, bound, recs[limit-1])
+		if next, err = model.EncodeCursor(q.SortField, q.Desc, bound, recs[limit-1]); err != nil {
+			h.fail(w, req, err)
+			return
+		}
 		page["next"] = next
 	}
 	self, first, nextHref := h.pageLinks(req, next)
@@ -295,7 +300,7 @@ func (h resourceHandler) run(op operation) http.HandlerFunc {
 			}
 		}
 		var body model.Record
-		var payload, shown any // what the request asked for (shown: the same with its Secret values cut), to tell the same request from another under one Idempotency-Key
+		var shown any // what the request asked for, with its Secret values cut, to tell the same request from another under one Idempotency-Key
 		if op.Body != model.BodyNone {
 			if op.Body == model.BodyMove && req.ContentLength == 0 && req.Header.Get("Content-Type") == "" { // a move with nothing to input is posted with no body
 				body = model.Record{}
@@ -312,16 +317,29 @@ func (h resourceHandler) run(op operation) http.HandlerFunc {
 				}
 				return
 			}
-			payload, shown = body, hideSecrets(h.r, body) // the members of a move are inputs, which are fields of the resource
+			shown = hideSecrets(h.r, body) // the members of a move are inputs, which are fields of the resource
+		} else if op.Move != nil && req.ContentLength != 0 { // a move with no Input takes no member: a body that names one is refused, not ignored
+			extra, ok := readObject(w, req)
+			if !ok {
+				return
+			}
+			if len(extra) > 0 {
+				items := make([]map[string]any, 0, len(extra))
+				for _, k := range slices.Sorted(maps.Keys(extra)) {
+					items = append(items, map[string]any{"field": "/" + k, "code": model.CodeUnknownField, "detail": fmt.Sprintf("field %q is not an input of the action %q", k, op.Name)})
+				}
+				problemWith(w, http.StatusBadRequest, codeInvalidRecord, "the action "+op.Name+" takes no body", map[string]any{"errors": items})
+				return
+			}
 		}
 		if op.Version { // another version under a used key is another request
-			payload, shown = []any{cond, payload}, []any{cond, shown}
+			shown = []any{cond, shown}
 		}
 		by := model.StampOf(req.Context())
 		if _, digest := h.r.DigestField(); digest && (op.Op == model.OpCreate || op.Name == model.ActivateMove) { // the one row that may show the value of a Digest field, once
 			req = req.WithContext(model.WithHolder(req.Context(), new(model.Holder)))
 		}
-		h.write(w, req, op, payload, shown, func(ctx context.Context, tx model.Tx) (model.Record, bool, error) {
+		h.write(w, req, op, shown, func(ctx context.Context, tx model.Tx) (model.Record, bool, error) {
 			return op.run(ctx, tx, h.r, h.id(req), body, by, cond)
 		})
 	}
@@ -371,14 +389,13 @@ func (h resourceHandler) route(op operation) (http.HandlerFunc, error) {
 
 // write runs one change of the row op in a transaction and answers for it, with the row's success status. do may run more
 // than once; it says which record the change made and whether there was one to
-// change. payload is what the request asked for, so an Idempotency-Key can tell
-// the same request from another; shown is the payload with its Secret values cut, which the stored fingerprint covers (idem.go).
-// A 204 has no body.
+// change. shown is what the request asked for with its Secret values cut, so an Idempotency-Key can tell the same request from
+// another: the stored fingerprint covers it (idem.go). A 204 has no body.
 //
 // With an Idempotency-Key, the key and the answer are read and kept in the same
 // transaction as the change (see idem.go): a request whose key has an answer gets
 // that answer and changes nothing.
-func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, op operation, payload, shown any, do func(ctx context.Context, tx model.Tx) (model.Record, bool, error)) {
+func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, op operation, shown any, do func(ctx context.Context, tx model.Tx) (model.Record, bool, error)) {
 	key, ok := idemKey(w, req, op.Idempotent)
 	if !ok {
 		return
@@ -399,7 +416,7 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, op oper
 				return err
 			}
 			if kept {
-				if !sameRequest(k.Fingerprint, fp, req, payload) {
+				if !bytes.Equal(k.Fingerprint, fp) {
 					return errKeyReused
 				}
 				var err error
