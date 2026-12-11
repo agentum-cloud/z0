@@ -38,7 +38,7 @@ func init() {
 	for _, s := range []Interface{Order{}, Voucher{}, VoucherLine{}, Tuned{}, Gauge{}, Driver{}, Counter{}, Chit{}, Berth{}, Sku{}, Shipment{},
 		Quote{}, QuoteLine{}, Note{}, Strongbox{}, Sale{}, Invoice{}, Hooked{}, Ovr{}, Spy{}, Pinned{}, Pairing{}, Counted{}, Contract{}, Cart{},
 		CartLine{}, Bundle{}, Wrong{}, StrictWrong{}, Customer{}, Strongroom{}, Relay{}, RelayLeg{}, Swallow{}, Claim{}, Peek{},
-		Plain{}, Stamped{}, Sealer{}, Forgetful{}, Dept{}, DeptLink{}, Transfer{}, StaleSeal{}, Journal{}, Deal{}, Filer{}, Purchase{}, Steered{}, Cellar{}, Deed{}, Jotting{},
+		Plain{}, Stamped{}, Sealer{}, Forgetful{}, Dept{}, DeptLink{}, Transfer{}, Journal{}, Deal{}, Filer{}, Purchase{}, Steered{}, Cellar{}, Deed{}, Jotting{},
 		Memoir{}, Leaflet{}, Mint{}, Seal{}, Flyer{}, Turnstile{}, TurnLog{}, Sheet{}} {
 		rowsOf[reflect.TypeOf(s)] = "[" + allowRow + "]"
 	}
@@ -51,7 +51,6 @@ func init() {
 	for _, t := range []table{                      // the ported rules, each with the file of its test
 		{Job{}, ownRows("owner")},         // hook_test
 		{Parcel{}, ownRows("owner")},      // moves_surface_test
-		{StaleParcel{}, ownRows("owner")}, // refusal_test
 		{Coffer{}, ownRows("owner")},      // hook_scope_test
 		{Note2{}, noDeleteRows},           // policy_test
 		{Owned{}, `[{"key":"not-a-patch","when":{"field":"$request.action","ne":"patch"},"then":{"effect":"allow"}},` + // moves_test

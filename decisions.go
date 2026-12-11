@@ -19,7 +19,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// The decision tables are core resources of every app: a decision, the versions of its table and the approvals of a version. The
+// The decision tables are core resources of every app: a decision and the versions of its table. An approval of a version is the app's own resource, with an edge to [DecisionVersion]. The
 // permission table in force of a resource judges it (internal/decision); a resource with none is closed. Their hooks are the judge's, set at assembly.
 
 // decision is one decision table kept as records; with a resource it is the permission table of that resource, one per resource. The
@@ -37,11 +37,11 @@ func (decision) Fields() []Field {
 	}
 }
 
-// decisionVersion is one version of the table of a decision.
-type decisionVersion struct{ Schema }
+// DecisionVersion is one version of the table of a decision.
+type DecisionVersion struct{ Schema }
 
 // Fields lists the version.
-func (decisionVersion) Fields() []Field {
+func (DecisionVersion) Fields() []Field {
 	return []Field{
 		JSON("table").grammar(dec.TableGrammar).Comment("The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/policy.md."),
 		String("reason").MaxLen(500).Optional().Comment("Why this change."),
@@ -51,10 +51,10 @@ func (decisionVersion) Fields() []Field {
 }
 
 // Edges: the decision the version is of.
-func (decisionVersion) Edges() []Edge { return []Edge{To("decision", decision{}).Immutable()} }
+func (DecisionVersion) Edges() []Edge { return []Edge{To("decision", decision{}).Immutable()} }
 
 // Actions are activate, discard and retire; retire is only a step of an activation.
-func (decisionVersion) Actions() []Action {
+func (DecisionVersion) Actions() []Action {
 	return []Action{
 		Act("activate").Sets("status", versionlife.StatusActive).From(versionlife.StatusDraft, versionlife.StatusRetired),
 		Act("discard").Sets("status", versionlife.StatusDiscarded).From(versionlife.StatusDraft),
@@ -62,33 +62,12 @@ func (decisionVersion) Actions() []Action {
 	}
 }
 
-// decisionApproval is one actor's approval of the content of a version: record_version is the version of the record the approver read.
-// Deleting it withdraws it. Who may approve and withdraw are rows of its permission table.
-type decisionApproval struct{ Schema }
-
-// Immutable: an approval is never changed and a withdrawn one never comes back; a later version is approved by a new one.
-func (decisionApproval) Immutable() bool { return true }
-
-// Fields lists the approval.
-func (decisionApproval) Fields() []Field {
-	return []Field{
-		Int("record_version").Immutable(),
-		String("reason").MaxLen(500).Optional().Immutable(),
-	}
-}
-
-// Edges: the version approved.
-func (decisionApproval) Edges() []Edge {
-	return []Edge{To("decision_version", decisionVersion{}).Immutable()}
-}
-
-// Indexes: one approval for each version, content and actor, so a count of approvals counts actors; a second is the 409 of the index.
-func (decisionApproval) Indexes() []Index {
-	return []Index{Unique("decision_version", "record_version", "created_by")}
-}
+// Writers: a version keeps who wrote it (actor and chain), so a row of an approval table can refuse a writer of the version it approves
+// (`writers intersects ...`); a move (activate, discard) keeps them.
+func (DecisionVersion) Writers() bool { return true }
 
 // coreSchemas are the schema types core declares for every app, after the app's own.
-var coreSchemas = []Interface{decision{}, decisionVersion{}, decisionApproval{}, flow{}, flowVersion{}, flowRun{}, flowStep{}, flowWait{}}
+var coreSchemas = []Interface{decision{}, DecisionVersion{}, flow{}, flowVersion{}, flowRun{}, flowStep{}, flowWait{}}
 
 // WithLoginMethods declares the methods of a login that a module writes into the amr of its tokens (Experimental): the values a
 // `$request.amr` cell of a permission table may name. A table whose cell names another (`$request.amr has "mfa "`, a typo) is refused at
@@ -190,7 +169,7 @@ func declare(ctx context.Context, a *App, c config, owners []string, stderr io.W
 	return inserted, closed, err
 }
 
-// judged is rs with core's judge: the hooks of the three decision resources and the evaluate row of decision, and the judge as the one rule of every resource: with no table in
+// judged is rs with core's judge: the hooks of the two decision resources and the evaluate row of decision, and the judge as the one rule of every resource: with no table in
 // force a resource is closed.
 func (c *config) judged(rs []model.Resource) []model.Resource {
 	allowed := func(ctx context.Context, req model.Request) error {

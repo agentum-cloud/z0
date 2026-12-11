@@ -111,10 +111,6 @@ func WriterFrom(ctx context.Context) Writer { return model.WriterFrom(ctx) }
 // ErrNoWriter is what a [Writer] answers outside the hook call it is valid in.
 var ErrNoWriter = model.ErrNoWriter
 
-// ErrStale is what a Hook returns, wrapped with its own text or not, when a request names the version of another record (an approval of
-// a record_version) and that record is at another: the answer is 409 stale_record with the text of the error. Experimental.
-var ErrStale = model.ErrStale
-
 // ErrAsRule is what a Hook of a create, an update or a patch returns, wrapped or not, to refuse as the rule does: the rule is asked about the
 // record as the hook got it and its refusal is the answer; where it would allow, a plain 403. A Hook that reads other records asks [Allowed]
 // about the write first and returns it for an [ErrForbidden], so that a caller with no right learns nothing from what it reads; a Hook that

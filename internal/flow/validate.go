@@ -49,7 +49,7 @@ var (
 	// callMembers are what a step that calls an operation has; a delay and a wait have none of them.
 	callMembers = []string{"operationId", "parameters", "requestBody", "outputs", "compensate", "expect"}
 	// Expectable are the refusals of a state that a step may list in expect: never a 401, a 403 or a 404.
-	Expectable = []string{"action_refused", "unique_conflict", "stale_record", "precondition_failed"}
+	Expectable = []string{"action_refused", "unique_conflict", "precondition_failed"}
 )
 
 type checker struct {

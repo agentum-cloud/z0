@@ -12,19 +12,19 @@ import (
 	"testing"
 )
 
-// An Immutable resource (core's decision_approval) has list, create, get and delete only: a PUT or PATCH of a record answers 405, its
+// An Immutable resource (Frozen) has list, create, get and delete only: a PUT or PATCH of a record answers 405, its
 // restore path does not exist (404), a DELETE (the withdrawal) is routed, and no OpenAPI path, catalogue row or operation of Operations offers an update, patch or
 // restore of it.
 func TestImmutableHasNoChange(t *testing.T) {
 	t.Parallel()
-	a, err := pgNew(t, []Interface{Mailing{}})
+	a, err := pgNew(t, []Interface{Frozen{}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer a.Close()
 	ts := httptest.NewServer(a)
 	defer ts.Close()
-	item := ts.URL + "/decision_approvals/9b2f1c3e-0d4a-4f5e-8a6b-7c8d9e0f1a2b"
+	item := ts.URL + "/frozens/9b2f1c3e-0d4a-4f5e-8a6b-7c8d9e0f1a2b"
 	for _, m := range []string{"PUT", "PATCH"} {
 		if code, b := send(t, m, item, `{}`, ""); code != http.StatusMethodNotAllowed {
 			t.Errorf("%s of an approval: %d %s", m, code, b)
@@ -43,22 +43,22 @@ func TestImmutableHasNoChange(t *testing.T) {
 	spec, _ := io.ReadAll(res.Body)
 	_ = res.Body.Close()
 	for _, name := range []string{"create", "delete"} {
-		if !strings.Contains(string(spec), `"`+name+`_decision_approval"`) {
+		if !strings.Contains(string(spec), `"`+name+`_frozen"`) {
 			t.Errorf("the OpenAPI document has no %s of an approval", name)
 		}
 	}
 	for _, name := range []string{"update", "patch", "restore"} {
-		if strings.Contains(string(spec), `"`+name+`_decision_approval"`) {
+		if strings.Contains(string(spec), `"`+name+`_frozen"`) {
 			t.Errorf("the OpenAPI document has the %s of an approval", name)
 		}
 	}
-	ops, err := Operations([]Interface{Mailing{}})
+	ops, err := Operations([]Interface{Frozen{}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var names []string
 	for _, o := range ops {
-		if o.Resource == "decision_approval" {
+		if o.Resource == "frozen" {
 			names = append(names, o.Name)
 		}
 	}
