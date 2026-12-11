@@ -224,8 +224,9 @@ func TestAChallengeOfAnotherUserWhenTheDoJudgesItIsRefused(t *testing.T) {
 	}
 }
 
-// A password reset is one patch of the user as the person: the outbox row has the user as its actor and kind person (never the module's).
-func TestAResetPatchOfTheUserIsThePersonsInTheOutbox(t *testing.T) {
+// A password reset is one patch of the user, the module's own confirmed fact (Handler.Confirms): the outbox row has no actor and no person kind; the
+// record names the person.
+func TestAResetPatchOfTheUserIsTheModulesOwnFactInTheOutbox(t *testing.T) {
 	t.Parallel()
 	ev := &userEvents{}
 	r := eventRig(t, ev, nil)
@@ -235,8 +236,8 @@ func TestAResetPatchOfTheUserIsThePersonsInTheOutbox(t *testing.T) {
 	if c, out := r.prove(t, ch, r.email, "reset", code, "a brand new password 9"); c != 200 {
 		t.Fatalf("reset: %d %v", c, out)
 	}
-	r.newest(t, before, "patch", id, 3, id)
-	if req := ev.last(t, z0.OpPatch); req.Actor != id || req.Kind != z0.KindPerson || req.New["credentials_changed_at"] == nil || req.Old["credentials_changed_at"] != nil {
+	r.newest(t, before, "patch", id, 3, "")
+	if req := ev.last(t, z0.OpPatch); req.Actor != "" || req.Kind == z0.KindPerson || req.New["credentials_changed_at"] == nil || req.Old["credentials_changed_at"] != nil {
 		t.Errorf("Match was given %+v", req)
 	}
 }

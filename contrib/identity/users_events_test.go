@@ -18,7 +18,7 @@ import (
 func resetOf(t *testing.T, m *Module, uid string) {
 	t.Helper()
 	ctx := appCtx(m)
-	err := m.asPerson(ctx, uid, func(tx z0.Tx) error {
+	err := z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) error {
 		if err := actUser(tx, uid, "proof", map[string]any{"credentials_changed_at": instant(tx)}); err != nil {
 			return err
 		}

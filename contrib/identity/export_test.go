@@ -155,7 +155,7 @@ func CountKeyDraws(t interface{ Cleanup(func()) }) *atomic.Int64 {
 // MarkVerified is the proof of the address of the user id as the code of a verify makes it (win), in a transaction of its own, then the deletes of
 // the keys after the commit: it reports whether the address was proved (a verified or an unknown user: no).
 func (m *Module) MarkVerified(ctx context.Context, id string, signup bool) (changed bool, err error) {
-	err = m.asPerson(ctx, id, func(tx z0.Tx) error {
+	err = z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) error {
 		changed = false
 		var key string
 		if e := tx.SQL().QueryRow(ctx, `SELECT email_key FROM users WHERE id = $1`, id).Scan(&key); e != nil {
@@ -171,9 +171,9 @@ func (m *Module) MarkVerified(ctx context.Context, id string, signup bool) (chan
 	return changed, err
 }
 
-// ActUser makes the action of the user id as the module's own code does: in one Do of the module's handler for that person.
+// ActUser makes the action of the user id as the module's own code does: in one Do of the module itself (a confirmed fact needs no row).
 func (m *Module) ActUser(ctx context.Context, id, action string, set map[string]any) error {
-	return m.asPerson(ctx, id, func(tx z0.Tx) error { return actUser(tx, id, action, set) })
+	return z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) error { return actUser(tx, id, action, set) })
 }
 
 // Collect runs the module's collection of the garbage of an action of an administrator on the user id, as the outbox delivers it (a test runs it twice, or late).

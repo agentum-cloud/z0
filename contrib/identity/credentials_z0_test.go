@@ -344,7 +344,7 @@ func TestTheLogoutOfEverythingLeavesNoOldKeyAuthenticating(t *testing.T) {
 }
 
 // The outbox rows of a revoke of a key, a reset and Prune are the module's deletes (op delete, no actor), one for each key, and the stamp is one
-// patch of the user, made by the person it is for (actor = the user).
+// patch of the user, the module's own confirmed fact (no actor; the record is the user).
 func TestTheKeysTheModuleEndsLeaveOutboxRows(t *testing.T) {
 	t.Parallel()
 	h := withHandler(z0.Handler{Name: "keys", Resources: []string{"api_key", "user"},
@@ -368,7 +368,7 @@ func TestTheKeysTheModuleEndsLeaveOutboxRows(t *testing.T) {
 	if n := deletes(); n != 3 { // the revoked one and the two the reset ended
 		t.Errorf("%d outbox rows after the reset, want 3", n)
 	}
-	if n := c.r.count(t, `SELECT count(*) FROM z0_outbox WHERE resource = 'user' AND op = 'patch' AND actor = '`+c.id+`' AND record_id = '`+c.id+`' AND handler = 'keys'`); n != 1 {
+	if n := c.r.count(t, `SELECT count(*) FROM z0_outbox WHERE resource = 'user' AND op = 'patch' AND (actor IS NULL OR actor = '') AND record_id = '`+c.id+`' AND handler = 'keys'`); n != 1 {
 		t.Errorf("%d outbox rows of the patch of the user the reset made, want 1", n)
 	}
 	fresh := s(c.r.mint(t, s(body, "access_token"), `{"name":"after","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201), "key")
@@ -389,33 +389,29 @@ func TestTheKeysTheModuleEndsLeaveOutboxRows(t *testing.T) {
 
 func digestOfToken(token string) []byte { d := sha256.Sum256([]byte(token)); return d[:] }
 
-// A row that refuses the module's proof of the user fails the reset loudly: the answer is 503, the old password still logs in, the new one
-// does not, the keys authenticate and the user has no stamp.
-func TestARefusedPatchOfTheUserFailsTheResetLoudly(t *testing.T) {
-	out := logInto(t)
+// The module's proof of the user is its own confirmed fact (Handler.Confirms): a row that denies the actions proof, change and factor of every user
+// refuses nothing of it. The reset commits (200), the new password logs in, the old one does not, the keys stop and the user has its stamp, with
+// no row of the application for the proof at all.
+func TestADenyRowCannotRefuseTheModulesProofOfTheUser(t *testing.T) {
 	c := newCreds(t, 0, nil)
-	// the deny names a field of the record: a version that denies every proof is refused at its activation (the module's Need)
-	deny := `{"key":"no-proof","when":{"all":[{"field":"$request.action","eq":"proof"},{"field":"id","eq":"` + c.id + `"}]},"then":{"effect":"deny"}}`
+	deny := `{"key":"no-facts","when":{"all":[{"field":"$request.action","in":["proof","change","factor"]}]},"then":{"effect":"deny"}}`
 	setTable(t, c.r.srv.URL, "user", rowsTable("", deny, ownUserRow, moduleWritesUser))
-	if code, body := c.reset(t, "a brand new password"); code != 503 {
-		t.Errorf("the reset under a deny row for the proof: %d %v, want 503", code, body)
+	if code, body := c.reset(t, "a brand new password"); code != 200 {
+		t.Fatalf("the reset under a deny row for the proof: %d %v, want 200", code, body)
 	}
-	if code, _ := c.r.login(t, credEmail, "a brand new password"); code != 401 {
-		t.Errorf("the new password of a failed reset: %d", code)
+	if code, _ := c.r.login(t, credEmail, "a brand new password"); code != 200 {
+		t.Errorf("the new password of the reset: %d", code)
 	}
-	if code, _ := c.r.login(t, credEmail, "correct horse battery"); code != 200 {
-		t.Errorf("the old password after a failed reset: %d", code)
+	if code, _ := c.r.login(t, credEmail, "correct horse battery"); code != 401 {
+		t.Errorf("the old password after the reset: %d", code)
 	}
 	for i, k := range c.keys {
-		if !c.works(t, k) {
-			t.Errorf("key %d does not authenticate after a failed reset", i)
+		if c.works(t, k) {
+			t.Errorf("key %d authenticates after the reset", i)
 		}
 	}
-	if n := c.r.count(t, `SELECT count(*) FROM users WHERE credentials_changed_at IS NOT NULL`); n != 0 {
-		t.Errorf("a failed reset stamped the user")
-	}
-	if got := out.String(); !strings.Contains(got, "level=ERROR") || !strings.Contains(got, "z0: forbidden") {
-		t.Errorf("the refusal is not logged at error level:\n%s", got)
+	if n := c.r.count(t, `SELECT count(*) FROM users WHERE credentials_changed_at IS NOT NULL`); n != 1 {
+		t.Errorf("%d users stamped by the reset, want 1", n)
 	}
 }
 

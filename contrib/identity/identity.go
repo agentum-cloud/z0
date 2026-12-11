@@ -190,7 +190,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 		only = slices.Concat(only, signingOnly, grantOnly)
 	}
 	// Func collects the garbage of an administrator's disable, end_sessions or factor_reset after its commit (useractions.go); Match gives it those three.
-	m.self, m.selfOpt = z0.WithHandler(z0.Handler{Name: moduleName, Needs: m.needs(), Only: only, Func: m.collect, Resources: []string{"user"}, Match: matchOffboard})
+	m.self, m.selfOpt = z0.WithHandler(z0.Handler{Name: moduleName, Needs: m.needs(), Only: only, Confirms: userConfirms, Func: m.collect, Resources: []string{"user"}, Match: matchOffboard})
 	dummy, err := m.hash.make(ctx, "dummy password never matched")
 	if err != nil {
 		return nil, err
@@ -233,7 +233,7 @@ func (m *Module) Resources() []z0.Interface {
 // app refuses naming the missing one; docs/identity.md "The rows the module needs"). A write of the module that goes through the
 // engine as the module itself adds its Need here.
 func (m *Module) needs() []z0.Need {
-	own := append([]z0.Need{{Resource: "api_key", Op: z0.OpDelete}}, userOnly...) // a revoked key, the keys a password reset ends after its commit, Prune of the keys that expired; the writes of a user
+	own := []z0.Need{{Resource: "api_key", Op: z0.OpDelete}, {Resource: "user", Op: z0.OpCreate}} // a revoked key, the keys a password reset ends after its commit, Prune of the keys that expired; the create of a user (its proof, change and factor are Confirms: no row)
 	if !m.provider() {
 		return own // the grants and the rest are the provider's
 	}
