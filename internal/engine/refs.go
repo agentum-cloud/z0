@@ -48,9 +48,8 @@ func checkTargets(ctx context.Context, tx model.Tx, r model.Resource, rec model.
 		if !asked {
 			t, known := r.Peers[f.Target]
 			if !known {
-				t = model.Resource{Name: f.Target, Policy: model.Closed} // a target the app does not know has no rule: closed
+				t = model.Resource{Name: f.Target, Policy: model.Closed, Peers: r.Peers} // a target the app does not know has no rule: closed
 			}
-			t.Peers = r.Peers // a peer has none of its own
 			fs, can, _, err := canGet(ctx, tx, t)
 			if err != nil {
 				return err

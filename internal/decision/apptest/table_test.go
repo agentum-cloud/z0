@@ -19,7 +19,7 @@ func tableCatalogue() decision.App {
 		Moves: []model.Move{{Name: "approve", Field: "status", To: "paid", From: []string{"new"}}}}
 	approval := model.Resource{Name: "refund_approval", Plural: "refund_approvals", Fields: []model.Field{{Name: "refund_id", Type: model.Ref, Target: "refund", Filter: true},
 		fieldOf("refund_version", model.Int)}}
-	return decision.AppOf([]model.Resource{refund, approval})
+	return decision.AppOf(model.Link([]model.Resource{refund, approval}))
 }
 
 type refundSchema struct{ z0.Schema }

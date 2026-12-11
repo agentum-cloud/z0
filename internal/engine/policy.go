@@ -305,7 +305,6 @@ func (rd *reader) peer(name string) (model.Resource, error) {
 	if !ok {
 		return r, fmt.Errorf("the rule reads %q, which is not a resource of the app", name)
 	}
-	r.Peers = rd.peers // a peer has none of its own: an Exists of the filters it is given names the others
 	return r, nil
 }
 

@@ -38,7 +38,6 @@ func picks(ctx context.Context, tx model.Tx, r model.Resource) (map[string]bool,
 		if _, done := out[f.Target]; f.Type != model.Ref || !f.Filter || !ok || done {
 			continue
 		}
-		t.Peers = r.Peers // a peer has none of its own
 		_, can, shown, err := canDo(ctx, tx, t, model.OpList)
 		if err != nil {
 			return nil, err
@@ -66,7 +65,6 @@ func embed(ctx context.Context, tx model.Tx, r model.Resource, recs []model.Reco
 	out := Embedded{Targets: map[string]map[string]model.Record{}, Rows: len(recs)}
 	for _, f := range edges {
 		t := r.Peers[f.Target]
-		t.Peers = r.Peers // a peer has none of its own
 		fs, can, shown, err := canGet(ctx, tx, t)
 		if err != nil {
 			return Embedded{}, err

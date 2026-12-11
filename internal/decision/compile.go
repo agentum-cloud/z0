@@ -134,9 +134,6 @@ func (p *Plan) Worst(action string) (nodes, aggs int, err error) {
 		return 0, 0, err
 	}
 	res := p.res
-	if res.Peers == nil { // a resource read alone: its peers are the app's
-		res.Peers = p.cat.Resources
-	}
 	count := func(f model.Cond, all, ok bool) error {
 		if !ok || all {
 			return nil

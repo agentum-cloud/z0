@@ -127,7 +127,7 @@ func TestLinkGivesEachResourceItsPeers(t *testing.T) {
 	rule := func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
 	rs := Link([]Resource{{Name: "a", Plural: "as"}, {Name: "b", Plural: "bs", Policy: rule}})
 	for _, r := range rs {
-		if len(r.Peers) != 2 || r.Peers["b"].Policy == nil || r.Peers["a"].Peers != nil {
+		if len(r.Peers) != 2 || r.Peers["b"].Policy == nil || len(r.Peers["a"].Peers) != 2 {
 			t.Errorf("%s: %d", r.Name, len(r.Peers))
 		}
 	}

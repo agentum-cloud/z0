@@ -71,7 +71,6 @@ func admitted(ctx context.Context, rd *reader, resource string, op model.Op) err
 	if !ok {
 		return fmt.Errorf("z0: the app has no resource %q", resource)
 	}
-	r.Peers = rd.peers
 	req := request(ctx, r, op)
 	if m, ok := r.MoveByName(string(op)); ok {
 		req.Op, req.Action = model.OpPatch, m.Name
@@ -86,7 +85,6 @@ func (d *Direct) write(resource, id string, prep func(r model.Resource) (string,
 	if !ok {
 		return nil, fmt.Errorf("z0.Do: the app has no resource %q", resource)
 	}
-	r.Peers = d.peers
 	if prep != nil {
 		var err error
 		if id, err = prep(r); err != nil {
