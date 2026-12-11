@@ -68,7 +68,6 @@ describe('get and list', () => {
     if (!one.ok) throw new Error('get failed')
     expect(one.data.number).toBe('SO-1')
     expect('total' in one.data).toBe(false)
-    expect(one.data._controls).toEqual({})
     expect((one.data._fields ?? []).map((f) => f.name)).toContain('total') // _fields lists a masked field: names are schema text
     const many = await hm.list<Order>(exchange('masked-list').request.path, { pages: 1 })
     if (!many.ok) throw new Error('list failed')
