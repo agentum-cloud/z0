@@ -43,7 +43,7 @@ func newSecretRig(t *testing.T) *regRig {
 	t.Cleanup(m.Close)
 	m.SetRegistration(true, 100, 100)
 	app, err := z0.New(m.Resources(), append(append([]z0.Option{m.Plugin()}, z0.WithPool(pool), z0.WithAuth(resource, withOwner(m.Verify), m.Issuer())),
-		ownSeed(tableOf("oauth_grant", "", moduleEndsGrants), tableOf("oauth_client", "", moduleDeletesClients, allowAllRow), tableOf("oauth_client_secret", "", moduleCreatesSecrets, personWritesSecrets))...)...)
+		ownSeed(tableOf("oauth_grant", "", moduleEndsGrants), tableOf("oauth_client", "", moduleDeletesClients, allowAllRow, visitorRow), tableOf("oauth_client_secret", "", moduleCreatesSecrets, personWritesSecrets))...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestRegeneratingAClientSecretKeepsTheOldOneForTheWindow(t *testing.T) {
 	}
 	regen := func(version int) string {
 		t.Helper()
-		c, out, _ := r.do(t, "POST", "/oauth_client_secrets/"+sid+"/regenerate", "application/json", "", append(auth, "If-Match", `"`+strconv.Itoa(version)+`"`)...)
+		c, out, _ := r.do(t, "POST", "/oauth_client_secrets/"+sid+"/regenerate", "application/json", "{}", append(auth, "If-Match", `"`+strconv.Itoa(version)+`"`)...)
 		if c != 200 || len(s(out, "secret")) != 43 || s(out, "secret_previous") != "" {
 			t.Fatalf("regenerate: %d %v", c, out)
 		}

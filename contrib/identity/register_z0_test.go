@@ -238,13 +238,15 @@ func TestARegistrationMakesAPublicUntrustedClientWhateverTheBodySays(t *testing.
 	var ceiling, method, source, name string
 	var pkce, trusted bool
 	var owner *string
-	var secret *string
-	if err := r.pool.QueryRow(context.Background(), `SELECT kind_ceiling, token_endpoint_auth_method, pkce_required, trusted, source, owner, secret, name FROM oauth_clients WHERE client_id = $1`, id).
-		Scan(&ceiling, &method, &pkce, &trusted, &source, &owner, &secret, &name); err != nil {
+	if err := r.pool.QueryRow(context.Background(), `SELECT kind_ceiling, token_endpoint_auth_method, pkce_required, trusted, source, owner, name FROM oauth_clients WHERE client_id = $1`, id).
+		Scan(&ceiling, &method, &pkce, &trusted, &source, &owner, &name); err != nil {
 		t.Fatal(err)
 	}
-	if ceiling != "agent" || method != "none" || !pkce || trusted || source != "dynamic" || owner != nil || secret != nil {
-		t.Errorf("the row: %s %s %v %v %s %v %v", ceiling, method, pkce, trusted, source, owner, secret)
+	if ceiling != "agent" || method != "none" || !pkce || trusted || source != "dynamic" || owner != nil {
+		t.Errorf("the row: %s %s %v %v %s %v", ceiling, method, pkce, trusted, source, owner)
+	}
+	if n := r.rowsN(t, `SELECT count(*) FROM oauth_client_secrets`); n != 0 {
+		t.Errorf("a registered client has %d secret rows", n)
 	}
 	c2, out2, _ := r.register(t, body)
 	if c2 != 201 || out2["client_id"] == id {

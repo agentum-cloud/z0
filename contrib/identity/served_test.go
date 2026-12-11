@@ -36,7 +36,7 @@ func operatorReady(pool *pgxpool.Pool) {
 func operatorOnly(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
 	_, self := z0.WithPlugin(z0.Plugin{Name: moduleName}) // the seed's rows name the handler, and a row naming none registered is refused
-	app, err := z0.New([]z0.Interface{User{}, OAuthClient{}, OAuthGrant{}}, z0.WithPool(pool), self,
+	app, err := z0.New([]z0.Interface{User{}, OAuthClient{}, OAuthClientSecret{overlap: newProviderSettings().secretOverlap}, OAuthGrant{}}, z0.WithPool(pool), self,
 		z0.WithSeed([]byte(`[`+userEntry(moduleWritesUser)+`,`+clientEntry(operatorWritesClients)+`]`)))
 	if err != nil {
 		t.Fatal(err)
@@ -141,9 +141,18 @@ func signingEntry(actions string) string {
 	return `{"name":"signing_key","resource":"signing_key","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + rows + `]}}`
 }
 
-// clientEntry is the seed entry of the table of oauth_client with the rows given.
+// moduleSecretRow is the row the app writes for the module's own create of the secret of a confidential client (the Need of WithClients, the
+// fixture AddClient): the secret row is made pending by the module, and its value is set by the module's own SQL.
+const moduleSecretRow = `{"key":"module-creates-secrets","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
+
+// secretEntry is the seed entry of the table of oauth_client_secret with the rows given.
+func secretEntry(rows ...string) string {
+	return `{"name":"oauth_client_secret","resource":"oauth_client_secret","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + strings.Join(rows, ",") + `]}}`
+}
+
+// clientEntry is the seed entries of the table of oauth_client with the rows given and of oauth_client_secret with the module's create.
 func clientEntry(rows ...string) string {
-	return `{"name":"oauth_client","resource":"oauth_client","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + strings.Join(rows, ",") + `]}}`
+	return `{"name":"oauth_client","resource":"oauth_client","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + strings.Join(rows, ",") + `]}},` + secretEntry(moduleSecretRow)
 }
 
 // identityWritesGrant is the row of the consent: the handler's create and widen of a grant of the person's own, at any kind (the session's

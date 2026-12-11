@@ -330,6 +330,9 @@ type OAuthClientSecret struct {
 
 // Fields of a secret: the member secret is the value z0 draws, secret_previous and secret_previous_until are z0's alone.
 func (s OAuthClientSecret) Fields() []z0.Field {
+	if s.overlap == nil { // a declaration only (z0 ddl, migrate, generate, before identity.New): the module's own setting runs the app, from [Module.Resources]
+		s.overlap = newProviderSettings().secretOverlap
+	}
 	return []z0.Field{
 		z0.String("client").MaxLen(36).Unique().Immutable().Filter().Comment("The id of the row of the client this secret opens."),
 		z0.String("secret").Digest("").Comment("The SHA-256 of the secret, in hex: the secret itself is shown once and kept nowhere."),
