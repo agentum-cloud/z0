@@ -12,7 +12,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// Go-must (18.6 test 8): a Digest field with a previous digest has the core move regenerate (scope keys:regenerate, no member, the answer that
+// Go-must (18.6 test 8): a Digest field with a previous digest has the core move regenerate (scope keys:update as the activate's, no member, the answer that
 // may hold the value, If-Match); one without has none. The window end is in the record, read-only; the previous digest is in no schema, as the
 // digest is in none.
 func TestTheCatalogueAndOpenAPIOfAPreviousDigest(t *testing.T) {
@@ -38,7 +38,7 @@ func TestTheCatalogueAndOpenAPIOfAPreviousDigest(t *testing.T) {
 		t.Fatalf("a Digest field with a previous digest has no regenerate row")
 	}
 	if row.Scope != "keys:update" || row.Body != model.BodyMove || !row.Version || row.Path != "/{id}/regenerate" || row.Method != "POST" {
-		t.Errorf("the regenerate row is %+v, want scope keys:regenerate, a body that takes no member, If-Match, POST /{id}/regenerate", *row)
+		t.Errorf("the regenerate row is %+v, want scope keys:update, a body that takes no member, If-Match, POST /{id}/regenerate", *row)
 	}
 	doc, err := OpenAPI(model.Link([]model.Resource{rotating}))
 	if err != nil {

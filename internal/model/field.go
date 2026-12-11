@@ -313,15 +313,8 @@ func (f Field) validateRules() error {
 			return fmt.Errorf("the Enum value %q has a comma, and a filterable Enum is asked for by a list separated by commas", v)
 		}
 	}
-	if f.Strict {
-		switch {
-		case len(f.Enum) == 0:
-			return fmt.Errorf("a Strict field must be an Enum")
-		case f.Default == nil:
-			return fmt.Errorf("a Strict Enum needs a Default: the state a record starts in")
-		case f.Optional || f.Immutable || f.Generated:
-			return fmt.Errorf("a Strict Enum cannot be Optional, Immutable or Generated: it always has a value and it changes by its actions")
-		}
+	if err := f.strictFault(); err != nil {
+		return err
 	}
 	if err := f.jsonFault(); err != nil {
 		return err
@@ -347,6 +340,20 @@ func (f Field) validateRules() error {
 		case f.Unique:
 			return fmt.Errorf("a Unique field cannot have a Default: every record would get the same value")
 		}
+	}
+	return nil
+}
+
+// strictFault is the fault of a Strict field that is not an Enum with a Default, or is Optional, Immutable or Generated.
+func (f Field) strictFault() error {
+	switch {
+	case !f.Strict:
+	case len(f.Enum) == 0:
+		return fmt.Errorf("a Strict field must be an Enum")
+	case f.Default == nil:
+		return fmt.Errorf("a Strict Enum needs a Default: the state a record starts in")
+	case f.Optional || f.Immutable || f.Generated:
+		return fmt.Errorf("a Strict Enum cannot be Optional, Immutable or Generated: it always has a value and it changes by its actions")
 	}
 	return nil
 }

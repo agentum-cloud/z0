@@ -315,6 +315,10 @@ func (b *FieldBuilder) UntilOf(digest string) *FieldBuilder {
 	return b
 }
 
+// DigestOf is the stored form of a value of a Digest field: the lowercase hex SHA-256 of the whole text, prefix included, 64 characters.
+// A module that checks a presented key or secret compares this with the column (a constant-time compare for a secret). Experimental.
+func DigestOf(value string) string { return model.DigestHex(value) }
+
 // Default is the value a create or an update gives the field when the body has none.
 func (b *FieldBuilder) Default(v any) *FieldBuilder { b.f.Default = v; return b }
 
