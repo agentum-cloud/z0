@@ -859,13 +859,13 @@ func TestUnreadableFlowIsUnknownFlow(t *testing.T) {
 	})
 }
 
-// TestSeedNamesNoFlow: a seed table keeps the id of a flow: a name in it stops the start (the table reader's value_not_scalar, no Check of a
-// version resolves it) and is never left unresolved (a seed is the developer's file, whose flow ids are stable; RT85 decision 1).
+// TestSeedNamesNoFlow: a seed table may name a flow of the same seed (18.60, TestASeedTableNamesASeedFlowByName); the name of a flow the seed
+// does not make stops the start (unknown_flow) and is never left unresolved.
 func TestSeedNamesNoFlow(t *testing.T) {
 	t.Parallel()
 	b, _ := json.Marshal([]map[string]any{{"name": "chargebacks", "resource": "chargeback", "table": tableOf(`[{"key":"flow","when":{"field":"$actor.id","eq":{"flow":"refunds"}},"then":{"effect":"allow"}}]`)}})
 	_, err := pgNew(t, []Interface{Chargeback{}}, WithSeed(b))
-	if err == nil || !strings.Contains(err.Error(), "the seed table of chargeback") || !strings.Contains(err.Error(), "value_not_scalar") {
+	if err == nil || !strings.Contains(err.Error(), "the seed table of chargeback") || !strings.Contains(err.Error(), "unknown_flow") {
 		t.Errorf("a seed that names a flow: %v", err)
 	}
 }
