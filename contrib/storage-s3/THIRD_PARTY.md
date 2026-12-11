@@ -40,8 +40,8 @@ This file is written by `bin/licenses`; `bin/licenses -check` fails when it is o
 | go.opentelemetry.io/otel/sdk/metric | v1.47.0 | Apache-2.0 |
 | go.opentelemetry.io/otel/trace | v1.47.0 | Apache-2.0 |
 | gocloud.dev | v0.49.0 | Apache-2.0 |
-| golang.org/x/net | v0.62.0 | BSD-3-Clause |
-| golang.org/x/sys | v0.49.0 | BSD-3-Clause |
+| golang.org/x/net | v0.64.0 | BSD-3-Clause |
+| golang.org/x/sys | v0.50.0 | BSD-3-Clause |
 | golang.org/x/text | v0.44.0 | BSD-3-Clause |
 | golang.org/x/xerrors | v0.0.0-20240903120638-7835f813f4da | BSD-3-Clause |
 | google.golang.org/api | v0.308.0 | BSD-3-Clause |
