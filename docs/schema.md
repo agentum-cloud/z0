@@ -343,7 +343,7 @@ What z0 does with it:
 
 - A create, update, patch or restore that names a target that is not there, or is deleted, answers 400 `unknown_reference`; a missing
   required `customer_id` answers 400 like any required field. A record may name itself.
-- A delete of a record that a live record names answers 409 `referenced`; delete the referrers first (a deleted record names nothing).
+- A delete of a record that a live record names answers 409 `referenced`; delete the referrers first, or in the Hook of the delete through its Writer (the check reads the state after the Hook's writes); a deleted record names nothing.
   Restoring a record whose target was deleted answers 400 `unknown_reference` until the target is restored.
 - Both checks read inside the write's SERIALIZABLE transaction, so a write and a delete that cross end with exactly one of them refused.
 - In the document, `customer_id` is a uuid string; `_links.customer` points to the customer, the customer has

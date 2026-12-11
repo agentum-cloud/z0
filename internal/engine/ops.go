@@ -470,14 +470,20 @@ func merged(old, patch model.Record, by model.Stamp, ok func(model.Record) error
 	return model.StampUpdate(old, m, by), nil
 }
 
-// OpDelete hides the live record id.
+// OpDelete hides the live record id. Check B runs after the commit, which runs the writes the Hook asked for: it reads the state
+// they leave, and an error anywhere undoes the whole Do.
+// Law: Reference.delete_chain_preserves
 func OpDelete(ctx context.Context, tx model.Tx, r model.Resource, id string, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
 	ctx = begin(ctx, by)
 	return finish(ctx, tx, r, model.OpDelete, id, ifMatch, nil, func(old, _ model.Record, shown map[string]model.Cond) (model.Record, bool, error) {
+		out, err := commit(ctx, tx, r, model.OpDelete, old, model.StampDelete(old, by), by, shown)
+		if err != nil {
+			return done(out, err)
+		}
 		if err := checkNotNamed(tx, r, id); err != nil {
 			return nil, false, err
 		}
-		return done(commit(ctx, tx, r, model.OpDelete, old, model.StampDelete(old, by), by, shown))
+		return done(out, nil)
 	})
 }
 
