@@ -38,7 +38,7 @@ type stepUpApp struct {
 
 func newStepUp(t *testing.T) stepUpApp {
 	t.Helper()
-	t.Setenv("Z0_OWNER", worldOwner) // the owner of the tables comes from the env alone (these tests are not parallel)
+	t.Setenv("Z0_OWNER", worldOwner) //testhygiene:ok the owners come from Z0_OWNER alone, by design (the deploy declares them, no option)
 	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}})
 	if err != nil {
 		t.Fatal(err)

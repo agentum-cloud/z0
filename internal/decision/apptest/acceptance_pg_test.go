@@ -45,7 +45,7 @@ func newSeeded(t *testing.T, owners ...string) seededApp {
 // start runs one more instance of the app on the database.
 func (a seededApp) start(owners ...string) string {
 	a.t.Helper()
-	a.t.Setenv("Z0_OWNER", strings.Join(owners, ",")) // the owners of this start (these tests are not parallel)
+	a.t.Setenv("Z0_OWNER", strings.Join(owners, ",")) //testhygiene:ok the owners come from Z0_OWNER alone, by design (the deploy declares them, no option)
 	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}}, withApprovals(nil))
 	if err != nil {
 		a.t.Fatal(err)
@@ -477,7 +477,7 @@ func inForceTables(tx model.Tx) (string, error) {
 // startSeeded is start with the app's seed data.
 func (a seededApp) startSeeded(file []byte, owners ...string) string {
 	a.t.Helper()
-	a.t.Setenv("Z0_OWNER", strings.Join(owners, ","))
+	a.t.Setenv("Z0_OWNER", strings.Join(owners, ",")) //testhygiene:ok the owners come from Z0_OWNER alone, by design (the deploy declares them, no option)
 	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}}, withApprovals(file))
 	if err != nil {
 		a.t.Fatal(err)
