@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -19,20 +20,26 @@ const (
 
 // TestTheRowsOfTheSeed runs what e2e.sh checks of the rows, with a verifier in place of Keycloak.
 func TestTheRowsOfTheSeed(t *testing.T) {
-	both := []string{"orders:read", "orders:write"}
+	// z0 checks a token that holds a name of the catalogue (18.2d-2), so each token holds every scope of the app; orders:write is the
+	// scope no operation names that the rows test: bob lacks it.
+	app, err := z0.Scopes(schemas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer := append(slices.Clone(app), "orders:write")
 	verify := func(_ context.Context, tok string) (z0.Principal, error) {
-		p := map[string]z0.Principal{"alice": {Actor: alice, Scopes: both}, "bob": {Actor: bob, Scopes: []string{"orders:read"}}, "carol": {Actor: carol, Scopes: both}}[tok]
+		p := map[string]z0.Principal{"alice": {Actor: alice, Scopes: writer}, "bob": {Actor: bob, Scopes: app}, "carol": {Actor: carol, Scopes: writer}}[tok]
 		if p.Actor == "" {
 			return p, z0.ErrInvalidToken
 		}
 		p.Audience = []string{res, res + "/mcp"}
 		return p, nil
 	}
-	app, err := z0.New(schemas, append(options(verify, res, "http://localhost:8180/realms/z0"), pgOption(t))...)
+	srv, err := z0.New(schemas, append(options(verify, res, "http://localhost:8180/realms/z0"), pgOption(t))...)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(app.Close)
+	t.Cleanup(srv.Close)
 	do := func(method, path, tok, body string) (int, map[string]any) {
 		r := httptest.NewRequest(method, path, strings.NewReader(body))
 		r.Host = "localhost"
@@ -41,7 +48,7 @@ func TestTheRowsOfTheSeed(t *testing.T) {
 			r.Header.Set("Content-Type", "application/json")
 		}
 		w := httptest.NewRecorder()
-		app.ServeHTTP(w, r)
+		srv.ServeHTTP(w, r)
 		var m map[string]any
 		_ = json.Unmarshal(w.Body.Bytes(), &m)
 		return w.Code, m
