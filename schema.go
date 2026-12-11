@@ -204,6 +204,8 @@ func resourceOf(s Interface) (model.Resource, where, error) {
 		for _, sc := range s.Scopes() {
 			if sc == "" || len(sc) > 255 || strings.ContainsFunc(sc, unicode.IsSpace) {
 				errs = append(errs, wrongSetup(w.at("", fmt.Sprintf("resource %q: Scopes(): %q is not a scope name (one word of at most 255 bytes)", r.Name, sc)))) // exit 2, as the option it replaces
+			} else if slices.Contains([]string{"openid", "profile", "email", "offline_access"}, sc) { // an IdP's own: a token holding it is checked against it, and refused everywhere
+				errs = append(errs, wrongSetup(w.at("", fmt.Sprintf("resource %q: Scopes(): %q is an OpenID Connect scope, an identity provider's own: name a scope of the resource", r.Name, sc))))
 			}
 			r.Scopes = append(r.Scopes, sc)
 		}

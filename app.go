@@ -76,11 +76,12 @@ func (a *App) carry(ctx context.Context) context.Context {
 // longer is cancelled on the server. Every request must carry a Host that is an IP address, localhost or a name of Z0_ALLOWED_HOSTS (a
 // comma list; the public name of a deployment behind a proxy goes there), else it is refused with 403 invalid_host.
 func New(schemas []Interface, opts ...Option) (*App, error) {
-	rs, err := resources(schemas)
+	c := newConfig(opts)
+	rs, err := c.resources(schemas)
 	if err != nil {
 		return nil, err
 	}
-	return newApp(context.Background(), rs, os.Getenv, os.Stderr, newConfig(opts))
+	return newApp(context.Background(), rs, os.Getenv, os.Stderr, c)
 }
 
 // publicMark is in the context of a request to a WithPublic path while it runs through the middleware functions. Its value is the

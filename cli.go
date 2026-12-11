@@ -72,13 +72,13 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 	if code, done := parseFlags(flagSet(cmd, stderr), rest, 0, stdout, stderr); done {
 		return code
 	}
-	rs, err := resources(schemas)
+	c := newConfig(opts)
+	rs, err := c.resources(schemas)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return exitCode(err) // 1, and 2 when a declaration is a wrong setup (a scope name)
 	}
 	if cmd == "ddl" {
-		c := newConfig(opts)
 		if err := c.check(rs); err != nil {
 			_, _ = fmt.Fprintln(stderr, "z0:", err)
 			return exitCode(err)
@@ -92,12 +92,12 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 		return 0
 	}
 	if cmd == "mcp" {
-		return mcpCommand(ctx, rs, getenv, stdin, stdout, stderr, newConfig(opts))
+		return mcpCommand(ctx, rs, getenv, stdin, stdout, stderr, c)
 	}
 	if cmd != "serve" {
 		return usageError(stderr)
 	}
-	return serve(ctx, rs, getenv, stdout, stderr, newConfig(opts))
+	return serve(ctx, rs, getenv, stdout, stderr, c)
 }
 
 func flagSet(name string, stderr io.Writer) *flag.FlagSet {
@@ -344,7 +344,7 @@ func migrateCommand(ctx context.Context, args []string, getenv func(string) stri
 		_, _ = fmt.Fprintln(stdout, "atlas.sum: written")
 		return 0
 	}
-	rs, err := resources(schemas)
+	rs, err := c.resources(schemas)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
@@ -439,7 +439,7 @@ func initCommand(ctx context.Context, args []string, getenv func(string) string,
 		return code
 	}
 	who := strings.TrimSpace(*owner)
-	rs, err := resources(schemas)
+	rs, err := c.resources(schemas)
 	if err == nil {
 		err = c.check(rs)
 	}

@@ -63,7 +63,7 @@ var tuneOutbox atomic.Pointer[func(*outbox.Runner)]
 // build it with field names. A Handler with no Func reacts to nothing: it is only a name the app gives rows to, for [AsHandler].
 type Handler struct {
 	// Name identifies the handler: required, unique among the handlers of the app, and of the form [a-z][a-z0-9_]* with at most 40
-	// characters. It is in the log line of a failing delivery, and it is the <Name> of a step key, Event.ID:<Name>:<step>.
+	// characters, never z0 and never beginning with z0_ (core's). It is in the log line of a failing delivery, and it is the <Name> of a step key, Event.ID:<Name>:<step>.
 	Name string
 	// Func is called once per [Event] of Resources, at least once: see [WithHandler]. A nil Func makes the handler a name only: it then has no Resources, Match, Runners, Lease or Attempts, or it is refused.
 	Func func(ctx context.Context, api http.Handler, e Event) error
@@ -244,6 +244,8 @@ func (c config) handlerFault(rs []model.Resource) error {
 			errs = append(errs, fmt.Errorf("WithHandler: the Name %q of handler %d must match [a-z][a-z0-9_]* and have at most 40 characters", h.Name, i+1))
 		case reservedName.MatchString(h.Name) && !h.ours: // z0_flow, the engine's, is made by newConfig
 			errs = append(errs, fmt.Errorf("WithHandler: the Name %q begins with z0_, which only core registers: take another", h.Name))
+		case h.Name == "z0": // the name of core itself: a plugin may not be it
+			errs = append(errs, fmt.Errorf("WithHandler: the Name %q is core's: take another", h.Name))
 		case seen[h.Name]:
 			errs = append(errs, fmt.Errorf("WithHandler: the Name %q is given to two handlers", h.Name))
 		case h.Func == nil && (len(h.Resources) > 0 || h.Match != nil || h.Runners != 0 || h.Lease != 0 || h.Attempts != 0):

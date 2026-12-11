@@ -85,10 +85,12 @@ func TestASchemaDeclaresAScope(t *testing.T) {
 	wantScope(t, "a token with the declared name only is checked", c, h, b, "tidbits:read")
 }
 
-// A scope name of a schema that is empty, holds a space, or is longer than 255 bytes is refused by the command (exit 2) naming the resource.
+// A scope name of a schema that is empty, holds a space, is longer than 255 bytes, or is one of an IdP's own (openid, profile, email,
+// offline_access: a token that holds it would be checked against it and refused everywhere) is refused by the command (exit 2) naming the resource.
 func TestABadScopeNameIsRefused(t *testing.T) {
 	t.Parallel()
-	for name, sc := range map[string]string{"a space": "a b", "empty": "", "256 bytes": strings.Repeat("x", 256)} {
+	for name, sc := range map[string]string{"a space": "a b", "empty": "", "256 bytes": strings.Repeat("x", 256),
+		"openid": "openid", "profile": "profile", "email": "email", "offline_access": "offline_access"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			var o, e syncBuffer

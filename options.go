@@ -62,6 +62,9 @@ type config struct {
 	ownerLookup  *ownerLookup
 	ownerLookups int
 
+	pluginSchemas []Interface // WithPlugin: the schemas of the plugins, in the order given; joined to the app's by config.resources
+	pluginErrs    error       // WithPlugin: a setting key that is not under the plugin's name
+
 	searchFold func(string) string // WithSearchFold; nil is Unicode's
 
 	// spy is told of each request a rule is asked, before it answers: set only by the tests (withSpy, export_test.go)
@@ -425,6 +428,7 @@ func (c config) check(rs []model.Resource) error {
 		c.authErr,
 		c.scopesErr,
 		func() error { return c.decisionsErr },
+		func() error { return c.pluginErrs },
 		func() error { return dec.CheckSeeds(c.decisions.Seed) },
 		func() error {
 			if c.ownerLookups > 1 {
