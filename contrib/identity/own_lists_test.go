@@ -75,4 +75,19 @@ func TestTheConsentSetsTheEdgeAndThePageListsByTheGetOfEachGrantAndClient(t *tes
 	if w := a.do("GET", "/account", nil); w.Code != http.StatusOK {
 		t.Errorf("the page: %d", w.Code)
 	}
+	// GM3: a deleted client shows no name (the get of the name is without deleted records), and the name is read by the engine's get, never a SQL join.
+	m.consent = getGate{}
+	m.allowed = func(ctx context.Context, req z0.Request, p z0.Principal) error {
+		if req.Resource == "oauth_client" {
+			return nil
+		}
+		return allowed(ctx, req, p)
+	}
+	exec(t, pool, `UPDATE oauth_clients SET deleted_at = now() WHERE client_id = $1`, c.id)
+	if page = a.do("GET", "/account", nil).Body.String(); strings.Contains(page, "Zebra Tool") || !strings.Contains(page, apiRes) {
+		t.Errorf("a deleted client shows its name, or its grant is lost:\n%s", page)
+	}
+	if strings.Contains(grantsSQL, "oauth_clients") {
+		t.Error("grantsOf joins oauth_clients in SQL: the name comes from the engine's get")
+	}
 }

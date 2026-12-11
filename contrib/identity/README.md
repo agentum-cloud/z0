@@ -120,8 +120,9 @@ Send no `Authorization` header to `/token` or `/revoke`: the token goes in the f
 `POST {Prefix}/revoke` (and `POST /revoke` with `Config.Issuer`), form body `token=...`: 200 `{}` for a token that is none or unknown (RFC 7009), 400 `invalid_request` for a missing or empty token. A client authenticates
 as at `/token` (`client_id`, and its secret) and revokes only the tokens it was issued (a token issued to another party is 400 `unauthorized_client` and untouched); a request that names no client revokes a login's token or key. A refresh
 token ends its family, an access token of a client that token only, one of a login its family; a key is deleted. It answers 503 when the write failed. With
-the provider on, `GET /apps` and `DELETE /apps/{id}` list and end the person's consents, and `GET /account` is the page for the same (docs/identity.md). Both routes are public (no `Authorization`), described in `/openapi.json` (with a token, like every path under `WithAuth`),
-and their bodies are at most 16 KiB; the query string is never read.
+the provider on, core's `GET /oauth_grants?expand=oauth_client` and `DELETE /oauth_grants/{id}` list and end the person's consents, and `GET /account` is the page for the same (docs/identity.md).
+The revoke route is public (no `Authorization`), described in `/openapi.json` (with a token, like every path under `WithAuth`),
+and its body is at most 16 KiB; the query string is never read.
 
 `POST {Prefix}/keys` `{"name","kind":"agent"|"service","scopes":[...],"audience":[...],"expires_at"?}`: 201 `{"id","key","prefix","kind",...}`; **the key is in this answer only**. `kind` is required (a missing one,
 `person` or another word is a 400 `invalid_record` at `/kind`): the person who mints says whether the key is for an AI agent or a machine service. It
@@ -146,7 +147,7 @@ is a whole example, started by a test: `user` `own-record` (a user reads their o
 key's actor's live keys) and the rows `key-limit` (a create when that actor has 100 keys: deny), `login-required` (an example of tightening the module's 10 minutes: a create from a login
 older than the row's seconds, `$request.auth_age`, or with no `auth_time`: deny), `person-mints` (a person's own access token,
 acting directly), `own-read` and `own-change` (with `identity:keys`); `oauth_grant` `identity-writes-grant` (the handler `identity` makes a person's consent of their own, a create, and widens one, the action `widen`:
-both are the handler's alone, `Only`; the kind asked is the session's lowered to the client's ceiling, and this example names the kind person) and `own-grants`, `own-grants-end` (a person lists their own, and ends them acting directly, never with a token issued to a client: `DELETE /oauth_grants`) and `own-grants-end-by-identity` (the same end through `DELETE /apps` and the account page, which the handler makes for the person: no direct row, the mark `handler eq identity`).
+both are the handler's alone, `Only`; the kind asked is the session's lowered to the client's ceiling, and this example names the kind person) and `own-grants`, `own-grants-end` (a person lists their own, and ends them acting directly, never with a token issued to a client: `DELETE /oauth_grants`) and `own-grants-end-by-identity` (the same end through the account page, which the handler makes for the person: no direct row, the mark `handler eq identity`).
 The rows judge; the code keeps the limits above (the kind, the scopes and audiences within the caller's, the end).
 
 `Prune(ctx)` deletes, `1000` rows at a time (a short pause after a full batch), the tokens that have expired, and marks the expired keys deleted as a z0 delete does, a new version and the row kept; the unused registered clients are deleted by the engine as the module (a provider's `Prune` needs a context of the app, `App.Context`, and the row `module-deletes-clients`; see `docs/identity.md`); it never deletes a live token. Nothing calls it for

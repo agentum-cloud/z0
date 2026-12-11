@@ -615,7 +615,7 @@ func TestADenyRowThatReadsTheGrantAnswers404AndIsLogged(t *testing.T) {
 	}
 }
 
-// POST /account/revoke is one z0.Do as the person, as DELETE /apps/{id} is: it leaves ONE outbox row (op delete, the person) that a handler of
+// POST /account/revoke is one z0.Do as the person, as DELETE /oauth_grants/{id} is: it leaves ONE outbox row (op delete, the person) that a handler of
 // oauth_grant hears, in the transaction that ends the tokens, and the row points at the stored grant at the version the delete made.
 func TestAccountRevokeLeavesTheOutboxRowOfTheDeleteAndEndsTheTokensTogether(t *testing.T) {
 	t.Parallel()

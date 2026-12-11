@@ -601,7 +601,7 @@ func TestAPersonsDeleteOfTheirClientEndsEveryGrantOnlyWithTheRowThatLetsThem(t *
 
 	admin = true
 	r, ann, row, id := setup(nil)
-	if st, out := deleteClient(r, r.login(bobMail), row); st != 404 { // bob may not even get the client of another
+	if st, out := deleteClient(r, r.login(bobMail), row); st != 403 { // bob gets the name of any client (the row client-names) but no row lets him delete it
 		t.Errorf("a person who is not the owner deletes the client: %d %s", st, out)
 	}
 	if c, g, _ := live(r, id); c != 1 || g != 2 {
