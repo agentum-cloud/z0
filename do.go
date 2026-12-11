@@ -128,7 +128,7 @@ func inTx(actx context.Context, peers map[string]model.Resource, raw pgx.Tx, mtx
 }
 
 // A Tx is the transaction of one run of a [Do]'s function (Experimental): valid inside it only. Its writes run at once, through the
-// engine, and answer the record as a client's answer shows it (the fields the actor may read, no Secret) or the error. It is a [Reader].
+// engine, and answer the record as a client's answer shows it (the fields the actor may read, no Secret; a Digest field answers its once-shown value to a person who acts for no one, see Create) or the error. It is a [Reader].
 // A Tx is not safe for concurrent use: call it only from the goroutine fn runs on. The engine's chain and the pgx transaction have no lock of
 // their own; the Do guards only the first fault, which a Hook's goroutines may set.
 type Tx struct {

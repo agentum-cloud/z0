@@ -365,9 +365,8 @@ func (h *Handle) Move(resource, id, move string, body map[string]any) (model.Rec
 		}
 		return prepPatch(r, &body, id)
 	}, func(ctx context.Context, tx model.Tx, r model.Resource, by model.Stamp) (model.Record, bool, error) {
-		ctx = model.WithHolder(ctx, hd)
-		if activate {
-			return OpActivate(ctx, tx, r, id, body, by, 0)
+		if activate { // only the activate carries the holder (SecretDigest: the top-level create or activate shows the value)
+			return OpActivate(model.WithHolder(ctx, hd), tx, r, id, body, by, 0)
 		}
 		return OpMove(ctx, tx, r, m, id, body, by, 0)
 	})

@@ -5,11 +5,14 @@ package z0
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
+	fl "github.com/agentum-cloud/z0/internal/flow"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -60,12 +63,13 @@ func TestADoIsShownTheValueOnlyAsAPersonWithNoVia(t *testing.T) {
 		t.Errorf("status %v, want the create judged as the activate too: active", made["status"])
 	}
 	pending := map[string]Authority{
-		"agent":               As(Principal{Actor: "bot", Kind: KindAgent}),
-		"service":             As(Principal{Actor: "job", Kind: KindService}),
-		"unknown kind":        As(Principal{Actor: "x"}),
-		"person via an agent": As(Principal{Actor: "ann", Kind: KindPerson, Via: "bot"}),
-		"person via a person": As(Principal{Actor: "ann", Kind: KindPerson, Via: "bob"}),
-		"handler for agent":   AsHandlerFor(m, Principal{Actor: "bot", Kind: KindAgent}),
+		"agent":                As(Principal{Actor: "bot", Kind: KindAgent}),
+		"service":              As(Principal{Actor: "job", Kind: KindService}),
+		"unknown kind":         As(Principal{Actor: "x"}),
+		"person via an agent":  As(Principal{Actor: "ann", Kind: KindPerson, Via: "bot"}),
+		"person via a person":  As(Principal{Actor: "ann", Kind: KindPerson, Via: "bob"}),
+		"handler for agent":    AsHandlerFor(m, Principal{Actor: "bot", Kind: KindAgent}),
+		"handler for a person": AsHandlerFor(m, ann), // module code acting for a person is not the person: a service via a person (SecretDigest)
 	}
 	for name, auth := range pending {
 		var rec map[string]any
@@ -174,5 +178,31 @@ func TestADoCreateIfAbsentOfADigestResourceIsRefused(t *testing.T) {
 		t.Errorf("CreateIfAbsent answered %v, want a refusal naming Digest and no row", err)
 	}
 }
+
+// Go-must 2 (SecretDigest.persons, "flow run"): a flow's step that creates a Digest resource acts as the flow's service via the starter, so it
+// makes a pending record: no value in the step's row or the run, no digest and no hint stored.
+func TestAFlowStepThatCreatesADigestResourceMakesAPendingRecord(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := worldOf(t, mk, []Interface{DoKey{}}, owned, withOpenFlowRules(), asAnnUnlessOwner)
+		fid, vid := w.flow("keys", defOf(`{"stepId":"mk","operationId":"create_do_key","requestBody":{"name":"fk"}}`))
+		run := w.start(fid, vid, "bob", "", "k1")
+		if got := w.ends(run); got != fl.RunDone {
+			t.Fatalf("%s: %v %v", got, w.run(run), w.steps(run))
+		}
+		var token, hint *string
+		if err := w.pool.QueryRow(t.Context(), `SELECT token, hint FROM do_keys WHERE name = 'fk'`).Scan(&token, &hint); err != nil {
+			t.Fatal(err)
+		}
+		if token != nil || hint != nil {
+			t.Errorf("the flow's record holds a digest %v or a hint %v, want a pending record", token, hint)
+		}
+		if v := valueShape.FindString(fmt.Sprint(w.run(run), w.steps(run))); v != "" {
+			t.Errorf("the run or its steps hold a value: %q", v)
+		}
+	})
+}
+
+// valueShape is a shown value anywhere in a text (keyShape is the whole text).
+var valueShape = regexp.MustCompile(`p_[A-Za-z0-9_-]{43}`)
 
 func init() { rowsOf[reflect.TypeOf(DoKey{})] = "[" + allowRow + "]" }

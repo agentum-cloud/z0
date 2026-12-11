@@ -6,6 +6,7 @@ package z0
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"reflect"
 	"regexp"
@@ -97,21 +98,40 @@ func TestADigestCreateAnswersTheValueOnce(t *testing.T) {
 func TestTheValueIsAnsweredNoStore(t *testing.T) {
 	t.Parallel()
 	digestApp(t, func(t *testing.T, u string, _ model.Store) {
-		req, _ := http.NewRequest("POST", u+"/keys", strings.NewReader(`{"name":"a"}`))
-		req.Header.Set("Content-Type", "application/json")
-		for i := 0; i < len(person); i += 2 {
-			req.Header.Set(person[i], person[i+1])
-		}
-		r, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_ = r.Body.Close()
-		if cc := r.Header.Get("Cache-Control"); cc != "no-store" {
-			t.Errorf("Cache-Control %q, want no-store", cc)
-		}
-		if p := r.Header.Get("Pragma"); p != "no-cache" {
-			t.Errorf("Pragma %q, want no-cache (D219)", p)
+		id, etag := pendingKey(t, u)
+		for _, c := range []struct{ name, path, body, accept string }{
+			{"create", "/keys", `{"name":"a"}`, ""},
+			{"hypermedia create", "/keys", `{"name":"b"}`, "application/vnd.z0+json"},
+			{"activate", "/keys/" + id + "/activate", "", ""},
+		} {
+			req, _ := http.NewRequest("POST", u+c.path, strings.NewReader(c.body))
+			if c.body != "" {
+				req.Header.Set("Content-Type", "application/json")
+			}
+			if c.accept != "" {
+				req.Header.Set("Accept", c.accept)
+			}
+			if c.name == "activate" {
+				req.Header.Set("If-Match", etag)
+			}
+			for i := 0; i < len(person); i += 2 {
+				req.Header.Set(person[i], person[i+1])
+			}
+			r, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, _ := io.ReadAll(r.Body)
+			_ = r.Body.Close()
+			if !strings.Contains(string(b), `"token"`) {
+				t.Errorf("%s: %d %s holds no value", c.name, r.StatusCode, b)
+			}
+			if cc := r.Header.Get("Cache-Control"); cc != "no-store" {
+				t.Errorf("%s: Cache-Control %q, want no-store", c.name, cc)
+			}
+			if p := r.Header.Get("Pragma"); p != "no-cache" {
+				t.Errorf("%s: Pragma %q, want no-cache (D219)", c.name, p)
+			}
 		}
 	})
 }
