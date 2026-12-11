@@ -114,7 +114,7 @@ func TestAnApprovalRacingAnEditNeverCountsForTheEdit(t *testing.T) {
 			edited, _, _ = send(t, "svc", "PATCH", a.url+"/decision_versions/"+v, `{"reason":"edited"}`, "If-Match", `"1"`)
 		})
 		wg.Wait()
-		if edited != 200 || (approved != 201 && !(approved == 403 && strings.Contains(body, stale))) {
+		if edited != 200 || (approved != 201 && (approved != 403 || !strings.Contains(body, stale))) {
 			t.Fatalf("round %d: edit %d, approval %d %s", round, edited, approved, body)
 		}
 		if n := a.text(`SELECT count(*)::text FROM decision_approvals WHERE decision_version_id::text = $1 AND record_version = 2`, v); n != "0" {
