@@ -154,7 +154,7 @@ func TestChainFieldIsSplit(t *testing.T) {
 		r.rec = rec(s)
 		rows = append(rows, r)
 	}
-	for _, r := range []setRow{
+	rows = append(rows, []setRow{
 		{name: "chain/a|b meets b", w: model.Where{Left: col, Type: model.String, Cmp: model.Intersects, Value: setx(txt("b"))}, want: T, rec: rec("a\x1eb")},
 		{name: "chain/a|b misses ab", w: model.Where{Left: col, Type: model.String, Cmp: model.Intersects, Value: setx(txt("ab"))}, want: F, rec: rec("a\x1eb")},
 		{name: "chain/the middle id", w: model.Where{Left: col, Type: model.String, Cmp: model.Intersects, Value: setx(txt("m"))}, want: T, rec: rec("a\x1em\x1eb")},
@@ -163,9 +163,7 @@ func TestChainFieldIsSplit(t *testing.T) {
 		{name: "chain/NULL", w: model.Where{Left: col, Type: model.String, Cmp: model.Intersects, Value: setx(txt("a"))}, want: N},
 		{name: "chain/NULL is not empty", w: model.Where{Left: col, Type: model.String, Cmp: model.SetEq, Value: setx()}, want: N},
 		{name: "chain/of a NULL literal", w: model.Where{Left: chainx(nullLit()), Type: model.String, Cmp: model.SetEq, Value: setx()}, want: N},
-	} {
-		rows = append(rows, r)
-	}
+	}...)
 	runSetRows(t, rows)
 }
 

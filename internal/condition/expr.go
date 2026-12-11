@@ -220,11 +220,13 @@ func (w *walker) exprAtom(n Node, ctx string) model.Cond {
 	if isList(n.Op) && len(n.Vals) == 1 && n.Vals[0].Kind == SetVal && n.Vals[0].List {
 		return w.setIn(n, ctx)
 	}
-	var fld Field
-	var left *model.Expr // nil tests the column n.Field
-	var members []any    // of a set on the left ($request.writers)
+	var (
+		fld     Field
+		left    *model.Expr // nil tests the column n.Field
+		members []any       // of a set on the left ($request.writers)
+		ok      bool
+	)
 	column, set := "", false
-	var ok bool
 	bound := strings.HasPrefix(n.Field, "$")
 	slot, name, _ := strings.Cut(strings.TrimPrefix(n.Field, "$"), ".")
 	switch {

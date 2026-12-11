@@ -46,11 +46,6 @@ func tri3(t *testing.T, doc string, e Env) (model.Tri, bool) {
 	return model.ConstOf(c)
 }
 
-const (
-	writers = `"$request.writers"`
-	via     = `"$actor.via"`
-)
-
 func setAtomDoc(field, op, v string) string {
 	return `{"field":"` + field + `","` + op + `":` + v + `}`
 }

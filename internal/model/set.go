@@ -80,7 +80,7 @@ func SetCmp(op Cmp, a, b []any) Tri {
 	case SetEq:
 		return triOf(in(x, y) && in(y, x))
 	case SetNe:
-		return triOf(!(in(x, y) && in(y, x)))
+		return triOf(!in(x, y) || !in(y, x))
 	}
 	return TriUnknown
 }
