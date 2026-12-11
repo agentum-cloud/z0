@@ -102,8 +102,8 @@ must be able to read the record, and the run's input holds only the fields that 
 value tells nothing); a record the starter cannot read answers as one that is not there, and one the flow's own account may not read is 422
 `flow_not_allowed` (an answer of its own: the starter may read it, the flow may not).
 When a write triggers a run, the engine first reads the record as the flow's account with the chain the run will have. That run does not exist yet, so
-the read has no token kind (`$request.token` is empty, and `$actor.direct` is false) and carries the claim `trigger_key`: a table that admits the flow's
-reads only on `$request.token eq run` refuses it, and the trigger then makes no run (one line in the log). A step's `call` is sent as the run, whose token is `run` (`$request.token eq run`), and is never `$actor.direct`. A run copies the flow's `one_run_per_record` in the transaction that makes it, whatever the engine's request says. While it is set, a flow has one live run (`running`, `paused`, `incident`, `compensating`) for a record, and a second
+the read has no token kind (`$request.token` is empty, so [the direct row](policy.md#the-direct-row) fails) and carries the claim `trigger_key`: a table that admits the flow's
+reads only on `$request.token eq run` refuses it, and the trigger then makes no run (one line in the log). A step's `call` is sent as the run, whose token is `run` (`$request.token eq run`), and never passes [the direct row](policy.md#the-direct-row). A run copies the flow's `one_run_per_record` in the transaction that makes it, whatever the engine's request says. While it is set, a flow has one live run (`running`, `paused`, `incident`, `compensating`) for a record, and a second
 trigger makes none. A run keeps the version it started with, though another is activated or its own is retired.
 
 Each call is one request with the key `Idempotency-Key` = run, step, try: an answer that is lost is sent again under the same key, so the
@@ -173,7 +173,7 @@ effect is made once. A refused call is an incident, with the steps already done 
   create of a run refuses a due instant before it (422 `before_activation`), and the row of an earlier activation, delivered late, ends. **A window that was missed** (the engine was down, or a
   version was activated late) holds several due instants and makes **one** run, for the last of them. The row ends when its version is no longer in force.
 - A run that is still live does not stop the next instant from making its run. **A schedule run has no starter**: `started_by` is empty and its chain
-  empty, so it is the flow's own account alone and never `$actor.direct`; a row that stops an agent through `$actor.via` has nothing to stop in it.
+  empty, so it is the flow's own account alone and never passes [the direct row](policy.md#the-direct-row); a row that stops an agent through `$actor.via` has nothing to stop in it.
 
 ## A threshold
 
@@ -204,7 +204,7 @@ refused on `$old` and `$new` as on `$input`.
   instant of its key. A date edited **after** its run exists changes nothing: the run keeps the instant of its key and its input. A record whose run
   is live has no second run for another date while the flow's `one_run_per_record` is set (a line in the log). A missed window makes one run for each
   record, and a second scan none.
-- **An `at` run has no starter either**: its chain is empty, the flow's account alone, never `$actor.direct`, and `record_id` is the record. An agent that may write the date field makes the flow act later with no agent in `$actor.via`,
+- **An `at` run has no starter either**: its chain is empty, the flow's account alone, never passing [the direct row](policy.md#the-direct-row), and `record_id` is the record. An agent that may write the date field makes the flow act later with no agent in `$actor.via`,
   so a row that stops it on the run's calls has nothing to stop: to keep an agent from triggering an `at` run, write the row on the writes of the field. A
   person may also start an `at` flow by hand on a record (`POST /flow_runs`), as for a write: the criteria are judged on it and the starter is in the chain.
 
