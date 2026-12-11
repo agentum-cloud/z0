@@ -155,6 +155,9 @@ func TestTheGrammarsAcceptWhatTheCodeAccepts(t *testing.T) {
 		`{"field":"a","eq":null}`, `{"field":"a","ne":null}`, `{"field":"$request.action","in":["get","list"]}`, `{"field":"id","not_in":{"ref":"$input.up"}}`,
 		`{"field":"$request.writers","has":{"ref":"$actor.writer"}}`, `{"not":{"field":"a","eq":1}}`, `{"all":[{"not":{"any":[{"field":"a","gt":1},{"not":{"field":"b","eq":null}}]}}]}`,
 		`{"all":[{"any":[{"field":"a","gt":1},{"field":"b","lte":{"now":"1h30m"}}]},{"field":"c","eq":"x"}]}`,
+		`{"field":"$request.writers","intersects":{"set":[{"ref":"$actor.id"},{"ref":"$actor.via"},"x"]}}`, `{"field":"created_via","subset":{"union":[{"set":[]},{"ref":"$actor.via"}]}}`,
+		`{"field":"a","superset":{"intersection":[{"set":["a"]},{"difference":[{"ref":"$request.writers"},{"set":["b"]}]}]}}`, `{"field":"$request.n","gte":{"size":{"ref":"$actor.via"}}}`,
+		`{"not":{"field":"$actor.via","set_eq":{"set":[]}}}`, `{"field":"$actor.via","set_ne":{"ref":"$request.writers"}}`,
 	} {
 		g.check(t, c, c)
 	}
@@ -261,6 +264,11 @@ func TestTheGrammarsRefuseWhatTheCodeRefuses(t *testing.T) {
 		"a not and a field": `{"not":{"field":"a","eq":1},"field":"b"}`,
 		"a not beside":      `{"field":"a","eq":1,"not":true}`,
 		"a neq":             `{"field":"a","neq":1}`,
+		"a null set":        `{"field":"a","intersects":null}`,
+		"a union of one":    `{"field":"a","intersects":{"union":[{"set":[]}]}}`,
+		"a set of a string": `{"field":"a","intersects":{"set":"x"}}`,
+		"a size and a set":  `{"field":"a","gte":{"size":{"set":[]},"set":[]}}`,
+		"two set operators": `{"field":"a","subset":{"set":[]},"superset":{"set":[]}}`,
 		"an empty group":    `{"all":[]}`,
 		"a group and field": `{"all":[{"field":"a","eq":1}],"field":"b"}`,
 		"an empty in":       `{"field":"a","in":[]}`,

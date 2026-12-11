@@ -384,6 +384,11 @@ func (w *walker) allows(op model.Cmp, f Field, t model.Type, set, bound, isNil, 
 	switch {
 	case isNil:
 		return true
+	case op.IsSetCmp(): // a set, or a text read as a chain of ids split by ViaSep (created_via, proposed_via)
+		if set || f.Kind == model.Types[model.String].Name {
+			return true
+		}
+		w.f.add(FaultKindMismatch, "%s reads a set or a text that holds a chain of ids, not %q", op, cut(f.Name, maxTokenLen))
 	case set != (op == has || op == lacks):
 		w.f.add(FaultKindMismatch, "has and lacks read a set, and a set takes no other comparison: %q", cut(f.Name, maxTokenLen))
 	case set:

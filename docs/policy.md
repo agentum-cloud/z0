@@ -366,7 +366,7 @@ FALSE still decides an `all` and TRUE an `any`. So `{"all": [{"field": "team_id"
 A bad document and the body that says why (a 400 `invalid_record` carries the same `errors`):
 
 ```json
-{"errors":[{"field":"/all/0","code":"two_operators","detail":"a condition has one operator, not 2"},{"field":"/all/1","code":"missing_operator","detail":"a condition has one of eq, ne, lt, lte, gt, gte, in, not_in, has, lacks, all, any or not"},{"field":"/all/2/gte/now","code":"calendar_unit","detail":"\"-3d\" has a calendar unit: use hours, minutes and seconds (a day is 24h only on some days)"}]}
+{"errors":[{"field":"/all/0","code":"two_operators","detail":"a condition has one operator, not 2"},{"field":"/all/1","code":"missing_operator","detail":"a condition has one of eq, ne, lt, lte, gt, gte, in, not_in, has, lacks, intersects, subset, superset, set_eq, set_ne, all, any or not"},{"field":"/all/2/gte/now","code":"calendar_unit","detail":"\"-3d\" has a calendar unit: use hours, minutes and seconds (a day is 24h only on some days)"}]}
 ```
 
 The codes of a document: `invalid_json`, `too_large`, `too_deep`, `too_many_nodes`, `too_many_members`, `duplicate_key`, `unknown_key`, `two_operators`, `missing_operator`, `missing_field`, `empty_group`, `empty_list`, `list_too_long`, `wrong_type`, `value_not_scalar`, `bad_reference`, `bad_duration`, `calendar_unit`, `bad_name`, `forbidden_character`.

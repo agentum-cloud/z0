@@ -28,6 +28,7 @@ const (
 	Path                       // {"path": {"resource": "r", "key": "k", "edge": "e", "down": true, "from": v}}: a list, the value of an input only
 	Call                       // {"round": [x, 2]}, and trim, length, abs, concat, min, max, split_part, fold, date: a built-in function (call.go)
 	Items                      // a list of the literals in Args, of the kind Typ: the value of an input that an evaluate gives, never read from a document
+	SetVal                     // {"set": [a, b]}, {"union": [a, b]}, {"intersection": [a, b]}, {"difference": [a, b]} and {"size": a}: a set of texts, or the number of its members
 )
 
 // Value is one value of an atom: a literal (Text is the string, or the number as written; Bool is a boolean literal, IsBool says
@@ -105,9 +106,13 @@ const (
 	lacks = model.Cmp("lacks")
 )
 
-var ops = []model.Cmp{model.Eq, model.Ne, model.In, model.NotIn, model.Gt, model.Gte, model.Lt, model.Lte, has, lacks}
+var ops = []model.Cmp{model.Eq, model.Ne, model.In, model.NotIn, model.Gt, model.Gte, model.Lt, model.Lte, has, lacks,
+	model.Intersects, model.Subset, model.Superset, model.SetEq, model.SetNe}
 
-const opNames = "eq, ne, lt, lte, gt, gte, in, not_in, has, lacks"
+const opNames = "eq, ne, lt, lte, gt, gte, in, not_in, has, lacks, intersects, subset, superset, set_eq, set_ne"
+
+// setForms are the names of the object forms of a SetVal.
+var setForms = []string{"set", "union", "intersection", "difference", "size"}
 
 func isList(op model.Cmp) bool { return op == model.In || op == model.NotIn }
 
@@ -385,6 +390,8 @@ func (b *builder) value(v JSON) Value {
 		}
 		if len(v.Members) == 1 {
 			switch name := model.ExprOp(v.Members[0].Name); {
+			case slices.Contains(setForms, v.Members[0].Name):
+				return b.setForm(v.Members[0])
 			case isCall(v.Members[0].Name) && v.Members[0].Value.Kind == ArrayValue: // min and max of a list are functions, of an object the aggregates
 				return b.call(v.Members[0])
 			case name == model.ExprAdd || name == model.ExprSub || name == model.ExprMul || name == model.ExprDiv:
@@ -400,6 +407,39 @@ func (b *builder) value(v JSON) Value {
 		b.f.add(FaultNotScalar, "a value is a string, a number, a boolean, a ref or a now, not %s", v.Kind)
 	}
 	return Value{}
+}
+
+// setForm reads {"set": [..]}, {"union": [a, b]}, {"intersection": [a, b]}, {"difference": [a, b]} and {"size": a}. The members and the
+// operands are values; what they must be (text, a set) is the binder's to check. An empty set is the empty set, not a NULL.
+func (b *builder) setForm(m Member) Value {
+	b.f.push(m.Name)
+	defer b.f.pop()
+	if !b.count() {
+		return Value{}
+	}
+	out := Value{Kind: SetVal, Fn: m.Name}
+	if m.Name == "size" {
+		out.Args = []Value{b.value(m.Value)}
+		return out
+	}
+	if m.Value.Kind != ArrayValue {
+		b.f.add(FaultWrongType, "%s is a list, not %s", m.Name, m.Value.Kind)
+		return Value{}
+	}
+	switch n := len(m.Value.Elems); {
+	case m.Name != "set" && n != 2:
+		b.f.add(FaultWrongType, "%s takes a list of two values", m.Name)
+		return Value{}
+	case n > model.MaxIn:
+		b.f.add(FaultListTooLong, "a set has 0 to %d members, not %d", model.MaxIn, n)
+		return Value{}
+	}
+	for i, e := range m.Value.Elems {
+		b.f.pushIdx(i)
+		out.Args = append(out.Args, b.value(e))
+		b.f.pop()
+	}
+	return out
 }
 
 // operand is a value where null stands for itself: of an arithmetic, and of an input.
@@ -677,6 +717,14 @@ func (v Value) appendJSON(b *bytes.Buffer) {
 			a.appendJSON(b)
 		}
 		b.WriteByte(']')
+	case SetVal:
+		if v.Fn == "size" {
+			b.WriteString(`{"size":`)
+			v.Args[0].appendJSON(b)
+			b.WriteByte('}')
+			return
+		}
+		fallthrough
 	case Arith, Call:
 		b.WriteString(`{` + quote(v.Fn) + `:[`)
 		for i, a := range v.Args {
