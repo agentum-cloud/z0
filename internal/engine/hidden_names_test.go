@@ -23,14 +23,21 @@ func TestHiddenNamesAreTheFieldsTheMaskHidesOnTheRecord(t *testing.T) {
 		"body": model.CondEq("owner", "bob"),   // hidden
 		"tail": model.CondEq("owner", "bob"),   // the same filters as body: judged once, hidden as well
 	}
-	got, err := hiddenNames(nil, r, model.Record{"owner": "alice", "body": "x"}, shown)
+	got, err := hiddenNames(nil, r, shown, model.Record{"owner": "alice", "body": "x"})
 	if err != nil || !slices.Equal(got, []string{"body", "tail"}) {
 		t.Errorf("hidden %v, %v; want body and tail", got, err)
 	}
-	if got, err := hiddenNames(nil, r, model.Record{"owner": "bob"}, shown); err != nil || !slices.Equal(got, []string{"memo"}) {
+	if got, err := hiddenNames(nil, r, shown, model.Record{"owner": "bob"}); err != nil || !slices.Equal(got, []string{"memo"}) {
 		t.Errorf("on bob's record hidden %v, %v; want memo (a field the record does not hold too)", got, err)
 	}
-	if got, err := hiddenNames(nil, r, model.Record{"owner": "bob"}, nil); err != nil || got != nil {
+	if got, err := hiddenNames(nil, r, nil, model.Record{"owner": "bob"}); err != nil || got != nil {
 		t.Errorf("with no mask hidden %v, %v; want none", got, err)
+	}
+	// an update: the union of the new image (alice's: body and tail hidden) and the old one (bob's: memo hidden); a create has no old image
+	if got, err := hiddenNames(nil, r, shown, model.Record{"owner": "alice"}, model.Record{"owner": "bob"}); err != nil || !slices.Equal(got, []string{"body", "memo", "tail"}) {
+		t.Errorf("new and old images hide %v, %v; want body, memo and tail", got, err)
+	}
+	if got, err := hiddenNames(nil, r, shown, model.Record{"owner": "alice"}, nil); err != nil || !slices.Equal(got, []string{"body", "tail"}) {
+		t.Errorf("a create (no old image) hides %v, %v; want body and tail", got, err)
 	}
 }

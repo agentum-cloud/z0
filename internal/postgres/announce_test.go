@@ -34,8 +34,9 @@ func noteApp(t *testing.T) (*pgxpool.Pool, []model.Resource) {
 	return newDB(t, rs), rs
 }
 
-// Announce rides the next write in the same batch, once: a write after it with the same announcement, or with none, sends nothing more, a
-// new announcement is sent again; the setting is what the trigger reads, and it ends with the transaction. In a read it does nothing.
+// Announce rides the next write in the same batch, for that write only: the next write with none of its own clears the setting (one batch),
+// and those after it send nothing; a new announcement is sent again. The setting is what the trigger reads, and it ends with the
+// transaction. In a read it does nothing.
 func TestAnnounceRidesTheNextWriteInOneBatch(t *testing.T) {
 	direct, rs := noteApp(t)
 	var seen batches
@@ -52,15 +53,15 @@ func TestAnnounceRidesTheNextWriteInOneBatch(t *testing.T) {
 		}
 		return v
 	}
-	var got [2]string
-	var counts [4]int32
+	var got [3]string
+	var counts [5]int32
 	var id2, id3 string
 	err = s.DoRaw(t.Context(), postgres.RunOptions{}, func(raw pgx.Tx, tx model.Tx) error {
 		n1 := model.NewRecord(model.Record{"title": "a"}, model.Stamp{})
 		n2 := model.NewRecord(model.Record{"title": "b"}, model.Stamp{})
 		n3 := model.NewRecord(model.Record{"title": "c"}, model.Stamp{})
 		id2, id3 = n2["id"].(string), n3["id"].(string)
-		if err := tx.Insert("note", n1); err != nil { // no announcement: no batch
+		if err := tx.Insert("note", n1); err != nil { // no announcement, none sent before: no batch
 			return err
 		}
 		counts[0] = seen.n.Load()
@@ -69,29 +70,28 @@ func TestAnnounceRidesTheNextWriteInOneBatch(t *testing.T) {
 			return err
 		}
 		got[0], counts[1] = read(raw), seen.n.Load()
-		if err := tx.Insert("note", n3); err != nil { // the same announcement: sent already
+		if err := tx.Insert("note", n3); err != nil { // no announcement of its own: the first one is gone, not carried
 			return err
 		}
-		tx.Announce("note", id2, model.OpCreate, "", []string{"title"})
-		n3["title"] = "d"
-		if err := tx.Update("note", n3); err != nil {
+		got[1], counts[2] = read(raw), seen.n.Load()
+		if err := tx.Insert("note", model.NewRecord(model.Record{"title": "x"}, model.Stamp{})); err != nil { // nothing to clear any more
 			return err
 		}
-		counts[2] = seen.n.Load()
+		counts[3] = seen.n.Load()
 		tx.Announce("note", id3, model.OpPatch, "rename", nil)
 		n3["title"] = "e"
 		if err := tx.Update("note", n3); err != nil {
 			return err
 		}
-		got[1], counts[3] = read(raw), seen.n.Load()
+		got[2], counts[4] = read(raw), seen.n.Load()
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := [2]string{`{"resource":"note","id":"` + id2 + `","op":"create","action":"","hidden":["title"]}`,
+	want := [3]string{`{"resource":"note","id":"` + id2 + `","op":"create","action":"","hidden":["title"]}`, "",
 		`{"resource":"note","id":"` + id3 + `","op":"patch","action":"rename","hidden":[]}`}
-	if counts != [4]int32{0, 1, 1, 2} || got != want {
+	if counts != [5]int32{0, 1, 2, 2, 3} || got != want {
 		t.Errorf("batches after each write %v, settings %q", counts, got)
 	}
 	// it ends with the transaction

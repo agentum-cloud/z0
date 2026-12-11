@@ -80,7 +80,9 @@ func (tx *pgTx) Announce(resource, id string, op model.Op, action string, hidden
 	tx.pending = string(b)
 }
 
-// writer is the db of a write: tx.q, or, when the announcement changed, a db whose Query sends it ahead of the statement.
+// writer is the db of a write: tx.q, or, when the announcement changed, a db whose Query sends it ahead of the statement. An announcement
+// is for ONE write: once sent, pending is empty, so the next write with none of its own sends the empty setting, and the trigger finds no
+// announcement for it (a Part parent's bump after its child's write must not carry the child's).
 func (tx *pgTx) writer() db {
 	if tx.pending == tx.sent {
 		return tx.q
@@ -105,7 +107,7 @@ func (a announced) Query(ctx context.Context, sql string, args ...any) (pgx.Rows
 		_ = br.Close()
 		return nil, err
 	}
-	a.tx.sent = a.tx.pending
+	a.tx.sent, a.tx.pending = a.tx.pending, ""
 	rows, err := br.Query()
 	if err != nil {
 		_ = br.Close()
