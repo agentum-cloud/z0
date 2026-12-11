@@ -65,7 +65,9 @@ func (w *flowWorld) eachRun(def, key string) string {
 // snapAmounts are the amounts of the items of the snapshot of the each "e", in the order they run.
 func snapAmounts(w *flowWorld, run string) []int {
 	b, _ := json.Marshal(w.steps(run)["e:items"]["outcome"])
-	var o struct{ Ok struct{ Items []struct{ Amount int } } }
+	var o struct {
+		Ok struct{ Items []struct{ Amount int } }
+	}
 	_ = json.Unmarshal(b, &o)
 	var out []int
 	for _, it := range o.Ok.Items {
