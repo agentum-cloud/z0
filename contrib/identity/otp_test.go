@@ -144,8 +144,7 @@ func TestSignupSendsTheMail(t *testing.T) {
 func TestOTPDoesNotTellWhoIsKnown(t *testing.T) {
 	// Not parallel (as every test that records the statements): under load the outbox runner's claim falls into the recording.
 	rec := &recorder{}
-	b := newBox()
-	m := newModule(t, newDB(t, rec), func(c *Config) { c.Sender = b.send })
+	m, b := mailedOn(t, newDB(t, rec), nil)
 	if w := b.next(t); w.To != "warm-up@example.net" { // the sign-up newModule runs for a recorder's pool
 		t.Fatalf("the warm-up mail: %+v", w)
 	}
@@ -201,8 +200,7 @@ func TestOTPDoesNotTellWhoIsKnown(t *testing.T) {
 // never takes an earlier code away.
 func TestOTPSendThrottle(t *testing.T) {
 	t.Parallel()
-	b := newBox()
-	m := newModule(t, newDB(t, nil), func(c *Config) { c.Sender = b.send })
+	m, _ := mailedModule(t, nil)
 	signed(t, m, "known@example.com", goodPassword, false)
 	var first string
 	for _, email := range []string{"known@example.com", "unknown@example.com"} {
@@ -308,9 +306,8 @@ func TestSenderCannotChangeTheAnswer(t *testing.T) {
 // A stopped pool answers 503 and sends nothing: a challenge that was not committed is never mailed.
 func TestOTPStoppedPool(t *testing.T) {
 	t.Parallel()
-	b := newBox()
 	pool := newDB(t, nil)
-	m := newModule(t, pool, func(c *Config) { c.Sender = b.send })
+	m, b := mailedOn(t, pool, nil)
 	signed(t, m, "known@example.com", goodPassword, false)
 	appCtx(m) // the app a sign-up writes through is made before the pool stops
 	pool.Close()
@@ -389,8 +386,7 @@ func TestSignupChallengeKeepsThePassword(t *testing.T) {
 // A disabled or deleted user gets no code, and the answer is the same; a long Accept-Language is cut.
 func TestOTPSkipsDisabledAndDeleted(t *testing.T) {
 	t.Parallel()
-	b := newBox()
-	m := newModule(t, newDB(t, nil), func(c *Config) { c.Sender = b.send })
+	m, b := mailedModule(t, nil)
 	ctx := context.Background()
 	signed(t, m, "off@example.com", goodPassword, true)
 	signed(t, m, "gone@example.com", goodPassword, true)

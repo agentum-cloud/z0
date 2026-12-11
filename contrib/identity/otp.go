@@ -116,7 +116,7 @@ func locale(r *http.Request) string {
 // mail hands m to the Sender in a goroutine of the module, after the commit that made the challenge: the answer to the client never waits
 // for it, never changes with its result, and nothing is queued (a crash loses one mail and the user asks again). An error is logged
 // without the code and the address.
-func (m *Module) mail(msg Message) {
+func (m *Module) mail(_ context.Context, msg Message) { // ctx is the request's: the mail plugin's create (18.63 phase 2) takes it, the Sender does not
 	if m.cfg.Sender == nil {
 		return
 	}
@@ -176,7 +176,7 @@ func (m *Module) otp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if uid != nil && to != nil {
-		m.mail(Message{To: *to, Purpose: b.Purpose, Code: ch.code, ExpiresIn: ch.ttl, Locale: locale(r)})
+		m.mail(r.Context(), Message{To: *to,Purpose: b.Purpose, Code: ch.code, ExpiresIn: ch.ttl, Locale: locale(r)})
 	}
 	ch.answer(w)
 }

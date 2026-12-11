@@ -166,9 +166,9 @@ func (m *Module) signup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if made {
-		m.mail(Message{To: c.Email, Purpose: PurposeVerify, Code: ch.code, ExpiresIn: ch.ttl, Locale: locale(r)})
+		m.mail(r.Context(), Message{To: c.Email,Purpose: PurposeVerify, Code: ch.code, ExpiresIn: ch.ttl, Locale: locale(r)})
 	} else {
-		m.mail(Message{To: to, Purpose: PurposeAccountExists, ExpiresIn: ch.ttl, Locale: locale(r)})
+		m.mail(r.Context(), Message{To: to,Purpose: PurposeAccountExists, ExpiresIn: ch.ttl, Locale: locale(r)})
 	}
 	ch.answer(w)
 }
