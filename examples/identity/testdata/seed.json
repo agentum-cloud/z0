@@ -493,7 +493,8 @@
           "when": {"all": [
             {"field": "$request.action", "in": ["end_sessions", "factor_reset", "disable", "enable"]},
             {"field": "$request.kind", "eq": "person"},
-            {"field": "$actor.direct", "eq": true},
+            {"not": {"field": "$actor.via", "intersects": {"ref": "$actor.via"}}},
+            {"field": "$request.token", "in": ["session", "access", "key", "oauth"]},
             {"field": "$request.auth_age", "lte": 300},
             {"field": "$actor.id", "eq": "00000000-0000-4000-8000-0000000000ad"}
           ]}

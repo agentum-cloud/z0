@@ -411,7 +411,7 @@ func TestAUserActionIsJudgedByTheAgeAndTheMethodsOfTheLogin(t *testing.T) {
 	t.Parallel()
 	o := newOffboard(t)
 	o.rows(t, `{"key":"admin-offboards","when":{"all":[{"field":"$request.action","in":["end_sessions","disable","enable"]},{"field":"$request.kind","eq":"person"},`+
-		`{"field":"$actor.direct","eq":true},{"field":"$request.auth_age","lte":300},{"field":"$actor.id","eq":"`+o.bob+`"}]},"then":{"effect":"allow"}}`,
+		`{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]},{"field":"$request.auth_age","lte":300},{"field":"$actor.id","eq":"`+o.bob+`"}]},"then":{"effect":"allow"}}`,
 		`{"key":"admin-resets-factors","when":{"all":[{"field":"$request.action","eq":"factor_reset"},{"field":"$request.amr","has":"otp"},{"field":"$actor.id","eq":"`+o.bob+`"}]},"then":{"effect":"allow"}}`)
 	o.r.sql(t, `UPDATE identity.token SET auth_time = now() - interval '1 hour' WHERE actor = $1 AND kind = 'access'`, o.bob)
 	if c := o.act(t, o.bobTok, o.ann, "disable"); c != 401 && c != 403 { // 401 is the step-up challenge of RFC 9470

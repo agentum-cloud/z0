@@ -80,8 +80,8 @@ func TestAnEnrolmentChallengeOfBeforeTheMarkOpensNoStep(t *testing.T) {
 
 // Go test 3 (M2): the shipped row of the table of user (testdata/tables.json) lets a person with a direct login of at most 300 s do the four actions on a
 // user, and nobody else: the administrator's own token issued to an OAuth client, an agent key of the administrator with users:disable, and a login older
-// than 300 s each get no answer but a refusal, and change nothing; the fresh direct login gets 200. Mutations: `$actor.direct`, and `$request.auth_age`,
-// dropped from the row.
+// than 300 s each get no answer but a refusal, and change nothing; the fresh direct login gets 200. Mutations: the direct row (the `not` on `$actor.via` and the
+// `$request.token` atom of docs/policy.md), and `$request.auth_age`, dropped from the row.
 func TestTheShippedRowOfTheUserTableNeedsAFreshDirectPerson(t *testing.T) {
 	t.Parallel()
 	tables, err := os.ReadFile("testdata/tables.json")
