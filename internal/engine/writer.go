@@ -116,7 +116,6 @@ func (w *hookWriter) add(resource, id string, prep func(r model.Resource) (strin
 	if !ok {
 		return "", w.refuse("the hook wrote to a resource the app does not have", "resource", resource)
 	}
-	r.Peers = w.peers
 	if prep != nil {
 		var err error
 		if id, err = prep(r); err != nil {

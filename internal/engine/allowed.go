@@ -28,7 +28,6 @@ func allowed(ctx context.Context, rd *reader, peers map[string]model.Resource, r
 	if !ok || r.Policy == nil || !shaped(req) {
 		return &model.Refusal{Resource: req.Resource}
 	}
-	r.Peers = peers // a peer's own Peers is nil
 	asked := request(ctx, r, req.Op)
 	asked.Action, asked.IncludeDeleted = req.Action, req.IncludeDeleted
 	asked.Handler = req.Handler // the mark of z0's own question only: z0.Allowed clears a caller's

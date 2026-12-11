@@ -32,7 +32,7 @@ type Resource struct {
 	// Inbound is the other end of the edges that name this resource, filled by Link; nothing else sets it.
 	Inbound []Inbound
 	// Policy is the rule of the resource, nil when it has none: a resource with no rule is closed. Peers is every resource of the app by name, for a rule that reads
-	// another and for the check of a reference (filled by Link; a peer's own Peers is nil).
+	// another and for the check of a reference (filled by Link; a peer carries its own Inbound and this same map: a cycle, never print a linked resource).
 	Policy Rule
 	// Only maps a write operation or an action name of the resource to the one handler whose marked requests alone may make it (z0.Handler.Only,
 	// filled by the assembly): the engine refuses any other request for it before the rule is asked. nil when no handler claims one. The
@@ -107,10 +107,7 @@ func Link(rs []Resource) []Resource {
 	for i, r := range rs {
 		r.Inbound, r.Peers = nil, nil
 		r.vocab = &vocab{r.Fields, r.buildVocabulary()}
-		out[i], at[r.Name], peers[r.Name] = r, i, r
-	}
-	for i := range out {
-		out[i].Peers = peers
+		out[i], at[r.Name] = r, i
 	}
 	for _, r := range rs {
 		for _, f := range r.Fields {
@@ -118,6 +115,11 @@ func Link(rs []Resource) []Resource {
 				out[i].Inbound = append(out[i].Inbound, Inbound{cmpOr(f.Inverse, r.Plural), r.Name, r.Plural, f.Name})
 			}
 		}
+	}
+	// Each peer is the finished resource: its Inbound filled and its Peers this same map, so no reader copies Peers back.
+	for i := range out {
+		out[i].Peers = peers
+		peers[out[i].Name] = out[i]
 	}
 	return out
 }

@@ -29,6 +29,14 @@ func TestLinkFillsTheOtherEnd(t *testing.T) {
 	}
 }
 
+// A peer is the finished resource: its own Peers and Inbound are filled, so no reader copies Peers back before a nested walk.
+func TestAPeerCarriesItsPeersAndInbound(t *testing.T) {
+	b := Link(edgeFixture())[1].Peers["customer"]
+	if len(b.Peers) != 2 || b.Peers["order"].Peers == nil || len(b.Inbound) != 1 {
+		t.Errorf("the peer customer: %d peers, %d inbound", len(b.Peers), len(b.Inbound))
+	}
+}
+
 func TestEdgeDeclarationsAreChecked(t *testing.T) {
 	two := edgeFixture()
 	two[1].Fields = append(two[1].Fields, Field{Name: "payer_id", Type: Ref, Target: "customer", Filter: true})

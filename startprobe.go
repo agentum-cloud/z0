@@ -42,9 +42,7 @@ func (a *App) openResources(ctx context.Context, rs []model.Resource, c config) 
 	err = a.store.View(ctx, func(tx model.Tx) error {
 		memo := engine.NewMemo()
 		for _, r := range rs {
-			p := a.peers[r.Name] // the resource as the engine serves it: the judge is its one rule, and it reads its peers
-			p.Peers = a.peers
-			r = p
+			r = a.peers[r.Name] // the resource as the engine serves it: the judge is its one rule, and it reads its peers
 			ops, err := engine.NoUserOps(ctx, tx, r, now, memo)
 			if err != nil {
 				return err // the database or the clock, not a rule: the start cannot say, so it fails

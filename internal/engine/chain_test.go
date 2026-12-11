@@ -16,8 +16,7 @@ import (
 // A chain of 7 inputs that each read the one before twice is 7 aggregates of the bound. Asked again at every use and for every
 // record, it is (2 x records)^7 reads; asked once, it is a few dozen.
 func TestAChainOfInputsIsAskedOnce(t *testing.T) {
-	item := model.Resource{Name: "item", Plural: "items", Fields: []model.Field{{Name: "n", Type: model.Int}}}
-	item.Peers = map[string]model.Resource{"item": item}
+	item := model.Link([]model.Resource{{Name: "item", Plural: "items", Fields: []model.Field{{Name: "n", Type: model.Int}}}})[0]
 	e := &model.Expr{Op: model.ExprLit, Type: model.Decimal, Value: "0"}
 	for range 7 {
 		e = &model.Expr{Op: model.ExprAgg, Agg: model.AggCount, Resource: "item", Conds: []model.Cond{

@@ -63,7 +63,6 @@ func getAs(ctx context.Context, rd *reader, resource, id string) (map[string]any
 	if !ok || r.Policy == nil {
 		return nil, false, nil
 	}
-	r.Peers = rd.peers
 	rec, ok, shown, err := getMask(withoutChain(ctx), rd.tx, r, id, false)
 	if _, refused := errors.AsType[*model.Refusal](err); refused {
 		return nil, false, nil

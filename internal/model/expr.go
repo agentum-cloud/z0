@@ -666,7 +666,6 @@ func (r Resource) checkAggregate(e *Expr, size *scopeSize) (*Expr, error) {
 			return nil, fmt.Errorf("the scope asks the %s of %s.%s, which is not a number", e.Agg, t.Name, e.Field)
 		}
 	}
-	t.Peers = r.Peers
 	where, err := t.where(e.Conds, size)
 	if err != nil {
 		return nil, err
@@ -697,7 +696,6 @@ func (r Resource) checkList(e *Expr, size *scopeSize) (*Expr, error) {
 	if err := size.add(1, 0); err != nil {
 		return nil, err
 	}
-	t.Peers = r.Peers
 	if e.Op == ExprValues {
 		ft, err := t.fieldCmp(e.Field, Eq)
 		if err != nil {

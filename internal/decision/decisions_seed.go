@@ -105,18 +105,11 @@ func (j *Judge) Declare(ctx context.Context, tx model.Tx, owners []string, peers
 	if err := j.putTables(ctx, tx, peers, bytes.ReplaceAll(seedTables, []byte(`["@owners"]`), named), func(r string) bool { return !seeded[r] }, by, reason); err != nil {
 		return false, false, err
 	}
-	if err := retireApprovals(ctx, tx, peerOf(peers, ResApproval), by); err != nil {
+	if err := retireApprovals(ctx, tx, peers[ResApproval], by); err != nil {
 		return false, false, err
 	}
 	slog.Info("policy: the owners are declared; the decision tables are managed by: " + strings.Join(owners, ", "))
 	return true, true, nil
-}
-
-// peerOf is the resource name of peers with peers as its Peers, which a handler's Match reads through.
-func peerOf(peers map[string]model.Resource, name string) model.Resource {
-	r := peers[name]
-	r.Peers = peers
-	return r
 }
 
 // putSeed puts the app's own tables ([z0.WithSeed]) in force, those of the resources keep says (all, when nil).
@@ -256,7 +249,7 @@ func putInForce(ctx context.Context, tx model.Tx, peers map[string]model.Resourc
 		if err != nil {
 			return err
 		}
-		return engine.Emit(ctx, tx, peerOf(peers, res), op, move, old, rec, by)
+		return engine.Emit(ctx, tx, peers[res], op, move, old, rec, by)
 	}
 	ds, err := tx.List(ResDecision, eq("resource", resource))
 	if err != nil {
