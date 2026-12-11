@@ -106,7 +106,7 @@ func (m *Module) sessionRoute(w http.ResponseWriter, r *http.Request) bool {
 			problem(w, http.StatusMethodNotAllowed, "method_not_allowed", "this path takes DELETE", 0)
 			return true
 		}
-		m.endSession(w, r, rest[1:])
+		m.deleteSession(w, r, rest[1:])
 	default:
 		return false
 	}
@@ -158,48 +158,49 @@ func (m *Module) listSessions(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// endSession is DELETE {Prefix}/sessions/{id}: it revokes the caller's own live family (live as the list says) with the statement /revoke uses. Another user's id,
-// an unknown one, one already ended or expired and one that is no uuid are the same 404. Ending any session but the caller's own current
-// one (a logout) needs a login within reauthWindow (ASVS V7.5.2), asked before the id is looked up.
-func (m *Module) endSession(w http.ResponseWriter, r *http.Request, id string) {
+// deleteSession is DELETE {Prefix}/sessions/{id}: it ends the caller's own live session with endSession, in the one Do of callerTx. The step-up (a login
+// within reauthWindow) depends on the id, so endSession asks for it, not callerTx.
+func (m *Module) deleteSession(w http.ResponseWriter, r *http.Request, id string) {
 	p, tokenID, ok := personCaller(w, r, "sessions")
 	if !ok {
 		return
 	}
-	if !uuidShape.MatchString(id) {
-		problem(w, http.StatusNotFound, "not_found", "no such session", 0)
-		return
-	}
-	ctx := r.Context()
-	idle := m.prov.browserIdle.Get(ctx)
-	if m.provider() { // the cookie of the pages is the provider's: ending one is asked of the rows, as ending a grant is
-		var browser bool
-		if err := m.pool.QueryRow(ctx, `SELECT coalesce(bool_or(kind = 'browser'), false) FROM identity.token WHERE family = $1 AND actor = $2 AND client_id IS NULL`, id, p.Actor).Scan(&browser); err != nil {
-			busy(w, "the session could not be ended", err)
-			return
-		}
-		if browser && !m.mayEnd(ctx, p) {
-			problem(w, http.StatusForbidden, "forbidden", browserKeptDetail, 0)
-			return
-		}
-	}
-	// needFresh false: the step-up depends on the id, so fn asks for it
 	if !m.callerTx(w, r, caller{id: p.Actor, tokenID: tokenID}, false, "the session could not be ended", z0.AsHandlerFor(m.self, p), func(dtx z0.Tx, t tokenRow) (*factorNo, error) {
-		if !t.fresh && id != t.family {
-			return callerStale, nil
-		}
-		tx := dtx.SQL()
-		var owned bool
-		if e := tx.QueryRow(ctx, ownsLiveSession, id, p.Actor, idle.Seconds()).Scan(&owned); e != nil || !owned {
-			return noSuchSession, e
-		}
-		_, e := tx.Exec(ctx, revokeFamily, id)
-		return nil, e
+		return m.endSession(dtx, p, id, t.family, t.fresh)
 	}) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// endSession is the one rule of ending a session, for the API and for the page, in the transaction of tx: it revokes the live family id of who (live as the
+// list says) with the statement /revoke uses. Another person's id, an unknown one, one already ended or expired and one that is no uuid are the same
+// noSuchSession (404), whatever the freshness, so an id tells nothing (Law: OwnLists.end_other_notFound). A browser session (the cookie of the pages is
+// the provider's) is ended only when the rows let who end one (mayEnd: browserKept). Ending any family but current (a logout) needs a fresh login, within
+// reauthWindow (ASVS V7.5.2): callerStale, before anything is written (OwnLists.end_stale_refused). The scope of the person's own, `actor = $2`, is the
+// one predicate of the list and of the end (the module's own SQL: a session is a family of tokens, no resource of the engine). The answer is nil for
+// ended; the caller chooses how to show the others.
+func (m *Module) endSession(dtx z0.Tx, who z0.Principal, id, current string, fresh bool) (*factorNo, error) {
+	ctx, tx := dtx.Context(), dtx.SQL()
+	if !uuidShape.MatchString(id) {
+		return noSuchSession, nil
+	}
+	var browser, owned bool
+	if err := tx.QueryRow(ctx, `SELECT coalesce(bool_or(kind = 'browser'), false) FROM identity.token WHERE family = $1 AND actor = $2 AND client_id IS NULL`, id, who.Actor).Scan(&browser); err != nil {
+		return nil, err
+	}
+	if browser && m.provider() && !m.mayEnd(ctx, who) {
+		return browserKept, nil
+	}
+	if err := tx.QueryRow(ctx, ownsLiveSession, id, who.Actor, m.prov.browserIdle.Get(ctx).Seconds()).Scan(&owned); err != nil || !owned {
+		return noSuchSession, err
+	}
+	if !fresh && id != current {
+		return callerStale, nil
+	}
+	_, err := tx.Exec(ctx, revokeFamily, id)
+	return nil, err
 }
 
 // endOtherSessions is DELETE {Prefix}/sessions: it ends every live session of the caller but their own (the family of the access token, the one

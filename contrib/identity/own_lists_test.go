@@ -1,0 +1,78 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/agentum-cloud/z0"
+)
+
+// getGate is a consentAsker that answers no to the get of one grant and yes to all else.
+type getGate struct{ hide string }
+
+func (g getGate) MayManage(_ context.Context, _ z0.Principal, op z0.Op, grant map[string]any) (bool, error) {
+	return op != z0.OpGet || grant["id"] != g.hide, nil
+}
+
+// RT91 test 3: for every grant the consent writes, the client that oauth_client_id names has the grant's client_id. GM3 and RT91 test 5: the page shows the
+// name exactly when the get of the client is allowed, GM1: it lists the person's own grants and only those whose get is allowed.
+func TestTheConsentSetsTheEdgeAndThePageListsByTheGetOfEachGrantAndClient(t *testing.T) {
+	t.Parallel()
+	m, pool, _ := pm(t)
+	uid := signed(t, m, "ann@example.com", goodPassword, true)
+	bob := signed(t, m, "bob@example.com", goodPassword, true)
+	c := newClient(t, pool, func(o *cOpts) { o.name = "Zebra Tool" })
+	_, chal := pkce()
+	a := browse(t, m)
+	mcp := m.cfg.Resource + "/mcp"
+	for _, res := range []string{"", mcp} {
+		extra := []string{"scope", "notes:read"}
+		if res != "" {
+			extra = append(extra, "resource", res)
+		}
+		if code, w := a.code(c, "ann@example.com", chal, extra...); code == "" {
+			t.Fatalf("no code: %d %v", w.Code, w.Header())
+		}
+	}
+	if n := countWhere(t, pool, "oauth_grants g JOIN oauth_clients c ON c.id = g.oauth_client_id", "c.client_id = g.client_id AND g.actor = $1", uid); n != 2 {
+		t.Errorf("%d grants whose edge names their client, want 2", n)
+	}
+	exec(t, pool, `INSERT INTO oauth_grants (id, version, created_at, updated_at, actor, client_id, scopes, audience, consent_kind, oauth_client_id)
+		VALUES ('00000000-0000-4000-8000-0000000000b0', 1, now(), now(), $1, $2, 'notes:read', 'https://bob.example/api', 'person', (SELECT id FROM oauth_clients WHERE client_id = $2))`, bob, c.id)
+	allowed := m.allowed
+	m.allowed = func(ctx context.Context, req z0.Request, p z0.Principal) error {
+		if req.Resource == "oauth_client" {
+			return nil
+		}
+		return allowed(ctx, req, p)
+	}
+	page := a.do("GET", "/account", nil).Body.String()
+	if !strings.Contains(page, "Zebra Tool") || !strings.Contains(page, apiRes) || !strings.Contains(page, mcp) || strings.Contains(page, "00000000-0000-4000-8000-0000000000b0") {
+		t.Errorf("the page of the person with a get row for the client:\n%s", page)
+	}
+	m.allowed = func(ctx context.Context, req z0.Request, p z0.Principal) error {
+		if req.Resource == "oauth_client" {
+			return z0.ErrForbidden
+		}
+		return allowed(ctx, req, p)
+	}
+	if page = a.do("GET", "/account", nil).Body.String(); strings.Contains(page, "Zebra Tool") || !strings.Contains(page, apiRes) {
+		t.Errorf("the page with no get row for the client shows its name or loses the grant:\n%s", page)
+	}
+	var hidden string
+	if err := pool.QueryRow(context.Background(), `SELECT id::text FROM oauth_grants WHERE actor = $1 AND audience = $2`, uid, mcp).Scan(&hidden); err != nil {
+		t.Fatal(err)
+	}
+	m.consent = getGate{hide: hidden}
+	if page = a.do("GET", "/account", nil).Body.String(); strings.Contains(page, hidden) || !strings.Contains(page, apiRes) {
+		t.Errorf("a grant whose get is refused is listed, or the allowed one is not:\n%s", page)
+	}
+	if w := a.do("GET", "/account", nil); w.Code != http.StatusOK {
+		t.Errorf("the page: %d", w.Code)
+	}
+}

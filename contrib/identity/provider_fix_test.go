@@ -550,8 +550,8 @@ func TestARawSoftDeleteOfAClientRevokesItsTokensAndLeavesTheGrants_Spec_RFC7009_
 	}
 }
 
-// A hard DELETE of the row (SQL, or a purge) revokes the tokens of the client the same way and leaves its grants, which are no consent of a client that
-// is gone: nothing is issued on one.
+// A hard DELETE of the row (SQL, or a purge) revokes the tokens of the client the same way, its grants having gone before it (the edge is a foreign key):
+// nothing is issued on a client that is gone.
 func TestAHardDeleteOfAClientRevokesItsGrantsAndTokens_Spec_RFC7009_RFC6749_6(t *testing.T) {
 	t.Parallel()
 	m, pool, _ := pm(t)
@@ -562,12 +562,10 @@ func TestAHardDeleteOfAClientRevokesItsGrantsAndTokens_Spec_RFC7009_RFC6749_6(t 
 	if _, err := m.Verify(ctx, s2(out["access_token"])); err != nil {
 		t.Fatalf("before: %v", err)
 	}
+	exec(t, pool, `DELETE FROM oauth_grants WHERE client_id = $1`, c.id) // the grants name the row (the edge, a foreign key): they go before the row does
 	exec(t, pool, `DELETE FROM oauth_clients WHERE client_id = $1`, c.id)
 	if _, err := m.Verify(ctx, s2(out["access_token"])); err == nil {
 		t.Error("the access token of a client that was deleted from the table is still valid")
-	}
-	if n := countWhere(t, pool, "oauth_grants", "client_id = $1 AND revoked_at IS NULL AND deleted_at IS NULL", c.id); n != 1 {
-		t.Errorf("the trigger no longer ends grants: %d live, want 1", n)
 	}
 	_, chal := pkce()
 	if w := get(m, authz(c, chal)); w.Code != http.StatusBadRequest || w.Header().Get("Location") != "" {

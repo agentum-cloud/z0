@@ -361,6 +361,13 @@ func (OAuthGrant) Fields() []z0.Field {
 	}
 }
 
+// Edges: oauth_client is the client row the consent was given to (the column oauth_client_id, Optional: a document client has no row; Immutable), so
+// GET /oauth_grants?expand=oauth_client carries the name of the client through core's join, gated by the person's get of the client (RT91). The edge is
+// set by the consent's own write and names the client whose client_id the grant holds.
+func (OAuthGrant) Edges() []z0.Edge {
+	return []z0.Edge{z0.To("oauth_client", OAuthClient{}).Optional().Immutable()}
+}
+
 // Actions: widen is the consent page's write of a live grant, its scopes, the kind they were consented at and the login of that consent. Every
 // other member stays as the create wrote it (Immutable).
 func (OAuthGrant) Actions() []z0.Action {
@@ -384,6 +391,7 @@ func (OAuthGrant) Hook() z0.Hook {
 // client is a row of oauth_clients as the provider reads it.
 type client struct {
 	id, name, ceiling, method, source string
+	row                               string // the id of the row (the edge a grant holds), "" for a document client
 	secret                            string // "sha256:<hex>" or ""
 	previous                          string // the digest a rotation replaced, "" once its window has ended
 	actor                             string // the user a machine acts as, "" for a client that is not one
@@ -396,7 +404,7 @@ type client struct {
 }
 
 const clientSQL = `SELECT client_id, name, kind_ceiling, token_endpoint_auth_method, coalesce(secret, ''), redirect_uris, allowed_scopes, pkce_required, trusted, source, coalesce(id_token_alg, ''), coalesce(post_logout_redirect_uris, '[]'::jsonb), coalesce(resource, ''),
-	coalesce(actor, ''), coalesce(CASE WHEN secret_previous_until > now() THEN secret_previous END, '')
+	coalesce(actor, ''), coalesce(CASE WHEN secret_previous_until > now() THEN secret_previous END, ''), id::text
 	FROM oauth_clients WHERE client_id = $1 AND deleted_at IS NULL`
 
 type queryer interface {
@@ -411,7 +419,7 @@ func readClient(ctx context.Context, q queryer, id string) (c client, found bool
 	}
 	var redirects, postLogout []byte
 	var scopes string
-	err = q.QueryRow(ctx, clientSQL, id).Scan(&c.id, &c.name, &c.ceiling, &c.method, &c.secret, &redirects, &scopes, &c.pkce, &c.trusted, &c.source, &c.idAlg, &postLogout, &c.resource, &c.actor, &c.previous)
+	err = q.QueryRow(ctx, clientSQL, id).Scan(&c.id, &c.name, &c.ceiling, &c.method, &c.secret, &redirects, &scopes, &c.pkce, &c.trusted, &c.source, &c.idAlg, &postLogout, &c.resource, &c.actor, &c.previous, &c.row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, false, nil
 	}

@@ -547,12 +547,15 @@ func (m *Module) writeGrant(ctx context.Context, bs bsession, c client, scopes, 
 	err := z0.Do(ctx, z0.AsHandlerFor(m.self, who), func(tx z0.Tx) error {
 		// the client is read live, in this transaction (a client's row is a Hook-ended record: the delete of the client ends every grant it can see, and a
 		// consent racing it conflicts with it at SERIALIZABLE and runs again, finding the client gone); a document client is no row
+		edge := ""
 		if c.source != sourceCIMD {
-			switch _, found, err := readClient(tx.Context(), tx.SQL(), clientID); {
+			switch cl, found, err := readClient(tx.Context(), tx.SQL(), clientID); {
 			case err != nil:
 				return err
 			case !found:
 				return errNotAllowed
+			default:
+				edge = cl.row
 			}
 		}
 		var gid, gs string
@@ -572,6 +575,9 @@ func (m *Module) writeGrant(ctx context.Context, bs bsession, c client, scopes, 
 			op = "widen"
 		} else {
 			rec["actor"], rec["client_id"], rec["audience"] = actor, clientID, audience
+			if edge != "" { // the client row the grant names, so ?expand=oauth_client carries its name; a document client has none
+				rec["oauth_client_id"] = edge
+			}
 		}
 		if f := m.spy.Load(); f != nil {
 			(*f)(z0.Request{Resource: "oauth_grant", Op: op, New: rec, Actor: who.Actor, Kind: who.Kind}, who)

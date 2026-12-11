@@ -5,14 +5,12 @@ package identity
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/url"
 	"os"
 	"strings"
 	"testing"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -355,7 +353,7 @@ func TestUnconsentOfAnOlderGrantIdRevokesTheKeysRow(t *testing.T) {
 	if now := appsOfActor(t, m, uid); len(now) != 1 || now[0].ID != seen[0].ID || strings.Join(now[0].Scopes, " ") != "notes:read notes:write" {
 		t.Fatalf("the grant after the second consent: %+v, before %+v", now, seen)
 	}
-	if found, err := personWithdraw(appCtx(m), m, uid, "", seen[0].ID); !found || err != nil {
+	if found, err := personWithdraw(appCtx(m), m, uid, seen[0].ID); !found || err != nil {
 		t.Fatalf("withdraw of the older id: %v %v", found, err)
 	}
 	if got := grants(t, pool, uid); len(got) != 0 {
@@ -368,13 +366,16 @@ func TestUnconsentOfAnOlderGrantIdRevokesTheKeysRow(t *testing.T) {
 
 func appsOfActor(t *testing.T, m *Module, actor string) (out []app) {
 	t.Helper()
-	if err := m.serializable(context.Background(), true, func(tx pgx.Tx) (e error) { out, e = appsOf(context.Background(), tx, actor); return e }); err != nil {
+	if err := z0.Do(appCtx(m), z0.AsHandler(m.self), func(tx z0.Tx) (e error) {
+		out, e = m.grantsOf(tx, z0.Principal{Actor: actor, Kind: z0.KindPerson})
+		return e
+	}); err != nil {
 		t.Fatal(err)
 	}
 	return out
 }
 
-// GET /apps and the account page list one row for each grant, which has the resource it is for.
+// The account page lists one row for each grant, which has the resource it is for.
 func TestAppsOneRowPerResource(t *testing.T) {
 	t.Parallel()
 	m, pool, _ := pm(t)
@@ -395,10 +396,6 @@ func TestAppsOneRowPerResource(t *testing.T) {
 	apps := appsOfActor(t, m, uid)
 	if len(apps) != 2 || apps[0].Resource == apps[1].Resource {
 		t.Fatalf("the apps: %+v, want two rows of two resources", apps)
-	}
-	b, _ := json.Marshal(apps[0])
-	if !strings.Contains(string(b), `"resource":"`+apps[0].Resource+`"`) {
-		t.Errorf("the JSON of a row has no resource: %s", b)
 	}
 	if page := a.do("GET", "/account", nil).Body.String(); !strings.Contains(page, apiRes) || !strings.Contains(page, mcp) {
 		t.Errorf("the account page does not show both resources:\n%s", page)

@@ -174,11 +174,7 @@ func (l *leaving) del(t *testing.T, token, path string) int {
 
 func (l *leaving) apps(t *testing.T, token string) int {
 	t.Helper()
-	c, out, _ := l.r.do(t, "GET", "/auth/apps", token, "")
-	if c != 200 {
-		t.Fatalf("apps: %d %v", c, out)
-	}
-	return len(out["apps"].([]any))
+	return len(l.listed(t, token))
 }
 
 // An admin whose row allows the delete ends another person's key: the key's next request is 401. With no such row the delete is 403 and the key
@@ -337,7 +333,7 @@ func TestRevokeRacesRefresh(t *testing.T) {
 }
 
 // Under the shipped rows (testdata/tables.json) a person ends their own consent with their login (the API's DELETE /oauth_grants, a verifier's
-// the direct row: own-grants-end) or through the connected applications (DELETE /apps here, the account page in
+// the direct row: own-grants-end) or through the connected applications (DELETE /oauth_grants here, the account page in
 // TestTheShippedRowsLetAPersonEndTheirConsentInTheirBrowser: the handler's delete for the person, which has no the direct row:
 // own-grants-end-by-identity), and a token issued to an OAuth client does not, by either path, even the person's own and whatever its scopes (the
 // same gate as own-change of the keys); it reads.
@@ -359,8 +355,8 @@ func TestShippedRowsGateTheGrantDelete(t *testing.T) {
 	if c, out, _ := l.r.do(t, "DELETE", path, access, "", "If-Match", h.Get("ETag")); c != 403 {
 		t.Errorf("the client token deletes the grant: %d %v", c, out)
 	}
-	if c, _, _ := l.r.do(t, "DELETE", "/auth/apps/"+gid, access, ""); c == 204 { // the connected applications take the person's login alone, whatever the handler's row says
-		t.Errorf("the client token ends the grant through DELETE /apps: %d", c)
+	if c := l.del(t, access, "/oauth_grants/"+gid); c == 204 { // the connected applications take the person's login alone, whatever the handler's row says
+		t.Errorf("the client token ends the grant through DELETE /oauth_grants: %d", c)
 	}
 	if l.live(t, gid) != 2 {
 		t.Errorf("%d live tokens after a refused delete", l.live(t, gid))
@@ -369,8 +365,8 @@ func TestShippedRowsGateTheGrantDelete(t *testing.T) {
 		t.Errorf("the person's login deletes: %d, %d live", c, l.live(t, gid))
 	}
 	gid2, _, _ := l.grant(t, l.ann)
-	if c, _, _ := l.r.do(t, "DELETE", "/auth/apps/"+gid2, l.annTok, ""); c != 204 {
-		t.Errorf("DELETE /apps with the login: %d", c)
+	if c := l.del(t, l.annTok, "/oauth_grants/"+gid2); c != 204 {
+		t.Errorf("DELETE /oauth_grants with the login: %d", c)
 	}
 }
 
@@ -461,18 +457,18 @@ func TestGrantEndsTokensWithNoGrantID(t *testing.T) {
 	}
 }
 
-// The tokens of a grant end by the trigger on oauth_grants alone: DELETE /apps/{id} ends the grant and the families through it, and with the
+// The tokens of a grant end by the trigger on oauth_grants alone: DELETE /oauth_grants/{id} ends the grant and the families through it, and with the
 // triggers gone it ends the grant and nothing else.
 func TestEndGrantsOneSource(t *testing.T) {
 	t.Parallel()
 	l := newLeaving(t)
 	l.rows(t, "", "")
 	gid, access, refresh := l.grant(t, l.ann)
-	if c, _, _ := l.r.do(t, "DELETE", "/auth/apps/"+gid, l.annTok, ""); c != 204 {
-		t.Fatalf("DELETE /apps: %d", c)
+	if c := l.del(t, l.annTok, "/oauth_grants/"+gid); c != 204 {
+		t.Fatalf("DELETE /oauth_grants: %d", c)
 	}
 	if c, _, _ := l.r.do(t, "GET", "/notes", access, ""); c != 401 || l.live(t, gid) != 0 {
-		t.Errorf("after DELETE /apps: %d, %d live", c, l.live(t, gid))
+		t.Errorf("after DELETE /oauth_grants: %d, %d live", c, l.live(t, gid))
 	}
 	if c, out := l.refresh(t, refresh); c != 400 || out["error"] != "invalid_grant" {
 		t.Errorf("the refresh token: %d %v", c, out)
@@ -481,8 +477,8 @@ func TestEndGrantsOneSource(t *testing.T) {
 		l.r.exec(t, `DROP TRIGGER `+trg+` ON public.oauth_grants`)
 	}
 	gid, access, _ = l.grant(t, l.ann)
-	if c, _, _ := l.r.do(t, "DELETE", "/auth/apps/"+gid, l.annTok, ""); c != 204 {
-		t.Fatalf("DELETE /apps: %d", c)
+	if c := l.del(t, l.annTok, "/oauth_grants/"+gid); c != 204 {
+		t.Fatalf("DELETE /oauth_grants: %d", c)
 	}
 	if n := l.r.count(t, `SELECT count(*) FROM oauth_grants WHERE id = '`+gid+`' AND deleted_at IS NOT NULL AND revoked_at IS NULL`); n != 1 || l.live(t, gid) != 2 { // the engine's delete sets deleted_at; revoked_at is the trigger's
 		t.Errorf("with no trigger: grant deleted %d, %d live tokens (Go must not end them itself)", n, l.live(t, gid))

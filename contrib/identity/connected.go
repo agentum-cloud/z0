@@ -4,7 +4,6 @@
 package identity
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -18,73 +17,85 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-// The connected applications and the sessions of the signed-in person: JSON at {Prefix}/apps and {Prefix}/apps/{id} (a login's access token),
-// and the pages at /account, /account/revoke and /account/end (the browser session). Both take the person's own sign-in and nothing else: a token
-// issued to a client never reaches them. What a person may do with their own grants is a row of the policy (for oauth_grant), asked as every action is.
+// The connected applications and the sessions of the signed-in person are the pages at /account, /account/revoke and /account/end (the browser session).
+// The API has no route of its own for the grants: the person lists them at core's GET /oauth_grants (with ?expand=oauth_client for the name of the client)
+// and ends one with DELETE /oauth_grants/{id}, as the rows of oauth_grant say. What a person may do with their own grants is a row of the policy, asked as
+// every action is.
 const (
-	appsPath      = "/apps"
 	accountPath   = "/account"
 	accountRevoke = "/account/revoke"
 	accountEnd    = "/account/end"
 	maxApps       = 100 // ponytail: no paging; a person with 100 connected applications is the case to page
-	liveGrantsSQL = `SELECT id::text FROM oauth_grants WHERE actor = $1 AND revoked_at IS NULL AND deleted_at IS NULL AND client_id = COALESCE(NULLIF($2::text, ''), client_id) AND id = COALESCE(NULLIF($3::text, '')::uuid, id) ORDER BY created_at, id`
+	liveGrantsSQL = `SELECT id::text FROM oauth_grants WHERE actor = $1 AND revoked_at IS NULL AND deleted_at IS NULL AND client_id = $2 ORDER BY created_at, id`
 )
 
 // freshBrowser reads whether a browser session is a login of the last $2 seconds and not cut by a mark of its user (cutS).
 var freshBrowser = `SELECT EXISTS (SELECT 1 FROM identity.token WHERE digest = $1 AND kind = 'browser' AND revoked_at IS NULL AND auth_time > now() - $2::float8 * interval '1 second' AND created_at > ` + cutS("actor") + `)` // #nosec G101 -- a SQL query
 
-// app is one connected application of a person: their grant to a client, as a row of the list.
+// app is one connected application of a person: their grant to a client, as a row of the account page.
 type app struct {
-	ID          string     `json:"id"` // the id of the grant
-	ClientID    string     `json:"client_id"`
-	Resource    string     `json:"resource"` // what the grant is for: a person consents to a client for one resource at a time
-	Name        string     `json:"name"`     // what the client calls itself: anyone who registered it chose it
-	Host        string     `json:"host"`     // where it is: the host of its identifier when that is an address, else of its first redirect address
-	Source      string     `json:"source"`   // static (the operator's), api, dynamic or cimd: who made the client
-	Scopes      []string   `json:"scopes"`
-	ConsentKind string     `json:"consent_kind"`
-	GrantedAt   time.Time  `json:"granted_at"`
-	FirstUsedAt *time.Time `json:"first_used_at"` // of the oldest token still kept: the tokens are pruned after their expiry
-	LastUsedAt  *time.Time `json:"last_used_at"`  // the last time a token was issued or refreshed
+	ID          string
+	ClientID    string
+	Resource    string // what the grant is for: a person consents to a client for one resource at a time
+	Name        string // what the client calls itself: shown only when the rows let the person get the client (oauth_client_id)
+	Source      string // static (the operator's), api, dynamic or cimd: who made the client; as the name is
+	Scopes      []string
+	ConsentKind string
+	GrantedAt   time.Time
+	FirstUsedAt *time.Time // of the oldest token still kept: the tokens are pruned after their expiry
+	LastUsedAt  *time.Time // the last time a token was issued or refreshed
 }
 
-const appsSQL = `SELECT g.id::text, g.client_id, g.audience, coalesce(c.name, ''), coalesce(c.source, ''), coalesce(c.redirect_uris, '[]'::jsonb), g.scopes, g.consent_kind, g.created_at,
+// grantsSQL picks the candidates: the live grants of the person ($1), newest first, with the use of their tokens (identity.token is the module's table).
+const grantsSQL = `SELECT g.id::text, g.client_id, coalesce(g.oauth_client_id::text, ''), g.audience, g.scopes, g.consent_kind, g.created_at,
 		min(t.created_at), max(greatest(t.created_at, t.used_at))
-	FROM oauth_grants g LEFT JOIN oauth_clients c ON c.client_id = g.client_id AND c.deleted_at IS NULL
-	LEFT JOIN identity.token t ON t.grant_id = g.id AND t.kind IN ('access', 'refresh')
+	FROM oauth_grants g LEFT JOIN identity.token t ON t.grant_id = g.id AND t.kind IN ('access', 'refresh')
 	WHERE g.actor = $1 AND g.revoked_at IS NULL AND g.deleted_at IS NULL
-	GROUP BY g.id, c.name, c.source, c.redirect_uris ORDER BY g.created_at DESC LIMIT $2`
+	GROUP BY g.id ORDER BY g.created_at DESC LIMIT $2`
 
-// appsOf reads, in tx, the live grants of actor, newest first, one row for each client and resource (a unique index allows one live grant
-// for each pair).
-func appsOf(ctx context.Context, tx pgx.Tx, actor string) ([]app, error) {
-	rows, err := tx.Query(ctx, appsSQL, actor, maxApps)
+// grantsOf lists, in the Do of tx, the grants of who the rows let them get, newest first, one row for each client and resource (a unique index allows one
+// live grant for each pair). The candidates are the person's own (a narrowing, never a grant of another), each kept when the get of that grant is allowed;
+// the client's name and source are shown when the get of the client the edge names is allowed, read in the same transaction (Law: OwnLists.person_list_exact,
+// OwnLists.join_iff). The mask `fields` of the rows is not applied: the page asks yes or no (z0.Allowed); a masked read as a person is deferred (RT91, D1).
+func (m *Module) grantsOf(tx z0.Tx, who z0.Principal) ([]app, error) {
+	ctx := tx.Context()
+	rows, err := tx.SQL().Query(ctx, grantsSQL, who.Actor, maxApps)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := []app{}
+	var apps []app
+	var edges []string
 	for rows.Next() {
 		var a app
-		var redirects []string
-		var scopes string
-		if err = rows.Scan(&a.ID, &a.ClientID, &a.Resource, &a.Name, &a.Source, &redirects, &scopes, &a.ConsentKind, &a.GrantedAt, &a.FirstUsedAt, &a.LastUsedAt); err != nil {
+		var scopes, edge string
+		if err = rows.Scan(&a.ID, &a.ClientID, &edge, &a.Resource, &scopes, &a.ConsentKind, &a.GrantedAt, &a.FirstUsedAt, &a.LastUsedAt); err != nil {
 			return nil, err
 		}
 		a.Scopes = strings.Fields(scopes)
-		c := client{id: a.ClientID, source: a.Source, redirects: redirects}
-		if a.Host = clientHost(c); a.Host == "" && len(redirects) > 0 {
-			a.Host = redirectHost(redirects[0])
+		apps, edges = append(apps, a), append(edges, edge)
+	}
+	if rows.Close(); rows.Err() != nil {
+		return nil, rows.Err()
+	}
+	out := []app{}
+	for i, a := range apps {
+		if !m.mayManage(ctx, who, z0.OpGet, map[string]any{"id": a.ID}) {
+			continue
+		}
+		if edges[i] != "" && m.allowed(ctx, z0.Request{Resource: "oauth_client", Op: z0.OpGet, Old: map[string]any{"id": edges[i]}}, who) == nil {
+			if c, found, _ := tx.Get("oauth_client", edges[i]); found { // an error of the read fails the Do
+				a.Name, _ = c["name"].(string)
+				a.Source, _ = c["source"].(string)
+			}
 		}
 		out = append(out, a)
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
-// liveGrants reads, in tx, the ids of the live grants of actor that the keys match: the client (clientID) or the grant (grantID); with neither it
-// matches every grant of the person, so a caller takes care of that (withdrawIf does). It only reads: the ending is the engine's delete.
-func liveGrants(ctx context.Context, tx pgx.Tx, actor, clientID, grantID string) ([]string, error) {
-	rows, err := tx.Query(ctx, liveGrantsSQL, actor, clientID, grantID)
+// liveGrants reads, in tx, the ids of the live grants of actor for the client (clientID). It only reads: the ending is the engine's delete.
+func liveGrants(ctx context.Context, tx pgx.Tx, actor, clientID string) ([]string, error) {
+	rows, err := tx.Query(ctx, liveGrantsSQL, actor, clientID)
 	if err != nil {
 		return nil, err
 	}
@@ -100,29 +111,24 @@ func liveGrants(ctx context.Context, tx pgx.Tx, actor, clientID, grantID string)
 	return ids, rows.Err()
 }
 
-// errTokenGone is the answer of a gate that found the caller's own token ended.
-var errTokenGone = errors.New("identity: the caller's token has ended")
-
-// withdrawIf ends the grants of a person, found by their client (clientID) or by the id (grantID: the connected applications), with every token
-// hanging on them, in ONE transaction (a redemption or a refresh racing it conflicts and runs again), by the handler for the person who
-// (z0.AsHandlerFor): their kind and scopes are what the rows of oauth_grant are asked with, together with the mark of the handler identity. The login
-// claims are not: a code-set principal is never a login (no $request.token), so the row that admits the person's own delete is the one on that mark (own-grants-end's
-// sibling, `handler eq identity`, the actor's own grant); the callers took the person from a verified login (appCaller, the browser session). found is false for a grant that is another person's, unknown or
-// already ended, and for a call that names neither key (it would end them all: no caller means that). A gate runs first in the same transaction
-// (the connected applications check there that the caller's token is still live, so a logout that commits before this one stops it): a gate that
-// says no is errTokenGone and ends nothing. A refusal of the rows matches z0.ErrForbidden, ends nothing and is logged; so is a row that hides
-// the grant from the person (found is false: the 404 of an unknown id, a person is not told of a grant they may not see). This is the person's
-// own path: a revocation no end user acts in is revokeAs the module.
-func (m *Module) withdrawIf(ctx context.Context, who z0.Principal, clientID, grantID string, gate func(context.Context, pgx.Tx) (bool, error)) (found bool, err error) {
-	found, err = endGrants(ctx, z0.AsHandlerFor(m.self, who), who.Actor, clientID, grantID, gate)
+// withdrawGrant ends the grant id of a person with every token hanging on it, in ONE transaction (a redemption or a refresh racing it conflicts and runs
+// again): the engine's delete (tx.Delete) by the handler for the person who (z0.AsHandlerFor), so their kind and scopes are what the rows of oauth_grant
+// are asked with. A refusal of the rows matches z0.ErrForbidden, ends nothing and is logged. found is false for a grant the rows hide from the person,
+// which is another person's, unknown or already ended (z0.ErrNotFound: the 404 of an unknown id, a person is not told of a grant they may not see). This
+// is the person's own path (the page): a revocation no end user acts in is revokeAs the module.
+func (m *Module) withdrawGrant(ctx context.Context, who z0.Principal, id string) (found bool, err error) {
+	err = z0.Do(ctx, z0.AsHandlerFor(m.self, who), func(tx z0.Tx) error {
+		_, e := tx.Delete("oauth_grant", id)
+		return e
+	})
 	switch {
 	case errors.Is(err, z0.ErrForbidden):
 		slog.Warn("identity: the rows of oauth_grant refused a person to end a grant of theirs", "resource", "oauth_grant", "op", z0.OpDelete)
-	case errors.Is(err, z0.ErrNotFound): // a grant the rows do not let the person read is not theirs to see: the same answer as an unknown id
+	case errors.Is(err, z0.ErrNotFound):
 		slog.Warn("identity: the rows of oauth_grant hide a grant of a person from them, so it was not ended", "resource", "oauth_grant", "op", z0.OpDelete)
 		return false, nil
 	}
-	return found, err
+	return err == nil, err
 }
 
 // revokeAs ends the grants of actor for a client as the module itself (z0.AsHandler): no end user acts, so no person's rows decide, and the
@@ -130,7 +136,7 @@ func (m *Module) withdrawIf(ctx context.Context, who z0.Principal, clientID, gra
 // tokens are still live and the caller must know. The error matches z0.ErrForbidden or z0.ErrNotFound and is logged (the refusal by z0 itself,
 // naming the module).
 func (m *Module) revokeAs(ctx context.Context, actor, clientID string) (found bool, err error) {
-	found, err = endGrants(ctx, z0.AsHandler(m.self), actor, clientID, "", nil)
+	found, err = endGrants(ctx, z0.AsHandler(m.self), actor, clientID)
 	if err != nil {
 		if errors.Is(err, z0.ErrNotFound) { // z0 logs a refusal; a row that hides the grant from the module is told here
 			slog.Error("identity: the rows of oauth_grant hide a grant from the module, so it was not ended", "module", moduleName, "resource", "oauth_grant", "op", z0.OpDelete)
@@ -140,22 +146,17 @@ func (m *Module) revokeAs(ctx context.Context, actor, clientID string) (found bo
 	return found, nil
 }
 
-// endGrants is the ending itself, ONE z0.Do as auth: each live grant of actor the keys match is deleted by the engine (its Hook, the rows of
+// endGrants is the ending itself, ONE z0.Do as auth: each live grant of actor for the client is deleted by the engine (its Hook, the rows of
 // oauth_grant, the outbox row of the delete), and the trigger identity.grant_ended revokes every token hanging on it in the same statement (the
-// codes included: a code in flight is refused at its redemption by the grant it reads), the one place that does. With neither key it ends
+// codes included: a code in flight is refused at its redemption by the grant it reads), the one place that does. With no client it ends
 // nothing. The engine's answers come back as they are (z0.ErrForbidden, z0.ErrNotFound): what each caller makes of them is its own.
-func endGrants(ctx context.Context, auth z0.Authority, actor, clientID, grantID string, gate func(context.Context, pgx.Tx) (bool, error)) (found bool, err error) {
-	if clientID == "" && grantID == "" {
+func endGrants(ctx context.Context, auth z0.Authority, actor, clientID string) (found bool, err error) {
+	if clientID == "" {
 		return false, nil
 	}
 	err = z0.Do(ctx, auth, func(tx z0.Tx) error {
 		found = false
-		if gate != nil {
-			if ok, e := gate(ctx, tx.SQL()); e != nil || !ok {
-				return cmp.Or(e, errTokenGone)
-			}
-		}
-		ids, e := liveGrants(ctx, tx.SQL(), actor, clientID, grantID)
+		ids, e := liveGrants(ctx, tx.SQL(), actor, clientID)
 		for _, id := range ids {
 			if _, e = tx.Delete("oauth_grant", id); e != nil {
 				break
@@ -187,95 +188,6 @@ func (m *Module) mayEnd(ctx context.Context, who z0.Principal) bool {
 		slog.Warn("identity: the question about ending a session failed, so the answer is no", "error", err)
 	}
 	return err == nil
-}
-
-// appRoute serves GET {Prefix}/apps and DELETE {Prefix}/apps/{id}; it reports whether path is one of them.
-func (m *Module) appRoute(w http.ResponseWriter, r *http.Request) bool {
-	rest, ok := strings.CutPrefix(r.URL.Path, m.cfg.Prefix+appsPath)
-	switch {
-	case !m.provider() || !ok:
-		return false
-	case rest == "":
-		if r.Method != http.MethodGet {
-			w.Header().Set("Allow", "GET")
-			problem(w, http.StatusMethodNotAllowed, "method_not_allowed", "this path takes GET", 0)
-			return true
-		}
-		m.listApps(w, r)
-	case rest[0] == '/' && !strings.Contains(rest[1:], "/"):
-		if r.Method != http.MethodDelete {
-			w.Header().Set("Allow", "DELETE")
-			problem(w, http.StatusMethodNotAllowed, "method_not_allowed", "this path takes DELETE", 0)
-			return true
-		}
-		m.revokeApp(w, r, rest[1:])
-	default:
-		return false
-	}
-	return true
-}
-
-// listApps is GET {Prefix}/apps: the applications the caller consented to, newest first. The caller is a person's login (sessionCaller), and the
-// rows of the policy let them read their own grants.
-func (m *Module) listApps(w http.ResponseWriter, r *http.Request) {
-	p, tokenID, ok := bearer(w, r)
-	if !ok {
-		return
-	}
-	ctx := r.Context()
-	if !m.mayManage(ctx, p, z0.OpList, nil) {
-		problem(w, http.StatusForbidden, "forbidden", "the rules of this application do not let you list your connected applications", 0)
-		return
-	}
-	var out []app
-	found := false
-	err := m.serializable(ctx, true, func(tx pgx.Tx) (e error) {
-		out, found = nil, false
-		if _, found, e = tokenOf(ctx, tx, tokenID, p.Actor); e != nil || !found {
-			return e
-		}
-		out, e = appsOf(ctx, tx, p.Actor)
-		return e
-	})
-	switch {
-	case err != nil:
-		busy(w, "the connected applications could not be read", err)
-	case !found:
-		tokenGone(w)
-	default:
-		writeJSON(w, http.StatusOK, map[string]any{"apps": out})
-	}
-}
-
-// revokeApp is DELETE {Prefix}/apps/{id}: it withdraws the caller's own grant and revokes every token of it. Another person's id, an unknown one, one
-// already ended and one that is no uuid are the same 404, so an id tells nothing; the rows of the policy say whether the caller may.
-func (m *Module) revokeApp(w http.ResponseWriter, r *http.Request, id string) {
-	p, tokenID, ok := bearer(w, r)
-	if !ok {
-		return
-	}
-	if !uuidShape.MatchString(id) {
-		problem(w, http.StatusNotFound, "not_found", "no such application", 0)
-		return
-	}
-	ctx := r.Context()
-	gate := func(ctx context.Context, tx pgx.Tx) (alive bool, e error) {
-		_, alive, e = tokenOf(ctx, tx, tokenID, p.Actor)
-		return alive, e
-	}
-	switch found, err := m.withdrawIf(ctx, p, "", id, gate); {
-	case errors.Is(err, errTokenGone):
-		tokenGone(w)
-	case errors.Is(err, z0.ErrForbidden):
-		problem(w, http.StatusForbidden, "forbidden", "the rules of this application do not let you disconnect an application", 0)
-	case err != nil:
-		busy(w, "the application could not be disconnected", err)
-	case !found:
-		problem(w, http.StatusNotFound, "not_found", "no such application", 0)
-	default:
-		w.Header().Set("Cache-Control", "no-store")
-		w.WriteHeader(http.StatusNoContent)
-	}
 }
 
 // ---- the pages ----
@@ -322,17 +234,18 @@ func (m *Module) accountShow(w http.ResponseWriter, r *http.Request, notice stri
 		return
 	}
 	ctx := r.Context()
-	if !m.mayManage(ctx, m.who(bs), z0.OpList, nil) {
+	who := m.who(bs)
+	if !m.mayManage(ctx, who, z0.OpList, nil) {
 		errorPage(w, http.StatusForbidden, "the rules of this application do not let you see your connected applications")
 		return
 	}
 	pg := accountPage{Notice: notice}
 	idle := m.prov.browserIdle.Get(ctx)
-	if err := m.serializable(ctx, true, func(tx pgx.Tx) (e error) {
-		if pg.Apps, e = appsOf(ctx, tx, bs.actor); e != nil {
+	if err := z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) (e error) {
+		if pg.Apps, e = m.grantsOf(tx, who); e != nil {
 			return e
 		}
-		pg.Sessions, e = sessionsOf(ctx, tx, bs.actor, family, idle)
+		pg.Sessions, e = sessionsOf(ctx, tx.SQL(), bs.actor, family, idle)
 		return e
 	}); err != nil {
 		busyPage(w, err)
@@ -362,12 +275,11 @@ func (m *Module) accountRevokeApp(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ctx := r.Context()
 	if !uuidShape.MatchString(id) {
 		errorPage(w, http.StatusNotFound, "no such application")
 		return
 	}
-	switch found, err := m.withdrawIf(ctx, m.who(bs), "", id, nil); {
+	switch found, err := m.withdrawGrant(r.Context(), m.who(bs), id); {
 	case errors.Is(err, z0.ErrForbidden):
 		errorPage(w, http.StatusForbidden, "the rules of this application do not let you disconnect an application")
 	case err != nil:
@@ -379,49 +291,34 @@ func (m *Module) accountRevokeApp(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// accountEndSession is POST /account/end: end the session `id` of the person. The session of this browser ends the cookie too: it is a
-// sign-out. Ending another one needs a sign-in of this browser within reauthWindow (ASVS V7.5.2), asked before the id is looked up.
+// accountEndSession is POST /account/end: end the session `id` of the person with endSession, as DELETE {Prefix}/sessions/{id} does; the page only
+// chooses the answer. The session of this browser ends the cookie too: it is a sign-out. Ending another one needs a sign-in of this browser within
+// reauthWindow (ASVS V7.5.2).
 func (m *Module) accountEndSession(w http.ResponseWriter, r *http.Request) {
 	bs, family, id, ok := m.accountPost(w, r)
 	if !ok {
 		return
 	}
 	ctx := r.Context()
-	idle := m.prov.browserIdle.Get(ctx)
-	owned, stale := false, false
-	if !uuidShape.MatchString(id) {
-		errorPage(w, http.StatusNotFound, "no such session")
-		return
-	}
-	if !m.mayEnd(ctx, m.who(bs)) { // asked before the id is read: the question is the same for every id
-		errorPage(w, http.StatusForbidden, "the rules of this application do not let you end a session")
-		return
-	}
-	if err := m.serializable(ctx, false, func(tx pgx.Tx) error {
-		owned, stale = false, false
-		if id != family {
-			var fresh bool
-			if e := tx.QueryRow(ctx, freshBrowser, bs.digest, reauthWindow.Seconds()).Scan(&fresh); e != nil {
-				return e
-			}
-			if stale = !fresh; stale {
-				return nil
-			}
-		}
-		if e := tx.QueryRow(ctx, ownsLiveSession, id, bs.actor, idle.Seconds()).Scan(&owned); e != nil || !owned {
+	var no *factorNo
+	if err := z0.Do(ctx, z0.AsHandlerFor(m.self, m.who(bs)), func(tx z0.Tx) (e error) {
+		var fresh bool
+		if e = tx.SQL().QueryRow(ctx, freshBrowser, bs.digest, reauthWindow.Seconds()).Scan(&fresh); e != nil {
 			return e
 		}
-		_, e := tx.Exec(ctx, revokeFamily, id)
+		no, e = m.endSession(tx, m.who(bs), id, family, fresh)
 		return e
 	}); err != nil {
 		busyPage(w, err)
 		return
 	}
 	switch {
-	case stale:
+	case no == callerStale:
 		errorPage(w, http.StatusForbidden, "ending another session needs a sign-in of the last 10 minutes: sign out here, sign in again through an application, then end it")
-	case !owned:
-		errorPage(w, http.StatusNotFound, "no such session")
+	case no == browserKept:
+		errorPage(w, http.StatusForbidden, "the rules of this application do not let you end a session")
+	case no != nil:
+		errorPage(w, no.status, no.detail)
 	case id == family:
 		http.SetCookie(w, &http.Cookie{Name: cookieSession, Value: "", Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: -1})
 		render(w, http.StatusOK, "signedout", nil)

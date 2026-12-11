@@ -173,7 +173,7 @@ func (m *Module) bearerRoutes(next http.Handler) http.Handler {
 		case !ok && activateRoute(r):
 			m.activate(w, r, next)
 		case !ok:
-			if !m.sessionRoute(w, r) && !m.appRoute(w, r) && !m.mfaRoute(w, r) {
+			if !m.sessionRoute(w, r) && !m.mfaRoute(w, r) {
 				next.ServeHTTP(w, r)
 			}
 		case r.Method != http.MethodPost:
