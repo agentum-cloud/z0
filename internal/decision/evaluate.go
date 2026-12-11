@@ -368,25 +368,33 @@ func literal(typ string, v any) condition.Value {
 	case json.Number:
 		return condition.Value{Kind: condition.Literal, Text: x.String(), Typ: typ}
 	case string:
-		return condition.Value{Kind: condition.Literal, Text: x, Str: true, Typ: typ}
+		return condition.Value{Kind: condition.Literal, Text: x, Str: typ != "decimal", Typ: typ} // a decimal's Record form is its string
 	case bool:
 		return condition.Value{Kind: condition.Literal, IsBool: true, Bool: x, Typ: typ}
 	}
 	return condition.Value{Kind: condition.Nil}
 }
 
-// inputValue is what the body gives for an input of the kind typ: a list of literals for a list kind (nil: the body gave no list).
-func inputValue(typ string, v any) (condition.Value, bool) {
+// inputValue is what the body gives for an input of the kind typ: a list of literals for a list kind. The error says the body gave no list,
+// or a member that is no scalar (a NULL, an object, a list): a list holds values.
+func inputValue(typ string, v any) (condition.Value, error) {
 	member, isList := strings.CutPrefix(typ, "[]")
 	if !isList {
-		return literal(typ, v), true
+		return literal(typ, v), nil
 	}
 	l, ok := v.([]any)
+	if !ok {
+		return condition.Value{}, errors.New("a list is required")
+	}
 	out := condition.Value{Kind: condition.Items, Typ: member}
 	for _, x := range l {
-		out.Args = append(out.Args, literal(member, x))
+		m := literal(member, x)
+		if m.Kind == condition.Nil {
+			return condition.Value{}, errors.New("a list holds scalars, no NULL")
+		}
+		out.Args = append(out.Args, m)
 	}
-	return out, ok
+	return out, nil
 }
 
 // kinds are the kinds the inputs list computes, read as the table's rows read them (the slots of the request of the resource, and the
@@ -476,10 +484,10 @@ func (e *Evaluator) supplied(ev *Evaluation, vid string) bool {
 			ev.undetermined(e.readerOf(name), vid)
 			return false
 		}
-		val, ok := inputValue(typ, v)
+		val, err := inputValue(typ, v)
 		switch {
-		case !ok:
-			ev.bad("inputs/%s: a list is required", name)
+		case err != nil:
+			ev.bad("inputs/%s: %v", name, err)
 			return false
 		case (param || typ == "int" && v != nil) && !fitsParam(typ, v): // a count may be NULL (undetermined), never fractional
 			ev.bad("inputs/%s: a %s is required", name, typ)
@@ -550,6 +558,9 @@ func (e *Evaluator) permission(records []map[string]any) (map[string]any, string
 	for _, rec := range records {
 		pr, id := p.on(rec, e.computed), Str(rec, "id")
 		holds := func(c model.Cond) (bool, error) { // what is left of a row once the record is bound reads data: the stored record is asked
+			if v, ok := model.ConstOf(c); ok { // a row that reads no data (a constant NULL kept, see [Plan.Gather]) is answered as it stands
+				return v == model.TriTrue, nil
+			}
 			if e.rd == nil || id == "" {
 				return false, errors.New("policy: an aggregate is judged on a stored record, with a reader")
 			}

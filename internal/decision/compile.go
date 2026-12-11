@@ -21,7 +21,8 @@ type Plan struct {
 	rows   []planRow
 	Closed string // why the resource answers Deny to every request
 
-	rec map[string]any // the record in hand, which every row is bound on (evaluate, see [Plan.on]); nil: none
+	rec   map[string]any // the record in hand, which every row is bound on (evaluate, see [Plan.on]); nil: none (a body with no record)
+	bound bool           // [Plan.on] was called: evaluate's plan, with or without a record
 }
 
 // on is p judging the one record rec in hand, as evaluate asks it (not [model.HoldsOn] of the unbound filter: that would judge the aggregate
@@ -29,7 +30,7 @@ type Plan struct {
 // constant but for what reads data. inputs (nil: those of the table) replace the table's: the values the body gave.
 func (p *Plan) on(rec map[string]any, inputs []condition.Input) *Plan {
 	q := *p
-	q.rec = rec
+	q.rec, q.bound = rec, true
 	q.rows = slices.Clone(p.rows)
 	if inputs != nil {
 		for i := range q.rows {
@@ -205,7 +206,7 @@ func (p *Plan) worstRows(action string) (as, ds []match, err error) {
 
 // bindNode is the condition n (a row's, or one conjunct of it) bound in env, with the inputs of its table.
 func (p *Plan) bindNode(env condition.Env, inputs []condition.Input, n *condition.Node) (model.Cond, error) {
-	if p.rec != nil {
+	if p.bound {
 		inHand(env, p.res, p.rec)
 	}
 	env = withRelated(env, p.cat, inputs)
@@ -305,7 +306,7 @@ func (p *Plan) Gather(req model.Request, cr Credential) (as, ds []match, changed
 			// (the binder does not fold an all[] that holds a NULL). A NULL of another fact the request leaves stays: the row cannot be judged
 			// (undetermined). So does a NULL of the record in hand, as evaluate has always judged it: a plan on a record keeps every row that
 			// is not FALSE and says "cannot be judged" of it, where the judge's plan of a scope drops a constant NULL (18.12, no answer changes).
-			unjudged := p.rec != nil && (!constantly || v == model.TriUnknown)
+			unjudged := p.bound && (!constantly || v == model.TriUnknown)
 			if !m.always && !unjudged && (constantly || r.then.Effect == allow && !p.certain(fa, r.when)) {
 				continue
 			}
