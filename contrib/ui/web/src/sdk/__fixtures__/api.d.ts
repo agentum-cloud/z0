@@ -2472,8 +2472,8 @@ export interface components {
                 /** @description a Go duration of more than zero (72h, 90m) */
                 delay?: string;
                 end?: components["schemas"]["z0_condition"];
-                /** @description the refusals of a state that are a result, not an incident */
-                expect?: ("action_refused" | "unique_conflict" | "stale_record" | "precondition_failed")[];
+                /** @description the refusals of a state that are a result, not an incident; a wait lists wait_timeout only */
+                expect?: ("action_refused" | "unique_conflict" | "stale_record" | "precondition_failed" | "wait_timeout")[];
                 /** @description a call: an operationId of the app (the entry of /catalogue.json) */
                 operationId?: string;
                 /** @description name: $response.body#/field */
@@ -2501,7 +2501,11 @@ export interface components {
                     until: components["schemas"]["z0_condition"];
                 };
                 when?: components["schemas"]["z0_condition"];
-            } & (unknown | unknown | unknown))[];
+            } & ({
+                expect?: unknown;
+            } | unknown | {
+                expect?: unknown;
+            }))[];
             /** @description What starts a run: exactly one of an event (type), a schedule or a date (at). No trigger: a run is started by hand. */
             trigger?: {
                 criteria?: components["schemas"]["z0_condition"];

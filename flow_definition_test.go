@@ -210,6 +210,25 @@ func TestWaitSaveChecks(t *testing.T) {
 	if code, body := save(wait(`{` + rec + `,` + until + `}`)); code != 201 {
 		t.Fatalf("a wait with the default timeout: %d %s", code, body)
 	}
+	// 18.55: a wait may list wait_timeout, and a later step then reads its code; without expect the code is no output of the wait
+	expecting := func(expect string) string {
+		return `{` + onCreate + `"steps":[{"stepId":"w",` + expect + `"wait":{` + rec + `,` + until + `}},{"stepId":"d","when":{"field":"$steps.w.code","ne":null},"delay":"1h"}]}`
+	}
+	if code, body := save(expecting(`"expect":["wait_timeout"],`)); code != 201 {
+		t.Fatalf("a wait that lists wait_timeout: %d %s", code, body)
+	}
+	for name, c := range map[string]struct{ def, code, at string }{
+		"the code without expect":     {expecting(``), "unknown_path", "/definition/steps/1/when"},
+		"expect, a gone record":       {expecting(`"expect":["wait_record_gone"],`), "bad_code", "/definition/steps/0/expect/0"},
+		"expect, a refusal of a call": {expecting(`"expect":["action_refused"],`), "bad_code", "/definition/steps/0/expect/0"},
+		"expect, two codes":           {expecting(`"expect":["wait_timeout","wait_timeout"],`), "too_large", "/definition/steps/0/expect"},
+		"expect on a delay":           {`{` + onCreate + `"steps":[{"stepId":"d","delay":"1h","expect":["wait_timeout"]}]}`, "one_action", "/definition/steps/0/expect"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			code, body := save(c.def)
+			refusedAt(t, code, body, c.code, c.at)
+		})
+	}
 	for name, c := range map[string]struct{ def, code, at string }{
 		"no such resource":    {wait(`{"record":{"resource":"nope","id":"$input.id"},` + until + `}`), "unknown_resource", "/definition/steps/0/wait/record/resource"},
 		"an own resource":     {wait(`{"record":{"resource":"flow_run","id":"$input.id"},"until":{"field":"status","eq":"done"}}`), "module_resource", "/definition/steps/0/wait/record/resource"},
@@ -225,6 +244,42 @@ func TestWaitSaveChecks(t *testing.T) {
 		"both members":        {wait(`{` + rec + `,` + until + `,"timeout":"72h","deadline":"2999-01-01T00:00:00Z"}`), "one_of", "/definition/steps/0/wait/deadline"},
 		"a compensate":        {`{` + onCreate + `"steps":[{"stepId":"w","compensate":{"operationId":"get_refund_request"},"wait":{` + rec + `,` + until + `}}]}`, "no_compensate", "/definition/steps/0/compensate"},
 		"a call and a member": {`{` + onCreate + `"steps":[{"stepId":"w","outputs":{},"wait":{` + rec + `,` + until + `}}]}`, "one_action", "/definition/steps/0/outputs"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			code, body := save(c.def)
+			refusedAt(t, code, body, c.code, c.at)
+		})
+	}
+}
+
+// TestOldAndNewSaveChecks (18.56): a trigger's criteria may read $old when the write replaced a row (not a create) and $new when it left one (not
+// a delete), by the same rules as $input: a field of the resource that is no Secret. Nothing else of a flow reads them.
+func TestOldAndNewSaveChecks(t *testing.T) {
+	t.Parallel()
+	_, save := definitionApp(t)
+	flow := func(typ, criteria string) string {
+		return `{"trigger":{"type":"refund_request.` + typ + `","criteria":` + criteria + `},"steps":[{"stepId":"a","delay":"1h"}]}`
+	}
+	const crossed = `{"all":[{"field":"$old.amount","gt":10},{"field":"$new.amount","lte":10}]}`
+	for name, def := range map[string]string{
+		"a crossing on a patch":     flow("patch", crossed),
+		"a crossing on an update":   flow("update", crossed),
+		"$new on a create":          flow("create", `{"field":"$new.amount","gt":10}`),
+		"$old on a delete":          flow("delete", `{"field":"$old.amount","gt":10}`),
+		"$old with $input on patch": flow("patch", `{"all":[{"field":"$old.amount","gt":10},{"field":"$input.amount","lte":10}]}`),
+	} {
+		if code, body := save(def); code != 201 {
+			t.Errorf("%s: %d %s", name, code, body)
+		}
+	}
+	for name, c := range map[string]struct{ def, code, at string }{
+		"$old on a create":     {flow("create", `{"field":"$old.amount","gt":10}`), "unknown_path", "/definition/trigger/criteria"},
+		"$new on a delete":     {flow("delete", `{"field":"$new.amount","gt":10}`), "unknown_path", "/definition/trigger/criteria"},
+		"$old, a Secret":       {flow("patch", `{"field":"$old.pin","eq":"x"}`), "secret_field", "/definition/trigger/criteria"},
+		"$new, a Secret":       {flow("patch", `{"field":"$new.pin","eq":"x"}`), "secret_field", "/definition/trigger/criteria"},
+		"$old, no such field":  {flow("patch", `{"field":"$old.nope","eq":"x"}`), "unknown_path", "/definition/trigger/criteria"},
+		"$old in a step":       {`{` + onCreate + `"steps":[{"stepId":"a","when":{"field":"$old.amount","gt":1},"delay":"1h"}]}`, "unknown_path", "/definition/steps/0/when"},
+		"$old in a step input": {`{"trigger":{"type":"refund_request.patch"},"steps":[{"stepId":"a","operationId":"create_payout","requestBody":{"amount":"$old.amount"}}]}`, "bad_expression", "/definition/steps/0/requestBody/amount"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			code, body := save(c.def)

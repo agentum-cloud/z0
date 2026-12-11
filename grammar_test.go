@@ -166,6 +166,7 @@ func TestTheGrammarsAcceptWhatTheCodeAccepts(t *testing.T) {
 		`{"steps":[{"stepId":"a","operationId":"get_refund_request","parameters":{"id":"$input.id"},"outputs":{"held":"$response.body#/hold_id","x":"$response.body#/outputs/y"},"expect":["unique_conflict","stale_record"],"compensate":{"operationId":"approve_refund_request","parameters":{"id":"x"},"requestBody":{"amount":1,"ok":true}}}]}`,
 		`{"steps":[{"stepId":"w","wait":{"record":{"resource":"refund_request","id":"$input.id"},"until":{"field":"status","eq":"approved"},"deadline":"2999-01-01T00:00:00Z"}}]}`,
 		`{"steps":[{"stepId":"w","wait":{"record":{"resource":"refund_request","id":"$input.id"},"until":{"field":"status","eq":"approved"},"timeout":"72h"}}]}`,
+		`{"steps":[{"stepId":"w","expect":["wait_timeout"],"wait":{"record":{"resource":"refund_request","id":"$input.id"},"until":{"field":"status","eq":"approved"},"timeout":"72h"}}]}`,
 		`{"steps":[{"stepId":"e","operationId":"evaluate_decision","parameters":{"id":"limits"},"requestBody":{"record_id":"$input.id","inputs":{"n":3,"who":"$input.who"}}}]}`,
 	} {
 		g.check(t, d, d)
@@ -229,6 +230,8 @@ func TestTheGrammarsRefuseWhatTheCodeRefuses(t *testing.T) {
 		"a call and a member": `{"steps":[{"stepId":"w","outputs":{},"wait":{` + rec + `,"until":{"field":"s","eq":"x"}}}]}`,
 		"both ends":           `{"steps":[{"stepId":"w","wait":{` + rec + `,"until":{"field":"s","eq":"x"},"timeout":"1h","deadline":"x"}}]}`,
 		"a bad stepId":        `{"steps":[{"stepId":"A","delay":"1h"}]}`,
+		"a wait, a call code": `{"steps":[{"stepId":"w","expect":["action_refused"],"wait":{` + rec + `,"until":{"field":"s","eq":"x"}}}]}`,
+		"a call, wait code":   `{"steps":[{"stepId":"a","operationId":"get_x","expect":["wait_timeout"]}]}`,
 		"two triggers":        `{"trigger":{"type":"a.create","schedule":{"every":"1h"}},"steps":[{"stepId":"a","delay":"1h"}]}`,
 		"a not":               `{"steps":[{"stepId":"a","delay":"1h","when":{"not":{"field":"a","eq":1}}}]}`,
 	} {

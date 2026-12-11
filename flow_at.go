@@ -108,7 +108,7 @@ const (
 // startAt makes the run of one record that came due, when its criteria are TRUE on the record as the flow's account reads it.
 func (r *flowRunner) startAt(ev Event, fid, key string, trig fl.Trigger, def any, a fl.At, rec map[string]any, now time.Time) (int, error) {
 	in := r.e.ops.Input(a.Resource, rec)
-	if ok, err := r.e.ops.Holds(trig, def, now, in); err != nil || !ok { // undetermined: no run
+	if ok, err := r.e.ops.Holds(trig, def, now, nil, in); err != nil || !ok { // undetermined: no run
 		return atDone, err
 	}
 	// no started_by and no started_via: the run's chain is empty, as a schedule's, and the flow acts as itself

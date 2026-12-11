@@ -67,7 +67,7 @@
             "parameters": {"type": "object", "additionalProperties": false, "properties": {"id": {"type": ["string", "number", "boolean"]}}},
             "requestBody": {"type": "object", "additionalProperties": {"type": ["string", "number", "boolean", "object"]}, "description": "field: value, a value being a literal or a reference ($input.f, $steps.id.output)"},
             "outputs": {"type": "object", "propertyNames": {"pattern": "^[a-z][a-z0-9_]{0,39}$"}, "additionalProperties": {"type": "string", "pattern": "^\\$response\\.body#/[a-z][a-z0-9_]*(/[a-z][a-z0-9_]*)?$"}, "description": "name: $response.body#/field"},
-            "expect": {"type": "array", "minItems": 1, "maxItems": 4, "items": {"enum": ["action_refused", "unique_conflict", "stale_record", "precondition_failed"]}, "description": "the refusals of a state that are a result, not an incident"},
+            "expect": {"type": "array", "minItems": 1, "maxItems": 4, "items": {"enum": ["action_refused", "unique_conflict", "stale_record", "precondition_failed", "wait_timeout"]}, "description": "the refusals of a state that are a result, not an incident; a wait lists wait_timeout only"},
             "compensate": {
               "type": "object",
               "required": ["operationId"],
@@ -93,9 +93,9 @@
             }
           },
           "oneOf": [
-            {"required": ["operationId"], "not": {"anyOf": [{"required": ["delay"]}, {"required": ["wait"]}]}},
+            {"required": ["operationId"], "not": {"anyOf": [{"required": ["delay"]}, {"required": ["wait"]}]}, "properties": {"expect": {"items": {"enum": ["action_refused", "unique_conflict", "stale_record", "precondition_failed"]}}}},
             {"required": ["delay"], "not": {"anyOf": [{"required": ["operationId"]}, {"required": ["wait"]}, {"required": ["parameters"]}, {"required": ["requestBody"]}, {"required": ["outputs"]}, {"required": ["compensate"]}, {"required": ["expect"]}]}},
-            {"required": ["wait"], "not": {"anyOf": [{"required": ["operationId"]}, {"required": ["delay"]}, {"required": ["parameters"]}, {"required": ["requestBody"]}, {"required": ["outputs"]}, {"required": ["compensate"]}, {"required": ["expect"]}]}}
+            {"required": ["wait"], "not": {"anyOf": [{"required": ["operationId"]}, {"required": ["delay"]}, {"required": ["parameters"]}, {"required": ["requestBody"]}, {"required": ["outputs"]}, {"required": ["compensate"]}]}, "properties": {"expect": {"maxItems": 1, "items": {"enum": ["wait_timeout"]}}}}
           ]
         }
       }

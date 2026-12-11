@@ -449,6 +449,7 @@ func TestAtSaveRefusals(t *testing.T) {
 			{`{"at":{"resource":"receipt","field":"due_at"},"type":"receipt.create"}`, tr + " one_of"},
 			{`{"at":{"resource":"receipt","field":"due_at"},"schedule":{"every":"1h"}}`, tr + " one_of"},
 			{`{"at":{"resource":"receipt","field":"due_at"},"criteria":{"field":"$input.nope","gt":1}}`, tr + "/criteria/field unknown_path"},
+			{`{"at":{"resource":"receipt","field":"due_at"},"criteria":{"field":"$old.amount","gt":1}}`, tr + "/criteria/field unknown_path"}, // 18.56: a date follows no write
 			{`{"at":"due_at"}`, tr + "/at schema"},
 		} {
 			code, m := w.call("POST", "/flow_versions", `{"flow_id":"`+fid+`","definition":{"trigger":`+c.trigger+end+`}`)

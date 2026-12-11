@@ -112,7 +112,7 @@ func startByHand(ctx context.Context, req model.Request, rec map[string]any, may
 			}
 		}
 		in := ops.Input(resource, mine)
-		switch ok, err := ops.Holds(trig, ver["definition"], req.At, in); {
+		switch ok, err := ops.Holds(trig, ver["definition"], req.At, nil, in); {
 		case err != nil: // criteria that cannot be judged are a fault, not "not met"
 			return err
 		case !ok:
