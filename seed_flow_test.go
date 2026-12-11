@@ -158,7 +158,9 @@ func TestALaterSeedIsADraftOfTheSameFlow(t *testing.T) {
 	if n, _ := flowVersions(t, u, "reads_alpha", "draft"); n != 1 {
 		t.Errorf("draft versions %d, want 1: the later definition", n)
 	}
-	for _, owners := range []string{"bob", "carol"} { // a second start of the same seed adds nothing; so does a third set that offers it again
+	// A second start of the same seed adds nothing; nor does a hand-over to carol, which re-offers nothing: a hand-over leaves the flow's draft
+	// as it is, and a decision draft it discards counts as the owners' discard (not offered again until the seed changes; 18.60 review, F2).
+	for _, owners := range []string{"bob", "carol"} {
 		if err := startSeeded(t, u, owners, seedOf(alphaTableEntry(), later)); err != nil {
 			t.Fatal(err)
 		}
@@ -253,5 +255,60 @@ func TestASeedFlowNameGivenTwice(t *testing.T) {
 	}
 	if _, err := pgNew(t, seedFlowSchemas, seedOf(flowEntry("alphas", "alpha")), seedOf(alphaTableEntry())); err != nil {
 		t.Errorf("a flow and a table of one name: %v", err)
+	}
+}
+
+// A flow of the seed that calls, in its undo or in an each, a resource no table of the start rules is a draft as well as one whose step does.
+func TestASeedFlowCallingAnUnseededResourceInUndoOrEachIsADraft(t *testing.T) {
+	t.Parallel()
+	for name, step := range map[string]string{
+		"compensate": `{"stepId":"a","operationId":"get_alpha","parameters":{"id":"$input.id"},"compensate":{"operationId":"get_lobby","parameters":{"id":"$input.id"}}}`,
+		"each":       `{"stepId":"e","each":{"operationId":"list_lobbies"},"steps":[{"stepId":"p","operationId":"get_alpha","parameters":{"id":"$item.id"}}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			u := seedFlowDB(t)
+			flow := `{"name":"f","definition":{"trigger":{"type":"alpha.create"},"steps":[` + step + `]}}`
+			if err := startSeeded(t, u, "ann", seedOf(alphaTableEntry(), flow)); err != nil {
+				t.Fatal(err)
+			}
+			if n, _ := flowVersions(t, u, "f", "draft"); n != 1 {
+				t.Errorf("draft versions %d, want 1", n)
+			}
+			if n, _ := flowVersions(t, u, "f", "active"); n != 0 {
+				t.Errorf("active versions %d, want 0: the start put in force a flow that calls an unseeded resource", n)
+			}
+		})
+	}
+}
+
+// What the owners do with their data never stops a later start: a seed flow names a decision table, the owners rename it or delete it, and the
+// next start of the same seed still comes up, with no new draft and the flow's version in force unchanged.
+func TestAnOwnerEditNeverStopsALaterStart(t *testing.T) {
+	t.Parallel()
+	for name, edit := range map[string]string{
+		"rename": `UPDATE decisions SET name = 'renamed' WHERE name = 'alphas'`,
+		"delete": `UPDATE decisions SET deleted_at = now() WHERE name = 'alphas'`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			u := seedFlowDB(t)
+			check := `{"name":"checks","definition":{"steps":[{"stepId":"a","operationId":"evaluate_decision","parameters":{"id":"alphas"},"requestBody":{"action":"get"}}]}}`
+			seed := seedOf(alphaTableEntry(), check)
+			if err := startSeeded(t, u, "ann", seed); err != nil {
+				t.Fatal(err)
+			}
+			active := oneText(t, u, `SELECT active_version_id FROM flows WHERE name = 'checks'`)
+			exec(t, u, edit)
+			if err := startSeeded(t, u, "ann", seed); err != nil {
+				t.Fatalf("the start after the edit: %v", err)
+			}
+			if n := countOf(t, u, `SELECT count(*) FROM flow_versions`); n != 1 {
+				t.Errorf("flow versions %d, want 1: no new draft", n)
+			}
+			if n := countOf(t, u, `SELECT count(*) FROM flows WHERE name = 'checks' AND active_version_id = $1`, active); n != 1 {
+				t.Errorf("the version in force of the flow changed")
+			}
+		})
 	}
 }

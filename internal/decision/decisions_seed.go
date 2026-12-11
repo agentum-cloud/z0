@@ -132,7 +132,7 @@ func (j *Judge) Declare(ctx context.Context, tx model.Tx, owners []string, peers
 	if err := discardDrafts(ctx, tx, peers, by); err != nil {
 		return false, false, err
 	}
-	if len(ever) > 0 { // after the discard: the drafts of the seed are the next owners' to see
+	if len(ever) > 0 { // after the discard: a seed draft the hand-over discarded is a version still, and counts as the owners' discard (not offered again until the seed changes)
 		if err := j.patchSeed(ctx, tx, peers, by); err != nil {
 			return false, false, err
 		}
@@ -276,7 +276,8 @@ func (j *Judge) checkFlow(ctx context.Context, tx model.Tx, peers map[string]mod
 // patchSeed is the seed of a later start (18.60 E): each entry of the app's and the modules' documents (never core's own tables, which a
 // hand-over puts back) whose stored form no version of its flow or decision holds is saved as a draft. The version in force is never touched,
 // and a version the owner discarded is a version still: it is not offered again until the seed changes. A flow is found by its name, and made
-// again, with a draft, when none has it (the owner renamed it). The flows go first: a table may name one.
+// again, with a draft, when none has it (the owner renamed it). The flows go first: a table may name one. An entry whose check or save is
+// refused (a table it names that the owners renamed or deleted) is logged and skipped: the owners' data never stops a later start.
 func (j *Judge) patchSeed(ctx context.Context, tx model.Tx, peers map[string]model.Resource, by model.Stamp) error {
 	for _, flows := range []bool{true, false} {
 		for _, doc := range j.seed {
@@ -289,8 +290,8 @@ func (j *Judge) patchSeed(ctx context.Context, tx model.Tx, peers map[string]mod
 				case t.Definition == nil && !flows:
 					err = j.patchTable(ctx, tx, peers, by, t)
 				}
-				if err != nil {
-					return err
+				if err != nil { // the owners' data (a table they renamed or deleted) never stops a later start: the entry is skipped and said
+					slog.Warn("policy: a later seed entry is not offered", "entry", t.Name, "error", err)
 				}
 			}
 		}
