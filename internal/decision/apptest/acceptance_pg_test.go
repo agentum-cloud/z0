@@ -46,7 +46,7 @@ func newSeeded(t *testing.T, owners ...string) seededApp {
 func (a seededApp) start(owners ...string) string {
 	a.t.Helper()
 	a.t.Setenv("Z0_OWNER", strings.Join(owners, ",")) // the owners of this start (these tests are not parallel)
-	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}})
+	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}}, withApprovals(nil))
 	if err != nil {
 		a.t.Fatal(err)
 	}
@@ -164,10 +164,10 @@ func TestSeedApprovalRows(t *testing.T) {
 
 // Two approvals of one content by one actor, sent at once, leave one; two actors both pass.
 func TestApprovalsConcurrent(t *testing.T) {
-	a := newSeeded(t, "ann", "bob")
+	a := newSeeded(t, "ann", "bob", "svc")
 	d := a.decision("level", "")
 	for round := range 5 {
-		v := a.version("ann", d, levelTable)
+		v := a.version("svc", d, levelTable)
 		body := `{"decision_version_id":"` + v + `","record_version":1}`
 		var wg sync.WaitGroup
 		codes := make([]int, 8)
@@ -184,7 +184,7 @@ func TestApprovalsConcurrent(t *testing.T) {
 		for _, c := range codes {
 			if c == 201 {
 				ok++
-			} else if c != 409 {
+			} else if c != 409 && c != 403 { // the loser is 409 (the index) or 403 (one-eye-per-account, read again)
 				t.Errorf("round %d: %d", round, c)
 			}
 		}
@@ -194,19 +194,19 @@ func TestApprovalsConcurrent(t *testing.T) {
 	}
 }
 
-// One actor approves one content once, by the unique index (decision_version, record_version, created_by), with no read of the Hook: a
-// second approval is the 409 of any unique index, and eight sent at once by one actor leave one. A withdrawn one holds nothing.
+// One actor approves one content once: the row one-eye-per-account refuses a second (403), the unique index is the race's last word (409),
+// and eight sent at once by one actor leave one. A withdrawn one holds nothing.
 func TestApprovalOncePerActor(t *testing.T) {
-	a := newSeeded(t, "ann", "bob")
+	a := newSeeded(t, "ann", "bob", "svc")
 	d := a.decision("level", "")
-	v := a.version("ann", d, levelTable)
+	v := a.version("svc", d, levelTable)
 	body := `{"decision_version_id":"` + v + `","record_version":1}`
 	first := a.by("bob", 201, "POST", "/decision_approvals", body)["id"].(string)
-	a.by("bob", 409, "POST", "/decision_approvals", body, "unique_conflict")
+	a.by("bob", 403, "POST", "/decision_approvals", body, `"row":"one-eye-per-account"`)
 	a.by("bob", 204, "DELETE", "/decision_approvals/"+first, "")
 	a.by("bob", 201, "POST", "/decision_approvals", body)
 
-	v = a.version("ann", d, levelTable)
+	v = a.version("svc", d, levelTable)
 	body = `{"decision_version_id":"` + v + `","record_version":1}`
 	codes := make([]int, 8)
 	var wg sync.WaitGroup
@@ -214,7 +214,7 @@ func TestApprovalOncePerActor(t *testing.T) {
 		wg.Go(func() { codes[i], _, _ = send(t, "bob", "POST", a.url+"/decision_approvals", body) })
 	}
 	wg.Wait()
-	if slices.Sort(codes); codes[0] != 201 || codes[1] != 409 || codes[len(codes)-1] != 409 {
+	if slices.Sort(codes); codes[0] != 201 || codes[1] == 201 || codes[len(codes)-1] > 409 {
 		t.Errorf("eight approvals of one content by one actor at once: %v", codes)
 	}
 	if n := a.text(`SELECT count(*)::text FROM decision_approvals WHERE decision_version_id::text = $1`, v); n != "1" {
@@ -256,9 +256,9 @@ func TestSeedNoSelfApproval(t *testing.T) {
 		a.by(tok, status, "POST", "/decision_versions/"+v+"/activate", "", texts...)
 	}
 	activate("ann", 403, refused)
-	a.approve("ann", 201, v) // the creator's own approval counts for nothing
+	a.approve("ann", 403, v, `"row":"a-writer-does-not-approve"`) // a writer of the version does not approve it
 	activate("ann", 403, refused)
-	a.approve("viaann", 409, v, "unique_conflict") // their agent is the same actor
+	a.approve("viaann", 403, v, `"row":"a-writer-does-not-approve"`) // their agent is the same actor
 	activate("viaann", 403, refused)
 	a.approve("svc", 403, v) // the account of a flow cannot approve
 	a.edit("bob", v, 403, `"row":"only-its-creator-edits"`)
@@ -267,7 +267,7 @@ func TestSeedNoSelfApproval(t *testing.T) {
 	a.approve("bob", 201, v)
 	a.edit("ann", v, 200)
 	activate("ann", 403, refused)
-	a.by("bob", 409, "POST", "/decision_approvals", `{"decision_version_id":"`+v+`","record_version":1}`, "stale_record")
+	a.by("bob", 403, "POST", "/decision_approvals", `{"decision_version_id":"`+v+`","record_version":1}`, `"row":"stale-version"`)
 	a.approve("bob", 201, v)
 	activate("ann", 200)
 
@@ -367,7 +367,7 @@ func TestSeedFile(t *testing.T) {
 		file = []byte(`[{"name":"refunds","resource":"refund","table":` + permTable("", rows) + `}]`)
 	}
 	write(`{"key":"all","when":{"field":"$actor.id","in":["@nobody"]},"then":{"effect":"maybe"}}`)
-	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}}, withSeed(file))
+	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}}, withApprovals(file))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -478,7 +478,7 @@ func inForceTables(tx model.Tx) (string, error) {
 func (a seededApp) startSeeded(file []byte, owners ...string) string {
 	a.t.Helper()
 	a.t.Setenv("Z0_OWNER", strings.Join(owners, ","))
-	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}}, withSeed(file))
+	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}}, withApprovals(file))
 	if err != nil {
 		a.t.Fatal(err)
 	}

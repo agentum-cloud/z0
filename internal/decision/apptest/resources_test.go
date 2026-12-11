@@ -22,7 +22,7 @@ const aud = "https://policy.test"
 // allScopes is every scope name of the schemas of this package's apps and of core's decision resources: z0 checks the scopes of a token that
 // holds one name of the catalogue (docs/policy.md), so "holds every scope" is the whole catalogue, not a few names.
 var allScopes = catalogueScopes(
-	[]z0.Interface{Refund{}, RefundApproval{}, IndexedApproval{}},
+	[]z0.Interface{Refund{}, RefundApproval{}, IndexedApproval{}, DecisionApproval{}},
 	[]z0.Interface{Note{}, Seat{}},
 	[]z0.Interface{Sale{}, Bin{}, Pinbox{}},
 	[]z0.Interface{S3Bucket{}, HTTPLog{}, APIKey{}},
@@ -50,6 +50,8 @@ func verify(_ context.Context, tok string) (z0.Principal, error) {
 	case "ann", "bob", "cal": // three persons
 	case "viaann":
 		p.Actor, p.Via = "ann", "bot"
+	case "bobviabot", "annviabot", "bobviaann": // a person through an agent: actor, then the agent
+		p.Actor, p.Via = tok[:3], tok[6:]
 	case "bot":
 		p.Kind = z0.KindAgent
 	case "noscope":
