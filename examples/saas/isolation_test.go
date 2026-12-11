@@ -16,6 +16,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/agentum-cloud/z0"
 )
 
 type res struct {
@@ -76,9 +78,9 @@ var kinds = []struct{ path, key, patch string }{
 	{"users", "user", `{"name":"x"}`},
 }
 
-func newFx(t *testing.T, seed []byte) *fx {
+func newFx(t *testing.T, seed []byte, variants ...func(*world) z0.Option) *fx {
 	t.Helper()
-	w := newWorld(t, seed)
+	w := newWorld(t, seed, variants...)
 	f := &fx{world: w, id: map[string]string{}}
 	for _, p := range []string{"aA", "aB", "hA", "hB", "mA", "mB", "p"} {
 		w.signup(p)
@@ -137,6 +139,7 @@ func (f *fx) churn() {
 	do("PATCH", "/docs/"+d, `{"title":"bx-plan-2"}`)
 	do("DELETE", "/docs/"+d, "")
 	do("POST", "/docs/"+d+"/restore", "")
+	do("POST", "/members", fmt.Sprintf(`{"org_id":%q,"email":"late%d@example.com"}`, A, f.n)) // an invite for the handler of row 16 to mail
 	dn := fmt.Sprintf("Churn %d", f.n)
 	if f.n == 1 {
 		dn = "Root B"
@@ -496,10 +499,10 @@ func (f *fx) r21() {
 	}
 }
 
-// isolation runs the matrix on a fixture. Rows 14 (MCP), 16 (an outbox handler) and 17 (a flow) are not here: see the handoff.
+// isolation runs the matrix on a fixture. Row 17 (a flow) has a fixture of its own (channels_test.go): it needs an owner and the rows of the flow's account.
 func isolation(t *testing.T, seed []byte) *fx {
 	f := newFx(t, seed)
-	for _, r := range []func(){f.r1, f.r2, f.r3, f.r4, f.r5, f.r6, f.r7, f.r8, f.r9, f.r10, f.r12, f.r13, f.r15, f.r18, f.r19, f.r20, f.r21, f.r11} {
+	for _, r := range []func(){f.r1, f.r2, f.r3, f.r4, f.r5, f.r6, f.r7, f.r8, f.r9, f.r10, f.r12, f.r13, f.r14, f.r15, f.r16, f.r18, f.r19, f.r20, f.r21, f.r11} {
 		r()
 	}
 	f.ok("churn", len(f.churnFailed) == 0, "the churn of A was refused: %v", f.churnFailed)
@@ -606,7 +609,7 @@ func TestEveryIsolationRowMatters(t *testing.T) {
 		{"remove positions/org-reads", remove("positions", "org-reads"), []string{"r1"}},
 		{"remove positions/admin-writes", remove("positions", "admin-writes"), []string{"r2"}},
 		{"remove docs/dept-member", remove("docs", "dept-member"), []string{"r5", "r7", "r12", "r20"}},
-		{"remove docs/org-admin", remove("docs", "org-admin"), []string{"r13", "r15"}},
+		{"remove docs/org-admin", remove("docs", "org-admin"), []string{"r13", "r14", "r15"}}, // the MCP key is B's admin's
 		{"remove docs/head-below", remove("docs", "head-below"), []string{"r6"}},
 		{"remove members/keep-one-admin", remove("members", "keep-one-admin"), []string{"r6"}},
 		{"remove members/first-seat", remove("members", "first-seat"), []string{"r6"}},
@@ -621,7 +624,7 @@ func TestEveryIsolationRowMatters(t *testing.T) {
 		{"widen members/org-reads", widen("members", "org-reads", "org_id"), []string{"r1", "r4"}},
 		{"widen docs/dept-member", widen("docs", "dept-member", "department_id"), []string{"r1"}},
 		{"widen departments/org-reads", widen("departments", "org-reads", "org_id"), []string{"r1"}},
-		{"widen docs/org-admin", widen("docs", "org-admin", "org_id"), []string{"r1"}},
+		{"widen docs/org-admin", widen("docs", "org-admin", "org_id"), []string{"r1", "r14"}},
 		{"widen positions/org-reads", widen("positions", "org-reads", "org_id"), []string{"r1"}},
 		{"widen members/admin-edits", widen("members", "admin-edits", "org_id"), []string{"r2"}},
 		{"open users disable", open("users", "user", "disable", "enable", "factor_reset", "end_sessions"), []string{"r18"}},
@@ -633,7 +636,7 @@ func TestEveryIsolationRowMatters(t *testing.T) {
 			covered[r] = true
 		}
 	}
-	for _, r := range []string{"r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11", "r12", "r13", "r15", "r18", "r19", "r20", "r21"} {
+	for _, r := range []string{"r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15", "r18", "r19", "r20", "r21"} { // r16 and r17 have mutations of their own (channels_test.go)
 		if !covered[r] {
 			t.Errorf("no mutation covers %s", r)
 		}

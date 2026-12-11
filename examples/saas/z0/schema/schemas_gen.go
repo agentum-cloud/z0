@@ -5,4 +5,4 @@ package schema
 import "github.com/agentum-cloud/z0"
 
 // All lists every schema type of the package; run go generate after adding or removing one.
-var All = []z0.Interface{Department{}, Doc{}, Member{}, Org{}, Position{}, User{}}
+var All = []z0.Interface{Department{}, Doc{}, Member{}, Note{}, Org{}, Position{}, User{}}

@@ -139,3 +139,10 @@ func (Doc) Fields() []z0.Field { return []z0.Field{z0.String("title").MaxLen(200
 func (Doc) Edges() []z0.Edge {
 	return []z0.Edge{z0.To("org", Org{}).Immutable(), z0.To("department", Department{})}
 }
+
+// Note is what a flow writes about a doc (row 17 of the isolation matrix): an org edge and a title, nothing else.
+type Note struct{ z0.Schema }
+
+func (Note) Fields() []z0.Field { return []z0.Field{z0.String("title").MaxLen(200)} }
+
+func (Note) Edges() []z0.Edge { return []z0.Edge{z0.To("org", Org{}).Immutable()} }

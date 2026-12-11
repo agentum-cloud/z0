@@ -9,8 +9,11 @@ package main
 import (
 	"context"
 	_ "embed"
+	"encoding/json"
 	"fmt"
 	"log"
+	"net/http"
+	"net/http/httptest"
 	"os"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -34,7 +37,7 @@ func schemas() []z0.Interface {
 }
 
 func main() {
-	opts := append(audit.Options(), z0.WithSeed(seed))
+	opts := append(audit.Options(), z0.WithSeed(seed), inviteMail(mailInvite))
 	if len(os.Args) > 1 && (os.Args[1] == "migrate" || os.Args[1] == "ddl") {
 		z0.Run(schemas(), opts...) // they read the declarations only, and identity.New needs the tables they are about to make
 		return
@@ -54,6 +57,42 @@ func main() {
 	}
 	defer id.Close()
 	z0.Run(schemas(), append(append(id.Options(), opts...), z0.WithPool(pool), z0.WithAuth(resource, id.Verify, id.Issuer()))...)
+}
+
+// inviteMail is the handler that mails an invite (gap 1: z0 has no mail of its own). It reads the invite as the person who made it, through the
+// authority of its own name for that person: no row names the handler, so it sees what the inviting admin sees and nothing of another org. It
+// writes nothing.
+func inviteMail(mail func(ctx context.Context, to, member string) error) z0.Option {
+	var h z0.Handler
+	h, opt := z0.WithHandler(z0.Handler{
+		Name: "invite_mail", Resources: []string{"member"},
+		Match: func(_ context.Context, r z0.Request) []string {
+			if r.Op == z0.OpCreate && r.New != nil && r.New["state"] == "invited" {
+				return []string{"invited"}
+			}
+			return nil
+		},
+		Func: func(ctx context.Context, api http.Handler, e z0.Event) error {
+			as := z0.AsHandlerFor(h, z0.Principal{Actor: e.Actor, Via: e.Via, Kind: e.Kind})
+			req := httptest.NewRequestWithContext(z0.WithAuthority(ctx, as), "GET", "/members/"+e.RecordID, nil)
+			w := httptest.NewRecorder()
+			api.ServeHTTP(w, req)
+			var m struct {
+				Email string `json:"email"`
+			}
+			if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &m) != nil || m.Email == "" {
+				return fmt.Errorf("read the invite: %d %s", w.Code, w.Body)
+			}
+			return mail(ctx, m.Email, e.RecordID)
+		},
+	})
+	return opt
+}
+
+// mailInvite prints the mail of an invite to the terminal of the app: a trial.
+func mailInvite(_ context.Context, to, member string) error {
+	_, err := fmt.Printf("mail to=%s invite=%s\n", to, member)
+	return err
 }
 
 // sender prints the code to the terminal of the app: a trial. A real app sends mail (examples/identity has an SMTP sender); a code is a

@@ -196,6 +196,24 @@
     }
   },
   {
+    "name": "notes", "resource": "note",
+    "table": {
+      "hit": "PRIORITY",
+      "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
+      "default": {"effect": "deny"},
+      "inputs": [
+        {"name": "my_orgs", "value": {"values": {"resource": "member", "field": "org_id", "where": {"all": [{"field": "user_id", "ne": null}, {"field": "user_id", "eq": {"ref": "$actor.id"}}, {"field": "state", "eq": "active"}]}}}}
+      ],
+      "rows": [
+        {"key": "org-reads", "then": {"effect": "allow"}, "when": {"all": [
+          {"field": "$actor.present", "eq": true},
+          {"field": "$request.action", "in": ["get", "list"]},
+          {"field": "org_id", "in": {"ref": "$input.my_orgs"}}
+        ]}}
+      ]
+    }
+  },
+  {
     "name": "users", "resource": "user",
     "table": {
       "hit": "PRIORITY",

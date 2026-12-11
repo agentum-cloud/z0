@@ -31,8 +31,26 @@ const resource = "http://localhost:8080"
 
 // mailbox keeps the mail the identity module sends, so a test reads the code as a person reads their inbox.
 type mailbox struct {
-	mu   sync.Mutex
-	msgs []identity.Message
+	mu      sync.Mutex
+	msgs    []identity.Message
+	invites map[string]string // member id -> the address the invite handler mailed
+}
+
+// invite is the mailer of the invite handler (main.go inviteMail).
+func (m *mailbox) invite(_ context.Context, to, member string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.invites == nil {
+		m.invites = map[string]string{}
+	}
+	m.invites[member] = to
+	return nil
+}
+
+func (m *mailbox) invited(member string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.invites[member]
 }
 
 func (m *mailbox) send(_ context.Context, msg identity.Message) error {
@@ -66,6 +84,7 @@ type world struct {
 	t      *testing.T
 	app    *z0.App
 	pool   *pgxpool.Pool
+	trace  *sqlTrace
 	mail   *mailbox
 	tok    map[string]string // person -> access token, a key by its own name
 	uid    map[string]string // person -> user id
@@ -74,17 +93,22 @@ type world struct {
 	hdr    map[string]string // headers added to every request (Accept for the hypermedia type, Idempotency-Key)
 }
 
-func newWorld(t *testing.T, seed []byte) *world {
+// newWorld starts the app on the seed; a variant adds an option made from the world (row 16 adds a handler that leaks).
+func newWorld(t *testing.T, seed []byte, variants ...func(*world) z0.Option) *world {
 	t.Helper()
-	pool := postgres(t)
-	w := &world{t: t, pool: pool, mail: &mailbox{}, tok: map[string]string{}, uid: map[string]string{}, failed: map[string]string{}}
+	pool, trace := postgresT(t)
+	w := &world{t: t, pool: pool, trace: trace, mail: &mailbox{}, tok: map[string]string{}, uid: map[string]string{}, failed: map[string]string{}}
+	opts := []z0.Option{inviteMail(w.mail.invite)}
+	for _, v := range variants {
+		opts = append(opts, v(w))
+	}
 	id, err := identity.New(context.Background(), pool, identity.Config{Prefix: "/auth", Resource: resource, SignupOpen: true, Sender: w.mail.send},
-		identity.WithScopes("docs:read", "docs:write", "members:write"))
+		identity.WithScopes("docs:read", "docs:write", "docs:create", "docs:patch", "orgs:read", "departments:read", "members:write"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(id.Close)
-	w.app, err = z0.New(schemas(), slices.Concat(id.Options(), audit.Options(), []z0.Option{z0.WithPool(pool), z0.WithSeed(seed), z0.WithAuth(resource, id.Verify, id.Issuer())})...)
+	w.app, err = z0.New(schemas(), slices.Concat(id.Options(), audit.Options(), opts, []z0.Option{z0.WithPool(pool), z0.WithSeed(seed), z0.WithAuth(resource, id.Verify, id.Issuer())})...)
 	if err != nil {
 		t.Fatal(err)
 	}
