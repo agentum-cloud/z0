@@ -55,9 +55,10 @@ func OwnerSet(ids []string) []string {
 // code), core's tables for the owners (those of a resource the app's tables do not rule: the developer's table wins), and the retire of
 // every live approval (D4), whose confirmers
 // were judged by the table it replaces. Any error rolls the row back with the rest, so a refused set is not burnt. resolve, when not nil,
-// turns each key of owners into the actor id core's tables name, after the app's own tables are in force (they judge its writes); every
-// key must resolve to an id (D5).
-func (j *Judge) Declare(ctx context.Context, tx model.Tx, owners []string, peers map[string]model.Resource, resolve func(key string) (string, error)) (inserted, last bool, err error) {
+// turns each key of owners into the actor id core's tables name, after the app's own tables are in force; every key must resolve to an id
+// (D5). The context it is given makes the rules judge its writes by the app's own tables ([z0.WithSeed]) and never by the live ones, which
+// the departing owners can edit: a resource the app seeds no table for is closed to it (18.2e).
+func (j *Judge) Declare(ctx context.Context, tx model.Tx, owners []string, peers map[string]model.Resource, resolve func(ctx context.Context, key string) (string, error)) (inserted, last bool, err error) {
 	ever, err := tx.List(ResDecision, model.Query{IncludeDeleted: true, SortField: "created_at", SortType: model.Time, Limit: 1})
 	if err != nil {
 		return false, false, err
@@ -83,14 +84,15 @@ func (j *Judge) Declare(ctx context.Context, tx model.Tx, owners []string, peers
 	// The app's own tables: all of them when no decision ever was; on a hand-over only those of core's resources, put back in force from the
 	// code (an edit of them through the API ends with the set that made it), the others left as they are (D9).
 	seeded, core := resourcesOf(j.seed...), resourcesOf(seedTables)
-	if err := j.putSeed(ctx, tx, peers, func(r string) bool { return len(ever) == 0 || core[r] }, by, reason); err != nil {
+	if err := j.putSeed(ctx, tx, peers, func(r string) bool { _, ok := core[r]; return len(ever) == 0 || ok }, by, reason); err != nil {
 		return false, false, err
 	}
 	named := list // the actor ids the tables name: the keys as given, else their resolve
 	if resolve != nil {
+		rctx := context.WithValue(ctx, activatingKey{}, shipped(seeded)) // the resolve is judged by the app's own tables, never the live ones (18.2e)
 		ids := make([]string, 0, len(owners))
 		for _, k := range owners {
-			id, err := resolve(k)
+			id, err := resolve(rctx, k)
 			if err == nil && id == "" {
 				err = errors.New("the lookup answered no id")
 			}
@@ -103,7 +105,7 @@ func (j *Judge) Declare(ctx context.Context, tx model.Tx, owners []string, peers
 			return false, false, err
 		}
 	}
-	if err := j.putTables(ctx, tx, peers, bytes.ReplaceAll(seedTables, []byte(`["@owners"]`), named), func(r string) bool { return !seeded[r] }, by, reason); err != nil {
+	if err := j.putTables(ctx, tx, peers, bytes.ReplaceAll(seedTables, []byte(`["@owners"]`), named), func(r string) bool { _, ok := seeded[r]; return !ok }, by, reason); err != nil {
 		return false, false, err
 	}
 	if err := retireApprovals(ctx, tx, peers[ResApproval], by); err != nil {
@@ -123,14 +125,14 @@ func (j *Judge) putSeed(ctx context.Context, tx model.Tx, peers map[string]model
 	return nil
 }
 
-// resourcesOf is the resources the seed documents rule: those of the app's own tables ([z0.WithSeed]) win over core's default for the same
+// resourcesOf is the seed tables by the resource they rule: those of the app's own tables ([z0.WithSeed]) win over core's default for the same
 // resource. A document that does not parse names none; the start says so.
-func resourcesOf(docs ...[]byte) map[string]bool {
-	out := map[string]bool{}
+func resourcesOf(docs ...[]byte) map[string]seedTable {
+	out := map[string]seedTable{}
 	for _, doc := range docs {
 		tables, _ := parseSeed(doc)
 		for _, t := range tables {
-			out[t.Resource] = true
+			out[t.Resource] = t
 		}
 	}
 	return out

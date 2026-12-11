@@ -116,6 +116,9 @@ type (
 		in       source
 		table    any
 	}
+	// shipped is the app's own tables ([z0.WithSeed]) by resource, under the same key: the rules judge by them, never by a table in force,
+	// in the owner resolve of a declaration (18.2e).
+	shipped map[string]seedTable
 )
 
 // checkVersionTable checks the table of the version rec against the resources of the app, as the table of its decision parent.

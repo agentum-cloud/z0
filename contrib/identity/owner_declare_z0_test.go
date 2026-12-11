@@ -31,12 +31,23 @@ type deployRig struct {
 	*tokRig
 	mails inbox
 	extra []z0.Option
+	user  string // the seed entry of the table of user a later start ships: "" is ownSeed's, noUserSeed ships none
 }
+
+// noUserSeed is deployRig.user for an app that ships no table of user.
+const noUserSeed = "-"
 
 // options is the seed of note's table and extra, with the owners as a comma list ("" leaves the set of ownSeed, ownerID). ownSeed's first
 // option is its WithDecisionTables (seedOf), which the set replaces: the scopes are seedOf's.
 func (d *deployRig) options(owners string) []z0.Option {
 	seed := ownSeed(noteTable)
+	switch d.user {
+	case "":
+	case noUserSeed:
+		seed = seedOf(keyTable, noteTable)
+	default:
+		seed = seedOf(d.user, keyTable, noteTable)
+	}
 	if owners != "" {
 		seed[0] = z0.WithDecisionTables(strings.Split(owners, ","), "notes:read", "notes:write", "identity:keys")
 	}
@@ -224,6 +235,19 @@ func TestARedeployHandsOverToTheNewOwner(t *testing.T) {
 	}
 	if c, _ := manage(t, b, d.codeLogin(t, b, bobMail), "note", notes); c != 200 {
 		t.Errorf("bob's activation: %d", c)
+	}
+}
+
+// Lean D10 (c): an old set after a hand-over, its account deleted: the history is read before the resolve, so no user is made for the address.
+func TestAnOldSetMakesNoUser(t *testing.T) {
+	d, _, ann, _, _ := handOver(t)
+	if _, err := d.pool.Exec(t.Context(), `UPDATE users SET deleted_at = now() WHERE id::text = $1`, ann); err != nil {
+		t.Fatal(err)
+	}
+	before := written(t, d.pool)
+	d.restart(t, annMail)
+	if now := written(t, d.pool); now != before {
+		t.Errorf("an old set wrote: %s, was %s", now, before)
 	}
 }
 
@@ -428,6 +452,79 @@ func TestAnActivationThatDropsAHandlersNeedIsRefused(t *testing.T) {
 		t.Fatalf("carol's proof: %d %v", c, out)
 	}
 	d.restart(t, "carol@example.com") // (c) an existing verified user
+}
+
+// deniedWithKey is a deny of a create that carries an email_key: the module's Need check asks a create with no record, so it passes the
+// activation (D-1), and the module's own create of a user is refused by it.
+const deniedWithKey = `{"key":"deny-keyed-create","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"email_key","ne":null}]},"then":{"effect":"deny"}}`
+
+// poisoned is ann declared and verified, her live table of user holding the module's row and deniedWithKey, and the app of bob's deploy.
+func poisoned(t *testing.T) (d *deployRig, b *tokRig, ann, annTok string) {
+	t.Helper()
+	d = newDeploy(t, annMail)
+	annTok = d.codeLogin(t, d.tokRig, annMail)
+	if c, _ := manage(t, d.tokRig, annTok, "user", rowsTable("", moduleWritesUser, ownUserRow, deniedWithKey)); c != 200 {
+		t.Fatalf("ann's activation of the table with the deny: %d, want 200", c)
+	}
+	ann = liveID(t, d.pool, annMail)
+	return d, d.restart(t, bobMail), ann, annTok
+}
+
+// 18.2e, D-1: ann edits the live table of user so that the module's create of an address is denied; the deploy that names bob is judged by the
+// shipped table (the app's WithSeed, which admits the create), so it is not blocked: bob is made, the eight tables name him and not ann, and
+// ann's management write is 403.
+func TestAHandOverIsJudgedByTheShippedTableNotTheLiveOne(t *testing.T) {
+	d, b, ann, annTok := poisoned(t)
+	bob := liveID(t, d.pool, bobMail)
+	if nb, na := tablesNaming(t, d.pool, bob), tablesNaming(t, d.pool, ann); nb != "8" || na != "0" {
+		t.Errorf("after the hand-over %s tables name bob and %s ann, want 8 and 0", nb, na)
+	}
+	if c, _ := manage(t, b, annTok, "note", notes); c != 403 {
+		t.Errorf("ann's management write after the hand-over: %d, want 403", c)
+	}
+}
+
+// 18.2e: the shipped-table key changes no other question: after the hand-over a sign-up (the module's create of a user outside the declaration)
+// is judged by the live table, and ann's deny refuses it.
+func TestTheShippedTableKeyChangesNoOtherQuestion(t *testing.T) {
+	d, b, _, _ := poisoned(t)
+	c, out, _ := b.do(t, "POST", "/auth/signup", "", jsonOf(map[string]string{"email": "carol@example.com", "password": "carol's own password 1"}))
+	if c == 202 {
+		c, out = b.prove(t, s(out, "challenge"), "carol@example.com", "verify", d.mails.next(t).Code, "")
+	}
+	if c != 503 {
+		t.Errorf("a sign-up under ann's deny: %d %v, want 503", c, out)
+	}
+}
+
+// 18.2e, Lean D10 (a) and (b): the live table of user admits the module's create (the first deploy's seed), but the app that now deploys ships
+// a table that denies it, or none: a new address is refused ("forbidden", closed with no fallback to the live table) and nothing is written;
+// an existing user is not asked of the table, so the hand-over to carol starts. (The same start with ann's set again is no declaration.)
+func TestAHandOverIsRefusedWhenTheShippedTableDeniesTheCreate(t *testing.T) {
+	for name, shipped := range map[string]string{
+		"a shipped table that denies": tableOf("user", "", ownUserRow, moduleWritesUser, deniedWithKey),
+		"no shipped table of user":    noUserSeed,
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := newDeploy(t, annMail)
+			d.user = shipped
+			before := written(t, d.pool)
+			if _, err := d.start(t, bobMail); err == nil || !strings.Contains(err.Error(), "forbidden") {
+				t.Errorf("the start with a new address: %v, want forbidden", err)
+			}
+			if now := written(t, d.pool); now != before {
+				t.Errorf("a refused start wrote: %s, was %s", now, before)
+			}
+			ch, code := d.signup(t, d.mails, "carol@example.com", "carol's own password 1")
+			if c, out := d.prove(t, ch, "carol@example.com", "verify", code, ""); c != 200 {
+				t.Fatalf("carol's proof: %d %v", c, out)
+			}
+			d.restart(t, "carol@example.com")
+			if n := tablesNaming(t, d.pool, liveID(t, d.pool, "carol@example.com")); n != "8" {
+				t.Errorf("tables naming carol: %s, want 8", n)
+			}
+		})
+	}
 }
 
 // F4 (D2), F2: an unverified user with one credential set by SQL (its sign-up's password removed), and a disabled verified user, by its
