@@ -73,11 +73,12 @@ func table(resource string, rows ...string) string {
 // allowAll admits every request (a row of no condition but the action's existence).
 const allowAll = `{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}`
 
-// The rows of note: every write is allowed, and a get shows memo on a note titled "open" only (the mask of a write's answer, and of the
-// trail, is the get's: draft §6), so memo is hidden on the other notes.
+// The rows of note: every write is allowed, a get shows every field to whoever the first row admits (the writer here), and another get row
+// (which no request of the tests meets) leaves memo out. The names the trail keeps no value of are the table's (design Q2): memo is hidden in
+// every row of the trail, though the writer sees it.
 const (
-	getOpen   = `{"key":"get-open","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"title","eq":"open"}]},"then":{"effect":"allow","fields":["title","body","status","memo"]}}`
-	getShut   = `{"key":"get-shut","when":{"all":[{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow","fields":["title","body","status"]}}`
+	getAll    = `{"key":"get-all","when":{"field":"$request.action","in":["get","list"]},"then":{"effect":"allow"}}`
+	getClerk  = `{"key":"get-clerk","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"title","eq":"never"}]},"then":{"effect":"allow","fields":["title","body","status"]}}`
 	writeNote = `{"key":"write","when":{"all":[{"field":"$request.action","in":` + writes + `}]},"then":{"effect":"allow"}}`
 )
 
@@ -272,39 +273,34 @@ func TestEveryOperationLeavesOneRow(t *testing.T) {
 	}
 }
 
-// Test 3, and the lead's notes 1 and 3: a field the policy hides on the record has no value in its row, a shown one has it; a write that
-// hides the field of the new image whatever the old one showed (the old image counts too, engine/hidden_names_test.go); a write core did not announce is names
-// only, and one that changes no user field leaves no row.
-func TestHiddenFieldsHoldNoValueAndAnUnannouncedWriteNamesOnly(t *testing.T) {
-	g := newRig(t, seedOf(table("note", getOpen, getShut, writeNote), table("audit", allowAll)))
-	open := g.create("/notes", `{"title":"open","memo":"m-open"}`)
-	shut := g.create("/notes", `{"title":"shut","memo":"m-shut"}`)
-	_ = shut
-	if c, b := g.ask("PATCH", "/notes/"+open, `{"title":"shut","memo":"m-two"}`); c != 200 { // allowed on the live record (open); memo is hidden on the new image
+// Test 3 and H1 (design Q2): a field some allow get row leaves out has no value in any row, whatever the writer sees (alice sees every field,
+// and reads memo back), whatever the row's condition; a shown field has its values; a write core did not announce is names only, and one that
+// changes no user field leaves no row.
+func TestAFieldSomeGetRowLeavesOutHoldsNoValueWhateverTheWriterSees(t *testing.T) {
+	g := newRig(t, seedOf(table("note", getAll, getClerk, writeNote), table("audit", allowAll)))
+	id := g.create("/notes", `{"title":"a","memo":"m-secret"}`)
+	if c, b := g.ask("GET", "/notes/"+id, ``); c != 200 || !strings.Contains(b, "m-secret") {
+		t.Fatalf("the writer does not see memo: %d %s", c, b)
+	}
+	if c, b := g.ask("PATCH", "/notes/"+id, `{"title":"b","memo":"m-two"}`); c != 200 {
 		t.Fatalf("patch: %d %s", c, b)
 	}
-	byTitle := map[string]row{}
-	for _, r := range g.trail("note")[:2] {
-		byTitle[fmt.Sprint(r.Changes["title"])] = r
+	rs := g.trail("note")
+	if len(rs) != 2 || !changed(rs[0].Changes["memo"]) || rs[0].Changes["title"] != "a" || !changed(rs[1].Changes["memo"]) || strings.Contains(fmt.Sprint(rs), "m-") {
+		t.Fatalf("a field a get row leaves out: %+v", rs)
 	}
-	if r := byTitle["open"]; r.Changes["memo"] != "m-open" {
-		t.Errorf("a field shown on the record: %v", r.Changes)
-	}
-	if r := byTitle["shut"]; !changed(r.Changes["memo"]) || r.Changes["title"] != "shut" {
-		t.Errorf("a field hidden on the record: %v", r.Changes)
-	}
-	if p := g.trail("note")[2]; !changed(p.Changes["memo"]) || strings.Contains(fmt.Sprint(p.Changes), "m-") {
-		t.Errorf("a field hidden on the new image leaks the old value: %v", p.Changes)
+	if title, _ := rs[1].Changes["title"].([]any); len(title) != 2 || title[0] != "a" || title[1] != "b" {
+		t.Errorf("a shown field keeps its values: %v", rs[1].Changes)
 	}
 	// raw SQL: no announcement (and none left over from the write before)
-	if _, err := g.pool.Exec(t.Context(), `UPDATE notes SET body = 'raw' WHERE id = $1`, shut); err != nil {
+	if _, err := g.pool.Exec(t.Context(), `UPDATE notes SET body = 'raw' WHERE id = $1`, id); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := g.pool.Exec(t.Context(), `UPDATE notes SET updated_at = now() WHERE id = $1`, shut); err != nil {
+	if _, err := g.pool.Exec(t.Context(), `UPDATE notes SET updated_at = now() WHERE id = $1`, id); err != nil {
 		t.Fatal(err)
 	}
-	rs := g.trail("note")
-	if len(rs) != 4 || rs[3].Op != "update" || len(rs[3].Changes) != 1 || !changed(rs[3].Changes["body"]) {
+	rs = g.trail("note")
+	if len(rs) != 3 || rs[2].Op != "update" || len(rs[2].Changes) != 1 || !changed(rs[2].Changes["body"]) {
 		t.Errorf("an unannounced write: %d rows, last %+v", len(rs), rs[len(rs)-1])
 	}
 }

@@ -4,6 +4,7 @@
 package engine
 
 import (
+	"context"
 	"maps"
 	"slices"
 
@@ -58,35 +59,19 @@ func mask(tx model.Tx, r model.Resource, recs []model.Record, shown map[string]m
 	return nil
 }
 
-// hiddenNames is the fields of shown whose condition fails on any of recs (the new image and, for an update or a delete, the old one; a nil
-// record is skipped), sorted: the ones mask drops from it, whether the record holds them or not. An audit trigger leaves their values out
-// of the row it writes (Tx.Announce). A mask of no field costs nothing.
-func hiddenNames(tx model.Tx, r model.Resource, shown map[string]model.Cond, recs ...model.Record) ([]string, error) {
-	set := map[string]bool{}
-	for _, rec := range recs {
-		if rec == nil {
-			continue
-		}
-		held := map[string]bool{} // conditions that are the same filters are judged once a record
-		for name, c := range shown {
-			w := shownWhere(r, c)
-			key, err := model.FilterDigest(w)
-			if err != nil {
-				return nil, err
-			}
-			in, done := held[key]
-			if !done {
-				if in, err = model.Matches(tx, w, rec); err != nil {
-					return nil, err
-				}
-				held[key] = in
-			}
-			if !in {
-				set[name] = true
-			}
-		}
+// hiddenOf is the fields some allow get row with a list of fields leaves out, in the table in force that judges r (sorted): the names an audit
+// trigger keeps no value of (Tx.Announce). They are the table's, whatever the writer's own mask shows (a reader of the trail may see less than
+// the writer did), and whatever the rows' conditions; the rule says them when asked (model.WithHidesAsked). A resource with no rule has none.
+func hiddenOf(ctx context.Context, tx model.Tx, r model.Resource) ([]string, error) {
+	if r.Policy == nil {
+		return nil, nil
 	}
-	return slices.Sorted(maps.Keys(set)), nil
+	rd := &reader{tx: tx, peers: r.Peers}
+	d, err := r.Policy(model.WithHidesAsked(ctx), rd, request(ctx, r, model.OpGet))
+	if rd.dbErr != nil {
+		return nil, rd.dbErr
+	}
+	return model.HidesOf(d), err
 }
 
 // maskOf is shown as the filters of each field (Query.Mask), nil for none: what a store weighs a page with.

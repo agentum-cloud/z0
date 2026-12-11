@@ -18,7 +18,10 @@ import (
 // and an update with no user field changed leaves no row. The row's time is the one the write stamped on the record (updated_at, or
 // deleted_at for a delete, which leaves updated_at alone), so it is the instant of the request, shared by the event and the record; a write
 // core did not announce has no stamp and takes the transaction's now().
-const function = `CREATE OR REPLACE FUNCTION z0_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+//
+// The function pins its search_path to pg_catalog, the schema the migration runs in (the one that holds audits) and pg_temp last, so a
+// temporary table of a session named audits cannot take the trail of its writes. The DO block reads that schema when the function is made.
+const function = `DO $z0$ BEGIN EXECUTE format($f$CREATE OR REPLACE FUNCTION z0_audit() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, %I, pg_temp AS $$
 DECLARE
   w jsonb := NULLIF(current_setting('z0.write', true), '')::jsonb;
   o jsonb := CASE WHEN TG_OP = 'UPDATE' THEN to_jsonb(OLD) END;
@@ -43,7 +46,8 @@ BEGIN
     CASE WHEN known THEN NULLIF(w->>'action', '') END, NULLIF(current_setting('z0.handler', true), ''),
     NULLIF(current_setting('z0.request_id', true), ''), ch);
   RETURN NULL;
-END $$;
+END $$
+$f$, current_schema()); END $z0$;
 `
 
 // SQL is the migration file of the trail: the function, and for each stored resource of rs the trigger that calls it after every insert

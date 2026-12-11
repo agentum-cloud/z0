@@ -7,7 +7,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"strings"
 	"testing"
 	"time"
 
@@ -144,23 +143,91 @@ func TestARowIsTimedByTheStampOfItsWrite(t *testing.T) {
 	}
 }
 
-// Note 3 of the lead: a field the policy hides on the OLD record only (here a note titled shut, whose memo no get shows) stays hidden in the
-// row of the write that makes it shown (the new image is titled open): the old value is not stored either.
-func TestAFieldHiddenOnTheOldRecordOnlyStaysHiddenInTheRow(t *testing.T) {
-	g := newRig(t, seedOf(table("note", getOpen, getShut, writeNote), table("audit", allowAll)))
-	id := g.create("/notes", `{"title":"shut","memo":"m-old"}`)
-	if c, b := g.ask("PATCH", "/notes/"+id, `{"title":"open","memo":"m-new"}`); c != 200 {
-		t.Fatalf("patch: %d %s", c, b)
+// M1: the announcement is for the one write. A raw statement of Tx.SQL after an engine write of the same Do is unannounced: names only, its
+// op from deleted_at, never the create the setting still named.
+func TestARawWriteAfterAnEngineWriteInOneDoIsUnannounced(t *testing.T) {
+	g := newRig(t, seedOf(table("note", allowAll), table("audit", allowAll)))
+	err := z0.Do(g.app.Context(t.Context()), z0.As(ann), func(tx z0.Tx) error {
+		rec, err := tx.Create("note", map[string]any{"title": "a"})
+		if err != nil {
+			return err
+		}
+		_, err = tx.SQL().Exec(tx.Context(), `UPDATE notes SET body = 'RAW-VALUE-777' WHERE id = $1`, rec["id"])
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
-	rs := g.trail("note")
-	if len(rs) != 2 {
-		t.Fatalf("the trail: %v", rs)
+	var creates, updates int
+	for _, r := range g.trail("note") {
+		switch r.Op {
+		case "create":
+			creates++
+			if r.Changes["title"] != "a" || r.Changes["body"] != nil {
+				t.Errorf("the create row: %v", r.Changes)
+			}
+		case "update":
+			updates++
+			if len(r.Changes) != 1 || !changed(r.Changes["body"]) {
+				t.Errorf("the raw update's row is not names only: %v", r.Changes)
+			}
+		}
 	}
-	p := rs[1]
-	if !changed(p.Changes["memo"]) || strings.Contains(fmt.Sprint(p.Changes), "m-") {
-		t.Errorf("a field hidden on the old record only: %v", p.Changes)
+	if creates != 1 || updates != 1 {
+		t.Errorf("%d create rows and %d update rows, want one of each: %v", creates, updates, g.trail("note"))
 	}
-	if title, _ := p.Changes["title"].([]any); len(title) != 2 || title[0] != "shut" || title[1] != "open" {
-		t.Errorf("a shown field keeps its values: %v", p.Changes)
+}
+
+// L1: the function pins its search_path, so a temporary table named audits, made by a session, does not take the trail of its writes.
+func TestATempTableNamedAuditsDoesNotTakeTheTrail(t *testing.T) {
+	g := newRig(t, seedOf(table("note", allowAll), table("audit", allowAll)))
+	c, err := g.pool.Acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Release()
+	for _, q := range []string{
+		`CREATE TEMP TABLE audits (LIKE audits)`,
+		`INSERT INTO notes (id, version, created_at, updated_at, title, status) VALUES (gen_random_uuid(), 1, now(), now(), 'tmp', 'new')`,
+	} {
+		if _, err := c.Exec(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var temp int
+	if err := c.QueryRow(t.Context(), `SELECT count(*) FROM pg_temp.audits`).Scan(&temp); err != nil || temp != 0 {
+		t.Errorf("the temporary table took %d rows (%v)", temp, err)
+	}
+	_, _ = c.Exec(t.Context(), `DROP TABLE pg_temp.audits`)
+	if rs := g.trail("note"); len(rs) != 1 {
+		t.Errorf("the trail: %+v", rs)
+	}
+}
+
+// L2: a write of ANOTHER record of the same resource, made in the very statement of an announced write (a trigger of the app's own), is
+// unannounced: the announcement names one record, and the audit trigger compares the id.
+func TestAnotherRecordOfTheResourceWrittenInTheStatementIsUnannounced(t *testing.T) {
+	g := newRig(t, seedOf(table("note", allowAll), table("audit", allowAll)))
+	g.create("/notes", `{"title":"victim","body":"before"}`)
+	for _, q := range []string{
+		`CREATE FUNCTION touch() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN UPDATE notes SET body = 'TRIGGERED-555' WHERE title = 'victim'; RETURN NULL; END $$`,
+		`CREATE TRIGGER touch AFTER INSERT ON notes FOR EACH ROW WHEN (NEW.title = 'culprit') EXECUTE FUNCTION touch()`,
+	} {
+		if _, err := g.pool.Exec(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	g.create("/notes", `{"title":"culprit"}`)
+	var seen bool
+	for _, r := range g.trail("note") {
+		if r.Op == "update" {
+			seen = true
+			if len(r.Changes) != 1 || !changed(r.Changes["body"]) {
+				t.Errorf("the other record's row is not names only: %+v", r)
+			}
+		}
+	}
+	if !seen {
+		t.Errorf("the other record's write left no row: %v", g.trail("note"))
 	}
 }

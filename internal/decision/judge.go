@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"sync"
 
@@ -134,7 +135,7 @@ type compiledTable struct {
 // Rules is the rule of resource: the table in force judges; with none the resource is closed, always.
 func (j *Judge) Rules(resource string) model.Rule {
 	rule := func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
-		if model.IsStep(req) { // judged as the move it is a step of, which the table in force before it allowed
+		if model.IsStep(req) && !model.HidesAsked(ctx) { // judged as the move it is a step of, which the table in force before it allowed
 			return model.Allow(), nil
 		}
 		var (
@@ -154,6 +155,9 @@ func (j *Judge) Rules(resource string) model.Rule {
 			return model.Deny(), err
 		case p == nil || p.Closed != "": // no table in force: closed
 			return model.Undecided(model.Deny()), nil
+		case model.HidesAsked(ctx): // the names an audit row keeps no value of: the table's, not this request's
+			names, err := p.hides()
+			return model.WithHides(model.Deny(), names), err
 		}
 		var name nameFn // a question (z0.Allowed, the gate's own asks) and a probe name nothing: the depth of the naming is one
 		if j.core != nil && !model.IsQuestion(ctx) && !model.IsProbe(ctx) {
@@ -484,6 +488,27 @@ func (p *Plan) maskOf(get bool, as, ds []match) map[string]model.Cond {
 		out[name] = c
 	}
 	return out
+}
+
+// hides are the fields some allow row of a get with a list of fields leaves out, sorted, whatever the row's other conditions (the rows of
+// [Plan.Worst] for a get: the action alone known): the union over the table, no actor's own mask.
+func (p *Plan) hides() ([]string, error) {
+	as, _, err := p.worstRows(string(model.OpGet))
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, m := range as {
+		if !m.row.then.HasFields {
+			continue
+		}
+		for _, name := range p.maskNames() {
+			if !slices.Contains(m.row.then.Fields, name) {
+				out[name] = true
+			}
+		}
+	}
+	return slices.Sorted(maps.Keys(out)), nil
 }
 
 // maskNames are the fields a mask may hide: the stamps created_by and updated_by, and the declared fields.

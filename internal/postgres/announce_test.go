@@ -5,6 +5,7 @@ package postgres_test
 
 import (
 	"context"
+	"slices"
 	"sync/atomic"
 	"testing"
 
@@ -34,26 +35,28 @@ func noteApp(t *testing.T) (*pgxpool.Pool, []model.Resource) {
 	return newDB(t, rs), rs
 }
 
-// Announce rides the next write in the same batch, for that write only: the next write with none of its own clears the setting (one batch),
-// and those after it send nothing; a new announcement is sent again. The setting is what the trigger reads, and it ends with the
-// transaction. In a read it does nothing.
+// Announce rides the next write in the same batch, for that write only: the setting is cleared in the same batch, after the statement, so a
+// write with none of its own (and a raw statement after it) finds none, and a new announcement is sent again. A row trigger records what it
+// finds at the end of each statement. The setting ends with the transaction. In a read Announce does nothing.
 func TestAnnounceRidesTheNextWriteInOneBatch(t *testing.T) {
 	direct, rs := noteApp(t)
+	for _, q := range []string{
+		`CREATE TABLE seen (n serial PRIMARY KEY, v text)`,
+		`CREATE FUNCTION see() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+			INSERT INTO seen (v) VALUES (coalesce(current_setting('z0.write', true), '')); RETURN NULL; END $$`,
+		`CREATE TRIGGER see AFTER INSERT OR UPDATE ON notes FOR EACH ROW EXECUTE FUNCTION see()`,
+	} {
+		if _, err := direct.Exec(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
 	var seen batches
 	s, err := postgres.New(t.Context(), poolOf(t, direct, "", func(c *pgxpool.Config) { c.ConnConfig.Tracer = &seen }), rs)
 	if err != nil {
 		t.Fatal(err)
 	}
 	const readWrite = `SELECT current_setting('z0.write', true)`
-	read := func(raw pgx.Tx) string {
-		t.Helper()
-		var v string
-		if err := raw.QueryRow(t.Context(), readWrite).Scan(&v); err != nil {
-			t.Fatal(err)
-		}
-		return v
-	}
-	var got [3]string
+	var held string // what the transaction holds after the announced write
 	var counts [5]int32
 	var id2, id3 string
 	err = s.DoRaw(t.Context(), postgres.RunOptions{}, func(raw pgx.Tx, tx model.Tx) error {
@@ -61,7 +64,7 @@ func TestAnnounceRidesTheNextWriteInOneBatch(t *testing.T) {
 		n2 := model.NewRecord(model.Record{"title": "b"}, model.Stamp{})
 		n3 := model.NewRecord(model.Record{"title": "c"}, model.Stamp{})
 		id2, id3 = n2["id"].(string), n3["id"].(string)
-		if err := tx.Insert("note", n1); err != nil { // no announcement, none sent before: no batch
+		if err := tx.Insert("note", n1); err != nil { // no announcement: no batch
 			return err
 		}
 		counts[0] = seen.n.Load()
@@ -69,12 +72,15 @@ func TestAnnounceRidesTheNextWriteInOneBatch(t *testing.T) {
 		if err := tx.Insert("note", n2); err != nil {
 			return err
 		}
-		got[0], counts[1] = read(raw), seen.n.Load()
+		counts[1] = seen.n.Load()
+		if err := raw.QueryRow(t.Context(), readWrite).Scan(&held); err != nil {
+			return err
+		}
 		if err := tx.Insert("note", n3); err != nil { // no announcement of its own: the first one is gone, not carried
 			return err
 		}
-		got[1], counts[2] = read(raw), seen.n.Load()
-		if err := tx.Insert("note", model.NewRecord(model.Record{"title": "x"}, model.Stamp{})); err != nil { // nothing to clear any more
+		counts[2] = seen.n.Load()
+		if err := tx.Insert("note", model.NewRecord(model.Record{"title": "x"}, model.Stamp{})); err != nil {
 			return err
 		}
 		counts[3] = seen.n.Load()
@@ -83,20 +89,36 @@ func TestAnnounceRidesTheNextWriteInOneBatch(t *testing.T) {
 		if err := tx.Update("note", n3); err != nil {
 			return err
 		}
-		got[2], counts[4] = read(raw), seen.n.Load()
-		return nil
+		counts[4] = seen.n.Load()
+		_, err := raw.Exec(t.Context(), `UPDATE notes SET title = 'raw' WHERE id = $1`, id3) // a raw statement after the announced write
+		return err
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := [3]string{`{"resource":"note","id":"` + id2 + `","op":"create","action":"","hidden":["title"]}`, "",
-		`{"resource":"note","id":"` + id3 + `","op":"patch","action":"rename","hidden":[]}`}
-	if counts != [5]int32{0, 1, 2, 2, 3} || got != want {
-		t.Errorf("batches after each write %v, settings %q", counts, got)
+	var got []string
+	rows, err := direct.Query(t.Context(), `SELECT v FROM seen ORDER BY n`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var v string
+		if err := rows.Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, v)
+	}
+	rows.Close()
+	want := []string{"", `{"resource":"note","id":"` + id2 + `","op":"create","action":"","hidden":["title"]}`, "", "",
+		`{"resource":"note","id":"` + id3 + `","op":"patch","action":"rename","hidden":[]}`, ""}
+	if counts != [5]int32{0, 1, 1, 1, 2} || held != "" || !slices.Equal(got, want) {
+		t.Errorf("batches after each write %v, held %q, what each write's trigger found %q", counts, held, got)
 	}
 	// it ends with the transaction
 	var after string
-	if err := s.DoRaw(t.Context(), postgres.RunOptions{}, func(raw pgx.Tx, _ model.Tx) error { after = read(raw); return nil }); err != nil || after != "" {
+	if err := s.DoRaw(t.Context(), postgres.RunOptions{}, func(raw pgx.Tx, _ model.Tx) error {
+		return raw.QueryRow(t.Context(), readWrite).Scan(&after)
+	}); err != nil || after != "" {
 		t.Errorf("the next transaction reads %q, %v", after, err)
 	}
 	// a read sends nothing and writes nothing

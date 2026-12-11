@@ -164,7 +164,7 @@ type pgTx struct {
 	q     db
 	write bool
 
-	pending, sent string // the announcement (JSON) of the next write, and the one the database holds (Announce, announced)
+	pending string // the announcement (JSON) of the next write, "" for none (Announce, announced)
 }
 
 // Do runs fn in a SERIALIZABLE transaction, again from the start when PostgreSQL

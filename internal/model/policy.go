@@ -184,6 +184,7 @@ type Decision struct {
 	mask   map[string]Cond // by field: the records the field is shown on; a field not in it is shown wherever the scope is
 	none   bool            // a denial because no row decided (or no table is in force), not because a row refused
 	writes *Writes         // the fields a patch may change, when the rule was asked for them
+	hides  []string        // the fields some allow get row of the table leaves out, when the rule was asked for them (WithHidesAsked)
 }
 
 // Undecided is the denial d marked as no row decided: the refusal it makes matches [ErrUndetermined] as well as [ErrForbidden]. The
@@ -281,6 +282,30 @@ func WithWrites(d Decision, w *Writes) Decision {
 
 // WritesOf is what d says of the fields a patch may change, nil when the rule did not say (it was not asked, or is no judge).
 func WritesOf(d Decision) *Writes { return d.writes }
+
+// WithHides is d with the names a rule says some allow get row of its table leaves out (see [WithHidesAsked]).
+func WithHides(d Decision, names []string) Decision {
+	d.hides = names
+	return d
+}
+
+// HidesOf is what d says of the fields some allow get row leaves out, nil when the rule did not say (it was not asked, or is no judge).
+func HidesOf(d Decision) []string { return d.hides }
+
+type hidesKey struct{}
+
+// WithHidesAsked is ctx asking the rule for the fields that some allow get row of the table in force leaves out, whatever the request's actor
+// and its other conditions: the decision is a denial that carries them ([HidesOf]) and judges nothing. The names an audit row keeps no value of
+// (Tx.Announce) are asked this way, in the transaction of the write, so they are no longer the writer's own mask.
+func WithHidesAsked(ctx context.Context) context.Context {
+	return context.WithValue(ctx, hidesKey{}, true)
+}
+
+// HidesAsked says ctx asks the rule for the fields some allow get row leaves out.
+func HidesAsked(ctx context.Context) bool {
+	v, _ := ctx.Value(hidesKey{}).(bool)
+	return v
+}
 
 type writesKey struct{}
 

@@ -28,8 +28,8 @@ The outbox event carries the same `Kind` and `Via` ([outbox.md](outbox.md)).
 A row never holds a value it should not. In `changes` a field is `{"changed":true}` (that it changed, not what to) when it is
 
 - a `Secret` or a `Digest` field (the list comes from the schema, so a raw write hides it too);
-- hidden on the record by the policy: a field the allow rows of a get leave out of `fields` for that record, in the table in force at the write. The old record counts as well as the new one, so a write that makes a hidden field shown, or a shown one hidden, stores neither value. Values stored before a later mask stay as they were;
-- any field of a write core did not announce (raw SQL on a resource's table, a Part parent's bump): its masks are unknown. A write of that kind that changes no user field leaves no row.
+- hidden by the policy: a field that some allow row of a get leaves out of its `fields`, in the table in force at the write, whatever that row's condition and whatever the writer sees. A reader of `/audits` may see less of the record than its writer did, and the row cannot mask inside `changes`, so the names are the table's: the union over its rows, the old record's and the new one's alike. Values stored before a later table stay as they were;
+- any field of a write core did not announce (raw SQL on a resource's table, a Part parent's bump, a write another trigger makes in the statement of an announced write): its masks are unknown. A write of that kind that changes no user field leaves no row. An announcement is for the one statement of its write: z0 clears it in the same batch, so a raw statement after an engine write in one `z0.Do` is not taken for it.
 
 ## Who may read it
 
@@ -45,6 +45,7 @@ opens the reads (put a condition on the actor or a scope in it as you would for 
 
 - A write that skips core's commit is not announced: a decision table put in force, the redaction stamp and the purge. The trigger sees an update of the table and writes a row of names only; a row removed from the table leaves none (there is no `DELETE` trigger). A decision table's own history is its versions.
 - A column a trigger of yours adds is not in `changes`: the fields are the resource's declared ones. A resource switched off with `off`, an Unstored resource and `audit` have no trigger.
+- The function pins its `search_path` (`pg_catalog`, the schema the migration ran in, `pg_temp` last), so a temporary table named `audits` takes nothing.
 - It is not a security boundary: any session that may write the table may write a row. The trail is made to say who did a thing; it is held by the grants of the database role as much as by the policy.
 
 ## Cost

@@ -80,19 +80,19 @@ func (tx *pgTx) Announce(resource, id string, op model.Op, action string, hidden
 	tx.pending = string(b)
 }
 
-// writer is the db of a write: tx.q, or, when the announcement changed, a db whose Query sends it ahead of the statement. An announcement
-// is for ONE write: once sent, pending is empty, so the next write with none of its own sends the empty setting, and the trigger finds no
-// announcement for it (a Part parent's bump after its child's write must not carry the child's).
+// writer is the db of a write: tx.q, or, when an announcement waits, a db whose Query sends it ahead of the statement and clears it after. An
+// announcement is for ONE write: the database holds it for that statement alone, so a write with none of its own (a Part parent's bump, a
+// raw statement of Tx.SQL) finds none, and the trigger takes it as unannounced.
 func (tx *pgTx) writer() db {
-	if tx.pending == tx.sent {
+	if tx.pending == "" {
 		return tx.q
 	}
 	return announced{tx.q, tx}
 }
 
-// announced is the db of a write that has a new announcement: Query sends set_config('z0.write', ..., true) and the statement as ONE batch
-// (one round trip), and reads the statement's rows. The setting is local to the transaction, so it ends with it, behind a pooler too.
-// ponytail: a rolled-back savepoint would undo the setting while sent still says it holds; no code of z0 writes under a savepoint.
+// announced is the db of a write that has an announcement: Query sends set_config('z0.write', ..., true), the statement and a set_config
+// that empties the setting as ONE batch (one round trip), and reads the statement's rows. The row triggers run at the end of the
+// statement, before the emptying. The setting is local to the transaction, so it ends with it, behind a pooler too.
 type announced struct {
 	db
 	tx *pgTx
@@ -102,12 +102,13 @@ func (a announced) Query(ctx context.Context, sql string, args ...any) (pgx.Rows
 	b := &pgx.Batch{}
 	b.Queue("SELECT set_config('z0.write', $1, true)", a.tx.pending)
 	b.Queue(sql, args...)
+	b.Queue("SELECT set_config('z0.write', '', true)")
+	a.tx.pending = ""
 	br := a.SendBatch(ctx, b)
 	if _, err := br.Exec(); err != nil {
 		_ = br.Close()
 		return nil, err
 	}
-	a.tx.sent, a.tx.pending = a.tx.pending, ""
 	rows, err := br.Query()
 	if err != nil {
 		_ = br.Close()
