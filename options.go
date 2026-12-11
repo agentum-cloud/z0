@@ -193,7 +193,7 @@ func WithHandler(h Handler) (Handler, Option) { return registerHandler(h, false)
 // registerHandler is WithHandler; ours says that core itself registers it (newConfig, the flow engine's z0_flow), so it may take a z0_ name.
 func registerHandler(h Handler, ours bool) (Handler, Option) {
 	m := &handlerMark{Handler: h, ours: ours}
-	m.Needs, m.Only = slices.Clone(h.Needs), slices.Clone(h.Only) // the mark's own: a later write to the returned handle's lists changes nothing
+	m.Needs, m.Only, m.Confirms = slices.Clone(h.Needs), slices.Clone(h.Only), slices.Clone(h.Confirms) // the mark's own: a later write to the returned handle's lists changes nothing
 	h.mark = m
 	return h, func(c *config) {
 		c.marks = append(c.marks, m)

@@ -99,7 +99,7 @@ type Handler struct {
 	// Every action and every read-only operation is a patch to the engine, so that claim takes each action and each read-only operation of
 	// the resource too, and it may not be claimed by one handler while another claims one of them. Two writes of the engine's own pass by
 	// no claim, since no request makes them: the purge of the pending records of a Digest resource that were never activated, and
-	// StampRedacted. List the entry in Needs as well, for the start check of its row.
+	// StampRedacted. List the entry in Needs as well, for the start check of its row, unless it is in Confirms.
 	//
 	// Only guards the effect of an Only action, not only its name. For a request without this handler's mark, the action's Enum field acts
 	// as Strict (a create starts at the Default; a change goes only by an edge, which is the action and is refused; a value no longer in the
@@ -113,6 +113,15 @@ type Handler struct {
 	// on the field of an Only one), or the same Input field; and an Only action whose To is its field's Default, unless {Resource, OpCreate}
 	// is Only with the same handler.
 	Only []Need
+	// Confirms are the actions of Only that confirm a fact this handler checked itself (a code it sent, a one-time password it verified)
+	// (Experimental). Each entry names an action of the resource, never a write operation, and is in Only too. The handler's own write of
+	// such an action ([AsHandler], or its write-back) needs no row: the permission tables are not asked, and no row, allow or deny, decides it.
+	// It is admitted only for the handler's own mark with nobody behind it (no actor, no agent, the kind unknown, no visitor), as an outer
+	// write that is a PATCH of the action (an action route, or a Move), and with no effect of another handler's action: a write made by
+	// [AsHandlerFor] with a person, a PUT, a Hook's write, or one that also makes another owned action's effect goes to the rows. The
+	// checks of the write (the key check, the 404, the version, the effect check, the check of the token) still run. An action of
+	// Only that is not in Confirms (an admin's disable, an invite) is judged by the rows, so list it in Needs for the start check of its row.
+	Confirms []Need
 
 	mark *handlerMark // the registration, set in the Handler [WithHandler] returns: what AsHandler accepts
 }
@@ -159,6 +168,14 @@ func (c config) handlerFault(rs []model.Resource) error {
 	for _, h := range c.marks {
 		for _, n := range h.Only {
 			write(h.Name, "Only", n)
+		}
+		for _, n := range h.Confirms { // an action (Only's entry is checked above to name one), never a write operation, and an entry of this handler's own Only
+			switch {
+			case isWrite(n.Op):
+				errs = append(errs, fmt.Errorf("WithHandler %q: the Confirms of %q names the write operation %q: name an action", h.Name, n.Resource, n.Op))
+			case !slices.Contains(h.Only, n):
+				errs = append(errs, fmt.Errorf("WithHandler %q: the Confirms %q of %q is not in its Only: a handler confirms only an action it owns", h.Name, n.Op, n.Resource))
+			}
 		}
 	}
 	claims := c.onlyClaims(rs)
