@@ -82,8 +82,8 @@ func TestShippedDirectRowsKeepPolarity(t *testing.T) {
 		}
 		rows(doc)
 	}
-	if sites != 25 { // every row that read the direct row: 3 + 4 + 2 + 6 + 1 + 2 + 2 + 1 + 2 + 2
-		t.Errorf("the shipped direct rows are %d, want 25", sites)
+	if sites != 27 { // every row that read the direct row: 3 + 5 + 2 + 7 + 1 + 2 + 2 + 1 + 2 + 2 (the two rows `admin-offboards` of 18.2d-3 are the 5th and the 7th)
+		t.Errorf("the shipped direct rows are %d, want 27", sites)
 	}
 }
 
