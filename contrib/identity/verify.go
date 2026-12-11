@@ -20,6 +20,7 @@ import (
 // lives (the family has a row that is neither revoked nor expired).
 func judgeable(attempts string) string {
 	return `o.id_digest = $1 AND o.email = $2 AND o.purpose = $3 AND o.used_at IS NULL AND o.expires_at > now() AND o.attempts < ` + attempts + `
+  AND o.created_at > ` + cutS(`coalesce(o.user_id, (SELECT t.actor FROM identity.token t WHERE t.family = o.family LIMIT 1))`) + `
   AND (o.purpose <> 'change' OR EXISTS (SELECT 1 FROM identity.token t WHERE t.family = o.family AND t.revoked_at IS NULL AND t.expires_at > now()))`
 }
 

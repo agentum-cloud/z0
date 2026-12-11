@@ -269,8 +269,9 @@ func (m *Module) peekRequest(ctx context.Context, id string) (a areq, found bool
 
 // grantStale is the condition on oauth_grants that a grant was last written (created or widened: updated_at) at or before the user's last credential
 // change (credentials_changed_at, which credentialsStamp makes later than every live grant): such a grant is dead for every reader, and a consent
-// makes it fresh again (the widen writes updated_at), asking for its scopes alone ([Module.writeGrant]).
-const grantStale = `EXISTS (SELECT 1 FROM users su WHERE su.id::text = oauth_grants.actor AND su.credentials_changed_at >= oauth_grants.updated_at)`
+// makes it fresh again (the widen writes updated_at), asking for its scopes alone ([Module.writeGrant]). The cut is cutK: the later of the last credential
+// change and the last factor reset. A grant of a disabled user is dead too, so a disable refuses every grant while it lasts and an enable gives it back.
+var grantStale = `(oauth_grants.updated_at <= ` + cutK("oauth_grants.actor::uuid") + ` OR EXISTS (SELECT 1 FROM users su WHERE su.id::text = oauth_grants.actor AND su.disabled_at IS NOT NULL))`
 
 // covers says the live grant of the user for the client and the resource of the request (a grant is for one resource: a scope consented
 // for another never counts) holds every scope of the request.
@@ -504,10 +505,10 @@ func (m *Module) issueCode(ctx context.Context, id string, bs bsession) (loc str
 		}
 		// canActSQL is a belt: browserLive above already refuses a disabled user in this transaction, so no test reaches the fragment alone
 		e = wrote(tx.Exec(ctx, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind, client_id, grant_id,
-				redirect_uri, code_challenge, nonce)
-			SELECT $1, gen_random_uuid(), 'code', $2, $3, $4, $5, $6, $7, now() + $8::float8 * interval '1 second', $9, $10, $11::uuid, $12, NULLIF($13, ''), NULLIF($14, '')
+				redirect_uri, code_challenge, nonce, created_at)
+			SELECT $1, gen_random_uuid(), 'code', $2, $3, $4, $5, $6, $7, now() + $8::float8 * interval '1 second', $9, $10, $11::uuid, $12, NULLIF($13, ''), NULLIF($14, ''), $15
 			WHERE `+canActSQL("$3"),
-			digest, fam, bs.actor, scopes, aud, bs.authTime, bs.amr, m.prov.code.Get(ctx).Seconds(), string(kind), c.id, gid, a.redirect, a.challenge, a.nonce))
+			digest, fam, bs.actor, scopes, aud, bs.authTime, bs.amr, m.prov.code.Get(ctx).Seconds(), string(kind), c.id, gid, a.redirect, a.challenge, a.nonce, z0.At(ctx)))
 		if errors.Is(e, errCannotAct) {
 			return errRequestGone // the user is disabled or gone: the consumption rolls back, nothing is issued
 		}

@@ -76,7 +76,7 @@ func (m *Module) clientGrant(w http.ResponseWriter, r *http.Request, c client, f
 		}
 		ttl := m.accessTTL(ctx)
 		token, digest := newToken(prefixAccess)
-		if e = wrote(tx.Exec(ctx, insAccess, digest, family, cur.actor, scopes, []string{aud}, nil, []string{}, ttl.Seconds(), string(kind), "", cur.id, "")); errors.Is(e, errCannotAct) {
+		if e = wrote(tx.Exec(ctx, insAccess, digest, family, cur.actor, scopes, []string{aud}, nil, []string{}, ttl.Seconds(), string(kind), "", cur.id, "", z0.At(ctx))); errors.Is(e, errCannotAct) {
 			refused = "unauthorized_client" // the actor was disabled since the read above
 			return nil
 		}

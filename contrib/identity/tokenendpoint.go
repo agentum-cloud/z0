@@ -221,10 +221,11 @@ func (m *Module) refreshGrant(w http.ResponseWriter, r *http.Request, c *client,
 
 // redeemSQL redeems a code by ONE statement, the binding in its WHERE: the code is live, unused, not revoked (a reset voids it), of the client
 // that authenticated, for the redirect address sent and for the challenge of S256(verifier). A request that does not match changes no row.
-const redeemSQL = `UPDATE identity.token t SET used_at = now()
+var redeemSQL = `UPDATE identity.token t SET used_at = now()
 	WHERE t.digest = $1 AND t.kind = 'code' AND t.used_at IS NULL AND t.revoked_at IS NULL AND t.expires_at > now()
 	  AND t.client_id = $2 AND t.redirect_uri = $3 AND t.code_challenge IS NOT DISTINCT FROM NULLIF($4::text, '')
 	  AND EXISTS (SELECT 1 FROM users u WHERE u.id = t.actor AND u.disabled_at IS NULL AND u.deleted_at IS NULL)
+	  AND t.created_at > ` + cutS("t.actor") + `
 	RETURNING t.family::text, t.actor::text, t.scopes, t.audience, t.auth_time, t.amr, t.principal_kind, coalesce(t.grant_id::text, ''), coalesce(t.nonce, ''), now()`
 
 // usedCodeSQL finds the family of a code that was used and is presented again with a valid binding.

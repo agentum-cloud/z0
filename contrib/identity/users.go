@@ -36,31 +36,57 @@ func (User) Fields() []z0.Field {
 		z0.String("external_id").MaxLen(255).Unique().Optional().HookSet().Comment("The id of this user in another system: set by the application's own SQL, read-only to the API."),
 		z0.Time("mfa_confirmed_at").Optional().Immutable().Comment("Set when a second factor is confirmed, empty when it is removed or reset: the module's, read-only. A row of session reads it with count(user ...)."),
 		z0.Time("credentials_changed_at").Optional().Immutable().Comment("The instant of the last change that ends the user's keys (a password reset, the proof of an address that had a password): the module's, read-only. A key made before it does not authenticate."),
+		z0.Time("sessions_valid_after").Optional().Immutable().Comment("The instant of the last disable or end_sessions of the user, written at its commit: a login made at or before it (a token, a session, an open code) does not authenticate. Only rises."),
+		z0.Time("factors_reset_at").Optional().Immutable().Comment("The instant of the last factor_reset of the user, written at its commit: a second factor confirmed, and a login, key or consent made, at or before it does not count. Only rises."),
 	}
 }
 
 // Actions are the module's writes of a user: proof (a code proved: the address verified, and the instant of a credential change), change (the
-// address swapped for the one a code proved) and factor (a second factor confirmed or removed); and the four an administrator does through
-// POST {Prefix}/users/{id}/{action}: end_sessions, factor_reset, disable and enable. The module makes these in its own
-// Do for the administrator, so the rows of the application judge the administrator ([userActionsOnly]).
+// address swapped for the one a code proved) and factor (a second factor confirmed or removed); and the four an administrator does through core's
+// route POST /users/{id}/{action}: end_sessions, factor_reset, disable and enable. These four are no Only of the module: the rows of the application
+// judge the administrator (the age and the methods of the login, the kind, the scopes), an app with no row for one has it closed, and the Hook writes
+// the marks at the commit ([marksOf]). The module's handler only collects the garbage after it ([Module.collect]).
 func (User) Actions() []z0.Action {
 	return []z0.Action{
 		z0.Act("proof").Input("email_verified_at", "credentials_changed_at"),
 		z0.Act("change").Input("email", "email_key", "email_verified_at"),
 		z0.Act("factor").Input("mfa_confirmed_at"),
-		z0.Act("end_sessions").Comment("An administrator ended every login of the user: tokens and sessions, not the keys and not the consents."),
-		z0.Act("factor_reset").Input("mfa_confirmed_at", "credentials_changed_at").Comment("An administrator removed the second factor and its recovery codes, a credential change."),
-		z0.Act("disable").Input("disabled_at", "credentials_changed_at").Comment("An administrator disabled the user: every credential ends, the password and the factors stay."),
-		z0.Act("enable").Input("disabled_at").Comment("An administrator enabled the user: nothing that ended comes back."),
+		z0.Act("end_sessions").Input("sessions_valid_after").Comment("An administrator ended every login of the user: tokens, sessions and open codes, not the keys and not the consents."),
+		z0.Act("factor_reset").Input("factors_reset_at").Comment("An administrator removed the second factor and its recovery codes, a credential change: the keys and consents of before end too."),
+		z0.Act("disable").Input("disabled_at", "sessions_valid_after").Comment("An administrator disabled the user: every login ends for good, and the keys and consents are refused while the user is disabled."),
+		z0.Act("enable").Input("disabled_at").Comment("An administrator enabled the user: the keys and consents work again, nothing that ended for good comes back."),
 	}
 }
 
 // userOnly are the writes of a user the module alone makes (z0.Handler.Only): the create and the three actions.
 var userOnly = []z0.Need{{Resource: "user", Op: z0.OpCreate}, {Resource: "user", Op: "proof"}, {Resource: "user", Op: "change"}, {Resource: "user", Op: "factor"}}
 
-// userActionsOnly are the actions of an administrator: the module's alone (z0.Handler.Only) and judged by the rows for the administrator, so
-// they are no Need of the module: an app with no rows for them has them closed.
-var userActionsOnly = []z0.Need{{Resource: "user", Op: "end_sessions"}, {Resource: "user", Op: "factor_reset"}, {Resource: "user", Op: "disable"}, {Resource: "user", Op: "enable"}}
+// cutS is the SQL scalar of the instant at or before which a login row (a token, a browser session, a pending step, an open code) of the user whose
+// uuid is the expression id is dead: the later of the two marks. A row is live only when its instant is strictly above it. No mark is -infinity.
+func cutS(id string) string {
+	return `coalesce((SELECT greatest(cu.sessions_valid_after, cu.factors_reset_at) FROM users cu WHERE cu.id = ` + id + `), '-infinity')`
+}
+
+// cutK is cutS for a key and a grant: the later of the last credential change and the last factor reset. A disable or end_sessions is not in it:
+// a key and a grant are refused while the user is disabled (every use reads disabled_at) and work again after an enable.
+func cutK(id string) string {
+	return `coalesce((SELECT greatest(cu.credentials_changed_at, cu.factors_reset_at) FROM users cu WHERE cu.id = ` + id + `), '-infinity')`
+}
+
+// cutF is cutS for a second factor: its last reset only.
+func cutF(id string) string {
+	return `coalesce((SELECT cu.factors_reset_at FROM users cu WHERE cu.id = ` + id + `), '-infinity')`
+}
+
+// confirmedLive is the condition on identity.mfa that its factor is confirmed after the last reset: a factor at or before factors_reset_at reads as none.
+var confirmedLive = `confirmed_at IS NOT NULL AND confirmed_at > ` + cutF("user_id")
+
+// recoveryLive is the condition on identity.recovery that the confirmed factor of the user $1 is live: the codes of a factor a reset ended are dead with it.
+var recoveryLive = `EXISTS (SELECT 1 FROM identity.mfa WHERE user_id = $1 AND ` + confirmedLive + `)`
+
+// marksOf are the marks each action of an administrator writes at its commit: the Hook sets each to the instant of the request (the trigger
+// identity.mark_floor raises it above every row issued before it), whatever the body says.
+var marksOf = map[string][]string{"disable": {"sessions_valid_after"}, "end_sessions": {"sessions_valid_after"}, "factor_reset": {"factors_reset_at"}}
 
 // asPerson runs fn in one [z0.Do] of the module's handler for the person id (the user the write is for): the module's Only writes pass, and the
 // rows of the application judge the rest as that person's own.
@@ -84,12 +110,8 @@ func instant(tx z0.Tx) string { return z0.At(tx.Context()).UTC().Format(time.RFC
 // the Do's own transaction: a mint or a consent that commits in between makes a cycle of SERIALIZABLE and one of the two aborts and runs again. A module
 // that is no provider has no grants table.
 func (m *Module) credentialsStamp(ctx context.Context, db queryer, userID string) (string, error) {
-	q := `SELECT greatest($2::timestamptz, (SELECT max(created_at) FROM api_keys WHERE actor = $1 AND deleted_at IS NULL)`
-	if m.provider() {
-		q += `, (SELECT max(updated_at) FROM oauth_grants WHERE actor = $1 AND revoked_at IS NULL AND deleted_at IS NULL)`
-	}
 	var at time.Time
-	err := db.QueryRow(ctx, q+`) + interval '1 microsecond'`, userID, z0.At(ctx)).Scan(&at)
+	err := db.QueryRow(ctx, `SELECT greatest($2::timestamptz, identity.issued_max($1::uuid)) + interval '1 microsecond'`, userID, z0.At(ctx)).Scan(&at)
 	return at.UTC().Format(time.RFC3339Nano), err
 }
 
@@ -144,10 +166,25 @@ func (User) Hook() z0.Hook {
 		case z0.OpRestore:
 			return errors.New("a user that was deleted is not restored")
 		case z0.OpCreate:
-			if rec["mfa_confirmed_at"] != nil || rec["credentials_changed_at"] != nil {
-				return errors.New("a user is made with no second factor and no credential change")
+			if rec["mfa_confirmed_at"] != nil || rec["credentials_changed_at"] != nil || rec["sessions_valid_after"] != nil || rec["factors_reset_at"] != nil {
+				return errors.New("a user is made with no second factor, no credential change and no revocation mark")
 			}
 		case z0.OpUpdate, z0.OpPatch:
+			if marks, admin := marksOf[req.Action]; admin || req.Action == "enable" {
+				at := z0.At(ctx).UTC().Format(time.RFC3339Nano) // a body value is overwritten: the instant of the commit is the request's, never the caller's
+				for _, f := range marks {
+					rec[f] = at
+				}
+				switch {
+				case req.Action == "enable":
+					rec["disabled_at"] = nil
+				case req.Action == "disable" && req.Old["disabled_at"] == nil:
+					rec["disabled_at"] = at
+				case req.Action == "disable":
+					rec["disabled_at"] = timeString(req.Old["disabled_at"]) // an earlier disable keeps its instant
+				}
+				return nil
+			}
 			if rec["email"] == req.Old["email"] && rec["email_key"] == req.Old["email_key"] {
 				return nil
 			}
@@ -159,6 +196,14 @@ func (User) Hook() z0.Hook {
 		}
 		return nil
 	}
+}
+
+// timeString is a stored time as the RFC 3339 string a record member takes; any other value is returned as it is.
+func timeString(v any) any {
+	if t, ok := v.(time.Time); ok {
+		return t.UTC().Format(time.RFC3339Nano)
+	}
+	return v
 }
 
 // asString is v when it is a string, else "".

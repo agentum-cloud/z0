@@ -150,7 +150,7 @@ func TestNewNeedsTheNewestMigration(t *testing.T) {
 	pool := identity.NewDB(t, nil)
 	previousRelease(t, pool)
 	_, err := identity.New(context.Background(), pool, identity.Config{Prefix: "/auth", Resource: resource})
-	if err == nil || !strings.Contains(err.Error(), "20261230000000_identity_mfa_failed_at.sql") {
+	if err == nil || !strings.Contains(err.Error(), "20261231000000_identity_user_marks.sql") {
 		t.Fatalf("New: %v", err)
 	}
 	// the second factor's files alone missing, or its validate, or the acr column: refused too
@@ -159,7 +159,7 @@ func TestNewNeedsTheNewestMigration(t *testing.T) {
 		if _, err := pool.Exec(context.Background(), q); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := identity.New(context.Background(), pool, identity.Config{Prefix: "/auth", Resource: resource}); err == nil || !strings.Contains(err.Error(), "identity_mfa_failed_at.sql") {
+		if _, err := identity.New(context.Background(), pool, identity.Config{Prefix: "/auth", Resource: resource}); err == nil || !strings.Contains(err.Error(), "identity_user_marks.sql") {
 			t.Fatalf("New after %s: %v", q, err)
 		}
 	}

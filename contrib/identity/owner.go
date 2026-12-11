@@ -52,7 +52,7 @@ const ownerQuery = `
 SELECT u.id::text, u.disabled_at IS NOT NULL, u.email_verified_at IS NULL,
 	u.external_id IS NOT NULL OR u.mfa_confirmed_at IS NOT NULL
 	OR EXISTS (SELECT 1 FROM identity.password p WHERE p.user_id = u.id)
-	OR EXISTS (SELECT 1 FROM identity.mfa f WHERE f.user_id = u.id AND f.confirmed_at IS NOT NULL)
+	OR EXISTS (SELECT 1 FROM identity.mfa f WHERE f.user_id = u.id AND f.confirmed_at > coalesce(u.factors_reset_at, '-infinity'))
 	OR EXISTS (SELECT 1 FROM identity.token t WHERE t.actor = u.id AND t.revoked_at IS NULL AND t.expires_at > now())
 	OR EXISTS (SELECT 1 FROM api_keys k WHERE k.actor::text = u.id::text AND k.deleted_at IS NULL)
 FROM users u WHERE u.deleted_at IS NULL AND `

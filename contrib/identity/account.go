@@ -57,7 +57,7 @@ func tokenOf(ctx context.Context, tx pgx.Tx, tokenID, actor string) (t tokenRow,
 	err = tx.QueryRow(ctx, `SELECT t.family::text, coalesce(t.auth_time > now() - $2::float8 * interval '1 second', false), t.scopes, t.audience
 		FROM identity.token t JOIN users u ON u.id = t.actor
 		WHERE t.id = $1 AND t.kind = 'access' AND t.client_id IS NULL AND t.actor::text = $3 AND t.revoked_at IS NULL AND t.expires_at > now()
-		  AND u.disabled_at IS NULL AND u.deleted_at IS NULL`, tokenID, reauthWindow.Seconds(), actor).Scan(&t.family, &t.fresh, &t.scopes, &t.audience)
+		  AND u.disabled_at IS NULL AND u.deleted_at IS NULL AND t.created_at > `+cutS("t.actor"), tokenID, reauthWindow.Seconds(), actor).Scan(&t.family, &t.fresh, &t.scopes, &t.audience)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return tokenRow{}, false, nil
 	}
@@ -254,10 +254,10 @@ func (m *Module) changeEmail(w http.ResponseWriter, r *http.Request) {
 			refused = "stale"
 			return nil
 		}
-		return tx.QueryRow(ctx, `INSERT INTO identity.otp (id_digest, code_digest, user_id, email, purpose, family, address, expires_at)
+		return tx.QueryRow(ctx, `INSERT INTO identity.otp (id_digest, code_digest, user_id, email, purpose, family, address, expires_at, created_at)
 			SELECT $1, $2, CASE WHEN NOT EXISTS (SELECT 1 FROM users WHERE email_key = $3 AND deleted_at IS NULL) THEN $4::uuid END, $3, 'change', $6::uuid, $7::text,
-			  now() + $5::float8 * interval '1 second'
-			RETURNING user_id IS NOT NULL`, ch.id, ch.digest, key, c.id, ch.ttl.Seconds(), fam, b.Email).Scan(&sent)
+			  now() + $5::float8 * interval '1 second', $8
+			RETURNING user_id IS NOT NULL`, ch.id, ch.digest, key, c.id, ch.ttl.Seconds(), fam, b.Email, z0.At(ctx)).Scan(&sent)
 	})
 	switch {
 	case err != nil:

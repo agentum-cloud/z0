@@ -156,7 +156,7 @@ func (m *Module) signup(w http.ResponseWriter, r *http.Request) {
 			return e
 		}
 		made = ok
-		return tx.SQL().QueryRow(tx.Context(), signupSQL, id, hash, made, ch.id, ch.digest, key, ch.ttl.Seconds()).Scan(&to)
+		return tx.SQL().QueryRow(tx.Context(), signupSQL, id, hash, made, ch.id, ch.digest, key, ch.ttl.Seconds(), z0.At(tx.Context())).Scan(&to)
 	})
 	if err != nil {
 		if errors.Is(err, z0.ErrForbidden) { // the rows refuse the module's create: it fails the same for every address, and says nothing of who exists

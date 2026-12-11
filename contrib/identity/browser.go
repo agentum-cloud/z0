@@ -46,7 +46,8 @@ func (m *Module) browser(r *http.Request) (bs bsession, ok bool, err error) {
 	err = m.pool.QueryRow(ctx, `SELECT t.actor::text, t.auth_time, t.amr, t.principal_kind, t.used_at IS NULL OR t.used_at < now() - interval '1 minute'
 		FROM identity.token t JOIN users u ON u.id = t.actor
 		WHERE t.digest = $1 AND t.kind = 'browser' AND t.revoked_at IS NULL AND t.expires_at > now()
-		  AND coalesce(t.used_at, t.created_at) > now() - $2::float8 * interval '1 second' AND u.disabled_at IS NULL AND u.deleted_at IS NULL`,
+		  AND coalesce(t.used_at, t.created_at) > now() - $2::float8 * interval '1 second' AND u.disabled_at IS NULL AND u.deleted_at IS NULL
+			  AND t.created_at > `+cutS("t.actor"),
 		bs.digest, m.prov.browserIdle.Get(ctx).Seconds()).Scan(&bs.actor, &bs.authTime, &bs.amr, &kind, &stale)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return bs, false, nil
@@ -87,9 +88,9 @@ func (m *Module) newBrowser(r *http.Request) (write func(ctx context.Context, tx
 				return e
 			}
 		}
-		return wrote(tx.Exec(ctx, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, used_at, principal_kind)
-			SELECT $1, gen_random_uuid(), 'browser', $2, $3, '{}', '{}', now(), $4, now() + $5::float8 * interval '1 second', now(), 'person' WHERE `+canActSQL("$3"),
-			d, fam, actor, amr, abs.Seconds()))
+		return wrote(tx.Exec(ctx, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, used_at, principal_kind, created_at)
+			SELECT $1, gen_random_uuid(), 'browser', $2, $3, '{}', '{}', now(), $4, now() + $5::float8 * interval '1 second', now(), 'person', $6 WHERE `+canActSQL("$3"),
+			d, fam, actor, amr, abs.Seconds(), z0.At(ctx))) // created_at is the instant of the request, the one clock of the marks
 	}
 	set = func(w http.ResponseWriter) {
 		http.SetCookie(w, &http.Cookie{Name: cookieSession, Value: tok, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: int(abs / time.Second)})
@@ -130,7 +131,8 @@ func (m *Module) startBrowser(w http.ResponseWriter, r *http.Request, actor, amr
 func browserLive(ctx context.Context, tx pgx.Tx, digest []byte) (bs bsession, live bool, err error) {
 	var kind string
 	err = tx.QueryRow(ctx, `SELECT t.actor::text, t.auth_time, t.amr, t.principal_kind FROM identity.token t JOIN users u ON u.id = t.actor
-		WHERE t.digest = $1 AND t.kind = 'browser' AND t.revoked_at IS NULL AND t.expires_at > now() AND u.disabled_at IS NULL AND u.deleted_at IS NULL`,
+		WHERE t.digest = $1 AND t.kind = 'browser' AND t.revoked_at IS NULL AND t.expires_at > now() AND u.disabled_at IS NULL AND u.deleted_at IS NULL
+		AND t.created_at > `+cutS("t.actor"),
 		digest).Scan(&bs.actor, &bs.authTime, &bs.amr, &kind)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return bs, false, nil

@@ -25,8 +25,9 @@ var uuidShape = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 // A session is the family of tokens of one login (an API login: access and refresh tokens) or one browser session (kind browser), read from
 // identity.token: nothing is stored about the client (no address, no user agent). One liveness for the list and for DELETE: a family is live
 // while any of its tokens is neither revoked nor expired, and a browser session is also dead after its idle time ($3 seconds).
-const (
-	liveToken = `revoked_at IS NULL AND expires_at > now() AND (kind <> 'browser' OR coalesce(used_at, created_at) > now() - $3::float8 * interval '1 second')` // #nosec G101 -- a SQL condition, not a credential
+var (
+	// a family is live while a row of it is made after the last mark of the user (cutS): a dead session is not listed
+	liveToken = `revoked_at IS NULL AND expires_at > now() AND (kind <> 'browser' OR coalesce(used_at, created_at) > now() - $3::float8 * interval '1 second') AND created_at > ` + cutS("actor") // #nosec G101 -- a SQL condition, not a credential
 	// one row for each family: a step-up inside a family gives its later tokens other methods (amr), which would make a row for each set; the
 	// row says the methods of the newest token
 	sessionsSQL = `SELECT t.family::text, min(created_at), coalesce(max(used_at), min(created_at)), min(auth_time),

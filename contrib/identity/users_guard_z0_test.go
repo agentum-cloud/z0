@@ -50,17 +50,16 @@ var memberPatches = map[string]string{
 	`{"external_id":"x-1"}`:                                           "generated",
 	`{"external_id":null}`:                                            "generated",
 	`{"disabled_at":"2001-01-01T00:00:00Z"}`:                          "immutable",
+	`{"sessions_valid_after":"2001-01-01T00:00:00Z"}`:                 "immutable",
+	`{"factors_reset_at":"2001-01-01T00:00:00Z"}`:                     "immutable",
 }
 
-// actionBodies are the module's actions (the three of a person's own writes and the five of an administrator) as a request of the API would send them.
+// actionBodies are the module's actions (the three of a person's own writes: the administrator's four are judged by the rows, see offboard_z0_test.go) as a
+// request of the API would send them.
 var actionBodies = map[string]string{
-	"proof":        `{"email_verified_at":"2001-01-01T00:00:00Z","credentials_changed_at":"2001-01-01T00:00:00Z"}`,
-	"change":       `{"email":"victim@example.com","email_key":"victim@example.com","email_verified_at":"2001-01-01T00:00:00Z"}`,
-	"factor":       `{"mfa_confirmed_at":null}`,
-	"end_sessions": `{}`,
-	"factor_reset": `{"mfa_confirmed_at":null,"credentials_changed_at":"2001-01-01T00:00:00Z"}`,
-	"disable":      `{"disabled_at":"2001-01-01T00:00:00Z","credentials_changed_at":"2001-01-01T00:00:00Z"}`,
-	"enable":       `{"disabled_at":null}`,
+	"proof":  `{"email_verified_at":"2001-01-01T00:00:00Z","credentials_changed_at":"2001-01-01T00:00:00Z"}`,
+	"change": `{"email":"victim@example.com","email_key":"victim@example.com","email_verified_at":"2001-01-01T00:00:00Z"}`,
+	"factor": `{"mfa_confirmed_at":null}`,
 }
 
 // The Q7 stop test: the action factor clears mfa_confirmed_at with an explicit null (a factor removed or reset), and sets it.

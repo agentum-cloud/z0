@@ -6,106 +6,68 @@ package identity
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"slices"
-	"strings"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/agentum-cloud/z0"
 )
 
-// userActions are the actions of an administrator on a user (POST {Prefix}/users/{id}/{action}).
-var userActions = []string{"end_sessions", "factor_reset", "disable", "enable"}
+// collectedActions are the actions of an administrator the module's handler collects after: enable ends nothing, so it has no garbage.
+var collectedActions = []string{"disable", "end_sessions", "factor_reset"}
 
-// userRoute serves POST {Prefix}/users/{id}/{action}; it reports whether the path is one of them. The caller is the
-// access token of a login (as for the other routes of the module); what the administrator may do is the rows of the table of user, which judge
-// the action as the module's own write for that principal (z0.AsHandlerFor): an app with no row for an action has it closed.
-func (m *Module) userRoute(w http.ResponseWriter, r *http.Request) bool {
-	rest, ok := strings.CutPrefix(r.URL.Path, m.cfg.Prefix+"/users")
-	if !ok {
-		return false
+// matchOffboard is the Match of the module's handler: a write of the resource user that is one of the actions it collects after.
+func matchOffboard(_ context.Context, r z0.Request) []string {
+	if r.Resource == "user" && slices.Contains(collectedActions, r.Action) {
+		return []string{r.Action}
 	}
-	parts := strings.Split(rest, "/") // "", the id, the action
-	if len(parts) != 3 || parts[0] != "" || !slices.Contains(userActions, parts[2]) {
-		return false
-	}
-	id, action := parts[1], parts[2]
-	if r.Method != http.MethodPost {
-		w.Header().Set("Allow", "POST")
-		problem(w, http.StatusMethodNotAllowed, "method_not_allowed", "this path takes POST", 0)
-		return true
-	}
-	p, _, ok := bearer(w, r)
-	if !ok {
-		return true
-	}
-	if !uuidShape.MatchString(id) {
-		problem(w, http.StatusNotFound, "not_found", "no such user", 0)
-		return true
-	}
-	out, err := m.userAction(r.Context(), action, id)
-	switch {
-	case errors.Is(err, z0.ErrForbidden):
-		m.event(r, "user_"+action, "denied", "admin", p.Actor, "user", id)
-		problem(w, http.StatusForbidden, "forbidden", "the rules of this application do not let you do this to a user", 0)
-	case errors.Is(err, z0.ErrNotFound):
-		problem(w, http.StatusNotFound, "not_found", "no such user", 0)
-	case err != nil:
-		busy(w, "the action on the user could not be made", err)
-	default:
-		m.event(r, "user_"+action, "ok", "admin", p.Actor, "user", id)
-		if action == "factor_reset" {
-			m.tell(r, out, PurposeFactorReset)
-		}
-		w.Header().Set("Cache-Control", "no-store")
-		w.WriteHeader(http.StatusNoContent)
-	}
-	return true
+	return nil
 }
 
-// userAction makes the action of the user id in ONE Do of the module for the principal of ctx, the administrator: the Only gate passes for the
-// module, the rows judge the administrator, a refusal undoes everything, and the outbox rows carry the administrator as the actor. For
-// factor_reset it returns the address of a user whose factor was removed (the one to tell; "" when there was none). A disable and a factor reset are credential changes (endCredentialsOf): the keys and grants
-// that outlive the Do (more than keysPerDo) stopped authenticating at its commit and are deleted after it, as the module (endLeftKeys), whose own row
-// judges those deletes, not the administrator's.
-func (m *Module) userAction(ctx context.Context, action, id string) (out string, err error) {
-	p, _ := z0.PrincipalFrom(ctx)
-	err = z0.Do(ctx, z0.AsHandlerFor(m.self, p), func(tx z0.Tx) error {
-		out = ""
-		switch action {
-		case "end_sessions":
-			if e := actUser(tx, id, action, nil); e != nil {
-				return e
-			}
-			return revokeTokensOf(tx.Context(), tx.SQL(), id)
-		case "factor_reset":
-			var address string
-			switch e := tx.SQL().QueryRow(tx.Context(), `SELECT email FROM users WHERE id = $1 AND deleted_at IS NULL`, id).Scan(&address); {
-			case errors.Is(e, pgx.ErrNoRows):
-				return z0.ErrNotFound
-			case e != nil:
-				return e
-			}
-			if _, e := tx.SQL().Exec(tx.Context(), `DELETE FROM identity.recovery WHERE user_id = $1`, id); e != nil {
-				return e
-			}
-			tag, e := tx.SQL().Exec(tx.Context(), `DELETE FROM identity.mfa WHERE user_id = $1`, id)
-			if e != nil {
-				return e
-			}
-			if tag.RowsAffected() > 0 {
-				out = address
-			}
-			return m.endCredentialsOf(tx, id, action, map[string]any{"mfa_confirmed_at": nil})
-		case "disable":
-			return m.endCredentialsOf(tx, id, action, map[string]any{"disabled_at": instant(tx)})
-		default: // enable: nothing that ended comes back, the stamp stays
-			return actUser(tx, id, action, map[string]any{"disabled_at": nil})
+// collect is the Func of the module's handler for an action of an administrator on a user (disable, end_sessions or factor_reset), run after its commit
+// (at least once). The action ended its credentials AT the commit, by the marks every verifier reads (sessions_valid_after, factors_reset_at), and
+// answered 200: this only deletes what is dead. It reads the marks now, never the event's action, so a repeated, late or reordered delivery removes only
+// what is dead at that moment and a newer login, key or factor stays; no once-table is needed. A redelivery may mail twice.
+func (m *Module) collect(ctx context.Context, _ http.Handler, e z0.Event) error {
+	id := e.RecordID
+	var address string
+	err := m.serializable(ctx, false, func(tx pgx.Tx) error {
+		address = ""
+		if e := revokeCutTokens(ctx, tx, id); e != nil {
+			return e
 		}
+		if _, e := tx.Exec(ctx, `DELETE FROM identity.otp WHERE user_id = $1 AND used_at IS NULL AND created_at <= `+cutS("$1::uuid"), id); e != nil {
+			return e
+		}
+		var email string
+		switch e := tx.QueryRow(ctx, `SELECT email FROM users WHERE id = $1 AND deleted_at IS NULL`, id).Scan(&email); {
+		case errors.Is(e, pgx.ErrNoRows):
+			return nil
+		case e != nil:
+			return e
+		}
+		tag, e := tx.Exec(ctx, `DELETE FROM identity.mfa WHERE user_id = $1 AND coalesce(confirmed_at, created_at) <= `+cutF("$1::uuid"), id)
+		if e != nil {
+			return e
+		}
+		if tag.RowsAffected() > 0 {
+			address = email
+		}
+		// the codes of a factor that is not live: a new confirm replaces them
+		_, e = tx.Exec(ctx, `DELETE FROM identity.recovery WHERE user_id = $1 AND NOT EXISTS (SELECT 1 FROM identity.mfa WHERE user_id = $1 AND `+confirmedLive+`)`, id)
+		return e
 	})
-	if err == nil && (action == "disable" || action == "factor_reset") {
-		m.endLeftKeys(ctx, id)
+	if err != nil {
+		return err
 	}
-	return out, err
+	m.endLeftKeys(ctx, id) // the keys and grants a credential change or a factor reset ended: they stopped authenticating at the commit
+	if address != "" && e.Action == "factor_reset" {
+		m.mail(Message{To: address, Purpose: PurposeFactorReset})
+	}
+	if e.Action != "" {
+		slog.Info("identity: the garbage of an administrator's action is collected", "event", "user_"+e.Action, "user", id)
+	}
+	return nil
 }

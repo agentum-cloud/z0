@@ -51,35 +51,75 @@ func racingDisable(t *testing.T, m *Module, pool *pgxpool.Pool, uid string, issu
 	}
 }
 
+// issuePaths are the statements that issue a credential of a user, each as the body of an issue in a transaction a test holds.
+var issuePaths = map[string]func(t *testing.T, m *Module, pool *pgxpool.Pool, uid string) func(ctx context.Context, tx pgx.Tx) error{
+	"login pair, refresh, exchange (insertPair)": func(t *testing.T, m *Module, _ *pgxpool.Pool, uid string) func(context.Context, pgx.Tx) error {
+		return func(ctx context.Context, tx pgx.Tx) error {
+			g := grant{family: newUUID(), actor: uid, scopes: m.opt.scopes, aud: m.audiences(), amr: []string{"pwd"}, kind: string(z0.KindPerson)}
+			_, e := m.insertPair(ctx, tx, g, g.aud)
+			return e
+		}
+	},
+	"browser session": func(t *testing.T, m *Module, _ *pgxpool.Pool, uid string) func(context.Context, pgx.Tx) error {
+		write, _ := m.newBrowser(httptest.NewRequest("GET", "/", nil))
+		return func(ctx context.Context, tx pgx.Tx) error { return write(ctx, tx, uid, []string{"pwd"}) }
+	},
+	"pending second step": func(t *testing.T, m *Module, pool *pgxpool.Pool, uid string) func(context.Context, pgx.Tx) error {
+		factorOf(t, m, pool, uid, true)
+		return func(ctx context.Context, tx pgx.Tx) error {
+			_, e := m.pendingStep(ctx, tx, uid, []string{"pwd"})
+			return e
+		}
+	},
+}
+
 func TestAnIssueRacingADisableIsRefusedOrRevoked(t *testing.T) {
 	t.Parallel()
-	paths := map[string]func(t *testing.T, m *Module, pool *pgxpool.Pool, uid string) func(ctx context.Context, tx pgx.Tx) error{
-		"login pair, refresh, exchange (insertPair)": func(t *testing.T, m *Module, _ *pgxpool.Pool, uid string) func(context.Context, pgx.Tx) error {
-			return func(ctx context.Context, tx pgx.Tx) error {
-				g := grant{family: newUUID(), actor: uid, scopes: m.opt.scopes, aud: m.audiences(), amr: []string{"pwd"}, kind: string(z0.KindPerson)}
-				_, e := m.insertPair(ctx, tx, g, g.aud)
-				return e
-			}
-		},
-		"browser session": func(t *testing.T, m *Module, _ *pgxpool.Pool, uid string) func(context.Context, pgx.Tx) error {
-			write, _ := m.newBrowser(httptest.NewRequest("GET", "/", nil))
-			return func(ctx context.Context, tx pgx.Tx) error { return write(ctx, tx, uid, []string{"pwd"}) }
-		},
-		"pending second step": func(t *testing.T, m *Module, pool *pgxpool.Pool, uid string) func(context.Context, pgx.Tx) error {
-			factorOf(t, m, pool, uid, true)
-			return func(ctx context.Context, tx pgx.Tx) error {
-				_, e := m.pendingStep(ctx, tx, uid, []string{"pwd"})
-				return e
-			}
-		},
-	}
-	for name, path := range paths {
+	for name, path := range issuePaths {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			m, pool, _ := pm(t)
 			uid := signed(t, m, "ann@example.com", goodPassword, true)
 			racingDisable(t, m, pool, uid, path(t, m, pool, uid))
 		})
+	}
+}
+
+// Go test 9 (Lean L-c, the floor): an issue that read the user before a mark committed (its snapshot is older) is refused, or what it issued is under the
+// mark. The mark is asked for by a replica whose clock lags (an hour behind): only the trigger of the marks, which reads every row issued and raises the
+// mark above it, makes the two a cycle of SERIALIZABLE. Mutation: the trigger without identity.issued_max, and the issue commits a token above the mark.
+func TestAnIssueRacingAMarkIsRefusedOrDead(t *testing.T) {
+	t.Parallel()
+	for _, mark := range []string{"sessions_valid_after", "factors_reset_at"} {
+		for name, path := range issuePaths {
+			t.Run(mark+"/"+name, func(t *testing.T) {
+				t.Parallel()
+				m, pool, _ := pm(t)
+				uid := signed(t, m, "ann@example.com", goodPassword, true)
+				ctx := context.Background()
+				tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = tx.Rollback(ctx) }()
+				if _, err = tx.Exec(ctx, `SELECT 1`); err != nil { // the snapshot
+					t.Fatal(err)
+				}
+				if err = m.serializable(ctx, false, func(d pgx.Tx) error {
+					_, e := d.Exec(ctx, `UPDATE users SET `+mark+` = now() - interval '1 hour' WHERE id = $1`, uid)
+					return e
+				}); err != nil {
+					t.Fatal(err)
+				}
+				err = path(t, m, pool, uid)(ctx, tx)
+				if err == nil {
+					err = tx.Commit(ctx)
+				}
+				if n := countWhere(t, pool, "identity.token", "actor = $1::uuid AND revoked_at IS NULL AND created_at > "+cutS("$1::uuid"), uid); n != 0 {
+					t.Errorf("%d tokens live above the mark (the issue: %v)", n, err)
+				}
+			})
+		}
 	}
 }
 
@@ -201,6 +241,57 @@ func TestAReConsentAfterAResetMakesTheGrantWorkAgain(t *testing.T) {
 	}
 	if !covered("notes:write") {
 		t.Error("the re-consent did not make the grant live again")
+	}
+	if covered("notes:read") {
+		t.Error("a scope the grant held before the reset came back")
+	}
+	if got := grants(t, pool, uid); len(got) != 1 {
+		t.Errorf("the grants: %q", got)
+	}
+}
+
+// Go test 5 (Lean M2, grant_widen_witness): a factor reset (factors_reset_at, not the credential stamp) makes a grant stale as well; a disable
+// refuses it while it lasts and the enable gives it back; the consent after the reset is a widen of the SAME row that gives back only its own
+// scopes. Mutation: cutK dropped from grantStale (the reset no longer reads) or the disabled_at branch dropped (the disable no longer reads).
+func TestAConsentAfterAFactorResetGivesBackOnlyTheConsent(t *testing.T) {
+	t.Parallel()
+	m, pool, _ := pm(t)
+	ctx := context.Background()
+	uid := signed(t, m, "ann@example.com", goodPassword, true)
+	c := newClient(t, pool, nil)
+	cl, aud := client{id: c.id, ceiling: "person", scopes: []string{"notes:read", "notes:write"}}, []string{apiRes}
+	bs := bsession{actor: uid, kind: z0.KindPerson}
+	covered := func(scope string) bool {
+		ok, err := covers(ctx, pool, uid, c.id, []string{scope}, aud, z0.KindPerson)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	if err := m.writeGrant(appCtx(m), bs, cl, []string{"notes:read"}, aud); err != nil {
+		t.Fatal(err)
+	}
+	exec(t, pool, `UPDATE users SET disabled_at = now() WHERE id = $1`, uid)
+	if covered("notes:read") {
+		t.Fatal("a grant of a disabled user covers a scope")
+	}
+	exec(t, pool, `UPDATE users SET disabled_at = NULL WHERE id = $1`, uid)
+	if !covered("notes:read") {
+		t.Fatal("the enable did not give the grant back")
+	}
+	stamp, err := m.credentialsStamp(ctx, pool, uid) // what the floor of the mark writes: above the last write of every grant
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(t, pool, `UPDATE users SET factors_reset_at = $2::timestamptz WHERE id = $1`, uid, stamp)
+	if covered("notes:read") {
+		t.Fatal("a grant older than the factor reset covers a scope")
+	}
+	if err = m.writeGrant(appCtx(m), bs, cl, []string{"notes:write"}, aud); err != nil {
+		t.Fatalf("the consent after the reset: %v", err)
+	}
+	if !covered("notes:write") {
+		t.Error("the consent after the reset did not make the grant live")
 	}
 	if covered("notes:read") {
 		t.Error("a scope the grant held before the reset came back")
