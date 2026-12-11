@@ -126,9 +126,9 @@ func (a *agent) do(method, target string, form url.Values, hdr ...string) *httpt
 		req.AddCookie(&http.Cookie{Name: k, Value: v})
 	}
 	w := httptest.NewRecorder()
-	h := served(a.m) // every page test runs as deployed: what the app does to a request before the module is part of the answer
-	if a.through != nil {
-		h = a.through
+	h := a.through // an app the test made itself (its module's handle is that app's: a second app over m would not own it)
+	if h == nil {
+		h = served(a.m) // every page test runs as deployed: what the app does to a request before the module is part of the answer
 	}
 	h.ServeHTTP(w, req)
 	if f := kindField.FindStringSubmatch(w.Body.String()); f != nil {

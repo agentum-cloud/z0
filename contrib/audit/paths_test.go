@@ -14,7 +14,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/agentum-cloud/z0"
-	"github.com/agentum-cloud/z0/contrib/audit"
 )
 
 var ann = z0.Principal{Actor: "ann", Kind: z0.KindPerson}
@@ -36,7 +35,7 @@ func TestARetentionJobActsAsTheAuditHandler(t *testing.T) {
 	if err := del(z0.As(ann)); !errors.Is(err, z0.ErrForbidden) {
 		t.Errorf("a person's delete of an audit row: %v, want ErrForbidden", err)
 	}
-	if err := del(z0.AsHandler(audit.Handle())); errors.Is(err, z0.ErrForbidden) {
+	if err := del(z0.AsHandler(g.mod.Handle())); errors.Is(err, z0.ErrForbidden) {
 		t.Errorf("the handler's delete was refused: %v", err)
 	}
 }

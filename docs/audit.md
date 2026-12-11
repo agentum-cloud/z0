@@ -3,7 +3,8 @@
 `contrib/audit` (Experimental, a module of its own: [stability.md](stability.md), section 9) keeps one row for every committed write of the app's resources, in the transaction of the write: the row exists if and only if the write committed. A refused write, a retried attempt (after 40001) and a rolled-back `Do` leave nothing. The module holds no Hook and runs no code at a write: a trigger it prints writes the row, and core tells the trigger who wrote and what the write was.
 
 ```go
-z0.Run(schema.All, append([]z0.Option{audit.Plugin()}, myOptions...)...)
+a := audit.New() // keep it if a retention job acts as the handler
+z0.Run(schema.All, append([]z0.Option{a.Plugin()}, myOptions...)...)
 ```
 
 `audit.SQL(schema.All, off...)` prints the migration file: the function `z0_audit()` and one `AFTER INSERT OR UPDATE` row trigger for each stored resource, but `audit` itself and the names in `off`. Copy it into the migration directory and run `migrate hash`, as for any hand-written file ([schema.md](schema.md), "Migrations and the check at start"). The statements are idempotent: print it again when a resource is added and keep the new file. `audit.Audit` is the resource `audit`, whose table is `audits`: the declaration (`z0 ddl`) makes it.
@@ -39,7 +40,7 @@ A row never holds a value it should not. In `changes` a field is `{"changed":tru
 {"key":"read-audit","when":{"field":"$request.action","in":["get","list"]},"then":{"effect":"allow"}}
 ```
 
-opens the reads (put a condition on the actor or a scope in it as you would for any resource). No row lets a request create or delete a row: `audit.Plugin()` registers the resource `Audit` and the handler `audit`, whose `Only` claims the create and the delete, so the engine refuses both before any row is asked, and the rows are never edited (the resource is Immutable). A retention job acts as that handler: `z0.Do(app.Context(ctx), z0.AsHandler(audit.Handle()), fn)`; `audit.Handle()` is the handle of the handler of the last `audit.Plugin()` call (one app per process). `audit.SQL` takes the list it is given: add `audit.Audit{}` to it.
+opens the reads (put a condition on the actor or a scope in it as you would for any resource). No row lets a request create or delete a row: `audit.New().Plugin()` registers the resource `Audit` and the handler `audit`, whose `Only` claims the create and the delete, so the engine refuses both before any row is asked, and the rows are never edited (the resource is Immutable). A retention job acts as that handler: `z0.Do(app.Context(ctx), z0.AsHandler(a.Handle()), fn)`; `a.Handle()` is the handle of the handler of that value's plugin, so two apps in one process keep their own. `audit.SQL` takes the list it is given: add `audit.Audit{}` to it.
 
 ## What it does not record
 
