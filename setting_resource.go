@@ -128,10 +128,10 @@ func (c config) hideStale(rs []model.Resource) []model.Resource {
 	rule := r.Policy
 	out[i].Policy = func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
 		d, err := rule(ctx, rd, req)
-		if allowed, _ := model.ScopeOf(d); err != nil || !allowed {
+		if err != nil || !d.Allowed {
 			return d, err
 		}
-		m := maps.Clone(model.MaskOf(d))
+		m := maps.Clone(d.Mask)
 		if m == nil {
 			m = map[string]model.Cond{}
 		}
@@ -142,7 +142,8 @@ func (c config) hideStale(rs []model.Resource) []model.Resource {
 				m[f] = shown
 			}
 		}
-		return model.Mask(d, m), nil
+		d.Mask = m
+		return d, nil
 	}
 	return out
 }

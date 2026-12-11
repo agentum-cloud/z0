@@ -40,10 +40,10 @@ func TestStepUpReask(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if ok, _ := model.ScopeOf(d); ok {
+		if d.Allowed {
 			return nil
 		}
-		return model.WhyOf(d)
+		return d.Why
 	}
 	// challenge_iff_lift: the challenge names what lifts the refusal, and only a lift gives one
 	for name, c := range map[string]struct {

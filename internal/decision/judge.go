@@ -168,7 +168,7 @@ func (j *Judge) Rules(resource string) model.Rule {
 		case err != nil:
 			return model.Deny(), err
 		case p == nil || p.Closed != "": // no table in force: closed
-			return model.Undecided(model.Deny()), nil
+			return model.Decision{Undecided: true}, nil
 		}
 		var name nameFn // a question (z0.Allowed, the gate's own asks) and a probe name nothing: the depth of the naming is one
 		if j.core != nil && !model.IsQuestion(ctx) && !model.IsProbe(ctx) {
@@ -305,14 +305,16 @@ func (p *Plan) answerNaming(rd model.Reader, in source, req model.Request, cr Cr
 			w = p.writes(as, gas)
 		}
 	}
-	shown := func(d model.Decision) model.Decision { return model.WithWrites(model.Mask(d, mask), w) }
+	shown := func(d model.Decision) model.Decision { d.Mask, d.Writes = mask, w; return d }
 	if ok && all {
 		return shown(model.Allow()), nil
 	}
 	if ok { // core tests the record, stored or given, against f once (admits); the judge does not read it again
-		return model.Explain(shown(model.Allow(f)), func(holds func(model.Cond) (bool, error)) (model.Decision, error) {
+		d := shown(model.Allow(f))
+		d.Told = func(holds func(model.Cond) (bool, error)) (model.Decision, error) {
 			return p.refuse(in, req, cr, holds, name)
-		}), nil
+		}
+		return d, nil
 	}
 	var holds func(model.Cond) (bool, error)
 	if req.Op != model.OpRestore { // the Reader lists live records only
@@ -336,7 +338,7 @@ var stepped = []string{"pwd", "otp", "mfa"}
 // the request fell short.
 func (p *Plan) refuse(in source, req model.Request, cr Credential, holds func(model.Cond) (bool, error), name nameFn) (model.Decision, error) {
 	d, err := p.refused(in, req, cr, holds)
-	if w := model.WhyOf(d); err == nil && name != nil && w != nil && w.Nearable && !w.StepUp {
+	if w := d.Why; err == nil && name != nil && w != nil && w.Nearable && !w.StepUp {
 		err = name(w, holds)
 	}
 	if err != nil {
@@ -352,7 +354,7 @@ func (p *Plan) refused(in source, req model.Request, cr Credential, holds func(m
 		return model.Deny(), err
 	}
 	d := in.refuse(row, code)
-	model.WhyOf(d).Undecided, model.WhyOf(d).Nearable = undecided, nearable
+	d.Why.Undecided, d.Why.Nearable = undecided, nearable
 	if code != model.CodeRefused || len(cr.AMR) == 0 {
 		return d, nil
 	}
@@ -369,7 +371,7 @@ func (p *Plan) refused(in source, req model.Request, cr Credential, holds func(m
 			return model.Deny(), err
 		}
 		if lifts {
-			w := model.WhyOf(d)
+			w := d.Why
 			w.StepUp, w.MaxAge = true, -1
 			if t.acr {
 				w.AcrValues = mfaACR

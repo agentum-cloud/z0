@@ -175,35 +175,18 @@ func (c Cond) holdsUnless() bool {
 func CondUnless(allow, deny Cond) Cond { return Cond{op: Unless, subs: []Cond{allow, deny}} }
 
 // Decision is a rule's answer: a scope or a denial. The zero Decision is a denial, so a rule that returns it by mistake
-// refuses.
+// refuses. A rule makes one with Allow, Deny and Refuse; the engine reads and sets the fields (the public z0.Decision names none).
 type Decision struct {
-	allow  bool
-	conds  []Cond
-	why    *Why // of a Refuse
-	told   Explainer
-	mask   map[string]Cond // by field: the records the field is shown on; a field not in it is shown wherever the scope is
-	none   bool            // a denial because no row decided (or no table is in force), not because a row refused
-	writes *Writes         // the fields a patch may change, when the rule was asked for them
+	Allowed bool
+	Conds   []Cond // the scope of an allow
+	Why     *Why   // of a Refuse
+	Told    Explainer
+	Mask    map[string]Cond // by field: the records the field is shown on (draft §6); a field not in it is shown wherever the scope is
+	// Undecided is a denial because no row decided (or no table is in force), not because a row refused: the refusal it makes matches
+	// [ErrUndetermined] as well as [ErrForbidden]. It does not show on the wire.
+	Undecided bool
+	Writes    *Writes // the fields a patch may change, when the rule was asked for them
 }
-
-// Undecided is the denial d marked as no row decided: the refusal it makes matches [ErrUndetermined] as well as [ErrForbidden]. The
-// marking does not show on the wire.
-func Undecided(d Decision) Decision {
-	d.none = true
-	return d
-}
-
-// IsUndecided says d is a denial that no row decided.
-func IsUndecided(d Decision) bool { return d.none }
-
-// Mask is d with the fields of mask shown only on a record that meets its condition (the field mask of a read, draft §6).
-func Mask(d Decision, mask map[string]Cond) Decision {
-	d.mask = mask
-	return d
-}
-
-// MaskOf is the field mask of d, nil when it masks nothing.
-func MaskOf(d Decision) map[string]Cond { return d.mask }
 
 // Writes is what the one evaluation of a patch says of the fields it may change, as conditions on the record: Gives are the fields a patch
 // body may name ([Field.Patchable]) that the patch's allow rows give on some records only (a field not in any is given on every record
@@ -273,15 +256,6 @@ func (w *Writes) Names(names []string, mask map[string]Cond, holds func(Cond) (b
 	return out, nil
 }
 
-// WithWrites is d with the writes of a patch it was asked for (nil: none were).
-func WithWrites(d Decision, w *Writes) Decision {
-	d.writes = w
-	return d
-}
-
-// WritesOf is what d says of the fields a patch may change, nil when the rule did not say (it was not asked, or is no judge).
-func WritesOf(d Decision) *Writes { return d.writes }
-
 type writesKey struct{}
 
 // WithWritesAsked is ctx asking the rule for the writes of the patch it judges: only the probe of a control asks.
@@ -324,32 +298,16 @@ type Failed struct {
 // and the answer is a Refuse.
 type Explainer = func(holds func(Cond) (bool, error)) (Decision, error)
 
-// Explain is d with the explainer of its refusals.
-func Explain(d Decision, why Explainer) Decision {
-	d.told = why
-	return d
-}
-
-// ExplainerOf is the explainer of d, nil when it has none.
-func ExplainerOf(d Decision) Explainer { return d.told }
-
 // Allow is the decision to allow what satisfies every cond; none allows every record.
-func Allow(conds ...Cond) Decision { return Decision{allow: true, conds: slices.Clone(conds)} }
+func Allow(conds ...Cond) Decision { return Decision{Allowed: true, Conds: slices.Clone(conds)} }
 
 // Deny is the decision to refuse.
 func Deny() Decision { return Decision{} }
 
 // Refuse is a Deny that says why.
 func Refuse(decision, row, code, version string) Decision {
-	return Decision{why: &Why{Decision: decision, Row: row, Code: code, Version: version}}
+	return Decision{Why: &Why{Decision: decision, Row: row, Code: code, Version: version}}
 }
-
-// WhyOf is the reason of a Refuse, nil for every other decision.
-func WhyOf(d Decision) *Why { return d.why }
-
-// ScopeOf is what the engine reads of d: whether it allows anything, and the conditions of the scope. It is a function, not two
-// methods, so that the public face of z0.Decision holds neither (a rule makes a Decision with Allow and Deny and never reads one).
-func ScopeOf(d Decision) (allowed bool, conds []Cond) { return d.allow, d.conds }
 
 // Reader reads the transaction of the request, as it is: no rule applies to it. Get returns a live record; List returns up
 // to limit (1 to MaxLimit) live records of resource that satisfy every cond, oldest first. An error that is the

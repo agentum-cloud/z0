@@ -194,15 +194,14 @@ func ruleScope(ctx context.Context, rd *reader, r model.Resource, req model.Requ
 	if err != nil {
 		return nil, &model.Refusal{Cause: err, Resource: r.Name, Scopes: model.ScopesOf(err)}
 	}
-	allowed, conds := model.ScopeOf(d)
-	if !allowed {
-		return nil, &model.Refusal{Resource: r.Name, Why: model.WhyOf(d), Undecided: model.IsUndecided(d)}
+	if !d.Allowed {
+		return nil, &model.Refusal{Resource: r.Name, Why: d.Why, Undecided: d.Undecided}
 	}
-	fs, err := r.Scope(conds)
+	fs, err := r.Scope(d.Conds)
 	if err != nil {
 		return nil, &model.Refusal{Cause: err, Resource: r.Name}
 	}
-	rd.mask, rd.writes = model.MaskOf(d), model.WritesOf(d)
+	rd.mask, rd.writes = d.Mask, d.Writes
 	return fs, nil
 }
 
@@ -472,12 +471,11 @@ func whyOut(ctx context.Context, rd *reader, r model.Resource, rec model.Record,
 	}
 	for _, req := range reqs {
 		d, askErr := ask(ctx, r, rd, asked(req))
-		allowed, conds := model.ScopeOf(d)
-		told := model.ExplainerOf(d)
-		if rd.dbErr != nil || askErr != nil || !allowed || told == nil {
+		told := d.Told
+		if rd.dbErr != nil || askErr != nil || !d.Allowed || told == nil {
 			continue
 		}
-		fs, scopeErr := r.Scope(conds)
+		fs, scopeErr := r.Scope(d.Conds)
 		if scopeErr != nil {
 			continue
 		}
@@ -493,7 +491,7 @@ func whyOut(ctx context.Context, rd *reader, r model.Resource, rec model.Record,
 		if saidErr != nil {
 			slog.ErrorContext(ctx, "z0: policy error", "resource", r.Name, "error", saidErr)
 		}
-		return model.WhyOf(said), nil
+		return said.Why, nil
 	}
 	return nil, rd.dbErr
 }

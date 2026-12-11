@@ -86,7 +86,7 @@ func TestWritablePlanAgreesEval(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			w := model.WritesOf(d)
+			w := d.Writes
 			if w == nil {
 				t.Fatalf("no writes in the answer: %s", raw)
 			}
@@ -97,7 +97,7 @@ func TestWritablePlanAgreesEval(t *testing.T) {
 				}
 				return model.Matches(nil, fs, rec)
 			}
-			got, err := w.Names(names, model.MaskOf(d), holds)
+			got, err := w.Names(names, d.Mask, holds)
 			if err != nil {
 				t.Fatalf("%v: %s", err, raw)
 			}
