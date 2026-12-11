@@ -2471,6 +2471,14 @@ export interface components {
                 };
                 /** @description a Go duration of more than zero (72h, 90m) */
                 delay?: string;
+                each?: {
+                    /** @description a list operation of the app: the records it lists are the items, read once as the run's account */
+                    operationId: string;
+                    /** @description field: value, an equality filter on a Filter field of the listed resource; a value is a literal or a reference ($input.f, $steps.id.output) */
+                    parameters?: {
+                        [key: string]: string | number | boolean;
+                    };
+                };
                 end?: components["schemas"]["z0_condition"];
                 /** @description the refusals of a state that are a result, not an incident; a wait lists wait_timeout only */
                 expect?: ("action_refused" | "unique_conflict" | "stale_record" | "precondition_failed" | "wait_timeout")[];
@@ -2488,6 +2496,8 @@ export interface components {
                     [key: string]: string | number | boolean | Record<string, never>;
                 };
                 stepId: string;
+                /** @description with each: the calls made for each item, in order ($item.f reads a field of the item) */
+                steps?: components["schemas"]["z0_flow_each_step"][];
                 wait?: {
                     /** @description an RFC 3339 instant after the save, or a reference to a field of kind time */
                     deadline?: string;
@@ -2505,7 +2515,7 @@ export interface components {
                 expect?: unknown;
             } | unknown | {
                 expect?: unknown;
-            }))[];
+            } | unknown))[];
             /** @description What starts a run: exactly one of an event (type), a schedule or a date (at). No trigger: a run is started by hand. */
             trigger?: {
                 criteria?: components["schemas"]["z0_condition"];
@@ -2533,6 +2543,34 @@ export interface components {
                 };
                 criteria?: components["schemas"]["z0_condition"];
             };
+        };
+        /** @description A step of the body of an each: a call, with no wait, delay, end or nested each. */
+        z0_flow_each_step: {
+            compensate?: {
+                operationId: string;
+                parameters?: {
+                    id?: string | number | boolean;
+                };
+                requestBody?: {
+                    [key: string]: string | number | boolean | Record<string, never>;
+                };
+            };
+            expect?: ("action_refused" | "unique_conflict" | "stale_record" | "precondition_failed")[];
+            /** @description a call: an operationId of the app */
+            operationId: string;
+            /** @description name: $response.body#/field */
+            outputs?: {
+                [key: string]: string;
+            };
+            parameters?: {
+                id?: string | number | boolean;
+            };
+            /** @description field: value, a value being a literal or a reference ($item.f, $input.f, $steps.id.output) */
+            requestBody?: {
+                [key: string]: string | number | boolean | Record<string, never>;
+            };
+            stepId: string;
+            when?: components["schemas"]["z0_condition"];
         };
         /** @description The value of an input: null, a value of a condition, an aggregate {"count": {resource, where}} (or sum, min, max, mean, median of a field), a list {"values": {resource, field, where}} or {"path": {resource, edge, key, down, from}}. */
         z0_input_value: null | components["schemas"]["z0_value"] | {

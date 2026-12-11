@@ -4415,6 +4415,16 @@
                         "required": [
                           "wait"
                         ]
+                      },
+                      {
+                        "required": [
+                          "each"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "steps"
+                        ]
                       }
                     ]
                   },
@@ -4445,6 +4455,16 @@
                       {
                         "required": [
                           "wait"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "each"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "steps"
                         ]
                       },
                       {
@@ -4493,6 +4513,16 @@
                       },
                       {
                         "required": [
+                          "each"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "steps"
+                        ]
+                      },
+                      {
+                        "required": [
                           "parameters"
                         ]
                       },
@@ -4525,6 +4555,56 @@
                   },
                   "required": [
                     "wait"
+                  ]
+                },
+                {
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "operationId"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "delay"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "wait"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "parameters"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "requestBody"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "outputs"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "compensate"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "expect"
+                        ]
+                      }
+                    ]
+                  },
+                  "required": [
+                    "each",
+                    "steps"
                   ]
                 }
               ],
@@ -4568,6 +4648,30 @@
                 "delay": {
                   "description": "a Go duration of more than zero (72h, 90m)",
                   "type": "string"
+                },
+                "each": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "operationId": {
+                      "description": "a list operation of the app: the records it lists are the items, read once as the run's account",
+                      "type": "string"
+                    },
+                    "parameters": {
+                      "additionalProperties": {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean"
+                        ]
+                      },
+                      "description": "field: value, an equality filter on a Filter field of the listed resource; a value is a literal or a reference ($input.f, $steps.id.output)",
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "operationId"
+                  ],
+                  "type": "object"
                 },
                 "end": {
                   "$ref": "#/components/schemas/z0_condition"
@@ -4630,6 +4734,15 @@
                 "stepId": {
                   "pattern": "^[a-z][a-z0-9_]{0,39}$",
                   "type": "string"
+                },
+                "steps": {
+                  "description": "with each: the calls made for each item, in order ($item.f reads a field of the item)",
+                  "items": {
+                    "$ref": "#/components/schemas/z0_flow_each_step"
+                  },
+                  "maxItems": 16,
+                  "minItems": 1,
+                  "type": "array"
                 },
                 "wait": {
                   "additionalProperties": false,
@@ -4797,6 +4910,113 @@
         },
         "required": [
           "steps"
+        ],
+        "type": "object"
+      },
+      "z0_flow_each_step": {
+        "additionalProperties": false,
+        "description": "A step of the body of an each: a call, with no wait, delay, end or nested each.",
+        "properties": {
+          "compensate": {
+            "additionalProperties": false,
+            "properties": {
+              "operationId": {
+                "type": "string"
+              },
+              "parameters": {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean"
+                    ]
+                  }
+                },
+                "type": "object"
+              },
+              "requestBody": {
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "object"
+                  ]
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "operationId"
+            ],
+            "type": "object"
+          },
+          "expect": {
+            "items": {
+              "enum": [
+                "action_refused",
+                "unique_conflict",
+                "stale_record",
+                "precondition_failed"
+              ]
+            },
+            "maxItems": 4,
+            "minItems": 1,
+            "type": "array"
+          },
+          "operationId": {
+            "description": "a call: an operationId of the app",
+            "type": "string"
+          },
+          "outputs": {
+            "additionalProperties": {
+              "pattern": "^\\$response\\.body#/[a-z][a-z0-9_]*(/[a-z][a-z0-9_]*)?$",
+              "type": "string"
+            },
+            "description": "name: $response.body#/field",
+            "propertyNames": {
+              "pattern": "^[a-z][a-z0-9_]{0,39}$"
+            },
+            "type": "object"
+          },
+          "parameters": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean"
+                ]
+              }
+            },
+            "type": "object"
+          },
+          "requestBody": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "object"
+              ]
+            },
+            "description": "field: value, a value being a literal or a reference ($item.f, $input.f, $steps.id.output)",
+            "type": "object"
+          },
+          "stepId": {
+            "pattern": "^[a-z][a-z0-9_]{0,39}$",
+            "type": "string"
+          },
+          "when": {
+            "$ref": "#/components/schemas/z0_condition"
+          }
+        },
+        "required": [
+          "stepId",
+          "operationId"
         ],
         "type": "object"
       },
@@ -22152,6 +22372,18 @@
     }
   ],
   "x-z0-settings": {
+    "z0.flow.each_max": {
+      "default": 1000,
+      "description": "The most records an each step of a flow runs over. A list with more records makes the run an incident (each_too_many) and no item runs; the ceiling of the setting is 10000.",
+      "live": true,
+      "redacted": false,
+      "schema": {
+        "maximum": 10000,
+        "minimum": 1,
+        "type": "integer"
+      },
+      "scope": "settings:update"
+    },
     "z0.flow.wait_poll": {
       "default": 300000,
       "description": "How often a flow run that waits for a record looks at it again when no write of the record woke the run: the longest a missed wake delays it.",
