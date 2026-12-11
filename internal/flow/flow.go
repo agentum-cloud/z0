@@ -135,6 +135,13 @@ const (
 	IncidentWaitDeadlineInvalid = "wait_deadline_invalid"
 )
 
+// The codes of an each that ends a run in an incident, as outcome.no.code of the failed row of its snapshot: the list has more records than
+// z0.flow.each_max, or more bytes than a JSON value may hold. Never a prefix: no item runs.
+const (
+	IncidentEachTooMany  = "each_too_many"
+	IncidentEachTooLarge = "each_too_large"
+)
+
 // WaitIncidents are the codes above.
 var WaitIncidents = []string{IncidentWaitTimeout, IncidentWaitReadRefused, IncidentWaitRecordGone, IncidentWaitDeadlineInvalid}
 

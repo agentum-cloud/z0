@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -30,7 +31,20 @@ type Step struct {
 	Expect     []string          // the codes of a refusal that is a normal outcome of the step
 	Wait       *WaitFor          // set for a wait step
 	Undo       *Undo             // the call that undoes a completed call step, when the step has one
+	Each       *EachOf           // set for an each step
 }
+
+// EachOf is the each of a step: the list that makes the items, the equality filters it is asked with (literals and references, read when the
+// snapshot is made), the fields of an item the body names (the snapshot keeps these and the id only), and the body.
+type EachOf struct {
+	Operation  string
+	Parameters map[string]any
+	Fields     []string
+	Body       []Step
+}
+
+// itemRef finds the fields of an item that a body reads: $item.<field>.
+var itemRef = regexp.MustCompile(`\$item\.([A-Za-z_][A-Za-z0-9_]*)`)
 
 // Undo is the `compensate` call of a step: the operation, its path parameters and its body, as for a call (the references read the step's own outputs
 // and those of the steps before it).
@@ -85,58 +99,86 @@ func StepsOf(def any) ([]Step, error) {
 	out := make([]Step, 0, len(list))
 	for i, x := range list {
 		o, _ := x.(map[string]any)
-		s := Step{ID: versionlife.Str(o, "stepId"), Operation: versionlife.Str(o, "operationId")}
-		if x, has := o["wait"]; has {
-			w, err := waitOf(i, s.ID, x)
-			if err != nil {
-				return nil, err
-			}
-			s.Wait = w
-		}
-		for k, at := range map[string]**condition.Node{"when": &s.When, "end": &s.End} {
-			c, has := o[k]
-			if !has {
-				continue
-			}
-			b, err := json.Marshal(c)
-			if err != nil {
-				return nil, fmt.Errorf("step %d (%s): %s: %w", i, s.ID, k, err)
-			}
-			n, err := condition.ParseNode(b)
-			if err != nil {
-				return nil, fmt.Errorf("step %d (%s): %s: %w", i, s.ID, k, err)
-			}
-			*at = &n
-		}
-		for _, c := range anyList(o["expect"]) {
-			s.Expect = append(s.Expect, fmt.Sprint(c))
-		}
-		if d, ok := o["delay"].(string); ok {
-			dur, err := time.ParseDuration(d)
-			if err != nil || dur <= 0 {
-				return nil, fmt.Errorf("step %d (%s): delay %q", i, s.ID, d)
-			}
-			s.Delay = dur
-		}
-		s.Parameters, _ = o["parameters"].(map[string]any)
-		s.Body, _ = o["requestBody"].(map[string]any)
-		if c, ok := o["compensate"].(map[string]any); ok {
-			u := &Undo{Operation: versionlife.Str(c, "operationId")}
-			u.Parameters, _ = c["parameters"].(map[string]any)
-			u.Body, _ = c["requestBody"].(map[string]any)
-			s.Undo = u
-		}
-		if outs, ok := o["outputs"].(map[string]any); ok {
-			s.Outputs = map[string]string{}
-			for name, src := range outs {
-				if ref := outputRef.FindStringSubmatch(fmt.Sprint(src)); ref != nil {
-					s.Outputs[name] = ref[1]
-				}
-			}
+		s, err := stepOf(i, o)
+		if err != nil {
+			return nil, err
 		}
 		out = append(out, s)
 	}
 	return out, nil
+}
+
+// stepOf reads one step, a step of the body of an each too.
+func stepOf(i int, o map[string]any) (Step, error) {
+	s := Step{ID: versionlife.Str(o, "stepId"), Operation: versionlife.Str(o, "operationId")}
+	if x, has := o["wait"]; has {
+		w, err := waitOf(i, s.ID, x)
+		if err != nil {
+			return Step{}, err
+		}
+		s.Wait = w
+	}
+	if e, has := o["each"].(map[string]any); has {
+		s.Each = &EachOf{Operation: versionlife.Str(e, "operationId")}
+		s.Each.Parameters, _ = e["parameters"].(map[string]any)
+		for j, b := range anyList(o["steps"]) {
+			bo, _ := b.(map[string]any)
+			sub, err := stepOf(j, bo)
+			if err != nil {
+				return Step{}, fmt.Errorf("step %d (%s): %w", i, s.ID, err)
+			}
+			s.Each.Body = append(s.Each.Body, sub)
+		}
+		raw, _ := json.Marshal(o["steps"])
+		s.Each.Fields = []string{"id"}
+		for _, m := range itemRef.FindAllStringSubmatch(string(raw), -1) {
+			s.Each.Fields = append(s.Each.Fields, m[1])
+		}
+		slices.Sort(s.Each.Fields)
+		s.Each.Fields = slices.Compact(s.Each.Fields)
+	}
+	for k, at := range map[string]**condition.Node{"when": &s.When, "end": &s.End} {
+		c, has := o[k]
+		if !has {
+			continue
+		}
+		b, err := json.Marshal(c)
+		if err != nil {
+			return Step{}, fmt.Errorf("step %d (%s): %s: %w", i, s.ID, k, err)
+		}
+		n, err := condition.ParseNode(b)
+		if err != nil {
+			return Step{}, fmt.Errorf("step %d (%s): %s: %w", i, s.ID, k, err)
+		}
+		*at = &n
+	}
+	for _, c := range anyList(o["expect"]) {
+		s.Expect = append(s.Expect, fmt.Sprint(c))
+	}
+	if d, ok := o["delay"].(string); ok {
+		dur, err := time.ParseDuration(d)
+		if err != nil || dur <= 0 {
+			return Step{}, fmt.Errorf("step %d (%s): delay %q", i, s.ID, d)
+		}
+		s.Delay = dur
+	}
+	s.Parameters, _ = o["parameters"].(map[string]any)
+	s.Body, _ = o["requestBody"].(map[string]any)
+	if c, ok := o["compensate"].(map[string]any); ok {
+		u := &Undo{Operation: versionlife.Str(c, "operationId")}
+		u.Parameters, _ = c["parameters"].(map[string]any)
+		u.Body, _ = c["requestBody"].(map[string]any)
+		s.Undo = u
+	}
+	if outs, ok := o["outputs"].(map[string]any); ok {
+		s.Outputs = map[string]string{}
+		for name, src := range outs {
+			if ref := outputRef.FindStringSubmatch(fmt.Sprint(src)); ref != nil {
+				s.Outputs[name] = ref[1]
+			}
+		}
+	}
+	return s, nil
 }
 
 // Ops are the operations of the app a step may call, by operationId.

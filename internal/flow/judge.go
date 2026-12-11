@@ -54,10 +54,16 @@ func anyList(x any) []any { l, _ := x.([]any); return l }
 type Reading struct {
 	Input map[string]any
 	Done  map[string]map[string]any
+	// Item is the item of the each Each that a step of its body reads as $item (the stored snapshot's entry); nil outside a body.
+	Item map[string]any
+	Each string
 }
 
 // outputsOf declares the outputs of a step as the save check does: the field of the answer each name keeps, and the code of an expected refusal.
 func (o Ops) outputsOf(s Step) []condition.Field {
+	if s.Each != nil { // the join of an each
+		return eachFields()
+	}
 	if o.c == nil {
 		return nil
 	}
@@ -104,6 +110,20 @@ func (o Ops) Slots(def any, steps []Step, rd Reading) map[string]condition.Slot 
 	for _, s := range steps {
 		rec, ran := rd.Done[s.ID]
 		slots["steps."+s.ID] = condition.Slot{Fields: o.outputsOf(s), Rec: rec, Skipped: !ran}
+		if s.Each == nil {
+			continue
+		}
+		for _, b := range s.Each.Body { // read in the body alone: a save refuses it elsewhere
+			rec, ran := rd.Done[b.ID]
+			slots["steps."+b.ID] = condition.Slot{Fields: o.outputsOf(b), Rec: rec, Skipped: !ran}
+		}
+		if rd.Item != nil && rd.Each == s.ID {
+			item := condition.Slot{Rec: rd.Item}
+			if o.c != nil {
+				item.Fields = o.c.fieldsOf(o.c.ops[s.Each.Operation].resource.Name)
+			}
+			slots["item"] = item
+		}
 	}
 	return slots
 }
@@ -153,6 +173,9 @@ func Value(v any, rd Reading) (value any, ok bool) {
 	}
 	if m[1] == "input" {
 		return rd.Input[m[3]], true
+	}
+	if m[1] == "item" { // a field the item does not have is NULL; outside a body there is no item to read
+		return rd.Item[m[3]], rd.Item != nil
 	}
 	rec, ran := rd.Done[m[2]]
 	return rec[m[3]], ran

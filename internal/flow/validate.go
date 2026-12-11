@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -34,6 +35,8 @@ const (
 const (
 	maxBytes = 256 << 10
 	maxSteps = 100
+	// maxEachSteps is the most steps in the body of an each.
+	maxEachSteps = 16
 	// MaxWait is the longest a wait lasts.
 	MaxWait = 90 * 24 * time.Hour
 	base    = "/definition"
@@ -41,7 +44,7 @@ const (
 
 var (
 	nodeName  = regexp.MustCompile(`^[a-z][a-z0-9_]{0,39}$`)
-	reference = regexp.MustCompile(`^\$(input|steps\.([a-z][a-z0-9_]*))\.([a-z][a-z0-9_]*)$`)
+	reference = regexp.MustCompile(`^\$(input|item|steps\.([a-z][a-z0-9_]*))\.([a-z][a-z0-9_]*)$`)
 	outputRef = regexp.MustCompile(`^\$response\.body#/([a-z][a-z0-9_]*(?:/[a-z][a-z0-9_]*)?)$`) // a field of the answer, or one of the outputs of a table: outputs/<name>
 	// callMembers are what a step that calls an operation has; a delay and a wait have none of them.
 	callMembers = []string{"operationId", "parameters", "requestBody", "outputs", "compensate", "expect"}
@@ -200,7 +203,7 @@ func (v *checker) top(root any) {
 		v.trigger(base+"/trigger", t)
 	}
 	for i, s := range v.list(base+"/steps", o["steps"], maxSteps) {
-		v.step(i, s)
+		v.step(base+"/steps/"+strconv.Itoa(i), s, false)
 	}
 }
 
@@ -389,9 +392,13 @@ func (v *checker) decl() map[string][]condition.Field {
 	return d
 }
 
-func (v *checker) step(i int, x any) {
-	at := base + "/steps/" + strconv.Itoa(i)
-	o, ok := v.object(at, x, append([]string{"stepId", "when", "end", "delay", "wait"}, callMembers...)...)
+// step checks the step at at. In the body of an each (body) it is a call and nothing else: wait, delay, end and each are members it has not.
+func (v *checker) step(at string, x any, body bool) {
+	allowed := append([]string{"stepId", "when"}, callMembers...)
+	if !body {
+		allowed = append(allowed, "end", "delay", "wait", "each", "steps")
+	}
+	o, ok := v.object(at, x, allowed...)
 	if !ok {
 		return
 	}
@@ -402,16 +409,27 @@ func (v *checker) step(i int, x any) {
 	case v.steps[id]:
 		v.fail(at+"/stepId", faultDuplicateName, "a stepId appears once")
 	}
+	fresh := nodeName.MatchString(id) && !v.steps[id]
+	if fresh { // before its body: a step of the body never takes the id of its each
+		v.steps[id] = true
+	}
 	if w, has := o["when"]; has {
 		v.cond(at+"/when", w, v.decl())
 	}
 	_, delay := o["delay"]
 	_, wait := o["wait"]
 	_, call := o["operationId"]
+	_, each := o["each"]
+	if _, sub := o["steps"]; sub && !each && !body {
+		v.fail(at+"/steps", faultSchema, "allowed: only with each")
+	}
+	if body { // wait, delay and each are told unknown_member, once
+		delay, wait, each = false, false, false
+	}
 	var out []condition.Field
 	switch {
-	case btoi(delay)+btoi(wait)+btoi(call) != 1:
-		v.fail(at, "one_action", "allowed: exactly one of operationId, delay and wait")
+	case btoi(delay)+btoi(wait)+btoi(call)+btoi(each) != 1:
+		v.fail(at, "one_action", "allowed: exactly one of operationId, delay, wait and each")
 	case call:
 		out = v.call(at, o, true)
 	default:
@@ -421,23 +439,25 @@ func (v *checker) step(i int, x any) {
 				if k == "compensate" && wait {
 					code = "no_compensate"
 				}
-				v.fail(at+"/"+k, code, "a delay and a wait have no call member")
+				v.fail(at+"/"+k, code, "a delay, a wait and an each have no call member")
 			}
 		}
-		if delay {
+		switch {
+		case delay:
 			v.dur(at+"/delay", o["delay"], 0)
-		} else {
+		case each:
+			out = v.each(at, o)
+		default:
 			v.wait(at+"/wait", o["wait"])
 			if e, has := o["expect"]; has {
 				out = append(out, v.expect(at+"/expect", e, []string{IncidentWaitTimeout}))
 			}
 		}
 	}
-	if nodeName.MatchString(id) && !v.steps[id] {
-		v.steps[id] = true
+	if fresh {
 		v.slots["steps."+id] = out
 	}
-	if e, has := o["end"]; has {
+	if e, has := o["end"]; has && !body {
 		v.cond(at+"/end", e, v.decl())
 	}
 	if c, has := o["compensate"]; has && call {
@@ -454,10 +474,55 @@ func btoi(b bool) int {
 	return 0
 }
 
+// each checks an each step: a list operation of the app, its parameters (equality on the Filter fields of the listed resource, read before any
+// item is there) and its body, 1 to 16 calls that read $item, a field of a listed record that is no Secret. It answers the slot of the step,
+// which a later step reads: how many items ran and how many ended in an expected refusal. A step of the body is read in the body alone: its
+// slot goes with it, its id stays taken.
+func (v *checker) each(at string, o map[string]any) []condition.Field {
+	var item []condition.Field
+	if e, ok := v.object(at+"/each", o["each"], "operationId", "parameters"); ok {
+		if op, ok := v.operation(at+"/each/operationId", e["operationId"], true); ok {
+			item = slices.DeleteFunc(v.c.fieldsOf(op.resource.Name), func(f condition.Field) bool { return f.Secret })
+			p, isObject := e["parameters"].(map[string]any)
+			if e["parameters"] != nil && !isObject {
+				v.fail(at+"/each/parameters", faultSchema, "allowed: an object of field: value")
+			}
+			for _, k := range keys(p) {
+				switch f, known := op.resource.Field(k); {
+				case !known || f.Secret:
+					v.fail(at+"/each/parameters/"+model.PointerToken(k), "unknown_path", "allowed: a field of "+op.resource.Name+" that is no Secret")
+				case !f.Filter:
+					v.fail(at+"/each/parameters/"+model.PointerToken(k), "unindexed_read", "allowed: a field declared Filter(): the list asks for the records that are equal to the value")
+				default:
+					v.value(at+"/each/parameters/"+model.PointerToken(k), p[k], op.resource, k)
+				}
+			}
+		}
+	}
+	taken := maps.Clone(v.steps)
+	v.slots["item"] = item
+	for i, s := range v.list(at+"/steps", o["steps"], maxEachSteps) {
+		v.step(at+"/steps/"+strconv.Itoa(i), s, true)
+	}
+	delete(v.slots, "item")
+	for id := range v.steps {
+		if !taken[id] {
+			delete(v.slots, "steps."+id)
+		}
+	}
+	return eachFields()
+}
+
+// eachFields are the outputs of the join of an each, as the save and the judge declare them.
+func eachFields() []condition.Field {
+	kind := model.Types[model.Int].Name
+	return []condition.Field{{Name: "count", Kind: kind}, {Name: "failed", Kind: kind}}
+}
+
 // call checks a call: the operation, its parameters and body, and what the step keeps of the answer (outputs, expect). It returns the
 // fields of the slot of the step.
 func (v *checker) call(at string, o map[string]any, own bool) []condition.Field {
-	op, ok := v.operation(at+"/operationId", o["operationId"])
+	op, ok := v.operation(at+"/operationId", o["operationId"], false)
 	if !ok {
 		return nil
 	}
@@ -486,15 +551,15 @@ func (v *checker) expect(at string, x any, allowed []string) condition.Field {
 	return condition.Field{Name: "code", Kind: model.Types[model.String].Name}
 }
 
-// operation is the operation of an id a step may call.
-func (v *checker) operation(at string, x any) (operation, bool) {
+// operation is the operation of an id a step may call; listing is for the operation of an each, which is a list and no other.
+func (v *checker) operation(at string, x any, listing bool) (operation, bool) {
 	id, _ := x.(string)
 	op, ok := v.c.ops[id]
 	if !ok {
-		v.fail(at, "unknown_operation", "allowed: an operationId of the app; close ones: "+strings.Join(v.close(id), ", ")+"; the entry's catalogue link lists all")
+		v.fail(at, "unknown_operation", "allowed: an operationId of the app; close ones: "+strings.Join(v.close(id, listing), ", ")+"; the entry's catalogue link lists all")
 		return operation{}, false
 	}
-	if code, detail := v.refusal(op); code != "" {
+	if code, detail := v.refusal(op, listing); code != "" {
 		v.fail(at, code, detail)
 		return operation{}, false
 	}
@@ -502,12 +567,15 @@ func (v *checker) operation(at string, x any) (operation, bool) {
 }
 
 // refusal is why a step may not call op, as a code and a detail; the code is "" when it may.
-func (v *checker) refusal(op operation) (code, detail string) {
+func (v *checker) refusal(op operation, listing bool) (code, detail string) {
 	switch {
 	case OwnResource(op.resource.Name):
 		return "module_resource", "the engine's own resources cannot be called by a flow"
 	case op.Move != nil && ownedByCore(op):
 		return faultNotSupported, "a run is no person: the write " + op.Move.Name + " of " + op.resource.Name + " is made by core's own route alone"
+	case listing && (op.Op != model.OpList || op.Result != model.ResultPage):
+		return faultNotSupported, "an each lists the records of a resource: its operation is a list"
+	case listing: // a list: the checks of a plain step below do not refuse it
 	case op.Op == "" || op.Result == model.ResultPage || op.Result == model.ResultFile || op.Result == model.ResultBatch:
 		return faultNotSupported, "a step calls no list, upload or download"
 	case op.Effect != model.EffectRead && !op.Idempotent:
@@ -520,11 +588,11 @@ func (v *checker) refusal(op operation) (code, detail string) {
 
 // close lists at most 12 of the operationIds a step may call, the ones that share the most words (the parts between underscores) with id
 // first, then by name; with no word in common, the first 12 by name.
-func (v *checker) close(id string) []string {
+func (v *checker) close(id string, listing bool) []string {
 	words := strings.Split(id, "_")
 	var ids []string
 	for k, op := range v.c.ops {
-		if code, _ := v.refusal(op); code == "" {
+		if code, _ := v.refusal(op, listing); code == "" {
 			ids = append(ids, k)
 		}
 	}
