@@ -90,6 +90,16 @@ func (s *Store) conds(t *table, alias string, root *table, fs []model.Where, arg
 				out = append(out, "("+strings.Join(parts, sep)+")")
 			}
 			continue
+		case model.Not: // Kleene's NOT: a NULL stays NULL, and a set operator has no complement atom (Lean L4)
+			if len(f.Sub) != 1 {
+				return nil, fmt.Errorf("postgres: a Not has %d conditions, want 1", len(f.Sub))
+			}
+			a, err := s.conds(t, alias, root, f.Sub, arg, n, true)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, "(NOT ("+a[0]+"))")
+			continue
 		case model.Unless:
 			if len(f.Sub) != 2 {
 				return nil, fmt.Errorf("postgres: an Unless has %d sides, want 2", len(f.Sub))

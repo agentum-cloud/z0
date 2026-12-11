@@ -282,6 +282,10 @@ func highImpact(r model.Resource, a string) bool {
 func unguarded(n condition.Node, ptr string, null func(string) bool) (first string, names []string) {
 	var walk func(n condition.Node, ptr string, decided map[string]bool)
 	walk = func(n condition.Node, ptr string, decided map[string]bool) {
+		if n.Op == model.Not { // opaque: what a sibling decides does not reach inside a negation, and what is decided inside does not come out
+			walk(n.Subs[0], ptr+"/not", nil)
+			return
+		}
 		if n.Op == model.All || n.Op == model.Any {
 			decides := model.Ne // FALSE decides an all
 			if n.Op == model.Any {
@@ -371,7 +375,7 @@ func whereOf(n *condition.Node, before []condition.Input) (ws []model.Where, fie
 	}
 	field = "a field"
 	for _, a := range conj {
-		if a.Op == model.All || a.Op == model.Any || strings.HasPrefix(a.Field, "$") || len(a.Vals) != 1 {
+		if a.Op == model.All || a.Op == model.Any || a.Op == model.Not || strings.HasPrefix(a.Field, "$") || len(a.Vals) != 1 {
 			continue
 		}
 		if field == "a field" {

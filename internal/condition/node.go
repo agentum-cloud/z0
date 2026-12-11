@@ -59,7 +59,7 @@ type Atom struct {
 	Vals []Value // one value, the list of an In, or the one Ref with List set
 }
 
-// Node is one condition: an atom with its Field, or an Any or an All of Subs.
+// Node is one condition: an atom with its Field, or an Any or an All of Subs, or a Not of the one condition in Subs.
 type Node struct {
 	Atom  // for an atom node only
 	Field string
@@ -68,7 +68,7 @@ type Node struct {
 
 // Atoms calls fn for every atom of the condition, in order; the where of a read is not walked (its atoms test another record).
 func (n *Node) Atoms(fn func(atom *Node)) {
-	if n.Op != model.All && n.Op != model.Any {
+	if n.Op != model.All && n.Op != model.Any && n.Op != model.Not {
 		fn(n)
 		return
 	}
@@ -169,27 +169,25 @@ func (b *builder) node(v JSON, depth int) Node {
 		switch {
 		case m.Name == "field":
 			field = &v.Members[i]
-		case m.Name == "all" || m.Name == "any":
+		case m.Name == "all" || m.Name == "any" || m.Name == "not":
 			heads = append(heads, m)
 		case isOpName(m.Name):
 			heads = append(heads, m)
 			rest = append(rest, m)
-		case isNot(m.Name):
-			b.f.addAt(m.Name, FaultNotRefused, "there is no not: a condition says what is allowed, never what is not")
 		default:
 			b.f.addAt(m.Name, FaultUnknownKey, "the member %q is not part of a condition", cut(m.Name, maxTokenLen))
 		}
 	}
 	switch {
 	case len(heads) == 0:
-		b.f.add(FaultMissingOp, "a condition has one of %s, all or any", opNames)
+		b.f.add(FaultMissingOp, "a condition has one of %s, all, any or not", opNames)
 		return Node{}
 	case len(heads) > 1:
 		b.f.add(FaultTwoOperators, "a condition has one operator, not %d", len(heads))
 		return Node{}
 	}
 	h := heads[0]
-	if h.Name == "all" || h.Name == "any" {
+	if h.Name == "all" || h.Name == "any" || h.Name == "not" {
 		if field != nil {
 			b.f.addAt("field", FaultUnknownKey, "a %s has no field", h.Name)
 		}
@@ -218,11 +216,6 @@ func (b *builder) count() bool {
 }
 
 func isOpName(s string) bool { _, ok := isOp(s); return ok }
-
-func isNot(s string) bool {
-	t := strings.ToLower(strings.Trim(s, "_- !$"))
-	return t == "not" || t == "neq" || t == "nin" || t == "nor"
-}
 
 // name reads a member that must be an identifier; at is the pointer step the string is found under.
 func (b *builder) name(m Member, at string) string {
@@ -270,7 +263,7 @@ func ident(s string) bool {
 	return true
 }
 
-// group builds an all or an any; h is its member and depth the groups above it.
+// group builds an all, an any or a not; h is its member and depth the groups above it.
 func (b *builder) group(h Member, depth int) Node {
 	b.f.push(h.Name)
 	defer b.f.pop()
@@ -280,6 +273,10 @@ func (b *builder) group(h Member, depth int) Node {
 		return Node{}
 	}
 	n := Node{Atom: Atom{Op: model.Cmp(h.Name)}}
+	if n.Op == model.Not { // one condition, an object: a level, as a group is
+		n.Subs = []Node{b.node(h.Value, depth)}
+		return n
+	}
 	list := h.Value
 	if list.Kind != ArrayValue {
 		b.f.add(FaultWrongType, "%s is a list, not %s", h.Name, list.Kind)
@@ -309,8 +306,6 @@ func (b *builder) atom(mem []Member) (a Atom) {
 				return Atom{}
 			}
 			op = &mem[i]
-		case isNot(m.Name):
-			b.f.addAt(m.Name, FaultNotRefused, "there is no not: a condition says what is allowed, never what is not")
 		default:
 			b.f.addAt(m.Name, FaultUnknownKey, "the member %q is not an operator", cut(m.Name, maxTokenLen))
 		}
@@ -767,6 +762,10 @@ func (n Node) appendJSON(b *bytes.Buffer) {
 	case model.All, model.Any:
 		b.WriteString(`{` + quote(string(n.Op)) + `:`)
 		n.appendList(b)
+		b.WriteByte('}')
+	case model.Not:
+		b.WriteString(`{"not":`)
+		n.Subs[0].appendJSON(b)
 		b.WriteByte('}')
 	default:
 		b.WriteString(`{"field":` + quote(n.Field) + `,`)

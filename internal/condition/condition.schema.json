@@ -1,7 +1,13 @@
 {
   "z0_condition": {
-    "description": "A condition: {\"all\": [...]}, {\"any\": [...]}, or an atom {\"field\": name, <one operator>: value}. The operators are eq, ne (a value or null), lt, lte, gt, gte, has, lacks (a value) and in, not_in (a list of 1 to 200 values, or {\"ref\": \"$input.x\"}). There is no not: say what is allowed. docs/policy.md has the whole grammar.",
+    "description": "A condition: {\"all\": [...]}, {\"any\": [...]}, {\"not\": condition} (three-valued: not NULL is NULL), or an atom {\"field\": name, <one operator>: value}. The operators are eq, ne (a value or null), lt, lte, gt, gte, has, lacks (a value) and in, not_in (a list of 1 to 200 values, or {\"ref\": \"$input.x\"}). docs/policy.md has the whole grammar.",
     "oneOf": [
+      {
+        "type": "object",
+        "required": ["not"],
+        "additionalProperties": false,
+        "properties": {"not": {"$ref": "#/components/schemas/z0_condition"}}
+      },
       {
         "type": "object",
         "required": ["all"],

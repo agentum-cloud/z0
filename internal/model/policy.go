@@ -104,6 +104,15 @@ func CondAny(cs ...Cond) Cond { return Cond{op: Any, subs: slices.Clone(cs)} }
 // CondAll is the condition that every one of cs holds: true for none.
 func CondAll(cs ...Cond) Cond { return Cond{op: All, subs: slices.Clone(cs)} }
 
+// CondNot is the condition that c does not hold, as Kleene's logic says it: NULL stays NULL, so a row that waits on a NULL fact neither
+// allows nor refuses. A constant c folds. Only the binder of a condition makes one: no rule written in Go has it.
+func CondNot(c Cond) Cond {
+	if t, ok := ConstOf(c); ok {
+		return CondTri(TriTrue - t)
+	}
+	return Cond{op: Not, subs: []Cond{c}}
+}
+
 // CondNotIn is the condition that field is none of vs; with a NULL among them it is never TRUE.
 func CondNotIn(field string, vs ...any) Cond {
 	return Cond{field: field, op: NotIn, vals: slices.Clone(vs)}
@@ -521,7 +530,7 @@ type checkedRead struct {
 func (r Resource) scope(conds []Cond, depth int, size *scopeSize) ([]Where, error) {
 	var fs []Where
 	for _, c := range conds {
-		node := c.op == Any || c.op == All || c.op == Unless
+		node := c.op == Any || c.op == All || c.op == Unless || c.op == Not
 		if node || depth > 0 { // the conditions of a tree are counted; the filters of a flat AND, as before, are not
 			if err := size.add(1, 0); err != nil {
 				return nil, err
@@ -582,10 +591,10 @@ func (r Resource) scope(conds []Cond, depth int, size *scopeSize) ([]Where, erro
 	return fs, nil
 }
 
-// node is Scope of an Any, an All or an Unless.
+// node is Scope of an Any, an All, a Not or an Unless.
 func (r Resource) node(c Cond, depth int, size *scopeSize) (Where, error) {
 	if depth++; depth > MaxScopeDepth {
-		return Where{}, fmt.Errorf("the scope of %s nests Any, All and Unless deeper than %d", r.Name, MaxScopeDepth)
+		return Where{}, fmt.Errorf("the scope of %s nests Any, All, Not and Unless deeper than %d", r.Name, MaxScopeDepth)
 	}
 	w := Where{Cmp: c.op}
 	if c.op == Unless {
@@ -820,6 +829,15 @@ func Eval(tx Tx, f Where, rec Record) (Tri, error) {
 			return TriFalse, err
 		}
 		return a, nil
+	case Not:
+		if len(f.Sub) != 1 {
+			return TriFalse, errors.New("a Not needs one condition")
+		}
+		t, err := Eval(tx, f.Sub[0], rec)
+		if err != nil {
+			return TriFalse, err
+		}
+		return TriTrue - t, nil
 	case Null:
 		return TriUnknown, nil
 	case IsNull:

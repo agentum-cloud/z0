@@ -83,6 +83,8 @@ func (p *Plan) certain(f Facts, n *condition.Node) bool {
 		return !slices.ContainsFunc(n.Subs, func(k condition.Node) bool { return !p.certain(f, &k) })
 	case n.Op == model.Any:
 		return slices.ContainsFunc(n.Subs, func(k condition.Node) bool { return p.certain(f, &k) })
+	case n.Op == model.Not:
+		return true // a negation of what the request decides may still hold: never ruled out here
 	}
 	v, known := p.known(f, *n)
 	return !known || v == model.TriTrue // a NULL never lets an allow row hold

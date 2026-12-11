@@ -172,6 +172,10 @@ func (w *walker) node(n Node, ctx string) model.Cond {
 			return model.CondAny(nulls...)
 		}
 		return c
+	case model.Not:
+		w.f.push("not")
+		defer w.f.pop()
+		return model.CondNot(w.node(n.Subs[0], ctx))
 	}
 	if ctx == Subject && w.slots[Subject].Rec != nil && w.hasRecord() && !strings.HasPrefix(n.Field, "$") { // the record in hand: its field is $record.f, a constant
 		n.Field = "$" + RecordSlot + "." + n.Field

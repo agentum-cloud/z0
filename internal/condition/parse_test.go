@@ -73,9 +73,17 @@ func TestParseTable(t *testing.T) {
 		{"no field", `{"eq":1}`, []pc{{"", FaultMissingField}}},
 		{"unknown key", `{"field":"a","eq":1,"where":2}`, []pc{{"/where", FaultUnknownKey}}},
 		{"unknown operator", `{"field":"a","like":"x"}`, []pc{{"/like", FaultUnknownKey}, {"", FaultMissingOp}}},
-		{"not", `{"not":{"field":"a","eq":1}}`, []pc{{"/not", FaultNotRefused}, {"", FaultMissingOp}}},
-		{"not beside", `{"field":"a","eq":1,"not":true}`, []pc{{"/not", FaultNotRefused}}},
-		{"neq", `{"field":"a","neq":1}`, []pc{{"/neq", FaultNotRefused}, {"", FaultMissingOp}}},
+		{"not", `{"not":{"field":"a","eq":1}}`, nil},
+		{"not of not", `{"not":{"not":{"all":[{"field":"a","eq":1}]}}}`, nil},
+		{"not beside", `{"field":"a","eq":1,"not":true}`, []pc{{"", FaultTwoOperators}}},
+		{"not of a number", `{"not":1}`, []pc{{"/not", FaultWrongType}}},
+		{"not of a list", `{"not":[{"field":"a","eq":1}]}`, []pc{{"/not", FaultWrongType}}},
+		{"not with a field", `{"field":"a","not":{"field":"a","eq":1}}`, []pc{{"/field", FaultUnknownKey}}},
+		{"not of an empty group", `{"not":{"all":[]}}`, []pc{{"/not/all", FaultEmptyGroup}}},
+		{"not too deep", `{"not":{"not":{"not":{"not":{"not":{"field":"a","eq":1}}}}}}`, []pc{{"/not/not/not/not/not", FaultTooDeep}}},
+		{"neq", `{"field":"a","neq":1}`, []pc{{"/neq", FaultUnknownKey}, {"", FaultMissingOp}}},
+		{"nin", `{"field":"a","nin":[1]}`, []pc{{"/nin", FaultUnknownKey}, {"", FaultMissingOp}}},
+		{"nor", `{"field":"a","nor":[1]}`, []pc{{"/nor", FaultUnknownKey}, {"", FaultMissingOp}}},
 		{"empty all", `{"all":[]}`, []pc{{"/all", FaultEmptyGroup}}},
 		{"empty any nested", `{"all":[{"any":[]}]}`, []pc{{"/all/0/any", FaultEmptyGroup}}},
 		{"all not a list", `{"all":{}}`, []pc{{"/all", FaultWrongType}}},
@@ -105,7 +113,7 @@ func TestParseTable(t *testing.T) {
 		{"NUL in string", `{"field":"a","eq":"x\u0000y"}`, []pc{{"/eq", FaultForbidden}}},
 		{"depth 5", deep(5), []pc{{"/all/0/all/0/all/0/all/0/all", FaultTooDeep}}},
 		{"all faults, not the first", `{"all":[{"field":"a","eq":1,"eq":2},{"field":"b"},{"not":1},{"field":"c","eq":{"ref":"$x"}}]}`, []pc{
-			{"/all/0/eq", FaultDuplicateKey}, {"/all/1", FaultMissingOp}, {"/all/2/not", FaultNotRefused}, {"/all/2", FaultMissingOp}, {"/all/3/eq/ref", FaultBadReference}}},
+			{"/all/0/eq", FaultDuplicateKey}, {"/all/1", FaultMissingOp}, {"/all/2/not", FaultWrongType}, {"/all/3/eq/ref", FaultBadReference}}},
 	}
 	if len(cases) < 30 {
 		t.Fatal("the table has fewer than 30 inputs")
@@ -132,6 +140,7 @@ func TestRoundTripCanonical(t *testing.T) {
 		`{"field":"t","gt":{"now":"-0s"}}`:                                `{"field":"t","gt":{"now":"0s"}}`,
 		`{"field":"t","gt":{"now":"-3600s"}}`:                             `{"field":"t","gt":{"now":"-1h"}}`,
 		`{"any":[{"all":[{"field":"a","eq":1}]},{"field":"b","lt":"x"}]}`: `{"any":[{"all":[{"field":"a","eq":1}]},{"field":"b","lt":"x"}]}`,
+		`{ "not" : {"all":[{"not":{"field":"a","eq":1}}]} }`:              `{"not":{"all":[{"not":{"field":"a","eq":1}}]}}`,
 		`{"field":"a","eq":"line\nbreak \"q\" é"}`:                        `{"field":"a","eq":"line\nbreak \"q\" é"}`,
 	}
 	for in, want := range cases {
@@ -161,7 +170,7 @@ func TestAtomAloneEqualsAtomInNode(t *testing.T) {
 		`"eq":{"ref":"$request.action"}`, `"gte":{"now":"-72h"}`, `"lt":{"now":"1h30m"}`,
 		// faults
 		`"eq":1,"gt":2`, `"like":1`, `"in":[]`, `"in":3`, `"eq":[1]`, `"eq":null`, `"gt":null`, `"eq":{"x":1}`, `"eq":{"ref":"$a"}`,
-		`"gt":{"now":"-3d"}`, `"not":1`, `"in":[[1]]`, `"eq":"a\u0000"`,
+		`"gt":{"now":"-3d"}`, `"nor":1`, `"in":[[1]]`, `"eq":"a\u0000"`,
 	}
 	for _, a := range atoms {
 		alone, errA := ParseAtom([]byte(`{` + a + `}`))
@@ -220,7 +229,7 @@ func TestErrorJSON(t *testing.T) {
 	_, err := ParseNode([]byte(`{"all":[{"field":"a","eq":1,"eq":2},{"field":"b"}]}`))
 	b, _ := json.Marshal(err)
 	want := `{"errors":[{"field":"/all/0/eq","code":"duplicate_key","detail":"the member \"eq\" is given twice"},` +
-		`{"field":"/all/1","code":"missing_operator","detail":"a condition has one of eq, ne, lt, lte, gt, gte, in, not_in, has, lacks, all or any"}]}`
+		`{"field":"/all/1","code":"missing_operator","detail":"a condition has one of eq, ne, lt, lte, gt, gte, in, not_in, has, lacks, all, any or not"}]}`
 	if string(b) != want {
 		t.Errorf("\n got %s\nwant %s", b, want)
 	}
