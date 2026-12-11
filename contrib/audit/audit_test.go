@@ -39,6 +39,17 @@ func (Note) Actions() []z0.Action {
 	return []z0.Action{z0.Act("approve").Sets("status", "approved").From("new")}
 }
 
+// Hook: a note titled "hook" writes an order through the Writer (an inner write of the same transaction).
+func (Note) Hook() z0.Hook {
+	return func(ctx context.Context, r z0.Request, rec map[string]any) error {
+		if r.Op == z0.OpCreate && rec["title"] == "hook" {
+			_, err := z0.WriterFrom(ctx).Create("order", map[string]any{"title": "from-hook"})
+			return err
+		}
+		return nil
+	}
+}
+
 type Order struct{ z0.Schema }
 
 func (Order) Fields() []z0.Field { return []z0.Field{z0.String("title").MaxLen(50)} }
@@ -85,11 +96,18 @@ type rig struct {
 	t    *testing.T
 	ts   *httptest.Server
 	pool *pgxpool.Pool
+	app  *z0.App
 }
 
 // newRig makes a database with the tables and the triggers audit.SQL prints (off names the resources it leaves out), and an app whose
 // policy is seed. With no PostgreSQL it fails.
 func newRig(t *testing.T, seed []byte, off ...string) *rig {
+	t.Helper()
+	return newRigWith(t, seed, off)
+}
+
+// newRigWith is newRig with more options for the app (a handler, say).
+func newRigWith(t *testing.T, seed []byte, off []string, more ...z0.Option) *rig {
 	t.Helper()
 	admin := "postgres://z0:z0@127.0.0.1:5464/postgres?sslmode=disable"
 	if u := os.Getenv("Z0_TEST_PG"); u != "" {
@@ -127,15 +145,15 @@ func newRig(t *testing.T, seed []byte, off ...string) *rig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app, err := z0.New(schemas, append(audit.Options(), z0.WithPool(pool), z0.WithSeed(seed),
-		z0.WithAuth(aud, verify(all), "https://idp.test"))...)
+	app, err := z0.New(schemas, append(append(audit.Options(), z0.WithPool(pool), z0.WithSeed(seed),
+		z0.WithAuth(aud, verify(all), "https://idp.test")), more...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(app.Close)
 	ts := httptest.NewServer(app)
 	t.Cleanup(ts.Close)
-	return &rig{t, ts, pool}
+	return &rig{t, ts, pool, app}
 }
 
 // ask is a request as alice; a PATCH, PUT or DELETE reads the ETag of the record first. It returns the status and the body.

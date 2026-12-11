@@ -15,15 +15,18 @@ import (
 // function is the one trigger function. TG_ARGV[0] is the resource and TG_ARGV[1] the JSON object of its user fields, each true when it
 // is a Secret or a Digest. It writes the row of the audits table in the transaction of the write; core's announcement (z0.write) is
 // used only when it names this resource and this record, so a write core did not announce (raw SQL, a Part parent's bump) is names only
-// and an update with no user field changed leaves no row.
+// and an update with no user field changed leaves no row. The row's time is the one the write stamped on the record (updated_at, or
+// deleted_at for a delete, which leaves updated_at alone), so it is the instant of the request, shared by the event and the record; a write
+// core did not announce has no stamp and takes the transaction's now().
 const function = `CREATE OR REPLACE FUNCTION z0_audit() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
   w jsonb := NULLIF(current_setting('z0.write', true), '')::jsonb;
   o jsonb := CASE WHEN TG_OP = 'UPDATE' THEN to_jsonb(OLD) END;
   n jsonb := to_jsonb(NEW);
   known boolean := w IS NOT NULL AND w->>'resource' = TG_ARGV[0] AND w->>'id' = NEW.id::text;
-  op text; ch jsonb;
+  op text; ch jsonb; stamped timestamptz;
 BEGIN
+  stamped := CASE WHEN known THEN GREATEST(NEW.updated_at, (n->>'deleted_at')::timestamptz) ELSE now() END;
   op := CASE WHEN known THEN w->>'op' WHEN TG_OP = 'INSERT' THEN 'create'
     WHEN o->>'deleted_at' IS NULL AND n->>'deleted_at' IS NOT NULL THEN 'delete'
     WHEN o->>'deleted_at' IS NOT NULL AND n->>'deleted_at' IS NULL THEN 'restore' ELSE 'update' END;
@@ -35,7 +38,7 @@ BEGIN
     WHERE CASE WHEN o IS NULL THEN n->f.key <> 'null' ELSE o->f.key IS DISTINCT FROM n->f.key END;
   IF NOT known AND op = 'update' AND ch = '{}' THEN RETURN NULL; END IF;
   INSERT INTO audits (id, version, created_at, updated_at, created_by, created_kind, created_via, resource, record_id, op, action, handler, request_id, changes)
-  VALUES (gen_random_uuid(), 1, now(), now(), NULLIF(current_setting('z0.actor', true), ''),
+  VALUES (gen_random_uuid(), 1, stamped, stamped, NULLIF(current_setting('z0.actor', true), ''),
     NULLIF(current_setting('z0.kind', true), ''), NULLIF(current_setting('z0.via', true), ''), TG_ARGV[0], NEW.id::text, op,
     CASE WHEN known THEN NULLIF(w->>'action', '') END, NULLIF(current_setting('z0.handler', true), ''),
     NULLIF(current_setting('z0.request_id', true), ''), ch);
