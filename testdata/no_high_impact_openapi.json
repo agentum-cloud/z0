@@ -3364,7 +3364,7 @@
         "type": "object"
       },
       "z0_condition": {
-        "description": "A condition: {\"all\": [...]}, {\"any\": [...]}, {\"not\": condition} (three-valued: not NULL is NULL), or an atom {\"field\": name, \u003cone operator\u003e: value}. The operators are eq, ne (a value or null), lt, lte, gt, gte, has, lacks (a value), intersects, subset, superset, set_eq, set_ne (a set) and in, not_in (a list of 1 to 200 values, or {\"ref\": \"$input.x\"}). docs/policy.md has the whole grammar.",
+        "description": "A condition: {\"all\": [...]}, {\"any\": [...]}, {\"not\": condition} (three-valued: not NULL is NULL), or an atom {\"field\": name, \u003cone operator\u003e: value}. The operators are eq, ne (a value or null; of two sets, equality as sets), lt, lte, gt, gte, has, lacks (a value), intersects, subset, superset (a set) and in, not_in (a list of 1 to 200 values, {\"ref\": \"$input.x\"}, or a set value). docs/policy.md has the whole grammar.",
         "oneOf": [
           {
             "additionalProperties": false,
@@ -3470,16 +3470,6 @@
               },
               {
                 "required": [
-                  "set_eq"
-                ]
-              },
-              {
-                "required": [
-                  "set_ne"
-                ]
-              },
-              {
-                "required": [
                   "in"
                 ]
               },
@@ -3535,6 +3525,19 @@
                       "ref"
                     ],
                     "type": "object"
+                  },
+                  {
+                    "maxProperties": 1,
+                    "minProperties": 1,
+                    "propertyNames": {
+                      "enum": [
+                        "set",
+                        "union",
+                        "intersection",
+                        "difference"
+                      ]
+                    },
+                    "type": "object"
                   }
                 ]
               },
@@ -3581,14 +3584,21 @@
                       "ref"
                     ],
                     "type": "object"
+                  },
+                  {
+                    "maxProperties": 1,
+                    "minProperties": 1,
+                    "propertyNames": {
+                      "enum": [
+                        "set",
+                        "union",
+                        "intersection",
+                        "difference"
+                      ]
+                    },
+                    "type": "object"
                   }
                 ]
-              },
-              "set_eq": {
-                "$ref": "#/components/schemas/z0_value"
-              },
-              "set_ne": {
-                "$ref": "#/components/schemas/z0_value"
               },
               "subset": {
                 "$ref": "#/components/schemas/z0_value"
