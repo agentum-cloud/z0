@@ -569,8 +569,9 @@ func TestTheHookOfADeleteWritesThroughItsWriter(t *testing.T) {
 	}
 }
 
-// The start: it refuses naming each row the app has not written for a module (no row, a deny row), not one that is there; WithStart runs after
-// it with the app's context, so it may Do as the module, and its error stops New.
+// The start: it refuses a module whose row the app has not written (no row, a deny row), naming the first Need it finds unmet (the seed's
+// activation of a table refuses at the first, as the API's activation of a version does), not one that is there; WithStart runs after it with
+// the app's context, so it may Do as the module, and its error stops New.
 func TestTheStartChecksTheRowsOfAModuleThenRunsWithStart(t *testing.T) {
 	_, opt := WithHandler(Handler{Name: "app_mod", Needs: []Need{{"mod_bare", OpCreate}, {"mod_deny", OpCreate}, {"mod_rowed", OpCreate}}})
 	started := false
@@ -578,7 +579,7 @@ func TestTheStartChecksTheRowsOfAModuleThenRunsWithStart(t *testing.T) {
 	if err == nil || started {
 		t.Fatalf("New answered %v, WithStart ran %v: want a refusal and no start", err, started)
 	}
-	for _, want := range []string{`"app_mod" has no row`, "mod_bare", `"app_mod" is denied`, "mod_deny"} {
+	for _, want := range []string{`"app_mod" has no row`, "mod_bare"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the refusal %q lacks %q", err, want)
 		}

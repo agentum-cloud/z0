@@ -317,10 +317,14 @@ func TestWritableFailClosed(t *testing.T) {
 func TestWritableWithNoVerdict(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		t.Cleanup(func() { decide.Assembled = nil }) // the postgres half is skipped inside wApp, before the reset below: the hook must not outlive the subtest
+		// The rule fails only once the app is up: the seed's activation checks the handlers' Needs (z0_flow's among them, a patch of wslip) against
+		// the table going in force, and a rule that gives no verdict there refuses the activation (as an API activation is refused); the seed of a
+		// failing rule is no longer stored.
+		var broken atomic.Bool
 		decide.Assembled = func(j *decide.Judge) {
 			j.Around = func(_ string, rule model.Rule) model.Rule {
 				return func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
-					if req.Op == model.OpPatch {
+					if broken.Load() && req.Op == model.OpPatch {
 						return model.Deny(), errors.New("the rule failed")
 					}
 					return rule(ctx, rd, req)
@@ -329,7 +333,10 @@ func TestWritableWithNoVerdict(t *testing.T) {
 		}
 		failing := wApp(t, mk, wRow("read", "allow", readA, ""), wRow("edit", "allow", patchA, ""))
 		decide.Assembled = nil
-		if present, writable, names := patchOf(t, failing, newWslip(t, failing, wBody)); !present || !writable || len(names) != 0 {
+		id := newWslip(t, failing, wBody) // a create is no patch
+		broken.Store(true)
+		t.Cleanup(func() { broken.Store(false) })
+		if present, writable, names := patchOf(t, failing, id); !present || !writable || len(names) != 0 {
 			t.Errorf("a rule that fails: patch offered %v, member %v %v, want the control with writable []", present, writable, names)
 		}
 		verify := func(_ context.Context, tok string) (Principal, error) {
