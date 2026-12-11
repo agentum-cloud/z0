@@ -118,14 +118,41 @@ CREATE TABLE "oauth_clients" (
   "pkce_required" boolean NOT NULL,
   "trusted" boolean NOT NULL,
   "source" text NOT NULL,
-  "secret" text NULL,
   "resource" text NULL,
-  "secret_previous" text NULL,
-  "secret_previous_until" timestamptz NULL,
   "actor" text NULL,
   "owner" text NULL,
   PRIMARY KEY ("id")
 );
+
+CREATE TABLE "oauth_client_secrets" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "client" text NOT NULL,
+  "secret" text NULL,
+  "secret_previous" text NULL,
+  "secret_previous_until" timestamptz NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE UNIQUE INDEX "oauth_client_secrets_client_key" ON "oauth_client_secrets" ("client") WHERE (deleted_at IS NULL);
+
+CREATE UNIQUE INDEX "oauth_client_secrets_secret_key" ON "oauth_client_secrets" ("secret") WHERE (deleted_at IS NULL);
+
+CREATE UNIQUE INDEX "oauth_client_secrets_secret_previous_key" ON "oauth_client_secrets" ("secret_previous") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "oauth_client_secrets_created_at_id_idx" ON "oauth_client_secrets" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "oauth_client_secrets_updated_at_id_idx" ON "oauth_client_secrets" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "oauth_client_secrets_client_created_at_id_idx" ON "oauth_client_secrets" ("client", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE UNIQUE INDEX "oauth_clients_client_id_key" ON "oauth_clients" ("client_id") WHERE (deleted_at IS NULL);
 

@@ -6,16 +6,15 @@ package identity
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
@@ -40,17 +39,14 @@ const (
 	sourceCIMD    = "cimd" // not a row: a client whose id is an https address, read from its metadata document
 )
 
-const (
-	maxRedirects  = 10
-	secretDigestP = "sha256:"
-)
+const maxRedirects = 10
 
 // OAuthClient is the resource of the OAuth clients of the provider, the table oauth_clients: who may write one (register it, change its
 // redirect addresses, its scopes, its ceiling) is for the rows of the policy, with the kind and the actor of the requester and the record
 // as it is. The module's Hook fills client_id (random) and owner (the requester). What widens a client (trusted, pkce_required false, a person
-// ceiling, a secret, a resource, an actor, a way of authenticating but none) is for the rows: a registrant's rows state the safe values in their
-// conditions on a create and list the fields a patch may change. The secret is made by the module (WithClients, a rotation), kept as a sha256
-// digest and in no answer; a Secret never steers a row, so the Hook refuses a request that sets it or the replaced one. The Hook of a delete ends every live grant of the client through the engine
+// ceiling, a resource, an actor, a way of authenticating but none) is for the rows: a registrant's rows state the safe values in their
+// conditions on a create and list the fields a patch may change. A confidential client's secret is not here: it is the row of [OAuthClientSecret]
+// (a public, dynamic or CIMD client has none). The Hook of a delete ends every live grant of the client through the engine
 // (a delete of oauth_grant for each, as an inner write of the delete): the rows of oauth_grant must let the actor of the delete end them,
 // so a person who deletes a client needs a row for that; a client with 1000 grants or more is refused until [Module.EndGrantsOf].
 type OAuthClient struct {
@@ -73,10 +69,7 @@ func (OAuthClient) Fields() []z0.Field {
 		z0.Bool("pkce_required").Default(true).Comment("Off only for a conformance client; the rows admit it."),
 		z0.Bool("trusted").Default(false).Comment("Skips the consent PAGE, never the consent question: a first-party client only, and the rows admit it."),
 		z0.Enum("source").Values(sourceStatic, sourceAPI, sourceDynamic).Default(sourceAPI).Immutable().Comment("How the client was made: static by the operator, api through the API (written by the module, never by the request), dynamic by the client itself. A dynamic client never carries trusted or pkce_required false."),
-		z0.String("secret").MaxLen(200).Secret().Optional().Comment("The sha256 digest of the secret of a confidential client: made by the module (WithClients, a rotation), never chosen by a registrant, never shown."),
 		z0.String("resource").MaxLen(maxResource).Unique().Optional().Comment("The https address of the resource server this confidential client is (RFC 8707): tokens may be issued for it, and the client may ask at /introspect about those tokens only. Set by the module's own write; a registrant's rows leave it out."),
-		z0.String("secret_previous").MaxLen(200).Secret().Optional().Comment("The digest of the secret a rotation replaced (none exists yet: deferred to 18.6), accepted until secret_previous_until."),
-		z0.Time("secret_previous_until").Optional().Comment("When the replaced secret stops working."),
 		z0.String("actor").MaxLen(36).Optional().Immutable().Comment("The id of the user a machine acts as: a client with one signs in as itself (client_credentials) and has no redirect address. Set by the module's own write (WithClients); a registrant's rows leave it out."),
 		z0.String("owner").MaxLen(255).Optional().Immutable().Filter().Comment("The id of the user who registered the client."),
 	}
@@ -119,16 +112,7 @@ func (o OAuthClient) Hook() z0.Hook {
 			rec["client_id"], rec["owner"] = randomID(24), ownerOf(req.Actor)
 			rec["source"] = sourceAPI // whatever the body says: static is the module's alone (WithClients), dynamic is made by POST /register
 		}
-		// The secret and the one a rotation replaced are the module's alone: a Secret never steers a row and a create has no `fields`, so no row can
-		// keep them from a registrant. Only the module's own write (WithClients) sets them; a patch may repeat what the record holds.
-		if !operated {
-			for _, f := range []string{"secret", "secret_previous", "secret_previous_until"} {
-				if create && rec[f] != nil || !create && !same(req.Old[f], rec[f]) {
-					return z0.FieldError{Field: "/" + f, Code: "module_only", Detail: "the member " + f + " of a client is set by the module (WithClients, a rotation), never by a request"}
-				}
-			}
-		}
-		// What widens a client past what a registrant should give it (trusted, pkce_required false, a person ceiling, a secret, a resource, an
+		// What widens a client past what a registrant should give it (trusted, pkce_required false, a person ceiling, a resource, an
 		// actor) is for the rows of the app: a row names the who and, in its `fields` (a patch) or its conditions on the record (a create), the
 		// values it admits (docs/identity.md "The rows of the module").
 		if o.declared != nil {
@@ -334,6 +318,47 @@ func trunc(s string) string {
 	return s
 }
 
+// OAuthClientSecret is the secret of a confidential client, the table oauth_client_secrets: a Digest resource as [APIKey] is, one live row for a
+// client (client is the id of its row, a plain field: an edge would make the client's delete a 409). z0 draws the value, shows it once to a
+// person with no Via at the create and at the move regenerate, and keeps its digest only; a regenerate keeps the digest it replaces until the
+// setting identity.client.secret_overlap has passed. A public, dynamic or CIMD client has no row (nothing of it is ever pending, so core's purge
+// of an unactivated row never reaches a client). Who may create or regenerate one is for the rows of the policy, as for a key.
+type OAuthClientSecret struct {
+	z0.Schema
+	overlap *z0.Setting[time.Duration] // the window of the previous digest (Module.Resources gives it the module's setting)
+}
+
+// Fields of a secret: the member secret is the value z0 draws, secret_previous and secret_previous_until are z0's alone.
+func (s OAuthClientSecret) Fields() []z0.Field {
+	return []z0.Field{
+		z0.String("client").MaxLen(36).Unique().Immutable().Filter().Comment("The id of the row of the client this secret opens."),
+		z0.String("secret").Digest("").Comment("The SHA-256 of the secret, in hex: the secret itself is shown once and kept nowhere."),
+		z0.String("secret_previous").PreviousOf("secret", s.overlap).Comment("The digest a regenerate replaced, accepted until secret_previous_until."),
+		z0.Time("secret_previous_until").UntilOf("secret").Comment("When the replaced secret stops working."),
+	}
+}
+
+// Hook refuses a restore (a deleted secret stays ended) and a create for a client that is not a live confidential one (422): a public client
+// has no secret to prove itself with.
+func (OAuthClientSecret) Hook() z0.Hook {
+	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
+		switch req.Op {
+		case z0.OpRestore:
+			return errors.New("a secret that was deleted is not restored: make a new one")
+		case z0.OpCreate:
+			id, _ := rec["client"].(string)
+			c, found, err := z0.ReaderFrom(ctx).Get("oauth_client", id)
+			if err != nil {
+				return err
+			}
+			if !found || c["token_endpoint_auth_method"] == authNone {
+				return errors.New("a secret belongs to a live client that authenticates with one: not a public client, and not one that is unknown or deleted")
+			}
+		}
+		return nil
+	}
+}
+
 // OAuthGrant is the resource of a user's consent to a client, the table oauth_grants: the scopes and the audience the user agreed to. The
 // handler writes it (the consent page, a trusted client, a revoke) and the API writes only a delete: the create and the widen are the
 // handler's alone (z0.Handler.Only, grantOnly), and the Hook refuses every other write, a restore included. The row of oauth_grant that admits
@@ -384,7 +409,7 @@ func (OAuthGrant) Hook() z0.Hook {
 // client is a row of oauth_clients as the provider reads it.
 type client struct {
 	id, name, ceiling, method, source string
-	secret                            string // "sha256:<hex>" or ""
+	secret                            string // the hex digest of its secret, or ""
 	previous                          string // the digest a rotation replaced, "" once its window has ended
 	actor                             string // the user a machine acts as, "" for a client that is not one
 	resource                          string // the resource server it is, "" for none
@@ -395,9 +420,12 @@ type client struct {
 	idAlg                             string // the algorithm of its ID tokens; empty is RS256
 }
 
-const clientSQL = `SELECT client_id, name, kind_ceiling, token_endpoint_auth_method, coalesce(secret, ''), redirect_uris, allowed_scopes, pkce_required, trusted, source, coalesce(id_token_alg, ''), coalesce(post_logout_redirect_uris, '[]'::jsonb), coalesce(resource, ''),
-	coalesce(actor, ''), coalesce(CASE WHEN secret_previous_until > now() THEN secret_previous END, '')
-	FROM oauth_clients WHERE client_id = $1 AND deleted_at IS NULL`
+// clientSQL reads a client with its live secret row, if it has one (the unique live client of the row gives at most one): the current digest, and
+// the previous one while its window is open.
+const clientSQL = `SELECT c.client_id, c.name, c.kind_ceiling, c.token_endpoint_auth_method, coalesce(s.secret, ''), c.redirect_uris, c.allowed_scopes, c.pkce_required, c.trusted, c.source, coalesce(c.id_token_alg, ''), coalesce(c.post_logout_redirect_uris, '[]'::jsonb), coalesce(c.resource, ''),
+	coalesce(c.actor, ''), coalesce(CASE WHEN s.secret_previous_until > now() THEN s.secret_previous END, '')
+	FROM oauth_clients c LEFT JOIN oauth_client_secrets s ON s.client = c.id::text AND s.deleted_at IS NULL
+	WHERE c.client_id = $1 AND c.deleted_at IS NULL`
 
 type queryer interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
@@ -434,7 +462,6 @@ func (c client) secretOK(presented string) bool {
 	if presented == "" {
 		return false
 	}
-	got := sha256.Sum256([]byte(presented))
-	d := []byte(secretDigestP + hex.EncodeToString(got[:]))
+	d := []byte(z0.DigestOf(presented))
 	return subtle.ConstantTimeCompare(d, []byte(c.secret))|subtle.ConstantTimeCompare(d, []byte(c.previous)) == 1
 }

@@ -219,7 +219,7 @@ func (m *Module) Close() {
 // that embeds [User] instead.
 func (m *Module) Resources() []z0.Interface {
 	if m.provider() {
-		return []z0.Interface{User{}, APIKey{}, Session{}, SigningKey{m: m}, OAuthClient{declared: m.declaredScopes(), algs: m.algs()}, OAuthGrant{}}
+		return []z0.Interface{User{}, APIKey{}, Session{}, SigningKey{m: m}, OAuthClient{declared: m.declaredScopes(), algs: m.algs()}, OAuthClientSecret{overlap: m.prov.secretOverlap}, OAuthGrant{}}
 	}
 	return []z0.Interface{User{}, APIKey{}, Session{}}
 }
@@ -235,7 +235,7 @@ func (m *Module) needs() []z0.Need {
 	// grantOnly is not here: a consent is the person's (the row names the person, and no start probe stands for one), and an app with no row
 	// for it refuses every consent at run time, as it did before Only.
 	if len(m.opt.clients) > 0 {
-		own = append(own, z0.Need{Resource: "oauth_client", Op: z0.OpCreate}) // WithClients: the declared clients, made at the start
+		own = append(own, z0.Need{Resource: "oauth_client", Op: z0.OpCreate}, z0.Need{Resource: "oauth_client_secret", Op: z0.OpCreate}) // WithClients: the declared clients and their secrets, made at the start
 	}
 	return append(own, []z0.Need{
 		{Resource: "oauth_grant", Op: z0.OpDelete},  // RevokeGrant: the operator or the host ends a grant, no end user acting
