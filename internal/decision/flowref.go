@@ -10,6 +10,7 @@ import (
 	"slices"
 
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/versionlife"
 )
 
 // resFlow is the resource of the flows. A table may name one by its name, as a flow names a table; decision imports no flow package.
@@ -45,7 +46,7 @@ func (r *flowRefs) walk(v any, ptr string) any {
 			r.f.add(ptr, FaultFlowRefMisplaced, `{"flow": name} stands only on $actor.id (eq, ne, in, not_in) and $actor.via (has, lacks)`)
 			return v
 		}
-		allowed := flowRefOps[Str(x, "field")]
+		allowed := flowRefOps[versionlife.Str(x, "field")]
 		out := make(map[string]any, len(x))
 		for _, k := range slices.Sorted(maps.Keys(x)) {
 			p := ptr + "/" + model.PointerToken(k)
@@ -100,9 +101,8 @@ func (j *Judge) flowID(ctx context.Context, name string) (string, bool) {
 	if err != nil || len(rows) != 1 {
 		return "", false
 	}
-	id := Str(rows[0], "id")
-	a := model.ActorFrom(ctx)
-	if j.core(ctx, model.Request{Resource: resFlow, Op: model.OpGet, ID: id, Old: rows[0], Actor: a.ID, Via: a.Via, Kind: a.Kind}) != nil {
+	id := versionlife.Str(rows[0], "id")
+	if j.core(ctx, model.Request{Resource: resFlow, Op: model.OpGet, ID: id, Old: rows[0]}) != nil {
 		return "", false
 	}
 	return id, true

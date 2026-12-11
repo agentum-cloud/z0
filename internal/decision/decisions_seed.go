@@ -19,6 +19,7 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/engine"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/versionlife"
 	"github.com/agentum-cloud/z0/internal/wirejson"
 )
 
@@ -271,14 +272,14 @@ func putInForce(ctx context.Context, tx model.Tx, peers map[string]model.Resourc
 			return err
 		}
 	}
-	if old := Str(d, "active_version_id"); old != "" {
+	if old := versionlife.Str(d, "active_version_id"); old != "" {
 		v, found, err := tx.Get(ResVersion, old)
 		if err != nil {
 			return err
 		}
-		if found && v["status"] == StatusActive {
+		if found && v["status"] == versionlife.StatusActive {
 			retired := maps.Clone(v)
-			retired["status"] = StatusRetired
+			retired["status"] = versionlife.StatusRetired
 			if err := write(ResVersion, model.OpPatch, "retire", v, model.StampUpdate(v, retired, by)); err != nil {
 				return err
 			}
@@ -288,11 +289,11 @@ func putInForce(ctx context.Context, tx model.Tx, peers map[string]model.Resourc
 	if err := wirejson.Unmarshal(t.Table, &doc); err != nil {
 		return err
 	}
-	v := model.StampCreate(model.Record{"table": doc, "reason": reason, "status": StatusActive, "decision_id": Str(d, "id")}, by)
+	v := model.StampCreate(model.Record{"table": doc, "reason": reason, "status": versionlife.StatusActive, "decision_id": versionlife.Str(d, "id")}, by)
 	if err := write(ResVersion, model.OpCreate, "", nil, v); err != nil {
 		return err
 	}
 	nd := maps.Clone(d)
-	nd["active_version_id"] = Str(v, "id")
+	nd["active_version_id"] = versionlife.Str(v, "id")
 	return write(ResDecision, model.OpPatch, "", d, model.StampUpdate(d, nd, by))
 }

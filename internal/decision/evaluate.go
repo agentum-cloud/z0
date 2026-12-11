@@ -19,6 +19,7 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/condition"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/versionlife"
 )
 
 // evaluateDocs is the entry of the route in /openapi.json.
@@ -67,7 +68,7 @@ func (j *Judge) Read() model.ReadOp {
 
 // evaluate is the Run of [Judge.Read].
 func (j *Judge) evaluate(ctx context.Context, rd model.Reader, req model.Request, allowed func(model.Request) error, dec, raw model.Record) (model.Record, error) {
-	ev := &Evaluation{id: Str(dec, "id")}
+	ev := &Evaluation{id: versionlife.Str(dec, "id")}
 	b, err := json.Marshal(raw)
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.UseNumber()
@@ -146,7 +147,7 @@ func (ev *Evaluation) bad(format string, args ...any) {
 }
 
 func (ev *Evaluation) undetermined(row, version string) {
-	name := Str(ev.decision, "name")
+	name := versionlife.Str(ev.decision, "name")
 	slog.Warn("evaluate: undetermined", "decision", name, "row", row, "version_id", version)
 	ev.status = http.StatusUnprocessableEntity
 	ev.answer = problemBody(ev.status, model.CodeUndetermined, "the table cannot be computed",
@@ -161,7 +162,7 @@ func (j *Judge) find(rd model.Reader, ev *Evaluation) error {
 		return err
 	}
 	ev.decision = dec
-	resource, vid := Str(dec, "resource"), b.VersionID
+	resource, vid := versionlife.Str(dec, "resource"), b.VersionID
 	inForce := vid == ""
 	switch {
 	case resource != "" && inForce && (b.RecordID == "" || b.Action == "" || b.Record != nil || b.Old != nil || b.New != nil || b.Inputs != nil):
@@ -175,7 +176,7 @@ func (j *Judge) find(rd model.Reader, ev *Evaluation) error {
 		return nil
 	}
 	if inForce {
-		if vid = Str(dec, "active_version_id"); vid == "" {
+		if vid = versionlife.Str(dec, "active_version_id"); vid == "" {
 			return nil
 		}
 	}
@@ -210,7 +211,7 @@ func (j *Judge) find(rd model.Reader, ev *Evaluation) error {
 // snapshot. The error is the database's or a fault of z0 itself; what the caller did wrong is a status of ev.
 func (j *Judge) run(ctx context.Context, rd model.Reader, q model.Request, ev *Evaluation) error {
 	b, v := ev.body, ev.judged
-	resource, vid, inForce := Str(ev.decision, "resource"), Str(v, "id"), b.VersionID == ""
+	resource, vid, inForce := versionlife.Str(ev.decision, "resource"), versionlife.Str(v, "id"), b.VersionID == ""
 	if v == nil {
 		ev.undetermined(rowDefault, "")
 		return nil
@@ -222,7 +223,7 @@ func (j *Judge) run(ctx context.Context, rd model.Reader, q model.Request, ev *E
 	cat := j.cat
 	t, err := CheckDecisionTable(cat, resource, raw)
 	if err != nil {
-		slog.Warn("evaluate: the table is not valid", "decision", Str(ev.decision, "name"), "version_id", vid, "error", err)
+		slog.Warn("evaluate: the table is not valid", "decision", versionlife.Str(ev.decision, "name"), "version_id", vid, "error", err)
 		ev.undetermined(rowDefault, vid)
 		return nil
 	}
@@ -556,7 +557,7 @@ func (e *Evaluator) permission(records []map[string]any) (map[string]any, string
 		return map[string]any{"effect": deny}, row, true, nil
 	}
 	for _, rec := range records {
-		pr, id := p.on(rec, e.computed), Str(rec, "id")
+		pr, id := p.on(rec, e.computed), versionlife.Str(rec, "id")
 		holds := func(c model.Cond) (bool, error) { // what is left of a row once the record is bound reads data: the stored record is asked
 			if v, ok := model.ConstOf(c); ok { // a row that reads no data (a constant NULL kept, see [Plan.Gather]) is answered as it stands
 				return v == model.TriTrue, nil

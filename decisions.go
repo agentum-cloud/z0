@@ -15,6 +15,7 @@ import (
 	fl "github.com/agentum-cloud/z0/internal/flow"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
+	"github.com/agentum-cloud/z0/internal/versionlife"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -45,7 +46,7 @@ func (decisionVersion) Fields() []Field {
 		JSON("table").grammar(dec.TableGrammar).Comment("The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/policy.md."),
 		String("reason").MaxLen(500).Optional().Comment("Why this change."),
 		JSON("warnings").Optional().HookSet().Comment("What the save says of the table it kept, as {code, pointer, detail}; written by the save, never by a client."),
-		Enum("status").Values(dec.StatusDraft, dec.StatusActive, dec.StatusRetired, dec.StatusDiscarded).Default(dec.StatusDraft).Strict().Filter(),
+		Enum("status").Values(versionlife.StatusDraft, versionlife.StatusActive, versionlife.StatusRetired, versionlife.StatusDiscarded).Default(versionlife.StatusDraft).Strict().Filter(),
 	}
 }
 
@@ -55,9 +56,9 @@ func (decisionVersion) Edges() []Edge { return []Edge{To("decision", decision{})
 // Actions are activate, discard and retire; retire is only a step of an activation.
 func (decisionVersion) Actions() []Action {
 	return []Action{
-		Act("activate").Sets("status", dec.StatusActive).From(dec.StatusDraft, dec.StatusRetired),
-		Act("discard").Sets("status", dec.StatusDiscarded).From(dec.StatusDraft),
-		Act("retire").Sets("status", dec.StatusRetired).From(dec.StatusActive),
+		Act("activate").Sets("status", versionlife.StatusActive).From(versionlife.StatusDraft, versionlife.StatusRetired),
+		Act("discard").Sets("status", versionlife.StatusDiscarded).From(versionlife.StatusDraft),
+		Act("retire").Sets("status", versionlife.StatusRetired).From(versionlife.StatusActive),
 	}
 }
 
@@ -221,7 +222,6 @@ func declare(ctx context.Context, a *App, c config, owners []string, stderr io.W
 // force a resource is closed.
 func (c *config) judged(rs []model.Resource) []model.Resource {
 	allowed := func(ctx context.Context, req model.Request) error {
-		req.Actor, req.Kind = "", ""
 		if a := model.ActorFrom(ctx); a.ID == "" && a.Handler != "" { // a handler's own write (AsHandler): no id, so no Principal; it asks as itself
 			return allowedOwn(ctx, req)
 		}

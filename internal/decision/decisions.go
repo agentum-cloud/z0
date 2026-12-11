@@ -14,14 +14,6 @@ import (
 	"github.com/agentum-cloud/z0/internal/versionlife"
 )
 
-// The statuses of a version: it is drafted, then active; a later activation retires it; a draft may be discarded.
-const (
-	StatusDraft     = versionlife.StatusDraft
-	StatusActive    = versionlife.StatusActive
-	StatusRetired   = versionlife.StatusRetired
-	StatusDiscarded = versionlife.StatusDiscarded
-)
-
 // The three resources core declares for the decision tables: a decision, its versions, and the approvals of a version.
 const (
 	ResDecision = "decision"
@@ -49,12 +41,12 @@ func (j *Judge) Hooks(rs []model.Resource) []model.Resource {
 }
 
 // decisionHook refuses a resource the app has not, and a client's write of active_version_id. A create is first asked of the rules
-// ([Judge.mayCreate]), so a caller with no right is not told which resources the app has.
+// ([versionlife.MayCreate]), so a caller with no right is not told which resources the app has.
 func (j *Judge) decisionHook(ctx context.Context, req model.Request, rec map[string]any) error {
 	if req.Op == model.OpDelete || req.Op == model.OpRestore {
 		return nil
 	}
-	if err := j.mayCreate(ctx, req, rec); err != nil {
+	if err := versionlife.MayCreate(ctx, j.core, req, rec); err != nil {
 		return err
 	}
 	if err := j.spec().GuardPointer(req, rec); err != nil {
@@ -76,8 +68,10 @@ func (j *Judge) decisionHook(ctx context.Context, req model.Request, rec map[str
 func (j *Judge) spec() versionlife.Spec {
 	return versionlife.Spec{
 		Parent: ResDecision, Version: ResVersion, ParentKey: "decision_id", Pointer: "active_version_id",
-		Frozen:    []string{"table", "reason"},
-		MayCreate: j.mayCreate,
+		Frozen: []string{"table", "reason"},
+		MayCreate: func(ctx context.Context, req model.Request, rec map[string]any) error {
+			return versionlife.MayCreate(ctx, j.core, req, rec)
+		},
 		Check: func(ctx context.Context, _ time.Time, parent, rec map[string]any) (map[string]any, error) {
 			// a table names a flow by its name when it is saved, and holds its id from then on: the judge never sees a name
 			table, fs, changed := resolveFlowRefs(rec["table"], func(n string) (string, bool) { return j.flowID(ctx, n) })
@@ -106,8 +100,8 @@ func (j *Judge) spec() versionlife.Spec {
 			if j.needs == nil {
 				return nil
 			}
-			res := Str(parent, "resource")
-			a := activating{resource: res, in: source{decision: Str(parent, "name"), version: Str(rec, "id")}, table: rec["table"]}
+			res := versionlife.Str(parent, "resource")
+			a := activating{resource: res, in: source{decision: versionlife.Str(parent, "name"), version: versionlife.Str(rec, "id")}, table: rec["table"]}
 			return j.needs(context.WithValue(ctx, activatingKey{}, a), res)
 		},
 	}
@@ -124,19 +118,13 @@ type (
 	}
 )
 
-// mayCreate asks the rules whether the caller may create rec, for a Hook to call before it reads: a no is model.ErrAsRule, which core
-// answers as the rule does, so the hook tells a caller with no right nothing about other records.
-func (j *Judge) mayCreate(ctx context.Context, req model.Request, rec map[string]any) error {
-	return versionlife.MayCreate(ctx, j.core, req, rec)
-}
-
 // checkVersionTable checks the table of the version rec against the resources of the app, as the table of its decision parent.
 func checkVersionTable(cat App, parent, rec map[string]any) (DecisionTable, error) {
 	raw, err := json.Marshal(rec["table"])
 	if err != nil {
 		return DecisionTable{}, err
 	}
-	return saved(CheckDecisionTable(cat, Str(parent, "resource"), raw))
+	return saved(CheckDecisionTable(cat, versionlife.Str(parent, "resource"), raw))
 }
 
 // saved is what a save of a version adds to [CheckDecisionTable] (t and err): a $request.handler value no handler registers is refused, as
@@ -162,7 +150,7 @@ func (j *Judge) approvalHook(ctx context.Context, req model.Request, rec map[str
 	if req.Op != model.OpCreate {
 		return nil
 	}
-	if err := j.mayCreate(ctx, req, rec); err != nil {
+	if err := versionlife.MayCreate(ctx, j.core, req, rec); err != nil {
 		return err
 	}
 	id, _ := rec["decision_version_id"].(string)
@@ -178,5 +166,3 @@ func (j *Judge) approvalHook(ctx context.Context, req model.Request, rec map[str
 	}
 	return nil
 }
-
-func Str(m map[string]any, k string) string { return versionlife.Str(m, k) }

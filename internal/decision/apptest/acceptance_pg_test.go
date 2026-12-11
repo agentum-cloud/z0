@@ -24,6 +24,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/decision"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
+	"github.com/agentum-cloud/z0/internal/versionlife"
 )
 
 // seededApp is the app of the decision tables over PostgreSQL as an operator starts it: the real judge and the seed, nothing let past them.
@@ -461,12 +462,12 @@ func inForceTables(tx model.Tx) (string, error) {
 	}
 	var out []string
 	for _, d := range ds {
-		v, _, err := tx.Get(decision.ResVersion, decision.Str(d, "active_version_id"))
+		v, _, err := tx.Get(decision.ResVersion, versionlife.Str(d, "active_version_id"))
 		if err != nil {
 			return "", err
 		}
 		b, _ := json.Marshal(v["table"])
-		out = append(out, decision.Str(d, "resource")+"="+string(b))
+		out = append(out, versionlife.Str(d, "resource")+"="+string(b))
 	}
 	slices.Sort(out)
 	return strings.Join(out, ";"), nil

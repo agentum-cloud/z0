@@ -18,8 +18,8 @@ func TestMayCreateAsksWithTheMarkOfTheWrite(t *testing.T) {
 	yes := func(_ context.Context, r model.Request) error { got = r; return nil }
 	req := model.Request{Resource: "decision_version", Op: model.OpCreate, Actor: "pat", Via: "bot", Handler: "z0_mod"}
 	if err := MayCreate(context.Background(), yes, req, map[string]any{"table": 1}); err != nil || got.Handler != "z0_mod" ||
-		got.Actor != "pat" || got.Via != "bot" || got.Op != model.OpCreate || got.New["table"] != 1 {
-		t.Errorf("asked %+v (%v), want the create with the mark, the actor and the agent of the write", got, err)
+		got.Actor != "" || got.Via != "" || got.Op != model.OpCreate || got.New["table"] != 1 {
+		t.Errorf("asked %+v (%v), want the create with the mark of the write and no actor or agent (the rules read those from the context)", got, err)
 	}
 	no := func(context.Context, model.Request) error { return model.ErrForbidden }
 	if err := MayCreate(context.Background(), no, req, map[string]any{}); !errors.Is(err, model.ErrAsRule) {

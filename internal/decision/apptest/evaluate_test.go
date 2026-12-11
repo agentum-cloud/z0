@@ -17,6 +17,7 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/internal/decision"
+	"github.com/agentum-cloud/z0/internal/versionlife"
 )
 
 // onlyTables is a reader that has one decision and one version and fails the test at any other read.
@@ -67,7 +68,7 @@ func TestEvaluateDraftReadsNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	rd := onlyTables{t, map[string]any{"id": "d1", "name": "refunds", "resource": "refund"},
-		map[string]any{"id": "v1", "decision_id": "d1", "status": decision.StatusDraft, "table": doc}}
+		map[string]any{"id": "v1", "decision_id": "d1", "status": versionlife.StatusDraft, "table": doc}}
 	const id, other = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
 	run := func(inputs string) (int, map[string]any) {
 		t.Helper()
