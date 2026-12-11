@@ -21,15 +21,15 @@ type Plan struct {
 	rows   []planRow
 	Closed string // why the resource answers Deny to every request
 
-	rec  map[string]any  // the record in hand, which every row is bound on (evaluate, see [Plan.on]); nil: none
-	slot *condition.Slot // else the inputs as the body of an evaluate gave them, in place of the computed ones
+	rec map[string]any // the record in hand, which every row is bound on (evaluate, see [Plan.on]); nil: none
 }
 
-// on is p judging the one record rec in hand, as evaluate asks it: each row is bound with rec as its subject, so a condition folds to a
-// constant but for what reads data. inputs (nil: those of the table) replace the table's, and slot, when not nil, stands for every input.
-func (p *Plan) on(rec map[string]any, inputs []condition.Input, slot *condition.Slot) *Plan {
+// on is p judging the one record rec in hand, as evaluate asks it (not [model.HoldsOn] of the unbound filter: that would judge the aggregate
+// part of a move on the fields of the left record, uncorrelated): each row is bound with rec as its subject, so a condition folds to a
+// constant but for what reads data. inputs (nil: those of the table) replace the table's: the values the body gave.
+func (p *Plan) on(rec map[string]any, inputs []condition.Input) *Plan {
 	q := *p
-	q.rec, q.slot = rec, slot
+	q.rec = rec
 	q.rows = slices.Clone(p.rows)
 	if inputs != nil {
 		for i := range q.rows {
@@ -207,10 +207,6 @@ func (p *Plan) worstRows(action string) (as, ds []match, err error) {
 func (p *Plan) bindNode(env condition.Env, inputs []condition.Input, n *condition.Node) (model.Cond, error) {
 	if p.rec != nil {
 		inHand(env, p.res, p.rec)
-	}
-	if p.slot != nil {
-		env.Slots["input"] = *p.slot
-		return n.Bind(env)
 	}
 	env = withRelated(env, p.cat, inputs)
 	env.Inputs = inputs

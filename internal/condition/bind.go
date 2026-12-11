@@ -109,14 +109,19 @@ func find(fs []Field, name string) (Field, bool) {
 // the field it is compared with, no Secret is read or tested, and the comparison suits the field. It
 // reads no record. inputs are the named values the condition may read, checked too.
 func (n Node) Check(decl map[string][]Field, inputs ...Input) error {
+	w := checking(decl)
+	w.define(inputs)
+	w.node(n, Subject)
+	return w.f.err()
+}
+
+// checking is a walker that reads no record: the slots decl declares.
+func checking(decl map[string][]Field) walker {
 	slots := make(map[string]Slot, len(decl))
 	for k, v := range decl {
 		slots[k] = Slot{Fields: v}
 	}
-	w := walker{slots: slots, check: true}
-	w.define(inputs)
-	w.node(n, Subject)
-	return w.f.err()
+	return walker{slots: slots, check: true}
 }
 
 // Bind turns the condition into a filter of the one evaluator: every reference is read from the environment, every now is At plus its
