@@ -3,9 +3,11 @@
 
 package main
 
-// Scenario 21, the measure of the plan (section 9): B lists its docs beside 10,000 docs of A. The list of B is a scan of the org_id index, so what
-// A holds does not change the work of B's list (a scan that grew with A would be a timing channel). The test runs the SQL the list ran, as the
-// app sent it (the pool keeps it), under EXPLAIN ANALYZE, and logs the plan and the medians that the README quotes.
+// Scenario 21, the measure of the plan (section 9): B lists its docs beside 10,000 docs of A, and the test logs three medians of each side. B's
+// list time GROWS with A's rows (a timing channel): its scope is an OR of CASE-wrapped IN lists, which PostgreSQL can only apply as a Filter on a scan in
+// sort order, so it reads every doc of every org (README). The pool's tracer sees none of the app's statements; run with SAAS_AUTOEXPLAIN=1 to
+// get them, with their plans, in the log of the server (the MARK-B statements bracket the one list of each side). The by-hand EXPLAIN at the end is
+// only the plan of a list narrowed by org_id, which the app does not send.
 
 import (
 	"context"
@@ -18,7 +20,7 @@ import (
 
 func TestBListsBesideTenThousandDocsOfA(t *testing.T) {
 	f := newFx(t, seed)
-	median := func(who string) time.Duration {
+	one := func(who string) time.Duration {
 		var ds []time.Duration
 		for range 31 {
 			start := time.Now()
@@ -30,11 +32,22 @@ func TestBListsBesideTenThousandDocsOfA(t *testing.T) {
 		slices.Sort(ds)
 		return ds[len(ds)/2]
 	}
+	median := func(who string) []time.Duration { // three medians of 31, to tell noise from growth
+		return []time.Duration{one(who), one(who), one(who)}
+	}
+	mark := func(label string) { // a statement the server log shows in order (SAAS_AUTOEXPLAIN)
+		if _, err := f.pool.Exec(context.Background(), "SELECT '"+label+"'"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	ctx := context.Background()
 	if _, err := f.pool.Exec(ctx, `ANALYZE docs`); err != nil {
 		t.Fatal(err)
 	}
 	before := median("aB")
+	mark("MARK-B-before-begin")
+	f.req("aB", "GET", "/docs", "")
+	mark("MARK-B-before-end")
 
 	rows, err := f.pool.Query(ctx, `SELECT column_name FROM information_schema.columns WHERE table_name = 'docs' AND is_generated = 'NEVER' ORDER BY ordinal_position`)
 	if err != nil {
@@ -64,6 +77,9 @@ func TestBListsBesideTenThousandDocsOfA(t *testing.T) {
 	if _, err := f.pool.Exec(ctx, `ANALYZE docs`); err != nil {
 		t.Fatal(err)
 	}
+	mark("MARK-B-after-begin")
+	f.req("aB", "GET", "/docs", "")
+	mark("MARK-B-after-end")
 	after := median("aB")
 	a := median("aA")
 	t.Logf("rows inserted for A: %d; B lists /docs: median %v before, %v after; A lists /docs (a page of the 10,000): median %v", tag.RowsAffected(), before, after, a)

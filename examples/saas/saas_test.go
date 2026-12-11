@@ -105,6 +105,13 @@ func postgresT(t *testing.T) (*pgxpool.Pool, *sqlTrace) {
 		_, _ = admin.Exec(context.Background(), "DROP DATABASE "+name+" WITH (FORCE)")
 		_ = admin.Close(context.Background())
 	})
+	if os.Getenv("SAAS_AUTOEXPLAIN") != "" { // the app's own statements and plans, in the server log: every session of this database loads auto_explain (the pool's tracer sees none)
+		for _, set := range []string{"session_preload_libraries = 'auto_explain'", "auto_explain.log_min_duration = 0", "auto_explain.log_analyze = on", "auto_explain.log_buffers = on", "auto_explain.log_nested_statements = on", "auto_explain.log_format = 'text'"} {
+			if _, err := admin.Exec(ctx, "ALTER DATABASE "+name+" SET "+set); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	u, err := url.Parse(dsn)
 	if err != nil {
 		t.Fatal(err)

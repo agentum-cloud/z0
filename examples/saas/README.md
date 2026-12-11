@@ -22,12 +22,13 @@ PostgreSQL of `Z0_TEST_PG`.
 | `seed.json` | 263 lines: 8 tables (org, member, department, position, doc, note, user, api_key) |
 | tests | 1,812 lines: `scenario` 414, `isolation` 665, `channels` 401, `measure` 116, `saas_test` 216 |
 | save warnings | none on the tables; at every start three role warnings: `statement_timeout`, `idle_in_transaction_session_timeout`, `lock_timeout` are 0 on the role (`ALTER ROLE ... SET ... = '30s'`) |
-| B lists `/docs`, median of 31 | 8.7 ms before and 15.2 ms after 10,000 docs of A were added (an HTTP round trip in process) |
-| `EXPLAIN (ANALYZE, BUFFERS)` of B's list | `Index Scan using docs_org_id_created_at_id_idx`, `Index Cond: org_id = ANY(...)`, 4 rows, 3 buffers, 0.04 ms. This is the list written by hand: the app's own statement was not captured (the pool trace saw none), so the plan shows the index is there and chosen, not the statement the app runs. |
+| B lists `/docs`, median of 31, three times | 7.3, 7.7, 8.1 ms before and 14.7, 14.9, 15.1 ms after 10,000 docs of A were added (an HTTP round trip in process) |
+| The app's own statement of B's list (`SAAS_AUTOEXPLAIN=1`: auto_explain in the server log) | before: `Seq Scan on docs`, 8 rows, 22 buffers, 0.1 ms. After: `Index Scan using docs_created_at_id_idx` with the whole scope as a `Filter`, `Rows Removed by Filter: 10004`, 10,060 buffers, 3.6 ms. |
 
-The median of B's list rose by about 6 ms with A's 10,000 docs although the scan of the index does not. Something in the request grows with
-the table (not with B's org): candidates are a count or an input read that is not narrowed by `org_id`. It is a possible timing channel and is
-recorded, not explained.
+The growth is one statement, the list itself: its scope is an OR of four `CASE WHEN ok THEN col IN (SELECT unnest(...)) END`, which no index can
+answer, so PostgreSQL walks the table in sort order and filters until it has a page; B has fewer rows than a page, so it walks all of it, A's
+rows included. B's list time grows with A's data: a timing channel (core, `internal/postgres/expr.go` exprCond; `HANDOFF-saas-5.md` in the
+hub). The by-hand `EXPLAIN` that used `org_id` alone was not the app's statement and is not the plan.
 
 ## Verdict per row
 
