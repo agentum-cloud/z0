@@ -165,6 +165,11 @@ func Fold(op Cmp, cs ...Cond) Cond {
 	return Cond{op: op, subs: out}
 }
 
+// holdsUnless says c is an Unless or holds one.
+func (c Cond) holdsUnless() bool {
+	return c.op == Unless || slices.ContainsFunc(c.subs, Cond.holdsUnless)
+}
+
 // CondUnless is the condition that allow holds and deny is definitely false: a record whose deny field is empty (NULL) is denied.
 // The deny side holds no Exists and no Unless; Scope refuses one.
 func CondUnless(allow, deny Cond) Cond { return Cond{op: Unless, subs: []Cond{allow, deny}} }
@@ -599,6 +604,11 @@ func (r Resource) node(c Cond, depth int, size *scopeSize) (Where, error) {
 	w := Where{Cmp: c.op}
 	if c.op == Unless {
 		return r.unless(c, w, depth, size)
+	}
+	if c.op == Not && slices.ContainsFunc(c.subs, Cond.holdsUnless) {
+		// an Unless is two-valued (kept or not: Z0laws.Cond3, the scope Rule has no NOT), so a Not over one would admit what the three-valued
+		// answer drops (NOT FALSE is TRUE, NOT NULL was NULL). No row makes one (the grammar has no Unless); a rule in Go cannot (CondNot is the binder's).
+		return Where{}, fmt.Errorf("the scope of %s has a Not over an Unless: a Not holds the conditions of a row, never the Unless of a scope", r.Name)
 	}
 	sub, err := r.scope(c.subs, depth, size)
 	w.Sub = sub

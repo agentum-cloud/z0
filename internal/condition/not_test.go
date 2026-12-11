@@ -82,3 +82,47 @@ func TestNotIsKleene(t *testing.T) {
 		t.Errorf("a fault under a not: %v", err)
 	}
 }
+
+// A not of a row compiles into the three-valued conditions of the Plan and never wraps an Unless (the lead's ruling on 18.20, with
+// model.TestNotNeverWrapsAnUnless): the grammar has no Unless, so the scope of any bound row has a Not and no Unless in it.
+func TestNotNeverReachesTheScopeRule(t *testing.T) {
+	e := env(map[string]any{"region": "eu"}, map[string]any{"amount": "5"}, nil)
+	var walk func(ws []model.Where, nots, unless *int)
+	walk = func(ws []model.Where, nots, unless *int) {
+		for _, w := range ws {
+			switch w.Cmp {
+			case model.Not:
+				*nots++
+			case model.Unless:
+				*unless++
+			}
+			walk(w.Sub, nots, unless)
+		}
+	}
+	for _, doc := range []string{
+		`{"not":{"field":"count","gt":1}}`,
+		`{"all":[{"not":{"any":[{"field":"count","gt":1},{"not":{"field":"flag","eq":true}}]}},{"field":"count","lt":9}]}`,
+		`{"any":[{"not":{"all":[{"field":"count","gt":1},{"field":"flag","eq":null}]}},{"field":"count","eq":2}]}`,
+		`{"not":{"field":"region","intersects":{"set":["a"]}}}`,
+		`{"all":[{"not":{"field":"region","set_eq":{"set":[{"ref":"$actor.id"}]}}},{"field":"count","gte":1}]}`,
+	} {
+		e.Slots["actor"] = Slot{Fields: append(fieldsOf(orders), Field{Name: "id", Kind: "string"}), Rec: map[string]any{"id": "u1"}}
+		n, err := ParseNode([]byte(doc))
+		if err != nil {
+			t.Fatalf("%s: %v", doc, err)
+		}
+		c, err := n.Bind(e)
+		if err != nil {
+			t.Fatalf("%s: %v", doc, err)
+		}
+		ws, err := orders.Scope([]model.Cond{c})
+		if err != nil {
+			t.Fatalf("%s: Scope: %v", doc, err)
+		}
+		var nots, unless int
+		walk(ws, &nots, &unless)
+		if nots == 0 || unless != 0 {
+			t.Errorf("%s: its scope has %d Not and %d Unless", doc, nots, unless)
+		}
+	}
+}
