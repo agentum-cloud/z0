@@ -26,8 +26,19 @@ func (m *Module) Spy(f func(z0.Request, z0.Principal)) { m.spy.Store(&f) }
 // Self is the handle of the module's handler, for a test that acts as it (z0.AsHandlerFor).
 func (m *Module) Self() z0.Handler { return m.self }
 
-// OptionsWithoutSeed is Options with no first table of session: an app built on it has none in force, so it is closed.
+// OptionsWithoutSeed is Plugin with no first table of session: an app built on it has none in force, so it is closed.
 func (m *Module) OptionsWithoutSeed() []z0.Option { return m.optionsWithStart() }
+
+// optionsWithStart is the plugin with the start and no seed of session; options has neither (a test that runs an app with no table of
+// session, or with no first key). Each registers the handler again, so the handle the module keeps is the one this option registers.
+func (m *Module) optionsWithStart() []z0.Option { return m.variant(false, true) }
+func (m *Module) options() []z0.Option          { return m.variant(false, false) }
+
+func (m *Module) variant(seed, start bool) []z0.Option {
+	h, o := z0.WithPlugin(m.plugin(seed, start))
+	m.self = h
+	return []z0.Option{o}
+}
 
 // allowIssues is the double of the question of an issue to the table of session, for a module a unit test calls with no app: it says yes.
 func allowIssues(m *Module) {

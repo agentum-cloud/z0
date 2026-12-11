@@ -84,8 +84,8 @@ type Module struct {
 	allowed   func(context.Context, z0.Request, z0.Principal) error // z0.Allowed: the question of an issue to the table of session; a unit test with no app sets a double
 	bg        context.Context                                       // ends at Close: the context of a Sender call
 	slots     chan struct{}                                         // the Sender calls in flight
-	self      z0.Handler                                            // the handle of z0.WithHandler: the module's writes as itself (z0.AsHandler(m.self)); selfOpt registers it
-	selfOpt   z0.Option
+	self      z0.Handler                                            // the handle of z0.WithPlugin: the module's writes as itself (z0.AsHandler(m.self)); plug registers it
+	plug      z0.Option
 	leftKeys  time.Duration // how long the deletes of the keys a reset left (more than one Do ends) may run after its commit
 }
 
@@ -185,19 +185,14 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	}
 	m := &Module{pool: pool, cfg: cfg, opt: opt, life: newLifetimes(opt), keys: newKeySettings(opt), thrSet: newThrottleSettings(), acct: newAccountSettings(cfg, opt), prov: newProviderSettings(), reg: newRegistrationSettings(), fetch: newFetcher(), cimdSlots: make(chan struct{}, 8), consent: allowedConsent{}, allowed: z0.Allowed, hash: newHasher(), slots: make(chan struct{}, mailSlots), leftKeys: 30 * time.Second}
 	m.thr = &throttle{m: m}
-	only := slices.Clone(userOnly)
-	if m.provider() {
-		only = slices.Concat(only, signingOnly, grantOnly)
-	}
-	// Func collects the garbage of an administrator's disable, end_sessions or factor_reset after its commit (useractions.go); Match gives it those three.
-	m.self, m.selfOpt = z0.WithHandler(z0.Handler{Name: moduleName, Needs: m.needs(), Only: only, Confirms: userConfirms, Func: m.collect, Resources: []string{"user"}, Match: matchOffboard})
+	m.self, m.plug = z0.WithPlugin(m.plugin(true, true))
 	dummy, err := m.hash.make(ctx, "dummy password never matched")
 	if err != nil {
 		return nil, err
 	}
 	m.dummy = dummy
 	if m.provider() {
-		// The keys that exist are opened BEFORE a new one is made (by the start of the app, which runs after the rows check: [Module.Options]):
+		// The keys that exist are opened BEFORE a new one is made (by the start of the app, which runs after the rows check: [Module.Plugin]):
 		// with another key encryption key New refuses and nothing is written.
 		if err := m.openKeys(ctx); err != nil {
 			return nil, err
@@ -252,26 +247,22 @@ func (m *Module) needs() []z0.Need {
 	}...)
 }
 
-// Options are what the application passes to z0.New or z0.Run for the routes (and the settings of the token lifetimes, and the lookup of the owners
-// the deploy declares: an address is its user, made unverified with no password when there is none): z0.WithPublic and z0.WithDocs for the routes that need
-// no token, and z0.WithMiddleware for POST {Prefix}/keys, /password and /email, GET {Prefix}/sessions and DELETE {Prefix}/sessions/{id} the routes of {Prefix}/mfa and the administrator's POST {Prefix}/users/{id}/{action}, which need one (so they are not in the OpenAPI document, which
-// describes public routes only).
-func (m *Module) Options() []z0.Option {
-	return append(m.optionsWithStart(), z0.WithSeed([]byte(sessionSeed))) // the first table of session (session_ask.go); an app's own seed may not name that resource
-}
+// Plugin is what the application passes to z0.New or z0.Run next to its schemas, z0.Run(schema.All, m.Plugin()): the module's handler named
+// identity (the handle m keeps for its writes as itself), the routes (and the settings of the token lifetimes, and the lookup of the owners
+// the deploy declares: an address is its user, made unverified with no password when there is none): the public routes and the OpenAPI
+// fragment of those that need no token, and the bearer middleware for POST {Prefix}/keys, /password and /email, GET {Prefix}/sessions and DELETE
+// {Prefix}/sessions/{id}, the routes of {Prefix}/mfa and the administrator's POST {Prefix}/users/{id}/{action}, which need one (so they are not in the
+// OpenAPI document, which describes public routes only), the first table of session and, for a provider, the start.
+func (m *Module) Plugin() z0.Option { return m.plug }
 
-// optionsWithStart is options and, for a provider, the start: the first key of each algorithm, the rewrap and the declared clients, after the app
-// checked the rows of the module, before it serves.
-func (m *Module) optionsWithStart() []z0.Option {
-	opts := m.options()
+// plugin is the [z0.Plugin] of the module: with the seed of session (session_ask.go; an app's own seed may not name that resource) when seed, and, for a
+// provider, with the start (the first key of each algorithm, the rewrap and the declared clients, after the app checked the rows of the module, before
+// it serves) when start. A test that runs an app with no table of session, or with no first key, asks for less (export_test.go).
+func (m *Module) plugin(seed, start bool) z0.Plugin {
+	only := slices.Clone(userOnly)
 	if m.provider() {
-		opts = append(opts, z0.WithStart(m.start))
+		only = slices.Concat(only, signingOnly, grantOnly)
 	}
-	return opts
-}
-
-// options is Options without the seed of session and without the start (a test that runs an app with no table of session, or with no first key).
-func (m *Module) options() []z0.Option {
 	var cross []string // what a script of another origin may call; each of these judges the origin itself (cors.go)
 	if m.provider() {
 		cross = []string{tokenPath, revokePath, userinfoPath, authorizePath, endSessionPath} // the last two answer a POST with a 303 to their own GET and read no cookie
@@ -281,7 +272,28 @@ func (m *Module) options() []z0.Option {
 	if m.provider() {
 		clientAuth = append(clientAuth, tokenPath, revokePath, introspectPath)
 	}
-	return append([]z0.Option{m.selfOpt}, z0.WithOwnerLookup(m.self, ownerKey, m.resolveOwner), z0.WithCrossOrigin(cross...), z0.WithPublic(m.Public(), m.PublicPaths()...), z0.WithPublicAuthorization(clientAuth...), z0.WithLoginMethods(loginMethods...), z0.WithDocs(m.docs()), z0.WithMiddleware(m.bearerRoutes), z0.WithSettings(slices.Concat(m.life.all(), []z0.AnySetting{m.keys.maxAge, m.keys.retired, m.keys.rotate}, m.thrSet.all(), m.acct.all(), m.prov.all(), m.reg.all())...))
+	p := z0.Plugin{
+		Name: moduleName,
+		// Func collects the garbage of an administrator's disable, end_sessions or factor_reset after its commit (useractions.go); Match gives it those three.
+		Handler:             z0.Handler{Needs: m.needs(), Only: only, Confirms: userConfirms, Func: m.collect, Resources: []string{"user"}, Match: matchOffboard},
+		OwnerKey:            ownerKey,
+		OwnerResolve:        m.resolveOwner,
+		CrossOrigin:         cross,
+		Public:              m.Public(),
+		PublicPaths:         m.PublicPaths(),
+		PublicAuthorization: clientAuth,
+		LoginMethods:        loginMethods,
+		Docs:                m.docs(),
+		Bearer:              m.bearerRoutes,
+		Settings:            slices.Concat(m.life.all(), []z0.AnySetting{m.keys.maxAge, m.keys.retired, m.keys.rotate}, m.thrSet.all(), m.acct.all(), m.prov.all(), m.reg.all()),
+	}
+	if seed {
+		p.Seed = []byte(sessionSeed)
+	}
+	if start && m.provider() {
+		p.Start = m.start
+	}
+	return p
 }
 
 // PublicPaths are the exact paths of the routes of the module that need no token.

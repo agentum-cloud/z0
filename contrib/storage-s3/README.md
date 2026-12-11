@@ -3,10 +3,10 @@
 ```go
 s, err := s3storage.New(ctx, s3storage.Config{Bucket: "files"})
 if err != nil { log.Fatal(err) }
-z0.Run(schema.All, z0.WithStorage(s))
+z0.Run(schema.All, s.Plugin())
 ```
 
-Without `WithStorage` the bytes of a file live in PostgreSQL. With this adapter they live in a bucket; the name, the type, the
+Without the plugin the bytes of a file live in PostgreSQL. With this adapter they live in a bucket; the name, the type, the
 claim and the sweep stay in `z0_files`, and the core's file semantics do not change.
 
 ## Setup

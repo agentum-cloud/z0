@@ -76,7 +76,7 @@ func (d *deployRig) start(t *testing.T, owners string) (*tokRig, error) {
 
 // launch starts an app on the database of d with the Z0_OWNER now set; safe to call from several goroutines.
 func (d *deployRig) launch(t *testing.T) (*tokRig, error) {
-	app, err := z0.New(append(d.m.Resources(), Note{}), append(append(d.m.Options(), z0.WithPool(d.pool), z0.WithAuth(resource, withOwner(d.m.Verify), d.m.Issuer())), d.options()...)...)
+	app, err := z0.New(append(d.m.Resources(), Note{}), append(append([]z0.Option{d.m.Plugin()}, z0.WithPool(d.pool), z0.WithAuth(resource, withOwner(d.m.Verify), d.m.Issuer())), d.options()...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -417,7 +417,7 @@ func TestInitOwnerIsTheDeclaration(t *testing.T) {
 			t.Fatal(err)
 		}
 		os.Args = []string{"app", "init", "--owner", "Ann@Example.com"}
-		z0.Run(append(m.Resources(), Note{}), append(append(m.Options(), z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer())), ownSeed(noteTable)...)...)
+		z0.Run(append(m.Resources(), Note{}), append(append([]z0.Option{m.Plugin()}, z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer())), ownSeed(noteTable)...)...)
 	}
 	d := newDeploy(t, "")
 	child := exec.Command(os.Args[0], "-test.run=^TestInitOwnerIsTheDeclaration$")

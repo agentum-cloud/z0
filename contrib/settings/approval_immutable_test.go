@@ -22,8 +22,8 @@ const allowBoth = `[{"name":"allow-setting","resource":"setting","table":{"hit":
 // refuses it for the module's own writes as no route allows it. A delete still withdraws.
 func TestADoCannotRestoreAWithdrawnSettingApproval(t *testing.T) {
 	db := newPG(t)
-	app, err := z0.New([]z0.Interface{settings.Setting{}, settings.SettingApproval{}},
-		append(settings.Options(), db.opt, z0.WithSeed([]byte(allowBoth)), z0.WithSettings(maxPage), z0.WithAuth(aud, verifyHI, "https://idp.test"))...)
+	app, err := z0.New([]z0.Interface{settings.SettingApproval{}},
+		append([]z0.Option{settings.Plugin()}, db.opt, z0.WithSeed([]byte(allowBoth)), z0.WithSettings(maxPage), z0.WithAuth(aud, verifyHI, "https://idp.test"))...)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -43,5 +43,5 @@ func main() {
 
 // options is the engine, the settings module with the settings, and the trial login.
 func options(engine []z0.Option) []z0.Option {
-	return append(append(engine, settings.Options()...), z0.WithSettings(page, burst, limit, hosts), z0.WithAuth(audience, trialVerify, "https://idp.invalid"))
+	return append(engine, settings.Plugin(), z0.WithSettings(page, burst, limit, hosts), z0.WithAuth(audience, trialVerify, "https://idp.invalid"))
 }

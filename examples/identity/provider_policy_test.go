@@ -159,7 +159,7 @@ func newRig(t *testing.T, edit func(tables []any) []any) *rig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts := append(m.Options(), engineOpts...)
+	opts := append([]z0.Option{m.Plugin()}, engineOpts...)
 	opts = append(opts, z0.WithPool(pool), z0.WithAuth(apiAudience, m.Verify, m.Issuer()))
 	app, err := z0.New(schemas, opts...)
 	if err != nil {

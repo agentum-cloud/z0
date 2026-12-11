@@ -82,7 +82,7 @@ func newMenuSite(t *testing.T, opts ...ui.Option) *site {
 	}
 	login := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "login") })
 	newPG(t, "testdata/menu_schema.sql")
-	app, err := z0.New(schemas, append(u.Options(), z0.WithSeed(ui.Seed()), z0.WithSeed(menuSeed(t)), z0.WithAuth(aud, menuVerify, "https://idp.test"),
+	app, err := z0.New(schemas, append([]z0.Option{u.Plugin()}, z0.WithSeed(ui.Seed()), z0.WithSeed(menuSeed(t)), z0.WithAuth(aud, menuVerify, "https://idp.test"),
 		z0.WithPublic(login, "/login"))...)
 	if err != nil {
 		t.Fatal(err)

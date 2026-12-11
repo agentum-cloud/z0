@@ -76,7 +76,7 @@ func release(t *testing.T, db pg, maxPage int) hi {
 	pr := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = fmt.Fprintf(w, "%d %d %d", page.Get(r.Context()), fx.Get(r.Context()), rt.Get(r.Context()))
 	})
-	app, err := z0.New([]z0.Interface{settings.Setting{}}, append(testOptions(), db.opt,
+	app, err := z0.New([]z0.Interface{}, append(testOptions(), db.opt,
 		z0.WithSettings(page, fx, rt), z0.WithAuth(aud, verifyHI, "https://idp.test"), z0.WithPublic(pr, "/probe"))...)
 	if err != nil {
 		t.Fatal(err)
@@ -134,11 +134,11 @@ var revealRows = []byte(`[{"name":"settings","resource":"setting","table":{"hit"
 // revealRows.
 func releaseHosts(t *testing.T, db pg, mode string) string {
 	t.Helper()
-	opts := append(settings.Options(), db.opt, z0.WithSeed(revealRows), z0.WithAuth(aud, verifyAll, "https://idp.test"))
+	opts := append([]z0.Option{settings.Plugin()}, db.opt, z0.WithSeed(revealRows), z0.WithAuth(aud, verifyAll, "https://idp.test"))
 	if mode != "" {
 		opts = append(opts, z0.WithSettings(&z0.Setting[string]{Key: "shop.net.hosts", Default: "a", OneOf: []string{"a", secret}, Live: true, Redacted: mode == "redacted"}))
 	}
-	app, err := z0.New([]z0.Interface{settings.Setting{}}, opts...)
+	app, err := z0.New([]z0.Interface{}, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}

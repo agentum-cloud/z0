@@ -50,7 +50,7 @@ func firstKeys(t *testing.T, m *Module) {
 // startApp is m in an app over its pool that is not stored: the start of the app, as a replica makes it.
 func startApp(m *Module, opts ...z0.Option) (*z0.App, error) {
 	verify := func(context.Context, string) (z0.Principal, error) { return z0.Principal{}, z0.ErrInvalidToken }
-	return z0.New(m.Resources(), append(m.Options(), append(opts, z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"))...)...)
+	return z0.New(m.Resources(), append([]z0.Option{m.Plugin()}, append(opts, z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"))...)...)
 }
 
 // keyHeard is a handler of signing_key that selects every write: an outbox row is made for each.

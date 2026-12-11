@@ -4,7 +4,7 @@ A module of its own (`github.com/agentum-cloud/z0/contrib/audit`), Experimental 
 of `audits` in its own transaction, written by a trigger this module prints; the guide is `docs/audit.md`.
 
 ```go
-z0.Run(append(schema.All, audit.Audit{}), append(audit.Options(), myOptions...)...)
+z0.Run(schema.All, append([]z0.Option{audit.Plugin()}, myOptions...)...)
 ```
 
 ```go

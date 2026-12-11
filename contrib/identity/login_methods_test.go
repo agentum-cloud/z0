@@ -89,7 +89,7 @@ func TestIdentitySeedsStillCheck(t *testing.T) {
 	start := func(seed z0.Option) error {
 		m, _, _ := pm(t) // a fresh database: a seed is taken at the first start only
 		verify := func(context.Context, string) (z0.Principal, error) { return z0.Principal{}, z0.ErrInvalidToken }
-		app, err := z0.New(m.Resources(), append(m.Options(), seed, z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"))...)
+		app, err := z0.New(m.Resources(), append([]z0.Option{m.Plugin()}, seed, z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"))...)
 		if err == nil {
 			app.Close()
 		}

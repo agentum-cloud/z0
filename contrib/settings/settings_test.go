@@ -28,7 +28,7 @@ const allowSetting = `[{"name":"allow-setting","resource":"setting","table":{"hi
 
 // ungovernedOptions is the module's options and a table of setting that allows every request.
 func ungovernedOptions() []z0.Option {
-	return append(settings.Options(), z0.WithSeed([]byte(allowSetting)))
+	return append([]z0.Option{settings.Plugin()}, z0.WithSeed([]byte(allowSetting)))
 }
 
 // testOptions is the module's options and a table that allows every request: the tests here are of the module's Hook (the bounds,
@@ -39,7 +39,7 @@ var maxPage = &z0.Setting[int]{Key: "shop.api.max_page", Default: 50, Min: 1, Ma
 
 func start(t *testing.T, db pg) (call func(method, path, body string) (int, string), get func() int) {
 	t.Helper()
-	app, err := z0.New([]z0.Interface{settings.Setting{}},
+	app, err := z0.New([]z0.Interface{},
 		append(testOptions(), db.opt, z0.WithSettings(maxPage), z0.WithAuth(aud, verifyAll, "https://idp.test"), z0.WithPublic(probe, "/probe"))...)
 	if err != nil {
 		t.Fatal(err)

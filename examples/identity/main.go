@@ -73,7 +73,7 @@ func main() {
 		log.Fatal(err)
 	}
 	defer id.Close()
-	z0.Run(schemas, append(append(id.Options(), tables...),
+	z0.Run(schemas, append(append([]z0.Option{id.Plugin()}, tables...),
 		z0.WithPool(pool),
 		z0.WithAuth(resource, id.Verify, id.Issuer()),
 	)...)

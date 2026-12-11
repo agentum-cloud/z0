@@ -226,7 +226,7 @@ func TestTheLifetimesAreSettingsWithTheOptionsAsDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(m.Close)
-	app, err := z0.New(append(m.Resources(), Override{}), append(m.Options(), z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer()), z0.WithSettingsResource("overrides"), z0.WithSeed([]byte(`[`+tableOf("api_key", "", moduleEndsKeys)+`,`+tableOf("user", "", moduleWritesUser)+`]`)))...)
+	app, err := z0.New(append(m.Resources(), Override{}), append([]z0.Option{m.Plugin()}, z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer()), z0.WithSettingsResource("overrides"), z0.WithSeed([]byte(`[`+tableOf("api_key", "", moduleEndsKeys)+`,`+tableOf("user", "", moduleWritesUser)+`]`)))...)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -7,7 +7,11 @@
 // z0.request_id); the module holds no Hook and no code that runs at a write.
 package audit
 
-import "github.com/agentum-cloud/z0"
+import (
+	"sync/atomic"
+
+	"github.com/agentum-cloud/z0"
+)
 
 // Audit is one write of one record: the resource, the record, the op (create, update, patch, delete, restore), the action when the write
 // was one, the handler that wrote it and the request it was part of, and what changed. Who, which kind, through which agent and when are
@@ -32,10 +36,24 @@ func (Audit) Fields() []z0.Field {
 // Immutable: a trail is never changed.
 func (Audit) Immutable() bool { return true }
 
-// Options is what an app gives z0.Run next to the schema: the handler named audit, whose Only claims the create and the delete of an
-// audit row, so no request creates a row (a forged trail) or deletes one (an erased trail), whatever the rows of the policy say.
-// A retention job acts as that handler.
-func Options() []z0.Option {
-	_, o := z0.WithHandler(z0.Handler{Name: "audit", Only: []z0.Need{{Resource: "audit", Op: z0.OpCreate}, {Resource: "audit", Op: z0.OpDelete}}})
-	return []z0.Option{o}
+// Plugin is what an app gives z0.Run, z0.Run(schema.All, audit.Plugin()): the resource [Audit] and the handler named audit, whose Only claims
+// the create and the delete of an audit row, so no request creates a row (a forged trail) or deletes one (an erased trail), whatever the rows
+// of the policy say. A retention job acts as that handler, with [Handle] (docs/audit.md).
+func Plugin() z0.Option {
+	h, o := z0.WithPlugin(z0.Plugin{Name: "audit", Schemas: []z0.Interface{Audit{}}, Handler: z0.Handler{Only: []z0.Need{{Resource: "audit", Op: z0.OpCreate}, {Resource: "audit", Op: z0.OpDelete}}}})
+	handle.Store(&h)
+	return o
+}
+
+// handle is the handle of the handler of the last [Plugin] call. ponytail: one per process, so one app that runs the module; a package of
+// functions has no Module to hold it, and a second app's Plugin replaces it. Upgrade to a Module type when two apps in a process matter.
+var handle atomic.Pointer[z0.Handler]
+
+// Handle is the handle of the handler named audit, which [Plugin] registered: z0.Do(app.Context(ctx), z0.AsHandler(audit.Handle()), fn) acts as
+// it (a retention job that deletes old rows). It is the zero Handler, which cannot act, before Plugin was called.
+func Handle() z0.Handler {
+	if h := handle.Load(); h != nil {
+		return *h
+	}
+	return z0.Handler{}
 }
