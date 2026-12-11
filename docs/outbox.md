@@ -9,7 +9,7 @@ leaves one message in the same transaction as the write**, and z0 delivers each 
 ```text
 func WithHandler(h z0.Handler) (z0.Handler, z0.Option)
 type Handler struct { Name string; Func func(ctx context.Context, api http.Handler, e z0.Event) error; Resources []string }
-type Event struct { ID, Resource, RecordID string; Op z0.Op; Version int64; Actor string; At time.Time; Action, RequestID, InternalBy string }
+type Event struct { ID, Resource, RecordID string; Op z0.Op; Version int64; Actor string; At time.Time; Action, RequestID, InternalBy string; Kind z0.Kind; Via string }
 ```
 
 Build an Event with keyed literals only (no positional ones), and do not compare Events with `==`: the struct is not comparable (a member that is a
@@ -32,7 +32,7 @@ resource that is not named leaves no row in it. A restore of a record that is no
   provider.
 - **Ids and metadata only.** An `Event` names the resource, the record id, the op, the version of the record after the write,
   the actor, the time, the name of the action the write was (`Action`, "" for none), the id of the request (`RequestID`, the
-  `X-Request-Id` of the answer) and, for a write made through the `api` of a handler (below), that handler's name (`InternalBy`, "" for any other write: the trail by which an audit tells the engine's own writes from a service's, for as long as the outbox row lives: it exists only for a resource some handler covers, and is deleted 7 days after delivery). It never holds the record's data: `h` reads the record through the app if it needs it (the record
+  `X-Request-Id` of the answer), the kind of the principal that wrote (`Kind`: `person`, `agent`, `service`, "" for unknown) and the agent it acted through (`Via`, "" for none), the two that [audit.md](audit.md) records beside the actor, and, for a write made through the `api` of a handler (below), that handler's name (`InternalBy`, "" for any other write: the trail by which an audit tells the engine's own writes from a service's, for as long as the outbox row lives: it exists only for a resource some handler covers, and is deleted 7 days after delivery). It never holds the record's data: `h` reads the record through the app if it needs it (the record
   may have changed, or been deleted, since).
 - **A lease.** A runner claims one message of its handler for the handler's `Lease` (60 seconds unless `Handler.Lease` says otherwise), and `h`'s context ends then. After that another runner, in this
   app or another instance on the same database, may claim it again: that is how a message whose app was killed is recovered.
@@ -79,7 +79,7 @@ To pass an event on (a queue, a webhook), marshal it: `json.Marshal(e)` is the J
 - `id` is `Event.ID`, the same on every delivery, so `source` with `id` is one event. Two handlers of one write get the same `id`; their `tags` may differ.
 - `source` is `/<resource>`, the resource name: a relative reference, not the path of the API. `subject` is the record id; `time` is `At` in UTC.
 - `type`, also `Event.Type()`, is `<resource>.<action>` for a declared action and `<resource>.<op>` for every other write (`refund_request.create`). An action may not be named like an op, so the two never meet. It has no reverse-DNS prefix.
-- `data` holds `version`, `actor`, `action`, `request_id`, `internal_by` and `tags`, each left out when empty; never the record's data. The op of an action's write is not in it. `Attempt` is the state of a delivery and is not in the JSON.
+- `data` holds `version`, `actor`, `kind`, `via`, `action`, `request_id`, `internal_by` and `tags`, each left out when empty; never the record's data. The op of an action's write is not in it. `Attempt` is the state of a delivery and is not in the JSON.
 - There is no `datacontenttype` (JSON is implied). z0 writes the format and does not read it back: `json.Unmarshal` into a `z0.Event` is an error.
 
 ## Several handlers
@@ -178,9 +178,9 @@ A module's own SQL on the table of a declared resource leaves no outbox row: wri
 ## The table
 
 With a handler the database needs the table `z0_outbox` (id, handler, resource, record_id, op, version, actor, created_at, status,
-attempts, due_at, claimed_by, claimed_until, last_error, action, request_id, tags, internal_by, and a partial index on `(handler, due_at, id)` of the messages still to deliver:
+attempts, due_at, claimed_by, claimed_until, last_error, action, request_id, tags, internal_by, kind, via, and a partial index on `(handler, due_at, id)` of the messages still to deliver:
 the claim takes the rows of one handler in that order, and an index without `handler` first makes the database sort every due row for each claim). The key is `(id, handler)`: one row for each handler of an event, and `id` is `Event.ID`.
-`internal_by` is `text`, NULL for a write that was not made through a handler's `api` (`Event.InternalBy`). `tags` is `text[]`, NULL when the `Match` of the handler returned none or the handler has none (an empty list is stored as NULL, and `Event.Tags` is nil either way). `<app> ddl` and `<app> migrate diff NAME` print and write it when the program passes the option, as `main` does; the start
+`internal_by` is `text`, NULL for a write that was not made through a handler's `api` (`Event.InternalBy`). `kind` and `via` are `text`, NULL when the write had no kind or no agent (`Event.Kind`, `Event.Via`). `tags` is `text[]`, NULL when the `Match` of the handler returned none or the handler has none (an empty list is stored as NULL, and `Event.Tags` is nil either way). `<app> ddl` and `<app> migrate diff NAME` print and write it when the program passes the option, as `main` does; the start
 check refuses a database without it (`table "z0_outbox" is missing`) and does not ask for it when there is no handler. z0
 never runs DDL. `<app> mcp` delivers too, since its writes leave messages.
 

@@ -700,7 +700,7 @@ of no files; a directory it cannot read is exit 1. A file that adds an extension
 (tried with `CREATE EXTENSION IF NOT EXISTS pg_trgm; ALTER TABLE products ENABLE ROW LEVEL SECURITY; CREATE POLICY ...`).
 
 A table the file creates in `public` is a table z0 does not declare, and `migrate diff` and `check` want to drop it
-(`drop "audit" table`). Put it in a schema of its own, as the example below does: the comparison looks at the schema `public` only.
+(`drop "audit" table`; the resource `audit` of [contrib/audit](audit.md) has the table `audits`, so a hand-made `audit` is no clash with it). Put it in a schema of its own, as the example below does: the comparison looks at the schema `public` only.
 (Declaring the table as a resource works too, but then z0 owns its columns.)
 
 **A module ships its tables in a schema of its own.** A package that needs tables that are not resources (no route, no OpenAPI, no MCP tool: password hashes, throttle counters) ships them as SQL files, which the application copies into its migration directory and blesses with `migrate hash`. The tables go in a schema named for the module, never in `public` under a prefix (`identity_password` in `public` is dropped by the next `migrate diff`). A foreign key to a resource is allowed:
@@ -722,7 +722,7 @@ CREATE TRIGGER password_touch BEFORE UPDATE ON identity.password FOR EACH ROW EX
 
 When the request carries an actor (`z0.WithActor`), z0 sets `z0.actor` in the transaction of that request, a write or a read
 (each attempt of a retried write): `BEGIN ...; SELECT set_config('z0.actor', <id>, true)` is sent as one statement, so it costs no round trip of its own. An id that is not valid text (a NUL byte, invalid UTF-8) is refused with 400 `invalid_header` before any rule runs. The setting is local to the transaction: it is gone at
-COMMIT or ROLLBACK, so a pooler in transaction mode never hands it to another request. With no actor z0 sends nothing. 16 writers creating and patching for 4 seconds on a loopback PostgreSQL made about 11.1k writes a second without an actor and 9.2k with an
+COMMIT or ROLLBACK, so a pooler in transaction mode never hands it to another request. With no actor, no kind, no Via, no handler and no request id z0 sends nothing; the other four are set the same way, in the same statement, each only when it has a value: `z0.kind` (the kind of the actor), `z0.via`, `z0.handler` (the name of the handler a write is made as) and `z0.request_id` (the id of the request, the one `Event.RequestID` and `X-Request-Id` carry). A write that comes through the engine is also announced to a trigger, in the batch of that write and for that write only, in `z0.write` (docs/audit.md). 16 writers creating and patching for 4 seconds on a loopback PostgreSQL made about 11.1k writes a second without an actor and 9.2k with an
 actor set in a statement of its own; riding the BEGIN, 11.7k and 11.5k (medians of six runs, one laptop). A trigger or a policy you wrote reads it as
 
 ```sql
@@ -733,19 +733,8 @@ NULLIF(current_setting('z0.actor', true), '')
 transaction that set it, into NULL as well. The setting is context, not a security boundary: any session of the role may `SET` it. Use it
 to say who did a thing (an audit row), and enforce who may with a policy ([policy.md](policy.md)), a role and grants.
 
-An audit trigger, as a hand-written file after the migration of `products`:
-
-```sql
-CREATE SCHEMA audit;
-CREATE TABLE audit.log (id bigserial PRIMARY KEY, tbl text NOT NULL, at timestamptz NOT NULL DEFAULT now(), actor text);
-CREATE FUNCTION audit.row() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN INSERT INTO audit.log (tbl, actor) VALUES (TG_TABLE_NAME, NULLIF(current_setting('z0.actor', true), '')); RETURN NEW; END $$;
-CREATE TRIGGER products_audit AFTER INSERT OR UPDATE ON products FOR EACH ROW EXECUTE FUNCTION audit.row();
-```
-
-Run on PostgreSQL 18 (after `migrate hash`, `migrate check` and `migrate lint` exit 0, `migrate diff` says `no changes`): a `POST /products`
-from a middleware that called `WithActor(ctx, "alice")` leaves a row with `actor = alice`; one with no actor leaves NULL; both
-the same through PgBouncer in transaction mode.
+The audit trail is `contrib/audit`: its `audit.SQL(schema.All)` prints the one function and the trigger of each stored resource that read these
+settings, as a migration file ([audit.md](audit.md)). The same settings serve a trigger of your own, read as above.
 
 ### Rules in the database: triggers and refusals
 

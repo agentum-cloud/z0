@@ -1,0 +1,52 @@
+# The audit trail
+
+`contrib/audit` (Experimental, a module of its own: [stability.md](stability.md), section 9) keeps one row for every committed write of the app's resources, in the transaction of the write: the row exists if and only if the write committed. A refused write, a retried attempt (after 40001) and a rolled-back `Do` leave nothing. The module holds no Hook and runs no code at a write: a trigger it prints writes the row, and core tells the trigger who wrote and what the write was.
+
+```go
+z0.Run(append(schema.All, audit.Audit{}), append(audit.Options(), myOptions...)...)
+```
+
+`audit.SQL(schema.All, off...)` prints the migration file: the function `z0_audit()` and one `AFTER INSERT OR UPDATE` row trigger for each stored resource, but `audit` itself and the names in `off`. Copy it into the migration directory and run `migrate hash`, as for any hand-written file ([schema.md](schema.md), "Migrations and the check at start"). The statements are idempotent: print it again when a resource is added and keep the new file. `audit.Audit` is the resource `audit`, whose table is `audits`: the declaration (`z0 ddl`) makes it.
+
+## What a row holds
+
+| Member | Holds |
+|---|---|
+| `resource`, `record_id` | the record written |
+| `op` | `create`, `update`, `patch`, `delete` or `restore` |
+| `action` | the name of the declared action, when the write was one |
+| `handler` | the handler the write was made as (`z0.AsHandler`, a delivery, a Hook's write inside it), when one |
+| `request_id` | the request the write was part of: a Do's writes, a Hook's writes and a delivery's writes share the id of the request that made them; a Do of its own has an id of its own |
+| `created_by`, `created_kind`, `created_via` | who wrote, as which kind, and through which agent: the settings `z0.actor`, `z0.kind` and `z0.via` ([schema.md](schema.md), "The actor in the database"); none for a handler's write that has no actor |
+| `created_at` | the instant the write stamped on the record (`updated_at`, and `deleted_at` for a delete, which leaves `updated_at` as it was), so a row of the trail and its event carry the instant of the request; a write core did not announce has no stamp and takes the `now()` of the transaction |
+| `changes` | a create: each field with its value; an update, patch or action: each field that changed, as `[old, new]`; a delete and a restore: `{}` |
+
+The outbox event carries the same `Kind` and `Via` ([outbox.md](outbox.md)).
+
+## Hidden fields
+
+A row never holds a value it should not. In `changes` a field is `{"changed":true}` (that it changed, not what to) when it is
+
+- a `Secret` or a `Digest` field (the list comes from the schema, so a raw write hides it too);
+- hidden on the record by the policy: a field the allow rows of a get leave out of `fields` for that record, in the table in force at the write. The old record counts as well as the new one, so a write that makes a hidden field shown, or a shown one hidden, stores neither value. Values stored before a later mask stay as they were;
+- any field of a write core did not announce (raw SQL on a resource's table, a Part parent's bump): its masks are unknown. A write of that kind that changes no user field leaves no row.
+
+## Who may read it
+
+`audit` is a declared resource, judged by the rows of the policy like any other, and **closed until a row opens it**: with none, every request to `/audits` is a 403. A row such as
+
+```json
+{"key":"read-audit","when":{"field":"$request.action","in":["get","list"]},"then":{"effect":"allow"}}
+```
+
+opens the reads (put a condition on the actor or a scope in it as you would for any resource). No row lets a request create or delete a row: `audit.Options()` registers the handler `audit`, whose `Only` claims the create and the delete, so the engine refuses both before any row is asked, and the rows are never edited (the resource is Immutable). A retention job acts as that handler: `z0.Do(app.Context(ctx), z0.AsHandler(h), fn)` with the `Handler` that `z0.WithHandler` returned.
+
+## What it does not record
+
+- A write that skips core's commit is not announced: a decision table put in force, the redaction stamp and the purge. The trigger sees an update of the table and writes a row of names only; a row removed from the table leaves none (there is no `DELETE` trigger). A decision table's own history is its versions.
+- A column a trigger of yours adds is not in `changes`: the fields are the resource's declared ones. A resource switched off with `off`, an Unstored resource and `audit` have no trigger.
+- It is not a security boundary: any session that may write the table may write a row. The trail is made to say who did a thing; it is held by the grants of the database role as much as by the policy.
+
+## Cost
+
+One `INSERT` into `audits` for each write, in the transaction of the write, and one `set_config` that rides the batch of that write (no round trip of its own). Core never reads `audits`: its SERIALIZABLE paths scan none (TestNoCorePathReadsTheTrail), and the ids are v4, so the inserts of concurrent writes do not conflict. A row of the policy whose condition reads `audit` would make each write read the table every write inserts into: keep conditions on `audit` to the request.
