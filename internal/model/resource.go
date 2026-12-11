@@ -38,6 +38,9 @@ type Resource struct {
 	// filled by the assembly): the engine refuses any other request for it before the rule is asked. nil when no handler claims one. The
 	// activate of a Digest resource is CoreOwner's: only the write its route makes (OpActivate, or a create judged as it) owns it.
 	Only map[string]string
+	// Confirms is the actions of Only whose owner declared them as confirming a fact it checked itself (z0.Handler.Confirms, filled by the
+	// assembly): the engine admits such an action's write by its owner's own mark, with nobody behind it, before the rows (ruleScope). nil when none.
+	Confirms map[string]bool
 	// HighImpact is the operations of the resource declared high impact besides its moves: only OpDelete in v0.4.0. It sets the
 	// Effect of that row (Catalogue); nothing else reads it.
 	HighImpact []Op

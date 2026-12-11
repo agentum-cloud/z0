@@ -180,6 +180,9 @@ func ruleScope(ctx context.Context, rd *reader, r model.Resource, req model.Requ
 			return nil, &model.Refusal{Resource: r.Name}
 		}
 	}
+	if confirmsFact(ctx, r, req) { // after the guards above, before any row: a fact its handler checked itself (Lean ConfirmFact fact_then_rows)
+		return nil, nil
+	}
 	if r.Policy == nil { // z0 gives the engine no resource without a rule (the assembly closes them): this is the engine's own test fixtures
 		return nil, nil
 	}
@@ -201,6 +204,19 @@ func ruleScope(ctx context.Context, rd *reader, r model.Resource, req model.Requ
 	}
 	rd.mask, rd.writes = model.MaskOf(d), model.WritesOf(d)
 	return fs, nil
+}
+
+// confirmsFact says req is the write of an action its handler declared as confirming a fact (r.Confirms), made by that handler's own mark with
+// nobody behind it: then no row is asked. Every condition is one the Lean law fact (ConfirmFact) holds: a PATCH (the action route or a Move; a PUT that
+// derives the action goes to the rows), the action owned by name (r.Only) by the request's handler, no actor, no visitor (a Principal that is none
+// fails closed: Anonymous), the kind unknown, no agent, no parent (a Hook's inner write goes to the rows), and no effect of another action in
+// the record (effectFault with only this action as its own). The guards (the key check above, the 404, the version, the effect check and the
+// token check) all still run.
+func confirmsFact(ctx context.Context, r model.Resource, req model.Request) bool {
+	a := req.Action
+	return req.Op == model.OpPatch && r.Confirms[a] && req.Old != nil && req.New != nil && req.Handler != "" && r.Only[a] == req.Handler && req.Actor == "" && !req.Anonymous &&
+		req.Kind == model.KindUnknown && req.Via == "" && req.Outer == nil &&
+		effectFault(ctx, r, req.Old, req.New, func(move string) bool { return move == a }) == nil
 }
 
 // ask calls the rule of r: the judge, a function of core.

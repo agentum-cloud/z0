@@ -251,9 +251,18 @@ func (c *config) judged(rs []model.Resource) []model.Resource {
 			only[n.Resource][string(OpUpdate)] = n.owner
 		}
 	}
+	confirms := map[string]map[string]bool{} // the Confirms entries, by resource (handlerFault has checked each is an Only action of its handler)
+	for _, m := range c.marks {
+		for _, n := range m.Confirms {
+			if confirms[n.Resource] == nil {
+				confirms[n.Resource] = map[string]bool{}
+			}
+			confirms[n.Resource][string(n.Op)] = true
+		}
+	}
 	hooked := j.Hooks(rs)
 	for i := range hooked { // before the flow engine reads them: the save of a flow refuses a step core's route alone makes
-		hooked[i].Only = only[hooked[i].Name]
+		hooked[i].Only, hooked[i].Confirms = only[hooked[i].Name], confirms[hooked[i].Name]
 	}
 	out := fl.Hooks(hooked, allowed, readAsRun, flowWaitTimeout.Get)
 	for i := range out {

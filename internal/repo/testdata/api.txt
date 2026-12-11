@@ -310,6 +310,8 @@ type Handler struct {
 	Needs []Need
 
 	Only []Need
+
+	Confirms []Need
 	// contains filtered or unexported fields
 }
 

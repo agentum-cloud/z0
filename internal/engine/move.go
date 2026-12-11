@@ -111,11 +111,18 @@ func onlyFault(ctx context.Context, r model.Resource, old, rec model.Record) err
 		return nil
 	}
 	h := owner(ctx, r, old, request(ctx, r, model.OpPatch).Handler)
+	return effectFault(ctx, r, old, rec, func(move string) bool { o, _ := r.ActionOwner(move); return o == h })
+}
+
+// effectFault is onlyFault for the actions own does not say are the request's: every Only action with own(name) false has its Enum field Strict
+// and its Input Immutable in this write. The fact stage of ruleScope passes name == the action it admits (an owned action of the same
+// handler, another's, or the {res, patch} claim's, is "not its own" there): a confirming write that also makes another action's effect is judged by the rows.
+func effectFault(ctx context.Context, r model.Resource, old, rec model.Record, own func(move string) bool) error {
 	view := r // r as this request sees it: the fields of the actions it does not own are Strict or Immutable
 	view.Fields = slices.Clone(r.Fields)
 	var closed, inputs []string // the fields whose stale step would make a non-owned action's To; its Inputs
 	for _, m := range r.Moves {
-		if o, ok := r.ActionOwner(m.Name); !ok || o == h { // a {res, patch} claim takes every action of the resource, so each is Only for the effect too
+		if _, ok := r.ActionOwner(m.Name); !ok || own(m.Name) { // a {res, patch} claim takes every action of the resource, so each is Only for the effect too
 			continue
 		}
 		inputs = append(inputs, m.Input...)
