@@ -390,12 +390,12 @@ func TestAtManualStart(t *testing.T) {
 	})
 }
 
-// TestAtRunChain: a run of a date has no starter and an empty chain: a row that asks for $actor.direct refuses its call, and a row that names the flow
+// TestAtRunChain: a run of a date has no starter and an empty chain: a row that asks for the direct row refuses its call, and a row that names the flow
 // allows it; the record it is for is the run's own.
 func TestAtRunChain(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		for _, c := range []struct{ name, rows, want string }{
-			{"direct", `[{"key":"direct","when":{"field":"$actor.direct","eq":true},"then":{"effect":"allow"}}]`, fl.RunIncident},
+			{"direct", `[{"key":"direct","when":{"all":[{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]}]},"then":{"effect":"allow"}}]`, fl.RunIncident},
 			{"flow", "", fl.RunDone},
 		} {
 			t.Run(c.name, func(t *testing.T) {

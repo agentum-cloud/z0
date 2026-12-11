@@ -232,7 +232,7 @@ func TestCompileTheWritersCellIsJudgedInGoOnWritesOnly(t *testing.T) {
 		return Checked(t, cat, "order", TableJSON("",
 			RowJSON("ok", "allow", `{"field":"$request.action","in":["pay","get"]}`), RowJSON("self", "deny", denyWhen)))
 	}
-	d := doc(`{"field":"$request.action","eq":"pay"},{"any":[{"field":"$request.writers","has":{"ref":"$actor.writer"}},{"field":"$request.writers","has":{"ref":"$actor.writer_via"}}]}`)
+	d := doc(`{"field":"$request.action","eq":"pay"},{"field":"$request.writers","intersects":{"set":[{"ref":"$actor.id"},{"ref":"$actor.via"}]}}`)
 	c := decision.Compile(cat, cat.Resources["order"], d)
 	if len(HealthOf(c)) != 0 {
 		t.Fatal(HealthOf(c))

@@ -28,7 +28,7 @@
           "then": {"effect": "deny"},
           "when": {"all": [
             {"field": "$request.action", "eq": "activate"},
-            {"field": "$actor.direct", "ne": true}
+            {"any": [{"field": "$actor.via", "intersects": {"ref": "$actor.via"}}, {"field": "$request.token", "not_in": ["session", "access", "key", "oauth"]}]}
           ]}
         }
       ]
@@ -98,7 +98,7 @@
           "then": {"effect": "deny"},
           "when": {"all": [
             {"field": "$request.action", "in": ["retry", "pause", "resume", "compensate", "terminate"]},
-            {"field": "$actor.direct", "ne": true}
+            {"any": [{"field": "$actor.via", "intersects": {"ref": "$actor.via"}}, {"field": "$request.token", "not_in": ["session", "access", "key", "oauth"]}]}
           ]}
         },
         {

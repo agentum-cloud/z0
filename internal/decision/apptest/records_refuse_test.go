@@ -161,14 +161,35 @@ func TestRecordsTheSystemPrincipalHasNoActorForDirect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, eq := range []string{"true", "false"} {
-		c := decision.PlanOf(cat, "note", []byte(TableJSON("", RowJSON("r", "allow", `{"field":"$actor.direct","eq":`+eq+`}`))))
+	for name, cond := range map[string]string{
+		"the documented row": `{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]}`,
+		"its negation":       `{"any":[{"field":"$actor.via","intersects":{"ref":"$actor.via"}},{"field":"$request.token","not_in":["session","access","key","oauth"]}]}`,
+	} {
+		c := decision.PlanOf(cat, "note", []byte(TableJSON("", RowJSON("r", "allow", cond))))
 		got, _, err := onPlan(c).Decide(z0.Request{Resource: "note", Op: z0.OpGet, Kind: z0.KindService}, decision.Credential{})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if got.Allowed && got.All {
-			t.Errorf("a system request, which has no actor, meets direct eq %s", eq)
+			t.Errorf("a system request, which has no actor, meets %s", name)
+		}
+	}
+}
+
+// TestSaveRefusesDirectWriterWriterVia: the three names are gone (18.20): a row that names one is refused at save as an unknown path, so a
+// table written before them fails loudly instead of closing silently.
+func TestSaveRefusesDirectWriterWriterVia(t *testing.T) {
+	cat, err := appOf([]z0.Interface{Note{}, Seat{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, when := range []string{
+		`{"field":"$actor.direct","eq":true}`,
+		`{"field":"$request.writers","has":{"ref":"$actor.writer"}}`,
+		`{"field":"$request.writers","has":{"ref":"$actor.writer_via"}}`,
+	} {
+		if err := validateNote(t, cat, "note", when); err == nil || !strings.Contains(err.Error(), "unknown_path") {
+			t.Errorf("%s: %v", when, err)
 		}
 	}
 }

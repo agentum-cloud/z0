@@ -293,7 +293,7 @@ func dealPost(p *Principal, title string) apiCall {
 	return apiCall{p, "POST", "/deals", `{"title":"` + title + `"}`}
 }
 
-// A handler's api: a request with WithAuthority(As(p)) runs as p, its kind kept, never narrowed (18.4a: presence is $actor.direct), and
+// A handler's api: a request with WithAuthority(As(p)) runs as p, its kind kept, never narrowed (18.4a: presence is the direct row), and
 // never raised (unknown stays unknown, and so does a word that is not a kind, "system" included); one without is the handler's own write,
 // with no actor and the kind unknown (D234).
 func TestAHandlerAPIRunsAsItsAuthorityWithNoNarrowing(t *testing.T) {

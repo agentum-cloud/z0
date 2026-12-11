@@ -6,8 +6,8 @@ package identity
 import "testing"
 
 // Calvin 2026-12-10 (18.4a F2, option C): the consent is the handler's write for the person, and z0.AsHandlerFor drops the login claims, so the write
-// is never $actor.direct whatever the browser session is: the row that admits it is the one on the handler (the shipped identity-writes-grant), and a
-// row on $actor.direct never does. Only the verifier of a request sets the claims; the questions put to z0.Allowed still carry them (consentSees).
+// is never the direct row whatever the browser session is: the row that admits it is the one on the handler (the shipped identity-writes-grant), and a
+// row on the direct row never does. Only the verifier of a request sets the claims; the questions put to z0.Allowed still carry them (consentSees).
 func TestTheConsentIsAdmittedByTheHandlerRowAndNeverByARowOnDirect(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -15,7 +15,7 @@ func TestTheConsentIsAdmittedByTheHandlerRowAndNeverByARowOnDirect(t *testing.T)
 		want bool
 	}{
 		"the shipped row of the handler": {personWritesGrant, true},
-		"a row on direct":                {`{"key":"own-browser","when":{"field":"$actor.direct","eq":true},"then":{"effect":"allow"}}`, false},
+		"a row on direct":                {`{"key":"own-browser","when":{"all":[{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]}]},"then":{"effect":"allow"}}`, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

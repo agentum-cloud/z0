@@ -306,10 +306,7 @@
                 "field": "$request.action",
                 "eq": "delete"
               },
-              {
-                "field": "$actor.direct",
-                "eq": true
-              },
+              {"not": {"field": "$actor.via", "intersects": {"ref": "$actor.via"}}}, {"field": "$request.token", "in": ["session", "access", "key", "oauth"]},
               {
                 "field": "actor",
                 "eq": {
@@ -370,10 +367,7 @@
                 "field": "$request.kind",
                 "eq": "person"
               },
-              {
-                "field": "$actor.direct",
-                "eq": true
-              },
+              {"not": {"field": "$actor.via", "intersects": {"ref": "$actor.via"}}}, {"field": "$request.token", "in": ["session", "access", "key", "oauth"]},
               {
                 "field": "$actor.id",
                 "eq": "00000000-0000-4000-8000-0000000000ad"

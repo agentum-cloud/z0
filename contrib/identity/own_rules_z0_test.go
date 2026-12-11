@@ -26,16 +26,16 @@ const (
 	ownUserRow  = `{"key":"own-user","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
 	ownKeyReads = `{"key":"own-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"actor","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
 	// ownKeyWrites are two rows: a login (a direct person, which carries no scope names) and a token that holds the scope identity:keys
-	ownKeyWrites = `{"key":"own-writes-login","when":{"all":[{"field":"$request.action","in":["update","patch","delete"]},{"field":"$actor.direct","eq":true},` +
+	ownKeyWrites = `{"key":"own-writes-login","when":{"all":[{"field":"$request.action","in":["update","patch","delete"]},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]},` +
 		`{"field":"$request.kind","eq":"person"},{"field":"actor","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}},` +
 		`{"key":"own-writes","when":{"all":[{"field":"$request.action","in":["update","patch","delete"]},{"field":"$request.scopes","has":"identity:keys"},` +
 		`{"field":"actor","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
 	personMints = `{"key":"person-mints","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","eq":"person"},` +
-		`{"field":"$actor.direct","eq":true},{"field":"$request.token","eq":"access"}]},"then":{"effect":"allow"}}`
+		`{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]},{"field":"$request.token","eq":"access"}]},"then":{"effect":"allow"}}`
 	// personActivates lets a person activate their own pending key (a person's create is judged as the activate too, so without it every
 	// key a person makes stays pending and shows no value)
 	personActivates = `{"key":"person-activates","when":{"all":[{"field":"$request.action","eq":"activate"},{"field":"$request.kind","eq":"person"},` +
-		`{"field":"$actor.direct","eq":true},{"field":"$request.token","eq":"access"},{"field":"actor","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
+		`{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]},{"field":"$request.token","eq":"access"},{"field":"actor","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
 )
 
 // noteRows are the rows of Note: notes:read reads, notes:write writes; a note named approve-* only a person makes (the app's own "only a
@@ -47,7 +47,7 @@ var noteRows = []string{
 	`{"key":"notes-read","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.scopes","has":"notes:read"}]},"then":{"effect":"allow"}}`,
 	`{"key":"notes-write","when":{"all":[{"field":"$request.action","not_in":["get","list"]},{"field":"$request.scopes","has":"notes:write"}]},"then":{"effect":"allow"}}`,
 	// a person's own login carries no scope names and is not checked: the rows admit it as a direct person
-	`{"key":"notes-login","when":{"all":[{"field":"$actor.direct","eq":true},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}`,
+	`{"key":"notes-login","when":{"all":[{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}`,
 }
 
 // rowsTable is a permission table: the first allow or deny by priority (deny first), deny by default.

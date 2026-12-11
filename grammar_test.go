@@ -153,7 +153,7 @@ func TestTheGrammarsAcceptWhatTheCodeAccepts(t *testing.T) {
 	}
 	for _, c := range []string{
 		`{"field":"a","eq":null}`, `{"field":"a","ne":null}`, `{"field":"$request.action","in":["get","list"]}`, `{"field":"id","not_in":{"ref":"$input.up"}}`,
-		`{"field":"$request.writers","has":{"ref":"$actor.writer"}}`, `{"not":{"field":"a","eq":1}}`, `{"all":[{"not":{"any":[{"field":"a","gt":1},{"not":{"field":"b","eq":null}}]}}]}`,
+		`{"field":"$request.writers","has":{"ref":"$actor.id"}}`, `{"not":{"field":"a","eq":1}}`, `{"all":[{"not":{"any":[{"field":"a","gt":1},{"not":{"field":"b","eq":null}}]}}]}`,
 		`{"all":[{"any":[{"field":"a","gt":1},{"field":"b","lte":{"now":"1h30m"}}]},{"field":"c","eq":"x"}]}`,
 		`{"field":"$request.writers","intersects":{"set":[{"ref":"$actor.id"},{"ref":"$actor.via"},"x"]}}`, `{"field":"created_via","subset":{"union":[{"set":[]},{"ref":"$actor.via"}]}}`,
 		`{"field":"a","superset":{"intersection":[{"set":["a"]},{"difference":[{"ref":"$request.writers"},{"set":["b"]}]}]}}`, `{"field":"$request.n","gte":{"size":{"ref":"$actor.via"}}}`,

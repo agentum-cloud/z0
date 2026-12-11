@@ -78,7 +78,7 @@ func TestTheTrialsApprovalTablesSave(t *testing.T) {
 		"too-big":   read(t, "refund_approval-too-big"),
 		"in force":  inForce,
 		"+withdraw": with(`{"key": "withdraw-while-pending", "when": {"all": [{"field": "$request.action", "in": ["delete"]}, {"field": "$input.matches", "gte": 1}]}, "then": {"effect": "allow"}}`),
-		"+direct":   with(`{"key": "not-through-an-agent", "when": {"all": [{"field": "$request.action", "in": ["create"]}, {"field": "$actor.direct", "eq": false}]}, "then": {"effect": "deny"}}`),
+		"+direct":   with(`{"key": "not-through-an-agent", "when": {"all": [{"field": "$request.action", "in": ["create"]}, {"any":[{"field":"$actor.via","intersects":{"ref":"$actor.via"}},{"field":"$request.token","not_in":["session","access","key","oauth"]}]}]}, "then": {"effect": "deny"}}`),
 	} {
 		if !strings.Contains(table, "refund") || table == inForce && name != "in force" {
 			t.Fatalf("%s: the table did not change", name)

@@ -84,7 +84,7 @@ func TestARowReadsTheLoginTimeTheConsentWasGivenAt(t *testing.T) {
 }
 
 // Under the shipped rows (testdata/tables.json) a person ends their own consent in the browser: POST /account/revoke is the handler's delete for the
-// person, with no $actor.direct, admitted by own-grants-end-by-identity. The API's DELETE /oauth_grants and /apps are in TestShippedRowsGateTheGrantDelete.
+// person, with no the direct row, admitted by own-grants-end-by-identity. The API's DELETE /oauth_grants and /apps are in TestShippedRowsGateTheGrantDelete.
 func TestTheShippedRowsLetAPersonEndTheirConsentInTheirBrowser(t *testing.T) {
 	t.Parallel()
 	tables, err := os.ReadFile("testdata/tables.json")

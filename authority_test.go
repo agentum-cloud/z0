@@ -109,14 +109,14 @@ func (AuthOpen) Fields() []Field    { return []Field{String("body").MaxLen(20).D
 func (AuthConfirm) Fields() []Field { return []Field{String("body").MaxLen(20).Default("")} }
 
 // A4 (RT82 probe): a handler acting for a person (Do of AsHandlerFor, its api write-back) and a module's Do of As carry the person's kind with
-// no narrowing, so a row on the kind alone admits all three; the confirm row ($actor.direct) refuses all three, with a login token kind in the
+// no narrowing, so a row on the kind alone admits all three; the confirm row (the direct row) refuses all three, with a login token kind in the
 // claims of the Principal too (F2: As and AsHandlerFor drop it). The request's own Principal passes it: TestOnlyAVerifierSaysALogin.
 func TestAPersonRowAdmitsAHandlerForAPersonAndTheConfirmRowWantsALogin(t *testing.T) {
 	h, opt := WithHandler(Handler{Name: "app_mod"})
 	schemas := []Interface{AuthOpen{}, AuthConfirm{}}
 	a, err := pgNew(t, schemas, append(seedTables(
 		table{AuthOpen{}, `[{"key":"p","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"allow"}}]`},
-		table{AuthConfirm{}, `[{"key":"p","when":{"all":[{"field":"$request.kind","eq":"person"},{"field":"$actor.direct","eq":true}]},"then":{"effect":"allow"}}]`}),
+		table{AuthConfirm{}, `[{"key":"p","when":{"all":[{"field":"$request.kind","eq":"person"},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]}]},"then":{"effect":"allow"}}]`}),
 		opt)...)
 	if err != nil {
 		t.Fatal(err)
@@ -285,7 +285,7 @@ func loginClaims() map[string]any {
 	return map[string]any{"token_kind": "session", "amr": []string{"pwd", "otp"}, "auth_time": time.Now().Unix()}
 }
 
-// loginApp is an app with the rows of AuthConfirm (a login, $actor.direct) and AuthFresh (a known amr or login age), and with edge set behind
+// loginApp is an app with the rows of AuthConfirm (a login, the direct row) and AuthFresh (a known amr or login age), and with edge set behind
 // a verifier whose token "login" is pat's login (the api of a handler is then no door for a test: the edge asks for the token). saved answers
 // the Principal the edge gave the last request.
 func loginApp(t *testing.T, edge bool) (a *App, h Handler, saved func() Principal) {
@@ -310,7 +310,7 @@ func loginApp(t *testing.T, edge bool) (a *App, h Handler, saved func() Principa
 		})
 	})
 	opts := append(seedTables(
-		table{AuthConfirm{}, `[{"key":"p","when":{"all":[{"field":"$request.kind","eq":"person"},{"field":"$actor.direct","eq":true}]},"then":{"effect":"allow"}}]`},
+		table{AuthConfirm{}, `[{"key":"p","when":{"all":[{"field":"$request.kind","eq":"person"},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]}]},"then":{"effect":"allow"}}]`},
 		table{AuthFresh{}, `[{"key":"amr","when":{"field":"$request.amr","ne":null},"then":{"effect":"allow"}},` +
 			`{"key":"age","when":{"field":"$request.auth_age","ne":null},"then":{"effect":"allow"}}]`}), opt)
 	if edge {

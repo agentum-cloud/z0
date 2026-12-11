@@ -188,10 +188,8 @@
           "field": "$request.kind",
           "ne": "person"
          },
-         {
-          "field": "$actor.direct",
-          "ne": true
-         }
+         {"field": "$actor.via", "intersects": {"ref": "$actor.via"}},
+         {"field": "$request.token", "not_in": ["session", "access", "key", "oauth"]}
         ]
        },
        {
@@ -264,8 +262,11 @@
        },
        {
         "field": "$old.proposed_via",
-        "eq": {
-         "ref": "$actor.id"
+        "intersects": {
+         "set": [
+          {"ref": "$actor.id"},
+          {"ref": "$actor.via"}
+         ]
         }
        }
       ]
@@ -334,10 +335,7 @@
         "field": "$request.kind",
         "eq": "person"
        },
-       {
-        "field": "$actor.direct",
-        "eq": true
-       }
+       {"not": {"field": "$actor.via", "intersects": {"ref": "$actor.via"}}}, {"field": "$request.token", "in": ["session", "access", "key", "oauth"]}
       ]
      }
     },
@@ -490,10 +488,7 @@
           "field": "$request.kind",
           "eq": "person"
          },
-         {
-          "field": "$actor.direct",
-          "eq": true
-         }
+         {"not": {"field": "$actor.via", "intersects": {"ref": "$actor.via"}}}, {"field": "$request.token", "in": ["session", "access", "key", "oauth"]}
         ]
        },
        {

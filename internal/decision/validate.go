@@ -215,7 +215,7 @@ const (
 )
 
 // checkRows is what an atom scan of each row says, with no analysis of its conjunctions: person_not_direct, an allow row on a high-impact
-// action whose when names kind person and no $actor.direct (a delegation or a run of that person passes it too); handler_alone, an allow
+// action whose when names kind person and no $request.token (a delegation or a run of that person passes it too); handler_alone, an allow
 // row that names $request.handler and no $request.action (every Hook of the resources the handler writes runs with it); handler_unknown, a
 // $request.handler value of any row that no handler of the app registers (with cat.Handlers nil, a catalogue built for a test, none).
 func checkRows(cat App, res model.Resource, t Table) (warns []Warning) {
@@ -225,7 +225,7 @@ func checkRows(cat App, res model.Resource, t Table) (warns []Warning) {
 			continue
 		}
 		ptr := fmt.Sprintf("/rows/%d/when", j)
-		var person, direct, handler, action bool
+		var person, token, handler, action bool
 		var acts []string
 		c.Atoms(func(a *condition.Node) {
 			var lits []string
@@ -237,8 +237,8 @@ func checkRows(cat App, res model.Resource, t Table) (warns []Warning) {
 			switch a.Field {
 			case "$request.kind":
 				person = person || slices.Contains(lits, "person")
-			case "$actor.direct":
-				direct = true
+			case "$request.token":
+				token = true
 			case "$request.action":
 				action, acts = true, append(acts, lits...)
 			case "$request.handler":
@@ -257,9 +257,10 @@ func checkRows(cat App, res model.Resource, t Table) (warns []Warning) {
 		if !action {
 			acts = actions(res)
 		}
-		if person && !direct && slices.ContainsFunc(acts, func(a string) bool { return highImpact(res, a) }) {
-			warns = append(warns, Warning{WarnPersonNotDirect, ptr, "the row allows a high-impact action to kind person with no $actor.direct: " +
-				"a delegation or a run of that person passes it too; add {\"field\":\"$actor.direct\",\"eq\":true} if only the person's own login may"})
+		if person && !token && slices.ContainsFunc(acts, func(a string) bool { return highImpact(res, a) }) {
+			warns = append(warns, Warning{WarnPersonNotDirect, ptr, "the row allows a high-impact action to kind person with no $request.token: " +
+				"a delegation or a run of that person passes it too; add {\"field\":\"$request.token\",\"in\":[\"session\",\"access\",\"key\",\"oauth\"]} " +
+				"and {\"not\":{\"field\":\"$actor.via\",\"intersects\":{\"ref\":\"$actor.via\"}}} if only the person's own login may"})
 		}
 		if handler && !action {
 			warns = append(warns, Warning{WarnHandlerAlone, ptr, "the row names $request.handler and no $request.action: every Hook of the " +

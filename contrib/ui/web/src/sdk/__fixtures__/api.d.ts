@@ -2396,8 +2396,10 @@ export interface components {
             /** Format: int64 */
             readonly version?: number;
         };
-        /** @description A condition: {"all": [...]}, {"any": [...]}, or an atom {"field": name, <one operator>: value}. The operators are eq, ne (a value or null), lt, lte, gt, gte, has, lacks (a value) and in, not_in (a list of 1 to 200 values, or {"ref": "$input.x"}). There is no not: say what is allowed. docs/policy.md has the whole grammar. */
+        /** @description A condition: {"all": [...]}, {"any": [...]}, {"not": condition} (three-valued: not NULL is NULL), or an atom {"field": name, <one operator>: value}. The operators are eq, ne (a value or null; of two sets, equality as sets), lt, lte, gt, gte, has, lacks (a value), intersects, subset, superset (a set) and in, not_in (a list of 1 to 200 values, {"ref": "$input.x"}, or a set value). docs/policy.md has the whole grammar. */
         z0_condition: {
+            not: components["schemas"]["z0_condition"];
+        } | {
             all: components["schemas"]["z0_condition"][];
         } | {
             any: components["schemas"]["z0_condition"][];
@@ -2410,15 +2412,18 @@ export interface components {
             has?: components["schemas"]["z0_value"];
             in?: components["schemas"]["z0_value"][] | {
                 ref: string;
-            };
+            } | Record<string, never>;
+            intersects?: components["schemas"]["z0_value"];
             lacks?: components["schemas"]["z0_value"];
             lt?: components["schemas"]["z0_value"];
             lte?: components["schemas"]["z0_value"];
             ne?: null | components["schemas"]["z0_value"];
             not_in?: components["schemas"]["z0_value"][] | {
                 ref: string;
-            };
-        } & (unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown));
+            } | Record<string, never>;
+            subset?: components["schemas"]["z0_value"];
+            superset?: components["schemas"]["z0_value"];
+        } & (unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown));
         /** @description A decision table: hit, inputs, outputs, default, rows. A permission table (the table of a resource) has hit PRIORITY, the outputs effect (values deny, allow) and optionally fields, and rows {key, when, then: {effect, fields}}. A value table has the outputs it gives and in then a value for each. A deny row wins over an allow row; a request no row allows is denied. docs/policy.md has the whole grammar. */
         z0_decision_table: {
             /** @description what a request that no row matches gets: {"effect": "deny"} for a permission table */
@@ -2598,13 +2603,19 @@ export interface components {
                 resource: string;
             };
         };
-        /** @description A value of a condition: a string, a number, a boolean, {"ref": "$slot.field"} (or $steps.id.field), {"now": "-72h"} (a fixed duration of h, m and s, at most ten years) or an arithmetic {"+": [a, b]} (also -, *, /). */
+        /** @description A value of a condition: a string, a number, a boolean, {"ref": "$slot.field"} (or $steps.id.field), {"now": "-72h"} (a fixed duration of h, m and s, at most ten years) an arithmetic {"+": [a, b]} (also -, *, /), or a set: {"set": [..]}, {"union": [a, b]}, {"intersection": [a, b]}, {"difference": [a, b]}, or {"size": a} (a number). */
         z0_value: string | number | boolean | {
             ref: string;
         } | {
             now: string;
         } | {
             [key: string]: (null | components["schemas"]["z0_value"])[];
+        } | {
+            set: components["schemas"]["z0_value"][];
+        } | {
+            [key: string]: components["schemas"]["z0_value"][];
+        } | {
+            size: components["schemas"]["z0_value"];
         };
     };
     responses: {

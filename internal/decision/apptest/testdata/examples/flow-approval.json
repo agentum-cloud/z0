@@ -78,10 +78,7 @@
                 "eq": "activate",
                 "field": "$request.action"
               },
-              {
-                "field": "$actor.direct",
-                "ne": true
-              }
+              {"any": [{"field": "$actor.via", "intersects": {"ref": "$actor.via"}}, {"field": "$request.token", "not_in": ["session", "access", "key", "oauth"]}]}
             ]
           }
         }
@@ -263,10 +260,7 @@
                   "terminate"
                 ]
               },
-              {
-                "field": "$actor.direct",
-                "ne": true
-              }
+              {"any": [{"field": "$actor.via", "intersects": {"ref": "$actor.via"}}, {"field": "$request.token", "not_in": ["session", "access", "key", "oauth"]}]}
             ]
           }
         },

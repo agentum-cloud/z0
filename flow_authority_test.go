@@ -569,12 +569,12 @@ func TestManualStartKeepsTheStartersChain(t *testing.T) {
 }
 
 // TestARunWithNoStarterIsNeverDirect: a run with no starter (a schedule's, or a trigger of a write with no actor) has an empty chain. A row that
-// demands a direct login ($actor.direct true: the admin rows) must not admit it, whatever the empty chain looks like; the control row without the
+// demands a direct login (the documented direct row: the admin rows) must not admit it, whatever the empty chain looks like; the control row without the
 // condition admits it, so the condition is the only difference.
 func TestARunWithNoStarterIsNeverDirect(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
-		for _, c := range []struct{ name, cond, ends string }{{"direct", `,{"field":"$actor.direct","eq":true}`, fl.RunIncident}, {"any", ``, fl.RunDone}} {
+		for _, c := range []struct{ name, cond, ends string }{{"direct", `,{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]}`, fl.RunIncident}, {"any", ``, fl.RunDone}} {
 			w := newAuthWorld(t, mk)
 			fid, vid := w.flow("a", cbDef(cbRemit1)) // the version is never put in force: the run is started by hand below
 			activate(w.t, w.app, "", Chargeback{}, chargebackRows(fid))

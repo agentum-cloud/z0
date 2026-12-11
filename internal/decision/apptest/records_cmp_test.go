@@ -56,7 +56,7 @@ func TestRecordsAnOrderedReferenceIsAnApprovalLimit(t *testing.T) {
 			}
 			limit := mine(`{"field":"active","eq":true},{"field":"role","eq":"manager"},{"field":"approval_limit","gte":{"ref":"$record.amount"}}`)
 			// the list and the get answer as the write does
-			w.rows("note", RowJSON("see", "allow", `{"field":"$request.action","in":["get","list","publish"]},{"field":"$actor.direct","eq":true},`+limit))
+			w.rows("note", RowJSON("see", "allow", `{"field":"$request.action","in":["get","list","publish"]},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]},`+limit))
 			if got := w.sorted("mona"); got != "[a500 a500c a750]" {
 				t.Fatalf("mona lists %s", got)
 			}
@@ -66,7 +66,7 @@ func TestRecordsAnOrderedReferenceIsAnApprovalLimit(t *testing.T) {
 				}
 			}
 			// the reference evaluator, with the record in hand, answers the same: a value read from a record is not refused for its scale
-			see := RowJSON("see", "allow", `{"field":"$request.action","in":["get","list","publish"]},{"field":"$actor.direct","eq":true},`+limit)
+			see := RowJSON("see", "allow", `{"field":"$request.action","in":["get","list","publish"]},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]},`+limit)
 			d := Checked(t, w.Cat, "note", TableJSON("", see))
 			evals := map[string]bool{}
 			w.Spy("note", func(model.Rule) model.Rule { // the spy answers in place of the table: a patch is allowed after the evaluator is asked
@@ -92,7 +92,7 @@ func TestRecordsAnOrderedReferenceIsAnApprovalLimit(t *testing.T) {
 				}
 			}
 			w.rows("note", RowJSON("read", "allow", `{"field":"$request.action","in":["get","list"]}`),
-				RowJSON("approve", "allow", `{"field":"$request.action","eq":"publish"},{"field":"$actor.direct","eq":true},`+limit))
+				RowJSON("approve", "allow", `{"field":"$request.action","eq":"publish"},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]},`+limit))
 			for title, want := range map[string]int{"a500": 200, "a500c": 200, "a750": 200, "a750c": 403, "a1000": 403, "anull": 403, "b1": 403} {
 				if code := w.write("mona", "POST", "/notes/"+ids[title]+"/publish", ""); code != want {
 					t.Fatalf("publish %s: %d, want %d", title, code, want)

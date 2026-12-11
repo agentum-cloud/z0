@@ -29,7 +29,7 @@ const (
 
 // adminRow lets the user id do the actions (a list of JSON strings) on every record of the resource.
 func adminRow(key, id, actions string) string {
-	return `{"key":"` + key + `","when":{"all":[{"field":"$request.action","in":[` + actions + `]},{"field":"$request.kind","eq":"person"},{"field":"$actor.direct","eq":true},{"field":"$actor.id","eq":"` + id + `"}]},"then":{"effect":"allow"}}`
+	return `{"key":"` + key + `","when":{"all":[{"field":"$request.action","in":[` + actions + `]},{"field":"$request.kind","eq":"person"},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]},{"field":"$actor.id","eq":"` + id + `"}]},"then":{"effect":"allow"}}`
 }
 
 type leaving struct {
@@ -337,8 +337,8 @@ func TestRevokeRacesRefresh(t *testing.T) {
 }
 
 // Under the shipped rows (testdata/tables.json) a person ends their own consent with their login (the API's DELETE /oauth_grants, a verifier's
-// $actor.direct: own-grants-end) or through the connected applications (DELETE /apps here, the account page in
-// TestTheShippedRowsLetAPersonEndTheirConsentInTheirBrowser: the handler's delete for the person, which has no $actor.direct:
+// the direct row: own-grants-end) or through the connected applications (DELETE /apps here, the account page in
+// TestTheShippedRowsLetAPersonEndTheirConsentInTheirBrowser: the handler's delete for the person, which has no the direct row:
 // own-grants-end-by-identity), and a token issued to an OAuth client does not, by either path, even the person's own and whatever its scopes (the
 // same gate as own-change of the keys); it reads.
 func TestShippedRowsGateTheGrantDelete(t *testing.T) {
