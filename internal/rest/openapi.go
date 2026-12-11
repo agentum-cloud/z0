@@ -324,7 +324,7 @@ func specSuccess(r model.Resource, op operation, ref obj) obj {
 			headers["Location"] = obj{"description": "the URL of the new record", "schema": obj{"type": "string"}}
 		}
 		answer := ref
-		if _, digest := r.DigestField(); digest && (op.Op == model.OpCreate || op.Move != nil && op.Move.Name == model.ActivateMove) { // the answers that may hold the value
+		if _, digest := r.DigestField(); digest && (op.Op == model.OpCreate || op.Move != nil && (op.Move.Name == model.ActivateMove || op.Move.Name == model.RegenerateMove)) { // the answers that may hold the value
 			answer = obj{"$ref": "#/components/schemas/" + r.Name + "_issued"}
 			headers["Cache-Control"] = obj{"description": "no-store when the answer holds the value of a Digest field", "schema": obj{"type": "string"}}
 			resp["description"] = op.SuccessMsg + "; to a person it also holds the value of the Digest field, once (never in a replay, a read or an answer to an agent)"

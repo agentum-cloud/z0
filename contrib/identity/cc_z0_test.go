@@ -30,17 +30,12 @@ func TestAMachineClientThroughTheAPI_Spec_RFC6749_4_4(t *testing.T) {
 	if err := r.pool.QueryRow(ctx, `SELECT id FROM oauth_clients WHERE client_id = $1`, cid).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
-	// a rotated machine client: a previous secret still inside its window, so the API's patch of either column is a change
-	if _, err := r.pool.Exec(ctx, `UPDATE oauth_clients SET secret_previous = 'sha256:aa', secret_previous_until = now() + interval '1 hour' WHERE id = $1`, id); err != nil {
-		t.Fatal(err)
-	}
 	write := func(method, body string) (int, string) {
 		t.Helper()
 		_, _, h := r.do(t, "GET", "/oauth_clients/"+id, "", "", auth...)
 		c, out, _ := r.do(t, method, "/oauth_clients/"+id, "application/json", body, append(auth, "If-Match", h.Get("ETag"))...)
 		return c, fmt.Sprint(out)
 	}
-	// (a secret_previous* patch is the rows' to refuse: TestARegistrantIsRefusedEachWideningFieldUnderTheShippedRows; these rows allow all)
 	for _, body := range []string{`{"actor":"` + actor + `x"}`} {
 		if c, out := write("PATCH", body); c < 400 || c >= 500 {
 			t.Errorf("PATCH %s: %d %s", body, c, out)

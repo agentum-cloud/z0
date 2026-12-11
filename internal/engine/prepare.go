@@ -199,7 +199,7 @@ func PrepareReplace(r model.Resource, rec model.Record) error {
 // keepSecrets is rec with each Secret or HookSet field it leaves out, and each Generated field, set as old has it.
 func keepSecrets(r model.Resource, old, rec model.Record) model.Record {
 	for _, f := range r.Fields {
-		if _, sent := rec[f.Name]; (f.Secret || f.HookSet || f.Hint != "") && !sent || f.Generated {
+		if _, sent := rec[f.Name]; (f.Secret || f.HookSet || f.ServerSet()) && !sent || f.Generated {
 			if v, ok := old[f.Name]; ok {
 				rec[f.Name] = v
 			} else if f.Generated {

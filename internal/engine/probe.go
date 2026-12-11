@@ -155,15 +155,17 @@ func (p *prober) denies(ctx context.Context, r model.Resource, op model.Op, old 
 	// ponytail: an Exists of the scope is one read of the transaction for each record of a page, shared by its controls (memoTx);
 	// judge a page as one SQL (id IN (page) AND scope) when a measure shows it.
 	req := request(ctx, r, op)
-	if d, digest := r.DigestField(); digest && string(op) == model.ActivateMove && old != nil {
-		// the activate of a Digest resource is for a chain of persons, on a pending record in its window: the write is 403 or not found for any other
-		if !model.ActorFrom(ctx).Persons() || old[d.Name] != nil || !model.InWindow(old, req.At) {
+	if d, digest := r.DigestField(); digest && IsCoreMove(r, string(op)) && old != nil {
+		// the activate of a Digest resource is for a chain of persons, on a pending record in its window; the regenerate, on an active one: the
+		// write is 403 or not found for any other
+		activate := string(op) == model.ActivateMove
+		if !model.ActorFrom(ctx).Persons() || (old[d.Name] == nil) != activate || activate && !model.InWindow(old, req.At) {
 			return true, nil, nil
 		}
 		id, _ := old["id"].(string)
-		ctx = withActivate(ctx, r, id)                                  // asked as core's activate, as OpActivate asks it
-		if _, declared := r.MoveByName(model.ActivateMove); !declared { // no field to derive it from: asked as the write asks it, a patch that is the move activate
-			req.Op, req.Action, rec = model.OpPatch, model.ActivateMove, maps.Clone(old)
+		ctx = withCore(ctx, r, id, string(op)) // asked as core's move, as OpActivate and OpRegenerate ask it
+		if _, declared := r.MoveByName(string(op)); !declared {
+			req.Op, req.Action, rec = model.OpPatch, string(op), maps.Clone(old) // no field to derive it from: asked as the write asks it, a patch that is the move
 		}
 	}
 	if m, ok := r.MoveByName(string(op)); ok && old != nil { // a move is asked as the write would: a patch that makes it, its input left out

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/agentum-cloud/z0/internal/model"
@@ -291,6 +292,32 @@ func (b *FieldBuilder) HintOf(digest string, n int) *FieldBuilder {
 	b.f.Hint, b.f.MaxLength, b.f.Optional = digest, n, true
 	return b
 }
+
+// PreviousOf makes the field the previous digest of the Digest field named digest: the regenerate of a key (POST /{id}/regenerate, a person
+// with no Via, as the activate) draws a new value and moves the digest it replaces here, so the old value still opens for the time the
+// window setting says (a Duration, Min 0; 0 means the old value stops at once), counted from the instant of the request. It is Optional
+// and Secret (no answer, event or export holds it), a body that names it is 400 generated, and a second regenerate replaces it at
+// once. A Digest field with a PreviousOf field needs an [UntilOf] field. Experimental.
+func (b *FieldBuilder) PreviousOf(digest string, window *Setting[time.Duration]) *FieldBuilder {
+	if window == nil {
+		b.err = errors.New("PreviousOf needs the Setting of the window")
+		return b
+	}
+	b.f.PreviousOf, b.f.Window = digest, window.Get
+	b.f.Secret, b.f.Optional, b.f.MaxLength = true, true, model.DigestLen
+	return b
+}
+
+// UntilOf makes the field the end of the window of the previous digest of the Digest field named digest: a Time that z0 sets at a regenerate
+// (the instant of the request plus the window), and a body that names it is 400 generated. Optional. Experimental.
+func (b *FieldBuilder) UntilOf(digest string) *FieldBuilder {
+	b.f.UntilOf, b.f.Optional = digest, true
+	return b
+}
+
+// DigestOf is the stored form of a value of a Digest field: the lowercase hex SHA-256 of the whole text, prefix included, 64 characters.
+// A module that checks a presented key or secret compares this with the column (a constant-time compare for a secret). Experimental.
+func DigestOf(value string) string { return model.DigestHex(value) }
 
 // Default is the value a create or an update gives the field when the body has none.
 func (b *FieldBuilder) Default(v any) *FieldBuilder { b.f.Default = v; return b }

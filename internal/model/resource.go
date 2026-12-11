@@ -279,7 +279,7 @@ func (r Resource) check() (ps []*Problem) {
 			ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q is HookSet and required but the resource has no Hook to give it a value", r.Name, f.Name))
 		}
 	}
-	digests, titles := 0, 0
+	digests, titles, prevs, untils := 0, 0, 0, 0
 	for _, f := range r.Fields {
 		if f.Title {
 			if titles++; titles > 1 {
@@ -295,6 +295,20 @@ func (r Resource) check() (ps []*Problem) {
 		if d, ok := r.Member(f.Hint); f.Hint != "" && (!ok || !d.Digest) {
 			ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q is the hint of %q, which is no Digest field of the resource", r.Name, f.Name, f.Hint))
 		}
+		for _, n := range []string{f.PreviousOf, f.UntilOf} {
+			if d, ok := r.Member(n); n != "" && (!ok || !d.Digest) {
+				ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q is the previous digest or the window end of %q, which is no Digest field of the resource", r.Name, f.Name, n))
+			}
+		}
+		if f.PreviousOf != "" {
+			prevs++
+		}
+		if f.UntilOf != "" {
+			untils++
+		}
+	}
+	if prevs > 1 || untils > 1 || prevs != untils {
+		ps = append(ps, bad(r.Name, "", "resource %q: a Digest field has no previous digest or both a PreviousOf field and an UntilOf field, one of each at most", r.Name))
 	}
 	for _, f := range r.searchFields() {
 		if _, ok := r.Field(f.Name + FoldSuffix); ok {

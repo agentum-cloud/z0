@@ -50,7 +50,7 @@ func (Note) Fields() []z0.Field { return []z0.Field{z0.String("text").MaxLen(100
 var seed []byte
 
 func main() {
-	schemas := []z0.Interface{User{}, Note{}, identity.APIKey{}, identity.SigningKey{}, identity.OAuthClient{}, identity.OAuthGrant{}, identity.Session{}}
+	schemas := []z0.Interface{User{}, Note{}, identity.APIKey{}, identity.SigningKey{}, identity.OAuthClient{}, identity.OAuthClientSecret{}, identity.OAuthGrant{}, identity.Session{}}
 	_, mailPlugin := mail.New(sender)
 	tables := []z0.Option{
 		mailPlugin,
@@ -75,6 +75,15 @@ func main() {
 		log.Fatal(err)
 	}
 	defer id.Close()
+	for i, s := range schemas { // the secret of a client runs with the module's own setting of the overlap; the list above is the declaration
+		for _, r := range id.Resources() {
+			if _, ok := s.(identity.OAuthClientSecret); ok {
+				if _, ok := r.(identity.OAuthClientSecret); ok {
+					schemas[i] = r
+				}
+			}
+		}
+	}
 	z0.Run(schemas, append(append([]z0.Option{id.Plugin()}, tables...),
 		z0.WithPool(pool),
 		z0.WithAuth(resource, id.Verify, id.Issuer()),

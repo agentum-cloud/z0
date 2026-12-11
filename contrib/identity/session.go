@@ -6,7 +6,6 @@ package identity
 import (
 	"context"
 	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -421,7 +420,7 @@ func (m *Module) revokeKey(ctx context.Context, token, clientID string) (ended b
 		var id string
 		var live bool
 		// a deleted key is found too (it is ended already: nothing changes); a pending key has no digest and is never found
-		switch e := tx.SQL().QueryRow(tx.Context(), `SELECT id::text, deleted_at IS NULL FROM api_keys WHERE digest = $1`, hex.EncodeToString(digestOf(token))).Scan(&id, &live); {
+		switch e := tx.SQL().QueryRow(tx.Context(), `SELECT id::text, deleted_at IS NULL FROM api_keys WHERE digest = $1`, z0.DigestOf(token)).Scan(&id, &live); {
 		case errors.Is(e, pgx.ErrNoRows):
 			return nil
 		case e != nil:

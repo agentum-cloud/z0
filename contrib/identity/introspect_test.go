@@ -20,8 +20,7 @@ const rsA, rsB = "https://a.rs.example/api", "https://b.rs.example"
 // rs makes a confidential client and, when resource is not "", gives it the resource, normalised as the module stores it.
 func rs(t *testing.T, pool *pgxpool.Pool, resource string) cfx {
 	t.Helper()
-	c := newClient(t, pool, func(o *cOpts) { o.method, o.secret = authBasic, "s3cret-of-the-rs" })
-	c.secret = "s3cret-of-the-rs"
+	c := newClient(t, pool, func(o *cOpts) { o.method, o.secret = authBasic, "s3cret-of-the-rs-"+randomID(8) }) // a digest is unique among live rows: each client has its own secret
 	if resource != "" {
 		exec(t, pool, `UPDATE oauth_clients SET resource = $2 WHERE client_id = $1`, c.id, normalResource(resource))
 	}

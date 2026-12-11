@@ -7,7 +7,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -119,7 +118,7 @@ func (m *Module) Verify(ctx context.Context, token string) (z0.Principal, error)
 		var id, actor, scopes, aud, kind string
 		var stale bool
 		var expires *time.Time
-		err := m.pool.QueryRow(ctx, selKey, hex.EncodeToString(digestOf(token))).Scan(&id, &actor, &scopes, &aud, &kind, &stale, &expires)
+		err := m.pool.QueryRow(ctx, selKey, z0.DigestOf(token)).Scan(&id, &actor, &scopes, &aud, &kind, &stale, &expires)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return z0.Principal{}, invalidToken()
 		}

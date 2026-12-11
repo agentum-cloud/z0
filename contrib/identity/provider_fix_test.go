@@ -104,9 +104,10 @@ func TestBasicAuthenticationDecodesAndRefusesTwoMethodsOrTwoIds_Spec_RFC6749_2_3
 	if st, _ := tokenFrom(m, "198.51.100.3:1", c.id, secret); st != http.StatusBadRequest {
 		t.Errorf("the encoded id and secret: %d", st)
 	}
-	odd := newClient(t, pool, func(o *cOpts) { o.method, o.secret = authBasic, secret })
+	oddSecret := "p w+d%41 odd" // a digest is unique among live rows: not the first client's secret
+	odd := newClient(t, pool, func(o *cOpts) { o.method, o.secret = authBasic, oddSecret })
 	exec(t, pool, `UPDATE oauth_clients SET client_id = 'an id+with%25 signs' WHERE client_id = $1`, odd.id)
-	if st, _ := tokenFrom(m, "198.51.100.3:1", "an id+with%25 signs", secret); st != http.StatusBadRequest {
+	if st, _ := tokenFrom(m, "198.51.100.3:1", "an id+with%25 signs", oddSecret); st != http.StatusBadRequest {
 		t.Errorf("an id with a space, a plus and a percent: %d", st)
 	}
 	// the raw value, not encoded, is another secret

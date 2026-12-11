@@ -190,6 +190,11 @@ func Catalogue(r Resource) []Operation {
 		if _, digest := r.DigestField(); digest && !slices.ContainsFunc(moves, func(m Move) bool { return m.Name == ActivateMove }) {
 			moves = append(slices.Clone(moves), Move{Name: ActivateMove}) // the core move of a Digest resource: it makes the value of a pending record
 		}
+		if d, digest := r.DigestField(); digest {
+			if _, rotates := r.PreviousField(d); rotates && !slices.ContainsFunc(moves, func(m Move) bool { return m.Name == RegenerateMove }) {
+				moves = append(slices.Clone(moves), Move{Name: RegenerateMove}) // the core move of a Digest with a previous digest: a new value, the old one open for a window
+			}
+		}
 	}
 	for _, m := range moves {
 		rows = append(rows, moveRow(r, m))
@@ -347,8 +352,8 @@ func BatchOperation(rs []Resource) Operation {
 // for the rule; the From check is the engine's, after the rule and the version.
 func moveRow(r Resource, m Move) Operation {
 	body := BodyNone
-	if _, digest := r.DigestField(); len(m.Input) > 0 || m.Any || digest && m.Name == ActivateMove {
-		body = BodyMove // the activate of a Digest resource takes no member, but reads its body: one that names a field is refused
+	if _, digest := r.DigestField(); len(m.Input) > 0 || m.Any || digest && (m.Name == ActivateMove || m.Name == RegenerateMove) {
+		body = BodyMove // the activate and regenerate of a Digest resource take no member, but read their body: one that names a field is refused
 	}
 	return Operation{
 		Name: m.Name, Op: OpPatch, ID: m.ID(r), Method: "POST", Path: "/{id}/" + m.Name, Summary: words(m.ID(r)), On: OnRecord, Move: &m,

@@ -336,7 +336,7 @@ func (h resourceHandler) run(op operation) http.HandlerFunc {
 			shown = []any{cond, shown}
 		}
 		by := model.StampOf(req.Context())
-		if _, digest := h.r.DigestField(); digest && (op.Op == model.OpCreate || op.Name == model.ActivateMove) { // the one row that may show the value of a Digest field, once
+		if _, digest := h.r.DigestField(); digest && (op.Op == model.OpCreate || engine.IsCoreMove(h.r, op.Name)) { // the one row that may show the value of a Digest field, once
 			req = req.WithContext(model.WithHolder(req.Context(), new(model.Holder)))
 		}
 		h.write(w, req, op, shown, func(ctx context.Context, tx model.Tx) (model.Record, bool, error) {

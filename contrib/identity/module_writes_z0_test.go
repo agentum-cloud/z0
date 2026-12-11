@@ -88,10 +88,9 @@ func registrantBody(extra map[string]any) map[string]any {
 }
 
 // The floor of a registrant is the rows': under the shipped rows (the example's seed) a person and an agent are refused, one field at a time,
-// each value that widens a client (trusted, PKCE off, a person ceiling, a secret, a resource, an actor, a way of authenticating but none), on a
+// each value that widens a client (trusted, PKCE off, a person ceiling, a resource, an actor, a way of authenticating but none), on a
 // create (the row's conditions on the record) and on a patch of their own client (the row's `fields`). The control makes a client with none.
-// A Secret never steers a row: a patch with secret or secret_previous* is refused by what the registrant's rows leave out of `fields`, a create by
-// the Hook of the client (the members are the module's own write).
+// The secret is not a member of the client (it is the row of oauth_client_secret: client_secret_z0_test.go).
 func TestARegistrantIsRefusedEachWideningFieldUnderTheShippedRows(t *testing.T) {
 	t.Parallel()
 	pool := newDB(t, nil)
@@ -103,14 +102,12 @@ func TestARegistrantIsRefusedEachWideningFieldUnderTheShippedRows(t *testing.T) 
 	t.Cleanup(app.Close)
 	ctx := app.Context(context.Background())
 	values := map[string]map[string]any{
-		"trusted":         {"trusted": true},
-		"no PKCE":         {"pkce_required": false},
-		"person ceiling":  {"kind_ceiling": "person"},
-		"secret":          {"secret": secretDigestP + "00"},
-		"auth method":     {"token_endpoint_auth_method": authBasic},
-		"resource":        {"resource": "https://rs.example.com"},
-		"actor":           {"actor": "00000000-0000-4000-8000-0000000000aa", "redirect_uris": []any{}, "token_endpoint_auth_method": authBasic}, // the Hook wants a machine confidential
-		"secret_previous": {"secret_previous": "x", "secret_previous_until": "2030-01-01T00:00:00Z"},
+		"trusted":        {"trusted": true},
+		"no PKCE":        {"pkce_required": false},
+		"person ceiling": {"kind_ceiling": "person"},
+		"auth method":    {"token_endpoint_auth_method": authBasic},
+		"resource":       {"resource": "https://rs.example.com"},
+		"actor":          {"actor": "00000000-0000-4000-8000-0000000000aa", "redirect_uris": []any{}, "token_endpoint_auth_method": authBasic}, // the Hook wants a machine confidential
 	}
 	for pname, p := range map[string]z0.Principal{
 		"a person": {Actor: "00000000-0000-4000-8000-0000000000a1", Kind: z0.KindPerson},
@@ -127,15 +124,7 @@ func TestARegistrantIsRefusedEachWideningFieldUnderTheShippedRows(t *testing.T) 
 			t.Fatalf("%s: the control (a public client with none of the values): %q %v", pname, id, err)
 		}
 		for vname, extra := range values {
-			// no row can judge a Secret (L89, a Secret never steers a row, a create has no `fields`): the Hook of the client refuses those members
-			// first, on a create and on a patch, so the refusal is the Hook's and not the rows' 403
-			hookOnly := vname == "secret" || vname == "secret_previous"
-			refusedRight := func(err error) bool {
-				if hookOnly {
-					return err != nil && !errors.Is(err, z0.ErrForbidden)
-				}
-				return errors.Is(err, z0.ErrForbidden)
-			}
+			refusedRight := func(err error) bool { return errors.Is(err, z0.ErrForbidden) }
 			before := count(t, pool, `SELECT count(*) FROM oauth_clients`)
 			err := z0.Do(ctx, z0.As(p), func(tx z0.Tx) error { _, e := tx.Create("oauth_client", registrantBody(extra)); return e })
 			if !refusedRight(err) || count(t, pool, `SELECT count(*) FROM oauth_clients`) != before {
@@ -156,44 +145,8 @@ func TestARegistrantIsRefusedEachWideningFieldUnderTheShippedRows(t *testing.T) 
 			t.Errorf("%s: the control (a rename of their own client): %v", pname, err)
 		}
 	}
-	if n := count(t, pool, `SELECT count(*) FROM oauth_clients WHERE trusted OR NOT pkce_required OR kind_ceiling = 'person' OR secret IS NOT NULL OR secret_previous IS NOT NULL OR resource IS NOT NULL OR actor IS NOT NULL OR token_endpoint_auth_method <> 'none'`); n != 0 {
+	if n := count(t, pool, `SELECT count(*) FROM oauth_clients WHERE trusted OR NOT pkce_required OR kind_ceiling = 'person' OR resource IS NOT NULL OR actor IS NOT NULL OR token_endpoint_auth_method <> 'none'`); n != 0 {
 		t.Errorf("%d clients carry a value only the module or an admin gives", n)
-	}
-}
-
-// The secret of a client is the module's: a request that sets or changes secret, secret_previous or its end is refused whoever the rows let (the
-// Hook of the client), while a patch that leaves them alone passes on a client that has a secret, and the module's own create (AddClient) sets one.
-func TestOnlyTheModuleSetsTheSecretOfAClientWhateverTheRows(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	pool := newDB(t, nil)
-	app := rowsApp(t, pool, nil, []string{allowAllRow})
-	cid, _, err := AddClient(ctx, pool, ClientSpec{Name: "conf", RedirectURIs: []string{cb}, Scopes: []string{"a"}, Method: authBasic})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var id string
-	if err := pool.QueryRow(ctx, `SELECT id::text FROM oauth_clients WHERE client_id = $1 AND secret IS NOT NULL`, cid).Scan(&id); err != nil {
-		t.Fatalf("AddClient made no secret: %v", err)
-	}
-	p := z0.Principal{Actor: "00000000-0000-4000-8000-0000000000a1", Kind: z0.KindPerson}
-	patch := func(body map[string]any) error {
-		return z0.Do(app.Context(ctx), z0.As(p), func(tx z0.Tx) error { _, e := tx.Patch("oauth_client", id, body); return e })
-	}
-	if err := patch(map[string]any{"name": "renamed"}); err != nil {
-		t.Errorf("a rename of a client that has a secret: %v", err)
-	}
-	for name, body := range map[string]map[string]any{
-		"secret":                {"secret": secretDigestP + "00"},
-		"secret_previous":       {"secret_previous": "x"},
-		"secret_previous_until": {"secret_previous_until": "2030-01-01T00:00:00Z"},
-	} {
-		if err := patch(body); err == nil {
-			t.Errorf("a patch with %s was admitted", name)
-		}
-	}
-	if n := count(t, pool, `SELECT count(*) FROM oauth_clients WHERE secret = $1 OR secret_previous IS NOT NULL OR secret_previous_until IS NOT NULL`, secretDigestP+"00"); n != 0 {
-		t.Errorf("%d clients took a secret from a request", n)
 	}
 }
 
