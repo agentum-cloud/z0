@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -59,7 +60,9 @@ type Line struct{ z0.Schema }
 func (Line) Fields() []z0.Field { return []z0.Field{z0.String("title").MaxLen(50)} }
 func (Line) Edges() []z0.Edge   { return []z0.Edge{z0.To("order", Order{}).Part()} }
 
-var schemas = []z0.Interface{Note{}, Order{}, Line{}, audit.Audit{}}
+// own are the app's resources; the plugin brings Audit, which audit.SQL and z0.Scopes see only in schemas (they take the list they are given).
+var own = []z0.Interface{Note{}, Order{}, Line{}}
+var schemas = append(slices.Clone(own), audit.Audit{})
 
 // writes is the actions a table below judges: every write.
 const writes = `["create","update","patch","delete","restore","approve"]`
@@ -98,6 +101,7 @@ type rig struct {
 	ts   *httptest.Server
 	pool *pgxpool.Pool
 	app  *z0.App
+	mod  *audit.Module // the audit plugin of the app
 }
 
 // newRig makes a database with the tables and the triggers audit.SQL prints (off names the resources it leaves out), and an app whose
@@ -146,7 +150,8 @@ func newRigWith(t *testing.T, seed []byte, off []string, more ...z0.Option) *rig
 	if err != nil {
 		t.Fatal(err)
 	}
-	app, err := z0.New(schemas, append(append(audit.Options(), z0.WithPool(pool), z0.WithSeed(seed),
+	mod := audit.New()
+	app, err := z0.New(own, append(append([]z0.Option{mod.Plugin()}, z0.WithPool(pool), z0.WithSeed(seed),
 		z0.WithAuth(aud, verify(all), "https://idp.test")), more...)...)
 	if err != nil {
 		t.Fatal(err)
@@ -154,7 +159,7 @@ func newRigWith(t *testing.T, seed []byte, off []string, more ...z0.Option) *rig
 	t.Cleanup(app.Close)
 	ts := httptest.NewServer(app)
 	t.Cleanup(ts.Close)
-	return &rig{t, ts, pool, app}
+	return &rig{t, ts, pool, app, mod}
 }
 
 // ask is a request as alice; a PATCH, PUT or DELETE reads the ETag of the record first. It returns the status and the body.

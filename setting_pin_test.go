@@ -18,7 +18,7 @@ func TestThePinHoldsAndLetsGo(t *testing.T) {
 	t.Parallel()
 	schemas := []Interface{Tuned{}}
 	stored := withSource(map[string]string{"t.api.max_page": "7", "t.api.mode": `"b"`})
-	a, ts := postgresAppEnv(t, envOf("Z0_SETTINGS", `{"t.api.max_page": 3}`), schemas, WithSettings(sMax, sTag), stored)
+	a, ts := postgresAppEnv(t, envOf("Z0_SETTINGS", `{"t.api.max_page": 3}`), schemas, plugSettings(sMax, sTag), stored)
 	ctx := a.carry(t.Context())
 	if got := sMax.Get(ctx); got != 3 {
 		t.Errorf("Get of a pinned key answers %d, want the pin 3 over the stored 7", got)
@@ -61,7 +61,7 @@ func TestThePinHoldsAndLetsGo(t *testing.T) {
 	}
 
 	// the next start, without the pin, lets it go: nothing was stored
-	b2, _ := postgresAppEnv(t, envOf(), schemas, WithSettings(sMax, sTag), stored)
+	b2, _ := postgresAppEnv(t, envOf(), schemas, plugSettings(sMax, sTag), stored)
 	ctx = b2.carry(t.Context())
 	if got := sMax.Get(ctx); got != 7 {
 		t.Errorf("after the pin is gone Get answers %d, want the stored 7", got)
@@ -84,7 +84,7 @@ func TestABadPinRefusesTheStart(t *testing.T) {
 		"not an object":             {`[1]`, "Z0_SETTINGS"},
 		"not JSON":                  {`{`, "Z0_SETTINGS"},
 	} {
-		opts := append(allowAllSeed(schemas), WithSettings(sMax, sTag))
+		opts := append(allowAllSeed(schemas), plugSettings(sMax, sTag))
 		a, err := newEnv(envOf("Z0_SETTINGS", tc.env), schemas, append([]Option{pgStore(t, schemas, opts...)}, opts...)...)
 		if err == nil {
 			a.Close()
@@ -96,7 +96,7 @@ func TestABadPinRefusesTheStart(t *testing.T) {
 	var o, e syncBuffer
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	code := run(ctx, []string{"serve"}, pgEnv(t, schemas, "Z0_SETTINGS", `{"t.api.max_page": 0}`), strings.NewReader(""), &o, &e, schemas, append(allowAllSeed(schemas), WithSettings(sMax))...)
+	code := run(ctx, []string{"serve"}, pgEnv(t, schemas, "Z0_SETTINGS", `{"t.api.max_page": 0}`), strings.NewReader(""), &o, &e, schemas, append(allowAllSeed(schemas), plugSettings(sMax))...)
 	if code != 2 || !strings.Contains(e.String(), "at least 1") {
 		t.Errorf("serve: exit %d: %s", code, e.String())
 	}

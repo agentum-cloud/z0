@@ -18,7 +18,7 @@ type tablesOption func(*[][]byte)
 func withSeed(data []byte) tablesOption { return func(o *[][]byte) { *o = [][]byte{data} } }
 
 // decisions is what contrib/policy.Decisions does: the schemas and the approval of a version of the apps (an app's own, 18.21), with [z0.WithSeed]. The decision tables are on in every app;
-// the owners come from Z0_OWNER (TestMain gives worldOwner; a test that needs another set calls t.Setenv).
+// the owners come from Z0_OWNER (TestMain gives worldOwner; assembleOwned in harness.go sets another set while z0.New reads it).
 func decisions(app []z0.Interface, opts ...tablesOption) ([]z0.Interface, []z0.Option, error) {
 	var seeds [][]byte
 	for _, f := range opts {

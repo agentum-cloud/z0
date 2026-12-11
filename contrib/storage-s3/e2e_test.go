@@ -76,7 +76,7 @@ func newPG(t *testing.T) *pgxpool.Pool {
 func appFilesInTheBucket(t *testing.T) {
 	s, name, c := newStorage(t)
 	pool := newPG(t)
-	app, err := z0.New([]z0.Interface{Doc{}}, z0.WithPool(pool), z0.WithStorage(s), z0.WithSeed(docSeed))
+	app, err := z0.New([]z0.Interface{Doc{}}, z0.WithPool(pool), s.Plugin(), z0.WithSeed(docSeed))
 	if err != nil {
 		t.Fatal(err)
 	}

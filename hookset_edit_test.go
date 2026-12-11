@@ -167,7 +167,7 @@ func init() { rowsOf[reflect.TypeOf(Tally{})] = "[" + allowRow + "]" }
 // or with rebase's Input, is refused.
 func TestOnlyAPatchClaimGuardsTheEffectOfEveryAction(t *testing.T) {
 	t.Parallel()
-	_, o := WithHandler(Handler{Name: "tallies", Only: []Need{{"tally", OpPatch}}})
+	_, o := plugHandler(Handler{Name: "tallies", Only: []Need{{"tally", OpPatch}}})
 	w := worldOf(t, postgresApp, []Interface{Tally{}}, o, asAnnUnlessOwner)
 	code, _, b := hdo(t, "POST", w.base+"/tallies", `{"stage":"closed"}`)
 	wantBad(t, "ann's create born closed", code, b, model.CodeMoveRefused)

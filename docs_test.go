@@ -51,7 +51,7 @@ func verifyAny(context.Context, string) (Principal, error) {
 func TestWithDocsMergesTheRoutes(t *testing.T) {
 	t.Parallel()
 	h := http.NotFoundHandler()
-	doc := docsOf(t, WithAuth("http://127.0.0.1", verifyAny, "https://idp.example.com"), WithPublic(h, "/auth/login", "/auth/token"), WithDocs([]byte(authFragment)))
+	doc := docsOf(t, WithAuth("http://127.0.0.1", verifyAny, "https://idp.example.com"), plugPublic(h, "/auth/login", "/auth/token"), plugDocs([]byte(authFragment)))
 	paths := doc["paths"].(map[string]any)
 	if _, ok := paths["/orders"]; !ok {
 		t.Fatal("the resource path is gone")
@@ -104,8 +104,8 @@ func TestWithDocsMergesTheRoutes(t *testing.T) {
 	}
 	walk(doc)
 	// The entry is not changed by it (the MCP server is not given the fragment at all).
-	_, ts := postgresApp(t, []Interface{Order{}}, WithPublic(h, "/auth/login", "/auth/token"), WithDocs([]byte(authFragment)))
-	_, plain := postgresApp(t, []Interface{Order{}}, WithPublic(h, "/auth/login", "/auth/token"))
+	_, ts := postgresApp(t, []Interface{Order{}}, plugPublic(h, "/auth/login", "/auth/token"), plugDocs([]byte(authFragment)))
+	_, plain := postgresApp(t, []Interface{Order{}}, plugPublic(h, "/auth/login", "/auth/token"))
 	if _, a := sendAccept(t, ts.URL+"/", "application/vnd.z0+json"); true {
 		if _, b := sendAccept(t, plain.URL+"/", "application/vnd.z0+json"); a != b {
 			t.Errorf("the entry changed:\n%s\n%s", a, b)
@@ -130,7 +130,7 @@ func sendAccept(t *testing.T, url, accept string) (int, string) {
 func TestWithDocsDefaultsSecurity(t *testing.T) {
 	t.Parallel()
 	frag := `{"paths": {"/hello": {"summary": "s", "description": "d", "x-a": 1, "parameters": [], "servers": [], "get": {"responses": {"200": {"description": "hi"}}}, "delete": {"responses": {"204": {"description": "gone"}}}}}}`
-	doc := docsOf(t, WithPublic(http.NotFoundHandler(), "/hello"), WithDocs([]byte(frag)))
+	doc := docsOf(t, plugPublic(http.NotFoundHandler(), "/hello"), plugDocs([]byte(frag)))
 	for _, m := range []string{"get", "delete"} {
 		op := doc["paths"].(map[string]any)["/hello"].(map[string]any)[m].(map[string]any)
 		if sec, ok := op["security"].([]any); !ok || len(sec) != 0 {
@@ -146,7 +146,7 @@ func TestWithDocsDefaultsSecurity(t *testing.T) {
 // with no token the document states none.
 func TestWithDocsDescribesAProtectedRoute(t *testing.T) {
 	t.Parallel()
-	frag := WithDocs([]byte(`{"paths": {"/orders/{id}/price": {"post": {"security": [{"bearer": []}], "responses": {"200": {"description": "x"}}}}}}`))
+	frag := plugDocs([]byte(`{"paths": {"/orders/{id}/price": {"post": {"security": [{"bearer": []}], "responses": {"200": {"description": "x"}}}}}}`))
 	op := func(opts ...Option) map[string]any {
 		return docsOf(t, opts...)["paths"].(map[string]any)["/orders/{id}/price"].(map[string]any)["post"].(map[string]any)
 	}
@@ -157,7 +157,7 @@ func TestWithDocsDescribesAProtectedRoute(t *testing.T) {
 	if sec, ok := op(frag)["security"].([]any); !ok || len(sec) != 0 {
 		t.Errorf("with no token: security %v", sec)
 	}
-	half := WithDocs([]byte(`{"paths": {"/x": {"get": {"security": [{"bearer": []}], "responses": {}}, "post": {"responses": {}}}}}`))
+	half := plugDocs([]byte(`{"paths": {"/x": {"get": {"security": [{"bearer": []}], "responses": {}}, "post": {"responses": {}}}}}`))
 	if _, err := pgNew(t, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), half)...); err == nil || !strings.Contains(err.Error(), `"/x" is not a path given to WithPublic`) {
 		t.Errorf("one operation without the requirement: %v", err)
 	}
@@ -166,8 +166,8 @@ func TestWithDocsDescribesAProtectedRoute(t *testing.T) {
 // Every refusal names its offender, comes from New and from serve and mcp with exit 2, and says the same on every run.
 func TestWithDocsRefusesWhatIsNotRight(t *testing.T) {
 	t.Parallel()
-	pub := WithPublic(http.NotFoundHandler(), "/auth/login", "/other")
-	frag := func(s string) Option { return WithDocs([]byte(s)) }
+	pub := plugPublic(http.NotFoundHandler(), "/auth/login", "/other")
+	frag := func(s string) Option { return plugDocs([]byte(s)) }
 	op := `{"post": {"security": [], "responses": {"200": {"description": "x"}}}}`
 	for name, c := range map[string]struct {
 		opts []Option
@@ -216,9 +216,9 @@ func TestWithDocsRefusesWhatIsNotRight(t *testing.T) {
 // Several faults are all reported, in the same text on every run and in whatever order the options come.
 func TestWithDocsRefusalTextIsStableAndOrderFree(t *testing.T) {
 	t.Parallel()
-	pub := WithPublic(http.NotFoundHandler(), "/a", "/b")
-	f1 := WithDocs([]byte(`{"paths": {"/zz": {}, "/yy": {}, "/a": {}}, "components": {"schemas": {"order": {}, "problem": {}, "z0_document": {}, "x": {"$ref": "#/components/schemas/q"}}}}`))
-	f2 := WithDocs([]byte(`{"paths": {"/b": {}, "/ww": {}}, "components": {"schemas": {"order_patch": {}, "x": {}}}}`))
+	pub := plugPublic(http.NotFoundHandler(), "/a", "/b")
+	f1 := plugDocs([]byte(`{"paths": {"/zz": {}, "/yy": {}, "/a": {}}, "components": {"schemas": {"order": {}, "problem": {}, "z0_document": {}, "x": {"$ref": "#/components/schemas/q"}}}}`))
+	f2 := plugDocs([]byte(`{"paths": {"/b": {}, "/ww": {}}, "components": {"schemas": {"order_patch": {}, "x": {}}}}`))
 	var first string
 	for i, opts := range [][]Option{{pub, f1, f2}, {f2, f1, pub}, {f1, pub, f2}, {f2, pub, f1}} {
 		for j := 0; j < 10; j++ {
@@ -243,8 +243,8 @@ func TestWithDocsDocumentIsOrderFree(t *testing.T) {
 	b := `{"tags": [{"name": "a"}], "paths": {"/b": {"get": {"responses": {"200": {"description": "x"}}}}}, "components": {"schemas": {"sb": {}}}}`
 	var docs []string
 	for _, opts := range [][]Option{
-		{WithPublic(h, "/a", "/b"), WithDocs([]byte(a)), WithDocs([]byte(b))},
-		{WithDocs([]byte(b)), WithDocs([]byte(a)), WithPublic(h, "/b", "/a")},
+		{plugPublic(h, "/a", "/b"), plugDocs([]byte(a)), plugDocs([]byte(b))},
+		{plugDocs([]byte(b)), plugDocs([]byte(a)), plugPublic(h, "/b", "/a")},
 	} {
 		_, ts := postgresApp(t, []Interface{Order{}}, opts...)
 		_, body := send(t, "GET", ts.URL+"/openapi.json", "", "", "Authorization", "Bearer x")
@@ -258,9 +258,9 @@ func TestWithDocsDocumentIsOrderFree(t *testing.T) {
 // The faults of the document itself (not of the public paths) are in one text too, the same on every run and for every order.
 func TestWithDocsDocumentFaultTextIsStable(t *testing.T) {
 	t.Parallel()
-	pub := WithPublic(http.NotFoundHandler(), "/a", "/b")
-	f1 := WithDocs([]byte(`{"paths": {"/a": {"get": 3, "post": 3}}, "components": {"schemas": {"order": {}, "problem": {}, "z0_document": {}, "x": {"$ref": "#/components/schemas/q"}}}}`))
-	f2 := WithDocs([]byte(`{"paths": {"/b": {"put": 3, "get": {"security": [{"a": []}]}}}, "components": {"schemas": {"order_patch": {}, "x": {}, "y": {"$ref": "#/nowhere"}}}}`))
+	pub := plugPublic(http.NotFoundHandler(), "/a", "/b")
+	f1 := plugDocs([]byte(`{"paths": {"/a": {"get": 3, "post": 3}}, "components": {"schemas": {"order": {}, "problem": {}, "z0_document": {}, "x": {"$ref": "#/components/schemas/q"}}}}`))
+	f2 := plugDocs([]byte(`{"paths": {"/b": {"put": 3, "get": {"security": [{"a": []}]}}}, "components": {"schemas": {"order_patch": {}, "x": {}, "y": {"$ref": "#/nowhere"}}}}`))
 	var first string
 	for i := 0; i < 40; i++ {
 		opts := []Option{pub, f1, f2}
@@ -282,10 +282,10 @@ func TestWithDocsDocumentFaultTextIsStable(t *testing.T) {
 // Two or more foreign members of components are named in one text, in the same order on every run.
 func TestWithDocsComponentsFaultTextIsStable(t *testing.T) {
 	t.Parallel()
-	f := WithDocs([]byte(`{"components": {"responses": {}, "parameters": {}, "securitySchemes": {}, "headers": {}, "examples": {}}}`))
+	f := plugDocs([]byte(`{"components": {"responses": {}, "parameters": {}, "securitySchemes": {}, "headers": {}, "examples": {}}}`))
 	var first string
 	for i := 0; i < 40; i++ {
-		_, err := pgNew(t, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), WithPublic(http.NotFoundHandler(), "/a"), f)...)
+		_, err := pgNew(t, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), plugPublic(http.NotFoundHandler(), "/a"), f)...)
 		if err == nil || !strings.Contains(err.Error(), "components.examples") {
 			t.Fatalf("%v", err)
 		}
@@ -300,8 +300,8 @@ func TestWithDocsComponentsFaultTextIsStable(t *testing.T) {
 // A fault found twice is said once.
 func TestWithDocsSaysAFaultOnce(t *testing.T) {
 	t.Parallel()
-	_, err := pgNew(t, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), WithPublic(http.NotFoundHandler(), "/a"),
-		WithDocs([]byte(`{"components": {"schemas": {"t": {"allOf": [{"$ref": "#/components/schemas/q"}, {"$ref": "#/components/schemas/q"}]}}}}`)))...)
+	_, err := pgNew(t, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), plugPublic(http.NotFoundHandler(), "/a"),
+		plugDocs([]byte(`{"components": {"schemas": {"t": {"allOf": [{"$ref": "#/components/schemas/q"}, {"$ref": "#/components/schemas/q"}]}}}}`)))...)
 
 	if err == nil || strings.Count(err.Error(), `"#/components/schemas/q"`) != 1 {
 		t.Errorf("%v", err)

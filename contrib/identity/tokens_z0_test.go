@@ -137,7 +137,7 @@ func newTracedRig(t *testing.T, tr pgx.QueryTracer, edit func(*identity.Config),
 	if appOpts == nil {
 		appOpts = seedFor(m, noteTable)
 	}
-	app, err := z0.New(append(m.Resources(), Note{}), append(append(m.Options(), z0.WithPool(pool), z0.WithAuth(resource, withOwner(verify), m.Issuer())), appOpts...)...)
+	app, err := z0.New(append(m.Resources(), Note{}), append(append([]z0.Option{m.Plugin()}, z0.WithPool(pool), z0.WithAuth(resource, withOwner(verify), m.Issuer())), appOpts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -653,7 +653,7 @@ func TestStoredReuseGraceAboveTheCap(t *testing.T) {
 				t.Fatal(err)
 			}
 			app, err := z0.New(append(r.m.Resources(), Note{}, SettingRow{}),
-				append(append(r.m.Options(), z0.WithPool(r.pool), z0.WithSettingsResource("setting_rows"), z0.WithAuth(resource, r.m.Verify, r.m.Issuer())), seedFor(r.m, noteTable)...)...)
+				append(append([]z0.Option{r.m.Plugin()}, z0.WithPool(r.pool), withSettingsResource("setting_rows"), z0.WithAuth(resource, r.m.Verify, r.m.Issuer())), seedFor(r.m, noteTable)...)...)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -711,7 +711,7 @@ func TestMintRefusesForeignClaims(t *testing.T) {
 		return z0.Principal{Actor: "idp:mallory", Scopes: []string{"identity:keys"}, Audience: []string{resource}, Kind: z0.KindPerson, // a person, so the claim check is what refuses it
 			Claims: map[string]any{"token_kind": "access", "token_id": tokID}}, nil
 	}
-	app, err := z0.New(append(r.m.Resources(), Note{}), append(append(r.m.Options(), z0.WithPool(r.pool), z0.WithAuth(resource, verify, r.m.Issuer(), "https://idp.example")), seedFor(r.m, noteTable)...)...)
+	app, err := z0.New(append(r.m.Resources(), Note{}), append(append([]z0.Option{r.m.Plugin()}, z0.WithPool(r.pool), z0.WithAuth(resource, verify, r.m.Issuer(), "https://idp.example")), seedFor(r.m, noteTable)...)...)
 	if err != nil {
 		t.Fatal(err)
 	}

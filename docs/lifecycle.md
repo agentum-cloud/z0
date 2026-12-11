@@ -67,11 +67,11 @@ See [stability.md](stability.md) "The retry budget of a write", [README.md](../R
 ## 5. After the commit
 
 Charging the card is not part of the write: if the program does it before the commit and the write rolls back, the customer
-paid for nothing. `_, opt := z0.WithHandler(z0.Handler{Name: "charge", Func: h, Resources: []string{"order"}})` (and `opt` given to `Run`) leaves one message in the transaction of each write and delivers it to `h` from
+paid for nothing. `_, opt := z0.WithPlugin(z0.Plugin{Name: "charge", Handler: z0.Handler{Func: h, Resources: []string{"order"}}})` (and `opt` given to `Run`) leaves one message in the transaction of each write and delivers it to `h` from
 the running app, again after a back-off if `h` fails, at least once. The `Event` holds ids, the `Op`, the action (`Action`) and the
 version, not the record: `h` reads it through the app's own `api`.
 
-Give `WithHandler` several times and each handler gets each event; the message is done when all return nil, and when one fails
+Give `WithPlugin` several times and each handler gets each event; the message is done when all return nil, and when one fails
 **all** get it again. So a handler must do each **step** (one external effect) once per event: key it
 `Event.ID:<Name>:<step>`, send that key to the provider, and keep the key and the answer in your own table. Not `Event.ID`
 alone: a second step with the same key looks like a replay of the first. See [outbox.md](outbox.md) "One key for each step".
@@ -91,7 +91,7 @@ scope and the actions of the record they touch, as the same actor, and one refus
 | a public page with no login | `WithAnonymous()` and an allow row with `"anonymous": true` | [auth.md](auth.md) |
 | a token limited to one step | `Principal.CheckScopes`, scope `orders:pay` | [policy.md](policy.md) |
 | a retry of a lost request that never repeats | `Idempotency-Key` | [hypermedia.md](hypermedia.md) |
-| to charge a card, send mail, call a provider | `WithHandler` and a key per step | [outbox.md](outbox.md) |
-| two modules to react to one write | `WithHandler` twice | [outbox.md](outbox.md) |
+| to charge a card, send mail, call a provider | `WithPlugin` and a key per step | [outbox.md](outbox.md) |
+| two modules to react to one write | `WithPlugin` twice | [outbox.md](outbox.md) |
 | a second record written in the same commit | `z0.WriterFrom(ctx)` in a Hook | [schema.md](schema.md) |
 | to write back the answer of the provider | `api` with the actor and the step's key | [outbox.md](outbox.md) |

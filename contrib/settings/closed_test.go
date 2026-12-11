@@ -20,8 +20,8 @@ import (
 // who may read, propose, confirm or reveal is only ever the rows of a policy.
 func TestWithNoPolicyTheSettingsAreClosed(t *testing.T) {
 	db := newPG(t)
-	app, err := z0.New([]z0.Interface{settings.Setting{}},
-		append(settings.Options(), db.opt, z0.WithSettings(maxPage), z0.WithAuth(aud, verifyAll, "https://idp.test"))...)
+	app, err := z0.New([]z0.Interface{},
+		append([]z0.Option{settings.Plugin()}, db.opt, withSettings(maxPage), z0.WithAuth(aud, verifyAll, "https://idp.test"))...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestWithNoRulesNothingChangesAnOverrideOrItsProposal(t *testing.T) {
 		t.Fatal(err)
 	}
 	etag := `"` + strconv.Itoa(version) + `.z0"`
-	closed := newHIWith(t, db, settings.Setting{}, settings.Options(), z0.WithRequestIDHeader())
+	closed := newHIWith(t, db, settings.Setting{}, []z0.Option{settings.Plugin()}, z0.WithRequestIDHeader())
 	roads := map[string][3]string{
 		"confirm":    {"PATCH", "/settings/" + id, `{"proposal":"none","proposed_value":"60"}`},
 		"reject":     {"PATCH", "/settings/" + id, `{"proposal":"rejected"}`},
@@ -111,7 +111,7 @@ func TestWithNoRulesAPendingResetStaysUnconfirmed(t *testing.T) {
 		t.Fatal(err)
 	}
 	etag := `"` + strconv.Itoa(version) + `.z0"`
-	closed := newHIWith(t, db, settings.Setting{}, settings.Options(), z0.WithRequestIDHeader())
+	closed := newHIWith(t, db, settings.Setting{}, []z0.Option{settings.Plugin()}, z0.WithRequestIDHeader())
 	confirm := `{"proposal":"none"}`
 	for name, r := range map[string][3]string{
 		"confirm":    {"PATCH", "/settings/" + id, confirm},

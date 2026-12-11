@@ -110,13 +110,12 @@ func New(schemas []z0.Interface, opts ...Option) (*UI, error) {
 	return u, nil
 }
 
-// Options is what the application gives z0.Run next to its schemas: the pages at the prefix, served as the people of the session
-// ([z0.WithPages]) and the files of the bundle at exact public paths ([z0.WithPublic]).
-func (u *UI) Options() []z0.Option {
-	return []z0.Option{
-		z0.WithPages(u.prefix, u.pages, u.session),
-		z0.WithPublic(u.bundle, u.bundle.served()...),
-	}
+// Plugin is what the application gives z0.Run next to its schemas, z0.Run(schema.All, u.Plugin()): the pages at the prefix, served as the
+// people of the session (Plugin.Pages) and the files of the bundle at exact public paths (Plugin.Public). It keeps no handle: the UI writes
+// nothing as itself.
+func (u *UI) Plugin() z0.Option {
+	_, o := z0.WithPlugin(z0.Plugin{Name: "ui", Pages: u.pages, PagesPrefix: u.prefix, Session: u.session, Public: u.bundle, PublicPaths: u.bundle.served()})
+	return o
 }
 
 // setLanguages sets the languages the page may be in, the first being the default; the language of a request is the best match of its

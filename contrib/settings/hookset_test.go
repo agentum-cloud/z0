@@ -20,7 +20,7 @@ const noBobPatch = `[{"name":"no-bob-patch","resource":"setting","table":{"hit":
 // proposal changes only the proposal and them, so it is judged by the reject rows alone: bob, denied a plain patch, may reject it. A reject
 // of a SET proposal also moves proposed_value, an edit, so the patch rows are asked too and bob is refused.
 func TestARejectOfAResetProposalIsJudgedByTheRejectRowsAlone(t *testing.T) {
-	h := newHIWith(t, newPG(t), settings.Setting{}, append(settings.Options(), z0.WithSeed([]byte(noBobPatch))))
+	h := newHIWith(t, newPG(t), settings.Setting{}, append([]z0.Option{settings.Plugin()}, z0.WithSeed([]byte(noBobPatch))))
 	id := str(h.must(201, "ann", "POST", "/settings", `{"key":"shop.api.rate","proposal":"set","proposed_value":"50"}`), "id")
 	h.must(200, "ann", "PATCH", "/settings/"+id, `{"proposal":"none","proposed_value":"50"}`) // in force
 	h.must(200, "ann", "PATCH", "/settings/"+id, `{"proposal":"reset"}`)
@@ -40,8 +40,8 @@ const ownConfirmDenied = `[{"name":"own-confirm","resource":"setting","table":{"
 // Do stamps no created_by), so the separation row refuses ann's own confirm and admits bob's.
 func TestAHandlerProposalForAPersonNamesThemAsProposer(t *testing.T) {
 	db := newPG(t)
-	hd, opt := z0.WithHandler(z0.Handler{Name: "proposer"})
-	app, err := z0.New([]z0.Interface{settings.Setting{}}, append(settings.Options(), db.opt, opt, z0.WithSeed([]byte(ownConfirmDenied)), z0.WithSettings(rate),
+	hd, opt := z0.WithPlugin(z0.Plugin{Name: "proposer"})
+	app, err := z0.New([]z0.Interface{}, append([]z0.Option{settings.Plugin()}, db.opt, opt, z0.WithSeed([]byte(ownConfirmDenied)), withSettings(rate),
 		z0.WithAuth(aud, verifyHI, "https://idp.test"))...)
 	if err != nil {
 		t.Fatal(err)

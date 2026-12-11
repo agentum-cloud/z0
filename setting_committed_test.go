@@ -72,7 +72,7 @@ func TestCommittedOfASourceThatIsNoResource(t *testing.T) {
 // through the Hook's reader, in the transaction of the write; outside one, in a read of its own.
 func TestCommittedOfTheSettingsResource(t *testing.T) {
 	pollEvery(t, time.Hour)
-	a, ts := postgresApp(t, []Interface{Ovr{}, Peek{}}, WithSettings(sMax), WithSettingsResource("ovrs"))
+	a, ts := postgresApp(t, []Interface{Ovr{}, Peek{}}, plugSettings(sMax), plugSettingsResource("ovrs"))
 	if c, b := send(t, "POST", ts.URL+"/ovrs", `{"key":"t.api.max_page","value":"9"}`, ""); c != 201 {
 		t.Fatalf("set: %d %s", c, b)
 	}

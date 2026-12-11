@@ -76,7 +76,7 @@ func (d *deployRig) start(t *testing.T, owners string) (*tokRig, error) {
 
 // launch starts an app on the database of d with the Z0_OWNER now set; safe to call from several goroutines.
 func (d *deployRig) launch(t *testing.T) (*tokRig, error) {
-	app, err := z0.New(append(d.m.Resources(), Note{}), append(append(d.m.Options(), z0.WithPool(d.pool), z0.WithAuth(resource, withOwner(d.m.Verify), d.m.Issuer())), d.options()...)...)
+	app, err := z0.New(append(d.m.Resources(), Note{}), append(append([]z0.Option{d.m.Plugin()}, z0.WithPool(d.pool), z0.WithAuth(resource, withOwner(d.m.Verify), d.m.Issuer())), d.options()...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -152,7 +152,7 @@ var notes = rowsTable("", noteRows...)
 // Roles test 1: an empty database and Z0_OWNER=ann's address: ann is made unverified with no password, through the engine (her create has its
 // event), the seven tables name her, one owner row holds her address, the seed's versions have their events; she cannot sign in yet.
 func TestADeployNamesTheOwnerAndStarts(t *testing.T) {
-	_, seen := z0.WithHandler(z0.Handler{Name: "seen", Resources: []string{"user", "decision_version"}, Func: func(context.Context, http.Handler, z0.Event) error { return nil }})
+	seen := withHandler(z0.Handler{Name: "seen", Resources: []string{"user", "decision_version"}, Func: func(context.Context, http.Handler, z0.Event) error { return nil }})
 	d := newDeploy(t, annMail, seen)
 	ann := liveID(t, d.pool, annMail)
 	if n := ownerText(t, d.pool, `SELECT count(*)::text FROM users u WHERE u.id::text = $1 AND u.email_verified_at IS NULL
@@ -417,7 +417,7 @@ func TestInitOwnerIsTheDeclaration(t *testing.T) {
 			t.Fatal(err)
 		}
 		os.Args = []string{"app", "init", "--owner", "Ann@Example.com"}
-		z0.Run(append(m.Resources(), Note{}), append(append(m.Options(), z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer())), ownSeed(noteTable)...)...)
+		z0.Run(append(m.Resources(), Note{}), append(append([]z0.Option{m.Plugin()}, z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer())), ownSeed(noteTable)...)...)
 	}
 	d := newDeploy(t, "")
 	child := exec.Command(os.Args[0], "-test.run=^TestInitOwnerIsTheDeclaration$")

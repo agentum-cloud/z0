@@ -5,6 +5,7 @@ package audit_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"testing"
@@ -16,6 +17,28 @@ import (
 )
 
 var ann = z0.Principal{Actor: "ann", Kind: z0.KindPerson}
+
+// A retention job acts as audit with Handle (18.28 L3): the delete of an audit row is the handler's, never a person's, whatever the rows say.
+func TestARetentionJobActsAsTheAuditHandler(t *testing.T) {
+	g := newRigWith(t, seedOf(table("note", allowAll), table("audit", allowAll)), nil)
+	ctx := g.app.Context(t.Context())
+	if err := z0.Do(ctx, z0.As(ann), func(tx z0.Tx) error { _, err := tx.Create("note", map[string]any{"title": "n"}); return err }); err != nil {
+		t.Fatal(err)
+	}
+	var id string // the row that write left
+	if err := g.pool.QueryRow(ctx, "SELECT id FROM audits LIMIT 1").Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	del := func(a z0.Authority) error {
+		return z0.Do(ctx, a, func(tx z0.Tx) error { _, err := tx.Delete("audit", id); return err })
+	}
+	if err := del(z0.As(ann)); !errors.Is(err, z0.ErrForbidden) {
+		t.Errorf("a person's delete of an audit row: %v, want ErrForbidden", err)
+	}
+	if err := del(z0.AsHandler(g.mod.Handle())); errors.Is(err, z0.ErrForbidden) {
+		t.Errorf("the handler's delete was refused: %v", err)
+	}
+}
 
 // pick is the row of the trail whose changes name title.
 func pick(t *testing.T, rs []row, title string) row {
@@ -57,7 +80,7 @@ func TestADoAHookAndADeliveryLeaveTheRowsTheDesignSays(t *testing.T) {
 	var hd z0.Handler
 	var opt z0.Option
 	done := make(chan struct{}, 4)
-	hd, opt = z0.WithHandler(z0.Handler{Name: "deliver", Resources: []string{"note"}, Func: func(ctx context.Context, _ http.Handler, e z0.Event) error {
+	hd, opt = z0.WithPlugin(z0.Plugin{Name: "deliver", Handler: z0.Handler{Resources: []string{"note"}, Func: func(ctx context.Context, _ http.Handler, e z0.Event) error {
 		wrote := false
 		err := z0.Do(ctx, z0.AsHandler(hd), func(tx z0.Tx) error {
 			rec, ok, err := tx.Get("note", e.RecordID)
@@ -72,7 +95,7 @@ func TestADoAHookAndADeliveryLeaveTheRowsTheDesignSays(t *testing.T) {
 			done <- struct{}{}
 		}
 		return err
-	}})
+	}}})
 	g := newRigWith(t, seedOf(table("note", allowAll), table("order", allowAll), table("audit", allowAll)), nil, opt)
 	ctx := g.app.Context(t.Context())
 

@@ -79,8 +79,12 @@ func newHIOn(t *testing.T, db pg, extra ...z0.Option) hi {
 // newHIWith is newHIOn over the settings type of the app and the options the module and its rules come with.
 func newHIWith(t *testing.T, db pg, schema z0.Interface, base []z0.Option, extra ...z0.Option) hi {
 	t.Helper()
-	app, err := z0.New([]z0.Interface{schema}, append(append(base, db.opt,
-		z0.WithSettings(rate, fixed, limit, marker), z0.WithAuth(aud, verifyHI, "https://idp.test"), z0.WithPublic(probeHI, "/probe")), extra...)...)
+	list := []z0.Interface{schema}
+	if _, plain := schema.(settings.Setting); plain { // the plugin brings it
+		list = nil
+	}
+	app, err := z0.New(list, append(append(base, db.opt,
+		withSettings(rate, fixed, limit, marker), z0.WithAuth(aud, verifyHI, "https://idp.test"), withPublic(probeHI, "/probe")), extra...)...)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -139,7 +139,9 @@ func InsufficientScope(scopes ...string) error {
 }
 
 // Scopes lists the scope names the schemas derive, in the order of the schemas: for each resource "<plural>:read", ":create",
-// ":update", ":delete", ":restore" and ":<name>" of every action it declares. They are the only names the scope check ([Principal].CheckScopes) checks, and a
+// ":update", ":delete", ":restore", ":<name>" of every action and read it declares, then the names its schema declares with a Scopes() method
+// that no operation names (never openid, profile, email or offline_access: they are an identity provider's own and the start refuses them).
+// They are the only names the scope check ([Principal].CheckScopes) checks, and a
 // module that mints tokens (a login, a key) takes its allowed scopes from this list instead of typing them twice. It errors as [New]
 // does for a schema that is refused (Experimental).
 func Scopes(schemas []Interface) ([]string, error) {

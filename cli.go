@@ -36,7 +36,7 @@ import (
 //
 // The commands are serve (the default; it answers until SIGINT or SIGTERM), ddl, mcp (MCP on stdin and stdout against
 // the same service, with the same environment), migrate diff NAME, migrate down NAME, migrate lint, migrate check, migrate hash and init --owner OWNER
-// (the first decision tables for OWNER, an id or what [WithOwnerLookup] turns into one, before anyone has a table in force).
+// (the first decision tables for OWNER, an id or what [WithPlugin] turns into one, before anyone has a table in force).
 //
 // The environment says where the records are kept: DATABASE_URL is a PostgreSQL whose tables the team made from the
 // output of ddl; without it (and without [WithPool]) the app does not start.
@@ -72,13 +72,13 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 	if code, done := parseFlags(flagSet(cmd, stderr), rest, 0, stdout, stderr); done {
 		return code
 	}
-	rs, err := resources(schemas)
+	c := newConfig(opts)
+	rs, err := c.resources(schemas)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return exitCode(err) // 1, and 2 when a declaration is a wrong setup (a scope name)
 	}
 	if cmd == "ddl" {
-		c := newConfig(opts)
 		if err := c.check(rs); err != nil {
 			_, _ = fmt.Fprintln(stderr, "z0:", err)
 			return exitCode(err)
@@ -92,12 +92,12 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 		return 0
 	}
 	if cmd == "mcp" {
-		return mcpCommand(ctx, rs, getenv, stdin, stdout, stderr, newConfig(opts))
+		return mcpCommand(ctx, rs, getenv, stdin, stdout, stderr, c)
 	}
 	if cmd != "serve" {
 		return usageError(stderr)
 	}
-	return serve(ctx, rs, getenv, stdout, stderr, newConfig(opts))
+	return serve(ctx, rs, getenv, stdout, stderr, c)
 }
 
 func flagSet(name string, stderr io.Writer) *flag.FlagSet {
@@ -344,7 +344,7 @@ func migrateCommand(ctx context.Context, args []string, getenv func(string) stri
 		_, _ = fmt.Fprintln(stdout, "atlas.sum: written")
 		return 0
 	}
-	rs, err := resources(schemas)
+	rs, err := c.resources(schemas)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
@@ -419,7 +419,7 @@ func migrateCommand(ctx context.Context, args []string, getenv func(string) stri
 const maxOwner = 255
 
 // initCommand runs `init --owner OWNER`: the declaration of the start (declare) with the one owner OWNER, then it exits. OWNER is an id as
-// given, or the key [WithOwnerLookup] makes of it (an email address), resolved as the start resolves it. A set declared before changes
+// given, or the key [WithPlugin] makes of it (an email address), resolved as the start resolves it. A set declared before changes
 // nothing and says so (exit 0). Nothing is written for a wrong setup (exit 2).
 func initCommand(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer, schemas []Interface, c config) int {
 	if len(args) > 0 && isHelp(args[0]) {
@@ -439,7 +439,7 @@ func initCommand(ctx context.Context, args []string, getenv func(string) string,
 		return code
 	}
 	who := strings.TrimSpace(*owner)
-	rs, err := resources(schemas)
+	rs, err := c.resources(schemas)
 	if err == nil {
 		err = c.check(rs)
 	}

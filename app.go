@@ -76,11 +76,12 @@ func (a *App) carry(ctx context.Context) context.Context {
 // longer is cancelled on the server. Every request must carry a Host that is an IP address, localhost or a name of Z0_ALLOWED_HOSTS (a
 // comma list; the public name of a deployment behind a proxy goes there), else it is refused with 403 invalid_host.
 func New(schemas []Interface, opts ...Option) (*App, error) {
-	rs, err := resources(schemas)
+	c := newConfig(opts)
+	rs, err := c.resources(schemas)
 	if err != nil {
 		return nil, err
 	}
-	return newApp(context.Background(), rs, os.Getenv, os.Stderr, newConfig(opts))
+	return newApp(context.Background(), rs, os.Getenv, os.Stderr, c)
 }
 
 // publicMark is in the context of a request to a WithPublic path while it runs through the middleware functions. Its value is the
@@ -343,7 +344,7 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	a.h.ServeHTTP(w, r.WithContext(ctx))
 }
 
-// Close stops what New started, the purge of old Idempotency-Keys and the delivery of a [WithHandler] handler, and closes the
+// Close stops what New started, the purge of old Idempotency-Keys and the delivery of a [WithPlugin] handler, and closes the
 // connection pool New opened; a pool given by [WithPool] stays open. It waits for the purge to stop, for the file sweep and for the
 // handler in flight (the sweep and the handler up to 30 seconds each: after it a handler's message stays claimed until its lease ends,
 // and a sweep whose [Storage] ignores its context is left behind), and may be called twice.
@@ -393,7 +394,7 @@ func WithActor(ctx context.Context, id string) context.Context {
 
 type authorityKey struct{}
 
-// WithAuthority returns a context for the request a handler of [WithHandler] sends through its api: the request runs as auth, exactly as a
+// WithAuthority returns a context for the request a handler of [WithPlugin] sends through its api: the request runs as auth, exactly as a
 // write of a [Do] under auth is judged, stamped and evented (Experimental): [AsHandler] for the handler's own write, [AsHandlerFor] for the
 // handler acting for a person, [As] for a principal's own act with no mark. With none, the request is the handler's own, [AsHandler] of
 // it. Only the api of a handler reads it: the public ServeHTTP of the App ignores it, so no request from the network, and no embedding app

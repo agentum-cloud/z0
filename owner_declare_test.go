@@ -175,7 +175,7 @@ func TestASeedEmitsItsOutboxEvent(t *testing.T) {
 	t.Parallel()
 	u := initDB(t)
 	got := make(chan Event, 32)
-	_, opt := WithHandler(Handler{Name: "seen", Resources: []string{"decision_version"}, Func: func(_ context.Context, _ http.Handler, e Event) error {
+	_, opt := plugHandler(Handler{Name: "seen", Resources: []string{"decision_version"}, Func: func(_ context.Context, _ http.Handler, e Event) error {
 		got <- e
 		return nil
 	}})
@@ -608,7 +608,7 @@ func TestARefusedStartAfterTheDeclarationKeepsIt(t *testing.T) {
 	t.Parallel()
 	u := initDB(t)
 	mustStart(t, u, "ann").Close()
-	refuse := WithStart(func(context.Context) error { return errors.New("the start is refused") })
+	refuse := plugStart(func(context.Context) error { return errors.New("the start is refused") })
 	if _, _, err := ownerStart(t, u, "bob", append(allowAllSeed(initSchemas), refuse)...); err == nil {
 		t.Fatal("the start went on")
 	}

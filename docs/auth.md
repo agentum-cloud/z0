@@ -83,7 +83,7 @@ No request is z0 itself: there is no `system` kind, and a row that names one (`$
 
 **Who sets it.** The issuer of the token, never the caller. The identity module makes a login a person and gives a key the kind its minter chose (`agent` or `service`, never `person`; [identity.md](identity.md)). `contrib/identity/oidc` reads it from a claim the app names, `WithKindClaim`: the claim's value must be exactly `person`, `agent` or `service`, anything else (`system` too) is unknown, by `z0.ParseKind`, the one reading of a kind from text that the identity module uses for a stored key as well; an app whose provider says it in other words maps it with `WithClaims` first. A verifier of your own sets `Principal.Kind`.
 
-**z0 only lowers a kind, never raises one.** A value other than `person`, `agent` or `service` (`system` too) is unknown: z0 reads it as `""` wherever a principal enters, so a Verifier that returns `"Person"` or `"admin"` gets an unknown kind. The actor of `z0 mcp` over stdio (`Z0_TOKEN`) is at most an agent, even when the token is a person's: a person who approves uses HTTP with a token. The request that a handler of `WithHandler` sends through its `api` runs as the authority of `WithAuthority(ctx, a)` with no narrowing: `z0.As(p)` is `p` with its own kind (a flow run is a service principal already: a flow that acts later is not the person who started it); with none it is the handler's own write, with no actor and the kind unknown. `WithAuthority` is read only by the handler's `api`; the public `ServeHTTP` ignores it.
+**z0 only lowers a kind, never raises one.** A value other than `person`, `agent` or `service` (`system` too) is unknown: z0 reads it as `""` wherever a principal enters, so a Verifier that returns `"Person"` or `"admin"` gets an unknown kind. The actor of `z0 mcp` over stdio (`Z0_TOKEN`) is at most an agent, even when the token is a person's: a person who approves uses HTTP with a token. The request that a handler of `WithPlugin` sends through its `api` runs as the authority of `WithAuthority(ctx, a)` with no narrowing: `z0.As(p)` is `p` with its own kind (a flow run is a service principal already: a flow that acts later is not the person who started it); with none it is the handler's own write, with no actor and the kind unknown. `WithAuthority` is read only by the handler's `api`; the public `ServeHTTP` ignores it.
 
 **What the kind is not.** z0 knows the kind the token declares. It cannot know whether a person, or an AI that holds that person's token, pressed the button: an AI client (claude.ai, ChatGPT) that calls `/mcp` with the user's own token is the user's kind, a person. So the kind alone does not stop an AI from acting for its user. The guard for that is the high-impact mark (`HighImpact()`, `high_impact: true` on a control and the MCP instructions that tell an agent to ask the person first, [schema.md](schema.md) "The catalogue") and the confirmation of the AI host, which asks the user before it calls a tool. What the kind does is the opposite and certain case: a key that a person made for an agent or a service is never a person, so a row can keep an agent or a service from a step that only a person's own login should take.
 
@@ -97,16 +97,16 @@ A row that needs a person says so itself:
 
 ## Routes a script of another origin may call
 
-`z0.WithCrossOrigin("/token")` takes exact paths, by the rules of `WithPublic`, and leaves a browser request of another origin to what serves them: the `Host` check stays, a cross-origin write is not refused with 403 `invalid_origin`, and with `WithAuth` a preflight (`OPTIONS` with `Access-Control-Request-Method`) reaches the `WithMiddleware` functions with no token. z0 sends no CORS header itself. A path listed here must never take a cookie, or anything else a browser sends by itself, as the proof of who asks.
+`Plugin.CrossOrigin: "/token"` takes exact paths, by the rules of `Plugin.Public`, and leaves a browser request of another origin to what serves them: the `Host` check stays, a cross-origin write is not refused with 403 `invalid_origin`, and with `WithAuth` a preflight (`OPTIONS` with `Access-Control-Request-Method`) reaches the `WithMiddleware` functions with no token. z0 sends no CORS header itself. A path listed here must never take a cookie, or anything else a browser sends by itself, as the proof of who asks.
 
 ## Pages: a session cookie under one prefix
 
-`z0.WithPages("/app", pages, z0.Session{Cookie: "__Host-sid", Verify: verify, Login: "/login"})` (Experimental) serves the pages of a user
+`Plugin{Pages: pages, PagesPrefix: "/app", Session: z0.Session{Cookie: "__Host-sid", Verify: verify, Login: "/login"}}` (Experimental) serves the pages of a user
 interface at `/app` as the people of `WithAuth`. It adds one way to carry an identity, and only under the prefix: a request with no
 `Authorization` header is read by its session cookie, which `Verify` turns into a `Principal` through the admission of a bearer (the
 audience, the kind lowered to a person at most). `Verify` must accept only a token made for a browser session, never an access token or an
-API key. The API, `/mcp` and every path outside the prefix take a bearer token only and never read the cookie; the handler there sees none. The one exception is a `WithPublic` path, which
-no credential reaches and which gets the request as the browser sent it: a login and a logout need the cookie. A `WithCrossOrigin` preflight
+API key. The API, `/mcp` and every path outside the prefix take a bearer token only and never read the cookie; the handler there sees none. The one exception is a `Plugin.Public` path, which
+no credential reaches and which gets the request as the browser sent it: a login and a logout need the cookie. A `Plugin.CrossOrigin` preflight
 reaches the `WithMiddleware` functions without the session cookie too.
 
 - The cookie is read only for a request from the same origin (`Sec-Fetch-Site` is `same-origin` or `none`) or a top-level navigating `GET` or
@@ -124,19 +124,19 @@ reaches the `WithMiddleware` functions without the session cookie too.
   handler. It refuses `/mcp`, and every call that is not a read when the page was reached by `GET` or `HEAD`, so a link from another site
   never makes a page write. The page runs inside the `WithMiddleware` chain, and every answer under the prefix is `Cache-Control: no-store` with
   `Vary: Cookie, Authorization`.
-- `New` and `Run` refuse (exit 2) a prefix that is equal to, under or over a resource, a name of z0 or a `WithPublic` or `WithCrossOrigin`
-  path, a cookie that does not start with `__Host-`, and a `Login` that is not a `WithPublic` path.
+- `New` and `Run` refuse (exit 2) a prefix that is equal to, under or over a resource, a name of z0 or a `Plugin.Public` or `Plugin.CrossOrigin`
+  path, a cookie that does not start with `__Host-`, and a `Login` that is not a `Plugin.Public` path.
 
 ## Public routes of a module
 
-`z0.WithPublic(h, "/auth/login", "/auth/token")` serves `h` at those exact paths with no token: a module's login and token endpoints are
+`z0.Plugin{Public: h, PublicPaths: []string{"/auth/login", "/auth/token"}}` serves `h` at those exact paths with no token: a module's login and token endpoints are
 called before the client has one. The paths are exact (`/auth/token/`, `//auth/token`, a prefix and another case are paths like any other,
 so 401 with `WithAuth`, 404 without). The request runs inside the Host and Origin check (a foreign Host is 403, so is a cross-site browser
 write) and the 30 second deadline, outside `WithAuth` and inside every `WithMiddleware` (the first given is the outermost, as for the
 other paths): a rate limiter, an access log or a request id covers the login too. A middleware sees the request with no `Authorization`
 header and no actor from z0, so one that needs a `Principal` must let a public path through (below); one that adds an `Authorization`
 header or sets an actor with `WithActor` is not heard, z0 removes both before `h`, which gets no actor or principal either, as `/healthz`
-does, and checks what it needs itself. The one exception: `z0.WithPublicAuthorization("/auth/token")` gives `h` at those public paths, and
+does, and checks what it needs itself. The one exception: `Plugin.PublicAuthorization: "/auth/token"` gives `h` at those public paths, and
 only `h`, the `Authorization` header as the client sent it, for a route that checks credentials of its own (an OAuth token endpoint with
 `client_secret_basic`). z0 makes no principal and no actor from it, and the API still takes `Bearer` only. A browser can send Basic
 credentials by itself, so `h` never takes them as the proof of which person asks. A path that is not public is refused. A middleware that answers early (a 429, a 503) is honoured: `h` is not reached. The same
@@ -150,9 +150,9 @@ A middleware that requires a principal lets the public paths through, as it lets
 if _, ok := z0.PrincipalFrom(r.Context()); !ok && !slices.Contains([]string{"/healthz", "/_explorer", "/auth/login", "/auth/token"}, r.URL.Path) { /* refuse */ }
 ```
 
-`z0.WithDocs(fragment)` puts those routes in `/openapi.json`, so a client generated from the document and an AI agent see them. The fragment is
+`Plugin{Docs: fragment}` puts those routes in `/openapi.json`, so a client generated from the document and an AI agent see them. The fragment is
 OpenAPI 3.1 JSON, `{"paths": {...}, "components": {"schemas": {...}}, "tags": [...]}`, every member optional, and z0 merges it into the document;
-without one the document does not change. Every path must be one given to `WithPublic` (a module describes its public routes, never a resource or
+without one the document does not change. Every path must be one given to `Plugin.Public` (a module describes its public routes, never a resource or
 a protected route). An operation says `security: []`, so it does not inherit the bearer requirement of the document: z0 adds it when absent and refuses
 any other requirement. A `$ref` may point only at `#/components/schemas/<name>`, of the fragment or of a schema z0 generates (such as `problem`).
 `New`, `Run` and the mcp command (exit 2) refuse bad JSON, another member, a path that is not public, a path or schema name of z0's or given

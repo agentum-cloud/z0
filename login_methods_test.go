@@ -16,8 +16,8 @@ import (
 func TestWithLoginMethods(t *testing.T) {
 	t.Parallel()
 	var c config
-	WithLoginMethods("pwd", "otp")(&c)
-	WithLoginMethods("mfa")(&c)
+	plugLoginMethods("pwd", "otp")(&c)
+	plugLoginMethods("mfa")(&c)
 	if c.decisionsErr != nil {
 		t.Fatal(c.decisionsErr)
 	}
@@ -27,7 +27,7 @@ func TestWithLoginMethods(t *testing.T) {
 	}
 	for name, bad := range map[string]string{"empty": "", "two words": "mfa otp", "a tab": "mfa\t", "long": strings.Repeat("a", 256)} {
 		var c config
-		WithLoginMethods(bad)(&c)
+		plugLoginMethods(bad)(&c)
 		if err := c.check(nil); err == nil || !strings.Contains(err.Error(), "WithLoginMethods") {
 			t.Errorf("%s: %v", name, err)
 		}

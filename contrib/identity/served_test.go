@@ -35,7 +35,7 @@ func operatorReady(pool *pgxpool.Pool) {
 // operatorOnly puts the operator's rows of the clients and the module's row of the user in force over a bare pool that no app of a test serves.
 func operatorOnly(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
-	_, self := z0.WithHandler(z0.Handler{Name: moduleName}) // the seed's rows name the handler, and a row naming none registered is refused
+	_, self := z0.WithPlugin(z0.Plugin{Name: moduleName}) // the seed's rows name the handler, and a row naming none registered is refused
 	app, err := z0.New([]z0.Interface{User{}, OAuthClient{}, OAuthGrant{}}, z0.WithPool(pool), self,
 		z0.WithSeed([]byte(`[`+userEntry(moduleWritesUser)+`,`+clientEntry(operatorWritesClients)+`]`)))
 	if err != nil {
@@ -74,7 +74,7 @@ func servedWith(m *Module, opts ...z0.Option) http.Handler {
 		opts = []z0.Option{z0.WithSeed([]byte(`[` + keyEntry(moduleKeyRow) + `]`))}
 	}
 	verify := func(context.Context, string) (z0.Principal, error) { return z0.Principal{}, z0.ErrInvalidToken }
-	app, err := z0.New(m.Resources(), append(m.Options(), append(opts, z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"))...)...)
+	app, err := z0.New(m.Resources(), append([]z0.Option{m.Plugin()}, append(opts, z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"))...)...)
 	if err != nil {
 		panic(err)
 	}

@@ -17,8 +17,8 @@ import (
 func FuzzPublicFault(f *testing.F) {
 	rs := []model.Resource{{Plural: "orders"}}
 	f.Fuzz(func(t *testing.T, p string) {
-		err := newConfig([]Option{WithPublic(http.NotFoundHandler(), p)}).publicFault(rs)
-		if again := newConfig([]Option{WithPublic(http.NotFoundHandler(), p)}).publicFault(rs); (err == nil) != (again == nil) {
+		err := newConfig([]Option{plugPublic(http.NotFoundHandler(), p)}).publicFault(rs)
+		if again := newConfig([]Option{plugPublic(http.NotFoundHandler(), p)}).publicFault(rs); (err == nil) != (again == nil) {
 			t.Fatalf("%q: not deterministic", p)
 		}
 		if err != nil {

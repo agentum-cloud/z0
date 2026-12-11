@@ -6,7 +6,7 @@
 //
 //	s, err := s3storage.New(ctx, s3storage.Config{Bucket: "files"})
 //	...
-//	z0.Run(schema.All, z0.WithStorage(s))
+//	z0.Run(schema.All, s.Plugin())
 //
 // The key of an object is the file id (the UUID that z0 gives) and nothing else; the name and the content type of the file stay in
 // z0_files. Credentials are never configured here: they come from the AWS SDK's default chain (AWS_ACCESS_KEY_ID and
@@ -29,7 +29,15 @@ import (
 	"gocloud.dev/blob"
 	_ "gocloud.dev/blob/s3blob" // registers the s3:// scheme
 	"gocloud.dev/gcerrors"
+
+	"github.com/agentum-cloud/z0"
 )
+
+// Plugin is what the app gives z0.Run: the bucket holds the bytes of the files. It keeps no handle: the adapter writes nothing as itself.
+func (s *Storage) Plugin() z0.Option {
+	_, o := z0.WithPlugin(z0.Plugin{Name: "s3", Storage: s})
+	return o
+}
 
 // Config says where the files go.
 type Config struct {

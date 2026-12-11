@@ -58,9 +58,11 @@ func (Setting) Actions() []z0.Action {
 	}
 }
 
-// Options is what an app gives z0.Run next to the schema: core reads the resource "settings" as the store of the overrides.
-func Options() []z0.Option {
-	return []z0.Option{z0.WithSettingsResource("settings")}
+// Plugin is what an app gives z0.Run, z0.Run(schema.All, settings.Plugin()): the resource [Setting], which core reads as the store of the
+// overrides. It keeps no handle: the module writes nothing as itself. A [SettingApproval] stays the app's to declare.
+func Plugin() z0.Option {
+	_, o := z0.WithPlugin(z0.Plugin{Name: "settings", Schemas: []z0.Interface{Setting{}}, SettingsResource: "settings"})
+	return o
 }
 
 func str(m map[string]any, k string) string { s, _ := m[k].(string); return s }

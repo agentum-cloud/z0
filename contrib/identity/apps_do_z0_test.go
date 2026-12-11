@@ -21,9 +21,15 @@ type grantEvents struct {
 	reqs []z0.Request
 }
 
-// withHandler is the Option of z0.WithHandler, for a test that has no use for the Handler it returns.
+// withHandler is the Option of z0.WithPlugin of a plugin that is h alone, for a test that has no use for the Handler it returns.
 func withHandler(h z0.Handler) z0.Option {
-	_, o := z0.WithHandler(h)
+	_, o := z0.WithPlugin(z0.Plugin{Name: h.Name, Handler: h})
+	return o
+}
+
+// withSettingsResource is the Option of a plugin that names the resource that holds the settings' overrides.
+func withSettingsResource(name string) z0.Option {
+	_, o := z0.WithPlugin(z0.Plugin{Name: "rows", SettingsResource: name})
 	return o
 }
 

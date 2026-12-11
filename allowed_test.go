@@ -642,9 +642,9 @@ func TestTheContextOfAQuestionReachesNoMiddleware(t *testing.T) {
 	})
 	ceo := Principal{Actor: "ceo", Kind: KindPerson, Scopes: []string{"identity:keys"}, Claims: map[string]any{"token_id": "forged"}}
 	for name, opts := range map[string][]Option{
-		"no auth":            {WithMiddleware(probe), WithPublic(public, "/pub")},
-		"auth and anonymous": {WithAuth(authRes, verdictVerifier, "https://idp.example.com"), WithAnonymous(), WithMiddleware(probe), WithPublic(public, "/pub")},
-		"auth, no anonymous": {WithAuth(authRes, verdictVerifier, "https://idp.example.com"), WithMiddleware(probe), WithPublic(public, "/pub")},
+		"no auth":            {WithMiddleware(probe), plugPublic(public, "/pub")},
+		"auth and anonymous": {WithAuth(authRes, verdictVerifier, "https://idp.example.com"), WithAnonymous(), WithMiddleware(probe), plugPublic(public, "/pub")},
+		"auth, no anonymous": {WithAuth(authRes, verdictVerifier, "https://idp.example.com"), WithMiddleware(probe), plugPublic(public, "/pub")},
 	} {
 		t.Run(name, func(t *testing.T) {
 			// the tables of Verdict and Portal; Article has none, so it is closed
@@ -717,7 +717,7 @@ func TestAPublicPathSeesNoPrincipalOfTheContext(t *testing.T) {
 	}
 	public := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { seen <- "public:" + name(r.Context()) })
 	for _, withAuth := range []bool{false, true} {
-		opts := []Option{WithMiddleware(probe), WithPublic(public, "/pub")}
+		opts := []Option{WithMiddleware(probe), plugPublic(public, "/pub")}
 		paths := []string{"/pub"}
 		if withAuth {
 			opts = append(opts, WithAuth(authRes, verdictVerifier, "https://idp.example.com"))

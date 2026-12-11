@@ -60,7 +60,7 @@ func askedOf(body string) (Request, bool) {
 // A1 (L6 one_authority_two_transports): As, AsHandler and AsHandlerFor, each on the Do and on the api write-back, allowed (mod_rowed) and
 // refused (mod_bare): the same verdict, the same stamp and outbox row, and the same request asked of the rule.
 func TestOneAuthorityIsOneRequestOnBothTransports(t *testing.T) {
-	h, opt := WithHandler(Handler{Name: "app_mod", Func: (&sink{}).handle})
+	h, opt := plugHandler(Handler{Name: "app_mod", Func: (&sink{}).handle})
 	a, pool := modApp(t, opt)
 	ctx := a.Context(t.Context())
 	pat := Principal{Actor: "pat", Kind: KindPerson, Via: "bot"}
@@ -112,7 +112,7 @@ func (AuthConfirm) Fields() []Field { return []Field{String("body").MaxLen(20).D
 // no narrowing, so a row on the kind alone admits all three; the confirm row (the direct row) refuses all three, with a login token kind in the
 // claims of the Principal too (F2: As and AsHandlerFor drop it). The request's own Principal passes it: TestOnlyAVerifierSaysALogin.
 func TestAPersonRowAdmitsAHandlerForAPersonAndTheConfirmRowWantsALogin(t *testing.T) {
-	h, opt := WithHandler(Handler{Name: "app_mod"})
+	h, opt := plugHandler(Handler{Name: "app_mod"})
 	schemas := []Interface{AuthOpen{}, AuthConfirm{}}
 	a, err := pgNew(t, schemas, append(seedTables(
 		table{AuthOpen{}, `[{"key":"p","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"allow"}}]`},
@@ -146,7 +146,7 @@ func TestAPersonRowAdmitsAHandlerForAPersonAndTheConfirmRowWantsALogin(t *testin
 func TestADeliveryWritesUnderItsEventsRequestID(t *testing.T) {
 	got := make(chan string, 1)
 	var h Handler
-	h, opt := WithHandler(Handler{Name: "app_mod", Resources: []string{"mod_note"}, Func: func(ctx context.Context, api http.Handler, e Event) error {
+	h, opt := plugHandler(Handler{Name: "app_mod", Resources: []string{"mod_note"}, Func: func(ctx context.Context, api http.Handler, e Event) error {
 		if e.Op != OpCreate {
 			return nil
 		}
@@ -198,7 +198,7 @@ func TestADeliveryWritesUnderItsEventsRequestID(t *testing.T) {
 // A7 (D108): a Principal with no actor and a token (a kind, a login claim) is refused everywhere: the Do of As and of AsHandlerFor, the api
 // under either, and Allowed.
 func TestAnActorlessPrincipalWithATokenCannotAct(t *testing.T) {
-	h, opt := WithHandler(Handler{Name: "app_mod", Func: (&sink{}).handle})
+	h, opt := plugHandler(Handler{Name: "app_mod", Func: (&sink{}).handle})
 	a, _ := modApp(t, opt)
 	ctx := a.Context(t.Context())
 	p := Principal{Kind: KindPerson, Claims: map[string]any{"token_kind": "session"}} // mod_rowed's person row would admit it
@@ -219,7 +219,7 @@ func TestAnActorlessPrincipalWithATokenCannotAct(t *testing.T) {
 // $request.handler does not answer it (mod_gated) and the question is still asked, not refused (mod_rowed's person row). A8 (D209): z0's own
 // question, allowedAs, the one MayCreate's create question takes, keeps the mark: the row on $request.handler answers yes.
 func TestAllowedDropsACallersMarkAndZ0sOwnQuestionKeepsIt(t *testing.T) {
-	_, opt := WithHandler(Handler{Name: "app_mod"})
+	_, opt := plugHandler(Handler{Name: "app_mod"})
 	a, _ := modApp(t, opt)
 	ctx := a.Context(t.Context())
 	gated := Request{Resource: "mod_gated", Op: OpCreate, New: map[string]any{"memo": "x"}, Handler: "app_mod"}
@@ -239,7 +239,7 @@ func TestAllowedDropsACallersMarkAndZ0sOwnQuestionKeepsIt(t *testing.T) {
 // Hook asks it), carries the Authority of the write it predicts, so the question and the write agree under each authority. The table of
 // decision_version has a row for $request.handler = app_mod; an AsHandler write has no actor id, and its question must not become a visitor's.
 func TestMayCreateAndTheWriteAgreeUnderEachAuthority(t *testing.T) {
-	m, opt := WithHandler(Handler{Name: "app_mod"})
+	m, opt := plugHandler(Handler{Name: "app_mod"})
 	a, _ := modApp(t, opt, owned)
 	ctx := a.Context(t.Context())
 	owner := Principal{Actor: tableOwner, Kind: KindPerson}
@@ -290,7 +290,7 @@ func loginClaims() map[string]any {
 // the Principal the edge gave the last request.
 func loginApp(t *testing.T, edge bool) (a *App, h Handler, saved func() Principal) {
 	t.Helper()
-	h, opt := WithHandler(Handler{Name: "app_mod"})
+	h, opt := plugHandler(Handler{Name: "app_mod"})
 	var mu sync.Mutex
 	var last Principal
 	verify := func(_ context.Context, tok string) (Principal, error) {

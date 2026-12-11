@@ -7,13 +7,13 @@ A module of its own (`github.com/agentum-cloud/z0/contrib/ui`) so that z0 core g
 | `UITheme` | the resource `ui_theme`: a name, `tokens` (`light`, `dark`, `shared`) and `warnings`; Immutable. Its fields `Base` (the application's own tokens) and `Fonts` (the families the application hosts) are the application's, in code. |
 | `UIAppearance` | the resource `ui_appearance`: the pointer to the theme in force (one live record, the unique `slot`), an edge `theme`; `PATCH` rolls back, `DELETE` resets, the theme in use cannot be deleted. |
 | `NewTheme(base, fonts...)` | the `UITheme` an application lists in its schemas: it checks `base` by the grammar and the floor and each family name, and returns the error when the application is built. |
-| `Options()` | what the application gives `z0.New` next to the schemas: it names the scope `ui:theme` to the policy. |
+| `Plugin()` | what the application gives `z0.New` next to the schemas: it names the scope `ui:theme` to the policy. |
 | `Seed()` | the first permission tables of both resources, for `z0.WithSeed`. A person or an agent that holds `ui:theme` creates and deletes a theme and writes the pointer (the theme in force cannot be deleted). |
 | `Scope` | the string `ui:theme`. |
 | `New(schemas, opts...)` | the `*UI` of an application: it checks the session, the prefix and the schemas and reads the embedded bundle (no I/O). |
 | `WithSession(s)`, `WithPrefix(p)` | the session of a browser (required) and the prefix of the pages (default `/app`). |
 | `WithLogout(href)` | the path of the application that a GET opens to sign out (identity's `/end_session`); the shell draws it as a plain link. None by default; `New` refuses a value that is not an absolute clean path of the application. |
-| `(*UI).Options()` | what the application gives `z0.New`: `z0.WithPages` at the prefix, `z0.WithPublic` for the files of the bundle under `/app-assets/`, and `Options()`. |
+| `(*UI).Plugin()` | what the application gives `z0.New`: `Plugin.Pages` at the prefix, `Plugin.Public` for the files of the bundle under `/app-assets/`, and `Plugin()`. |
 
 The bundle is `dist/` (the build of `web/`, committed; `dist.hash` is the hash of its sources and `TestTheBundleIsTheBuildOfTheSources` fails when they moved on; `dist.sums` is the SHA-256 of each file, and `dist/THIRD-PARTY-NOTICES.txt`, written by the build from the lockfile, carries the licences of the code the bundle ships and is served at `/app-assets/THIRD-PARTY-NOTICES.txt`). The config of the page is `testdata/config.golden.json` on both sides. See [docs/ui.md](../../docs/ui.md), "The pages".
 

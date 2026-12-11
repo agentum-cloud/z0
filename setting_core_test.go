@@ -28,7 +28,7 @@ func scratchWithDDL(t *testing.T, schemas []Interface) string {
 // The timeout of a list is a setting of core, listed with the app's own, Live, bounded, and what the PostgreSQL store reads in every read.
 func TestTheListTimeoutIsALiveSettingOfCore(t *testing.T) {
 	t.Parallel()
-	_, ts := postgresApp(t, []Interface{Tuned{}}, WithSettings(sMax))
+	_, ts := postgresApp(t, []Interface{Tuned{}}, plugSettings(sMax))
 	_, b := send(t, "GET", ts.URL+"/openapi.json", "", "")
 	var doc struct {
 		S map[string]struct {
@@ -49,7 +49,7 @@ func TestTheListTimeoutIsALiveSettingOfCore(t *testing.T) {
 func TestThePostgreSQLStoreReadsTheListTimeoutOfTheRequest(t *testing.T) {
 	t.Parallel()
 	url := scratchWithDDL(t, []Interface{Tuned{}})
-	a, err := newEnv(envOf("DATABASE_URL", url), []Interface{Tuned{}}, WithSettings(sMax), withSource(map[string]string{"z0.store.list_timeout": "250"}))
+	a, err := newEnv(envOf("DATABASE_URL", url), []Interface{Tuned{}}, plugSettings(sMax), withSource(map[string]string{"z0.store.list_timeout": "250"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestAnAppWithNoSettingsReadsWithTheDefaultTimeout(t *testing.T) {
 // K of a path is a setting of core: not Live, high impact, bounded, and what PostgreSQL reads in every walk.
 func TestThePathDepthIsASettingOfCore(t *testing.T) {
 	t.Parallel()
-	_, ts := postgresApp(t, []Interface{Tuned{}}, WithSettings(sMax))
+	_, ts := postgresApp(t, []Interface{Tuned{}}, plugSettings(sMax))
 	_, b := send(t, "GET", ts.URL+"/openapi.json", "", "")
 	var doc struct {
 		S map[string]struct {
@@ -111,7 +111,7 @@ func TestThePathDepthIsASettingOfCore(t *testing.T) {
 
 func TestTheStoresReadThePathDepthOfTheRequest(t *testing.T) {
 	t.Parallel()
-	a, err := newEnv(pgEnv(t, []Interface{Tuned{}}), []Interface{Tuned{}}, append(allowAllSeed([]Interface{Tuned{}}), WithSettings(sMax), withSource(map[string]string{"z0.policy.path_depth": "3"}))...)
+	a, err := newEnv(pgEnv(t, []Interface{Tuned{}}), []Interface{Tuned{}}, append(allowAllSeed([]Interface{Tuned{}}), plugSettings(sMax), withSource(map[string]string{"z0.policy.path_depth": "3"}))...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +128,7 @@ func TestTheStoresReadThePathDepthOfTheRequest(t *testing.T) {
 // over the ceiling is ignored (the default is answered), so no source admits a snapshot that is larger.
 func TestEachMaxIsASettingOfCore(t *testing.T) {
 	t.Parallel()
-	_, ts := postgresApp(t, []Interface{Tuned{}}, WithSettings(sMax))
+	_, ts := postgresApp(t, []Interface{Tuned{}}, plugSettings(sMax))
 	_, b := send(t, "GET", ts.URL+"/openapi.json", "", "")
 	var doc struct {
 		S map[string]struct {
@@ -144,7 +144,7 @@ func TestEachMaxIsASettingOfCore(t *testing.T) {
 		t.Errorf("z0.flow.each_max: %v %+v", ok, d)
 	}
 	seed := func(v string) []Option {
-		return append(allowAllSeed([]Interface{Tuned{}}), WithSettings(sMax), withSource(map[string]string{"z0.flow.each_max": v}))
+		return append(allowAllSeed([]Interface{Tuned{}}), plugSettings(sMax), withSource(map[string]string{"z0.flow.each_max": v}))
 	}
 	a, err := newEnv(pgEnv(t, []Interface{Tuned{}}), []Interface{Tuned{}}, seed("3")...)
 	if err != nil {

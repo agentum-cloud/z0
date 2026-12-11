@@ -63,8 +63,8 @@ func attestWorld(t *testing.T, fn func(context.Context, http.Handler, Event) err
 	if fn != nil {
 		k.Resources = []string{"attest"}
 	}
-	keeper, o1 := WithHandler(k)
-	rival, o2 := WithHandler(Handler{Name: "rival"})
+	keeper, o1 := plugHandler(k)
+	rival, o2 := plugHandler(Handler{Name: "rival"})
 	return worldOf(t, postgresApp, []Interface{Attest{}, AttestNote{}}, o1, o2, owned, asAnnUnlessOwner), keeper, rival
 }
 
@@ -294,8 +294,8 @@ func TestWithHandlerRefusesABadConfirms(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			_, a := WithHandler(Handler{Name: "one", Only: c.a, Confirms: c.b})
-			_, b := WithHandler(Handler{Name: "two", Only: c.two})
+			_, a := plugHandler(Handler{Name: "one", Only: c.a, Confirms: c.b})
+			_, b := plugHandler(Handler{Name: "two", Only: c.two})
 			_, err := pgNew(t, []Interface{Attest{}}, a, b)
 			if (err == nil) != (c.want == "") || err != nil && !strings.Contains(err.Error(), c.want) {
 				t.Errorf("New: %v, want %q", err, c.want)

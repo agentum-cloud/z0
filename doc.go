@@ -41,7 +41,7 @@
 // A resource may also declare a Hook() [Hook]: it fills or refuses the record of a create, an update and a patch before the table sees it
 // (docs/schema.md).
 //
-// [WithHandler] hands every successful write of the resources you name (of every resource when you name none) to a function of yours as an
+// [WithPlugin] hands every successful write of the resources you name (of every resource when you name none) to a function of yours as an
 // [Event], written in the transaction of the write and delivered at least once, retried with a back-off, so the function must do its
 // effect once per [Event].ID. The function gets the app's API and writes back through it as an actor it picks with [WithActor], with the
 // Idempotency-Key [Event].ID; a policy decides what that actor may do (docs/outbox.md).

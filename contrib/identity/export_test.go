@@ -26,8 +26,19 @@ func (m *Module) Spy(f func(z0.Request, z0.Principal)) { m.spy.Store(&f) }
 // Self is the handle of the module's handler, for a test that acts as it (z0.AsHandlerFor).
 func (m *Module) Self() z0.Handler { return m.self }
 
-// OptionsWithoutSeed is Options with no first table of session: an app built on it has none in force, so it is closed.
+// OptionsWithoutSeed is Plugin with no first table of session: an app built on it has none in force, so it is closed.
 func (m *Module) OptionsWithoutSeed() []z0.Option { return m.optionsWithStart() }
+
+// optionsWithStart is the plugin with the start and no seed of session; options has neither (a test that runs an app with no table of
+// session, or with no first key). Each registers the handler again, so the handle the module keeps is the one this option registers.
+func (m *Module) optionsWithStart() []z0.Option { return m.variant(false, true) }
+func (m *Module) options() []z0.Option          { return m.variant(false, false) }
+
+func (m *Module) variant(seed, start bool) []z0.Option {
+	h, o := z0.WithPlugin(m.plugin(seed, start))
+	m.self = h
+	return []z0.Option{o}
+}
 
 // allowIssues is the double of the question of an issue to the table of session, for a module a unit test calls with no app: it says yes.
 func allowIssues(m *Module) {
@@ -73,7 +84,7 @@ const adminActor = "00000000-0000-4000-8000-0000000000ad"
 var ErrInvalidPassword = errors.New("identity: " + passwordRule)
 
 func asModule(ctx context.Context, pool *pgxpool.Pool, fn func(tx z0.Tx) error) error {
-	h, opt := z0.WithHandler(z0.Handler{Name: moduleName})
+	h, opt := z0.WithPlugin(z0.Plugin{Name: moduleName})
 	app, err := z0.New([]z0.Interface{User{}, OAuthClient{}, OAuthGrant{}}, z0.WithPool(pool), opt)
 	if err != nil {
 		return err

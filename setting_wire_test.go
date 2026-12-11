@@ -46,7 +46,7 @@ func TestARequestAndAHandlerReadTheSnapshotOfTheApp(t *testing.T) {
 		return nil
 	}))
 
-	_, ts := postgresApp(t, []Interface{Tuned{}}, WithSettings(sMax), withSource(map[string]string{"t.api.max_page": "7"}), h, quick)
+	_, ts := postgresApp(t, []Interface{Tuned{}}, plugSettings(sMax), withSource(map[string]string{"t.api.max_page": "7"}), h, quick)
 	c, b := send(t, "POST", ts.URL+"/tuneds", `{}`, "")
 	if c != 201 || !strings.Contains(b, `"tag":"7"`) {
 		t.Fatalf("a request does not read the stored value: %d %s", c, b)
@@ -75,7 +75,7 @@ func TestWithoutSettingsAnAppAnswersTheDefaults(t *testing.T) {
 
 func TestOpenAPIListsTheSettings(t *testing.T) {
 	t.Parallel()
-	_, ts := postgresApp(t, []Interface{Tuned{}}, WithSettings(sMax, sDur, sOn, sTag))
+	_, ts := postgresApp(t, []Interface{Tuned{}}, plugSettings(sMax, sDur, sOn, sTag))
 	_, b := send(t, "GET", ts.URL+"/openapi.json", "", "")
 	var doc struct {
 		S map[string]map[string]any `json:"x-z0-settings"`
@@ -97,7 +97,7 @@ func TestTheDocumentHoldsNoValueOfTheEnvironmentAndNoDefaultOfARedactedSetting(t
 	t.Parallel()
 	hosts := &Setting[string]{Key: "t.http.allowed_hosts", Default: "internal.example", OneOf: []string{"internal.example", "b"}, Redacted: true}
 	port := &Setting[int]{Key: "t.http.port", Default: 7431, Min: 7000, Max: 7999, Redacted: true}
-	_, ts := postgresApp(t, []Interface{Tuned{}}, WithSettings(hosts, port, sMax))
+	_, ts := postgresApp(t, []Interface{Tuned{}}, plugSettings(hosts, port, sMax))
 	_, b := send(t, "GET", ts.URL+"/openapi.json", "", "")
 	for _, w := range []string{"internal.example", "7431", "7000", "7999", "z0.http", "z0.db", "database_url", "read_only"} {
 		if strings.Contains(b, w) {
@@ -128,7 +128,7 @@ func TestTheStdioSurfaceReadsTheSnapshotOfTheApp(t *testing.T) {
 	pr, pw := io.Pipe()
 	done := make(chan int, 1)
 	go func() {
-		done <- run(t.Context(), []string{"mcp"}, pgEnv(t, []Interface{Tuned{}}), pr, &o, &e, []Interface{Tuned{}}, append(allowAllSeed([]Interface{Tuned{}}), WithSettings(sMax), withSource(map[string]string{"t.api.max_page": "7"}))...)
+		done <- run(t.Context(), []string{"mcp"}, pgEnv(t, []Interface{Tuned{}}), pr, &o, &e, []Interface{Tuned{}}, append(allowAllSeed([]Interface{Tuned{}}), plugSettings(sMax), withSource(map[string]string{"t.api.max_page": "7"}))...)
 	}()
 	go func() { _, _ = io.WriteString(pw, in) }()
 	for deadline := time.Now().Add(10 * time.Second); strings.Count(o.String(), "\n") < 2 && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
@@ -155,7 +155,7 @@ func (Bundle) Hook() Hook {
 
 func TestAnInnerWriteOfAWriterReadsTheSnapshotOfTheApp(t *testing.T) {
 	t.Parallel()
-	_, ts := postgresApp(t, []Interface{Bundle{}, Tuned{}}, WithSettings(sMax), withSource(map[string]string{"t.api.max_page": "7"}))
+	_, ts := postgresApp(t, []Interface{Bundle{}, Tuned{}}, plugSettings(sMax), withSource(map[string]string{"t.api.max_page": "7"}))
 	if c, b := send(t, "POST", ts.URL+"/bundles", `{}`, ""); c != 201 {
 		t.Fatalf("%d %s", c, b)
 	}
@@ -166,7 +166,7 @@ func TestAnInnerWriteOfAWriterReadsTheSnapshotOfTheApp(t *testing.T) {
 
 func TestABatchReadsTheSnapshotOfTheApp(t *testing.T) {
 	t.Parallel()
-	_, ts := postgresApp(t, []Interface{Tuned{}}, WithSettings(sMax), withSource(map[string]string{"t.api.max_page": "7"}))
+	_, ts := postgresApp(t, []Interface{Tuned{}}, plugSettings(sMax), withSource(map[string]string{"t.api.max_page": "7"}))
 	if c, b := send(t, "POST", ts.URL+"/batch", `{"operations":[{"resource":"tuneds","op":"create","body":{}}]}`, ""); c != 200 || !strings.Contains(b, `"tag":"7"`) {
 		t.Fatalf("%d %s", c, b)
 	}
@@ -181,10 +181,10 @@ func TestAMiddlewareAndAPublicHandlerReadTheSnapshotOfTheApp(t *testing.T) {
 			next.ServeHTTP(w, r)
 		})
 	})
-	pub := WithPublic(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	pub := plugPublic(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = fmt.Fprint(w, sMax.Get(r.Context()))
 	}), "/pub")
-	_, ts := postgresApp(t, []Interface{Tuned{}}, WithSettings(sMax), withSource(map[string]string{"t.api.max_page": "7"}), mw, pub)
+	_, ts := postgresApp(t, []Interface{Tuned{}}, plugSettings(sMax), withSource(map[string]string{"t.api.max_page": "7"}), mw, pub)
 	resp, err := http.Get(ts.URL + "/tuneds")
 	if err != nil {
 		t.Fatal(err)
@@ -201,7 +201,7 @@ func TestAMiddlewareAndAPublicHandlerReadTheSnapshotOfTheApp(t *testing.T) {
 // MCP over HTTP reaches the API with the snapshot of the app.
 func TestMCPOverHTTPReadsTheSnapshotOfTheApp(t *testing.T) {
 	t.Parallel()
-	_, ts := postgresApp(t, []Interface{Tuned{}}, WithSettings(sMax), withSource(map[string]string{"t.api.max_page": "7"}))
+	_, ts := postgresApp(t, []Interface{Tuned{}}, plugSettings(sMax), withSource(map[string]string{"t.api.max_page": "7"}))
 	text, isErr := tool(t, mcpSession(t, ts.URL+"/mcp"), "run", map[string]any{"href": "/tuneds", "control": "create", "input": map[string]any{}})
 	if isErr || !strings.Contains(text, `"tag":"7"`) {
 		t.Fatalf("%v %s", isErr, text)

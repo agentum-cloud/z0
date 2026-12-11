@@ -22,7 +22,7 @@ func TestALoginWithNoWithScopesReadsItsOwnUserAndMakesAKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(m.Close)
-	app, err := z0.New(m.Resources(), append(append(m.Options(), z0.WithPool(pool), z0.WithAuth(resource, withOwner(m.Verify), m.Issuer())), seedFor(m)...)...)
+	app, err := z0.New(m.Resources(), append(append([]z0.Option{m.Plugin()}, z0.WithPool(pool), z0.WithAuth(resource, withOwner(m.Verify), m.Issuer())), seedFor(m)...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
