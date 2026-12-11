@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -204,6 +205,9 @@ func (w nearWorld) problemOf(tok, path, body string) (int, map[string]any, strin
 
 const saleBody = `{"qty":0,"price":500,"note":"x"}`
 
+// priceValue is the price of saleBody as a JSON value (a number or a string), not as digits inside an id.
+var priceValue = regexp.MustCompile(`[:\[,]\s*"?500"?\s*[,}\]]`)
+
 // TestNearIsOnTheWire: R9 (the code and the row are what they were), R5 (a visitor is told nothing), R8 (the 403 of a batch and the
 // answer of /mcp carry it, at the top level of the problem).
 func TestNearIsOnTheWire(t *testing.T) {
@@ -218,7 +222,7 @@ func TestNearIsOnTheWire(t *testing.T) {
 		if near["row"] != "sell" || near["version_id"] == "" || !slices.Equal(near["failed"].([]any), want) {
 			t.Errorf("%s: near %v, want the row sell at %v", who, near, want)
 		}
-		if strings.Contains(body, "onhand") || strings.Contains(body, "500") { // no value is ever sent
+		if strings.Contains(body, "onhand") || priceValue.MatchString(body) { // no value is ever sent (a UUID of the body may hold the digits 500)
 			t.Errorf("%s: the answer holds a value or a field of the data: %s", who, body)
 		}
 	}
