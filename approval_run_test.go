@@ -14,7 +14,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -374,11 +373,11 @@ func TestExpiredRequest(t *testing.T) {
 	t.Parallel()
 	f := feApp(t, nil)
 	d, v := f.setup()
-	r := f.make(apBob, "/approval_requests", activateRequest(d, v, time.Now().Add(1500*time.Millisecond).UTC().Format(time.RFC3339Nano)))
+	r := f.make(apBob, "/approval_requests", activateRequest(d, v, inAnHour()))
 	if code, b := f.vote(apAlice, r); code != 201 {
 		t.Fatalf("vote: %d %s", code, b)
 	}
-	time.Sleep(1600 * time.Millisecond)
+	f.expire(r)
 	code, b := f.run(apBob, d, v, r)
 	mustHave(t, "a run after the end", code, b, 409, "approval_refused")
 	code, b = f.vote(apCarol, r)

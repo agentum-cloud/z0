@@ -14,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // The tokens of the approval tests: "actor.kind[.via]". The actors are n-ids, whose scopes z0 does not check.
@@ -125,6 +127,22 @@ func (f *apFix) setup() (d, v string) {
 }
 
 func inAnHour() string { return time.Now().Add(time.Hour).UTC().Format(time.RFC3339) }
+
+// expire ends the request r now: its expires_at is put an hour into the past in the store (a create refuses a past end, and a test never waits
+// for one).
+func (f *apFix) expire(r string) {
+	f.t.Helper()
+	if err := f.a.store.Do(f.t.Context(), func(tx model.Tx) error {
+		rec, _, err := tx.Get("approval_request", r)
+		if err != nil {
+			return err
+		}
+		rec["expires_at"] = model.TimeText(time.Now().Add(-time.Hour))
+		return tx.Update("approval_request", rec)
+	}); err != nil {
+		f.t.Fatal(err)
+	}
+}
 
 // activateRequest is the body of a request to activate v on d.
 func activateRequest(d, v, expires string) string {
@@ -319,8 +337,8 @@ func TestVoteLife(t *testing.T) {
 	code, b = f.do(apAlice, "DELETE", "/approvals/"+b2, "", "If-Match", `"1.z0"`)
 	mustHave(t, "a withdrawal after the cancel", code, b, 422, "request_closed")
 	// an expired request takes no vote
-	short := f.make(apBob, "/approval_requests", activateRequest(d, v, time.Now().Add(1500*time.Millisecond).UTC().Format(time.RFC3339Nano)))
-	time.Sleep(1600 * time.Millisecond)
+	short := f.make(apBob, "/approval_requests", activateRequest(d, v, inAnHour()))
+	f.expire(short)
 	code, b = f.vote(apCarol, short)
 	mustHave(t, "a vote on an expired request", code, b, 422, "request_closed")
 }
