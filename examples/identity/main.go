@@ -50,7 +50,7 @@ func (Note) Fields() []z0.Field { return []z0.Field{z0.String("text").MaxLen(100
 var seed []byte
 
 func main() {
-	schemas := []z0.Interface{User{}, Note{}, identity.APIKey{}, identity.SigningKey{}, identity.OAuthClient{}, identity.OAuthClientSecret{}, identity.OAuthGrant{}, identity.Session{}}
+	schemas := []z0.Interface{User{}, Note{}, identity.APIKey{}, identity.Invitation{}, identity.SigningKey{}, identity.OAuthClient{}, identity.OAuthClientSecret{}, identity.OAuthGrant{}, identity.Session{}}
 	_, mailPlugin := mail.New(sender)
 	tables := []z0.Option{
 		mailPlugin,

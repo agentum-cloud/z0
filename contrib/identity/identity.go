@@ -217,9 +217,9 @@ func (m *Module) Close() {
 // that embeds [User] instead.
 func (m *Module) Resources() []z0.Interface {
 	if m.provider() {
-		return []z0.Interface{User{}, APIKey{}, Session{}, SigningKey{m: m}, OAuthClient{declared: m.declaredScopes(), algs: m.algs()}, OAuthClientSecret{overlap: m.prov.secretOverlap}, OAuthGrant{}}
+		return []z0.Interface{User{}, APIKey{}, Session{}, Invitation{ttl: m.acct.inviteTTL}, SigningKey{m: m}, OAuthClient{declared: m.declaredScopes(), algs: m.algs()}, OAuthClientSecret{overlap: m.prov.secretOverlap}, OAuthGrant{}}
 	}
-	return []z0.Interface{User{}, APIKey{}, Session{}}
+	return []z0.Interface{User{}, APIKey{}, Session{}, Invitation{ttl: m.acct.inviteTTL}}
 }
 
 // needs are the writes the module makes as itself, each of which the app must have a row for $request.handler = identity (the start of the
@@ -257,7 +257,7 @@ func (m *Module) Plugin() z0.Option { return m.plug }
 // provider, with the start (the first key of each algorithm, the rewrap and the declared clients, after the app checked the rows of the module, before
 // it serves). A test that runs an app with no table of session, or with no first key, clears them (export_test.go).
 func (m *Module) plugin() z0.Plugin {
-	only := slices.Clone(userOnly)
+	only := slices.Concat(userOnly, inviteOnly)
 	if m.provider() {
 		only = slices.Concat(only, signingOnly, grantOnly)
 	}
@@ -273,7 +273,7 @@ func (m *Module) plugin() z0.Plugin {
 	p := z0.Plugin{
 		Name: moduleName,
 		// Func collects the garbage of an administrator's disable, end_sessions or factor_reset after its commit (useractions.go); Match gives it those three.
-		Handler:             z0.Handler{Needs: m.needs(), Only: only, Confirms: userConfirms, Func: m.collect, Resources: []string{"user"}, Match: matchOffboard},
+		Handler:             z0.Handler{Needs: m.needs(), Only: only, Confirms: slices.Concat(userConfirms, inviteOnly), Func: m.collect, Resources: []string{"user"}, Match: matchOffboard},
 		OwnerKey:            ownerKey,
 		OwnerResolve:        m.resolveOwner,
 		CrossOrigin:         cross,
@@ -285,7 +285,7 @@ func (m *Module) plugin() z0.Plugin {
 		Bearer:              m.bearerRoutes,
 		Settings:            slices.Concat(m.life.all(), []z0.AnySetting{m.keys.maxAge, m.keys.retired, m.keys.rotate}, m.thrSet.all(), m.acct.all(), m.prov.all(), m.reg.all()),
 	}
-	p.Seed = []byte(sessionSeed)
+	p.Seed = identitySeed
 	if m.provider() {
 		p.Start = m.start
 	}
@@ -295,7 +295,7 @@ func (m *Module) plugin() z0.Plugin {
 // PublicPaths are the exact paths of the routes of the module that need no token.
 func (m *Module) PublicPaths() []string {
 	p := m.cfg.Prefix
-	paths := append([]string{p + "/signup", p + "/login", p + "/login/mfa", p + "/login/mfa/enrol", p + "/login/mfa/enrol/confirm", p + "/token", p + "/revoke", p + "/otp", p + "/otp/verify"}, m.providerPaths()...)
+	paths := append([]string{p + "/signup", p + "/login", p + "/login/mfa", p + "/login/mfa/enrol", p + "/login/mfa/enrol/confirm", p + "/token", p + "/revoke", p + "/otp", p + "/otp/verify", p + "/invitations/accept"}, m.providerPaths()...)
 	if m.provider() {
 		paths = append(paths, authorizePath, loginPath, mfaPath, mfaPath+"/enrol", consentPath, logoutPath, tokenPath, revokePath, registerPath, introspectPath, endSessionPath, accountPath, accountRevoke, accountEnd)
 	}
@@ -314,6 +314,7 @@ func (m *Module) Public() http.Handler {
 	mux.HandleFunc("POST "+m.cfg.Prefix+"/revoke", m.logged("revoke", false, m.revoke))
 	mux.HandleFunc("POST "+m.cfg.Prefix+"/otp", m.otp)
 	mux.HandleFunc("POST "+m.cfg.Prefix+"/otp/verify", m.otpVerify)
+	mux.HandleFunc("POST "+m.cfg.Prefix+"/invitations/accept", m.inviteAccept)
 	if m.provider() {
 		m.providerRoutes(mux)
 		for _, p := range m.providerPaths() { // public documents: a script of any origin reads them
