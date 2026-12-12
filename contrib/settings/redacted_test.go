@@ -126,8 +126,7 @@ func TestRevealIsARowOnTheActor(t *testing.T) {
 	h := scoped(t, table(
 		`{"key":"hide","when":{"all":[{"field":"redacted","eq":true},{"field":"$actor.id","ne":"ann"}]},"then":{"effect":"deny"}}`,
 		`{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}`), maxPage, hosts)
-	const sc = "|settings:read,settings:create,settings:update,settings:delete,settings:restore"
-	ann, bob := "ann"+sc, "bob"+sc
+	ann, bob := "ann"+fullScopes, "bob"+fullScopes
 	sid := str(h.must(201, ann, "POST", "/settings", `{"key":"shop.net.hosts","value":"\"`+secret+`\""}`), "id")
 	oid := str(h.must(201, bob, "POST", "/settings", `{"key":"shop.api.max_page","value":"7"}`), "id")
 	if v := str(h.must(200, ann, "GET", "/settings/"+sid, ""), "value"); !strings.Contains(v, secret) {
@@ -140,7 +139,7 @@ func TestRevealIsARowOnTheActor(t *testing.T) {
 	for tok, want := range map[string]int{ann: 2, bob: 1} {
 		items, _ := h.must(200, tok, "GET", "/settings", "")["items"].([]any)
 		if len(items) != want || strings.Contains(fmt.Sprint(items), secret) != (want == 2) {
-			t.Errorf("%s lists %d entries, want %d: %v", strings.SplitN(tok, "|", 2)[0], len(items), want, items)
+			t.Errorf("%s lists %d entries, want %d: %v", strings.SplitN(tok, ".", 2)[0], len(items), want, items)
 		}
 	}
 	h.must(200, bob, "GET", "/settings/"+oid, "")

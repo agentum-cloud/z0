@@ -14,15 +14,15 @@ import (
 	"github.com/agentum-cloud/z0/contrib/settings"
 )
 
-// verifyScopes: a token is "actor|scope,scope": the actor and exactly the scopes it names.
+// fullScopes is the suffix of a token that holds every scope of the settings resource.
+const fullScopes = ".read.create.update.delete.restore"
+
+// verifyScopes: a token is "actor.read.update": the actor and exactly the scopes it names, each as the word after "settings:".
 func verifyScopes(_ context.Context, tok string) (z0.Principal, error) {
-	actor, sc, ok := strings.Cut(tok, "|")
-	if !ok {
-		return z0.Principal{}, z0.ErrInvalidToken
-	}
+	actor, sc, _ := strings.Cut(tok, ".")
 	var scopes []string
-	if sc != "" {
-		scopes = strings.Split(sc, ",")
+	for _, s := range strings.FieldsFunc(sc, func(r rune) bool { return r == '.' }) {
+		scopes = append(scopes, "settings:"+s)
 	}
 	return z0.Principal{Actor: actor, Kind: z0.KindPerson, Scopes: scopes, Audience: []string{aud, aud + "/mcp"}}, nil
 }
@@ -50,29 +50,29 @@ func table(rows ...string) []z0.Option {
 // with that scope alone it passes, without it the answer is the 403 that names it. The Hook asks no other scope of its own.
 func TestEachSettingsWriteNeedsItsOneScope(t *testing.T) {
 	h := scoped(t, ungovernedOptions(), rate)
-	tok := func(sc ...string) string { return "ann|" + strings.Join(append([]string{"settings:read"}, sc...), ",") }
-	all := []string{"settings:create", "settings:update", "settings:delete", "settings:restore"}
-	without := func(scope string) string { // every write scope but one
-		return tok(slices.DeleteFunc(slices.Clone(all), func(s string) bool { return s == scope })...)
+	tok := func(sc string) string { return "ann.read." + sc }
+	all := []string{"create", "update", "delete", "restore"}
+	without := func(scope string) string { // read and every write scope but one
+		return "ann.read." + strings.Join(slices.DeleteFunc(slices.Clone(all), func(s string) bool { return s == scope }), ".")
 	}
 	refused := func(scope, method, path, body string, match ...string) {
 		t.Helper()
 		c, m := h.call(without(scope), method, path, body, match...)
-		if c != 403 || str(m, "scope") != scope {
+		if c != 403 || str(m, "scope") != "settings:"+scope {
 			t.Errorf("%s %s without %s: %d %v, want a 403 naming it", method, path, scope, c, m)
 		}
 	}
-	refused("settings:create", "POST", "/settings", `{"key":"shop.api.rate","value":"5"}`)
-	id := str(h.must(201, tok("settings:create"), "POST", "/settings", `{"key":"shop.api.rate","value":"5"}`), "id")
+	refused("create", "POST", "/settings", `{"key":"shop.api.rate","value":"5"}`)
+	id := str(h.must(201, tok("create"), "POST", "/settings", `{"key":"shop.api.rate","value":"5"}`), "id")
 	path := "/settings/" + id
-	refused("settings:update", "PUT", path, `{"key":"shop.api.rate","value":"6"}`)
-	refused("settings:update", "PATCH", path, `{"value":"6"}`)
-	h.must(200, tok("settings:update"), "PUT", path, `{"key":"shop.api.rate","value":"6"}`)
-	h.must(200, tok("settings:update"), "PATCH", path, `{"value":"7"}`)
-	refused("settings:delete", "DELETE", path, ``)
-	h.must(204, tok("settings:delete"), "DELETE", path, ``)
-	refused("settings:restore", "POST", path+"/restore", ``, `"2.z0"`)
-	h.must(200, tok("settings:restore"), "POST", path+"/restore", ``, `"2.z0"`)
+	refused("update", "PUT", path, `{"key":"shop.api.rate","value":"6"}`)
+	refused("update", "PATCH", path, `{"value":"6"}`)
+	h.must(200, tok("update"), "PUT", path, `{"key":"shop.api.rate","value":"6"}`)
+	h.must(200, tok("update"), "PATCH", path, `{"value":"7"}`)
+	refused("delete", "DELETE", path, ``)
+	h.must(204, tok("delete"), "DELETE", path, ``)
+	refused("restore", "POST", path+"/restore", ``, `"4.z0"`) // created at 1, put 2, patched 3, deleted 4
+	h.must(200, tok("restore"), "POST", path+"/restore", ``, `"4.z0"`)
 }
 
 // Who may write which key is a row on base, which the Hook stamps: ann may write shop.api.rate and not shop.bill.limit, the biller the
@@ -84,8 +84,7 @@ func TestPerKeyAuthorityIsARow(t *testing.T) {
 		`{"key":"ann-rate","when":{"all":[{"field":"$request.action",`+writes+`},{"field":"base","eq":"shop.api.rate"},{"field":"$actor.id","eq":"ann"}]},"then":{"effect":"allow"}}`,
 		`{"key":"biller-limit","when":{"all":[{"field":"$request.action",`+writes+`},{"field":"base","eq":"shop.bill.limit"},{"field":"$actor.id","eq":"biller"}]},"then":{"effect":"allow"}}`),
 		rate, limit)
-	const sc = "|settings:read,settings:create,settings:update,settings:delete,settings:restore"
-	ann, biller := "ann"+sc, "biller"+sc
+	ann, biller := "ann"+fullScopes, "biller"+fullScopes
 	h.must(403, ann, "POST", "/settings", `{"key":"shop.bill.limit","value":"7"}`)
 	h.must(403, biller, "POST", "/settings", `{"key":"shop.api.rate","value":"7"}`)
 	rid := str(h.must(201, ann, "POST", "/settings", `{"key":"shop.api.rate","value":"7"}`), "id")

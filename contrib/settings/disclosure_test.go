@@ -18,7 +18,7 @@ func TestARefusedWriterLearnsNothingOfTheKey(t *testing.T) {
 		`{"key":"read","when":{"field":"$request.action","in":["get","list"]},"then":{"effect":"allow"}}`,
 		`{"key":"write","when":{"field":"$request.action","in":["create","update","patch","delete","restore"]},"then":{"effect":"allow"}}`),
 		maxPage, hosts)
-	const sc = "|settings:read,settings:create,settings:update,settings:delete,settings:restore"
+	const sc = fullScopes
 	keys := []string{"shop.net.hosts@eu", "shop.net.hosts@us", "shop.net.hosts", "shop.net.nothing", "shop.net.nothing@eu"}
 	values := []string{`zzz`, `a`, secret, `7`, ``}
 	first := ""
