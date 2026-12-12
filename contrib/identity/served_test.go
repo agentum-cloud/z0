@@ -20,7 +20,6 @@ import (
 )
 
 var servedApps sync.Map // *Module to its servedApp
-var servedMu sync.Mutex // held around the Load, z0.New and Store of servedWith
 
 // poolModules is the module a helper made over a pool, so that operatorReady can find the app whose first start puts the rows in force.
 var poolModules sync.Map // *pgxpool.Pool to *Module
@@ -65,8 +64,6 @@ func served(m *Module) http.Handler { return servedWith(m) }
 // servedWith is served with the options opts given to the app, when it is the first to make it (a seed is taken at the first start of a
 // database only: the app that carries a table is the first one made over it).
 func servedWith(m *Module, opts ...z0.Option) http.Handler {
-	servedMu.Lock() // one app per module: goroutines that all find none would each start over the same database, and their seeds abort one another (40001)
-	defer servedMu.Unlock()
 	if s, ok := servedApps.Load(m); ok {
 		return s.(servedApp).h
 	}
@@ -81,14 +78,16 @@ func servedWith(m *Module, opts ...z0.Option) http.Handler {
 	if err != nil {
 		panic(err)
 	}
-	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	s, loaded := servedApps.LoadOrStore(m, servedApp{app: app, h: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Host == "example.com" { // the default of httptest.NewRequest; the app takes localhost
 			r.Host = "localhost"
 		}
 		app.ServeHTTP(w, r)
-	})
-	servedApps.Store(m, servedApp{app: app, h: h})
-	return h
+	})})
+	if loaded { // another goroutine made one first
+		app.Close()
+	}
+	return s.(servedApp).h
 }
 
 // moduleRow is the row the app writes for the module's own delete of a grant (docs/identity.md "The rows the module needs"): the start of a
