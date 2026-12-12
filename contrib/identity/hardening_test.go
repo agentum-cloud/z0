@@ -205,10 +205,13 @@ func deferredTrigger(t *testing.T, pool *pgxpool.Pool, table, body string) {
 const (
 	raise40001 = `RAISE EXCEPTION 'serialization' USING ERRCODE = '40001';`
 	killSelf   = `PERFORM pg_terminate_backend(pg_backend_pid()); PERFORM pg_sleep(5);`
+	// slowThen40001 spends the whole 2 s budget in the first try, then fails to serialize: core's 503 timeout.
+	slowThen40001 = `PERFORM pg_sleep(2.2); RAISE EXCEPTION 'serialization' USING ERRCODE = '40001';`
 )
 
-// The answer for a write that ran out of tries is core's 409 contention, and for a COMMIT whose answer was lost core's 503 outcome_unknown
-// with no Retry-After (a client that retries blindly may write twice); any other database failure stays 503 unavailable.
+// The answer for a write that ran out of tries is core's 409 contention, for one whose first try spent the budget core's 503 timeout with its
+// Retry-After, and for a COMMIT whose answer was lost core's 503 outcome_unknown with no Retry-After (a client that retries blindly may
+// write twice); any other database failure stays 503 unavailable.
 func TestABusyWriteAnswersAsCoreDoes(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -218,6 +221,7 @@ func TestABusyWriteAnswersAsCoreDoes(t *testing.T) {
 		retry  bool
 	}{
 		"contention":      {raise40001, 409, "contention", false},
+		"timeout":         {slowThen40001, 503, "timeout", true}, // the first try spends the 2 s budget: slow, not contended
 		"outcome unknown": {killSelf, 503, "outcome_unknown", false},
 	} {
 		t.Run(name, func(t *testing.T) {

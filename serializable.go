@@ -18,6 +18,9 @@ var (
 	// run again (Experimental). PostgreSQL's own error is inside it. When the time ran out inside the first run, the error is also a
 	// timeout (the API answers 503 timeout), and still an ErrContention.
 	ErrContention = model.ErrContention
+	// ErrTimeout is what a run of [Serializable] is also (with [ErrContention]) when the time ran out inside its first run (Experimental): the
+	// work was slow, not contended, and the API answers 503 timeout, not 409 contention.
+	ErrTimeout = model.ErrTimeout
 	// ErrOutcomeUnknown is what [Serializable] returns when the answer to COMMIT was lost, so the transaction may or may not have been
 	// written (Experimental). It is never run again: that could write twice.
 	ErrOutcomeUnknown = model.ErrOutcomeUnknown

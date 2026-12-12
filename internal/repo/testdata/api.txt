@@ -155,6 +155,8 @@ var ErrNoWriter = model.ErrNoWriter
 var (
 	ErrContention = model.ErrContention
 
+	ErrTimeout = model.ErrTimeout
+
 	ErrOutcomeUnknown = model.ErrOutcomeUnknown
 )
 
