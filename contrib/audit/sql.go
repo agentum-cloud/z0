@@ -70,7 +70,9 @@ func SQL(rs []z0.Interface, off ...string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	isSystem := func(name string) bool { return slices.ContainsFunc(system, func(g z0.FieldInfo) bool { return g.Name == name }) }
+	isSystem := func(name string) bool {
+		return slices.ContainsFunc(system, func(g z0.FieldInfo) bool { return g.Name == name })
+	}
 	var b strings.Builder
 	b.WriteString(function)
 	trigger := func(name string, user map[string]bool) {
