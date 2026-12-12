@@ -143,7 +143,7 @@ var pages = template.Must(template.New("").Funcs(template.FuncMap{"otpauth": otp
 {{define "account"}}<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Your account</title></head><body><h1>Your account</h1>
 {{if .Notice}}<p id="notice">{{.Notice}}</p>{{end}}
 <h2>Connected applications</h2>{{if not .Apps}}<p id="no_apps">No application is connected.</p>{{end}}<ul id="apps">
-{{range .Apps}}<li><b>{{.Name}}</b> ({{.Source}}):{{range .Scopes}}{{.}} {{end}}for <code>{{.Resource}}</code>; allowed as {{.ConsentKind}} on {{.GrantedAt.Format "2006-01-02"}}{{if .LastUsedAt}}, last used {{.LastUsedAt.Format "2006-01-02 15:04 MST"}}{{end}}
+{{range .Apps}}<li><b>{{.Name}}</b> <code>{{.ClientID}}</code> ({{.Source}}): {{range .Scopes}}{{.}} {{end}}for <code>{{.Resource}}</code>; allowed as {{.ConsentKind}} on {{.GrantedAt.Format "2006-01-02"}}{{if .LastUsedAt}}, last used {{.LastUsedAt.Format "2006-01-02 15:04 MST"}}{{end}}
 <form method="post" action="/account/revoke"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}"><button type="submit">Disconnect</button></form></li>
 {{end}}</ul>
 <h2>Sessions</h2><ul id="sessions">

@@ -165,7 +165,7 @@ func (m *Module) deleteSession(w http.ResponseWriter, r *http.Request, id string
 	if !ok {
 		return
 	}
-	if !m.callerTx(w, r, caller{id: p.Actor, tokenID: tokenID}, false, "the session could not be ended", z0.AsHandlerFor(m.self, p), func(dtx z0.Tx, t tokenRow) (*factorNo, error) {
+	if !m.callerTx(w, r, caller{id: p.Actor, tokenID: tokenID}, false, "the session could not be ended", z0.As(p), func(dtx z0.Tx, t tokenRow) (*factorNo, error) {
 		return m.endSession(dtx, p, id, t.family, t.fresh)
 	}) {
 		return

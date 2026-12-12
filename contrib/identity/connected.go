@@ -42,13 +42,12 @@ type app struct {
 	Scopes      []string
 	ConsentKind string
 	GrantedAt   time.Time
-	FirstUsedAt *time.Time // of the oldest token still kept: the tokens are pruned after their expiry
 	LastUsedAt  *time.Time // the last time a token was issued or refreshed
 }
 
 // grantsSQL picks the candidates: the live grants of the person ($1), newest first, with the use of their tokens (identity.token is the module's table).
 const grantsSQL = `SELECT g.id::text, g.client_id, coalesce(g.oauth_client_id::text, ''), g.audience, g.scopes, g.consent_kind, g.created_at,
-		min(t.created_at), max(greatest(t.created_at, t.used_at))
+		max(greatest(t.created_at, t.used_at))
 	FROM oauth_grants g LEFT JOIN identity.token t ON t.grant_id = g.id AND t.kind IN ('access', 'refresh')
 	WHERE g.actor = $1 AND g.revoked_at IS NULL AND g.deleted_at IS NULL
 	GROUP BY g.id ORDER BY g.created_at DESC LIMIT $2`
@@ -68,7 +67,7 @@ func (m *Module) grantsOf(tx z0.Tx, who z0.Principal) ([]app, error) {
 	for rows.Next() {
 		var a app
 		var scopes, edge string
-		if err = rows.Scan(&a.ID, &a.ClientID, &edge, &a.Resource, &scopes, &a.ConsentKind, &a.GrantedAt, &a.FirstUsedAt, &a.LastUsedAt); err != nil {
+		if err = rows.Scan(&a.ID, &a.ClientID, &edge, &a.Resource, &scopes, &a.ConsentKind, &a.GrantedAt, &a.LastUsedAt); err != nil {
 			return nil, err
 		}
 		a.Scopes = strings.Fields(scopes)
@@ -241,7 +240,7 @@ func (m *Module) accountShow(w http.ResponseWriter, r *http.Request, notice stri
 	}
 	pg := accountPage{Notice: notice}
 	idle := m.prov.browserIdle.Get(ctx)
-	if err := z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) (e error) {
+	if err := z0.Do(ctx, z0.As(who), func(tx z0.Tx) (e error) { // As, not the handler: a Do of the module's own carries its mark, and the questions below are the person's (H1)
 		if pg.Apps, e = m.grantsOf(tx, who); e != nil {
 			return e
 		}
@@ -301,7 +300,7 @@ func (m *Module) accountEndSession(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	var no *factorNo
-	if err := z0.Do(ctx, z0.AsHandlerFor(m.self, m.who(bs)), func(tx z0.Tx) (e error) {
+	if err := z0.Do(ctx, z0.As(m.who(bs)), func(tx z0.Tx) (e error) { // As, not the handler: mayEnd inside is the person's question (H1)
 		var fresh bool
 		if e = tx.SQL().QueryRow(ctx, freshBrowser, bs.digest, reauthWindow.Seconds()).Scan(&fresh); e != nil {
 			return e

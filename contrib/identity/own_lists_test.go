@@ -6,6 +6,7 @@ package identity
 import (
 	"context"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 
@@ -89,5 +90,45 @@ func TestTheConsentSetsTheEdgeAndThePageListsByTheGetOfEachGrantAndClient(t *tes
 	}
 	if strings.Contains(grantsSQL, "oauth_clients") {
 		t.Error("grantsOf joins oauth_clients in SQL: the name comes from the engine's get")
+	}
+}
+
+// H1 (VERDICT-18.36), with the real question and the module's own rows (testdata/tables.json: identity-reads-clients is a row of the handler, no row lets a
+// person get a client): the person's get of the client is asked without the mark of the module's handler, so the page has no name, and the client id shows (M1).
+func TestThePageHasNoClientNameWhenOnlyTheHandlerMayGetIt(t *testing.T) {
+	t.Parallel()
+	tables, err := os.ReadFile("testdata/tables.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, pool, _ := pm(t)
+	m.allowed = z0.Allowed
+	m.consent = allowedConsent{}
+	servedWith(m, z0.WithSeed(tables)) // first: a seed is taken by the first app over the database, and signed starts one
+	signed(t, m, "ann@example.com", goodPassword, true)
+	c := newClient(t, pool, func(o *cOpts) { o.name = "Zebra Tool" })
+	a := newAgent(t, m)
+	_, chal := pkce()
+	if code, w := a.code(c, "ann@example.com", chal); code == "" {
+		t.Fatalf("no consent under the shipped rows: %d %s", w.Code, w.Body)
+	}
+	if n := countWhere(t, pool, "oauth_grants", "oauth_client_id IS NOT NULL"); n != 1 { // else the test would pass for want of an edge
+		t.Fatalf("%d grants with an edge, want 1", n)
+	}
+	if page := a.do("GET", "/account", nil).Body.String(); strings.Contains(page, "Zebra Tool") || !strings.Contains(page, c.id) {
+		t.Errorf("the page names the client a person may not get, or shows no client id:\n%s", page)
+	}
+}
+
+// H1: a row of session for $request.handler = identity does not admit the person's own end of their browser session: mayEnd is asked as the person, in the
+// Do of the page, with no mark of the handler. The real question, an assembled app.
+func TestAHandlerRowOfSessionDoesNotLetAPersonEndTheirBrowserSession(t *testing.T) {
+	t.Parallel()
+	m, pool, through, first, _ := reuseApp(t, endRows(`{"key":"identity-ends","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`))
+	ann := signed(t, m, "ann@example.com", goodPassword, true)
+	ag := loggedIn(t, m, through, first, "ann@example.com")
+	fam := browserFamilies(t, m, ann)[0]
+	if code := endOf(ag, fam); code != 403 || countWhere(t, pool, "identity.token", "family = $1::uuid AND revoked_at IS NULL", fam) == 0 {
+		t.Errorf("a row of the handler ended the person's session: %d", code)
 	}
 }
