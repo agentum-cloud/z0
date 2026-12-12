@@ -51,6 +51,7 @@ type planRow struct {
 
 // Compile turns the checked table t of res into its plan, once. A table core cannot parse gives a CLOSED plan, which the judge denies.
 // It reads no head and no store; Compile of the same table and catalogue is the same plan.
+// Law: Compile.compile_faithful
 func Compile(cat App, res model.Resource, t Table) *Plan {
 	p := &Plan{res: res, cat: cat}
 	if err := p.parse(t); err != nil {
@@ -61,6 +62,7 @@ func Compile(cat App, res model.Resource, t Table) *Plan {
 
 // Decide answers one request: the scope the request leaves open. What reads the request alone ($request, $actor, the writers) is judged
 // here, once; what reads the record is the filter of the scope, joined by z0.Unless so that a NULL on a deny cell denies.
+// Law: Cond3.deny_wins
 func (p *Plan) Decide(req model.Request, cr Credential) (Answer, Trace, error) {
 	f, all, ok, tr, err := p.Scope(req, cr)
 	switch {
@@ -91,6 +93,7 @@ func (p *Plan) Mask(req model.Request, cr Credential) (map[string]model.Cond, er
 
 // Scope is what decide allows, as a filter: ok is false for a refusal (no row allows, or a deny row fires on the request alone), all for
 // every record, else f is what a record must satisfy.
+// Law: Cond3.list_is_get
 func (p *Plan) Scope(req model.Request, cr Credential) (f model.Cond, all, ok bool, tr Trace, err error) {
 	as, ds, changed, tr, err := p.Gather(req, cr)
 	if err != nil {

@@ -58,6 +58,7 @@ func picks(ctx context.Context, tx model.Tx, r model.Resource) (map[string]bool,
 // not read at all, and the read costs about two pages, not the sum of the targets. A rule that refuses (a denial, an error, a
 // panic, none while another resource has one) leaves the edge out, as does a target the scope hides; only an error of the
 // database is an error.
+// Law: Expand.expand_hides_like_absent
 func embed(ctx context.Context, tx model.Tx, r model.Resource, recs []model.Record, edges []model.Field, p *prober) (Embedded, error) {
 	if len(edges) == 0 {
 		return Embedded{}, nil

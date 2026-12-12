@@ -270,8 +270,9 @@ func WritesAsked(ctx context.Context) bool {
 }
 
 // Why is what a refusal of a decision table says of itself: the table, the row that refused and the code, which the client sees, and
-// the version of the table, which only the log does. StepUp says the same table allows the request with a stronger login (the re-ask,
-// Z0laws StepUp): the answer is the 401 challenge of RFC 9470 that asks for AcrValues ("" for none) and MaxAge (negative for none).
+// the version of the table, which only the log does. StepUp says the same table allows the request with a stronger login (the re-ask):
+// the answer is the 401 challenge of RFC 9470 that asks for AcrValues ("" for none) and MaxAge (negative for none).
+// Law: StepUp.challenge_iff_lift
 type Why struct {
 	Decision, Row, Code, Version string
 	StepUp                       bool
@@ -532,7 +533,7 @@ func (r Resource) scope(conds []Cond, depth int, size *scopeSize) ([]Where, erro
 		}
 		base, _ := c.op.Base()
 		list := Cmps[base].List
-		if list && (len(c.vals) == 0 && depth == 0 || len(c.vals) > MaxIn) { // inside a tree an empty In is FALSE, as in the Lean law; at the top it is a mistake of the caller
+		if list && (len(c.vals) == 0 && depth == 0 || len(c.vals) > MaxIn) { // inside a tree an empty In is FALSE; at the top it is a mistake of the caller
 			return nil, fmt.Errorf("the scope asks %s.%s to be in a list of %d values: one to %d", r.Name, c.field, len(c.vals), MaxIn)
 		}
 		vals := make([]any, len(c.vals))
@@ -564,7 +565,7 @@ func (r Resource) node(c Cond, depth int, size *scopeSize) (Where, error) {
 		return r.unless(c, w, depth, size)
 	}
 	if c.op == Not && slices.ContainsFunc(c.subs, Cond.holdsUnless) {
-		// an Unless is two-valued (kept or not: Z0laws.Cond3, the scope Rule has no NOT), so a Not over one would admit what the three-valued
+		// an Unless is two-valued (kept or not; the scope Rule has no NOT), so a Not over one would admit what the three-valued
 		// answer drops (NOT FALSE is TRUE, NOT NULL was NULL). No row makes one (the grammar has no Unless); a rule in Go cannot (CondNot is the binder's).
 		return Where{}, fmt.Errorf("the scope of %s has a Not over an Unless: a Not holds the conditions of a row, never the Unless of a scope", r.Name)
 	}

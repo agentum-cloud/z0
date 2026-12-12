@@ -191,7 +191,7 @@ type RandomRow struct {
 }
 
 // RenderDeMorgan is Render with the all[c1, c2, ...] of every row written as not any[not all[c1], not all[c2], ...]: Kleene's De Morgan
-// (Lean Cond3 not_all_is_any_not), so the two tables answer alike on every request, NULLs included, and one tree is not the other's text.
+// (Kleene's De Morgan law), so the two tables answer alike on every request, NULLs included, and one tree is not the other's text.
 func RenderDeMorgan(rows []RandomRow) string {
 	var rs []string
 	for j, r := range rows {

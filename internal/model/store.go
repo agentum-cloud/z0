@@ -64,7 +64,7 @@ func (e *TooManyParameters) Error() string {
 }
 
 // TooDeep is returned by a write that sets the self edge Field of a record so that a walk of a path along it, from the deepest record
-// of the subtree moved, would take more than K steps (Z0laws Path.reparent_keeps_depth); the API answers 422 chain_too_deep, naming Field
+// of the subtree moved, would take more than K steps; the API answers 422 chain_too_deep, naming Field
 // and no number.
 type TooDeep struct {
 	Field string

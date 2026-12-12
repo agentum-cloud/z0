@@ -37,6 +37,7 @@ func (j *Judge) Hooks(rs []model.Resource) []model.Resource {
 
 // decisionHook refuses a resource the app has not, and a client's write of active_version_id. A create is first asked of the rules
 // ([versionlife.MayCreate]), so a caller with no right is not told which resources the app has.
+// Law: Decisions.activate_judged_by_active
 func (j *Judge) decisionHook(ctx context.Context, req model.Request, rec map[string]any) error {
 	if req.Op == model.OpDelete || req.Op == model.OpRestore {
 		return nil

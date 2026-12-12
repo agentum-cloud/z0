@@ -31,6 +31,7 @@ func (r Resource) scopeOf(req Request) string { return r.scopeFor(req.Op, req.Ac
 // scopeFor is the scope an operation of r needs, and the one function that names it, for the check of a request and for the
 // catalogue: the read for a get and a list, the move's (or action's) name for a write that is one, else the verb of its operation (a patch is
 // an update).
+// Law: Scopes.exact_scope
 func (r Resource) scopeFor(op Op, move string) string {
 	p := r.Plural + ":"
 	switch op {
@@ -61,9 +62,10 @@ type scopeNotesKey struct{}
 
 // WithScopeNotes returns a context whose writes are noted in *names: the scope names a write asked of the rule and that held (one for
 // each op of every ask that passed; a move with another edit asks two), whether or not the token of the request is checked. The REST
-// layer keeps them with the answer of an Idempotency-Key, so a replay is held to the scopes the write needed (Lean Replay.lean, `keep`).
+// layer keeps them with the answer of an Idempotency-Key, so a replay is held to the scopes the write needed.
 // A nil names turns noting off (a question asked inside a write is no part of it). A transaction's writes are sequential, so the one
 // slice of an attempt needs no lock; each attempt of a retried write gives its own.
+// Law: Replay.replay_needs_every_stored_scope
 func WithScopeNotes(ctx context.Context, names *[]string) context.Context {
 	return context.WithValue(ctx, scopeNotesKey{}, names)
 }

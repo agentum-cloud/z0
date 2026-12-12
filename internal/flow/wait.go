@@ -217,6 +217,7 @@ var settled = []string{"flow_run_id", "node", "try", "resource", "target_id", "u
 // the clock says (a late poll never turns a matched wait into a timeout, and the first exit is the only one); else past the deadline is timeout;
 // else the write is refused (not_due) and leaves the row as it is. A record that is gone, or that the run may not read, ends it as gone, and
 // ended_code says which of the two (wait_record_gone, wait_read_refused).
+// Law: FlowWait.settle_sound
 func settle(ctx context.Context, req model.Request, rec map[string]any, ops Ops, read ReadAs) error {
 	if req.Old["status"] != WaitWaiting {
 		return model.FieldError{Field: "/status", Code: "not_waiting", Detail: "a wait is settled from waiting only"}

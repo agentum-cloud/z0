@@ -1,8 +1,9 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// The built-in functions that have a SQL twin, as Z0laws.Builtins gives them: Call is the Go meaning, internal/postgres/expr.go the twin.
+// The built-in functions that have a SQL twin: Call is the Go meaning, internal/postgres/expr.go the twin.
 // fold and date have none (the app's fold and the zone database are Go's alone): the binder computes them where every term is closed.
+// Law: Builtins.compile_faithful
 
 package model
 
@@ -29,7 +30,7 @@ const (
 	FnSplitPart = Fn("split_part") // (x, d, n): the n-th piece of x split on d, '' past the end; d not empty, n in 1..2^31-1
 )
 
-// MaxRoundScale is the most places `round` keeps: division stops at 12 places (Z0laws.Builtins, review M2).
+// MaxRoundScale is the most places `round` keeps: division stops at 12 places (review M2).
 const MaxRoundScale = 12
 
 // fnSigs is the types of the arguments and of the value of each function: String is a text, Decimal a number (an Int too).
@@ -53,7 +54,7 @@ func Sig(fn Fn) (in []Type, out Type, ok bool) {
 	return slices.Clone(s.in), s.out, ok
 }
 
-// TextOK says s can be computed on and stored: PostgreSQL holds no U+0000 and no invalid UTF-8 (Z0laws.Builtins, review M1).
+// TextOK says s can be computed on and stored: PostgreSQL holds no U+0000 and no invalid UTF-8 (review M1).
 func TextOK(s string) bool { return utf8.ValidString(s) && strings.IndexByte(s, 0) < 0 }
 
 // wholeIn says r is an integer in lo..hi.
@@ -91,7 +92,7 @@ func halfEven(x *big.Rat, s int) *big.Rat {
 }
 
 // Call is fn of args in their Record form, nil for NULL. An argument outside its function's domain makes it cannot be computed, even
-// beside a NULL; otherwise a NULL in gives NULL (Z0laws.Builtins ev). ok is false when it cannot be computed.
+// beside a NULL; otherwise a NULL in gives NULL. ok is false when it cannot be computed.
 func Call(fn Fn, args []any) (v any, ok bool) {
 	sig, known := fnSigs[fn]
 	if !known || len(args) != len(sig.in) {

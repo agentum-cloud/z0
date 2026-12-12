@@ -1,12 +1,13 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// Sets in a condition (Lean Z0laws.Intersects and SetTheory): the atoms intersects, subset, superset, and eq and ne of two sets
+// Sets in a condition: the atoms intersects, subset, superset, and eq and ne of two sets
 // (the binder's SetEq and SetNe), in and not_in over a set value (x in S is {x} intersects S), and the values {"set": [..]}, union,
 // intersection, difference and size. A set is a list of texts (ids, scopes, token kinds); a NULL set, or one with a NULL
 // member, is NULL. The left side is a set field or slot ($request.writers, $actor.via), or a text read as a chain of ids split by
 // model.ViaSep (a String field: created_via, proposed_via). A comparison of two closed sides folds at bind by model.Eval, which is
 // model.SetCmp; else it is a CondExpr whose twin is in internal/postgres/sets.go.
+// Law: Intersects.intersects_twin
 
 package condition
 

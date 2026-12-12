@@ -40,8 +40,9 @@ const (
 	ExprPath   = ExprOp("path")   // Args[0] and every ancestor along the edge Field of Resource (every descendant when Down); Key is a join resource's child edge, "" a self edge
 )
 
-// DefaultPathDepth is K, the most steps a path walks from its start: an id found K + 1 steps away makes the list not computable (Z0laws
-// Path.pathK). The setting z0.policy.path_depth is K of an app.
+// DefaultPathDepth is K, the most steps a path walks from its start: an id found K + 1 steps away makes the list not computable.
+// The setting z0.policy.path_depth is K of an app.
+// Law: Path.pathK_exact
 const DefaultPathDepth = 64
 
 // Agg is the function of an aggregate.

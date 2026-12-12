@@ -50,6 +50,7 @@ func update(tx model.Tx, resource string, rec model.Record) error {
 // ids and metadata, never the record's data. It does nothing when no handler holds the resource (the resource says so). A handler
 // with a Match gets a row only when its Match, called here with the write's own request, answers a tag; a Match that panics
 // fails the write, so a committed write never lacks a row its handler was promised.
+// Law: OutboxRows.rows_of_commit
 func Emit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, move string, old, rec model.Record, by model.Stamp) error {
 	if len(r.Outbox) == 0 {
 		return nil

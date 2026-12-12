@@ -81,6 +81,8 @@ type Facts struct {
 	old, new            map[string]any // $old and $new: the record before and after the write
 }
 
+// FactsOf is the facts of a request: the sources $actor.*, $request.* and $old, $new that a row reads.
+// Law: Sources.sources_exact
 func FactsOf(res model.Resource, req model.Request, cr Credential) Facts {
 	f := Facts{action: cmp.Or(req.Action, string(req.Op)), kind: cmp.Or(string(req.Kind), "unknown"), actor: req.Actor, anonymous: req.Anonymous, handler: req.Handler, at: req.At,
 		present: req.Actor != "", held: cr.Held, scopes: cr.Scopes, amr: cr.AMR, authTime: cr.AuthTime, old: req.Old, new: req.New}
@@ -98,7 +100,7 @@ func FactsOf(res model.Resource, req model.Request, cr Credential) Facts {
 		}
 	}
 	if req.Action == "" && req.Old != nil && req.New != nil { // a move row never reads fields: the move is asked as itself, then as a patch
-		// the edits of the write past the action it is the plain ask of (Lean L5 p10_reads): the engine's own changed set, so a HookSet
+		// the edits of the write past the action it is the plain ask of: the engine's own changed set, so a HookSet
 		// field and the action's field and Input are no edit; a changed key res does not declare is kept (closed)
 		m, _ := res.MoveByName(model.PlainOf(req))
 		f.changed = res.Edits(m, req.Old, req.New)
