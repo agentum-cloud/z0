@@ -216,7 +216,7 @@ func (s SigningKey) addNext(ctx context.Context, req z0.Request, rec map[string]
 		return err
 	}
 	rec["kid"], rec["public_jwk"], rec["private_enc"] = row.kid, jwk, row.sealed
-	rec["not_before"] = req.At.Add(age).UTC().Format(time.RFC3339Nano)
+	rec["not_before"] = stamp(req.At.Add(age))
 	return nil
 }
 
@@ -235,7 +235,7 @@ func (s SigningKey) rotate(ctx context.Context, req z0.Request, rec map[string]a
 		return err
 	}
 	return z0.WriterFrom(ctx).Patch(req.Resource, fmt.Sprint(act[0]["id"]), map[string]any{
-		"status": "retired", "retire_at": req.At.Add(m.keys.retired.Get(ctx)).UTC().Format(time.RFC3339Nano)})
+		"status": "retired", "retire_at": stamp(req.At.Add(m.keys.retired.Get(ctx)))})
 }
 
 // Errors of the key life.
@@ -490,7 +490,7 @@ func (m *Module) firstKey(ctx context.Context, alg string) error {
 		_, err = tx.Action("signing_key", id, "rotate", nil)
 		return err
 	}, z0.RetryFor(startupBudget))
-	if pe, ok := errors.AsType[*pgconn.PgError](err); ok && pe.Code == "P0001" && pe.Message == ErrKeyNotPublished.Error() {
+	if notPublished(err) {
 		var at time.Time // what the trigger compares the move with: the later of the key's not_before and the horizon
 		if err := m.pool.QueryRow(ctx, `SELECT GREATEST(k.not_before, coalesce(h.horizon, k.not_before)) FROM signing_keys k LEFT JOIN identity.signing_horizon h ON true
 			WHERE k.alg = $1 AND k.status = 'next' AND k.deleted_at IS NULL`, alg).Scan(&at); err != nil {
@@ -593,13 +593,28 @@ func (m *Module) Rotate(ctx context.Context, alg string) (kid string, err error)
 		_, err = tx.Action("signing_key", id, "rotate", nil)
 		return err
 	})
-	if pe, ok := errors.AsType[*pgconn.PgError](err); ok && pe.Code == "P0001" && pe.Message == ErrKeyNotPublished.Error() {
+	if notPublished(err) {
 		return "", ErrKeyNotPublished
 	}
 	if err != nil {
 		return "", err
 	}
 	return kid, nil
+}
+
+// notPublished says err is the refusal of the trigger for a rotate to a key that is not published yet.
+func notPublished(err error) bool {
+	pe, ok := errors.AsType[*pgconn.PgError](err)
+	return ok && pe.Code == "P0001" && pe.Message == ErrKeyNotPublished.Error()
+}
+
+// private opens the sealed private key kid of alg with the key encryption key and parses it.
+func (m *Module) private(kid, alg, sealed string) (*jose.Private, error) {
+	der, err := m.open(kid, alg, sealed)
+	if err != nil {
+		return nil, err
+	}
+	return jose.ParsePrivate(der, alg, kid)
 }
 
 // openKeys opens every active and next key with the key encryption key, and keeps them for Sign. A key that does not open (another key
@@ -628,16 +643,11 @@ func (m *Module) openKeys(ctx context.Context) error {
 		return fmt.Errorf("identity: %w", err)
 	}
 	for _, r := range rows {
-		der, err := m.open(r.kid, r.alg, r.sealed)
-		if err == nil {
-			var p *jose.Private
-			if p, err = jose.ParsePrivate(der, r.alg, r.kid); err == nil {
-				m.opened.Store(r.kid, p)
-			}
-		}
+		p, err := m.private(r.kid, r.alg, r.sealed)
 		if err != nil {
 			return fmt.Errorf("identity: the key encryption key does not open signing key %s: %w", r.kid, err)
 		}
+		m.opened.Store(r.kid, p)
 	}
 	return nil
 }

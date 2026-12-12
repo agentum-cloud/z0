@@ -6,7 +6,7 @@ package identity
 import (
 	"context"
 	"net/http"
-	"regexp"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -17,9 +17,6 @@ import (
 // maxSessions is how many sessions GET {Prefix}/sessions lists.
 // ponytail: no paging; a person with 100 live sessions is the case to page.
 const maxSessions = 100
-
-// uuidShape is the text PostgreSQL prints for a uuid; any other id is the same 404 as an unknown one.
-var uuidShape = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 // A session is the family of tokens of one login (an API login: access and refresh tokens) or one browser session (kind browser), read from
 // identity.token: nothing is stored about the client (no address, no user agent). One liveness for the list and for DELETE: a family is live
@@ -154,9 +151,10 @@ func (m *Module) deleteSession(w http.ResponseWriter, r *http.Request) {
 // ended; the caller chooses how to show the others.
 func (m *Module) endSession(dtx z0.Tx, who z0.Principal, id, current string, fresh bool) (*factorNo, error) {
 	ctx, tx := dtx.Context(), dtx.SQL()
-	if !uuidShape.MatchString(id) {
+	if !uuidShaped(id) { // any other text is the same 404 as an unknown id
 		return noSuchSession, nil
 	}
+	id = strings.ToLower(id) // PostgreSQL reads an upper-case uuid as the same one
 	var browser, owned bool
 	if err := tx.QueryRow(ctx, `SELECT coalesce(bool_or(kind = 'browser'), false) FROM identity.token WHERE family = $1 AND actor = $2 AND client_id IS NULL`, id, who.Actor).Scan(&browser); err != nil {
 		return nil, err

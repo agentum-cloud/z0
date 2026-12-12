@@ -109,8 +109,11 @@ func actUser(tx z0.Tx, id, action string, set map[string]any) error {
 	return err
 }
 
+// stamp is a time as the RFC 3339 string a record member takes.
+func stamp(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
+
 // instant is the instant of the Do as a member of a record.
-func instant(tx z0.Tx) string { return z0.At(tx.Context()).UTC().Format(time.RFC3339Nano) }
+func instant(tx z0.Tx) string { return stamp(z0.At(tx.Context())) }
 
 // credentialsStamp is the instant a change of credentials stamps on the user (credentials_changed_at), in the Do of the change: after the instant of the
 // Do, after the creation instant of every live key of the user and after the last write (updated_at: a consent is a create or a widen) of every live
@@ -121,7 +124,7 @@ func instant(tx z0.Tx) string { return z0.At(tx.Context()).UTC().Format(time.RFC
 func (m *Module) credentialsStamp(ctx context.Context, db queryer, userID string) (string, error) {
 	var at time.Time
 	err := db.QueryRow(ctx, `SELECT greatest($2::timestamptz, identity.issued_max($1::uuid)) + interval '1 microsecond'`, userID, z0.At(ctx)).Scan(&at)
-	return at.UTC().Format(time.RFC3339Nano), err
+	return stamp(at), err
 }
 
 // endCredentialsOf is the ONE end of a user's credentials, in the Do of a password reset, of the proof of an address that had a password, and of the
@@ -180,7 +183,7 @@ func (User) Hook() z0.Hook {
 			}
 		case z0.OpUpdate, z0.OpPatch:
 			if marks, admin := marksOf[req.Action]; admin || req.Action == "enable" {
-				at := z0.At(ctx).UTC().Format(time.RFC3339Nano) // a body value is overwritten: the instant of the commit is the request's, never the caller's
+				at := stamp(z0.At(ctx)) // a body value is overwritten: the instant of the commit is the request's, never the caller's
 				for _, f := range marks {
 					rec[f] = at
 				}
@@ -210,7 +213,7 @@ func (User) Hook() z0.Hook {
 // timeString is a stored time as the RFC 3339 string a record member takes; any other value is returned as it is.
 func timeString(v any) any {
 	if t, ok := v.(time.Time); ok {
-		return t.UTC().Format(time.RFC3339Nano)
+		return stamp(t)
 	}
 	return v
 }
@@ -330,7 +333,7 @@ func (m *Module) engineUser(ctx context.Context, email, key string, verified boo
 func createUser(tx z0.Tx, id, email, key string, verified bool) (gotID string, made bool, err error) {
 	rec := map[string]any{"id": id, "email": email, "email_key": key}
 	if verified {
-		rec["email_verified_at"] = z0.At(tx.Context()).UTC().Format(time.RFC3339Nano)
+		rec["email_verified_at"] = instant(tx)
 	}
 	return tx.CreateIfAbsentOn("user", "email_key", rec)
 }

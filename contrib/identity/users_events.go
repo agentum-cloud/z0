@@ -39,7 +39,7 @@ func (m *Module) markFactor(ctx context.Context, dtx z0.Tx, userID string, on bo
 		if have != nil && have.Equal(c) { // a mark an earlier factor left (a reset not yet collected) is replaced
 			return nil
 		}
-		at = c.UTC().Format(time.RFC3339Nano)
+		at = stamp(c)
 	} else if have == nil {
 		return nil
 	}

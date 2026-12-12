@@ -274,7 +274,7 @@ func (m *Module) accountRevokeApp(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !uuidShape.MatchString(id) {
+	if !uuidShaped(id) {
 		errorPage(w, http.StatusNotFound, "no such application")
 		return
 	}
@@ -318,8 +318,8 @@ func (m *Module) accountEndSession(w http.ResponseWriter, r *http.Request) {
 		errorPage(w, http.StatusForbidden, "the rules of this application do not let you end a session")
 	case no != nil:
 		errorPage(w, no.status, no.detail)
-	case id == family:
-		http.SetCookie(w, &http.Cookie{Name: cookieSession, Value: "", Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: -1})
+	case strings.EqualFold(id, family):
+		http.SetCookie(w, sessionCookie("", -1))
 		render(w, http.StatusOK, "signedout", nil)
 	default:
 		redirectSeeOther(w, accountPath)
