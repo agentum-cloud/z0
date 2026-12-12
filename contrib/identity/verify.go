@@ -56,7 +56,7 @@ type verifyBody struct {
 	Email     string  `json:"email"`
 	Purpose   string  `json:"purpose"`
 	Code      string  `json:"code"`
-	Password  *string `json:"password"`
+	Password  *string `json:"password,omitempty"`
 }
 
 func badCode(w http.ResponseWriter) {

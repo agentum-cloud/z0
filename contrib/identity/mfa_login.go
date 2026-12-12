@@ -150,13 +150,15 @@ func challenged(w http.ResponseWriter, code, detail, challenge string, ttl time.
 		"detail": detail, "challenge": challenge, "expires_in": int(ttl / time.Second)})
 }
 
+type secondStepBody struct {
+	Challenge string `json:"challenge"`
+	Code      string `json:"code,omitempty"`
+	Recovery  string `json:"recovery_code,omitempty"`
+}
+
 // loginMFA is POST {Prefix}/login/mfa: {challenge, code} or {challenge, recovery_code}, answered with the tokens of a login.
 func (m *Module) loginMFA(w http.ResponseWriter, r *http.Request) {
-	var b struct {
-		Challenge string `json:"challenge"`
-		Code      string `json:"code"`
-		Recovery  string `json:"recovery_code"`
-	}
+	var b secondStepBody
 	if !decode(w, r, &b, "challenge and code or recovery_code") {
 		return
 	}

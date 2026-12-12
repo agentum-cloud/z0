@@ -189,7 +189,7 @@ type mintBody struct {
 	Name      string     `json:"name"`
 	Scopes    []string   `json:"scopes"`
 	Audience  []string   `json:"audience"`
-	ExpiresAt *time.Time `json:"expires_at"`
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 	Kind      string     `json:"kind"` // "agent" or "service", required: the person who mints says what holds the key
 }
 
